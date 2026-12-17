@@ -199,16 +199,17 @@ bool _IsEngineLightPath(SdfPath const &path)
            scope.GetParentPath().GetName().rfind("_UsdImaging_", 0) == 0;
 }
 
-// The default dome lights a scene without lights of its own (UsdLux lights or
-// emissive geometry). Otherwise it would add to the scene's lights and
-// double-light it. The CLI applies the same rule (standalone_cli.cpp).
+// usdview's default dome is on only when the user turned it on, so it is
+// applied unless the stage has lights of its own: UsdLux lights or domes, which
+// it would add to and double-light the scene. Emissive geometry does not drop
+// it (a few small emitters such as status LEDs do not light a scene). The CLI
+// adds its default dome without being asked, so it also drops it for emissive
+// geometry (scene commit).
 void _ApplyDefaultDome(HdSceneIndexBaseRefPtr const &scene, Snapshot *snapshot)
 {
     SdfPath const path = std::move(snapshot->defaultDomePath);
     snapshot->defaultDomePath = SdfPath();
-    if (path.IsEmpty() || snapshot->domeCount != 0 || snapshot->stageLightCount != 0 ||
-        prism::device::SceneHasEmitters(*snapshot->scene))
-        return;
+    if (path.IsEmpty() || snapshot->domeCount != 0 || snapshot->stageLightCount != 0) return;
     _SetDomeEnvironment(scene, path, scene->GetPrim(path), snapshot);
 }
 

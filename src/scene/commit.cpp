@@ -11,6 +11,7 @@
 #include <tbb/parallel_for.h>
 #include <tbb/task_group.h>
 
+#include <algorithm>
 #include <deque>
 #include <optional>
 #include <set>
@@ -1327,10 +1328,33 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     phase.reset();
 
     // A scene with no lights, emissive geometry or environment would render
-    // black: usdview's default dome, by the Hydra delegate's rule
-    // (scene_bridge.cpp _ApplyDefaultDome).
+    // black: usdview's default dome. Here, where it is added unasked, emissive
+    // geometry stands in for the lights; the Hydra delegate applies the host's
+    // dome whatever the scene emits (scene_bridge.cpp _ApplyDefaultDome).
     next->defaultDome.reset();
-    if (options.defaultDome && environment->black && manager.lights.empty() && !device::SceneHasEmitters(manager)) {
+    const bool domeCandidate = options.defaultDome && environment->black && manager.lights.empty();
+    const bool emitters = domeCandidate && device::SceneHasEmitters(manager);
+    if (emitters) {
+        // Emissive geometry counts as the scene's light, so no default dome is
+        // added; name the emitters so a scene lit by small parts (status LEDs)
+        // that renders dark is easy to explain.
+        std::vector<std::string> names;
+        for (MaterialEntry* entry : entries) {
+            auto const emission = entry->compiled ? entry->compiled->constantEmission() : std::nullopt;
+            if (!emission || device::light_table_detail::Luminance(manager.color(), emission->radiance) <= 0.0f)
+                continue;
+            if (std::find(names.begin(), names.end(), entry->label()) == names.end()) names.push_back(entry->label());
+        }
+        constexpr size_t shown = 3;
+        std::string list;
+        for (size_t i = 0; i < names.size() && i < shown; ++i) list += (i ? ", '" : "'") + names[i] + "'";
+        if (names.size() > shown) list += " and " + std::to_string(names.size() - shown) + " more";
+        diagnose(DiagnosticLevel::Warning, "environment",
+                 "the scene has emissive materials" + (list.empty() ? std::string() : " (" + list + ")") +
+                     ", so USD's default dome is not added; if they are too dim to light the scene, pass --env, "
+                     "--env-color or a dome light");
+    }
+    if (domeCandidate && !emitters) {
         const std::string domeTexture =
             options.defaultDomeTexture.empty() ? DefaultDomeTexture() : options.defaultDomeTexture;
         if (domeTexture.empty()) {

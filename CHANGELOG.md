@@ -4,6 +4,12 @@ All notable changes to PrismRT. 1.0.0 is the first public release.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.1.0 - Unreleased
+
+### Fixed
+
+- **Hydra: default dome with small emitters.** A scene with no lights and a few small emissive parts (status LEDs, for example) rendered black in usdview even with **Lights > Enable Default Dome Light** on, because PrismRT dropped the dome whenever any material emitted. The dome you turn on is now always applied unless the stage has lights or dome lights of its own. The command line, C++ SDK and Python keep adding their default dome only to scenes without emissive geometry, and now log a warning that names the emissive materials when that rule leaves the scene without a dome.
+
 ## 1.0.1 - 2026-12-??
 
 ### Fixed
