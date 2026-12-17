@@ -4,6 +4,7 @@
 
 #include "vulkan_dispatch_grid.h"
 #include "vulkan_material_calls.h"
+#include "device/device_memory.h"
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/shader_sources.h"
@@ -182,6 +183,10 @@ struct VulkanDenoiser::Impl {
     void createBuffer(VkDeviceSize size, Memory kind, Buffer* buffer);
     void destroyBuffer(Buffer& buffer);
     void reserve(Buffer& buffer, VkDeviceSize size, Memory kind);
+    // Throws when `bytes` more device-local memory exceed what the device's
+    // memory budget has left (VK_EXT_memory_budget): drivers may grant such
+    // allocations and lose the device in the denoise instead.
+    void requireDeviceMemory(VkDeviceSize bytes, const char* what) const;
     VkCommandBuffer begin();
     void submit(VkCommandBuffer commands);
     void ensureFilters(Key const& wanted);
@@ -361,11 +366,18 @@ void VulkanDenoiser::Impl::createBuffer(VkDeviceSize size, Memory kind, Buffer* 
     allocation.pNext = &flags;
     allocation.allocationSize = requirements.size;
     allocation.memoryTypeIndex = type;
-    const VkResult allocated = type == ~0u ? VK_ERROR_OUT_OF_DEVICE_MEMORY
-                                           : vkAllocateMemory(d.device, &allocation, nullptr, &buffer->memory);
+    // Test hook: the device-local allocations fail as a device out of memory
+    // fails them.
+    const bool hooked = kind == Memory::Device && TestAllocationFails(Allocation::Denoise);
+    const VkResult allocated = type == ~0u || hooked
+        ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+        : vkAllocateMemory(d.device, &allocation, nullptr, &buffer->memory);
     if (allocated != VK_SUCCESS) {
         vkDestroyBuffer(d.device, buffer->buffer, nullptr);
         *buffer = {};
+        if (allocated == VK_ERROR_OUT_OF_DEVICE_MEMORY)
+            throw OutOfDeviceMemory("Vulkan", std::format("the denoiser's buffers: {} MiB could not be allocated",
+                                                          (size + (1u << 20) - 1) >> 20));
         CheckVk(allocated, "vkAllocateMemory (the denoiser's images)");
     }
     vkBindBufferMemory(d.device, buffer->buffer, buffer->memory, 0);
@@ -387,7 +399,32 @@ void VulkanDenoiser::Impl::reserve(Buffer& buffer, VkDeviceSize size, Memory kin
 {
     if (buffer.size >= size) return;
     destroyBuffer(buffer);
+    if (kind == Memory::Device) requireDeviceMemory(size, "the denoiser's images");
     createBuffer(size, kind, &buffer);
+}
+
+void VulkanDenoiser::Impl::requireDeviceMemory(VkDeviceSize bytes, const char* what) const
+{
+    bool budgeted = false;
+    for (const char* name : d.extensions)
+        budgeted |= std::strcmp(name, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0;
+    uint32_t heap = 0;
+    for (uint32_t h = 0; h < memory.memoryHeapCount; ++h)
+        if ((memory.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) &&
+            memory.memoryHeaps[h].size > memory.memoryHeaps[heap].size)
+            heap = h;
+    uint64_t budget = memory.memoryHeaps[heap].size, usage = 0;
+    if (budgeted) {
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+        properties.pNext = &query;
+        vkGetPhysicalDeviceMemoryProperties2(d.physical, &properties);
+        budget = query.heapBudget[heap];
+        usage = query.heapUsage[heap];
+    }
+    budget = MemoryBudget(budget);
+    // Throws OutOfDeviceMemory past the budget (the usage is what is held).
+    RequireBudget("Vulkan", what, bytes, 0, std::min(budget, usage), budget);
 }
 
 bool VulkanDenoiser::Impl::initialize(DenoiseDevice const& device, std::string* error)

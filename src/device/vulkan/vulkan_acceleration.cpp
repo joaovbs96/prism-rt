@@ -64,6 +64,23 @@ void VulkanDevice::Impl::destroyStructure(AccelerationStructure& structure)
     structure = {};
 }
 
+uint64_t VulkanDevice::Impl::topLevelBytes(uint32_t instances) const
+{
+    if (!getBuildSizes || instances == 0) return 0;
+    VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+    geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    geometry.geometry.instances.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
+    VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+    info.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    info.geometryCount = 1;
+    info.pGeometries = &geometry;
+    VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+    getBuildSizes(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &instances, &sizes);
+    return sizes.accelerationStructureSize + sizes.buildScratchSize;
+}
+
 bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::string* error, bool motionMode)
 {
     GpuSceneData const& d = *data;
@@ -128,6 +145,8 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
     // A failed allocation (the device out of memory) fails the build, which
     // renders the scene on the CPU, instead of building from null buffers.
     Buffer boxBuffer, partIndexBuffer, instanceBuffer;
+    // Device-local bytes of the structures this build creates.
+    uint64_t structureBytes = 0;
     auto failed = [&](const char* what) {
         destroyBuffer(boxBuffer);
         destroyBuffer(partIndexBuffer);
@@ -235,7 +254,8 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
         AccelerationStructure structure;
         if (!createBuffer(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
                           &structure.storage, false))
-            return failed("cannot allocate acceleration structure memory");
+            return failed("out of device memory: cannot allocate acceleration structure memory");
+        structureBytes += structure.storage.size;
         VkAccelerationStructureCreateInfoKHR create{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
         create.buffer = structure.storage.buffer;
         create.size = sizes.accelerationStructureSize;
@@ -306,7 +326,8 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
             AccelerationStructure structure;
             if (!createBuffer(sizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
                               &structure.storage, false))
-                return failed("cannot allocate acceleration structure memory");
+                return failed("out of device memory: cannot allocate acceleration structure memory");
+            structureBytes += structure.storage.size;
             VkAccelerationStructureCreateInfoKHR create{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
             create.buffer = structure.storage.buffer;
             create.size = sizes.accelerationStructureSize;
@@ -373,7 +394,8 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
     getBuildSizes(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &top.info, &instanceCount, &topSizes);
     if (!createBuffer(topSizes.accelerationStructureSize, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
                       &topLevel.storage, false))
-        return failed("cannot allocate acceleration structure memory");
+        return failed("out of device memory: cannot allocate acceleration structure memory");
+    structureBytes += topLevel.storage.size;
     VkAccelerationStructureCreateInfoKHR topCreate{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
     topCreate.buffer = topLevel.storage.buffer;
     topCreate.size = topSizes.accelerationStructureSize;
@@ -382,6 +404,24 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
     top.info.dstAccelerationStructure = topLevel.handle;
     const VkDeviceSize topScratch = alignUp(scratchSize, scratchAlignment);
     scratchSize = topScratch + topSizes.buildScratchSize;
+    // The structures and their scratch must fit the device's memory budget
+    // before anything is built: drivers may grant device-local allocations
+    // past it and lose the device in the build or the render instead.
+    {
+        const uint64_t scratchBytes = scratchSize + scratchAlignment +
+            (motionMode ? updateScratch + std::max(topSizes.updateScratchSize, topSizes.buildScratchSize) +
+                              scratchAlignment
+                        : 0);
+        uint64_t budget = 0;
+        const uint64_t available = deviceMemoryAvailable(&budget);
+        if (TestAllocationFails(Allocation::Structure) || scratchBytes > available) {
+            const std::string message = OutOfDeviceMemoryError(
+                std::format("the acceleration structures ({:.1f} MiB) and their build scratch",
+                            double(structureBytes) / 1048576.0),
+                structureBytes + scratchBytes, available + structureBytes, budget);
+            return failed(message.c_str());
+        }
+    }
     if (motionMode) {
         motion.top = top.geometry;
         motion.topCount = instanceCount;

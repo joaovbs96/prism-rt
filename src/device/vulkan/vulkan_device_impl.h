@@ -6,6 +6,7 @@
 // vulkan_streaming.cpp, vulkan_buffers.cpp, ...).
 #pragma once
 
+#include "device/device_memory.h"
 #include "device/keyed_workers.h"
 #include "vulkan_device.h"
 #include "vulkan_dispatch_grid.h"
@@ -142,6 +143,10 @@ const char* ResultText(VkResult result);
 // default) before one arrives (vulkan_device.cpp).
 bool StreamingEnabled();
 bool StreamingExpected();
+
+// The error of device-local allocations that do not fit (vulkan_buffers.cpp):
+// names the device memory, what needs it, the bytes needed and those free.
+std::string OutOfDeviceMemoryError(std::string_view what, uint64_t needed, uint64_t available, uint64_t budget);
 
 // The compute kernel's source and base size, and the planner's view of the
 // device and settings (vulkan_program_pipeline.cpp).
@@ -483,6 +488,11 @@ struct VulkanDevice::Impl {
     bool endCostProfile(unsigned width, unsigned height, std::string* error);
     // Device-local memory this process uses (VK_EXT_memory_budget; 0 without it).
     uint64_t deviceLocalUsage() const;
+    // Device-local memory new allocations may still take: the largest
+    // device-local heap's budget less its usage (VK_EXT_memory_budget), or
+    // the heap's size without the extension. *budget receives the budget.
+    // PRISM_TEST_GPU_MEMORY_BUDGET_MIB replaces the budget (a test hook).
+    uint64_t deviceMemoryAvailable(uint64_t* budget = nullptr) const;
     void streamLoop();
     // Reads, converts and uploads levels [finest, ...) of each job into new
     // images (one submission on `pool`, waited with `fence`); false on failure.
@@ -565,6 +575,9 @@ struct VulkanDevice::Impl {
     // prototypes' structures and the top level allow updates (refits per
     // pass) and keep what their updates need (motion).
     bool buildAccelerationStructures(bool keepBottomLevel, std::string* error, bool motionMode = false);
+    // The device-local bytes of a top level over `instances` instances and
+    // of its build scratch, as the driver sizes them.
+    uint64_t topLevelBytes(uint32_t instances) const;
 
     // Motion blur (docs/motion_blur.md):
     // a blurring render binds the motion overlay's light data in place of

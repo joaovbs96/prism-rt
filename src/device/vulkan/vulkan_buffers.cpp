@@ -29,6 +29,29 @@ SceneBuffers SceneBuffersSetting()
 
 } // namespace
 
+std::string OutOfDeviceMemoryError(std::string_view what, uint64_t needed, uint64_t available, uint64_t budget)
+{
+    auto mib = [](uint64_t bytes) { return (bytes + (1u << 20) - 1) >> 20; };
+    return std::format("out of device memory: {}: {} MiB needed, {} MiB free of the device's {} MiB budget", what,
+                       mib(needed), available >> 20, budget >> 20);
+}
+
+uint64_t VulkanDevice::Impl::deviceMemoryAvailable(uint64_t* budgetBytes) const
+{
+    uint64_t budget = memoryProperties.memoryHeaps[localHeap].size, usage = 0;
+    if (memoryBudget) {
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+        VkPhysicalDeviceMemoryProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+        properties.pNext = &query;
+        vkGetPhysicalDeviceMemoryProperties2(physical, &properties);
+        budget = query.heapBudget[localHeap];
+        usage = query.heapUsage[localHeap];
+    }
+    budget = MemoryBudget(budget);
+    if (budgetBytes) *budgetBytes = budget;
+    return budget - std::min(budget, usage);
+}
+
 uint32_t VulkanDevice::Impl::memoryType(uint32_t bits, VkMemoryPropertyFlags flags) const
 {
     for (uint32_t i = 0; i < memoryProperties.memoryTypeCount; ++i)
@@ -136,7 +159,7 @@ VulkanDevice::Impl::Placement VulkanDevice::Impl::choosePlacement(uint64_t buffe
         std::lock_guard lock(earlyMutex);
         resident += earlyBytes;
     }
-    const uint64_t limit = budget.heapBudget[localHeap] + own;
+    const uint64_t limit = MemoryBudget(budget.heapBudget[localHeap]) + own;
     const uint64_t available = limit - std::min(limit, budget.heapUsage[localHeap]);
     const uint64_t textures = gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB);
     const bool fits = gpu::SceneBuffersFit(available, textures, resident, bufferBytes, structureBytes);
@@ -174,7 +197,7 @@ bool VulkanDevice::Impl::renderBufferFits(uint64_t bytes)
         std::lock_guard lock(earlyMutex);
         resident += earlyBytes;
     }
-    const uint64_t limit = budget.heapBudget[localHeap];
+    const uint64_t limit = MemoryBudget(budget.heapBudget[localHeap]);
     const uint64_t available = limit - std::min(limit, budget.heapUsage[localHeap]);
     const uint64_t textures = gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB);
     return gpu::SceneBuffersFit(available, textures, resident, bytes, 0);

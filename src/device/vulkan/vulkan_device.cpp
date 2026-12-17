@@ -948,11 +948,13 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
         of(kSlotEnvTexelPdf, tables.texelPdf), of(kSlotEnvRowStart, tables.rowStart),
         of(kSlotEnvColumnStart, tables.columnStart), of(kSlotMdlTextures, d.mdlTextures), of(kSlotMdlTiles, d.mdlTiles),
         of(kSlotBsdfData, d.bsdfData)};
-    // The acceleration structures built from the positions and indices are
-    // estimated at their size.
+    // The bottom-level structures are estimated at the size of the positions
+    // and indices they are built from; the top level, which grows with the
+    // instances and can be the largest structure, at the driver's size.
     uint64_t sceneBytes = 0;
     for (SlotData const& s : slots) sceneBytes += s.bytes;
-    placement = choosePlacement(sceneBytes, slots[0].bytes + slots[4].bytes); // positions, indices
+    placement = choosePlacement(sceneBytes, slots[0].bytes + slots[4].bytes + // positions, indices
+                                                topLevelBytes(uint32_t(instanceSplit.entries.size())));
     auto geometrySlot = [](int slot) {
         return slot == kSlotPositions || slot == kSlotNormals || slot == kSlotTexcoords || slot == kSlotTangents ||
                slot == kSlotIndices || slot == kSlotPrototypes || slot == kSlotSpheres;
@@ -964,8 +966,9 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     const bool splits = SplitCutouts() || vulkan::HardwareCullingSetting();
     // A failed allocation leaves its slot without a buffer: the scene then
     // renders on the CPU instead of binding nothing.
-    bool allocated = true;
+    bool allocated = !TestAllocationFails(Allocation::Scene);
     for (SlotData const& s : slots) {
+        if (!allocated) break;
         if (sameGeometry && geometrySlot(s.slot)) continue;
         if (s.slot == kSlotPositions && splits)
             allocated &= upload(s.slot, s.data, s.bytes, inactiveVertex, sizeof(inactiveVertex));
@@ -975,8 +978,13 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     for (int slot : {kSlotPixels, kSlotRng, kSlotOutput, kSlotAccumulation})
         if (!buffers[slot].buffer) allocated &= upload(slot, nullptr, 16);
     if (!allocated) {
-        if (error)
-            *error = "cannot allocate the scene's buffers: the device is out of memory or the allocation failed";
+        if (error) {
+            uint64_t budget = 0;
+            const uint64_t available = deviceMemoryAvailable(&budget);
+            *error = OutOfDeviceMemoryError(placement == Placement::Host ? "the scene's buffers (in host memory)"
+                                                                         : "the scene's buffers",
+                                            sceneBytes, available, budget);
+        }
         return fail();
     }
     if (!flushUploads(error) || stop()) return fail();
@@ -1216,8 +1224,9 @@ bool VulkanDevice::RendersOnCpu(SceneManager& scene)
     // A cancelled preparation (the device goes away) is not a GPU failure.
     if (m_impl->cancelled.load()) return true;
     if (m_required)
-        throw std::runtime_error("the vulkan device was requested and cannot render the scene (" +
-                                 FallbackSummary(error) + "): " + error);
+        gpu::ThrowRenderFailure("the vulkan device was requested and cannot render the scene (" +
+                                    FallbackSummary(error) + "): " + error,
+                                error);
     if (error != m_cpuReason) {
         progress::Device("cpu (Vulkan fallback: " + FallbackSummary(error) + ")");
         std::cerr << LogPrefix() << error << '\n'
