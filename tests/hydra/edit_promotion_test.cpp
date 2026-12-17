@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <array>
@@ -284,11 +285,20 @@ int main(int argc, char** argv)
         }
     }
     if (argc < 3) {
-        std::cerr << "usage: prism_hydra_edit_promotion <cpu|metal|vulkan> <edits|refold|time>\n";
+        std::cerr << "usage: prism_hydra_edit_promotion <cpu|metal|vulkan> <edits|refold|time> [<first>-[<last>]]\n";
         return 2;
     }
     gDevice = argv[1];
     const std::string scenario = argv[2];
+    // The edits scenario checks steps <first> to <last> (1-based; to the last
+    // step without <last>, all without the range). Every step is still edited and rendered, in order, so the
+    // checked steps see the session the whole scenario sees; only the other
+    // steps' checks and reference renders are left out.
+    size_t firstChecked = 1, lastChecked = ~size_t(0);
+    if (argc >= 4 && std::sscanf(argv[3], "%zu-%zu", &firstChecked, &lastChecked) < 1) {
+        std::cerr << "invalid step range " << argv[3] << '\n';
+        return 2;
+    }
     try {
         UsdStageRefPtr stage = BuildStage();
         UsdShadeShader surface(stage->GetPrimAtPath(kSurfacePath));
@@ -338,20 +348,31 @@ int main(int argc, char** argv)
         if (scenario == "edits") {
             auto engine = MakeEngine("auto");
             std::vector<float> previous = Render(*engine, stage);
-            check(Mean(previous) > 1e-3, "black image");
-            check(Stat(*engine, "materialFoldedCompilations") == 1, "the first load does not fold");
+            if (firstChecked <= 1) {
+                check(Mean(previous) > 1e-3, "black image");
+                check(Stat(*engine, "materialFoldedCompilations") == 1, "the first load does not fold");
+            }
             const char* cache = std::getenv("PRISM_CACHE_DIR");
             const std::string base = cache && *cache ? cache : "edit_promotion";
             const std::filesystem::path files = base + "_reference_files", references = base + "_reference";
             std::filesystem::create_directories(files);
             const std::vector<EditStep> steps = EditSteps();
+            check(firstChecked >= 1 && firstChecked <= lastChecked && firstChecked <= steps.size(),
+                  "the step range checks no step");
             for (size_t index = 0; index < steps.size(); ++index) {
                 EditStep const& step = steps[index];
                 step.edit(surface);
                 const std::vector<float> image = Render(*engine, stage);
                 const int64_t compilations = Stat(*engine, "materialCompilations");
-                if (index == 0)
-                    check(AfterFirstEdit(stage, surface, *engine) == 1, "a new session's first load does not fold");
+                const bool checked = index + 1 >= firstChecked && index + 1 <= lastChecked;
+                if (index == 0) {
+                    const int64_t folded = AfterFirstEdit(stage, surface, *engine);
+                    if (checked) check(folded == 1, "a new session's first load does not fold");
+                }
+                if (!checked) {
+                    previous = image;
+                    continue;
+                }
                 // The reference: the same session replayed in a process of its own, so its programs
                 // are compiled anew with the same values kept as arguments. Only rounding may
                 // differ (measured: at most a few 1e-7, relative rms about 1e-8).

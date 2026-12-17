@@ -191,11 +191,28 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/edit_promotion_test.cpp")
             set(_render_device metal)
             set(_layout ";PRISM_METAL_CALLABLES=1")
         endif()
-        foreach(_scenario edits refold time)
-            set(_test prism_hydra_edit_promotion_${_scenario}_${_device})
-            add_test(NAME ${_test} COMMAND prism_hydra_edit_promotion ${_render_device} ${_scenario})
+        # On the CPU the edits scenario runs as three tests, each checking
+        # some of its steps (every step still runs; steps 7 and 8 each check
+        # a 1024-sample render): CI runs CPU tests in parallel.
+        set(_scenarios edits refold time)
+        if(_device STREQUAL "cpu")
+            set(_scenarios edits:1-6 edits:7-7 edits:8- refold time)
+        endif()
+        foreach(_scenario IN LISTS _scenarios)
+            string(REPLACE ":" ";" _parts "${_scenario}")
+            list(GET _parts 0 _scenario)
+            set(_range "")
+            set(_suffix "")
+            list(LENGTH _parts _count)
+            if(_count GREATER 1)
+                list(GET _parts 1 _range)
+                string(REGEX REPLACE "-$" "_on" _suffix "${_range}")
+                string(REPLACE "-" "_" _suffix "_steps_${_suffix}")
+            endif()
+            set(_test prism_hydra_edit_promotion_${_scenario}${_suffix}_${_device})
+            add_test(NAME ${_test} COMMAND prism_hydra_edit_promotion ${_render_device} ${_scenario} ${_range})
             set_tests_properties(${_test} PROPERTIES
-                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_render_device};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_promotion/${_device}_${_scenario}${_layout}"
+                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_render_device};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_promotion/${_device}_${_scenario}${_suffix}${_layout}"
                 TIMEOUT 900)
             if(NOT _device STREQUAL "cpu")
                 set_tests_properties(${_test} PROPERTIES LABELS gpu RESOURCE_LOCK gpu)

@@ -827,15 +827,25 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
     # A material's BSDF sample, evaluate and pdf functions agree as multiple
     # importance sampling needs them to.
+    # One test per case, so they run in parallel; and the same with the
+    # materials' normal leaning 40 degrees (a strong normal map).
+    # prism_bsdf_consistency_cases checks that the list names every case.
     add_executable(prism_bsdf_consistency_test tests/unit/materials/bsdf_consistency.cpp)
     target_link_libraries(prism_bsdf_consistency_test PRIVATE prism)
-    add_test(NAME prism_bsdf_consistency_test COMMAND prism_bsdf_consistency_test)
-    set_tests_properties(prism_bsdf_consistency_test PROPERTIES
-        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
-    # The same with the materials' normal leaning 40 degrees (a strong normal map).
-    add_test(NAME prism_bsdf_consistency_mapped_normal_test COMMAND prism_bsdf_consistency_test -m 40)
-    set_tests_properties(prism_bsdf_consistency_mapped_normal_test PROPERTIES
-        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    set(_prism_bsdf_cases diffuse conductor_ggx ggx_white ggx_white_rough conductor_ggx_rough open_pbr_coat
+        standard_surface_metal standard_surface_half_metal standard_surface_neutral open_pbr_rough_diffuse)
+    foreach(_case IN LISTS _prism_bsdf_cases)
+        # "_metal" in a test name marks a Metal device test (cmake/PrismTestLabels.cmake).
+        string(REPLACE "_metal" "_conductor" _name "${_case}")
+        add_test(NAME prism_bsdf_consistency_${_name} COMMAND prism_bsdf_consistency_test -c ${_case})
+        add_test(NAME prism_bsdf_consistency_mapped_normal_${_name} COMMAND prism_bsdf_consistency_test -c ${_case} -m 40)
+        set_tests_properties(prism_bsdf_consistency_${_name} prism_bsdf_consistency_mapped_normal_${_name} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    endforeach()
+    add_test(NAME prism_bsdf_consistency_cases
+        COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/check_split_cases.py"
+            --parts ${_prism_bsdf_cases} -- $<TARGET_FILE:prism_bsdf_consistency_test> -l)
+    set_tests_properties(prism_bsdf_consistency_cases PROPERTIES ENVIRONMENT "${_prism_test_environment}")
     # EON (energy-compensated Oren-Nayar) albedo per channel, and its white furnace.
     add_executable(prism_eon_albedo_test tests/unit/materials/eon_albedo.cpp)
     target_link_libraries(prism_eon_albedo_test PRIVATE prism)

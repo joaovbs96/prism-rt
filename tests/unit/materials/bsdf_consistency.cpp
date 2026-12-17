@@ -28,7 +28,8 @@
 // near the horizon (a white GGX lobe, roughness 0.3, normal tilted 15
 // degrees, seen at 60 degrees: 1.00 sampled, 0.92 evaluated).
 //
-// -v: print every case. -c name: one case. -f file.mtlx: that document's
+// -v: print every case. -c name: one case (CTest runs one test per case).
+// -l: list the cases' names. -f file.mtlx: that document's
 // first material (prints, no checks). -b: print the angular bins too.
 // -t degrees: tilt the state's shading normal. -m degrees: tilt the
 // material's normal input. -n / -i: sample / integration counts.
@@ -433,7 +434,7 @@ int main(int argc, char** argv)
     const char* libraries = std::getenv("PRISM_MATERIALX_LIBRARY_PATH");
     const char* mdlPath = std::getenv("PRISM_MATERIALX_MDL");
     if (!libraries || !*libraries || !mdlPath || !*mdlPath) return 77;
-    bool verbose = false, bins = false;
+    bool verbose = false, bins = false, list = false;
     const char* only = nullptr;
     const char* file = nullptr;
     const char* repairs = nullptr;
@@ -441,6 +442,7 @@ int main(int argc, char** argv)
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "-v") == 0) verbose = true;
         else if (std::strcmp(argv[i], "-b") == 0) verbose = bins = true;
+        else if (std::strcmp(argv[i], "-l") == 0) list = true;
         else if (std::strcmp(argv[i], "-c") == 0 && i + 1 < argc) only = argv[++i];
         else if (std::strcmp(argv[i], "-f") == 0 && i + 1 < argc) file = argv[++i];
         else if (std::strcmp(argv[i], "-r") == 0 && i + 1 < argc) repairs = argv[++i];
@@ -502,6 +504,14 @@ int main(int argc, char** argv)
                                             Input("base_diffuse_roughness", "float", "0.8") +
                                             Input("specular_weight", "float", "0"))},
         };
+        if (list) {
+            for (auto const& test : cases) std::printf("%s\n", test.name);
+            return 0;
+        }
+        // A case name that matches none checks nothing: an error.
+        if (only && std::none_of(std::begin(cases), std::end(cases),
+                                 [&](Case const& test) { return std::strcmp(only, test.name) == 0; }))
+            throw std::runtime_error(std::string("no case named ") + only);
         int failures = 0;
         for (auto const& test : cases) {
             if (only && std::strcmp(only, test.name) != 0) continue;

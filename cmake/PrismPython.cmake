@@ -221,7 +221,7 @@ if(PRISM_BUILD_HYDRA)
         "PRISM_TEST_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
         "PRISM_TEST_VERSION=${PRISM_VERSION_STRING}"
         "PRISM_TEST_OUTPUT=${CMAKE_BINARY_DIR}/python_tests")
-    foreach(_prism_python_test IN ITEMS api defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout caustic caustic_settings exr_metadata cache_policy render_settings cli_equivalents vulkan)
+    foreach(_prism_python_test IN ITEMS api defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout exr_metadata cache_policy render_settings cli_equivalents vulkan)
         set(_name prism_python_${_prism_python_test})
         if(_prism_python_test STREQUAL "vulkan")
             if(NOT PRISM_ENABLE_VULKAN)
@@ -238,6 +238,28 @@ if(PRISM_BUILD_HYDRA)
         endif()
         set_tests_properties(${_name} PROPERTIES ENVIRONMENT "${_env}" LABELS python
             TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+    endforeach()
+    # The longer files run as one test per test function (all its
+    # parameters), so they run in parallel; prism_python_<file>_parts checks
+    # that the list names every function of the file.
+    set(_prism_python_split_caustic off_is_the_default frames_it_does_not_apply_to consistent_with_path_tracing
+        consistent_with_mnee point_light light_paths_change_with_the_seed)
+    set(_prism_python_split_caustic_settings settings max_depth_2 dome adaptive thin_lens image_shape)
+    foreach(_file caustic caustic_settings)
+        set(_path "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_${_file}.py")
+        foreach(_part IN LISTS _prism_python_split_${_file})
+            add_test(NAME prism_python_${_file}_${_part}
+                COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs "${_path}::test_${_part}")
+            set_tests_properties(prism_python_${_file}_${_part} PROPERTIES
+                ENVIRONMENT "${_prism_python_test_env};PRISM_DISABLE_VULKAN=1" LABELS python
+                TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+        endforeach()
+        add_test(NAME prism_python_${_file}_parts
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/check_split_cases.py" --pytest
+                --parts ${_prism_python_split_${_file}}
+                -- "${Python3_EXECUTABLE}" -m pytest --collect-only -q -p no:cacheprovider "${_path}")
+        set_tests_properties(prism_python_${_file}_parts PROPERTIES
+            ENVIRONMENT "${_prism_python_test_env};PRISM_DISABLE_VULKAN=1" LABELS python)
     endforeach()
     # CLI-vs-Python parity: one test per case of test_parity_python.py (the
     # case names are read from its usd_case/gltf_case/obj_case entries), each
