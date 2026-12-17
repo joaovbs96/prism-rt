@@ -75,8 +75,12 @@ function Get-PrismFilesHash {
 
 <#
   Cache key of a CI-built dependency stack: the versions that go into it, the
-  stack revision (bump it to force a rebuild), the runner image and a hash of
-  the scripts that build it.
+  stack revision (bump it to force a rebuild), the runner image, a hash of
+  the scripts that build it and, for a stack that links another CI-built
+  stack, a hash of that stack's key: a rebuilt image-libraries prefix (a new
+  package list or build script) rebuilds OpenUSD, the wheels' OpenUSD and
+  the MDL SDK, which link it, and a rebuilt OpenUSD stack rebuilds the
+  wheels' OpenUSD, which links its OpenSubdiv and MaterialX.
 #>
 function Get-PrismCacheKey {
     param(
@@ -84,6 +88,7 @@ function Get-PrismCacheKey {
         [string] $Platform = $(if ($env:ImageOS) { $env:ImageOS } else { "local" })
     )
     $d = Get-PrismDeps
+    $links = @()
     switch ($Stack) {
         "images" {
             $files = @("tools/build_image_deps_windows.ps1")
@@ -99,6 +104,7 @@ function Get-PrismCacheKey {
                 "mtlx-$($d.materialx.version)", "tbb-$($d.onetbb.version)",
                 "ocio-$(Get-PrismImageDepVersion opencolorio)",
                 "py$($d.python.version)", ("pip-" + ((Get-PrismPipRequirements) -join "_").Replace("==", "")))
+            $links = @("images")
         }
         "usd-wheel" {
             # The wheels' OpenUSD: no GPU support and no Python, against the usd stack's
@@ -107,6 +113,7 @@ function Get-PrismCacheKey {
             $parts = @("usd-$($d.openusd.version)-nogpu-nopython", "osd-$($d.opensubdiv.version)",
                 "mtlx-$($d.materialx.version)", "tbb-$($d.onetbb.version)",
                 "ocio-$(Get-PrismImageDepVersion opencolorio)")
+            $links = @("images", "usd")
         }
         "oidn" {
             $files = @("tools/ci/build_oidn.ps1")
@@ -117,9 +124,15 @@ function Get-PrismCacheKey {
             $files = @("tools/ci/build_mdl_sdk.ps1")
             $parts = @("mdl-$($d.mdl_sdk.tag)", "nocuda", "clang-$($d.mdl_sdk.clang)",
                 "boost-$($d.mdl_sdk.boost.version)", "oiio-$(Get-PrismImageDepVersion openimageio)")
+            $links = @("images")
         }
     }
     $parts += @("r$($d.stack_revision)", $Platform, (Get-PrismFilesHash $files))
+    if ($links) {
+        $linked = ($links | ForEach-Object { "$_=$(Get-PrismCacheKey -Stack $_ -Platform $Platform)" }) -join "`n"
+        $linkedHash = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($linked))
+        $parts += "on-" + (($linkedHash | ForEach-Object { $_.ToString("x2") }) -join "").Substring(0, 16)
+    }
     return ($parts -join "-")
 }
 

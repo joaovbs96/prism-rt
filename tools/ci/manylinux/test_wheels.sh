@@ -2,7 +2,7 @@
 # The repaired manylinux wheels in a clean manylinux image (the Containerfile's
 # test stage: no /deps, no build tree, no Vulkan loader):
 #
-#   test_wheels.sh <wheel dir> <source dir> <work dir> <numpy version> [<build paths>]
+#   test_wheels.sh <wheel dir> <source dir> <work dir> <numpy version> <versions> [<build paths>]
 #
 # <source dir> holds the files the wheel test reads: tests/python/
 # wheel_install_test.py, wheel_render.py and wheel_default_dome.py, tests/gltf/,
@@ -10,10 +10,11 @@
 # the scene plugin fixtures and the CornellBox scene and marble material from
 # assets/.
 #
-# The same wheel files are tested on every CPython 3.12 or later of the image
-# (/opt/python/cp3XY-cp3XY; prismrt is cp312-abi3, and the free-threaded
-# builds, which cannot load the stable ABI, are left out), each in its own
-# venv under <work dir>/cp3XY:
+# The same wheel files are tested on each CPython of <versions> ("3.12 3.13
+# ...", tools/deps.json's python.wheel_checks.cpython; prismrt is cp312-abi3,
+# and the free-threaded builds, which cannot load the stable ABI, are never
+# used): the image's /opt/python/cp3XY-cp3XY, which must exist. Each in its
+# own venv under <work dir>/cp3XY:
 #
 # 1. NumPy (the pinned version, from PyPI) into that CPython, which runs
 #    tests/python/wheel_install_test.py --wheel-dir: a fresh venv, the four
@@ -42,26 +43,37 @@
 # The wheel test's logs are copied to /logs/test/cp3XY/ when /logs exists.
 set -eu
 
-if [ $# -lt 4 ] || [ $# -gt 5 ]; then
-    echo "usage: $0 <wheel dir> <source dir> <work dir> <numpy version> [<build paths>]" >&2
+if [ $# -lt 5 ] || [ $# -gt 6 ]; then
+    echo "usage: $0 <wheel dir> <source dir> <work dir> <numpy version> <versions> [<build paths>]" >&2
     exit 2
 fi
-wheels=$1 source=$2 work=$3 numpy=$4 build_paths=${5:-}
+wheels=$1 source=$2 work=$3 numpy=$4 build_paths=${6:-}
 
-# The CPython 3.12 or later builds with the GIL, oldest first.
+# The listed versions as the image's tags (3.12 -> cp312), each present and
+# with the GIL; the image's other CPythons are named but not tested.
+python_root=/opt/python
 versions=""
-for root in /opt/python/cp3*-cp3*; do
-    case $root in *t) continue ;; esac
-    if "$root/bin/python3" -I -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
-        versions="$versions ${root##*/cp*-}"
+for version in $5; do
+    case $version in
+        3.[0-9]|3.[0-9][0-9]) tag=cp3${version#3.} ;;
+        *) echo "error: '$version' is not a CPython version (3.12, 3.13, ...)" >&2; exit 2 ;;
+    esac
+    case " $versions " in *" $tag "*) echo "error: $version listed twice" >&2; exit 2 ;; esac
+    if [ ! -x "$python_root/$tag-$tag/bin/python3" ]; then
+        echo "error: no CPython $version in $python_root (found: $(ls "$python_root" | tr '\n' ' '))" >&2
+        exit 1
     fi
+    versions="$versions $tag"
 done
-versions=$(printf '%s\n' $versions | sort -V | tr '\n' ' ')
-case " $versions " in
-    *" cp312 "*) ;;
-    *) echo "error: no CPython 3.12 in /opt/python (found: $versions)" >&2; exit 1 ;;
-esac
-echo "CPython versions: $versions"
+versions=${versions# }
+[ -n "$versions" ] || { echo "error: no CPython version given" >&2; exit 2; }
+untested=""
+for root in "$python_root"/cp3*-cp3*; do
+    name=${root##*/} tag=${root##*/}; tag=${tag%%-*}
+    case " $versions " in *" $tag "*) [ "$name" = "$tag-$tag" ] && continue ;; esac
+    untested="$untested $name"
+done
+echo "CPython versions: $versions${untested:+ (not tested:$untested)}"
 
 keep_logs() {
     if [ -d /logs ]; then
@@ -123,24 +135,10 @@ done
 first=${versions%% *}
 venv=$work/$first/venv
 echo "== 3. the same pixels on every version"
-"$venv/bin/python" -I - "$work" $versions <<'EOF'
-import sys
-from pathlib import Path
-
-import numpy as np
-
-work, versions = Path(sys.argv[1]), sys.argv[2:]
-reference = sorted((work / versions[0] / "out_wheel").glob("*.npy"))
-assert reference, "no renders"
-for version in versions[1:]:
-    names = sorted(p.name for p in (work / version / "out_wheel").glob("*.npy"))
-    assert names == [p.name for p in reference], (version, names)
-    for path in reference:
-        a, b = np.load(path), np.load(work / version / "out_wheel" / path.name)
-        assert a.shape == b.shape and a.dtype == b.dtype and a.tobytes() == b.tobytes(), \
-            f"{path.stem}: {version} differs from {versions[0]}"
-print(f"{len(reference)} renders bit-identical on {', '.join(versions)}")
-EOF
+renders=""
+for version in $versions; do renders="$renders $version=$work/$version/out_wheel"; done
+# shellcheck disable=SC2086
+"$venv/bin/python" -I "$source/tools/ci/compare_wheel_renders.py" $renders
 
 site=$("$venv/bin/python" -I -c "import sysconfig; print(sysconfig.get_paths()['platlib'])")
 echo "== 4. libpython"

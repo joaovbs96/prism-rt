@@ -401,9 +401,12 @@ jobs:
       # the Vulkan SDK of tools/deps.json.
       - name: Install the Vulkan SDK
         run: |
-          version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['vulkan_sdk']['version'])")
+          read -r version sha256 < <(python3 -I -c "import json
+          v = json.load(open('tools/deps.json'))['vulkan_sdk']
+          print(v['version'], v['sha256']['macos'])")
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/vulkan-sdk.zip" \
             "https://sdk.lunarg.com/sdk/download/$version/mac/vulkansdk-macos-$version.zip"
+          echo "$sha256  $RUNNER_TEMP/vulkan-sdk.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/vulkan-sdk.zip" -d "$RUNNER_TEMP/vulkan-sdk"
           installer=$(echo "$RUNNER_TEMP"/vulkan-sdk/vulkansdk-macOS-*.app/Contents/MacOS/vulkansdk-macOS-*)
           sudo "$installer" --root "$HOME/VulkanSDK/$version" --accept-licenses --default-answer --confirm-command install
@@ -460,17 +463,18 @@ jobs:
             exit 1
           fi
 
-      # PRISM_EMBED_BUILD_PATHS=OFF: the configuration of the release packages
-      # and wheels (no build path in the binaries); the tests find DXC through
-      # PRISM_DXC. PRISM_METAL_SHADER_CONVERTER=OFF: the Metal device builds
-      # only its SPIRV-Cross path. Python3_ROOT_DIR: OpenUSD's package config
-      # looks for Python's Development component alone, which does not find
-      # the base installation through the venv's interpreter.
+      # The ci-macos preset (CMakePresets.json; PRISM_EMBED_BUILD_PATHS=OFF:
+      # the configuration of the release packages and wheels, no build path in
+      # the binaries; the tests find DXC through PRISM_DXC.
+      # PRISM_METAL_SHADER_CONVERTER=OFF: the Metal device builds only its
+      # SPIRV-Cross path). The command line adds only this runner's paths.
+      # Python3_ROOT_DIR: OpenUSD's package config looks for Python's
+      # Development component alone, which does not find the base
+      # installation through the venv's interpreter.
       - name: Configure
         run: |
           cp cmake/PrismLocalDependencies.cmake.example cmake/PrismLocalDependencies.cmake
-          cmake --preset prism-hydra-mac -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON \
-            -DPRISM_METAL_SHADER_CONVERTER=OFF \
+          cmake --preset ci-macos \
             "-DPRISM_SPIRV_CROSS_ROOT=$PRISM_SPIRV_CROSS_ROOT" "-DPython3_EXECUTABLE=$USD/venv/bin/python" \
             "-DPython3_ROOT_DIR=$PRISM_PYTHON_PREFIX"
 
@@ -483,16 +487,20 @@ jobs:
           fi
 
       - name: Build
-        run: cmake --build build-mac --parallel "$JOBS"
+        run: cmake --build --preset ci-macos --parallel "$JOBS"
 
       # The selection is tools/run_ci_tests.py's, as in a local run; it
       # checks the build tree's CI options and prints the tests' digest. A
       # test that passes only on the retry is flaky: a warning, not a failure.
+      # PRISM_DISABLE_METAL: the CPU tests run as on a machine without a GPU,
+      # as on Windows (PRISM_DISABLE_VULKAN) and Linux (no Vulkan driver).
       - name: Test (CPU only)
         if: inputs.full-tests
+        env:
+          TEST_JOBS: ${{ inputs.test-jobs }}
+          PRISM_DISABLE_METAL: "1"
         run: |
-          python3 -I tools/run_ci_tests.py --build-dir build-mac --tier full --jobs ${{ inputs.test-jobs }} \
-            --retry-failed
+          python3 -I tools/run_ci_tests.py --build-dir build-mac --tier full --jobs "$TEST_JOBS" --retry-failed
 
       # The wheels come from their own build against the OpenUSD without Python
       # and its scene plugins; they carry no Hydra delegate.
@@ -501,12 +509,10 @@ jobs:
           PRISM_OPENUSD_ROOT=$USD_WHEEL PRISM_USD_ROOT=$USD_WHEEL \
           PRISM_USD_PBRT_ROOT=$(echo "$PLUGINS-wheel"/usd-pbrt-*) \
           PRISM_USD_MITSUBA_ROOT=$(echo "$PLUGINS-wheel"/usd-mitsuba-*) \
-            cmake -S . -B build-wheel -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DPRISM_BUILD_HYDRA=OFF -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON \
-            -DPRISM_METAL_SHADER_CONVERTER=OFF \
+            cmake --preset ci-macos-wheel \
             "-DPRISM_SPIRV_CROSS_ROOT=$PRISM_SPIRV_CROSS_ROOT" "-DPython3_EXECUTABLE=$USD/venv/bin/python" \
             "-DPython3_ROOT_DIR=$PRISM_PYTHON_PREFIX"
-          cmake --build build-wheel --target prismrt_wheel --parallel "$JOBS"
+          cmake --build --preset ci-macos-wheel --parallel "$JOBS"
           mkdir -p "$OUT/wheels"
           cp build-wheel/python_wheel/dist/*.whl "$OUT/wheels/"
           python3 tools/ci/check_dists.py "$OUT/wheels" --platform macosx_14_0_arm64
@@ -516,23 +522,44 @@ jobs:
           "$USD/venv/bin/python" tests/python/wheel_install_test.py --wheel-dir "$OUT/wheels" \
             --build-dir build-mac --compare build-mac/hydra/plugin/prism_compare_images --work-dir "$RUNNER_TEMP/wheel-test"
 
+      # The CPythons the wheels are tested on: tools/deps.json's
+      # python.wheel_checks.cpython, as on Windows and Linux.
+      - name: CPython versions for the wheel test
+        id: cpython
+        run: |
+          python3 -I -c "import json
+          print(*json.load(open('tools/deps.json'))['python']['wheel_checks']['cpython'], sep='\n')" \
+            > "$RUNNER_TEMP/cpython-versions.txt"
+          { echo "versions<<EOF"; cat "$RUNNER_TEMP/cpython-versions.txt"; echo EOF; } >> "$GITHUB_OUTPUT"
+
       - name: Python versions for the wheel test
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: |
-            3.12
-            3.13
-            3.14
-            3.15
+          python-version: ${{ steps.cpython.outputs.versions }}
 
-      # Every CPython from 3.12 on: renders, the same pixels on each, and no
-      # Python library or symbol outside the extension modules.
+      # Each listed CPython: renders, the same pixels on each, and no Python
+      # library or symbol outside the extension modules.
       - name: Test the wheels on every CPython
         run: |
           pythons=""
-          for version in 3.12 3.13 3.14 3.15; do pythons="$pythons $(command -v "python$version")"; done
+          while read -r version; do pythons="$pythons $(command -v "python$version")"; done \
+            < "$RUNNER_TEMP/cpython-versions.txt"
           # shellcheck disable=SC2086
           sh tools/ci/test_wheels_macos.sh "$OUT/wheels" "$RUNNER_TEMP/wheel-versions" $pythons
+
+      # prismrt's extension modules keep to CPython 3.12's stable ABI
+      # (abi3audit, tools/deps.json's version, in a venv of its own), as in the
+      # Windows and Linux wheel checks; the companion wheels hold no
+      # extension module.
+      - name: Stable ABI of the wheels
+        run: |
+          abi3audit=$(python3 -I -c "import json
+          print(json.load(open('tools/deps.json'))['python']['wheel_checks']['abi3audit'])")
+          python3.12 -m venv "$RUNNER_TEMP/abi3audit"
+          "$RUNNER_TEMP/abi3audit/bin/python" -m pip install --disable-pip-version-check "abi3audit==$abi3audit"
+          wheel=$(echo "$OUT"/wheels/prismrt-*.whl)
+          [ -f "$wheel" ] || { echo "::error::no single prismrt wheel in $OUT/wheels"; exit 1; }
+          "$RUNNER_TEMP/abi3audit/bin/abi3audit" --strict --assume-minimum-abi3 3.12 --verbose "$wheel"
 
       # The version in the package's name comes from the ref: the version for
       # main and the release tag, <version>-dev-g<commit> elsewhere

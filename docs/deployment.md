@@ -114,7 +114,7 @@ Add `--usdview` to the command above. The container also builds Python, OpenUSD 
 
 ### How to upgrade a dependency
 
-1. Change the version and tag in `tools/deps.json`. For an image library, also change its `sha512`.
+1. Change the version and tag in `tools/deps.json`. For an image library, also change its `sha512`; for the Vulkan SDK, its three `sha256` values (LunarG publishes them; see the entry's comment).
 2. Run `python tools/check_deps.py` and correct the documentation lines that it lists.
 3. Build the dependency again, into a new folder. After a new OpenColorIO, also build OpenUSD (`tools/build_deps_local.ps1 -UsdOnly` on Windows, `tools/ci/build_usd_stack_linux.sh` or `tools/ci/build_usd_stack_macos.sh`).
 4. Change `cmake/PrismLocalDependencies.cmake` and `prism_local_env.ps1` to the new folders.

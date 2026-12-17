@@ -85,8 +85,12 @@
     {
       "name": "ci-linux",
       "displayName": "PrismRT as CI configures it (Linux, the usdview build; tools/run_ci_tests.py checks these)",
-      "inherits": "prism-hydra-linux",
+      "description": "No generator and no install prefix, as in the manylinux image: CMAKE_GENERATOR chooses the generator (Unix Makefiles there), and packages install with cmake --install --prefix.",
+      "binaryDir": "${sourceDir}/build-linux",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
       "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "PRISM_BUILD_HYDRA": "ON",
         "PRISM_BUILD_PYTHON": "ON",
         "PRISM_ENABLE_VULKAN": "ON",
         "PRISM_ENABLE_OIDN": "ON",
@@ -94,6 +98,49 @@
         "CMAKE_EXE_LINKER_FLAGS": "-Wl,--as-needed",
         "CMAKE_SHARED_LINKER_FLAGS": "-Wl,--as-needed",
         "CMAKE_MODULE_LINKER_FLAGS": "-Wl,--as-needed"
+      }
+    },
+    {
+      "name": "ci-windows-wheel",
+      "displayName": "The split wheels as CI builds them (Windows, no Hydra delegate)",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build-wheel",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" },
+      "cacheVariables": {
+        "PRISM_BUILD_HYDRA": "OFF",
+        "PRISM_ENABLE_VULKAN": "ON",
+        "PRISM_EMBED_BUILD_PATHS": "OFF",
+        "PRISM_PYTHON_WHEEL_SPLIT": "ON"
+      }
+    },
+    {
+      "name": "ci-macos-wheel",
+      "displayName": "The split wheels as CI builds them (macOS, no Hydra delegate)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-wheel",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "PRISM_BUILD_HYDRA": "OFF",
+        "PRISM_EMBED_BUILD_PATHS": "OFF",
+        "PRISM_PYTHON_WHEEL_SPLIT": "ON",
+        "PRISM_METAL_SHADER_CONVERTER": "OFF"
+      }
+    },
+    {
+      "name": "ci-linux-wheel",
+      "displayName": "The split wheels as CI builds them (Linux, no Hydra delegate)",
+      "description": "No generator and no install prefix, as in the manylinux image (see ci-linux).",
+      "binaryDir": "${sourceDir}/build-linux-wheel",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "PRISM_ENABLE_VULKAN": "ON",
+        "PRISM_ENABLE_OIDN": "ON",
+        "PRISM_EMBED_BUILD_PATHS": "OFF",
+        "PRISM_PYTHON_WHEEL_SPLIT": "ON"
       }
     }
   ],
@@ -118,6 +165,27 @@
     {
       "name": "prism-hydra-linux",
       "configurePreset": "prism-hydra-linux"
+    },
+    {
+      "name": "ci-windows",
+      "configurePreset": "ci-windows",
+      "configuration": "RelWithDebInfo",
+      "jobs": 8
+    },
+    {
+      "name": "ci-windows-wheel",
+      "configurePreset": "ci-windows-wheel",
+      "configuration": "RelWithDebInfo",
+      "targets": ["prismrt_wheel"]
+    },
+    {
+      "name": "ci-macos",
+      "configurePreset": "ci-macos"
+    },
+    {
+      "name": "ci-macos-wheel",
+      "configurePreset": "ci-macos-wheel",
+      "targets": ["prismrt_wheel"]
     }
   ],
   "testPresets": [

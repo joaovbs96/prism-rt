@@ -21,6 +21,12 @@ inputs:
   wheels:
     description: The folder holding the four wheels
     required: true
+  renders-artifact:
+    description: >
+      When set, the renders (out_wheel/*.npy) are uploaded as an artifact of
+      this name, for a job that compares them across CPythons
+      (tools/ci/compare_wheel_renders.py)
+    default: ""
 
 runs:
   using: composite
@@ -99,3 +105,12 @@ runs:
         env -i HOME="$HOME" TMPDIR="$RUNNER_TEMP" PATH=/usr/bin:/bin \
           "$PYTHON" -I tests/python/wheel_install_test.py --wheel-dir "$WHEELS" \
           --work-dir "$RUNNER_TEMP/wheel-test-$VERSION"
+
+    - name: Upload the renders
+      if: inputs.renders-artifact != ''
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.renders-artifact }}
+        path: ${{ runner.temp }}/wheel-test-${{ inputs.python-version }}/out_wheel/*.npy
+        retention-days: 1
+        if-no-files-found: error
