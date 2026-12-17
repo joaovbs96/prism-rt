@@ -248,6 +248,14 @@ if(PRISM_BUILD_HYDRA)
             ENVIRONMENT "${_prism_python_test_env};PRISM_TEST_GPU_DEVICE=metal" LABELS "python;gpu"
             RESOURCE_LOCK gpu TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
     endif()
+    if(PRISM_ENABLE_VULKAN)
+        add_test(NAME prism_python_gpu_memory_vulkan
+            COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_gpu_memory.py")
+        set_tests_properties(prism_python_gpu_memory_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_python_test_env};PRISM_TEST_GPU_DEVICE=vulkan" LABELS "python;gpu"
+            RESOURCE_LOCK gpu TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+    endif()
     # CLI-vs-Python parity: one test per case of test_parity_python.py (the
     # case names are read from its usd_case/gltf_case/obj_case entries), each
     # rendered bit-identically by the command line and through the package.
