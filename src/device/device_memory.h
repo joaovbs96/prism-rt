@@ -52,12 +52,14 @@ inline uint64_t MemoryBudget(uint64_t deviceBudget)
 }
 
 // Throws OutOfDeviceMemory when `needed` more bytes, with `released` of the
-// `allocated` ones freed first, would take the device past `budget`.
+// `allocated` ones freed first, would take the device past `budget`, or when
+// `fails` (an allocation-failure test hook). The error names the memory
+// needed and free.
 inline void RequireBudget(std::string_view device, std::string_view what, uint64_t needed, uint64_t released,
-                          uint64_t allocated, uint64_t budget)
+                          uint64_t allocated, uint64_t budget, bool fails = false)
 {
     const uint64_t held = allocated > released ? allocated - released : 0;
-    if (held + needed <= budget) return;
+    if (!fails && held + needed <= budget) return;
     throw OutOfDeviceMemory(device, std::format("{}: {} MiB needed, {} MiB free of the device's {} MiB budget", what,
                                                 (needed + (1u << 20) - 1) >> 20,
                                                 held < budget ? (budget - held) >> 20 : 0, budget >> 20));

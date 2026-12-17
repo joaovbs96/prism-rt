@@ -883,9 +883,8 @@ void MetalDevice::Impl::uploadBuffers(bool keepGeometry)
         needed += BufferLength(upload.size);
         if (buffers[upload.slot]) released += buffers[upload.slot].length;
     }
-    RequireBudget("Metal", "the scene's buffers", needed, released, device.currentAllocatedSize, memoryBudget());
-    if (TestAllocationFails(Allocation::Scene))
-        throw OutOfDeviceMemory("Metal", std::format("a buffer of {} bytes could not be allocated", needed));
+    RequireBudget("Metal", "the scene's buffers", needed, released, device.currentAllocatedSize, memoryBudget(),
+                  TestAllocationFails(Allocation::Scene));
     for (Upload const& upload : uploads) setBuffer(upload.slot, buffer(upload.bytes, upload.size));
     if (tables) uploadedEnvironmentTables = d.environmentTables;
     if (!buffers[kSlotFrame]) setBuffer(kSlotFrame, buffer(nullptr, sizeof(GpuFrame)));
@@ -1234,8 +1233,7 @@ void MetalDevice::Impl::uploadImages()
 // An acceleration structure, or OutOfDeviceMemory.
 static id<MTLAccelerationStructure> NewStructure(id<MTLDevice> device, NSUInteger size)
 {
-    id<MTLAccelerationStructure> structure =
-        TestAllocationFails(Allocation::Structure) ? nil : [device newAccelerationStructureWithSize:size];
+    id<MTLAccelerationStructure> structure = [device newAccelerationStructureWithSize:size];
     if (!structure)
         throw OutOfDeviceMemory("Metal", std::format("an acceleration structure of {} bytes could not be allocated", size));
     return structure;
@@ -1388,17 +1386,34 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
         scratchSize += (structureSizes[i].buildScratchBufferSize + 255) & ~NSUInteger(255);
         refitScratch[builtStructure[i]] = structureSizes[i].refitScratchBufferSize;
     }
-    // The structures and their build scratch against the budget, less the
-    // previous structures this build replaces.
+    // The instance structure (the top level), its build scratch and its
+    // instance descriptors, as Metal sizes them for this many instances: the
+    // top level grows with the instances and can be the largest structure.
+    const size_t count = d.instances.size();
+    uint64_t topBytes = 0;
+    {
+        auto* top = [MTLInstanceAccelerationStructureDescriptor descriptor];
+        top.instanceCount = count;
+        if (motionMode) top.usage = MTLAccelerationStructureUsageRefit;
+        const MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:top];
+        topBytes = sizes.accelerationStructureSize + std::max<NSUInteger>(sizes.buildScratchBufferSize, 16) +
+            BufferLength(std::max<size_t>(1, count) * sizeof(MTLAccelerationStructureInstanceDescriptor)) +
+            (motionMode ? std::max(sizes.refitScratchBufferSize, sizes.buildScratchBufferSize) : 0);
+    }
+    // All the structures and their build scratch against the budget before
+    // anything is built, less the previous structures this build replaces.
     uint64_t previousBytes = 0, keptBytes = 0;
     for (id<MTLAccelerationStructure> previous : previousLevel)
         if (previous) previousBytes += previous.allocatedSize;
     for (id<MTLAccelerationStructure> kept : primitiveStructures)
         if (kept) keptBytes += kept.allocatedSize;
-    const uint64_t replaced = previousBytes > keptBytes ? previousBytes - keptBytes : 0;
-    if (!descriptors.empty())
-        RequireBudget("Metal", "the primitive acceleration structures", structureBytes + std::max<NSUInteger>(scratchSize, 256),
-                             replaced, device.currentAllocatedSize, memoryBudget());
+    const uint64_t replaced = (previousBytes > keptBytes ? previousBytes - keptBytes : 0) +
+        (instanceStructure ? instanceStructure.allocatedSize : 0);
+    RequireBudget("Metal",
+                  std::format("the acceleration structures ({:.1f} MiB) and their build scratch",
+                              double(structureBytes + topBytes) / 1048576.0),
+                  structureBytes + (descriptors.empty() ? 0 : std::max<NSUInteger>(scratchSize, 256)) + topBytes,
+                  replaced, device.currentAllocatedSize, memoryBudget(), TestAllocationFails(Allocation::Structure));
     for (size_t i = 0; i < descriptors.size(); ++i)
         primitiveStructures[builtStructure[i]] = NewStructure(device, structureSizes[i].accelerationStructureSize);
     // The refits' scratch: one allocation, kept with the structures.
@@ -1423,7 +1438,6 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
         }
     }
 
-    const size_t count = d.instances.size();
     id<MTLBuffer> instanceBuffer = buffer(nullptr, std::max<size_t>(1, count) * sizeof(MTLAccelerationStructureInstanceDescriptor));
     auto* instances = static_cast<MTLAccelerationStructureInstanceDescriptor*>(instanceBuffer.contents);
     for (size_t i = 0; i < count; ++i) {
