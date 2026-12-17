@@ -6,7 +6,7 @@
 # machine as well.
 #
 #   package_no_gpu_test.sh [--usdview] [--compare <prism_compare_images>] [--sdk <dir>]
-#                          <package archive> <work dir>
+#                          [--sdk-release <dir>] <package archive> <work dir>
 #
 # 1. Unpacks the archive into <work dir>/package.
 # 2. Fails if the system has libvulkan.so.1 or libGL.so.1 (ldconfig -p, and
@@ -28,29 +28,35 @@
 #    headers and the package's lib/ with the system's C++ compiler, runs them
 #    (render.cpp renders 16x16 through the public API on the CPU fallback),
 #    then checks again that no Vulkan loader or libGL is installed.
+# 8. With --sdk-release <dir> (tests/sdk_release, beside tests/sdk_package):
+#    its run_release_test.cmake on the unpacked package (-DPACKAGE_DIR): a
+#    project that finds the package's CMake package alone, links Prism::prism
+#    and renders on the CPU, and the missing component's message.
 #
 # The logs of each step stay in <work dir>/logs.
 set -euo pipefail
 
-usdview=0 compare=prism_compare_images sdk=""
+usdview=0 compare=prism_compare_images sdk="" sdk_release=""
 while [ $# -gt 0 ]; do
     case $1 in
         --usdview) usdview=1; shift ;;
         --compare) compare=$2; shift 2 ;;
         --sdk) sdk=$2; shift 2 ;;
+        --sdk-release) sdk_release=$2; shift 2 ;;
         -*) echo "unknown option $1" >&2; exit 2 ;;
         *) break ;;
     esac
 done
 if [ $# -ne 2 ]; then
-    echo "usage: $0 [--usdview] [--compare <prism_compare_images>] [--sdk <dir>] <package archive> <work dir>" >&2
+    echo "usage: $0 [--usdview] [--compare <prism_compare_images>] [--sdk <dir>] [--sdk-release <dir>]" \
+         "<package archive> <work dir>" >&2
     exit 2
 fi
 archive=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 mkdir -p "$2"
 work=$(cd "$2" && pwd)
 logs=$work/logs
-rm -rf "$work/package" "$work/renders" "$work/sdk" "$logs"
+rm -rf "$work/package" "$work/renders" "$work/sdk" "$work/sdk-release" "$logs"
 mkdir -p "$work/package" "$work/renders" "$work/cache" "$work/home" "$logs"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -192,5 +198,20 @@ if [ -n "$sdk" ]; then
         { cat "$logs/sdk_render.log" >&2; fail "the public API render did not fall back to the CPU with the reason"; }
     pass "public API ($("$compiler" --version | head -n 1)): $(grep '^rendered' "$logs/sdk_render.log")"
     check_no_gpu_libraries "after the compiler and the programs"
+fi
+
+# 8. The package's CMake package: a project that finds it alone and renders
+#    on the CPU. The program finds libprism through its run path, without the
+#    launchers' environment. Unix Makefiles: the image has no Ninja.
+if [ -n "$sdk_release" ]; then
+    sdk_release=$(cd "$sdk_release" && pwd)
+    [ -f "$sdk_release/run_release_test.cmake" ] || fail "$sdk_release has no run_release_test.cmake"
+    ( export PRISM_CACHE_DIR="$work/cache" XDG_CACHE_HOME="$work/cache" HOME="$work/home"
+      cmake -DPACKAGE_DIR="$package" -DCONFIG=RelWithDebInfo -DSOURCE="$sdk_release" -DWORK="$work/sdk-release" \
+          -DGENERATOR="Unix Makefiles" -P "$sdk_release/run_release_test.cmake" ) > "$logs/sdk_release.log" 2>&1 ||
+        { tail -n 40 "$logs/sdk_release.log" >&2; fail "the program built with find_package(Prism) failed"; }
+    grep -q "sdk release: ok" "$logs/sdk_release.log" ||
+        { tail -n 40 "$logs/sdk_release.log" >&2; fail "sdk_release.log does not end with its ok line"; }
+    pass "find_package(Prism) on the package: $(grep '^centre' "$logs/sdk_release.log")"
 fi
 echo "package test passed: $(basename "$archive")"
