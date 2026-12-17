@@ -5,6 +5,9 @@
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env_setup.sh"
 # usdview's Hydra Settings dialog has no scroll bar: list the everyday settings there.
 export PRISM_HYDRA_SETTINGS="${PRISM_HYDRA_SETTINGS:-basic}"
+# usdview's own selection highlight needs PrismRT's tasks (docs/hydra_settings.md): the
+# stock task cannot highlight a single instance.
+export PRISM_HYDRA_NATIVE_TASKS="${PRISM_HYDRA_NATIVE_TASKS:-1}"
 # prismUsdview keeps usdview's saved colour correction and default dome light
 # unless these name a start-up state: this launcher starts in openColorIO with
 # the default dome light on. "saved" keeps usdview's own state.

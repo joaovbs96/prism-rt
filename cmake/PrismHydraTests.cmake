@@ -443,6 +443,12 @@ endforeach()
 add_test(NAME prism_hydra_host_scene_index_tasks
     COMMAND prism_hydra_host_contract_test scene-index-tasks "${_prism_host_scene}")
 set_tests_properties(prism_hydra_host_scene_index_tasks PROPERTIES ENVIRONMENT "${_prism_host_env}")
+# With the usdview launchers' PRISM_HYDRA_NATIVE_TASKS=1, Prism's tasks run
+# from the start.
+add_test(NAME prism_hydra_host_scene_index_tasks_launcher
+    COMMAND prism_hydra_host_contract_test scene-index-tasks "${_prism_host_scene}" launcher)
+set_tests_properties(prism_hydra_host_scene_index_tasks_launcher PROPERTIES ENVIRONMENT
+    "${_prism_host_env};PRISM_HYDRA_NATIVE_TASKS=1")
 # Hydra's stock pick and selection tasks on the delegate's id AOVs, in a
 # classic host and on the scene-index path, prism:hydra:nativeTasks off and on.
 foreach(_host classic scene-index)

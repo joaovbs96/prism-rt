@@ -63,6 +63,7 @@ Set these before you start usdview. usdview saves its colour correction mode and
 | --- | --- | --- |
 | `PRISM_DEVICE` | `auto` | `auto`, `cpu`, `vulkan` or `metal` |
 | `PRISM_HYDRA_SETTINGS` | `all` (`basic` in the usdview launchers) | The settings the delegate lists to Hydra hosts: `all` lists every setting, `basic` only the everyday ones. Case is ignored; another value is warned about once and means `all`. Every setting works by its key either way, and `prism:device:settingDescriptors` always lists them all |
+| `PRISM_HYDRA_NATIVE_TASKS` | `0` (`1` in the usdview launchers) | `1` runs PrismRT's own presentation, pick and selection tasks in place of the host's stock Hydra tasks, `0` keeps the host's. The default of `prism:hydra:nativeTasks`: a host's own setting takes precedence |
 | `PRISM_USDVIEW_DEFAULT_DOME_LIGHT` | `on` in the usdview launchers, else unset | `on` or `off` starts with the default dome on or off. Unset or `saved` keeps the last setting of usdview |
 | `PRISM_USDVIEW_COLOR_CORRECTION` | `openColorIO` in the usdview launchers, else unset | Colour correction mode at start: `openColorIO` (`sRGB` when `OCIO` is not set), `sRGB` or `disabled`. Unset or `saved` keeps the last mode of usdview |
 | `PRISM_USDVIEW_OCIO_VIEW` | `Un-tone-mapped` when `OCIO` is not set, else the config's default view | OpenColorIO view. `default` selects the default view of the config |
@@ -222,7 +223,7 @@ A host that saves images once the render converges should first check the `rende
 
 Hosts other than usdview get whole-prim selection highlights for instances, unless they supply complete selection data.
 
-With denoising on (the default), the `color` AOV that a host reads is the denoised colour, and the statistic `denoisedSamples` says how many passes it stands for ([Denoising](denoising.md#in-a-viewport)). `prism:hydra:nativeTasks` chooses between PrismRT's own tasks for the viewport image, picking and selection, and the host's stock Hydra tasks ([Render settings](hydra_settings.md#hydra-prismhydra)).
+With denoising on (the default), the `color` AOV that a host reads is the denoised colour, and the statistic `denoisedSamples` says how many passes it stands for ([Denoising](denoising.md#in-a-viewport)). `prism:hydra:nativeTasks` chooses between PrismRT's own tasks for the viewport image, picking and selection, and the host's stock Hydra tasks. A host keeps its stock tasks by default; the usdview launchers turn PrismRT's tasks on (`PRISM_HYDRA_NATIVE_TASKS=1`) because OpenUSD's stock selection highlight cannot show single instances: `HdxSelectionTracker` encodes an instance selection with the code 4 and `HdxColorizeSelectionTask` decodes it as 3 ([Render settings](hydra_settings.md#hydra-prismhydra)).
 
 ## Known limitations
 
