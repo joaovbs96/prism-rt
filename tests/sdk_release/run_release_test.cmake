@@ -81,13 +81,20 @@ if(NOT _executable)
 endif()
 list(GET _executable 0 _executable)
 # Windows finds the DLLs on PATH (the package's bin). Linux resolves them through the run
-# paths; on macOS the programs run after the package's bin/prism_env.sh.
+# paths; on macOS the programs run in the environment of the package's launchers (its env_setup.sh:
+# the MDL SDK and MaterialX libraries of the package) or, without a package, of the build's install
+# (its bin/prism_env.sh, through which alone its libprism finds its dependencies).
 if(WIN32)
     set(ENV{PATH} "${_package}/bin;$ENV{PATH}")
 endif()
 set(_run "${_executable}")
-if(CMAKE_HOST_APPLE AND PACKAGE_DIR)
-    set(_run /bin/bash -c ". \"$1/bin/prism_env.sh\" && exec \"$2\"" _ "${_package}" "${_executable}")
+if(CMAKE_HOST_APPLE)
+    if(PACKAGE_DIR)
+        set(_environment "${_package}/env_setup.sh")
+    else()
+        set(_environment "${WORK}/full/bin/prism_env.sh")
+    endif()
+    set(_run /bin/bash -c ". \"$1\" && exec \"$2\"" _ "${_environment}" "${_executable}")
 endif()
 execute_process(COMMAND ${_run} RESULT_VARIABLE _result)
 if(NOT _result EQUAL 0)
