@@ -1,6 +1,7 @@
 #include "task_delegate.h"
 #include "backdrop_scene_index.h"
 
+#include "index_rprims.h"
 #include "render_buffer.h"
 #include "render_pass.h"
 #include "scene_filters.h"
@@ -76,6 +77,7 @@ PrismTaskDelegate::PrismTaskDelegate()
       _drive(std::make_shared<prism::hydra::RenderDrive>()),
       _taskContext(std::make_shared<prism::hydra::TaskContext>()),
       _selectionSettings(_taskContext->selectionSettings),
+      _rprimIds(std::make_shared<PrismRprimIds>()),
       _resources(std::make_shared<PrismResourceRegistry>())
 {
     static_cast<PrismResourceRegistry &>(*_resources).SetReload([this](std::string const &path) {
@@ -164,7 +166,7 @@ void PrismTaskDelegate::Update()
 }
 
 const TfTokenVector &PrismTaskDelegate::GetSupportedRprimTypes() const
-{ static const TfTokenVector v; return v; }
+{ return PrismRprimIds::SupportedTypes(); }
 const TfTokenVector &PrismTaskDelegate::GetSupportedSprimTypes() const
 { static const TfTokenVector v{HdPrimTypeTokens->camera}; return v; }
 const TfTokenVector &PrismTaskDelegate::GetSupportedBprimTypes() const
@@ -174,7 +176,7 @@ HdResourceRegistrySharedPtr PrismTaskDelegate::GetResourceRegistry() const
 
 HdRenderPassSharedPtr PrismTaskDelegate::CreateRenderPass(
     HdRenderIndex *index, HdRprimCollection const &collection)
-{ return std::make_shared<PrismRenderPass>(index, collection, _bridge, _thread); }
+{ return std::make_shared<PrismRenderPass>(index, collection, _bridge, _thread, _rprimIds); }
 // The bridge reads instancers from the scene index, but a host's own render
 // index (HdRenderIndex::New) inserts every instancer it is given and later
 // marks it dirty: without an instancer to track, its change tracker reports a
@@ -183,8 +185,15 @@ HdRenderPassSharedPtr PrismTaskDelegate::CreateRenderPass(
 HdInstancer *PrismTaskDelegate::CreateInstancer(HdSceneDelegate *delegate, SdfPath const &id)
 { return new HdInstancer(delegate, id); }
 void PrismTaskDelegate::DestroyInstancer(HdInstancer *p) { delete p; }
-HdRprim *PrismTaskDelegate::CreateRprim(TfToken const &, SdfPath const &)
-{ return nullptr; }
+// Rprims without data (index_rprims.h): the render pass renders from the
+// scene index, and Hydra's pick and selection tasks resolve and encode the
+// render index's prim ids through them.
+HdRprim *PrismTaskDelegate::CreateRprim(TfToken const &type, SdfPath const &id)
+{
+    auto const &types = PrismRprimIds::SupportedTypes();
+    if (std::find(types.begin(), types.end(), type) == types.end()) return nullptr;
+    return new PrismIndexRprim(id, _rprimIds);
+}
 void PrismTaskDelegate::DestroyRprim(HdRprim *p) { delete p; }
 HdSprim *PrismTaskDelegate::CreateSprim(TfToken const &type, SdfPath const &id)
 { return type == HdPrimTypeTokens->camera ? new HdCamera(id) : nullptr; }

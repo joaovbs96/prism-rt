@@ -35,6 +35,8 @@
 //                                 or by a delegate without a renderer name
 //   scene-index-filters SCENE CAMERA  the scene-index path with and without the host
 //                                 applying the renderer's plugins: once, same image
+//   pick-selection SCENE HOST     Hydra's stock pick and selection tasks on PrismRT's id
+//                                 AOVs (HOST classic or scene-index), nativeTasks off and on
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -66,6 +68,13 @@
 #include <pxr/imaging/hd/rendererPlugin.h>
 #include <pxr/imaging/hd/rendererPluginHandle.h>
 #include <pxr/imaging/hdx/pickTask.h>
+#include <pxr/imaging/hdx/selectionTracker.h>
+#include <pxr/imaging/hd/selection.h>
+#include <pxr/imaging/hd/retainedSceneIndex.h>
+#include <pxr/imaging/hd/legacyTaskSchema.h>
+#include <pxr/imaging/hd/legacyTaskFactory.h>
+#include <pxr/imaging/hd/task.h>
+#include <pxr/usdImaging/usdImaging/selectionSceneIndex.h>
 #include <pxr/imaging/hdx/taskControllerSceneIndex.h>
 #include <pxr/imaging/hdx/tokens.h>
 #include <pxr/usd/usdGeom/camera.h>
@@ -2163,12 +2172,454 @@ void SceneIndexTasks(std::string const &scene)
             Require(hit == SdfPath("/World/Triangle"), "nativeTasks on: the pick missed the triangle");
         } else {
             Require(hostRuns > 0 && nativeRuns == 0, "nativeTasks off: Prism's pick task ran");
-            // The stock task resolves render-index prim ids; this render index
-            // holds no rprims, so it finds nothing (docs/hydra_settings.md).
-            Require(hit.IsEmpty(), "nativeTasks off: the stock pick task resolved a prim");
+            // The stock task resolves render-index prim ids through the
+            // delegate's rprims.
+            Require(hit == SdfPath("/World/Triangle"), "nativeTasks off: the stock pick missed the triangle");
         }
     }
     renderer = nullptr;
+}
+
+// Captures the render index of a renderer whose index the host does not own
+// (HdRendererPlugin::CreateRenderer): a task of the host's scene, as hosts add
+// their own, that records the index it is prepared with.
+HdRenderIndex *g_probedIndex = nullptr;
+class IndexProbeTask final : public HdTask {
+public:
+    IndexProbeTask(HdSceneDelegate *, SdfPath const &id) : HdTask(id) {}
+    void Sync(HdSceneDelegate *, HdTaskContext *, HdDirtyBits *dirty) override
+    { *dirty = HdChangeTracker::Clean; }
+    void Prepare(HdTaskContext *, HdRenderIndex *index) override { g_probedIndex = index; }
+    void Execute(HdTaskContext *) override {}
+};
+
+// One of the scene's objects, where a viewport click would pick it.
+struct PickTarget {
+    GfVec3d world;
+    SdfPath fullPath;        // HdxPrimOriginInfo::GetFullPath of the hit
+    SdfPath instancer;       // point instances: the instancer (outermost context)
+    int instanceId = -1;     // point instances: the authored index, else -1
+};
+
+// The highlight HdxColorizeSelectionTask computes on the CPU
+// (_ColorizeSelection, selection mode): its selection offsets, as
+// HdxSelectionTracker::GetSelectionOffsetBuffer encodes them from the render
+// index's rprims, against the primId, instanceId and elementId AOVs the host
+// maps. Only the GPU blend of the stock task is left out (no Hgi here).
+// `instanceType` is the subprim type the decoder takes for instances: the
+// stock task (OpenUSD 26.08 to 26.11) reads 3, the tracker writes 4, so the
+// stock task never highlights single instances; 4 decodes what the tracker
+// encodes.
+constexpr int kStockColorizeInstanceType = 3;
+constexpr int kTrackerInstanceType = 4;
+std::vector<char> StockHighlight(std::vector<int> const &offsets, std::vector<int> const &prim,
+                                 std::vector<int> const &instance, std::vector<int> const &element,
+                                 int instanceType)
+{
+    std::vector<char> result(prim.size(), 0);
+    if (offsets.empty()) return result;
+    for (size_t i = 0; i < prim.size(); ++i) {
+        const int primId = prim[i];
+        const int instanceId = instance.empty() ? -1 : instance[i];
+        const int elementId = element.empty() ? -1 : element[i];
+        if (primId == -1) continue;
+        const int mode = 0;
+        if (offsets[0] <= mode) continue;
+        const int modeOffset = offsets[mode + 1];
+        if (modeOffset == 0) continue;
+        const int smin = offsets[modeOffset], smax = offsets[modeOffset + 1];
+        if (primId < smin || primId >= smax) continue;
+        int offset = modeOffset + 2 + primId - smin;
+        int selectionData = offsets[offset];
+        bool sel = bool(selectionData & 0x1);
+        int nextOffset = selectionData >> 1;
+        if (nextOffset != 0 && !sel) {
+            int subprimType = offsets[nextOffset];
+            if (subprimType == instanceType) {
+                const int imin = offsets[nextOffset + 1], imax = offsets[nextOffset + 2];
+                if (instanceId >= imin && instanceId < imax) {
+                    offset = nextOffset + 3 + instanceId - imin;
+                    selectionData = offsets[offset];
+                    sel = sel || bool(selectionData & 0x1);
+                    nextOffset = selectionData >> 1;
+                }
+            }
+            subprimType = offsets[nextOffset];
+            if (subprimType == 0 /* ELEMENT */) {
+                const int emin = offsets[nextOffset + 1], emax = offsets[nextOffset + 2];
+                if (elementId >= emin && elementId < emax) {
+                    offset = nextOffset + 3 + elementId - emin;
+                    selectionData = offsets[offset];
+                    sel = sel || bool(selectionData & 0x1);
+                }
+            }
+        }
+        result[i] = sel;
+    }
+    return result;
+}
+
+std::vector<int> MapInts(HdRenderBuffer *buffer, char const *name)
+{
+    Require(buffer, std::string("No ") + name + " AOV");
+    Require(buffer->GetFormat() == HdFormatInt32, std::string(name) + " AOV is not Int32");
+    buffer->Resolve();
+    const size_t count = size_t(buffer->GetWidth()) * buffer->GetHeight();
+    std::vector<int> result;
+    if (auto const *data = static_cast<int const *>(buffer->Map())) result.assign(data, data + count);
+    buffer->Unmap();
+    Require(result.size() == count, std::string(name) + " AOV has no pixels");
+    return result;
+}
+
+// pick-selection SCENE HOST: Hydra's stock pick task (HdxPickFromRenderBufferTask)
+// and the stock selection encoding (HdxSelectionTracker, HdxColorizeSelectionTask's
+// highlight) on PrismRT's id AOVs, in a classic host (HdRenderIndex::New +
+// HdxTaskController) or on the scene-index path (HdRendererPlugin::CreateRenderer +
+// HdxTaskControllerSceneIndex, as UsdImagingGLEngine), with
+// prism:hydra:nativeTasks off and on. Picks at the pixels of a mesh, of nested
+// native instances and of point instances resolve to their USD paths and
+// instances; selecting a mesh, a native instance, a nested instance proxy, a
+// point instancer and one point instance highlights exactly their pixels, as
+// the tracker encodes them; the stock task as shipped highlights the whole
+// prims among them (see kStockColorizeInstanceType).
+void PickSelection(std::string const &scene, std::string const &hostKind)
+{
+    const bool classic = hostKind == "classic";
+    Require(classic || hostKind == "scene-index", "pick-selection SCENE classic|scene-index");
+    auto stage = Open(scene);
+    const int size = 128;
+    const SdfPath cameraPath("/World/Camera");
+    UsdImagingCreateSceneIndicesInfo info;
+    auto scenes = UsdImagingCreateSceneIndices(info);
+
+    // The host, either way: settings, the task paths it runs, its AOVs.
+    std::function<void(char const *, VtValue const &)> set;
+    std::function<VtValue(char const *)> get;
+    std::function<VtDictionary()> stats;
+    std::function<void()> renderOnce;
+    std::function<bool()> converged;
+    std::function<HdxPickHitVector(HdxPickTaskContextParams)> pick;
+    std::function<HdRenderBuffer *(TfToken const &)> buffer;
+    std::function<HdRenderIndex *()> index;
+
+    // Classic host.
+    HdPluginRenderDelegateUniqueHandle delegate;
+    std::unique_ptr<HdRenderIndex> ownIndex;
+    std::unique_ptr<HdxTaskController> controller;
+    HdEngine engine;
+    // Scene-index path.
+    HdPluginRendererUniqueHandle renderer;
+    HdLegacyRenderControlInterface *control = nullptr;
+    HdxTaskControllerSceneIndexRefPtr tasks;
+    SdfPathVector renderPaths, pickPaths;
+    const SdfPath probePath("/HostProbe/index");
+
+    if (classic) {
+        delegate = HdRendererPluginRegistry::GetInstance().CreateRenderDelegate(TfToken("HdPrismRendererPlugin"));
+        Require(bool(delegate), "HdPrismRendererPlugin did not load (PXR_PLUGINPATH_NAME?)");
+        ownIndex.reset(HdRenderIndex::New(delegate.Get(), {}));
+        ownIndex->InsertSceneIndex(scenes.finalSceneIndex, SdfPath::AbsoluteRootPath());
+        set = [&](char const *key, VtValue const &value) { delegate->SetRenderSetting(TfToken(key), value); };
+        get = [&](char const *key) { return delegate->GetRenderSetting(TfToken(key)); };
+        stats = [&] { return delegate->GetRenderStats(); };
+    } else {
+        HdxTaskControllerSceneIndex::Parameters parameters{
+            SdfPath("/HostTasks"),
+            [&control](TfToken const &name) { return control ? control->GetDefaultAovDescriptor(name) : HdAovDescriptor(); },
+            /*isForStorm=*/false, /*gpuEnabled=*/true};
+        tasks = HdxTaskControllerSceneIndex::New(parameters);
+        auto probe = HdRetainedSceneIndex::New();
+        probe->AddPrims({{probePath, HdPrimTypeTokens->task, HdRetainedContainerDataSource::New(
+            HdLegacyTaskSchema::GetSchemaToken(), HdLegacyTaskSchema::Builder()
+                .SetFactory(HdRetainedTypedSampledDataSource<HdLegacyTaskFactorySharedPtr>::New(
+                    HdMakeLegacyTaskFactory<IndexProbeTask>()))
+                .Build())}});
+        auto merged = HdMergingSceneIndex::New();
+        merged->AddInputScene(scenes.finalSceneIndex, SdfPath::AbsoluteRootPath());
+        merged->AddInputScene(tasks, SdfPath::AbsoluteRootPath());
+        merged->AddInputScene(probe, SdfPath::AbsoluteRootPath());
+        HdRendererPluginHandle plugin =
+            HdRendererPluginRegistry::GetInstance().GetOrCreateRendererPlugin(TfToken("HdPrismRendererPlugin"));
+        Require(bool(plugin), "HdPrismRendererPlugin did not load (PXR_PLUGINPATH_NAME?)");
+        renderer = plugin->CreateRenderer(merged, HdRendererCreateArgsSchema(
+            HdRendererCreateArgsSchema::Builder()
+                .SetGpuEnabled(HdRetainedTypedSampledDataSource<bool>::New(false)).Build()));
+        Require(bool(renderer), "CreateRenderer failed");
+        control = renderer->GetLegacyRenderControl();
+        Require(control, "The renderer has no legacy render control");
+        set = [&](char const *key, VtValue const &value) { control->SetRenderSetting(TfToken(key), value); };
+        get = [&](char const *key) { return control->GetRenderSetting(TfToken(key)); };
+        stats = [&] { return control->GetRenderStats(); };
+    }
+    set("prism:device:type", VtValue(std::string("cpu")));
+    set("prism:sampling:samples", VtValue(2));
+    set("prism:sampling:seed", VtValue(0));
+    set("prism:sampling:adaptiveThreshold", VtValue(0.0f));
+    set("prism:denoise:enabled", VtValue(false));
+    set("domeLightCameraVisibility", VtValue(false));
+    scenes.stageSceneIndex->SetStage(stage);
+    scenes.stageSceneIndex->SetTime(UsdTimeCode::Default());
+
+    if (classic) {
+        controller = std::make_unique<HdxTaskController>(ownIndex.get(), SdfPath("/HostTasks"), /*gpuEnabled=*/true);
+        controller->SetRenderOutputs({HdAovTokens->color});
+        controller->SetRenderTags({HdRenderTagTokens->geometry, HdRenderTagTokens->render});
+        controller->SetRenderBufferSize(GfVec2i(size, size));
+        controller->SetRenderViewport(GfVec4d(0, 0, size, size));
+        controller->SetCameraPath(cameraPath);
+        controller->SetEnablePresentation(false);
+        renderOnce = [&] {
+            scenes.stageSceneIndex->ApplyPendingUpdates();
+            // The render task only: the controller's AOV input, selection
+            // and presentation tasks upload to the GPU.
+            HdTaskSharedPtrVector run;
+            for (auto const &task : controller->GetRenderingTasks())
+                if (std::dynamic_pointer_cast<HdxRenderTask>(task)) run.push_back(task);
+            engine.Execute(ownIndex.get(), &run);
+        };
+        converged = [&] {
+            bool any = false, done = true;
+            for (auto const &task : controller->GetRenderingTasks())
+                if (auto render = std::dynamic_pointer_cast<HdxRenderTask>(task)) {
+                    any = true;
+                    done = done && render->IsConverged();
+                }
+            return any && done;
+        };
+        pick = [&](HdxPickTaskContextParams params) {
+            HdxPickHitVector hits;
+            params.outHits = &hits;
+            engine.SetTaskContextData(HdxPickTokens->pickParams, VtValue(params));
+            auto run = controller->GetPickingTasks();
+            engine.Execute(ownIndex.get(), &run);
+            return hits;
+        };
+        buffer = [&](TfToken const &aov) { return controller->GetRenderOutput(aov); };
+        index = [&] { return ownIndex.get(); };
+    } else {
+        tasks->SetRenderBufferSize(GfVec2i(size, size));
+        // The controller made its default outputs when the renderer, whose AOV
+        // descriptors it needs, did not exist yet: set them again.
+        tasks->SetRenderOutputs({});
+        tasks->SetRenderOutputs({HdAovTokens->color});
+        tasks->SetRenderViewport(GfVec4d(0, 0, size, size));
+        tasks->SetCameraPath(cameraPath);
+        tasks->SetEnablePresentation(false);
+        for (SdfPath const &path : tasks->GetRenderingTaskPaths()) {
+            const std::string name = path.GetName();
+            if (name.find("aovInput") == std::string::npos && name.find("colorize") == std::string::npos &&
+                name.find("colorCorrection") == std::string::npos && name.find("present") == std::string::npos &&
+                name.find("visualize") == std::string::npos && name.find("boundingBox") == std::string::npos)
+                renderPaths.push_back(path);
+        }
+        pickPaths = tasks->GetPickingTaskPaths();
+        Require(!renderPaths.empty() && !pickPaths.empty(), "The task controller has no render or pick tasks");
+        renderOnce = [&] {
+            scenes.stageSceneIndex->ApplyPendingUpdates();
+            control->Execute(renderPaths);
+        };
+        converged = [&] { return control->AreTasksConverged(renderPaths); };
+        pick = [&](HdxPickTaskContextParams params) {
+            HdxPickHitVector hits;
+            params.outHits = &hits;
+            control->SetTaskContextData(HdxPickTokens->pickParams, VtValue(params));
+            control->Execute(pickPaths);
+            return hits;
+        };
+        buffer = [&](TfToken const &aov) { return control->GetRenderBuffer(tasks->GetRenderBufferPath(aov)); };
+        index = [&] {
+            g_probedIndex = nullptr;
+            control->Execute({probePath});
+            Require(g_probedIndex, "The probe task did not run");
+            return g_probedIndex;
+        };
+    }
+    auto renderToConvergence = [&] {
+        const auto deadline = Clock::now() + std::chrono::seconds(120);
+        do {
+            renderOnce();
+            Require(Clock::now() < deadline, "The render did not converge in time");
+            if (!converged()) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } while (!converged());
+    };
+
+    const GfFrustum frustum = UsdGeomCamera(stage->GetPrimAtPath(cameraPath))
+        .GetCamera(UsdTimeCode::Default()).GetFrustum();
+    const GfMatrix4d worldToNdc = frustum.ComputeViewMatrix() * frustum.ComputeProjectionMatrix();
+    // A click at the pixel that shows `world`: the camera frustum narrowed to
+    // that pixel, as a viewport's pick does.
+    auto pickAt = [&](GfVec3d const &world) {
+        const GfVec3d ndc = worldToNdc.Transform(world);
+        const GfFrustum pixel = frustum.ComputeNarrowedFrustum(
+            GfVec2d(ndc[0], ndc[1]), GfVec2d(1.0 / size, 1.0 / size));
+        HdxPickTaskContextParams params;
+        params.resolution = GfVec2i(3, 3);
+        params.pickTarget = HdxPickTokens->pickPrimsAndInstances;
+        params.resolveMode = HdxPickTokens->resolveNearestToCamera;
+        params.viewMatrix = pixel.ComputeViewMatrix();
+        params.projectionMatrix = pixel.ComputeProjectionMatrix();
+        params.collection = HdRprimCollection(HdTokens->geometry, HdReprSelector(HdReprTokens->smoothHull));
+        return pick(params);
+    };
+    const std::vector<PickTarget> targets{
+        {GfVec3d(-3.0, 2.5, 0), SdfPath("/World/Plate"), SdfPath(), -1},
+        {GfVec3d(-2.1, -2.2, 0), SdfPath("/World/Group/Outer_0/Inner_0/Quad"), SdfPath(), -1},
+        {GfVec3d(-0.9, -2.2, 0), SdfPath("/World/Group/Outer_0/Inner_1/Quad"), SdfPath(), -1},
+        {GfVec3d(0.9, -2.2, 0), SdfPath("/World/Group/Outer_1/Inner_0/Quad"), SdfPath(), -1},
+        {GfVec3d(2.1, -2.2, 0), SdfPath("/World/Group/Outer_1/Inner_1/Quad"), SdfPath(), -1},
+        {GfVec3d(-0.6, 2.5, 0), SdfPath("/World/Cards/Prototypes/Card"), SdfPath("/World/Cards"), 0},
+        {GfVec3d(1.8, 2.5, 0), SdfPath("/World/Cards/Prototypes/Card"), SdfPath("/World/Cards"), 2},
+        {GfVec3d(3.0, 2.5, 0), SdfPath("/World/Cards/Prototypes/Card"), SdfPath("/World/Cards"), 3},
+    };
+    auto stat = [&](char const *name) { return StatInt(stats(), name); };
+
+    std::map<bool, std::vector<std::tuple<SdfPath, int, SdfPath>>> picked;
+    for (bool native : {false, true}) {
+        set("prism:hydra:nativeTasks", VtValue(native));
+        const VtValue read = get("prism:hydra:nativeTasks");
+        Require(read.IsHolding<bool>() && read.UncheckedGet<bool>() == native,
+                "prism:hydra:nativeTasks does not read back");
+        renderToConvergence();
+        const std::string label = hostKind + ", nativeTasks " + (native ? "on" : "off");
+
+        // Picks.
+        SdfPath cardRprim;
+        for (PickTarget const &target : targets) {
+            const int64_t nativeBefore = stat("nativeTaskRuns"), hostBefore = stat("hostTaskRuns");
+            const HdxPickHitVector hits = pickAt(target.world);
+            const int64_t nativeRuns = stat("nativeTaskRuns") - nativeBefore;
+            const int64_t hostRuns = stat("hostTaskRuns") - hostBefore;
+            if (classic) Require(nativeRuns == 0 && hostRuns == 0, label + ": the classic host ran a switched task");
+            else if (native) Require(nativeRuns > 0 && hostRuns == 0, label + ": the stock pick task ran");
+            else Require(hostRuns > 0 && nativeRuns == 0, label + ": PrismRT's pick task ran");
+            Require(hits.size() == 1, label + ": " + std::to_string(hits.size()) + " hits at " +
+                    target.fullPath.GetString());
+            HdxPickHit const &hit = hits.front();
+            const HdxPrimOriginInfo origin = HdxPrimOriginInfo::FromPickHit(scenes.finalSceneIndex, hit);
+            const SdfPath full = origin.GetFullPath();
+            const HdInstancerContext context = origin.ComputeInstancerContext();
+            const SdfPath instancer = context.empty() ? SdfPath() : context.front().first;
+            const int instanceId = context.empty() ? -1 : context.front().second;
+            std::cout << "pick-selection: " << label << ": " << target.fullPath << " -> " << full
+                      << " (rprim " << hit.objectId << ", instancer " << hit.instancerId
+                      << ", instanceIndex " << hit.instanceIndex << ", context "
+                      << (instancer.IsEmpty() ? std::string("none") : instancer.GetString() + "[" +
+                          std::to_string(instanceId) + "]") << ")\n";
+            Require(full == target.fullPath, label + ": picked " + full.GetString() + " for " +
+                    target.fullPath.GetString());
+            // Native instances: the full path names the instance chain.
+            if (target.instanceId >= 0 || target.fullPath == SdfPath("/World/Plate"))
+                Require(instancer == target.instancer, label + ": instancer context " + instancer.GetString() +
+                        " for " + target.fullPath.GetString());
+            if (target.instanceId >= 0)
+                Require(instanceId == target.instanceId, label + ": instance " + std::to_string(instanceId) +
+                        " for " + target.fullPath.GetString() + " instance " + std::to_string(target.instanceId));
+            if (target.fullPath == SdfPath("/World/Cards/Prototypes/Card") && target.instanceId == 2)
+                cardRprim = hit.objectId;
+            picked[native].emplace_back(hit.objectId, hit.instanceIndex, hit.instancerId);
+        }
+
+        // Selection: the stock tracker's encoding against the mapped id AOVs.
+        HdRenderIndex *renderIndex = index();
+        const auto prim = MapInts(buffer(HdAovTokens->primId), "primId");
+        const auto instance = MapInts(buffer(HdAovTokens->instanceId), "instanceId");
+        const auto element = MapInts(buffer(HdAovTokens->elementId), "elementId");
+        // What each pixel shows, resolved as a host resolves a pick hit.
+        HdxPickHitVector pixelHits;
+        std::vector<size_t> pixelOf;
+        for (size_t i = 0; i < prim.size(); ++i) {
+            if (prim[i] < 0) continue;
+            HdxPickHit hit{};
+            hit.objectId = renderIndex->GetRprimPathFromPrimId(prim[i]);
+            Require(!hit.objectId.IsEmpty(), label + ": primId " + std::to_string(prim[i]) +
+                    " is not a render-index prim id");
+            renderIndex->GetSceneDelegateAndInstancerIds(hit.objectId, &hit.delegateId, &hit.instancerId);
+            hit.instanceIndex = instance[i];
+            pixelHits.push_back(hit);
+            pixelOf.push_back(i);
+        }
+        const auto origins = HdxPrimOriginInfo::FromPickHits(scenes.finalSceneIndex, pixelHits);
+        std::vector<SdfPath> shown(prim.size());
+        std::vector<HdInstancerContext> shownContext(prim.size());
+        for (size_t k = 0; k < origins.size(); ++k) {
+            shown[pixelOf[k]] = origins[k].GetFullPath();
+            shownContext[pixelOf[k]] = origins[k].ComputeInstancerContext();
+        }
+        struct Case {
+            std::string name;
+            std::function<void()> select;
+            std::function<bool(size_t)> expected;
+            // Selects whole rprims, which the stock task highlights as
+            // shipped; selections of instances need its instance decoding
+            // (kStockColorizeInstanceType).
+            bool wholePrims = false;
+        };
+        auto tracker = std::make_shared<HdxSelectionTracker>();
+        auto selectUsd = [&](SdfPath const &path) {
+            scenes.selectionSceneIndex->ClearSelection();
+            tracker->SetSelection(std::make_shared<HdSelection>());
+            scenes.selectionSceneIndex->AddSelection(path);
+        };
+        auto under = [&](SdfPath const &root) {
+            return [&shown, root](size_t i) { return !shown[i].IsEmpty() && shown[i].HasPrefix(root); };
+        };
+        std::vector<Case> cases{
+            {"mesh", [&] { selectUsd(SdfPath("/World/Plate")); }, under(SdfPath("/World/Plate")), true},
+            {"native instance", [&] { selectUsd(SdfPath("/World/Group/Outer_1")); },
+             under(SdfPath("/World/Group/Outer_1"))},
+            {"nested instance", [&] { selectUsd(SdfPath("/World/Group/Outer_0/Inner_1")); },
+             under(SdfPath("/World/Group/Outer_0/Inner_1"))},
+            {"point instancer", [&] { selectUsd(SdfPath("/World/Cards")); }, under(SdfPath("/World/Cards")), true},
+            // One point instance, as a host selects it through the tracker
+            // (HdSelection::AddInstance with Hydra's instance index).
+            {"point instance", [&] {
+                scenes.selectionSceneIndex->ClearSelection();
+                auto selection = std::make_shared<HdSelection>();
+                selection->AddInstance(HdSelection::HighlightModeSelect, cardRprim, VtIntArray{1});
+                tracker->SetSelection(selection);
+             }, [&](size_t i) {
+                return shown[i] == SdfPath("/World/Cards/Prototypes/Card") && shownContext[i].size() == 1 &&
+                       shownContext[i].front().second == 2;
+             }},
+        };
+        Require(!cardRprim.IsEmpty(), label + ": no rprim for the point instancer's cards");
+        for (Case const &c : cases) {
+            c.select();
+            tracker->UpdateSelection(renderIndex);
+            VtIntArray offsets;
+            const bool any = tracker->GetSelectionOffsetBuffer(renderIndex, true, false, &offsets);
+            const std::vector<int> encoded = any ? std::vector<int>(offsets.cbegin(), offsets.cend())
+                                                 : std::vector<int>{};
+            const auto highlight = StockHighlight(encoded, prim, instance, element, kTrackerInstanceType);
+            const auto shipped = StockHighlight(encoded, prim, instance, element, kStockColorizeInstanceType);
+            size_t expectedCount = 0, highlighted = 0, wrong = 0, shippedHighlighted = 0, shippedWrong = 0;
+            for (size_t i = 0; i < prim.size(); ++i) {
+                const bool expected = c.expected(i);
+                expectedCount += expected;
+                highlighted += highlight[i] != 0;
+                wrong += expected != (highlight[i] != 0);
+                shippedHighlighted += shipped[i] != 0;
+                shippedWrong += expected != (shipped[i] != 0);
+            }
+            std::cout << "pick-selection: " << label << ": select " << c.name << ": " << highlighted
+                      << " pixels highlighted, " << expectedCount << " expected, " << wrong
+                      << " wrong; the stock task as shipped highlights " << shippedHighlighted << " ("
+                      << shippedWrong << " wrong)\n";
+            Require(expectedCount > 20, label + ": select " + c.name + ": too few pixels show it");
+            Require(wrong == 0, label + ": select " + c.name + ": the highlight differs from the selection");
+            if (c.wholePrims)
+                Require(shippedWrong == 0, label + ": select " + c.name +
+                        ": the stock task's highlight differs from the selection");
+        }
+        scenes.selectionSceneIndex->ClearSelection();
+    }
+    // PrismRT's own pick task and the stock one agree.
+    Require(picked[false] == picked[true], hostKind + ": PrismRT's pick task and the stock one differ");
+    renderer = nullptr;
+    controller.reset();
+    ownIndex.reset();
+    delegate = HdPluginRenderDelegateUniqueHandle();
 }
 
 int main(int argc, char **argv){
@@ -2233,6 +2684,9 @@ int main(int argc, char **argv){
             TileProgress(argv[2]);
         } else if (mode == "scene-index-tasks") {
             SceneIndexTasks(argv[2]);
+        } else if (mode == "pick-selection") {
+            Require(argc >= 4, "pick-selection SCENE classic|scene-index");
+            PickSelection(argv[2], argv[3]);
         } else throw std::runtime_error("Unknown mode " + mode);
     } catch (std::exception const &error) {
         std::cerr << "FAILED: " << error.what() << '\n';

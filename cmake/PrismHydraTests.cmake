@@ -16,9 +16,9 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
         PrismRT::core usdImagingGL hd ${PXR_LIBRARIES} OpenImageIO::OpenImageIO)
     set_target_properties(prism_hydra_render PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
-    # The prim ids of native instances of distinct prototypes are the same in
-    # fresh processes, on the CPU (the stage numbers the prototypes in a
-    # different order on each load).
+    # Native instances of distinct prototypes cover the same pixels in fresh
+    # processes, on the CPU (the stage numbers the prototypes in a different
+    # order on each load, and with it the render index's prim ids).
     if(TARGET prism_compare_images)
         add_test(NAME prism_hydra_prim_id_fresh_process_test
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/prim_id_fresh_process.py"
@@ -443,6 +443,15 @@ endforeach()
 add_test(NAME prism_hydra_host_scene_index_tasks
     COMMAND prism_hydra_host_contract_test scene-index-tasks "${_prism_host_scene}")
 set_tests_properties(prism_hydra_host_scene_index_tasks PROPERTIES ENVIRONMENT "${_prism_host_env}")
+# Hydra's stock pick and selection tasks on the delegate's id AOVs, in a
+# classic host and on the scene-index path, prism:hydra:nativeTasks off and on.
+foreach(_host classic scene-index)
+    string(REPLACE "-" "_" _host_name "${_host}")
+    add_test(NAME prism_hydra_host_pick_selection_${_host_name}
+        COMMAND prism_hydra_host_contract_test pick-selection
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/pick_selection.usda" ${_host})
+    set_tests_properties(prism_hydra_host_pick_selection_${_host_name} PROPERTIES ENVIRONMENT "${_prism_host_env}")
+endforeach()
 # A host that maps the colour AOV during a pass sees the pass's finished tiles.
 add_test(NAME prism_hydra_host_tile_progress
     COMMAND prism_hydra_host_contract_test tile-progress "${_prism_host_scene}")
@@ -587,7 +596,8 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/selection_filter_test.cpp")
     add_executable(prism_hydra_selection_filter_test
         tests/hydra/selection_filter_test.cpp
-        src/hydra/transport_filter.cpp)
+        src/hydra/transport_filter.cpp
+        src/hydra/index_rprims.cpp)
     target_include_directories(prism_hydra_selection_filter_test PRIVATE ${PXR_INCLUDE_DIRS})
     target_link_libraries(prism_hydra_selection_filter_test PRIVATE
         PrismRT::core hd hdx ${PXR_LIBRARIES})
@@ -751,7 +761,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
 endif()
 
 add_executable(prism_hydra_render_buffer_test
-    tests/hydra/render_buffer_test.cpp src/hydra/render_buffer.cpp)
+    tests/hydra/render_buffer_test.cpp src/hydra/render_buffer.cpp
+    src/hydra/index_rprims.cpp)
 target_include_directories(prism_hydra_render_buffer_test PRIVATE ${PXR_INCLUDE_DIRS})
 target_link_libraries(prism_hydra_render_buffer_test PRIVATE PrismRT::core hd ${PXR_LIBRARIES})
 add_test(NAME prism_hydra_render_buffer_test COMMAND prism_hydra_render_buffer_test)

@@ -15,6 +15,7 @@ namespace prism::hydra { struct PublishedFrame; class RenderDrive; }
 
 PXR_NAMESPACE_OPEN_SCOPE
 class HdRenderThread;
+class PrismRprimIds;
 
 class PrismRenderBuffer final : public HdRenderBuffer
 {
@@ -118,6 +119,10 @@ public:
     // Only the viewport upload uses this composited copy. Map/Capture retain
     // the original premultiplied RGBA for rendered-image export.
     void SetPresentationClearColor(VtValue const &value);
+    // The primId AOV: Map hands out the render index's prim ids
+    // (index_rprims.h) in place of the renderer's own, which Capture keeps
+    // for PrismRT's tasks. Null: Map hands out the published ids.
+    void SetPrimIdTranslation(std::shared_ptr<PrismRprimIds> ids);
     ReadView CapturePresentation() const;
     void Publish(Frame frame = {});
     // smooth: bilinear magnification (color); otherwise each preview pixel
@@ -175,6 +180,10 @@ private:
     // Replicates one encoded clear pixel over the whole working image.
     void _FillWorking(VtValue const &clearValue);
     void _ClearRefinement();
+    // The pinned Int32 primId publication in the render index's numbering;
+    // cached per publication and translation table.
+    std::shared_ptr<const std::vector<uint8_t>> _TranslatedIds(
+        std::shared_ptr<const std::vector<uint8_t>> const &published) const;
     // First mapper: pins the publication (Map, Pin).
     void _PinPublished();
     // What Map hands out for the pinned publication (see Map).
@@ -232,6 +241,10 @@ private:
     mutable std::weak_ptr<const PresentationSnapshot> _materializedSnapshot;
     mutable std::shared_ptr<const std::vector<uint8_t>> _materializedPixels;
     mutable std::atomic<uint64_t> _presentationCopyBytes{0};
+    std::shared_ptr<PrismRprimIds> _primIds;
+    mutable std::weak_ptr<const std::vector<uint8_t>> _translatedSource;
+    mutable std::weak_ptr<const std::vector<int>> _translatedTable;
+    mutable std::shared_ptr<const std::vector<uint8_t>> _translatedPixels;
     HdRenderThread *_renderThread;
     std::shared_ptr<prism::hydra::RenderDrive> _drive;
 };

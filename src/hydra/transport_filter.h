@@ -4,7 +4,10 @@
 #include <cstdint>
 namespace prism::hydra { struct TaskContext; }
 PXR_NAMESPACE_OPEN_SCOPE
-// Only presentation/control data enters the private legacy task index.
+// The render index of the scene-index path (HdPrismRendererPlugin::_CreateRenderer)
+// gets the tasks, cameras and render buffers, and the scene's geometry and
+// instancers without their data, as rprims and instancers for Hydra's pick and
+// selection tasks. The delegate renders from the filter's input.
 class PrismTransportFilter final : public HdSingleInputFilteringSceneIndexBase {
 public:
     static TfRefPtr<PrismTransportFilter> New(HdSceneIndexBaseRefPtr const& input,

@@ -24,6 +24,7 @@ class RenderDrive;
 PXR_NAMESPACE_OPEN_SCOPE
 class HdRenderThread;
 class PrismTransportFilter;
+class PrismRprimIds;
 
 class PrismTaskDelegate final : public HdRenderDelegate,
                                 public HdSceneIndexObserver
@@ -106,6 +107,8 @@ private:
     std::shared_ptr<prism::hydra::TaskContext> _taskContext;
     std::shared_ptr<prism::hydra::SelectionSettings> _selectionSettings;
     PrismTransportFilter *_transport = nullptr;
+    // The delegate's rprims in the render index (index_rprims.h).
+    std::shared_ptr<PrismRprimIds> _rprimIds;
     HdResourceRegistrySharedPtr _resources;
     bool _authoredSettingsDirty = true;
     SdfPathVector _renderSettingsPaths;

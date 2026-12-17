@@ -55,7 +55,14 @@ public:
           context(std::move(context)), useNative(this->context->nativeTasks.load()) {}
     bool IsConverged() const override { return Active().IsConverged(); }
     void Prepare(HdTaskContext* ctx, HdRenderIndex* index) override {
-        useNative = context->nativeTasks.load();
+        const bool native = context->nativeTasks.load();
+        if (native != useNative && delegate) {
+            // The task taking over reads its parameters again: the selection
+            // outline settings apply to PrismRT's task only (transport_filter.cpp).
+            HdDirtyBits dirty = HdChangeTracker::DirtyParams;
+            (native ? this->native : host)->Sync(delegate, ctx, &dirty);
+        }
+        useNative = native;
         Active().Prepare(ctx, index);
     }
     void Execute(HdTaskContext* ctx) override {
@@ -68,7 +75,8 @@ public:
         return native->GetInitialDirtyBitsMask() | host->GetInitialDirtyBitsMask();
     }
 protected:
-    void _Sync(HdSceneDelegate* delegate, HdTaskContext* ctx, HdDirtyBits* dirty) override {
+    void _Sync(HdSceneDelegate* sceneDelegate, HdTaskContext* ctx, HdDirtyBits* dirty) override {
+        delegate = sceneDelegate;
         HdDirtyBits nativeDirty = *dirty, hostDirty = *dirty;
         native->Sync(delegate, ctx, &nativeDirty);
         host->Sync(delegate, ctx, &hostDirty);
@@ -78,6 +86,7 @@ private:
     HdTask& Active() const { return useNative ? *native : *host; }
     HdTaskSharedPtr native, host;
     std::shared_ptr<prism::hydra::TaskContext> context;
+    HdSceneDelegate* delegate = nullptr;
     bool useNative;
 };
 

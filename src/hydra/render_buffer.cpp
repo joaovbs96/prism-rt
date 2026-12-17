@@ -1,5 +1,7 @@
 #include "render_buffer.h"
 #include "render_drive.h"
+#include "index_rprims.h"
+#include "scene_bridge.h"
 
 #include "pxr/base/gf/half.h"
 #include "pxr/base/gf/vec3f.h"
@@ -131,6 +133,7 @@ std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_MappedView() con
 {
     std::shared_ptr<const std::vector<uint8_t>> published = _mappedPixels;
     if (!published || !_mappedFrame) return published;
+    if (_primIds && _mappedFormat == HdFormatInt32) return _TranslatedIds(published);
     // Hydra's colour AOV is the final colour: with the denoiser on, the
     // denoised image of this accumulation, as the viewport shows it.
     // Its pixels are immutable once set, like a publication.
@@ -147,6 +150,37 @@ std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_MappedView() con
         return _Materialize(_presentationSnapshot);
     // Whole-image display pixels (SetPresentationPixels) stay viewport-only.
     return published;
+}
+
+void PrismRenderBuffer::SetPrimIdTranslation(std::shared_ptr<PrismRprimIds> ids)
+{
+    std::lock_guard lock(_mutex);
+    if (ids == _primIds) return;
+    _primIds = std::move(ids);
+    _translatedPixels.reset();
+}
+
+std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_TranslatedIds(
+    std::shared_ptr<const std::vector<uint8_t>> const &published) const
+{
+    // A render index without the delegate's rprims has no ids to translate to.
+    if (!_mappedFrame->picking || _primIds->Empty()) return published;
+    const auto table = _primIds->Translation(_mappedFrame->picking);
+    if (!table) return published;
+    if (_translatedPixels && _translatedSource.lock() == published &&
+        _translatedTable.lock() == table) return _translatedPixels;
+    const size_t count = published->size() / sizeof(int32_t);
+    auto pixels = std::make_shared<std::vector<uint8_t>>(published->size());
+    const auto *source = reinterpret_cast<const int32_t *>(published->data());
+    auto *target = reinterpret_cast<int32_t *>(pixels->data());
+    tbb::parallel_for(size_t(0), count, [&](size_t i) {
+        const int32_t id = source[i];
+        target[i] = id >= 0 && size_t(id) < table->size() ? (*table)[id] : -1;
+    });
+    _translatedSource = published;
+    _translatedTable = table;
+    _translatedPixels = pixels;
+    return pixels;
 }
 
 std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_Materialize(
