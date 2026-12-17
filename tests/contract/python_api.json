@@ -3530,6 +3530,12 @@
    "readonly": false,
    "type": "int"
   },
+  "prismrt.ProgressiveOptions.preview_enabled": {
+   "default": true,
+   "kind": "property",
+   "readonly": false,
+   "type": "bool"
+  },
   "prismrt.ProgressiveOptions.preview_max_dimension": {
    "default": 0,
    "kind": "property",
@@ -6239,6 +6245,7 @@
     "denoise_interval": 16,
     "gpu_preparation_preview": true,
     "gpu_preparation_preview_max_mib": 8192,
+    "preview_enabled": true,
     "preview_max_dimension": 0,
     "preview_target_ms": 33,
     "refinement_delay_ms": 0

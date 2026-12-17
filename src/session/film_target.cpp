@@ -344,6 +344,7 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
     // Escapes of a scene with no environment, or whose domes the camera does
     // not see, are transparent, as render()'s.
     s.transparentEscapes = revision.manager->noEnvironment || !settings.domeCameraVisibility;
+    s.previewEnabled = options.progressive.previewEnabled;
     s.adaptivePreview = options.progressive.adaptivePreview;
     s.previewTargetMs = options.progressive.previewTargetMs;
     s.previewMaxDimension = options.progressive.previewMaxDimension;

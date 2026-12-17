@@ -740,7 +740,7 @@ PRISM_CONTRACT_SAME(decltype(ProgressInfo::samplesPerSecond), double);
 PRISM_CONTRACT_SAME(decltype(ProgressInfo::targetSamples), int);
 PRISM_CONTRACT_SAME(decltype(ProgressInfo::total), size_t);
 static_assert(sizeof(ProgressiveOptions) > 0);
-static_assert(sizeof(decltype(ProgressiveOptions{.adaptivePreview = std::declval<bool>(), .previewTargetMs = std::declval<int>(), .previewMaxDimension = std::declval<int>(), .refinementDelayMs = std::declval<int>(), .denoiseInterval = std::declval<int>(), .gpuPreparationPreview = std::declval<bool>(), .gpuPreparationPreviewMaxMiB = std::declval<int>()})) > 0);
+static_assert(sizeof(decltype(ProgressiveOptions{.adaptivePreview = std::declval<bool>(), .previewTargetMs = std::declval<int>(), .previewMaxDimension = std::declval<int>(), .refinementDelayMs = std::declval<int>(), .denoiseInterval = std::declval<int>(), .gpuPreparationPreview = std::declval<bool>(), .gpuPreparationPreviewMaxMiB = std::declval<int>(), .previewEnabled = std::declval<bool>()})) > 0);
 PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::adaptivePreview), bool);
 PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::denoiseInterval), int);
 PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::gpuPreparationPreview), bool);
@@ -1081,6 +1081,7 @@ PRISM_CONTRACT_SAME(decltype(operator<<(std::declval<std::ostream&>(), std::decl
 PRISM_CONTRACT_SAME(decltype(operator<<(std::declval<std::ostream&>(), std::declval<const Float4&>())), std::ostream&);
 PRISM_CONTRACT_SAME(decltype(operator|(std::declval<DirtyKind>(), std::declval<DirtyKind>())), uint32_t);
 PRISM_CONTRACT_SAME(decltype(operator|(std::declval<uint32_t>(), std::declval<DirtyKind>())), uint32_t);
+PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::previewEnabled), bool);
 } // namespace prism
 
 namespace prism::defaults {
