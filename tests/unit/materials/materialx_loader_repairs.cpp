@@ -8,11 +8,13 @@
 
 #include "material/materialx/loader.h"
 #include <MaterialXCore/Node.h>
+#include <MaterialXCore/Util.h>
 #include <MaterialXFormat/Util.h>
 #include <MaterialXFormat/XmlIo.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -20,6 +22,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -220,7 +223,20 @@ struct Case {
     // The document has the repaired form.
     std::function<bool(const MaterialX::DocumentPtr&)> repaired;
     Options options;
+    // The MaterialX version whose libraries have the repaired form
+    // themselves, or empty: from it on, the form is there without the repair,
+    // and the repair changes nothing.
+    std::string fixedIn = {};
 };
+
+// The linked MaterialX is older than `version` ("1.39.6").
+bool MaterialXOlderThan(const std::string& version)
+{
+    int major = 0, minor = 0, patch = 0;
+    std::sscanf(version.c_str(), "%d.%d.%d", &major, &minor, &patch);
+    const auto [linkedMajor, linkedMinor, linkedPatch] = MaterialX::getVersionIntegers();
+    return std::tuple(linkedMajor, linkedMinor, linkedPatch) < std::tuple(major, minor, patch);
+}
 
 std::vector<Case> Cases()
 {
@@ -394,7 +410,9 @@ std::vector<Case> Cases()
              auto fg = Upstream(mix, "fg"), bg = Upstream(mix, "bg"), weight = Upstream(mix, "mix");
              return fg && bg && weight && fg->getName() == "subsurface_thin_walled_transmission_bsdf" &&
                     bg->getName() == "subsurface_thin_walled_reflection_bsdf" && weight->getCategory() == "add";
-         }},
+         },
+         {},
+         "1.39.6"},
         {"oren-nayar-energy",
          "  <oren_nayar_diffuse_bsdf name=\"On\" type=\"BSDF\">\n" + Input("roughness", "float", "1") +
              Input("energy_compensation", "boolean", "true") + "  </oren_nayar_diffuse_bsdf>\n",
@@ -570,6 +588,16 @@ void Repairs()
             without.set("layer-split", false);
             without.set("rough-dielectric-reflection", false);
             without.set("specular-layering", false);
+        }
+        if (!c.fixedIn.empty() && !MaterialXOlderThan(c.fixedIn)) {
+            MaterialXRepairs with = all;
+            with.set(c.repair, true);
+            auto off = Load(c.repair, c.body, c.options, &without);
+            require(c.repaired(off), c.repair + ": MaterialX " + MaterialX::getVersionString() +
+                                         " lacks the form its libraries have since " + c.fixedIn);
+            require(Text(Load(c.repair, c.body, c.options, &with)) == Text(off),
+                    c.repair + ": changes the document although MaterialX " + c.fixedIn + " has its form");
+            continue;
         }
         MaterialXRepairs alone = MaterialXRepairs::None();
         alone.set(c.repair, true);

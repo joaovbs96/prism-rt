@@ -20,6 +20,8 @@
 #include "material/materialx/repairs/registry.h"
 #include "renderer/renderer_options.h"
 
+#include <MaterialXCore/Util.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -35,6 +37,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #ifdef _WIN32
@@ -304,11 +307,25 @@ double LargestEnergyLoss(MDLMaterial& material, std::string& evidence)
 
 using ProbeFunction = std::function<Finding(Harness&)>;
 
+// The linked MaterialX is older than `version` ("1.39.6").
+bool MaterialXOlderThan(std::string const& version)
+{
+    int major = 0, minor = 0, patch = 0;
+    std::sscanf(version.c_str(), "%d.%d.%d", &major, &minor, &patch);
+    const auto [linkedMajor, linkedMinor, linkedPatch] = MaterialX::getVersionIntegers();
+    return std::tuple(linkedMajor, linkedMinor, linkedPatch) < std::tuple(major, minor, patch);
+}
+
 struct Probe {
     std::string repair;
     // The upstream behaviour the repair works around.
     std::string upstream;
     ProbeFunction run;
+    // The MaterialX version that fixed the behaviour upstream, or empty. From
+    // that version on the probe checks that the behaviour is gone (the repair
+    // stays for the older versions PrismRT supports, and changes nothing
+    // measurable with the fixed ones: the probes compare with and without it).
+    std::string fixedIn = {};
 };
 
 // The emitted colours with every repair and without `repair` differ: the
@@ -418,9 +435,11 @@ std::vector<Probe> Probes(std::string const& self, std::string const& fixtures)
          [=](Harness& h) { return ChildFails(h, self, "unique-graph-node-names", fixtures); }},
         {"one-output-color-transform",
          "MaterialX's shader generator fails on a node with several colour-tagged filename inputs",
-         [=](Harness& h) { return ChildFails(h, self, "one-output-color-transform", fixtures); }},
+         [=](Harness& h) { return ChildFails(h, self, "one-output-color-transform", fixtures); },
+         "1.39.6"},
         {"uniform-colors", "a colour-tagged constant on a uniform input generates a varying transform MDL rejects",
-         [=](Harness& h) { return ChildFails(h, self, "uniform-colors", fixtures); }},
+         [=](Harness& h) { return ChildFails(h, self, "uniform-colors", fixtures); },
+         "1.39.6"},
         {"matrix-primvar-readers",
          "MaterialX has no definition of hdMtlx's UsdPrimvarReader_matrix: a document using one does not generate",
          [=](Harness& h) { return ChildFails(h, self, "matrix-primvar-readers", fixtures); }},
@@ -430,13 +449,26 @@ std::vector<Probe> Probes(std::string const& self, std::string const& fixtures)
         {"connection-types", "a colour3 output connected to a float input does not generate",
          [=](Harness& h) { return ChildFails(h, self, "connection-types", fixtures); }},
         {"color-space-names",
-         "MaterialX does not know OCIO's colour-space aliases (srgb_tx): values tagged with one are not converted",
+         "MaterialX does not know OCIO's colour-space aliases (srgb_tx): values tagged with one are not converted "
+         "(1.39.5), or the material does not generate (1.39.6)",
          [](Harness& h) {
              const std::string body = "  <constant name=\"K\" type=\"color3\">\n"
                                       "    <input name=\"value\" type=\"color3\" value=\"0.5, 0.25, 0.125\" "
                                       "colorspace=\"srgb_tx\" />\n"
                                       "  </constant>\n" + Emitting("K");
-             return EmissionDiffers(h, body, "color-space-names");
+             auto with = h.Valid(body, "");
+             std::unique_ptr<MDLMaterial> without;
+             std::string error;
+             try {
+                 without = h.Compile(body, "color-space-names");
+             } catch (std::exception const& e) {
+                 error = e.what();
+             }
+             if (!without || !without->is_valid())
+                 return Finding{true, "with " + Format(h.Emission(*with)) + "; without, the material does not "
+                                      "compile" + (error.empty() ? std::string() : " (" + error + ")")};
+             const auto a = h.Emission(*with), b = h.Emission(*without);
+             return Finding{Largest(a, b) > 1e-4, "with " + Format(a) + ", without " + Format(b)};
          }},
         {"standard-surface-conductor-clamp",
          "MaterialX's MDL standard_surface extrapolates the conductor IOR below zero from a specular_color above one",
@@ -453,7 +485,8 @@ std::vector<Probe> Probes(std::string const& self, std::string const& fixtures)
              const bool finite = std::isfinite(b[0] + b[1] + b[2]);
              return Finding{!finite || Largest(a, b) > 0.05,
                             "head-on reflectance with " + Format(a) + ", without " + Format(b)};
-         }},
+         },
+         "1.39.6"},
         {"openpbr-length-units",
          "in auto media units MaterialX reads an open_pbr_surface transmission_depth without a unit in metres, not in "
          "OpenPBR's centimetres",
@@ -733,7 +766,8 @@ std::vector<Probe> Probes(std::string const& self, std::string const& fixtures)
              const auto a = Measure(*with, HitAt(30.0)), b = Measure(*without, HitAt(30.0));
              return Finding{b.r[2] - a.r[2] > 0.02,
                             "albedo at 30 deg with " + Format(a.r) + ", without " + Format(b.r)};
-         }},
+         },
+         "1.39.6"},
         {"dispersion", "gltf_pbr and open_pbr_surface graphs ignore their dispersion inputs",
          [gltfGlass, glass](Harness& h) {
              auto gltf = h.Valid(Shader("gltf_pbr", gltfGlass + Input("dispersion", "float", "1")), "dispersion");
@@ -754,11 +788,13 @@ std::vector<Probe> Probes(std::string const& self, std::string const& fixtures)
                                                                      Input("subsurface_color", "color3",
                                                                            "0.5, 0.5, 0.5") +
                                                                      Input("specular_weight", "float", "0"));
-             auto without = h.Valid(body, "thin-walled-subsurface-color");
+             auto with = h.Valid(body, ""), without = h.Valid(body, "thin-walled-subsurface-color");
              const double total = Measure(*without, HitAt(0.0)).total();
-             return Finding{total < 0.375, "R + T without the repair " + std::to_string(total) +
+             return Finding{total < 0.375, "R + T with the repair " + std::to_string(Measure(*with, HitAt(0.0)).total()) +
+                                               ", without " + std::to_string(total) +
                                                " (subsurface_color 0.5: S^2 0.25, S 0.5)"};
-         }},
+         },
+         "1.39.6"},
         {"layer-split",
          "libbsdf picks a curve layer by weight * curve(n.k1) whatever the layer and base reflect",
          [](Harness& h) {
@@ -935,6 +971,18 @@ int main(int argc, char** argv)
             Harness harness(fixtures);
             const Finding finding = probe.run(harness);
             std::printf("%s: %s\n  %s\n", probe.repair.c_str(), probe.upstream.c_str(), finding.evidence.c_str());
+            if (!probe.fixedIn.empty() && !MaterialXOlderThan(probe.fixedIn)) {
+                if (finding.present) {
+                    std::printf("FAILED: MaterialX %s fixed the behaviour the repair '%s' works around, but it is "
+                                "present with MaterialX %s\n",
+                                probe.fixedIn.c_str(), probe.repair.c_str(), MaterialX::getVersionString().c_str());
+                    return 1;
+                }
+                std::printf("upstream behaviour gone, as expected since MaterialX %s: the repair stays for older "
+                            "versions\n",
+                            probe.fixedIn.c_str());
+                return 0;
+            }
             if (!finding.present) {
                 std::printf("FAILED: the upstream behaviour the repair '%s' works around is gone; check whether "
                             "the repair is still needed (docs/materialx_compatibility.md) and retire it or update "
