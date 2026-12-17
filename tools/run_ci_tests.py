@@ -42,6 +42,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
@@ -51,7 +52,7 @@ from pathlib import Path
 # of a Vulkan or Metal device). "smoke" and "slow": those of the full tier
 # labelled smoke (a fast cross-section) or slow (the longest; the full tier
 # keeps them) in cmake/PrismTestLabels.cmake.
-CPU_ONLY = {"exclude_labels": "gpu|ci_duplicate", "exclude_names": "_vulkan|_metal"}
+CPU_ONLY = {"exclude_labels": "gpu", "exclude_names": "_vulkan|_metal"}
 TIERS: dict[str, dict[str, str]] = {
     "full": dict(CPU_ONLY),
     "smoke": dict(CPU_ONLY, label="smoke"),
@@ -207,6 +208,33 @@ def report_flaky(flaky: list[str], path: Path) -> None:
                          "".join(f"- `{name}`\n" for name in flaky) + "\n")
 
 
+def failed_cases(junit_dir: Path, tests: list[str], since: float) -> dict[str, list[str]]:
+    """The failed cases of the given pytest tests, from the JUnit files their
+    pytest wrote in this run (<junit dir>/<test>.xml, cmake/PrismPython.cmake)."""
+    result: dict[str, list[str]] = {}
+    for name in tests:
+        path = junit_dir / f"{name}.xml"
+        if not path.is_file() or path.stat().st_mtime < since:
+            continue
+        cases = [f"{case.get('classname', '')}::{case.get('name', '')}"
+                 for case in ElementTree.parse(path).iter("testcase")
+                 if case.find("failure") is not None or case.find("error") is not None]
+        if cases:
+            result[name] = cases
+    return result
+
+
+def report_failed_cases(cases: dict[str, list[str]]) -> None:
+    """Prints the failed pytest cases per test, in GitHub Actions also in the job summary."""
+    if not cases:
+        return
+    lines = [f"- `{test}`: `{case}`" for test, names in cases.items() for case in names]
+    print("failed Python cases:\n" + "\n".join(lines), flush=True)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as stream:
+            stream.write("### Failed Python cases\n\n" + "\n".join(lines) + "\n\n")
+
+
 def ctest_base(ctest: str, build_dir: Path, config: str | None) -> list[str]:
     command = [ctest, "--test-dir", str(build_dir)]
     if config:
@@ -274,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     output = (args.durations or build_dir / "ci-test-durations.json").resolve()
     flaky_path = (args.flaky or build_dir / "flaky.txt").resolve()
     flaky_path.unlink(missing_ok=True)
+    started = time.time()
     with tempfile.TemporaryDirectory() as scratch:
         def run(junit: Path, extra: list[str]) -> tuple[int, dict[str, dict[str, object]]]:
             command = base + ["--output-on-failure", "--timeout", str(TIMEOUT_SECONDS), "-j", str(args.jobs),
@@ -304,6 +333,11 @@ def main(argv: list[str] | None = None) -> int:
                         tests[name]["retry"] = result
             report["flaky"] = flaky
             report_flaky(flaky, flaky_path)
+        still_failing = [name for name, result in tests.items()
+                         if result.get("status") == "fail" and result.get("retry", {}).get("status") != "run"]
+        cases = failed_cases(build_dir / "python_tests" / "junit", still_failing, started)
+        report["failed_cases"] = cases
+        report_failed_cases(cases)
         if args.tier == "smoke":
             total = over_budget(tests, SMOKE_BUDGET_SECONDS)
             report["budget_seconds"] = SMOKE_BUDGET_SECONDS

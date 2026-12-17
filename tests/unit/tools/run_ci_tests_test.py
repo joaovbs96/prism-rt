@@ -41,9 +41,9 @@ def ci_cache(platform: str) -> dict[str, str]:
 
 
 # The full tier is CI's selection.
-check(run_ci_tests.selection_args("full") == ["-LE", "gpu|ci_duplicate", "-E", "_vulkan|_metal"],
+check(run_ci_tests.selection_args("full") == ["-LE", "gpu", "-E", "_vulkan|_metal"],
       "the full tier selects CI's CPU tests")
-check(run_ci_tests.selection_args("smoke") == ["-L", "smoke", "-LE", "gpu|ci_duplicate", "-E", "_vulkan|_metal"],
+check(run_ci_tests.selection_args("smoke") == ["-L", "smoke", "-LE", "gpu", "-E", "_vulkan|_metal"],
       "the smoke tier selects CI's CPU tests labelled smoke")
 check(run_ci_tests.selection_args("slow")[:2] == ["-L", "slow"], "the slow tier selects the tests labelled slow")
 check(run_ci_tests.over_budget({"a": {"seconds": 200.0}, "b": {"seconds": 100.0}}, 250.0) == 300.0,
@@ -178,6 +178,19 @@ check(isolated(fake("a", ENVIRONMENT=[f"PRISM_CACHE_DIR={shared}"]), fake("b", E
       "the shared test cache is exempt")
 check(isolated(fake("a", ["--output", "/elsewhere/x.exr"]), fake("b", ["--output", "/elsewhere/x.exr"])) == [],
       "paths outside the build tree are not checked")
+
+# The failed cases of a pytest test, from the JUnit file its pytest wrote in this run.
+with tempfile.TemporaryDirectory() as folder:
+    Path(folder, "prism_python_parity.xml").write_text(
+        '<testsuites><testsuite><testcase classname="test_parity_python" name="test_parity[a]"/>'
+        '<testcase classname="test_parity_python" name="test_parity[b]"><failure message="x"/></testcase>'
+        '<testcase classname="test_parity_python" name="test_parity[c]"><error message="y"/></testcase>'
+        '</testsuite></testsuites>', encoding="utf-8")
+    cases = run_ci_tests.failed_cases(Path(folder), ["prism_python_parity", "prism_python_api"], 0.0)
+    check(cases == {"prism_python_parity": ["test_parity_python::test_parity[b]", "test_parity_python::test_parity[c]"]},
+          f"failed pytest cases: {cases}")
+    check(run_ci_tests.failed_cases(Path(folder), ["prism_python_parity"], 4e9) == {},
+          "a JUnit file older than the run is ignored")
 
 # Without a build tree the script stops before running anything.
 with tempfile.TemporaryDirectory() as folder:

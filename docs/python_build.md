@@ -150,14 +150,15 @@ ctest --test-dir <build> -C RelWithDebInfo -L python -LE gpu --output-on-failure
 
 | Test | Checks |
 | --- | --- |
-| `prism_python_api` | The API: arrays, parameters, dictionaries, exceptions, logging |
-| `prism_python_camera_errors` | Far clip repair and the strict default |
+| `prism_python_api` | The API: arrays, parameters, dictionaries, exceptions, logging; the version, far clip repair and the strict default, the denoiser hint (one pytest process) |
+| `prism_python_outputs` | Images, material AOVs, output attributes, the UV layout and motion blur (one pytest process) |
+| `prism_python_parity` | Every CLI-vs-Python parity case, bit-identical (one pytest process) |
 | `prism_python_render`, `prism_python_render_vulkan` | Python images against the command line's |
 | `prism_python_progress` | Callbacks, cancellation, progressive sessions |
 | `prism_python_exit` | Exit with running sessions |
 | `prism_python_usd` | USD files and stages; skipped without `pxr` |
 | `prism_python_preview` | The material preview against `PrismRT --material` |
-| `prism_python_wheel_install`, `prism_python_wheel_install_split` | The wheels, installed in a clean environment |
+| `prism_python_wheel_install_split` | The four split wheels as released, installed in a clean environment |
 
 To test wheels that are already built:
 

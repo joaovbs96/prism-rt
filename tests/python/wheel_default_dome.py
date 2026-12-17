@@ -1,5 +1,5 @@
 """Checks that an installed prismrt lights a scene without lights with the
-default dome (prism_python_wheel_install, tests/python/wheel_install_test.py).
+default dome (prism_python_wheel_install_split, tests/python/wheel_install_test.py).
 
     python -I wheel_default_dome.py --cache <dir>
 

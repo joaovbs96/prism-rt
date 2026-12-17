@@ -1,4 +1,4 @@
-"""prism_python_wheel_install: the prismrt wheel works in a clean venv.
+"""prism_python_wheel_install_split: the prismrt wheels work in a clean venv.
 
 1. Builds the wheel from the build tree (tools/build_wheel.py); with
    PRISM_TEST_SPLIT=1 the four split wheels (--split).

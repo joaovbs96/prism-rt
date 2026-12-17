@@ -4,8 +4,8 @@ Session) with the same seed, sample count and settings, and the two images must
 be bit-identical (prism_compare_images --exact). Both run the same loaders and
 the same device, so there is no tolerance.
 
-CTest runs one test per case (prism_python_parity_<case>); the case is
-selected with PRISM_PARITY_CASE, and without it every case runs under pytest.
+CTest runs every case in one pytest process (prism_python_parity), each case's
+result in its output and JUnit file; PRISM_PARITY_CASE selects one case.
 """
 
 from __future__ import annotations

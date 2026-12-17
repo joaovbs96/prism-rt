@@ -49,12 +49,13 @@ python tools/run_ci_tests.py --build-dir build --tier full --jobs 1
 - `--list-only` prints that line and runs nothing. The durations of the tests go to `ci-test-durations.json` in the build folder (`--durations` names another file).
 - `--retry-failed`, which CI passes and a local run does not by default, runs the failed tests once more (`ctest --rerun-failed`). A test that passes on that retry does not fail the run, but it is flaky: it is listed in `flaky.txt` in the build folder (`--flaky` names another file), and CI shows it as a warning and in the job summary. Fix a flaky test rather than leaving it to the retry.
 - `--jobs N` is safe: tests that may run at the same time write different files. Each test names its own output; tests that share a warm cache folder of their own hold a lock named after it (`cache:<folder>`), and the build tree's shared `test-cache` is made for concurrent use. `prism_test_isolation_test` (`tools/check_test_isolation.py`) fails when two tests that are neither locked nor ordered by a fixture write the same output or cache folder. `--schedule-random` runs the tests in a random order, to find tests that depend on others.
+- The Python tests run one pytest process per file, or per area for files whose tests share no process-wide state (`prism_python_api`, `prism_python_outputs`, `prism_python_parity`); files that change environment variables, check exit statuses or measure time keep a process of their own. pytest lists every case's result at the end of the test's output and writes them to `python_tests/junit/<test>.xml` in the build folder; the script lists the failed cases, in CI also in the job summary.
 - Tests whose result depends on timing (a sleep standing in for synchronisation, a limit on elapsed time) are made deterministic, or run alone (`RUN_SERIAL`) when they measure time.
 
 A nightly run (with `--tier slow`, or one that looks for flaky tests) would run each selected test up to three times and fail on the first failure, with the full tier's selection:
 
 ```
-ctest --test-dir build -C RelWithDebInfo -j 1 --timeout 1800 --repeat until-fail:3 -LE "gpu|ci_duplicate" -E "_vulkan|_metal"
+ctest --test-dir build -C RelWithDebInfo -j 1 --timeout 1800 --repeat until-fail:3 -LE gpu -E "_vulkan|_metal"
 ```
 
 There is no scheduled workflow for it yet.

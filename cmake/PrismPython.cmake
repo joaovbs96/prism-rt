@@ -221,7 +221,21 @@ if(PRISM_BUILD_HYDRA)
         "PRISM_TEST_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
         "PRISM_TEST_VERSION=${PRISM_VERSION_STRING}"
         "PRISM_TEST_OUTPUT=${CMAKE_BINARY_DIR}/python_tests")
-    foreach(_prism_python_test IN ITEMS api defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout exr_metadata cache_policy render_settings cli_equivalents vulkan)
+    # pytest per test: -rA lists every case's result at the end of the
+    # output, and --junitxml writes them to python_tests/junit/<test>.xml
+    # (tools/run_ci_tests.py lists the failed cases from there).
+    set(_prism_pytest "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rA)
+    set(_prism_pytest_skip "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+    set(_prism_pytest_junit "${CMAKE_BINARY_DIR}/python_tests/junit")
+    set(_prism_python_tests "${CMAKE_CURRENT_SOURCE_DIR}/tests/python")
+    # Files whose tests change or read process-wide state (environment
+    # variables, the exit status, subprocesses with their own environment) or
+    # measure time run in a process of their own, one per file. The others
+    # share one pytest process per area (prism_python_<area>).
+    set(_prism_python_area_api api version camera_errors denoise_hint)
+    set(_prism_python_area_outputs images material_aovs output_attributes uv_layout motion)
+    foreach(_prism_python_test IN ITEMS api outputs defaults progress exit usd preview backdrop exr_metadata cache_policy
+                               render render_settings cli_equivalents vulkan)
         set(_name prism_python_${_prism_python_test})
         if(_prism_python_test STREQUAL "vulkan")
             if(NOT PRISM_ENABLE_VULKAN)
@@ -229,15 +243,19 @@ if(PRISM_BUILD_HYDRA)
             endif()
             set(_name prism_python_render_vulkan)
         endif()
-        add_test(NAME ${_name}
-            COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_${_prism_python_test}.py")
+        if(DEFINED _prism_python_area_${_prism_python_test})
+            list(TRANSFORM _prism_python_area_${_prism_python_test} REPLACE "^(.+)$" "${_prism_python_tests}/test_\\1.py"
+                OUTPUT_VARIABLE _files)
+        else()
+            set(_files "${_prism_python_tests}/test_${_prism_python_test}.py")
+        endif()
+        add_test(NAME ${_name} COMMAND ${_prism_pytest} "--junitxml=${_prism_pytest_junit}/${_name}.xml" ${_files})
         set(_env ${_prism_python_test_env})
         if(NOT _prism_python_test STREQUAL "vulkan")
             list(APPEND _env "PRISM_DISABLE_VULKAN=1")  # CPU tests open no GPU device
         endif()
         set_tests_properties(${_name} PROPERTIES ENVIRONMENT "${_env}" LABELS python
-            TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+            TIMEOUT 600 SKIP_REGULAR_EXPRESSION "${_prism_pytest_skip}")
     endforeach()
     # The longer files run as one test per test function (all its
     # parameters), so they run in parallel; prism_python_<file>_parts checks
@@ -246,13 +264,14 @@ if(PRISM_BUILD_HYDRA)
         consistent_with_mnee point_light light_paths_change_with_the_seed)
     set(_prism_python_split_caustic_settings settings max_depth_2 dome adaptive thin_lens image_shape)
     foreach(_file caustic caustic_settings)
-        set(_path "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_${_file}.py")
+        set(_path "${_prism_python_tests}/test_${_file}.py")
         foreach(_part IN LISTS _prism_python_split_${_file})
-            add_test(NAME prism_python_${_file}_${_part}
-                COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs "${_path}::test_${_part}")
-            set_tests_properties(prism_python_${_file}_${_part} PROPERTIES
+            set(_name prism_python_${_file}_${_part})
+            add_test(NAME ${_name}
+                COMMAND ${_prism_pytest} "--junitxml=${_prism_pytest_junit}/${_name}.xml" "${_path}::test_${_part}")
+            set_tests_properties(${_name} PROPERTIES
                 ENVIRONMENT "${_prism_python_test_env};PRISM_DISABLE_VULKAN=1" LABELS python
-                TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+                TIMEOUT 600 SKIP_REGULAR_EXPRESSION "${_prism_pytest_skip}")
         endforeach()
         add_test(NAME prism_python_${_file}_parts
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/check_split_cases.py" --pytest
@@ -261,22 +280,15 @@ if(PRISM_BUILD_HYDRA)
         set_tests_properties(prism_python_${_file}_parts PROPERTIES
             ENVIRONMENT "${_prism_python_test_env};PRISM_DISABLE_VULKAN=1" LABELS python)
     endforeach()
-    # CLI-vs-Python parity: one test per case of test_parity_python.py (the
-    # case names are read from its usd_case/gltf_case/obj_case entries), each
-    # rendered bit-identically by the command line and through the package.
-    set(_prism_parity_python "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_parity_python.py")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_prism_parity_python}")
-    file(STRINGS "${_prism_parity_python}" _prism_parity_lines REGEX "^    (usd|gltf|obj)_case\\(\"")
-    foreach(_line IN LISTS _prism_parity_lines)
-        string(REGEX REPLACE "^    [a-z]+_case\\(\"([a-z0-9_]+)\".*$" "\\1" _case "${_line}")
-        set(_name prism_python_parity_${_case})
-        add_test(NAME ${_name}
-            COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs "${_prism_parity_python}")
-        set_tests_properties(${_name} PROPERTIES
-            ENVIRONMENT "${_prism_python_test_env};PRISM_DISABLE_VULKAN=1;PRISM_PARITY_CASE=${_case}"
-            LABELS python TIMEOUT 900
-            SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
-    endforeach()
+    # CLI-vs-Python parity: every case of test_parity_python.py in one pytest
+    # process, each rendered bit-identically by the command line and through
+    # the package (the per-case results in the output and the JUnit file).
+    add_test(NAME prism_python_parity
+        COMMAND ${_prism_pytest} "--junitxml=${_prism_pytest_junit}/prism_python_parity.xml"
+            "${_prism_python_tests}/test_parity_python.py")
+    set_tests_properties(prism_python_parity PROPERTIES
+        ENVIRONMENT "${_prism_python_test_env};PRISM_DISABLE_VULKAN=1"
+        LABELS python TIMEOUT 1200 SKIP_REGULAR_EXPRESSION "${_prism_pytest_skip}")
     # The caches start on first use: importing the package, loading the Hydra
     # plugin, PrismRT --version/--help/--list-devices and constructing a
     # Renderer leave the platform's default cache folder (here a scratch one
@@ -324,18 +336,12 @@ if(TARGET prism_compare_images)
             message(STATUS "patchelf not found: the Python wheel install tests will be skipped (pip install patchelf)")
         endif()
     endif()
-    add_test(NAME prism_python_wheel_install
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/wheel_install_test.py")
-    set_tests_properties(prism_python_wheel_install PROPERTIES LABELS python TIMEOUT 1800 SKIP_RETURN_CODE 77
-        RESOURCE_LOCK python_wheel_stage
-        ENVIRONMENT "PRISM_TEST_BUILD=${CMAKE_BINARY_DIR};PRISM_TEST_CONFIG=$<CONFIG>;PRISM_TEST_SOURCE=${CMAKE_CURRENT_SOURCE_DIR};PRISM_TEST_COMPARE=$<TARGET_FILE:prism_compare_images>;PRISM_TEST_USD=1;${_prism_wheel_env}")
-    # The four split wheels (--split), installed as prismrt[denoise], then
-    # without prismrt-denoiser. Both tests stage in <build>/python_wheel.
-    # Label ci_duplicate: CI leaves it out (-LE), since its wheel tests run
-    # the same script on the split wheels it ships.
+    # The four split wheels as released (--split), installed as
+    # prismrt[denoise], then without prismrt-denoiser; staged in
+    # <build>/python_wheel.
     add_test(NAME prism_python_wheel_install_split
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/wheel_install_test.py")
-    set_tests_properties(prism_python_wheel_install_split PROPERTIES LABELS "python;ci_duplicate" TIMEOUT 1800 SKIP_RETURN_CODE 77
+    set_tests_properties(prism_python_wheel_install_split PROPERTIES LABELS python TIMEOUT 1800 SKIP_RETURN_CODE 77
         RESOURCE_LOCK python_wheel_stage
         ENVIRONMENT "PRISM_TEST_BUILD=${CMAKE_BINARY_DIR};PRISM_TEST_CONFIG=$<CONFIG>;PRISM_TEST_SOURCE=${CMAKE_CURRENT_SOURCE_DIR};PRISM_TEST_COMPARE=$<TARGET_FILE:prism_compare_images>;PRISM_TEST_USD=1;PRISM_TEST_SPLIT=1;${_prism_wheel_env}")
 endif()

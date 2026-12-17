@@ -1,5 +1,5 @@
 """Renders the wheel test's scenes with whatever prismrt is importable
-(prism_python_wheel_install, tests/python/wheel_install_test.py).
+(prism_python_wheel_install_split, tests/python/wheel_install_test.py).
 
     python -I wheel_render.py --source <repo> --out <dir> --cache <dir> [--package <dir>] [--usd] [--denoise]
         [--scene-plugins]
