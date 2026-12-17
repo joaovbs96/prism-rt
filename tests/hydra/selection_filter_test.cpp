@@ -125,6 +125,8 @@ int main()
     });
 
     auto context = std::make_shared<prism::hydra::TaskContext>();
+    // Off by default; PrismRT's own selection task is the one that applies these.
+    context->nativeTasks.store(true);
     auto settings = context->selectionSettings;
     auto filter = PrismTransportFilter::New(input, context);
 

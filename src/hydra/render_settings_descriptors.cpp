@@ -382,7 +382,7 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_selectionOutline, VtValue(true)},
         {_selectionOutlineRadius, VtValue(2)},
         {_selectionUseHostSettings, VtValue(false)},
-        {_nativeTasks, VtValue(true)},
+        {_nativeTasks, VtValue(prism::hydra::NativeTasksDefault())},
         {_colorConfig, VtValue(std::string())},
         {_colorWorkingSpace, VtValue(std::string())},
         {_colorDisplay, VtValue(std::string())},

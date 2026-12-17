@@ -5,14 +5,33 @@
 #include <pxr/imaging/hd/sceneIndex.h>
 #include <atomic>
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
+#include <cstdlib>
 #include <map>
 #include <limits>
 #include <memory>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace prism::hydra {
+
+// The default of prism:hydra:nativeTasks: false, so a host keeps its own Hydra
+// tasks, unless PRISM_HYDRA_NATIVE_TASKS says 1, true, on or yes (0, false, off
+// or no say false). PrismRT's usdview launchers set it to 1: the stock
+// HdxColorizeSelectionTask decodes a single-instance selection with a code
+// (3) that HdxSelectionTracker does not write (4), so usdview needs PrismRT's
+// own selection task to highlight single instances.
+inline bool NativeTasksDefault()
+{
+    const char *text = std::getenv("PRISM_HYDRA_NATIVE_TASKS");
+    if (!text || !*text) return false;
+    std::string value(text);
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value == "1" || value == "true" || value == "on" || value == "yes";
+}
 
 // Task factories are populated before HdRenderDelegate::SetTerminalSceneIndex
 // runs.  Keep this indirection stable while the delegate installs its native
@@ -22,9 +41,10 @@ struct TaskContext final {
     std::shared_ptr<SelectionSettings> selectionSettings;
     std::atomic<SceneBridge *> bridge{nullptr};
     // prism:hydra:nativeTasks: Prism's presentation, pick and selection tasks
-    // run in place of the host's stock ones (true), or the stock ones run.
+    // run in place of the host's stock ones (true), or the stock ones run
+    // (false, unless PRISM_HYDRA_NATIVE_TASKS says otherwise).
     // Read at every Prepare, so a host can change it at any time.
-    std::atomic<bool> nativeTasks{true};
+    std::atomic<bool> nativeTasks{NativeTasksDefault()};
     // Executions of the switched tasks, by the side that ran.
     std::atomic<uint64_t> nativeTaskRuns{0};
     std::atomic<uint64_t> hostTaskRuns{0};

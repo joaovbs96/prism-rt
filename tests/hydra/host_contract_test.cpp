@@ -29,7 +29,7 @@
 //   scene-index-tasks SCENE       the scene-index path (HdRendererPlugin::CreateRenderer
 //                                 with HdxTaskControllerSceneIndex, as UsdImagingGLEngine):
 //                                 prism:hydra:nativeTasks picks with Prism's or the
-//                                 host's stock pick task, switched between frames
+//                                 host's stock pick task, switched between frames; "launcher": started with PRISM_HYDRA_NATIVE_TASKS=1
 //   scene-filter-plugins SCENE    the scene filters as scene index plugins of PrismRT:
 //                                 their order, applied once by the host's render index
 //                                 or by a delegate without a renderer name
@@ -2071,7 +2071,10 @@ void TileProgress(std::string const &scene)
 // controller's pick, selection and AOV input tasks for Prism's own while
 // prism:hydra:nativeTasks is on; off, the stock tasks run. A pick through the
 // triangle's centre runs one or the other; the setting changes between frames.
-void SceneIndexTasks(std::string const &scene)
+// Untouched, the setting is off and the host's stock tasks run (a pick works
+// through them); with the usdview launchers' PRISM_HYDRA_NATIVE_TASKS=1
+// (launcher), Prism's tasks run from the start.
+void SceneIndexTasks(std::string const &scene, bool launcher)
 {
     auto stage = Open(scene);
     const int size = 32;
@@ -2104,7 +2107,9 @@ void SceneIndexTasks(std::string const &scene)
     set("prism:sampling:adaptiveThreshold", VtValue(0.0f));
     set("prism:denoise:enabled", VtValue(false));
     const VtValue initial = control->GetRenderSetting(TfToken("prism:hydra:nativeTasks"));
-    Require(initial.IsHolding<bool>() && initial.UncheckedGet<bool>(), "prism:hydra:nativeTasks does not default to true");
+    Require(initial.IsHolding<bool>() && initial.UncheckedGet<bool>() == launcher,
+            launcher ? "prism:hydra:nativeTasks is not on with PRISM_HYDRA_NATIVE_TASKS=1"
+                     : "prism:hydra:nativeTasks does not default to false");
     scenes.stageSceneIndex->SetStage(stage);
     scenes.stageSceneIndex->SetTime(UsdTimeCode::Default());
     tasks->SetRenderBufferSize(GfVec2i(size, size));
@@ -2153,8 +2158,10 @@ void SceneIndexTasks(std::string const &scene)
         return hits;
     };
     auto stat = [&](char const *name) { return StatInt(control->GetRenderStats(), name); };
-    for (bool native : {true, false, true}) {
-        set("prism:hydra:nativeTasks", VtValue(native));
+    // The first pass leaves the setting as the process started with it.
+    for (int step = 0; step < 4; ++step) {
+        const bool native = step == 0 ? launcher : step != 2;
+        if (step > 0) set("prism:hydra:nativeTasks", VtValue(native));
         const VtValue read = control->GetRenderSetting(TfToken("prism:hydra:nativeTasks"));
         Require(read.IsHolding<bool>() && read.UncheckedGet<bool>() == native,
                 "prism:hydra:nativeTasks does not read back");
@@ -2683,7 +2690,7 @@ int main(int argc, char **argv){
         } else if (mode == "tile-progress") {
             TileProgress(argv[2]);
         } else if (mode == "scene-index-tasks") {
-            SceneIndexTasks(argv[2]);
+            SceneIndexTasks(argv[2], argc > 3 && std::string(argv[3]) == "launcher");
         } else if (mode == "pick-selection") {
             Require(argc >= 4, "pick-selection SCENE classic|scene-index");
             PickSelection(argv[2], argv[3]);
