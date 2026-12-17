@@ -145,8 +145,7 @@ std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_MappedView() con
     if (_presentationSnapshot && _presentationSnapshot->base.pixels == published &&
         _presentationSnapshot->base.frame == _mappedFrame)
         return _Materialize(_presentationSnapshot);
-    if (_refinementPixels && _refinementFrame == _mappedFrame &&
-        _refinementPixels->size() == published->size()) return _refinementPixels;
+    // Whole-image display pixels (SetPresentationPixels) stay viewport-only.
     return published;
 }
 

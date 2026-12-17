@@ -372,8 +372,20 @@ int main() {
             tiled.SetPresentationSnapshot(malformed);
             if (tiled.CapturePresentationState().snapshot!=newer)
                 throw std::runtime_error("out-of-bounds tile packet was accepted");
+            // PrismRT's own tasks pin without the copy; a host's Map shows the
+            // tiles of the pass in flight, and Capture keeps the raw pixels.
+            const uint64_t beforePin=tiled.GetPresentationCopyBytes();
+            tiled.Pin();
+            if (tiled.GetPresentationCopyBytes()!=beforePin)
+                throw std::runtime_error("Pin built the mapped tile copy");
             auto const *mapped=static_cast<float const *>(tiled.Map());
-            if (mapped[0]!=0) throw std::runtime_error("tile presentation changed raw Map export");
+            if (mapped[0]!=1 || mapped[1]!=0 || mapped[3]!=1 ||
+                mapped[(size_t(32)*65+64)*4]!=tile->rgba[0])
+                throw std::runtime_error("Map does not show the tiles of the pass in flight");
+            if (reinterpret_cast<float const *>(tiled.Capture().pixels->data())[0]!=0)
+                throw std::runtime_error("tile presentation changed the raw pinned pixels");
+            if (tiled.Map()!=mapped) throw std::runtime_error("nested Map changed the tile view");
+            tiled.Unmap();
             tiled.WriteFloat(0,0,opaque,4,false);
             tiled.Publish(frame); // Same camera/frame, different sample publication.
             auto nextPacket=std::make_shared<PrismRenderBuffer::PresentationSnapshot>(*newer);
@@ -381,7 +393,8 @@ int main() {
             tiled.SetPresentationSnapshot(nextPacket);
             if (tiled.CapturePresentationState().snapshot || tiled.CapturePresentation().pixels!=base.pixels)
                 throw std::runtime_error("new-sample tiles were applied to a pinned older raw sample");
-            tiled.Unmap();
+            if (mapped[0]!=1) throw std::runtime_error("a later publication changed mapped pixels");
+            tiled.Unmap(); tiled.Unmap();
             if(tiled.CapturePresentationState().snapshot!=nextPacket)
                 throw std::runtime_error("latest tile packet missing after unmap");
             tiled.ClearPresentationPixels();
