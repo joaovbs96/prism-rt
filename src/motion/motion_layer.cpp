@@ -269,7 +269,8 @@ std::shared_ptr<const Layer> BuildLayer(SceneManager& scene, Inputs const& input
         layer->steps = std::max(layer->steps, steps);
     };
     for (auto const& [id, geometry] : scene.geometry) {
-        RTCGeometry attached = scene.scene ? rtcGetGeometry(scene.scene, unsigned(id)) : nullptr;
+        // World-space meshes of the static scene's own mesh scene too: the layer places everything.
+        RTCGeometry attached = scene.attachedGeometry(unsigned(id));
         if (!attached) continue;
         auto input = inputs.placements.find(id);
         if (input == inputs.placements.end() || scene.disabled_placements.contains(id)) {

@@ -375,6 +375,37 @@ static void SetObjectSpace(SceneManager& manager, int key, Matrix4d const& world
     else manager.placement_objects[key] = ObjectTransformOf(world);
 }
 
+// Whether a revision placing `placed` keeps its world-space meshes in a
+// scene of their own (TopLevel::statics, traced before the top level): when
+// it places both those and Embree instances, so that a commit moving
+// instances rebuilds only the instance BVH, not the meshes'.
+static bool KeepsStaticsApart(std::vector<Placed> const& placed)
+{
+    bool meshes = false, instances = false;
+    for (Placed const& p : placed) {
+        if (!p.visible) continue;
+        if (p.shape && !p.shape->instanced) meshes = true;
+        else instances = true;
+        if (meshes && instances) return true;
+    }
+    return false;
+}
+
+// Whether `placed` shows the same static meshes as `revision`, by
+// placement id: its StaticLevel then holds them as they are.
+static bool SameStatics(Revision const& revision, std::vector<Placed> const& placed)
+{
+    auto mesh = [](std::vector<Placed> const& list, size_t i) -> ShapeStorage const* {
+        if (i >= list.size()) return nullptr;
+        Placed const& p = list[i];
+        return p.visible && p.shape && !p.shape->instanced ? p.shape.get() : nullptr;
+    };
+    const size_t count = std::max(revision.placed.size(), placed.size());
+    for (size_t i = 0; i < count; ++i)
+        if (mesh(revision.placed, i) != mesh(placed, i)) return false;
+    return true;
+}
+
 // Places revision.placed[id] (visible) as Embree geometry `id` of the
 // revision's top-level scene, with its maps.
 void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
@@ -401,7 +432,13 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
             shape.embree = true;
         }
         if (!shape.instanced) {
-            rtcAttachGeometryByID(top, mesh->geom, id);
+            // In the revision's scene of world-space meshes when it has one.
+            if (StaticLevel* statics = revision.top->statics.get()) {
+                rtcAttachGeometryByID(statics->scene, mesh->geom, id);
+                statics->changed = true;
+            } else {
+                rtcAttachGeometryByID(top, mesh->geom, id);
+            }
         } else {
             AttachInstance(device, top, shape.scene, placed.world, id);
             manager.intersection_geometry[key] = mesh->geom;
@@ -436,7 +473,14 @@ void Scene::Impl::detach(Revision& revision, unsigned id)
 {
     SceneManager& manager = *revision.manager;
     const int key = int(id);
-    rtcDetachGeometry(revision.top->scene, id);
+    TopLevel& level = *revision.top;
+    Placed const& placed = revision.placed[id];
+    if (level.statics && placed.shape && !placed.shape->instanced) {
+        rtcDetachGeometry(level.statics->scene, id);
+        level.statics->changed = true;
+    } else {
+        rtcDetachGeometry(level.scene, id);
+    }
     manager.geometry.erase(key);
     manager.intersection_geometry.erase(key);
     manager.placement_transforms.erase(key);
@@ -1208,7 +1252,11 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         next->materialHandles = committed->materialHandles;
         next->materialOutputs = committed->materialOutputs;
         result.accelerationShared = true;
-    } else if (revision::Exclusive(spare) && revision::Exclusive(spare->top) && sameInstances(*spare)) {
+    } else if (revision::Exclusive(spare) && revision::Exclusive(spare->top) && sameInstances(*spare) &&
+               KeepsStaticsApart(placed) == bool(spare->top->statics) &&
+               (!spare->top->statics || revision::Exclusive(spare->top->statics) || SameStatics(*spare, placed))) {
+        // A static scene the committed revision shares stays as it is: the
+        // spare is updated in place only when its meshes are the same.
         next = std::move(spare);
         result.revisionReused = true;
         SceneManager& manager = *next->manager;
@@ -1278,6 +1326,18 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         next->top = std::make_shared<TopLevel>();
         next->top->scene = next->manager->scene;
         next->placed = std::move(placed);
+        if (KeepsStaticsApart(next->placed)) {
+            // The committed revision's static meshes when they are the same
+            // (shared, not edited: attach() leaves them alone), else a new
+            // scene of them.
+            if (committed && committed->top->statics && SameStatics(*committed, next->placed)) {
+                next->top->statics = committed->top->statics;
+            } else {
+                next->top->statics = std::make_shared<StaticLevel>();
+                next->top->statics->scene = rtcNewScene(device);
+                SetSceneBvhQuality(next->top->statics->scene, next->manager->bvhQuality);
+            }
+        }
         for (size_t i = 0; i < next->placed.size(); ++i) {
             if (!next->placed[i].visible) continue;
             attach(*next, unsigned(i), device);
@@ -1288,6 +1348,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         next->materialOutputs = usedOutputs;
     }
     SceneManager& manager = *next->manager;
+    manager.staticScene = next->top->statics ? next->top->statics->scene : nullptr;
     manager.metersPerUnit = float(metersPerUnit());
     // Auto media units in a scene not in metres: its media values are
     // converted (1 in scene media units, which convert nothing). Once per
@@ -1323,7 +1384,13 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
 
     beginPhase("scene.commit.acceleration");
     report("acceleration", 0, 0);
-    if (!result.accelerationShared) manager.commitScene();
+    if (!result.accelerationShared) {
+        if (StaticLevel* statics = next->top->statics.get(); statics && statics->changed) {
+            CommitLargeScene(statics->scene);
+            statics->changed = false;
+        }
+        manager.commitScene();
+    }
     phase.reset();
 
     // A scene with no lights, emissive geometry or environment would render

@@ -175,9 +175,45 @@ public:
         // intersect a single ray with the scene
         prism::profiling::Scope intersectionTimer(prism::profiling::Intersection,
                                                   prism::profiling::ShadowIntersection);
-        rtcIntersect1(pathRay.motion && pathRay.motion->scene ? pathRay.motion->scene : scene, &e_rayhit);
+        if (pathRay.motion && pathRay.motion->scene) {
+            rtcIntersect1(pathRay.motion->scene, &e_rayhit);
+        } else {
+            // The meshes first, then the instances only nearer than their
+            // hit: Embree's order for one scene holding both (its triangle
+            // BVH before its instance BVH), so ties resolve as they did.
+            if (staticScene) rtcIntersect1(staticScene, &e_rayhit);
+            rtcIntersect1(scene, &e_rayhit);
+        }
         intersectionTimer.stop();
         return e_rayhit;
+    }
+
+    // The bounds of everything the static scene places (both scenes).
+    RTCBounds sceneBounds() const
+    {
+        RTCBounds bounds{};
+        rtcGetSceneBounds(scene, &bounds);
+        if (staticScene) {
+            RTCBounds meshes{};
+            rtcGetSceneBounds(staticScene, &meshes);
+            bounds.lower_x = std::min(bounds.lower_x, meshes.lower_x);
+            bounds.lower_y = std::min(bounds.lower_y, meshes.lower_y);
+            bounds.lower_z = std::min(bounds.lower_z, meshes.lower_z);
+            bounds.upper_x = std::max(bounds.upper_x, meshes.upper_x);
+            bounds.upper_y = std::max(bounds.upper_y, meshes.upper_y);
+            bounds.upper_z = std::max(bounds.upper_z, meshes.upper_z);
+        }
+        return bounds;
+    }
+
+    // The Embree geometry placement `id` (attached) is: in staticScene for a
+    // world-space mesh there, else in `scene`. Embree instances (meshes and
+    // spheres) are in intersection_geometry; the world-space meshes are not.
+    // Only ids attached to the scene asked: Embree does not check the range.
+    RTCGeometry attachedGeometry(unsigned id) const
+    {
+        if (staticScene && !intersection_geometry.contains(int(id))) return rtcGetGeometry(staticScene, id);
+        return scene ? rtcGetGeometry(scene, id) : nullptr;
     }
 
     // What hit preparation reads of a placement: its geometry, the Embree
@@ -628,6 +664,14 @@ public:
     std::shared_ptr<const prism::color::ColorManagement> colorManagement;
     RTCDevice *device;
     RTCScene scene;
+    // The world-space meshes of a scene that also places Embree instances
+    // can sit in a committed scene of their own, traced before `scene`
+    // (intersectRaw, OpaqueOccluders): a commit that moves instances then
+    // rebuilds only `scene`'s instance BVH, not the meshes'. A mesh keeps its
+    // placement id as its geometry id there, and its hits read as in one
+    // scene. Null: the meshes are in `scene`. Owned by the front end that
+    // sets it (the public scene).
+    RTCScene staticScene = nullptr;
     std::unordered_map<int, Geometry *> geometry;
     // Top-level placement id -> leaf geometry used for interpolation.  For
     // ordinary geometry the Geometry::geom handle is used directly.

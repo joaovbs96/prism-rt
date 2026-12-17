@@ -231,7 +231,14 @@ bool OpaqueOccluders::blocks(SceneManager& scene, RTCRay const& ray, RTCHit cons
 bool OpaqueOccluders::occluded(SceneManager& scene, RTCRay& ray, RTCScene top) const
 {
     if (!top) top = scene.scene;
+    // The static scene's world-space meshes too (SceneManager::staticScene),
+    // unless a motion layer, which places everything, is traced.
+    RTCScene meshes = top == scene.scene ? scene.staticScene : nullptr;
     if (m_allOpaque) {
+        if (meshes) {
+            rtcOccluded1(meshes, &ray);
+            if (ray.tfar < 0.0f) return true;
+        }
         rtcOccluded1(top, &ray);
         return ray.tfar < 0.0f;
     }
@@ -245,6 +252,10 @@ bool OpaqueOccluders::occluded(SceneManager& scene, RTCRay& ray, RTCScene top) c
     args.flags = RTCRayQueryFlags(RTC_RAY_QUERY_FLAG_INCOHERENT | RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER);
     args.context = &query.context;
     args.filter = OpaqueFilter;
+    if (meshes) {
+        rtcOccluded1(meshes, &ray, &args);
+        if (ray.tfar < 0.0f) return true;
+    }
     rtcOccluded1(top, &ray, &args);
     return ray.tfar < 0.0f;
 }

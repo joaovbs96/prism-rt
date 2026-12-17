@@ -351,8 +351,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
 
     float sceneRadius = 1.0f;
     if (scene.scene) {
-        RTCBounds bounds{};
-        rtcGetSceneBounds(scene.scene, &bounds);
+        const RTCBounds bounds = scene.sceneBounds();
         const Float3 extent(bounds.upper_x - bounds.lower_x, bounds.upper_y - bounds.lower_y,
                             bounds.upper_z - bounds.lower_z);
         const float r = 0.5f * extent.length();

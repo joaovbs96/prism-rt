@@ -173,7 +173,11 @@ struct GeometryDeleter {
 // The scene keeps the published revision and the one before it (the spare
 // bank): when nothing renders the spare any more and its placements are the
 // same instances, a commit updates it in place (transforms, visibility,
-// materials, primvars) instead of building a new revision.
+// materials, primvars) instead of building a new revision. A revision that
+// places world-space meshes beside Embree instances keeps the meshes in a
+// scene of their own (StaticLevel), shared by later revisions that place
+// the same meshes: moving instances rebuilds only the instance BVH, in a new
+// revision or in place.
 
 // A mesh's conversion for one set of inputs (ShapeKey).
 struct ShapeStorage {
@@ -244,9 +248,24 @@ struct SphereStorage {
     }
 };
 
+// The world-space meshes of a revision that also places Embree instances
+// (SceneManager::staticScene): their own scene, shared copy-on-write by
+// revisions that place the same meshes, so a commit that changes only
+// instances neither rebuilds nor copies their BVH.
+struct StaticLevel {
+    RTCScene scene = nullptr;
+    bool changed = false;  // to commit
+    ~StaticLevel()
+    {
+        if (scene) rtcReleaseScene(scene);
+    }
+};
+
 // The top-level Embree scene of one or more revisions (lighting edits share it).
 struct TopLevel {
     RTCScene scene = nullptr;
+    // The world-space meshes, when the revision keeps them apart.
+    std::shared_ptr<StaticLevel> statics;
     ~TopLevel()
     {
         if (scene) rtcReleaseScene(scene);

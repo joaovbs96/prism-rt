@@ -4,6 +4,12 @@ All notable changes to PrismRT. 1.0.0 is the first public release.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Fixed
+
+- **Moving instances beside large meshes.** Committing a transform edit of a few instances in a scene that also holds large meshes that are not instanced (a terrain under a scatter of instances) rebuilt the meshes' acceleration structure on the CPU every time. Those meshes now have an acceleration structure of their own, reused by later commits that leave them alone, so an instance edit rebuilds only the instances' level. Images are unchanged.
+
 ## 1.0.1 - 2026-12-??
 
 ### Fixed
