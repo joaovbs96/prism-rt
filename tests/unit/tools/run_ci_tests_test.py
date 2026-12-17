@@ -49,6 +49,12 @@ check(run_ci_tests.selection_args("slow")[:2] == ["-L", "slow"], "the slow tier 
 check(run_ci_tests.over_budget({"a": {"seconds": 200.0}, "b": {"seconds": 100.0}}, 250.0) == 300.0,
       "durations over the budget are reported")
 check(run_ci_tests.over_budget({"a": {"seconds": 200.0}}, 250.0) is None, "durations within the budget pass")
+check(run_ci_tests.smoke_budget({"a": {"seconds": 300.0}}, 250.0, 1) == (300.0, True),
+      "at one job a smoke run over the budget fails")
+check(run_ci_tests.smoke_budget({"a": {"seconds": 300.0}}, 250.0, 8) == (300.0, False),
+      "at several jobs the smoke total is information only")
+check(run_ci_tests.smoke_budget({"a": {"seconds": 200.0}}, 250.0, 1) == (200.0, False),
+      "at one job a smoke run within the budget passes")
 try:
     run_ci_tests.selection_args("nightly-gpu")
     check(False, "an unknown tier is refused")

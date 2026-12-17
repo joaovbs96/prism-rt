@@ -19,7 +19,8 @@ sorted names (one per line, each ending in a newline, UTF-8), so two runs can
 be compared by one line. After the run, the per-test durations and results
 go to a JSON file (--durations; default ci-test-durations.json in the build
 tree). The exit status is CTest's (or 2 for a usage or configuration error;
-3 for a smoke run whose durations exceed its budget).
+3 for a smoke run at --jobs 1 whose durations exceed its budget; at more
+jobs the total is printed only).
 
 With --retry-failed (CI passes it; off by default), the tests that failed
 are run once more (ctest --rerun-failed). A test that passes on that retry
@@ -115,6 +116,14 @@ def over_budget(tests: dict[str, dict[str, object]], budget: float) -> float | N
     """The tests' total duration when it exceeds `budget`, else None."""
     total = sum(float(result.get("seconds", 0.0)) for result in tests.values())
     return total if total > budget else None
+
+
+def smoke_budget(tests: dict[str, dict[str, object]], budget: float, jobs: int) -> tuple[float, bool]:
+    """The smoke tests' total duration, and whether it fails the run: only at
+    one job, as CI runs them. Tests running in parallel slow each other down,
+    so at several jobs the total is information only."""
+    total = sum(float(result.get("seconds", 0.0)) for result in tests.values())
+    return total, jobs == 1 and over_budget(tests, budget) is not None
 
 
 def names_digest(names) -> tuple[int, str]:
@@ -339,13 +348,17 @@ def main(argv: list[str] | None = None) -> int:
         report["failed_cases"] = cases
         report_failed_cases(cases)
         if args.tier == "smoke":
-            total = over_budget(tests, SMOKE_BUDGET_SECONDS)
+            total, failed = smoke_budget(tests, SMOKE_BUDGET_SECONDS, args.jobs)
             report["budget_seconds"] = SMOKE_BUDGET_SECONDS
-            if total is not None:
+            report["smoke_seconds"] = total
+            if failed:
                 print(f"error: the smoke tests took {total:.0f} s, over their budget of {SMOKE_BUDGET_SECONDS:.0f} s "
                       "(make them faster or move some to the full tier)", file=sys.stderr)
                 if status == 0:
                     status = 3
+            elif args.jobs != 1:
+                print(f"ci tests: the smoke tests took {total:.0f} s at {args.jobs} jobs; the budget of "
+                      f"{SMOKE_BUDGET_SECONDS:.0f} s is checked at one job only", flush=True)
         report["exit_status"] = status
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")
