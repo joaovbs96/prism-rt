@@ -12,6 +12,16 @@ The wheels need CPython 3.12 or newer on Windows x64, Linux x86_64 (glibc 2.28 o
 
 To build the package yourself, see [Building the Python package](python_build.md).
 
+### The `prismrt` command
+
+The wheel also installs the `prismrt` command, the same command line as the `PrismRT` program of the packages. It takes the same options (`prismrt --help`) and writes the same images:
+
+```
+prismrt --scene scene.usda --output out.png --device cpu --spp 16
+```
+
+It runs in the environment's Python, so it renders only on the devices and with the denoiser of the installed wheels.
+
 ## Preview a material
 
 Render a MaterialX file on the built-in shaderball. This one is in the repository's [`assets/materials`](https://github.com/joaovbs96/prism-rt/tree/main/assets/materials); the wheel does not include it, but any `.mtlx` file works:

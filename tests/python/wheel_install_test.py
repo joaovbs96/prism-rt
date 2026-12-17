@@ -15,6 +15,9 @@
    MDL_SDK_ROOT; ``python -I``. Then, in the same environment,
    tests/python/wheel_default_dome.py: a scene without lights is lit by the
    default dome, whose texture the wheel carries.
+   With USD, the `prismrt` command: --version, --help, a bad argument
+   (a non-zero exit), and a CPU render bit-identical to the build tree's
+   PrismRT (without a build tree, to a second run).
 4. Runs the same script with the build tree's package (reference), with the
    scene plugins' folders on PXR_PLUGINPATH_NAME.
 5. Checks: the images (one denoised by OIDN's CPU device; with USD, a
@@ -124,6 +127,64 @@ def run(command, log: Path, **kwargs) -> subprocess.CompletedProcess:
         print(completed.stdout + completed.stderr)
         raise SystemExit(f"failed ({completed.returncode}): see {log}")
     return completed
+
+
+def build_program() -> Path | None:
+    """The build tree's PrismRT executable, or None."""
+    names = ("PrismRT.exe",) if WINDOWS else ("PrismRT",)
+    for folder in (BUILD, BUILD / CONFIG) if BUILD else ():
+        for name in names:
+            if (folder / name).is_file():
+                return folder / name
+    return None
+
+
+def check_command(venv: Path, env: dict, logs: Path) -> None:
+    """The `prismrt` command of the wheel: --version, --help, a bad argument,
+    and a CPU render the same as the build tree's PrismRT (without a build
+    tree: the same on a second run)."""
+    command = venv / ("Scripts/prismrt.exe" if WINDOWS else "bin/prismrt")
+    assert command.is_file(), f"the wheel installed no {command.name} command"
+    version = run([command, "--version"], logs / "command_version.log", env=env, cwd=WORK)
+    assert "PrismRT" in version.stdout + version.stderr, version.stdout + version.stderr
+    usage = run([command, "--help"], logs / "command_help.log", env=env, cwd=WORK)
+    assert "--scene" in usage.stdout, usage.stdout
+    bad = subprocess.run([str(command), "--no-such-option"], capture_output=True, text=True, env=env, cwd=WORK)
+    # A usage error, not a crash (a signal is a negative code).
+    assert bad.returncode > 0, (bad.returncode, bad.stdout + bad.stderr)
+    out = WORK / "out_command"
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir()
+    render = ["--scene", SOURCE / "assets/scenes/CornellBox.usda", "--camera", "/World/Camera", "--device", "cpu",
+              "--width", "64", "--height", "64", "--spp", "4", "--adaptive-threshold", "0", "--seed", "1",
+              "--denoise", "none", "--no-progress"]
+    run([command] + render + ["--output", out / "command.exr"], logs / "command_render.log",
+        env={**env, "PRISM_CACHE_DIR": str(CACHE_ROOT / "command")}, cwd=WORK)
+    program = build_program()
+    reference_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PRISM_CACHE")}
+    if program is not None:
+        # A build tree's PrismRT finds MDL and the MaterialX libraries through
+        # the variables prism_env.sh sets from the build's prism-runtime.json;
+        # without them it renders the error material.
+        settings = BUILD / "prism-runtime.json"
+        runtime = json.loads(settings.read_text(encoding="utf-8")) if settings.is_file() else {}
+        for variable, key in (("MDL_SDK_ROOT", "mdlSdkRoot"), ("PRISM_MATERIALX_LIBRARY_PATH", "materialXLibraries"),
+                              ("PRISM_MATERIALX_MDL", "materialXMdl")):
+            if runtime.get(key):
+                reference_env[variable] = runtime[key]
+        run([program] + render + ["--output", out / "reference.exr"], logs / "command_reference.log",
+            env={**reference_env, "PRISM_CACHE_DIR": str(CACHE_ROOT / "command_reference")}, cwd=WORK)
+    else:
+        run([command] + render + ["--output", out / "reference.exr"], logs / "command_reference.log",
+            env={**env, "PRISM_CACHE_DIR": str(CACHE_ROOT / "command_reference")}, cwd=WORK)
+    if COMPARE:
+        run([COMPARE, out / "reference.exr", out / "command.exr", "--exact"], logs / "compare_command.log")
+    else:
+        assert (out / "command.exr").read_bytes() == (out / "reference.exr").read_bytes(), \
+            "the prismrt command's image differs from the reference"
+    print("prismrt command: --version, --help, a bad argument and a CPU render "
+          f"({'the build tree PrismRT' if program else 'a second run'}) checked")
 
 
 def summary_of(completed) -> dict:
@@ -335,6 +396,9 @@ def main() -> int:
     dome_run = run([python, "-I", DOME_SCRIPT, "--cache", CACHE_ROOT / "wheel_dome"], logs / "default_dome.log",
                    env=clean, cwd=WORK)
     assert any(line.startswith("DEFAULT_DOME ") for line in dome_run.stdout.splitlines()), dome_run.stdout
+    # The `prismrt` command, which comes with the USD module.
+    if WITH_USD:
+        check_command(venv, clean, logs)
 
     # 4. The build tree (its DLL directories come from _build_config.py).
     reference_env = {k: v for k, v in os.environ.items()
