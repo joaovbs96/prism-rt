@@ -562,6 +562,18 @@ jobs:
           $actual = [IO.File]::ReadAllText("$pkg\VERSION.txt")
           if ($actual -cne $expected) { throw "VERSION.txt is '$actual', expected '$expected'" }
 
+      # The package's SDK: a C++ program that finds it with find_package(Prism CONFIG) on the extracted
+      # folder alone and renders on the CPU.
+      - name: Build a program against the package's SDK
+        run: |
+          $pkg = "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER"
+          $env:PRISM_DEVICE = "cpu"
+          $env:PRISM_CACHE_DIR = "$env:RUNNER_TEMP\package test cache"
+          cmake -DPACKAGE_DIR="$pkg" -DCONFIG=RelWithDebInfo -DSOURCE="$PWD\tests\sdk_release" `
+            -DWORK="$env:RUNNER_TEMP\sdk release" -DGENERATOR="Visual Studio 17 2022" -DPLATFORM=x64 `
+            -P tests/sdk_release/run_release_test.cmake
+          if ($LASTEXITCODE) { throw "the SDK of the package failed" }
+
       - name: Smoke-test usdview startup
         if: inputs.full-tests
         # Qt needs an OpenGL implementation; hosted runners may not have one.

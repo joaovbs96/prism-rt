@@ -4,6 +4,12 @@ All notable changes to PrismRT. 1.0.0 is the first public release.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.1.0 - Unreleased
+
+### Added
+
+- **The C++ SDK in the release packages.** The Windows, Linux and macOS packages now carry the public headers (`include/prism`), the import libraries on Windows and the CMake package (`lib/cmake/Prism`), so `find_package(Prism CONFIG)` with `CMAKE_PREFIX_PATH` set to the extracted package builds a program against the package's own `prism` library. The `usd` component also needs an OpenUSD install of the same version, for its headers ([C++ SDK](docs/sdk.md#use-it-from-a-release-package)).
+
 ## 1.0.1 - 2026-12-??
 
 ### Fixed

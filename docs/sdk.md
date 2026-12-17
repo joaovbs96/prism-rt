@@ -37,6 +37,18 @@ Configure with `-DCMAKE_PREFIX_PATH=<prefix>`. The core library needs no other p
 - Source `prism_env.ps1` (`. <prefix>\bin\prism_env.ps1`, Windows) or `prism_env.sh` (`. <prefix>/bin/prism_env.sh`) from the `bin` folder of the install before you start a program. It sets the library paths and the OCIO, MaterialX and MDL locations.
 - Inside the PrismRT project, the targets have no `Prism::` prefix.
 
+## Use it from a release package
+
+Each release package (Windows, Linux and macOS) carries the SDK: the headers in `include/prism`, the import libraries on Windows (`lib\prism.lib`, `lib\prism_usd.lib`) and the CMake package in `lib/cmake/Prism`. The libraries it names are the package's own (`bin\prism.dll` on Windows, `lib/libprism.so` and `lib/libprism.dylib` elsewhere), so a program built against the package runs with the package's dependencies and nothing else.
+
+```
+cmake -S my_tool -B build -DCMAKE_PREFIX_PATH=<extracted package folder>
+```
+
+- The package has the core, `Prism::prism`, which needs no other package. The `usd` component, `Prism::prism_usd`, is there too, but `prism/usd.h` includes OpenUSD headers, which the package does not carry: for that component, add an OpenUSD install of the same version (the package's `usd` folder holds its libraries only) to `CMAKE_PREFIX_PATH`.
+- The `io`, `gltf` and `obj` components are static libraries that use the headers of OpenImageIO, MaterialX and Embree. A package does not carry them: build PrismRT from source for those (above).
+- Windows: build in the same configuration as PrismRT (`RelWithDebInfo` or `Release`), and put the package's `bin` folder on `PATH` when you run the program. Linux: the program finds the package's `lib` folder through its run path. macOS: source `bin/prism_env.sh` of the package before you run the program.
+
 ## A complete program
 
 This program renders a sphere over a quad and writes an EXR and a PNG file. It needs the `io` component.
