@@ -28,7 +28,7 @@ namespace prism::hydra::bridge {
 
 namespace {
 // The space a light's colour or texture is read in: its tag (colorSpace
-// metadata or UsdColorSpaceAPI, which hdPrism's API schema adapter publishes
+// metadata or UsdColorSpaceAPI, which hdPrismImaging's API schema adapter publishes
 // on the light prim; src/usd/light_color_space.h) when the colour management
 // knows it, else the space of untagged UsdLux colours.
 std::string _LightColorSpace(Snapshot const *snapshot, TfToken const &tag, prism::color::UntaggedColorInput input)

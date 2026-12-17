@@ -46,7 +46,18 @@
             "priority": 0,
             "loadWithRenderer": ["PrismRT"],
             "ordering": { "after": ["PrismRenderSettingsSceneIndexPlugin"] }
-          },
+          }
+        }
+      }
+    },
+    {
+      "Type": "library",
+      "Name": "hdPrismImaging",
+      "Root": "../plugin",
+      "LibraryPath": "@PRISM_HYDRA_IMAGING_LIBRARY_FILE@",
+      "ResourcePath": "../resources",
+      "Info": {
+        "Types": {
           "PrismMtlxColorSpaceAdapter": {
             "bases": ["UsdImagingAPISchemaAdapter"],
             "apiSchemaName": "MaterialXConfigAPI"

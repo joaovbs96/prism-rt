@@ -216,7 +216,7 @@ These AOVs split the colour by the first surface that each path hits. `diffuse +
 
 hdPrism uses only Hydra's render delegate API, so any Hydra application can use it. It is a compiled plugin, though: it loads only into an application whose OpenUSD has the same version and a compatible build (ABI), such as the same compiler runtime, Python and namespace. The packaged hdPrism is built against stock OpenUSD 26.08. Applications that ship their own OpenUSD build, such as DCC applications, need an hdPrism [built from source](building.md) against that OpenUSD.
 
-An application loads hdPrism from its plugin folder through `PXR_PLUGINPATH_NAME`. `prism_env.ps1` and `prism_env.sh` set it. [Third-party hosts](hydra_internals.md#third-party-hosts) describes what the delegate expects from a host.
+An application loads hdPrism from its plugin folder through `PXR_PLUGINPATH_NAME`. The folder also holds hdPrismImaging, a small library that links only OpenUSD and gives Hydra the colour spaces of lights and MaterialX documents ([Colour-space adapters](hydra_internals.md#colour-space-adapters)). `prism_env.ps1` and `prism_env.sh` set it. [Third-party hosts](hydra_internals.md#third-party-hosts) describes what the delegate expects from a host.
 
 A host that saves images once the render converges should first check the `renderError` and `snapshotError` render statistics: a converged render can be a failed one, whose AOVs are then empty. See [Converged images](hydra_internals.md#converged-images).
 

@@ -59,6 +59,10 @@ The delegate needs a few scene index filters: implicit shapes as meshes, compute
 
 They run in this order, after the plugins a host applies for all renderers. A host that applies its renderer's scene index plugins (`HdSceneIndexPluginRegistry::AppendSceneIndicesForRenderer`, as `UsdImagingGLEngine` and `HdRenderIndex::New` do) gets them that way, and scene index debuggers list them by these names. A host that does not, for example one whose delegate comes from `HdRendererPlugin::CreateRenderDelegate()` and so has no renderer name, gets the missing ones from the delegate. Either way each filter applies once. The statistics `sceneFiltersFromHost` and `sceneFiltersOwn` say which.
 
+### Colour-space adapters
+
+Hydra's light data sources carry no colour-space metadata, and a Material prim translated from a `.mtlx` file does not carry its document's colour space. Two UsdImaging API schema adapters publish them on the prims: one for UsdLux lights (`colorSpace` metadata and `UsdColorSpaceAPI`), registered for every prim because `LightAPI` has an adapter already, and one for `MaterialXConfigAPI`. They are in their own library, hdPrismImaging, which links only OpenUSD. UsdImaging loads it in every session that images a stage, whatever the renderer, so a session that renders with Storm or another delegate does not load hdPrism or PrismRT's renderer libraries. Both libraries are listed in the same `plugInfo.json`.
+
 ### Tasks
 
 A host that creates the renderer from a scene index (`HdRendererPlugin::CreateRenderer`, as `UsdImagingGLEngine` does) gets PrismRT's own AOV input, pick and selection tasks in place of the task controller's `HdxAovInputTask`, `HdxPickFromRenderBufferTask` and `HdxColorizeSelectionTask`, while `prism:hydra:nativeTasks` is true (the default). False runs the stock tasks; see [Hydra settings](hydra_settings.md#hydra-prismhydra). The render index then holds one task per swapped task that runs either side, so a cast of it to the stock task's class fails either way. A host that builds its own render index never has its tasks swapped.
