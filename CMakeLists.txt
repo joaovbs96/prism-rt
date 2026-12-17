@@ -519,6 +519,17 @@ if(PRISM_BUILD_HYDRA)
             list(APPEND _prism_package_dirs "${_package}=${${_package}_DIR}")
         endif()
     endforeach()
+    # The SDK of a release package (the prism_sdk component, which the packaging scripts add): a project
+    # that finds it alone and renders on the CPU through Prism::prism.
+    add_test(NAME prism_sdk_release_test
+        COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>
+                -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk_release
+                -DWORK=${CMAKE_BINARY_DIR}/sdk_release
+                "-DGENERATOR=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+                "-DTOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk_release/run_release_test.cmake")
+    set_tests_properties(prism_sdk_release_test PROPERTIES TIMEOUT 1200
+        PASS_REGULAR_EXPRESSION "sdk release: ok")
     # macOS: the Python this build used (interpreter and root), for OpenUSD's Python dependency, which
     # the default search there often misses.
     set(_prism_package_python "")
