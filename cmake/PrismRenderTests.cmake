@@ -1962,11 +1962,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # on translated, uniformly scaled spheres with Hydra's sphere batching.
     # On Vulkan by both material layouts too (the megakernel and callable
     # programs), and on Metal, each against the CPU's.
-    set(_prism_object_space_args --max-depth 1 --working-space lin_rec709 --default-dome false)
+    set(_prism_object_space_args --max-depth 1 --working-space lin_rec709)
     prism_add_parity_fixture(NAME object_space SCENE tests/hydra/fixtures/object_space.usda
-        WIDTH 192 HEIGHT 224 SPP 16 ARGS ${_prism_object_space_args})
+        WIDTH 192 HEIGHT 224 SPP 16 NO_DOME ARGS ${_prism_object_space_args})
     prism_add_parity_fixture(NAME object_space_motion SCENE tests/hydra/fixtures/object_space_motion.usda
-        WIDTH 384 HEIGHT 448 SPP 512 ARGS ${_prism_object_space_args} --time 1)
+        WIDTH 384 HEIGHT 448 SPP 512 NO_DOME ARGS ${_prism_object_space_args} --time 1)
     prism_add_parity_fixture(NAME object_space_spheres SCENE tests/hydra/fixtures/object_space_spheres.usda
         WIDTH 192 HEIGHT 224 SPP 16 ARGS ${_prism_object_space_args} HYDRA_ARGS --sphere-batching)
     if(TARGET prism_scene_features_test)
@@ -1986,6 +1986,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             set(_extra)
             if(_name STREQUAL "object_space_motion")
                 set(_extra --time 1)
+            endif()
+            # The emitters of the first two scenes drop the command line's dome;
+            # the spheres scene has none and keeps it.
+            if(NOT _name STREQUAL "object_space_spheres")
+                list(APPEND _extra --default-dome false)
             endif()
             foreach(_frontend cli hydra)
                 add_test(NAME prism_scene_features_${_name}_${_frontend}
