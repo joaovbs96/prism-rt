@@ -20,8 +20,8 @@
 # whose inputs changed and the stages after it are rebuilt. Images are
 # tagged prismrt-manylinux:<stage>. The last stage, test, installs the
 # wheels in a clean manylinux image and tests them
-# (tools/ci/manylinux/test_wheels.sh) on each CPython 3.12 or later of the
-# image; its failure fails the build and no
+# (tools/ci/manylinux/test_wheels.sh) on each CPython of tools/deps.json
+# (python.wheel_checks.cpython); its failure fails the build and no
 # wheelhouse is written.
 #
 # --package builds the portable command-line package instead of the wheels
@@ -136,7 +136,7 @@ stages = {
                 "python.linux_package.wheels[].sha256"],
     "usd-gl": ["opensubdiv.version", "opensubdiv.tag", "materialx.version", "materialx.tag",
                "openusd.version", "openusd.tag", "onetbb.version", "python.version"] + image_versions,
-    "wheel-checks": ["python.wheel_checks.abi3audit", "python.wheel_checks.numpy"],
+    "wheel-checks": ["python.wheel_checks.abi3audit", "python.wheel_checks.numpy", "python.wheel_checks.cpython"],
     "plugins": ["scene_plugins.usd_pbrt.version", "scene_plugins.usd_pbrt.commit",
                 "scene_plugins.usd_mitsuba.version", "scene_plugins.usd_mitsuba.commit",
                 "scene_plugins.core_commit"],

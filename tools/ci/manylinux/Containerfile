@@ -115,7 +115,8 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
         || { tail -n 60 /work/plugins/build.log; exit 1; }' "$JOBS" \
     && rm -rf /src/plugins
 
-# 9. PrismRT and the four split wheels (linux_x86_64, from tools/build_wheel.py).
+# 9. PrismRT and the four split wheels (linux_x86_64, from tools/build_wheel.py),
+#    configured with the ci-linux-wheel preset (CMakePresets.json).
 #    With Make (CMAKE_GENERATOR above): C++20 targets need Ninja 1.11 for module scanning.
 FROM plugins AS prism
 ARG JOBS=10
@@ -129,9 +130,8 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_NANOBIND_ROOT=$(echo /deps/nanobind-*) PRISM_DXC=$(echo /deps/dxc-*/bin/dxc) \
         PRISM_USD_PBRT_ROOT=$(echo /deps/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usd-mitsuba-*) \
     && mkdir -p /logs/prism \
-    && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-        -DPython3_EXECUTABLE=/opt/python/cp312-cp312/bin/python3 -DPRISM_PYTHON_WHEEL_SPLIT=ON \
-        -DPRISM_ENABLE_VULKAN=ON -DPRISM_ENABLE_OIDN=ON -DPRISM_EMBED_BUILD_PATHS=OFF > /logs/prism/configure.log 2>&1 \
+    && cmake -S /src/prismrt --preset ci-linux-wheel -B /build \
+        -DPython3_EXECUTABLE=/opt/python/cp312-cp312/bin/python3 > /logs/prism/configure.log 2>&1 \
     && cmake --build /build --target prismrt_wheel -j "$JOBS" > /logs/prism/build.log 2>&1 \
     || { tail -n 60 /logs/prism/configure.log /logs/prism/build.log; exit 1; }
 
@@ -152,7 +152,7 @@ RUN mkdir -p /logs/wheels && python3 -I /src/repair_wheels.py /build/python_whee
 
 # 11. The four repaired wheels in a clean manylinux image (no /deps, no build
 #     tree, no Vulkan loader), the same files installed into a fresh venv of
-#     each CPython 3.12 or later of the image and tested by
+#     each CPython of tools/deps.json (python.wheel_checks.cpython) and tested by
 #     tools/ci/manylinux/test_wheels.sh: the split install and the CPU
 #     renders of tests/python/wheel_install_test.py --wheel-dir, the same
 #     pixels on every version, the CPU fallback without a Vulkan loader, no
@@ -170,10 +170,13 @@ COPY source/tests/obj/ /src/prismrt/tests/obj/
 COPY source/tests/hydra/fixtures/scene_plugins/ /src/prismrt/tests/hydra/fixtures/scene_plugins/
 COPY source/assets/scenes/CornellBox.usda /src/prismrt/assets/scenes/
 COPY source/assets/materials/standard_surface_marble_solid.mtlx /src/prismrt/assets/materials/
+COPY source/tools/ci/compare_wheel_renders.py /src/prismrt/tools/ci/
 COPY source/tools/ci/manylinux/test_wheels.sh /src/
 RUN numpy=$(/opt/python/cp312-cp312/bin/python3 -I -c \
         "import json; print(json.load(open('/src/deps.json'))['python']['wheel_checks']['numpy'])") \
-    && /src/test_wheels.sh /wheelhouse /src/prismrt /work/test "$numpy" "$BUILD_PATHS" \
+    && versions=$(/opt/python/cp312-cp312/bin/python3 -I -c \
+        "import json; print(*json.load(open('/src/deps.json'))['python']['wheel_checks']['cpython'])") \
+    && /src/test_wheels.sh /wheelhouse /src/prismrt /work/test "$numpy" "$versions" "$BUILD_PATHS" \
     && rm -rf /work/test
 
 FROM scratch AS wheelhouse
@@ -290,7 +293,8 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
     && rm -rf /src/plugins
 
 # PrismRT with the Hydra delegate (and prism_hydra_render, a test tool the
-# package leaves out) against these, with the private CPython first on PATH
+# package leaves out) against these, configured with the ci-linux preset
+# (CMakePresets.json), with the private CPython first on PATH
 # (FindPython takes python3.12-config from PATH, which would otherwise be the
 # image's CPython without a libpython) and linked --as-needed: pxr's library
 # list names OpenUSD's GL libraries, which the command line and libprism_usd
@@ -312,11 +316,8 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_USD_PBRT_ROOT=$(echo /deps/usdview/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usdview/usd-mitsuba-*) \
     && mkdir -p /logs/prism-usdview \
     && export PATH=$(echo /deps/usdview/python-*/bin):$PATH \
-    && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-        -DPython3_EXECUTABLE=$(echo /deps/usdview/python-*/bin/python3) -DPRISM_BUILD_HYDRA=ON \
-        -DPRISM_ENABLE_VULKAN=ON -DPRISM_ENABLE_OIDN=ON -DPRISM_EMBED_BUILD_PATHS=OFF \
-        "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--as-needed" "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--as-needed" \
-        "-DCMAKE_MODULE_LINKER_FLAGS=-Wl,--as-needed" \
+    && cmake -S /src/prismrt --preset ci-linux -B /build \
+        -DPython3_EXECUTABLE=$(echo /deps/usdview/python-*/bin/python3) \
         > /logs/prism-usdview/configure.log 2>&1 \
     && cmake --build /build -j "$JOBS" > /logs/prism-usdview/build.log 2>&1 \
     || { tail -n 60 /logs/prism-usdview/configure.log /logs/prism-usdview/build.log; exit 1; }

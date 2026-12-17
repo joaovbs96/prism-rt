@@ -16,7 +16,9 @@
 # full tier, which also checks the build's CI options; failed tests run once
 # more, and those that pass then are listed in flaky.txt). ctest.log, the
 # per-test durations, flaky.txt, pip's log and CTest's LastTest logs go to
-# <log dir>.
+# <log dir>. The build tree is the prism-usdview stage's, configured with the
+# ci-linux preset (CMakePresets.json). The whole CTest output is printed in a
+# collapsed group of the job's log, then its last lines.
 set -u
 logs=$1 jobs=${2:-1}
 build=/build source=/src/prismrt
@@ -44,5 +46,8 @@ status=$?
 cp "$build/ctest.log" "$logs/"
 cp "$build/ci-test-durations.json" "$build/flaky.txt" "$logs/" 2>/dev/null
 cp "$build"/Testing/Temporary/LastTest*.log "$logs/" 2>/dev/null
+echo "::group::CTest output"
+cat "$logs/ctest.log"
+echo "::endgroup::"
 tail -n 40 "$logs/ctest.log"
 exit $status

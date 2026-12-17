@@ -60,24 +60,10 @@ echo "CPython versions: $versions"
 first=${versions%% *}
 venv=$work/$first/venv
 echo "== 2. the same pixels on every version"
-"$venv/bin/python" -I - "$work" $versions <<'EOF'
-import sys
-from pathlib import Path
-
-import numpy as np
-
-work, versions = Path(sys.argv[1]), sys.argv[2:]
-reference = sorted((work / versions[0] / "out_wheel").glob("*.npy"))
-assert reference, "no renders"
-for version in versions[1:]:
-    names = sorted(p.name for p in (work / version / "out_wheel").glob("*.npy"))
-    assert names == [p.name for p in reference], (version, names)
-    for path in reference:
-        a, b = np.load(path), np.load(work / version / "out_wheel" / path.name)
-        assert a.shape == b.shape and a.dtype == b.dtype and a.tobytes() == b.tobytes(), \
-            f"{path.stem}: {version} differs from {versions[0]}"
-print(f"{len(reference)} renders bit-identical on {', '.join(versions)}")
-EOF
+renders=""
+for version in $versions; do renders="$renders $version=$work/$version/out_wheel"; done
+# shellcheck disable=SC2086
+"$venv/bin/python" -I "$source/tools/ci/compare_wheel_renders.py" $renders
 
 site=$("$venv/bin/python" -I -c "import sysconfig; print(sysconfig.get_paths()['platlib'])")
 echo "== 3. Python libraries and symbols"
