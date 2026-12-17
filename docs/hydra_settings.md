@@ -199,9 +199,9 @@ The low-resolution image a viewport shows while you move the camera.
 
 | Setting | Default | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- |
-| `prism:selection:outline` | true | Hydra | None | Shows the selection as an outline; false fills it |
-| `prism:selection:outlineRadius` | 2 | Hydra | None | Outline width in pixels |
-| `prism:selection:useHostSettings` | false | Hydra | None | Uses the host's outline settings instead |
+| `prism:selection:outline` | true | Hydra | None | Shows the selection as an outline; false fills it. PrismRT's own selection task only (`prism:hydra:nativeTasks`) |
+| `prism:selection:outlineRadius` | 2 | Hydra | None | Outline width in pixels. PrismRT's own selection task only |
+| `prism:selection:useHostSettings` | false | Hydra | None | Uses the host's outline settings instead. The host's stock selection task always uses them |
 | `prism:selection:usdviewSelection` | unset | Hydra | None | Set by PrismRT's usdview plugin (`prismUsdview`): the selected instances |
 
 ## Color (`prism:color:*`)
@@ -228,7 +228,7 @@ See [Colour management](color_management.md).
 
 The setting applies to hosts that create the renderer from a scene index, such as usdview and other `UsdImagingGLEngine` applications; it takes effect at the next frame. A host that builds its own render index (`HdRenderIndex::New` with an `HdxTaskController`) always runs its stock tasks.
 
-With the stock tasks the viewport shows the `color` AOV, denoised when `prism:denoise:enabled` is true, once per pass. Picking finds nothing and the selection is not highlighted, as the delegate's render index holds no prims of the scene. PrismRT's tasks add the finished tiles of a pass, picking, and selection highlights of prims, instances and faces.
+With the stock tasks the viewport shows the `color` AOV, denoised when `prism:denoise:enabled` is true, with the finished tiles of a pass. Picking works as with PrismRT's tasks: prims, native instances and point instances. The stock selection task highlights selected prims, including whole point instancers, but not single native or point instances: its instance decoding does not match the encoding of OpenUSD's selection tracker (OpenUSD 26.08 and 26.11), whatever the renderer. PrismRT's tasks also highlight single instances and faces, pick by exact rays through the scene during low-resolution previews, and upload only the tiles that changed. Only PrismRT's selection task uses the `prism:selection:*` outline settings; the stock one uses the host's.
 
 ## Other options
 

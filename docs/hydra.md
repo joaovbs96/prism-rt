@@ -169,7 +169,7 @@ PNG, JPEG and other 8-bit colour outputs are dithered by default (`oiio:dither=1
 | `primvars:st`, or `st` with `sourceType` `primvar` | Texture coordinates | `<var>.U/V` |
 | `primId`, `instanceId`, `elementId` | Ids of the prim, instance and face | `<var>.id` |
 
-`<var>` is the name of the `RenderVar` prim. Depth, normal, position, texture coordinate and id AOVs are exact values at the pixel centre, without anti-aliasing. Spheres have no faces, so their `elementId` is -1.
+`<var>` is the name of the `RenderVar` prim. Depth, normal, position, texture coordinate and id AOVs are exact values at the pixel centre, without anti-aliasing. Spheres have no faces, so their `elementId` is -1. `primId` holds the Hydra render index's prim ids, which name no USD prim by themselves and depend on the order in which the host adds prims; `instanceId` holds Hydra's instance index.
 
 <figure class="pr-compare" markdown="span">
   ![A bathroom, the denoised colour](images/guides/hydra_aov_color.jpg){ loading=lazy data-label="denoised" }
