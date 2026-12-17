@@ -138,6 +138,62 @@ foreach(_test IN LISTS _prism_tests)
         set_property(TEST ${_test} APPEND PROPERTY LABELS cpu)
     endif()
 endforeach()
+# Test tiers (tools/run_ci_tests.py --tier): smoke, a fast cross-section of
+# the CPU tests (the loaders, materials, Hydra, the Python package, the CLI
+# and the SDK) for a quick check before the full run; slow, the CPU tests
+# that take longest, for a nightly or release run. The full tier keeps the
+# slow tests. Tests a smoke test requires through a fixture run with it.
+# A name not registered in this configuration is skipped.
+set(_prism_smoke_tests
+    prism_parity_cornell_box_match prism_parity_preview_mtlx_match prism_parity_instances_match
+    prism_parity_lights_match prism_parity_default_dome_match
+    prism_gltf_loader_scenes prism_gltf_normal_map_test prism_gltf_variant_default_test
+    prism_gltf_camera_equals_lookat prism_obj_textured_test prism_obj_glass_test
+    prism_cli_startup_banner prism_cli_strict_usd_ok prism_cli_scene_formats_test
+    prism_cli_unknown_setting_strict prism_cli_clean_exit_cpu prism_cli_equivalents_test
+    prism_session_test prism_session_progressive_test prism_scene_incremental_test prism_scene_api_test
+    prism_sdk_render_match prism_renderer_options_test prism_contract_cli prism_contract_python
+    prism_material_conversion_parity prism_material_planner_test prism_material_aovs_test
+    prism_mdl_texture_runtime_test prism_color_management_test prism_texture_writer_test
+    prism_cache_store_test prism_usd_load_settings_test prism_denoise_test
+    prism_hydra_host_working_spaces prism_hydra_host_textures prism_hydra_render_buffer_test
+    prism_hydra_materials_test prism_hydra_fallback_material_test prism_hydra_edit_promotion_time_cpu
+    prism_python_api prism_python_defaults prism_python_usd prism_python_parity_preview_surface
+    prism_run_ci_tests_test prism_test_isolation_test
+    prism_parity_subdivision_default_match prism_parity_displacement_match prism_parity_motion_transform_match
+    prism_parity_motion_deform_match prism_parity_spotlight_match prism_parity_rect_light_texture_match
+    prism_parity_nested_dielectrics_match prism_parity_cutout_medium_match prism_parity_sss_furnace_match
+    prism_parity_textured_emitter_match prism_parity_gltf_thin_walled_match prism_parity_texture_filtering_match
+    prism_parity_camera_exposure_match prism_parity_object_space_match
+    prism_scene_features_glass_furnace_mis_render prism_scene_features_light_lobes_specular_mis_render
+    prism_scene_features_dome_orientation_mis_render prism_scene_features_normal_map_silhouette_render
+    prism_missing_texture_cpu_render prism_texcoord_sets_gltf_cpu_match prism_thin_glass_shadow_cpu_glass
+    prism_mnee_ball_cpu prism_texture_filtering_gltf_cpu_render
+    prism_cli_strict_gltf_ok prism_cli_strict_obj_ok prism_cli_profile prism_cli_data_window
+    prism_hydra_host_instancers prism_hydra_host_alpha prism_hydra_progress_status prism_hydra_authored_settings_test
+    prism_hydra_color_pass_through_patches prism_hydra_environment_cache_test
+    prism_python_images prism_python_material_aovs prism_python_motion prism_python_cli_equivalents
+    prism_python_parity_gltf_textured prism_python_parity_lights prism_python_parity_displacement
+    prism_python_caustic_off_is_the_default
+    prism_texture_runtime_conformance_test prism_mdl_argument_layout_test prism_denoise_render_cpu)
+set(_prism_slow_tests
+    prism_python_wheel_install prism_hydra_validate_exports_script prism_denoise_reference
+    prism_hydra_material_loading_test prism_specular_albedo_test prism_layer_split_exactness_test
+    prism_mtlx_texture_paths prism_resolved_material_resource_readers_stress prism_cache_cli_test
+    prism_contract_cli_exit prism_python_progress prism_exit_status_test prism_hydra_material_edit_cpu
+    prism_coat_albedo_test prism_dielectric_albedo_test prism_cache_concurrency_test)
+foreach(_test IN LISTS _prism_tests)
+    if(_test IN_LIST _prism_smoke_tests)
+        set_property(TEST ${_test} APPEND PROPERTY LABELS smoke)
+    endif()
+    # And every case of the BSDF consistency test and of the CPU edit-promotion edits.
+    if(_test IN_LIST _prism_slow_tests OR
+       (_test MATCHES "^prism_bsdf_consistency_" AND NOT _test STREQUAL "prism_bsdf_consistency_cases") OR
+       _test MATCHES "^prism_hydra_edit_promotion_edits_steps_.*_cpu$")
+        set_property(TEST ${_test} APPEND PROPERTY LABELS slow)
+    endif()
+endforeach()
+
 # Tests that share a cache folder of their own (a warm cache for a group of
 # renders) never run at the same time: they hold a lock named after it. The
 # build tree's shared test cache needs none; it is made for concurrent

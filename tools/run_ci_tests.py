@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The CPU tests CI runs, run the same way by CI and on a developer's machine.
 
-    python3 tools/run_ci_tests.py --build-dir DIR [--tier full] [--jobs N]
+    python3 tools/run_ci_tests.py --build-dir DIR [--tier full|smoke|slow] [--jobs N]
         [--config RelWithDebInfo] [--durations FILE] [--retry-failed]
         [--flaky FILE] [--schedule-random] [--list-only] [--allow-config-drift]
         [--platform windows|macos|linux]
@@ -18,7 +18,8 @@ The script prints the number of selected tests and the SHA-256 of their
 sorted names (one per line, each ending in a newline, UTF-8), so two runs can
 be compared by one line. After the run, the per-test durations and results
 go to a JSON file (--durations; default ci-test-durations.json in the build
-tree). The exit status is CTest's (or 2 for a usage or configuration error).
+tree). The exit status is CTest's (or 2 for a usage or configuration error;
+3 for a smoke run whose durations exceed its budget).
 
 With --retry-failed (CI passes it; off by default), the tests that failed
 are run once more (ctest --rerun-failed). A test that passes on that retry
@@ -44,12 +45,21 @@ import tempfile
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
-# CTest's selection per tier: label exclusions (-LE) and name exclusions (-E).
-# "full": every CPU test (no GPU tests, no tests that only repeat another in
-# a second configuration, no test of a Vulkan or Metal device).
+# CTest's selection per tier: a label the tests must have (-L), label
+# exclusions (-LE) and name exclusions (-E). "full": every CPU test (no GPU
+# tests, no tests that only repeat another in a second configuration, no test
+# of a Vulkan or Metal device). "smoke" and "slow": those of the full tier
+# labelled smoke (a fast cross-section) or slow (the longest; the full tier
+# keeps them) in cmake/PrismTestLabels.cmake.
+CPU_ONLY = {"exclude_labels": "gpu|ci_duplicate", "exclude_names": "_vulkan|_metal"}
 TIERS: dict[str, dict[str, str]] = {
-    "full": {"exclude_labels": "gpu|ci_duplicate", "exclude_names": "_vulkan|_metal"},
+    "full": dict(CPU_ONLY),
+    "smoke": dict(CPU_ONLY, label="smoke"),
+    "slow": dict(CPU_ONLY, label="slow"),
 }
+# The smoke tier's budget: the sum of its tests' durations (their fixtures'
+# included), in seconds. A run over it fails, though its tests pass.
+SMOKE_BUDGET_SECONDS = 480.0
 
 # What CI configures with (CMakeCache.txt), on every platform and per
 # platform: the options and the optional components that decide which tests
@@ -96,7 +106,14 @@ def selection_args(tier: str) -> list[str]:
     if tier not in TIERS:
         raise ValueError(f"unknown tier '{tier}' (known: {', '.join(sorted(TIERS))})")
     selection = TIERS[tier]
-    return ["-LE", selection["exclude_labels"], "-E", selection["exclude_names"]]
+    include = ["-L", selection["label"]] if "label" in selection else []
+    return include + ["-LE", selection["exclude_labels"], "-E", selection["exclude_names"]]
+
+
+def over_budget(tests: dict[str, dict[str, object]], budget: float) -> float | None:
+    """The tests' total duration when it exceeds `budget`, else None."""
+    total = sum(float(result.get("seconds", 0.0)) for result in tests.values())
+    return total if total > budget else None
 
 
 def names_digest(names) -> tuple[int, str]:
@@ -287,6 +304,14 @@ def main(argv: list[str] | None = None) -> int:
                         tests[name]["retry"] = result
             report["flaky"] = flaky
             report_flaky(flaky, flaky_path)
+        if args.tier == "smoke":
+            total = over_budget(tests, SMOKE_BUDGET_SECONDS)
+            report["budget_seconds"] = SMOKE_BUDGET_SECONDS
+            if total is not None:
+                print(f"error: the smoke tests took {total:.0f} s, over their budget of {SMOKE_BUDGET_SECONDS:.0f} s "
+                      "(make them faster or move some to the full tier)", file=sys.stderr)
+                if status == 0:
+                    status = 3
         report["exit_status"] = status
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")

@@ -43,6 +43,12 @@ def ci_cache(platform: str) -> dict[str, str]:
 # The full tier is CI's selection.
 check(run_ci_tests.selection_args("full") == ["-LE", "gpu|ci_duplicate", "-E", "_vulkan|_metal"],
       "the full tier selects CI's CPU tests")
+check(run_ci_tests.selection_args("smoke") == ["-L", "smoke", "-LE", "gpu|ci_duplicate", "-E", "_vulkan|_metal"],
+      "the smoke tier selects CI's CPU tests labelled smoke")
+check(run_ci_tests.selection_args("slow")[:2] == ["-L", "slow"], "the slow tier selects the tests labelled slow")
+check(run_ci_tests.over_budget({"a": {"seconds": 200.0}, "b": {"seconds": 100.0}}, 250.0) == 300.0,
+      "durations over the budget are reported")
+check(run_ci_tests.over_budget({"a": {"seconds": 200.0}}, 250.0) is None, "durations within the budget pass")
 try:
     run_ci_tests.selection_args("nightly-gpu")
     check(False, "an unknown tier is refused")
