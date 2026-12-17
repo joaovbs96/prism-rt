@@ -114,16 +114,16 @@ UNIT_CANDIDATES = ["prism_scene_features_test", "prism_repair_probe_test", "pris
 
 # An environment variable set by at least this share of the tests is standard
 # (the CTest setup); a test with another one has its own environment.
-STANDARD_ENV_SHARE = 0.05
+STANDARD_ENV_SHARE = 0.015
 
 # Tests that must stay one process each: pattern on the test name -> reason.
 SEPARATE = [
     (r"cold|fresh|first_run|clear_cache|cache_(trim|info|policy|dir)|stale|unwritable", "cold or edited cache"),
-    (r"exit|teardown|crash|abort|fault|signal|kill|interrupt|cancel", "exit status or teardown"),
+    (r"(^|_)(exit|teardown|crash|abort|signal|kill|interrupt|cancel|fault)(_|$)|clean_exit", "exit status or teardown"),
     (r"(^|_)oom(_|$)|memory_limit|capped|size_limit", "memory limit"),
-    (r"latency|timeout|time_limit|stall|hang", "latency or timeout"),
+    (r"latency|timeout|time_limit|(^|_)(stall|hang)(_|$)", "latency or timeout"),
     (r"locale|utf8|unicode|codepage|long_path|path_with|space_in", "locale or path encoding"),
-    (r"(^|_)env(_|$)|environment", "environment variables"),
+    (r"cli_environment_|environment_variable", "environment variables"),
     (r"concurrent|fresh_process|several_processes", "several processes by design"),
 ]
 
@@ -358,6 +358,8 @@ def main() -> int:
     parser.add_argument("--work", type=Path, help="work folder (default: a temporary one)")
     parser.add_argument("--output", type=Path, help="write the results as JSON")
     parser.add_argument("--classify-only", action="store_true", help="skip the measurements")
+    parser.add_argument("--medians", type=Path, help="with --classify-only: the --output file of an earlier run, "
+                        "whose measurements the estimates use")
     args = parser.parse_args()
 
     build = args.build_dir.resolve()
@@ -366,6 +368,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="prism-overhead-") as scratch:
         work = (args.work or Path(scratch)).resolve()
         work.mkdir(parents=True, exist_ok=True)
+        if args.classify_only and args.medians:
+            medians = json.loads(args.medians.read_text(encoding="utf-8")).get("medians", {})
         if not args.classify_only:
             medians = measure(build, args.config, args.repeat, work, args.unit_exe, tests)
             print(f"{'variant':22} {'median':>8} {'min':>8} {'max':>8}  (seconds, n={args.repeat})")
