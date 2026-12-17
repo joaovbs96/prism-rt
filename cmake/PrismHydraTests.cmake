@@ -426,6 +426,17 @@ add_test(NAME prism_hydra_host_filters_linking
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/linking.usda" /World/Camera)
 set_tests_properties(prism_hydra_host_instancers prism_hydra_host_filters_implicit
     prism_hydra_host_filters_linking PROPERTIES ENVIRONMENT "${_prism_host_env}")
+# The scene-index path's task switch (prism:hydra:nativeTasks): Prism's pick
+# task or the host's stock one, switched between frames.
+add_test(NAME prism_hydra_host_scene_index_tasks
+    COMMAND prism_hydra_host_contract_test scene-index-tasks "${_prism_host_scene}")
+set_tests_properties(prism_hydra_host_scene_index_tasks PROPERTIES ENVIRONMENT "${_prism_host_env}")
+# The colour AOV a host maps is the denoised colour with the denoiser on.
+if(PRISM_ENABLE_OIDN)
+    add_test(NAME prism_hydra_host_denoised_color
+        COMMAND prism_hydra_host_contract_test denoised-color "${_prism_host_scene}")
+    set_tests_properties(prism_hydra_host_denoised_color PROPERTIES ENVIRONMENT "${_prism_host_env}")
+endif()
 # Deleting the delegate while it prepares (cold caches: material and
 # shader compiles) returns within a second.
 add_test(NAME prism_hydra_host_teardown_preparing_cpu

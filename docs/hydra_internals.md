@@ -12,6 +12,7 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 
 - Set [render settings](hydra_settings.md) with `SetRenderSetting`. Settings made before the render index exists are kept.
 - The colour AOV is premultiplied and linear, in the output space (`prism:color:aovColorSpace` names it). With `domeLightCameraVisibility` false, background pixels are exactly (0, 0, 0, 0), so the host's background shows.
+- With `prism:denoise:enabled` (on by default) the colour AOV is the denoised colour; see [Denoising](denoising.md#in-a-viewport). Turn it off for the raw colour, and bind the `denoised` AOV as well for both.
 - AOV buffers can have float32, float16, 8-bit normalised, or 16-bit and 32-bit integer components. The packed depth-stencil format `HdFormatFloat32UInt8` is rejected with a warning.
 - Hydra does not carry the stage's `metersPerUnit`. Set `prism:materials:metersPerUnit` yourself if you use `auto` media units.
 
@@ -47,6 +48,10 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 ### A host's own render index
 
 A host that creates its own `HdRenderIndex` gets the same scene filters as usdview, for example for implicit shapes and light linking.
+
+### Tasks
+
+A host that creates the renderer from a scene index (`HdRendererPlugin::CreateRenderer`, as `UsdImagingGLEngine` does) gets PrismRT's own AOV input, pick and selection tasks in place of the task controller's `HdxAovInputTask`, `HdxPickFromRenderBufferTask` and `HdxColorizeSelectionTask`, while `prism:hydra:nativeTasks` is true (the default). False runs the stock tasks; see [Hydra settings](hydra_settings.md#hydra-prismhydra). The render index then holds one task per swapped task that runs either side, so a cast of it to the stock task's class fails either way. A host that builds its own render index never has its tasks swapped.
 
 ## CLI and Hydra parity
 
@@ -115,6 +120,8 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `timeLimitReached` | The time limit stopped the render |
 | `activeRenderSettings` | The active `RenderSettings` prim |
 | `denoiser`, `denoises`, `denoiseMilliseconds` | The denoiser, how often it ran and its last time |
+| `denoisedSamples` | The passes the shown denoise read: those of the denoised colour and the `denoised` AOV. 0 before the first denoise of the render |
+| `nativeTaskRuns`, `hostTaskRuns` | How often PrismRT's own tasks and the host's stock tasks ran in their place (`prism:hydra:nativeTasks`) |
 | `prismDevice` | The device, with the reason after a fallback |
 | `prismPhase` | `idle`, `device`, `loading`, `materials`, `textures`, `kernel`, `upload`, `rendering` or `error` |
 | `prismPhaseDetail`, `prismPhaseSeconds`, `prismActivePhases` | Details of the phase, its time, and every active phase |

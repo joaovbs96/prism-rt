@@ -20,6 +20,14 @@
 //   teardown-compiling SCENE CAMERA MAX_MS [WAIT_MS]  teardown with a GPU compile in flight; exit beside it
 //   exit-creating SCENE CAMERA             exit while an abandoned Vulkan device creation runs
 //   teardown-creating SCENE CAMERA MAX_MS  teardown while the Vulkan device is being created
+//   denoised-color SCENE          the colour AOV is the denoised colour with the
+//                                 denoiser on (float and half), raw with it off;
+//                                 off plus a bound 'denoised' AOV gives both;
+//                                 the denoisedSamples statistic
+//   scene-index-tasks SCENE       the scene-index path (HdRendererPlugin::CreateRenderer
+//                                 with HdxTaskControllerSceneIndex, as UsdImagingGLEngine):
+//                                 prism:hydra:nativeTasks picks with Prism's or the
+//                                 host's stock pick task, switched between frames
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -41,7 +49,19 @@
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/vec4f.h>
 #include <pxr/base/tf/diagnosticMgr.h>
+#include <pxr/base/gf/half.h>
 #include <pxr/imaging/hd/engine.h>
+#include <pxr/imaging/hd/legacyRenderControlInterface.h>
+#include <pxr/imaging/hd/mergingSceneIndex.h>
+#include <pxr/imaging/hd/pluginRendererUniqueHandle.h>
+#include <pxr/imaging/hd/renderer.h>
+#include <pxr/imaging/hd/rendererCreateArgsSchema.h>
+#include <pxr/imaging/hd/rendererPlugin.h>
+#include <pxr/imaging/hd/rendererPluginHandle.h>
+#include <pxr/imaging/hdx/pickTask.h>
+#include <pxr/imaging/hdx/taskControllerSceneIndex.h>
+#include <pxr/imaging/hdx/tokens.h>
+#include <pxr/usd/usdGeom/camera.h>
 #include <pxr/imaging/hd/filteringSceneIndex.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/pluginRenderDelegateUniqueHandle.h>
@@ -181,6 +201,11 @@ struct Options {
     std::string backgroundPreparation;   // empty: the default
     // The host applies the plugin's scene filters itself (filters mode).
     bool hostFilters = false;
+    // prism:denoise:enabled, a bound 'denoised' AOV and the colour's format
+    // (denoised-color mode).
+    bool denoise = false;
+    bool bindDenoised = false;
+    HdFormat colorFormat = HdFormatFloat32Vec4;
 };
 
 int64_t StatInt(VtDictionary const &stats, char const *name)
@@ -251,9 +276,12 @@ public:
         if (!options.settingsBeforeIndex) ApplySettings();
         _controller = std::make_unique<HdxTaskController>(
             _index.get(), SdfPath("/HostTasks"), /*gpuEnabled=*/false);
-        _controller->SetRenderOutputs({HdAovTokens->color});
+        TfTokenVector outputs{HdAovTokens->color};
+        if (options.bindDenoised) outputs.push_back(TfToken("denoised"));
+        _controller->SetRenderOutputs(outputs);
         HdAovDescriptor color = _delegate->GetDefaultAovDescriptor(HdAovTokens->color);
         color.clearValue = VtValue(GfVec4f(0.0f));
+        color.format = options.colorFormat;
         _controller->SetRenderOutputSettings(HdAovTokens->color, color);
         _controller->SetRenderTags({HdRenderTagTokens->geometry, HdRenderTagTokens->render});
         _controller->SetRenderBufferSize(GfVec2i(options.width, options.height));
@@ -285,9 +313,9 @@ public:
         Set("prism:sampling:seed", VtValue(0));
         Set("prism:sampling:adaptiveThreshold", VtValue(0.0f));
         Set("domeLightCameraVisibility", VtValue(false));
-        // Raw colour: the viewport's denoising (on by default) presents a
-        // denoised colour that these image comparisons do not test.
-        Set("prism:denoise:enabled", VtValue(false));
+        // Raw colour unless a mode asks for it: with the denoiser on (the
+        // default) the colour AOV is the denoised colour.
+        Set("prism:denoise:enabled", VtValue(_options.denoise));
         if (!_options.workingSpace.empty())
             Set("prism:color:workingSpace", VtValue(_options.workingSpace));
         if (!_options.backgroundPreparation.empty())
@@ -337,6 +365,28 @@ public:
         if (pixels) result.assign(pixels, pixels + size_t(_options.width) * _options.height * 4);
         buffer->Unmap();
         Require(!result.empty(), "Colour AOV has no pixels");
+        return result;
+    }
+    // Any AOV of 4 float or half components, as floats.
+    std::vector<float> Rgba(TfToken const &name) const {
+        HdRenderBuffer *buffer = _controller->GetRenderOutput(name);
+        Require(buffer, "No " + name.GetString() + " AOV");
+        const HdFormat format = buffer->GetFormat();
+        Require(format == HdFormatFloat32Vec4 || format == HdFormatFloat16Vec4,
+                name.GetString() + " AOV format " + std::to_string(int(format)));
+        const size_t count = size_t(buffer->GetWidth()) * buffer->GetHeight() * 4;
+        std::vector<float> result;
+        if (void const *data = buffer->Map()) {
+            if (format == HdFormatFloat32Vec4) {
+                auto const *pixels = static_cast<float const *>(data);
+                result.assign(pixels, pixels + count);
+            } else {
+                auto const *pixels = static_cast<GfHalf const *>(data);
+                for (size_t i = 0; i < count; ++i) result.push_back(float(pixels[i]));
+            }
+        }
+        buffer->Unmap();
+        Require(!result.empty(), name.GetString() + " AOV has no pixels");
         return result;
     }
     VtDictionary Stats() const { return _delegate->GetRenderStats(); }
@@ -1659,8 +1709,192 @@ void TeardownCreating(std::string const &scene, std::string const &camera, doubl
 }
 } // namespace
 
-int main(int argc, char **argv)
+double MeanLuminance(std::vector<float> const &rgba)
 {
+    double sum = 0;
+    for (size_t i = 0; i < rgba.size(); i += 4)
+        sum += 0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2];
+    return sum / double(rgba.size() / 4);
+}
+
+// The colour AOV a host maps is Hydra's final colour: with
+// prism:denoise:enabled (the delegate's default) the denoised image of the
+// converged render, in a float or half buffer; with it off the raw
+// accumulation; with it off and a 'denoised' AOV bound, the raw colour and
+// the denoised one beside it (the CLI's --denoise aov). denoisedSamples names
+// the passes the published denoise read.
+void DenoisedColor(std::string const &scene)
+{
+    Options raw; raw.width = raw.height = 48; raw.spp = 16;
+    auto render = [&](Options const &options, std::vector<float> *denoisedAov = nullptr) {
+        Host host(Open(scene), options);
+        host.RenderToConvergence();
+        auto color = host.Rgba(HdAovTokens->color);
+        if (denoisedAov) *denoisedAov = host.Rgba(TfToken("denoised"));
+        return std::make_pair(color, host.Stats());
+    };
+    auto const [rawColor, rawStats] = render(raw);
+    Require(StatInt(rawStats, "denoisedSamples") == 0 && StatInt(rawStats, "denoises") == 0,
+            "Denoiser off: a denoise ran");
+
+    Options on = raw; on.denoise = true;
+    auto const [denoised, onStats] = render(on);
+    Require(StatInt(onStats, "denoisedSamples") == on.spp,
+            "Denoiser on: denoisedSamples " + std::to_string(StatInt(onStats, "denoisedSamples")) +
+            " is not the converged render's " + std::to_string(on.spp));
+    const auto change = Compare(rawColor, denoised);
+    Require(change.differing > 0, "Denoiser on: the mapped colour is the raw colour");
+    const double rawMean = MeanLuminance(rawColor), denoisedMean = MeanLuminance(denoised);
+    Require(std::abs(denoisedMean - rawMean) <= 0.05 * rawMean,
+            "Denoiser on: mean luminance " + std::to_string(denoisedMean) + " far from the raw " +
+            std::to_string(rawMean));
+    double alphaChange = 0;
+    for (size_t i = 3; i < rawColor.size(); i += 4)
+        alphaChange = std::max(alphaChange, double(std::abs(rawColor[i] - denoised[i])));
+    Require(alphaChange <= 1e-5, "Denoiser on: alpha differs from the raw coverage by " +
+            std::to_string(alphaChange));
+
+    Options both = raw; both.bindDenoised = true;
+    std::vector<float> aov;
+    auto const [bothColor, bothStats] = render(both, &aov);
+    Require(Compare(rawColor, bothColor).differing == 0,
+            "Denoiser off with a denoised AOV: the colour is not the raw colour");
+    const auto aovChange = Compare(denoised, aov);
+    Require(aovChange.maxAbs <= 1e-4,
+            "Denoiser off with a denoised AOV: it differs from the denoised colour by " +
+            std::to_string(aovChange.maxAbs));
+    Require(StatInt(bothStats, "denoisedSamples") == both.spp,
+            "Denoiser off with a denoised AOV: denoisedSamples is not the sample count");
+
+    Options half = on; half.colorFormat = HdFormatFloat16Vec4;
+    auto const [halfColor, halfStats] = render(half);
+    double halfError = 0;
+    for (size_t i = 0; i < denoised.size(); ++i)
+        halfError = std::max(halfError, std::abs(double(halfColor[i]) - denoised[i]) /
+                                            std::max(1.0, std::abs(double(denoised[i]))));
+    Require(halfError <= 2e-3, "Half colour: not the denoised colour (error " +
+            std::to_string(halfError) + ")");
+    std::cout << "denoised-color: " << change.differing << " values changed by the denoiser, mean "
+              << rawMean << " -> " << denoisedMean << "; denoised AOV max difference " << aovChange.maxAbs
+              << "; half max relative error " << halfError << '\n';
+}
+
+// The scene-index path (Hydra 2.0 hosts: UsdImagingGLEngine, usdview,
+// usdrecord): HdRendererPlugin::CreateRenderer over the stage's scene index
+// merged with an HdxTaskControllerSceneIndex. The plugin swaps the task
+// controller's pick, selection and AOV input tasks for Prism's own while
+// prism:hydra:nativeTasks is on; off, the stock tasks run. A pick through the
+// triangle's centre runs one or the other; the setting changes between frames.
+void SceneIndexTasks(std::string const &scene)
+{
+    auto stage = Open(scene);
+    const int size = 32;
+    UsdImagingCreateSceneIndicesInfo info;
+    auto scenes = UsdImagingCreateSceneIndices(info);
+    HdLegacyRenderControlInterface *control = nullptr;
+    // gpuEnabled: the controller creates its AOV input, selection and pick
+    // tasks, as for a viewport. Only the render and pick tasks run here (the
+    // others upload to the GPU).
+    HdxTaskControllerSceneIndex::Parameters parameters{
+        SdfPath("/HostTasks"),
+        [&control](TfToken const &name) { return control ? control->GetDefaultAovDescriptor(name) : HdAovDescriptor(); },
+        /*isForStorm=*/false, /*gpuEnabled=*/true};
+    auto tasks = HdxTaskControllerSceneIndex::New(parameters);
+    auto merged = HdMergingSceneIndex::New();
+    merged->AddInputScene(scenes.finalSceneIndex, SdfPath::AbsoluteRootPath());
+    merged->AddInputScene(tasks, SdfPath::AbsoluteRootPath());
+    HdRendererPluginHandle plugin =
+        HdRendererPluginRegistry::GetInstance().GetOrCreateRendererPlugin(TfToken("HdPrismRendererPlugin"));
+    Require(bool(plugin), "HdPrismRendererPlugin did not load (PXR_PLUGINPATH_NAME?)");
+    HdPluginRendererUniqueHandle renderer = plugin->CreateRenderer(merged, HdRendererCreateArgsSchema(
+        HdRendererCreateArgsSchema::Builder()
+            .SetGpuEnabled(HdRetainedTypedSampledDataSource<bool>::New(false)).Build()));
+    Require(bool(renderer), "CreateRenderer failed");
+    control = renderer->GetLegacyRenderControl();
+    Require(control, "The renderer has no legacy render control");
+    auto set = [&](char const *key, VtValue const &value) { control->SetRenderSetting(TfToken(key), value); };
+    set("prism:device:type", VtValue(std::string("cpu")));
+    set("prism:sampling:samples", VtValue(4));
+    set("prism:sampling:adaptiveThreshold", VtValue(0.0f));
+    set("prism:denoise:enabled", VtValue(false));
+    const VtValue initial = control->GetRenderSetting(TfToken("prism:hydra:nativeTasks"));
+    Require(initial.IsHolding<bool>() && initial.UncheckedGet<bool>(), "prism:hydra:nativeTasks does not default to true");
+    scenes.stageSceneIndex->SetStage(stage);
+    scenes.stageSceneIndex->SetTime(UsdTimeCode::Default());
+    tasks->SetRenderBufferSize(GfVec2i(size, size));
+    // The controller made its default outputs when the renderer, whose AOV
+    // descriptors it needs, did not exist yet: set them again.
+    tasks->SetRenderOutputs({});
+    tasks->SetRenderOutputs({HdAovTokens->color});
+    tasks->SetRenderViewport(GfVec4d(0, 0, size, size));
+    tasks->SetCameraPath(SdfPath("/World/Camera"));
+    tasks->SetEnablePresentation(false);
+    SdfPathVector renderPaths;
+    for (SdfPath const &path : tasks->GetRenderingTaskPaths()) {
+        const std::string name = path.GetName();
+        if (name.find("aovInput") == std::string::npos && name.find("colorize") == std::string::npos &&
+            name.find("colorCorrection") == std::string::npos && name.find("present") == std::string::npos &&
+            name.find("visualize") == std::string::npos && name.find("boundingBox") == std::string::npos)
+            renderPaths.push_back(path);
+    }
+    const SdfPathVector pickPaths = tasks->GetPickingTaskPaths();
+    Require(!renderPaths.empty() && !pickPaths.empty(), "The task controller has no render or pick tasks");
+    auto renderToConvergence = [&] {
+        const auto deadline = Clock::now() + std::chrono::seconds(120);
+        do {
+            scenes.stageSceneIndex->ApplyPendingUpdates();
+            control->Execute(renderPaths);
+            Require(Clock::now() < deadline, "The scene-index render did not converge in time");
+            if (!control->AreTasksConverged(renderPaths)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } while (!control->AreTasksConverged(renderPaths));
+    };
+    const GfFrustum frustum = UsdGeomCamera(stage->GetPrimAtPath(SdfPath("/World/Camera")))
+        .GetCamera(UsdTimeCode::Default()).GetFrustum();
+    // The pixels around the centre, as a viewport's click picks them.
+    const GfFrustum pixel = frustum.ComputeNarrowedFrustum(GfVec2d(0.0, 0.0), GfVec2d(2.0 / size, 2.0 / size));
+    auto pick = [&] {
+        HdxPickHitVector hits;
+        HdxPickTaskContextParams params;
+        params.resolution = GfVec2i(size, size);
+        params.pickTarget = HdxPickTokens->pickPrimsAndInstances;
+        params.resolveMode = HdxPickTokens->resolveNearestToCenter;
+        params.viewMatrix = pixel.ComputeViewMatrix();
+        params.projectionMatrix = pixel.ComputeProjectionMatrix();
+        params.collection = HdRprimCollection(HdTokens->geometry, HdReprSelector(HdReprTokens->smoothHull));
+        params.outHits = &hits;
+        control->SetTaskContextData(HdxPickTokens->pickParams, VtValue(params));
+        control->Execute(pickPaths);
+        return hits;
+    };
+    auto stat = [&](char const *name) { return StatInt(control->GetRenderStats(), name); };
+    for (bool native : {true, false, true}) {
+        set("prism:hydra:nativeTasks", VtValue(native));
+        const VtValue read = control->GetRenderSetting(TfToken("prism:hydra:nativeTasks"));
+        Require(read.IsHolding<bool>() && read.UncheckedGet<bool>() == native,
+                "prism:hydra:nativeTasks does not read back");
+        renderToConvergence();
+        const int64_t nativeBefore = stat("nativeTaskRuns"), hostBefore = stat("hostTaskRuns");
+        const auto hits = pick();
+        const int64_t nativeRuns = stat("nativeTaskRuns") - nativeBefore;
+        const int64_t hostRuns = stat("hostTaskRuns") - hostBefore;
+        const SdfPath hit = hits.empty() ? SdfPath() : hits.front().objectId;
+        std::cout << "scene-index-tasks: nativeTasks " << (native ? "on" : "off") << ": Prism's tasks ran "
+                  << nativeRuns << ", stock tasks ran " << hostRuns << ", pick "
+                  << (hit.IsEmpty() ? std::string("none") : hit.GetString()) << '\n';
+        if (native) {
+            Require(nativeRuns > 0 && hostRuns == 0, "nativeTasks on: the stock pick task ran");
+            Require(hit == SdfPath("/World/Triangle"), "nativeTasks on: the pick missed the triangle");
+        } else {
+            Require(hostRuns > 0 && nativeRuns == 0, "nativeTasks off: Prism's pick task ran");
+            // The stock task resolves render-index prim ids; this render index
+            // holds no rprims, so it finds nothing (docs/hydra_settings.md).
+            Require(hit.IsEmpty(), "nativeTasks off: the stock pick task resolved a prim");
+        }
+    }
+    renderer = nullptr;
+}
+
+int main(int argc, char **argv){
     try {
         Require(argc >= 3, "usage: prism_hydra_host_contract_test MODE ARGS...");
         const std::string mode = argv[1];
@@ -1711,6 +1945,10 @@ int main(int argc, char **argv)
         } else if (mode == "teardown-creating") {
             Require(argc >= 5, "teardown-creating SCENE CAMERA MAX_MS");
             TeardownCreating(argv[2], argv[3], std::atof(argv[4]));
+        } else if (mode == "denoised-color") {
+            DenoisedColor(argv[2]);
+        } else if (mode == "scene-index-tasks") {
+            SceneIndexTasks(argv[2]);
         } else throw std::runtime_error("Unknown mode " + mode);
     } catch (std::exception const &error) {
         std::cerr << "FAILED: " << error.what() << '\n';

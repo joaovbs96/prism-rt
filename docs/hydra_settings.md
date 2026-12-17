@@ -179,7 +179,7 @@ See [Denoising](denoising.md).
 
 | Setting | Default | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- |
-| `prism:denoise:enabled` | true in Hydra, else false | `--denoise none\|aov\|replace` | Restart | Denoises the colour. `aov` adds a `denoised` EXR layer; `replace`, or true on a prim, writes the denoised colour instead of the raw one |
+| `prism:denoise:enabled` | true in Hydra, else false | `--denoise none\|aov\|replace` | Restart | Denoises the colour. `aov` adds a `denoised` EXR layer; `replace`, or true on a prim, writes the denoised colour instead of the raw one. In Hydra, true makes the `color` AOV the denoised colour; false with a bound `denoised` AOV gives the raw colour and the denoised one, as `aov` |
 | `prism:denoise:interval` | 16 | Hydra | Resume | Passes between denoised updates of the viewport |
 | `prism:denoise:quality` | `high` | `--denoise-quality` | Resume | `fast`, `balanced` or `high` |
 | `prism:denoise:prefilter` | true | `--denoise-prefilter` | Resume | Denoises the albedo and normal guides first. Better detail, more time |
@@ -219,6 +219,16 @@ See [Colour management](color_management.md).
 | `renderingColorSpace` | unset | none | Scene | USD's own attribute for the working space. `prism:color:workingSpace` and `PRISM_WORKING_SPACE` take precedence |
 
 `prism_hydra_render` sets the output space with `--output-space` and the exposure with `--exposure`.
+
+## Hydra (`prism:hydra:*`)
+
+| Setting | Default | CLI flag | Change | Meaning |
+| --- | --- | --- | --- | --- |
+| `prism:hydra:nativeTasks` | true | Hydra | None | PrismRT's own tasks show the image, pick and highlight the selection in place of the host's stock Hydra tasks (`HdxAovInputTask`, `HdxPickFromRenderBufferTask`, `HdxColorizeSelectionTask`). False runs the stock tasks |
+
+The setting applies to hosts that create the renderer from a scene index, such as usdview and other `UsdImagingGLEngine` applications; it takes effect at the next frame. A host that builds its own render index (`HdRenderIndex::New` with an `HdxTaskController`) always runs its stock tasks.
+
+With the stock tasks the viewport shows the `color` AOV, denoised when `prism:denoise:enabled` is true, once per pass. Picking finds nothing and the selection is not highlighted, as the delegate's render index holds no prims of the scene. PrismRT's tasks add the finished tiles of a pass, picking, and selection highlights of prims, instances and faces.
 
 ## Other options
 

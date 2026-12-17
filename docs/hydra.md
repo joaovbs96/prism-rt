@@ -222,6 +222,8 @@ A host that saves images once the render converges should first check the `rende
 
 Hosts other than usdview get whole-prim selection highlights for instances, unless they supply complete selection data.
 
+With denoising on (the default), the `color` AOV that a host reads is the denoised colour, and the statistic `denoisedSamples` says how many passes it stands for ([Denoising](denoising.md#in-a-viewport)). `prism:hydra:nativeTasks` chooses between PrismRT's own tasks for the viewport image, picking and selection, and the host's stock Hydra tasks ([Render settings](hydra_settings.md#hydra-prismhydra)).
+
 ## Known limitations
 
 - Curves, points and volume prims (UsdVol, OpenVDB) are not rendered. Media inside closed meshes do render. See [USD support](site/usd_support.md).

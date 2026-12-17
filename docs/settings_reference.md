@@ -88,6 +88,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Selection outline | none | `prism:selection:outline` | none | none | CLI flag: selection display of the Hydra viewport; C++ field: selection display of the Hydra viewport; Python: selection display of the Hydra viewport |
 | Selection outline radius | none | `prism:selection:outlineRadius` | none | none | CLI flag: selection display of the Hydra viewport; C++ field: selection display of the Hydra viewport; Python: selection display of the Hydra viewport |
 | Use the host's selection settings | none | `prism:selection:useHostSettings` | none | none | CLI flag: selection display of the Hydra viewport; C++ field: selection display of the Hydra viewport; Python: selection display of the Hydra viewport |
+| Prism's own Hydra tasks | none | `prism:hydra:nativeTasks` | none | none | CLI flag: task handling of a Hydra host; C++ field: task handling of a Hydra host; Python: task handling of a Hydra host |
 | OpenColorIO config | `--ocio-config` | `prism:color:ocioConfig` | `ColorOptions::config` | `ColorOptions.config` |  |
 | Working space | `--working-space` | `prism:color:workingSpace` | `ColorOptions::workingSpace` | `ColorOptions.working_space` |  |
 | Display | `--display` | `prism:color:display` | `ColorOptions::display` | `ColorOptions.display` |  |

@@ -23,7 +23,8 @@ struct Group {
 inline constexpr Group kGroups[] = {
     {"sampling", "Sampling"},   {"paths", "Paths"},         {"geometry", "Geometry"},
     {"materials", "Materials"}, {"device", "Device"},       {"denoise", "Denoise"},
-    {"preview", "Preview"},     {"selection", "Selection"}, {"color", "Color"}};
+    {"preview", "Preview"},     {"selection", "Selection"}, {"color", "Color"},
+    {"hydra", "Hydra"}};
 
 // Keys, by group.
 namespace key {
@@ -126,6 +127,9 @@ inline constexpr char colorOutputSpace[] = "prism:color:outputSpace";
 inline constexpr char exposure[] = "prism:color:exposure";
 // UsdRenderSettings' attribute and Hydra's setting of that name.
 inline constexpr char renderingColorSpace[] = "renderingColorSpace";
+
+// The Hydra delegate's own task handling (docs/hydra_settings.md).
+inline constexpr char nativeTasks[] = "prism:hydra:nativeTasks";
 
 inline constexpr char resourceRevision[] = "prism:materials:resourceRevision";
 // Set by hosts and read back, never authored: not in the table.
@@ -247,6 +251,8 @@ inline constexpr Entry kTable[] = {
      "AOV output space (empty or working: the working space)"},
     {8, key::exposure, "Exposure (stops, on top of the camera's)", List::everyday},
     {8, key::renderingColorSpace, "Rendering color space (below the settings prim's; empty: lin_rec709)"},
+
+    {9, key::nativeTasks, "Prism's own presentation, pick and selection tasks"},
 };
 
 inline constexpr size_t kTableSize = sizeof(kTable) / sizeof(kTable[0]);

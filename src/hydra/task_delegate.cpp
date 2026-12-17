@@ -106,6 +106,9 @@ void PrismTaskDelegate::SetTerminalSceneIndex(
 {
     _transport = dynamic_cast<PrismTransportFilter *>(terminalSceneIndex.operator->());
     if (_transport) {
+        // The transport filter's context replaces the delegate's own; a value
+        // the host set before the render index existed carries over.
+        _transport->GetTaskContext()->nativeTasks.store(_taskContext->nativeTasks.load());
         _taskContext = _transport->GetTaskContext();
         _sourceSceneIndex = _transport->GetSourceSceneIndex();
         _selectionSettings = _taskContext->selectionSettings;
@@ -269,6 +272,12 @@ VtDictionary PrismTaskDelegate::GetRenderStats() const
         _taskContext->presentationAtlasBytes.load(std::memory_order_relaxed)));
     result["presentationAtlasDraws"] = VtValue(static_cast<int64_t>(
         _taskContext->presentationAtlasDraws.load(std::memory_order_relaxed)));
+    // The switched tasks (prism:hydra:nativeTasks): executions of Prism's own
+    // and of the host's stock tasks.
+    result["nativeTaskRuns"] = VtValue(static_cast<int64_t>(
+        _taskContext->nativeTaskRuns.load(std::memory_order_relaxed)));
+    result["hostTaskRuns"] = VtValue(static_cast<int64_t>(
+        _taskContext->hostTaskRuns.load(std::memory_order_relaxed)));
     return result;
 }
 bool PrismTaskDelegate::Pause() { _thread->PauseRender(); return true; }

@@ -128,6 +128,7 @@ TfToken const _resourceRevision(prism::settings::key::resourceRevision);
 TfToken const _selectionOutline(prism::settings::key::selectionOutline);
 TfToken const _selectionOutlineRadius(prism::settings::key::selectionOutlineRadius);
 TfToken const _selectionUseHostSettings(prism::settings::key::selectionUseHostSettings);
+TfToken const _nativeTasks(prism::settings::key::nativeTasks);
 TfToken const _usdviewSelection(prism::settings::key::usdviewSelection);
 TfToken const _colorConfig(prism::settings::key::colorConfig);
 TfToken const _colorWorkingSpace(prism::settings::key::colorWorkingSpace);
@@ -381,6 +382,7 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_selectionOutline, VtValue(true)},
         {_selectionOutlineRadius, VtValue(2)},
         {_selectionUseHostSettings, VtValue(false)},
+        {_nativeTasks, VtValue(true)},
         {_colorConfig, VtValue(std::string())},
         {_colorWorkingSpace, VtValue(std::string())},
         {_colorDisplay, VtValue(std::string())},
@@ -567,6 +569,7 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
         return VtValue(_selectionSettings->outlineRadius.load());
     if (key == _selectionUseHostSettings)
         return VtValue(!_selectionSettings->overrideTaskSettings.load());
+    if (key == _nativeTasks) return VtValue(_taskContext->nativeTasks.load());
     if (key == _usdviewSelection) {
         std::lock_guard<std::mutex> lock(_selectionSettings->usdviewMutex);
         if (!_selectionSettings->usdviewSelectionActive) return {};
@@ -659,6 +662,11 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
                 !value.UncheckedGet<bool>());
         else return;
         _selectionSettings->revision.fetch_add(1);
+        return;
+    }
+    // The task switch (native_tasks.cpp) reads it at every Prepare: no restart.
+    if (key == _nativeTasks) {
+        if (value.IsHolding<bool>()) _taskContext->nativeTasks.store(value.UncheckedGet<bool>());
         return;
     }
     prism::hydra::RenderSettings s = _CurrentSettings();

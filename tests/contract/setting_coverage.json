@@ -149,6 +149,7 @@
   {"setting": "Selection outline", "cli": null, "key": "prism:selection:outline", "sdk": null, "na": {"cli": "selection display of the Hydra viewport", "sdk": "selection display of the Hydra viewport", "python": "selection display of the Hydra viewport"}},
   {"setting": "Selection outline radius", "cli": null, "key": "prism:selection:outlineRadius", "sdk": null, "na": {"cli": "selection display of the Hydra viewport", "sdk": "selection display of the Hydra viewport", "python": "selection display of the Hydra viewport"}},
   {"setting": "Use the host's selection settings", "cli": null, "key": "prism:selection:useHostSettings", "sdk": null, "na": {"cli": "selection display of the Hydra viewport", "sdk": "selection display of the Hydra viewport", "python": "selection display of the Hydra viewport"}},
+  {"setting": "Prism's own Hydra tasks", "cli": null, "key": "prism:hydra:nativeTasks", "sdk": null, "na": {"cli": "task handling of a Hydra host", "sdk": "task handling of a Hydra host", "python": "task handling of a Hydra host"}},
   {"setting": "OpenColorIO config", "cli": "--ocio-config", "key": "prism:color:ocioConfig", "sdk": "ColorOptions::config"},
   {"setting": "Working space", "cli": "--working-space", "key": "prism:color:workingSpace", "sdk": "ColorOptions::workingSpace"},
   {"setting": "Display", "cli": "--display", "key": "prism:color:display", "sdk": "ColorOptions::display"},

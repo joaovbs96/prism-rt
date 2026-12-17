@@ -21,6 +21,13 @@ struct TaskContext final {
     TaskContext() : selectionSettings(std::make_shared<SelectionSettings>()) {}
     std::shared_ptr<SelectionSettings> selectionSettings;
     std::atomic<SceneBridge *> bridge{nullptr};
+    // prism:hydra:nativeTasks: Prism's presentation, pick and selection tasks
+    // run in place of the host's stock ones (true), or the stock ones run.
+    // Read at every Prepare, so a host can change it at any time.
+    std::atomic<bool> nativeTasks{true};
+    // Executions of the switched tasks, by the side that ran.
+    std::atomic<uint64_t> nativeTaskRuns{0};
+    std::atomic<uint64_t> hostTaskRuns{0};
     std::atomic<uint64_t> selectionOffsetNanoseconds{0};
     std::atomic<uint64_t> selectionOffsetCalls{0};
     std::atomic<uint64_t> selectionPathsVisited{0};
