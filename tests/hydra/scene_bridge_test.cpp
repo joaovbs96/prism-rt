@@ -1970,10 +1970,15 @@ int main(int argc, char **argv)
         bridge.SetSettings(renderSettings);
         const int committedAtLowering = static_cast<int>(
             Stat(bridge.GetStats(), "completedSamples"));
-        auto const committedPixels = ReadBuffer<float>(&colorBuffer);
+        // The accumulation (Capture), not Map: Map hands out the denoised
+        // colour once the denoise of the same frame lands, which can be after
+        // the budget is lowered.
+        auto const committed = colorBuffer.Capture();
         finishSamples(1, false);
+        auto const after = colorBuffer.Capture();
         ok &= Check(Stat(bridge.GetStats(), "completedSamples") == committedAtLowering &&
-            ReadBuffer<float>(&colorBuffer) == committedPixels,
+            after.frame == committed.frame && after.pixels && committed.pixels &&
+            *after.pixels == *committed.pixels,
             "lowered in-flight budget committed additional samples");
         auto const resumed = finishSamples(committedAtLowering + 3, false);
         auto const fresh = finishSamples(committedAtLowering + 3, true);
