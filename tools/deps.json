@@ -114,10 +114,11 @@
       "sha256": "d23c2f686408b109ed02e3ad3aa23cbd7dcc2da2cc98b52a7992f1b368a74d97"
     },
     "wheel_checks": {
-      "_comment": "The manylinux wheels' checks (tools/ci/manylinux/Containerfile): abi3audit of prismrt's stable-ABI modules, and the NumPy installed with the wheels on every CPython 3.12 or later of the image (one version with wheels for all of them). twine checks the release's wheels before they are uploaded (.github/workflows/pypi-release.yml).",
+      "_comment": "The wheels' checks on every platform: abi3audit of prismrt's stable-ABI modules, and the NumPy installed with the wheels on each CPython of cpython (one version with wheels for all of them; free-threaded builds cannot load the stable ABI). The wheels are tested on exactly these versions (tools/ci/manylinux/test_wheels.sh, tools/ci/test_wheels_macos.sh in macos.yml, the wheel-test matrix of windows.yml). twine checks the release's wheels before they are uploaded (.github/workflows/pypi-release.yml).",
       "abi3audit": "0.0.26",
       "twine": "6.2.0",
-      "numpy": "2.5.5"
+      "numpy": "2.5.5",
+      "cpython": ["3.12", "3.13", "3.14", "3.15"]
     }
   },
   "nanobind": {
@@ -129,7 +130,15 @@
     "usd_pbrt": { "repository": "joaovbs96/usd-pbrt", "version": "1.0.0", "commit": "8eef39f9d72cffb8a9173cb8e9486691005efd09" },
     "usd_mitsuba": { "repository": "joaovbs96/usd-mitsuba", "version": "1.0.0", "commit": "8cc4f63e7046be2a08bf1f4580ed71b14efc4705" },
     "core_commit": "5328a1c9ca6c9dc5485f3a28e562d596241ab959"
-  },  "vulkan_sdk": { "version": "1.4.321.0" },
+  },  "vulkan_sdk": {
+    "_comment": "sha256: LunarG's files CI downloads (https://sdk.lunarg.com/sdk/download/<version>/...), checked before use; LunarG publishes them at https://sdk.lunarg.com/sdk/sha/<version>/<platform>/<file>.json. windows: vulkansdk-windows-X64-<version>.exe; windows_runtime: VulkanRT-X64-<version>-Components.zip; macos: vulkansdk-macos-<version>.zip.",
+    "version": "1.4.321.0",
+    "sha256": {
+      "windows": "14ebc56ef981e03a292adadd2559fbbfcd0289ec157bfd0f0d5f9fdcb40042a9",
+      "windows_runtime": "f8ba79303face4b72a2f302f1a46e8c918995b54fbf24c0c9fc6c3d3ef525dca",
+      "macos": "d873c43acacec1e3330fb530dafd541aa5d8a5726575a98a3f70ca505fc203db"
+    }
+  },
   "dxc": {
     "_comment": "The DirectXShaderCompiler commit vulkan_sdk's DXC is built from (LunarG's vulkansdk script), for builds from source where the SDK's binaries do not run (tools/build_dxc_linux.sh, the manylinux image).",
     "repository": "microsoft/DirectXShaderCompiler",

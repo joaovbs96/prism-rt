@@ -158,7 +158,8 @@ jobs:
           retention-days: 7
 
   # PrismRT, the four split wheels, auditwheel and abi3audit, and the wheels
-  # tested in a clean manylinux image on each CPython 3.12 or later.
+  # tested in a clean manylinux image on each CPython of tools/deps.json
+  # (python.wheel_checks.cpython).
   wheels:
     name: Wheels
     needs: [deps-plugins]

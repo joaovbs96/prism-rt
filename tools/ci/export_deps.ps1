@@ -12,7 +12,9 @@
     MDL_SDK_KEY   / mdl_key   MDL SDK cache key
     OIDN_KEY      / oidn_key  Open Image Denoise cache key
     PRISM_DEP_<NAME>          one per version (ONETBB, EMBREE, PYTHON, NANOBIND, ...)
+    PRISM_DEP_VULKAN_SDK_SHA256, PRISM_DEP_VULKAN_RT_SHA256  the Vulkan SDK installer's and runtime's SHA-256
     python                    for actions/setup-python
+    cpython                   the CPythons the wheels are tested on, a JSON list (a matrix's fromJSON)
   Outside Actions (no GITHUB_ENV) it prints them, as a dry run.
 #>
 $ErrorActionPreference = "Stop"
@@ -35,6 +37,8 @@ $values = [ordered]@{
     PRISM_DEP_MDL_SDK         = $d.mdl_sdk.version
     PRISM_DEP_PYTHON          = $d.python.version
     PRISM_DEP_VULKAN_SDK      = $d.vulkan_sdk.version
+    PRISM_DEP_VULKAN_SDK_SHA256 = $d.vulkan_sdk.sha256.windows
+    PRISM_DEP_VULKAN_RT_SHA256  = $d.vulkan_sdk.sha256.windows_runtime
     PRISM_DEP_NANOBIND        = $d.nanobind.version
 }
 $outputs = [ordered]@{
@@ -44,6 +48,7 @@ $outputs = [ordered]@{
     mdl_key = $values.MDL_SDK_KEY
     oidn_key = $values.OIDN_KEY
     python  = $d.python.version
+    cpython = ConvertTo-Json -Compress -InputObject @($d.python.wheel_checks.cpython)
 }
 if ($env:GITHUB_ENV) {
     foreach ($k in $values.Keys) { "$k=$($values[$k])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
