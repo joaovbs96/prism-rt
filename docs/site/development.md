@@ -50,7 +50,22 @@ python tools/run_ci_tests.py --build-dir build --tier full --jobs 1
 - `--retry-failed`, which CI passes and a local run does not by default, runs the failed tests once more (`ctest --rerun-failed`). A test that passes on that retry does not fail the run, but it is flaky: it is listed in `flaky.txt` in the build folder (`--flaky` names another file), and CI shows it as a warning and in the job summary. Fix a flaky test rather than leaving it to the retry.
 - `--jobs N` is safe: tests that may run at the same time write different files. Each test names its own output; tests that share a warm cache folder of their own hold a lock named after it (`cache:<folder>`), and the build tree's shared `test-cache` is made for concurrent use. `prism_test_isolation_test` (`tools/check_test_isolation.py`) fails when two tests that are neither locked nor ordered by a fixture write the same output or cache folder. `--schedule-random` runs the tests in a random order, to find tests that depend on others.
 - The Python tests run one pytest process per file, or per area for files whose tests share no process-wide state (`prism_python_api`, `prism_python_outputs`, `prism_python_parity`); files that change environment variables, check exit statuses or measure time keep a process of their own. pytest lists every case's result at the end of the test's output and writes them to `python_tests/junit/<test>.xml` in the build folder; the script lists the failed cases, in CI also in the job summary.
+- CPU render cases run in batches: one test `prism_batch_<tool>_<family>_<n>` renders up to 40 cases one after the other in one process (`prism_cli_batch`, which runs the same CLI code as `PrismRT`, or `prism_hydra_render --batch`), so the process start is paid once per batch. The images are checked by the same separate tests as before. Each case's output goes to `render_tests/logs/<case>.log`, and its result to `render_tests/junit/<batch>.xml` in the build folder; the script lists the failed cases. A crashed or stopped batch leaves the case that was running named in that file and in the batch's output (`=== case <name>: start`). A failed batch fails its cases' checks too, and `--retry-failed` runs them again. Renders on a GPU, renders that need their own environment, a cold cache or a fresh process, and renders whose output the test reads (`PASS_REGULAR_EXPRESSION`) keep a test of their own. The script prints a second count and SHA-256 line for the cases, with each batch replaced by its cases: it equals the test line of a build configured with `-DPRISM_TEST_BATCH=OFF`.
 - Tests whose result depends on timing (a sleep standing in for synchronisation, a limit on elapsed time) are made deterministic, or run alone (`RUN_SERIAL`) when they measure time.
+
+### Run one render case
+
+The batches set up the fixtures of their cases, so `ctest -R` on a check runs its whole batch. `PRISM_TEST_CASES` (a regular expression, searched in the case names) makes every batch run only the matching cases; the others are reported as skipped:
+
+```
+$env:PRISM_TEST_CASES = '^prism_parity_lights_(cli|hydra)$'      # PowerShell
+export PRISM_TEST_CASES='^prism_parity_lights_(cli|hydra)$'      # bash, zsh
+ctest --test-dir build -C RelWithDebInfo -R prism_parity_lights_match --output-on-failure
+```
+
+Unset it afterwards: `tools/run_ci_tests.py` refuses to run while it is set. Each case prints the equivalent single command (`=== command: PrismRT ...`), which reproduces it with the product binary alone.
+
+To register one test per case again (for a debugger, or to bisect), configure with `-DPRISM_TEST_BATCH=OFF`; `run_ci_tests.py` then needs `--allow-config-drift`. New render tests use `prism_add_render_case` (`cmake/PrismRenderBatches.cmake`), or `prism_add_parity_fixture`, which does so for both renders.
 
 A nightly run (with `--tier slow`, or one that looks for flaky tests) would run each selected test up to three times and fail on the first failure, with the full tier's selection:
 

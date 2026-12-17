@@ -59,7 +59,7 @@ prism_add_parity_fixture(NAME my_feature SCENE tests/hydra/fixtures/my_feature.u
     [ARGS <options of both>] [CLI_ARGS ...] [HYDRA_ARGS ...]
     [PRODUCTS <product files>...] [LAYERS <file>:<layer>...]
     [EXACT_LAYERS <file>:<layer>...] [RELABEL_LAYERS <file>:<layer>...]
-    [CLI_DEVICE cpu|vulkan|metal])
+    [CLI_DEVICE cpu|vulkan|metal] [FAIL_REGULAR_EXPRESSION <regex>...] [SEPARATE])
 ```
 
 The fixture renders with both loaders on the CPU and compares the images by normalised RMSE and mean luminance.
@@ -72,8 +72,10 @@ The fixture renders with both loaders on the CPU and compares the images by norm
 | `EXACT_LAYERS` | Compares layers exactly |
 | `RELABEL_LAYERS` | Compares id layers up to a renumbering |
 | `CLI_DEVICE` | Renders the CLI's side on a GPU. End the fixture `NAME` in `_vulkan` or `_metal` |
+| `FAIL_REGULAR_EXPRESSION` | Fails either render whose output matches |
+| `SEPARATE` | Gives each render a process of its own instead of a [batch](site/development.md#run-one-render-case) |
 
-Most fixtures agree to rounding. Some, such as `lights`, differ by noise because the loaders order the lights differently. The images are in `build/parity/<name>/{cli,hydra}`.
+Most fixtures agree to rounding. Some, such as `lights`, differ by noise because the loaders order the lights differently. The images are in `build/parity/<name>/{cli,hydra}`. On the CPU the two renders run in the parity batches with other fixtures' renders; `PRISM_TEST_CASES='^prism_parity_my_feature_(cli|hydra)$'` with `ctest -R prism_parity_my_feature` renders only this fixture.
 
 ### Comparing the loaders on a large scene
 

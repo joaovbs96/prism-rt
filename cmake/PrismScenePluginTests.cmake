@@ -36,10 +36,9 @@ function(prism_add_scene_plugin_tests _name _variable _folder _scene _camera)
 
     set(_tests)
     prism_add_parity_fixture(NAME scene_plugin_${_name} SCENE "${_scene}" CAMERA ${_camera}
-        WIDTH 64 HEIGHT 64 SPP 32 TOLERANCE 0.05 MEAN_TOLERANCE 0.02)
-    foreach(_test IN ITEMS cli hydra match)
-        list(APPEND _tests prism_parity_scene_plugin_${_name}_${_test})
-    endforeach()
+        WIDTH 64 HEIGHT 64 SPP 32 TOLERANCE 0.05 MEAN_TOLERANCE 0.02
+        ENVIRONMENT_MODIFICATION "PXR_PLUGINPATH_NAME=path_list_append:${_resources}")
+    list(APPEND _tests prism_parity_scene_plugin_${_name}_match)
 
     set(_dir "${CMAKE_BINARY_DIR}/scene_plugins/${_name}")
     foreach(_run IN ITEMS first second)

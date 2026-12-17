@@ -7,9 +7,11 @@
 #     [ARGS <options of both frontends>...]
 #     [CLI_ARGS <PrismRT options>...] [HYDRA_ARGS <prism_hydra_render options>...]
 #     [ENV <NAME=value>...]   (environment of both renders)
+#     [ENVIRONMENT_MODIFICATION <NAME=op:value>...]   (of both renders)
 #     [LAYERS <file>:<layer>...]
 #     [EXACT_LAYERS <file>:<layer>...] [RELABEL_LAYERS <file>:<layer>...]
-#     [CLI_DEVICE cpu|vulkan|metal] [HYDRA_DEVICE cpu|vulkan|metal] [ADAPTIVE])
+#     [CLI_DEVICE cpu|vulkan|metal] [HYDRA_DEVICE cpu|vulkan|metal] [ADAPTIVE]
+#     [FAIL_REGULAR_EXPRESSION <regex>...] [SEPARATE])
 #
 # Renders SCENE on the CPU device with the standalone CLI (PrismRT) and with
 # the Hydra delegate (prism_hydra_render), then compares the two with
@@ -25,18 +27,22 @@
 # layers exactly up to a renumbering (prim ids: each loader numbers its prims).
 # CLI_DEVICE renders the CLI's side on another device, HYDRA_DEVICE the
 # delegate's (a GPU: name the fixture *_vulkan or *_metal so its tests get
-# the gpu label and lock). SCENE
-# is relative to the source directory unless absolute.
+# the gpu label and lock). SCENE is relative to the source directory unless
+# absolute. FAIL_REGULAR_EXPRESSION fails either render whose output matches.
 #
-# Tests: prism_parity_<name>_cli, prism_parity_<name>_hydra (the CTest
-# fixture prism_parity_<name>), and prism_parity_<name>_match (one image) or
+# The two renders are render cases (cmake/PrismRenderBatches.cmake): on the CPU
+# they run in batches with other parity renders, unless SEPARATE (a render that
+# must have a process of its own), ENV or ENVIRONMENT_MODIFICATION is given.
+#
+# Tests: prism_parity_<name>_cli, prism_parity_<name>_hydra (render cases of
+# the CTest fixture prism_parity_<name>), and prism_parity_<name>_match (one image) or
 # prism_parity_<name>_<file stem>_match, prism_parity_<name>_<file
 # stem>_<layer>_{layer,exact,relabel} for the layers; outputs go to
 # ${CMAKE_BINARY_DIR}/parity/<name>/{cli,hydra}, which is returned in
 # prism_parity_<name>_dir.
 function(prism_add_parity_fixture)
-    cmake_parse_arguments(P "ADAPTIVE" "NAME;SCENE;CAMERA;WIDTH;HEIGHT;SPP;TOLERANCE;MEAN_TOLERANCE;CLI_DEVICE;HYDRA_DEVICE"
-        "ARGS;CLI_ARGS;HYDRA_ARGS;ENV;PRODUCTS;LAYERS;EXACT_LAYERS;RELABEL_LAYERS" ${ARGN})
+    cmake_parse_arguments(P "ADAPTIVE;SEPARATE" "NAME;SCENE;CAMERA;WIDTH;HEIGHT;SPP;TOLERANCE;MEAN_TOLERANCE;CLI_DEVICE;HYDRA_DEVICE"
+        "ARGS;CLI_ARGS;HYDRA_ARGS;ENV;ENVIRONMENT_MODIFICATION;PRODUCTS;LAYERS;EXACT_LAYERS;RELABEL_LAYERS;FAIL_REGULAR_EXPRESSION" ${ARGN})
     if(NOT P_NAME OR NOT P_SCENE)
         message(FATAL_ERROR "prism_add_parity_fixture needs NAME and SCENE")
     endif()
@@ -61,27 +67,31 @@ function(prism_add_parity_fixture)
     endif()
     set(_prefix prism_parity_${P_NAME})
     if(P_PRODUCTS)
-        add_test(NAME ${_prefix}_cli
-            COMMAND PrismRT --scene "${_scene}" --device ${P_CLI_DEVICE} --output-dir "${_dir}/cli" ${_sampling} --seed 0 ${P_ARGS} ${P_CLI_ARGS})
-        add_test(NAME ${_prefix}_hydra
-            COMMAND prism_hydra_render "${_scene}" --render-settings default "${_dir}/hydra" ${_sampling} --seed 0 ${P_ARGS} ${P_HYDRA_ARGS})
+        set(_cli_args --scene "${_scene}" --device ${P_CLI_DEVICE} --output-dir "${_dir}/cli" ${_sampling} --seed 0 ${P_ARGS} ${P_CLI_ARGS})
+        set(_hydra_args "${_scene}" --render-settings default "${_dir}/hydra" ${_sampling} --seed 0 ${P_ARGS} ${P_HYDRA_ARGS})
         set(_outputs ${P_PRODUCTS})
     else()
-        add_test(NAME ${_prefix}_cli
-            COMMAND PrismRT --scene "${_scene}" --camera ${P_CAMERA} --width ${P_WIDTH} --height ${P_HEIGHT}
-                --spp ${P_SPP} --device ${P_CLI_DEVICE} ${_sampling} --seed 0 ${P_ARGS} ${P_CLI_ARGS} --output "${_dir}/cli/image.exr")
-        add_test(NAME ${_prefix}_hydra
-            COMMAND prism_hydra_render "${_scene}" ${P_CAMERA} "${_dir}/hydra/image.exr"
-                ${P_WIDTH} ${P_HEIGHT} ${P_SPP} ${_sampling} --seed 0 ${P_ARGS} ${P_HYDRA_ARGS})
+        set(_cli_args --scene "${_scene}" --camera ${P_CAMERA} --width ${P_WIDTH} --height ${P_HEIGHT}
+            --spp ${P_SPP} --device ${P_CLI_DEVICE} ${_sampling} --seed 0 ${P_ARGS} ${P_CLI_ARGS} --output "${_dir}/cli/image.exr")
+        set(_hydra_args "${_scene}" ${P_CAMERA} "${_dir}/hydra/image.exr"
+            ${P_WIDTH} ${P_HEIGHT} ${P_SPP} ${_sampling} --seed 0 ${P_ARGS} ${P_HYDRA_ARGS})
         set(_outputs image.exr)
     endif()
+    set(_options GROUP parity FIXTURES_SETUP ${_prefix})
+    if(P_FAIL_REGULAR_EXPRESSION)
+        list(APPEND _options FAIL_REGULAR_EXPRESSION ${P_FAIL_REGULAR_EXPRESSION})
+    endif()
+    if(P_ENVIRONMENT_MODIFICATION)
+        list(APPEND _options ENVIRONMENT_MODIFICATION ${P_ENVIRONMENT_MODIFICATION})
+    endif()
+    if(P_SEPARATE)
+        list(APPEND _options SEPARATE)
+    endif()
     # The CPU device in both frontends unless CLI_DEVICE or HYDRA_DEVICE says otherwise.
-    set_tests_properties(${_prefix}_hydra PROPERTIES
-        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${P_HYDRA_DEVICE};${P_ENV}"
-        FIXTURES_SETUP ${_prefix})
-    set_tests_properties(${_prefix}_cli PROPERTIES
-        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${P_CLI_DEVICE};${P_ENV}"
-        FIXTURES_SETUP ${_prefix})
+    prism_add_render_case(NAME ${_prefix}_cli TOOL cli ${_options} ARGS ${_cli_args}
+        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${P_CLI_DEVICE};${P_ENV}")
+    prism_add_render_case(NAME ${_prefix}_hydra TOOL hydra ${_options} ARGS ${_hydra_args}
+        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${P_HYDRA_DEVICE};${P_ENV}")
     list(LENGTH _outputs _count)
     foreach(_output IN LISTS _outputs)
         if(_count EQUAL 1)

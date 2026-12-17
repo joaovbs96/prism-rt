@@ -1678,14 +1678,12 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     endif()
     # triplanarprojection with colour-space-tagged files compiles in both
     # loaders (MaterialX 1.39.5's generator crashed on it).
-    prism_add_parity_fixture(NAME triplanar_colorspace SCENE tests/hydra/fixtures/triplanar_colorspace.usda)
-    set_tests_properties(prism_parity_triplanar_colorspace_cli prism_parity_triplanar_colorspace_hydra
-        PROPERTIES FAIL_REGULAR_EXPRESSION "magenta error material;MDL generation failed")
+    prism_add_parity_fixture(NAME triplanar_colorspace SCENE tests/hydra/fixtures/triplanar_colorspace.usda
+        FAIL_REGULAR_EXPRESSION "magenta error material" "MDL generation failed")
     # Networks whose MaterialX documents do not match MaterialX's definitions
     # (DocumentLoader's declaration repairs) compile in both loaders.
-    prism_add_parity_fixture(NAME declaration_repairs SCENE tests/hydra/fixtures/declaration_repairs.usda)
-    set_tests_properties(prism_parity_declaration_repairs_cli prism_parity_declaration_repairs_hydra
-        PROPERTIES FAIL_REGULAR_EXPRESSION "magenta error material;MDL generation failed")
+    prism_add_parity_fixture(NAME declaration_repairs SCENE tests/hydra/fixtures/declaration_repairs.usda
+        FAIL_REGULAR_EXPRESSION "magenta error material" "MDL generation failed")
     # UsdLuxRectLight's texture orientation, on a camera-visible light.
     prism_add_parity_fixture(NAME rect_light_texture SCENE tests/hydra/fixtures/rect_light_texture.usda
         ARGS --working-space lin_rec709)
@@ -1907,9 +1905,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # rounding: the untagged materials share a template, the tagged ones
     # compile separately with folded parameters.
     prism_add_parity_fixture(NAME gltf_uniform_colorspace SCENE tests/hydra/fixtures/gltf_uniform_colorspace.usda
-        ARGS --working-space acescg)
-    set_tests_properties(prism_parity_gltf_uniform_colorspace_cli prism_parity_gltf_uniform_colorspace_hydra
-        PROPERTIES FAIL_REGULAR_EXPRESSION "magenta error material;C219")
+        ARGS --working-space acescg FAIL_REGULAR_EXPRESSION "magenta error material" "C219")
     add_test(NAME prism_parity_gltf_uniform_colorspace_converted
         COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/gltf_uniform_colorspace_converted.usda"
             --camera /World/Camera --width 64 --height 64 --spp 16 --device cpu ${_prism_fixed_sampling}
