@@ -10,6 +10,9 @@ if ($BuildDir) { $env:PRISM_BUILD_DIR = $BuildDir }
 . (Join-Path $projectRoot "prism_env.ps1")
 # usdview's Hydra Settings dialog has no scroll bar: list the everyday settings there.
 if (-not $env:PRISM_HYDRA_SETTINGS) { $env:PRISM_HYDRA_SETTINGS = "basic" }
+# usdview's own selection highlight needs PrismRT's tasks (docs/hydra_settings.md): the
+# stock task cannot highlight a single instance.
+if (-not $env:PRISM_HYDRA_NATIVE_TASKS) { $env:PRISM_HYDRA_NATIVE_TASKS = "1" }
 # prismUsdview keeps usdview's saved colour correction and default dome light
 # unless these name a start-up state: this launcher starts in openColorIO (the
 # OCIO config prism_env.ps1 sets) with the default dome light on, so a stage

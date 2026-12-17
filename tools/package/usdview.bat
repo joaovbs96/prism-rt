@@ -4,6 +4,9 @@ call "%~dp0env_setup.bat"
 if errorlevel 1 exit /b 1
 rem usdview's Hydra Settings dialog has no scroll bar: list the everyday settings there.
 if not defined PRISM_HYDRA_SETTINGS set "PRISM_HYDRA_SETTINGS=basic"
+rem usdview's own selection highlight needs PrismRT's tasks: the stock task cannot
+rem highlight a single instance.
+if not defined PRISM_HYDRA_NATIVE_TASKS set "PRISM_HYDRA_NATIVE_TASKS=1"
 rem prismUsdview keeps usdview's saved colour correction and default dome light
 rem unless these name a start-up state: this launcher starts in openColorIO with
 rem the default dome light on. "saved" keeps usdview's own state.

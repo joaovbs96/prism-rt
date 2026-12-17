@@ -224,9 +224,11 @@ See [Colour management](color_management.md).
 
 | Setting | Default | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- |
-| `prism:hydra:nativeTasks` | true | Hydra | None | PrismRT's own tasks show the image, pick and highlight the selection in place of the host's stock Hydra tasks (`HdxAovInputTask`, `HdxPickFromRenderBufferTask`, `HdxColorizeSelectionTask`). False runs the stock tasks |
+| `prism:hydra:nativeTasks` | false (`PRISM_HYDRA_NATIVE_TASKS`; the usdview launchers set it to 1) | Hydra | None | True: PrismRT's own tasks show the image, pick and highlight the selection in place of the host's stock Hydra tasks (`HdxAovInputTask`, `HdxPickFromRenderBufferTask`, `HdxColorizeSelectionTask`). False: the host keeps its stock tasks |
 
 The setting applies to hosts that create the renderer from a scene index, such as usdview and other `UsdImagingGLEngine` applications; it takes effect at the next frame. A host that builds its own render index (`HdRenderIndex::New` with an `HdxTaskController`) always runs its stock tasks.
+
+The default is false, so a host keeps its own tasks. The usdview launchers (`run_usdview` and the packages' `usdview`) set `PRISM_HYDRA_NATIVE_TASKS=1`, because the stock selection task cannot highlight single instances (below). A value the host sets takes precedence, then the variable (`1`, `true`, `on` or `yes` mean true; anything else, false), then the default. Set the variable to `0` before the launcher to run usdview with the stock tasks.
 
 With the stock tasks the viewport shows the `color` AOV, denoised when `prism:denoise:enabled` is true, with the finished tiles of a pass. Picking works as with PrismRT's tasks: prims, native instances and point instances. The stock selection task highlights selected prims, including whole point instancers, but not single native or point instances: its instance decoding does not match the encoding of OpenUSD's selection tracker (OpenUSD 26.08 and 26.11), whatever the renderer. PrismRT's tasks also highlight single instances and faces, pick by exact rays through the scene during low-resolution previews, and upload only the tiles that changed. Only PrismRT's selection task uses the `prism:selection:*` outline settings; the stock one uses the host's.
 

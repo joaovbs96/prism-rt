@@ -2,11 +2,12 @@
 # file, so the folder can be extracted anywhere. Inherited PRISM_*, PXR_*,
 # PYTHON* and Qt settings are cleared so a developer machine cannot change
 # what the package loads. The user settings this package documents are kept:
-# PRISM_CACHE_DIR, PRISM_DEVICE, PRISM_HYDRA_SETTINGS, PRISM_METAL_IR_CONVERTER and the
+# PRISM_CACHE_DIR, PRISM_DEVICE, PRISM_HYDRA_NATIVE_TASKS, PRISM_HYDRA_SETTINGS,
+# PRISM_METAL_IR_CONVERTER and the
 # PRISM_USDVIEW_* settings below.
 _prism_pkg="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for _prism_var in $(env | cut -d= -f1); do
-    case "$_prism_var" in PRISM_CACHE_DIR|PRISM_DEVICE|PRISM_HYDRA_SETTINGS|PRISM_USDVIEW_COLOR_CORRECTION|PRISM_USDVIEW_OCIO_DISPLAY|PRISM_USDVIEW_OCIO_VIEW|PRISM_USDVIEW_DEFAULT_DOME_LIGHT|PRISM_METAL_IR_CONVERTER) ;; PRISM_*|PXR_*|PYTHON*|QT_*) unset "$_prism_var" ;; esac
+    case "$_prism_var" in PRISM_CACHE_DIR|PRISM_DEVICE|PRISM_HYDRA_NATIVE_TASKS|PRISM_HYDRA_SETTINGS|PRISM_USDVIEW_COLOR_CORRECTION|PRISM_USDVIEW_OCIO_DISPLAY|PRISM_USDVIEW_OCIO_VIEW|PRISM_USDVIEW_DEFAULT_DOME_LIGHT|PRISM_METAL_IR_CONVERTER) ;; PRISM_*|PXR_*|PYTHON*|QT_*) unset "$_prism_var" ;; esac
 done
 unset MDL_SDK_ROOT _prism_var
 export PRISM_PKG="$_prism_pkg"
