@@ -3,7 +3,7 @@
 
     python3 tools/run_ci_tests.py --build-dir DIR [--tier full] [--jobs N]
         [--config RelWithDebInfo] [--durations FILE] [--retry-failed]
-        [--flaky FILE] [--list-only] [--allow-config-drift]
+        [--flaky FILE] [--schedule-random] [--list-only] [--allow-config-drift]
         [--platform windows|macos|linux]
 
 The test selection is defined here per tier, not in the workflows, so the
@@ -51,20 +51,30 @@ TIERS: dict[str, dict[str, str]] = {
     "full": {"exclude_labels": "gpu|ci_duplicate", "exclude_names": "_vulkan|_metal"},
 }
 
-# What CI configures with (CMakeCache.txt), on every platform and per
-# platform. Booleans compare by CMake's truth value.
+# The options and optional components in CI's CMakeCache.txt that decide which
+# tests are registered. Booleans compare by CMake's truth value; FOUND is any
+# value but an empty or NOTFOUND one.
+FOUND = "FOUND"
 REQUIRED_COMMON: dict[str, str] = {
     "PRISM_BUILD_HYDRA": "ON",
     "PRISM_BUILD_PYTHON": "ON",
     "PRISM_EMBED_BUILD_PATHS": "OFF",
     "PRISM_ENABLE_VULKAN": "ON",
     "PRISM_ENABLE_OIDN": "ON",
+    # The KTX2 texture tests.
+    "PRISM_ENABLE_KTX": "ON",
+    # The pbrt-v4 and Mitsuba 3 scene plugin tests, registered when
+    # PRISM_USD_PBRT_ROOT and PRISM_USD_MITSUBA_ROOT name installed plugins
+    # (cmake/PrismScenePluginTests.cmake).
+    "PRISM_SCENE_PLUGIN_TESTS_PBRT": "ON",
+    "PRISM_SCENE_PLUGIN_TESTS_MITSUBA": "ON",
 }
 REQUIRED_PLATFORM: dict[str, dict[str, str]] = {
     "windows": {"PRISM_PYTHON_WHEEL_SPLIT": "ON"},
     "macos": {"PRISM_PYTHON_WHEEL_SPLIT": "ON", "PRISM_METAL_SHADER_CONVERTER": "OFF"},
-    # The Linux tests run in the usdview build, which builds no wheels.
-    "linux": {},
+    # The Linux tests run in the usdview build, which builds no wheels;
+    # readelf registers the relocatable-install test.
+    "linux": {"PRISM_READELF": FOUND},
 }
 
 TIMEOUT_SECONDS = 1800
@@ -124,8 +134,11 @@ def config_drift(cache: dict[str, str], platform: str) -> list[str]:
         if name not in cache:
             problems.append(f"{name} is not set (CI: {wanted})")
             continue
-        have, want = truth(cache[name]), truth(wanted)
-        same = have == want if want is not None and have is not None else cache[name] == wanted
+        if wanted == FOUND:
+            same = truth(cache[name]) is not False
+        else:
+            have, want = truth(cache[name]), truth(wanted)
+            same = have == want if want is not None and have is not None else cache[name] == wanted
         if not same:
             problems.append(f"{name}={cache[name]} (CI: {wanted})")
     return problems
@@ -195,6 +208,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="run the failed tests once more; those that pass are flaky, not failures (CI)")
     parser.add_argument("--flaky", type=Path, help="the file of flaky tests, with --retry-failed "
                         "(default: flaky.txt in the build tree)")
+    parser.add_argument("--schedule-random", action="store_true",
+                        help="run the tests in a random order (CTest's --schedule-random), to find tests that "
+                        "depend on others")
     parser.add_argument("--list-only", action="store_true", help="print the count and digest, run nothing")
     parser.add_argument("--allow-config-drift", action="store_true",
                         help="run although the build tree is not configured as CI's (never in CI)")
@@ -244,6 +260,8 @@ def main(argv: list[str] | None = None) -> int:
         def run(junit: Path, extra: list[str]) -> tuple[int, dict[str, dict[str, object]]]:
             command = base + ["--output-on-failure", "--timeout", str(TIMEOUT_SECONDS), "-j", str(args.jobs),
                               "--output-junit", str(junit)] + extra + selection
+            if args.schedule_random:
+                command.append("--schedule-random")
             print("+ " + " ".join(command), flush=True)
             returned = subprocess.run(command).returncode
             return returned, durations(junit.read_text(encoding="utf-8")) if junit.is_file() else {}

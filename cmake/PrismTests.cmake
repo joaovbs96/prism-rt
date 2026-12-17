@@ -44,6 +44,13 @@ set_tests_properties(prism_generated_mdl_concurrent_process_test PROPERTIES
 add_test(NAME prism_run_ci_tests_test
     COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/tools/run_ci_tests_test.py")
 set_tests_properties(prism_run_ci_tests_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# No two tests that may run at the same time write the same output or cache
+# folder (tools/check_test_isolation.py), so a parallel run is safe.
+add_test(NAME prism_test_isolation_test
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_test_isolation.py"
+        --build-dir "${CMAKE_BINARY_DIR}" --config $<CONFIG> --ctest "${CMAKE_CTEST_COMMAND}")
+set_tests_properties(prism_test_isolation_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+    PASS_REGULAR_EXPRESSION "test isolation: ok")
 add_executable(prism_texture_cache_benchmark tools/bench/texture_cache_benchmark.cpp)
 target_link_libraries(prism_texture_cache_benchmark PRIVATE PrismRT::core)
 # Edit latency of a large instanced scene (public Scene API, CPU device).

@@ -1,5 +1,6 @@
 """tools/run_ci_tests.py's selection, digest, configuration check and report
-parsing, without CTest or a build (CPU, standard library only).
+parsing, and tools/check_test_isolation.py's rules, without CTest or a build
+(CPU, standard library only).
 
     python3 tests/unit/tools/run_ci_tests_test.py
 """
@@ -18,6 +19,10 @@ SOURCE = Path(__file__).resolve().parents[3]
 spec = importlib.util.spec_from_file_location("run_ci_tests", SOURCE / "tools" / "run_ci_tests.py")
 run_ci_tests = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(run_ci_tests)
+
+spec = importlib.util.spec_from_file_location("check_test_isolation", SOURCE / "tools" / "check_test_isolation.py")
+isolation = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(isolation)
 
 failures = 0
 
@@ -86,6 +91,16 @@ linux = ci_cache("linux")
 check("PRISM_PYTHON_WHEEL_SPLIT" not in linux and run_ci_tests.config_drift(linux, "linux") == [],
       "the Linux usdview build needs no wheel split")
 check(run_ci_tests.config_drift(ci_cache("linux"), "macos") != [], "macOS's options are checked on macOS")
+# Optional components that register CI tests: a build without them is refused.
+windows = ci_cache("windows")
+windows["PRISM_SCENE_PLUGIN_TESTS_PBRT"] = "OFF"
+del windows["PRISM_SCENE_PLUGIN_TESTS_MITSUBA"]
+check(len(run_ci_tests.config_drift(windows, "windows")) == 2, "a build without the scene plugin tests is refused")
+linux = ci_cache("linux")
+linux["PRISM_READELF"] = "/usr/bin/readelf"
+check(run_ci_tests.config_drift(linux, "linux") == [], "a program CMake found passes")
+linux["PRISM_READELF"] = "PRISM_READELF-NOTFOUND"
+check(len(run_ci_tests.config_drift(linux, "linux")) == 1, "a program CMake did not find is refused")
 
 # CTest's JUnit report: time and status per test.
 junit = """<?xml version="1.0" encoding="UTF-8"?>
@@ -123,6 +138,40 @@ with tempfile.TemporaryDirectory() as folder:
             os.environ.pop(name, None)
             if value is not None:
                 os.environ[name] = value
+
+# The isolation check: tests that write the same path must share a lock or
+# be ordered by a fixture or a dependency.
+BUILD = os.path.abspath("/build-tree")
+
+
+def fake(name, command=(), **properties):
+    return {"name": name, "command": ["exe", *command],
+            "properties": [{"name": key, "value": value} for key, value in properties.items()]}
+
+
+def isolated(*tests):
+    return isolation.conflicts(list(tests), BUILD)
+
+
+out = os.path.join(BUILD, "out.exr")
+check(isolated(fake("a", ["--output", out]), fake("b", ["--output", out])) == [(isolation.normalized(out), ["a", "b"])],
+      "two tests writing one image conflict")
+check(isolated(fake("a", ["--output", out], RESOURCE_LOCK=["x"]), fake("b", [f"-DOUTPUT={out}"], RESOURCE_LOCK=["x"])) == [],
+      "a common lock keeps them apart")
+check(isolated(fake("a", ["--output", out], FIXTURES_SETUP=["f"]), fake("m", FIXTURES_REQUIRED=["f"], FIXTURES_SETUP=["g"]),
+               fake("b", ["--output", out], FIXTURES_REQUIRED=["g"])) == [],
+      "a test ordered after another through fixtures does not run with it")
+check(isolated(fake("a", ["--output", out]), fake("b", ["--output", out], DEPENDS=["a"])) == [],
+      "a dependency orders two tests")
+cache = os.path.join(BUILD, "group", "cache")
+check(len(isolated(fake("a", ENVIRONMENT=[f"PRISM_CACHE_DIR={cache}"]),
+                   fake("clear", ["-E", "rm", "-rf", cache]))) == 1,
+      "a cache folder another test removes conflicts")
+shared = os.path.join(BUILD, "test-cache")
+check(isolated(fake("a", ENVIRONMENT=[f"PRISM_CACHE_DIR={shared}"]), fake("b", ENVIRONMENT=[f"PRISM_CACHE_DIR={shared}"])) == [],
+      "the shared test cache is exempt")
+check(isolated(fake("a", ["--output", "/elsewhere/x.exr"]), fake("b", ["--output", "/elsewhere/x.exr"])) == [],
+      "paths outside the build tree are not checked")
 
 # Without a build tree the script stops before running anything.
 with tempfile.TemporaryDirectory() as folder:
