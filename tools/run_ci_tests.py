@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""The CPU tests CI runs, run the same way by CI and on a developer's machine.
+
+    python3 tools/run_ci_tests.py --build-dir DIR [--tier full] [--jobs N]
+        [--config RelWithDebInfo] [--durations FILE] [--list-only]
+        [--allow-config-drift] [--platform windows|macos|linux]
+
+The test selection is defined here per tier, not in the workflows, so the
+tests a local run picks are the tests CI picks. Before running, the build
+tree's CMakeCache.txt is checked for the options CI configures with: options
+that change which tests are registered (the Vulkan device, OIDN, the Python
+package, the Hydra delegate) and how the binaries find their files (no build
+paths embedded). A mismatch is an error, unless --allow-config-drift is
+given; CI never passes it.
+
+The script prints the number of selected tests and the SHA-256 of their
+sorted names (one per line, each ending in a newline, UTF-8), so two runs can
+be compared by one line. After the run, the per-test durations and results
+go to a JSON file (--durations; default ci-test-durations.json in the build
+tree). The exit status is CTest's (or 2 for a usage or configuration error).
+
+The environment the tests need (PATH, PYTHONPATH, PRISM_DISABLE_VULKAN, ...)
+is the caller's: the workflows set it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import xml.etree.ElementTree as ElementTree
+from pathlib import Path
+
+# CTest's selection per tier: label exclusions (-LE) and name exclusions (-E).
+# "full": every CPU test (no GPU tests, no tests that only repeat another in
+# a second configuration, no test of a Vulkan or Metal device).
+TIERS: dict[str, dict[str, str]] = {
+    "full": {"exclude_labels": "gpu|ci_duplicate", "exclude_names": "_vulkan|_metal"},
+}
+
+# What CI configures with (CMakeCache.txt), on every platform and per
+# platform. Booleans compare by CMake's truth value.
+REQUIRED_COMMON: dict[str, str] = {
+    "PRISM_BUILD_HYDRA": "ON",
+    "PRISM_BUILD_PYTHON": "ON",
+    "PRISM_EMBED_BUILD_PATHS": "OFF",
+    "PRISM_ENABLE_VULKAN": "ON",
+    "PRISM_ENABLE_OIDN": "ON",
+}
+REQUIRED_PLATFORM: dict[str, dict[str, str]] = {
+    "windows": {"PRISM_PYTHON_WHEEL_SPLIT": "ON"},
+    "macos": {"PRISM_PYTHON_WHEEL_SPLIT": "ON", "PRISM_METAL_SHADER_CONVERTER": "OFF"},
+    # The Linux tests run in the usdview build, which builds no wheels.
+    "linux": {},
+}
+
+TIMEOUT_SECONDS = 1800
+TRUE_VALUES = {"1", "ON", "YES", "TRUE", "Y"}
+FALSE_VALUES = {"0", "OFF", "NO", "FALSE", "N", "", "IGNORE", "NOTFOUND"}
+
+
+def current_platform() -> str:
+    if sys.platform == "win32":
+        return "windows"
+    if sys.platform == "darwin":
+        return "macos"
+    return "linux"
+
+
+def selection_args(tier: str) -> list[str]:
+    """CTest's arguments that select the tier's tests."""
+    if tier not in TIERS:
+        raise ValueError(f"unknown tier '{tier}' (known: {', '.join(sorted(TIERS))})")
+    selection = TIERS[tier]
+    return ["-LE", selection["exclude_labels"], "-E", selection["exclude_names"]]
+
+
+def names_digest(names) -> tuple[int, str]:
+    """The number of tests and the SHA-256 of their sorted names."""
+    ordered = sorted(names)
+    text = "".join(name + "\n" for name in ordered)
+    return len(ordered), hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def read_cache(path: Path) -> dict[str, str]:
+    """CMakeCache.txt's entries (NAME:TYPE=VALUE) as NAME -> VALUE."""
+    entries: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line or line.startswith(("#", "//")) or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        entries[key.split(":", 1)[0]] = value
+    return entries
+
+
+def truth(value: str) -> bool | None:
+    upper = value.strip().upper()
+    if upper in TRUE_VALUES:
+        return True
+    if upper in FALSE_VALUES or upper.endswith("-NOTFOUND"):
+        return False
+    return None
+
+
+def config_drift(cache: dict[str, str], platform: str) -> list[str]:
+    """The required options the cache does not have, one message each."""
+    required = dict(REQUIRED_COMMON)
+    required.update(REQUIRED_PLATFORM[platform])
+    problems = []
+    for name, wanted in sorted(required.items()):
+        if name not in cache:
+            problems.append(f"{name} is not set (CI: {wanted})")
+            continue
+        have, want = truth(cache[name]), truth(wanted)
+        same = have == want if want is not None and have is not None else cache[name] == wanted
+        if not same:
+            problems.append(f"{name}={cache[name]} (CI: {wanted})")
+    return problems
+
+
+def multi_config(cache: dict[str, str]) -> bool:
+    return bool(cache.get("CMAKE_CONFIGURATION_TYPES"))
+
+
+def test_names(show_only_json: str) -> list[str]:
+    """The test names of `ctest --show-only=json-v1`."""
+    return [test["name"] for test in json.loads(show_only_json).get("tests", [])]
+
+
+def durations(junit_xml: str) -> dict[str, dict[str, object]]:
+    """Per-test time (seconds) and status from CTest's JUnit report."""
+    result: dict[str, dict[str, object]] = {}
+    for case in ElementTree.fromstring(junit_xml).iter("testcase"):
+        status = case.get("status") or ""
+        if not status:
+            status = "failed" if case.find("failure") is not None else (
+                "skipped" if case.find("skipped") is not None else "run")
+        result[case.get("name", "")] = {"seconds": float(case.get("time") or 0.0), "status": status}
+    return result
+
+
+def ctest_base(ctest: str, build_dir: Path, config: str | None) -> list[str]:
+    command = [ctest, "--test-dir", str(build_dir)]
+    if config:
+        command += ["-C", config]
+    return command
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--build-dir", required=True, type=Path)
+    parser.add_argument("--tier", default="full", choices=sorted(TIERS))
+    parser.add_argument("--jobs", type=int, default=1, help="parallel CTest jobs (CI: 1)")
+    parser.add_argument("--config", help="the configuration of a multi-configuration build (default: RelWithDebInfo)")
+    parser.add_argument("--durations", type=Path, help="the JSON file of per-test durations "
+                        "(default: ci-test-durations.json in the build tree)")
+    parser.add_argument("--list-only", action="store_true", help="print the count and digest, run nothing")
+    parser.add_argument("--allow-config-drift", action="store_true",
+                        help="run although the build tree is not configured as CI's (never in CI)")
+    parser.add_argument("--platform", choices=sorted(REQUIRED_PLATFORM), default=current_platform(),
+                        help="whose CI options to check (default: this machine's)")
+    args = parser.parse_args(argv)
+
+    build_dir = args.build_dir.resolve()
+    cache_path = build_dir / "CMakeCache.txt"
+    if not cache_path.is_file():
+        print(f"error: {cache_path} not found (configure the build first)", file=sys.stderr)
+        return 2
+    cache = read_cache(cache_path)
+    problems = config_drift(cache, args.platform)
+    if problems:
+        stream = sys.stdout if args.allow_config_drift else sys.stderr
+        word = "warning" if args.allow_config_drift else "error"
+        print(f"{word}: the build tree is not configured as CI's ({args.platform}):", file=stream)
+        for problem in problems:
+            print(f"  {problem}", file=stream)
+        if not args.allow_config_drift:
+            print("Configure with the ci-* preset, or pass --allow-config-drift to run anyway.", file=sys.stderr)
+            return 2
+
+    ctest = shutil.which("ctest")
+    if not ctest:
+        print("error: ctest is not on the PATH", file=sys.stderr)
+        return 2
+    config = args.config or ("RelWithDebInfo" if multi_config(cache) else None)
+    base = ctest_base(ctest, build_dir, config)
+    selection = selection_args(args.tier)
+
+    listed = subprocess.run(base + ["--show-only=json-v1"] + selection, capture_output=True, text=True)
+    if listed.returncode != 0:
+        print(listed.stdout + listed.stderr, file=sys.stderr)
+        return listed.returncode or 2
+    names = test_names(listed.stdout)
+    count, digest = names_digest(names)
+    print(f"ci tests: tier {args.tier}, {count} tests, sha256 {digest}", flush=True)
+    if args.list_only:
+        return 0
+
+    output = (args.durations or build_dir / "ci-test-durations.json").resolve()
+    with tempfile.TemporaryDirectory() as scratch:
+        junit = Path(scratch) / "ctest-junit.xml"
+        command = base + ["--output-on-failure", "--timeout", str(TIMEOUT_SECONDS), "-j", str(args.jobs),
+                          "--output-junit", str(junit)] + selection
+        print("+ " + " ".join(command), flush=True)
+        status = subprocess.run(command).returncode
+        report = {
+            "tier": args.tier,
+            "platform": args.platform,
+            "count": count,
+            "sha256": digest,
+            "jobs": args.jobs,
+            "exit_status": status,
+            "tests": durations(junit.read_text(encoding="utf-8")) if junit.is_file() else {},
+        }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    print(f"ci tests: durations in {output}", flush=True)
+    return status
+
+
+if __name__ == "__main__":
+    sys.exit(main())
