@@ -108,8 +108,17 @@ void *PrismRenderBuffer::Map()
         _mappedPixels = _pixels;
         _mappedFrame = _frame;
         _mappedWidth=_width; _mappedHeight=_height; _mappedFormat=_format;
+        // Hydra's colour AOV is the final colour: with the denoiser on, the
+        // denoised image of this accumulation, as the viewport shows it.
+        // Its pixels are immutable once set, like a publication.
+        const bool denoised = _denoisedPixels && _frame && _denoisedFrame == _frame &&
+            _pixels && _denoisedPixels->size() == _pixels->size();
+        _mappedView = denoised ? _denoisedPixels
+                               : std::shared_ptr<const std::vector<uint8_t>>(_mappedPixels);
     }
-    return !_mappedPixels || _mappedPixels->empty() ? nullptr : _mappedPixels->data();
+    // Hosts read mapped AOVs; the pixels are never written through this pointer.
+    return !_mappedView || _mappedView->empty()
+        ? nullptr : const_cast<uint8_t *>(_mappedView->data());
 }
 
 void PrismRenderBuffer::Unmap()
@@ -117,8 +126,20 @@ void PrismRenderBuffer::Unmap()
     std::lock_guard lock(_mutex);
     if (!TF_VERIFY(_mappers.load() > 0)) return;
     if (_mappers.fetch_sub(1) == 1) {
-        _mappedPixels.reset(); _mappedFrame.reset();
+        _mappedPixels.reset(); _mappedView.reset(); _mappedFrame.reset();
     }
+}
+
+std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::EncodeRgba(
+    const float *rgba, size_t pixels) const
+{
+    const size_t stride = HdDataSizeOfFormat(_format);
+    auto bytes = std::make_shared<std::vector<uint8_t>>(pixels * stride, 0);
+    if (!stride) return bytes;
+    tbb::parallel_for(size_t(0), pixels, [&](size_t pixel) {
+        _Encode(bytes->data() + pixel * stride, rgba + pixel * 4, 4, false);
+    });
+    return bytes;
 }
 
 PrismRenderBuffer::ReadView PrismRenderBuffer::Capture() const

@@ -100,6 +100,10 @@ public:
     std::atomic<bool> timeLimitReached{false};
     std::atomic<uint64_t> denoisesPublished{0};
     std::atomic<double> lastDenoiseMilliseconds{0.0};
+    // The passes of the accumulation the last published denoise read; 0
+    // until this accumulation has one. Set when the denoise is shown, not
+    // when it starts, so a host can tell how far the denoised image lags.
+    std::atomic<uint64_t> denoisedSamples{0};
     std::atomic<uint64_t> colorTracedPixels{0};
     std::atomic<uint64_t> geometricOnlyPixels{0};
     // CPU preview while a GPU device prepares.

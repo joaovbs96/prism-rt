@@ -402,10 +402,19 @@ void SceneBridge::Render()
                     [&](size_t pixel) { ToOutput(pixels + pixel * 4); });
             }
             std::shared_ptr<const std::vector<uint8_t>> shown = std::move(bytes);
-            for (size_t i = 0; i < bindings.size(); ++i)
-                if (_AovKind(bindings[i].aovName) == AovKind::Color && buffers[i] &&
-                    buffers[i]->GetFormat() == HdFormatFloat32Vec4)
+            // A colour buffer of another format (Float16Vec4, for example) gets
+            // the same pixels in its own encoding, so Map() hands every host
+            // the denoised colour.
+            for (size_t i = 0; i < bindings.size(); ++i) {
+                if (_AovKind(bindings[i].aovName) != AovKind::Color || !buffers[i]) continue;
+                if (buffers[i]->GetFormat() == HdFormatFloat32Vec4)
                     buffers[i]->SetDenoisedPresentation(shown, Published(frame));
+                else
+                    buffers[i]->SetDenoisedPresentation(
+                        buffers[i]->EncodeRgba(reinterpret_cast<float const *>(shown->data()),
+                                               static_cast<size_t>(width) * height),
+                        Published(frame));
+            }
         }
         void ResolvePrimary(AovKind kind, RayHit const &hit, float *values, int *id) const override
         {
@@ -708,6 +717,10 @@ VtDictionary SceneBridge::GetStats() const
     // Denoising (docs/denoising.md): denoises shown and the last one's time.
     result["denoises"] = VtValue(static_cast<int64_t>(counters.denoisesPublished));
     result["denoiseMilliseconds"] = VtValue(counters.lastDenoiseMilliseconds);
+    // The passes the denoised colour and AOV stand for: 0 until this
+    // accumulation has a denoise, and after a restart that has not run yet.
+    result["denoisedSamples"] = VtValue(static_cast<int64_t>(
+        counters.denoisedSamples <= counters.samples ? counters.denoisedSamples : 0));
     result["denoiser"] = VtValue(engineStats.denoiserName);
     result["refinementPublishes"] = VtValue(static_cast<int64_t>(engineStats.refinementPublishes));
     result["devicePreparing"] = VtValue(engineStats.devicePreparing);

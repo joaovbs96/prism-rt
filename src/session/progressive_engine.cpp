@@ -165,6 +165,7 @@ void ProgressiveEngine::ResetDenoise(size_t pixels)
     }
     m_denoiseJob.reset();
     m_denoisedSamples = 0;
+    denoisedSamples.store(0);
 }
 
 ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, ProgressiveTarget &target)
@@ -478,6 +479,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         }
         if (settings.denoise) target.PresentDenoisedColor(job->output, width, height, frame);
         denoisesPublished.fetch_add(1);
+        denoisedSamples.store(job->samples);
         lastDenoiseMilliseconds.store(job->milliseconds);
         {
             std::lock_guard lock(m_mutex);

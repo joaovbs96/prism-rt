@@ -845,6 +845,7 @@ HostedCounters SessionAccess::counters(Session const& session)
     counters.timeLimitReached = engine.timeLimitReached.load();
     counters.denoisesPublished = engine.denoisesPublished.load();
     counters.lastDenoiseMilliseconds = engine.lastDenoiseMilliseconds.load();
+    counters.denoisedSamples = engine.denoisedSamples.load();
     counters.colorTracedPixels = engine.colorTracedPixels.load();
     counters.geometricOnlyPixels = engine.geometricOnlyPixels.load();
     counters.gpuPreviewActive = engine.gpuPreviewActive.load(std::memory_order_relaxed);

@@ -97,11 +97,16 @@ public:
     // The denoised colour (prism:denoise:enabled, docs/denoising.md): presented
     // instead of the published pixels and their refinement tiles while the
     // buffer publishes `frame` (later passes of the same accumulation
-    // included). Map and Capture keep the raw accumulation. Ignored unless it
-    // matches the published pixels' size.
+    // included). Map returns it too, as Hydra's colour AOV is the final
+    // colour; Capture keeps the raw accumulation, whose frame picking and
+    // the presentation tasks read. Ignored unless it matches the published
+    // pixels' size.
     void SetDenoisedPresentation(std::shared_ptr<const std::vector<uint8_t>> pixels,
                                  Frame frame);
     bool HasDenoisedPresentation(Frame const &frame) const;
+    // `pixels` RGBA floats in render-buffer row order, already in the output
+    // space, encoded in this buffer's format (no output transform).
+    std::shared_ptr<const std::vector<uint8_t>> EncodeRgba(const float *rgba, size_t pixels) const;
     // Only the viewport upload uses this composited copy. Map/Capture retain
     // the original premultiplied RGBA for rendered-image export.
     void SetPresentationClearColor(VtValue const &value);
@@ -180,6 +185,9 @@ private:
     // never modifies that generation or waits for an application to unmap it.
     std::shared_ptr<std::vector<uint8_t>> _pixels;
     std::shared_ptr<std::vector<uint8_t>> _mappedPixels;
+    // What Map hands out: _mappedPixels, or the denoised colour of the same
+    // publication.
+    std::shared_ptr<const std::vector<uint8_t>> _mappedView;
     Frame _frame, _mappedFrame;
     unsigned int _mappedWidth=0,_mappedHeight=0;
     HdFormat _mappedFormat=HdFormatInvalid;

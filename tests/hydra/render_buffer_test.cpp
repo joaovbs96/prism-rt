@@ -1,6 +1,7 @@
 #include "hydra/render_buffer.h"
 #include "hydra/scene_bridge.h"
 
+#include <pxr/base/gf/half.h>
 #include <pxr/base/gf/vec3i.h>
 #include <pxr/base/gf/vec4f.h>
 #include <algorithm>
@@ -398,7 +399,8 @@ int main() {
         }
         {
             // The denoised display (prism:denoise:enabled): shown for its frame,
-            // over refinement tiles and later passes, never in Map/Capture.
+            // over refinement tiles and later passes, and mapped as the colour
+            // AOV; Capture keeps the raw accumulation.
             PrismRenderBuffer denoised(SdfPath("/denoised"), nullptr);
             denoised.Allocate(GfVec3i(2, 1, 1), HdFormatFloat32Vec4, false);
             auto first = std::make_shared<prism::hydra::PublishedFrame>();
@@ -420,7 +422,9 @@ int main() {
                 denoised.CapturePresentationState().snapshot)
                 throw std::runtime_error("denoised display not presented");
             const auto *mapped = static_cast<const float *>(denoised.Map());
-            if (mapped[0] != 1) throw std::runtime_error("denoised display changed the raw accumulation");
+            if (mapped[0] != .5f) throw std::runtime_error("Map did not return the denoised colour");
+            if (reinterpret_cast<const float *>(denoised.Capture().pixels->data())[0] != 1)
+                throw std::runtime_error("denoised display changed the raw accumulation");
             denoised.Unmap();
             // A later pass of the same accumulation keeps it.
             for (unsigned x = 0; x < 2; ++x) denoised.WriteFloat(x, 0, raw, 4, false);
@@ -433,6 +437,9 @@ int main() {
             denoised.Publish(second);
             if (denoised.HasDenoisedPresentation(second) || denoised.CapturePresentation().pixels == shown)
                 throw std::runtime_error("a new accumulation showed the previous denoised display");
+            if (static_cast<const float *>(denoised.Map())[0] != 1)
+                throw std::runtime_error("a new accumulation mapped the previous denoised colour");
+            denoised.Unmap();
             denoised.SetDenoisedPresentation(std::make_shared<std::vector<uint8_t>>(*shown), second);
             denoised.Allocate(GfVec3i(2, 1, 1), HdFormatFloat32Vec4, false);
             if (denoised.HasDenoisedPresentation(second))
@@ -445,6 +452,23 @@ int main() {
             denoised.BeginFrame(VtValue(GfVec4f(0)));
             if (denoised.HasDenoisedPresentation(second))
                 throw std::runtime_error("a restarted accumulation kept the denoised display");
+        }
+        {
+            // A half colour buffer maps the denoised colour in its own format.
+            PrismRenderBuffer half(SdfPath("/halfDenoised"), nullptr);
+            half.Allocate(GfVec3i(2, 1, 1), HdFormatFloat16Vec4, false);
+            auto frame = std::make_shared<prism::hydra::PublishedFrame>();
+            const float raw[4] = {1, 1, 1, 1};
+            for (unsigned x = 0; x < 2; ++x) half.WriteFloat(x, 0, raw, 4, false);
+            half.Publish(frame);
+            const float rgba[8] = {.25f, .5f, .75f, 1, .125f, 0, 2, .5f};
+            half.SetDenoisedPresentation(half.EncodeRgba(rgba, 2), frame);
+            if (!half.HasDenoisedPresentation(frame))
+                throw std::runtime_error("half denoised colour not accepted");
+            const auto *mapped = static_cast<const GfHalf *>(half.Map());
+            for (int i = 0; i < 8; ++i)
+                if (float(mapped[i]) != rgba[i]) throw std::runtime_error("half denoised colour mapped wrongly");
+            half.Unmap();
         }
         {
             // A render that made no image publishes the no-image value

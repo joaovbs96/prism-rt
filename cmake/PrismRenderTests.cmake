@@ -2224,6 +2224,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         prism_add_parity_fixture(NAME denoise SCENE tests/hydra/fixtures/denoise.usda
             PRODUCTS denoise.exr denoise_parts.exr LAYERS denoise.exr:Denoised denoise.exr:Albedo
             TOLERANCE 0.05 MEAN_TOLERANCE 0.01)
+        # prism:denoise:enabled on the active settings prim: the CLI writes the
+        # denoised colour as the colour, and the delegate's colour AOV is the
+        # denoised colour (the other loader's raw colour would fail these limits).
+        prism_add_parity_fixture(NAME denoise_replace SCENE tests/hydra/fixtures/denoise_replace.usda
+            PRODUCTS denoise.exr LAYERS denoise.exr:Denoised TOLERANCE 0.05 MEAN_TOLERANCE 0.01)
         add_test(NAME prism_denoise_error_hydra
             COMMAND prism_denoise_test --error "${_prism_denoise_dir}/reference.exr"
                 "${prism_parity_denoise_dir}/hydra/denoise.exr" 0.5 Denoised)
