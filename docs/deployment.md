@@ -159,8 +159,8 @@ The workflows run on GitHub's hosted runners, which have no GPU. `ci.yml` runs o
 
 | Workflow | Does |
 | --- | --- |
-| `windows.yml`, `macos.yml` | Build and cache the dependencies in separate jobs, then build PrismRT, run the CPU tests (`ctest -LE gpu`), and make and test the package and the four split wheels |
-| `linux.yml` | Runs `tools/build_wheels_manylinux.sh` in parts. The image layers are the cache, kept in a registry with `--cache-from` and `--cache-to`. Makes the wheels, both packages, and runs the CPU tests in the usdview build |
+| `windows.yml`, `macos.yml` | Build and cache the dependencies in separate jobs, then build PrismRT, run the CPU tests (`tools/run_ci_tests.py --tier full`), and make and test the package and the four split wheels |
+| `linux.yml` | Runs `tools/build_wheels_manylinux.sh` in parts. The image layers are the cache, kept in a registry with `--cache-from` and `--cache-to`. Makes the wheels, both packages, and runs the CPU tests in the usdview build (`tools/run_ci_tests.py --tier full`) |
 | `ci.yml` | Runs the three platform workflows with the full test suite on every push to `main` (never cancelled by a later push) and on request. The packages and wheels of a `main` run are kept for 90 days, those of other runs for 14. The platform workflows attest the build provenance of every package and wheel |
 | `pypi-release.yml` | Runs on a `vX.Y.Z` tag. Builds nothing: takes the packages and wheels of the `ci.yml` run of the tag's commit on `main` (see below), checks the twelve wheels (`tools/ci/check_dists.py`, `twine check`), uploads them to PyPI with trusted publishing and attaches the packages, the wheels and their checksums to a draft release (see below) |
 

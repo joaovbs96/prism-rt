@@ -193,7 +193,7 @@ The sources of the variants that failed are in `<build folder>/shader_check/<con
 ctest --test-dir <build folder> -C RelWithDebInfo -j 1
 ```
 
-`<build folder>` is the preset's folder from step 4: `build` on Windows, `build-linux` on Linux, `build-mac` on macOS. Use `-j 1`: some tests share temporary files. `-LE gpu` runs only the CPU tests. See [Contribute and test](site/development.md#tests).
+`<build folder>` is the preset's folder from step 4: `build` on Windows, `build-linux` on Linux, `build-mac` on macOS. Use `-j 1`: some tests share temporary files. `-LE gpu` runs only the CPU tests. For the exact tests CI runs, use `tools/run_ci_tests.py` with a build configured by a `ci-*` preset. See [Contribute and test](site/development.md#tests).
 
 If CMake reports an old compiler after a Visual Studio update, delete `build\CMakeCache.txt` and `build\CMakeFiles`.
 
