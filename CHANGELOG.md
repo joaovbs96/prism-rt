@@ -4,6 +4,12 @@ All notable changes to PrismRT. 1.0.0 is the first public release.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.1.0 - Unreleased
+
+### Added
+
+- **Older dependency stacks.** PrismRT builds against classic TBB 2020.3 (through the `cmake/compat/classic-tbb` shim; the oneTBB minimum is skipped for TBB older than 2021) and against OpenEXR 3.1 (with `-DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF`; prepared textures compute their tile counts). The default build and its output are unchanged. See [Older dependency stacks](docs/deployment.md#older-dependency-stacks-best-effort).
+
 ## 1.0.1 - 2026-12-??
 
 ### Fixed

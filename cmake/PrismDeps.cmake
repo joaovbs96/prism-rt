@@ -24,17 +24,19 @@ foreach(_index RANGE ${_prism_image_last})
     string(REPLACE "-" "_" _upper "${_upper}")
     set(PRISM_DEP_${_upper}_VERSION "${_version}")
 endforeach()
-# PRISM_HARD_<COMPONENT> and PRISM_TESTED_<COMPONENT> (deps.json "minimums"): the
-# oldest version of each dependency that builds (configure fails below it) and
-# the oldest one the project is tested with (configure warns below it). A
-# dependency without a hard minimum has none set.
+# PRISM_HARD_<COMPONENT>, PRISM_RELAXED_<COMPONENT> and PRISM_TESTED_<COMPONENT>
+# (deps.json "minimums"): the oldest version of each dependency that builds
+# (configure fails below it), the older one accepted with
+# PRISM_STRICT_DEPENDENCY_VERSIONS=OFF, and the oldest one the project is tested
+# with (configure warns below it). A dependency without a hard (relaxed)
+# minimum has none set.
 string(JSON _prism_minimums_count LENGTH "${_prism_deps_json}" minimums)
 math(EXPR _prism_minimums_last "${_prism_minimums_count} - 1")
 foreach(_index RANGE ${_prism_minimums_last})
     string(JSON _name MEMBER "${_prism_deps_json}" minimums ${_index})
     if(NOT _name MATCHES "^_")
         string(TOUPPER "${_name}" _upper)
-        foreach(_kind hard tested)
+        foreach(_kind hard relaxed tested)
             string(JSON _version ERROR_VARIABLE _error GET "${_prism_deps_json}" minimums ${_name} ${_kind})
             if(_error STREQUAL "NOTFOUND" OR NOT _error)
                 string(TOUPPER "${_kind}" _kind_upper)
@@ -135,9 +137,16 @@ function(prism_require_minimum_version key name found)
         message(STATUS "PrismRT: ${name} version unknown (tested minimum ${PRISM_TESTED_${key}})")
         return()
     endif()
-    if(DEFINED PRISM_HARD_${key} AND found VERSION_LESS PRISM_HARD_${key})
+    # "relaxed" (deps.json): an older minimum that PRISM_STRICT_DEPENDENCY_VERSIONS=OFF
+    # accepts, for host stacks that ship older libraries (docs/deployment.md, Older
+    # dependency stacks). The tested minimum still warns.
+    set(_prism_hard "${PRISM_HARD_${key}}")
+    if(NOT PRISM_STRICT_DEPENDENCY_VERSIONS AND DEFINED PRISM_RELAXED_${key})
+        set(_prism_hard "${PRISM_RELAXED_${key}}")
+    endif()
+    if(_prism_hard AND found VERSION_LESS _prism_hard)
         message(FATAL_ERROR "${name} ${found} is older than the oldest version PrismRT can build against, "
-            "${PRISM_HARD_${key}} (tools/deps.json, \"minimums\"; docs/building.md, Minimum versions). "
+            "${_prism_hard} (tools/deps.json, \"minimums\"; docs/building.md, Minimum versions). "
             "Point the build at a newer ${name}.")
     endif()
     if(found VERSION_LESS PRISM_TESTED_${key})
@@ -167,7 +176,10 @@ macro(prism_check_dependency_versions)
     set(_prism_dependency_mismatches "")
     prism_require_minimum_version(MATERIALX MaterialX "${MaterialX_VERSION}")
     prism_require_minimum_version(OPENSUBDIV OpenSubdiv "${OpenSubdiv_VERSION}")
-    prism_require_minimum_version(ONETBB oneTBB "${TBB_VERSION}")
+    # Classic TBB (2020.x, through cmake/compat/classic-tbb) predates oneTBB's numbering: skip the minimum.
+    if(NOT TBB_VERSION OR NOT TBB_VERSION VERSION_LESS 2021)
+        prism_require_minimum_version(ONETBB oneTBB "${TBB_VERSION}")
+    endif()
     prism_require_minimum_version(EMBREE Embree "${embree_VERSION}")
     prism_require_minimum_version(OPENIMAGEIO OpenImageIO "${OpenImageIO_VERSION}")
     prism_require_minimum_version(OPENEXR OpenEXR "${OpenEXR_VERSION}")
