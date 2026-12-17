@@ -23,9 +23,10 @@
 # after the last case and before the caches and labels are assigned, registers
 # them. A case is batched when it renders on the CPU (`--device cpu` for the
 # CLI, PRISM_DEVICE=cpu for Hydra; no GPU name), its environment is the
-# standard test environment (no ENVIRONMENT_MODIFICATION), no GPU test requires
-# its fixtures, and at least two other cases share its tool,
-# group, tier and properties (except FIXTURES_SETUP); otherwise, with
+# standard test environment (PRISM_DISABLE_VULKAN=1 allowed; no
+# ENVIRONMENT_MODIFICATION), no GPU test requires its fixtures, and at least
+# two other cases share its tool, group, tier and properties (except
+# FIXTURES_SETUP); otherwise, with
 # SEPARATE, or with PRISM_TEST_BATCH=OFF it is registered as its own test,
 # exactly as add_test would. A case whose arguments act on the whole process
 # (--threads, --time-limit, cache commands, ...) must say SEPARATE: the
@@ -153,6 +154,8 @@ function(_prism_render_case_batchable name result)
     foreach(_entry IN LISTS _ENVIRONMENT)
         if(_entry STREQUAL "PRISM_DEVICE=cpu")
             set(_cpu TRUE)
+        elseif(_entry STREQUAL "PRISM_DISABLE_VULKAN=1")
+            # CPU only, as the device already is.
         elseif(NOT _entry STREQUAL "" AND NOT _entry IN_LIST _prism_test_environment)
             return()
         endif()

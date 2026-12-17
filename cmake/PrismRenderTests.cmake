@@ -792,14 +792,14 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     function(_prism_motion_off name scene)
         set(_out "${_prism_motion_off_dir}/${name}")
         set(_fixtures "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures")
-        add_test(NAME prism_motion_off_${name}_cli_reference
-            COMMAND PrismRT --scene "${_fixtures}/${scene}_static.usda" --camera /World/Camera ${_prism_motion_off_args}
-                --output "${_out}/cli_reference.exr")
-        add_test(NAME prism_motion_off_${name}_hydra_reference
-            COMMAND prism_hydra_render "${_fixtures}/${scene}_static.usda" /World/Camera "${_out}/hydra_reference.exr"
-                32 32 4 --seed 0 --time 1 ${_prism_fixed_sampling})
-        set_tests_properties(prism_motion_off_${name}_cli_reference prism_motion_off_${name}_hydra_reference
-            PROPERTIES ENVIRONMENT "${_prism_motion_off_env}" FIXTURES_SETUP prism_motion_off_${name})
+        prism_add_render_case(NAME prism_motion_off_${name}_cli_reference TOOL cli GROUP motion_off
+            ARGS --scene "${_fixtures}/${scene}_static.usda" --camera /World/Camera ${_prism_motion_off_args}
+                --output "${_out}/cli_reference.exr"
+            ENVIRONMENT "${_prism_motion_off_env}" FIXTURES_SETUP prism_motion_off_${name})
+        prism_add_render_case(NAME prism_motion_off_${name}_hydra_reference TOOL hydra GROUP motion_off
+            ARGS "${_fixtures}/${scene}_static.usda" /World/Camera "${_out}/hydra_reference.exr"
+                32 32 4 --seed 0 --time 1 ${_prism_fixed_sampling}
+            ENVIRONMENT "${_prism_motion_off_env}" FIXTURES_SETUP prism_motion_off_${name})
         set(_cases ${ARGN})
         foreach(_case IN LISTS _cases)
             # <label>:<cli|hydra>:<scene file>:<options separated by +>
@@ -814,15 +814,14 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 string(REPLACE "+" ";" _options "${_options}")
             endif()
             if(_front STREQUAL "cli")
-                add_test(NAME prism_motion_off_${name}_${_label}_render
-                    COMMAND PrismRT --scene "${_fixtures}/${_file}" --camera /World/Camera ${_prism_motion_off_args}
-                        ${_options} --output "${_out}/${_label}.exr")
+                set(_case_args --scene "${_fixtures}/${_file}" --camera /World/Camera ${_prism_motion_off_args}
+                    ${_options} --output "${_out}/${_label}.exr")
             else()
-                add_test(NAME prism_motion_off_${name}_${_label}_render
-                    COMMAND prism_hydra_render "${_fixtures}/${_file}" /World/Camera "${_out}/${_label}.exr"
-                        32 32 4 --seed 0 --time 1 ${_prism_fixed_sampling} ${_options})
+                set(_case_args "${_fixtures}/${_file}" /World/Camera "${_out}/${_label}.exr"
+                    32 32 4 --seed 0 --time 1 ${_prism_fixed_sampling} ${_options})
             endif()
-            set_tests_properties(prism_motion_off_${name}_${_label}_render PROPERTIES
+            prism_add_render_case(NAME prism_motion_off_${name}_${_label}_render TOOL ${_front} GROUP motion_off
+                ARGS ${_case_args}
                 ENVIRONMENT "${_prism_motion_off_env}" FIXTURES_SETUP prism_motion_off_${name}_${_label})
             add_test(NAME prism_motion_off_${name}_${_label}_exact
                 COMMAND prism_compare_images "${_out}/${_front}_reference.exr" "${_out}/${_label}.exr" --exact)
