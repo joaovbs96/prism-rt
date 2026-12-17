@@ -2744,8 +2744,8 @@ bool MetalDevice::RendersOnCpu(SceneManager& scene)
     if (error.starts_with("DXC failed") || error.starts_with("cannot run")) summary = "kernel compile failed";
     if (summary.size() > 60) summary = summary.substr(0, 57) + "...";
     if (m_required)
-        throw std::runtime_error("the metal device was requested and cannot render the scene (" + summary +
-                                 "): " + error);
+        gpu::ThrowRenderFailure("the metal device was requested and cannot render the scene (" + summary + "): " + error,
+                                error);
     if (error != m_cpuReason) {
         progress::Device("cpu (Metal fallback: " + summary + ")");
         std::cerr << LogPrefix() << error << '\n'

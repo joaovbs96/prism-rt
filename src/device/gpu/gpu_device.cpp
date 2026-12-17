@@ -213,16 +213,15 @@ std::string FailureHint(std::string const& error)
     return " Rerun with PRISM_GPU_VERBOSE=1 for details, or render with --device cpu.";
 }
 
-// A failed render as an exception: the error codes clients can act on
-// (prism::ErrorCode::DeviceLost, OutOfMemory) when the device reported one.
-[[noreturn]] void ThrowRenderFailure(std::string const& message, std::string const& error)
+} // namespace
+
+void ThrowRenderFailure(std::string const& message, std::string const& error)
 {
     if (error.find("device lost") != std::string::npos) throw prism::Error(prism::ErrorCode::DeviceLost, message);
     if (error.find("out of device memory") != std::string::npos)
         throw prism::Error(prism::ErrorCode::OutOfMemory, message);
     throw std::runtime_error(message);
 }
-} // namespace
 
 bool GpuRenderDevice::ClearRenderBuffer(int slot, size_t bytes, std::string* error)
 {
@@ -249,7 +248,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     // A failed render throws: returning the zeroed image would save a black
     // picture and report success.
     if (!PrepareScene(scene, &error))
-        throw std::runtime_error(std::string(LogPrefix()) + "cannot prepare the scene for the GPU: " + error);
+        ThrowRenderFailure(std::string(LogPrefix()) + "cannot prepare the scene for the GPU: " + error, error);
     if (lightAovs && !PrepareLightAovs(&error))
         throw std::runtime_error(std::string(LogPrefix()) + "cannot build the light AOV kernel: " + error);
     // Denoising alone needs only the guides (GuidesOnlyAovs).
