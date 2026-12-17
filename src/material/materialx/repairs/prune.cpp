@@ -192,6 +192,12 @@ private:
                 const size_t i = size_t((*index)[0]);
                 if (i < value->size()) result = std::vector<double>{(*value)[i]};
             }
+        } else if (category == "maxcomponent") {
+            // MaterialX 1.39.6's gltf_pbr reads its sheen intensity with it
+            // (1.39.5: extract and max).
+            Value value = in("in");
+            if (value && !value->empty())
+                result = std::vector<double>{*std::max_element(value->begin(), value->end())};
         } else if (category == "convert") {
             result = in("in");
             if (result && result->size() == 1 && (type == "color3" || type == "vector3"))
