@@ -3,6 +3,7 @@
 #pragma once
 
 #include "hydra/bridge/snapshot.h"
+#include "hydra/scene_filters.h"
 #include "scene/bvh_build_memory.h"
 #include "core/exit_guard.h"
 #include "core/load_profile.h"
@@ -121,6 +122,7 @@ public:
     Impl(HdSceneIndexBaseRefPtr index, HdRenderThread *thread, std::shared_ptr<RenderDrive> sharedDrive)
         : sceneIndex(std::move(index)), renderThread(thread), device(rtcNewDevice(nullptr))
     {
+        backdropScene = PrismFindSceneFilter(sceneIndex, PrismSceneFilter::Backdrop);
         drive = sharedDrive ? std::move(sharedDrive) : std::make_shared<RenderDrive>();
         if (device)
             rtcSetDeviceMemoryMonitorFunction(device, &Impl::MemoryMonitor, embreeMemory.get());
@@ -364,6 +366,8 @@ public:
     std::shared_ptr<EmbreeMemory> embreeMemory = std::make_shared<EmbreeMemory>();
     prism::Session session = SessionAccess::createHosted(renderer, &embreeMemory->live);
     HdSceneIndexBaseRefPtr sceneIndex;
+    // The studio backdrop's filter in sceneIndex's inputs (PrismBackdropSceneIndex), if any.
+    HdSceneIndexBaseRefPtr backdropScene;
     HdRenderThread *renderThread;
     RTCDevice device = nullptr;
     mutable std::mutex mutex;

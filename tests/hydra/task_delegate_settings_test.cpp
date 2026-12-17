@@ -156,7 +156,7 @@ public:
 // transport filter over the source scene. The mock's render settings prims
 // carry their own `active` flag, which the plugin's settings filter computes
 // from the scene globals, so the filters stay out (a plain terminal scene index
-// gets them, PrismAppendSceneFilters).
+// gets them, PrismAppendMissingSceneFilters).
 HdSceneIndexBaseRefPtr AsPlugin(HdSceneIndexBaseRefPtr const &source)
 {
     return PrismTransportFilter::New(source, std::make_shared<prism::hydra::TaskContext>());

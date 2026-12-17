@@ -3,6 +3,7 @@
 
 #include "render_buffer.h"
 #include "render_pass.h"
+#include "scene_filters.h"
 #include "scene_bridge.h"
 #include "selection_settings.h"
 #include "native_tasks.h"
@@ -115,12 +116,19 @@ void PrismTaskDelegate::SetTerminalSceneIndex(
     } else if (terminalSceneIndex) {
         // A host that builds its own HdRenderIndex for the delegate
         // (HdRenderIndex::New, as Hydra 1 hosts do) bypasses the plugin's
-        // _CreateRenderer and its filters: apply them here, so implicit
-        // surfaces, light linking and render settings work in such hosts too.
-        _sourceSceneIndex = PrismBackdropSceneIndex::New(PrismAppendSceneFilters(terminalSceneIndex));
+        // _CreateRenderer. Its render index applies the scene filters as
+        // scene index plugins when the delegate came from the renderer plugin
+        // registry; the ones it did not apply (a delegate made by
+        // CreateRenderDelegate() has no renderer name to look them up by)
+        // are applied here, so implicit surfaces, light linking and render
+        // settings work in such hosts too.
+        _sourceSceneIndex = PrismAppendMissingSceneFilters(terminalSceneIndex);
     }
     if (!_sourceSceneIndex)
         return;
+    _backdropFilter = TfDynamic_cast<TfRefPtr<PrismBackdropSceneIndex>>(
+        PrismFindSceneFilter(_sourceSceneIndex, PrismSceneFilter::Backdrop));
+    _sceneFilterCounts = PrismCountSceneFilters(_sourceSceneIndex);
 
     _ownedBridge = std::make_unique<prism::hydra::SceneBridge>(
         _sourceSceneIndex, _renderThread.get(), _drive);
@@ -239,6 +247,10 @@ VtDictionary PrismTaskDelegate::GetRenderStats() const
 {
     VtDictionary result = _bridge ? _bridge->GetStats() : VtDictionary{};
     result["activeRenderSettings"] = VtValue(_activeRenderSettings.GetString());
+    // Where the scene filters (scene_filters.h) came from: the host's scene
+    // index plugins, or the delegate.
+    result["sceneFiltersFromHost"] = VtValue(static_cast<int64_t>(_sceneFilterCounts.fromHost));
+    result["sceneFiltersOwn"] = VtValue(static_cast<int64_t>(_sceneFilterCounts.own));
     // Process-wide: GPU devices handed to a teardown thread (device_teardown.h).
     const auto teardowns = prism::device::Teardowns();
     result["gpuTeardowns"] = VtValue(static_cast<int64_t>(teardowns.started));

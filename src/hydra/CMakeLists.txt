@@ -1,10 +1,12 @@
 # Every source of the delegate's folder (the core's glob leaves out src/hydra/).
 file(GLOB_RECURSE PRISM_HYDRA_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
-# The plug-in's registrations (the renderer plugin and the colour-space
-# adapters) go into hdPrism only. The rest compiles once, into an object
-# library that the plug-in and prism_hydra_scene_bridge_test both link.
+# The plug-in's registrations (the renderer plugin, the scene index plugins
+# and the colour-space adapters) go into hdPrism only. The rest compiles
+# once, into an object library that the plug-in and prism_hydra_scene_bridge_test
+# both link.
 set(PRISM_HYDRA_PLUGIN_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/plugin.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/scene_index_plugins.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/light_color_space_adapter.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/mtlx_color_space_adapter.cpp")
 set(PRISM_HYDRA_SHARED_SOURCES ${PRISM_HYDRA_SOURCES})

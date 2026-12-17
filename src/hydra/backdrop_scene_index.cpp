@@ -1,6 +1,7 @@
 #include "backdrop_scene_index.h"
 
 #include "hydra/bridge/snapshot.h"
+#include "hydra/scene_filters.h"
 #include "scene/backdrop_geometry.h"
 #include "usd/light_color_space.h"
 
@@ -174,6 +175,8 @@ TfRefPtr<PrismBackdropSceneIndex> PrismBackdropSceneIndex::New(HdSceneIndexBaseR
 PrismBackdropSceneIndex::PrismBackdropSceneIndex(HdSceneIndexBaseRefPtr const& input)
     : HdSingleInputFilteringSceneIndexBase(input), _state(std::make_shared<State>())
 {
+    // The delegate and the scene bridge find it by its tag (scene_filters.h).
+    AddTag(PrismSceneFilterTag(PrismSceneFilter::Backdrop));
 }
 
 SdfPath const& PrismBackdropSceneIndex::RootPath()

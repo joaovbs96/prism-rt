@@ -966,7 +966,7 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
 
 void PrismTaskDelegate::_SyncBackdrop(prism::hydra::RenderSettings const &s)
 {
-    auto *filter = dynamic_cast<PrismBackdropSceneIndex *>(_sourceSceneIndex.operator->());
+    PrismBackdropSceneIndex *filter = get_pointer(_backdropFilter);
     if (!filter) return;
     // The delegate does not see the stage: hosts pass its upAxis (the usdview
     // plugin does, from the stage). No warning while it is unset: hosts set

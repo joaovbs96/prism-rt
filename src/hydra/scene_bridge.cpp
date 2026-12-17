@@ -731,7 +731,7 @@ bool SceneBridge::Prepare(CameraState const &hostCamera,
     CameraState camera = hostCamera;
     // The studio backdrop turns its open side to the render camera; a new
     // quarter turn arrives as the backdrop prims' notices.
-    if (auto *backdrop = dynamic_cast<PXR_NS::PrismBackdropSceneIndex *>(_impl->sceneIndex.operator->()))
+    if (auto *backdrop = dynamic_cast<PXR_NS::PrismBackdropSceneIndex *>(get_pointer(_impl->backdropScene)))
         backdrop->SetFacing(hostCamera.worldToView.GetInverse().ExtractTranslation());
     if (_impl->PrepareMotion(camera))
         MarkSceneDirtyBatch({{SceneDirtyKind::Unknown, {}, "motion blur shutter changed", {}}});

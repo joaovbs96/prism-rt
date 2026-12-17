@@ -13,6 +13,40 @@
             "displayName": "PrismRT",
             "priority": 0
           },
+          "PrismImplicitSurfaceSceneIndexPlugin": {
+            "bases": ["HdSceneIndexPlugin"],
+            "displayName": "PrismRT implicit surfaces",
+            "priority": 0,
+            "loadWithRenderer": ["PrismRT"]
+          },
+          "PrismComputedPrimvarSceneIndexPlugin": {
+            "bases": ["HdSceneIndexPlugin"],
+            "displayName": "PrismRT computed primvars",
+            "priority": 0,
+            "loadWithRenderer": ["PrismRT"],
+            "ordering": { "after": ["PrismImplicitSurfaceSceneIndexPlugin"] }
+          },
+          "PrismLightLinkingSceneIndexPlugin": {
+            "bases": ["HdSceneIndexPlugin"],
+            "displayName": "PrismRT light linking",
+            "priority": 0,
+            "loadWithRenderer": ["PrismRT"],
+            "ordering": { "after": ["PrismComputedPrimvarSceneIndexPlugin"] }
+          },
+          "PrismRenderSettingsSceneIndexPlugin": {
+            "bases": ["HdSceneIndexPlugin"],
+            "displayName": "PrismRT render settings",
+            "priority": 0,
+            "loadWithRenderer": ["PrismRT"],
+            "ordering": { "after": ["PrismLightLinkingSceneIndexPlugin"] }
+          },
+          "PrismBackdropSceneIndexPlugin": {
+            "bases": ["HdSceneIndexPlugin"],
+            "displayName": "PrismRT studio backdrop",
+            "priority": 0,
+            "loadWithRenderer": ["PrismRT"],
+            "ordering": { "after": ["PrismRenderSettingsSceneIndexPlugin"] }
+          },
           "PrismMtlxColorSpaceAdapter": {
             "bases": ["UsdImagingAPISchemaAdapter"],
             "apiSchemaName": "MaterialXConfigAPI"

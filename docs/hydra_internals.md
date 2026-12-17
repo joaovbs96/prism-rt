@@ -45,9 +45,19 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 - Only the materials and lights that read the file are prepared again.
 - Textures inside USDZ packages cannot be reloaded this way. Textures from `memtex:` can, and changes to them are also found automatically.
 
-### A host's own render index
+### Scene filters
 
-A host that creates its own `HdRenderIndex` gets the same scene filters as usdview, for example for implicit shapes and light linking.
+The delegate needs a few scene index filters: implicit shapes as meshes, computed primvars as values, light links as categories, `RenderSettings` prims with only `prism:*` settings, and the studio backdrop. hdPrism registers them as Hydra scene index plugins of the renderer `PrismRT`, the display name of its renderer plugin, as other render delegates do:
+
+| Plugin | Filter |
+| --- | --- |
+| `PrismImplicitSurfaceSceneIndexPlugin` | Cubes, cones, cylinders, capsules and planes as meshes with their own normals |
+| `PrismComputedPrimvarSceneIndexPlugin` | Primvars of ext computations as values |
+| `PrismLightLinkingSceneIndexPlugin` | Light and shadow link collections as categories |
+| `PrismRenderSettingsSceneIndexPlugin` | The `active` flag of `RenderSettings` prims, and only their `prism:*` settings |
+| `PrismBackdropSceneIndexPlugin` | The prims of the studio backdrop (`prism:geometry:backdrop`) |
+
+They run in this order, after the plugins a host applies for all renderers. A host that applies its renderer's scene index plugins (`HdSceneIndexPluginRegistry::AppendSceneIndicesForRenderer`, as `UsdImagingGLEngine` and `HdRenderIndex::New` do) gets them that way, and scene index debuggers list them by these names. A host that does not, for example one whose delegate comes from `HdRendererPlugin::CreateRenderDelegate()` and so has no renderer name, gets the missing ones from the delegate. Either way each filter applies once. The statistics `sceneFiltersFromHost` and `sceneFiltersOwn` say which.
 
 ### Tasks
 
@@ -122,6 +132,7 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `denoiser`, `denoises`, `denoiseMilliseconds` | The denoiser, how often it ran and its last time |
 | `denoisedSamples` | The passes the shown denoise read: those of the denoised colour and the `denoised` AOV. 0 before the first denoise of the render |
 | `nativeTaskRuns`, `hostTaskRuns` | How often PrismRT's own tasks and the host's stock tasks ran in their place (`prism:hydra:nativeTasks`) |
+| `sceneFiltersFromHost`, `sceneFiltersOwn` | How many of the delegate's [scene filters](#scene-filters) the host applied as scene index plugins, and how many the delegate added |
 | `prismDevice` | The device, with the reason after a fallback |
 | `prismPhase` | `idle`, `device`, `loading`, `materials`, `textures`, `kernel`, `upload`, `rendering` or `error` |
 | `prismPhaseDetail`, `prismPhaseSeconds`, `prismActivePhases` | Details of the phase, its time, and every active phase |

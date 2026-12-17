@@ -426,6 +426,18 @@ add_test(NAME prism_hydra_host_filters_linking
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/linking.usda" /World/Camera)
 set_tests_properties(prism_hydra_host_instancers prism_hydra_host_filters_implicit
     prism_hydra_host_filters_linking PROPERTIES ENVIRONMENT "${_prism_host_env}")
+# The scene filters as the renderer's scene index plugins: their order, one
+# application by a host's render index or by the delegate, and the same image
+# on the scene-index path with or without the host applying them.
+add_test(NAME prism_hydra_host_scene_filter_plugins
+    COMMAND prism_hydra_host_contract_test scene-filter-plugins "${_prism_host_scene}")
+set_tests_properties(prism_hydra_host_scene_filter_plugins PROPERTIES ENVIRONMENT "${_prism_host_env}")
+foreach(_scene implicit_surfaces linking)
+    add_test(NAME prism_hydra_host_scene_index_filters_${_scene}
+        COMMAND prism_hydra_host_contract_test scene-index-filters
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda" /World/Camera)
+    set_tests_properties(prism_hydra_host_scene_index_filters_${_scene} PROPERTIES ENVIRONMENT "${_prism_host_env}")
+endforeach()
 # The scene-index path's task switch (prism:hydra:nativeTasks): Prism's pick
 # task or the host's stock one, switched between frames.
 add_test(NAME prism_hydra_host_scene_index_tasks
@@ -575,8 +587,7 @@ endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/selection_filter_test.cpp")
     add_executable(prism_hydra_selection_filter_test
         tests/hydra/selection_filter_test.cpp
-        src/hydra/transport_filter.cpp
-        src/hydra/implicit_mesh_scene_index.cpp)
+        src/hydra/transport_filter.cpp)
     target_include_directories(prism_hydra_selection_filter_test PRIVATE ${PXR_INCLUDE_DIRS})
     target_link_libraries(prism_hydra_selection_filter_test PRIVATE
         PrismRT::core hd hdx ${PXR_LIBRARIES})

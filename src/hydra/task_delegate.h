@@ -1,5 +1,8 @@
 #pragma once
 
+#include "backdrop_scene_index.h"
+#include "scene_filters.h"
+
 #include "pxr/imaging/hd/renderDelegate.h"
 #include "pxr/imaging/hd/sceneIndexObserver.h"
 #include "pxr/base/vt/dictionary.h"
@@ -90,6 +93,9 @@ private:
     std::vector<size_t> _GetSceneIndexOrder(SdfPath const &path) const;
 
     HdSceneIndexBaseRefPtr _sourceSceneIndex;
+    // The studio backdrop's scene index in _sourceSceneIndex's inputs.
+    TfRefPtr<PrismBackdropSceneIndex> _backdropFilter;
+    PrismSceneFilterCounts _sceneFilterCounts;
     std::unique_ptr<HdRenderThread> _renderThread;
     std::unique_ptr<prism::hydra::SceneBridge> _ownedBridge;
     prism::hydra::SceneBridge *_bridge = nullptr;

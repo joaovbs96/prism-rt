@@ -30,6 +30,11 @@
 //                                 with HdxTaskControllerSceneIndex, as UsdImagingGLEngine):
 //                                 prism:hydra:nativeTasks picks with Prism's or the
 //                                 host's stock pick task, switched between frames
+//   scene-filter-plugins SCENE    the scene filters as scene index plugins of PrismRT:
+//                                 their order, applied once by the host's render index
+//                                 or by a delegate without a renderer name
+//   scene-index-filters SCENE CAMERA  the scene-index path with and without the host
+//                                 applying the renderer's plugins: once, same image
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -80,6 +85,7 @@
 #include <pxr/imaging/hdsi/extComputationPrimvarPruningSceneIndex.h>
 #include <pxr/imaging/hdsi/renderSettingsFilteringSceneIndex.h>
 #include <pxr/imaging/hd/resourceRegistry.h>
+#include <pxr/imaging/hd/sceneIndexPluginRegistry.h>
 #include <pxr/usd/ar/resolver.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usdImaging/usdImaging/sceneIndices.h>
@@ -103,6 +109,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <sstream>
@@ -239,8 +246,8 @@ double StatDouble(VtDictionary const &stats, char const *name)
     return -1;
 }
 
-// What the plugin's _CreateRenderer applies before its renderer sees the
-// scene (PrismAppendSceneFilters in src/hydra/transport_filter.cpp).
+// The scene filters of src/hydra/scene_filters.cpp, as a host would build
+// them itself (without the backdrop, which is off by default).
 HdSceneIndexBaseRefPtr HostFilters(HdSceneIndexBaseRefPtr const &input)
 {
     const auto toMesh = HdRetainedTypedSampledDataSource<TfToken>::New(
@@ -395,6 +402,8 @@ public:
     }
     VtDictionary Stats() const { return _delegate->GetRenderStats(); }
     HdRenderDelegate *Delegate() const { return _delegate.Get(); }
+    // The scene the render index hands the delegate (SetTerminalSceneIndex).
+    HdSceneIndexBaseRefPtr TerminalScene() const { return _index->GetTerminalSceneIndex(); }
     void Dirty(SdfPath const &path, HdDataSourceLocatorSet const &locators)
     { _resync->Dirty(path, locators); }
     // What a host that saw a file change calls: the render index's registry.
@@ -1348,9 +1357,9 @@ void Instancers(std::string const &scene, std::string const &camera)
     Require(instancerErrors == 0, "The render index reported instancer errors");
 }
 
-// 8. The plugin's scene filters apply in a host's own render index: the
-// same image as a host that applies them itself (implicit surfaces, light
-// linking).
+// 8. The scene filters apply in a host's own render index (as the
+// renderer's scene index plugins): the same image as a host that applies
+// them itself (implicit surfaces, light linking).
 void Filters(std::string const &scene, std::string const &camera)
 {
     Options options; options.width = 96; options.height = 64; options.spp = 8;
@@ -1368,6 +1377,193 @@ void Filters(std::string const &scene, std::string const &camera)
     Require(d.differing == 0, "The delegate's own filters give another image than the plugin's");
 }
 
+// The tags hdPrism puts on its scene filters (src/hydra/scene_filters.cpp)
+// and the scene index plugins it registers them as, in their order.
+constexpr char const *kFilterTags[] = {"prism:sceneFilter:implicitSurfaces", "prism:sceneFilter:computedPrimvars",
+                                       "prism:sceneFilter:lightLinking", "prism:sceneFilter:renderSettings",
+                                       "prism:sceneFilter:backdrop"};
+constexpr char const *kFilterPlugins[] = {"PrismImplicitSurfaceSceneIndexPlugin", "PrismComputedPrimvarSceneIndexPlugin",
+                                          "PrismLightLinkingSceneIndexPlugin", "PrismRenderSettingsSceneIndexPlugin",
+                                          "PrismBackdropSceneIndexPlugin"};
+
+// How many scene indices that `scene` reads carry each filter tag.
+std::vector<int> FilterTagCounts(HdSceneIndexBaseRefPtr const &scene)
+{
+    std::vector<int> counts(std::size(kFilterTags), 0);
+    std::vector<HdSceneIndexBaseRefPtr> pending{scene};
+    std::set<HdSceneIndexBase *> visited;
+    while (!pending.empty()) {
+        HdSceneIndexBaseRefPtr index = pending.back();
+        pending.pop_back();
+        if (!index || !visited.insert(get_pointer(index)).second) continue;
+        for (size_t i = 0; i < counts.size(); ++i) counts[i] += index->HasTag(TfToken(kFilterTags[i])) ? 1 : 0;
+        if (auto *filtering = dynamic_cast<HdFilteringSceneIndexBase *>(get_pointer(index)))
+            for (auto const &input : filtering->GetInputScenes()) pending.push_back(input);
+        if (auto *encapsulating = dynamic_cast<HdEncapsulatingSceneIndexBase *>(get_pointer(index)))
+            for (auto const &inner : encapsulating->GetEncapsulatedScenes()) pending.push_back(inner);
+    }
+    return counts;
+}
+
+// The delegate's statistics on where its scene filters came from.
+void RequireFilterSources(VtDictionary const &stats, int64_t fromHost, int64_t own, std::string const &where)
+{
+    const int64_t host = StatInt(stats, "sceneFiltersFromHost"), mine = StatInt(stats, "sceneFiltersOwn");
+    std::cout << where << ": " << host << " scene filters from the host, " << mine << " of the delegate's own\n";
+    Require(host == fromHost && mine == own, where + ": expected " + std::to_string(fromHost) +
+            " scene filters from the host and " + std::to_string(own) + " of the delegate's own");
+}
+
+// `ids` holds each of Prism's plugins once, in their order.
+void RequirePluginOrder(std::vector<TfToken> const &ids, std::string const &policy)
+{
+    std::cout << "scene index plugins for PrismRT (" << policy << "):";
+    for (TfToken const &id : ids) std::cout << " " << id;
+    std::cout << "\n";
+    std::ptrdiff_t previous = -1;
+    for (char const *plugin : kFilterPlugins) {
+        const auto it = std::find(ids.begin(), ids.end(), TfToken(plugin));
+        Require(it != ids.end(), std::string(plugin) + " is not a scene index plugin of PrismRT (" + policy + ")");
+        Require(std::count(ids.begin(), ids.end(), TfToken(plugin)) == 1,
+                std::string(plugin) + " is listed more than once (" + policy + ")");
+        Require(it - ids.begin() > previous, std::string(plugin) + " is out of order (" + policy + ")");
+        previous = it - ids.begin();
+    }
+}
+
+// 8b. The scene filters are the scene index plugins of the renderer named
+// PrismRT. The registry lists them in order under every ordering policy, and
+// for no other renderer. A host's own render index applies them once when the
+// delegate comes from the renderer plugin registry, and the delegate adds
+// none; a delegate created without it (no renderer name, so the render index
+// applies no plugins) applies them itself, once.
+void SceneFilterPlugins(std::string const &scene)
+{
+    using Policy = HdSceneIndexPluginRegistry::PluginOrderingPolicy;
+    auto &registry = HdSceneIndexPluginRegistry::GetInstance();
+    RequirePluginOrder(registry.LoadAndGetSceneIndexPluginIds("PrismRT", ""), "default policy");
+    registry.SetPluginOrderingPolicy(Policy::JsonMetadataOnly);
+    RequirePluginOrder(registry.LoadAndGetSceneIndexPluginIds("PrismRT", ""), "JSON metadata only");
+    registry.SetPluginOrderingPolicy(Policy::CppRegistrationOnly);
+    RequirePluginOrder(registry.LoadAndGetSceneIndexPluginIds("PrismRT", ""), "C++ registration only");
+    registry.SetPluginOrderingPolicy(Policy::Hybrid);
+    for (TfToken const &id : registry.LoadAndGetSceneIndexPluginIds("SomeOtherRenderer", ""))
+        for (char const *plugin : kFilterPlugins)
+            Require(id != TfToken(plugin), std::string(plugin) + " is a scene index plugin of another renderer");
+
+    Options options; options.width = 48; options.height = 32; options.spp = 2;
+    {
+        Host host(Open(scene), options);
+        RequireFilterSources(host.Stats(), 5, 0, "render index of a registry delegate");
+        const auto counts = FilterTagCounts(host.TerminalScene());
+        for (size_t i = 0; i < counts.size(); ++i)
+            Require(counts[i] == 1, std::string(kFilterTags[i]) + " is in the render index's scene " +
+                    std::to_string(counts[i]) + " times");
+        host.RenderToConvergence();
+    }
+    {
+        HdRendererPluginHandle plugin =
+            HdRendererPluginRegistry::GetInstance().GetOrCreateRendererPlugin(TfToken("HdPrismRendererPlugin"));
+        Require(bool(plugin), "HdPrismRendererPlugin did not load (PXR_PLUGINPATH_NAME?)");
+        HdRenderDelegate *delegate = plugin->CreateRenderDelegate();
+        Require(delegate && delegate->GetRendererDisplayName().empty(),
+                "CreateRenderDelegate() gave a delegate with a renderer name");
+        {
+            std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(delegate, {}));
+            UsdImagingCreateSceneIndicesInfo info;
+            auto scenes = UsdImagingCreateSceneIndices(info);
+            index->InsertSceneIndex(scenes.finalSceneIndex, SdfPath::AbsoluteRootPath());
+            scenes.stageSceneIndex->SetStage(Open(scene));
+            RequireFilterSources(delegate->GetRenderStats(), 0, 5, "render index of a delegate without a renderer name");
+            delegate->Stop();
+        }
+        plugin->DeleteRenderDelegate(delegate);
+    }
+}
+
+// 8c. The scene-index path (HdRendererPlugin::CreateRenderer) with and
+// without the host applying the renderer's scene index plugins, as
+// UsdImagingGLEngine does: the filters apply once either way, from the host or
+// from the plugin's _CreateRenderer, and the images are identical.
+void SceneIndexFilters(std::string const &scene, std::string const &camera)
+{
+    const int width = 96, height = 64, spp = 8;
+    auto render = [&](bool hostPlugins, VtDictionary *stats) {
+        auto stage = Open(scene);
+        UsdImagingCreateSceneIndicesInfo info;
+        auto scenes = UsdImagingCreateSceneIndices(info);
+        HdLegacyRenderControlInterface *control = nullptr;
+        HdxTaskControllerSceneIndex::Parameters parameters{
+            SdfPath("/HostTasks"),
+            [&control](TfToken const &name) { return control ? control->GetDefaultAovDescriptor(name) : HdAovDescriptor(); },
+            /*isForStorm=*/false, /*gpuEnabled=*/false};
+        auto tasks = HdxTaskControllerSceneIndex::New(parameters);
+        auto merged = HdMergingSceneIndex::New();
+        merged->AddInputScene(scenes.finalSceneIndex, SdfPath::AbsoluteRootPath());
+        merged->AddInputScene(tasks, SdfPath::AbsoluteRootPath());
+        HdSceneIndexBaseRefPtr terminal = merged;
+        if (hostPlugins)
+            terminal = HdSceneIndexPluginRegistry::GetInstance().AppendSceneIndicesForRenderer("PrismRT", terminal);
+        HdRendererPluginHandle plugin =
+            HdRendererPluginRegistry::GetInstance().GetOrCreateRendererPlugin(TfToken("HdPrismRendererPlugin"));
+        Require(bool(plugin), "HdPrismRendererPlugin did not load (PXR_PLUGINPATH_NAME?)");
+        HdPluginRendererUniqueHandle renderer = plugin->CreateRenderer(terminal, HdRendererCreateArgsSchema(
+            HdRendererCreateArgsSchema::Builder()
+                .SetGpuEnabled(HdRetainedTypedSampledDataSource<bool>::New(false)).Build()));
+        Require(bool(renderer), "CreateRenderer failed");
+        control = renderer->GetLegacyRenderControl();
+        Require(control, "The renderer has no legacy render control");
+        auto set = [&](char const *key, VtValue const &value) { control->SetRenderSetting(TfToken(key), value); };
+        set("prism:device:type", VtValue(std::string("cpu")));
+        set("prism:sampling:samples", VtValue(spp));
+        set("prism:sampling:seed", VtValue(0));
+        set("prism:sampling:adaptiveThreshold", VtValue(0.0f));
+        set("prism:denoise:enabled", VtValue(false));
+        scenes.stageSceneIndex->SetStage(stage);
+        scenes.stageSceneIndex->SetTime(UsdTimeCode::Default());
+        tasks->SetRenderBufferSize(GfVec2i(width, height));
+        // The controller made its default outputs before the renderer, whose
+        // AOV descriptors it needs, existed: set them again.
+        tasks->SetRenderOutputs({});
+        tasks->SetRenderOutputs({HdAovTokens->color});
+        tasks->SetRenderViewport(GfVec4d(0, 0, width, height));
+        tasks->SetCameraPath(SdfPath(camera));
+        tasks->SetEnablePresentation(false);
+        const SdfPathVector renderPaths = tasks->GetRenderingTaskPaths();
+        Require(!renderPaths.empty(), "The task controller has no render tasks");
+        const auto deadline = Clock::now() + std::chrono::seconds(300);
+        do {
+            scenes.stageSceneIndex->ApplyPendingUpdates();
+            control->Execute(renderPaths);
+            Require(Clock::now() < deadline, "The scene-index render did not converge in time");
+            if (!control->AreTasksConverged(renderPaths)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        } while (!control->AreTasksConverged(renderPaths));
+        HdRenderBuffer *buffer = control->GetRenderBuffer(tasks->GetRenderBufferPath(HdAovTokens->color));
+        Require(buffer && buffer->GetFormat() == HdFormatFloat32Vec4 && int(buffer->GetWidth()) == width &&
+                int(buffer->GetHeight()) == height, "No float colour AOV of the render's size");
+        std::vector<float> pixels;
+        if (auto const *data = static_cast<float const *>(buffer->Map()))
+            pixels.assign(data, data + size_t(width) * height * 4);
+        buffer->Unmap();
+        Require(!pixels.empty(), "The colour AOV has no pixels");
+        *stats = control->GetRenderStats();
+        Require(StatInt(*stats, "numCompletedSamples") == spp, "The render stopped before its samples");
+        control->Stop();
+        return pixels;
+    };
+    VtDictionary ownStats, hostStats;
+    const std::vector<float> own = render(false, &ownStats);
+    RequireFilterSources(ownStats, 0, 5, "scene-index host without the renderer's plugins");
+    const std::vector<float> host = render(true, &hostStats);
+    RequireFilterSources(hostStats, 5, 0, "scene-index host with the renderer's plugins");
+    size_t covered = 0;
+    for (size_t i = 3; i < own.size(); i += 4) covered += own[i] > 0.0f;
+    const auto d = Compare(own, host);
+    std::cout << "scene-index-filters: " << covered << " covered pixels; differing values " << d.differing
+              << " (max " << d.maxAbs << ")\n";
+    Require(covered > 0, "Nothing rendered");
+    Require(d.differing == 0, "The host's scene index plugins give another image than the plugin's own filters");
+}
 // 9. Deleting the delegate while it prepares the scene (materials, GPU
 // shaders) returns within MAX_MS. Run with an empty PRISM_CACHE_DIR, so the
 // preparation compiles: the test empties it first when its name says so.
@@ -2008,6 +2204,11 @@ int main(int argc, char **argv){
         } else if (mode == "filters") {
             Require(argc >= 4, "filters SCENE CAMERA");
             Filters(argv[2], argv[3]);
+        } else if (mode == "scene-filter-plugins") {
+            SceneFilterPlugins(argv[2]);
+        } else if (mode == "scene-index-filters") {
+            Require(argc >= 4, "scene-index-filters SCENE CAMERA");
+            SceneIndexFilters(argv[2], argv[3]);
         } else if (mode == "start-count") {
             Require(argc >= 5, "start-count SCENE CAMERA DEVICE [off|publish|full]");
             StartCount(argv[2], argv[3], argv[4], argc > 5 ? argv[5] : "");
