@@ -584,6 +584,10 @@ add_test(NAME prism_hydra_host_teardown_preparing_cpu
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/preview_parity.usda" /World/Camera cpu 600 1000)
 set_tests_properties(prism_hydra_host_teardown_preparing_cpu PROPERTIES ENVIRONMENT
     "${_prism_host_env};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/hydra/teardown_cache_cpu")
+# They measure the time a stop and a teardown take: alone, so that other
+# tests do not slow them.
+set_tests_properties(prism_hydra_host_stop_latency_cpu prism_hydra_host_teardown_preparing_cpu PROPERTIES
+    RUN_SERIAL TRUE)
 # A process that exits right after such a delete exits cleanly and soon
 # (src/core/exit_guard.h): while the material pre-warm runs (no materials),
 # and while a conversion job the teardown left running compiles a material.
