@@ -358,6 +358,9 @@ add_executable(prism_cache_disk_guard_test tests/unit/cache/cache_disk_guard.cpp
 target_link_libraries(prism_cache_disk_guard_test PRIVATE PrismRT::core)
 add_test(NAME prism_cache_disk_guard_test COMMAND prism_cache_disk_guard_test)
 set_tests_properties(prism_cache_disk_guard_test PROPERTIES PASS_REGULAR_EXPRESSION "cache disk guard: ok")
+# They bound the time a write and a lock wait take: alone, so that other
+# tests do not slow them.
+set_tests_properties(prism_cache_store_test prism_cache_disk_guard_test PROPERTIES RUN_SERIAL TRUE)
 
 # The policy's settings in every front end: the environment variables, the
 # defaults, the names in the render settings table and in the documentation
@@ -1174,7 +1177,8 @@ set_tests_properties(prism_scene_image_test PROPERTIES ENVIRONMENT "${_prism_tes
 add_executable(prism_threads_test tests/unit/sdk/threads_test.cpp)
 target_link_libraries(prism_threads_test PRIVATE prism TBB::tbb)
 add_test(NAME prism_threads_test COMMAND prism_threads_test)
-set_tests_properties(prism_threads_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+set_tests_properties(prism_threads_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300
+    RUN_SERIAL TRUE) # it compares CPU and wall time
 # The version and build information (include/prism/version.h), and the CLI's
 # --version and header.
 add_executable(prism_version_test tests/unit/sdk/version_test.cpp)
@@ -1625,4 +1629,5 @@ target_link_libraries(prism_exit_status_test PRIVATE PrismRT::core)
 add_test(NAME prism_exit_status_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/core/exit_status.py"
         $<TARGET_FILE:prism_exit_status_test>)
-set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# It bounds the time the processes take to exit: alone.
+set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" RUN_SERIAL TRUE)
