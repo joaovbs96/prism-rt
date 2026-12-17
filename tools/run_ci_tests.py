@@ -2,8 +2,9 @@
 """The CPU tests CI runs, run the same way by CI and on a developer's machine.
 
     python3 tools/run_ci_tests.py --build-dir DIR [--tier full] [--jobs N]
-        [--config RelWithDebInfo] [--durations FILE] [--list-only]
-        [--allow-config-drift] [--platform windows|macos|linux]
+        [--config RelWithDebInfo] [--durations FILE] [--retry-failed]
+        [--flaky FILE] [--list-only] [--allow-config-drift]
+        [--platform windows|macos|linux]
 
 The test selection is defined here per tier, not in the workflows, so the
 tests a local run picks are the tests CI picks. Before running, the build
@@ -19,6 +20,13 @@ be compared by one line. After the run, the per-test durations and results
 go to a JSON file (--durations; default ci-test-durations.json in the build
 tree). The exit status is CTest's (or 2 for a usage or configuration error).
 
+With --retry-failed (CI passes it; off by default), the tests that failed
+are run once more (ctest --rerun-failed). A test that passes on that retry
+does not fail the run, but it is flaky: its name goes to the flaky file
+(--flaky; default flaky.txt in the build tree), and it is printed as a
+warning, as a GitHub annotation and in the job summary when the script runs
+in GitHub Actions. The exit status is then the retry's.
+
 The environment the tests need (PATH, PYTHONPATH, PRISM_DISABLE_VULKAN, ...)
 is the caller's: the workflows set it.
 """
@@ -28,6 +36,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -143,6 +152,30 @@ def durations(junit_xml: str) -> dict[str, dict[str, object]]:
     return result
 
 
+def retried_flaky(first: dict[str, dict[str, object]], retry: dict[str, dict[str, object]]) -> list[str]:
+    """The tests that failed in the first run and passed on the retry."""
+    return sorted(name for name, result in retry.items()
+                  if result.get("status") == "run" and first.get(name, {}).get("status") == "fail")
+
+
+def report_flaky(flaky: list[str], path: Path) -> None:
+    """Writes the flaky tests (one per line) and warns about them, in GitHub
+    Actions also as annotations and in the job summary."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(name + "\n" for name in flaky), encoding="utf-8")
+    if not flaky:
+        return
+    print(f"warning: {len(flaky)} test(s) failed and then passed on the retry (flaky): {', '.join(flaky)}",
+          flush=True)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        for name in flaky:
+            print(f"::warning title=Flaky test::{name} failed and then passed on the retry", flush=True)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(summary, "a", encoding="utf-8") as stream:
+            stream.write("### Flaky tests\n\nThese tests failed and then passed on the retry:\n\n" +
+                         "".join(f"- `{name}`\n" for name in flaky) + "\n")
+
+
 def ctest_base(ctest: str, build_dir: Path, config: str | None) -> list[str]:
     command = [ctest, "--test-dir", str(build_dir)]
     if config:
@@ -158,6 +191,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", help="the configuration of a multi-configuration build (default: RelWithDebInfo)")
     parser.add_argument("--durations", type=Path, help="the JSON file of per-test durations "
                         "(default: ci-test-durations.json in the build tree)")
+    parser.add_argument("--retry-failed", action="store_true",
+                        help="run the failed tests once more; those that pass are flaky, not failures (CI)")
+    parser.add_argument("--flaky", type=Path, help="the file of flaky tests, with --retry-failed "
+                        "(default: flaky.txt in the build tree)")
     parser.add_argument("--list-only", action="store_true", help="print the count and digest, run nothing")
     parser.add_argument("--allow-config-drift", action="store_true",
                         help="run although the build tree is not configured as CI's (never in CI)")
@@ -201,21 +238,37 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     output = (args.durations or build_dir / "ci-test-durations.json").resolve()
+    flaky_path = (args.flaky or build_dir / "flaky.txt").resolve()
+    flaky_path.unlink(missing_ok=True)
     with tempfile.TemporaryDirectory() as scratch:
-        junit = Path(scratch) / "ctest-junit.xml"
-        command = base + ["--output-on-failure", "--timeout", str(TIMEOUT_SECONDS), "-j", str(args.jobs),
-                          "--output-junit", str(junit)] + selection
-        print("+ " + " ".join(command), flush=True)
-        status = subprocess.run(command).returncode
+        def run(junit: Path, extra: list[str]) -> tuple[int, dict[str, dict[str, object]]]:
+            command = base + ["--output-on-failure", "--timeout", str(TIMEOUT_SECONDS), "-j", str(args.jobs),
+                              "--output-junit", str(junit)] + extra + selection
+            print("+ " + " ".join(command), flush=True)
+            returned = subprocess.run(command).returncode
+            return returned, durations(junit.read_text(encoding="utf-8")) if junit.is_file() else {}
+
+        status, tests = run(Path(scratch) / "ctest-junit.xml", [])
         report = {
             "tier": args.tier,
             "platform": args.platform,
             "count": count,
             "sha256": digest,
             "jobs": args.jobs,
-            "exit_status": status,
-            "tests": durations(junit.read_text(encoding="utf-8")) if junit.is_file() else {},
+            "tests": tests,
         }
+        if args.retry_failed:
+            flaky: list[str] = []
+            if status != 0:
+                print("ci tests: running the failed tests once more", flush=True)
+                status, retry = run(Path(scratch) / "ctest-junit-retry.xml", ["--rerun-failed"])
+                flaky = retried_flaky(tests, retry)
+                for name, result in retry.items():
+                    if name in tests:
+                        tests[name]["retry"] = result
+            report["flaky"] = flaky
+            report_flaky(flaky, flaky_path)
+        report["exit_status"] = status
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print(f"ci tests: durations in {output}", flush=True)
