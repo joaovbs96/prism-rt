@@ -745,6 +745,7 @@ PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::adaptivePreview), bool);
 PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::denoiseInterval), int);
 PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::gpuPreparationPreview), bool);
 PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::gpuPreparationPreviewMaxMiB), int);
+PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::previewEnabled), bool);
 PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::previewMaxDimension), int);
 PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::previewTargetMs), int);
 PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::refinementDelayMs), int);
@@ -1081,7 +1082,6 @@ PRISM_CONTRACT_SAME(decltype(operator<<(std::declval<std::ostream&>(), std::decl
 PRISM_CONTRACT_SAME(decltype(operator<<(std::declval<std::ostream&>(), std::declval<const Float4&>())), std::ostream&);
 PRISM_CONTRACT_SAME(decltype(operator|(std::declval<DirtyKind>(), std::declval<DirtyKind>())), uint32_t);
 PRISM_CONTRACT_SAME(decltype(operator|(std::declval<uint32_t>(), std::declval<DirtyKind>())), uint32_t);
-PRISM_CONTRACT_SAME(decltype(ProgressiveOptions::previewEnabled), bool);
 } // namespace prism
 
 namespace prism::defaults {
