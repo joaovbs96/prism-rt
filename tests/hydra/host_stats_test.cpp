@@ -1,0 +1,312 @@
+// The render statistics a host reads to decide whether the image on screen is
+// of the current scene and camera and whether the render failed:
+// renderError belongs to the scene generation and camera of the run that
+// failed, prismError keeps a render failure apart from a scene conversion
+// failure, displayedFrameCurrent combines the frame checks, and
+// prism:preview:enabled = false publishes no reduced-resolution preview. CPU
+// device.
+#include "integration_fixture.h"
+
+#include <cstdlib>
+#include <iostream>
+#include <string>
+
+namespace {
+using namespace pxr;
+using namespace prism::hydra;
+using namespace prism::hydra::test;
+
+void SetEnvironment(const char *name, const char *value)
+{
+#ifdef _WIN32
+    _putenv_s(name, value ? value : "");
+#else
+    if (value) setenv(name, value, 1);
+    else unsetenv(name);
+#endif
+}
+
+std::string StringStat(VtDictionary const &stats, const char *name)
+{
+    auto it = stats.find(name);
+    return it != stats.end() && it->second.IsHolding<std::string>()
+        ? it->second.UncheckedGet<std::string>() : std::string("<missing>");
+}
+
+bool BoolStat(VtDictionary const &stats, const char *name)
+{
+    auto it = stats.find(name);
+    Require(it != stats.end() && it->second.IsHolding<bool>(), (std::string("no bool statistic ") + name).c_str());
+    return it->second.UncheckedGet<bool>();
+}
+
+bool Contains(std::string const &text, const char *part) { return text.find(part) != std::string::npos; }
+
+// The rule displayedFrameCurrent stands for.
+bool ThreeChecks(VtDictionary const &stats)
+{
+    const int64_t displayed = Stat(stats, "displayedCameraRevision");
+    return !BoolStat(stats, "displayedScenePredatesEdits") && displayed == Stat(stats, "requestedCameraRevision") &&
+        displayed != 0;
+}
+
+bool Current(Fixture &fixture)
+{
+    const auto stats = fixture.bridge->GetStats();
+    const bool current = BoolStat(stats, "displayedFrameCurrent");
+    Require(current == ThreeChecks(stats), "displayedFrameCurrent disagrees with the three checks it combines");
+    return current;
+}
+
+// A converged render shows the current scene and camera, or it ended for good
+// without one: a failure (renderError, snapshotError) or no image.
+void RequireConvergedCurrent(Fixture &fixture, const char *when)
+{
+    const bool converged = fixture.bridge->IsConverged();
+    const auto stats = fixture.bridge->GetStats();
+    if (!converged || BoolStat(stats, "displayedFrameCurrent")) return;
+    Require(!StringStat(stats, "renderError").empty() || !StringStat(stats, "snapshotError").empty(),
+            (std::string(when) + ": converged on a frame that is not current, with no failure").c_str());
+}
+
+const TfTokenVector &Tags()
+{
+    static const TfTokenVector tags{HdRenderTagTokens->geometry};
+    return tags;
+}
+
+// Prepares until nothing is pending: the edits are published, or their
+// preparation failed for good (snapshotError).
+void PrepareSettled(Fixture &fixture)
+{
+    Wait([&] {
+        fixture.bridge->Prepare(fixture.camera, fixture.bindings, Tags(), Fixture::Size, Fixture::Size);
+        auto stats = fixture.bridge->GetStats();
+        auto pending = stats.find("preparationPending");
+        if (pending == stats.end() || !pending->second.IsHolding<bool>() || pending->second.UncheckedGet<bool>())
+            return false;
+        return Stat(stats, "displayedGeneration") >= Stat(stats, "preparationGeneration") ||
+            !StringStat(stats, "snapshotError").empty();
+    }, "preparation timed out");
+}
+
+void RenderAt(Fixture &fixture)
+{
+    PrepareSettled(fixture);
+    RequireConvergedCurrent(fixture, "after Prepare");
+    fixture.thread.StartRender();
+    Wait([&] {
+        RequireConvergedCurrent(fixture, "while rendering");
+        return fixture.color.IsConverged() && fixture.bridge->IsConverged();
+    }, "the render never converged");
+    fixture.thread.StopRender();
+    RequireConvergedCurrent(fixture, "after the render");
+}
+
+void MoveCamera(Fixture &fixture, double z) { fixture.camera.worldToView.SetTranslate(GfVec3d(0, 0, z)); }
+
+// One host frame's Prepare, without rendering.
+void PrepareOnce(Fixture &fixture)
+{
+    fixture.bridge->Prepare(fixture.camera, fixture.bindings, Tags(), Fixture::Size, Fixture::Size);
+}
+
+void RenderErrorChecks(Fixture &fixture)
+{
+    // 1. A failure is reported for its own camera, and no longer once the
+    // host has set another camera, before any run of that camera.
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", "0");
+    MoveCamera(fixture, -3.1);
+    RenderAt(fixture);
+    auto stats = fixture.bridge->GetStats();
+    Require(!StringStat(stats, "renderError").empty(), "the failure is not reported by renderError");
+    Require(Contains(StringStat(stats, "prismError"), "render failed"), "the failure is not reported by prismError");
+    Require(!Current(fixture), "a failed render's camera counts as displayed");
+    Require(fixture.bridge->IsConverged(), "a failed render does not converge: a host would wait for ever");
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
+    MoveCamera(fixture, -3.0);
+    PrepareOnce(fixture);
+    stats = fixture.bridge->GetStats();
+    Require(StringStat(stats, "renderError").empty(),
+            ("the previous camera's failure is reported for the new camera: " + StringStat(stats, "renderError"))
+                .c_str());
+    Require(Contains(StringStat(stats, "prismError"), "render failed"),
+            "prismError dropped the failure before a run succeeded");
+    // 2. A successful run clears both.
+    RenderAt(fixture);
+    stats = fixture.bridge->GetStats();
+    Require(StringStat(stats, "renderError").empty(), "renderError after a successful run");
+    Require(StringStat(stats, "prismError").empty(),
+            ("prismError after a successful run: " + StringStat(stats, "prismError")).c_str());
+    Require(Current(fixture), "the successful render is not current");
+}
+
+void ConversionErrorChecks(Fixture &fixture)
+{
+    // A render failure, then edits whose conversion fails.
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", "0");
+    MoveCamera(fixture, -3.1);
+    RenderAt(fixture);
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
+    SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", "1");
+    fixture.scene->AddPrims({{SdfPath("/Second"), HdPrimTypeTokens->mesh, Plane(2.0f)}});
+    fixture.bridge->MarkSceneDirty();
+    PrepareSettled(fixture);
+    auto stats = fixture.bridge->GetStats();
+    Require(!StringStat(stats, "snapshotError").empty(),
+            ("the forced conversion failure is not reported: prismError '" + StringStat(stats, "prismError") +
+             "' generations " + std::to_string(Stat(stats, "displayedGeneration")) + "/" +
+             std::to_string(Stat(stats, "preparationGeneration")) + " reason " +
+             StringStat(stats, "lastRebuildReason")).c_str());
+    std::string error = StringStat(stats, "prismError");
+    Require(Contains(error, "scene conversion failed") && Contains(error, "render failed"),
+            ("prismError does not hold both failures: " + error).c_str());
+    Require(!Current(fixture), "a frame of a scene older than the edits counts as current");
+
+    // A successful run of the last good scene clears the render part only.
+    SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", nullptr);
+    MoveCamera(fixture, -3.0);
+    RenderAt(fixture);
+    stats = fixture.bridge->GetStats();
+    error = StringStat(stats, "prismError");
+    Require(Contains(error, "scene conversion failed") && !Contains(error, "render failed"),
+            ("prismError after a successful run over a failed conversion: " + error).c_str());
+    Require(StringStat(stats, "renderError").empty(), "renderError after a successful run");
+    Require(!Current(fixture), "the last good scene's frame counts as current while edits failed");
+    Require(fixture.bridge->IsConverged(),
+            "the render does not converge while the edits cannot be prepared: a host would wait for ever");
+
+    // The next good conversion clears the rest.
+    fixture.scene->RemovePrims({SdfPath("/Second")});
+    fixture.bridge->MarkSceneDirty();
+    RenderAt(fixture);
+    stats = fixture.bridge->GetStats();
+    Require(StringStat(stats, "prismError").empty(),
+            ("prismError after a good conversion: " + StringStat(stats, "prismError")).c_str());
+    Require(StringStat(stats, "snapshotError").empty(), "snapshotError after a good conversion");
+    Require(Current(fixture), "the render after a good conversion is not current");
+}
+
+void CurrentFrameChecks(Fixture &fixture)
+{
+    // An edit: the displayed frame predates it until its scene renders.
+    fixture.scene->AddPrims({{SdfPath("/Third"), HdPrimTypeTokens->mesh, Plane(-2.0f)}});
+    fixture.bridge->MarkSceneDirty();
+    Require(!Current(fixture), "the frame is current right after an edit");
+    // A new camera in the same host frame: the rebuild runs and the
+    // displayed frame is of the previous camera.
+    MoveCamera(fixture, -3.2);
+    PrepareOnce(fixture);
+    {
+        const auto stats = fixture.bridge->GetStats();
+        Require(Stat(stats, "requestedCameraRevision") > Stat(stats, "displayedCameraRevision"),
+                "the new camera is not requested");
+    }
+    Require(!Current(fixture), "the frame is current during the rebuild, before the new camera rendered");
+    RenderAt(fixture);
+    Require(Current(fixture), "the frame of the edited scene and new camera is not current");
+    // A camera change alone.
+    MoveCamera(fixture, -3.0);
+    PrepareOnce(fixture);
+    Require(!Current(fixture), "the frame is current before the new camera rendered");
+    Require(!fixture.bridge->IsConverged(), "converged before the new camera rendered");
+    RenderAt(fixture);
+    Require(Current(fixture), "the frame of the new camera is not current");
+}
+
+void PreviewChecks(Fixture &fixture)
+{
+    // The refinement delay would hold the full-resolution passes after a
+    // preview; without a preview there is neither.
+    auto settings = fixture.bridge->GetSettings();
+    settings.refinementDelayMs = 2000;
+    settings.previewEnabled = true;
+    fixture.bridge->SetSettings(settings);
+    MoveCamera(fixture, -3.1);
+    PrepareSettled(fixture);
+    int64_t previews = Stat(fixture.bridge->GetStats(), "previewPublishes");
+    fixture.thread.StartRender();
+    try {
+        Wait([&] { return Stat(fixture.bridge->GetStats(), "previewPublishes") > previews; }, "");
+    } catch (std::exception const &) {
+        const auto failed = fixture.bridge->GetStats();
+        throw std::runtime_error("the default settings published no preview: previews " + std::to_string(previews) +
+            " -> " + std::to_string(Stat(failed, "previewPublishes")) + ", samples " +
+            std::to_string(Stat(failed, "completedSamples")) + ", delays " +
+            std::to_string(Stat(failed, "refinementDelays")) + ", converged " +
+            std::to_string(fixture.bridge->IsConverged()));
+    }
+    fixture.thread.StopRender();
+
+    settings.previewEnabled = false;
+    fixture.bridge->SetSettings(settings);
+    MoveCamera(fixture, -3.0);
+    PrepareSettled(fixture);
+    auto stats = fixture.bridge->GetStats();
+    previews = Stat(stats, "previewPublishes");
+    const int64_t delays = Stat(stats, "refinementDelays");
+    fixture.thread.StartRender();
+    // The first frame published is a full-resolution pass: no preview is
+    // published before it.
+    Wait([&] { return Current(fixture); }, "no frame was published without a preview");
+    stats = fixture.bridge->GetStats();
+    Require(Stat(stats, "previewPublishes") == previews, "a preview was published with prism:preview:enabled off");
+    Wait([&] { return fixture.color.IsConverged() && fixture.bridge->IsConverged(); },
+         "the render without a preview never converged");
+    fixture.thread.StopRender();
+    stats = fixture.bridge->GetStats();
+    Require(Stat(stats, "previewPublishes") == previews, "a preview was published with prism:preview:enabled off");
+    Require(Stat(stats, "refinementDelays") == delays, "the refinement delay ran without a preview");
+    Require(Stat(stats, "completedSamples") >= 1, "no full-resolution pass completed");
+    const auto color = Read<float>(fixture.color);
+    const size_t centre = (Fixture::Size / 2) * Fixture::Size + Fixture::Size / 2;
+    Require(color.size() > centre * 4 + 3 && color[centre * 4 + 3] > 0.5f, "the render without a preview has no image");
+
+    // Hydra's enableInteractive false (a batch host) skips the preview too.
+    settings.previewEnabled = true;
+    settings.enableInteractive = false;
+    fixture.bridge->SetSettings(settings);
+    MoveCamera(fixture, -3.1);
+    PrepareSettled(fixture);
+    previews = Stat(fixture.bridge->GetStats(), "previewPublishes");
+    fixture.thread.StartRender();
+    Wait([&] { return fixture.color.IsConverged() && fixture.bridge->IsConverged(); },
+         "the render with enableInteractive false never converged");
+    fixture.thread.StopRender();
+    Require(Stat(fixture.bridge->GetStats(), "previewPublishes") == previews,
+            "a preview was published with enableInteractive false");
+    settings.enableInteractive = true;
+    settings.refinementDelayMs = 0;
+    fixture.bridge->SetSettings(settings);
+}
+
+} // namespace
+
+int RunHostStatsTests()
+{
+    try {
+        Fixture fixture;
+        auto settings = fixture.bridge->GetSettings();
+        settings.device = prism::device::DevicePreference::Cpu;
+        settings.samples = 4;
+        fixture.bridge->SetSettings(settings);
+        fixture.scene->AddPrims({{SdfPath("/Plane"), HdPrimTypeTokens->mesh, Plane()},
+                                 {SdfPath("/Dome"), HdPrimTypeTokens->domeLight, Dome()}});
+        SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
+        SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", nullptr);
+        Require(!Current(fixture), "a frame is current before anything rendered");
+        RenderAt(fixture);
+        Require(Current(fixture), "the first render is not current");
+        RenderErrorChecks(fixture);
+        ConversionErrorChecks(fixture);
+        CurrentFrameChecks(fixture);
+        PreviewChecks(fixture);
+    } catch (std::exception const &error) {
+        SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
+        SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", nullptr);
+        std::cerr << "FAILED: " << error.what() << '\n';
+        return 1;
+    }
+    std::cout << "host statistics tests passed\n";
+    return 0;
+}

@@ -3830,3 +3830,41 @@ if(TARGET prism_compare_images)
             FIXTURES_REQUIRED "${_prefix}_repaired;${_prefix}_repaired_seed2;${_prefix}_unrepaired")
     endforeach()
 endif()
+
+# Hydra's enableInteractive sets the delegate's denoise default: a batch host
+# (false, as usdrecord) gets the raw colour: exactly the image of an explicit
+# prism:denoise:enabled false, and the CLI's; an interactive host (true)
+# gets the denoised colour. CPU device.
+if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+    set(_prism_interactive "${CMAKE_BINARY_DIR}/hydra/interactive")
+    set(_prism_interactive_scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
+    add_test(NAME prism_hydra_batch_host_render
+        COMMAND prism_hydra_render "${_prism_interactive_scene}" /World/Camera "${_prism_interactive}/batch.exr"
+            96 64 16 ${_prism_fixed_sampling} --seed 0 --enable-interactive false)
+    add_test(NAME prism_hydra_batch_host_raw_render
+        COMMAND prism_hydra_render "${_prism_interactive_scene}" /World/Camera "${_prism_interactive}/raw.exr"
+            96 64 16 ${_prism_fixed_sampling} --seed 0)
+    add_test(NAME prism_hydra_batch_host_cli_render
+        COMMAND PrismRT --scene "${_prism_interactive_scene}" --camera /World/Camera --width 96 --height 64
+            --spp 16 ${_prism_fixed_sampling} --seed 0 --device cpu --output "${_prism_interactive}/cli.exr")
+    add_test(NAME prism_hydra_interactive_host_render
+        COMMAND prism_hydra_render "${_prism_interactive_scene}" /World/Camera "${_prism_interactive}/interactive.exr"
+            96 64 16 ${_prism_fixed_sampling} --seed 0 --enable-interactive true)
+    set_tests_properties(prism_hydra_batch_host_render prism_hydra_batch_host_raw_render
+        prism_hydra_batch_host_cli_render PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu"
+        FIXTURES_SETUP prism_hydra_batch_host)
+    set_tests_properties(prism_hydra_batch_host_render PROPERTIES FAIL_REGULAR_EXPRESSION "Render stat denoises: [1-9]")
+    set_tests_properties(prism_hydra_interactive_host_render PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu"
+        PASS_REGULAR_EXPRESSION "Render stat denoises: [1-9]")
+    add_test(NAME prism_hydra_batch_host_raw_exact
+        COMMAND prism_compare_images "${_prism_interactive}/raw.exr" "${_prism_interactive}/batch.exr" --exact)
+    # The CLI's image and the delegate's differ by rounding in the last bits
+    # of a float; a denoise differs by far more.
+    add_test(NAME prism_hydra_batch_host_cli_match
+        COMMAND prism_compare_images "${_prism_interactive}/cli.exr" "${_prism_interactive}/batch.exr"
+            --tolerance 0.000001 --mean-tolerance 0.000001)
+    set_tests_properties(prism_hydra_batch_host_raw_exact prism_hydra_batch_host_cli_match PROPERTIES
+        FIXTURES_REQUIRED prism_hydra_batch_host)
+endif()

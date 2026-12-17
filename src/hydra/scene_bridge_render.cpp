@@ -182,6 +182,7 @@ void SceneBridge::Render()
         width = _impl->width; height = _impl->height;
         generation = _impl->activeGeneration;
         cameraRevision = _impl->cameraRevision;
+        _impl->lastRunWithoutImage = false;
         // A spare bank job never changes what is displayed.
         preparing = _impl->sceneDirty || _impl->captureActive ||
             (_impl->buildFuture.valid() && !_impl->buildIsSpare);
@@ -209,6 +210,7 @@ void SceneBridge::Render()
                 buffer->SetConverged(!preparing);
         {
             std::lock_guard lock(_impl->mutex);
+            _impl->lastRunWithoutImage = true;
             _impl->renderSeconds = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - _impl->startTime).count();
         }
@@ -302,6 +304,9 @@ void SceneBridge::Render()
             {
                 std::lock_guard lock(impl.mutex);
                 impl.lastPublishedFrame = Published(frame);
+                // A run that publishes succeeds: an earlier run's failure
+                // no longer describes what is shown.
+                impl.ClearRenderFailureLocked();
             }
             if (failAfterFrames > 0 && ++framesPublished >= failAfterFrames)
                 throw std::runtime_error("PRISM_TEST_RENDER_FAILURE: forced render failure");
@@ -514,6 +519,7 @@ void SceneBridge::Render()
                        settings.rouletteMode, settings.sobolGroups, settings.domeFolding,
                        settings.mnee, settings.causticPass};
     progressive.transparentEscapes = snapshot->domeCount == 0 || !settings.domeLightCameraVisibility;
+    progressive.previewEnabled = settings.previewEnabled && settings.enableInteractive;
     progressive.adaptivePreview = settings.adaptivePreview;
     progressive.previewTargetMs = settings.previewTargetMs;
     progressive.previewMaxDimension = settings.previewMaxDimension;
@@ -554,10 +560,9 @@ void SceneBridge::Render()
         }
         finished = SessionAccess::runHosted(_impl->session, run, target);
         std::lock_guard lock(_impl->mutex);
-        if (finished) _impl->renderFailure.clear();
+        if (finished) _impl->ClearRenderFailureLocked();
     } catch (std::exception const &error) {
         TF_WARN("PrismRT: the render failed: %s", error.what());
-        _impl->progress.SetError(std::string("render failed: ") + error.what());
         _PublishNoImage(bindings);
         // The cleared buffers hold no accumulation (nor the geometric AOVs
         // that only the first sample writes): the next run starts over.
@@ -565,6 +570,10 @@ void SceneBridge::Render()
         {
             std::lock_guard lock(_impl->mutex);
             _impl->renderFailure = error.what();
+            _impl->renderFailureGeneration = generation;
+            _impl->renderFailureCameraRevision = cameraRevision;
+            _impl->lastRunWithoutImage = true;
+            _impl->PublishErrorLocked();
             _impl->renderSeconds = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - _impl->startTime).count();
         }
@@ -584,6 +593,20 @@ void SceneBridge::Render()
             std::chrono::steady_clock::now() - _impl->startTime).count();
     }
     _converged.store(!preparing);
+}
+
+bool SceneBridge::IsConverged() const
+{
+    if (!_converged.load()) return false;
+    std::lock_guard lock(_impl->mutex);
+    if (_impl->lastRunWithoutImage) return true;
+    if (_impl->failedGeneration == _impl->requestedGeneration && !_impl->generationFailure.empty()) return true;
+    const uint64_t displayedCameraRevision = _impl->lastPublishedFrame
+        ? _impl->lastPublishedFrame->cameraRevision : 0;
+    const bool displayedScenePredatesEdits = bool(_impl->snapshot) &&
+        _impl->activeGeneration < _impl->requestedGeneration;
+    return !displayedScenePredatesEdits && displayedCameraRevision != 0 &&
+        displayedCameraRevision == _impl->cameraRevision;
 }
 
 SdfPath SceneBridge::GetPrimPath(int primId) const
@@ -929,14 +952,20 @@ VtDictionary SceneBridge::GetStats() const
         _impl->requestedGeneration));
     result["displayedGeneration"] = VtValue(static_cast<int64_t>(
         _impl->activeGeneration));
-    result["displayedScenePredatesEdits"] = VtValue(
-        bool(_impl->snapshot) &&
-        _impl->activeGeneration < _impl->requestedGeneration);
+    const bool displayedScenePredatesEdits = bool(_impl->snapshot) &&
+        _impl->activeGeneration < _impl->requestedGeneration;
+    const uint64_t displayedCameraRevision = _impl->lastPublishedFrame
+        ? _impl->lastPublishedFrame->cameraRevision : 0;
+    result["displayedScenePredatesEdits"] = VtValue(displayedScenePredatesEdits);
     result["requestedCameraRevision"] = VtValue(static_cast<int64_t>(
         _impl->cameraRevision));
     result["displayedCameraRevision"] = VtValue(static_cast<int64_t>(
-        _impl->lastPublishedFrame
-            ? _impl->lastPublishedFrame->cameraRevision : 0));
+        displayedCameraRevision));
+    // The last published frame is of the current scene and camera: the
+    // three checks above in one statistic.
+    result["displayedFrameCurrent"] = VtValue(
+        !displayedScenePredatesEdits && displayedCameraRevision != 0 &&
+        displayedCameraRevision == _impl->cameraRevision);
     result["buildingGeneration"] = VtValue(static_cast<int64_t>(
         _impl->buildingGeneration));
     result["capturedPrims"] = VtValue(static_cast<int64_t>(
@@ -1087,8 +1116,13 @@ VtDictionary SceneBridge::GetStats() const
     result["snapshotError"] = VtValue(
         _impl->failedGeneration == _impl->requestedGeneration
             ? _impl->generationFailure : std::string());
-    // Why the last render run failed; empty while runs succeed.
-    result["renderError"] = VtValue(_impl->renderFailure);
+    // Why the render of the requested scene generation and camera failed;
+    // empty while it has not, and once the host asks for another camera or
+    // edits the scene.
+    result["renderError"] = VtValue(
+        _impl->renderFailureGeneration == _impl->requestedGeneration &&
+        _impl->renderFailureCameraRevision == _impl->cameraRevision
+            ? _impl->renderFailure : std::string());
     uint64_t writeNs = 0, publishNs = 0, mapNs = 0, presentationCopyBytes = 0;
     std::unordered_set<PrismRenderBuffer *> measuredBuffers;
     for (auto const &binding : _impl->bindings) {

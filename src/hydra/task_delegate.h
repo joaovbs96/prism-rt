@@ -88,6 +88,10 @@ public:
 private:
     void _SyncAuthoredSettings();
     prism::hydra::RenderSettings _CurrentSettings() const;
+    // A setting's default: its descriptor's, except prism:denoise:enabled,
+    // which follows Hydra's enableInteractive (on in an interactive host,
+    // off in a batch one, as in the CLI and the SDK).
+    VtValue _DefaultSetting(TfToken const &key) const;
     // Passes the backdrop style, up axis and azimuth to PrismBackdropSceneIndex.
     void _SyncBackdrop(prism::hydra::RenderSettings const &settings);
     void _RefreshRenderSettingsPaths();

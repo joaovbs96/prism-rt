@@ -480,9 +480,38 @@ public:
     uint64_t failedGeneration = 0;
     unsigned failedBuildAttempts = 0;
     std::string generationFailure;
-    // Why the last render run failed (the renderError statistic): the device
-    // could not render at this size or broke down. Empty while runs succeed.
+    // Why the last render run failed: the device could not render at this
+    // size or broke down. Cleared when a later run publishes a frame or
+    // finishes. The renderError statistic shows it only while the scene
+    // generation and camera revision the run rendered are still the
+    // requested ones, as snapshotError shows a failure only for the
+    // requested generation.
     std::string renderFailure;
+    uint64_t renderFailureGeneration = 0;
+    uint64_t renderFailureCameraRevision = 0;
+    // The last run ended without an image of its own: it failed, or there
+    // was no scene or no pixel to render.
+    bool lastRunWithoutImage = false;
+    // The last scene conversion failure, until a conversion succeeds.
+    std::string conversionFailure;
+    // The progress error (the prismError statistic) holds both failures: a
+    // successful run clears only the render part. Called with `mutex` held.
+    void PublishErrorLocked()
+    {
+        std::string text;
+        if (!conversionFailure.empty()) text = "scene conversion failed: " + conversionFailure;
+        if (!renderFailure.empty()) {
+            if (!text.empty()) text += "; ";
+            text += "render failed: " + renderFailure;
+        }
+        progress.SetError(text);
+    }
+    void ClearRenderFailureLocked()
+    {
+        if (renderFailure.empty()) return;
+        renderFailure.clear();
+        PublishErrorLocked();
+    }
     uint64_t reusedSnapshotBuilds = 0;
     uint64_t prototypeBuilds = 0;
     uint64_t capturedPrims = 0;

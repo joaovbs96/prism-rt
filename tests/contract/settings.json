@@ -499,6 +499,12 @@
    "probe": null,
    "cli_effects": {}
   },
+  "prism:preview:enabled": {
+   "type": "bool",
+   "default": true,
+   "probe": null,
+   "cli_effects": {}
+  },
   "prism:preview:maxDimension": {
    "type": "int",
    "default": 0,

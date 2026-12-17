@@ -142,6 +142,7 @@
   {"setting": "Denoise quality", "cli": "--denoise-quality", "key": "prism:denoise:quality", "sdk": "DenoiseSettings::quality"},
   {"setting": "Denoise prefilter", "cli": "--denoise-prefilter", "key": "prism:denoise:prefilter", "sdk": "DenoiseSettings::prefilter"},
   {"setting": "Denoise HDR", "cli": null, "key": null, "sdk": "DenoiseSettings::hdr", "na": {"cli": "the colour layers are linear HDR, the default", "key": "the colour layers are linear HDR, the default"}},
+  {"setting": "Preview", "cli": null, "key": "prism:preview:enabled", "sdk": "ProgressiveOptions::previewEnabled", "na": {"cli": "interactive viewport behaviour; a final render has no live preview"}},
   {"setting": "Adaptive preview", "cli": null, "key": "prism:preview:adaptive", "sdk": "ProgressiveOptions::adaptivePreview", "na": {"cli": "interactive viewport behaviour; a final render has no live preview"}},
   {"setting": "Preview target time", "cli": null, "key": "prism:preview:targetMs", "sdk": "ProgressiveOptions::previewTargetMs", "na": {"cli": "interactive viewport behaviour; a final render has no live preview"}},
   {"setting": "Preview maximum dimension", "cli": null, "key": "prism:preview:maxDimension", "sdk": "ProgressiveOptions::previewMaxDimension", "na": {"cli": "interactive viewport behaviour; a final render has no live preview"}},

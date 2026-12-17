@@ -110,6 +110,7 @@ inline constexpr char denoiseInterval[] = "prism:denoise:interval";
 inline constexpr char denoiseQuality[] = "prism:denoise:quality";
 inline constexpr char denoisePrefilter[] = "prism:denoise:prefilter";
 
+inline constexpr char previewEnabled[] = "prism:preview:enabled";
 inline constexpr char adaptivePreview[] = "prism:preview:adaptive";
 inline constexpr char previewTargetMs[] = "prism:preview:targetMs";
 inline constexpr char previewMaxDimension[] = "prism:preview:maxDimension";
@@ -234,6 +235,7 @@ inline constexpr Entry kTable[] = {
     {5, key::denoiseQuality, "Denoise quality (fast, balanced, high)", List::everyday, "fast,balanced,high"},
     {5, key::denoisePrefilter, "Denoise the albedo and normal first"},
 
+    {6, key::previewEnabled, "Preview before the full-resolution passes", List::everyday},
     {6, key::adaptivePreview, "Adaptive preview", List::everyday},
     {6, key::previewTargetMs, "Preview target (ms)", List::everyday},
     {6, key::previewMaxDimension, "Preview maximum dimension (0 automatic)"},

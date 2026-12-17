@@ -455,6 +455,11 @@ int main(int argc, char** argv) {
         // (HdxColorCorrectionTask): no Prism colour settings, and the colour
         // AOV written through the sRGB transfer curve only (8-bit for PNG).
         bool hostSrgb = false;
+        // --enable-interactive true|false: Hydra's enableInteractive, as a
+        // viewport (true) or a batch host such as usdrecord (false) sets
+        // it; prism:denoise:enabled then keeps the delegate's default for
+        // that mode instead of this tool's false.
+        std::optional<bool> enableInteractive;
         // The host's default dome light (usdview's "Enable Default Dome Light").
         bool defaultDome = true;
         // Options given (product mode sets only these renderer settings).
@@ -554,6 +559,12 @@ int main(int argc, char** argv) {
                 editPrim = argv[i];
             }
             else if (option == "--nee-probability-min") neeProbabilityMin = std::stof(argv[i]);
+            else if (option == "--enable-interactive") {
+                const std::string text = argv[i];
+                if (text != "true" && text != "false")
+                    throw std::runtime_error("--enable-interactive takes true or false");
+                enableInteractive = text == "true";
+            }
             else if (option == "--denoise") {
                 denoise = argv[i];
                 if (denoise != "none" && denoise != "aov" && denoise != "replace")
@@ -702,7 +713,7 @@ int main(int argc, char** argv) {
             add("--time-limit", prism::settings::key::timeLimitSeconds, VtValue(timeLimit));
             // Final frames: the viewport's denoising (the delegate's default)
             // stays off; --denoise renders the 'denoised' AOV instead.
-            add("--denoise", prism::settings::key::denoiseEnabled, VtValue(false));
+            if (!enableInteractive) add("--denoise", prism::settings::key::denoiseEnabled, VtValue(false));
             for (auto const& [name, value] : optional) overrides.emplace_back(name, value);
             add("--nee-probability-min", prism::settings::key::neeMinProbability, VtValue(neeProbabilityMin));
             add("--environment-sampling", prism::settings::key::environmentSampling, VtValue(sampling));
@@ -754,6 +765,8 @@ int main(int argc, char** argv) {
         // The delegate reads prism:* settings and materialBindingPurposes
         // from the active settings prim.
         if (job) engine.SetActiveRenderSettingsPrimPath(job->settings);
+        if (enableInteractive)
+            engine.SetRendererSetting(HdRenderSettingsTokens->enableInteractive, VtValue(*enableInteractive));
         // Product mode sets only the given options: the rest come from the
         // settings prim's prism:* attributes or the delegate's defaults.
         auto setting = [&](const char* option, const char* name, VtValue value) {
@@ -781,7 +794,7 @@ int main(int argc, char** argv) {
                 if (UsdPrim prim = stage->GetPrimAtPath(job->settings))
                     if (UsdAttribute attribute = prim.GetAttribute(TfToken(prism::settings::key::denoiseEnabled)))
                         authored = attribute.HasAuthoredValue();
-            if (!productMode || !authored)
+            if ((!productMode || !authored) && !enableInteractive)
                 engine.SetRendererSetting(TfToken(prism::settings::key::denoiseEnabled), VtValue(false));
         }
         for (auto const& [name, value] : optional)
