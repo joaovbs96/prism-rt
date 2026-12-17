@@ -32,7 +32,15 @@ public:
     unsigned int GetDepth() const override { return 1; }
     HdFormat GetFormat() const override { return _format; }
     bool IsMultiSampled() const override { return _multiSampled; }
+    // Map pins the published pixels until the last Unmap. For the colour it
+    // hands out what the viewport shows of that publication: the denoised
+    // colour, else the published pixels with the finished tiles of the pass
+    // in flight (a copy, made once per tile publication).
     void *Map() override;
+    // Pins the published pixels as Map does, for readers of Capture and
+    // CapturePresentationState (PrismRT's own tasks), without building the
+    // pixels Map hands out. Released by Unmap.
+    void Pin();
     void Unmap() override;
     bool IsMapped() const override { return _mappers.load() != 0; }
     void Resolve() override;
@@ -167,6 +175,13 @@ private:
     // Replicates one encoded clear pixel over the whole working image.
     void _FillWorking(VtValue const &clearValue);
     void _ClearRefinement();
+    // First mapper: pins the publication (Map, Pin).
+    void _PinPublished();
+    // What Map hands out for the pinned publication (see Map).
+    std::shared_ptr<const std::vector<uint8_t>> _MappedView() const;
+    // The snapshot's base pixels with its tiles copied in; cached per snapshot.
+    std::shared_ptr<const std::vector<uint8_t>> _Materialize(
+        std::shared_ptr<const PresentationSnapshot> const &snapshot) const;
     // Publishes the working pixels; they then hold recycled storage of the
     // buffer's size, or new zero-filled storage while the replaced
     // publication is still held (a mapper, a presentation).
@@ -185,8 +200,9 @@ private:
     // never modifies that generation or waits for an application to unmap it.
     std::shared_ptr<std::vector<uint8_t>> _pixels;
     std::shared_ptr<std::vector<uint8_t>> _mappedPixels;
-    // What Map hands out: _mappedPixels, or the denoised colour of the same
-    // publication.
+    // What Map hands out: _mappedPixels, the denoised colour of the same
+    // publication, or the publication with the tiles of the pass in flight.
+    // Built at the first Map of a pinned publication.
     std::shared_ptr<const std::vector<uint8_t>> _mappedView;
     Frame _frame, _mappedFrame;
     unsigned int _mappedWidth=0,_mappedHeight=0;

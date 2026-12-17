@@ -369,7 +369,7 @@ add_executable(prism_hydra_host_contract_test tests/hydra/host_contract_test.cpp
 prism_enable_long_paths(prism_hydra_host_contract_test)
 target_include_directories(prism_hydra_host_contract_test PRIVATE ${PXR_INCLUDE_DIRS})
 target_link_libraries(prism_hydra_host_contract_test PRIVATE
-    PrismRT::core hd hdx hdsi usdImaging ${PXR_LIBRARIES} OpenImageIO::OpenImageIO
+    PrismRT::core hd hdx hdsi usdImaging ${PXR_LIBRARIES} OpenImageIO::OpenImageIO TBB::tbb
     $<$<PLATFORM_ID:Windows>:psapi>)
 set_target_properties(prism_hydra_host_contract_test PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
@@ -431,6 +431,10 @@ set_tests_properties(prism_hydra_host_instancers prism_hydra_host_filters_implic
 add_test(NAME prism_hydra_host_scene_index_tasks
     COMMAND prism_hydra_host_contract_test scene-index-tasks "${_prism_host_scene}")
 set_tests_properties(prism_hydra_host_scene_index_tasks PROPERTIES ENVIRONMENT "${_prism_host_env}")
+# A host that maps the colour AOV during a pass sees the pass's finished tiles.
+add_test(NAME prism_hydra_host_tile_progress
+    COMMAND prism_hydra_host_contract_test tile-progress "${_prism_host_scene}")
+set_tests_properties(prism_hydra_host_tile_progress PROPERTIES ENVIRONMENT "${_prism_host_env}")
 # The colour AOV a host maps is the denoised colour with the denoiser on.
 if(PRISM_ENABLE_OIDN)
     add_test(NAME prism_hydra_host_denoised_color

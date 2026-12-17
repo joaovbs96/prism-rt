@@ -24,6 +24,8 @@
 //                                 denoiser on (float and half), raw with it off;
 //                                 off plus a bound 'denoised' AOV gives both;
 //                                 the denoisedSamples statistic
+//   tile-progress SCENE           Map() during a pass shows its finished tiles;
+//                                 the converged image is unchanged by mapping
 //   scene-index-tasks SCENE       the scene-index path (HdRendererPlugin::CreateRenderer
 //                                 with HdxTaskControllerSceneIndex, as UsdImagingGLEngine):
 //                                 prism:hydra:nativeTasks picks with Prism's or the
@@ -84,6 +86,7 @@
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
 #include <OpenImageIO/imagebuf.h>
 #include <OpenImageIO/imagebufalgo.h>
+#include <tbb/global_control.h>
 
 #include <algorithm>
 #include <array>
@@ -92,6 +95,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -1779,6 +1783,83 @@ void DenoisedColor(std::string const &scene)
               << "; half max relative error " << halfError << '\n';
 }
 
+// A host that maps the colour AOV while a pass runs sees the pass's finished
+// tiles, as the viewport does: two maps between which numCompletedSamples
+// stays the same differ in some of the 32x32 tiles but not all (a published
+// pass would change all of them: the view is filled by the lit triangle, so
+// no pixel is constant background). The converged image is bit-identical to
+// that of a host that never mapped during the render.
+void TileProgress(std::string const &scene)
+{
+    // A pass on two threads takes long enough for several tile publications
+    // (at most one every 100 ms) whatever the machine.
+    tbb::global_control threads(tbb::global_control::max_allowed_parallelism, 2);
+    Options options;
+    options.width = options.height = 1024;
+    options.spp = 3;
+    options.cameraZ = 0.5;   // inside the triangle: every pixel is covered
+    constexpr int tile = 32;
+    const int tilesX = (options.width + tile - 1) / tile, tilesY = (options.height + tile - 1) / tile;
+    auto changedTiles = [&](std::vector<float> const &a, std::vector<float> const &b) {
+        std::vector<bool> changed(size_t(tilesX) * tilesY, false);
+        for (int y = 0; y < options.height; ++y)
+            for (int x = 0; x < options.width; ++x) {
+                const size_t i = (size_t(y) * options.width + x) * 4;
+                if (std::memcmp(&a[i], &b[i], 4 * sizeof(float)) != 0)
+                    changed[size_t(y / tile) * tilesX + x / tile] = true;
+            }
+        return size_t(std::count(changed.begin(), changed.end(), true));
+    };
+    const size_t allTiles = size_t(tilesX) * tilesY;
+
+    std::vector<float> mapped;
+    size_t partialMaps = 0, fewestTiles = allTiles;
+    {
+        Host host(Open(scene), options);
+        std::vector<float> previous;
+        int previousSamples = -1;
+        const auto deadline = Clock::now() + std::chrono::seconds(300);
+        do {
+            host.Execute();
+            Require(Clock::now() < deadline, "Render did not converge in time");
+            const int before = int(StatInt(host.Stats(), "numCompletedSamples"));
+            auto image = host.Color();
+            const int after = int(StatInt(host.Stats(), "numCompletedSamples"));
+            if (before != after || before < 1) { previousSamples = -1; continue; }
+            if (before == previousSamples && image != previous) {
+                const size_t changed = changedTiles(previous, image);
+                if (changed > 0 && changed < allTiles) {
+                    ++partialMaps;
+                    fewestTiles = std::min(fewestTiles, changed);
+                }
+            }
+            previous = std::move(image);
+            previousSamples = before;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        } while (!host.PassConverged());
+        Require(StatInt(host.Stats(), "numCompletedSamples") == options.spp,
+                "IsConverged was true before the render finished:" + host.DescribeStats());
+        Require(StatInt(host.Stats(), "refinementPublishes") > 0,
+                "No tiles were published during a pass (last pass " +
+                std::to_string(StatDouble(host.Stats(), "lastPassTraceMilliseconds")) + " ms):" +
+                host.DescribeStats());
+        Require(partialMaps > 0, "Map() never showed some, but not all, tiles of a pass in flight "
+                "(refinementPublishes " + std::to_string(StatInt(host.Stats(), "refinementPublishes")) + ")");
+        mapped = host.Color();
+    }
+    std::vector<float> unmapped;
+    {
+        Host host(Open(scene), options);
+        host.RenderToConvergence();
+        unmapped = host.Color();
+    }
+    Require(mapped.size() == unmapped.size() &&
+            std::memcmp(mapped.data(), unmapped.data(), mapped.size() * sizeof(float)) == 0,
+            "The converged colour differs from a render that was not mapped during its passes");
+    std::cout << "tile-progress: " << partialMaps << " maps showed tiles of a pass in flight (fewest "
+              << fewestTiles << " of " << allTiles << " tiles changed); converged image identical" << std::endl;
+}
+
 // The scene-index path (Hydra 2.0 hosts: UsdImagingGLEngine, usdview,
 // usdrecord): HdRendererPlugin::CreateRenderer over the stage's scene index
 // merged with an HdxTaskControllerSceneIndex. The plugin swaps the task
@@ -1947,6 +2028,8 @@ int main(int argc, char **argv){
             TeardownCreating(argv[2], argv[3], std::atof(argv[4]));
         } else if (mode == "denoised-color") {
             DenoisedColor(argv[2]);
+        } else if (mode == "tile-progress") {
+            TileProgress(argv[2]);
         } else if (mode == "scene-index-tasks") {
             SceneIndexTasks(argv[2]);
         } else throw std::runtime_error("Unknown mode " + mode);
