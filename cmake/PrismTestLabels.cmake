@@ -138,6 +138,21 @@ foreach(_test IN LISTS _prism_tests)
         set_property(TEST ${_test} APPEND PROPERTY LABELS cpu)
     endif()
 endforeach()
+# Tests that share a cache folder of their own (a warm cache for a group of
+# renders) never run at the same time: they hold a lock named after it. The
+# build tree's shared test cache needs none; it is made for concurrent
+# processes. tools/check_test_isolation.py (prism_test_isolation_test)
+# checks this and the tests' outputs.
+foreach(_test IN LISTS _prism_tests)
+    get_test_property(${_test} ENVIRONMENT _prism_environment)
+    if(_prism_environment MATCHES "(^|;)PRISM_CACHE_DIR=([^;]+)")
+        set(_prism_cache "${CMAKE_MATCH_2}")
+        if(NOT _prism_cache STREQUAL "${CMAKE_BINARY_DIR}/test-cache")
+            file(RELATIVE_PATH _prism_cache "${CMAKE_BINARY_DIR}" "${_prism_cache}")
+            set_property(TEST ${_test} APPEND PROPERTY RESOURCE_LOCK "cache:${_prism_cache}")
+        endif()
+    endif()
+endforeach()
 
 # Every test that names a GPU device must be labelled gpu: a missing pattern
 # would let `ctest -LE gpu` open the device. Tests that name "metal" as a
