@@ -5,6 +5,11 @@
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/env_setup.sh"
 # usdview's Hydra Settings dialog has no scroll bar: list the everyday settings there.
 export PRISM_HYDRA_SETTINGS="${PRISM_HYDRA_SETTINGS:-basic}"
+# prismUsdview keeps usdview's saved colour correction and default dome light
+# unless these name a start-up state: this launcher starts in openColorIO with
+# the default dome light on. "saved" keeps usdview's own state.
+export PRISM_USDVIEW_COLOR_CORRECTION="${PRISM_USDVIEW_COLOR_CORRECTION:-openColorIO}"
+export PRISM_USDVIEW_DEFAULT_DOME_LIGHT="${PRISM_USDVIEW_DEFAULT_DOME_LIGHT:-on}"
 if [ $# -eq 0 ] || [ "${1#-}" != "$1" ]; then
     exec "$PRISM_PKG/python/bin/python3" "$PRISM_PKG/usd/bin/usdview" \
         "$PRISM_PKG/bin/assets/scenes/CornellBox.usda" --camera /World/Camera "$@" --renderer PrismRT

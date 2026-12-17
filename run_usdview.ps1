@@ -10,6 +10,12 @@ if ($BuildDir) { $env:PRISM_BUILD_DIR = $BuildDir }
 . (Join-Path $projectRoot "prism_env.ps1")
 # usdview's Hydra Settings dialog has no scroll bar: list the everyday settings there.
 if (-not $env:PRISM_HYDRA_SETTINGS) { $env:PRISM_HYDRA_SETTINGS = "basic" }
+# prismUsdview keeps usdview's saved colour correction and default dome light
+# unless these name a start-up state: this launcher starts in openColorIO (the
+# OCIO config prism_env.ps1 sets) with the default dome light on, so a stage
+# without lights is not black. "saved" keeps usdview's own state.
+if (-not $env:PRISM_USDVIEW_COLOR_CORRECTION) { $env:PRISM_USDVIEW_COLOR_CORRECTION = "openColorIO" }
+if (-not $env:PRISM_USDVIEW_DEFAULT_DOME_LIGHT) { $env:PRISM_USDVIEW_DEFAULT_DOME_LIGHT = "on" }
 
 $usdview = $env:PRISM_USDVIEW
 if ($usdview -and -not (Test-Path -LiteralPath $usdview)) { $usdview = $null }

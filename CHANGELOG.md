@@ -4,6 +4,12 @@ All notable changes to PrismRT. 1.0.0 is the first public release.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## 1.1.0 - Unreleased
+
+### Changed
+
+- **usdview keeps its saved preferences.** usdview saves its colour correction mode and its **Enable Default Dome Light** toggle between sessions. PrismRT's usdview plugin (`prismUsdview`) used to replace both at every start-up, with `openColorIO` and on, also in sessions that render with Storm or another renderer. It now changes them only when `PRISM_USDVIEW_COLOR_CORRECTION` or `PRISM_USDVIEW_DEFAULT_DOME_LIGHT` names a state, and the usdview launchers (`run_usdview` in a source build, `usdview` in the packages) set both, so they start as before. A `usdview` started another way with the plugin on its plug-in path keeps the saved mode and toggle; set the two variables to get the launchers' start-up state there. An unknown value of either variable is warned about and now keeps the saved state ([docs/hydra.md](docs/hydra.md#launcher-variables)).
+
 ## 1.0.1 - 2026-12-??
 
 ### Fixed

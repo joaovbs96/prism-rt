@@ -634,6 +634,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     # the delegate's full settings list; no render device opens. Skipped
     # (77) when usdview's Python modules or Qt are not importable.
     if(Python3_EXECUTABLE)
+        # The usdview extension keeps usdview's saved colour correction and
+        # default dome light unless the launchers' variables name a state.
+        add_test(NAME prism_usdview_preferences_test
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/test_usdview_preferences.py")
+        set_tests_properties(prism_usdview_preferences_test PROPERTIES SKIP_RETURN_CODE 77
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;QT_QPA_PLATFORM=offscreen")
         add_test(NAME prism_usdview_settings_panel_test
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/test_usdview_settings_panel.py"
                 $<TARGET_FILE:prism_hydra_scene_bridge_test>)

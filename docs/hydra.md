@@ -42,7 +42,7 @@ To apply a `RenderSettings` prim, right-click it in the prim browser and choose 
 
 ### Lights
 
-A scene with no lights, no dome light and no emissive geometry gets usdview's default dome light, which PrismRT's usdview plugin (`prismUsdview`) turns on; PrismRT ignores it in any other scene ([Default dome](site/usd_support.md#default-dome)). **Lights > Enable Default Dome Light** turns it off. `prism_hydra_render` acts as a host that supplies this dome; `--default-dome false` turns it off.
+A scene with no lights, no dome light and no emissive geometry gets usdview's default dome light, which the PrismRT usdview launchers turn on; PrismRT ignores it in any other scene ([Default dome](site/usd_support.md#default-dome)). **Lights > Enable Default Dome Light** turns it off. `prism_hydra_render` acts as a host that supplies this dome; `--default-dome false` turns it off.
 
 **Prism > Environment...** lights the scene with an HDR image of your choice. It writes a dome light to the session layer only, never to your files.
 
@@ -57,14 +57,14 @@ The launchers start usdview with the OpenColorIO colour correction and the `Un-t
 
 ### Launcher variables
 
-Set these before you start usdview:
+Set these before you start usdview. usdview saves its colour correction mode and the default dome light toggle between sessions; PrismRT's usdview plugin (`prismUsdview`) changes them at start-up only when a variable below names a state, which the usdview launchers (`run_usdview`, the packages' `usdview`) do. A `usdview` started another way, with the plugin on its plug-in path, keeps its saved state, whatever the renderer.
 
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `PRISM_DEVICE` | `auto` | `auto`, `cpu`, `vulkan` or `metal` |
 | `PRISM_HYDRA_SETTINGS` | `all` (`basic` in the usdview launchers) | The settings the delegate lists to Hydra hosts: `all` lists every setting, `basic` only the everyday ones. Case is ignored; another value is warned about once and means `all`. Every setting works by its key either way, and `prism:device:settingDescriptors` always lists them all |
-| `PRISM_USDVIEW_DEFAULT_DOME_LIGHT` | `on` | `off` starts without the default dome. `saved` keeps the last setting of usdview |
-| `PRISM_USDVIEW_COLOR_CORRECTION` | `openColorIO` | Colour correction mode: `openColorIO`, `sRGB`, `disabled` or `saved` |
+| `PRISM_USDVIEW_DEFAULT_DOME_LIGHT` | `on` in the usdview launchers, else unset | `on` or `off` starts with the default dome on or off. Unset or `saved` keeps the last setting of usdview |
+| `PRISM_USDVIEW_COLOR_CORRECTION` | `openColorIO` in the usdview launchers, else unset | Colour correction mode at start: `openColorIO` (`sRGB` when `OCIO` is not set), `sRGB` or `disabled`. Unset or `saved` keeps the last mode of usdview |
 | `PRISM_USDVIEW_OCIO_VIEW` | `Un-tone-mapped` when `OCIO` is not set, else the config's default view | OpenColorIO view. `default` selects the default view of the config |
 | `PRISM_USDVIEW_OCIO_DISPLAY` | `sRGB - Display` | OpenColorIO display |
 | `PRISM_USDVIEW_ENVIRONMENT_DIR` | | Folders whose HDR images **Prism > Environment...** offers. Source builds only: the package launchers clear it |
