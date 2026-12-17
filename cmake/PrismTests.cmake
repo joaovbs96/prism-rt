@@ -1060,8 +1060,13 @@ if(PRISM_ENABLE_METAL)
     set_tests_properties(prism_cli_gpu_kernel_failure_metal PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
     # Out of device memory (test hooks): a clean error, never a crash.
+    set(_prism_memory_tools "")
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+        set(_prism_memory_tools -DHYDRA_RENDER=$<TARGET_FILE:prism_hydra_render>
+            -DCOMPARE=$<TARGET_FILE:prism_compare_images>)
+    endif()
     add_test(NAME prism_cli_metal_memory_exhaustion
-        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_memory_tools}
             -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
             -DOUTPUT=${CMAKE_BINARY_DIR}/cli_metal_memory_exhaustion.exr
             -DCACHE=${CMAKE_BINARY_DIR}/cli_metal_memory_exhaustion_cache

@@ -2,9 +2,9 @@
 # PRISM_TEST_GPU_ALLOCATION_FAILURE) or a scene over the device's budget
 # (PRISM_TEST_GPU_MEMORY_BUDGET_MIB) fails the render with an
 # out-of-device-memory error instead of crashing, writes no image, and auto
-# renders the scene on the CPU instead. A denoiser out of memory fails the
-# render with that error or denoises on the CPU, never crashes.
-# -DPRISMRT=<exe> -DSCENE=<usda> -DOUTPUT=<image> -DCACHE=<dir>
+# renders the scene on the CPU instead, as Hydra does. A denoiser out of
+# memory keeps the render and denoises it on the CPU.
+# -DPRISMRT=<exe> [-DHYDRA_RENDER=<exe> -DCOMPARE=<exe>] -DSCENE=<usda> -DOUTPUT=<image> -DCACHE=<dir>
 file(REMOVE_RECURSE "${CACHE}")
 set(ENV{PRISM_CACHE_DIR} "${CACHE}")
 unset(ENV{PRISM_DEVICE})
@@ -57,18 +57,50 @@ set(ENV{PRISM_TEST_GPU_MEMORY_BUDGET_MIB} 1)
 check_out_of_memory("a 1 MiB budget")
 unset(ENV{PRISM_TEST_GPU_MEMORY_BUDGET_MIB})
 
-# The denoiser: the render fails with the error, or denoises on the CPU.
+# The checks below need the comparison tool and the Hydra renderer.
+if(NOT COMPARE OR NOT HYDRA_RENDER)
+    return()
+endif()
+
+# The denoiser out of memory: the render stays and denoises on the CPU, as
+# PRISM_GPU_DENOISER=cpu does, bit for bit.
+set(ENV{PRISM_GPU_DENOISER} cpu)
+render(metal result log --denoise replace)
+unset(ENV{PRISM_GPU_DENOISER})
+if(NOT result STREQUAL "0" OR NOT EXISTS "${OUTPUT}")
+    message(FATAL_ERROR "the render denoised on the CPU failed (${result}):\n${log}")
+endif()
+file(RENAME "${OUTPUT}" "${OUTPUT}.cpu.exr")
 set(ENV{PRISM_TEST_GPU_ALLOCATION_FAILURE} denoise)
 render(metal result log --denoise replace)
-if(result STREQUAL "0")
-    if(NOT EXISTS "${OUTPUT}")
-        message(FATAL_ERROR "denoise allocation: the render succeeded without an image:\n${log}")
-    endif()
-elseif(result STREQUAL "1")
-    if(NOT log MATCHES "out of device memory")
-        message(FATAL_ERROR "denoise allocation: the failure does not say the device ran out of memory:\n${log}")
-    endif()
-else()
-    message(FATAL_ERROR "denoise allocation: the render did not end cleanly (${result}):\n${log}")
-endif()
 unset(ENV{PRISM_TEST_GPU_ALLOCATION_FAILURE})
+if(NOT result STREQUAL "0" OR NOT EXISTS "${OUTPUT}")
+    message(FATAL_ERROR "denoise allocation: the render did not keep its image (${result}):\n${log}")
+endif()
+if(NOT log MATCHES "the GPU denoiser failed \\([^\n]*out of device memory[^\n]*\\); denoising on the CPU instead")
+    message(FATAL_ERROR "denoise allocation: no warning about the CPU fallback and its reason:\n${log}")
+endif()
+execute_process(COMMAND "${COMPARE}" "${OUTPUT}.cpu.exr" "${OUTPUT}" --exact RESULT_VARIABLE result
+    OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT result EQUAL 0)
+    message(FATAL_ERROR "denoise allocation: the image differs from the CPU denoiser's:\n${out}${err}")
+endif()
+
+# Hydra: the scene out of memory renders on the CPU, and the prismDevice
+# statistic says why.
+set(ENV{PRISM_TEST_GPU_ALLOCATION_FAILURE} scene)
+set(ENV{PRISM_DEVICE} metal)
+file(REMOVE "${OUTPUT}")
+execute_process(COMMAND "${HYDRA_RENDER}" "${SCENE}" /World/Camera "${OUTPUT}" 32 32 1 --adaptive-threshold 0
+    RESULT_VARIABLE result OUTPUT_VARIABLE out ERROR_VARIABLE err)
+unset(ENV{PRISM_DEVICE})
+unset(ENV{PRISM_TEST_GPU_ALLOCATION_FAILURE})
+if(NOT result STREQUAL "0" OR NOT EXISTS "${OUTPUT}")
+    message(FATAL_ERROR "Hydra: the scene out of memory did not render on the CPU (${result}):\n${out}\n${err}")
+endif()
+if(NOT out MATCHES "Render stat prismDevice: cpu \\(Metal fallback: [^\n]*out of device memory")
+    message(FATAL_ERROR "Hydra: the prismDevice statistic does not give the reason:\n${out}")
+endif()
+if(NOT out MATCHES "Render stat renderError: \n")
+    message(FATAL_ERROR "Hydra: the CPU render reported an error:\n${out}")
+endif()
