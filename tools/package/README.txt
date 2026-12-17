@@ -56,7 +56,7 @@ acescg renders in ACEScg). usdview shows the image through OpenColorIO
 (Display > Color Management > openColorIO) with the Un-tone-mapped view on the
 sRGB display, and the PNG/JPEG images of prism_render.bat use the same view
 (with the built-in config; --view "ACES 2.0 - SDR 100 nits (Rec.709)" selects ACES
-2.0 SDR). usdview shows ACES 2.0 views wrongly: OpenUSD 26.08's colour
+2.0 SDR). usdview shows ACES 2.0 views wrongly: OpenUSD 26.11.1's colour
 correction cannot apply them. The
 OpenColorIO config is the one the OCIO environment variable names,
 ocio://studio-config-latest when it is unset (with your own config, usdview
