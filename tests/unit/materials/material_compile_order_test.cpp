@@ -45,6 +45,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -360,6 +361,33 @@ void HeldEarlyTranslation(prism::Renderer const& renderer)
     check(!prism::material::ProgramEvents::AnyListening(), "no listener after the hold and the listener left");
 }
 
+// Holds the first observer call until another call starts (of another
+// class with `otherClass`), or a minute passes: calls that may overlap are
+// seen overlapping however late the other's thread runs, and calls that
+// cannot overlap still do not.
+class FirstCallHold {
+public:
+    explicit FirstCallHold(bool otherClass) : m_otherClass(otherClass) {}
+    void Enter(std::string const& key)
+    {
+        std::unique_lock lock(m_mutex);
+        m_started.push_back(key);
+        m_changed.notify_all();
+        if (m_started.size() != 1) return;
+        m_changed.wait_for(lock, std::chrono::seconds(60), [&] {
+            for (size_t i = 1; i < m_started.size(); ++i)
+                if (!m_otherClass || m_started[i] != m_started.front()) return true;
+            return false;
+        });
+    }
+
+private:
+    const bool m_otherClass;
+    std::mutex m_mutex;
+    std::condition_variable m_changed;
+    std::vector<std::string> m_started;
+};
+
 void CommitOrder()
 {
     // Two workers: the default, half the hardware threads, is one on a
@@ -375,6 +403,7 @@ void CommitOrder()
     };
     std::mutex mutex;
     std::vector<Call> calls;
+    FirstCallHold hold(false);
     mdl::SetClassObserver([&](mdl::Context const&, std::string const& key, mi::neuraylib::ITransaction* transaction,
                               mi::neuraylib::ICompiled_material const* material, prism::material::ProgramEvents*) {
         Call call;
@@ -382,8 +411,7 @@ void CommitOrder()
         call.key = key;
         call.open = transaction && transaction->is_open();
         call.parameters = material ? material->get_parameter_count() + 1 : 0;
-        // Long enough that materials compiled one after the other cannot overlap by chance.
-        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        hold.Enter(key);
         call.end = Clock::now();
         std::lock_guard lock(mutex);
         calls.push_back(call);
@@ -473,7 +501,7 @@ void CommitOrder()
 // waits for the first's program, and B starts meanwhile instead of waiting
 // for a worker. The observer runs inside the program's generation (the
 // generation waits for it), so a long observer call keeps the first A's
-// program pending.
+// program pending until B starts.
 void WaitingLetsOthersStart()
 {
     prism::RendererOptions options = Options();
@@ -485,12 +513,13 @@ void WaitingLetsOthersStart()
     };
     std::mutex mutex;
     std::vector<Call> calls;
+    FirstCallHold hold(true);
     mdl::SetClassObserver([&](mdl::Context const&, std::string const& key, mi::neuraylib::ITransaction*,
                               mi::neuraylib::ICompiled_material const*, prism::material::ProgramEvents*) {
         Call call;
         call.start = Clock::now();
         call.key = key;
-        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+        hold.Enter(key);
         call.end = Clock::now();
         std::lock_guard lock(mutex);
         calls.push_back(call);

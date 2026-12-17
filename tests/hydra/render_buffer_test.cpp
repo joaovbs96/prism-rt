@@ -28,7 +28,9 @@ int main() {
                 buffer.WriteFloat(x,y,&value,1,false);
             buffer.Publish(frame);
         });
-        if (publish.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+        // A blocked publication never returns: the deadline only has to
+        // outlast a slow machine.
+        if (publish.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
             buffer.Unmap();
             throw std::runtime_error("publication blocked on a mapped image");
         }

@@ -47,7 +47,11 @@ size_t Count(std::string const& text, std::string const& pattern)
 }
 
 // The most driver compiles of `spirvBytes` holding a CompileMemorySlot at once, of `threads` started together.
-int MostAtOnce(size_t spirvBytes, int threads)
+// With `together`, each holds its slot until all hold one (or a minute
+// passes), so compiles that may run together are seen together however late
+// their threads start; otherwise each holds it 150 ms, and compiles that must
+// run one at a time cannot be seen together whatever the timing.
+int MostAtOnce(size_t spirvBytes, int threads, bool together = false)
 {
     std::atomic<int> running{0}, most{0};
     std::vector<std::thread> workers;
@@ -57,7 +61,13 @@ int MostAtOnce(size_t spirvBytes, int threads)
             const int now = ++running;
             int seen = most.load();
             while (now > seen && !most.compare_exchange_weak(seen, now)) {}
-            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            if (together) {
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+                while (most.load() < threads && std::chrono::steady_clock::now() < deadline)
+                    std::this_thread::yield();
+            } else {
+                std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            }
             --running;
         });
     for (auto& worker : workers) worker.join();
@@ -98,7 +108,7 @@ int main(int argc, char** argv)
     check(vk::DriverMemoryBudget() == 1000 * MiB, "PRISM_VULKAN_DRIVER_MEMORY_MIB sets the budget");
     check(MostAtOnce(4 * MiB, 2) == 1, "two 640 MiB compiles in a 1000 MiB budget run one at a time");
     check(MostAtOnce(8 * MiB, 1) == 1, "a compile larger than the budget still runs");
-    check(MostAtOnce(MiB / 4, 3) == 3, "three small compiles run together");
+    check(MostAtOnce(MiB / 4, 3, true) == 3, "three small compiles run together");
     SetVariable("PRISM_VULKAN_DRIVER_MEMORY_MIB", nullptr);
 
     if (argc < 2) {
