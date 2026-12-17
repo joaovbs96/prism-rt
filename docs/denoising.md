@@ -61,6 +61,8 @@ The denoiser uses two guide images, the albedo and the normal of the first surfa
 
 PrismRT prints which denoiser it uses. All of them give nearly the same image.
 
+If the GPU denoiser fails on a whole-image render (the command line, `render()` in the SDK and Python), for example when the GPU runs out of memory, the render keeps its image and denoises it on the CPU. PrismRT prints a warning with the reason, and the render names the CPU denoiser (`RenderResult::denoiser`).
+
 At 1920x1080, vk_oidn needs about 1.5 GiB of GPU memory with `--denoise-prefilter` (the default), or 385 MiB without it.
 
 ## In a viewport

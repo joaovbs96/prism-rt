@@ -157,7 +157,9 @@ protected:
     // guides-only layout when m_accumulationGuidesOnly; `samples`
     // per pixel) into *request.denoised, and names the denoiser in
     // *request.denoiser. False when the device has no denoiser of its own:
-    // RenderImage then denoises the host images (DenoiseRenderedImage).
+    // RenderImage then denoises the host images (DenoiseRenderedImage). When
+    // it throws (such as OutOfDeviceMemory), RenderImage keeps the render and
+    // denoises the host images on the shared CPU denoiser.
     virtual bool DenoiseAccumulation(ImageRequest const& request, std::vector<int> const& samples)
     {
         (void)request;

@@ -2868,9 +2868,8 @@ bool MetalDevice::DenoiseAccumulation(ImageRequest const& request, std::vector<i
     // Under m_renderMutex (RenderImage): the accumulation stays in place.
     auto denoiser = m_impl->gpuDenoiser();
     if (!denoiser) return false;
-    // Out of device memory (its images), it throws metal::OutOfDeviceMemory:
-    // a std::runtime_error naming "out of device memory", on which a caller
-    // can denoise on the CPU instead.
+    // Out of device memory (its images), it throws OutOfDeviceMemory, and
+    // RenderImage denoises on the CPU instead.
     denoiser->DenoiseAccumulation(m_impl->buffers[kSlotAccumulation], samples, request.width, request.height,
                                   request.denoise, request.denoised);
     if (request.denoiser) *request.denoiser = denoiser->Name();

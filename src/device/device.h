@@ -342,10 +342,12 @@ public:
 };
 
 // ImageRequest::denoised for a render's colour and light AOVs (width*height
-// each), on the device's denoiser: the devices' RenderImage call it. Throws
-// std::runtime_error when the device has no denoiser.
+// each), on `denoiser`, or the device's denoiser when null: the devices'
+// RenderImage call it. Throws std::runtime_error when the device has no
+// denoiser.
 void DenoiseRenderedImage(RenderDevice& device, ImageRequest const& request,
-                          std::vector<float> const& color, std::vector<LightAovPixel> const& aovs);
+                          std::vector<float> const& color, std::vector<LightAovPixel> const& aovs,
+                          std::shared_ptr<Denoiser> denoiser = nullptr);
 
 // Devices compiled into this build with a usable adapter and not disabled by
 // `options`, CPU always last.

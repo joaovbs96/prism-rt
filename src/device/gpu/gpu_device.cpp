@@ -499,11 +499,24 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     // the accumulation), otherwise on the host images.
     if (request.denoised) {
         const auto denoiseStart = std::chrono::steady_clock::now();
-        if (DenoiseAccumulation(request, samples)) {
+        bool onDevice = false, fellBack = false;
+        try {
+            onDevice = DenoiseAccumulation(request, samples);
+        } catch (std::exception const& failure) {
+            // The render stays: its host images denoise on the CPU, and it
+            // names the CPU denoiser (ImageRequest::denoiser).
+            auto cpu = SharedCpuDenoiser();
+            if (!cpu) throw;
+            std::cerr << LogPrefix() << "WARNING: the GPU denoiser failed (" << failure.what()
+                      << "); denoising on the CPU instead\n";
+            DenoiseRenderedImage(*this, request, pixels, aovs, std::move(cpu));
+            fellBack = true;
+        }
+        if (onDevice) {
             if (request.denoiseMilliseconds)
                 *request.denoiseMilliseconds = std::chrono::duration<double, std::milli>(
                     std::chrono::steady_clock::now() - denoiseStart).count();
-        } else {
+        } else if (!fellBack) {
             DenoiseRenderedImage(*this, request, pixels, aovs);
         }
     }

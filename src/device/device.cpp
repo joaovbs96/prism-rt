@@ -64,12 +64,13 @@ std::shared_ptr<Denoiser> RenderDevice::CreateDenoiser(std::string* error)
 }
 
 void DenoiseRenderedImage(RenderDevice& device, ImageRequest const& request,
-                          std::vector<float> const& color, std::vector<LightAovPixel> const& aovs)
+                          std::vector<float> const& color, std::vector<LightAovPixel> const& aovs,
+                          std::shared_ptr<Denoiser> denoiser)
 {
     if (!request.denoised) return;
     const auto start = std::chrono::steady_clock::now();
     std::string error;
-    const auto denoiser = device.CreateDenoiser(&error);
+    if (!denoiser) denoiser = device.CreateDenoiser(&error);
     if (!denoiser) throw std::runtime_error("cannot denoise: " + error);
     const size_t count = size_t(request.width) * request.height;
     if (color.size() != 3 * count || aovs.size() != count)
