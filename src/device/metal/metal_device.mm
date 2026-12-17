@@ -62,6 +62,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include "renderer/logger.h"
 #if PRISM_HAS_METAL_OIDN
 #include "metal_denoiser.h"
+#include "metal_memory.h"
 #endif
 
 #include "device/gpu/gpu_device.h"
@@ -743,7 +744,9 @@ struct MetalDevice::Impl {
                     std::string* error);
     void releaseMotion();
     void writeHeap();
+    // Throws metal::OutOfDeviceMemory when Metal cannot allocate it.
     id<MTLBuffer> buffer(const void* bytes, size_t size);
+    uint64_t memoryBudget() const;
     void setBuffer(int slot, id<MTLBuffer> buffer);
     // Resizes a per-render buffer slot to at least `size` bytes.
     id<MTLBuffer> renderBuffer(int slot, size_t size);
@@ -800,13 +803,18 @@ MetalDevice::Impl::~Impl()
 #endif
 }
 
+static size_t BufferLength(size_t size) { return std::max<size_t>(16, (size + 15) & ~size_t(15)); }
+
 id<MTLBuffer> MetalDevice::Impl::buffer(const void* bytes, size_t size)
 {
-    const size_t length = std::max<size_t>(16, (size + 15) & ~size_t(15));
+    const size_t length = BufferLength(size);
     id<MTLBuffer> result = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
+    if (!result) throw metal::OutOfDeviceMemory(std::format("a buffer of {} bytes could not be allocated", length));
     if (bytes && size) std::memcpy(result.contents, bytes, size);
     return result;
 }
+
+uint64_t MetalDevice::Impl::memoryBudget() const { return metal::MemoryBudget(device.recommendedMaxWorkingSetSize); }
 
 void MetalDevice::Impl::setBuffer(int slot, id<MTLBuffer> value) { buffers[slot] = value; }
 
@@ -815,10 +823,12 @@ id<MTLBuffer> MetalDevice::Impl::renderBuffer(int slot, size_t size)
     if (!buffers[slot] || buffers[slot].length < size) {
         // Below maxBufferLength an allocation can still fail for memory; the
         // slot keeps its buffer.
-        id<MTLBuffer> allocated = buffer(nullptr, size);
-        if (!allocated)
-            throw std::runtime_error(std::format(
-                "PrismRT Metal: out of device memory: a render buffer of {} bytes could not be allocated", size));
+        id<MTLBuffer> allocated = nil;
+        try {
+            allocated = buffer(nullptr, size);
+        } catch (metal::OutOfDeviceMemory const&) {
+            throw metal::OutOfDeviceMemory(std::format("a render buffer of {} bytes could not be allocated", size));
+        }
         buffers[slot] = allocated;
         writeHeap();
     }
@@ -831,35 +841,53 @@ static size_t Bytes(std::vector<T> const& v) { return v.size() * sizeof(T); }
 void MetalDevice::Impl::uploadBuffers(bool keepGeometry)
 {
     GpuSceneData const& d = *data;
+    struct Upload {
+        int slot;
+        const void* bytes;
+        size_t size;
+    };
+    std::vector<Upload> uploads;
+    auto add = [&](int slot, auto const& values) { uploads.push_back({slot, values.data(), Bytes(values)}); };
     if (!keepGeometry) {
-        setBuffer(kSlotPositions, buffer(d.positions.data(), Bytes(d.positions)));
-        setBuffer(kSlotNormals, buffer(d.normals.data(), Bytes(d.normals)));
-        setBuffer(kSlotTexcoords, buffer(d.texcoords.data(), Bytes(d.texcoords)));
-        setBuffer(kSlotTangents, buffer(d.tangents.data(), Bytes(d.tangents)));
-        setBuffer(kSlotIndices, buffer(d.indices.data(), Bytes(d.indices)));
-        setBuffer(kSlotPrototypes, buffer(d.prototypes.data(), Bytes(d.prototypes)));
-        setBuffer(kSlotSpheres, buffer(d.spheres.data(), Bytes(d.spheres)));
+        add(kSlotPositions, d.positions);
+        add(kSlotNormals, d.normals);
+        add(kSlotTexcoords, d.texcoords);
+        add(kSlotTangents, d.tangents);
+        add(kSlotIndices, d.indices);
+        add(kSlotPrototypes, d.prototypes);
+        add(kSlotSpheres, d.spheres);
     }
-    setBuffer(kSlotInstances, buffer(d.instances.data(), Bytes(d.instances)));
-    setBuffer(kSlotPrimitiveMaterials, buffer(d.primitiveMaterials.data(), Bytes(d.primitiveMaterials)));
-    setBuffer(kSlotMaterials, buffer(d.materials.data(), Bytes(d.materials)));
-    setBuffer(kSlotLegacyTextures, buffer(d.legacyTextures.data(), Bytes(d.legacyTextures)));
-    setBuffer(kSlotEnvironment, buffer(d.environments.data(), Bytes(d.environments)));
-    setBuffer(kSlotLights, buffer(d.lights.data(), Bytes(d.lights)));
-    setBuffer(kSlotLightAlias, buffer(d.lightAlias.data(), Bytes(d.lightAlias)));
-    setBuffer(kSlotPrimvarValues, buffer(d.primvarValues.data(), Bytes(d.primvarValues)));
-    setBuffer(kSlotPrimvarDirectory, buffer(d.primvars.data(), Bytes(d.primvars)));
-    if (!d.environmentTables || d.environmentTables != uploadedEnvironmentTables) {
+    add(kSlotInstances, d.instances);
+    add(kSlotPrimitiveMaterials, d.primitiveMaterials);
+    add(kSlotMaterials, d.materials);
+    add(kSlotLegacyTextures, d.legacyTextures);
+    add(kSlotEnvironment, d.environments);
+    add(kSlotLights, d.lights);
+    add(kSlotLightAlias, d.lightAlias);
+    add(kSlotPrimvarValues, d.primvarValues);
+    add(kSlotPrimvarDirectory, d.primvars);
+    const bool tables = !d.environmentTables || d.environmentTables != uploadedEnvironmentTables;
+    if (tables) {
         static const GpuSceneData::EnvironmentTables none;
-        auto const& tables = d.environmentTables ? *d.environmentTables : none;
-        setBuffer(kSlotEnvTexelPdf, buffer(tables.texelPdf.data(), Bytes(tables.texelPdf)));
-        setBuffer(kSlotEnvRowStart, buffer(tables.rowStart.data(), Bytes(tables.rowStart)));
-        setBuffer(kSlotEnvColumnStart, buffer(tables.columnStart.data(), Bytes(tables.columnStart)));
-        uploadedEnvironmentTables = d.environmentTables;
+        auto const& t = d.environmentTables ? *d.environmentTables : none;
+        add(kSlotEnvTexelPdf, t.texelPdf);
+        add(kSlotEnvRowStart, t.rowStart);
+        add(kSlotEnvColumnStart, t.columnStart);
     }
-    setBuffer(kSlotMdlTextures, buffer(d.mdlTextures.data(), Bytes(d.mdlTextures)));
-    setBuffer(kSlotMdlTiles, buffer(d.mdlTiles.data(), Bytes(d.mdlTiles)));
-    setBuffer(kSlotBsdfData, buffer(d.bsdfData.data(), Bytes(d.bsdfData)));
+    add(kSlotMdlTextures, d.mdlTextures);
+    add(kSlotMdlTiles, d.mdlTiles);
+    add(kSlotBsdfData, d.bsdfData);
+    // The new buffers against the budget, less the ones they replace.
+    uint64_t needed = 0, released = 0;
+    for (Upload const& upload : uploads) {
+        needed += BufferLength(upload.size);
+        if (buffers[upload.slot]) released += buffers[upload.slot].length;
+    }
+    metal::RequireBudget("the scene's buffers", needed, released, device.currentAllocatedSize, memoryBudget());
+    if (metal::TestAllocationFails(metal::Allocation::Scene))
+        throw metal::OutOfDeviceMemory(std::format("a buffer of {} bytes could not be allocated", needed));
+    for (Upload const& upload : uploads) setBuffer(upload.slot, buffer(upload.bytes, upload.size));
+    if (tables) uploadedEnvironmentTables = d.environmentTables;
     if (!buffers[kSlotFrame]) setBuffer(kSlotFrame, buffer(nullptr, sizeof(GpuFrame)));
     for (int slot : {kSlotPixels, kSlotRng, kSlotOutput, kSlotAccumulation})
         if (!buffers[slot]) setBuffer(slot, buffer(nullptr, 16));
@@ -1203,13 +1231,35 @@ void MetalDevice::Impl::uploadImages()
     }
 }
 
+// An acceleration structure, or OutOfDeviceMemory.
+static id<MTLAccelerationStructure> NewStructure(id<MTLDevice> device, NSUInteger size)
+{
+    id<MTLAccelerationStructure> structure =
+        metal::TestAllocationFails(metal::Allocation::Structure) ? nil : [device newAccelerationStructureWithSize:size];
+    if (!structure)
+        throw metal::OutOfDeviceMemory(std::format("an acceleration structure of {} bytes could not be allocated", size));
+    return structure;
+}
+
+// A private (GPU-only) buffer, such as a build's scratch, or OutOfDeviceMemory.
+static id<MTLBuffer> NewPrivateBuffer(id<MTLDevice> device, NSUInteger size)
+{
+    id<MTLBuffer> buffer = [device newBufferWithLength:size options:MTLResourceStorageModePrivate];
+    if (!buffer) throw metal::OutOfDeviceMemory(std::format("a buffer of {} bytes could not be allocated", size));
+    return buffer;
+}
+
+// `replaced`: the bytes of the structure this one replaces.
 static id<MTLAccelerationStructure> BuildStructure(id<MTLDevice> device, id<MTLCommandQueue> queue,
-                                                   MTLAccelerationStructureDescriptor* descriptor)
+                                                   MTLAccelerationStructureDescriptor* descriptor, uint64_t replaced)
 {
     MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:descriptor];
-    id<MTLAccelerationStructure> structure = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
-    id<MTLBuffer> scratch = [device newBufferWithLength:std::max<NSUInteger>(sizes.buildScratchBufferSize, 16)
-                                                options:MTLResourceStorageModePrivate];
+    const NSUInteger scratchSize = std::max<NSUInteger>(sizes.buildScratchBufferSize, 16);
+    metal::RequireBudget("the instance acceleration structure", sizes.accelerationStructureSize + scratchSize,
+                         replaced, device.currentAllocatedSize,
+                         metal::MemoryBudget(device.recommendedMaxWorkingSetSize));
+    id<MTLAccelerationStructure> structure = NewStructure(device, sizes.accelerationStructureSize);
+    id<MTLBuffer> scratch = NewPrivateBuffer(device, scratchSize);
     id<MTLCommandBuffer> commands = [queue commandBuffer];
     id<MTLAccelerationStructureCommandEncoder> encoder = [commands accelerationStructureCommandEncoder];
     [encoder buildAccelerationStructure:structure descriptor:descriptor scratchBuffer:scratch scratchBufferOffset:0];
@@ -1328,14 +1378,29 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
     // scratch allocation (scenes can hold thousands of small prototypes).
     std::vector<NSUInteger> scratchOffsets(descriptors.size());
     std::vector<NSUInteger> refitScratch(primitiveStructures.size(), 0); // per structure
+    std::vector<MTLAccelerationStructureSizes> structureSizes(descriptors.size());
     NSUInteger scratchSize = 0;
+    uint64_t structureBytes = 0;
     for (size_t i = 0; i < descriptors.size(); ++i) {
-        MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:descriptors[i]];
-        primitiveStructures[builtStructure[i]] = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+        structureSizes[i] = [device accelerationStructureSizesWithDescriptor:descriptors[i]];
+        structureBytes += structureSizes[i].accelerationStructureSize;
         scratchOffsets[i] = scratchSize;
-        scratchSize += (sizes.buildScratchBufferSize + 255) & ~NSUInteger(255);
-        refitScratch[builtStructure[i]] = sizes.refitScratchBufferSize;
+        scratchSize += (structureSizes[i].buildScratchBufferSize + 255) & ~NSUInteger(255);
+        refitScratch[builtStructure[i]] = structureSizes[i].refitScratchBufferSize;
     }
+    // The structures and their build scratch against the budget, less the
+    // previous structures this build replaces.
+    uint64_t previousBytes = 0, keptBytes = 0;
+    for (id<MTLAccelerationStructure> previous : previousLevel)
+        if (previous) previousBytes += previous.allocatedSize;
+    for (id<MTLAccelerationStructure> kept : primitiveStructures)
+        if (kept) keptBytes += kept.allocatedSize;
+    const uint64_t replaced = previousBytes > keptBytes ? previousBytes - keptBytes : 0;
+    if (!descriptors.empty())
+        metal::RequireBudget("the primitive acceleration structures", structureBytes + std::max<NSUInteger>(scratchSize, 256),
+                             replaced, device.currentAllocatedSize, memoryBudget());
+    for (size_t i = 0; i < descriptors.size(); ++i)
+        primitiveStructures[builtStructure[i]] = NewStructure(device, structureSizes[i].accelerationStructureSize);
     // The refits' scratch: one allocation, kept with the structures.
     NSUInteger refitScratchSize = 0;
     for (auto& [prototype, refit] : motion.refitOfPrototype) {
@@ -1343,8 +1408,7 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
         refitScratchSize += (refitScratch[refit.structure] + 255) & ~NSUInteger(255);
     }
     if (!descriptors.empty()) {
-        id<MTLBuffer> scratch = [device newBufferWithLength:std::max<NSUInteger>(scratchSize, 256)
-                                                    options:MTLResourceStorageModePrivate];
+        id<MTLBuffer> scratch = NewPrivateBuffer(device, std::max<NSUInteger>(scratchSize, 256));
         id<MTLCommandBuffer> commands = [queue commandBuffer];
         id<MTLAccelerationStructureCommandEncoder> encoder = [commands accelerationStructureCommandEncoder];
         for (size_t i = 0; i < descriptors.size(); ++i)
@@ -1390,10 +1454,10 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
         motion.top = descriptor;
         motion.topScratchOffset = refitScratchSize;
         const NSUInteger topScratch = std::max(sizes.refitScratchBufferSize, sizes.buildScratchBufferSize);
-        motion.scratch = [device newBufferWithLength:std::max<NSUInteger>(refitScratchSize + topScratch, 256)
-                                             options:MTLResourceStorageModePrivate];
+        motion.scratch = NewPrivateBuffer(device, std::max<NSUInteger>(refitScratchSize + topScratch, 256));
     }
-    instanceStructure = BuildStructure(device, queue, descriptor);
+    instanceStructure =
+        BuildStructure(device, queue, descriptor, instanceStructure ? instanceStructure.allocatedSize : 0);
     if (!instanceStructure) {
         if (error) *error = "instance acceleration structure build failed";
         return false;
@@ -2127,7 +2191,12 @@ bool MetalDevice::Impl::compileCallables(gpu::MdlShaderCode const& code, uint32_
     auto built = std::make_shared<CallablePipeline>();
     built->state = state;
     built->functions = table;
-    built->shaderTable = buffer(identifiers.data(), identifiers.size() * sizeof(IRShaderIdentifier));
+    try {
+        built->shaderTable = buffer(identifiers.data(), identifiers.size() * sizeof(IRShaderIdentifier));
+    } catch (metal::OutOfDeviceMemory const& failure) {
+        if (error) *error = failure.what();
+        return false;
+    }
     {
         std::lock_guard lock(pipelinesMutex);
         for (size_t p = 0; p < programs; ++p) binaryFunctions.emplace(pieces[1 + p].key, functions[p]);
@@ -2445,27 +2514,35 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     previous.reset();
     auto const t1 = Clock::now();
     for (auto const& warning : data->warnings) std::cerr << "PrismRT Metal: " << warning << '\n';
-    // The MDL link step patches materials and adds MDL textures and images,
-    // so it runs before the upload.
-    if (!buildPipeline(error)) return fail();
-    auto const t2 = Clock::now();
-    uploadBuffers(sameGeometry);
-    auto const t3 = Clock::now();
-    uploadImages();
-    for (size_t i = 0; i < images.size(); ++i)
-        if (!images[i]) {
-            // Out of memory, or a size Metal does not take: the CPU renders the scene.
-            if (error)
-                *error = std::format("texture {} ({}x{}) could not be created", i, data->images[i]->width(),
-                                     data->images[i]->height());
-            return fail();
-        }
-    auto const t4 = Clock::now();
-    if (!buildAccelerationStructures(sameGeometry, error)) return fail();
-    totalKeptStructures += keptStructures;
-    totalBuiltStructures += builtStructures;
-    auto const t5 = Clock::now();
-    writeHeap();
+    // An allocation that fails or does not fit the device's budget fails
+    // the scene with the reason (an out-of-device-memory error).
+    Clock::time_point t2, t3, t4, t5;
+    try {
+        // The MDL link step patches materials and adds MDL textures and images,
+        // so it runs before the upload.
+        if (!buildPipeline(error)) return fail();
+        t2 = Clock::now();
+        uploadBuffers(sameGeometry);
+        t3 = Clock::now();
+        uploadImages();
+        for (size_t i = 0; i < images.size(); ++i)
+            if (!images[i]) {
+                // Out of memory, or a size Metal does not take: the CPU renders the scene.
+                if (error)
+                    *error = std::format("texture {} ({}x{}) could not be created", i, data->images[i]->width(),
+                                         data->images[i]->height());
+                return fail();
+            }
+        t4 = Clock::now();
+        if (!buildAccelerationStructures(sameGeometry, error)) return fail();
+        totalKeptStructures += keptStructures;
+        totalBuiltStructures += builtStructures;
+        t5 = Clock::now();
+        writeHeap();
+    } catch (metal::OutOfDeviceMemory const& failure) {
+        if (error) *error = failure.what();
+        return fail();
+    }
     if (Verbose()) std::cerr << std::format("PrismRT Metal: scene data {:.3f} s, shaders {:.3f} s, buffers {:.3f} s, images {:.3f} s, acceleration structures {:.3f} s, heap {:.3f} s\n",
         std::chrono::duration<double>(t1 - start).count(), std::chrono::duration<double>(t2 - t1).count(),
         std::chrono::duration<double>(t3 - t2).count(), std::chrono::duration<double>(t4 - t3).count(),
@@ -2744,7 +2821,12 @@ bool MetalDevice::PrepareScene(SceneManager& scene, std::string* error)
 bool MetalDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer,
                              double time, std::string* error)
 {
-    return m_impl->setInstant(scene, layer, time, error);
+    try {
+        return m_impl->setInstant(scene, layer, time, error);
+    } catch (metal::OutOfDeviceMemory const& failure) {
+        if (error) *error = failure.what();
+        return false;
+    }
 }
 
 bool MetalDevice::PrepareLightAovs(std::string* error) { return m_impl->prepareLightAovs(error); }
@@ -2786,6 +2868,9 @@ bool MetalDevice::DenoiseAccumulation(ImageRequest const& request, std::vector<i
     // Under m_renderMutex (RenderImage): the accumulation stays in place.
     auto denoiser = m_impl->gpuDenoiser();
     if (!denoiser) return false;
+    // Out of device memory (its images), it throws metal::OutOfDeviceMemory:
+    // a std::runtime_error naming "out of device memory", on which a caller
+    // can denoise on the CPU instead.
     denoiser->DenoiseAccumulation(m_impl->buffers[kSlotAccumulation], samples, request.width, request.height,
                                   request.denoise, request.denoised);
     if (request.denoiser) *request.denoiser = denoiser->Name();

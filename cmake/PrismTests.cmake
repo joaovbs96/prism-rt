@@ -1059,6 +1059,15 @@ if(PRISM_ENABLE_METAL)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_kernel_failure.cmake)
     set_tests_properties(prism_cli_gpu_kernel_failure_metal PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    # Out of device memory (test hooks): a clean error, never a crash.
+    add_test(NAME prism_cli_metal_memory_exhaustion
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_metal_memory_exhaustion.exr
+            -DCACHE=${CMAKE_BINARY_DIR}/cli_metal_memory_exhaustion_cache
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_metal_memory_exhaustion.cmake)
+    set_tests_properties(prism_cli_metal_memory_exhaustion PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
     if(PRISM_METAL_SHADER_CONVERTER AND PRISM_METAL_SPIRV_CROSS)
         # Without the shader converter's library, the Metal device renders on its SPIRV-Cross path.
         add_test(NAME prism_cli_metal_without_converter

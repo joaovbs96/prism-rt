@@ -4,6 +4,7 @@
 #import <Metal/Metal.h>
 
 #include "metal_denoiser.h"
+#include "metal_memory.h"
 
 #include "device/gpu/gpu_device.h"
 
@@ -128,16 +129,28 @@ void MetalDenoiser::Impl::check(const char* what)
 
 id<MTLBuffer> MetalDenoiser::Impl::newBuffer(size_t bytes)
 {
-    id<MTLBuffer> buffer = [device newBufferWithLength:std::max<size_t>(bytes, 16)
-                                               options:MTLResourceStorageModeShared |
-                                                       MTLResourceHazardTrackingModeTracked];
-    if (!buffer) throw std::runtime_error(std::format("denoise: cannot allocate a Metal buffer of {} bytes", bytes));
+    id<MTLBuffer> buffer = metal::TestAllocationFails(metal::Allocation::Denoise)
+        ? nil
+        : [device newBufferWithLength:std::max<size_t>(bytes, 16)
+                              options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeTracked];
+    if (!buffer)
+        throw metal::OutOfDeviceMemory(std::format("denoise: a buffer of {} bytes could not be allocated", bytes));
     return buffer;
 }
 
 void MetalDenoiser::Impl::reserve(size_t pixels)
 {
     const size_t bytes = pixels * 3 * sizeof(float);
+    // The images against the device's budget, less the ones they replace.
+    uint64_t needed = 0, released = 0;
+    for (Image const& image : images)
+        if (!image.buffer || image.buffer.length < bytes) {
+            needed += std::max<size_t>(bytes, 16);
+            if (image.buffer) released += image.buffer.length;
+        }
+    if (needed)
+        metal::RequireBudget(std::format("the denoiser's images of {} pixels", pixels), needed, released,
+                             device.currentAllocatedSize, metal::MemoryBudget(device.recommendedMaxWorkingSetSize));
     for (Image& image : images) {
         if (image.buffer && image.buffer.length >= bytes) continue;
         // The filters may still reference the old buffer: they take the new
