@@ -46,6 +46,16 @@ python tools/run_ci_tests.py --build-dir build --tier full --jobs 1
 - Configure the build folder with the `ci-windows`, `ci-macos` or `ci-linux` preset: the script checks the options that change which tests exist (the Vulkan device, OIDN, the Python package, the Hydra delegate, no embedded build paths) and stops on a difference. `--allow-config-drift` runs anyway; CI never passes it.
 - It prints the number of tests and a SHA-256 of their sorted names. When the line matches a CI run's, the run had the same tests.
 - `--list-only` prints that line and runs nothing. The durations of the tests go to `ci-test-durations.json` in the build folder (`--durations` names another file).
+- `--retry-failed`, which CI passes and a local run does not by default, runs the failed tests once more (`ctest --rerun-failed`). A test that passes on that retry does not fail the run, but it is flaky: it is listed in `flaky.txt` in the build folder (`--flaky` names another file), and CI shows it as a warning and in the job summary. Fix a flaky test rather than leaving it to the retry.
+- Tests whose result depends on timing (a sleep standing in for synchronisation, a limit on elapsed time) are made deterministic, or run alone (`RUN_SERIAL`) when they measure time.
+
+A nightly run that looks for flaky tests would run each selected test up to three times and fail on the first failure, with the full tier's selection:
+
+```
+ctest --test-dir build -C RelWithDebInfo -j 1 --timeout 1800 --repeat until-fail:3 -LE "gpu|ci_duplicate" -E "_vulkan|_metal"
+```
+
+There is no scheduled workflow for it yet.
 
 ### Tests by area
 

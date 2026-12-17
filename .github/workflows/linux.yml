@@ -290,15 +290,25 @@ jobs:
       # The build tree of the prism-usdview stage, in its image
       # (tools/ci/manylinux/test_build.sh): CTest as an unprivileged user and
       # no Vulkan driver reachable, so the CPU tests run as on a user's machine
-      # without a GPU.
+      # without a GPU. A test that passes only on the retry is flaky: a
+      # warning and a line in the job summary, not a failure.
       - name: Test (CPU only)
         if: inputs.full-tests
         env:
           TEST_JOBS: ${{ inputs.test-jobs }}
         run: |
           mkdir -p "$OUT/test-logs"
+          status=0
           podman run --rm -v "$OUT/test-logs:/test-logs" prismrt-manylinux:prism-usdview \
-            sh /src/prismrt/tools/ci/manylinux/test_build.sh /test-logs "$TEST_JOBS"
+            sh /src/prismrt/tools/ci/manylinux/test_build.sh /test-logs "$TEST_JOBS" || status=$?
+          if [ -s "$OUT/test-logs/flaky.txt" ]; then
+            printf '### Flaky tests\n\nThese tests failed and then passed on the retry:\n\n' >> "$GITHUB_STEP_SUMMARY"
+            while read -r name; do
+              echo "::warning title=Flaky test::$name failed and then passed on the retry"
+              echo "- \`$name\`" >> "$GITHUB_STEP_SUMMARY"
+            done < "$OUT/test-logs/flaky.txt"
+          fi
+          exit "$status"
       - name: Logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

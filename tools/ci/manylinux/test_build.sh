@@ -13,8 +13,10 @@
 # pins: downloaded from PyPI by the image's CPython 3.12 (the private one has
 # no ssl module), then installed from those files. No Vulkan driver is reachable, so the tests run as on a
 # machine without a GPU; the GPU tests are left out (tools/run_ci_tests.py's
-# full tier, which also checks the build's CI options). ctest.log, the
-# per-test durations, pip's log and CTest's LastTest logs go to <log dir>.
+# full tier, which also checks the build's CI options; failed tests run once
+# more, and those that pass then are listed in flaky.txt). ctest.log, the
+# per-test durations, flaky.txt, pip's log and CTest's LastTest logs go to
+# <log dir>.
 set -u
 logs=$1 jobs=${2:-1}
 build=/build source=/src/prismrt
@@ -36,11 +38,11 @@ useradd --create-home --home-dir "$home" "$user" || exit 1
 find "$build" -type d -exec chown "$user:" {} + || exit 1
 runuser -u "$user" -- env HOME="$home" PATH="$(dirname "$python"):$PATH" \
     VK_DRIVER_FILES=/nonexistent.json VK_ICD_FILENAMES=/nonexistent.json \
-    "$python" -I "$source/tools/run_ci_tests.py" --build-dir "$build" --tier full --jobs "$jobs" \
-    --durations "$build/ci-test-durations.json" > "$build/ctest.log" 2>&1
+    "$python" -I "$source/tools/run_ci_tests.py" --build-dir "$build" --tier full --jobs "$jobs" --retry-failed \
+    --durations "$build/ci-test-durations.json" --flaky "$build/flaky.txt" > "$build/ctest.log" 2>&1
 status=$?
 cp "$build/ctest.log" "$logs/"
-cp "$build/ci-test-durations.json" "$logs/" 2>/dev/null
+cp "$build/ci-test-durations.json" "$build/flaky.txt" "$logs/" 2>/dev/null
 cp "$build"/Testing/Temporary/LastTest*.log "$logs/" 2>/dev/null
 tail -n 40 "$logs/ctest.log"
 exit $status

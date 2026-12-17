@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -97,6 +98,31 @@ times = run_ci_tests.durations(junit)
 check(times["prism_ok"] == {"seconds": 1.5, "status": "run"}, "a passed test's time and status")
 check(times["prism_bad"] == {"seconds": 0.25, "status": "fail"}, "a failed test's time and status")
 check(times["prism_old"]["status"] == "skipped", "a test without a status attribute takes it from its element")
+
+# The retry: a test that failed and then passed is flaky; one that failed
+# twice, or passed the first time, is not.
+first = {"a": {"status": "fail"}, "b": {"status": "fail"}, "c": {"status": "run"}}
+retry = {"a": {"status": "run"}, "b": {"status": "fail"}}
+check(run_ci_tests.retried_flaky(first, retry) == ["a"], "only a test that passes on the retry is flaky")
+check(run_ci_tests.retried_flaky(first, {}) == [], "no retry, no flaky test")
+
+# The flaky file and the job summary.
+with tempfile.TemporaryDirectory() as folder:
+    summary = Path(folder) / "summary.md"
+    saved = {name: os.environ.pop(name, None) for name in ("GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY")}
+    try:
+        os.environ["GITHUB_STEP_SUMMARY"] = str(summary)
+        flaky_file = Path(folder) / "out" / "flaky.txt"
+        run_ci_tests.report_flaky(["prism_b", "prism_a"], flaky_file)
+        check(flaky_file.read_text(encoding="utf-8") == "prism_b\nprism_a\n", "the flaky file lists the tests")
+        check("`prism_a`" in summary.read_text(encoding="utf-8"), "the job summary names the flaky tests")
+        run_ci_tests.report_flaky([], flaky_file)
+        check(flaky_file.read_text(encoding="utf-8") == "", "without flaky tests the file is empty")
+    finally:
+        for name, value in saved.items():
+            os.environ.pop(name, None)
+            if value is not None:
+                os.environ[name] = value
 
 # Without a build tree the script stops before running anything.
 with tempfile.TemporaryDirectory() as folder:

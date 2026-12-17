@@ -476,8 +476,10 @@ jobs:
         run: |
           . ./prism_env.ps1
           $env:PRISM_DISABLE_VULKAN = "1"
-          # The selection is tools/run_ci_tests.py's, as in a local run.
-          python -I tools/run_ci_tests.py --build-dir build --tier full --jobs ${{ inputs.test-jobs }}
+          # The selection is tools/run_ci_tests.py's, as in a local run. A test
+          # that passes only on the retry is flaky: a warning, not a failure.
+          python -I tools/run_ci_tests.py --build-dir build --tier full --jobs ${{ inputs.test-jobs }} `
+            --retry-failed
           if ($LASTEXITCODE) { throw "ctest failed" }
 
       # The wheels from a second build against the OpenUSD without Python

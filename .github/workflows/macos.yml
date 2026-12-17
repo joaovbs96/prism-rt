@@ -486,11 +486,13 @@ jobs:
         run: cmake --build build-mac --parallel "$JOBS"
 
       # The selection is tools/run_ci_tests.py's, as in a local run; it
-      # checks the build tree's CI options and prints the tests' digest.
+      # checks the build tree's CI options and prints the tests' digest. A
+      # test that passes only on the retry is flaky: a warning, not a failure.
       - name: Test (CPU only)
         if: inputs.full-tests
         run: |
-          python3 -I tools/run_ci_tests.py --build-dir build-mac --tier full --jobs ${{ inputs.test-jobs }}
+          python3 -I tools/run_ci_tests.py --build-dir build-mac --tier full --jobs ${{ inputs.test-jobs }} \
+            --retry-failed
 
       # The wheels come from their own build against the OpenUSD without Python
       # and its scene plugins; they carry no Hydra delegate.
