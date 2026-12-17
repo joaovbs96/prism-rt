@@ -335,7 +335,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
             --output "${_prism_color}/macbeth_cli_rec709.exr")
     add_test(NAME prism_color_host_srgb_hydra_render
         COMMAND prism_hydra_render "${_prism_macbeth}" /World/Camera "${_prism_color}/macbeth_host_srgb.png"
-            ${_prism_macbeth_args} --host-srgb)
+            ${_prism_macbeth_args} --host-srgb --default-dome false)
     add_test(NAME prism_color_output_working_render
         COMMAND prism_hydra_render "${_prism_macbeth}" /World/Camera "${_prism_color}/macbeth_working.exr"
             ${_prism_macbeth_args} --working-space acescg --output-space working)
@@ -378,7 +378,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
     # space, and the tagged colours and the sRGB texture still decode.
     add_test(NAME prism_hydra_color_pass_through_render
         COMMAND prism_hydra_render "${_prism_color_fixture}" /World/Camera "${_prism_color}/pass_through.exr"
-            128 64 4 --max-depth 1 --adaptive-threshold 0 --seed 0)
+            128 64 4 --max-depth 1 --adaptive-threshold 0 --seed 0 --default-dome false)
     set_tests_properties(prism_hydra_color_pass_through_render PROPERTIES
         ENVIRONMENT "${_prism_color_env};PRISM_COLOR_PASS_THROUGH=1"
         PASS_REGULAR_EXPRESSION "colour management is pass-through"
@@ -415,7 +415,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
     foreach(_fixture parity lights)
         add_test(NAME prism_color_legacy_hydra_${_fixture}_render
             COMMAND prism_hydra_render "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_fixture}.usda"
-                /World/Camera "${_prism_color}/legacy_hydra_${_fixture}.exr" 64 64 16 --working-space lin_rec709 ${_prism_fixed_sampling})
+                /World/Camera "${_prism_color}/legacy_hydra_${_fixture}.exr" 64 64 16 --working-space lin_rec709 ${_prism_fixed_sampling} --default-dome false)
         add_test(NAME prism_color_legacy_hydra_${_fixture}_test
             COMMAND prism_compare_images "${_prism_legacy}/hydra_${_fixture}.exr"
                 "${_prism_color}/legacy_hydra_${_fixture}.exr")

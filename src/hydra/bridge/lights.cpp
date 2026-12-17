@@ -199,17 +199,16 @@ bool _IsEngineLightPath(SdfPath const &path)
            scope.GetParentPath().GetName().rfind("_UsdImaging_", 0) == 0;
 }
 
-// usdview's default dome is on only when the user turned it on, so it is
-// applied unless the stage has lights of its own: UsdLux lights or domes, which
-// it would add to and double-light the scene. Emissive geometry does not drop
-// it (a few small emitters such as status LEDs do not light a scene). The CLI
-// adds its default dome without being asked, so it also drops it for emissive
-// geometry (scene commit).
+// usdview adds its default dome only when the user turned it on, and its task
+// controller does no check of the scene's lights, so a dome that is present is
+// applied whatever the stage holds: it adds to the stage's lights and domes.
+// The CLI adds its default dome without being asked, so it keeps it away from lit
+// scenes and emissive geometry (scene commit).
 void _ApplyDefaultDome(HdSceneIndexBaseRefPtr const &scene, Snapshot *snapshot)
 {
     SdfPath const path = std::move(snapshot->defaultDomePath);
     snapshot->defaultDomePath = SdfPath();
-    if (path.IsEmpty() || snapshot->domeCount != 0 || snapshot->stageLightCount != 0) return;
+    if (path.IsEmpty()) return;
     _SetDomeEnvironment(scene, path, scene->GetPrim(path), snapshot);
 }
 
@@ -342,9 +341,7 @@ void _AddLight(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
                HdSceneIndexPrim const &prim, Snapshot *snapshot)
 {
     if (_BackdropSkips(snapshot, path)) return;
-    const size_t before = snapshot->scene->lights.size();
     _AddAnalyticLight(scene, path, prim, snapshot);
-    if (!_IsEngineLightPath(path)) snapshot->stageLightCount += snapshot->scene->lights.size() - before;
 }
 
 } // namespace prism::hydra::bridge

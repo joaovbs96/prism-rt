@@ -99,8 +99,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     endforeach()
 
     # The default dome and emissive geometry. The host's dome light (usdview's,
-    # in prism_hydra_render) is applied whenever the stage has no lights of its
-    # own, whatever it emits: the user asked for it. The command line adds its
+    # in prism_hydra_render) is applied to every scene, whatever lights and
+    # emitters the stage has: the user asked for it. The command line adds its
     # dome unasked, so it skips it for a scene with emissive geometry and says
     # which materials emit. Each render writes its own image; the images are
     # compared below, not matched, because the two front ends differ here by
@@ -163,15 +163,26 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         "prism_dome_emitters_large_cli_on;prism_dome_emitters_large_cli_off"
         "${_prism_dome_emitters_dir}/large_cli_on.exr" "${_prism_dome_emitters_dir}/large_cli_off.exr" --exact)
 
-    # A stage with UsdLux lights ignores the dome in both front ends.
+    # A stage with UsdLux lights: the host's dome adds to them in Hydra (the
+    # image differs from the one without it); without the dome, Hydra and the
+    # command line match, and the command line leaves a lit stage alone with its
+    # dome on or off.
     set(_lit tests/hydra/fixtures/lights.usda)
     prism_add_dome_emitters_render(lit ${_lit} hydra hydra_on)
     prism_add_dome_emitters_render(lit ${_lit} hydra hydra_off --default-dome false)
     prism_add_dome_emitters_render(lit ${_lit} cli cli_on)
     prism_add_dome_emitters_render(lit ${_lit} cli cli_off --default-dome false)
-    prism_add_dome_emitters_check(lit_hydra_unchanged
-        "prism_dome_emitters_lit_hydra_on;prism_dome_emitters_lit_hydra_off"
-        "${_prism_dome_emitters_dir}/lit_hydra_on.exr" "${_prism_dome_emitters_dir}/lit_hydra_off.exr" --exact)
+    add_test(NAME prism_dome_emitters_lit_dome_applied
+        COMMAND ${CMAKE_COMMAND} -DCOMPARE=$<TARGET_FILE:prism_compare_images>
+            -DREFERENCE=${_prism_dome_emitters_dir}/lit_hydra_off.exr
+            -DACTUAL=${_prism_dome_emitters_dir}/lit_hydra_on.exr -DTOLERANCE=0.05
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/expect_compare_failure.cmake)
+    set_tests_properties(prism_dome_emitters_lit_dome_applied PROPERTIES
+        FIXTURES_REQUIRED "prism_dome_emitters_lit_hydra_on;prism_dome_emitters_lit_hydra_off")
+    prism_add_dome_emitters_check(lit_hydra_off_matches_cli
+        "prism_dome_emitters_lit_hydra_off;prism_dome_emitters_lit_cli_on"
+        "${_prism_dome_emitters_dir}/lit_cli_on.exr" "${_prism_dome_emitters_dir}/lit_hydra_off.exr"
+        --tolerance 0.01 --mean-tolerance 0.01)
     prism_add_dome_emitters_check(lit_cli_unchanged
         "prism_dome_emitters_lit_cli_on;prism_dome_emitters_lit_cli_off"
         "${_prism_dome_emitters_dir}/lit_cli_on.exr" "${_prism_dome_emitters_dir}/lit_cli_off.exr" --exact)

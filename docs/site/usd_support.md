@@ -67,8 +67,8 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 A scene with no lights, no dome light and no emissive geometry gets a default dome:
 
 - on the command line, in C++ and in Python, a dome with USD's default dome texture. `--default-dome false` (C++ `SceneOptions::defaultDome`, Python `default_dome=False`) leaves the scene black;
-- standalone tools (the command line, the SDK, Python and `prism_hydra_render`) add the default dome to unlit scenes; inside a host application, the host's default-light setting decides;
-- in usdview, usdview's own default dome light, which PrismRT's usdview plugin (`prismUsdview`) turns on. **Lights > Enable Default Dome Light** turns it off. PrismRT ignores this light in a scene that has lights or dome lights. Emissive geometry does not turn it off: you asked for the light, and a few small emissive parts do not light a scene.
+- standalone tools (the command line, the SDK and Python) add the default dome to unlit scenes; inside a host application (and in `prism_hydra_render`, which acts as one), the host's default-light setting decides, and the dome is applied to every scene;
+- in usdview, usdview's own default dome light, which PrismRT's usdview plugin (`prismUsdview`) turns on. **Lights > Enable Default Dome Light** turns it off. As with every Hydra renderer, the light is applied to every scene: it adds to the scene's lights and dome lights, and emissive geometry does not turn it off, because you asked for the light.
 
 The command line, the SDK and Python add their dome on their own, so they skip it when the scene has emissive geometry, and log a warning that names the emissive materials. Pass `--env`, `--env-color` or a dome light to light such a scene.
 
