@@ -35,7 +35,7 @@
 # ${CMAKE_BINARY_DIR}/parity/<name>/{cli,hydra}, which is returned in
 # prism_parity_<name>_dir.
 function(prism_add_parity_fixture)
-    cmake_parse_arguments(P "ADAPTIVE" "NAME;SCENE;CAMERA;WIDTH;HEIGHT;SPP;TOLERANCE;MEAN_TOLERANCE;CLI_DEVICE;HYDRA_DEVICE"
+    cmake_parse_arguments(P "ADAPTIVE;NO_DOME" "NAME;SCENE;CAMERA;WIDTH;HEIGHT;SPP;TOLERANCE;MEAN_TOLERANCE;CLI_DEVICE;HYDRA_DEVICE"
         "ARGS;CLI_ARGS;HYDRA_ARGS;ENV;PRODUCTS;LAYERS;EXACT_LAYERS;RELABEL_LAYERS" ${ARGN})
     if(NOT P_NAME OR NOT P_SCENE)
         message(FATAL_ERROR "prism_add_parity_fixture needs NAME and SCENE")
@@ -49,6 +49,12 @@ function(prism_add_parity_fixture)
     endforeach()
     if(NOT DEFINED P_MEAN_TOLERANCE)
         set(P_MEAN_TOLERANCE "${P_TOLERANCE}")
+    endif()
+    # NO_DOME: the scene has emissive geometry. The host's default dome in
+    # prism_hydra_render lights it anyway, and the command line's does not, so
+    # both front ends render without one.
+    if(P_NO_DOME)
+        list(APPEND P_ARGS --default-dome false)
     endif()
     set(_scene "${P_SCENE}")
     if(NOT IS_ABSOLUTE "${_scene}")

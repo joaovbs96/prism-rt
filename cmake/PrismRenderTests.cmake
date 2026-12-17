@@ -190,7 +190,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
     # Colours tagged lin_rec2020, lin_p3d65 and lin_ap0 (tests/hydra/fixtures/
     # standard_color_tags.usda): MaterialX and UsdPreviewSurface, both loaders,
     # each checked against published matrices, in linear Rec.709.
-    prism_add_parity_fixture(NAME standard_color_tags SCENE tests/hydra/fixtures/standard_color_tags.usda
+    prism_add_parity_fixture(NAME standard_color_tags SCENE tests/hydra/fixtures/standard_color_tags.usda NO_DOME
         WIDTH 160 HEIGHT 128 SPP 16 TOLERANCE 0.05 MEAN_TOLERANCE 0.005
         ARGS --max-depth 1 --working-space lin_rec709)
     foreach(_loader cli hydra)
@@ -437,17 +437,17 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME cutout_clear SCENE tests/hydra/fixtures/cutout_clear.usda)
     # Emissive analytic spheres sampled as lights (prism:paths:emissiveSphereNee on the
     # RenderSettings prim): both loaders build the same sphere records.
-    prism_add_parity_fixture(NAME emissive_spheres SCENE tests/hydra/fixtures/emissive_spheres_nee.usda
+    prism_add_parity_fixture(NAME emissive_spheres SCENE tests/hydra/fixtures/emissive_spheres_nee.usda NO_DOME
         WIDTH 64 HEIGHT 64 SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.01 ARGS --render-settings /Render/Settings)
     # One-sided emitters and a one-sided card under mirroring transforms (scale -1, a mirrored
     # point instance, leftHanded): a mirror keeps the front on the side the mesh's own winding
     # names, so both loaders render the picture of the same scene authored without a mirror.
     # The loaders sample the lights in another order: noise, not bias.
-    prism_add_parity_fixture(NAME mirrored_emitters SCENE tests/hydra/fixtures/mirrored_emitters.usda
+    prism_add_parity_fixture(NAME mirrored_emitters SCENE tests/hydra/fixtures/mirrored_emitters.usda NO_DOME
         WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.2 MEAN_TOLERANCE 0.03)
     # Rotated, non-uniformly scaled and mirrored point instances of an emitter and a one-sided card:
     # a placed hit shades as the same mesh flattened into world space, in both loaders.
-    prism_add_parity_fixture(NAME mirrored_placements SCENE tests/hydra/fixtures/mirrored_placements.usda
+    prism_add_parity_fixture(NAME mirrored_placements SCENE tests/hydra/fixtures/mirrored_placements.usda NO_DOME
         WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.2 MEAN_TOLERANCE 0.03
         ARGS --render-settings /Render/Settings)
     add_test(NAME prism_mirrored_emitters_reference_render
@@ -649,7 +649,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # thin-walled floor that does not emit: the floor's triangles must not
     # count against the (lowered) budget of emitters of varying emission, or
     # the CLI leaves the emitter out of its light table.
-    prism_add_parity_fixture(NAME mtlx_emission SCENE tests/hydra/fixtures/mtlx_emission.usda
+    prism_add_parity_fixture(NAME mtlx_emission SCENE tests/hydra/fixtures/mtlx_emission.usda NO_DOME
         ENV PRISM_MAX_VARYING_EMITTER_TRIANGLES=100)
     # A .mtlx document with colorspace="lin_rec709" referenced into a stage:
     # both loaders read its untagged colours as lin_rec709
@@ -660,7 +660,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # tolerance allows for float noise); see docs/materialx_compatibility_details.md.
     prism_add_parity_fixture(NAME mtlx_document_colorspace SCENE tests/hydra/fixtures/mtlx_document_colorspace.usda)
     # splittb splits on v (the repair splittb-axis): both loaders render the same split.
-    prism_add_parity_fixture(NAME mtlx_splittb SCENE tests/hydra/fixtures/mtlx_splittb.usda)
+    prism_add_parity_fixture(NAME mtlx_splittb SCENE tests/hydra/fixtures/mtlx_splittb.usda NO_DOME)
     # libbsdf's Oren-Nayar returned NaN where the view ray runs along the
     # normal (one camera sample at this size, spp and seed): Hydra rejects a
     # non-finite colour AOV, prism_compare_images a non-finite pixel.
@@ -778,7 +778,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # 0.016 normalized RMSE at 64 samples, 0.081 and 0.099 between two seeds)
     # and the mean agrees, as for the lights fixture.
     foreach(_motion light emitter)
-        prism_add_parity_fixture(NAME motion_${_motion} SCENE tests/hydra/fixtures/motion_${_motion}.usda
+        prism_add_parity_fixture(NAME motion_${_motion} SCENE tests/hydra/fixtures/motion_${_motion}.usda NO_DOME
             SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.01 ARGS --time 1)
     endforeach()
     # Motion blur off renders the frame time's instant bit for bit, whichever
@@ -1189,7 +1189,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         string(REPLACE ":" ";" _parts "${_entry}")
         list(GET _parts 0 _feature)
         list(GET _parts 1 _scene)
-        prism_add_parity_fixture(NAME ${_scene} SCENE tests/hydra/fixtures/${_scene}.usda)
+        set(_dome)
+        if(_scene STREQUAL "textured_emitter")
+            set(_dome NO_DOME)
+        endif()
+        prism_add_parity_fixture(NAME ${_scene} SCENE tests/hydra/fixtures/${_scene}.usda ${_dome})
         if(TARGET prism_scene_features_test)
             foreach(_frontend cli hydra)
                 add_test(NAME prism_scene_features_${_feature}_${_frontend}
@@ -1255,7 +1259,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         endif()
         foreach(_hardware 0 1)
             prism_add_parity_fixture(NAME mirrored_placements_hardware${_hardware}_vulkan
-                SCENE tests/hydra/fixtures/mirrored_placements.usda CLI_DEVICE vulkan
+                SCENE tests/hydra/fixtures/mirrored_placements.usda CLI_DEVICE vulkan NO_DOME
                 WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.2 MEAN_TOLERANCE 0.03
                 ARGS --render-settings /Render/Settings ENV PRISM_VULKAN_HARDWARE_CULLING=${_hardware})
         endforeach()
@@ -1876,7 +1880,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         set_tests_properties(prism_implicit_cube_${_loader}_matches_reference PROPERTIES
             FIXTURES_REQUIRED "prism_parity_implicit_cube;prism_implicit_cube_reference")
     endforeach()
-    prism_add_parity_fixture(NAME emissive SCENE tests/hydra/fixtures/emissive.usda)
+    prism_add_parity_fixture(NAME emissive SCENE tests/hydra/fixtures/emissive.usda NO_DOME)
     # The CLI's --env FILE lights like an untransformed USD dome of FILE at
     # intensity 1 (no extra factor of two): --env, which replaces the scene's
     # dome, against Hydra's dome and against the CLI's own dome.
@@ -1958,7 +1962,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # on translated, uniformly scaled spheres with Hydra's sphere batching.
     # On Vulkan by both material layouts too (the megakernel and callable
     # programs), and on Metal, each against the CPU's.
-    set(_prism_object_space_args --max-depth 1 --working-space lin_rec709)
+    set(_prism_object_space_args --max-depth 1 --working-space lin_rec709 --default-dome false)
     prism_add_parity_fixture(NAME object_space SCENE tests/hydra/fixtures/object_space.usda
         WIDTH 192 HEIGHT 224 SPP 16 ARGS ${_prism_object_space_args})
     prism_add_parity_fixture(NAME object_space_motion SCENE tests/hydra/fixtures/object_space_motion.usda
