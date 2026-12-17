@@ -463,6 +463,8 @@ endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismCore.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismModules.cmake")
+# Render test cases several to a process (prism_add_render_case).
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismRenderBatches.cmake")
 
 if(PRISM_BUILD_HYDRA)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismParity.cmake")
@@ -629,7 +631,7 @@ if(Python3_EXECUTABLE AND (MSVC OR UNIX))
         endif()
     endif()
     set(_prism_path_binaries "")
-    foreach(_target prism prism_usd PrismRT hdPrism prism_hydra_render _prism _prism_usd)
+    foreach(_target prism prism_usd PrismRT hdPrism prism_hydra_render prism_cli_batch _prism _prism_usd)
         if(TARGET ${_target})
             list(APPEND _prism_path_binaries $<TARGET_FILE:${_target}>)
         endif()
@@ -647,6 +649,11 @@ if(Python3_EXECUTABLE AND (MSVC OR UNIX))
     add_test(NAME prism_check_build_paths_test
         COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/check_build_paths_test.py")
 endif()
+
+# The render cases, as batches or tests of their own; after the last add_test that
+# requires their fixtures, before the caches and labels are assigned.
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismTestLists.cmake")
+prism_add_render_batches()
 
 # After the last add_test of this directory.
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismTestCache.cmake")

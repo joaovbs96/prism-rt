@@ -13,7 +13,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
     prism_enable_long_paths(prism_hydra_render)
     target_include_directories(prism_hydra_render PRIVATE ${PXR_INCLUDE_DIRS})
     target_link_libraries(prism_hydra_render PRIVATE
-        PrismRT::core usdImagingGL hd ${PXR_LIBRARIES} OpenImageIO::OpenImageIO)
+        PrismRT::core usdImagingGL hd ${PXR_LIBRARIES} OpenImageIO::OpenImageIO prism_render_case_batch)
     set_target_properties(prism_hydra_render PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
     # The prim ids of native instances of distinct prototypes are the same in

@@ -16,9 +16,15 @@ given; CI never passes it.
 
 The script prints the number of selected tests and the SHA-256 of their
 sorted names (one per line, each ending in a newline, UTF-8), so two runs can
-be compared by one line. After the run, the per-test durations and results
-go to a JSON file (--durations; default ci-test-durations.json in the build
-tree). The exit status is CTest's (or 2 for a usage or configuration error;
+be compared by one line. A second line does the same for the cases: the
+selected tests with each render batch test (cmake/PrismRenderBatches.cmake)
+replaced by the cases of its manifest. The case digest of a build with
+PRISM_TEST_BATCH=ON equals the test digest of one with it OFF: every case
+still runs. PRISM_TEST_CASES (which selects some cases of every batch) must
+not be set: the script refuses to run with it.
+
+After the run, the per-test durations and results go to a JSON file
+(--durations; default ci-test-durations.json in the build tree). The exit status is CTest's (or 2 for a usage or configuration error;
 3 for a smoke run at --jobs 1 whose durations exceed its budget; at more
 jobs the total is printed only).
 
@@ -27,7 +33,9 @@ are run once more (ctest --rerun-failed). A test that passes on that retry
 does not fail the run, but it is flaky: its name goes to the flaky file
 (--flaky; default flaky.txt in the build tree), and it is printed as a
 warning, as a GitHub annotation and in the job summary when the script runs
-in GitHub Actions. The exit status is then the retry's.
+in GitHub Actions. The exit status is then the retry's. A render batch that
+failed is retried whole, with the checks of its cases. The failed cases of
+pytest tests and of render batches are printed from their JUnit files.
 
 The environment the tests need (PATH, PYTHONPATH, PRISM_DISABLE_VULKAN, ...)
 is the caller's: the workflows set it as before.
@@ -81,6 +89,9 @@ REQUIRED_COMMON: dict[str, str] = {
     # (cmake/PrismScenePluginTests.cmake).
     "PRISM_SCENE_PLUGIN_TESTS_PBRT": "ON",
     "PRISM_SCENE_PLUGIN_TESTS_MITSUBA": "ON",
+    # CPU render cases run in batch tests (the default): the tests CTest
+    # lists, so the test digest, depend on it.
+    "PRISM_TEST_BATCH": "ON",
 }
 REQUIRED_PLATFORM: dict[str, dict[str, str]] = {
     "windows": {"PRISM_PYTHON_WHEEL_SPLIT": "ON"},
@@ -181,6 +192,29 @@ def test_names(show_only_json: str) -> list[str]:
     return [test["name"] for test in json.loads(show_only_json).get("tests", [])]
 
 
+def manifest_path(test: dict) -> Path | None:
+    """The case manifest a render batch test runs (--manifest FILE), else None."""
+    command = test.get("command") or []
+    for i, argument in enumerate(command[:-1]):
+        if argument == "--manifest":
+            return Path(command[i + 1])
+    return None
+
+
+def case_names(show_only_json: str) -> list[str]:
+    """The cases of `ctest --show-only=json-v1`: each test's name, but for a
+    render batch test the names of the cases its manifest lists."""
+    names: list[str] = []
+    for test in json.loads(show_only_json).get("tests", []):
+        manifest = manifest_path(test)
+        if manifest is None:
+            names.append(test["name"])
+            continue
+        cases = json.loads(manifest.read_text(encoding="utf-8")).get("cases", [])
+        names.extend(case["name"] for case in cases)
+    return names
+
+
 def durations(junit_xml: str) -> dict[str, dict[str, object]]:
     """Per-test time (seconds) and status from CTest's JUnit report."""
     result: dict[str, dict[str, object]] = {}
@@ -217,31 +251,36 @@ def report_flaky(flaky: list[str], path: Path) -> None:
                          "".join(f"- `{name}`\n" for name in flaky) + "\n")
 
 
-def failed_cases(junit_dir: Path, tests: list[str], since: float) -> dict[str, list[str]]:
-    """The failed cases of the given pytest tests, from the JUnit files their
-    pytest wrote in this run (<junit dir>/<test>.xml, cmake/PrismPython.cmake)."""
+def failed_cases(junit_dirs: Path | list[Path], tests: list[str], since: float) -> dict[str, list[str]]:
+    """The failed cases of the given tests, from the JUnit files written in
+    this run (<junit dir>/<test>.xml): by pytest (python_tests/junit,
+    cmake/PrismPython.cmake) and by render batches (render_tests/junit,
+    cmake/PrismRenderBatches.cmake; a case that never finished is an error)."""
+    folders = [junit_dirs] if isinstance(junit_dirs, Path) else list(junit_dirs)
     result: dict[str, list[str]] = {}
     for name in tests:
-        path = junit_dir / f"{name}.xml"
-        if not path.is_file() or path.stat().st_mtime < since:
-            continue
-        cases = [f"{case.get('classname', '')}::{case.get('name', '')}"
-                 for case in ElementTree.parse(path).iter("testcase")
-                 if case.find("failure") is not None or case.find("error") is not None]
-        if cases:
-            result[name] = cases
+        for folder in folders:
+            path = folder / f"{name}.xml"
+            if not path.is_file() or path.stat().st_mtime < since:
+                continue
+            cases = [f"{case.get('classname')}::{case.get('name', '')}" if case.get("classname")
+                     else case.get("name", "")
+                     for case in ElementTree.parse(path).iter("testcase")
+                     if case.find("failure") is not None or case.find("error") is not None]
+            if cases:
+                result[name] = cases
     return result
 
 
 def report_failed_cases(cases: dict[str, list[str]]) -> None:
-    """Prints the failed pytest cases per test, in GitHub Actions also in the job summary."""
+    """Prints the failed cases per test, in GitHub Actions also in the job summary."""
     if not cases:
         return
     lines = [f"- `{test}`: `{case}`" for test, names in cases.items() for case in names]
-    print("failed Python cases:\n" + "\n".join(lines), flush=True)
+    print("failed cases:\n" + "\n".join(lines), flush=True)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a", encoding="utf-8") as stream:
-            stream.write("### Failed Python cases\n\n" + "\n".join(lines) + "\n\n")
+            stream.write("### Failed cases\n\n" + "\n".join(lines) + "\n\n")
 
 
 def ctest_base(ctest: str, build_dir: Path, config: str | None) -> list[str]:
@@ -290,6 +329,11 @@ def main(argv: list[str] | None = None) -> int:
             print("Configure with the ci-* preset, or pass --allow-config-drift to run anyway.", file=sys.stderr)
             return 2
 
+    if os.environ.get("PRISM_TEST_CASES"):
+        print("error: PRISM_TEST_CASES is set: the render batches would run only some of their cases "
+              "(unset it; it is for running single cases by hand)", file=sys.stderr)
+        return 2
+
     ctest = shutil.which("ctest")
     if not ctest:
         print("error: ctest is not on the PATH", file=sys.stderr)
@@ -305,6 +349,13 @@ def main(argv: list[str] | None = None) -> int:
     names = test_names(listed.stdout)
     count, digest = names_digest(names)
     print(f"ci tests: tier {args.tier}, {count} tests, sha256 {digest}", flush=True)
+    try:
+        case_count, case_digest = names_digest(case_names(listed.stdout))
+    except (OSError, ValueError) as error:
+        print(f"error: cannot read a render batch manifest ({error}); build or reconfigure the tree",
+              file=sys.stderr)
+        return 2
+    print(f"ci tests: tier {args.tier}, {case_count} cases, sha256 {case_digest}", flush=True)
     if args.list_only:
         return 0
 
@@ -328,6 +379,8 @@ def main(argv: list[str] | None = None) -> int:
             "platform": args.platform,
             "count": count,
             "sha256": digest,
+            "cases": case_count,
+            "cases_sha256": case_digest,
             "jobs": args.jobs,
             "tests": tests,
         }
@@ -344,7 +397,8 @@ def main(argv: list[str] | None = None) -> int:
             report_flaky(flaky, flaky_path)
         still_failing = [name for name, result in tests.items()
                          if result.get("status") == "fail" and result.get("retry", {}).get("status") != "run"]
-        cases = failed_cases(build_dir / "python_tests" / "junit", still_failing, started)
+        cases = failed_cases([build_dir / "python_tests" / "junit", build_dir / "render_tests" / "junit"],
+                             still_failing, started)
         report["failed_cases"] = cases
         report_failed_cases(cases)
         if args.tier == "smoke":

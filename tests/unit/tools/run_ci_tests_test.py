@@ -7,8 +7,10 @@ parsing, and tools/check_test_isolation.py's rules, without CTest or a build
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -74,6 +76,33 @@ listing = json.dumps({"kind": "ctestInfo", "version": {"major": 1, "minor": 0},
                       "tests": [{"name": "prism_b"}, {"name": "prism_a", "properties": []}]})
 check(run_ci_tests.test_names(listing) == ["prism_b", "prism_a"], "the names come from the listing's tests")
 check(run_ci_tests.test_names(json.dumps({"kind": "ctestInfo"})) == [], "a listing without tests has none")
+
+# The cases: a render batch test stands for the cases of its manifest, so the
+# case digest of a batched build equals the test digest of an unbatched one.
+with tempfile.TemporaryDirectory() as folder:
+    manifest = Path(folder) / "prism_batch_cli_parity_1.json"
+    manifest.write_text(json.dumps({"batch": "prism_batch_cli_parity_1", "tool": "cli", "cases": [
+        {"name": "prism_parity_a_cli", "args": []}, {"name": "prism_parity_b_cli", "args": []}]}), encoding="utf-8")
+    batched = json.dumps({"tests": [
+        {"name": "prism_parity_a_match", "command": ["compare"]},
+        {"name": "prism_batch_cli_parity_1", "command": ["prism_cli_batch", "--manifest", str(manifest)]}]})
+    unbatched = json.dumps({"tests": [{"name": name} for name in
+                                      ("prism_parity_b_cli", "prism_parity_a_match", "prism_parity_a_cli")]})
+    check(run_ci_tests.names_digest(run_ci_tests.case_names(batched)) ==
+          run_ci_tests.names_digest(run_ci_tests.test_names(unbatched)),
+          "the cases of a batched listing are the tests of an unbatched one")
+    check(run_ci_tests.test_names(batched) == ["prism_parity_a_match", "prism_batch_cli_parity_1"],
+          "the test names keep the batch")
+    manifest.unlink()
+    try:
+        run_ci_tests.case_names(batched)
+        check(False, "a missing manifest is an error")
+    except OSError:
+        pass
+check("PRISM_TEST_BATCH" in run_ci_tests.REQUIRED_COMMON, "CI's configuration batches the render cases")
+cache = ci_cache("windows")
+cache["PRISM_TEST_BATCH"] = "OFF"
+check(len(run_ci_tests.config_drift(cache, "windows")) == 1, "a build that does not batch the render cases is refused")
 
 # CMakeCache.txt: comments skipped, the type dropped, values kept as written.
 with tempfile.TemporaryDirectory() as folder:
@@ -184,6 +213,24 @@ check(isolated(fake("a", ENVIRONMENT=[f"PRISM_CACHE_DIR={shared}"]), fake("b", E
       "the shared test cache is exempt")
 check(isolated(fake("a", ["--output", "/elsewhere/x.exr"]), fake("b", ["--output", "/elsewhere/x.exr"])) == [],
       "paths outside the build tree are not checked")
+hydra = os.path.join(BUILD, "hydra.exr")
+check(len(isolated({"name": "a", "command": ["prism_hydra_render.exe", "s.usda", "/Camera", hydra, "64"]},
+                   fake("b", ["--output", hydra]))) == 1,
+      "prism_hydra_render's positional output is seen")
+products = os.path.join(BUILD, "products")
+check(len(isolated({"name": "a", "command": ["prism_hydra_render", "s.usda", "--render-settings", "default", products]},
+                   fake("b", ["--output-dir", products]))) == 1,
+      "prism_hydra_render's product folder is seen")
+check(isolation.hydra_render_output(["--check-transparent-alpha", hydra]) is None, "a check writes nothing")
+with tempfile.TemporaryDirectory() as folder:
+    manifest = Path(folder) / "batch.json"
+    manifest.write_text(json.dumps({"tool": "hydra", "cases": [
+        {"name": "case_a", "args": ["s.usda", "/Camera", hydra]}, {"name": "case_b", "args": ["--output", out]}]}),
+        encoding="utf-8")
+    batch = {"name": "batch", "command": ["prism_hydra_render", "--batch", "--manifest", str(manifest)]}
+    check(isolation.written_paths(batch, BUILD) == {isolation.normalized(hydra), isolation.normalized(out)},
+          "a render batch writes what its cases write")
+    check(len(isolated(batch, fake("b", ["--output", hydra]))) == 1, "a batch's case conflicts with another test")
 
 # The failed cases of a pytest test, from the JUnit file its pytest wrote in this run.
 with tempfile.TemporaryDirectory() as folder:
@@ -198,12 +245,36 @@ with tempfile.TemporaryDirectory() as folder:
     check(run_ci_tests.failed_cases(Path(folder), ["prism_python_parity"], 4e9) == {},
           "a JUnit file older than the run is ignored")
 
+# The failed cases of a render batch (no class name; a case that never finished is an error).
+with tempfile.TemporaryDirectory() as python_folder, tempfile.TemporaryDirectory() as render_folder:
+    Path(render_folder, "prism_batch_cli_parity_1.xml").write_text(
+        '<testsuites><testsuite><testcase name="prism_parity_a_cli"/>'
+        '<testcase name="prism_parity_b_cli"><failure message="exit status 1"/></testcase>'
+        '<testcase name="prism_parity_c_cli"><error message="did not finish"/></testcase>'
+        '</testsuite></testsuites>', encoding="utf-8")
+    cases = run_ci_tests.failed_cases([Path(python_folder), Path(render_folder)],
+                                      ["prism_batch_cli_parity_1", "prism_python_api"], 0.0)
+    check(cases == {"prism_batch_cli_parity_1": ["prism_parity_b_cli", "prism_parity_c_cli"]},
+          f"failed render cases: {cases}")
+
 # Without a build tree the script stops before running anything.
 with tempfile.TemporaryDirectory() as folder:
     check(run_ci_tests.main(["--build-dir", folder, "--list-only"]) == 2, "a folder without a cache is an error")
     Path(folder, "CMakeCache.txt").write_text("PRISM_ENABLE_VULKAN:BOOL=OFF\n", encoding="utf-8")
     check(run_ci_tests.main(["--build-dir", folder, "--list-only", "--platform", "linux"]) == 2,
           "a build not configured as CI's is refused")
+    # A selection of cases never reaches a CI run.
+    saved = os.environ.get("PRISM_TEST_CASES")
+    try:
+        os.environ["PRISM_TEST_CASES"] = "^prism_parity_a_cli$"
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            status = run_ci_tests.main(["--build-dir", folder, "--list-only", "--allow-config-drift"])
+        check(status == 2 and "PRISM_TEST_CASES" in errors.getvalue(), "PRISM_TEST_CASES is refused")
+    finally:
+        os.environ.pop("PRISM_TEST_CASES", None)
+        if saved is not None:
+            os.environ["PRISM_TEST_CASES"] = saved
 
 if failures:
     print(f"{failures} check(s) failed")

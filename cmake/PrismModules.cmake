@@ -114,9 +114,13 @@ add_library(prism_frontend INTERFACE)
 target_link_libraries(prism_frontend INTERFACE prism_gltf prism_obj prism prism_io prism_usd)
 add_library(PrismRT::core ALIAS prism_frontend)
 
-add_executable(PrismRT src/cli/main.cpp src/cli/standalone_cli.cpp src/cli/cli_options.cpp src/cli/progress_printer.cpp
+# The CLI but its main, compiled once: PrismRT and the test runner
+# prism_cli_batch (cmake/PrismRenderBatches.cmake) link the same objects.
+add_library(prism_cli_objects OBJECT src/cli/standalone_cli.cpp src/cli/cli_options.cpp src/cli/progress_printer.cpp
     src/cli/clear_cache.cpp src/cli/cache_commands.cpp src/cli/startup_banner.cpp)
-target_link_libraries(PrismRT PRIVATE prism_gltf prism_obj prism prism_io prism_usd)
+target_link_libraries(prism_cli_objects PUBLIC prism_gltf prism_obj prism prism_io prism_usd)
+add_executable(PrismRT src/cli/main.cpp)
+target_link_libraries(PrismRT PRIVATE prism_cli_objects prism_gltf prism_obj prism prism_io prism_usd)
 # longPathAware manifest (docs/deployment.md, "Path length").
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismLongPaths.cmake")
 prism_enable_long_paths(PrismRT)

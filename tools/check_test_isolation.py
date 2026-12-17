@@ -13,11 +13,13 @@ that name outputs, work folders or caches (-DOUTPUT=, -DOUT=, -DDIR=,
 RESOURCE_LOCK, which keeps CTest from running them together, or be
 ordered: one requires a fixture the other sets up, or depends on it (a
 folder cleared before the render that fills it). Otherwise the path is
-reported and the exit status is 1.
+reported and the exit status is 1. prism_hydra_render's positional output
+is read too, and a render batch test (cmake/PrismRenderBatches.cmake) writes
+what the cases of its manifest write.
 
 The build tree's shared test cache (test-cache) is exempt: the cache is
 made for concurrent processes, and no test removes it. Paths a test passes
-in other ways (positional arguments, paths inside scripts) are not seen.
+in other ways (other positional arguments, paths inside scripts) are not seen.
 """
 
 from __future__ import annotations
@@ -47,12 +49,47 @@ def properties(test: dict) -> dict[str, object]:
     return {entry["name"]: entry["value"] for entry in test.get("properties", [])}
 
 
+def hydra_render_output(arguments: list[str]) -> str | None:
+    """prism_hydra_render's positional output: `scene camera output ...` or
+    `scene --render-settings path|default folder ...`."""
+    if len(arguments) >= 4 and arguments[1] == "--render-settings":
+        return arguments[3]
+    if len(arguments) >= 3 and not arguments[0].startswith("--") and not arguments[1].startswith("--"):
+        return arguments[2]
+    return None
+
+
+def manifest_commands(command: list[str]) -> list[list[str]]:
+    """The commands of the cases a render batch test runs (--manifest FILE,
+    cmake/PrismRenderBatches.cmake), each as its tool's command line."""
+    for i, argument in enumerate(command[:-1]):
+        if argument == "--manifest":
+            manifest = json.loads(Path(command[i + 1]).read_text(encoding="utf-8"))
+            tool = "prism_hydra_render" if manifest.get("tool") == "hydra" else "PrismRT"
+            return [[tool, *case.get("args", [])] for case in manifest.get("cases", [])]
+    return []
+
+
 def written_paths(test: dict, build_dir: str) -> set[str]:
-    """The paths inside the build tree that `test` writes, normalized."""
+    """The paths inside the build tree that `test` writes, normalized. A
+    render batch writes what each of its cases writes."""
+    command = test.get("command") or []
+    paths = command_paths(command, test, build_dir)
+    for case_command in manifest_commands(command):
+        paths |= command_paths(case_command, {}, build_dir)
+    return paths
+
+
+def command_paths(command: list[str], test: dict, build_dir: str) -> set[str]:
+    """The paths inside the build tree that a command (with the test's
+    environment) writes, normalized."""
     root = normalized(build_dir)
     shared = normalized(os.path.join(build_dir, SHARED_CACHE))
-    command = test.get("command") or []
     found: list[str] = []
+    if command and Path(command[0]).stem == "prism_hydra_render":
+        output = hydra_render_output(command[1:])
+        if output:
+            found.append(output)
     for i, argument in enumerate(command[1:], 1):
         parameter = re.match(r"^-D(\w+)=(.+)$", argument)
         if parameter and parameter.group(1) in OUTPUT_PARAMETERS:

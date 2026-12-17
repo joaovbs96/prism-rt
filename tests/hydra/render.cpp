@@ -23,6 +23,7 @@
 #include "renderer/render_setting_table.h"
 #include "core/render_profile.h"
 #include <prism/renderer.h>
+#include "render_case_batch.h"
 #include <pxr/usd/usd/editContext.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/imaging/cameraUtil/framing.h>
@@ -346,38 +347,9 @@ void overrideAuthoredSettings(const UsdStageRefPtr& stage, SdfPath const& settin
 }
 }
 
-int main(int argc, char** argv) {
-    // Last of all at exit (an explicit exit point, not a static destructor):
-    // the background trims end and this process releases its cache locks.
-    struct ReleaseCaches {
-        ~ReleaseCaches()
-        {
-            prism::cache::StopBackgroundTrims();
-            prism::ReleaseCache();
-        }
-    } releaseCaches;
-    // At exit, after everything below that owns USD objects: see the header.
-    struct FinishLibraryTeardown {
-        ~FinishLibraryTeardown() { prism::finishLibraryTeardown(); }
-    } finishLibraryTeardown;
-    // At exit, after the engines: a GPU device still being destroyed on its
-    // own thread ends first.
-    struct FinishDeviceTeardowns {
-        ~FinishDeviceTeardowns() { prism::finishDeviceTeardowns(); }
-    } finishDeviceTeardowns;
-    // At exit, after the engines: a material pre-warm still loading MDL modules
-    // ends first (on macOS and Linux exit() tears the SDK down under it).
-    struct FinishPrewarms {
-        ~FinishPrewarms() { prism::materials::WaitForPrewarms(); }
-    } finishPrewarms;
-    // PRISM_RENDER_PROFILE: the render profile of every render, at exit.
-    struct PrintRenderProfile {
-        ~PrintRenderProfile()
-        {
-            const std::string report = prism::profiling::Report();
-            if (!report.empty()) std::cout << report << std::flush;
-        }
-    } printRenderProfile;
+// One render (or check) of the tool's command line; every object that owns USD
+// or renderer state is released on return.
+static int renderCase(int argc, char** argv) {
     try {
         if (argc == 3 && std::string(argv[1]) == "--check-transparent-alpha") {
             OIIO::ImageBuf saved(argv[2]);
@@ -1007,4 +979,43 @@ int main(int argc, char** argv) {
         std::cerr << "Hydra validation: " << e.what() << '\n';
         return 1;
     }
+}
+
+int main(int argc, char** argv) {
+    // Last of all at exit (an explicit exit point, not a static destructor):
+    // the background trims end and this process releases its cache locks.
+    struct ReleaseCaches {
+        ~ReleaseCaches()
+        {
+            prism::cache::StopBackgroundTrims();
+            prism::ReleaseCache();
+        }
+    } releaseCaches;
+    // At exit, after everything below that owns USD objects: see the header.
+    struct FinishLibraryTeardown {
+        ~FinishLibraryTeardown() { prism::finishLibraryTeardown(); }
+    } finishLibraryTeardown;
+    // At exit, after the engines: a GPU device still being destroyed on its
+    // own thread ends first.
+    struct FinishDeviceTeardowns {
+        ~FinishDeviceTeardowns() { prism::finishDeviceTeardowns(); }
+    } finishDeviceTeardowns;
+    // At exit, after the engines: a material pre-warm still loading MDL modules
+    // ends first (on macOS and Linux exit() tears the SDK down under it).
+    struct FinishPrewarms {
+        ~FinishPrewarms() { prism::materials::WaitForPrewarms(); }
+    } finishPrewarms;
+    // PRISM_RENDER_PROFILE: the render profile of every render, at exit.
+    struct PrintRenderProfile {
+        ~PrintRenderProfile()
+        {
+            const std::string report = prism::profiling::Report();
+            if (!report.empty()) std::cout << report << std::flush;
+        }
+    } printRenderProfile;
+    // prism_hydra_render --batch --manifest FILE [...]: several test cases in
+    // this process (tests/common/render_case_batch.h), each through renderCase.
+    if (argc >= 2 && std::string(argv[1]) == "--batch")
+        return prism::testing::RunRenderCaseBatch(argc - 1, argv + 1, "prism_hydra_render", renderCase);
+    return renderCase(argc, argv);
 }
