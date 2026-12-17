@@ -51,6 +51,7 @@ jobs:
       attestations: write
     with:
       full-tests: true
+      test-jobs: 1
 
   linux:
     needs: [paths]
@@ -62,6 +63,7 @@ jobs:
       attestations: write
     with:
       full-tests: true
+      test-jobs: 1
 
   macos:
     needs: [paths]
@@ -72,3 +74,4 @@ jobs:
       attestations: write
     with:
       full-tests: true
+      test-jobs: 1

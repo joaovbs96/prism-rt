@@ -35,6 +35,18 @@ ctest --test-dir build -C RelWithDebInfo -j 1
 
 Run one GPU test at a time. A test that renders must set `--adaptive-threshold 0`, the number of samples and the seed.
 
+### The tests CI runs
+
+CI runs its CPU tests through one script, and a local run of the same script picks the same tests:
+
+```
+python tools/run_ci_tests.py --build-dir build --tier full --jobs 1
+```
+
+- Configure the build folder with the `ci-windows`, `ci-macos` or `ci-linux` preset: the script checks the options that change which tests exist (the Vulkan device, OIDN, the Python package, the Hydra delegate, no embedded build paths) and stops on a difference. `--allow-config-drift` runs anyway; CI never passes it.
+- It prints the number of tests and a SHA-256 of their sorted names. When the line matches a CI run's, the run had the same tests.
+- `--list-only` prints that line and runs nothing. The durations of the tests go to `ci-test-durations.json` in the build folder (`--durations` names another file).
+
 ### Tests by area
 
 | Area | `-R` | What the tests check |
