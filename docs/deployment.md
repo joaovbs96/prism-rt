@@ -206,6 +206,6 @@ Build OpenColorIO as a static library with `YAML_CPP_STATIC_DEFINE`. `OCIO_ZLIB_
 
 ### MaterialX
 
-Tested with MaterialX 1.39.5. Versions 1.39.3 and 1.39.4 load with the two repairs for older versions. Configure fails below 1.39.3. Other versions print a warning at the first load: the repairs might not match. [Older MaterialX](materialx_compatibility.md#older-materialx-1393-and-1394) lists the differences. <!-- deps: historical -->
+Tested with MaterialX 1.39.5 and 1.39.6. Versions 1.39.3 and 1.39.4 load with the two repairs for older versions. Configure fails below 1.39.3. Other versions print a warning at the first load: the repairs might not match. [Older MaterialX](materialx_compatibility.md#older-materialx-1393-and-1394) lists the differences. <!-- deps: historical -->
 
 To test a version, build MaterialX with `MATERIALX_BUILD_GEN_MDL=ON`. Then configure PrismRT with `MaterialX_DIR`, `PRISM_MATERIALX_LIBRARY_PATH` and `PRISM_MATERIALX_MDL` set to that version. Build and run `prism_material_albedo_test`, `prism_dielectric_albedo_test` and `prism_eon_albedo_test`. Other targets link OpenUSD, which needs its own MaterialX version.

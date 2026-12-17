@@ -4,6 +4,13 @@ All notable changes to PrismRT. 1.0.0 is the first public release.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Changed
+
+- **OpenUSD 26.11.1 and MaterialX 1.39.6.** The packages and wheels are built with OpenUSD 26.11.1 and MaterialX 1.39.6; OpenUSD 26.08 and MaterialX 1.39.3 to 1.39.5 stay supported. Images of metallic materials differ by noise at a fixed sample count, because MaterialX 1.39.6 layers its MDL conductors instead of mixing them ([docs/materialx_compatibility.md](docs/materialx_compatibility.md#materialx-1396)).
+- **Unknown colour space names.** A MaterialX colour space that PrismRT cannot convert gives a warning and its values are read unconverted, with MaterialX 1.39.6 as with 1.39.5.
+
 ## 1.0.1 - 2026-12-??
 
 ### Fixed

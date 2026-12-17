@@ -71,7 +71,7 @@ Not the usdview in the PrismRT packages: they include no OpenUSD file format plu
 
 ## Why does usdview look wrong with an ACES 2.0 view?
 
-OpenUSD 26.08 cannot display OpenColorIO views that use lookup textures: the viewport is black on Windows and Linux, and darker on macOS. This affects every renderer in usdview and usdrecord. The images that PrismRT writes are correct.
+OpenUSD 26.08 and 26.11.1 cannot display OpenColorIO views that use lookup textures: the viewport is black on Windows and Linux, and darker on macOS. This affects every renderer in usdview and usdrecord. The images that PrismRT writes are correct.
 
 - Use the `Un-tone-mapped` view, the default of the launchers and of PrismRT's written images.
 - Or use the `sRGB` colour correction mode.
