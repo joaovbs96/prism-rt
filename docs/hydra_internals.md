@@ -33,7 +33,7 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 ### Stop, pause and delete
 
 - `Stop` waits for the render thread and stays stopped until `Restart`, which starts a new accumulation. `Pause` and `Resume` keep the accumulation.
-- `IsStopped` and `IsPaused` are not implemented and return false.
+- `IsPaused` and `IsStopped` follow the render thread: `IsPaused` is true while a pause is requested, `IsStopped` while the thread is not rendering.
 - You can delete the delegate at any time, also while it prepares. Work that cannot be interrupted finishes on its own threads and is discarded.
 - Several delegates can run in one process, each with its own colour working space.
 
@@ -65,7 +65,7 @@ Hydra's light data sources carry no colour-space metadata, and a Material prim t
 
 ### Tasks
 
-A host that creates the renderer from a scene index (`HdRendererPlugin::CreateRenderer`, as `UsdImagingGLEngine` does) gets PrismRT's own AOV input, pick and selection tasks in place of the task controller's `HdxAovInputTask`, `HdxPickFromRenderBufferTask` and `HdxColorizeSelectionTask`, while `prism:hydra:nativeTasks` is true (false by default; the usdview launchers set it). False runs the stock tasks; see [Hydra settings](hydra_settings.md#hydra-prismhydra). The render index then holds one task per swapped task that runs either side, so a cast of it to the stock task's class fails either way. A host that builds its own render index never has its tasks swapped.
+A host that creates the renderer from a scene index (`HdRendererPlugin::CreateRenderer`, as `UsdImagingGLEngine` does) gets PrismRT's own AOV input, pick and selection tasks in place of the task controller's `HdxAovInputTask`, `HdxPickFromRenderBufferTask` and `HdxColorizeSelectionTask`, when `prism:hydra:nativeTasks` is true as the tasks are created (false by default; the usdview launchers set it). False then leaves the stock tasks untouched, and turning it on later needs the renderer created again; see [Hydra settings](hydra_settings.md#hydra-prismhydra). With it true, the render index holds one task per swapped task that runs either side as the setting changes, so a cast of it to the stock task's class fails either way. A host that builds its own render index never has its tasks swapped.
 
 The render index holds an rprim for each mesh and sphere and an instancer for each instancer of the scene, without their data: PrismRT renders from the scene index, and these prims are there for Hydra's own tools. The stock pick task resolves the `primId` AOV with `HdRenderIndex::GetRprimPathFromPrimId`, and the stock selection tracker encodes the selection with the rprims' ids, so the `primId` AOV a host maps (`Map()`) holds the render index's prim ids. `instanceId` holds Hydra's instance index (the nested index into each prototype's instances, as the stock pick task decodes it) and `elementId` the authored face. On the scene-index path the transport filter gives the render index these prims with only their selection, instancing, prim origin and purpose data; their other edits never reach it. PrismRT's own tasks read the renderer's own prim ids, which number its published path table.
 

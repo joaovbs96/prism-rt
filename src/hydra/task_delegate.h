@@ -79,9 +79,13 @@ public:
     VtDictionary GetRenderStats() const override;
 
     bool IsPauseSupported() const override { return true; }
+    // The render thread's state: HdRenderDelegate's defaults say never paused
+    // and always stopped, so a host would see a running render as stopped.
+    bool IsPaused() const override;
     bool Pause() override;
     bool Resume() override;
     bool IsStopSupported() const override { return true; }
+    bool IsStopped() const override;
     bool Stop(bool blocking = true) override;
     bool Restart() override;
 

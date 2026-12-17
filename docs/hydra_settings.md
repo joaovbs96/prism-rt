@@ -158,7 +158,7 @@ These settings change the noise and speed, not the converged image, except `maxD
 
 | Setting | Default | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- |
-| `prism:device:type` | `auto` (`PRISM_DEVICE`) | `--device` | Scene | `auto`, `cpu`, `vulkan` or `metal`. See [Render devices](devices.md) |
+| `prism:device:type` | `auto` (`PRISM_DEVICE`) | `--device` | Scene | `auto`, `cpu`, `vulkan` or `metal`. The renderer does not read the host's `gpuEnabled` create argument, which concerns the host's own GPU use: this setting picks the device. See [Render devices](devices.md) |
 | `prism:device:cacheEnabled` | true (`PRISM_CACHE=off` sets false) | `--no-cache` | None | `false` turns the [caches](caches.md) off for the whole process |
 | `prism:device:cacheBudgetGB` | 0 (`PRISM_DISK_CACHE_GB`) | `--cache-budget-gb` | None | Size limit of the texture and material caches in GiB; 0 is automatic |
 | `prism:device:shaderCacheBudgetGB` | 0 (`PRISM_SHADER_CACHE_GB`) | `--shader-cache-budget-gb` | None | Size limit of the shader caches in GiB; 0 is automatic |
@@ -226,7 +226,7 @@ See [Colour management](color_management.md).
 | --- | --- | --- | --- | --- |
 | `prism:hydra:nativeTasks` | false (`PRISM_HYDRA_NATIVE_TASKS`; the usdview launchers set it to 1) | Hydra | None | True: PrismRT's own tasks show the image, pick and highlight the selection in place of the host's stock Hydra tasks (`HdxAovInputTask`, `HdxPickFromRenderBufferTask`, `HdxColorizeSelectionTask`). False: the host keeps its stock tasks |
 
-The setting applies to hosts that create the renderer from a scene index, such as usdview and other `UsdImagingGLEngine` applications; it takes effect at the next frame. A host that builds its own render index (`HdRenderIndex::New` with an `HdxTaskController`) always runs its stock tasks.
+The setting applies to hosts that create the renderer from a scene index, such as usdview and other `UsdImagingGLEngine` applications, and is read when the host creates its tasks: with it false then, the stock tasks are left as they are, and turning it on afterwards needs the renderer created again (switch renderers, or set `PRISM_HYDRA_NATIVE_TASKS` before starting the host). Tasks created with it true switch at the next frame when it changes. A host that builds its own render index (`HdRenderIndex::New` with an `HdxTaskController`) always runs its stock tasks.
 
 The default is false, so a host keeps its own tasks. The usdview launchers (`run_usdview` and the packages' `usdview`) set `PRISM_HYDRA_NATIVE_TASKS=1`, because the stock selection task cannot highlight single instances (below). A value the host sets takes precedence, then the variable (`1`, `true`, `on` or `yes` mean true; anything else, false), then the default. Set the variable to `0` before the launcher to run usdview with the stock tasks.
 

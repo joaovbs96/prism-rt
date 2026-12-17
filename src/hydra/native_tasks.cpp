@@ -41,11 +41,10 @@ PXR_NAMESPACE_OPEN_SCOPE
 namespace {
 
 // One render-index task that runs either Prism's replacement or the host's
-// stock task (prism:hydra:nativeTasks, docs/hydra_settings.md). Both are synced
-// with every change, so either can take over at the next Prepare with
-// current parameters; only the active one prepares and executes. Hosts
-// usually create their tasks before they set any render setting, so the
-// choice cannot be made when the task is created. An HdxTask, so that
+// stock task (prism:hydra:nativeTasks, docs/hydra_settings.md), made only when
+// the setting is on as the task is created. Both are synced with every
+// change, so either can take over at the next Prepare with current
+// parameters; only the active one prepares and executes. An HdxTask, so that
 // HdxTask::AreTasksConverged still asks the active task.
 class SwitchedTask final : public HdxTask {
 public:
@@ -97,6 +96,10 @@ public:
         : original(std::move(original)),scene(std::move(scene)),context(std::move(context)) {}
     HdTaskSharedPtr Create(HdSceneDelegate* delegate,SdfPath const& id) override {
         auto task=original->Create(delegate,id);
+        // With prism:hydra:nativeTasks off when the host creates its tasks
+        // (the default), the stock tasks stay as they are; turning it on
+        // later needs the renderer created again.
+        if(!context->nativeTasks.load()) return task;
         HdTaskSharedPtr native;
         if(dynamic_cast<HdxAovInputTask*>(task.get())) native=MakePresentationInputTask(delegate,id,context);
         else if(dynamic_cast<HdxPickFromRenderBufferTask*>(task.get())) native=MakeNativePickTask(delegate,id,context);

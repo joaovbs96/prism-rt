@@ -215,8 +215,10 @@ void PrismTaskDelegate::CommitResources(HdChangeTracker *) {}
 
 HdAovDescriptor PrismTaskDelegate::GetDefaultAovDescriptor(TfToken const &name) const
 {
+    // The colour and the denoised colour clear to transparent black, so the
+    // pixels a pass has not reached yet composite as empty.
     if (name == HdAovTokens->color)
-        return {HdFormatFloat32Vec4, false, VtValue(GfVec4f(0, 0, 0, 1))};
+        return {HdFormatFloat32Vec4, false, VtValue(GfVec4f(0, 0, 0, 0))};
     if (name == HdAovTokens->depth)
         return {HdFormatFloat32, false, VtValue(1.0f)};
     if (name == HdAovTokens->cameraDepth)
@@ -227,7 +229,7 @@ HdAovDescriptor PrismTaskDelegate::GetDefaultAovDescriptor(TfToken const &name) 
     const auto kind = prism::output::AovKindFromName(name.GetString());
     // The denoised colour (docs/denoising.md), like the colour.
     if (kind == prism::output::AovKind::Denoised)
-        return {HdFormatFloat32Vec4, false, VtValue(GfVec4f(0, 0, 0, 1))};
+        return {HdFormatFloat32Vec4, false, VtValue(GfVec4f(0, 0, 0, 0))};
     if (name == HdAovTokens->normal || name == HdAovTokens->Neye ||
         name == HdAovTokens->Peye || kind == prism::output::AovKind::Pworld ||
         prism::output::LightAov(kind))
@@ -301,6 +303,8 @@ VtDictionary PrismTaskDelegate::GetRenderStats() const
         _taskContext->hostTaskRuns.load(std::memory_order_relaxed)));
     return result;
 }
+bool PrismTaskDelegate::IsPaused() const { return _thread->IsPauseRequested(); }
+bool PrismTaskDelegate::IsStopped() const { return !_thread->IsRendering(); }
 bool PrismTaskDelegate::Pause() { _thread->PauseRender(); return true; }
 bool PrismTaskDelegate::Resume() { _thread->ResumeRender(); return true; }
 bool PrismTaskDelegate::Stop(bool) {

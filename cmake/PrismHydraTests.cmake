@@ -438,8 +438,12 @@ foreach(_scene implicit_surfaces linking)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda" /World/Camera)
     set_tests_properties(prism_hydra_host_scene_index_filters_${_scene} PROPERTIES ENVIRONMENT "${_prism_host_env}")
 endforeach()
-# The scene-index path's task switch (prism:hydra:nativeTasks): Prism's pick
-# task or the host's stock one, switched between frames.
+# A delegate's settings version and pause and stop states.
+add_test(NAME prism_hydra_host_delegate_state COMMAND prism_hydra_host_contract_test delegate-state)
+set_tests_properties(prism_hydra_host_delegate_state PROPERTIES ENVIRONMENT "${_prism_host_env}")
+# The scene-index path's task switch (prism:hydra:nativeTasks): tasks created
+# with it off stay the stock ones; with it on, Prism's pick task or the host's
+# stock one, switched between frames.
 add_test(NAME prism_hydra_host_scene_index_tasks
     COMMAND prism_hydra_host_contract_test scene-index-tasks "${_prism_host_scene}")
 set_tests_properties(prism_hydra_host_scene_index_tasks PROPERTIES ENVIRONMENT "${_prism_host_env}")

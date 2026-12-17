@@ -585,7 +585,10 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
     // An empty value is the one reset Hydra can express: the setting then
     // follows the prim again (else its default). The host's setting that
     // equals the default is still explicit when it differs from the current
-    // value, as nothing marks a reset.
+    // value, as nothing marks a reset. GetRenderSettingsVersion moves with
+    // every change of a setting's value.
+    const VtValue before = GetRenderSetting(key);
+    const auto noteChange = [&] { if (GetRenderSetting(key) != before) ++_settingsVersion; };
     const std::string name = key.GetString();
     if (value.IsEmpty()) {
         if (_hostSettings.erase(name)) {
@@ -598,6 +601,7 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
                         break;
                     }
         }
+        noteChange();
         return;
     }
     // Only keys a prim can author are tracked (not the selection state). A
@@ -608,6 +612,7 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
         !_hostSettings.count(name) && GetRenderSetting(key) != value)
         _hostSettings.insert(name);
     _SetSetting(key, value);
+    noteChange();
 }
 
 void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
