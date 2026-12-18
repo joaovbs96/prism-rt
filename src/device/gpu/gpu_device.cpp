@@ -85,6 +85,7 @@ GpuFrame GpuRenderDevice::BaseFrame(prism::CameraRayParameters const& camera, un
     const auto& luminance = data.luminanceWeights;
     frame.color = {luminance[0], luminance[1], luminance[2], data.metersPerUnit};
     if (data.mneeBoxes) frame.mnee = {data.mneeBoxOffset, data.mneeBoxCount, 1u, 0u};
+    frame.preview = {data.previewLightOffset, data.previewLightCount, 0u, 0u};
     // Debug views of the primary hit (debugView in shaders/gpu/kernel.hlsl).
     if (const char* debug = std::getenv("PRISM_GPU_DEBUG")) frame.counts.y = uint32_t(std::atoi(debug));
     return frame;
@@ -847,6 +848,20 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     if (request.shading.pixelCenters) frame.settings.z |= kFramePixelCenters;
     if (request.tracePrimary) frame.settings.z |= kFramePrimaryHits;
     if (lightAovs) frame.settings.z |= kFrameLightAovs;
+    // Direct light only (PreviewRequest::directOnly): the kernel reads the
+    // depth limit and the MNEE switch from the frame, so the same kernel
+    // traces it.
+    // The approximate preview (PreviewRequest::approximate) the same way; with
+    // motion data (no preview lights on the GPU) the direct preview instead.
+    const bool approximate = request.approximate && !Data().motion;
+    if (request.directOnly || (request.approximate && !approximate)) {
+        frame.settings.x = std::min(frame.settings.x, 2u);
+        frame.settings.z &= ~uint32_t(kFrameMnee);
+    }
+    if (approximate) {
+        frame.settings.z |= kFrameApproximate;
+        frame.settings.z &= ~uint32_t(kFrameMnee);
+    }
     frame.settings.w = request.seed;
     frame.work = {count, 0, kModePreview, 0};
     // Motion blur: the preview shows the first pass's instant.

@@ -266,6 +266,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     const bool previewLightAovs = std::any_of(outputs.begin(), outputs.end(), [](ProgressiveOutput const &output) {
         return output.bound && output::LightAov(output.kind);
     });
+    // A direct-light preview was shown before this accumulation's first pass
+    // (the pass loop shows that pass whole and honours previewHoldSamples).
+    bool directPreviewShown = false;
     if (firstSample == 0 && hasColor && settings.previewEnabled && !settings.textureStreamingPrepass &&
         !target.SkipPreview()) {
         // The preview runs on the render thread. The front end captured its
@@ -285,14 +288,39 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             : !gpuPreview ? (previewingGpu && settings.adaptivePreview ? 256 : 96)
             : settings.adaptivePreview ? std::max(fullDimension, 16) : 512;
         int previewMaxDimension = maxDimension;
-        if (settings.adaptivePreview) {
+        // A direct-light or approximate preview (the CPU preview covering a
+        // GPU's preparation stays path traced) is sized between previewMinScale
+        // of the view and the full view, or previewMaxDimension when set.
+        const bool approximate = settings.previewMode == PreviewMode::Approximate && !previewingGpu;
+        const bool direct = (settings.previewMode == PreviewMode::Direct || approximate) && !previewingGpu;
+        if (direct) {
+            const int directMax = settings.previewMaxDimension > 0
+                ? std::clamp(settings.previewMaxDimension, 16, std::max(fullDimension, 16))
+                : std::max(fullDimension, 16);
+            const float minScale = std::clamp(settings.previewMinScale, 0.1f, 1.0f);
+            const int directFloor = static_cast<int>(std::lround(minScale * fullDimension));
+            previewMaxDimension = settings.adaptivePreview
+                ? AdaptiveDirectPreviewDimension(m_directPreviewMeasurement, settings.previewTargetMs, directMax,
+                                                 directFloor, gpuPreview)
+                : directMax;
+        } else if (settings.adaptivePreview) {
             previewMaxDimension = AdaptivePreviewDimension(m_previewMeasurement, settings.previewTargetMs,
                                                            maxDimension, fullDimension, gpuPreview);
         }
         if (previewLightAovs && !lightAovsReady()) return Outcome::Stopped;
+        PreviewOptions previewOptions;
+        previewOptions.direct = direct;
+        previewOptions.approximate = approximate;
+        // Denoising needs the guides' kernel: until it is built the preview
+        // stays raw rather than wait for it. An approximate preview has no
+        // noise to remove.
+        previewOptions.denoise =
+            direct && !approximate && settings.previewDenoise && !activeDevice->LightAovsPending();
+        if (!m_previewScratch) m_previewScratch = std::make_unique<PreviewScratch>();
         auto const previewStart = std::chrono::steady_clock::now();
         PreviewResult const preview = RenderPreview(scene, run.view, settings, previewMaxDimension, outputs, target,
-                                                    frame, colorTracedPixels, *activeDevice);
+                                                    frame, colorTracedPixels, *activeDevice, previewOptions,
+                                                    m_previewScratch.get());
         // A preview published before a stop is shown: it counts, it sizes
         // the next one and its frame is the displayed one. The host's camera
         // updates usually arrive while a preview publishes; ignoring those
@@ -311,11 +339,19 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             m_stats.previewBoundAovCount = preview.boundAovCount;
             m_stats.previewWidth = preview.width;
             m_stats.previewHeight = preview.height;
+            m_stats.previewDirect = direct && !approximate;
+            m_stats.previewMode = approximate ? 2 : direct ? 1 : 0;
+            m_stats.previewDenoised = preview.denoised;
+            m_stats.previewDenoiseMilliseconds = preview.denoiseMilliseconds;
             if (preview.published) {
                 m_stats.previewCostMilliseconds = preview.traceMilliseconds + preview.publicationMilliseconds;
-                m_previewMeasurement = {true, gpuPreview, preview.traceMilliseconds,
-                                        preview.publicationMilliseconds, preview.width, preview.height};
+                (direct ? m_directPreviewMeasurement : m_previewMeasurement) =
+                    {true, gpuPreview, preview.traceMilliseconds, preview.publicationMilliseconds, preview.width,
+                     preview.height};
+                if (direct && m_stats.previewCostMilliseconds > double(settings.previewTargetMs))
+                    ++m_stats.previewOverTarget;
                 firstPreview = m_stats.previewPublishes++ == 0;
+                directPreviewShown = direct;
             }
         }
         if (preview.published) {
@@ -562,6 +598,23 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         timeMark = now;
         return timeLimit > 0.0 ? m_accumulationSeconds / timeLimit : 0.0;
     };
+    // After a direct-light preview the path-traced passes are brighter (they
+    // add the indirect light): the first pass is shown whole rather than tile
+    // by tile, and with previewHoldSamples the preview stays until that many
+    // samples. Both only for the first half second, so a slow scene never
+    // looks frozen.
+    const auto handoverDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    auto handoverOpen = [&] {
+        return directPreviewShown && std::chrono::steady_clock::now() < handoverDeadline;
+    };
+    auto holdPublication = [&](int sample) {
+        return sample + 1 < std::min(settings.previewHoldSamples, sampleCount) && handoverOpen();
+    };
+    auto holdTiles = [&](int sample) { return (sample == 0 || holdPublication(sample)) && handoverOpen(); };
+    // The last pass was held: the loop ended early (adaptive convergence, the
+    // time limit) with the preview still on display, so the accumulation is
+    // published after it.
+    bool lastHeld = false;
     profiling::Attach profile;
     for (int sample = firstSample; sample < sampleCount; ++sample) {
         if (adaptive.Enabled() && m_adaptiveActive.Count() == 0) break;
@@ -751,8 +804,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             }
             waitMilliseconds += milliseconds(Clock::now() - waitStart);
             if (done) break;
-            if (denoising && !target.StopRequested()) publishDenoise();
-            if (!target.StopRequested() && presenting) {
+            if (denoising && !target.StopRequested() && !holdPublication(sample)) publishDenoise();
+            if (!target.StopRequested() && presenting && !holdTiles(sample)) {
                 const auto payloadStart = Clock::now();
                 std::vector<size_t> completed;
                 for (size_t i = 0; i < tiles.size(); ++i)
@@ -854,11 +907,20 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                     }
                 }
             });
+        // Held passes (previewHoldSamples) keep the preview on display; the
+        // geometric AOVs, written only now, are published all the same.
+        const bool held = holdPublication(sample);
+        lastHeld = held;
+        if (held) {
+            std::lock_guard lock(m_mutex);
+            ++m_stats.previewHeldPasses;
+        }
         for (size_t index = 0; index < outputs.size(); ++index) {
             // Geometric AOVs are deterministic and only written on sample 0.
             // Color changes every pass as accumulation progresses.
             if ((sample != 0 || restarted) && !TracedAov(outputs[index].kind)) continue;
             if (outputs[index].kind == AovKind::Denoised) continue;
+            if (held && TracedAov(outputs[index].kind)) continue;
             if (outputs[index].bound) target.Publish(index, frame);
         }
         target.FramePublished(frame);
@@ -928,7 +990,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             t.completedPasses = static_cast<uint64_t>(sample + 1);
             t.activePixels = adaptive.Enabled() ? m_adaptiveActive.Count() : static_cast<size_t>(width) * height;
         }
-        if (denoising) {
+        if (denoising && !held) {
             publishDenoise();
             // Every denoiseInterval passes (the last pass denoises below).
             if (!denoiseInFlight() && sample + 1 < sampleCount &&
@@ -942,6 +1004,12 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         }
     }
     if (target.StopRequested()) return Outcome::Stopped;
+    if (lastHeld) {
+        for (size_t index = 0; index < outputs.size(); ++index)
+            if (outputs[index].bound && TracedAov(outputs[index].kind) && outputs[index].kind != AovKind::Denoised)
+                target.Publish(index, frame);
+        target.FramePublished(frame);
+    }
     // The final denoise: the last samples with the current settings. The
     // render thread waits for it here, still answering a stop at once.
     if (denoising && samples.load() > 0) {

@@ -675,6 +675,24 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
             }
         }
     }
+    // The approximate preview's lights after that, their textures as the
+    // table's (ApplyLightTable).
+    if (!data.motion && !lights.preview.empty()) {
+        data.previewLightOffset = uint32_t(data.lightAlias.size());
+        data.previewLightCount = uint32_t(lights.preview.size());
+        for (size_t k = 0; k < lights.preview.size(); ++k) {
+            LightRecord record = lights.preview[k];
+            if ((record.info.y & kLightTextured) != 0u) {
+                auto const* texture = dynamic_cast<ImageTexture<Color3> const*>(lights.textures[record.info.z].get());
+                record.info.z = texture ? builder.image(texture->resource) : kImageNone;
+            }
+            data.lightAlias.push_back(float4(asfloat(record.info.x), asfloat(record.info.y), asfloat(record.info.z),
+                                             asfloat(record.info.w)));
+            for (float4 const& v : {record.p0, record.u, record.v, record.n, record.radiance, record.lobes})
+                data.lightAlias.push_back(v);
+            data.lightAlias.push_back(lights.previewPoints[k]);
+        }
+    }
     for (uint32_t i = 0; i < data.materials.size(); ++i)
         if (auto const* material = builder.materialAt(i)) data.materialIndices.emplace(material, i);
     data.mdlTextures.resize(1);

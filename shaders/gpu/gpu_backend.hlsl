@@ -625,6 +625,23 @@ struct GpuBackend {
 #endif
     LightRecord light(uint i) { return gpu_light(i); }
     float4 lightAlias(uint i) { return gpu_light_alias(i); }
+    // The approximate preview and its lights (GpuFrame::preview).
+    bool approximatePreview() { return (gpu_frame().settings.z & kFrameApproximate) != 0u; }
+    uint previewLightCount() { return gpu_frame().preview.y; }
+    LightRecord previewLight(uint k)
+    {
+        const uint base = gpu_frame().preview.x + 8u * k;
+        LightRecord record;
+        record.info = asuint(gpu_light_alias(base));
+        record.p0 = gpu_light_alias(base + 1u);
+        record.u = gpu_light_alias(base + 2u);
+        record.v = gpu_light_alias(base + 3u);
+        record.n = gpu_light_alias(base + 4u);
+        record.radiance = gpu_light_alias(base + 5u);
+        record.lobes = gpu_light_alias(base + 6u);
+        return record;
+    }
+    float4 previewLightPoint(uint k) { return gpu_light_alias(gpu_frame().preview.x + 8u * k + 7u); }
     float3 lightTexture(uint image, float2 st)
     {
         if (image == kImageNone) return (float3)1.0f;

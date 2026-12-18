@@ -69,13 +69,14 @@ SampleMotion MotionOf(prism::CameraRayParameters const& camera, CpuSceneState co
 SampleResult TraceSample(SceneManager& scene, CpuSceneState const& state, CameraParams const& camera,
                          SampleSettings const& settings, unsigned x, unsigned y, unsigned width,
                          unsigned height, unsigned& seed, unsigned sample, unsigned pixelSeed,
-                         bool lightAovs = false, SampleMotion const& motion = {})
+                         bool lightAovs = false, SampleMotion const& motion = {},
+                         TraceOverrides const& overrides = {})
 {
     if (motion.camera && state.lights && !state.lights->movingOf.empty())
         return TraceMovingLightsSample(scene, state, camera, settings, x, y, width, height, seed, sample, pixelSeed,
-                                       lightAovs, motion);
+                                       lightAovs, motion, overrides);
     return TraceWith<CpuPathTracer>(scene, state, camera, settings, x, y, width, height, seed, sample, pixelSeed,
-                                    lightAovs, motion);
+                                    lightAovs, motion, overrides);
 }
 
 // Whether a frame renders with the caustic pass: the scene's state allows it,
@@ -553,6 +554,15 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
         request.shading.pixelCenters,
         request.shading.nee.separateDome, uint(request.shading.nee.rouletteMode),
         uint(std::max(4, request.shading.nee.sobolGroups)), request.shading.nee.domeFolding};
+    TraceOverrides overrides;
+    if (request.directOnly) {
+        overrides.depthLimit = 2;
+        overrides.noMnee = true;
+    }
+    if (request.approximate) {
+        overrides.approximate = true;
+        overrides.noMnee = true;
+    }
     tbb::parallel_for(
         tbb::blocked_range2d<unsigned int>(
             0, previewHeight, 4, 0, previewWidth, 8),
@@ -578,7 +588,7 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
                 ((py * previewWidth + px) ^ request.seed) ^ 0x9e3779b9u,
                 (px + 0x85ebca6bu) ^ (py * 0xc2b2ae35u));
             const auto result = TraceSample(scene, *state, camera, settings, x, y, width, height,
-                                            seed, 0u, seed, bool(request.writeLightAovs), motion);
+                                            seed, 0u, seed, bool(request.writeLightAovs), motion, overrides);
             const Color3 color = ToFloat3(result.color);
             const float coverage = result.coverage;
             const RTCRay center = prism::MakeCameraRayWithLens(request.camera,

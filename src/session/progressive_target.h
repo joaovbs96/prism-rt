@@ -41,6 +41,9 @@ inline bool TracedAov(AovKind kind)
 // and camera); opaque to the loop, which compares and forwards it.
 using Frame = std::shared_ptr<const void>;
 
+// How the preview while the camera moves is shaded (ProgressiveSettings).
+enum class PreviewMode { PathTraced, Direct, Approximate };
+
 // The settings of one accumulation (the delegate's render settings).
 struct ProgressiveSettings {
     int samples = 1;
@@ -67,6 +70,21 @@ struct ProgressiveSettings {
     bool adaptivePreview = true;
     int previewTargetMs = 33;
     int previewMaxDimension = 0;
+    // The preview's shading (prism:preview:mode). Direct: one sample per
+    // pixel of direct light only (device::PreviewRequest::directOnly).
+    // Approximate: deterministic and noise-free (PreviewRequest::approximate).
+    // Both are sized to previewTargetMs between previewMinScale of the view's
+    // long edge and the full view (previewMaxDimension, when set, caps them);
+    // the CPU preview that covers a GPU's preparation stays path traced.
+    PreviewMode previewMode = PreviewMode::PathTraced;
+    float previewMinScale = 0.5f;
+    // Direct previews only: denoise with the albedo and normal guides (fast
+    // quality, the device's denoiser).
+    bool previewDenoise = false;
+    // After a direct preview, the accumulation is shown once it has this
+    // many samples (0: from its first pass). The first pass is shown whole
+    // rather than tile by tile for its first half second.
+    int previewHoldSamples = 0;
     bool textureStreamingPrepass = false;
     // Denoising (docs/denoising.md): `denoise` shows the colour denoised (the
     // target's PresentDenoisedColor); a bound Denoised output denoises
@@ -195,6 +213,15 @@ struct PreviewMeasurement {
 // `maxDimension`.
 PRISM_INTERNAL_API int AdaptivePreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
                                                 int maxDimension, int viewDimension, bool gpu);
+// The same for a direct-light or approximate preview: between
+// `floorDimension` (the view's long edge times previewMinScale) and
+// `maxDimension` (the view's), starting on a GPU at the full size up to
+// kFirstGpuDirectPreview (one dispatch of unmeasured cost) and on the CPU at
+// the floor.
+constexpr int kFirstGpuDirectPreview = 1024;
+PRISM_INTERNAL_API int AdaptiveDirectPreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
+                                                      int maxDimension, int floorDimension, bool gpu);
+
 
 // Statistics under the engine's mutex (the delegate reports them).
 struct ProgressiveStats {
@@ -212,6 +239,18 @@ struct ProgressiveStats {
     uint64_t previewTracedPixels = 0;
     uint64_t previewBoundAovCount = 0;
     unsigned previewWidth = 0, previewHeight = 0;
+    // The last preview's mode (PreviewMode: 0 path traced, 1 direct, 2
+    // approximate); it was direct light only (PreviewMode::Direct), and
+    // denoised (previewDenoise) taking previewDenoiseMilliseconds.
+    int previewMode = 0;
+    bool previewDirect = false;
+    bool previewDenoised = false;
+    double previewDenoiseMilliseconds = 0.0;
+    // Direct previews whose cost exceeded previewTargetMs.
+    uint64_t previewOverTarget = 0;
+    // Passes after a direct preview that were not shown (previewHoldSamples)
+    // and tile presentations held back while the first pass ran.
+    uint64_t previewHeldPasses = 0;
     uint64_t firstPassPrimaryScratchBytes = 0;
     uint64_t colorPassScratchBytes = 0;
     uint64_t colorRngStorageBytes = 0;

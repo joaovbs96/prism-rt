@@ -83,6 +83,36 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
         set_tests_properties(prism_hydra_cutout_medium_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_cutout_medium)
     endif()
+    # The approximate preview under a constant dome, inside a sphere that fills
+    # the frame, against the path-traced render of the same run: a rough metal
+    # (the glossy dome term: one fixed BSDF sample, the dome along it) and a
+    # diffuse one (the dome directions).
+    foreach(_case "glossy|0.05|0.04" "diffuse|0.1|0.08")
+        string(REPLACE "|" ";" _case "${_case}")
+        list(GET _case 0 _name)
+        list(GET _case 1 _rmse)
+        list(GET _case 2 _mean)
+        set(_fixture "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/approximate_${_name}_dome.usda")
+        if(NOT EXISTS "${_fixture}")
+            continue()
+        endif()
+        add_test(NAME prism_hydra_approximate_${_name}_dome_render
+            COMMAND prism_hydra_render "${_fixture}"
+                "/World/Camera" "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome.exr" 64 64 512
+                --enable-interactive true --progressive-textures --preview-sequence 1
+                --preview-capture "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome_preview.exr"
+                ${_prism_fixed_sampling})
+        add_test(NAME prism_hydra_approximate_${_name}_dome_test
+            COMMAND prism_compare_images
+                "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome.exr"
+                "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome_preview.exr"
+                --tolerance ${_rmse} --mean-tolerance ${_mean} --crop 16 16 48 48)
+        set_tests_properties(prism_hydra_approximate_${_name}_dome_render PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu"
+            FIXTURES_SETUP prism_approximate_${_name}_dome)
+        set_tests_properties(prism_hydra_approximate_${_name}_dome_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_approximate_${_name}_dome)
+    endforeach()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/animated.usda")
         add_test(NAME prism_hydra_animation_exercise
             COMMAND prism_hydra_render
@@ -633,6 +663,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/gpu_buffer_limit_test.cpp
         tests/hydra/stale_buffers_test.cpp
         tests/hydra/host_stats_test.cpp
+        tests/hydra/preview_mode_test.cpp
         tests/hydra/type_change_test.cpp
         tests/hydra/accumulation_integration_test.cpp
         tests/hydra/adaptive_publication_integration_test.cpp
@@ -762,6 +793,21 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         COMMAND prism_hydra_scene_bridge_test host-stats)
     set_tests_properties(prism_hydra_host_stats_cpu PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    # The previews of interactive hosts (prism:preview:mode): the default
+    # approximate one (full size, the same image for every seed, nothing left
+    # in the accumulation; on a GPU against the CPU) and the direct one (size,
+    # agreement with a direct-light render, the accumulation after it,
+    # holdSamples and denoising).
+    add_test(NAME prism_hydra_preview_mode_cpu
+        COMMAND prism_hydra_scene_bridge_test preview-mode cpu)
+    set_tests_properties(prism_hydra_preview_mode_cpu PROPERTIES TIMEOUT 600
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    if(PRISM_ENABLE_VULKAN)
+        add_test(NAME prism_hydra_preview_mode_vulkan
+            COMMAND prism_hydra_scene_bridge_test preview-mode vulkan)
+        set_tests_properties(prism_hydra_preview_mode_vulkan PROPERTIES TIMEOUT 900
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu)
+    endif()
     # The edit racing the spare-bank job (both orderings) alone, on the CPU.
     add_test(NAME prism_hydra_spare_bank_edit
         COMMAND prism_hydra_scene_bridge_test spare-bank-edit cpu)

@@ -437,6 +437,9 @@ int main(int argc, char** argv) {
         float neeProbabilityMin = 0.0f;
         std::string lightSelection = "all";
         int previewSequence = 0;
+        // --preview-capture file.exr: the last preview of --preview-sequence,
+        // as the colour AOV holds it (working space, linear).
+        std::string previewCapture;
         int editSequence = 0;
         UsdTimeCode renderTime = UsdTimeCode::Default();
         std::string editPrim;
@@ -551,6 +554,7 @@ int main(int argc, char** argv) {
             // Moves the camera this many times after the first render and
             // reports each preview's size and cost (adaptive preview).
             else if (option == "--preview-sequence") previewSequence = std::stoi(argv[i]);
+            else if (option == "--preview-capture") previewCapture = argv[i];
             // Moves the given prim this many times after the first render and
             // reports how long each edit takes to show (scene updates).
             else if (option == "--edit-sequence") {
@@ -885,6 +889,27 @@ int main(int argc, char** argv) {
             transform.SetTranslateOnly(transform.ExtractTranslation() + GfVec3d(0.002, 0.0, 0.0));
             camera.ClearXformOpOrder();
             camera.AddTransformOp().Set(transform);
+            if (!previewCapture.empty() && step == previewSequence) {
+                // Renders until the moved camera's preview is published (a
+                // refinement delay keeps it on display), and saves it.
+                const int64_t before = statInt64(engine, "previewPublishes");
+                UsdImagingGLRenderParams params;
+                params.frame = renderTime;
+                params.enableSceneMaterials = true;
+                params.enableSceneLights = true;
+                const auto start = std::chrono::steady_clock::now();
+                do {
+                    engine.Render(stage->GetPseudoRoot(), params);
+                    if (std::chrono::steady_clock::now() - start > std::chrono::seconds(120))
+                        throw std::runtime_error("no preview was published for --preview-capture");
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                } while (statInt64(engine, "previewPublishes") == before);
+                const auto preview = pixels(engine, view.dataWidth, view.dataHeight);
+                OIIO::ImageBuf image(OIIO::ImageSpec(view.dataWidth, view.dataHeight, 4, OIIO::TypeDesc::FLOAT));
+                image.set_pixels(OIIO::ROI(0, view.dataWidth, 0, view.dataHeight, 0, 1, 0, 4), OIIO::TypeDesc::FLOAT,
+                                 preview.data());
+                if (!image.write(previewCapture)) throw std::runtime_error("Cannot write " + previewCapture);
+            }
             render(engine, stage, renderTime, !hideDomeBackground, purposes);
             const auto stats = engine.GetRenderStats();
             const auto stat = [&](const char* name) {
@@ -892,7 +917,9 @@ int main(int argc, char** argv) {
                 return found == stats.end() ? std::string("?") : TfStringify(found->second);
             };
             std::cout << "Preview " << step << ": " << stat("previewWidth") << "x" << stat("previewHeight")
-                      << ", cost " << stat("previewCostMilliseconds") << " ms\n";
+                      << ", cost " << stat("previewCostMilliseconds") << " ms, mode " << stat("previewMode")
+                      << ", denoised " << stat("previewDenoised") << ", denoise " << stat("previewDenoiseMilliseconds")
+                      << " ms\n";
         }
         for (int step = 1; step <= editSequence; ++step) {
             UsdGeomXformable prim(stage->GetPrimAtPath(SdfPath(editPrim)));

@@ -109,6 +109,20 @@ static const uint kMaxAllLights = 3u;
 static const int kAllLightsDepth = 8;
 static const float kAllLightsSharpPdf = 100.0f;
 
+// The approximate preview (PathTracer::approx): the path's depth limit (the
+// camera's hit and up to three sharp scatterings after it), and the white
+// noise's state before each material call, whose next number is exactly 0.5
+// (Rng::next): a cutout of opacity below one half is a hole.
+static const int kApproximateDepth = 5;
+static const uint kApproximateRngState = 0x560fe5u;
+
+// The 4x4 ordered-dither (Bayer) index of pixel (x, y), 0 to 15.
+inline uint bayer4(uint x, uint y)
+{
+    const uint v = x ^ y;
+    return (((v & 1u) << 1 | (y & 1u)) << 2) | (((v >> 1) & 1u) << 1) | ((y >> 1) & 1u);
+}
+
 // Spatial light selection loops over the analytic lights: at most this many.
 static const uint kMaxSpatialLights = 64u;
 

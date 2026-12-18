@@ -167,6 +167,44 @@ int main()
     check(AdaptivePreviewDimension(Measured(true, 1.0, 1.0, 512), target, 96, 1920, false) == 96,
           "a GPU measurement is ignored by the CPU");
 
+    // Direct-light previews (PreviewMode::Direct): sessions keep path-traced
+    // previews by default; a direct preview starts at the full view on a GPU
+    // and at its floor on the CPU, then follows the target between the floor
+    // (previewMinScale of the view) and the view.
+    check(prism::session::ProgressiveSettings{}.previewMode == prism::session::PreviewMode::PathTraced,
+          "sessions preview path traced by default");
+    check(prism::session::ProgressiveSettings{}.previewHoldSamples == 0, "no hold by default");
+    check(prism::session::ProgressiveSettings{}.previewMinScale == 0.5f, "the direct floor is half the view");
+    using prism::session::AdaptiveDirectPreviewDimension;
+    check(AdaptiveDirectPreviewDimension({}, target, 1920, 960, true) == prism::session::kFirstGpuDirectPreview,
+          "a GPU direct preview starts at most at kFirstGpuDirectPreview");
+    check(AdaptiveDirectPreviewDimension({}, target, 800, 400, true) == 800, "a GPU direct preview starts full");
+    check(AdaptiveDirectPreviewDimension({}, target, 1920, 960, false) == 960, "a CPU direct preview starts at the floor");
+    check(AdaptiveDirectPreviewDimension(Measured(false, 1e6, 1.0, 1920), target, 1920, 960, false) == 960,
+          "a slow direct preview stays at the floor");
+    check(AdaptiveDirectPreviewDimension(Measured(true, 1.0, 1.0, 1600), target, 1920, 960, true) == 1920,
+          "a fast direct preview grows to the full view");
+    check(AdaptiveDirectPreviewDimension(Measured(true, 1.0, 1.0, 1920), target, 1920, 960, true) == 1920,
+          "a fast direct preview stays at the full view");
+    check(AdaptiveDirectPreviewDimension(Measured(false, 1.0, 1.0, 960), target, 1920, 1920, false) == 1920,
+          "a floor of the full view is the full view");
+    check(AdaptiveDirectPreviewDimension(Measured(false, 1.0, 1.0, 64), target, 64, 960, false) == 64,
+          "a maximum below the floor wins");
+    {
+        // A CPU direct preview whose cost is per pixel settles within the
+        // target, between the floor and the view.
+        int edge = AdaptiveDirectPreviewDimension({}, target, 1920, 960, false);
+        for (int i = 0; i < 40; ++i) {
+            const double trace = 2.0 + 25.0 * double(edge) * edge * 9 / 16 / 1e6;
+            edge = AdaptiveDirectPreviewDimension(Measured(false, trace, 2.0, unsigned(edge)), target, 1920, 960,
+                                                  false);
+            check(edge >= 960 && edge <= 1920, "a direct preview leaves its range");
+        }
+        const double trace = 2.0 + 25.0 * double(edge) * edge * 9 / 16 / 1e6;
+        check(trace <= target * 1.15, "a direct preview settles over the target");
+        check(edge > 960, "a direct preview within the target does not grow");
+    }
+
     if (failures == 0) std::cout << "adaptive preview sizing: all checks passed\n";
     return failures == 0 ? 0 : 1;
 }

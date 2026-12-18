@@ -412,6 +412,10 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.previewTargetMs == settings.previewTargetMs &&
             current.previewMaxDimension == settings.previewMaxDimension &&
             current.refinementDelayMs == settings.refinementDelayMs &&
+            current.previewMode == settings.previewMode &&
+            current.previewMinScale == settings.previewMinScale &&
+            current.previewDenoise == settings.previewDenoise &&
+            current.previewHoldSamples == settings.previewHoldSamples &&
             current.resourceRevision == settings.resourceRevision &&
             current.sphereBatching == settings.sphereBatching &&
             current.honorDoubleSided == settings.honorDoubleSided &&

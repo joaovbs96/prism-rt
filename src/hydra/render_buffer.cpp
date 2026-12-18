@@ -479,6 +479,18 @@ void PrismRenderBuffer::PublishPreviewFloat(
     const size_t stride = HdDataSizeOfFormat(_format);
     _workingPixels.resize(static_cast<size_t>(_width) * _height * stride);
     uint8_t *const pixels = _workingPixels.data();
+    if (previewWidth == _width && previewHeight == _height) {
+        // A full-resolution preview (the direct-light preview): encoded in
+        // place, the bytes the magnification paths would write at this size.
+        tbb::parallel_for(0u, _height, [&](unsigned int y) {
+            const float *src = values.data() + static_cast<size_t>(y) * _width * components;
+            uint8_t *dst = pixels + static_cast<size_t>(y) * _width * stride;
+            for (unsigned int x = 0; x < _width; ++x, dst += stride, src += components)
+                _Encode(dst, src, components, true);
+        });
+        _PublishWorking(std::move(frame));
+        return;
+    }
     if (smooth) {
         // Bilinear magnification between preview pixel centers. The source
         // columns and weight of each buffer column are the same on every row.
@@ -539,18 +551,22 @@ void PrismRenderBuffer::PublishPreviewInt(
     if (_width == 0 || _height == 0 || _format == HdFormatInvalid) return;
     const size_t arity = HdGetComponentCount(_format);
     const size_t stride = HdDataSizeOfFormat(_format);
-    std::vector<uint8_t> encoded(
-        static_cast<size_t>(previewWidth) * previewHeight * stride);
+    // A full-resolution preview is encoded in place (no expansion).
+    const bool full = previewWidth == _width && previewHeight == _height;
+    std::vector<uint8_t> encoded;
+    if (full) _workingPixels.resize(static_cast<size_t>(_width) * _height * stride);
+    else encoded.resize(static_cast<size_t>(previewWidth) * previewHeight * stride);
+    uint8_t *const out = full ? _workingPixels.data() : encoded.data();
     for (size_t pixel = 0;
          pixel < static_cast<size_t>(previewWidth) * previewHeight; ++pixel) {
-        uint8_t *dst = encoded.data() + pixel * stride;
+        uint8_t *dst = out + pixel * stride;
         const int *src = values.data() + pixel * components;
         for (size_t c = 0; c < arity; ++c) {
             const int v = c < components ? src[c] : 0;
             _StoreIntComponent(_format, dst, c, v);
         }
     }
-    _ExpandPreview(previewWidth, previewHeight, encoded);
+    if (!full) _ExpandPreview(previewWidth, previewHeight, encoded);
     _PublishWorking(std::move(frame));
 }
 

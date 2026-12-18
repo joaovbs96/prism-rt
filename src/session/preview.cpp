@@ -3,6 +3,7 @@
 
 #include "preview.h"
 
+#include "denoise_worker.h"
 #include "progressive_engine.h"
 
 #include "camera/camera_ray_diagnostics.h"
@@ -55,13 +56,11 @@ static int PreviewFloorDimension(int viewDimension, int maxDimension, bool gpu)
     return std::clamp(floor, 16, std::max(maxDimension, 16));
 }
 
-int AdaptivePreviewDimension(PreviewMeasurement const &last, int targetMilliseconds, int maxDimension,
-                             int viewDimension, bool gpu)
+// The next long edge from the last preview's cost, between floor and
+// maxDimension (AdaptivePreviewDimension).
+static int ScaledPreviewDimension(PreviewMeasurement const &last, int targetMilliseconds, int maxDimension,
+                                  int floor)
 {
-    maxDimension = std::max(maxDimension, 16);
-    const int floor = PreviewFloorDimension(viewDimension, maxDimension, gpu);
-    if (!last.valid || last.gpu != gpu || last.width == 0 || last.height == 0)
-        return std::clamp(gpu ? 256 : 96, floor, maxDimension);
     const double target = static_cast<double>(std::clamp(targetMilliseconds, 1, 1000));
     // Publication is not scaled with the preview, but it must not squeeze
     // the tracing's budget to a sliver either: when it alone fills the
@@ -86,6 +85,29 @@ int AdaptivePreviewDimension(PreviewMeasurement const &last, int targetMilliseco
     next = scale > 1.0 ? (next + 15) / 16 * 16 : next / 16 * 16;
     if (next <= edge && scale > 1.0) next = edge + 16;
     return std::clamp(next, floor, maxDimension);
+}
+
+int AdaptivePreviewDimension(PreviewMeasurement const &last, int targetMilliseconds, int maxDimension,
+                             int viewDimension, bool gpu)
+{
+    maxDimension = std::max(maxDimension, 16);
+    const int floor = PreviewFloorDimension(viewDimension, maxDimension, gpu);
+    if (!last.valid || last.gpu != gpu || last.width == 0 || last.height == 0)
+        return std::clamp(gpu ? 256 : 96, floor, maxDimension);
+    return ScaledPreviewDimension(last, targetMilliseconds, maxDimension, floor);
+}
+
+int AdaptiveDirectPreviewDimension(PreviewMeasurement const &last, int targetMilliseconds, int maxDimension,
+                                   int floorDimension, bool gpu)
+{
+    maxDimension = std::max(maxDimension, 16);
+    const int floor = std::clamp(floorDimension, 16, maxDimension);
+    // A GPU starts at the full size (a direct preview is cheap there) up to
+    // kFirstGpuDirectPreview, the CPU at the floor; both then follow the
+    // target.
+    if (!last.valid || last.gpu != gpu || last.width == 0 || last.height == 0)
+        return gpu ? std::min(maxDimension, kFirstGpuDirectPreview) : floor;
+    return ScaledPreviewDimension(last, targetMilliseconds, maxDimension, floor);
 }
 
 // Test hook: PRISM_TEST_PREVIEW_DELAY_MS="trace,publication[,trace per
@@ -117,7 +139,8 @@ static void SleepMilliseconds(double milliseconds)
 PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, ProgressiveSettings const &settings,
                             int previewMaxDimension, std::vector<ProgressiveOutput> const &outputs,
                             ProgressiveTarget &target, Frame const &frame, std::atomic<uint64_t> &colorTracedPixels,
-                            device::RenderDevice &renderDevice)
+                            device::RenderDevice &renderDevice, PreviewOptions const &options,
+                            PreviewScratch *scratch)
 {
     PreviewResult result;
     const unsigned width = view.width, height = view.height;
@@ -147,6 +170,21 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     std::vector<Target> targets;
     bool needPrimary = false, needLight = false;
     const size_t pixels = static_cast<size_t>(result.width) * result.height;
+    // Storage from the previous preview (its capacity; the values are reset).
+    if (scratch && scratch->floats.size() < outputs.size()) scratch->floats.resize(outputs.size());
+    if (scratch && scratch->ints.size() < outputs.size()) scratch->ints.resize(outputs.size());
+    auto floatsOf = [&](size_t index, size_t count) {
+        std::vector<float> v;
+        if (scratch) v.swap(scratch->floats[index]);
+        v.assign(count, 0.0f);
+        return v;
+    };
+    auto intsOf = [&](size_t index, size_t count) {
+        std::vector<int> v;
+        if (scratch) v.swap(scratch->ints[index]);
+        v.assign(count, -1);
+        return v;
+    };
     for (size_t index = 0; index < outputs.size(); ++index) {
         if (!outputs[index].bound) continue;
         Target t;
@@ -154,20 +192,20 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         t.kind = outputs[index].kind;
         // The denoised AOV shows the raw preview until the first denoise.
         if (output::ColorAov(t.kind)) {
-            t.components = 4; t.floats.resize(pixels * 4);
+            t.components = 4; t.floats = floatsOf(index, pixels * 4);
         } else if (output::LightAov(t.kind)) {
-            t.components = 3; t.floats.resize(pixels * 3);
+            t.components = 3; t.floats = floatsOf(index, pixels * 3);
             needLight = true;
         } else if (t.kind == AovKind::Normal || t.kind == AovKind::Neye || t.kind == AovKind::Peye ||
                    t.kind == AovKind::Pworld || t.kind == AovKind::St) {
             t.components = t.kind == AovKind::St ? 2 : 3;
-            t.floats.resize(pixels * t.components);
+            t.floats = floatsOf(index, pixels * t.components);
             needPrimary = true;
         } else if (t.kind == AovKind::Depth || t.kind == AovKind::CameraDepth) {
-            t.components = 1; t.floats.resize(pixels);
+            t.components = 1; t.floats = floatsOf(index, pixels);
             needPrimary = true;
         } else if (t.kind == AovKind::PrimId || t.kind == AovKind::ElementId || t.kind == AovKind::InstanceId) {
-            t.components = 1; t.ints.assign(pixels, -1);
+            t.components = 1; t.ints = intsOf(index, pixels);
             needPrimary = true;
         } else {
             target.WarnUnsupported(index);
@@ -175,7 +213,27 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         }
         targets.push_back(std::move(t));
     }
+    // Hands the storage back for the next preview.
+    struct ReturnStorage {
+        std::vector<Target> &targets;
+        PreviewScratch *scratch;
+        ~ReturnStorage()
+        {
+            if (!scratch) return;
+            for (Target &t : targets) {
+                if (!t.floats.empty()) t.floats.swap(scratch->floats[t.output]);
+                if (!t.ints.empty()) t.ints.swap(scratch->ints[t.output]);
+            }
+        }
+    } returnStorage{targets, scratch};
     if (targets.empty()) return result;
+    const bool hasColor = std::any_of(targets.begin(), targets.end(),
+                                      [](Target const &t) { return output::ColorAov(t.kind); });
+    // Denoising reads the albedo and normal guides of the light AOVs.
+    std::vector<float> localDenoise;
+    std::vector<float> &denoiseInput = scratch ? scratch->denoise : localDenoise;
+    const bool denoise = options.denoise && hasColor;
+    if (denoise) denoiseInput.assign(pixels * kDenoiseFloats, 0.0f);
     result.tracedPixels = pixels;
     result.boundAovCount = targets.size();
     for (Target const &t : targets) result.publishedBytes += target.PublishedBytes(t.output);
@@ -196,13 +254,24 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     request.shading.nee = settings.nee;
     request.shading.exposureScale = view.exposureScale;
     request.shading.transparentEscapes = settings.transparentEscapes;
+    request.directOnly = options.direct && !options.approximate;
+    request.approximate = options.approximate;
     request.tracePrimary = needPrimary;
     request.colorPixels = &colorTracedPixels;
-    request.stopRequested = [&target] { return target.StopRequested(); };
+    // A direct-light or approximate preview is finished rather than
+    // abandoned when the camera moves: it is no smaller than its floor, and a
+    // camera that keeps moving would otherwise never show one. A path-traced
+    // preview stops at once (the next, at most 96 pixels on the CPU, follows).
+    if (!options.direct) request.stopRequested = [&target] { return target.StopRequested(); };
     request.traceMilliseconds = &result.traceMilliseconds;
     request.writePixel = [&](unsigned int px, unsigned int py, Color3 const &color, float coverage,
                              RayHit const *primary) {
         const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
+        if (denoise) {
+            float *dst = denoiseInput.data() + pixel * kDenoiseFloats;
+            dst[0] = color.x(); dst[1] = color.y();
+            dst[2] = color.z(); dst[3] = coverage;
+        }
         for (Target &t : targets) {
             if (output::ColorAov(t.kind)) {
                 float *dst = t.floats.data() + pixel * 4;
@@ -216,9 +285,16 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 t.ints.empty() ? nullptr : t.ints.data() + pixel);
         }
     };
-    if (needLight)
+    if (needLight || denoise)
         request.writeLightAovs = [&](unsigned int px, unsigned int py, device::LightAovPixel const &aovs) {
             const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
+            if (denoise) {
+                float *dst = denoiseInput.data() + pixel * kDenoiseFloats;
+                for (int c = 0; c < 3; ++c) {
+                    dst[4 + c] = aovs.albedo[c];
+                    dst[7 + c] = aovs.normal[c];
+                }
+            }
             for (Target &t : targets) {
                 if (!output::LightAov(t.kind)) continue;
                 Color3 const &value = LightAovValue(aovs, t.kind);
@@ -234,6 +310,43 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         result.traceMilliseconds += extra;
     }
     result.traceMilliseconds += setupMilliseconds;
+    if (denoise) {
+        // The device's denoiser (a GPU device's own, else OIDN on the CPU), at
+        // fast quality without the guides' prefilter: a preview has a frame's
+        // time. Each colour output shows the denoised RGB and the raw coverage.
+        auto const denoiseStart = std::chrono::steady_clock::now();
+        std::string error;
+        if (auto denoiser = renderDevice.CreateDenoiser(&error)) {
+            std::vector<float> localDenoised;
+            std::vector<float> &denoised = scratch ? scratch->denoised : localDenoised;
+            denoised.resize(pixels * 4);
+            device::DenoiseRequest denoiseRequest;
+            denoiseRequest.width = result.width;
+            denoiseRequest.height = result.height;
+            denoiseRequest.color = {denoiseInput.data(), unsigned(kDenoiseFloats)};
+            denoiseRequest.albedo = {denoiseInput.data() + 4, unsigned(kDenoiseFloats)};
+            denoiseRequest.normal = {denoiseInput.data() + 7, unsigned(kDenoiseFloats)};
+            denoiseRequest.output = denoised.data();
+            denoiseRequest.outputStride = 4;
+            denoiseRequest.settings.quality = device::DenoiseQuality::Fast;
+            denoiseRequest.settings.prefilter = false;
+            try {
+                denoiser->Denoise(denoiseRequest);
+                for (Target &t : targets) {
+                    if (!output::ColorAov(t.kind)) continue;
+                    tbb::parallel_for(size_t(0), pixels, [&](size_t pixel) {
+                        std::copy_n(denoised.data() + pixel * 4, 3, t.floats.data() + pixel * 4);
+                    });
+                }
+                result.denoised = true;
+            } catch (std::exception const &) {
+                // The raw preview is shown.
+            }
+        }
+        result.denoiseMilliseconds = 1000.0 * std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - denoiseStart).count();
+        result.traceMilliseconds += result.denoiseMilliseconds;
+    }
     auto const publicationStart = std::chrono::steady_clock::now();
     SleepMilliseconds(delay.publication);
     for (Target const &t : targets) {

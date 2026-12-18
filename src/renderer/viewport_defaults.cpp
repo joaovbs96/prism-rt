@@ -10,4 +10,6 @@ namespace prism::defaults {
 
 bool ViewportDenoise() { return kViewportDenoise && device::DenoisingAvailable(); }
 
+bool ViewportPreviewDenoise() { return kViewportPreviewDenoise && device::DenoisingAvailable(); }
+
 } // namespace prism::defaults

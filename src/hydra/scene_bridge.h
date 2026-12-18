@@ -153,6 +153,16 @@ struct RenderSettings {
     // adaptive previews, else 512).
     int previewMaxDimension = 0;
     int refinementDelayMs = 100;
+    // prism:preview:mode: approximate (the default of interactive hosts;
+    // enableInteractive false makes it pathTraced unless the host or a prim
+    // sets it), direct or pathTraced.
+    enum class PreviewMode { PathTraced, Direct, Approximate };
+    PreviewMode previewMode = PreviewMode::Approximate;
+    // prism:preview:minScale, prism:preview:denoise, prism:preview:holdSamples
+    // (session::ProgressiveSettings).
+    float previewMinScale = 0.5f;
+    bool previewDenoise = prism::defaults::ViewportPreviewDenoise();
+    int previewHoldSamples = 0;
     int resourceRevision = 0;
     bool sphereBatching = false;
     // Camera rays through the pixel centre (prism:sampling:pixelCenters; default

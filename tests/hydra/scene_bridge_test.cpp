@@ -78,6 +78,7 @@ int RunSharedTangentsEvictionTests();
 int RunGpuBufferLimitTests();
 int RunStaleBufferTests();
 int RunHostStatsTests();
+int RunPreviewModeTests(prism::device::DevicePreference device);
 int RunMediaUnitsSettingTests();
 int RunDefaultsDriftTests();
 int RunContractDump(int argc, char **argv);
@@ -1227,6 +1228,12 @@ int main(int argc, char **argv)
     // tell whether the image is current or failed (CPU device).
     if (argc == 2 && std::string(argv[1]) == "host-stats")
         return RunHostStatsTests();
+    // `preview-mode cpu|vulkan|metal` runs only the direct-light preview
+    // checks (prism:preview:mode) on that device.
+    prism::device::DevicePreference previewDevice{};
+    if (argc == 3 && std::string(argv[1]) == "preview-mode" &&
+        prism::device::ParseDevicePreference(argv[2], &previewDevice))
+        return RunPreviewModeTests(previewDevice);
     // `type-change [rounds]` runs only the prim type change checks (CPU device).
     if ((argc == 2 || argc == 3) && std::string(argv[1]) == "type-change")
         return RunTypeChangeTests(argc == 3 ? std::max(1, std::atoi(argv[2])) : 3);

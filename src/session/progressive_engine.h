@@ -59,6 +59,7 @@ struct ProgressiveRun {
 
 struct DenoiseJob;
 class DenoiseWorker;
+struct PreviewScratch;
 
 class ProgressiveEngine {
 public:
@@ -158,6 +159,9 @@ private:
     std::chrono::steady_clock::time_point m_devicePreparationStart;
     std::shared_ptr<device::RenderDevice> m_previewDevice;
     PreviewMeasurement m_previewMeasurement;  // render thread only
+    // Direct-light previews' (PreviewMode::Direct), sized on their own.
+    PreviewMeasurement m_directPreviewMeasurement;  // render thread only
+    std::unique_ptr<PreviewScratch> m_previewScratch;  // render thread only
     int m_gpuPreviewDelayMs = 1000;
     // The preparation whose wait for m_gpuPreviewDelayMs a stop ended (the
     // host's interaction): later frames of it preview at once.

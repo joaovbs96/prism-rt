@@ -53,6 +53,9 @@ static const uint kLightGeometric = 64u;
 #if !defined(__HLSL_VERSION) || !defined(PRISM_FEATURE_MNEE) || PRISM_FEATURE_MNEE
 static const uint kLightDiffuseEmission = 128u;
 #endif
+// A light of the approximate preview (PreviewLights, light_table.h) whose
+// connections trace no shadow ray: the dome's directions but the brightest.
+static const uint kLightPreviewUnshadowed = 256u;
 // backend.emitterSphere: the hit is not an emissive sphere of the light table.
 static const uint kNoEmitterSphere = 0xffffffffu;
 

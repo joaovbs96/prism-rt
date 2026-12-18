@@ -129,6 +129,12 @@ struct GpuSceneData {
     bool mneeBoxes = false;
     uint32_t mneeBoxOffset = 0;
     uint32_t mneeBoxCount = 0;
+    // The approximate preview's lights (LightTable::preview) at entry
+    // previewLightOffset of lightAlias, 8 entries each (the record's 7 and
+    // the sample point); none with motion data (a blurring render's table
+    // replaces lightAlias at each instant).
+    uint32_t previewLightOffset = 0;
+    uint32_t previewLightCount = 0;
     bool filteredTextures = true;
     // Material textures filtered in software as on the CPU (GpuTextureFilter::Reference).
     bool referenceTextures = false;

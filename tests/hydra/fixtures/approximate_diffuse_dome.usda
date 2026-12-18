@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    subLayers = [
+        @./approximate_glossy_dome.usda@
+    ]
+)
+
+# approximate_glossy_dome.usda's sphere made diffuse only: the approximate
+# preview's dome directions (median cut, diffuse only) against the
+# path-traced render under the constant dome.
+over "World"
+{
+    over "Metal"
+    {
+        over "Surface"
+        {
+            float inputs:metallic = 0
+            int inputs:useSpecularWorkflow = 1
+            color3f inputs:specularColor = (0, 0, 0)
+            float inputs:roughness = 1
+        }
+    }
+}

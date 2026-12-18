@@ -1,0 +1,50 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# A rough metal sphere filling most of the frame under a constant dome: the
+# approximate preview's glossy dome term (one fixed BSDF sample, the dome
+# along it) against the path-traced render of the same frame.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 50
+        float horizontalAperture = 24
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 100)
+        float3 xformOp:translate = (0, 0, 4.4)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:intensity = 1
+    }
+
+    def Sphere "Ball" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        rel material:binding = </World/Metal>
+    }
+
+    def Material "Metal"
+    {
+        token outputs:surface.connect = </World/Metal/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "UsdPreviewSurface"
+            color3f inputs:diffuseColor = (0.95, 0.7, 0.4)
+            float inputs:metallic = 1
+            float inputs:roughness = 0.35
+            token outputs:surface
+        }
+    }
+}

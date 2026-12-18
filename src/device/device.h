@@ -219,6 +219,15 @@ struct PreviewRequest {
     unsigned previewWidth = 0, previewHeight = 0;
     unsigned seed = 0;
     SampleShading shading;
+    // Direct light only (the interactive preview mode): light seen by the
+    // camera and light reaching the first surface. The path ends after the
+    // first scattering vertex's BSDF sample (a depth limit of 2), so both
+    // strategies of that vertex are kept with their MIS weights; manifold
+    // NEE and the caustic pass are off.
+    bool directOnly = false;
+    // The approximate preview (PathTracer::approx): deterministic and
+    // noise-free, lit by the light table's preview lights (BuildPreviewLights).
+    bool approximate = false;
     bool tracePrimary = false;
     std::function<bool()> stopRequested;
     // Called per preview pixel (px, py top row first); primary may be null.
