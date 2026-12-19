@@ -149,14 +149,15 @@ VulkanDevice::Impl::Placement VulkanDevice::Impl::choosePlacement(uint64_t buffe
     return fits ? local : Placement::Host;
 }
 
-bool VulkanDevice::Impl::freeDeviceMemory(uint64_t* free)
+bool VulkanDevice::Impl::freeDeviceMemory(uint64_t* bytes, uint64_t* heapBudget)
 {
     if (!memoryBudget) return false;
     VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
     VkPhysicalDeviceMemoryProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
     properties.pNext = &budget;
     vkGetPhysicalDeviceMemoryProperties2(physical, &properties);
-    *free = gpu::FreeDeviceMemory(budget.heapBudget[localHeap], budget.heapUsage[localHeap]);
+    *bytes = gpu::FreeDeviceMemory(budget.heapBudget[localHeap], budget.heapUsage[localHeap]);
+    if (heapBudget) *heapBudget = budget.heapBudget[localHeap];
     return true;
 }
 

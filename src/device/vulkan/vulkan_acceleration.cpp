@@ -164,10 +164,11 @@ gpu::AccelerationMemory VulkanDevice::Impl::accelerationMemory(GpuSceneData cons
 {
     const VkDeviceSize alignment = scratchAlignment();
     gpu::AccelerationMemory memory;
-    VkDeviceSize scratch = 0;
+    std::vector<uint64_t> scratch, primitives;
     auto add = [&](StructureBuild const& build) {
         memory.storage += build.sizes.accelerationStructureSize;
-        scratch += AlignUp(build.sizes.buildScratchSize, alignment);
+        scratch.push_back(AlignUp(build.sizes.buildScratchSize, alignment));
+        primitives.push_back(build.range.primitiveCount);
     };
     if (!keepBottomLevel) {
         // The structures of prototypes of the same key are kept.
@@ -186,7 +187,11 @@ gpu::AccelerationMemory VulkanDevice::Impl::accelerationMemory(GpuSceneData cons
     const uint32_t entries = uint32_t(instanceSplit.entries.size());
     const StructureBuild top = topBuild(entries, false, 0);
     memory.storage += top.sizes.accelerationStructureSize;
-    memory.scratch = scratch + top.sizes.buildScratchSize + alignment;
+    // The chunks' shared scratch, as buildAccelerationStructures lays it out.
+    uint64_t freeBytes = 0, heapBudget = 0;
+    freeDeviceMemory(&freeBytes, &heapBudget);
+    const auto chunks = gpu::ChunkBuilds(scratch, primitives, gpu::ScratchCap(heapBudget));
+    memory.scratch = gpu::SharedScratch(chunks, top.sizes.buildScratchSize) + alignment;
     memory.instances = uint64_t(entries) * sizeof(VkAccelerationStructureInstanceKHR);
     return memory;
 }
@@ -372,15 +377,29 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
     // the other parts of split instances.
     const uint32_t entries = uint32_t(instanceSplit.entries.size());
     StructureBuild top = topBuild(entries, motionMode, 0);
-    // One submission: every build has its own scratch, the top level's
-    // after them.
-    VkDeviceSize scratchSize = 0;
-    for (StructureBuild& build : builds) {
-        build.scratchOffset = scratchSize;
-        scratchSize += AlignUp(build.sizes.buildScratchSize, alignment);
+    uint64_t freeBytes = 0, heapBudget = 0;
+    const bool budgetKnown = freeDeviceMemory(&freeBytes, &heapBudget);
+    // The bottom levels build in chunks (gpu::ChunkBuilds), one submission
+    // each: a chunk's builds share one scratch buffer of at most
+    // gpu::ScratchCap, each at its own offset, and the next chunk, then the top
+    // level in a submission of its own, reuse it. Short submissions and a small
+    // scratch buffer, instead of every build's scratch in one long submission.
+    std::vector<uint64_t> buildScratch, buildPrimitives;
+    for (StructureBuild const& build : builds) {
+        buildScratch.push_back(AlignUp(build.sizes.buildScratchSize, alignment));
+        buildPrimitives.push_back(build.range.primitiveCount);
     }
-    top.scratchOffset = AlignUp(scratchSize, alignment);
-    scratchSize = top.scratchOffset + top.sizes.buildScratchSize;
+    const std::vector<gpu::BuildChunk> chunks =
+        gpu::ChunkBuilds(buildScratch, buildPrimitives, gpu::ScratchCap(heapBudget));
+    for (gpu::BuildChunk const& chunk : chunks) {
+        VkDeviceSize offset = 0;
+        for (size_t i = chunk.begin; i < chunk.end; ++i) {
+            builds[i].scratchOffset = offset;
+            offset += buildScratch[i];
+        }
+    }
+    top.scratchOffset = 0;
+    const VkDeviceSize scratchSize = gpu::SharedScratch(chunks, top.sizes.buildScratchSize);
     const VkDeviceSize topUpdateScratch = updateScratch;
     if (motionMode) updateScratch += std::max(top.sizes.updateScratchSize, top.sizes.buildScratchSize);
 
@@ -393,13 +412,16 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
     // Counted although the instance records are host-visible: on a device
     // whose host-visible memory is device-local (ReBAR) they take it too.
     need.instances = uint64_t(entries) * sizeof(VkAccelerationStructureInstanceKHR);
-    if (uint64_t free = 0; freeDeviceMemory(&free)) {
-        if (gpu::GpuVerbose())
-            std::cerr << std::format("PrismRT Vulkan: acceleration structures need {} ({} structures, {} scratch, "
-                                     "{} instances), {} free\n", gpu::MemorySize(need.total()),
-                                     gpu::MemorySize(need.storage), gpu::MemorySize(need.scratch),
-                                     gpu::MemorySize(need.instances), gpu::MemorySize(free));
-        const std::string tight = gpu::AccelerationMemoryError(need, free);
+    if (gpu::GpuVerbose())
+        std::cerr << std::format("PrismRT Vulkan: acceleration structures need {} ({} structures, {} scratch, "
+                                 "{} instances), {} free; {} bottom-level builds in {} submissions, then the "
+                                 "top level\n",
+                                 gpu::MemorySize(need.total()), gpu::MemorySize(need.storage),
+                                 gpu::MemorySize(need.scratch), gpu::MemorySize(need.instances),
+                                 budgetKnown ? gpu::MemorySize(freeBytes) : std::string("unknown"), builds.size(),
+                                 chunks.size());
+    if (budgetKnown) {
+        const std::string tight = gpu::AccelerationMemoryError(need, freeBytes);
         if (!tight.empty()) return failed(tight.c_str());
     }
 
@@ -469,26 +491,44 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
     if (!createBuffer(scratchSize + alignment, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &scratch, false))
         return failed("cannot allocate acceleration structure scratch memory");
     const VkDeviceAddress scratchBase = AlignUp(scratch.address, alignment);
+    // Each submission starts after the builds submitted before: their writes
+    // of the scratch it reuses, and of the bottom levels the top level reads.
+    auto afterEarlierBuilds = [&](VkCommandBuffer commands) {
+        VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        barrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        barrier.dstAccessMask =
+            VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                             VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &barrier, 0, nullptr, 0,
+                             nullptr);
+    };
+    bool ok = true;
     std::vector<VkAccelerationStructureBuildGeometryInfoKHR> infos;
     std::vector<const VkAccelerationStructureBuildRangeInfoKHR*> ranges;
-    for (StructureBuild& build : builds) {
-        build.info.pGeometries = &build.geometry;
-        build.info.scratchData.deviceAddress = scratchBase + build.scratchOffset;
-        infos.push_back(build.info);
-        ranges.push_back(&build.range);
+    for (size_t c = 0; ok && c < chunks.size(); ++c) {
+        infos.clear();
+        ranges.clear();
+        for (size_t i = chunks[c].begin; i < chunks[c].end; ++i) {
+            StructureBuild& build = builds[i];
+            build.info.pGeometries = &build.geometry;
+            build.info.scratchData.deviceAddress = scratchBase + build.scratchOffset;
+            infos.push_back(build.info);
+            ranges.push_back(&build.range);
+        }
+        VkCommandBuffer commands = beginCommands();
+        afterEarlierBuilds(commands);
+        cmdBuild(commands, uint32_t(infos.size()), infos.data(), ranges.data());
+        ok = submit(commands, error);
     }
-    VkCommandBuffer commands = beginCommands();
-    if (!infos.empty()) cmdBuild(commands, uint32_t(infos.size()), infos.data(), ranges.data());
-    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    barrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
-    barrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
-    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
-                         VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &barrier, 0, nullptr, 0, nullptr);
-    top.info.pGeometries = &top.geometry;
-    top.info.scratchData.deviceAddress = scratchBase + top.scratchOffset;
-    const VkAccelerationStructureBuildRangeInfoKHR* topRange = &top.range;
-    cmdBuild(commands, 1, &top.info, &topRange);
-    const bool ok = submit(commands, error);
+    if (ok) {
+        VkCommandBuffer commands = beginCommands();
+        afterEarlierBuilds(commands);
+        top.info.pGeometries = &top.geometry;
+        top.info.scratchData.deviceAddress = scratchBase + top.scratchOffset;
+        const VkAccelerationStructureBuildRangeInfoKHR* topRange = &top.range;
+        cmdBuild(commands, 1, &top.info, &topRange);
+        ok = submit(commands, error);
+    }
     // submit's error stays; after a fence timeout the submission may still
     // use the scratch and what failed() would free, which then stay allocated.
     if (!ok && hung.load()) return false;

@@ -1,14 +1,17 @@
 #pragma once
 
 // Memory checks of the Vulkan acceleration structure build: the
-// device-local memory a build allocates against what the heap has free.
-// Pure arithmetic, so the checks can be tested without a device.
+// device-local memory a build allocates against what the heap has free, and
+// the grouping of bottom-level builds into submissions that share one capped
+// scratch buffer. Pure arithmetic, so the checks can be tested without a
+// device.
 
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
 #include <string>
+#include <vector>
 
 namespace prism::device::gpu {
 
@@ -56,6 +59,65 @@ inline std::string AccelerationMemoryError(AccelerationMemory const& need, uint6
                        "with --device cpu",
                        MemorySize(need.total()), MemorySize(need.storage), MemorySize(need.scratch),
                        MemorySize(need.instances), MemorySize(available));
+}
+
+// A run of consecutive bottom-level builds [begin, end) recorded in one
+// submission, and the scratch and primitives they take together.
+struct BuildChunk {
+    size_t begin = 0, end = 0;
+    uint64_t scratch = 0, primitives = 0;
+};
+
+// The most primitives one submission builds: it bounds the submission's
+// length (a long one can run past the driver's timeout).
+constexpr uint64_t kChunkPrimitives = 1ull << 23;
+
+// The most build scratch the builds of one submission share: 256 MiB, or 10%
+// of the heap's budget when that is less (all 256 MiB without a known budget).
+// PRISM_GPU_AS_SCRATCH_MIB sets it (a test hook: a small scene then builds in
+// several submissions).
+inline uint64_t ScratchCap(uint64_t heapBudget)
+{
+    uint64_t cap = 256ull << 20;
+    if (heapBudget) cap = std::min(cap, heapBudget / 10);
+    const char* hook = std::getenv("PRISM_GPU_AS_SCRATCH_MIB");
+    if (hook && *hook) {
+        char* end = nullptr;
+        const unsigned long long mib = std::strtoull(hook, &end, 10);
+        if (end != hook && *end == 0) cap = uint64_t(mib) << 20;
+    }
+    return cap;
+}
+
+// Groups builds, in order, into chunks whose scratch (`scratch[i]`, aligned)
+// adds up to at most `scratchCap` and whose primitives to at most
+// `primitiveCap`. A build over either cap is a chunk of its own; every build
+// is in exactly one chunk.
+inline std::vector<BuildChunk> ChunkBuilds(std::vector<uint64_t> const& scratch,
+                                           std::vector<uint64_t> const& primitives, uint64_t scratchCap,
+                                           uint64_t primitiveCap = kChunkPrimitives)
+{
+    std::vector<BuildChunk> chunks;
+    for (size_t i = 0; i < scratch.size(); ++i) {
+        const uint64_t count = i < primitives.size() ? primitives[i] : 0;
+        if (chunks.empty() || chunks.back().scratch + scratch[i] > scratchCap ||
+            chunks.back().primitives + count > primitiveCap)
+            chunks.push_back({i, i, 0, 0});
+        BuildChunk& chunk = chunks.back();
+        chunk.end = i + 1;
+        chunk.scratch += scratch[i];
+        chunk.primitives += count;
+    }
+    return chunks;
+}
+
+// The one scratch buffer the chunks and then the top level reuse: the
+// largest of their scratch sizes.
+inline uint64_t SharedScratch(std::vector<BuildChunk> const& chunks, uint64_t topScratch)
+{
+    uint64_t size = topScratch;
+    for (BuildChunk const& chunk : chunks) size = std::max(size, chunk.scratch);
+    return size;
 }
 
 } // namespace prism::device::gpu

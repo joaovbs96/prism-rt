@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <vector>
 
 using namespace prism::device::gpu;
 
@@ -79,6 +80,56 @@ int main()
     AccelerationMemory huge;
     huge.storage = 6ull << 32;
     check(!AccelerationMemoryError(huge, 5ull << 32).empty(), "sizes past 32 bits compare correctly");
+
+    // The scratch cap: 256 MiB, 10% of a smaller budget, the hook.
+    setEnv("PRISM_GPU_AS_SCRATCH_MIB", nullptr);
+    check(ScratchCap(0) == 256 * MiB, "no budget: 256 MiB");
+    check(ScratchCap(12ull << 30) == 256 * MiB, "a 12 GiB budget: 256 MiB");
+    check(ScratchCap(1ull << 30) == (1ull << 30) / 10, "a 1 GiB budget: a tenth of it");
+    setEnv("PRISM_GPU_AS_SCRATCH_MIB", "1");
+    check(ScratchCap(12ull << 30) == MiB, "the hook sets the cap");
+    setEnv("PRISM_GPU_AS_SCRATCH_MIB", nullptr);
+
+    // Chunks: consecutive, covering every build once, within the caps.
+    auto covers = [](std::vector<BuildChunk> const& chunks, size_t builds) {
+        size_t next = 0;
+        for (BuildChunk const& chunk : chunks) {
+            if (chunk.begin != next || chunk.end <= chunk.begin) return false;
+            next = chunk.end;
+        }
+        return next == builds;
+    };
+    check(ChunkBuilds({}, {}, 100).empty(), "no builds, no chunks");
+    {
+        const std::vector<uint64_t> scratch{40, 40, 40, 10, 50};
+        const auto chunks = ChunkBuilds(scratch, {1, 1, 1, 1, 1}, 100);
+        check(covers(chunks, scratch.size()), "the chunks cover every build in order");
+        check(chunks.size() == 2 && chunks[0].end == 2 && chunks[0].scratch == 80 && chunks[1].scratch == 100,
+              "builds fill a chunk up to the cap exactly");
+        check(SharedScratch(chunks, 30) == 100, "the shared scratch is the largest chunk's");
+        check(SharedScratch(chunks, 300) == 300, "or the top level's when larger");
+    }
+    {
+        // A build over the cap is a chunk of its own, between the others.
+        const std::vector<uint64_t> scratch{10, 500, 10, 10};
+        const auto chunks = ChunkBuilds(scratch, {1, 1, 1, 1}, 100);
+        check(covers(chunks, scratch.size()) && chunks.size() == 3, "an oversize build stands alone");
+        check(chunks[1].begin == 1 && chunks[1].end == 2 && chunks[1].scratch == 500, "the oversize chunk");
+        check(SharedScratch(chunks, 0) == 500, "the buffer holds the oversize build");
+    }
+    {
+        // The primitive cap splits builds that fit the scratch cap.
+        const auto chunks = ChunkBuilds({1, 1, 1}, {6, 6, 6}, 1000, 12);
+        check(chunks.size() == 2 && chunks[0].primitives == 12 && chunks[1].primitives == 6,
+              "the primitive cap splits chunks");
+        const auto big = ChunkBuilds({1, 1}, {kChunkPrimitives + 1, 5}, 1000);
+        check(big.size() == 2 && big[0].end == 1, "a build over the primitive cap stands alone");
+    }
+    {
+        // A zero cap: every build alone.
+        const auto chunks = ChunkBuilds({1, 2, 3}, {1, 1, 1}, 0);
+        check(chunks.size() == 3 && covers(chunks, 3), "a zero cap gives one chunk per build");
+    }
 
     if (failures) {
         std::cerr << failures << " check(s) failed\n";

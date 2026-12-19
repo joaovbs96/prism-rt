@@ -600,9 +600,9 @@ struct VulkanDevice::Impl {
     // allocates for `d` and the planned instance split; structures it keeps
     // are not counted (choosePlacement's estimate).
     gpu::AccelerationMemory accelerationMemory(GpuSceneData const& d, bool keepBottomLevel);
-    // The free device-local memory (gpu::FreeDeviceMemory); false without
-    // VK_EXT_memory_budget.
-    bool freeDeviceMemory(uint64_t* free);
+    // The free device-local memory (gpu::FreeDeviceMemory) and the heap's
+    // budget; false without VK_EXT_memory_budget.
+    bool freeDeviceMemory(uint64_t* bytes, uint64_t* heapBudget = nullptr);
 
     // Motion blur (docs/motion_blur.md):
     // a blurring render binds the motion overlay's light data in place of
