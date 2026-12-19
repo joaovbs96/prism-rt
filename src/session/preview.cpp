@@ -974,6 +974,11 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     }
     auto const publicationStart = std::chrono::steady_clock::now();
     SleepMilliseconds(delay.publication);
+    // PRISM_TMP: PRISM_TMP_PREVIEW_LIGHT_UPSCALE=blocks shows the light AOVs'
+    // preview pixels as blocks, as the geometric outputs; smooth (the
+    // default) magnifies them bilinearly.
+    char const *lightUpscale = std::getenv("PRISM_TMP_PREVIEW_LIGHT_UPSCALE");
+    const bool smoothLight = !(lightUpscale && std::string_view(lightUpscale) == "blocks");
     for (Target const &t : targets) {
         if (!t.ints.empty())
             target.PublishPreviewInt(t.output, result.width, result.height, t.ints, t.components, frame);
@@ -984,7 +989,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
             // outputs keep each preview pixel's exact value in its block (an
             // interpolated depth or normal across a silhouette is no surface's).
             target.PublishPreviewFloat(t.output, result.width, result.height, t.floats, t.components, frame,
-                                       output::ColorAov(t.kind) || output::LightAov(t.kind));
+                                       output::ColorAov(t.kind) || (output::LightAov(t.kind) && smoothLight));
     }
     result.publicationMilliseconds = 1000.0 * std::chrono::duration<double>(
         std::chrono::steady_clock::now() - publicationStart).count();
