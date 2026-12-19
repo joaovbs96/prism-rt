@@ -188,6 +188,15 @@ if(PRISM_ENABLE_VULKAN)
         ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/preview_filter_cache"
         SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
 endif()
+# Every core Vulkan function the device calls is in the table that builds
+# opening the loader at run time resolve (src/device/vulkan/vulkan_functions.inc),
+# checked on every platform: a missing one compiles only where the loader is
+# linked (Windows).
+if(Python3_EXECUTABLE)
+    add_test(NAME prism_loader_function_table_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_vulkan_functions.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 add_executable(prism_gpu_scene_material_tables_test tests/unit/devices/gpu_scene_material_tables_test.cpp)
 target_link_libraries(prism_gpu_scene_material_tables_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_scene_material_tables_test COMMAND prism_gpu_scene_material_tables_test)
