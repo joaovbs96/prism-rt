@@ -262,6 +262,16 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/edit_latency.cpp")
     set_tests_properties(prism_hydra_edit_path_cpu PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_path/cache_cpu"
         TIMEOUT 600)
+    # Dome edits faster than a snapshot build (a rotation or intensity drag): every finished lighting
+    # build is shown, none is discarded, and a rotation keeps the dome's importance tables.
+    foreach(_prism_dome_edit rotation intensity)
+        add_test(NAME prism_hydra_dome_burst_${_prism_dome_edit}_cpu
+            COMMAND prism_hydra_edit_latency "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/InOneWeekend.usda" /World/Camera
+                --size 160 90 --spp 4 --dome-burst 20 --dome-interval 10 --dome-edit ${_prism_dome_edit} --check)
+        set_tests_properties(prism_hydra_dome_burst_${_prism_dome_edit}_cpu PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_path/cache_dome"
+            TIMEOUT 600)
+    endforeach()
 endif()
 # Materials follow incremental edits of an open session (value edit, texture connected and disconnected,
 # topology): the image equals a fresh engine's after each edit. On Vulkan a structural edit plans a new

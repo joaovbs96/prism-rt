@@ -151,7 +151,12 @@ void SceneBridge::MarkSceneDirtyBatch(std::vector<SceneDirtyNotice> const &notic
     // A sleeping preparation worker has work again, once the host is quiet.
     _impl->lastHostActivity = std::chrono::steady_clock::now();
     _impl->workerWake.notify_all();
-    if (_impl->buildCancel)
+    // A running lighting-only build finishes: Prepare publishes it even
+    // when newer dome edits follow, so a dome dragged faster than a build
+    // takes still shows its intermediate states. Any other edit cancels it.
+    const bool lightingOnlyEdit = groups.size() == 1 &&
+        groups.begin()->first == SceneDirtyKind::Environment;
+    if (_impl->buildCancel && !(lightingOnlyEdit && _impl->buildLightingOnly && !_impl->buildIsSpare))
         _impl->buildCancel->store(true, std::memory_order_relaxed);
     _impl->sceneDirty = true;
     ++_impl->requestedGeneration;

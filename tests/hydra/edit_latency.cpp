@@ -17,6 +17,13 @@
 //   prism_hydra_edit_latency <scene> <camera> [--size W H] [--spp N] [--repeats N] [--mesh PATH|largest]
 //       [--input SHADER.inputs:NAME] [--subdiv] [--early] [--setting NAME VALUE]... [--check]
 //       [--first KIND] [--first-only]
+//
+// --dome-burst N edits the first dome light N times, one edit every --dome-interval MS (33), as a
+// slider drag does (--dome-edit rotation|intensity|exposure), rendering in between, and prints each
+// edit's latency: the time from the edit to the first displayed image of its scene (a preview or a
+// pass), or "skipped" when a later edit's image came first. With --check it fails when an edit
+// discards a finished snapshot (an edit that only lights the scene does not cancel the build of the
+// previous one, and that build is shown) or when a rotation rebuilds the dome's importance tables.
 #include "core/load_profile.h"
 
 #include <pxr/base/gf/matrix4d.h>
@@ -30,6 +37,7 @@
 #include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdGeom/xformable.h>
+#include <pxr/usd/usdLux/domeLight.h>
 #include <pxr/usd/usdShade/material.h>
 #include <pxr/usd/usdShade/materialBindingAPI.h>
 #include <pxr/usd/usdGeom/primvarsAPI.h>
@@ -211,6 +219,104 @@ VtValue ParseSetting(std::string const& text)
     return VtValue(TfToken(text));
 }
 
+// The dome burst (--dome-burst): returns the process status.
+int DomeBurst(UsdImagingGLEngine& engine, UsdStageRefPtr const& stage, int count, int intervalMs,
+              std::string const& kind, Options const& options)
+{
+    UsdLuxDomeLight dome;
+    for (UsdPrim prim : stage->Traverse())
+        if (prim.IsA<UsdLuxDomeLight>()) {
+            dome = UsdLuxDomeLight(prim);
+            break;
+        }
+    if (!dome) throw std::runtime_error("no dome light to edit");
+    UsdImagingGLRenderParams params;
+    params.enableSceneMaterials = true;
+    params.enableSceneLights = true;
+    Measure(engine, stage, "initial", options, [] {});
+    UsdGeomXformable xformable(dome.GetPrim());
+    xformable.ClearXformOpOrder();
+    UsdGeomXformOp rotate = xformable.AddRotateYOp(UsdGeomXformOp::PrecisionFloat, TfToken("domeBurst"));
+    float intensity = 1.0f;
+    dome.GetIntensityAttr().Get(&intensity);
+    const VtDictionary before = engine.GetRenderStats();
+    struct Edit {
+        double at = 0;          // seconds since the burst's start
+        double generation = 0;  // the scene generation the edit made
+        double shown = -1;      // when an image of it (or of a later edit) was first displayed
+        bool exact = false;     // the image shown was of this edit
+    };
+    std::vector<Edit> edits;
+    const auto start = Clock::now();
+    auto seconds = [&] { return std::chrono::duration<double>(Clock::now() - start).count(); };
+    auto observe = [&](VtDictionary const& stats) {
+        const double displayed = Stat(stats, "displayedGeneration");
+        for (Edit& e : edits)
+            if (e.shown < 0 && e.generation > 0 && displayed >= e.generation) {
+                e.shown = seconds();
+                e.exact = displayed == e.generation;
+            }
+    };
+    for (int i = 0; i < count + 1; ++i) {
+        const bool last = i == count;
+        if (!last) {
+            Edit e;
+            e.at = seconds();
+            if (kind == "rotation") rotate.Set(float(i + 1) * 3.0f);
+            else if (kind == "intensity") dome.GetIntensityAttr().Set(intensity * (1.0f + 0.02f * float(i + 1)));
+            else if (kind == "exposure") dome.GetExposureAttr().Set(0.02f * float(i + 1));
+            else throw std::runtime_error("unknown --dome-edit " + kind);
+            engine.Render(stage->GetPseudoRoot(), params);
+            const VtDictionary stats = engine.GetRenderStats();
+            e.generation = Stat(stats, "preparationGeneration");
+            edits.push_back(e);
+            observe(stats);
+        }
+        // Render until the next edit, or after the last until its image shows.
+        const double until = last ? 1e30 : edits.back().at + intervalMs / 1000.0;
+        while (seconds() < until) {
+            engine.Render(stage->GetPseudoRoot(), params);
+            observe(engine.GetRenderStats());
+            if (last && edits.back().shown >= 0) break;
+            if (seconds() > 120) throw std::runtime_error("the last dome edit never showed");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    const VtDictionary after = engine.GetRenderStats();
+    std::vector<double> latencies;
+    int skipped = 0;
+    for (size_t i = 0; i < edits.size(); ++i) {
+        Edit const& e = edits[i];
+        const double latency = e.shown - e.at;
+        if (e.exact) latencies.push_back(latency);
+        else ++skipped;
+        std::printf("DOME %zu generation=%g latency_ms=%.1f%s\n", i, e.generation, 1000.0 * latency,
+                    e.exact ? "" : " skipped");
+    }
+    std::sort(latencies.begin(), latencies.end());
+    const double median = latencies.empty() ? -1.0 : latencies[latencies.size() / 2];
+    const double worst = latencies.empty() ? -1.0 : latencies.back();
+    const double builds = Stat(after, "environmentDistributionBuilds") - Stat(before, "environmentDistributionBuilds");
+    std::printf("DOMEBURST edits=%d shown=%zu skipped=%d median_ms=%.1f max_ms=%.1f distribution_builds=%g "
+                "snapshot_builds=%g previews=%g\n",
+                count, latencies.size(), skipped, 1000.0 * median, 1000.0 * worst, builds,
+                Stat(after, "snapshotBuilds") + Stat(after, "reusedSnapshotBuilds") - Stat(before, "snapshotBuilds") -
+                    Stat(before, "reusedSnapshotBuilds"),
+                Stat(after, "previewPublishes") - Stat(before, "previewPublishes"));
+    const double discarded = Stat(after, "discardedSnapshotBuilds") - Stat(before, "discardedSnapshotBuilds");
+    std::printf("DOMEBURST discarded_builds=%g pinned_fallbacks=%g\n", discarded,
+                Stat(after, "pinnedSnapshotFallbacks") - Stat(before, "pinnedSnapshotFallbacks"));
+    if (options.check && kind == "rotation" && builds != 0) {
+        std::fprintf(stderr, "check failed: a dome rotation rebuilt the importance tables %g times\n", builds);
+        return 1;
+    }
+    if (options.check && discarded != 0) {
+        std::fprintf(stderr, "check failed: dome edits discarded %g finished snapshots\n", discarded);
+        return 1;
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -225,6 +331,8 @@ int main(int argc, char** argv)
         int width = 640, height = 360, spp = 4, repeats = 2;
         std::string meshPath, inputPath, first;
         bool subdiv = false, firstOnly = false;
+        int domeBurst = 0, domeInterval = 33;
+        std::string domeEdit = "rotation";
         Options options;
         std::vector<std::pair<std::string, std::string>> settings;
         for (int i = 3; i < argc; ++i) {
@@ -245,6 +353,9 @@ int main(int argc, char** argv)
             else if (option == "--check") options.check = true;
             else if (option == "--first") first = next();
             else if (option == "--first-only") firstOnly = true;
+            else if (option == "--dome-burst") domeBurst = std::stoi(next());
+            else if (option == "--dome-interval") domeInterval = std::stoi(next());
+            else if (option == "--dome-edit") domeEdit = next();
             else if (option == "--setting") {
                 std::string name = next();
                 settings.emplace_back(name, next());
@@ -269,6 +380,7 @@ int main(int argc, char** argv)
         engine.SetEnablePresentation(false);
         engine.SetRendererAovs({HdAovTokens->color});
         UsdEditContext session(stage, stage->GetSessionLayer());
+        if (domeBurst > 0) return DomeBurst(engine, stage, domeBurst, domeInterval, domeEdit, options);
 
         UsdGeomMesh mesh = FindMesh(stage, meshPath);
         if (!mesh) throw std::runtime_error("no mesh to edit");

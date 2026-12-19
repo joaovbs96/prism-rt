@@ -246,6 +246,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     SceneBridge::Impl::BuildResult completed;
     bool hasCompleted = false;
     bool published = false;
+    // A lighting-only build that newer edits did not cancel (only further
+    // lighting edits followed it): complete, and published although superseded.
+    bool completedLightingOnly = false;
     {
         std::lock_guard lock(_impl->mutex);
         if (_impl->buildFuture.valid() &&
@@ -267,6 +270,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                 _impl->materialWorkTotals.programWaitSeconds += work.programWaitSeconds;
                 _impl->materialWorkTotals.textureBytes += work.textureBytes;
             }
+            completedLightingOnly = _impl->buildLightingOnly && !_impl->buildIsSpare &&
+                !(_impl->buildCancel && _impl->buildCancel->load(std::memory_order_relaxed));
             _impl->buildingGeneration = 0;
             _impl->buildCancel.reset();
             _impl->buildIsSpare = false;
@@ -312,9 +317,12 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         bool publish = false;
         {
             std::lock_guard lock(_impl->mutex);
+            // A superseded lighting-only snapshot is shown until the newer
+            // generation's: the dirty journal keeps the records after it for
+            // the next job, which replays them over the inactive bank.
             publish = completed.snapshot && completed.error.empty() &&
-                completed.generation == _impl->requestedGeneration &&
-                !_impl->sceneDirty;
+                ((completed.generation == _impl->requestedGeneration && !_impl->sceneDirty) ||
+                 (completedLightingOnly && completed.generation > _impl->activeGeneration));
             prism::load_profile::Mark(publish ? "snapshot.published" : "snapshot.discarded",
                 "generation=" + std::to_string(completed.generation) +
                 " requested=" + std::to_string(_impl->requestedGeneration) +
