@@ -14,6 +14,7 @@
 #include "vulkan_denoiser.h"
 #endif
 
+#include "device/gpu/acceleration_budget.h"
 #include "device/gpu/link_unit.h"
 #include "device/gpu/program_set_cache.h"
 #include "device/gpu/gpu_motion.h"
@@ -565,6 +566,32 @@ struct VulkanDevice::Impl {
     // prototypes' structures and the top level allow updates (refits per
     // pass) and keep what their updates need (motion).
     bool buildAccelerationStructures(bool keepBottomLevel, std::string* error, bool motionMode = false);
+    // One structure build: its geometry, build inputs and sizes.
+    struct StructureBuild {
+        VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+        VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+        VkAccelerationStructureBuildRangeInfoKHR range{};
+        VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+        VkDeviceSize scratchOffset = 0;
+    };
+    // The bottom level of prototype `p` (its spheres' boxes at `boxes`), of a
+    // split instance's part (its indices at `partIndices`, ending on the
+    // inactive vertex `inactive`), and the top level of `entries` instances
+    // (at `instances`). The sizes do not depend on the addresses (0 for an
+    // estimate).
+    StructureBuild prototypeBuild(GpuSceneData const& d, size_t p, bool refits, VkDeviceAddress boxes);
+    StructureBuild partBuild(GpuSceneData const& d, gpu::InstanceSplit::Part const& part, uint32_t inactive,
+                             VkDeviceAddress partIndices);
+    StructureBuild topBuild(uint32_t entries, bool motionMode, VkDeviceAddress instances);
+    // Of scratch offsets and bases.
+    VkDeviceSize scratchAlignment() const;
+    // The device-local memory buildAccelerationStructures(keepBottomLevel)
+    // allocates for `d` and the planned instance split; structures it keeps
+    // are not counted (choosePlacement's estimate).
+    gpu::AccelerationMemory accelerationMemory(GpuSceneData const& d, bool keepBottomLevel);
+    // The free device-local memory (gpu::FreeDeviceMemory); false without
+    // VK_EXT_memory_budget.
+    bool freeDeviceMemory(uint64_t* free);
 
     // Motion blur (docs/motion_blur.md):
     // a blurring render binds the motion overlay's light data in place of

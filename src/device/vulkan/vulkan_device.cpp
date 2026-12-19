@@ -42,6 +42,7 @@
 #include "material/program/planner.h"
 
 #include <prism/environment_defaults.h>
+#include <prism/types.h>
 
 #include <OpenImageIO/imageio.h>
 #include <tbb/parallel_for.h>
@@ -948,11 +949,11 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
         of(kSlotEnvTexelPdf, tables.texelPdf), of(kSlotEnvRowStart, tables.rowStart),
         of(kSlotEnvColumnStart, tables.columnStart), of(kSlotMdlTextures, d.mdlTextures), of(kSlotMdlTiles, d.mdlTiles),
         of(kSlotBsdfData, d.bsdfData)};
-    // The acceleration structures built from the positions and indices are
-    // estimated at their size.
+    // The acceleration structures are counted at what their build allocates
+    // (storage, scratch, instances).
     uint64_t sceneBytes = 0;
     for (SlotData const& s : slots) sceneBytes += s.bytes;
-    placement = choosePlacement(sceneBytes, slots[0].bytes + slots[4].bytes); // positions, indices
+    placement = choosePlacement(sceneBytes, accelerationMemory(d, sameGeometry).total());
     auto geometrySlot = [](int slot) {
         return slot == kSlotPositions || slot == kSlotNormals || slot == kSlotTexcoords || slot == kSlotTangents ||
                slot == kSlotIndices || slot == kSlotPrototypes || slot == kSlotSpheres;
@@ -1215,9 +1216,13 @@ bool VulkanDevice::RendersOnCpu(SceneManager& scene)
     }
     // A cancelled preparation (the device goes away) is not a GPU failure.
     if (m_impl->cancelled.load()) return true;
-    if (m_required)
-        throw std::runtime_error("the vulkan device was requested and cannot render the scene (" +
-                                 FallbackSummary(error) + "): " + error);
+    if (m_required) {
+        const std::string message =
+            "the vulkan device was requested and cannot render the scene (" + FallbackSummary(error) + "): " + error;
+        if (error.find("out of device memory") != std::string::npos)
+            throw prism::Error(prism::ErrorCode::OutOfMemory, message);
+        throw std::runtime_error(message);
+    }
     if (error != m_cpuReason) {
         progress::Device("cpu (Vulkan fallback: " + FallbackSummary(error) + ")");
         std::cerr << LogPrefix() << error << '\n'
