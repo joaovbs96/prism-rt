@@ -10,6 +10,7 @@
 #include "vulkan_device.h"
 #include "vulkan_dispatch_grid.h"
 #include "vulkan_material_calls.h"
+#include "vulkan_preview_filter.h"
 #if PRISM_HAS_VK_OIDN
 #include "vulkan_denoiser.h"
 #endif
@@ -629,6 +630,16 @@ struct VulkanDevice::Impl {
     // Finishes every queued chunk (their results stay for waitChunk); false
     // when one failed.
     bool drainChunks(std::string* error);
+
+    // The approximate preview's filter (vulkan_preview_filter.h): its
+    // features (64-bit floats and integers) are enabled with the device when
+    // the GPU has them (previewFilterUnavailable empty); created at its first
+    // use.
+    std::string previewFilterUnavailable;
+    std::mutex previewFilterMutex;
+    bool previewFilterTried = false;
+    std::unique_ptr<vulkan::VulkanPreviewFilter> previewFilter;
+    vulkan::VulkanPreviewFilter* gpuPreviewFilter();
 
 #if PRISM_HAS_VK_OIDN
     // The denoiser (vk_oidn): its features are enabled with the device when

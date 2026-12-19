@@ -41,6 +41,9 @@ public:
     // vk_oidn on this GPU when it can run there (docs/denoising.md),
     // otherwise OIDN's CPU device on host copies.
     std::shared_ptr<Denoiser> CreateDenoiser(std::string* error = nullptr) override;
+    // On this GPU when it has 64-bit floats and integers
+    // (shaders/gpu/vulkan/preview_filter.hlsl).
+    bool FilterPreview(PreviewFilterRequest const& request) override;
     prism::material::DeviceMaterialCaps const* MaterialCaps() const override;
     // The caps every Vulkan device of this build has.
     static prism::material::DeviceMaterialCaps ExpectedMaterialCaps();

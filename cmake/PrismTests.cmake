@@ -178,6 +178,16 @@ add_executable(prism_gpu_scene_reuse_test tests/unit/devices/gpu_scene_reuse_tes
 target_link_libraries(prism_gpu_scene_reuse_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_scene_reuse_test COMMAND prism_gpu_scene_reuse_test)
 set_tests_properties(prism_gpu_scene_reuse_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# The approximate preview's filter on the Vulkan device against the host's,
+# bit for bit (exit code 77: no Vulkan device).
+if(PRISM_ENABLE_VULKAN)
+    add_executable(prism_preview_filter_vulkan_test tests/unit/devices/preview_filter_test.cpp)
+    target_link_libraries(prism_preview_filter_vulkan_test PRIVATE PrismRT::core)
+    add_test(NAME prism_preview_filter_vulkan_test COMMAND prism_preview_filter_vulkan_test)
+    set_tests_properties(prism_preview_filter_vulkan_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/preview_filter_cache"
+        SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+endif()
 add_executable(prism_gpu_scene_material_tables_test tests/unit/devices/gpu_scene_material_tables_test.cpp)
 target_link_libraries(prism_gpu_scene_material_tables_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_scene_material_tables_test COMMAND prism_gpu_scene_material_tables_test)

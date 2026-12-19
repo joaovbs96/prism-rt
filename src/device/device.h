@@ -282,6 +282,27 @@ struct PrimaryGuidesRequest {
 // RenderPrimaryGuides on the host's scene, with the device's back-face culling.
 void TracePrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request, bool culling);
 
+// The approximate preview's filter (session FilterApproximatePreview) on a
+// device: the same values bit for bit. `colour` (RGBA float, rows top-down)
+// is filtered in place, its coverage kept; `guides` holds the session's
+// ApproximateGuidePixel per pixel (16 four-byte words: the direct light, the
+// guide distance, normal, placement, the primary hit's position, normal,
+// distance and placement), already sanitised. The pass counts are the ones
+// the session chose (its footprint cap applied).
+struct PreviewFilterRequest {
+    float* colour = nullptr;
+    void const* guides = nullptr;
+    unsigned width = 0, height = 0;
+    bool split = false;          // direct and indirect apart
+    bool firefly = true;         // the firefly clamp first
+    bool vertexGuides = false;
+    bool plane = false;
+    bool placement = false;
+    bool indirectStops = false;  // luminance stops on the indirect light (the direct light always has them)
+    int directPasses = 0;        // the whole radiance's, without split
+    int indirectPasses = 0;
+};
+
 // Texture streaming state of a device that streams textures (Vulkan; see
 // src/device/gpu/texture_streaming.h). All zero otherwise.
 struct TextureStreamingStats {
@@ -389,6 +410,9 @@ public:
     // vk_oidn's and the Metal device OIDN's Metal device when they can run
     // (host images are copied to the GPU), else this default.
     virtual std::shared_ptr<Denoiser> CreateDenoiser(std::string* error = nullptr);
+    // Filters the approximate preview on the device (PreviewFilterRequest);
+    // false when it has no such filter or it fails, and the host filters.
+    virtual bool FilterPreview(PreviewFilterRequest const& request) { (void)request; return false; }
 
     // What a GPU device offers the material planner, filled when it
     // initialises; null for the CPU device.

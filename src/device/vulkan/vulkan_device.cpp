@@ -236,6 +236,7 @@ VulkanDevice::Impl::~Impl()
         // The GPU may still run a submission: waiting could take forever and
         // what it uses must not be freed. The device and its objects are
         // leaked (the driver frees them with the process).
+        (void)previewFilter.release();
         if (callableShaders) {
             callableShaders->cancel();
             (void)callableShaders.release();
@@ -248,6 +249,7 @@ VulkanDevice::Impl::~Impl()
     }
     phase("vulkan.destroy.idle");
     vkDeviceWaitIdle(device);
+    previewFilter.reset();
     // Device memory first (images, buffers, structures): a device created
     // meanwhile waits for it (WaitForReleasedMemory), not for the compiles.
     phase("vulkan.destroy.images");
@@ -519,6 +521,18 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     features.features.samplerAnisotropy = VK_TRUE;
     features.pNext = &vulkan12;
+    {
+        // The preview filter's 64-bit floats and integers
+        // (shaders/gpu/vulkan/preview_filter.hlsl); without them the host filters.
+        VkPhysicalDeviceFeatures supported{};
+        vkGetPhysicalDeviceFeatures(physical, &supported);
+        if (supported.shaderFloat64 && supported.shaderInt64) {
+            features.features.shaderFloat64 = VK_TRUE;
+            features.features.shaderInt64 = VK_TRUE;
+        } else {
+            previewFilterUnavailable = "the device lacks 64-bit floats or integers in shaders";
+        }
+    }
 #if PRISM_HAS_VK_OIDN
     // The denoiser's features (vk_oidn), when the GPU has them all; chained
     // in front: features -> 1.1 -> 1.3 [-> cooperative matrices] -> 1.2 -> ...
@@ -1419,6 +1433,43 @@ bool VulkanDevice::SubmitChunk(GpuFrame const& frame, uint32_t const* list, uint
     return m_impl->submitChunk(frame, count, offset, error);
 }
 bool VulkanDevice::WaitChunk(double* gpuSeconds, std::string* error) { return m_impl->waitChunk(gpuSeconds, error); }
+
+vulkan::VulkanPreviewFilter* VulkanDevice::Impl::gpuPreviewFilter()
+{
+    std::lock_guard lock(previewFilterMutex);
+    if (!previewFilterTried) {
+        previewFilterTried = true;
+        if (previewFilterUnavailable.empty()) {
+            vulkan::PreviewFilterDevice host;
+            host.physical = physical;
+            host.device = device;
+            host.queue = queue;
+            host.queueFamily = queueFamily;
+            host.queueMutex = &queueMutex;
+            previewFilter = vulkan::VulkanPreviewFilter::Create(host, &previewFilterUnavailable);
+        }
+        if (!previewFilter)
+            std::cerr << "PrismRT Vulkan: the approximate preview is filtered on the host ("
+                      << previewFilterUnavailable << ")\n";
+    }
+    return previewFilter.get();
+}
+
+bool VulkanDevice::FilterPreview(PreviewFilterRequest const& request)
+{
+    if (m_impl->hung.load()) return false;
+    vulkan::VulkanPreviewFilter* filter = m_impl->gpuPreviewFilter();
+    if (!filter) return false;
+    std::string error;
+    if (filter->Filter(request, &error)) {
+        if (gpu::GpuVerbose())
+            std::cerr << std::format("PrismRT Vulkan: preview filter {}x{}, GPU {:.2f} ms\n", request.width,
+                                     request.height, filter->LastGpuMilliseconds());
+        return true;
+    }
+    std::cerr << "PrismRT Vulkan: the preview filter failed (" << error << "); filtering on the host\n";
+    return false;
+}
 
 std::shared_ptr<Denoiser> VulkanDevice::CreateDenoiser(std::string* error)
 {

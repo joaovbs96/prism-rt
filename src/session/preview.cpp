@@ -18,7 +18,14 @@
 #include <tbb/parallel_for.h>
 #include <tbb/task_arena.h>
 
+#if defined(_M_X64) || defined(__x86_64__)
+#include <xmmintrin.h>
+#endif
+
+#include <OpenImageIO/imageio.h>
+
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cctype>
 #include <cmath>
@@ -27,6 +34,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <tuple>
@@ -135,37 +144,73 @@ void SanitizeGuide(ApproximateGuidePixel &guide)
         if (!std::isfinite(guide.direct[c])) guide.direct[c] = 0.0f;
 }
 
+// The filter flushes subnormal floats to zero (a zero of the same sign), its
+// inputs and the result of every operation, so that every device gives the
+// same values bit for bit: GPUs flush subnormals or keep them as their
+// drivers choose (shaders/gpu/approximate_filter.hlsl flushes each result by
+// its bits). Inputs and the per-pixel steps flush by the bits (FlushBits);
+// the neighbourhood loops run with the FPU's flush modes on x86-64 (FTZ and
+// DAZ in MXCSR: no cost per operation), set and restored around each loop
+// body (SubnormalFlush; a body runs no other task, so TBB's work stealing
+// never sees the mode), and flush each result by its bits elsewhere (Flush).
+// A sum of non-negative terms that are each normal or zero is normal or zero,
+// so those sums go without.
+inline float FlushBits(float x)
+{
+    const uint32_t bits = std::bit_cast<uint32_t>(x);
+    return (bits & 0x7F800000u) != 0u ? x : std::bit_cast<float>(bits & 0x80000000u);
+}
+#if defined(_M_X64) || defined(__x86_64__)
+struct SubnormalFlush {
+    unsigned saved = _mm_getcsr();
+    SubnormalFlush() { _mm_setcsr(saved | 0x8040u); } // FTZ, DAZ
+    ~SubnormalFlush() { _mm_setcsr(saved); }
+    SubnormalFlush(SubnormalFlush const &) = delete;
+    SubnormalFlush &operator=(SubnormalFlush const &) = delete;
+};
+inline float Flush(float x) { return x; }
+#else
+struct SubnormalFlush {};
+inline float Flush(float x) { return FlushBits(x); }
+#endif
+
 // exp(-x) for x >= 0, within a few 1e-7 relative of std::exp: the filter
 // takes one per tap, so a polynomial in the fraction (2^f on [0, 1)) and the
 // exponent's bits replace the library call. 0 past x = 80 (and for NaN).
 inline float NegativeExp(float x)
 {
     if (!(x < 80.0f)) return 0.0f;
-    const float y = -x * 1.44269504f;
+    const float y = Flush(-x * 1.44269504f);
     int whole = static_cast<int>(y);
     if (static_cast<float>(whole) > y) --whole;
-    const float f = y - static_cast<float>(whole);
+    const float f = Flush(y - static_cast<float>(whole));
     float p = 1.8775767e-3f;
-    p = p * f + 8.9893397e-3f;
-    p = p * f + 5.5826318e-2f;
-    p = p * f + 2.4015361e-1f;
-    p = p * f + 6.9315308e-1f;
-    p = p * f + 9.9999994e-1f;
-    return p * std::bit_cast<float>(static_cast<uint32_t>(whole + 127) << 23);
+    p = Flush(p * f) + 8.9893397e-3f;
+    p = Flush(p * f) + 5.5826318e-2f;
+    p = Flush(p * f) + 2.4015361e-1f;
+    p = Flush(p * f) + 6.9315308e-1f;
+    p = Flush(p * f) + 9.9999994e-1f;
+    return Flush(p * std::bit_cast<float>(static_cast<uint32_t>(whole + 127) << 23));
+}
+
+inline float Dot(float const *a, float const *b)
+{
+    return Flush(Flush(Flush(a[0] * b[0]) + Flush(a[1] * b[1])) + Flush(a[2] * b[2]));
 }
 
 inline float Cos8(float const *a, float const *b)
 {
-    const float c = std::max(0.0f, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
-    const float c2 = c * c, c4 = c2 * c2;
-    return c4 * c4;
+    const float c = std::max(0.0f, Dot(a, b));
+    const float c2 = Flush(c * c), c4 = Flush(c2 * c2);
+    return Flush(c4 * c4);
 }
 
 // The distance of q's primary hit from p's tangent plane: zero on a plane
 // however steeply it is seen, large across a step or an object in front.
 inline float PlaneDistance(float const *normal, float const *p, float const *q)
 {
-    return std::abs(normal[0] * (q[0] - p[0]) + normal[1] * (q[1] - p[1]) + normal[2] * (q[2] - p[2]));
+    const float d[3] = {Flush(q[0] - p[0]), Flush(q[1] - p[1]), Flush(q[2] - p[2])};
+    return std::abs(Dot(normal, d));
 }
 
 // The guides' part of a tap's weight between the centre p and q: the
@@ -184,16 +229,18 @@ inline float GuideTerm(ApproximateFilterGuide const &gp, float step, Approximate
     float weight = Cos8(gp.normal, gq.normal);
     if (!options.vertexGuides) {
         if (options.plane)
-            exponent += PlaneDistance(gp.normal, gp.position, gq.position) * gp.inverseDistance * step;
+            exponent += Flush(Flush(PlaneDistance(gp.normal, gp.position, gq.position) * gp.inverseDistance) * step);
         else // the difference of the distances, relative to p's (0.02 step of it)
-            exponent += std::abs(gp.distance - gq.distance) / (std::max(gp.distance, 1e-6f) / step + 1e-6f);
+            exponent += Flush(std::abs(Flush(gp.distance - gq.distance)) /
+                              (Flush(std::max(gp.distance, 1e-6f) / step) + 1e-6f));
         return weight;
     }
-    exponent += std::abs(gp.distance - gq.distance) * gp.inverseDistance * step;
+    exponent += Flush(Flush(std::abs(Flush(gp.distance - gq.distance)) * gp.inverseDistance) * step);
     if (gp.primaryInstance != gq.primaryInstance) return 0.0f;
     if (gp.primaryNone | gq.primaryNone) return (gp.primaryNone & gq.primaryNone) ? weight : 0.0f;
-    exponent += PlaneDistance(gp.primaryNormal, gp.position, gq.position) * gp.primaryInverseDistance * step;
-    return weight * Cos8(gp.primaryNormal, gq.primaryNormal);
+    exponent += Flush(Flush(PlaneDistance(gp.primaryNormal, gp.position, gq.position) * gp.primaryInverseDistance) *
+                      step);
+    return Flush(weight * Cos8(gp.primaryNormal, gq.primaryNormal));
 }
 
 // One component of the approximate preview (FilterApproximatePreview): RGB
@@ -206,10 +253,13 @@ void FilterApproximateComponent(std::vector<float> &value, std::vector<float> &o
                                 bool luminanceStops, ApproximateFilterOptions const &options)
 {
     const size_t count = size_t(w) * h;
-    auto luminance = [](float const *c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    auto luminance = [](float const *c) {
+        return Flush(Flush(Flush(0.2126f * c[0]) + Flush(0.7152f * c[1])) + Flush(0.0722f * c[2]));
+    };
     other.resize(count * 4);
     // The noise: the luminance variance over each pixel's 3x3 neighbours.
     tbb::parallel_for(0, h, [&](int y) {
+        const SubnormalFlush flush;
         for (int x = 0; x < w; ++x) {
             double sum = 0.0, squares = 0.0;
             int n = 0;
@@ -223,7 +273,7 @@ void FilterApproximateComponent(std::vector<float> &value, std::vector<float> &o
                     ++n;
                 }
             const double mean = sum / n;
-            other[(size_t(y) * w + x) * 4 + 3] = float(std::max(0.0, squares / n - mean * mean));
+            other[(size_t(y) * w + x) * 4 + 3] = Flush(float(std::max(0.0, squares / n - mean * mean)));
         }
     });
     tbb::parallel_for(size_t(0), count, [&](size_t i) { value[i * 4 + 3] = other[i * 4 + 3]; });
@@ -235,12 +285,15 @@ void FilterApproximateComponent(std::vector<float> &value, std::vector<float> &o
         std::vector<float> const &from = value;
         std::vector<float> &to = other;
         tbb::parallel_for(0, h, [&](int y) {
+            const SubnormalFlush flush;
             for (int x = 0; x < w; ++x) {
                 const size_t p = size_t(y) * w + x;
                 float const *cp = from.data() + p * 4;
                 ApproximateFilterGuide const &gp = guides[p];
                 const float lp = luminance(cp);
-                const float stop = luminanceStops ? 1.0f / (kLuminanceSigma * std::sqrt(cp[3]) + 1e-4f) : 0.0f;
+                const float stop = luminanceStops
+                    ? Flush(1.0f / Flush(Flush(kLuminanceSigma * Flush(std::sqrt(cp[3]))) + 1e-4f))
+                    : 0.0f;
                 float sum[3] = {0.0f, 0.0f, 0.0f};
                 float variance = 0.0f, total = 0.0f;
                 for (int j = -2; j <= 2; ++j) {
@@ -254,11 +307,14 @@ void FilterApproximateComponent(std::vector<float> &value, std::vector<float> &o
                         float exponent = 0.0f;
                         const float g = GuideTerm(gp, stepScale, guides[q], exponent, options);
                         if (g <= 0.0f) continue;
-                        if (luminanceStops) exponent += std::abs(lp - luminance(cq)) * stop;
-                        const float weight = kKernel[i + 2] * kKernel[j + 2] * g *
-                                             (exponent > 0.0f ? NegativeExp(exponent) : 1.0f);
-                        for (int c = 0; c < 3; ++c) sum[c] += weight * cq[c];
-                        variance += weight * weight * cq[3];
+                        if (luminanceStops)
+                            exponent += Flush(std::abs(Flush(lp - luminance(cq))) * stop);
+                        const float weight = Flush(Flush(Flush(kKernel[i + 2] * kKernel[j + 2]) * g) *
+                                                   (exponent > 0.0f ? NegativeExp(exponent) : 1.0f));
+                        // Sums of non-negative terms that are normal or zero
+                        // stay so: they need no flush.
+                        for (int c = 0; c < 3; ++c) sum[c] += Flush(weight * cq[c]);
+                        variance += Flush(Flush(weight * weight) * cq[3]);
                         total += weight;
                     }
                 }
@@ -268,8 +324,8 @@ void FilterApproximateComponent(std::vector<float> &value, std::vector<float> &o
                     std::copy_n(cp, 4, dst);
                     continue;
                 }
-                for (int c = 0; c < 3; ++c) dst[c] = sum[c] / total;
-                dst[3] = variance / (total * total);
+                for (int c = 0; c < 3; ++c) dst[c] = Flush(sum[c] / total);
+                dst[3] = Flush(variance / Flush(total * total));
             }
         });
         value.swap(other);
@@ -281,22 +337,24 @@ void PrepareFilterGuides(ApproximateGuidePixel const *guides, size_t count, std:
 {
     out.resize(count);
     tbb::parallel_for(size_t(0), count, [&](size_t i) {
+        const SubnormalFlush flush;
         ApproximateGuidePixel const &from = guides[i];
         ApproximateFilterGuide &to = out[i];
-        auto unit = [](float const *n, float *dst) {
-            const float length = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+        auto unit = [](float const *from, float *dst) {
+            const float n[3] = {FlushBits(from[0]), FlushBits(from[1]), FlushBits(from[2])};
+            const float length = Dot(n, n);
             const bool none = !(length >= 1e-6f);
-            const float inverse = none ? 0.0f : 1.0f / std::sqrt(length);
-            for (int c = 0; c < 3; ++c) dst[c] = n[c] * inverse;
+            const float inverse = none ? 0.0f : Flush(1.0f / Flush(std::sqrt(length)));
+            for (int c = 0; c < 3; ++c) dst[c] = Flush(n[c] * inverse);
             return none ? 1u : 0u;
         };
         to.none = unit(from.normal, to.normal);
-        to.distance = from.distance;
-        to.inverseDistance = 1.0f / std::max(from.distance, 1e-6f);
+        to.distance = FlushBits(from.distance);
+        to.inverseDistance = Flush(1.0f / std::max(to.distance, 1e-6f));
         to.instance = from.instance;
-        for (int c = 0; c < 3; ++c) to.position[c] = from.position[c];
+        for (int c = 0; c < 3; ++c) to.position[c] = FlushBits(from.position[c]);
         to.primaryNone = unit(from.primaryNormal, to.primaryNormal);
-        to.primaryInverseDistance = 1.0f / std::max(from.primaryDistance, 1e-6f);
+        to.primaryInverseDistance = Flush(1.0f / std::max(FlushBits(from.primaryDistance), 1e-6f));
         to.primaryInstance = from.primaryInstance;
     });
 }
@@ -326,14 +384,15 @@ void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides
     if (options.split) indirect.resize(count * 4);
     tbb::parallel_for(size_t(0), count, [&](size_t i) {
         for (int c = 0; c < 3; ++c) {
-            const float total = std::isfinite(colour[i * 4 + c]) ? std::max(colour[i * 4 + c], 0.0f) : 0.0f;
+            const float total = std::isfinite(colour[i * 4 + c]) ? std::max(FlushBits(colour[i * 4 + c]), 0.0f) : 0.0f;
             if (!options.split) {
                 direct[i * 4 + c] = total;
                 continue;
             }
-            const float d = std::isfinite(guides[i].direct[c]) ? std::clamp(guides[i].direct[c], 0.0f, total) : total;
+            const float d =
+                std::isfinite(guides[i].direct[c]) ? std::clamp(FlushBits(guides[i].direct[c]), 0.0f, total) : total;
             direct[i * 4 + c] = d;
-            indirect[i * 4 + c] = total - d;
+            indirect[i * 4 + c] = FlushBits(total - d);
         }
     });
     const int w = int(width), h = int(height);
@@ -344,11 +403,13 @@ void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides
             static constexpr float kWeights[3] = {0.2126f, 0.7152f, 0.0722f};
             float l = 0.0f;
             for (int c = 0; c < 3; ++c)
-                l += kWeights[c] * (direct[i * 4 + c] + (options.split ? indirect[i * 4 + c] : 0.0f));
+                l = Flush(l + Flush(kWeights[c] *
+                                    Flush(direct[i * 4 + c] + (options.split ? indirect[i * 4 + c] : 0.0f))));
             return l;
         };
         work.resize(count);
         tbb::parallel_for(0, h, [&](int y) {
+            const SubnormalFlush flush;
             for (int x = 0; x < w; ++x) {
                 double sum = 0.0;
                 int n = 0;
@@ -361,14 +422,14 @@ void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides
                     }
                 const size_t i = size_t(y) * w + x;
                 const float l = luminance(i);
-                const float limit = n > 0 ? 8.0f * float(sum / n) + 1e-3f : l;
-                work[i] = l > limit ? limit / l : 1.0f;
+                const float limit = n > 0 ? Flush(Flush(8.0f * Flush(float(sum / n))) + 1e-3f) : l;
+                work[i] = l > limit ? Flush(limit / l) : 1.0f;
             }
         });
         tbb::parallel_for(size_t(0), count, [&](size_t i) {
             for (int c = 0; c < 3; ++c) {
-                direct[i * 4 + c] *= work[i];
-                if (options.split) indirect[i * 4 + c] *= work[i];
+                direct[i * 4 + c] = FlushBits(direct[i * 4 + c] * work[i]);
+                if (options.split) indirect[i * 4 + c] = FlushBits(indirect[i * 4 + c] * work[i]);
             }
         });
     }
@@ -382,7 +443,7 @@ void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides
                                    FootprintPasses(options.indirectPasses, scale, options.footprintCap), options.indirectStops, options);
     tbb::parallel_for(size_t(0), count, [&](size_t i) {
         for (int c = 0; c < 3; ++c)
-            colour[i * 4 + c] = direct[i * 4 + c] + (options.split ? indirect[i * 4 + c] : 0.0f);
+            colour[i * 4 + c] = FlushBits(direct[i * 4 + c] + (options.split ? indirect[i * 4 + c] : 0.0f));
     });
 }
 
@@ -473,6 +534,85 @@ static int TmpPreviewSwitch(char const *name, int fallback)
     std::snprintf(variable, sizeof(variable), "PRISM_TMP_PREVIEW_%s", name);
     char const *value = std::getenv(variable);
     return value && *value ? std::atoi(value) : fallback;
+}
+
+static_assert(sizeof(ApproximateGuidePixel) == 64, "the device filters read the guides as 16 words");
+
+// PRISM_TMP: writes an RGBA float image (the device filter's check).
+static void WriteTmpFilterImage(std::string const &path, float const *pixels, unsigned width, unsigned height)
+{
+    auto out = OIIO::ImageOutput::create(path);
+    if (!out) return;
+    OIIO::ImageSpec spec(int(width), int(height), 4, OIIO::TypeDesc::FLOAT);
+    if (!out->open(path, spec)) return;
+    out->write_image(OIIO::TypeDesc::FLOAT, pixels);
+    out->close();
+}
+
+// The approximate preview's a-trous filter on the render device
+// (RenderDevice::FilterPreview), which gives the host filter's values bit for
+// bit; false when the device has none, and the host filters.
+static bool FilterPreviewOnDevice(device::RenderDevice &renderDevice, float *colour,
+                                  ApproximateGuidePixel const *guides, unsigned width, unsigned height,
+                                  ApproximateFilterScratch &scratch, ApproximateFilterOptions const &options)
+{
+    // PRISM_TMP: GPU_FILTER=0 keeps the host filter.
+    if (TmpPreviewSwitch("GPU_FILTER", 1) == 0) return false;
+    device::PreviewFilterRequest request;
+    request.colour = colour;
+    request.guides = guides;
+    request.width = width;
+    request.height = height;
+    request.split = options.split;
+    request.firefly = options.firefly;
+    request.vertexGuides = options.vertexGuides;
+    request.plane = options.plane;
+    request.placement = options.placement;
+    request.indirectStops = options.indirectStops;
+    const float scale = std::clamp(options.scale, 1e-3f, 1.0f);
+    request.directPasses = FootprintPasses(options.split ? options.directPasses : options.passes, scale,
+                                           options.footprintCap);
+    request.indirectPasses = FootprintPasses(options.indirectPasses, scale, options.footprintCap);
+    // PRISM_TMP: GPU_FILTER_CHECK=1 filters on the host too and counts the
+    // pixels whose bits differ; PRISM_TMP_PREVIEW_GPU_FILTER_DUMP=<prefix>
+    // writes both results (<prefix>_<n>_cpu.exr, _gpu.exr).
+    const bool check = TmpPreviewSwitch("GPU_FILTER_CHECK", 0) != 0;
+    std::vector<float> host, input;
+    if (check) host.assign(colour, colour + size_t(width) * height * 4);
+    if (check) input = host;
+    if (!renderDevice.FilterPreview(request)) return false;
+    if (check) {
+        FilterApproximatePreview(host.data(), guides, width, height, scratch, options);
+        size_t mismatches = 0;
+        float maxDifference = 0.0f;
+        for (size_t i = 0; i < host.size(); ++i) {
+            if (std::bit_cast<uint32_t>(host[i]) == std::bit_cast<uint32_t>(colour[i])) continue;
+            if (mismatches++ < 4)
+                std::fprintf(stderr, "TMPFILTERDIFF pixel %zu channel %zu host %.9g (%08x) device %.9g (%08x)\n", i / 4,
+                             i % 4, host[i], std::bit_cast<uint32_t>(host[i]), colour[i],
+                             std::bit_cast<uint32_t>(colour[i]));
+            const float difference = std::abs(host[i] - colour[i]);
+            if (!(difference <= maxDifference)) maxDifference = difference;
+        }
+        std::cerr << "TMPFILTERCHECK " << width << 'x' << height << " split=" << options.split
+                  << " vertex=" << options.vertexGuides << " passes=" << request.directPasses << '/'
+                  << request.indirectPasses << " mismatches=" << mismatches << " max=" << maxDifference << '\n';
+        if (char const *prefix = std::getenv("PRISM_TMP_PREVIEW_GPU_FILTER_DUMP"); prefix && *prefix) {
+            static std::atomic<int> dumps{0};
+            const int n = dumps++;
+            WriteTmpFilterImage(std::string(prefix) + "_" + std::to_string(n) + "_cpu.exr", host.data(), width, height);
+            WriteTmpFilterImage(std::string(prefix) + "_" + std::to_string(n) + "_gpu.exr", colour, width, height);
+            // The filter's input: width, height, the colour (RGBA) and the guides.
+            if (FILE *file = std::fopen((std::string(prefix) + "_" + std::to_string(n) + "_input.bin").c_str(), "wb")) {
+                const uint32_t size[2] = {width, height};
+                std::fwrite(size, sizeof(size), 1, file);
+                std::fwrite(input.data(), sizeof(float), input.size(), file);
+                std::fwrite(guides, sizeof(ApproximateGuidePixel), size_t(width) * height, file);
+                std::fclose(file);
+            }
+        }
+    }
+    return true;
 }
 
 PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, ProgressiveSettings const &settings,
@@ -727,10 +867,14 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 DenoiseApproximatePreview(renderDevice, t.floats.data(), guides.data(),
                                           approximateDenoiser == 2 ? &approximateAlbedo : nullptr, result.width,
                                           result.height, work, filterOptions);
-            if (!denoised)
+            const bool deviceFiltered =
+                !denoised && FilterPreviewOnDevice(renderDevice, t.floats.data(), guides.data(), result.width,
+                                                   result.height, work, filterOptions);
+            if (!denoised && !deviceFiltered)
                 FilterApproximatePreview(t.floats.data(), guides.data(), result.width, result.height, work,
                                          filterOptions);
-            result.filterPath = denoised ? (approximateDenoiser == 2 ? "oidn2" : "oidn1") : "atrous";
+            result.filterPath = denoised ? (approximateDenoiser == 2 ? "oidn2" : "oidn1")
+                                         : (deviceFiltered ? "atrous-gpu" : "atrous");
             filtered = t.floats.data();
         }
         result.filterMilliseconds = 1000.0 * std::chrono::duration<double>(
