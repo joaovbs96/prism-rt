@@ -4,6 +4,6 @@
 [submodule "external/tinyobj"]
 	path = external/tinyobj
 	url = https://github.com/tinyobjloader/tinyobjloader.git
-[submodule "external/prismrt-deps"]
-	path = external/prismrt-deps
-	url = https://github.com/joaovbs96/prismrt-deps.git
+[submodule "external/prism-rt-deps"]
+	path = external/prism-rt-deps
+	url = https://github.com/joaovbs96/prism-rt-deps.git

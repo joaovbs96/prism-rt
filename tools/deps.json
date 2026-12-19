@@ -1,5 +1,5 @@
 {
-  "_comment": "PrismRT's own pins (minimums, nanobind, the Vulkan SDK, scene plugins, test data) and, until the old build scripts are removed, a mirror of the library sections of external/prismrt-deps/pins.json, which is the source of those versions: tools/check_deps.py fails when the two differ. See docs/dependencies.md.",
+  "_comment": "PrismRT's own pins (minimums, nanobind, the Vulkan SDK, scene plugins, test data) and, until the old build scripts are removed, a mirror of the library sections of external/prism-rt-deps/pins.json, which is the source of those versions: tools/check_deps.py fails when the two differ. See docs/dependencies.md.",
   "stack_revision": 1,
   "minimums": {
     "_comment": "Per dependency, hard: the oldest version PrismRT can build against, below which configure fails (cmake/PrismDeps.cmake); tested: the oldest version the project is built and tested with, below which configure warns and continues. No hard entry: nothing below tested is known to fail to build. See docs/building.md, Minimum versions.",

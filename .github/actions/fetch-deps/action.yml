@@ -28,7 +28,7 @@ runs:
       id: key
       shell: bash
       run: |
-        echo "commit=$(git -C external/prismrt-deps rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        echo "commit=$(git -C external/prism-rt-deps rev-parse HEAD)" >> "$GITHUB_OUTPUT"
         echo "dir=${RUNNER_TEMP}/prism-deps" >> "$GITHUB_OUTPUT"
 
     # Content is immutable per submodule commit: no restore-keys, a miss downloads from the release.

@@ -1,8 +1,8 @@
 # Updating the dependency bundle
 
 The libraries PrismRT links (OpenUSD, MaterialX, oneTBB, the image libraries, Embree, OIDN, the MDL SDK
-and the tools) come from prebuilt stacks of the `prismrt-deps` repository, included as the submodule
-`external/prismrt-deps`. Its `pins.json` is the list of those versions; `tools/deps.json` keeps
+and the tools) come from prebuilt stacks of the `prism-rt-deps` repository, included as the submodule
+`external/prism-rt-deps`. Its `pins.json` is the list of those versions; `tools/deps.json` keeps
 PrismRT's own pins (minimum versions, nanobind, the Vulkan SDK, scene plugins, test data). A stack is
 one release `stack-<N>` of that repository; PrismRT pins one by the submodule commit and by
 `tools/deps.lock.json`.
@@ -31,10 +31,10 @@ developers with their own stacks.
 2. Move the submodule and regenerate the lock:
 
    ```
-   git -C external/prismrt-deps fetch origin tag stack-<N>
-   git -C external/prismrt-deps checkout stack-<N>
+   git -C external/prism-rt-deps fetch origin tag stack-<N>
+   git -C external/prism-rt-deps checkout stack-<N>
    python tools/fetch_deps.py --profile full --update-lock
-   git add external/prismrt-deps tools/deps.lock.json
+   git add external/prism-rt-deps tools/deps.lock.json
    ```
 
 3. Fix what depends on versions in PrismRT: `minimums` in `tools/deps.json` (hard and tested), the
@@ -62,7 +62,7 @@ developers with their own stacks.
 Check out the candidate commit in the submodule and run
 `python tools/fetch_deps.py --profile full --run <deps CI run id>` (needs `gh` and a token that can
 read the run's artifacts), or the `Dependency stack` workflow with `run-id`; or build the groups
-locally (`python external/prismrt-deps/build.py build ...`) and configure with
+locally (`python external/prism-rt-deps/build.py build ...`) and configure with
 `-DPRISM_DEPS_PREFIX=<dir>`. Do not merge such a branch: `prism_deps_consistency_test` needs the lock
 to name a published release.
 

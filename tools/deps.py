@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """One reader for the dependency versions: tools/deps.json (PrismRT's own pins) merged with
-external/prismrt-deps/pins.json (the library pins, which win).
+external/prism-rt-deps/pins.json (the library pins, which win).
 
   python tools/deps.py openusd.version          print one value
   python tools/deps.py --json materialx         print a section as JSON
@@ -15,8 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEPS = ROOT / "tools" / "deps.json"
-PINS = ROOT / "external" / "prismrt-deps" / "pins.json"
-MISSING = "external/prismrt-deps/pins.json is missing: run `git submodule update --init --recursive`"
+PINS = ROOT / "external" / "prism-rt-deps" / "pins.json"
+MISSING = "external/prism-rt-deps/pins.json is missing: run `git submodule update --init --recursive`"
 # Sections the deps repository owns.
 LIBRARY_SECTIONS = ("openusd", "materialx", "opensubdiv", "onetbb", "embree", "oidn", "mdl_sdk", "dxc",
                     "spirv_cross", "image_deps")

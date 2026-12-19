@@ -114,7 +114,7 @@ Add `--usdview` to the command above. The container also builds Python, OpenUSD 
 
 ### How to upgrade a dependency
 
-The library versions are pinned by the `external/prismrt-deps` submodule; see [Updating the dependency bundle](dependency_bundle.md). PrismRT's own pins (minimum versions, nanobind, the Vulkan SDK, scene plugins) are in `tools/deps.json`; run `python tools/check_deps.py` after changing either.
+The library versions are pinned by the `external/prism-rt-deps` submodule; see [Updating the dependency bundle](dependency_bundle.md). PrismRT's own pins (minimum versions, nanobind, the Vulkan SDK, scene plugins) are in `tools/deps.json`; run `python tools/check_deps.py` after changing either.
 
 ### Local dependency stack
 

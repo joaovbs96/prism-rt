@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Checks that the repository agrees with the dependency pins: tools/deps.json (PrismRT's own pins) and
-external/prismrt-deps/pins.json (the library pins, from the deps repository the submodule holds).
+external/prism-rt-deps/pins.json (the library pins, from the deps repository the submodule holds).
 
 - pins.json is consistent (every source has a URL part and a hash of the right length): checked by the
   deps repository's own validator.
@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deps as deps_reader  # noqa: E402
 
 LOCK = ROOT / "tools" / "deps.lock.json"
-SUBMODULE = "external/prismrt-deps"
+SUBMODULE = "external/prism-rt-deps"
 DOCS = ["docs/windows_vulkan.md", "docs/deployment.md", "docs/hydra.md", "docs/python.md",
         "docs/python_build.md", "README.md", "tools/package/README.txt"]
 HISTORICAL = "<!-- deps: historical -->"
@@ -76,7 +76,7 @@ def image_version(deps, name):
 def check_pins_file(errors):
     """Runs the deps repository's own validator on pins.json."""
     module_path = ROOT / SUBMODULE / "deps_lib" / "pins.py"
-    spec = importlib.util.spec_from_file_location("prismrt_deps_pins", module_path)
+    spec = importlib.util.spec_from_file_location("prism_rt_deps_pins", module_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     pins = module.load_pins(ROOT / SUBMODULE / "pins.json")
