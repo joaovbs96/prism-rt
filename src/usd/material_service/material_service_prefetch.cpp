@@ -245,12 +245,19 @@ void MaterialService::Prefetch(const std::vector<Request>& requests,
                 std::move(work), m_impl->CacheDir(), cancelled, &m_impl->textureBytes,
                 m_impl->textureThreads, prism::Progress::Current());
     }
+    // Materials the batch compiles or binds itself: captured only, or with
+    // the document of an earlier conversion of the same network (which must
+    // not take them out of their group: the group decides their program).
+    auto batchCompiles = [&](const Impl::Prepared& value) {
+        return !value.editable &&
+            (value.capturedOnly || (value.valid && !value.cached && !value.templatePrototype));
+    };
     struct Group { NetworkSnapshot structure; std::vector<size_t> indices; };
     std::vector<Group> groups;
     std::vector<bool> grouped(unique.size(), false);
     for (size_t i = 0; i < captured.size(); ++i) {
         // An edited material compiles as a class of its own.
-        if (!captured[i].capturedOnly || captured[i].editable) continue;
+        if (!batchCompiles(captured[i])) continue;
         NetworkSnapshot structure;
         if (!TemplateStructure(captured[i].network, &structure)) continue;
         auto found = std::find_if(groups.begin(), groups.end(),
@@ -392,7 +399,7 @@ void MaterialService::Prefetch(const std::vector<Request>& requests,
             candidates.push_back({group.indices.front(), VaryingTemplateValues(members), {}});
         }
         for (size_t i = 0; i < unique.size(); ++i)
-            if (!inGroup[i] && captured[i].capturedOnly && !captured[i].editable) candidates.push_back({i, {}, {}});
+            if (!inGroup[i] && batchCompiles(captured[i])) candidates.push_back({i, {}, {}});
         std::map<std::string, size_t> signatures;
         for (Candidate& candidate : candidates) {
             candidate.signature = ClassSignatureOf(captured[candidate.index].network);
@@ -583,7 +590,11 @@ void MaterialService::Prefetch(const std::vector<Request>& requests,
             } else if (TemplateStructure(variant.network, &structure) &&
                 prism::materialx::CompatibleTemplateRegistry::Shared().find(
                     m_impl->context, m_impl->libraries, m_impl->mdlPath,
-                    structure, m_impl->materialIdentity, &entry)) {
+                    structure, m_impl->materialIdentity, &entry, false, m_impl->recordScope) &&
+                // Only the template of this group's seed: another batch's
+                // keeps other values and gives another program.
+                groupSeedMaterials[groupIndex] &&
+                static_cast<Material*>(entry.prototype.get()) == groupSeedMaterials[groupIndex].get()) {
                 variant.templatePrototype = std::move(entry.prototype);
                 variant.templateBindings = std::move(entry.bindings);
                 variant.valid = true;

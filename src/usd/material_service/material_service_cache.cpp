@@ -88,6 +88,7 @@ std::unordered_set<std::string> gMaterialCompiling;
 // Retain this warm cache deliberately: destroying it from DLL/process teardown
 // can release SDK interfaces after the runtime has detached under loader lock.
 std::unordered_map<std::string, SharedCacheEntry>& gMaterialCache = *new std::unordered_map<std::string, SharedCacheEntry>();
+std::unordered_map<std::string, std::string>& gMaterialCacheLatest = *new std::unordered_map<std::string, std::string>();
 uint64_t gCacheClock = 0;
 uint64_t gCacheEvictions = 0;
 
@@ -110,6 +111,7 @@ void TrimUnusedMaterialsLocked() {
         if (unused <= limit) break;
         const auto entry = gMaterialCache.find(key);
         unused -= entry->second.bytes;
+        std::erase_if(gMaterialCacheLatest, [&](const auto& latest) { return latest.second == key; });
         gMaterialCache.erase(entry);
         ++gCacheEvictions;
     }
@@ -191,6 +193,53 @@ std::string MaterialService::Impl::CompiledKey(const std::string& artifactKey, b
         (editable ? "-editable" : "");
 }
 
+std::string MaterialService::Impl::RecipeKey(const Prepared& prepared)
+{
+    std::vector<std::string> kept;
+    for (const auto& [node, parameter] : prepared.keptValues)
+        kept.push_back(node.GetString() + "." + parameter.GetString());
+    std::sort(kept.begin(), kept.end());
+    kept.erase(std::unique(kept.begin(), kept.end()), kept.end());
+    std::string recipe = prepared.foldParameters ? "fold" : "class";
+    if (prepared.shareFoldedProgram) recipe += "-shared";
+    recipe += "|kept";
+    for (const auto& value : kept) recipe += " " + value;
+    recipe += "|uniforms";
+    for (const auto& uniform : prepared.keptClass.uniforms) recipe += " " + uniform;
+    recipe += "|inputs";
+    for (const auto& input : prepared.keptClass.inputs) recipe += " " + input;
+    return HashText(recipe);
+}
+
+void MaterialService::Impl::PublishTemplate(const Prepared& prepared, const std::shared_ptr<MDLMaterial>& material)
+{
+    if (!material || !material->is_valid() || !prepared.earlyCacheEligible) return;
+    const auto& target = material->get_target_code();
+    NetworkSnapshot structure;
+    std::vector<CompatibleBinding> bindings;
+    bool compatible = TemplateStructure(prepared.network, &structure);
+    if (compatible) compatible = prism::materialx::BuildCompatibleBindings(
+        prepared.conversionNetwork, material->get_generated_uniforms(), &bindings);
+    // Also when the compile itself folded nothing: the values pruning read
+    // are in the program's structure, and no longer among its parameters.
+    // An editable class may lack a parameter that nothing reads.
+    if (compatible && (material->has_folded_parameters() || prepared.foldParameters || prepared.editable))
+        compatible = target.program && prism::materialx::RecordFoldedBindings(
+            prepared.network, target.program->parameters, &bindings);
+    if (compatible && !bindings.empty()) {
+        prism::materialx::CompatibleTemplateRegistry::Shared().publish(
+            {context, libraries, mdlPath, std::move(structure),
+             material, std::move(bindings), prepared.editable}, materialIdentity, recordScope);
+        if (TemplateDebug()) std::cerr << "[MaterialTemplate] published "
+            << prepared.path << " inputs="
+            << material->get_generated_uniforms().size() << "\n";
+    } else if (TemplateDebug()) {
+        std::cerr << "[MaterialTemplate] rejected " << prepared.path
+                  << " uniforms=" << material->get_generated_uniforms().size()
+                  << " bindings=" << bindings.size() << "\n";
+    }
+}
+
 void MaterialService::Impl::PublishEarlyLocked(const Prepared& prepared, const std::shared_ptr<Material>& material)
 {
     if (!prepared.earlyCacheEligible || !material ||
@@ -212,14 +261,15 @@ void MaterialService::Impl::PublishEarlyLocked(const Prepared& prepared, const s
                 entry.materialIdentity == materialIdentity &&
                 entry.resourceRevision == prepared.resourceRevision &&
                 entry.resolverContext == prepared.resolverContext &&
-                entry.editable == prepared.editable &&
+                entry.editable == prepared.editable && entry.scope == recordScope &&
                 entry.network == prepared.network;
         }), gEarlyMaterialCache.end());
     if (gEarlyMaterialCache.size() >= kEarlyMaterialCacheLimit)
         gEarlyMaterialCache.erase(gEarlyMaterialCache.begin());
     gEarlyMaterialCache.push_back({prepared.path, libraries, mdlPath, materialIdentity,
         prepared.resourceRevision,
-        prepared.resolverContext, prepared.network, prepared.dependencies, material, prepared.editable});
+        prepared.resolverContext, prepared.network, prepared.dependencies, material, prepared.editable,
+        recordScope});
 }
 
 std::shared_ptr<Material> MaterialService::Impl::Compile(Prepared const& prepared,
@@ -296,23 +346,35 @@ std::shared_ptr<Material> MaterialService::Impl::CompileImpl(Prepared const& pre
         }
         return nullptr;
     }
+    const std::string key = prepared.key + "#" + RecipeKey(prepared);
     {
-        std::unique_lock<std::mutex> cacheLock(gMaterialCacheMutex);
-        gMaterialCacheCondition.wait(cacheLock, [&] {
-            return !gMaterialCompiling.count(prepared.key);
-        });
-        auto found = gMaterialCache.find(prepared.key);
-        if (found != gMaterialCache.end() && found->second.xml == prepared.xml) {
-            ++contentCacheHits;
-            found->second.lastUse = ++gCacheClock;
-            PublishEarlyLocked(prepared, found->second.material);
+        std::shared_ptr<Material> reused;
+        {
+            std::unique_lock<std::mutex> cacheLock(gMaterialCacheMutex);
+            gMaterialCacheCondition.wait(cacheLock, [&] {
+                return !gMaterialCompiling.count(key);
+            });
+            auto found = gMaterialCache.find(key);
+            if (found != gMaterialCache.end() && found->second.xml == prepared.xml) {
+                ++contentCacheHits;
+                found->second.lastUse = ++gCacheClock;
+                gMaterialCacheLatest[LatestKey(prepared.key)] = key;
+                PublishEarlyLocked(prepared, found->second.material);
+                reused = found->second.material;
+            } else {
+                gMaterialCompiling.insert(key);
+            }
+        }
+        if (reused) {
+            // The variants of this batch bind to this program, not to a
+            // template another batch published since.
+            PublishTemplate(prepared, std::dynamic_pointer_cast<MDLMaterial>(reused));
             std::lock_guard<std::mutex> lock(mutex);
-            pathCache[prepared.path] = {prepared.source, found->second.material,
+            pathCache[prepared.path] = {prepared.source, reused,
                 prepared.reloadGeneration, prepared.associationReloadGeneration,
                 prepared.associationGeneration};
-            return found->second.material;
+            return reused;
         }
-        gMaterialCompiling.insert(prepared.key);
     }
     const auto compilationStart = std::chrono::steady_clock::now();
     MDLMaterial::CompilationTimings timings;
@@ -359,7 +421,7 @@ std::shared_ptr<Material> MaterialService::Impl::CompileImpl(Prepared const& pre
     } catch (const std::exception& error) {
         {
             std::lock_guard<std::mutex> cacheLock(gMaterialCacheMutex);
-            gMaterialCompiling.erase(prepared.key);
+            gMaterialCompiling.erase(key);
         }
         gMaterialCacheCondition.notify_all();
         ++failures;
@@ -369,7 +431,7 @@ std::shared_ptr<Material> MaterialService::Impl::CompileImpl(Prepared const& pre
     } catch (...) {
         {
             std::lock_guard<std::mutex> cacheLock(gMaterialCacheMutex);
-            gMaterialCompiling.erase(prepared.key);
+            gMaterialCompiling.erase(key);
         }
         gMaterialCacheCondition.notify_all();
         ++failures;
@@ -411,31 +473,7 @@ std::shared_ptr<Material> MaterialService::Impl::CompileImpl(Prepared const& pre
         else if (target.fallbackTranslations ||
                  !target.textureFallbackReason.empty()) ++sdkTextureFallbacks;
     }
-    if (candidate->is_valid() && prepared.earlyCacheEligible) {
-        NetworkSnapshot structure;
-        std::vector<CompatibleBinding> bindings;
-        bool compatible = TemplateStructure(prepared.network, &structure);
-        if (compatible) compatible = prism::materialx::BuildCompatibleBindings(
-            prepared.conversionNetwork, candidate->get_generated_uniforms(), &bindings);
-        // Also when the compile itself folded nothing: the values pruning read
-        // are in the program's structure, and no longer among its parameters.
-        // An editable class may lack a parameter that nothing reads.
-        if (compatible && (candidate->has_folded_parameters() || prepared.foldParameters || prepared.editable))
-            compatible = target.program && prism::materialx::RecordFoldedBindings(
-                prepared.network, target.program->parameters, &bindings);
-        if (compatible && !bindings.empty()) {
-            prism::materialx::CompatibleTemplateRegistry::Shared().publish(
-                {context, libraries, mdlPath, std::move(structure),
-                 candidate, std::move(bindings), prepared.editable}, materialIdentity);
-            if (TemplateDebug()) std::cerr << "[MaterialTemplate] published "
-                << prepared.path << " inputs="
-                << candidate->get_generated_uniforms().size() << "\n";
-        } else if (TemplateDebug()) {
-            std::cerr << "[MaterialTemplate] rejected " << prepared.path
-                      << " uniforms=" << candidate->get_generated_uniforms().size()
-                      << " bindings=" << bindings.size() << "\n";
-        }
-    }
+    PublishTemplate(prepared, candidate);
     if (!candidate->is_valid()) {
         ++failures;
         TF_WARN("[Hydra Material] MDL compile failed for %s; using its magenta error material",
@@ -445,7 +483,7 @@ std::shared_ptr<Material> MaterialService::Impl::CompileImpl(Prepared const& pre
     {
         std::lock_guard<std::mutex> cacheLock(gMaterialCacheMutex);
         auto [it, inserted] = gMaterialCache.emplace(
-            prepared.key, SharedCacheEntry{prepared.xml, candidate,
+            key, SharedCacheEntry{prepared.xml, candidate,
                 uint64_t(prepared.xml.size() + sizeof(MDLMaterial)) +
                     (target.program && target.program->target_code
                         ? target.program->target_code->get_code_size() : 0) +
@@ -454,7 +492,8 @@ std::shared_ptr<Material> MaterialService::Impl::CompileImpl(Prepared const& pre
                         ? target.binding->argument_block->get_size() : 0),
                 ++gCacheClock});
         if (!inserted && it->second.xml == prepared.xml) compiled = it->second.material;
-        gMaterialCompiling.erase(prepared.key);
+        gMaterialCacheLatest[LatestKey(prepared.key)] = key;
+        gMaterialCompiling.erase(key);
     }
     gMaterialCacheCondition.notify_all();
     {
