@@ -14,6 +14,7 @@
 #include <tbb/parallel_for.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -22,6 +23,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <string_view>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -150,6 +152,11 @@ struct VulkanDenoiser::Impl {
     bool shutdown = false;
     // A submission timed out (submit): nothing is destroyed or submitted again.
     bool hung = false;
+    // A GPU denoise failed (the first error): later denoises of host images
+    // use OIDN's CPU device, and DenoiseAccumulation throws (its caller then
+    // denoises its host images).
+    std::string failure;
+    void fail(std::string const& what);
     std::unique_ptr<vkoidn::Context> context;
     VkCommandPool pool = VK_NULL_HANDLE;
     VkFence fence = VK_NULL_HANDLE;
@@ -602,8 +609,27 @@ void VulkanDenoiser::Impl::pass(VkCommandBuffer commands, PassParams params)
     vkCmdDispatch(commands, grid.x, grid.y, 1);
 }
 
+void VulkanDenoiser::Impl::fail(std::string const& what)
+{
+    if (!failure.empty()) return;
+    failure = what;
+    std::cerr << "PrismRT Vulkan: warning: the GPU denoiser failed (" << what
+              << "); denoising with OIDN's CPU device from now on\n";
+}
+
 template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&& fill)
 {
+    // Test hook: PRISM_GPU_SIMULATE_DENOISE_FAILURE=1 fails the first GPU
+    // denoise, =lost as a lost device would.
+    static std::atomic<int> simulate = [] {
+        const char* value = std::getenv("PRISM_GPU_SIMULATE_DENOISE_FAILURE");
+        const std::string_view v = value ? value : "";
+        return v == "lost" ? 2 : v == "1" ? 1 : 0;
+    }();
+    if (const int mode = simulate.exchange(0))
+        throw std::runtime_error(std::string("vk_oidn denoiser: simulated failure "
+                                             "(PRISM_GPU_SIMULATE_DENOISE_FAILURE)") +
+                                 (mode == 2 ? ": device lost" : ""));
     const auto start = std::chrono::steady_clock::now();
     ensureFilters(wanted);
     const auto filtered = std::chrono::steady_clock::now();
@@ -710,10 +736,25 @@ std::string VulkanDenoiser::Name() const
 {
     std::lock_guard lock(m_impl->mutex);
     if (m_impl->shutdown) return "OIDN CPU (the Vulkan device was released)";
+    if (!m_impl->failure.empty()) return "OIDN CPU (after a vk_oidn failure)";
     return std::format("vk_oidn {}.{}.{} Vulkan ({})", VK_OIDN_VERSION_MAJOR, VK_OIDN_VERSION_MINOR,
                        VK_OIDN_VERSION_PATCH,
                        m_impl->context->isCooperativeMatrixEnabled() ? "cooperative matrices"
                                                                      : "generic convolutions");
+}
+
+bool VulkanDenoiser::Failed() const
+{
+    std::lock_guard lock(m_impl->mutex);
+    return !m_impl->failure.empty();
+}
+
+// OIDN's CPU device, for a released device or after a failed GPU denoise.
+static void DenoiseOnCpu(DenoiseRequest const& request, const char* why)
+{
+    auto cpu = SharedCpuDenoiser();
+    if (!cpu) throw std::runtime_error(std::string("denoise: ") + why + " and there is no CPU denoiser");
+    cpu->Denoise(request);
 }
 
 void VulkanDenoiser::Denoise(DenoiseRequest const& request)
@@ -721,9 +762,12 @@ void VulkanDenoiser::Denoise(DenoiseRequest const& request)
     std::unique_lock lock(m_impl->mutex);
     if (m_impl->shutdown) {
         lock.unlock();
-        auto cpu = SharedCpuDenoiser();
-        if (!cpu) throw std::runtime_error("denoise: the Vulkan device was released and there is no CPU denoiser");
-        cpu->Denoise(request);
+        DenoiseOnCpu(request, "the Vulkan device was released");
+        return;
+    }
+    if (!m_impl->failure.empty()) {
+        lock.unlock();
+        DenoiseOnCpu(request, "the GPU denoiser failed");
         return;
     }
     Impl& impl = *m_impl;
@@ -741,27 +785,36 @@ void VulkanDenoiser::Denoise(DenoiseRequest const& request)
     wanted.normal = wanted.albedo && request.normal.pixels != nullptr;
     const size_t count = width * height;
     const VkDeviceSize bytes = VkDeviceSize(count) * 16;
-    impl.reserve(impl.upload, bytes * 3, Memory::Upload);
-    auto* staging = static_cast<float*>(impl.upload.mapped);
-    const HostImage sources[3] = {request.color, wanted.albedo ? request.albedo : HostImage{},
-                                  wanted.normal ? request.normal : HostImage{}};
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, count, 16384), [&](tbb::blocked_range<size_t> const& range) {
-        for (int k = 0; k < 3; ++k) {
-            if (!sources[k].pixels) continue;
-            float* out = staging + 4 * count * k;
-            for (size_t p = range.begin(); p != range.end(); ++p) {
-                const float* in = sources[k].pixels + p * sources[k].stride;
-                out[4 * p] = in[0];
-                out[4 * p + 1] = in[1];
-                out[4 * p + 2] = in[2];
-                out[4 * p + 3] = 1.0f;
+    try {
+        impl.reserve(impl.upload, bytes * 3, Memory::Upload);
+        auto* staging = static_cast<float*>(impl.upload.mapped);
+        const HostImage sources[3] = {request.color, wanted.albedo ? request.albedo : HostImage{},
+                                      wanted.normal ? request.normal : HostImage{}};
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, count, 16384), [&](tbb::blocked_range<size_t> const& range) {
+            for (int k = 0; k < 3; ++k) {
+                if (!sources[k].pixels) continue;
+                float* out = staging + 4 * count * k;
+                for (size_t p = range.begin(); p != range.end(); ++p) {
+                    const float* in = sources[k].pixels + p * sources[k].stride;
+                    out[4 * p] = in[0];
+                    out[4 * p + 1] = in[1];
+                    out[4 * p + 2] = in[2];
+                    out[4 * p + 3] = 1.0f;
+                }
             }
-        }
-    });
-    impl.run(wanted, [&](VkCommandBuffer commands) {
-        VkBufferCopy region{0, 0, bytes * (wanted.normal ? 3 : wanted.albedo ? 2 : 1)};
-        vkCmdCopyBuffer(commands, impl.upload.buffer, impl.images.buffer, 1, &region);
-    });
+        });
+        impl.run(wanted, [&](VkCommandBuffer commands) {
+            VkBufferCopy region{0, 0, bytes * (wanted.normal ? 3 : wanted.albedo ? 2 : 1)};
+            vkCmdCopyBuffer(commands, impl.upload.buffer, impl.images.buffer, 1, &region);
+        });
+    } catch (std::exception const& error) {
+        // Out of memory, a lost device, a timeout: the host images are
+        // denoised on the CPU instead.
+        impl.fail(error.what());
+        lock.unlock();
+        DenoiseOnCpu(request, "the GPU denoiser failed");
+        return;
+    }
     auto const* denoised = static_cast<const float*>(impl.readback.mapped);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, count, 16384), [&](tbb::blocked_range<size_t> const& range) {
         for (size_t p = range.begin(); p != range.end(); ++p)
@@ -776,6 +829,7 @@ void VulkanDenoiser::DenoiseAccumulation(VkDeviceAddress accumulation, std::vect
     std::lock_guard lock(m_impl->mutex);
     Impl& impl = *m_impl;
     if (impl.shutdown) throw std::runtime_error("denoise: the Vulkan device was released");
+    if (!impl.failure.empty()) throw std::runtime_error("the GPU denoiser failed earlier: " + impl.failure);
     const size_t count = size_t(width) * height;
     if (!count || samples.size() != count || !accumulation)
         throw std::runtime_error("denoise: the render has no accumulation to denoise");
@@ -784,21 +838,27 @@ void VulkanDenoiser::DenoiseAccumulation(VkDeviceAddress accumulation, std::vect
     wanted.height = height;
     wanted.settings = settings;
     wanted.albedo = wanted.normal = true;
-    impl.reserve(impl.scales, VkDeviceSize(count) * 4, Memory::Upload);
-    auto* scales = static_cast<float*>(impl.scales.mapped);
-    // The scale the host applies to the same sums (gpu_device.cpp).
-    for (size_t p = 0; p < count; ++p) scales[p] = samples[p] > 0 ? 1.0f / float(samples[p]) : 0.0f;
-    impl.run(wanted, [&](VkCommandBuffer commands) {
-        PassParams params;
-        params.source = accumulation;
-        params.scales = impl.scales.address;
-        params.color = impl.image(kColor).address;
-        params.albedo = impl.image(kAlbedo).address;
-        params.normal = impl.image(kNormal).address;
-        params.count = uint32_t(count);
-        params.mode = guidesOnly ? kResolveGuides : kResolve;
-        impl.pass(commands, params);
-    });
+    try {
+        impl.reserve(impl.scales, VkDeviceSize(count) * 4, Memory::Upload);
+        auto* scales = static_cast<float*>(impl.scales.mapped);
+        // The scale the host applies to the same sums (gpu_device.cpp).
+        for (size_t p = 0; p < count; ++p) scales[p] = samples[p] > 0 ? 1.0f / float(samples[p]) : 0.0f;
+        impl.run(wanted, [&](VkCommandBuffer commands) {
+            PassParams params;
+            params.source = accumulation;
+            params.scales = impl.scales.address;
+            params.color = impl.image(kColor).address;
+            params.albedo = impl.image(kAlbedo).address;
+            params.normal = impl.image(kNormal).address;
+            params.count = uint32_t(count);
+            params.mode = guidesOnly ? kResolveGuides : kResolve;
+            impl.pass(commands, params);
+        });
+    } catch (std::exception const& error) {
+        // The caller denoises its host images on the CPU.
+        impl.fail(error.what());
+        throw;
+    }
     output->resize(3 * count);
     auto const* denoised = static_cast<const float*>(impl.readback.mapped);
     for (size_t p = 0; p < count; ++p)

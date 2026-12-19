@@ -1432,7 +1432,9 @@ bool VulkanDevice::WaitChunk(double* gpuSeconds, std::string* error) { return m_
 std::shared_ptr<Denoiser> VulkanDevice::CreateDenoiser(std::string* error)
 {
 #if PRISM_HAS_VK_OIDN
-    if (auto denoiser = m_impl->gpuDenoiser()) return denoiser;
+    // A lost device denoises with OIDN's CPU device.
+    if (!m_impl->lost.load())
+        if (auto denoiser = m_impl->gpuDenoiser()) return denoiser;
 #endif
     return GpuRenderDevice::CreateDenoiser(error);
 }
@@ -1441,10 +1443,19 @@ bool VulkanDevice::DenoiseAccumulation(ImageRequest const& request, std::vector<
 {
 #if PRISM_HAS_VK_OIDN
     // Under m_renderMutex (RenderImage): the accumulation stays in place.
+    // False (RenderImage then denoises its host images on the CPU) without a
+    // GPU denoiser, on a lost device, and when the GPU denoise fails.
+    if (m_impl->lost.load()) return false;
     auto denoiser = m_impl->gpuDenoiser();
-    if (!denoiser) return false;
-    denoiser->DenoiseAccumulation(m_impl->buffers[kSlotAccumulation].address, samples, request.width,
-                                  request.height, request.denoise, m_accumulationGuidesOnly, request.denoised);
+    if (!denoiser || denoiser->Failed()) return false;
+    try {
+        denoiser->DenoiseAccumulation(m_impl->buffers[kSlotAccumulation].address, samples, request.width,
+                                      request.height, request.denoise, m_accumulationGuidesOnly, request.denoised);
+    } catch (std::exception const& failure) {
+        // The denoiser warned; a lost device is not used again.
+        if (std::string_view(failure.what()).find("device lost") != std::string_view::npos) m_impl->markLost();
+        return false;
+    }
     if (request.denoiser) *request.denoiser = denoiser->Name();
     return true;
 #else
