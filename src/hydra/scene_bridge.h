@@ -35,6 +35,10 @@ PXR_NAMESPACE_CLOSE_SCOPE
 
 namespace prism::hydra {
 
+// prism:preview:minScale by default in an interactive host and in a batch one.
+inline constexpr float kInteractivePreviewMinScale = 0.1f;
+inline constexpr float kBatchPreviewMinScale = 0.5f;
+
 struct RenderSettings;
 // The scale of media the settings give the scene (SceneManager::
 // metersPerUnit): 1 in scene media units; in auto media units the host's
@@ -159,8 +163,10 @@ struct RenderSettings {
     enum class PreviewMode { PathTraced, Direct, Approximate };
     PreviewMode previewMode = PreviewMode::Approximate;
     // prism:preview:minScale, prism:preview:denoise, prism:preview:holdSamples
-    // (session::ProgressiveSettings).
-    float previewMinScale = 0.5f;
+    // (session::ProgressiveSettings). minScale is 0.1 in an interactive host
+    // (the preview follows a camera move at a tenth of the view when it must)
+    // and 0.5 with enableInteractive false, unless the host or a prim sets it.
+    float previewMinScale = kInteractivePreviewMinScale;
     bool previewDenoise = prism::defaults::ViewportPreviewDenoise();
     int previewHoldSamples = 0;
     int resourceRevision = 0;

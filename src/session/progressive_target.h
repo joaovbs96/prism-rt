@@ -75,7 +75,8 @@ struct ProgressiveSettings {
     // Approximate: deterministic and noise-free (PreviewRequest::approximate).
     // Both are sized to previewTargetMs between previewMinScale of the view's
     // long edge and the full view (previewMaxDimension, when set, caps them);
-    // the CPU preview that covers a GPU's preparation stays path traced.
+    // the CPU preview that covers a GPU's preparation is approximate in
+    // approximate mode and path traced in direct mode.
     PreviewMode previewMode = PreviewMode::PathTraced;
     float previewMinScale = 0.5f;
     // Direct previews only: denoise with the albedo and normal guides (fast

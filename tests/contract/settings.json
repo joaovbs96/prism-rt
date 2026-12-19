@@ -525,7 +525,7 @@
   },
   "prism:preview:minScale": {
    "type": "float",
-   "default": 0.5,
+   "default": 0.100000001,
    "probe": null,
    "cli_effects": {}
   },

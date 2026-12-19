@@ -319,11 +319,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             : !gpuPreview ? (previewingGpu && settings.adaptivePreview ? 256 : 96)
             : settings.adaptivePreview ? std::max(fullDimension, 16) : 512;
         int previewMaxDimension = maxDimension;
-        // A direct-light or approximate preview (the CPU preview covering a
-        // GPU's preparation stays path traced) is sized between previewMinScale
-        // of the view and the full view, or previewMaxDimension when set.
-        const bool approximate = settings.previewMode == PreviewMode::Approximate && !previewingGpu;
-        const bool direct = (settings.previewMode == PreviewMode::Direct || approximate) && !previewingGpu;
+        // A direct-light or approximate preview is sized between
+        // previewMinScale of the view and the full view, or
+        // previewMaxDimension when set. The CPU preview that covers a GPU's
+        // preparation is approximate too (the first image of a viewport that
+        // opens a scene), while a direct one stays path traced.
+        const bool approximate = settings.previewMode == PreviewMode::Approximate;
+        const bool direct = (settings.previewMode == PreviewMode::Direct && !previewingGpu) || approximate;
         if (direct) {
             const int directMax = settings.previewMaxDimension > 0
                 ? std::clamp(settings.previewMaxDimension, 16, std::max(fullDimension, 16))

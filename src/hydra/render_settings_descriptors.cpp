@@ -838,6 +838,11 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         const bool explicitMode = _hostSettings.count(modeKey) ||
             (authoredMode != _authoredSettings.end() && _PreviewModeFrom(authoredMode->second));
         if (!explicitMode) s.previewMode = s.enableInteractive ? PreviewMode::Approximate : PreviewMode::PathTraced;
+        // And prism:preview:minScale.
+        const std::string scaleKey = _previewMinScale.GetString();
+        if (!_hostSettings.count(scaleKey) && !_authoredSettings.count(scaleKey))
+            s.previewMinScale = s.enableInteractive ? prism::hydra::kInteractivePreviewMinScale
+                                                    : prism::hydra::kBatchPreviewMinScale;
     }
     else if (key == _previewMode) {
         const std::optional<PreviewMode> mode = _PreviewModeFrom(value);
@@ -1049,6 +1054,9 @@ VtValue PrismTaskDelegate::_DefaultSetting(TfToken const &key) const
         return VtValue(_CurrentSettings().enableInteractive && prism::defaults::ViewportDenoise());
     if (key == _previewMode)
         return VtValue(std::string(_CurrentSettings().enableInteractive ? "approximate" : "pathTraced"));
+    if (key == _previewMinScale)
+        return VtValue(_CurrentSettings().enableInteractive ? prism::hydra::kInteractivePreviewMinScale
+                                                            : prism::hydra::kBatchPreviewMinScale);
     for (const auto &descriptor : AllRenderSettingDescriptors())
         if (descriptor.key == key) return descriptor.defaultValue;
     return {};

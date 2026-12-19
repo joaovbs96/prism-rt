@@ -402,7 +402,20 @@ int RunAuthoredSettingsTests()
             // The direct preview's size, denoising and hold.
             const TfToken minScale("prism:preview:minScale"), holdSamples("prism:preview:holdSamples");
             const TfToken previewDenoise("prism:preview:denoise");
-            Require(host.GetRenderSetting(minScale) == VtValue(0.5f), "the direct preview's floor is not half the view");
+            // A tenth of the view in an interactive host, half of it in a
+            // batch host, unless the host sets it.
+            Require(host.GetRenderSetting(minScale) == VtValue(0.1f),
+                    "the interactive preview's floor is not a tenth of the view");
+            host.SetRenderSetting(interactive, VtValue(false));
+            Require(host.GetRenderSetting(minScale) == VtValue(0.5f), "a batch host's preview floor is not half the view");
+            host.SetRenderSetting(interactive, VtValue(true));
+            Require(host.GetRenderSetting(minScale) == VtValue(0.1f), "enableInteractive true did not restore 0.1");
+            host.SetRenderSetting(minScale, VtValue(0.3f));
+            host.SetRenderSetting(interactive, VtValue(false));
+            Require(host.GetRenderSetting(minScale) == VtValue(0.3f), "enableInteractive changed the host's minScale");
+            host.SetRenderSetting(interactive, VtValue(true));
+            host.SetRenderSetting(minScale, VtValue());
+            Require(host.GetRenderSetting(minScale) == VtValue(0.1f), "an unset minScale is not the interactive default");
             host.SetRenderSetting(minScale, VtValue(0.01f));
             Require(host.GetRenderSetting(minScale) == VtValue(0.1f), "prism:preview:minScale is not clamped to 0.1");
             host.SetRenderSetting(minScale, VtValue(4.0));
