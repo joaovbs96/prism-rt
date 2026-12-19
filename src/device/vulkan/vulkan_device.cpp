@@ -125,6 +125,8 @@ const char* ResultText(VkResult result)
 // A short reason for a scene the GPU cannot render, for the host's status line.
 static std::string FallbackSummary(std::string const& error)
 {
+    if (error.find("device lost") != std::string::npos) return "GPU device lost";
+    if (error.find("out of device memory") != std::string::npos) return "out of GPU memory";
     if (error.find("too large for the driver") != std::string::npos) return "shader too large for the driver";
     if (error.find("too large") != std::string::npos || gpu::HlslTooLarge(error)) return "kernel too large";
     if (error.starts_with("DXC failed") || error.starts_with("cannot run")) return "kernel compile failed";
@@ -833,11 +835,9 @@ bool VulkanDevice::Impl::writeDescriptors(std::string* error)
 
 bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
 {
-    // After a GPU timeout the scene renders on the CPU (RendersOnCpu).
-    if (hung.load()) {
-        if (error) *error = vulkan::FenceTimeoutError();
-        return false;
-    }
+    // After a GPU timeout or a lost device the scene renders on the CPU
+    // (RendersOnCpu), without being converted for a device that runs nothing.
+    if (unusable(error)) return false;
     if (boundScene == &scene && !dirty.load() && pipeline) return true;
     if (failedScene == &scene && !dirty.load()) {
         if (error) *error = failedError;
@@ -1216,9 +1216,13 @@ bool VulkanDevice::RendersOnCpu(SceneManager& scene)
     }
     // A cancelled preparation (the device goes away) is not a GPU failure.
     if (m_impl->cancelled.load()) return true;
+    // A lost device fails every later scene the same way: one report (the
+    // submission's error the first time, then this one) instead of one per scene.
+    if (m_impl->lost.load()) error = vulkan::DeviceLostError();
     if (m_required) {
         const std::string message =
             "the vulkan device was requested and cannot render the scene (" + FallbackSummary(error) + "): " + error;
+        if (error.find("device lost") != std::string::npos) throw prism::Error(prism::ErrorCode::DeviceLost, message);
         if (error.find("out of device memory") != std::string::npos)
             throw prism::Error(prism::ErrorCode::OutOfMemory, message);
         throw std::runtime_error(message);

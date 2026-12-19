@@ -191,8 +191,8 @@ bool VulkanDevice::Impl::createStreamedImages(std::vector<StreamJob> const& jobs
             }
         }
         vkEndCommandBuffer(commands);
-        if (ok && hung.load()) {
-            errors.push_back(vulkan::FenceTimeoutError());
+        if (std::string unavailable; ok && unusable(&unavailable)) {
+            errors.push_back(unavailable);
             ok = false;
         }
         VkResult result = VK_SUCCESS;
@@ -203,7 +203,7 @@ bool VulkanDevice::Impl::createStreamedImages(std::vector<StreamJob> const& jobs
             vkResetFences(device, 1, &fence);
             {
                 std::lock_guard lock(queueMutex);
-                result = vkQueueSubmit(queue, 1, &submitInfo, fence);
+                result = noteResult(vkQueueSubmit(queue, 1, &submitInfo, fence));
             }
             if (result == VK_SUCCESS) result = waitFence(fence);
             if (result != VK_SUCCESS) {

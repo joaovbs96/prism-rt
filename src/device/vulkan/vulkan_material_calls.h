@@ -187,6 +187,10 @@ bool PipelineStatisticsSetting();
 // as hung (PRISM_GPU_TIMEOUT_SECONDS, default 60 s), and the error for it.
 PRISM_INTERNAL_API uint64_t FenceTimeoutNanoseconds();
 PRISM_INTERNAL_API std::string FenceTimeoutError();
+// The error of work asked of a lost device (VK_ERROR_DEVICE_LOST), and what a
+// lost device most likely means and what to do about it (logged once).
+PRISM_INTERNAL_API std::string DeviceLostError();
+PRISM_INTERNAL_API std::string DeviceLostAdvice();
 
 // Shader cache files (SPIR-V, pipeline cache data). They are written whole
 // (a flushed temporary file renamed over the old one) with a trailer of their

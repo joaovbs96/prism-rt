@@ -164,6 +164,17 @@ struct VulkanDevice::Impl {
     // it, so nothing is submitted again and nothing it may use is freed (the
     // destructor leaks the device instead of waiting for it).
     std::atomic<bool> hung{false};
+    // A submission or a wait reported VK_ERROR_DEVICE_LOST (noteResult): the
+    // device runs nothing again, so a later scene is not converted and built
+    // only to fail; scenes render on the CPU (RendersOnCpu). Unlike after a
+    // timeout, the device's objects are still freed.
+    std::atomic<bool> lost{false};
+    // Marks the device lost (logging why once) when `result` is
+    // VK_ERROR_DEVICE_LOST; returns `result`.
+    VkResult noteResult(VkResult result);
+    void markLost();
+    // The device runs no more work (hung or lost): true with the error.
+    bool unusable(std::string* error) const;
     // Background teardown (device_teardown.h): the owner of progressModel
     // and logger (DeviceResources::owner), held until the destruction ends;
     // detach() is the part ~VulkanDevice runs itself; memoryReleased is

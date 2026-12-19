@@ -352,6 +352,21 @@ std::string FenceTimeoutError()
                        FenceTimeoutSeconds());
 }
 
+std::string DeviceLostError()
+{
+    return "the Vulkan device was lost earlier (device lost) and is not used again";
+}
+
+std::string DeviceLostAdvice()
+{
+    return "the GPU device was lost (VK_ERROR_DEVICE_LOST). The likely causes: the GPU ran out of memory (the "
+           "driver paged the scene out and could not keep a submission resident), or a submission ran past the "
+           "driver's timeout (on Windows a TDR: look for nvlddmkm or Display events in Event Viewer > Windows "
+           "Logs > System). The device is not used again: scenes render on the CPU, or fail if the Vulkan device "
+           "was requested. To keep the GPU, lower the texture budget (--gpu-texture-budget-mib), close other "
+           "programs that use the GPU, or render with --device cpu";
+}
+
 // PRISM_VULKAN_SHADER_SALT=<n> changes every module's code, so DXC and the
 // driver (which keeps its own cache) compile anew: cold measurements.
 std::string ShaderSaltDefine()

@@ -143,6 +143,10 @@ Use `--device cpu`, or raise `PRISM_DXC_MEMORY_MIB`. PrismRT does not retry a ke
 
 Update the driver. For very long passes, raise `PRISM_GPU_TIMEOUT_SECONDS`. `--device cpu` renders an equivalent image, within the sampling noise.
 
+### A large scene fails with "out of device memory" or "device lost"
+
+Before it builds the acceleration structures, the Vulkan device checks that they fit in the free GPU memory, and stops with "out of device memory" and the sizes when they do not. Some drivers page GPU memory out instead of refusing it, and the GPU can then stop: a lost device (on Windows, Event Viewer > Windows Logs > System may show a Display or nvlddmkm event). PrismRT then prints the likely causes once and does not use the device again in that process: scenes render on the CPU, or fail if `--device vulkan` was given. To keep the GPU, lower the texture budget (`--gpu-texture-budget-mib`), close other programs that use the GPU, or render with `--device cpu`.
+
 ### Reporting a GPU problem
 
 Run a small render with the Khronos validation layer, which comes with the Vulkan SDK, and attach the output:

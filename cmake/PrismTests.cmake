@@ -1039,6 +1039,13 @@ if(PRISM_ENABLE_VULKAN)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_timeout.cmake)
     set_tests_properties(prism_cli_gpu_timeout_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}")
+    add_test(NAME prism_cli_gpu_device_lost_vulkan
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_device_lost.png
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_device_lost.cmake)
+    set_tests_properties(prism_cli_gpu_device_lost_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}")
     # The CLI exits while its device is destroyed on a teardown thread:
     # it waits for it, or (exit wait exceeded) exits without it.
     add_test(NAME prism_cli_teardown_exit_vulkan

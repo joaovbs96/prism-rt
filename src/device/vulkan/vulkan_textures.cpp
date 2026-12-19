@@ -295,14 +295,14 @@ bool VulkanDevice::Impl::earlyUpload(prism::TextureResource const& resource)
             const bool recorded = recordImage(commands, prepared, staging, &image);
             vkEndCommandBuffer(commands);
             VkResult result = VK_ERROR_UNKNOWN;
-            if (recorded && !hung.load()) {
+            if (recorded && !unusable(nullptr)) {
                 VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
                 submitInfo.commandBufferCount = 1;
                 submitInfo.pCommandBuffers = &commands;
                 vkResetFences(device, 1, &earlyFence);
                 {
                     std::lock_guard lock(queueMutex);
-                    result = vkQueueSubmit(queue, 1, &submitInfo, earlyFence);
+                    result = noteResult(vkQueueSubmit(queue, 1, &submitInfo, earlyFence));
                 }
                 if (result == VK_SUCCESS) result = waitFence(earlyFence);
             }

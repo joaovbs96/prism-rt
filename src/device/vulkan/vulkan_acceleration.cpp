@@ -537,10 +537,7 @@ void VulkanDevice::Impl::writeEntries(int slot, VkDeviceSize offset, const void*
 bool VulkanDevice::Impl::setInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer,
                                     double time, std::string* error)
 {
-    if (hung.load()) {
-        if (error) *error = vulkan::FenceTimeoutError();
-        return false;
-    }
+    if (unusable(error)) return false;
     GpuSceneData const& d = *data;
     auto bindSlots = [&](std::vector<LightRecord> const& lights, std::vector<float4> const& alias,
                          std::vector<GpuMaterial> const& materials, std::vector<GpuInstance> const& instances,
