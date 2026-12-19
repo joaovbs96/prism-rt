@@ -23,12 +23,14 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace prism::device;
@@ -187,6 +189,61 @@ void UnitTests()
         threw = true;
     }
     Require(threw, "an empty request did not fail");
+
+    // Cancellation (DenoiseRequest::cancel): a cancel set before the denoise
+    // or during it throws DenoiseCancelled, sooner than the whole denoise
+    // takes; the next denoise of the same images matches the uncancelled one.
+    {
+        const Synthetic big = MakeSynthetic(1536, 1024);
+        std::vector<float> first(big.noisy.size()), again(big.noisy.size());
+        DenoiseRequest request;
+        request.width = big.width;
+        request.height = big.height;
+        request.color = {big.noisy.data(), 3};
+        request.albedo = {big.albedo.data(), 3};
+        request.normal = {big.normal.data(), 3};
+        request.output = first.data();
+        std::atomic<bool> cancel{false};
+        request.cancel = &cancel;
+        auto const fullStart = std::chrono::steady_clock::now();
+        denoiser->Denoise(request);
+        const double fullMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fullStart).count();
+
+        auto cancelled = [&](auto &&run) {
+            try {
+                run();
+            } catch (DenoiseCancelled const &) {
+                return true;
+            }
+            return false;
+        };
+        cancel.store(true);
+        request.output = again.data();
+        Require(cancelled([&] { denoiser->Denoise(request); }), "a cancelled request was denoised");
+
+        cancel.store(false);
+        std::thread canceller([&] {
+            std::this_thread::sleep_for(std::chrono::milliseconds(std::max(1, int(fullMs * 0.1))));
+            cancel.store(true);
+        });
+        auto const cancelStart = std::chrono::steady_clock::now();
+        const bool stopped = cancelled([&] { denoiser->Denoise(request); });
+        const double cancelMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cancelStart).count();
+        canceller.join();
+        std::cout << "Cancel: whole denoise " << fullMs << " ms, cancelled after " << cancelMs << " ms\n";
+        Require(stopped, "a denoise cancelled while running finished");
+        Require(cancelMs < 0.6 * fullMs, "a cancelled denoise did not stop early");
+
+        cancel.store(false);
+        denoiser->Denoise(request);
+        Require(first == again, "the denoise after a cancelled one differs from the uncancelled one");
+        request.cancel = nullptr;
+        std::fill(again.begin(), again.end(), 0.0f);
+        denoiser->Denoise(request);
+        Require(first == again, "a denoise without a cancel flag differs from one with it");
+    }
 }
 
 void Timing(unsigned width, unsigned height)
@@ -360,6 +417,61 @@ int GpuDenoiserTests(DevicePreference preference, DeviceKind kind, std::string c
                   << (guide == 0 ? "prefiltered albedo and normal" : guide == 1 ? "albedo" : "no guides")
                   << ": against the CPU device " << agreement << '\n';
         Require(agreement <= tolerance, "the strided denoise differs from the CPU device's");
+    }
+
+    // Cancellation (DenoiseRequest::cancel) on Vulkan: a cancel set before
+    // the denoise throws DenoiseCancelled; one set while it runs stops it
+    // between the guides' networks and the colour's when it lands before
+    // the colour's (reported, not required: it depends on the timing). The
+    // denoise after it, and one without a cancel flag, match an uncancelled
+    // one exactly.
+    if (kind == DeviceKind::Vulkan) {
+        const Synthetic big = MakeSynthetic(1536, 1024);
+        std::vector<float> first(big.noisy.size()), again(big.noisy.size());
+        DenoiseRequest request;
+        request.width = big.width;
+        request.height = big.height;
+        request.color = {big.noisy.data(), 3};
+        request.albedo = {big.albedo.data(), 3};
+        request.normal = {big.normal.data(), 3};
+        request.output = first.data();
+        std::atomic<bool> cancel{false};
+        request.cancel = &cancel;
+        gpu->Denoise(request);
+        auto const fullStart = std::chrono::steady_clock::now();
+        gpu->Denoise(request);
+        const double fullMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fullStart).count();
+        auto cancelled = [&](auto &&run) {
+            try {
+                run();
+            } catch (DenoiseCancelled const &) {
+                return true;
+            }
+            return false;
+        };
+        cancel.store(true);
+        request.output = again.data();
+        Require(cancelled([&] { gpu->Denoise(request); }), "a cancelled Vulkan request was denoised");
+        cancel.store(false);
+        std::thread canceller([&] {
+            std::this_thread::sleep_for(std::chrono::microseconds(std::max(100, int(fullMs * 150.0))));
+            cancel.store(true);
+        });
+        auto const cancelStart = std::chrono::steady_clock::now();
+        const bool stopped = cancelled([&] { gpu->Denoise(request); });
+        const double cancelMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cancelStart).count();
+        canceller.join();
+        std::cout << "Vulkan cancel: whole denoise " << fullMs << " ms; cancelled at 15%: "
+                  << (stopped ? "stopped" : "finished") << " after " << cancelMs << " ms\n";
+        cancel.store(false);
+        gpu->Denoise(request);
+        Require(first == again, "the Vulkan denoise after a cancelled one differs from the uncancelled one");
+        request.cancel = nullptr;
+        std::fill(again.begin(), again.end(), 0.0f);
+        gpu->Denoise(request);
+        Require(first == again, "a Vulkan denoise without a cancel flag differs from one with it");
     }
 
     bool threw = false;

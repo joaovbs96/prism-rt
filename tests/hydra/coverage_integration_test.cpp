@@ -1,6 +1,8 @@
 #include "integration_fixture.h"
 #include "hydra/task_delegate.h"
 #include <pxr/base/tf/diagnosticMgr.h>
+#include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -63,6 +65,45 @@ int RunCoverageIntegrationTests() {
             const auto cutout=Read<float>(fixture.color);
             Require(cutout[center+3]>.2f && cutout[center+3]<.8f,
                     "Stochastic display-opacity cutout has opaque primary coverage");
+        }
+        {
+            // The denoised colour of a hidden dome: the denoiser filters the
+            // premultiplied RGB and keeps the coverage alpha, so its RGB is
+            // bounded by the coverage. Empty pixels stay black; partly
+            // covered ones keep at most their alpha or their own noisy RGB;
+            // opaque ones may differ from the noisy colour.
+            Fixture fixture;
+            fixture.scene->AddPrims({{SdfPath("/Mesh"),HdPrimTypeTokens->mesh,Plane()},
+                                     {SdfPath("/Dome"),HdPrimTypeTokens->domeLight,Dome()}});
+            auto settings=fixture.bridge->GetSettings();
+            settings.domeLightCameraVisibility=false; settings.denoise=true; settings.samples=8;
+            settings.denoiseInterval=1;
+            fixture.bridge->SetSettings(settings);
+            fixture.Prepare(); fixture.thread.StartRender();
+            Wait([&]{ auto stats=fixture.bridge->GetStats();
+                      return fixture.bridge->IsConverged() && Stat(stats,"denoisedSamples")==8; },
+                 "The hidden-dome denoise did not finish");
+            fixture.thread.StopRender();
+            const auto noisy=Read<float>(fixture.color);
+            const auto shown=fixture.color.CapturePresentation();
+            Require(shown.pixels && shown.pixels->size()==noisy.size()*sizeof(float),"No denoised presentation");
+            std::vector<float> denoised(noisy.size());
+            std::memcpy(denoised.data(),shown.pixels->data(),shown.pixels->size());
+            bool empty=false,changed=false;
+            for(size_t pixel=0;pixel<noisy.size()/4;++pixel) {
+                const float alpha=noisy[pixel*4+3];
+                Require(denoised[pixel*4+3]==alpha,"Denoising changed the coverage alpha");
+                float limit=alpha;
+                for(int c=0;c<3;++c) limit=std::max(limit,noisy[pixel*4+c]);
+                for(int c=0;c<3;++c) {
+                    changed|=denoised[pixel*4+c]!=noisy[pixel*4+c];
+                    if(alpha==0) Require(denoised[pixel*4+c]==0,"Denoised colour leaked into an empty pixel");
+                    else if(alpha<1) Require(denoised[pixel*4+c]<=limit,
+                                             "Denoised colour exceeds a partly covered pixel's coverage");
+                }
+                empty|=alpha==0;
+            }
+            Require(empty && changed,"The hidden-dome denoise fixture has no empty pixel or was not denoised");
         }
         {
             // usdview's default dome light is an engine prim; it lights a scene

@@ -8,6 +8,7 @@
 #include <prism/renderer.h>
 #include <prism/session.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -409,6 +410,38 @@ void explicitDevice()
 
 } // namespace
 
+// The Denoised AOV of a view whose dome the camera does not see: its alpha
+// is the colour's coverage, so its RGB is bounded by it (empty pixels stay
+// black; partly covered ones keep at most their alpha or their own noisy
+// RGB); opaque pixels are left as denoised.
+void denoisedCoverage(prism::Renderer const& renderer)
+{
+    TestScene test = build(renderer);
+    test.scene.commit();
+    prism::SessionOptions options = sessionOptions(test.camera);
+    options.aovs = {prism::Aov::Color, prism::Aov::Denoised};
+    options.settings.domeCameraVisibility = false;
+    options.denoise = prism::DenoiseSettings{};
+    const prism::RenderResult result = renderer.createSession(test.scene, options).render();
+    prism::Image const& color = result.aov(prism::Aov::Color);
+    prism::Image const& denoised = result.aov(prism::Aov::Denoised);
+    bool empty = false, opaque = false, bounded = true, alphaKept = true;
+    for (unsigned y = 0; y < color.height(); ++y)
+        for (unsigned x = 0; x < color.width(); ++x) {
+            float const* noisy = at(color, x, y);
+            float const* out = at(denoised, x, y);
+            alphaKept &= out[3] == noisy[3];
+            empty |= noisy[3] == 0.0f;
+            opaque |= noisy[3] == 1.0f;
+            if (!(noisy[3] < 1.0f)) continue;
+            const float limit = std::max({noisy[3], noisy[0], noisy[1], noisy[2], 0.0f});
+            for (int c = 0; c < 3; ++c) bounded &= out[c] <= limit && (noisy[3] > 0.0f || out[c] == 0.0f);
+        }
+    check(empty && opaque, "the hidden-dome view has empty and opaque pixels");
+    check(alphaKept, "the denoised AOV keeps the colour's coverage");
+    check(bounded, "the denoised colour stays within its coverage");
+}
+
 int main(int argc, char** argv)
 {
     const std::filesystem::path output = argc > 1 ? argv[1] : std::filesystem::temp_directory_path() / "prism_session_test";
@@ -419,6 +452,7 @@ int main(int argc, char** argv)
         sharedScene(renderer);
         misuse(renderer);
         explicitDevice();
+        denoisedCoverage(renderer);
         // Several renderers in one process, in other working spaces.
         const prism::Renderer acescg(options("ACEScg"));
         TestScene test = build(acescg);
