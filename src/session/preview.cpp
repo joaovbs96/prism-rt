@@ -5,6 +5,7 @@
 
 #include "denoise_worker.h"
 #include "progressive_engine.h"
+#include "preview_upsample.h"
 
 #include "camera/camera_ray_diagnostics.h"
 #include "core/load_profile.h"
@@ -18,6 +19,7 @@
 #include <tbb/task_arena.h>
 
 #include <algorithm>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -110,6 +112,333 @@ int AdaptiveDirectPreviewDimension(PreviewMeasurement const &last, int targetMil
     return ScaledPreviewDimension(last, targetMilliseconds, maxDimension, floor);
 }
 
+namespace {
+
+// Non-finite guides (a degenerate normal) would weigh nothing, even against
+// themselves: they become "no surface" (zero normal) at distance 0.
+void SanitizeGuide(ApproximateGuidePixel &guide)
+{
+    bool finite = std::isfinite(guide.distance);
+    for (int c = 0; c < 3; ++c) finite = finite && std::isfinite(guide.normal[c]);
+    if (!finite) {
+        guide.normal[0] = guide.normal[1] = guide.normal[2] = 0.0f;
+        guide.distance = 0.0f;
+    }
+    bool primary = std::isfinite(guide.primaryDistance);
+    for (int c = 0; c < 3; ++c)
+        primary = primary && std::isfinite(guide.primaryNormal[c]) && std::isfinite(guide.position[c]);
+    if (!primary) {
+        for (int c = 0; c < 3; ++c) guide.primaryNormal[c] = guide.position[c] = 0.0f;
+        guide.primaryDistance = 0.0f;
+    }
+    for (int c = 0; c < 3; ++c)
+        if (!std::isfinite(guide.direct[c])) guide.direct[c] = 0.0f;
+}
+
+// exp(-x) for x >= 0, within a few 1e-7 relative of std::exp: the filter
+// takes one per tap, so a polynomial in the fraction (2^f on [0, 1)) and the
+// exponent's bits replace the library call. 0 past x = 80 (and for NaN).
+inline float NegativeExp(float x)
+{
+    if (!(x < 80.0f)) return 0.0f;
+    const float y = -x * 1.44269504f;
+    int whole = static_cast<int>(y);
+    if (static_cast<float>(whole) > y) --whole;
+    const float f = y - static_cast<float>(whole);
+    float p = 1.8775767e-3f;
+    p = p * f + 8.9893397e-3f;
+    p = p * f + 5.5826318e-2f;
+    p = p * f + 2.4015361e-1f;
+    p = p * f + 6.9315308e-1f;
+    p = p * f + 9.9999994e-1f;
+    return p * std::bit_cast<float>(static_cast<uint32_t>(whole + 127) << 23);
+}
+
+inline float Cos8(float const *a, float const *b)
+{
+    const float c = std::max(0.0f, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]);
+    const float c2 = c * c, c4 = c2 * c2;
+    return c4 * c4;
+}
+
+// The distance of q's primary hit from p's tangent plane: zero on a plane
+// however steeply it is seen, large across a step or an object in front.
+inline float PlaneDistance(float const *normal, float const *p, float const *q)
+{
+    return std::abs(normal[0] * (q[0] - p[0]) + normal[1] * (q[1] - p[1]) + normal[2] * (q[2] - p[2]));
+}
+
+// The guides' part of a tap's weight between the centre p and q: the
+// placement (different ones never mix), the normal (none matches only none),
+// cos^8, soft enough that a curved silhouette's pixels find neighbours, and
+// the distance from p's tangent plane relative to p's distance, which tells
+// an object from what lies behind it: its term is added to `exponent`
+// (`step`: the pass's, 1 / (0.02 step)). Past mirrors and glass the path
+// length takes the plane's place, and the primary hits' normal and plane stop
+// the filter too (the mirror's and the glass's own silhouettes).
+inline float GuideTerm(ApproximateFilterGuide const &gp, float step, ApproximateFilterGuide const &gq,
+                       float &exponent, ApproximateFilterOptions const &options)
+{
+    if ((options.placement || options.vertexGuides) && gp.instance != gq.instance) return 0.0f;
+    if (gp.none | gq.none) return (gp.none & gq.none) ? 1.0f : 0.0f;
+    float weight = Cos8(gp.normal, gq.normal);
+    if (!options.vertexGuides) {
+        if (options.plane)
+            exponent += PlaneDistance(gp.normal, gp.position, gq.position) * gp.inverseDistance * step;
+        else // the difference of the distances, relative to p's (0.02 step of it)
+            exponent += std::abs(gp.distance - gq.distance) / (std::max(gp.distance, 1e-6f) / step + 1e-6f);
+        return weight;
+    }
+    exponent += std::abs(gp.distance - gq.distance) * gp.inverseDistance * step;
+    if (gp.primaryInstance != gq.primaryInstance) return 0.0f;
+    if (gp.primaryNone | gq.primaryNone) return (gp.primaryNone & gq.primaryNone) ? weight : 0.0f;
+    exponent += PlaneDistance(gp.primaryNormal, gp.position, gq.position) * gp.primaryInverseDistance * step;
+    return weight * Cos8(gp.primaryNormal, gq.primaryNormal);
+}
+
+// One component of the approximate preview (FilterApproximatePreview): RGB
+// with 4 floats per pixel in `value` (the 4th takes the variance), filtered
+// by `passes` a-trous passes; the result is returned in the same layout.
+// `luminanceStops`: luminance differences against the local noise weigh too
+// (shadow edges).
+void FilterApproximateComponent(std::vector<float> &value, std::vector<float> &other,
+                                ApproximateFilterGuide const *guides, int w, int h, int passes,
+                                bool luminanceStops, ApproximateFilterOptions const &options)
+{
+    const size_t count = size_t(w) * h;
+    auto luminance = [](float const *c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; };
+    other.resize(count * 4);
+    // The noise: the luminance variance over each pixel's 3x3 neighbours.
+    tbb::parallel_for(0, h, [&](int y) {
+        for (int x = 0; x < w; ++x) {
+            double sum = 0.0, squares = 0.0;
+            int n = 0;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) {
+                    const int sx = x + dx, sy = y + dy;
+                    if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+                    const double l = luminance(value.data() + (size_t(sy) * w + sx) * 4);
+                    sum += l;
+                    squares += l * l;
+                    ++n;
+                }
+            const double mean = sum / n;
+            other[(size_t(y) * w + x) * 4 + 3] = float(std::max(0.0, squares / n - mean * mean));
+        }
+    });
+    tbb::parallel_for(size_t(0), count, [&](size_t i) { value[i * 4 + 3] = other[i * 4 + 3]; });
+    static constexpr float kKernel[5] = {1.0f / 16.0f, 1.0f / 4.0f, 3.0f / 8.0f, 1.0f / 4.0f, 1.0f / 16.0f};
+    static constexpr float kLuminanceSigma = 4.0f;
+    for (int pass = 0; pass < passes; ++pass) {
+        const int step = 1 << pass;
+        const float stepScale = 1.0f / (0.02f * float(step));
+        std::vector<float> const &from = value;
+        std::vector<float> &to = other;
+        tbb::parallel_for(0, h, [&](int y) {
+            for (int x = 0; x < w; ++x) {
+                const size_t p = size_t(y) * w + x;
+                float const *cp = from.data() + p * 4;
+                ApproximateFilterGuide const &gp = guides[p];
+                const float lp = luminance(cp);
+                const float stop = luminanceStops ? 1.0f / (kLuminanceSigma * std::sqrt(cp[3]) + 1e-4f) : 0.0f;
+                float sum[3] = {0.0f, 0.0f, 0.0f};
+                float variance = 0.0f, total = 0.0f;
+                for (int j = -2; j <= 2; ++j) {
+                    const int sy = y + j * step;
+                    if (sy < 0 || sy >= h) continue;
+                    for (int i = -2; i <= 2; ++i) {
+                        const int sx = x + i * step;
+                        if (sx < 0 || sx >= w) continue;
+                        const size_t q = size_t(sy) * w + sx;
+                        float const *cq = from.data() + q * 4;
+                        float exponent = 0.0f;
+                        const float g = GuideTerm(gp, stepScale, guides[q], exponent, options);
+                        if (g <= 0.0f) continue;
+                        if (luminanceStops) exponent += std::abs(lp - luminance(cq)) * stop;
+                        const float weight = kKernel[i + 2] * kKernel[j + 2] * g *
+                                             (exponent > 0.0f ? NegativeExp(exponent) : 1.0f);
+                        for (int c = 0; c < 3; ++c) sum[c] += weight * cq[c];
+                        variance += weight * weight * cq[3];
+                        total += weight;
+                    }
+                }
+                // The centre weighs in (its guides are finite), so total > 0.
+                float *dst = to.data() + p * 4;
+                if (!(total > 0.0f)) {
+                    std::copy_n(cp, 4, dst);
+                    continue;
+                }
+                for (int c = 0; c < 3; ++c) dst[c] = sum[c] / total;
+                dst[3] = variance / (total * total);
+            }
+        });
+        value.swap(other);
+    }
+}
+
+// The guides as the weights read them (unit normals, inverse distances).
+void PrepareFilterGuides(ApproximateGuidePixel const *guides, size_t count, std::vector<ApproximateFilterGuide> &out)
+{
+    out.resize(count);
+    tbb::parallel_for(size_t(0), count, [&](size_t i) {
+        ApproximateGuidePixel const &from = guides[i];
+        ApproximateFilterGuide &to = out[i];
+        auto unit = [](float const *n, float *dst) {
+            const float length = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+            const bool none = !(length >= 1e-6f);
+            const float inverse = none ? 0.0f : 1.0f / std::sqrt(length);
+            for (int c = 0; c < 3; ++c) dst[c] = n[c] * inverse;
+            return none ? 1u : 0u;
+        };
+        to.none = unit(from.normal, to.normal);
+        to.distance = from.distance;
+        to.inverseDistance = 1.0f / std::max(from.distance, 1e-6f);
+        to.instance = from.instance;
+        for (int c = 0; c < 3; ++c) to.position[c] = from.position[c];
+        to.primaryNone = unit(from.primaryNormal, to.primaryNormal);
+        to.primaryInverseDistance = 1.0f / std::max(from.primaryDistance, 1e-6f);
+        to.primaryInstance = from.primaryInstance;
+    });
+}
+
+// The passes of a preview at `scale` of the view's size within
+// kApproximateFootprint (the last step's footprint, 2 * step / scale).
+int FootprintPasses(int passes, float scale, bool cap)
+{
+    if (!cap) return passes;
+    int allowed = 1;
+    while (allowed < passes && 2.0f * float(1 << allowed) <= kApproximateFootprint * scale) ++allowed;
+    return std::min(passes, allowed);
+}
+
+} // namespace
+
+void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides, unsigned width, unsigned height,
+                              ApproximateFilterScratch &scratch, ApproximateFilterOptions const &options)
+{
+    if (width == 0 || height == 0) return;
+    const size_t count = static_cast<size_t>(width) * height;
+    // The whole radiance in `direct`; or the direct light and the rest
+    // (indirect) apart: the indirect light is the noisier and smoother, and
+    // takes more passes (a wider filter).
+    std::vector<float> &direct = scratch.direct, &indirect = scratch.indirect, &work = scratch.work;
+    direct.resize(count * 4);
+    if (options.split) indirect.resize(count * 4);
+    tbb::parallel_for(size_t(0), count, [&](size_t i) {
+        for (int c = 0; c < 3; ++c) {
+            const float total = std::isfinite(colour[i * 4 + c]) ? std::max(colour[i * 4 + c], 0.0f) : 0.0f;
+            if (!options.split) {
+                direct[i * 4 + c] = total;
+                continue;
+            }
+            const float d = std::isfinite(guides[i].direct[c]) ? std::clamp(guides[i].direct[c], 0.0f, total) : total;
+            direct[i * 4 + c] = d;
+            indirect[i * 4 + c] = total - d;
+        }
+    });
+    const int w = int(width), h = int(height);
+    // PRISM_TMP (FIREFLY): a firefly (a pixel far above its neighbours'
+    // mean) is brought down to a multiple of that mean, both components alike.
+    if (options.firefly) {
+        auto luminance = [&](size_t i) {
+            static constexpr float kWeights[3] = {0.2126f, 0.7152f, 0.0722f};
+            float l = 0.0f;
+            for (int c = 0; c < 3; ++c)
+                l += kWeights[c] * (direct[i * 4 + c] + (options.split ? indirect[i * 4 + c] : 0.0f));
+            return l;
+        };
+        work.resize(count);
+        tbb::parallel_for(0, h, [&](int y) {
+            for (int x = 0; x < w; ++x) {
+                double sum = 0.0;
+                int n = 0;
+                for (int dy = -1; dy <= 1; ++dy)
+                    for (int dx = -1; dx <= 1; ++dx) {
+                        const int sx = x + dx, sy = y + dy;
+                        if ((dx == 0 && dy == 0) || sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+                        sum += luminance(size_t(sy) * w + sx);
+                        ++n;
+                    }
+                const size_t i = size_t(y) * w + x;
+                const float l = luminance(i);
+                const float limit = n > 0 ? 8.0f * float(sum / n) + 1e-3f : l;
+                work[i] = l > limit ? limit / l : 1.0f;
+            }
+        });
+        tbb::parallel_for(size_t(0), count, [&](size_t i) {
+            for (int c = 0; c < 3; ++c) {
+                direct[i * 4 + c] *= work[i];
+                if (options.split) indirect[i * 4 + c] *= work[i];
+            }
+        });
+    }
+    PrepareFilterGuides(guides, count, scratch.guides);
+    const float scale = std::clamp(options.scale, 1e-3f, 1.0f);
+    FilterApproximateComponent(direct, work, scratch.guides.data(), w, h,
+                               FootprintPasses(options.split ? options.directPasses : options.passes, scale, options.footprintCap), true,
+                               options);
+    if (options.split)
+        FilterApproximateComponent(indirect, work, scratch.guides.data(), w, h,
+                                   FootprintPasses(options.indirectPasses, scale, options.footprintCap), options.indirectStops, options);
+    tbb::parallel_for(size_t(0), count, [&](size_t i) {
+        for (int c = 0; c < 3; ++c)
+            colour[i * 4 + c] = direct[i * 4 + c] + (options.split ? indirect[i * 4 + c] : 0.0f);
+    });
+}
+
+// PRISM_TMP: the approximate preview denoised by OIDN instead of the a-trous
+// filter (PRISM_TMP_PREVIEW_DENOISER 1: guided by the primary hits' normals
+// with a white albedo, as OIDN takes a normal only with an albedo; 2: with
+// the albedo, filtered by the guides first). The auxiliary images are never
+// declared clean (prefilter off). Returns false when no denoiser runs.
+static bool DenoiseApproximatePreview(device::RenderDevice &renderDevice, float *colour,
+                                      ApproximateGuidePixel const *guides, std::vector<float> const *albedo,
+                                      unsigned width, unsigned height, ApproximateFilterScratch &scratch,
+                                      ApproximateFilterOptions const &options)
+{
+    std::string error;
+    auto denoiser = renderDevice.CreateDenoiser(&error);
+    if (!denoiser || width == 0 || height == 0) return false;
+    const size_t count = size_t(width) * height;
+    // All the images in the preview's row order (rows bottom first).
+    std::vector<float> color(count * 3), normals(count * 3), albedos(count * 3, 1.0f);
+    if (albedo && albedo->size() >= count * 4) {
+        PrepareFilterGuides(guides, count, scratch.guides);
+        std::vector<float> &value = scratch.direct;
+        value.assign(albedo->begin(), albedo->begin() + count * 4);
+        FilterApproximateComponent(value, scratch.work, scratch.guides.data(), int(width), int(height),
+                                   FootprintPasses(2, options.scale, options.footprintCap), false, options);
+        tbb::parallel_for(size_t(0), count, [&](size_t i) {
+            for (int c = 0; c < 3; ++c) albedos[i * 3 + c] = std::clamp(value[i * 4 + c], 0.0f, 1.0f);
+        });
+    }
+    tbb::parallel_for(size_t(0), count, [&](size_t i) {
+        ApproximateGuidePixel const &g = guides[i];
+        float const *n = options.vertexGuides ? g.primaryNormal : g.normal;
+        for (int c = 0; c < 3; ++c) {
+            color[i * 3 + c] = std::isfinite(colour[i * 4 + c]) ? std::max(colour[i * 4 + c], 0.0f) : 0.0f;
+            normals[i * 3 + c] = n[c];
+        }
+    });
+    device::DenoiseRequest request;
+    request.width = width;
+    request.height = height;
+    request.color = {color.data(), 3u};
+    request.albedo = {albedos.data(), 3u};
+    request.normal = {normals.data(), 3u};
+    request.output = color.data();
+    request.outputStride = 3;
+    request.settings.quality = device::DenoiseQuality::Fast;
+    request.settings.prefilter = false;
+    try {
+        denoiser->Denoise(request);
+    } catch (std::exception const &) {
+        return false;
+    }
+    tbb::parallel_for(size_t(0), count, [&](size_t i) { std::copy_n(color.data() + i * 3, 3, colour + i * 4); });
+    return true;
+}
+
 // Test hook: PRISM_TEST_PREVIEW_DELAY_MS="trace,publication[,trace per
 // megapixel]" adds those delays to every preview, as a slower device or a
 // larger viewport would, to exercise the adaptive sizing.
@@ -134,6 +463,16 @@ static void SleepMilliseconds(double milliseconds)
 {
     if (milliseconds > 0.0)
         std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(milliseconds));
+}
+
+// PRISM_TMP: the approximate preview's parts, switchable for comparisons
+// (PRISM_TMP_PREVIEW_<name>, an integer; unset: the fallback).
+static int TmpPreviewSwitch(char const *name, int fallback)
+{
+    char variable[64];
+    std::snprintf(variable, sizeof(variable), "PRISM_TMP_PREVIEW_%s", name);
+    char const *value = std::getenv(variable);
+    return value && *value ? std::atoi(value) : fallback;
 }
 
 PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, ProgressiveSettings const &settings,
@@ -232,8 +571,27 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     // Denoising reads the albedo and normal guides of the light AOVs.
     std::vector<float> localDenoise;
     std::vector<float> &denoiseInput = scratch ? scratch->denoise : localDenoise;
-    const bool denoise = options.denoise && hasColor;
+    // An approximate preview is never denoised: it is filtered
+    // (FilterApproximatePreview), guided by its guide vertices.
+    const bool denoise = options.denoise && hasColor && !options.approximate;
     if (denoise) denoiseInput.assign(pixels * kDenoiseFloats, 0.0f);
+    const bool filter = options.approximate && hasColor;
+    std::vector<ApproximateGuidePixel> localGuides;
+    std::vector<ApproximateGuidePixel> &guides = scratch ? scratch->guides : localGuides;
+    if (filter) guides.assign(pixels, ApproximateGuidePixel{});
+    // The guides: the primary hits (the pinhole ray through each pixel's
+    // centre). PRISM_TMP: GUIDES=1 takes the guide vertices past mirrors and
+    // glass, with the primary hits as a second stop; not with a lens, whose
+    // camera rays (and guide vertices) jitter across the aperture: there the
+    // filter blends the jittered silhouettes as the defocus would.
+    const bool vertexGuides = filter && TmpPreviewSwitch("GUIDES", 0) != 0 &&
+                              !(view.rays.apertureRadius > 0.0 && !view.rays.orthographic);
+    // PRISM_TMP: DENOISER=1 or 2 denoises the approximate preview with OIDN
+    // instead of the a-trous filter (DenoiseApproximatePreview); 2 reads the
+    // albedo of the light AOVs.
+    const int approximateDenoiser = filter ? TmpPreviewSwitch("DENOISER", 0) : 0;
+    std::vector<float> approximateAlbedo;
+    if (approximateDenoiser == 2) approximateAlbedo.assign(pixels * 4, 0.0f);
     result.tracedPixels = pixels;
     result.boundAovCount = targets.size();
     for (Target const &t : targets) result.publishedBytes += target.PublishedBytes(t.output);
@@ -246,17 +604,24 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     request.height = height;
     request.previewWidth = result.width;
     request.previewHeight = result.height;
-    request.seed = static_cast<unsigned int>(settings.seed);
+    // An approximate preview's noise is the same for every seed (its
+    // filtered image is a fixed function of the view).
+    request.seed = options.approximate ? 0u : static_cast<unsigned int>(settings.seed);
     request.shading.sampleClamp = settings.sampleClamp;
     request.shading.directClamp = settings.directClamp;
     request.shading.indirectClamp = settings.indirectClamp;
-    request.shading.pixelCenters = settings.pixelCenters;
+    // An approximate preview's camera rays leave through the pixel centres:
+    // jittered single samples would leave noisy silhouettes, which its
+    // filter keeps (it does not mix across edges).
+    request.shading.pixelCenters = settings.pixelCenters || options.approximate;
     request.shading.nee = settings.nee;
     request.shading.exposureScale = view.exposureScale;
     request.shading.transparentEscapes = settings.transparentEscapes;
     request.directOnly = options.direct && !options.approximate;
     request.approximate = options.approximate;
-    request.tracePrimary = needPrimary;
+    request.tracePrimary = needPrimary || filter;
+    // Geometric outputs alone need no path: the primary rays only.
+    request.traceColor = hasColor || needLight;
     request.colorPixels = &colorTracedPixels;
     // A direct-light or approximate preview is finished rather than
     // abandoned when the camera moves: it is no smaller than its floor, and a
@@ -267,6 +632,20 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     request.writePixel = [&](unsigned int px, unsigned int py, Color3 const &color, float coverage,
                              RayHit const *primary) {
         const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
+        if (filter && primary && primary->geomid != RTC_INVALID_GEOMETRY_ID) {
+            ApproximateGuidePixel &dst = guides[pixel];
+            dst.primaryNormal[0] = primary->n.x(); dst.primaryNormal[1] = primary->n.y();
+            dst.primaryNormal[2] = primary->n.z();
+            dst.primaryDistance = primary->t;
+            dst.primaryInstance = primary->instid != RTC_INVALID_GEOMETRY_ID ? primary->instid : primary->geomid;
+            dst.position[0] = primary->p.x(); dst.position[1] = primary->p.y(); dst.position[2] = primary->p.z();
+            if (!vertexGuides) {
+                for (int c = 0; c < 3; ++c) dst.normal[c] = dst.primaryNormal[c];
+                dst.distance = dst.primaryDistance;
+                dst.instance = dst.primaryInstance;
+            }
+            SanitizeGuide(dst);
+        }
         if (denoise) {
             float *dst = denoiseInput.data() + pixel * kDenoiseFloats;
             dst[0] = color.x(); dst[1] = color.y();
@@ -285,9 +664,24 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 t.ints.empty() ? nullptr : t.ints.data() + pixel);
         }
     };
-    if (needLight || denoise)
+    // The traced guide (the direct light and the guide vertex) is read only
+    // by the split filter and the vertex guides; without them the trace
+    // skips it.
+    if (filter && (vertexGuides || TmpPreviewSwitch("SPLIT", 0) != 0))
+        request.writeApproximate = [&](unsigned int px, unsigned int py, device::ApproximatePixel const &guide) {
+            ApproximateGuidePixel &dst = guides[static_cast<size_t>(result.height - 1 - py) * result.width + px];
+            for (int c = 0; c < 3; ++c) dst.direct[c] = guide.direct[c];
+            if (!vertexGuides) return;
+            for (int c = 0; c < 3; ++c) dst.normal[c] = guide.normal[c];
+            dst.distance = guide.distance;
+            dst.instance = guide.instance;
+            SanitizeGuide(dst);
+        };
+    if (needLight || denoise || approximateDenoiser == 2)
         request.writeLightAovs = [&](unsigned int px, unsigned int py, device::LightAovPixel const &aovs) {
             const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
+            if (!approximateAlbedo.empty())
+                for (int c = 0; c < 3; ++c) approximateAlbedo[pixel * 4 + c] = aovs.albedo[c];
             if (denoise) {
                 float *dst = denoiseInput.data() + pixel * kDenoiseFloats;
                 for (int c = 0; c < 3; ++c) {
@@ -303,6 +697,92 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
             }
         };
     if (!renderDevice.RenderPreview(scene, request)) return result;
+    if (filter) {
+        auto const filterStart = std::chrono::steady_clock::now();
+        // Each colour output shows the filtered RGB and the raw coverage.
+        ApproximateFilterScratch localWork;
+        ApproximateFilterScratch &work = scratch ? scratch->filter : localWork;
+        float const *filtered = nullptr;
+        for (Target &t : targets) {
+            if (!output::ColorAov(t.kind) || t.floats.size() < pixels * 4) continue;
+            if (filtered) {
+                for (size_t i = 0; i < pixels; ++i) std::copy_n(filtered + i * 4, 3, t.floats.data() + i * 4);
+                continue;
+            }
+            ApproximateFilterOptions filterOptions;
+            filterOptions.vertexGuides = vertexGuides;
+            filterOptions.scale = float(std::max(result.width, result.height)) /
+                                  float(std::max(std::max(width, height), 1u));
+            // PRISM_TMP: comparison switches.
+            filterOptions.split = TmpPreviewSwitch("SPLIT", 0) != 0;
+            filterOptions.passes = TmpPreviewSwitch("PASSES", kApproximatePasses);
+            filterOptions.directPasses = TmpPreviewSwitch("DIRECT_PASSES", kApproximateDirectPasses);
+            filterOptions.indirectPasses = TmpPreviewSwitch("INDIRECT_PASSES", kApproximateIndirectPasses);
+            filterOptions.indirectStops = TmpPreviewSwitch("INDIRECT_STOPS", 0) != 0;
+            filterOptions.footprintCap = TmpPreviewSwitch("CAP", 0) != 0;
+            filterOptions.firefly = TmpPreviewSwitch("FIREFLY", 1) != 0;
+            filterOptions.plane = TmpPreviewSwitch("PLANE", 0) != 0;
+            filterOptions.placement = TmpPreviewSwitch("PLACEMENT", 0) != 0;
+            const bool denoised = approximateDenoiser != 0 &&
+                DenoiseApproximatePreview(renderDevice, t.floats.data(), guides.data(),
+                                          approximateDenoiser == 2 ? &approximateAlbedo : nullptr, result.width,
+                                          result.height, work, filterOptions);
+            if (!denoised)
+                FilterApproximatePreview(t.floats.data(), guides.data(), result.width, result.height, work,
+                                         filterOptions);
+            result.filterPath = denoised ? (approximateDenoiser == 2 ? "oidn2" : "oidn1") : "atrous";
+            filtered = t.floats.data();
+        }
+        result.filterMilliseconds = 1000.0 * std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - filterStart).count();
+        // PRISM_TMP: COST_FILTER=1 counts the filter in the preview's cost.
+        if (TmpPreviewSwitch("COST_FILTER", 0) != 0) result.traceMilliseconds += result.filterMilliseconds;
+        if (std::getenv("PRISM_TMP_FILTER_MS")) std::cerr << "TMPFILTER " << result.width << 'x' << result.height << ' ' << result.filterMilliseconds << '\n'; // PRISM_TMP
+    }
+    // An approximate preview traced below the view's size is upsampled to
+    // it, guided by the view's primary hits (UpsamplePreview), unless the
+    // options leave that off (PreviewOptions::guidedUpsample).
+    std::vector<float> localUpsampled;
+    std::vector<float> &upsampled = scratch ? scratch->upsampled : localUpsampled;
+    // PRISM_TMP: UPSCALE=bilinear|guided|lowres picks the upscale
+    // (TmpPreviewUpscale; UPSAMPLE=1 is guided) on CPU devices.
+    const PreviewUpscale upscale = filter && options.guidedUpsample ? TmpPreviewUpscale() : PreviewUpscale::Bilinear;
+    if (upscale != PreviewUpscale::Bilinear && (result.width < width || result.height < height)) {
+        auto const upsampleStart = std::chrono::steady_clock::now();
+        float const *colour = nullptr;
+        for (Target const &t : targets)
+            if (output::ColorAov(t.kind) && t.floats.size() >= pixels * 4) { colour = t.floats.data(); break; }
+        if (colour && upscale != PreviewUpscale::Guided) {
+            upsampled.resize(size_t(width) * height * 4);
+            UpscalePreview(upscale, colour, guides.data(), result.width, result.height, width, height,
+                           upsampled.data());
+            result.upsampled = true;
+        } else if (colour) {
+            std::vector<device::PrimaryGuide> localViewGuides;
+            std::vector<device::PrimaryGuide> &viewGuides = scratch ? scratch->viewGuides : localViewGuides;
+            viewGuides.resize(size_t(width) * height);
+            upsampled.resize(size_t(width) * height * 4);
+            device::PrimaryGuidesRequest guidesRequest;
+            guidesRequest.camera = view.rays;
+            guidesRequest.width = width;
+            guidesRequest.height = height;
+            guidesRequest.guides = viewGuides.data();
+            renderDevice.RenderPrimaryGuides(scene, guidesRequest);
+            auto const guidesEnd = std::chrono::steady_clock::now();
+            UpsamplePreview(colour, result.width, result.height, viewGuides.data(), width, height,
+                            upsampled.data());
+            result.upsampled = true;
+            // PRISM_TMP: PRISM_TMP_UPSCALE_TIMING=1 prints each upscale's cost.
+            if (char const *timing = std::getenv("PRISM_TMP_UPSCALE_TIMING"); timing && *timing && *timing != '0')
+                std::fprintf(stderr, "TMPUPSCALE %d %ux%u guides %.2f total %.2f ms\n", int(upscale), result.width,
+                             result.height,
+                             1000.0 * std::chrono::duration<double>(guidesEnd - upsampleStart).count(),
+                             1000.0 * std::chrono::duration<double>(std::chrono::steady_clock::now() -
+                                                                    upsampleStart).count());
+        }
+        result.upsampleMilliseconds = 1000.0 * std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - upsampleStart).count();
+    }
     PreviewDelay const &delay = TestPreviewDelay();
     if (delay.trace > 0.0 || delay.tracePerMegapixel > 0.0) {
         const double extra = delay.trace + delay.tracePerMegapixel * static_cast<double>(pixels) * 1e-6;
@@ -332,6 +812,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
             denoiseRequest.settings.prefilter = false;
             try {
                 denoiser->Denoise(denoiseRequest);
+                device::LimitDenoisedToCoverage(denoiseInput.data(), kDenoiseFloats, denoised.data(), 4, pixels);
                 for (Target &t : targets) {
                     if (!output::ColorAov(t.kind)) continue;
                     tbb::parallel_for(size_t(0), pixels, [&](size_t pixel) {
@@ -352,12 +833,18 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     for (Target const &t : targets) {
         if (!t.ints.empty())
             target.PublishPreviewInt(t.output, result.width, result.height, t.ints, t.components, frame);
+        else if (result.upsampled && output::ColorAov(t.kind))
+            target.PublishPreviewFloat(t.output, width, height, upsampled, 4, frame, true);
         else
+            // The colour and the light AOVs magnify bilinearly; the geometric
+            // outputs keep each preview pixel's exact value in its block (an
+            // interpolated depth or normal across a silhouette is no surface's).
             target.PublishPreviewFloat(t.output, result.width, result.height, t.floats, t.components, frame,
-                                       output::ColorAov(t.kind));
+                                       output::ColorAov(t.kind) || output::LightAov(t.kind));
     }
     result.publicationMilliseconds = 1000.0 * std::chrono::duration<double>(
         std::chrono::steady_clock::now() - publicationStart).count();
+    result.publicationMilliseconds += result.upsampleMilliseconds;
     result.published = true;
     return result;
 }

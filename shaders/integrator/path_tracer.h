@@ -64,10 +64,6 @@
 //   bool     backend.lightLobes()             some light or dome has UsdLux diffuse or specular
 //                                                 multipliers other than 1
 //   EnvironmentLobes backend.environmentLobes(float3 direction, float angularRadius)
-//   bool     backend.approximatePreview()         the approximate preview (PathTracer::approx)
-//   uint     backend.previewLightCount()          its lights (PreviewLights, light_table.h)
-//   LightRecord backend.previewLight(uint k), float4 backend.previewLightPoint(uint k)
-//                                                 preview light k and its fixed sample point
 //   Rng      backend.rng                          white noise for materials and cutouts
 //   bool     backend.dispersive(Hit)              the hit's material disperses (dispersion.h;
 //                                                 with PRISM_FEATURE_DISPERSION)
@@ -273,6 +269,11 @@ struct PathState {
     float3 previousNs;
 #endif
     bool sharpChain;           // every scattering so far was sharp (kAllLightsSharpPdf)
+    // The approximate preview's guide (ApproximateGuide, PathTracer::approx).
+    ApproximateGuide guide;
+    float travelled;           // the path's length so far
+    bool guideOpen;            // the guide vertex is still ahead
+    bool directOpen;           // the direct light is still being gathered
     uint receiver;             // light-link categories of the last surface
     int depth;                 // scattering vertices so far
     int nullCrossings;         // cutout crossings in a row (environment MIS)
@@ -418,6 +419,9 @@ struct SurfaceVertex {
     bool allLights;
     uint lights;
     uint lightGroup;
+    // The connections repeat each entry this many times (PathTracer::approx),
+    // each with its own sample point: entry k % (lights / repeats).
+    uint repeats;
 #if PRISM_FEATURE_SAMPLING_OPTIONS
     // The dome sampled on its own (SampleSettings::separateDome): connection 0 the
     // dome with selection probability 1, connection 1 the light `pick` chosen
@@ -452,23 +456,10 @@ struct PathTracer {
     uint exitLightEntries;     // ... where a walk leaves a scattering medium (exitLightsEntries)
 #endif
     bool lobes;                // UsdLux diffuse / specular light multipliers (backend.lightLobes)
-    // The approximate preview (backend.approximatePreview): a deterministic,
-    // noise-free estimate for interactive viewports. Camera rays through pixel
-    // centres; every vertex is lit by the preview lights (backend.previewLight:
-    // the lights at fixed points, the brightest emitters, the dome as a few
-    // directions for diffuse lobes) with weight 1 and no shadow-ray randomness;
-    // a sharp BSDF sample (delta, or at least kAllLightsSharpPdf) continues the
-    // path, any other sample adds its glossy part from the dome, filtered by
-    // the lobe's width, and ends it. The BSDF's numbers are fixed but for the
-    // lobe choice, a static 4x4 ordered dither (approxX, approxY).
+    // The approximate preview (backend.approximatePreview): a short path trace
+    // that the session filters; while every scattering so far was sharp, a
+    // vertex takes kApproximateShadowSamples light samples.
     bool approx;
-    uint approxX;
-    uint approxY;
-    // The last scattering vertex sampled the preview lights and continued the
-    // path with a sharp but not delta sample (a polished surface): its light
-    // samples already hold the highlights of the lights and emitters the
-    // continuation meets, so those count nothing (arrive, extend).
-    bool approxSharp;
 #if PRISM_FEATURE_MNEE
     // Manifold next-event estimation runs (backend.mneeEnabled, with MIS).
     bool mneeOn;
@@ -574,8 +565,7 @@ struct PathTracer {
                 const float opacity = saturate(backend.cutoutOpacity(hit));
                 PRISM_COST_ADD(kCostCutoutOpacity, costOpacity);
                 PRISM_COST_COUNT(kCountCutoutCalls);
-                if (opacity >= 1.0f || (opacity > 0.0f && (approx ? 0.5f : backend.rng.next()) < opacity))
-                    return (float3)0.0f;
+                if (opacity >= 1.0f || (opacity > 0.0f && backend.rng.next() < opacity)) return (float3)0.0f;
             }
             remaining -= hit.surface.t;
             shadow = spawnRay(hit.surface, direction, true);
@@ -596,7 +586,6 @@ struct PathTracer {
     // (a 24-bit LCG) are correlated across the point's four dimensions.
     float4 thinWallPoint()
     {
-        if (approx) return (float4)0.5f;
         backend.rng.next();
         uint h = hashUint(backend.rng.state ^ kThinWallSalt);
         const float x = uintToUnit(h);
@@ -1898,9 +1887,8 @@ struct PathTracer {
         mis = backend.environmentMis();
         lobes = backend.lightLobes();
         approx = backend.approximatePreview();
-        approxSharp = false;
 #if PRISM_FEATURE_MNEE
-        mneeOn = mis && backend.mneeEnabled() && !approx;
+        mneeOn = mis && backend.mneeEnabled();
         mneePending = false;
         path.mneeCount = -1;
         path.mneeOriginP = (float3)0.0f;
@@ -1915,7 +1903,7 @@ struct PathTracer {
         path.mneeSeparate = false;
 #endif
 #if PRISM_FEATURE_CAUSTIC_PASS
-        causticRound = mis && settings.causticPaths > 0u && !approx;
+        causticRound = mis && settings.causticPaths > 0u;
         causticEyePoint = ray.ray.origin;
         path.causticCandidate = false;
         path.causticDensity = 0.0f;
@@ -1927,12 +1915,6 @@ struct PathTracer {
         rouletteDepth = backend.rouletteDepth();
         spatial = spatialSelection(settings.spatialLights);
         allLightEntries = settings.allLights ? allLightsEntries(kMaxAllLights) : 0u;
-        if (approx) {
-            maxDepth = min(maxDepth, kApproximateDepth);
-            rouletteDepth = kApproximateDepth;
-            spatial = false;
-            allLightEntries = 0u;
-        }
 #if PRISM_FEATURE_SAMPLING_OPTIONS
         nonDomeProbability = 0.0f;
         if (settings.separateDome && backend.lightCount() > 0u) {
@@ -1962,6 +1944,10 @@ struct PathTracer {
         path.previousNs = (float3)0.0f;
 #endif
         path.sharpChain = true;
+        path.guide = noApproximateGuide();
+        path.travelled = 0.0f;
+        path.guideOpen = approx;
+        path.directOpen = approx;
         path.previousDiffuse = (float3)0.0f;
         path.receiver = ~0u;
         path.depth = 0;
@@ -2896,7 +2882,6 @@ struct PathTracer {
                                                  path.previousNeeProbability, path.receiver, path.previousPosition,
                                                  spatial, crossable, hit, hitQuery);
         }
-        if (approx && approxSharp) crossed = (float3)0.0f;
         if (crossable > 0u) {
 #if PRISM_FEATURE_MEDIUM_GUIDING
             PRISM_GATHER(path.weight * crossed * (lightMis * contributionWeight(settings.contributions, path.depth)));
@@ -2984,6 +2969,7 @@ struct PathTracer {
 #endif
         vertex.lights = 1u;
         vertex.lightGroup = 0u;
+        vertex.repeats = 1u;
 #if PRISM_FEATURE_SAMPLING_OPTIONS
         vertex.separate = false;
         vertex.fold = false;
@@ -2992,21 +2978,19 @@ struct PathTracer {
         vertex.pick.pmf = 1.0f;
         // Light sampling is a strategy with density neeProbability * light pdf.
         vertex.neeProbability = 1.0f;
-        if (approx) {
-            // Every preview light, each at its own fixed point (vertexLight).
-            const uint count = backend.previewLightCount();
-            vertex.doNee = vertex.canNee && count > 0u;
-            vertex.allLights = vertex.doNee;
-            vertex.lights = vertex.doNee ? count : 1u;
-            return vertex;
-        }
         if (vertex.canNee && settings.neeProbabilityMin > 0.0f && path.depth >= settings.neeFromDepth)
             vertex.neeProbability = clamp(maxComponent(path.weight), settings.neeProbabilityMin, 1.0f);
         vertex.doNee =
             vertex.canNee && (vertex.neeProbability >= 1.0f || path.sampler.next1() < vertex.neeProbability);
         if (!vertex.doNee) return vertex;
+        // Several light samples (PathTracer::approx): each connection counts
+        // 1 / repeats of the strategy, whose density MIS scales by repeats.
+        if (approx && path.sharpChain && backend.approximateShadowSamples() > 1u) {
+            vertex.repeats = backend.approximateShadowSamples();
+            vertex.neeProbability *= float(vertex.repeats);
+        }
         if (vertex.allLights) {
-            vertex.lights = entries;
+            vertex.lights = entries * vertex.repeats;
             vertex.lightGroup = path.sampler.dimension;
             path.sampler.dimension += 1u;
             return vertex;
@@ -3035,6 +3019,15 @@ struct PathTracer {
                 path.sampler.dimension += 1u;
 #endif
             }
+        }
+        // The chosen light (or the dome and the chosen light) sampled repeats
+        // times: the choice is shared, the points are not.
+        if (vertex.repeats > 1u) {
+            if (vertex.lights == 1u) {
+                vertex.lightGroup = path.sampler.dimension;
+                path.sampler.dimension += 1u;
+            }
+            vertex.lights *= vertex.repeats;
         }
         return vertex;
     }
@@ -3067,20 +3060,20 @@ struct PathTracer {
 #endif
         LightPick pick = vertex.pick;
         float4 u;
-        if (approx) {
-            u = backend.previewLightPoint(k);
-        } else if (vertex.allLights) {
-            pick.index = k;
+        if (vertex.allLights) {
+            pick.index = k % (vertex.lights / vertex.repeats);
             pick.pmf = 1.0f;
             u = path.sampler.pointAt(vertex.lightGroup, k);
 #if PRISM_FEATURE_SAMPLING_OPTIONS
         } else if (vertex.separate) {
-            if (k == 0u) {
+            if ((k & 1u) == 0u) {
                 pick.index = backend.lightCount(); // the dome
                 pick.pmf = 1.0f;
             }
             u = path.sampler.pointAt(vertex.lightGroup, k);
 #endif
+        } else if (vertex.repeats > 1u) {
+            u = path.sampler.pointAt(vertex.lightGroup, k);
         } else {
             u = path.sampler.next4();
         }
@@ -3089,8 +3082,7 @@ struct PathTracer {
         // With light lobes: the light as glossy lobes see it (light.radiance:
         // as diffuse lobes see it).
         float3 specular = (float3)0.0f;
-        bool unshadowed = false;
-        if (!approx && pick.index >= lightCount) {
+        if (pick.index >= lightCount) {
 #if PRISM_FEATURE_SAMPLING_OPTIONS
             EnvironmentLightSample dome = backend.sampleEnvironment(u, domeFootprint());
             if (vertex.fold && dome.pdf > 0.0f) {
@@ -3117,14 +3109,8 @@ struct PathTracer {
                 specular = l.specular;
             }
         } else {
-            // (HLSL's conditional operator takes no structs.)
-            LightRecord record;
-            if (approx) record = backend.previewLight(k);
-            else record = backend.light(pick.index);
-            unshadowed = approx && (record.info.y & kLightPreviewUnshadowed) != 0u;
-            LightSampleTextured sampled;
-            if (approx && record.info.x == kLightDistant) sampled = previewDirection(record);
-            else sampled = sampleLight(record, hit.surface.p, float2(u.x, u.y));
+            const LightRecord record = backend.light(pick.index);
+            const LightSampleTextured sampled = sampleLight(record, hit.surface.p, float2(u.x, u.y));
             light = sampled.sample;
 #if PRISM_FEATURE_MNEE
             // Before shaping, textures and linking: the point alone decides.
@@ -3165,7 +3151,7 @@ struct PathTracer {
                 light.valid = maxComponent(light.radiance) > 0.0f;
             }
 #endif
-            if (lobes || approx) {
+            if (lobes) {
                 specular = light.radiance * record.lobes.y;
                 light.radiance *= record.lobes.x;
             }
@@ -3175,10 +3161,7 @@ struct PathTracer {
         connection.radiance = light.radiance;
         connection.radianceSpecular = specular;
         connection.distance = light.distance;
-        // The approximate preview weighs its fixed light points alone (no MIS);
-        // its unshadowed dome directions have no distance (connectLight).
-        connection.delta = light.delta || approx;
-        if (unshadowed) connection.distance = -1.0f;
+        connection.delta = light.delta;
         connection.pdf = vertex.neeProbability * pick.pmf * light.pdf;
         return connection;
     }
@@ -3239,7 +3222,6 @@ struct PathTracer {
             if (caustic >= 0.0f) emissionWeight = caustic;
         }
 #endif
-        if (approx && approxSharp) emissionWeight = 0.0f;
         PRISM_GATHER(path.weight * bs.emission *
                      (emissionWeight * contributionWeight(settings.contributions, path.depth)));
         if (bs.null_event && !hit.surface.front_face) leaveThroughCutout(hit);
@@ -3282,18 +3264,15 @@ struct PathTracer {
         const float lightPdf = light.pdf;
         const float misWeight = light.delta ? 1.0f : powerHeuristic(lightPdf, f.pdf);
         float3 contribution;
-        if (lobes || approx)
+        if (lobes)
             contribution = path.weight *
                 (f.diffuse * light.radiance + (f.value - f.diffuse) * light.radianceSpecular) *
                 (misWeight / lightPdf);
         else
             contribution = path.weight * f.value * light.radiance * (misWeight / lightPdf);
         if (!(maxComponent(contribution) > 0.0f)) return;
-        float3 transmittance = (float3)1.0f;
-        if (!(light.distance < 0.0f)) { // the approximate preview's unshadowed lights (vertexLight)
-            PathRay shadow = spawnShadowRay(hit.surface, light.wi, light.distance, false);
-            transmittance = visible(shadow, light.shadowBit);
-        }
+        PathRay shadow = spawnShadowRay(hit.surface, light.wi, light.distance, false);
+        const float3 transmittance = visible(shadow, light.shadowBit);
         if (!(maxComponent(transmittance) > 0.0f)) return;
 #if PRISM_FEATURE_MNEE
         mneeSeed = false;
@@ -3391,17 +3370,6 @@ struct PathTracer {
             keepMediumVertex = mediumNeeExit(hit) && matchedCrossing(bs, material.ior, outside, hit.surface.d);
 #endif
             crossInterface(hit, material);
-            if (approx) {
-                // No media in the approximate preview: a scattering one
-                // (subsurface) shades like a diffuse surface of its albedo,
-                // an absorbing one is clear.
-                if (path.inMedium && hit.surface.front_face && mediumScatters(path.medium)) {
-                    approximateSubsurface(hit, vertex, bs.color);
-                    path.active = false;
-                    return;
-                }
-                path.inMedium = false;
-            }
 #if PRISM_FEATURE_MATCHED_BOUNDARY
             path.matchedBoundary = hit.surface.front_face && path.inMedium &&
                                    matchedCrossing(bs, material.ior, outside, hit.surface.d);
@@ -3473,12 +3441,6 @@ struct PathTracer {
         }
         path.mediumNee = false;
 #endif
-        // The approximate preview's sharp chains meet the dome and emitters
-        // unweighted: nothing else samples them.
-        if (approx) {
-            path.previousNee = false;
-            approxSharp = vertex.doNee && !bs.delta;
-        }
         path.weight *= bs.color * rouletteWeight;
         path.ray = spawnRay(hit.surface, bs.wi, bs.null_event);
         ++path.depth;
@@ -3528,10 +3490,9 @@ struct PathTracer {
 #endif
         const Shading shading = backend.prepare(hit);
         MaterialQuery query;
-        query.xi = approx ? approximateXi() : path.sampler.next4();
+        query.xi = path.sampler.next4();
         // At the depth boundary the competing continuation is truncated too.
-        // (The approximate preview samples its lights whatever the sampling settings.)
-        bool canNee = (mis || approx) && path.depth + 1 < maxDepth && backend.supportsNee(shading);
+        bool canNee = mis && path.depth + 1 < maxDepth && backend.supportsNee(shading);
 #if PRISM_FEATURE_MATCHED_BOUNDARY
         // Not where a walk's light samples already reach (mediumNeeExit).
         canNee = canNee && !mediumNeeExit(hit);
@@ -3549,15 +3510,14 @@ struct PathTracer {
 #endif
         PRISM_COST_ADD(kCostLight, costVertex);
         query.evaluateOnly = false;
-        // The approximate preview splits each evaluation into its diffuse
-        // and glossy parts (diffuse-only dome directions, approximateEnd).
-        query.lobes = lobes || approx;
+        query.lobes = lobes;
         query.outsideIor = outsideIor(hit);
 #if PRISM_LIGHT_AOVS
         // The first vertex's lobes split diffuse from specular.
         if (aovs && path.aovPrimary) query.lobes = true;
 #endif
         backend.pathWeight(path.throughput); // texture streaming feedback (GPU)
+        bool diffuseLight = false; // a light sample met a diffuse lobe (guideClose)
         // Initialized although the first call always sets it: undefined, Metal
         // (DXIL via the shader converter) kept the last, evaluate-only call's
         // result whenever a second light was evaluated, ending the path.
@@ -3642,9 +3602,6 @@ struct PathTracer {
             if (k == 0u || light.valid) {
 #endif
                 PRISM_COST_COUNT(kCountMaterialCalls);
-                // Fixed white noise (a material's cutout and the built-in
-                // materials' numbers) in the approximate preview.
-                if (approx) backend.rng.state = kApproximateRngState;
                 const MaterialResult result = backend.shade(shading, query);
 #if PRISM_FEATURE_MNEE
                 if (k == 0u && !mneeTurn) {
@@ -3660,7 +3617,17 @@ struct PathTracer {
                     if (aovs && path.albedoOpen) resolveAlbedo(material.sample, hit.surface.n);
 #endif
 #endif
+                    if (path.guideOpen && !material.sample.null_event) guideRecord(hit);
                     if (!arrive(hit, vertex, material.sample)) return;
+                    // The vertex after the guide: what reached the guide
+                    // directly is in (its BSDF sample's emission included).
+                    if (path.directOpen && !path.guideOpen) {
+                        path.guide.direct = path.radiance;
+                        path.directOpen = false;
+                    }
+                    // Up to a guide vertex: what reached it before its own
+                    // light samples (guideClose).
+                    if (path.guideOpen) path.guide.direct = path.radiance;
                 }
 #if PRISM_FEATURE_MNEE
                 if (mneeTurn) {
@@ -3691,6 +3658,12 @@ struct PathTracer {
                 connectLight(hit, second, result.second);
 #endif
 #endif
+                if (path.guideOpen) {
+                    diffuseLight = diffuseLight || (light.valid && maxComponent(result.light.diffuse) > 0.0f);
+#ifdef PRISM_FUSED_LIGHTS
+                    diffuseLight = diffuseLight || (second.valid && maxComponent(result.second.diffuse) > 0.0f);
+#endif
+                }
             }
 #if PRISM_FEATURE_MNEE
             query.evaluateOnly = true;
@@ -3717,93 +3690,30 @@ struct PathTracer {
             query.evaluateOnly = true;
 #endif
         }
-        if (approx && approximateEnd(hit, material)) return;
+        if (path.guideOpen) guideClose(material.sample, diffuseLight);
         continuePath(hit, vertex, material);
     }
 
-    // A distant record of the approximate preview (a dome direction, or a
-    // distant light at its axis, with the radiance of its whole cone): the
-    // light from -n. Not sampleLight's, which kernels without analytic lights
-    // (a scene lit by its dome alone) leave out.
-    LightSampleTextured previewDirection(LightRecord record)
+    // The approximate preview's guide vertex (ApproximateGuide): every vertex
+    // is recorded while the guide is open (the last sharp one stays if the
+    // path ends), and it closes unless the BSDF sample was sharp and no light
+    // sample found a diffuse lobe (a coat over a diffuse base keeps it).
+    void guideRecord(PRISM_IN(Hit) hit)
     {
-        LightSampleTextured result;
-        result.texcoord = float2(0.0f, 0.0f);
-        result.sample = invalidLightSample();
-        result.sample.wi = -normalize(xyz(record.n));
-        const float oneMinusCos = record.u.x;
-        result.sample.radiance = xyz(record.radiance) * (oneMinusCos > 0.0f ? 2.0f * kPi * oneMinusCos : 1.0f);
-        result.sample.distance = infinity();
-        result.sample.pdf = 1.0f;
-        result.sample.delta = true;
-        result.sample.valid = true;
-        return result;
+        path.travelled += length(hit.surface.p - path.previousPosition);
+        path.guide.normal = hit.surface.n;
+        path.guide.distance = path.travelled;
+        path.guide.instance = hit.surface.instance;
     }
 
-    // The diffuse reflectance of a half-space of single-scattering albedo
-    // `albedo` (the diffusion approximation without a refractive boundary).
-    float multipleScatteringAlbedo(float albedo)
+    void guideClose(BsdfSample bs, bool diffuseLight)
     {
-        const float s = sqrt(3.0f * max(0.0f, 1.0f - albedo));
-        return 0.5f * albedo * (1.0f + exp(-4.0f / 3.0f * s)) * exp(-s);
-    }
-
-    // A scattering medium entered by the approximate preview: the preview
-    // lights on a diffuse surface at the entry point, of the medium's
-    // multiple-scattering albedo, through the boundary's transmission
-    // `transmitted`.
-    void approximateSubsurface(PRISM_IN(Hit) hit, SurfaceVertex vertex, float3 transmitted)
-    {
-        const float3 extinction = mediumExtinction(path.medium);
-        const float3 albedo = float3(
-            extinction.x > 0.0f ? multipleScatteringAlbedo(path.medium.sigmaS.x / extinction.x) : 0.0f,
-            extinction.y > 0.0f ? multipleScatteringAlbedo(path.medium.sigmaS.y / extinction.y) : 0.0f,
-            extinction.z > 0.0f ? multipleScatteringAlbedo(path.medium.sigmaS.z / extinction.z) : 0.0f);
-        const float3 weight = path.weight * transmitted * albedo * (1.0f / kPi);
-        if (!(maxComponent(weight) > 0.0f) || !vertex.doNee) return;
-        // The outside: the side the path came from (the normal faces the ray).
-        const float3 n = normalize(hit.surface.n);
-        for (uint k = 0u; k < vertex.lights; ++k) {
-            const LightConnection light = vertexLight(hit, vertex, k);
-            if (!light.valid) continue;
-            const float cosine = dot(n, light.wi);
-            if (!(cosine > 0.0f)) continue;
-            float3 transmittance = (float3)1.0f;
-            if (!(light.distance < 0.0f)) {
-                PathRay shadow = spawnShadowRay(hit.surface, light.wi, light.distance, false);
-                transmittance = visible(shadow, light.shadowBit);
-            }
-            PRISM_GATHER(weight * light.radiance * transmittance *
-                         (cosine * contributionWeight(settings.contributions, path.depth + 1)));
-        }
-    }
-
-    // The approximate preview's BSDF numbers: fixed near the lobe's centre,
-    // the lobe choice from a 4x4 ordered dither of the pixel (two layers).
-    float4 approximateXi()
-    {
-        return float4(1.0f / 64.0f, 0.5f, (float(bayer4(approxX, approxY)) + 0.5f) / 16.0f,
-                      (float(bayer4(approxY + 1u, approxX + 2u)) + 0.5f) / 16.0f);
-    }
-
-    // Ends the approximate preview's path at a BSDF sample that is not sharp,
-    // adding its glossy part from the dome along the sampled direction,
-    // unshadowed, filtered over the lobe's solid angle (about 1 / pdf). The
-    // diffuse part is the preview's dome directions' (vertexLight). False: a
-    // sharp sample continues the path (continuePath).
-    bool approximateEnd(PRISM_IN(Hit) hit, MaterialResult material)
-    {
-        const BsdfSample bs = material.sample;
-        if (!bs.scattered || bs.null_event || bs.delta || bs.pdf >= kAllLightsSharpPdf) return false;
-        const float3 glossy = bs.color * ((float3)1.0f - material.sampleDiffuse);
-        if (maxComponent(glossy) > 0.0f && bs.pdf > 0.0f) {
-            const float solidAngle = min(1.0f / bs.pdf, 2.0f * kPi);
-            const float angle = acos(clamp(1.0f - solidAngle / (2.0f * kPi), -1.0f, 1.0f));
-            const float3 li = backend.environmentRadiance(normalize(bs.wi), angle);
-            PRISM_GATHER(path.weight * glossy * li * contributionWeight(settings.contributions, path.depth + 1));
-        }
-        path.active = false;
-        return true;
+        if (bs.null_event) return;
+        const bool sharp = bs.scattered && (bs.delta || bs.pdf >= kApproximateSharpPdf);
+        // PRISM_TMP: the backend switches whether the guide passes sharp
+        // vertices.
+        if (sharp && !diffuseLight && backend.approximateGuidePastSharp()) return;
+        path.guideOpen = false;
     }
 
     TraceResult trace(PathRay ray, SampleSettings sampleSettings)
@@ -3852,6 +3762,7 @@ struct PathTracer {
         // thread's next work may be no path at all) see no wavelength.
         if (path.dispersionWavelength > 0.0f) backend.setDispersionWavelength(0.0f);
 #endif
+        if (path.directOpen) path.guide.direct = path.radiance;
         TraceResult result = {path.radiance, path.outcome};
         return result;
     }
@@ -3866,7 +3777,7 @@ struct PathTracer {
         const float sx = float(x) + (pixelCenters ? 0.5f : u.x);
         const float sy = float(y) + (pixelCenters ? 0.5f : u.y);
         float2 lens = 0.0f;
-        const bool useLens = hasLens(camera) && !approx; // the approximate preview: a pinhole
+        const bool useLens = hasLens(camera);
         if (useLens) {
             // random_in_unit_disk
             const float a = u.z * (2.0f * kPi);
@@ -3898,11 +3809,8 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
         if (sampleSettings.causticPaths > 0u) causticView = causticViewOf(camera, width, height);
 #endif
-        approx = backend.approximatePreview();
-        approxX = x & 3u;
-        approxY = y & 3u;
-        const TraceResult traced =
-            trace(cameraSample(camera, x, y, width, height, sampleSettings.pixelCenters || approx), sampleSettings);
+        const TraceResult traced = trace(cameraSample(camera, x, y, width, height, sampleSettings.pixelCenters),
+                                         sampleSettings);
         SampleResult result;
         result.coverage = sampleSettings.transparentEscapes && traced.outcome == kPrimaryEscaped ? 0.0f : 1.0f;
         float3 color = result.coverage == 0.0f ? (float3)0.0f : traced.radiance;
@@ -3911,6 +3819,15 @@ struct PathTracer {
             if (peak > sampleSettings.sampleClamp) color *= sampleSettings.sampleClamp / peak;
         }
         result.color = color * sampleSettings.exposureScale;
+        result.guide = path.guide;
+        if (approx) {
+            // Scaled as the colour.
+            float scale = result.coverage == 0.0f ? 0.0f : sampleSettings.exposureScale;
+            const float peak = maxComponent(traced.radiance);
+            if (sampleSettings.sampleClamp > 0.0f && peak > sampleSettings.sampleClamp)
+                scale *= sampleSettings.sampleClamp / peak;
+            result.guide.direct *= scale;
+        }
 #if PRISM_LIGHT_AOVS
         result.aovs.albedo = (float3)0.0f;
         result.aovs.diffuse = (float3)0.0f;

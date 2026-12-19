@@ -9,6 +9,7 @@
 #include "session/progressive_target.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 
 namespace {
@@ -203,6 +204,94 @@ int main()
         const double trace = 2.0 + 25.0 * double(edge) * edge * 9 / 16 / 1e6;
         check(trace <= target * 1.15, "a direct preview settles over the target");
         check(edge > 960, "a direct preview within the target does not grow");
+    }
+
+    {
+        // The approximate preview's filter: a constant stays (split in direct
+        // and indirect light or not); noise on a flat surface is smoothed; a
+        // crease (different normals), a silhouette (different distances) and
+        // two placements side by side are not blurred.
+        using prism::session::ApproximateGuidePixel;
+        using prism::session::FilterApproximatePreview;
+        constexpr unsigned w = 32, h = 24;
+        std::vector<float> colour(size_t(w) * h * 4);
+        std::vector<ApproximateGuidePixel> guides(size_t(w) * h);
+        prism::session::ApproximateFilterScratch scratch;
+        auto set = [&](unsigned x, unsigned y, float value, float nx, float nz, float distance,
+                       float direct = 0.0f, uint32_t instance = 0u) {
+            float *c = colour.data() + (size_t(y) * w + x) * 4;
+            c[0] = c[1] = c[2] = value;
+            c[3] = 1.0f;
+            ApproximateGuidePixel &g = guides[size_t(y) * w + x];
+            g.normal[0] = nx; g.normal[1] = 0.0f; g.normal[2] = nz;
+            g.distance = distance;
+            // A camera looking down -z from the origin: the hit's position.
+            g.position[0] = (float(x) - 0.5f * w) * 0.01f * distance;
+            g.position[1] = (float(y) - 0.5f * h) * 0.01f * distance;
+            g.position[2] = -distance;
+            g.direct[0] = g.direct[1] = g.direct[2] = direct;
+            g.instance = instance;
+        };
+        auto at = [&](unsigned x, unsigned y) { return colour[(size_t(y) * w + x) * 4]; };
+        auto constantImage = [&](float direct) {
+            for (unsigned y = 0; y < h; ++y)
+                for (unsigned x = 0; x < w; ++x) set(x, y, 0.25f, 0.0f, 1.0f, 10.0f, direct);
+            FilterApproximatePreview(colour.data(), guides.data(), w, h, scratch);
+            bool constant = true;
+            for (unsigned y = 0; y < h; ++y)
+                for (unsigned x = 0; x < w; ++x) constant = constant && std::abs(at(x, y) - 0.25f) < 1e-5f;
+            return constant;
+        };
+        check(constantImage(0.0f), "the filter changes a constant image");
+        check(constantImage(0.1f), "the filter changes a constant image split in direct and indirect light");
+
+        unsigned state = 1u;
+        auto noise = [&] { state = state * 1664525u + 1013904223u; return float(state >> 8) / float(1u << 24); };
+        for (float share : {0.0f, 0.5f}) {
+            double before = 0.0, after = 0.0;
+            for (unsigned y = 0; y < h; ++y)
+                for (unsigned x = 0; x < w; ++x) {
+                    const float v = 0.5f * noise();
+                    set(x, y, v, 0.0f, 1.0f, 10.0f, share * v);
+                    before += (v - 0.25f) * (v - 0.25f);
+                }
+            FilterApproximatePreview(colour.data(), guides.data(), w, h, scratch);
+            for (unsigned y = 0; y < h; ++y)
+                for (unsigned x = 0; x < w; ++x) after += (at(x, y) - 0.25f) * (at(x, y) - 0.25f);
+            check(after < 0.1 * before, "the filter leaves most of the noise on a flat surface");
+        }
+
+        auto split = [&](auto setHalf, char const *what, ApproximateFilterOptions const &options = {}) {
+            for (unsigned y = 0; y < h; ++y)
+                for (unsigned x = 0; x < w; ++x) setHalf(x, y, x < w / 2);
+            FilterApproximatePreview(colour.data(), guides.data(), w, h, scratch, options);
+            check(std::abs(at(w / 2 - 1, h / 2) - 1.0f) < 1e-3f && at(w / 2, h / 2) < 1e-3f, what);
+        };
+        split([&](unsigned x, unsigned y, bool left) {
+            if (left) set(x, y, 1.0f, 0.0f, 1.0f, 10.0f, 0.5f);
+            else set(x, y, 0.0f, 1.0f, 0.0f, 10.0f);
+        }, "the filter blurs across a crease");
+        split([&](unsigned x, unsigned y, bool left) {
+            if (left) set(x, y, 1.0f, 0.0f, 1.0f, 5.0f, 0.5f);
+            else set(x, y, 0.0f, 0.0f, 1.0f, 20.0f);
+        }, "the filter blurs across a silhouette");
+        split([&](unsigned x, unsigned y, bool left) {
+            set(x, y, left ? 1.0f : 0.0f, 0.0f, 1.0f, 10.0f, left ? 0.5f : 0.0f, left ? 1u : 2u);
+        }, "the filter blurs across placements", [] {
+            ApproximateFilterOptions options;
+            options.placement = true; // PRISM_TMP_PREVIEW_PLACEMENT=1
+            return options;
+        }());
+
+        // A non-finite guide leaves the image finite.
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x) set(x, y, 0.5f * noise(), 0.0f, 1.0f, 10.0f);
+        guides[size_t(h / 2) * w + w / 2].normal[0] = std::nanf("");
+        guides[size_t(h / 2) * w + w / 2 + 1].distance = std::nanf("");
+        FilterApproximatePreview(colour.data(), guides.data(), w, h, scratch);
+        bool finite = true;
+        for (float v : colour) finite = finite && std::isfinite(v);
+        check(finite, "a non-finite guide made the filtered preview non-finite");
     }
 
     if (failures == 0) std::cout << "adaptive preview sizing: all checks passed\n";

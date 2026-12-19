@@ -2,6 +2,7 @@
 #include "kernel_features.h"
 #include "device/caustic_scene.h"
 #include "integrator/caustic.h"
+#include "integrator/sample_types.h"
 #include "device/motion_time.h"
 #include "device/pixel_center_hit.h"
 #include "motion/motion.h"
@@ -85,7 +86,6 @@ GpuFrame GpuRenderDevice::BaseFrame(prism::CameraRayParameters const& camera, un
     const auto& luminance = data.luminanceWeights;
     frame.color = {luminance[0], luminance[1], luminance[2], data.metersPerUnit};
     if (data.mneeBoxes) frame.mnee = {data.mneeBoxOffset, data.mneeBoxCount, 1u, 0u};
-    frame.preview = {data.previewLightOffset, data.previewLightCount, 0u, 0u};
     // Debug views of the primary hit (debugView in shaders/gpu/kernel.hlsl).
     if (const char* debug = std::getenv("PRISM_GPU_DEBUG")) frame.counts.y = uint32_t(std::atoi(debug));
     return frame;
@@ -814,6 +814,31 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     std::lock_guard lock(m_renderMutex);
     std::string error;
     if (request.stopRequested && request.stopRequested()) return false;
+    if (!request.traceColor) {
+        // Geometric outputs only: the pixel-centre hits on the host's scene
+        // (PixelCenterHit), as the geometric-only pass resolves them, at the
+        // pixels the CPU device's preview takes; nothing runs on the GPU.
+        auto const start = std::chrono::steady_clock::now();
+        const unsigned width = request.width, height = request.height;
+        const unsigned previewWidth = request.previewWidth, previewHeight = request.previewHeight;
+        const bool culling = scene.cullsBackFaces();
+        tbb::parallel_for(0u, previewHeight, [&](unsigned py) {
+            const unsigned y = std::min(height - 1, unsigned((uint64_t(2 * py + 1) * height) / (2 * previewHeight)));
+            for (unsigned px = 0; px < previewWidth; ++px) {
+                const unsigned x = std::min(width - 1, unsigned((uint64_t(2 * px + 1) * width) / (2 * previewWidth)));
+                if (request.tracePrimary) {
+                    const RayHit primary = PixelCenterHit(scene, request.camera, x, y, width, height, culling);
+                    request.writePixel(px, py, Color3(0.0f), 0.0f, &primary);
+                } else {
+                    request.writePixel(px, py, Color3(0.0f), 0.0f, nullptr);
+                }
+            }
+        });
+        if (request.traceMilliseconds)
+            *request.traceMilliseconds =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        return true;
+    }
     if (request.writeLightAovs) ExpectLightAovs();
     if (!PrepareScene(scene, &error)) {
         std::cerr << LogPrefix() << error << '\n';
@@ -826,7 +851,12 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     }
     auto const traceStart = std::chrono::steady_clock::now();
     const uint32_t count = request.previewWidth * request.previewHeight;
-    const size_t outputBytes = size_t(count) * (16 + (lightAovs ? 16 * kAovEntries : 0));
+    // The kernel stores the approximate preview's guides whenever the frame
+    // is approximate (kFrameApproximate), read back or not: the buffer always
+    // holds them.
+    const bool approximateGuides = request.approximate;
+    const size_t guideBase = size_t(count) * (1 + (lightAovs ? kAovEntries : 0));
+    const size_t outputBytes = 16 * guideBase + (approximateGuides ? size_t(count) * 32 : 0);
     RequireImageBuffers(request.previewWidth, request.previewHeight,
                         {{"output", outputBytes}, {"primary hits", request.tracePrimary ? uint64_t(count) * 48 : 0}});
     RenderBuffer(kSlotOutput, outputBytes);
@@ -851,15 +881,14 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     // Direct light only (PreviewRequest::directOnly): the kernel reads the
     // depth limit and the MNEE switch from the frame, so the same kernel
     // traces it.
-    // The approximate preview (PreviewRequest::approximate) the same way; with
-    // motion data (no preview lights on the GPU) the direct preview instead.
-    const bool approximate = request.approximate && !Data().motion;
-    if (request.directOnly || (request.approximate && !approximate)) {
+    // The approximate preview (PreviewRequest::approximate) the same way: a
+    // short path trace that the session filters.
+    if (request.directOnly) {
         frame.settings.x = std::min(frame.settings.x, 2u);
         frame.settings.z &= ~uint32_t(kFrameMnee);
-    }
-    if (approximate) {
-        frame.settings.z |= kFrameApproximate;
+    } else if (request.approximate) {
+        frame.settings.x = std::min(frame.settings.x, uint32_t(kApproximateDepth));
+        frame.settings.z |= uint32_t(kFrameApproximate);
         frame.settings.z &= ~uint32_t(kFrameMnee);
     }
     frame.settings.w = request.seed;
@@ -899,6 +928,16 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
             }
             if (lightAovs)
                 request.writeLightAovs(px, py, ReadLightAovs(values + 4 * size_t(count) + 4 * kAovEntries * i, 1.0f));
+            if (approximateGuides && request.writeApproximate) {
+                float const* a = values + 4 * (guideBase + i);
+                float const* b = values + 4 * (guideBase + count + i);
+                ApproximatePixel guide;
+                guide.direct = Color3(a[0], a[1], a[2]);
+                std::memcpy(&guide.instance, &a[3], 4);
+                guide.normal = Float3(b[0], b[1], b[2]);
+                guide.distance = b[3];
+                request.writeApproximate(px, py, guide);
+            }
         }
     });
     if (request.traceMilliseconds)

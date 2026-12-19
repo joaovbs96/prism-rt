@@ -105,35 +105,7 @@ struct LightTable {
     // PRISM_MOTION_LIGHTS=bsdf (diagnostics): moving emitters are left to
     // BSDF sampling and lights stay at the frame time.
     bool excludesMoving = false;
-    // The approximate preview's lights (PathTracer::approx; BuildPreviewLights):
-    // records sampled at the fixed points of previewPoints (xy), each weighing
-    // its share in its radiance.
-    std::vector<LightRecord> preview;
-    std::vector<float4> previewPoints;
 };
-
-// The approximate preview's lights, deterministic and few (each vertex
-// connects to all of them, so at most kPreviewAnalyticRecords +
-// kPreviewEmitterTriangles + 2^kPreviewDomeLevels):
-// - the analytic lights, brightest first, as up to kPreviewAnalyticRecords
-//   records: point, distant and sphere lights at their centre or axis, rect,
-//   disk and cylinder lights at a fixed 2x2 grid of sample points, a quarter
-//   each, for the kPreviewGridLights brightest of them and at their centre
-//   for the others; the dimmest lights past the budget are left out;
-// - the kPreviewEmitterTriangles brightest triangles of constant emission at
-//   their centroid, scaled by the power of all of them over theirs;
-// - the dome as kPreviewDomeDirections distant lights from a median-cut split
-//   of a coarse map of it: each region's radiance integrated over its solid
-//   angle and scaled by the length of its mean direction (a Lambertian
-//   surface then receives about the region's irradiance), for diffuse lobes
-//   only (lobes.y 0; the preview adds the glossy part along the BSDF sample),
-//   without shadow rays but for the brightest (kLightPreviewUnshadowed).
-// Varying emitters are left out.
-constexpr size_t kPreviewAnalyticRecords = 16;
-constexpr size_t kPreviewGridLights = 2;
-constexpr size_t kPreviewEmitterTriangles = 8;
-constexpr int kPreviewDomeLevels = 3; // 2^3 directions
-PRISM_INTERNAL_API void BuildPreviewLights(LightTable& table, SceneManager& scene);
 
 // Emissive triangles beyond this many are left to BSDF sampling.
 constexpr size_t kMaxEmitterTriangles = size_t(1) << 22;

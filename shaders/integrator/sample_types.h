@@ -109,18 +109,39 @@ static const uint kMaxAllLights = 3u;
 static const int kAllLightsDepth = 8;
 static const float kAllLightsSharpPdf = 100.0f;
 
-// The approximate preview (PathTracer::approx): the path's depth limit (the
-// camera's hit and up to three sharp scatterings after it), and the white
-// noise's state before each material call, whose next number is exactly 0.5
-// (Rng::next): a cutout of opacity below one half is a hole.
+// The approximate preview (PathTracer::approx): the path's depth limit.
 static const int kApproximateDepth = 5;
-static const uint kApproximateRngState = 0x560fe5u;
+// ... and the light samples a vertex takes while every scattering so far was
+// sharp: the camera's hit and what mirrors and glass show.
+// PRISM_TMP: 1 by default for comparisons (the CPU device reads
+// PRISM_TMP_PREVIEW_SHADOW_SAMPLES).
+static const uint kApproximateShadowSamples = 1u;
+// ... and its filter guides pass through BSDF samples this sharp (per
+// steradian; MDL reports mirrors and smooth glass as glossy lobes of
+// near-zero roughness) where no light sample finds a diffuse lobe.
+static const float kApproximateSharpPdf = 1000.0f;
 
-// The 4x4 ordered-dither (Bayer) index of pixel (x, y), 0 to 15.
-inline uint bayer4(uint x, uint y)
+// What the approximate preview's filter reads besides the colour
+// (PathTracer::approx): the guide vertex, the first one whose material is not
+// purely sharp (mirrors and glass pass the guide on), and the light that
+// reached it directly (seen from the camera, and its light samples' and BSDF
+// sample's direct light), scaled as the colour; the rest of the colour is
+// indirect.
+struct ApproximateGuide {
+    float3 direct;
+    float3 normal;   // shading normal at the guide vertex (zero: none)
+    float distance;  // the path's length to it
+    uint instance;   // its placement (~0u: none)
+};
+
+inline ApproximateGuide noApproximateGuide()
 {
-    const uint v = x ^ y;
-    return (((v & 1u) << 1 | (y & 1u)) << 2) | (((v >> 1) & 1u) << 1) | ((y >> 1) & 1u);
+    ApproximateGuide guide;
+    guide.direct = (float3)0.0f;
+    guide.normal = (float3)0.0f;
+    guide.distance = 0.0f;
+    guide.instance = ~0u;
+    return guide;
 }
 
 // Spatial light selection loops over the analytic lights: at most this many.
@@ -168,6 +189,7 @@ struct LightAovSample {
 struct SampleResult {
     float3 color;
     float coverage;
+    ApproximateGuide guide; // the approximate preview's (PathTracer::approx)
 #if PRISM_LIGHT_AOVS
     LightAovSample aovs;
 #endif

@@ -560,8 +560,20 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
         overrides.noMnee = true;
     }
     if (request.approximate) {
-        overrides.approximate = true;
+        // A short path trace (direct light and the first bounces), filtered
+        // by the session (FilterApproximatePreview).
+        overrides.depthLimit = kApproximateDepth;
         overrides.noMnee = true;
+        // PRISM_TMP: comparison switches (PRISM_TMP_PREVIEW_*, an integer).
+        auto tmpSwitch = [](char const *name, int fallback) {
+            char const *value = std::getenv(name);
+            return value && *value ? std::atoi(value) : fallback;
+        };
+        overrides.approximateShadows = uint32_t(std::clamp(tmpSwitch("PRISM_TMP_PREVIEW_SHADOW_SAMPLES", 1), 1, 16));
+        overrides.approximatePastSharp = tmpSwitch("PRISM_TMP_PREVIEW_GUIDES", 0) != 0;
+        // The guide vertex and the light samples' repeats only when they are
+        // read (writeApproximate) or asked for: the radiance is the same.
+        overrides.approximate = bool(request.writeApproximate) || overrides.approximateShadows > 1u;
     }
     tbb::parallel_for(
         tbb::blocked_range2d<unsigned int>(
@@ -587,13 +599,22 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
             unsigned int seed = tea<64>(
                 ((py * previewWidth + px) ^ request.seed) ^ 0x9e3779b9u,
                 (px + 0x85ebca6bu) ^ (py * 0xc2b2ae35u));
+            const RTCRay center = prism::MakeCameraRayWithLens(request.camera,
+                static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f,
+                width, height, nullptr);
+            if (!request.traceColor) {
+                if (request.tracePrimary) {
+                    const RayHit primary = scene.castRayCulled(center, state->culling);
+                    request.writePixel(px, py, Color3(0.0f), 0.0f, &primary);
+                } else {
+                    request.writePixel(px, py, Color3(0.0f), 0.0f, nullptr);
+                }
+                continue;
+            }
             const auto result = TraceSample(scene, *state, camera, settings, x, y, width, height,
                                             seed, 0u, seed, bool(request.writeLightAovs), motion, overrides);
             const Color3 color = ToFloat3(result.color);
             const float coverage = result.coverage;
-            const RTCRay center = prism::MakeCameraRayWithLens(request.camera,
-                static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f,
-                width, height, nullptr);
             ++colorWork.value;
             if (request.tracePrimary) {
                 const RayHit primary = scene.castRayCulled(center, state->culling);
@@ -602,11 +623,25 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
                 request.writePixel(px, py, color, coverage, nullptr);
             }
             if (request.writeLightAovs) request.writeLightAovs(px, py, ToLightAovs(result.aovs));
+            if (request.approximate && request.writeApproximate) {
+                ApproximatePixel guide;
+                guide.direct = ToFloat3(result.guide.direct);
+                guide.normal = ToFloat3(result.guide.normal);
+                guide.distance = result.guide.distance;
+                guide.instance = result.guide.instance;
+                request.writeApproximate(px, py, guide);
+            }
         }
     }
         });
     // A stop after the last row leaves a complete preview.
     return !cancelled.load(std::memory_order_relaxed);
+}
+
+void CpuDevice::RenderPrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request)
+{
+    const auto state = PreparedScene(scene, &request.camera.motion);
+    TracePrimaryGuides(scene, request, state->culling);
 }
 
 RTCRayHit CpuDevice::Intersect(SceneManager& scene, prism::PathRay const& ray)

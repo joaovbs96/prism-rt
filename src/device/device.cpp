@@ -7,9 +7,14 @@
 #include "device/vulkan/vulkan_device.h"
 #endif
 
+#include "pixel_center_hit.h"
 #include "texture/texture_service.h"
 
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
+
 #include <algorithm>
+#include <cmath>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -61,6 +66,48 @@ std::string RemovedDeviceMessage(std::string_view text)
 std::shared_ptr<Denoiser> RenderDevice::CreateDenoiser(std::string* error)
 {
     return SharedCpuDenoiser(error);
+}
+
+void TracePrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request, bool culling)
+{
+    if (!request.guides || request.width == 0 || request.height == 0) return;
+    // Octahedral normal (unit, facing the camera: RayHit flips it).
+    auto pack = [](float v) {
+        return static_cast<int16_t>(std::lround(std::clamp(v, -1.0f, 1.0f) * 32767.0f));
+    };
+    tbb::parallel_for(tbb::blocked_range<unsigned>(0u, request.height, 4u),
+        [&](tbb::blocked_range<unsigned> const& rows) {
+            for (unsigned y = rows.begin(); y != rows.end(); ++y)
+                for (unsigned x = 0; x < request.width; ++x) {
+                    const RayHit hit = PixelCenterHit(scene, request.camera, x, y, request.width, request.height,
+                                                      culling);
+                    PrimaryGuide& guide = request.guides[size_t(y) * request.width + x];
+                    // A miss, or a hit without a usable position or normal,
+                    // is a pixel without a surface.
+                    if (hit.geomid == RTC_INVALID_GEOMETRY_ID || !std::isfinite(hit.p.x()) ||
+                        !std::isfinite(hit.p.y()) || !std::isfinite(hit.p.z()) || !std::isfinite(hit.n.x()) ||
+                        !std::isfinite(hit.n.y()) || !std::isfinite(hit.n.z())) {
+                        guide = PrimaryGuide{};
+                        continue;
+                    }
+                    guide.position[0] = hit.p.x(); guide.position[1] = hit.p.y(); guide.position[2] = hit.p.z();
+                    const float sum = std::abs(hit.n.x()) + std::abs(hit.n.y()) + std::abs(hit.n.z());
+                    float u = sum > 0.0f ? hit.n.x() / sum : 0.0f, v = sum > 0.0f ? hit.n.y() / sum : 0.0f;
+                    if (hit.n.z() < 0.0f) {
+                        const float fu = (1.0f - std::abs(v)) * (u >= 0.0f ? 1.0f : -1.0f);
+                        const float fv = (1.0f - std::abs(u)) * (v >= 0.0f ? 1.0f : -1.0f);
+                        u = fu; v = fv;
+                    }
+                    guide.normal[0] = pack(u);
+                    guide.normal[1] = pack(v);
+                    guide.id = hit.instid != RTC_INVALID_GEOMETRY_ID ? hit.instid : hit.geomid;
+                }
+        });
+}
+
+void RenderDevice::RenderPrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request)
+{
+    TracePrimaryGuides(scene, request, scene.cullsBackFaces());
 }
 
 void DenoiseRenderedImage(RenderDevice& device, ImageRequest const& request,
