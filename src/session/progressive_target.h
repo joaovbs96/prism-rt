@@ -221,6 +221,83 @@ PRISM_INTERNAL_API int AdaptivePreviewDimension(PreviewMeasurement const &last, 
 constexpr int kFirstGpuDirectPreview = 1024;
 PRISM_INTERNAL_API int AdaptiveDirectPreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
                                                       int maxDimension, int floorDimension, bool gpu);
+// The approximate preview's guides of one pixel: the light that reached the
+// guide vertex directly (device::ApproximatePixel), that vertex (the primary
+// hit, or past mirrors and glass the first vertex whose material is not
+// purely sharp): its distance along the path, shading normal (zero: none)
+// and placement (~0u: none), and the primary hit's position (the plane test)
+// and, for a guide vertex past it, its normal, distance and placement (the
+// second stop).
+struct ApproximateGuidePixel {
+    float direct[3] = {0.0f, 0.0f, 0.0f};
+    float distance = 0.0f;
+    float normal[3] = {0.0f, 0.0f, 0.0f};
+    uint32_t instance = ~0u;
+    float position[3] = {0.0f, 0.0f, 0.0f};
+    float primaryNormal[3] = {0.0f, 0.0f, 0.0f};
+    float primaryDistance = 0.0f;
+    uint32_t primaryInstance = ~0u;
+};
+// A pixel's guide as the filter reads it: unit normals (zero: none, then
+// `none` is 1) and inverse distances, ready for the per-tap weights.
+struct ApproximateFilterGuide {
+    float normal[3] = {0.0f, 0.0f, 0.0f};
+    float distance = 0.0f;
+    float inverseDistance = 0.0f;
+    uint32_t instance = ~0u;
+    uint32_t none = 1;
+    float position[3] = {0.0f, 0.0f, 0.0f};
+    float primaryNormal[3] = {0.0f, 0.0f, 0.0f};
+    float primaryInverseDistance = 0.0f;
+    uint32_t primaryInstance = ~0u;
+    uint32_t primaryNone = 1;
+};
+struct ApproximateFilterScratch {
+    std::vector<float> direct, indirect, work;
+    std::vector<ApproximateFilterGuide> guides;
+};
+// A-trous passes of the approximate preview's light: the whole radiance, or
+// the direct and indirect light apart.
+constexpr int kApproximatePasses = 5;
+constexpr int kApproximateDirectPasses = 3;
+constexpr int kApproximateIndirectPasses = 5;
+// The widest a-trous footprint, in view pixels (its radius: twice the last
+// step, over the preview's scale): a preview far below the view's size takes
+// fewer passes, so that the filter does not reach across what the view shows
+// as separate detail.
+constexpr float kApproximateFootprint = 48.0f;
+// PRISM_TMP: the filter's parts, switchable for comparisons (RenderPreview
+// reads them from PRISM_TMP_PREVIEW_*).
+struct ApproximateFilterOptions {
+    bool split = false;          // direct and indirect apart (else the whole radiance)
+    int passes = kApproximatePasses; // the whole radiance's
+    int directPasses = kApproximateDirectPasses;
+    int indirectPasses = kApproximateIndirectPasses;
+    bool indirectStops = false;  // luminance stops on the indirect light
+    // The guides are guide vertices past mirrors and glass: their path
+    // length and normal, with the primary hit's normal and plane as a second
+    // stop. Else the guides are the primary hits.
+    bool vertexGuides = false;
+    float scale = 1.0f;          // the preview's size over the view's (kApproximateFootprint)
+    bool footprintCap = false;   // PRISM_TMP: limit the passes by kApproximateFootprint (CAP)
+    bool firefly = true;         // PRISM_TMP: the firefly clamp before the variance (FIREFLY)
+    // PRISM_TMP: the distance from p's tangent plane (PLANE=1) instead of the
+    // difference of the primary hits' distances; and different placements
+    // never mix (PLACEMENT=1).
+    bool plane = false;
+    bool placement = false;
+};
+// The approximate preview's filter: edge-aware a-trous wavelet filters (5x5
+// B3 kernel at growing steps, kApproximateFootprint) over one sample per
+// pixel, in place on `colour` (RGBA, the coverage kept): the whole radiance,
+// or the direct light (from the guides) and the rest apart. The weights come
+// from the guides (placement, normal, the distance from the centre's tangent
+// plane) and from the luminance difference against the local noise, so
+// silhouettes, creases and shadow boundaries stay sharp.
+PRISM_INTERNAL_API void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides,
+                                                 unsigned width, unsigned height,
+                                                 ApproximateFilterScratch &scratch,
+                                                 ApproximateFilterOptions const &options = {});
 
 
 // Statistics under the engine's mutex (the delegate reports them).

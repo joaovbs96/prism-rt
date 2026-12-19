@@ -127,15 +127,32 @@ public:
     void Publish(Frame frame = {});
     // smooth: bilinear magnification (color); otherwise each preview pixel
     // fills its block (geometric outputs keep exact values).
+    // deferred (block magnification only): the buffer keeps the encoded
+    // preview at its own size and magnifies it at the first read of this
+    // publication (Capture, CapturePublished, Pin, Map), into the pixels an
+    // immediate publication would hold. For outputs a viewport does not show
+    // while the camera moves: an unread preview costs no full-size write.
     void PublishPreviewFloat(unsigned int previewWidth,
                              unsigned int previewHeight,
                              std::vector<float> const &values,
                              size_t components, Frame frame = {},
-                             bool smooth = false);
+                             bool smooth = false, bool deferred = false);
     void PublishPreviewInt(unsigned int previewWidth,
                            unsigned int previewHeight,
                            std::vector<int> const &values,
-                           size_t components, Frame frame = {});
+                           size_t components, Frame frame = {},
+                           bool deferred = false);
+    // True while the publication is a deferred preview nothing has read.
+    bool HasDeferredPreview() const;
+    // Deferred previews magnified at a read since allocation.
+    uint64_t GetDeferredExpansions() const { return _deferredExpansions.load(); }
+    // An immediate preview whose values, size and encoding match the preview
+    // this buffer published last (with nothing published since) republishes
+    // the same pixels with the new frame instead of magnifying them again:
+    // an edit that leaves an output unchanged (the depth after a material
+    // edit) costs no full-size write, and readers keep their copy of it.
+    // Previews that republished unchanged pixels since allocation.
+    uint64_t GetUnchangedPreviews() const { return _unchangedPreviews.load(); }
     void WriteFloat(unsigned int x, unsigned int y, const float *value,
                     size_t components, bool accumulate);
     void WriteInt(unsigned int x, unsigned int y, const int *value,
@@ -198,6 +215,23 @@ private:
     // Fills the working pixels with each encoded preview pixel's block.
     void _ExpandPreview(unsigned int previewWidth, unsigned int previewHeight,
                         std::vector<uint8_t> const &encoded);
+    // Fills `pixels` (the buffer's size) with each encoded preview pixel's block.
+    void _ExpandInto(uint8_t *pixels, unsigned int previewWidth, unsigned int previewHeight,
+                     std::vector<uint8_t> const &encoded) const;
+    // Publishes an encoded preview deferred (PublishPreviewFloat).
+    void _PublishDeferred(unsigned int previewWidth, unsigned int previewHeight,
+                          std::vector<uint8_t> encoded, Frame frame);
+    // Magnifies a deferred preview into the published pixels. Every reader
+    // of _pixels calls it first, with _mutex held.
+    void _ResolveDeferred() const;
+    // Republishes the last preview's pixels with `frame` when `values` (the
+    // preview's raw values) match its own; true if it did. Remembers them
+    // otherwise, for _RememberPreview.
+    bool _RepublishUnchanged(unsigned int previewWidth, unsigned int previewHeight,
+                             const void *values, size_t bytes, size_t components, bool smooth,
+                             Frame &frame);
+    // After an immediate preview publication: the pixels it made.
+    void _RememberPreview();
 
     unsigned int _width = 0;
     unsigned int _height = 0;
@@ -207,7 +241,29 @@ private:
     std::array<float, 9> _outputTransform{};
     // Mappers pin one published generation until the last Unmap. Publication
     // never modifies that generation or waits for an application to unmap it.
-    std::shared_ptr<std::vector<uint8_t>> _pixels;
+    // Mutable: a read magnifies a deferred preview into it (_ResolveDeferred).
+    mutable std::shared_ptr<std::vector<uint8_t>> _pixels;
+    // A deferred preview: published (with _frame) but not yet magnified.
+    // Until then _pixels holds the publication it replaced, whose storage
+    // the magnification reuses when nothing else holds it.
+    struct DeferredPreview {
+        std::vector<uint8_t> encoded;
+        unsigned int width = 0, height = 0;
+    };
+    mutable std::optional<DeferredPreview> _deferred;
+    mutable std::atomic<uint64_t> _deferredExpansions{0};
+    // The last immediate preview (render thread): its raw values, how they
+    // were magnified and encoded, and the publication they made.
+    struct LastPreview {
+        std::vector<uint8_t> values;
+        unsigned int width = 0, height = 0;
+        size_t components = 0;
+        bool smooth = false, transform = false;
+        std::array<float, 9> matrix{};
+        std::weak_ptr<std::vector<uint8_t>> pixels;
+    };
+    LastPreview _lastPreview;
+    std::atomic<uint64_t> _unchangedPreviews{0};
     std::shared_ptr<std::vector<uint8_t>> _mappedPixels;
     // What Map hands out: _mappedPixels, the denoised colour of the same
     // publication, or the publication with the tiles of the pass in flight.
@@ -217,6 +273,9 @@ private:
     unsigned int _mappedWidth=0,_mappedHeight=0;
     HdFormat _mappedFormat=HdFormatInvalid;
     std::vector<uint8_t> _workingPixels;
+    // Smooth preview magnification: the preview's rows interpolated across
+    // the buffer's columns (render thread only, kept between previews).
+    std::vector<float> _magnifiedRows;
     std::vector<float> _accumulation;
     std::vector<uint32_t> _sampleCounts;
     mutable std::recursive_mutex _mutex;
