@@ -5,6 +5,7 @@
 #include <fstream>
 #include <set>
 #include <sstream>
+#include <string_view>
 
 namespace prism::device::gpu {
 
@@ -111,6 +112,11 @@ bool AssembleShader(std::string_view top, std::vector<std::string> const& search
         return false;
     }
     *source = std::move(assembler.out);
+    // Tests of shader failures: PRISM_TEST_BROKEN_SHADER=<n> breaks the
+    // kernels (shaders/gpu/kernel.hlsl: 1 every one, 2 the light AOV variants).
+    if (const char* broken = std::getenv("PRISM_TEST_BROKEN_SHADER");
+        broken && *broken && std::string_view(broken).find_first_not_of("0123456789") == std::string_view::npos)
+        *source = "#define PRISM_TEST_BROKEN_SHADER " + std::string(broken) + "\n" + *source;
     return true;
 }
 

@@ -1,5 +1,6 @@
 #include "device.h"
 #include "device/cpu/cpu_device.h"
+#include "device/gpu/shader_failure.h"
 #ifdef PRISM_HAS_METAL
 #include "device/metal/metal_device.h"
 #endif
@@ -194,17 +195,20 @@ std::unique_ptr<RenderDevice> CreateDevice(DevicePreference preference, DeviceRe
     case DevicePreference::Metal: order = {DeviceKind::Metal}; break;
     }
     std::string reasons;
+    // A device that was turned off (PRISM_DISABLE_VULKAN) or is not built in
+    // is no failure, even in strict mode.
+    bool failed = false;
     for (DeviceKind kind : order) {
         std::string reason;
         if (auto device = TryCreate(kind, options, &reason)) return device;
+        if (!reason.starts_with("disabled by ") && !reason.ends_with("is not part of this build")) failed = true;
         if (!reasons.empty()) reasons += "; ";
         reasons += std::string(ToString(kind)) + ": " + reason;
     }
-    if (note) {
-        note->clear();
-        if (preference != DevicePreference::Cpu)
-            *note = "no GPU device available (" + reasons + "); using the CPU device";
-    }
+    const std::string fallback =
+        preference != DevicePreference::Cpu ? "no GPU device available (" + reasons + "); using the CPU device" : "";
+    if (failed) gpu::StrictFallback(fallback);
+    if (note) *note = fallback;
     return std::make_unique<CpuDevice>();
 }
 

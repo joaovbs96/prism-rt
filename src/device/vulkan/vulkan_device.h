@@ -8,6 +8,7 @@
 #include <atomic>
 #include <iosfwd>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace prism::device {
@@ -29,6 +30,11 @@ public:
     void SceneChanged(SceneManager& scene) override;
     std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) override;
     void RequireDevice() override { m_required = true; }
+    std::string CpuFallbackReason() const override
+    {
+        std::lock_guard lock(m_cpuReasonMutex);
+        return m_cpuReason;
+    }
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
     bool RenderPreview(SceneManager& scene, PreviewRequest const& request) override;
     void Prepare(SceneManager& scene) override;
@@ -90,8 +96,19 @@ private:
     std::unique_ptr<Impl> m_impl;
     CpuDevice m_cpu;
     std::string m_cpuReason; // the failure last reported
+    // Guards m_cpuReason for CpuFallbackReason, which does not wait for a render.
+    mutable std::mutex m_cpuReasonMutex;
     bool m_required = false; // RequireDevice: such a failure is an error
 };
+
+// The compute kernel's HLSL source for the given MDL code (also for the
+// build's shader check): with lightAovs the light AOV variant, the kernel
+// features compiled in, the cost profile variant, and the code's form.
+PRISM_INTERNAL_API bool AssembleVulkanKernel(std::string const& mdlCode, std::string* source, std::string* error,
+                                             bool lightAovs = false, uint32_t kernelFeatures = 0xffffffffu,
+                                             bool costProfile = false,
+                                             prism::material::ProgramForm form =
+                                                 prism::material::ProgramForm::HlslSource);
 
 // The Vulkan kernel for the given MDL code, as SPIR-V (exposed for the shader compile test).
 // With lightAovs, the variant that also writes the light AOVs (PRISM_LIGHT_AOVS);

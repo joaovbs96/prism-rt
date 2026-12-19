@@ -73,6 +73,10 @@ public:
         std::string detail;      // detail of the primary phase
         std::string device;
         std::string error;
+        // GPU shader or pipeline failures (NoteGpuShaderFailure): how many,
+        // and the latest one's message.
+        uint64_t gpuShaderFailures = 0;
+        std::string gpuShaderFailure;
         std::array<PhaseState, kPhases> phases;
     };
 
@@ -142,6 +146,15 @@ public:
         std::lock_guard lock(m_mutex);
         m_error.assign(text);
     }
+    // A GPU shader or pipeline that failed to compile or be created
+    // (device/gpu/shader_failure.h): counted, the latest message kept for
+    // hosts to show. It stays until the renderer goes.
+    void NoteGpuShaderFailure(std::string_view text)
+    {
+        std::lock_guard lock(m_mutex);
+        ++m_gpuShaderFailures;
+        m_gpuShaderFailure.assign(text);
+    }
 
     Snapshot Read() const
     {
@@ -151,6 +164,8 @@ public:
             std::lock_guard lock(m_mutex);
             out.device = m_device;
             out.error = m_error;
+            out.gpuShaderFailures = m_gpuShaderFailures;
+            out.gpuShaderFailure = m_gpuShaderFailure;
             for (size_t i = 0; i < kPhases; ++i) out.phases[i].detail = m_slots[i].detail;
         }
         // What the scene waits on takes precedence: material compilation
@@ -200,6 +215,8 @@ private:
     mutable std::mutex m_mutex;
     std::string m_device;
     std::string m_error;
+    uint64_t m_gpuShaderFailures = 0;
+    std::string m_gpuShaderFailure;
 };
 
 // Binds a model to the calling thread for a scope (progress::Bind).
