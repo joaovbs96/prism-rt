@@ -121,6 +121,7 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `prism<Kind>Done`, `prism<Kind>Total` for `Meshes`, `Materials`, `Textures` and `Upload` | Progress of each kind of work |
 | `prismGpuPreview` | The CPU renders while the GPU prepares |
 | `prismError` | The last error while loading the scene |
+| `prismGpuShaderFailures`, `prismGpuShaderFailure` | How many GPU shaders or pipelines failed to compile or be created, and the first line of the latest failure. Above 0, part of the scene renders on the CPU or renders wrong on the GPU; `prismDevice` names a fallback to the CPU |
 | `renderError` | Why the last render failed; empty while renders succeed |
 | `snapshotError` | Why the current version of the scene could not be prepared; empty while it can be |
 | `materialResolutionCounts` | How often each material was prepared |

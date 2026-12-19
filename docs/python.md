@@ -399,7 +399,7 @@ print(session.device, session.device_note)
 ```
 
 - `device` is `"auto"`, `"cpu"`, `"vulkan"` or `"metal"`.
-- A named device that is missing raises `UnsupportedError`, unless `allow_fallback=True` selects the CPU. `"auto"` falls back with a warning. `session.device_note` gives the reason.
+- A named device that is missing raises `UnsupportedError`, unless `allow_fallback=True` selects the CPU. `"auto"` falls back with a warning. `session.device_note` gives the reason, also when a GPU device renders the current scene on the CPU because its shaders failed (the `prismrt` logger has the error, see [GPU shader failures](devices.md#gpu-shader-failures)).
 - `r.devices()` lists the available devices. `prism.Renderer(disable_vulkan=True)` keeps the process off a Vulkan GPU.
 
 ## Baking: the data mode
