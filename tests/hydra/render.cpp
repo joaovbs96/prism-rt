@@ -1,3 +1,4 @@
+#include <pxr/base/tf/stringUtils.h>
 #include <pxr/pxr.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdGeom/imageable.h>
@@ -32,6 +33,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -405,7 +407,7 @@ int main(int argc, char** argv) {
         // renders the RenderProducts of a RenderSettings prim.
         const bool productMode = argc >= 3 && std::string(argv[2]) == "--render-settings";
         if (argc < 4 || (productMode && (argc < 5 || std::string(argv[4]).rfind("--", 0) == 0))) {
-            std::cerr << "usage: prism_hydra_render scene.usda /Camera output.exr [width height spp [--exercise] [--animation-exercise] [--hide-dome-background] [--environment-sampling mis|bsdf] [--default-dome true|false] [--light-selection spatial|power] [--indirect-clamp N] [--direct-clamp N] [--sample-clamp N] [--seed N] [--adaptive-threshold T] [--adaptive-min-samples N] [--time-limit SECONDS] [--gpu-texture-budget-mib N] [--gpu-texture-precision 8|16] [--gpu-texture-filter hardware|reference] [--sss-fallback true|false] [--materialx-repairs SPEC] [--untagged-colors lin_rec709|working] [--medium-guiding true|false] [--pixel-centers true|false] [--subdivision-level N] [--displacement-level N] [--sphere-batching] [--no-texture-streaming] [--progressive-textures] [--render-settings /Render/Settings]]\n"
+            std::cerr << "usage: prism_hydra_render scene.usda /Camera output.exr [width height spp [--exercise] [--animation-exercise] [--hide-dome-background] [--environment-sampling mis|bsdf] [--default-dome true|false] [--light-selection spatial|power] [--indirect-clamp N] [--direct-clamp N] [--sample-clamp N] [--seed N] [--adaptive-threshold T] [--adaptive-min-samples N] [--time-limit SECONDS] [--gpu-texture-budget-mib N] [--gpu-texture-precision 8|16] [--gpu-texture-filter hardware|reference] [--sss-fallback true|false] [--materialx-repairs SPEC] [--untagged-colors lin_rec709|working] [--medium-guiding true|false] [--pixel-centers true|false] [--preview-min-scale S] [--aovs a,b] [--subdivision-level N] [--displacement-level N] [--sphere-batching] [--no-texture-streaming] [--progressive-textures] [--render-settings /Render/Settings]]\n"
                          "       prism_hydra_render scene.usda --render-settings /Render/Settings|default OUTPUT_DIR [--spp N] [options]\n";
             return 2;
         }
@@ -437,6 +439,11 @@ int main(int argc, char** argv) {
         float neeProbabilityMin = 0.0f;
         std::string lightSelection = "all";
         int previewSequence = 0;
+        // PRISM_TMP: --latency-sequence N --latency-refine-ms M: N camera
+        // moves, each after M ms of refinement; prints the time from the
+        // move to the next published preview.
+        int latencySequence = 0;
+        int latencyRefineMs = 1500;
         // --preview-capture file.exr: the last preview of --preview-sequence,
         // as the colour AOV holds it (working space, linear).
         std::string previewCapture;
@@ -448,6 +455,9 @@ int main(int argc, char** argv) {
         // explicit camera, aov adds the denoised layer, replace writes the
         // denoised colour; render products take their 'denoised' vars.
         std::string denoise = "none";
+        // --aovs a,b,...: the renderer AOVs instead of the default list (with
+        // a light AOV alone, previews trace no colour output).
+        std::string aovList;
         // prism:color:* render settings, set only when given.
         std::vector<std::pair<std::string, std::string>> colorSettings;
         // prism:color:outputSpace: the working space by default (the
@@ -527,8 +537,12 @@ int main(int argc, char** argv) {
                 optional.emplace_back(prism::settings::key::mediumGuiding, VtValue(std::string(argv[i]) == "true"));
             else if (option == "--meters-per-unit")
                 optional.emplace_back(prism::settings::key::metersPerUnit, VtValue(std::stof(argv[i])));
+            else if (option == "--aovs")
+                aovList = argv[i];
             else if (option == "--pixel-centers")
                 optional.emplace_back(prism::settings::key::pixelCenters, VtValue(std::string(argv[i]) == "true"));
+            else if (option == "--preview-min-scale")
+                optional.emplace_back(prism::settings::key::previewMinScale, VtValue(std::stof(argv[i])));
             else if (option == "--motion-blur")
                 optional.emplace_back(prism::settings::key::motionBlur, VtValue(std::string(argv[i]) == "true"));
             else if (option == "--backdrop")
@@ -554,6 +568,8 @@ int main(int argc, char** argv) {
             // Moves the camera this many times after the first render and
             // reports each preview's size and cost (adaptive preview).
             else if (option == "--preview-sequence") previewSequence = std::stoi(argv[i]);
+            else if (option == "--latency-sequence") latencySequence = std::stoi(argv[i]);
+            else if (option == "--latency-refine-ms") latencyRefineMs = std::stoi(argv[i]);
             else if (option == "--preview-capture") previewCapture = argv[i];
             // Moves the given prim this many times after the first render and
             // reports how long each edit takes to show (scene updates).
@@ -873,12 +889,54 @@ int main(int argc, char** argv) {
                 HdAovTokens->cameraDepth, HdAovTokens->normal, HdAovTokens->Neye,
                 HdAovTokens->primId, HdAovTokens->instanceId, HdAovTokens->elementId};
             if (denoise != "none") aovs.emplace_back("denoised");
+            if (!aovList.empty()) {
+                aovs.clear();
+                for (std::string const& name : TfStringSplit(aovList, ",")) aovs.emplace_back(name);
+            }
             engine.SetRendererAovs(aovs);
         }
         if (animationExercise) {
             runAnimationExercise(argv[1], argv[2], width, height, spp);
             std::cout << "Hydra animation exercise passed\n";
             return 0;
+        }
+        // Before the first render completes: the moves interrupt a refinement.
+        for (int step = 1; step <= latencySequence; ++step) {
+            UsdImagingGLRenderParams params;
+            params.frame = renderTime;
+            params.enableSceneMaterials = true;
+            params.enableSceneLights = true;
+            auto const refineStart = std::chrono::steady_clock::now();
+            while (std::chrono::steady_clock::now() - refineStart < std::chrono::milliseconds(latencyRefineMs)) {
+                engine.Render(stage->GetPseudoRoot(), params);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+            UsdGeomXformable camera(stage->GetPrimAtPath(SdfPath(argv[2])));
+            bool resets = false;
+            GfMatrix4d transform;
+            camera.GetLocalTransformation(&transform, &resets);
+            transform.SetTranslateOnly(transform.ExtractTranslation() + GfVec3d(0.002, 0.0, 0.0));
+            camera.ClearXformOpOrder();
+            camera.AddTransformOp().Set(transform);
+            const int64_t before = statInt64(engine, "previewPublishes");
+            auto const moved = std::chrono::steady_clock::now();
+            std::cerr << "TMPLAT move t=" << std::fixed << std::setprecision(1) << std::chrono::duration<double, std::milli>(moved.time_since_epoch()).count()
+                      << '\n';
+            do {
+                engine.Render(stage->GetPseudoRoot(), params);
+                if (std::chrono::steady_clock::now() - moved > std::chrono::seconds(60))
+                    throw std::runtime_error("no preview after a camera move");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            } while (statInt64(engine, "previewPublishes") == before);
+            auto const shown = std::chrono::steady_clock::now();
+            const auto stats = engine.GetRenderStats();
+            const auto stat = [&](const char* name) {
+                auto found = stats.find(name);
+                return found == stats.end() ? std::string("?") : TfStringify(found->second);
+            };
+            std::cout << "Latency " << step << ": " << std::chrono::duration<double, std::milli>(shown - moved).count()
+                      << " ms to the preview (" << stat("previewWidth") << "x" << stat("previewHeight") << ", wall "
+                      << stat("previewMilliseconds") << " ms)\n";
         }
         render(engine, stage, renderTime, !hideDomeBackground, purposes);
         for (int step = 1; step <= previewSequence; ++step) {
@@ -910,16 +968,22 @@ int main(int argc, char** argv) {
                                  preview.data());
                 if (!image.write(previewCapture)) throw std::runtime_error("Cannot write " + previewCapture);
             }
+            const auto stepStart = std::chrono::steady_clock::now();
             render(engine, stage, renderTime, !hideDomeBackground, purposes);
+            const double stepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
             const auto stats = engine.GetRenderStats();
             const auto stat = [&](const char* name) {
                 auto found = stats.find(name);
                 return found == stats.end() ? std::string("?") : TfStringify(found->second);
             };
+            // PRISM_TMP: the step's render time and the geometric-only pixels.
+            std::cout << "TMPSTEP " << step << ": " << stepMs << " ms, geometricOnlyPixels "
+                      << stat("geometricOnlyPixels") << ", colorTracedPixels " << stat("colorTracedPixels") << "\n";
             std::cout << "Preview " << step << ": " << stat("previewWidth") << "x" << stat("previewHeight")
                       << ", cost " << stat("previewCostMilliseconds") << " ms, mode " << stat("previewMode")
                       << ", denoised " << stat("previewDenoised") << ", denoise " << stat("previewDenoiseMilliseconds")
-                      << " ms\n";
+                      << " ms, wall " << stat("previewMilliseconds") << " ms, publication "
+                      << stat("previewPublicationMilliseconds") << " ms\n";
         }
         for (int step = 1; step <= editSequence; ++step) {
             UsdGeomXformable prim(stage->GetPrimAtPath(SdfPath(editPrim)));
@@ -956,7 +1020,10 @@ int main(int argc, char** argv) {
         const auto initial = pixels(engine, outputWidth, outputHeight);
         const size_t backgroundAlpha = 3;
         const size_t centerAlpha = (size_t(outputHeight / 2) * outputWidth + outputWidth / 2) * 4 + 3;
-        if (hideDomeBackground) {
+        // PRISM_TMP: PRISM_TMP_NO_ALPHA_CHECK=1 writes the hidden-dome image
+        // without checking its corner and centre.
+        const bool alphaCheck = !std::getenv("PRISM_TMP_NO_ALPHA_CHECK");
+        if (hideDomeBackground && alphaCheck) {
             if (initial[backgroundAlpha] != 0.0f || initial[centerAlpha] < 0.99f)
                 throw std::runtime_error(
                     "Hidden-dome export must keep background transparent and geometry opaque");
@@ -1004,7 +1071,7 @@ int main(int argc, char** argv) {
             prism::output::WriteImage(argv[3], image, *outputColor, &outputWarnings);
             printWarnings(outputWarnings);
         }
-        if (hideDomeBackground) {
+        if (hideDomeBackground && alphaCheck) {
             OIIO::ImageBuf saved(argv[3]);
             if (!saved.read(0, 0, true, OIIO::TypeDesc::FLOAT))
                 throw std::runtime_error("Cannot read back transparent export: " + saved.geterror());

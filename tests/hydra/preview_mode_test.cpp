@@ -11,6 +11,10 @@
 //   preview;
 // - prism:preview:holdSamples keeps it on display for the first passes;
 // - prism:preview:denoise denoises it.
+// A view of geometric outputs only previews too in approximate mode, on
+// every device: at the preview's reduced size, from the primary rays alone
+// (no colour work), each preview pixel filling its block, before the
+// full-resolution geometric pass.
 // `preview-mode cpu|vulkan|metal`; with a GPU device the averaged direct
 // preview and the approximate one are also compared with the CPU's.
 #include "integration_fixture.h"
@@ -261,9 +265,9 @@ std::vector<float> DirectPreviewChecks(Fixture &fixture, bool gpu)
     return averaged;
 }
 
-// The approximate preview: full resolution, the same image whatever the
-// seed (deterministic), reported as mode 2, and no trace of it in the
-// accumulation after it. Returns its image.
+// The approximate preview: full resolution, reported as mode 2, stable when
+// the camera comes back (its history is reprojected), whatever the seed, and
+// no trace of it in the accumulation after it. Returns its image.
 std::vector<float> ApproximatePreviewChecks(Fixture &fixture)
 {
     auto settings = fixture.bridge->GetSettings();
@@ -282,9 +286,18 @@ std::vector<float> ApproximatePreviewChecks(Fixture &fixture)
     Move(fixture, -2.6);
     Move(fixture, -2.7);
     const std::vector<float> second = PreviewImage(fixture);
-    Require(first.size() == second.size() &&
-                std::memcmp(first.data(), second.data(), first.size() * sizeof(float)) == 0,
-            "the approximate preview depends on the seed");
+    Require(first.size() == second.size(), "the approximate preview changed size");
+    double difference = 0.0, level = 0.0;
+    for (size_t i = 0; i < first.size(); i += 4)
+        for (int c = 0; c < 3; ++c) {
+            difference += double(first[i + c] - second[i + c]) * (first[i + c] - second[i + c]);
+            level += first[i + c];
+        }
+    difference = std::sqrt(difference / double(first.size() / 4 * 3));
+    level /= double(first.size() / 4 * 3);
+    std::cout << "preview-mode: approximate preview back at the same view: rms " << difference << " of mean "
+              << level << '\n';
+    Require(difference < 0.05 * level, "the approximate preview is not stable at the same view");
     double sum = 0.0;
     for (size_t i = 0; i < first.size(); i += 4) sum += first[i] + first[i + 1] + first[i + 2];
     Require(sum > 0.0, "the approximate preview is black");
@@ -308,6 +321,68 @@ std::vector<float> ApproximatePreviewChecks(Fixture &fixture)
     return first;
 }
 
+// The approximate preview of a view that binds only the prim ids.
+void GeometricPreviewChecks(Fixture &fixture)
+{
+    auto const bindings = fixture.bindings;
+    fixture.bindings.erase(fixture.bindings.begin());
+    auto settings = fixture.bridge->GetSettings();
+    settings.previewMode = RenderSettings::PreviewMode::Approximate;
+    settings.previewMaxDimension = 16;
+    settings.refinementDelayMs = 2000;
+    fixture.bridge->SetSettings(settings);
+    Move(fixture, -2.7);
+    fixture.bridge->RestartAccumulation();
+    fixture.Prepare();
+    auto stats = fixture.bridge->GetStats();
+    const int64_t publishes = Stat(stats, "previewPublishes");
+    const int64_t colourPixels = Stat(stats, "colorTracedPixels");
+    const int64_t geometricPixels = Stat(stats, "geometricOnlyPixels");
+    fixture.thread.StartRender();
+    Wait([&] { return Stat(fixture.bridge->GetStats(), "previewPublishes") > publishes; },
+         "a geometric-only view published no approximate preview");
+    const auto preview = Read<int>(fixture.prim);
+    fixture.thread.StopRender();
+    stats = fixture.bridge->GetStats();
+    Require(Stat(stats, "previewWidth") == 16 && Stat(stats, "previewHeight") == 16,
+            "the geometric-only preview is not at the preview's size");
+    Require(Stat(stats, "colorTracedPixels") == colourPixels, "the geometric-only preview traced colour");
+    Require(Stat(stats, "geometricOnlyPixels") == geometricPixels,
+            "the geometric-only preview ran the full-resolution pass");
+    // The converged ids of the same view, from the full-resolution pass.
+    settings.refinementDelayMs = 0;
+    fixture.bridge->SetSettings(settings);
+    fixture.bridge->RestartAccumulation();
+    fixture.Prepare();
+    fixture.thread.StartRender();
+    Wait([&] { return fixture.prim.IsConverged() && fixture.bridge->IsConverged(); },
+         "the geometric-only view did not converge");
+    fixture.thread.StopRender();
+    Require(Stat(fixture.bridge->GetStats(), "geometricOnlyPixels") > geometricPixels,
+            "the geometric-only view ran no full-resolution pass");
+    const auto converged = Read<int>(fixture.prim);
+    const size_t size = Fixture::Size;
+    Require(preview.size() == size * size && converged.size() == size * size, "an id image has the wrong size");
+    bool hit = false;
+    for (size_t by = 0; by < size; by += 2)
+        for (size_t bx = 0; bx < size; bx += 2) {
+            const int value = preview[by * size + bx];
+            bool found = false;
+            for (size_t y = by; y < by + 2; ++y)
+                for (size_t x = bx; x < bx + 2; ++x) {
+                    Require(preview[y * size + x] == value, "a geometric preview pixel did not fill its block");
+                    found |= converged[y * size + x] == value;
+                }
+            Require(found, "a geometric preview id is not one of its block's ids");
+            hit |= value >= 0;
+        }
+    Require(hit, "the geometric-only preview hit nothing");
+    fixture.bindings = bindings;
+    settings.previewMaxDimension = 0;
+    settings.previewMode = RenderSettings::PreviewMode::Direct;
+    fixture.bridge->SetSettings(settings);
+}
+
 } // namespace
 
 int RunPreviewModeTests(prism::device::DevicePreference device)
@@ -319,6 +394,7 @@ int RunPreviewModeTests(prism::device::DevicePreference device)
             Setup(fixture, device);
             averaged = DirectPreviewChecks(fixture, device != prism::device::DevicePreference::Cpu);
             approximate = ApproximatePreviewChecks(fixture);
+            GeometricPreviewChecks(fixture);
         }
         if (device != prism::device::DevicePreference::Cpu) {
             // The CPU's averaged direct preview of the same view.
