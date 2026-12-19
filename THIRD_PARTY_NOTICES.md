@@ -21,6 +21,7 @@ PrismRT is licensed under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](N
 | [NVIDIA MDL SDK](https://github.com/NVIDIA/MDL-SDK) | 2026.0.2 | BSD-3-Clause | Material compilation (native and HLSL backends); built from source without CUDA; shared libraries shipped |
 | &nbsp;&nbsp;with [Boost](https://www.boost.org) headers | 1.91.0 | BSL-1.0 | Compiled into the MDL SDK's libraries |
 | [Intel Open Image Denoise](https://github.com/RenderKit/oidn) | 2.5.1 | Apache-2.0 | Denoising on the CPU and Metal; built from source; shared libraries shipped |
+| [ShadingLanguageX (mxslc)](https://github.com/jakethorn/ShadingLanguageX) | 0.4.0 | Apache-2.0 | Compiles .mxsl materials to MaterialX in the material preview; built from source; linked statically |
 | [vk_oidn](https://github.com/nvpro-samples/vk_oidn) | 0.2.0 | Apache-2.0, with its NOTICE; the Open Image Denoise network weights it packs are Apache-2.0 | Denoising on Vulkan; linked statically |
 | [tinygltf](https://github.com/syoyo/tinygltf) | submodule | MIT | glTF loading; compiled into `prism` |
 | &nbsp;&nbsp;with [nlohmann/json](https://github.com/nlohmann/json) | bundled by tinygltf | MIT | JSON parsing |

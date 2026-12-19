@@ -11,6 +11,7 @@
 #include <prism/gltf.h>
 #include <prism/io.h>
 #include <prism/obj.h>
+#include <prism/slx.h>
 #include <prism/renderer.h>
 #include <prism/version.h>
 #include <prism/session.h>
@@ -482,19 +483,31 @@ int runStandaloneCli(int argc, char** argv) {
             previewOptions.time = time;
             // A .mtl file: one of its materials, converted to MaterialX.
             std::optional<prism::obj::MtlMaterial> mtl;
+            std::optional<prism::slx::SlxMaterial> slx;
             if (prism::obj::IsMtlFile(o.material)) {
                 prism::obj::MtlMaterialOptions mtlOptions;
                 mtlOptions.name = o.materialName;
                 mtlOptions.exportFile = o.exportMtlx;
                 mtl = prism::obj::LoadMtlMaterial(scene, o.material, mtlOptions);
                 material = mtl->desc;
+            } else if (prism::slx::IsSlxFile(o.material)) {
+                // A ShadingLanguageX file: one of its materials, compiled to MaterialX.
+                prism::slx::SlxMaterialOptions slxOptions;
+                slxOptions.name = o.materialName;
+                slxOptions.exportFile = o.exportMtlx;
+                slx = prism::slx::LoadSlxMaterial(scene, o.material, slxOptions);
+                material = slx->desc;
             } else if (!o.exportMtlx.empty()) {
-                throw std::runtime_error("--export-mtlx: only the material of a .mtl file can be exported");
+                throw std::runtime_error("--export-mtlx: only the material of a .mtl or .mxsl file can be exported");
             }
             prism::usd::MaterialPreview loaded = prism::usd::LoadMaterialPreview(scene, material, previewOptions);
             if (mtl) {
                 loaded.materialName = mtl->name;
                 loaded.documentMaterials = mtl->names;
+            }
+            if (slx) {
+                loaded.materialName = slx->name;
+                loaded.documentMaterials = slx->names;
             }
             cameras.assign(views.size(), loaded.camera);
             previewNote = "Material: " + loaded.materialName + " of " + o.material;
@@ -503,6 +516,7 @@ int runStandaloneCli(int argc, char** argv) {
                 for (auto const& name : loaded.documentMaterials) previewNote += " " + name;
                 previewNote += "; --material-name picks another)";
             }
+            if (slx) previewNote += "\nCompiled with mxslc " + prism::slx::CompilerVersion();
             if (!o.exportMtlx.empty()) previewNote += "\nWrote " + o.exportMtlx;
         } else if (isUsd) {
             prism::usd::LoadOptions load;

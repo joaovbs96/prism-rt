@@ -77,3 +77,4 @@ endif()
 # Optional: folders of external test assets (PrismExternalAssets.cmake). Tests over assets found
 # there register with the label external; a missing asset only prints a configure status line.
 #   set(PRISM_TEST_ASSET_ROOTS "<assets>;<suites>" CACHE STRING "External test asset roots")
+set(mxslc_DIR "${_prism_deps}/mxslc-0.4.0/lib/cmake/mxslc" CACHE PATH "mxslc package config (tools/build_mxslc.ps1)")

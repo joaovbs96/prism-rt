@@ -27,17 +27,34 @@ Both give the same image.
 
 | Command line | Python | Meaning |
 | --- | --- | --- |
-| `--material FILE` | first argument | A `.mtlx` file or a Wavefront `.mtl` file. Python also takes MaterialX text or a `MaterialX.Document` |
+| `--material FILE` | first argument | A `.mtlx` file, a Wavefront `.mtl` file or a ShadingLanguageX `.mxsl` file ([below](#shadinglanguagex)). Python also takes MaterialX text or a `MaterialX.Document` |
 | `--material-name NAME` | `material_name` | The material to show; default the first in the file |
 | `--width`, `--height` | `width`, `height` | Default 512 |
 | `--spp`, `--device` and other render options | `samples`, `device`, and the keywords of `create_session` | As for any render |
-| `--export-mtlx FILE` | `export_mtlx` | Writes the MaterialX document made from a `.mtl` material |
+| `--export-mtlx FILE` | `export_mtlx` | Writes the MaterialX document made from a `.mtl` or `.mxsl` material |
 | | `renderer` | A renderer to reuse |
 | | `search_path` | Where to look for textures of a document that has no file |
 | | `name` | The name of the material in the scene, for `load_material_preview`; default `preview_material` |
 | | `aovs`, `progress` | As in [Python sessions](python.md#images-and-aovs) |
 
 `--material` replaces `--scene`. `--camera*`, `--render-settings` and `--output-dir` do not apply.
+
+## ShadingLanguageX
+
+A `.mxsl` file is [ShadingLanguageX](https://github.com/jakethorn/ShadingLanguageX) source. PrismRT compiles it in memory with mxslc to a MaterialX document, which then renders like any `.mtlx` file; only the document's first material, or the one `--material-name` names, is shown. `#include` and `#library` directives are resolved by mxslc, in the directory of the file first. Textures a source names resolve beside the file, then in `search_path`.
+
+```
+PrismRT --material checker.mxsl --export-mtlx checker.mtlx --output checker.png
+```
+
+```python
+result = prism.preview_material("checker.mxsl")
+document = prism.slx.compile("checker.mxsl")          # the MaterialX XML text
+```
+
+The command line, Python and C++ run the same compiler, so a file gives the same document everywhere. The document is built from the MaterialX libraries PrismRT itself uses: mxslc reads them only from `slx/libraries/<MaterialX version>` beside the `prism` library, where the build puts a copy (`PRISM_SLX_PATH` names another root). mxslc keeps process-wide state, so PrismRT compiles one source at a time.
+
+SLX support is optional (`PRISM_ENABLE_SLX`, on when mxslc is found; [dependencies](dependencies.md)). A build without it stops with "this build of PrismRT has no ShadingLanguageX support", and `prism.slx.available()` is false. Errors: a missing file, an `#include` that cannot be found or an unknown `--material-name` is "not found" (the last lists the file's materials); a source that does not compile or defines no material is an invalid argument, with mxslc's message and line.
 
 ## Textures
 
@@ -89,7 +106,7 @@ scene.commit()
 second = session.render()
 ```
 
-`preview.document_materials` lists the materials of the file. [Example 12](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/12_material_preview) is a complete script. In C++, use `prism::usd::LoadMaterialPreview` (`prism/usd.h`), and `prism::obj::LoadMtlMaterial` (`prism/obj.h`) for `.mtl` files.
+`preview.document_materials` lists the materials of the file. [Example 12](https://github.com/joaovbs96/prism-rt/tree/main/examples/python/12_material_preview) is a complete script. In C++, use `prism::usd::LoadMaterialPreview` (`prism/usd.h`), `prism::obj::LoadMtlMaterial` (`prism/obj.h`) for `.mtl` files and `prism::slx::LoadSlxMaterial` (`prism/slx.h`) for `.mxsl` files; both return a `MaterialDesc` for `LoadMaterialPreview` or `Scene::addMaterial`.
 
 ## The scene
 

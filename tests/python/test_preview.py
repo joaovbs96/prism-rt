@@ -18,6 +18,7 @@ COMPARE = os.environ.get("PRISM_TEST_COMPARE")
 MARBLE = "assets/materials/standard_surface_marble_solid.mtlx"
 MTL = "tests/obj/textured.mtl"
 TWO = "tests/hydra/fixtures/material_preview/two_materials.mtlx"
+SLX = "tests/hydra/fixtures/material_preview/checker.mxsl"
 
 
 @pytest.fixture(scope="module")
@@ -114,7 +115,7 @@ def test_mtl_documents_and_errors(usd, renderer, source_dir, tmp_path):
     assert copy.read_text(encoding="utf-8").startswith("newmtl a")
     with pytest.raises(prism.InvalidArgumentError, match="cannot write"):
         usd.load_material_preview(renderer.create_scene(), copy, export_mtlx=tmp_path)
-    with pytest.raises(prism.InvalidArgumentError, match="only the material of a .mtl file"):
+    with pytest.raises(prism.InvalidArgumentError, match="only the material of a .mtl or .mxsl file"):
         usd.load_material_preview(renderer.create_scene(), source_dir / TWO, export_mtlx=exported)
 
 
@@ -227,3 +228,64 @@ def test_errors(usd, renderer, source_dir, tmp_path):
         usd.load_material_preview(renderer.create_scene(), "<materialx version=")
     with pytest.raises(TypeError):
         usd.load_material_preview(renderer.create_scene(), 42)
+
+
+slx_built = pytest.mark.skipif(not prism.slx.available(), reason="this build has no ShadingLanguageX support (mxslc)")
+
+
+@slx_built
+@pytest.mark.skipif(not CLI or not COMPARE, reason="needs PRISM_TEST_CLI and PRISM_TEST_COMPARE (CTest)")
+def test_slx_preview_matches_cli(usd, source_dir, output_dir):
+    cli_output = output_dir / "preview_slx_cli.exr"
+    python_output = output_dir / "preview_slx_python.exr"
+    cli_document = output_dir / "preview_slx_cli.mtlx"
+    for path in (cli_output, python_output, cli_document):
+        path.unlink(missing_ok=True)
+    command = [CLI, "--material", str(source_dir / SLX), "--material-name", "checker", "--export-mtlx", str(cli_document),
+               "--width", "64", "--height", "64", "--spp", "8", "--adaptive-threshold", "0", "--seed", "5",
+               "--device", "cpu", "--output", str(cli_output)]
+    completed = subprocess.run(command, capture_output=True, text=True, timeout=600)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    renderer = prism.Renderer(disable_vulkan=True)
+    result = prism.preview_material(source_dir / SLX, material_name="checker", width=64, height=64, samples=8, seed=5,
+                                    adaptive_threshold=0.0, device="cpu", allow_fallback=False, renderer=renderer)
+    assert result.write(str(python_output), renderer._native) == []
+    compared = subprocess.run([COMPARE, str(cli_output), str(python_output), "--exact"], capture_output=True,
+                              text=True, timeout=120)
+    assert compared.returncode == 0, compared.stdout + compared.stderr
+    # The same compiler: Python's document is the command line's, byte for byte.
+    assert prism.slx.compile(source_dir / SLX, name="checker", renderer=renderer) == cli_document.read_text(encoding="utf-8")
+
+
+@slx_built
+def test_slx_documents_and_errors(usd, renderer, source_dir, tmp_path):
+    scene = renderer.create_scene()
+    preview = usd.load_material_preview(scene, source_dir / SLX)
+    assert preview.material_name == "checker" and preview.document_materials == ["checker", "plain"]
+    other = usd.load_material_preview(renderer.create_scene(), source_dir / SLX, material_name="plain")
+    assert other.material_name == "plain"
+    source = "surfaceshader s = standard_surface(); material m = surfacematerial(s);\n"
+    assert prism.slx.load_material(scene, source).names == ["m"]
+    with pytest.raises(prism.NotFoundError, match="has no material 'green' \\(its materials: checker, plain\\)"):
+        usd.load_material_preview(renderer.create_scene(), source_dir / SLX, material_name="green")
+    with pytest.raises(prism.NotFoundError, match="does not exist"):
+        usd.load_material_preview(renderer.create_scene(), tmp_path / "missing.mxsl")
+    broken = tmp_path / "broken.mxsl"
+    broken.write_text("surfaceshader s = standard_surface(nonsense = 1);\n", encoding="utf-8")
+    with pytest.raises(prism.InvalidArgumentError):
+        usd.load_material_preview(renderer.create_scene(), broken)
+    none = tmp_path / "none.mxsl"
+    none.write_text("float f = 1;\n", encoding="utf-8")
+    with pytest.raises(prism.InvalidArgumentError, match="defines no material"):
+        usd.load_material_preview(renderer.create_scene(), none)
+    included = tmp_path / "included.mxsl"
+    included.write_text('#include "absent.mxsl"\n', encoding="utf-8")
+    with pytest.raises(prism.NotFoundError):
+        usd.load_material_preview(renderer.create_scene(), included)
+
+
+def test_slx_without_mxslc(renderer):
+    if prism.slx.available():
+        pytest.skip("this build has mxslc")
+    with pytest.raises(prism.UnsupportedError, match="no ShadingLanguageX support"):
+        prism.slx.load_material(renderer.create_scene(), "surfaceshader s = standard_surface();")

@@ -49,6 +49,7 @@ CMake looks for DXC in `PRISM_DXC`, `PRISM_DXC_EXECUTABLE`, the Vulkan SDK and t
 | OpenUSD, MaterialX, OpenSubdiv | yes | `tools/build_deps_local.ps1` | `tools/ci/build_usd_stack_linux.sh` | `tools/ci/build_usd_stack_macos.sh` |
 | NVIDIA MDL SDK | yes | `tools/ci/build_mdl_sdk.ps1` | `tools/build_mdl_sdk.sh` | `tools/build_mdl_sdk.sh` |
 | Open Image Denoise | no | `tools/ci/build_oidn.ps1` | with oneTBB and Embree | `tools/ci/build_oidn_macos.sh` |
+| ShadingLanguageX (mxslc), optional | no | `tools/build_mxslc.ps1` | `tools/mxslc/CMakeLists.txt` | `tools/mxslc/CMakeLists.txt` |
 | vk_oidn, the Vulkan denoiser | no | `tools/ci/fetch_vk_oidn.ps1` | none | none |
 | SPIRV-Cross | on macOS, for the Metal device | none | none | `tools/build_spirv_cross_macos.sh` |
 | nanobind, for Python | no | `pip` | `pip` | `pip` |

@@ -8181,6 +8181,121 @@
     }
    ]
   },
+  "prismrt.slx": {
+   "kind": "module"
+  },
+  "prismrt.slx.available": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "bool"
+    }
+   ]
+  },
+  "prismrt.slx.compile": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "positional_or_keyword",
+       "name": "path_or_source"
+      },
+      {
+       "annotation": "str | None",
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "name"
+      },
+      {
+       "annotation": null,
+       "default": {
+        "value": []
+       },
+       "kind": "keyword_only",
+       "name": "include_paths"
+      },
+      {
+       "annotation": null,
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "renderer"
+      }
+     ],
+     "returns": "str"
+    }
+   ]
+  },
+  "prismrt.slx.compiler_version": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "str"
+    }
+   ]
+  },
+  "prismrt.slx.load_material": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "positional_or_keyword",
+       "name": "scene"
+      },
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "positional_or_keyword",
+       "name": "path_or_source"
+      },
+      {
+       "annotation": "str | None",
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "name"
+      },
+      {
+       "annotation": null,
+       "default": {
+        "value": []
+       },
+       "kind": "keyword_only",
+       "name": "include_paths"
+      },
+      {
+       "annotation": null,
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "search_path"
+      },
+      {
+       "annotation": null,
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "export_mtlx"
+      }
+     ],
+     "returns": "_prism.SlxMaterial"
+    }
+   ]
+  },
   "prismrt.transforms": {
    "kind": "module"
   },

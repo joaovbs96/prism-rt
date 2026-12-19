@@ -326,6 +326,19 @@ option(PRISM_ENABLE_OIDN "Build the Open Image Denoise denoiser (default: ON whe
 if(PRISM_ENABLE_OIDN)
     find_package(OpenImageDenoise 2 CONFIG REQUIRED)
 endif()
+# ShadingLanguageX (.mxsl) materials in the material preview: its compiler
+# library mxslc, built against this MaterialX (tools/build_mxslc.ps1,
+# tools/mxslc), optional. Without it a .mxsl file is an error that says so.
+find_package(mxslc CONFIG QUIET)
+if(mxslc_FOUND)
+    set(_prism_slx_default ON)
+else()
+    set(_prism_slx_default OFF)
+endif()
+option(PRISM_ENABLE_SLX "Compile ShadingLanguageX (.mxsl) materials with mxslc (default: ON when found)" ${_prism_slx_default})
+if(PRISM_ENABLE_SLX)
+    find_package(mxslc CONFIG REQUIRED)
+endif()
 # The Vulkan device's denoiser: nvpro-samples' vk_oidn (OIDN's network as
 # Vulkan compute), its prebuilt SDK package with OIDN's guide prefilter
 # networks packed beside it (tools/ci/fetch_vk_oidn.ps1). Optional; needs

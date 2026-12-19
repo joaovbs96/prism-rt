@@ -20,6 +20,7 @@
 #include <prism/session.h>
 #include <prism/settings.h>
 #include <prism/shared_tangents.h>
+#include <prism/slx.h>
 #include <prism/types.h>
 #include <prism/usd.h>
 #include <prism/version.h>
@@ -1209,6 +1210,28 @@ PRISM_CONTRACT_SAME(decltype(MtlMaterialOptions::exportFile), std::filesystem::p
 PRISM_CONTRACT_SAME(decltype(MtlMaterialOptions::name), std::string);
 PRISM_CONTRACT_SAME(decltype(MtlMaterialOptions::searchPath), std::filesystem::path);
 } // namespace prism::obj
+
+namespace prism::slx {
+PRISM_CONTRACT_SAME(decltype(Available()), bool);
+PRISM_CONTRACT_SAME(decltype(CompilerVersion()), std::string);
+PRISM_CONTRACT_SAME(decltype(IsSlxFile(std::declval<std::filesystem::path const&>())), bool);
+PRISM_CONTRACT_SAME(decltype(LoadSlxMaterial(std::declval<Scene&>(), std::declval<std::filesystem::path const&>(), std::declval<SlxMaterialOptions const&>())), SlxMaterial);
+PRISM_CONTRACT_SAME(decltype(LoadSlxMaterial(std::declval<Scene&>(), std::declval<std::filesystem::path const&>())), SlxMaterial);
+PRISM_CONTRACT_SAME(decltype(LoadSlxSource(std::declval<Scene&>(), std::declval<std::string const&>(), std::declval<SlxMaterialOptions const&>())), SlxMaterial);
+PRISM_CONTRACT_SAME(decltype(LoadSlxSource(std::declval<Scene&>(), std::declval<std::string const&>())), SlxMaterial);
+static_assert(sizeof(SlxMaterial) > 0);
+static_assert(sizeof(decltype(SlxMaterial{.desc = std::declval<MaterialDesc>(), .name = std::declval<std::string>(), .names = std::declval<std::vector<std::string>>(), .document = std::declval<std::string>()})) > 0);
+PRISM_CONTRACT_SAME(decltype(SlxMaterial::desc), MaterialDesc);
+PRISM_CONTRACT_SAME(decltype(SlxMaterial::document), std::string);
+PRISM_CONTRACT_SAME(decltype(SlxMaterial::name), std::string);
+PRISM_CONTRACT_SAME(decltype(SlxMaterial::names), std::vector<std::string>);
+static_assert(sizeof(SlxMaterialOptions) > 0);
+static_assert(sizeof(decltype(SlxMaterialOptions{.name = std::declval<std::string>(), .includePaths = std::declval<std::vector<std::filesystem::path>>(), .searchPath = std::declval<std::filesystem::path>(), .exportFile = std::declval<std::filesystem::path>()})) > 0);
+PRISM_CONTRACT_SAME(decltype(SlxMaterialOptions::exportFile), std::filesystem::path);
+PRISM_CONTRACT_SAME(decltype(SlxMaterialOptions::includePaths), std::vector<std::filesystem::path>);
+PRISM_CONTRACT_SAME(decltype(SlxMaterialOptions::name), std::string);
+PRISM_CONTRACT_SAME(decltype(SlxMaterialOptions::searchPath), std::filesystem::path);
+} // namespace prism::slx
 
 namespace prism::usd {
 static_assert(sizeof(BackdropLoadOptions) > 0);

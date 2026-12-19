@@ -4,6 +4,12 @@ All notable changes to PrismRT. 1.0.0 is the first public release.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## Unreleased
+
+### Added
+
+- **ShadingLanguageX materials in the material preview.** `PrismRT --material file.mxsl`, `prismrt.preview_material("file.mxsl")`, `prismrt.slx` and `prism/slx.h` compile a [ShadingLanguageX](https://github.com/jakethorn/ShadingLanguageX) file to MaterialX with mxslc and render it on the shaderball ([docs/material_preview.md](docs/material_preview.md)). `--export-mtlx` writes the compiled document. Optional at build time (`PRISM_ENABLE_SLX`).
+
 ## 1.0.1 - 2026-12-17
 
 ### Fixed

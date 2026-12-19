@@ -27,6 +27,14 @@ if(PRISM_VK_OIDN_PREFILTER_WEIGHTS)
     endif()
     install(FILES ${PRISM_VK_OIDN_PREFILTER_WEIGHTS} DESTINATION "${_prism_vk_oidn_install_dir}")
 endif()
+# mxslc's libraries (ShadingLanguageX; PrismCore.cmake) beside the installed prism module.
+if(PRISM_ENABLE_SLX)
+    if(WIN32)
+        install(DIRECTORY "${PRISM_SLX_STAGE}/" DESTINATION "${CMAKE_INSTALL_BINDIR}/slx")
+    else()
+        install(DIRECTORY "${PRISM_SLX_STAGE}/" DESTINATION "${CMAKE_INSTALL_LIBDIR}/slx")
+    endif()
+endif()
 # The SDK headers (std-only except prism/usd.h); prism_sdk_consumer_test builds
 # against this component alone.
 install(DIRECTORY include/prism DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" COMPONENT prism_headers)

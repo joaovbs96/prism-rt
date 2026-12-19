@@ -18,6 +18,7 @@
 #include <prism/io.h>
 #include <prism/obj.h>
 #include <prism/renderer.h>
+#include <prism/slx.h>
 #include <prism/version.h>
 
 #include <cctype>

@@ -49,6 +49,7 @@ GROUPS = [
     ("src/usd/", "usd"),
     ("src/gltf/", "gltf"),
     ("src/obj/", "obj"),
+    ("src/slx/", "slx"),
     ("src/io/", "io"),
     ("src/cli/", "cli"),
     ("src/hydra/", "hydra"),
@@ -62,7 +63,7 @@ RANK = {
     "scene": 5,
     "device": 6, "device_cpu": 6, "device_gpu": 6, "device_vulkan": 6, "device_metal": 6, "gpu_shaders": 6,
     "session": 7,
-    "usd": 8, "gltf": 8, "obj": 8, "io": 8,
+    "usd": 8, "gltf": 8, "obj": 8, "slx": 8, "io": 8,
     "cli": 9, "hydra": 9, "python": 9,
 }
 

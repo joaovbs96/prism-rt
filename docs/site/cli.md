@@ -140,9 +140,9 @@ The backdrop's camera renders unless `--camera` or `--camera-position` is given;
 
 | Option | Effect |
 | --- | --- |
-| `--material FILE` | Renders a `.mtlx` or `.mtl` material on the [shaderball](../material_preview.md), at 512x512 by default |
+| `--material FILE` | Renders a `.mtlx`, `.mtl` or ShadingLanguageX `.mxsl` material on the [shaderball](../material_preview.md), at 512x512 by default |
 | `--material-name NAME` | Selects a material of the file. The default is the first |
-| `--export-mtlx FILE` | Writes the MaterialX document that an `.mtl` material converts to |
+| `--export-mtlx FILE` | Writes the MaterialX document that an `.mtl` or `.mxsl` material converts to |
 | `--strict` | Stops with an error if a material or texture fails to load |
 
 ## Output

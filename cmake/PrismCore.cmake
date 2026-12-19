@@ -392,6 +392,29 @@ target_link_libraries(prism PUBLIC
     MaterialXGenShader
     MaterialXGenMdl)
 target_link_libraries(prism PRIVATE zstd::libzstd OpenEXR::OpenEXRCore)
+# ShadingLanguageX (src/slx, docs/material_preview.md): mxslc, static and
+# hidden inside the core. It reads the MaterialX data libraries only from
+# <root>/libraries/<MaterialX version>/ and its own standard library from
+# <root>/libraries/stdlib.mxsl, so a copy of this MaterialX's libraries is
+# staged beside the core library in that layout (slx/).
+if(PRISM_ENABLE_SLX)
+    target_link_libraries(prism PRIVATE mxslc::mxslc_lib)
+    target_compile_definitions(prism PRIVATE PRISM_HAS_SLX=1
+        "PRISM_SLX_VERSION=\"${mxslc_VERSION}\"" "PRISM_SLX_MATERIALX_VERSION=\"${MaterialX_VERSION}\"")
+    if(NOT PRISM_MATERIALX_LIBRARY_PATH OR NOT EXISTS "${PRISM_MATERIALX_LIBRARY_PATH}/stdlib")
+        message(FATAL_ERROR "PRISM_ENABLE_SLX needs PRISM_MATERIALX_LIBRARY_PATH (the MaterialX data libraries to stage for mxslc)")
+    endif()
+    set(PRISM_SLX_STAGE "${CMAKE_BINARY_DIR}/slx_stage")
+    file(REMOVE_RECURSE "${PRISM_SLX_STAGE}")
+    file(MAKE_DIRECTORY "${PRISM_SLX_STAGE}/libraries")
+    file(COPY "${mxslc_STDLIB}" DESTINATION "${PRISM_SLX_STAGE}/libraries")
+    # The documents only (not mdl/), as the MaterialX release lays them out.
+    file(COPY "${PRISM_MATERIALX_LIBRARY_PATH}/" DESTINATION "${PRISM_SLX_STAGE}/libraries/${MaterialX_VERSION}"
+        PATTERN "mdl" EXCLUDE PATTERN "README.md" EXCLUDE)
+    add_custom_command(TARGET prism POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${PRISM_SLX_STAGE}" "$<TARGET_FILE_DIR:prism>/slx"
+        COMMENT "Staging the MaterialX libraries for mxslc beside the prism module")
+endif()
 # std::call_once and std::thread (CMakeLists.txt, THREADS_PREFER_PTHREAD_FLAG).
 target_link_libraries(prism PRIVATE Threads::Threads)
 if(PRISM_ENABLE_KTX)

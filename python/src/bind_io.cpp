@@ -332,6 +332,33 @@ void BindLoaders(nb::module_& m)
           "scene"_a, "path"_a, "name"_a = std::string(), "search_path"_a = std::filesystem::path(),
           "export_mtlx"_a = std::filesystem::path(), nb::call_guard<nb::gil_scoped_release>(),
           "One material of a .mtl file, converted to MaterialX.");
+    // ShadingLanguageX (prism/slx.h): compiled to MaterialX with mxslc.
+    Struct<slx::SlxMaterial>(m, "SlxMaterial")
+        .ro("desc", &slx::SlxMaterial::desc)
+        .ro("name", &slx::SlxMaterial::name)
+        .ro("names", &slx::SlxMaterial::names)
+        .ro("document", &slx::SlxMaterial::document)
+        .finish(false);
+    m.def("slx_available", &slx::Available, "Whether this build compiles ShadingLanguageX (.mxsl) with mxslc.");
+    m.def("slx_compiler_version", &slx::CompilerVersion, "mxslc's version (empty without it).");
+    m.def("load_slx_material",
+          [](PyScene& s, std::filesystem::path const& path, std::string const& name,
+             std::vector<std::filesystem::path> const& includePaths, std::filesystem::path const& searchPath,
+             std::filesystem::path const& exportFile) {
+              return slx::LoadSlxMaterial(s.get(), path, {name, includePaths, searchPath, exportFile});
+          },
+          "scene"_a, "path"_a, "name"_a = std::string(), "include_paths"_a = std::vector<std::filesystem::path>(),
+          "search_path"_a = std::filesystem::path(), "export_mtlx"_a = std::filesystem::path(),
+          nb::call_guard<nb::gil_scoped_release>(), "One material of a ShadingLanguageX file, compiled to MaterialX.");
+    m.def("load_slx_source",
+          [](PyScene& s, std::string const& source, std::string const& name,
+             std::vector<std::filesystem::path> const& includePaths, std::filesystem::path const& searchPath,
+             std::filesystem::path const& exportFile) {
+              return slx::LoadSlxSource(s.get(), source, {name, includePaths, searchPath, exportFile});
+          },
+          "scene"_a, "source"_a, "name"_a = std::string(), "include_paths"_a = std::vector<std::filesystem::path>(),
+          "search_path"_a = std::filesystem::path(), "export_mtlx"_a = std::filesystem::path(),
+          nb::call_guard<nb::gil_scoped_release>(), "One material of ShadingLanguageX source text, compiled to MaterialX.");
     m.def("load_obj", [](PyScene& s, std::filesystem::path const& path) { return obj::Load(s.get(), path); },
           "scene"_a, "path"_a, nb::call_guard<nb::gil_scoped_release>(),
           "Adds an OBJ file: one mesh, one instance and its MTL materials.");

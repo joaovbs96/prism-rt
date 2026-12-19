@@ -325,7 +325,8 @@ def load_material_preview(scene: Scene, material, *, material_name: str | None =
     ``material`` bound to the ball's surface, and the asset's camera
     (``result.camera``; named ``preview_camera``). ``material``: a .mtlx
     path, MaterialX XML text, a ``MaterialX.Document`` or the path of a
-    Wavefront .mtl file (converted to MaterialX; ``export_mtlx``: a file the
+    Wavefront .mtl file or of a ShadingLanguageX .mxsl file (converted to
+    MaterialX; ``export_mtlx``: a file the
     converted document is also written to); ``material_name`` picks one of its materials (default: the first; see
     ``result.document_materials``). The material is named ``name`` (default:
     ``preview_material``). ``scene_file``: another preview stage with the
@@ -337,9 +338,13 @@ def load_material_preview(scene: Scene, material, *, material_name: str | None =
         from . import obj
         mtl = obj.load_material(scene, material, name=material_name, search_path=search_path, export_mtlx=export_mtlx)
         desc = mtl.desc
+    elif isinstance(material, (str, os.PathLike)) and os.fspath(material).lower().endswith(".mxsl"):
+        from . import slx
+        mtl = slx.load_material(scene, material, name=material_name, search_path=search_path, export_mtlx=export_mtlx)
+        desc = mtl.desc
     elif export_mtlx is not None:
         from .errors import InvalidArgumentError
-        raise InvalidArgumentError("only the material of a .mtl file can be exported to MaterialX")
+        raise InvalidArgumentError("only the material of a .mtl or .mxsl file can be exported to MaterialX")
     else:
         desc = _material_desc(material, material_name, search_path)
     material_label = name if name is not None else "preview_material"

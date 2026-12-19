@@ -14,7 +14,7 @@ Python bindings of the public C++ API (docs/python.md)::
     rgb = np.asarray(result.aovs["color"])   # (512, 512, 4) float32 RGBA, no copy
 
 Submodules: ``prismrt.usd`` (needs USD; imported on first use), ``prismrt.gltf``,
-``prismrt.obj``, ``prismrt.io``, ``prismrt.transforms``, ``prismrt.scene_dict``.
+``prismrt.obj``, ``prismrt.slx``, ``prismrt.io``, ``prismrt.transforms``, ``prismrt.scene_dict``.
 """
 
 from __future__ import annotations
@@ -109,7 +109,7 @@ from ._prism import (Backdrop, GltfCameraInfo, GltfLoadResult, MaterialOutputDes
                      MtlMaterial, ObjLoadResult)
 from ._api import Renderer, Scene, SceneParameters, Session, buffer, cache_info, clear_cache, devices, render, trim_cache  # noqa: E402
 from .transforms import Camera, identity, look_at, matrix_at, rotate, scale, translate  # noqa: E402
-from . import backdrop, gltf, io, obj, scene_dict, transforms  # noqa: E402,F401
+from . import backdrop, gltf, io, obj, scene_dict, slx, transforms  # noqa: E402,F401
 from .backdrop import add_backdrop, remove_backdrop, scene_bounds  # noqa: E402,F401
 
 

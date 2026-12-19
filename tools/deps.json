@@ -53,6 +53,13 @@
     "ispc_macos_sha256": "4A45B95D9CD590ACBDCD158D287F9398D4A1961461E9456BDA09181E7B34912E",
     "ispc_linux_sha256": "63E7D61037849FA1ED644F0398D21740EE9F880B9BF81F017C65EEBE1D42C02B"
   },
+  "mxslc": {
+    "_comment": "ShadingLanguageX's compiler library (mxslc++), optional: built from the tagged sources, unmodified, against the pinned MaterialX with tools/mxslc/CMakeLists.txt (tools/build_mxslc.ps1) and linked statically into the core (PRISM_ENABLE_SLX). It reads MaterialX libraries only from <root>/libraries/<version>/, so the build stages a copy of ours there.",
+    "version": "0.4.0",
+    "tag": "mxslcxx-0.4.0",
+    "commit": "234e46983c9059c50af9bcbc3aeb661ed73980d0",
+    "license": "Apache-2.0"
+  },
   "vk_oidn": {
     "_comment": "Vulkan denoiser (OIDN 2.5.1 weights): the prebuilt SDK package and the commit of its tag, for pack_weights.py (tools/ci/fetch_vk_oidn.ps1).",
     "version": "0.2.0",

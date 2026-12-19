@@ -232,6 +232,7 @@ scene.commit();
 | `prism::gltf::Load` | Geometry, materials, lights | `LoadResult::cameras` has the cameras; `FindCamera(cameras, "top")` picks one by name or index and `CameraForImage(camera, width, height)` gives it the image's aspect ratio, as `--camera` does. See [glTF](gltf.md) |
 | `prism::obj::Load` | Geometry, materials | See [OBJ](obj.md) |
 | `prism::obj::LoadMtlMaterial` | One MTL material | |
+| `prism::slx::LoadSlxMaterial`, `LoadSlxSource` | One ShadingLanguageX material, compiled to MaterialX (`prism/slx.h`; `Available()` tells whether the build has mxslc) | |
 
 - The loaders add to the scene. Call `commit()` after them.
 - With a numeric time, the USD loader reads motion over the shutters of the cameras. Set `LoadOptions::cameraShutters` to `false` to load one instant. For a moving camera, pass `MotionShutter(stage, options)` to `LoadCamera`.

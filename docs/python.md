@@ -235,7 +235,7 @@ See [In-memory textures](in_memory_textures.md).
 
 | Call | Adds |
 | --- | --- |
-| `add_material(diffuse=...)`, `add_material(mtlx_file=...)`, `add_material(mtlx_string=...)` | A material |
+| `add_material(diffuse=...)`, `add_material(mtlx_file=...)`, `add_material(mtlx_string=...)` | A material (a ShadingLanguageX file: `prismrt.slx.load_material(scene, "x.mxsl").desc`) |
 | `add_mesh(points, indices=..., counts=..., uvs=...)` | A mesh prototype: triangles, or polygons with `counts` (vertices per face) |
 | `add_spheres(centers, radii)` | A sphere prototype |
 | `add_instance(prototype, transform=..., materials=[...])` | A placement of a prototype |

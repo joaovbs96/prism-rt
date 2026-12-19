@@ -12123,6 +12123,193 @@
    ],
    "header": "prism/scene.h"
   },
+  "prism::slx::Available": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "bool",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/slx.h"
+  },
+  "prism::slx::CompilerVersion": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "std::string",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/slx.h"
+  },
+  "prism::slx::IsSlxFile": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "std::filesystem::path const&",
+       "name": "path",
+       "default": null
+      }
+     ],
+     "returns": "bool",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/slx.h"
+  },
+  "prism::slx::LoadSlxMaterial": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "Scene&",
+       "name": "scene",
+       "default": null
+      },
+      {
+       "type": "std::filesystem::path const&",
+       "name": "path",
+       "default": null
+      },
+      {
+       "type": "SlxMaterialOptions const&",
+       "name": "options",
+       "default": "{}"
+      }
+     ],
+     "returns": "SlxMaterial",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/slx.h"
+  },
+  "prism::slx::LoadSlxSource": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "Scene&",
+       "name": "scene",
+       "default": null
+      },
+      {
+       "type": "std::string const&",
+       "name": "source",
+       "default": null
+      },
+      {
+       "type": "SlxMaterialOptions const&",
+       "name": "options",
+       "default": "{}"
+      }
+     ],
+     "returns": "SlxMaterial",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/slx.h"
+  },
+  "prism::slx::SlxMaterial": {
+   "kind": "struct",
+   "bases": [],
+   "final": false,
+   "template": null,
+   "header": "prism/slx.h",
+   "aggregate": true,
+   "nested_types": []
+  },
+  "prism::slx::SlxMaterial::desc": {
+   "kind": "field",
+   "type": "MaterialDesc",
+   "default": null,
+   "index": 0,
+   "header": "prism/slx.h"
+  },
+  "prism::slx::SlxMaterial::document": {
+   "kind": "field",
+   "type": "std::string",
+   "default": null,
+   "index": 3,
+   "header": "prism/slx.h"
+  },
+  "prism::slx::SlxMaterial::name": {
+   "kind": "field",
+   "type": "std::string",
+   "default": null,
+   "index": 1,
+   "header": "prism/slx.h"
+  },
+  "prism::slx::SlxMaterial::names": {
+   "kind": "field",
+   "type": "std::vector<std::string>",
+   "default": null,
+   "index": 2,
+   "header": "prism/slx.h"
+  },
+  "prism::slx::SlxMaterialOptions": {
+   "kind": "struct",
+   "bases": [],
+   "final": false,
+   "template": null,
+   "header": "prism/slx.h",
+   "aggregate": true,
+   "nested_types": []
+  },
+  "prism::slx::SlxMaterialOptions::exportFile": {
+   "kind": "field",
+   "type": "std::filesystem::path",
+   "default": null,
+   "index": 3,
+   "header": "prism/slx.h"
+  },
+  "prism::slx::SlxMaterialOptions::includePaths": {
+   "kind": "field",
+   "type": "std::vector<std::filesystem::path>",
+   "default": null,
+   "index": 1,
+   "header": "prism/slx.h"
+  },
+  "prism::slx::SlxMaterialOptions::name": {
+   "kind": "field",
+   "type": "std::string",
+   "default": null,
+   "index": 0,
+   "header": "prism/slx.h"
+  },
+  "prism::slx::SlxMaterialOptions::searchPath": {
+   "kind": "field",
+   "type": "std::filesystem::path",
+   "default": null,
+   "index": 2,
+   "header": "prism/slx.h"
+  },
   "prism::usd::BackdropLoadOptions": {
    "kind": "struct",
    "bases": [],

@@ -1032,11 +1032,64 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx"
             --export-mtlx "${_prism_preview_out}/unused.mtlx" ${_prism_preview_quick})
     set_tests_properties(prism_material_preview_mtl_export_of_mtlx PROPERTIES ENVIRONMENT "${_prism_preview_env}"
-        PASS_REGULAR_EXPRESSION "only the material of a .mtl file can be exported")
+        PASS_REGULAR_EXPRESSION "only the material of a .mtl or .mxsl file can be exported")
     add_test(NAME prism_material_preview_mtl_export_name
         COMMAND PrismRT --material "${_prism_preview_out}/mtl/export.mtlx" --material-name checker ${_prism_preview_quick})
     set_tests_properties(prism_material_preview_mtl_export_name PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         FIXTURES_REQUIRED prism_material_preview_mtl PASS_REGULAR_EXPRESSION "Material: checker of .*export.mtlx")
+
+    # A material of a ShadingLanguageX file (docs/material_preview.md): compiled
+    # to MaterialX with mxslc, so the exported document renders the same image,
+    # and the document is the stored one (tests/hydra/fixtures/material_preview/
+    # checker.expected.mtlx, compared ignoring line endings).
+    set(_prism_preview_slx "${_prism_preview_fixtures}/checker.mxsl")
+    if(PRISM_ENABLE_SLX)
+        add_test(NAME prism_material_preview_slx_render
+            COMMAND PrismRT --material "${_prism_preview_slx}" --material-name checker
+                --export-mtlx "${_prism_preview_out}/slx/export.mtlx" --width 64 --height 64 --spp 16
+                ${_prism_preview_args} ${_prism_fixed_sampling} --device cpu --strict
+                --output "${_prism_preview_out}/slx.exr")
+        set_tests_properties(prism_material_preview_slx_render PROPERTIES
+            ENVIRONMENT "${_prism_preview_env}" FIXTURES_SETUP prism_material_preview_slx)
+        add_test(NAME prism_material_preview_slx_export_render
+            COMMAND PrismRT --material "${_prism_preview_out}/slx/export.mtlx" --material-name checker --width 64
+                --height 64 --spp 16 ${_prism_preview_args} ${_prism_fixed_sampling} --device cpu --strict
+                --output "${_prism_preview_out}/slx_export.exr")
+        set_tests_properties(prism_material_preview_slx_export_render PROPERTIES ENVIRONMENT "${_prism_preview_env}"
+            FIXTURES_REQUIRED prism_material_preview_slx FIXTURES_SETUP prism_material_preview_slx_export)
+        add_test(NAME prism_material_preview_slx_export
+            COMMAND prism_compare_images "${_prism_preview_out}/slx.exr" "${_prism_preview_out}/slx_export.exr" --exact)
+        set_tests_properties(prism_material_preview_slx_export PROPERTIES
+            FIXTURES_REQUIRED "prism_material_preview_slx;prism_material_preview_slx_export")
+        add_test(NAME prism_material_preview_slx_document
+            COMMAND "${CMAKE_COMMAND}" -DACTUAL=${_prism_preview_out}/slx/export.mtlx
+                -DEXPECTED=${_prism_preview_fixtures}/checker.expected.mtlx
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CompareTextFiles.cmake")
+        set_tests_properties(prism_material_preview_slx_document PROPERTIES
+            FIXTURES_REQUIRED prism_material_preview_slx)
+        add_test(NAME prism_material_preview_slx_first_material
+            COMMAND PrismRT --material "${_prism_preview_slx}" ${_prism_preview_quick})
+        set_tests_properties(prism_material_preview_slx_first_material PROPERTIES ENVIRONMENT "${_prism_preview_env}"
+            PASS_REGULAR_EXPRESSION "Material: checker of .*checker.mxsl \\(the first of 2: checker plain")
+        add_test(NAME prism_material_preview_slx_unknown_name
+            COMMAND PrismRT --material "${_prism_preview_slx}" --material-name green ${_prism_preview_quick})
+        set_tests_properties(prism_material_preview_slx_unknown_name PROPERTIES ENVIRONMENT "${_prism_preview_env}"
+            PASS_REGULAR_EXPRESSION "has no material 'green' \\(its materials: checker, plain\\)")
+        add_test(NAME prism_material_preview_slx_missing_file
+            COMMAND PrismRT --material "${_prism_preview_fixtures}/missing.mxsl" ${_prism_preview_quick})
+        set_tests_properties(prism_material_preview_slx_missing_file PROPERTIES ENVIRONMENT "${_prism_preview_env}"
+            PASS_REGULAR_EXPRESSION "PrismRT: ShadingLanguageX file '.*missing.mxsl' does not exist")
+        add_test(NAME prism_material_preview_slx_library_missing
+            COMMAND PrismRT --material "${_prism_preview_slx}" ${_prism_preview_quick})
+        set_tests_properties(prism_material_preview_slx_library_missing PROPERTIES
+            ENVIRONMENT "${_prism_preview_env};PRISM_SLX_PATH=${_prism_preview_out}/no_such_slx_root"
+            PASS_REGULAR_EXPRESSION "the MaterialX libraries staged for ShadingLanguageX are missing")
+    else()
+        add_test(NAME prism_material_preview_slx_not_built
+            COMMAND PrismRT --material "${_prism_preview_slx}" ${_prism_preview_quick})
+        set_tests_properties(prism_material_preview_slx_not_built PROPERTIES ENVIRONMENT "${_prism_preview_env}"
+            PASS_REGULAR_EXPRESSION "no ShadingLanguageX support")
+    endif()
 
     # The studio backdrop (--backdrop, prism:geometry:backdrop; docs/backdrop.md).
     # A Z-up stage with a mesh, an instanced mesh, a sphere and lights of its
