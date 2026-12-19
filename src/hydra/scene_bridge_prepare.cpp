@@ -227,6 +227,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                 static_cast<unsigned int>(SceneDirtyKind::Placement), {}});
             _impl->lastRebuildReason = "render tags changed";
         }
+        ++_impl->prepareCalls;
         _impl->camera = camera;
         if (cameraChanged) {
             ++_impl->cameraRevision;
@@ -434,9 +435,15 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             // Material values alone (the build compiled no material) over
             // the snapshot whose image is displayed (its accumulation began
             // refining): the accumulation of this snapshot needs no preview.
-            _impl->materialValueGeneration = _impl->buildMaterialOnly && _impl->materialService &&
-                _impl->materialService->GetStats().compilations == 0 && _impl->refinedCameraKnown &&
-                _impl->refinedGeneration == replacedGeneration ? completed.generation : 0;
+            // Material values edited faster than the refinement delay (a
+            // slider drag) preview instead, as camera moves do.
+            const bool materialValues = _impl->buildMaterialOnly && _impl->materialService &&
+                _impl->materialService->GetStats().compilations == 0;
+            _impl->materialValueGeneration = materialValues && !_impl->rapidMaterialEdits &&
+                _impl->refinedCameraKnown && _impl->refinedGeneration == replacedGeneration
+                ? completed.generation : 0;
+            _impl->rapidMaterialGeneration =
+                materialValues && _impl->rapidMaterialEdits ? completed.generation : 0;
             _impl->conversionFailure.clear();
             _impl->PublishErrorLocked();
         } else if (!completed.error.empty()) {

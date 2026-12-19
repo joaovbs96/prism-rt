@@ -190,6 +190,15 @@ void SceneBridge::MarkSceneDirtyBatch(std::vector<SceneDirtyNotice> const &notic
         case SceneDirtyKind::Material:
             ++_impl->materialInvalidations;
             _impl->lastMaterialEdit = std::chrono::steady_clock::now();
+            if (!_impl->hostMaterialEditKnown || _impl->hostMaterialEditPrepare != _impl->prepareCalls) {
+                // A new edit: the notices of one Prepare interval are one.
+                _impl->rapidMaterialEdits = _impl->hostMaterialEditKnown &&
+                    _impl->lastMaterialEdit - _impl->lastHostMaterialEdit <
+                        std::chrono::milliseconds(_impl->settings.refinementDelayMs);
+                _impl->lastHostMaterialEdit = _impl->lastMaterialEdit;
+                _impl->hostMaterialEditPrepare = _impl->prepareCalls;
+                _impl->hostMaterialEditKnown = true;
+            }
             break;
         case SceneDirtyKind::Environment: ++_impl->environmentInvalidations; break;
         default: ++_impl->conservativeRebuilds; break;

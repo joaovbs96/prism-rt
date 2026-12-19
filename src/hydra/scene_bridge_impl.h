@@ -433,6 +433,20 @@ public:
     // values only (no material compiled): its accumulation skips the preview,
     // since the image on display differs from it in material values alone.
     uint64_t materialValueGeneration = 0;
+    // The host's Prepare calls: the notices that arrive between two of them
+    // are one edit.
+    uint64_t prepareCalls = 0;
+    // The host's material edits (one per Prepare): when the last arrived, in
+    // which Prepare, and whether it followed the one before it within the
+    // refinement delay (a slider drag). Such edits preview and wait for the
+    // refinement delay as camera moves do, rather than skip the preview.
+    std::chrono::steady_clock::time_point lastHostMaterialEdit{};
+    uint64_t hostMaterialEditPrepare = 0;
+    bool hostMaterialEditKnown = false;
+    bool rapidMaterialEdits = false;
+    // The generation of the displayed snapshot when it was published during
+    // such edits (material values only, camera unchanged).
+    uint64_t rapidMaterialGeneration = 0;
     std::deque<DirtyRecord> dirtyJournal;
     std::vector<StructuralChange> dirtyStructuralChanges;
     CanonicalPrimIds canonicalPrimIds;

@@ -316,7 +316,11 @@ void SceneBridge::Render()
             std::lock_guard lock(impl.mutex);
             // Lighting held back during camera motion was published after
             // the camera came to rest: the quiet interval started then.
-            if (impl.refinedCameraKnown && impl.refinedCameraRevision == cameraRevision) return 0;
+            // Material values edited faster than the delay (a slider drag)
+            // wait for it as camera moves do.
+            if (impl.refinedCameraKnown && impl.refinedCameraRevision == cameraRevision &&
+                !(impl.rapidMaterialGeneration != 0 && impl.rapidMaterialGeneration == generation))
+                return 0;
             if (impl.refineFromCameraChange) start = std::min(start, impl.lastCameraChange);
             return impl.settings.refinementDelayMs;
         }
@@ -364,8 +368,20 @@ void SceneBridge::Render()
         }
         void Publish(size_t output, Frame const &frame) override { buffers[output]->Publish(Published(frame)); }
         void SetConverged(size_t output, bool converged) override { buffers[output]->SetConverged(converged); }
+        // The id outputs a task controller binds next to the displayed one
+        // for picking and selection: their previews are magnified only when
+        // something reads them (a pick, a selection highlight, a host that
+        // displays them). Every other output publishes its preview at once.
+        bool DeferPreview(size_t output) const
+        {
+            const AovKind kind = _AovKind(bindings[output].aovName);
+            return kind == AovKind::PrimId || kind == AovKind::InstanceId || kind == AovKind::ElementId;
+        }
+        // The bytes a preview publishes at the view's size (none for a
+        // deferred one).
         uint64_t PublishedBytes(size_t output) const override
         {
+            if (DeferPreview(output)) return 0;
             return static_cast<uint64_t>(width) * height * HdDataSizeOfFormat(buffers[output]->GetFormat());
         }
         void PublishPreviewFloat(size_t output, unsigned previewWidth, unsigned previewHeight,
@@ -373,12 +389,13 @@ void SceneBridge::Render()
                                  bool smooth) override
         {
             buffers[output]->PublishPreviewFloat(previewWidth, previewHeight, values, components,
-                                                 Published(frame), smooth);
+                                                 Published(frame), smooth, DeferPreview(output));
         }
         void PublishPreviewInt(size_t output, unsigned previewWidth, unsigned previewHeight,
                                std::vector<int> const &values, size_t components, Frame const &frame) override
         {
-            buffers[output]->PublishPreviewInt(previewWidth, previewHeight, values, components, Published(frame));
+            buffers[output]->PublishPreviewInt(previewWidth, previewHeight, values, components, Published(frame),
+                                               DeferPreview(output));
         }
         void PublishDenoised(size_t output, std::vector<float> const &rgba, unsigned width, unsigned height,
                              Frame const &frame) override

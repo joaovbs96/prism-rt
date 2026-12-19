@@ -83,11 +83,15 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
         set_tests_properties(prism_hydra_cutout_medium_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_cutout_medium)
     endif()
-    # The approximate preview under a constant dome, inside a sphere that fills
-    # the frame, against the path-traced render of the same run: a rough metal
-    # (the glossy dome term: one fixed BSDF sample, the dome along it) and a
-    # diffuse one (the dome directions).
-    foreach(_case "glossy|0.05|0.04" "diffuse|0.1|0.08")
+    # The approximate preview (a short path trace, filtered) under a constant
+    # dome against the path-traced render of the same run: a rough metal
+    # sphere, a diffuse one, and a coloured diffuse one on a black ground
+    # (shadows from below); the RMSE allows the filter's residual noise. The
+    # preview is traced at the view's size (no upsample: tested on its own).
+    # The rough metal's first filtered frame keeps a low-frequency residual
+    # where the normal guide stops the filter across the sphere's quickly
+    # turning normals, hence its looser RMSE; its mean must stay within 2%.
+    foreach(_case "glossy|0.06|0.02" "diffuse|0.1|0.08" "occluded|0.15|0.08")
         string(REPLACE "|" ";" _case "${_case}")
         list(GET _case 0 _name)
         list(GET _case 1 _rmse)
@@ -99,7 +103,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
         add_test(NAME prism_hydra_approximate_${_name}_dome_render
             COMMAND prism_hydra_render "${_fixture}"
                 "/World/Camera" "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome.exr" 64 64 512
-                --enable-interactive true --progressive-textures --preview-sequence 1
+                --enable-interactive true --progressive-textures --preview-sequence 1 --preview-min-scale 1
                 --preview-capture "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome_preview.exr"
                 ${_prism_fixed_sampling})
         add_test(NAME prism_hydra_approximate_${_name}_dome_test
@@ -664,6 +668,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/stale_buffers_test.cpp
         tests/hydra/host_stats_test.cpp
         tests/hydra/preview_mode_test.cpp
+        tests/hydra/preview_publication_test.cpp
+        tests/hydra/edit_previews_test.cpp
         tests/hydra/type_change_test.cpp
         tests/hydra/accumulation_integration_test.cpp
         tests/hydra/adaptive_publication_integration_test.cpp
@@ -808,6 +814,19 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         set_tests_properties(prism_hydra_preview_mode_vulkan PROPERTIES TIMEOUT 900
             ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu)
     endif()
+    # What previews publish: the id outputs are magnified when read, any
+    # output a host reads holds each preview, a repeated preview keeps its
+    # pixels, and every output matches a render without a preview once
+    # converged.
+    add_test(NAME prism_hydra_preview_publication_cpu
+        COMMAND prism_hydra_scene_bridge_test preview-publication)
+    set_tests_properties(prism_hydra_preview_publication_cpu PROPERTIES TIMEOUT 300
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    # Which edits preview: single and rapid material value edits, dome edits.
+    add_test(NAME prism_hydra_edit_previews_cpu
+        COMMAND prism_hydra_scene_bridge_test edit-previews)
+    set_tests_properties(prism_hydra_edit_previews_cpu PROPERTIES TIMEOUT 300
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
     # The edit racing the spare-bank job (both orderings) alone, on the CPU.
     add_test(NAME prism_hydra_spare_bank_edit
         COMMAND prism_hydra_scene_bridge_test spare-bank-edit cpu)
