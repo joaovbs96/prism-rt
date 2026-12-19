@@ -252,7 +252,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             if(_name STREQUAL "motion")
                 set(_args ARGS --time 1)
             endif()
-            prism_add_parity_fixture(NAME hydra_gpu_${_name}_${_device} SCENE tests/hydra/fixtures/${_scene}.usda
+            set(_dome)
+            if(_name STREQUAL "emitters" OR _name STREQUAL "textures")
+                set(_dome NO_DOME)
+            endif()
+            prism_add_parity_fixture(NAME hydra_gpu_${_name}_${_device} SCENE tests/hydra/fixtures/${_scene}.usda ${_dome}
                 ${_size} SPP 64 TOLERANCE ${_tolerance} MEAN_TOLERANCE ${_mean_tolerance}
                 CLI_DEVICE ${_device} HYDRA_DEVICE ${_device} ${_args})
         endforeach()

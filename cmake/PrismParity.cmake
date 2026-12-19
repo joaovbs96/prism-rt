@@ -63,7 +63,9 @@ set(_prism_lit_parity_fixtures
     subdivision_invalid_topology subdivision_option texcoord_sets texcoord_sets_reference
     texture_filtering texture_filtering_primvar triplanar_colorspace untagged_colors_acescg
     untagged_colors_lin_rec709 untagged_colors_working_acescg untagged_tags_lin_rec709
-    untagged_tags_working)
+    untagged_tags_working hydra_gpu_aovs hydra_gpu_dome_sun hydra_gpu_glass hydra_gpu_instances
+    hydra_gpu_motion hydra_gpu_sss untagged_colors untagged_tags backdrop culling_instances
+    culling_instances_hardware double_sided_hardware_culling dome_orientation)
 function(prism_add_parity_fixture)
     cmake_parse_arguments(P "ADAPTIVE;NO_DOME" "NAME;SCENE;CAMERA;WIDTH;HEIGHT;SPP;TOLERANCE;MEAN_TOLERANCE;CLI_DEVICE;HYDRA_DEVICE"
         "ARGS;CLI_ARGS;HYDRA_ARGS;ENV;PRODUCTS;LAYERS;EXACT_LAYERS;RELABEL_LAYERS" ${ARGN})
@@ -84,7 +86,9 @@ function(prism_add_parity_fixture)
     # prism_hydra_render lights it anyway, and the command line's does not, so
     # both front ends render without one. Scenes with lights of their own
     # (_prism_lit_parity_fixtures) get the same.
-    if(P_NO_DOME OR P_NAME IN_LIST _prism_lit_parity_fixtures)
+    # The GPU variants carry a device suffix and match their base name.
+    string(REGEX REPLACE "_(vulkan|metal)$" "" _lit_name "${P_NAME}")
+    if(P_NO_DOME OR _lit_name IN_LIST _prism_lit_parity_fixtures)
         list(APPEND P_ARGS --default-dome false)
     endif()
     set(_scene "${P_SCENE}")

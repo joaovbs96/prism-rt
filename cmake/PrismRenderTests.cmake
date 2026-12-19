@@ -361,7 +361,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
         string(SUBSTRING "${_case}" ${_colon} -1 _config)
         add_test(NAME prism_hydra_color_fallback_${_name}_render
             COMMAND prism_hydra_render "${_prism_macbeth}" /World/Camera
-                "${_prism_color}/macbeth_fallback_${_name}.png" ${_prism_macbeth_args} --host-srgb)
+                "${_prism_color}/macbeth_fallback_${_name}.png" ${_prism_macbeth_args} --host-srgb --default-dome false)
         set_tests_properties(prism_hydra_color_fallback_${_name}_render PROPERTIES
             ENVIRONMENT "${_prism_color_env};OCIO=${_config}"
             PASS_REGULAR_EXPRESSION "using the built-in OpenColorIO config"
@@ -913,7 +913,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         # Both loaders on the GPU device: the CLI's image mode against the
         # delegate's progressive passes (each a sample index at its instant).
         foreach(_motion transform emitter)
-            prism_add_parity_fixture(NAME motion_${_motion}_${_device} SCENE tests/hydra/fixtures/motion_${_motion}.usda
+            set(_dome)
+            if(_motion STREQUAL "emitter")
+                set(_dome NO_DOME)
+            endif()
+            prism_add_parity_fixture(NAME motion_${_motion}_${_device} SCENE tests/hydra/fixtures/motion_${_motion}.usda ${_dome}
                 SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.01 ARGS --time 1 CLI_DEVICE ${_device} ENV PRISM_DEVICE=${_device})
         endforeach()
     endforeach()
