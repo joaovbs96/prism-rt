@@ -933,22 +933,44 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     const std::vector<GpuInstance> tracedInstances = gpu::TracedInstances(d.instances, instanceSplit);
     struct SlotData {
         int slot;
+        const char* name;
         const void* data;
         size_t bytes;
     };
-    auto of = [](int slot, auto const& v) { return SlotData{slot, v.data(), v.size() * sizeof(v[0])}; };
+    auto of = [](int slot, const char* name, auto const& v) {
+        return SlotData{slot, name, v.data(), v.size() * sizeof(v[0])};
+    };
     static const GpuSceneData::EnvironmentTables noTables;
     auto const& tables = d.environmentTables ? *d.environmentTables : noTables;
     const SlotData slots[] = {
-        of(kSlotPositions, d.positions), of(kSlotNormals, d.normals), of(kSlotTexcoords, d.texcoords),
-        of(kSlotTangents, d.tangents), of(kSlotIndices, d.indices), of(kSlotPrototypes, d.prototypes),
-        of(kSlotInstances, tracedInstances), of(kSlotPrimitiveMaterials, d.primitiveMaterials),
-        of(kSlotMaterials, d.materials), of(kSlotLegacyTextures, d.legacyTextures), of(kSlotSpheres, d.spheres),
-        of(kSlotEnvironment, d.environments), of(kSlotLights, d.lights), of(kSlotLightAlias, d.lightAlias),
-        of(kSlotPrimvarValues, d.primvarValues), of(kSlotPrimvarDirectory, d.primvars),
-        of(kSlotEnvTexelPdf, tables.texelPdf), of(kSlotEnvRowStart, tables.rowStart),
-        of(kSlotEnvColumnStart, tables.columnStart), of(kSlotMdlTextures, d.mdlTextures), of(kSlotMdlTiles, d.mdlTiles),
-        of(kSlotBsdfData, d.bsdfData)};
+        of(kSlotPositions, "vertex positions", d.positions), of(kSlotNormals, "vertex normals", d.normals),
+        of(kSlotTexcoords, "texture coordinates", d.texcoords), of(kSlotTangents, "tangents", d.tangents),
+        of(kSlotIndices, "triangle indices", d.indices), of(kSlotPrototypes, "prototypes", d.prototypes),
+        of(kSlotInstances, "instances", tracedInstances),
+        of(kSlotPrimitiveMaterials, "per-primitive materials", d.primitiveMaterials),
+        of(kSlotMaterials, "materials", d.materials), of(kSlotLegacyTextures, "texture records", d.legacyTextures),
+        of(kSlotSpheres, "spheres", d.spheres), of(kSlotEnvironment, "environments", d.environments),
+        of(kSlotLights, "lights", d.lights), of(kSlotLightAlias, "light tables", d.lightAlias),
+        of(kSlotPrimvarValues, "primvar values", d.primvarValues),
+        of(kSlotPrimvarDirectory, "primvar directory", d.primvars),
+        of(kSlotEnvTexelPdf, "environment tables", tables.texelPdf),
+        of(kSlotEnvRowStart, "environment tables", tables.rowStart),
+        of(kSlotEnvColumnStart, "environment tables", tables.columnStart),
+        of(kSlotMdlTextures, "MDL texture records", d.mdlTextures), of(kSlotMdlTiles, "MDL texture tiles", d.mdlTiles),
+        of(kSlotBsdfData, "MDL BSDF data", d.bsdfData)};
+    // Every slot is bound whole: one over the device's range is an error, not
+    // a binding the kernel would read past.
+    for (SlotData const& s : slots) {
+        // Padded to 16 bytes (createBuffer); the positions end with the split
+        // parts' inactive vertex.
+        const uint64_t bytes = (uint64_t(s.bytes) + (s.slot == kSlotPositions ? 12 : 0) + 15) / 16 * 16;
+        const std::string tooLarge =
+            gpu::SceneBufferLimitError(s.name, bytes, deviceProperties.limits.maxStorageBufferRange);
+        if (!tooLarge.empty()) {
+            if (error) *error = tooLarge;
+            return fail();
+        }
+    }
     // The acceleration structures are counted at what their build allocates
     // (storage, scratch, instances).
     uint64_t sceneBytes = 0;

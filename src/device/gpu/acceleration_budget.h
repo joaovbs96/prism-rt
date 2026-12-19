@@ -1,10 +1,10 @@
 #pragma once
 
-// Memory checks of the Vulkan acceleration structure build: the
-// device-local memory a build allocates against what the heap has free, and
-// the grouping of bottom-level builds into submissions that share one capped
-// scratch buffer. Pure arithmetic, so the checks can be tested without a
-// device.
+// Checks of the Vulkan acceleration structure build: the device-local memory
+// a build allocates against what the heap has free, the grouping of
+// bottom-level builds into submissions that share one capped scratch buffer,
+// and the device limits a scene must fit. Pure arithmetic, so the checks can
+// be tested without a device.
 
 #include <algorithm>
 #include <cstdint>
@@ -120,4 +120,37 @@ inline uint64_t SharedScratch(std::vector<BuildChunk> const& chunks, uint64_t to
     return size;
 }
 
+// The instance custom index holds a top-level entry's index in 24 bits.
+constexpr uint64_t kMaxIndexedEntries = 1ull << 24;
+
+// Empty when a top level of `entries` fits the device's maxInstanceCount (0:
+// none known) and the 24-bit instance index, else the error.
+inline std::string TopLevelLimitError(uint64_t entries, uint64_t maxInstanceCount)
+{
+    const bool device = maxInstanceCount && maxInstanceCount < kMaxIndexedEntries;
+    const uint64_t limit = device ? maxInstanceCount : kMaxIndexedEntries;
+    if (entries <= limit) return {};
+    return std::format("the scene has {} top-level instances (instances and their split parts) and the Vulkan "
+                       "device takes at most {} ({}); render with --device cpu",
+                       entries, limit, device ? "maxInstanceCount" : "a 24-bit instance index");
+}
+
+// Empty when a bottom level of `primitives` fits the device's
+// maxPrimitiveCount (0: none known), else the error.
+inline std::string BottomLevelLimitError(uint64_t primitives, uint64_t maxPrimitiveCount)
+{
+    if (!maxPrimitiveCount || primitives <= maxPrimitiveCount) return {};
+    return std::format("a mesh of {} primitives exceeds the {} that one Vulkan acceleration structure takes "
+                       "(maxPrimitiveCount); split the mesh or render with --device cpu",
+                       primitives, maxPrimitiveCount);
+}
+
+// Empty when a scene buffer of `bytes`, bound whole, fits the device's
+// maxStorageBufferRange (0: none known), else the error naming the buffer.
+inline std::string SceneBufferLimitError(const char* name, uint64_t bytes, uint64_t maxRange)
+{
+    if (!maxRange || bytes <= maxRange) return {};
+    return std::format("the scene's {} take {} bytes and the Vulkan device binds at most {} bytes per buffer "
+                       "(maxStorageBufferRange); render with --device cpu", name, bytes, maxRange);
+}
 } // namespace prism::device::gpu

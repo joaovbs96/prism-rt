@@ -131,6 +131,25 @@ int main()
         check(chunks.size() == 3 && covers(chunks, 3), "a zero cap gives one chunk per build");
     }
 
+    // Device limits.
+    check(TopLevelLimitError(kMaxIndexedEntries, 0).empty(), "2^24 entries fit the 24-bit index");
+    const std::string index = TopLevelLimitError(kMaxIndexedEntries + 1, 0);
+    check(contains(index, "16777217") && contains(index, "24-bit"), "one entry more does not: " + index);
+    check(TopLevelLimitError(1000, 1000).empty(), "entries up to maxInstanceCount fit");
+    const std::string instances = TopLevelLimitError(1001, 1000);
+    check(contains(instances, "maxInstanceCount") && contains(instances, "--device cpu"),
+          "entries over maxInstanceCount: " + instances);
+    check(contains(TopLevelLimitError(kMaxIndexedEntries + 1, 1ull << 32), "24-bit"),
+          "a device limit above 2^24 leaves the index limit");
+    check(BottomLevelLimitError(500, 500).empty() && BottomLevelLimitError(501, 0).empty(),
+          "primitives within maxPrimitiveCount, or no limit known");
+    check(contains(BottomLevelLimitError(501, 500), "maxPrimitiveCount"), "primitives over maxPrimitiveCount");
+    check(SceneBufferLimitError("vertex positions", 4294967295ull, 4294967295ull).empty(), "a slot at the range fits");
+    const std::string slot = SceneBufferLimitError("vertex positions", 4294967296ull, 4294967295ull);
+    check(contains(slot, "vertex positions") && contains(slot, "4294967296") && contains(slot, "maxStorageBufferRange"),
+          "a slot over the range: " + slot);
+    check(SceneBufferLimitError("x", 1ull << 40, 0).empty(), "no range known");
+
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

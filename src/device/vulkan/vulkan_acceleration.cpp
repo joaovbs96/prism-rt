@@ -170,20 +170,29 @@ gpu::AccelerationMemory VulkanDevice::Impl::accelerationMemory(GpuSceneData cons
         scratch.push_back(AlignUp(build.sizes.buildScratchSize, alignment));
         primitives.push_back(build.range.primitiveCount);
     };
+    // A structure over the device's primitive limit is not counted: the build
+    // fails with the error instead.
+    auto fits = [&](uint32_t primitives) {
+        return gpu::BottomLevelLimitError(primitives, accelerationProperties.maxPrimitiveCount).empty();
+    };
     if (!keepBottomLevel) {
         // The structures of prototypes of the same key are kept.
         std::unordered_set<gpu::PrototypeKey, gpu::PrototypeKeyHash> kept;
         for (size_t i = 0; d.keyed && i < bottomLevel.size() && i < bottomKeys.size(); ++i)
             if (!bottomRefits[i] && bottomLevel[i].handle) kept.insert(bottomKeys[i]);
         for (size_t p = 0; p < d.prototypes.size(); ++p) {
-            if (d.prototypes[p].info.w == 0 || (d.keyed && kept.contains(d.prototypeKeys[p]))) continue;
+            const uint32_t primitives = d.prototypes[p].info.w;
+            if (primitives == 0 || !fits(primitives) || (d.keyed && kept.contains(d.prototypeKeys[p]))) continue;
             add(prototypeBuild(d, p, false, 0));
         }
     }
     if (!(keepBottomLevel && builtParts == instanceSplit.parts)) {
         const uint32_t inactive = uint32_t(d.positions.size() / 3);
-        for (auto const& part : instanceSplit.parts) add(partBuild(d, part, inactive, 0));
+        for (auto const& part : instanceSplit.parts)
+            if (fits(d.prototypes[part.prototype].info.w)) add(partBuild(d, part, inactive, 0));
     }
+    if (!gpu::TopLevelLimitError(instanceSplit.entries.size(), accelerationProperties.maxInstanceCount).empty())
+        return memory;
     const uint32_t entries = uint32_t(instanceSplit.entries.size());
     const StructureBuild top = topBuild(entries, false, 0);
     memory.storage += top.sizes.accelerationStructureSize;
@@ -315,6 +324,9 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
                 continue;
             }
         }
+        // Past the device's primitive limit a build reads out of bounds.
+        const std::string tooLarge = gpu::BottomLevelLimitError(proto.info.w, accelerationProperties.maxPrimitiveCount);
+        if (!tooLarge.empty()) return failed(tooLarge.c_str());
         VkDeviceAddress boxAddress = boxBuffer.address + boxOffsets[p] * sizeof(VkAabbPositionsKHR);
         if (auto kept = motion.boxOffsets.find(uint32_t(p)); kept != motion.boxOffsets.end())
             boxAddress = motion.boxes.address + kept->second * sizeof(VkAabbPositionsKHR);
@@ -365,6 +377,9 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
             std::memcpy(partIndexBuffer.mapped, partIndices.data(), partIndices.size() * sizeof(uint32_t));
         }
         for (size_t i = 0; i < opacitySplit.parts.size(); ++i) {
+            const std::string tooLarge = gpu::BottomLevelLimitError(
+                d.prototypes[opacitySplit.parts[i].prototype].info.w, accelerationProperties.maxPrimitiveCount);
+            if (!tooLarge.empty()) return failed(tooLarge.c_str());
             targets.push_back({true, uint32_t(partLevel.size())});
             partLevel.push_back({}); // allocated below
             builds.push_back(partBuild(d, opacitySplit.parts[i], inactive,
@@ -375,6 +390,11 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
 
     // Top level: one instance per placement, in instance-table order, then
     // the other parts of split instances.
+    // The device's instance limit, before the top level's sizes are asked
+    // for (as the primitive limit is before each bottom level's).
+    const std::string overLimit =
+        gpu::TopLevelLimitError(instanceSplit.entries.size(), accelerationProperties.maxInstanceCount);
+    if (!overLimit.empty()) return failed(overLimit.c_str());
     const uint32_t entries = uint32_t(instanceSplit.entries.size());
     StructureBuild top = topBuild(entries, motionMode, 0);
     uint64_t freeBytes = 0, heapBudget = 0;
