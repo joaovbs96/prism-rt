@@ -9,6 +9,8 @@
 //   placements of equal materials share the scene's triangle table.
 // CPU only, no device.
 #include "device/gpu/gpu_scene.h"
+#include "device/gpu/instance_split.h"
+#include "material/program/gpu_program_code.h"
 #include "scene/scene_manager.h"
 #include "scene/scene_internal.h"
 #include "../scene_api_test_util.h"
@@ -199,6 +201,47 @@ int main()
                 check((tableOf[ids[0]] != tableOf[ids[4]]) == culling,
                       "a single-sided placement has its own table only with culling" + mode);
             }
+        }
+
+        // ApplyMdlShaderCode's opaque instances (scanned once per table):
+        // each instance's flag is that of its own table, with a cutout in
+        // some tables and not in others.
+        {
+            scene.honorDoubleSided = false;
+            prism::MaterialDesc cutout;
+            cutout.kind = prism::MaterialDesc::Kind::Diffuse;
+            cutout.opacity = 0.5f;
+            const prism::MaterialId cutoutId = api.addMaterial(cutout);
+            std::vector<prism::InstanceId> cutouts;
+            for (int i = 0; i < 3; ++i) {
+                prism::InstanceDesc instance;
+                instance.prototype = box;
+                instance.transform = prism::Constant(Translation(20.0 + 1.5 * double(i)));
+                instance.materials = {colors[0], cutoutId, colors[2]};
+                cutouts.push_back(api.addInstance(instance));
+            }
+            api.commit();
+            SceneManager& edited = prism::detail::SceneAccess::committed(api);
+            GpuSceneData data = BuildGpuScene(edited, false);
+            prism::material::MdlShaderCode code;
+            code.success = true;
+            ApplyMdlShaderCode(data, code);
+            size_t opaque = 0, notOpaque = 0;
+            for (GpuInstance const& instance : data.instances) {
+                const uint32_t primitives = data.prototypes[instance.info.x].info.w;
+                bool expected = true;
+                for (uint32_t p = 0; p < primitives && expected; ++p)
+                    expected = AlwaysBlocksShadows(
+                        data.materials[data.primitiveMaterials[instance.info.z + p] & kPrimitiveMaterialMask]);
+                const bool flagged = (instance.info.y & kInstanceOpaque) != 0u;
+                check(flagged == expected, "placement " + std::to_string(instance.info.w) +
+                                               ": the opaque flag of its own table");
+                (flagged ? opaque : notOpaque) += 1;
+            }
+            check(opaque == bindings.size() && notOpaque == cutouts.size(),
+                  "the cutout's instances alone are not opaque (" + std::to_string(opaque) + " opaque, " +
+                      std::to_string(notOpaque) + " not)");
+            check(data.hasCutouts, "the scene has cutouts");
         }
     } catch (std::exception const& error) {
         std::cerr << "error: " << error.what() << '\n';
