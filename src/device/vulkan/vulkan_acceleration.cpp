@@ -331,6 +331,10 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
         builds.push_back(build);
         ++builtStructures;
     }
+    // Structures of prototypes the scene no longer has (or whose geometry
+    // changed) go before the new ones are allocated: the peak is then the
+    // new scene's structures, not both scenes'.
+    for (auto& structure : previousLevel) destroyStructure(structure);
 
     // The parts of split instances (gpu/instance_split.h): every triangle of
     // the prototype in place, the other parts' on the inactive vertex after
@@ -421,9 +425,6 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
         addressInfo.accelerationStructure = structure.handle;
         structure.address = getStructureAddress(device, &addressInfo);
     }
-    // Structures of prototypes the scene no longer has.
-    for (auto& structure : previousLevel) destroyStructure(structure);
-
     std::vector<VkAccelerationStructureInstanceKHR> instances(entries);
     for (size_t i = 0; i < instances.size(); ++i) {
         gpu::InstanceSplit::Entry const& entry = instanceSplit.entries[i];
