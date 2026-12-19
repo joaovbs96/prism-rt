@@ -5,7 +5,7 @@ The options that PrismRT's scripts use to build each dependency, and which ones 
 - **Required** (R): without the option, the build fails, the result is wrong, or one process loads two copies of a library.
 - **Optional** (O): a choice for size, speed or build time.
 
-The sources are not patched. [`tools/deps.json`](../tools/deps.json) lists the versions and checksums.
+The sources are not patched. [`external/prismrt-deps/pins.json`](../external/prismrt-deps/pins.json) lists the versions and checksums of the libraries, [`tools/deps.json`](../tools/deps.json) PrismRT's own pins; see [Updating the dependency bundle](dependency_bundle.md).
 
 ## All dependencies
 

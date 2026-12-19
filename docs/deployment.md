@@ -114,14 +114,7 @@ Add `--usdview` to the command above. The container also builds Python, OpenUSD 
 
 ### How to upgrade a dependency
 
-1. Change the version and tag in `tools/deps.json`. For an image library, also change its `sha512`.
-2. Run `python tools/check_deps.py` and correct the documentation lines that it lists.
-3. Build the dependency again, into a new folder. After a new OpenColorIO, also build OpenUSD (`tools/build_deps_local.ps1 -UsdOnly` on Windows, `tools/ci/build_usd_stack_linux.sh` or `tools/ci/build_usd_stack_macos.sh`).
-4. Change `cmake/PrismLocalDependencies.cmake` and `prism_local_env.ps1` to the new folders.
-5. Configure, build and run all the tests.
-6. After a MaterialX or MDL SDK update, look at the `prism_repair_probe_*` tests. A failure means that a [repair](materialx_compatibility_details.md#regression-checks) is perhaps no longer needed. Set `materialx.library_digest` in `tools/deps.json` to the value that `prism_repair_probe_library_pin` prints.
-
-To build the CI caches again without a version change, raise `stack_revision` in `tools/deps.json`.
+The library versions are pinned by the `external/prismrt-deps` submodule; see [Updating the dependency bundle](dependency_bundle.md). PrismRT's own pins (minimum versions, nanobind, the Vulkan SDK, scene plugins) are in `tools/deps.json`; run `python tools/check_deps.py` after changing either.
 
 ### Local dependency stack
 

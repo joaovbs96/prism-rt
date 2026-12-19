@@ -1,0 +1,55 @@
+name: Dependency stack
+
+# Configures and builds PrismRT on the prefix the submodule pins, per platform, to test a stack
+# before the main jobs use it. With run-id the candidate of a deps repository CI run is used (the
+# submodule must be at that run's commit).
+
+on:
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: "Deps repository CI run to take the candidate from (empty: the published release)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            runs-on: windows-2022
+            preset: bundle-windows
+          - name: linux
+            runs-on: ubuntu-24.04
+            preset: bundle-linux
+          - name: macos
+            runs-on: macos-26
+            preset: bundle-macos
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - id: deps
+        uses: ./.github/actions/fetch-deps
+        with:
+          profile: full
+          run-id: ${{ inputs.run-id }}
+          token: ${{ github.token }}
+      - name: Configure
+        shell: bash
+        run: cmake --preset ${{ matrix.preset }}
+      - name: Build the renderer
+        shell: bash
+        run: cmake --build --preset ${{ matrix.preset }} --target PrismRT --parallel 4 > build-deps-stack.log 2>&1 || { tail -n 60 build-deps-stack.log; exit 1; }
+      - name: Dependency consistency test
+        shell: bash
+        run: ctest --preset ${{ matrix.preset }} -R prism_deps_consistency_test

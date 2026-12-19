@@ -139,6 +139,7 @@ endif()
 
 # Versions come from tools/deps.json; checked below once the packages are found.
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismDeps.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismDepsBundle.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismInternalHeaders.cmake")
 
 # Optional per-machine hints live in the ignored cmake/PrismLocalDependencies.cmake.
@@ -475,7 +476,7 @@ if(PRISM_BUILD_HYDRA)
     # The core library builds without USD (cmake/PrismCoreWithoutUsd.cmake).
     prism_add_core_without_usd_test()
 
-    # The docs and the MDL SDK builder's Boost pin agree with tools/deps.json.
+    # The docs, tools/deps.json, the lock file and the submodule's pins agree.
     add_test(NAME prism_deps_consistency_test
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_deps.py")
 
