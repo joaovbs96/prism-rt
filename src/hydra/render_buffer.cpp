@@ -253,7 +253,6 @@ std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_Materialize(
         if (!tile || _materializedApplied[i]) continue;
         CopyTile(_materializedStorage->data(), base.width, *tile);
         _materializedApplied[i] = true;
-        _presentationCopyBytes.fetch_add(tile->rgba.size() * sizeof(float), std::memory_order_relaxed);
     }
     _materializedPixels = _materializedStorage;
     _materializedSnapshot = snapshot;
