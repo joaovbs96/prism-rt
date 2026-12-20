@@ -15,6 +15,8 @@ A `prism:` attribute that is not a setting is ignored with a warning. With the C
 
 Hydra hosts build their settings UI from the delegate's descriptors, which list every setting; with `PRISM_HYDRA_SETTINGS=basic` (the usdview launchers set it) they list only the everyday settings. Every setting works in any host by its key either way. In usdview, **Prism > Render Settings...** lists all of them; other hosts can read the full list, as JSON with each setting's group, label, type, default, choices and, for numbers, range, from the read-only setting `prism:device:settingDescriptors`.
 
+Houdini's Solaris reads two dialog scripts generated from the same list, in `tools/houdini_plugins/soho/parameters` (add `tools/houdini_plugins` to `HOUDINI_PATH`): `HdPrismRendererPlugin_Global.ds` gives the Render Settings LOP every setting as a `prism:*` attribute, in folders by group (`renderingColorSpace` is the LOP's own), and `HdPrismRendererPlugin_Viewport.ds` puts the everyday settings in the viewport's display options. Houdini's sliders take one range, so a setting with soft bounds shows those, and steps are not carried over. `tools/generate_houdini_settings.py` rewrites both files after a settings change; a test fails until it does.
+
 The **Range** column gives the values a numeric setting takes: values outside it are clamped, except where the Meaning says otherwise. The slider and step are hints for editors. The JSON list carries them as the optional keys `min`, `max`, `softMin`, `softMax` and `step` of a numeric (`int` or `float`) descriptor, each present only when the setting has that bound; a host that ignores them keeps working. The **Change** column tells what a Hydra viewport does when the setting changes:
 
 | Change | Meaning |

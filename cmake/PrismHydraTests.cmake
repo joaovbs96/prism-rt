@@ -790,6 +790,16 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
                 $<TARGET_FILE:prism_hydra_scene_bridge_test>)
         set_tests_properties(prism_usdview_settings_panel_test PROPERTIES SKIP_RETURN_CODE 77
             ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;QT_QPA_PLATFORM=offscreen")
+        # The Houdini dialog scripts (tools/houdini_plugins) match the descriptors and
+        # are what tools/generate_houdini_settings.py writes from them.
+        add_test(NAME prism_houdini_settings_test
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/test_houdini_settings.py"
+                $<TARGET_FILE:prism_hydra_scene_bridge_test>)
+        add_test(NAME prism_houdini_settings_sync_test
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/generate_houdini_settings.py"
+                --dump $<TARGET_FILE:prism_hydra_scene_bridge_test> --check)
+        set_tests_properties(prism_houdini_settings_test prism_houdini_settings_sync_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
     endif()
     set_tests_properties(prism_hydra_scene_bridge_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
     # Converged pixels keep their values in every published buffer while a
