@@ -25,8 +25,11 @@ namespace prism::hydra::test {
 inline void Require(bool condition,const char* reason) {
     if(!condition) throw std::runtime_error(reason);
 }
+// A GPU device's first render compiles its kernels, which on a cold shader
+// cache under API validation is slow. A hang still fails here, before the
+// tests' own ctest timeouts.
 template<class Predicate> void Wait(Predicate ready,const char* reason) {
-    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(20);
+    auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(120);
     while(!ready()) {
         if(std::chrono::steady_clock::now()>deadline) throw std::runtime_error(reason);
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
