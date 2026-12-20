@@ -145,9 +145,12 @@ inline bool IsCompatibleTemplateValue(const CapturedNode& node,
     // attenuation distance. The disabling state stays structural, so a variant
     // without the part never binds onto a prototype with it (and the kernels'
     // dispersion or media feature), nor one with it onto a prototype without.
+    // Likewise a gltf_pbr IOR of at most 1, for which DocumentLoader writes
+    // specular 0 (gltf-pbr-unit-ior-specular, repairs/gltf_pbr.cpp).
     struct Switch { const char* type; const char* name; bool (*disables)(float); };
     static const Switch switches[] = {
         {"gltf_pbr", "dispersion", [](float v) { return !(v > 0.0f); }},
+        {"gltf_pbr", "ior", [](float v) { return v <= 1.0f; }},
         {"gltf_pbr", "thickness", [](float v) { return v == 0.0f; }},
         {"gltf_pbr", "attenuation_distance", [](float v) { return !(v > 0.0f && v < 1e29f); }},
         {"open_pbr_surface", "transmission_dispersion_scale", [](float v) { return !(v > 0.0f); }},

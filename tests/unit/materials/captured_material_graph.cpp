@@ -259,6 +259,8 @@ int main()
             for (auto const& c : {Case{"ND_gltf_pbr_surfaceshader", "dispersion", 0.0f, 5.0f, 2.0f},
                                   Case{"ND_gltf_pbr_surfaceshader", "thickness", 0.0f, 1.0f, 0.5f},
                                   Case{"ND_gltf_pbr_surfaceshader", "attenuation_distance", 1e30f, 2.0f, 3.0f},
+                                  // gltf-pbr-unit-ior-specular: specular 0 at an IOR of at most 1.
+                                  Case{"ND_gltf_pbr_surfaceshader", "ior", 1.0f, 1.5f, 1.33f},
                                   Case{"ND_open_pbr_surface_surfaceshader", "transmission_dispersion_scale",
                                        0.0f, 1.0f, 0.5f},
                                   Case{"ND_open_pbr_surface_surfaceshader", "transmission_dispersion_abbe_number",

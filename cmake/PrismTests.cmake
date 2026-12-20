@@ -834,7 +834,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     set(_prism_repair_probes
         unique-graph-node-names one-output-color-transform empty-image-color-space layers-over-mixes
         geomprop-values remap-color4 splittb-axis uniform-colors constant-address-defaults
-        thin-walled gltf-pbr-volume gltf-pbr-thin-walled gltf-pbr-unit-ior transmission-fresnel
+        thin-walled gltf-pbr-unit-ior-specular gltf-pbr-volume gltf-pbr-thin-walled gltf-pbr-unit-ior transmission-fresnel
         usd-preview-transmission lama-dielectric lama-generalized-schlick black-bases oren-nayar-energy
         dispersion thin-walled-subsurface-color layer-split height-gradients rough-dielectric-reflection
         color-space-names matrix-primvar-readers declared-input-types connection-types
