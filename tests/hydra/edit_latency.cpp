@@ -23,7 +23,10 @@
 // edit's latency: the time from the edit to the first displayed image of its scene (a preview or a
 // pass), or "skipped" when a later edit's image came first. With --check it fails when an edit
 // discards a finished snapshot (an edit that only lights the scene does not cancel the build of the
-// previous one, and that build is shown) or when a rotation rebuilds the dome's importance tables.
+// previous one, and that build is shown), when a rotation rebuilds the dome's importance tables, or
+// when edits convert the whole scene instead of updating a bank: any spare bank cancelled by the
+// next edit, or more than one full conversion per ten edits (a bank still held by the previous
+// image past the delegate's bounded wait).
 #include "core/load_profile.h"
 
 #include <pxr/base/gf/matrix4d.h>
@@ -304,14 +307,23 @@ int DomeBurst(UsdImagingGLEngine& engine, UsdStageRefPtr const& stage, int count
                     Stat(before, "reusedSnapshotBuilds"),
                 Stat(after, "previewPublishes") - Stat(before, "previewPublishes"));
     const double discarded = Stat(after, "discardedSnapshotBuilds") - Stat(before, "discardedSnapshotBuilds");
-    std::printf("DOMEBURST discarded_builds=%g pinned_fallbacks=%g\n", discarded,
-                Stat(after, "pinnedSnapshotFallbacks") - Stat(before, "pinnedSnapshotFallbacks"));
+    const double fullBuilds = Stat(after, "snapshotBuilds") - Stat(before, "snapshotBuilds");
+    const double sparesDropped = Stat(after, "spareSnapshotsDiscarded") - Stat(before, "spareSnapshotsDiscarded");
+    std::printf("DOMEBURST discarded_builds=%g pinned_fallbacks=%g full_builds=%g spares_discarded=%g "
+                "held_bank_waits=%g\n", discarded,
+                Stat(after, "pinnedSnapshotFallbacks") - Stat(before, "pinnedSnapshotFallbacks"), fullBuilds,
+                sparesDropped, Stat(after, "heldBankWaits") - Stat(before, "heldBankWaits"));
     if (options.check && kind == "rotation" && builds != 0) {
         std::fprintf(stderr, "check failed: a dome rotation rebuilt the importance tables %g times\n", builds);
         return 1;
     }
     if (options.check && discarded != 0) {
         std::fprintf(stderr, "check failed: dome edits discarded %g finished snapshots\n", discarded);
+        return 1;
+    }
+    if (options.check && (sparesDropped != 0 || fullBuilds * 10 > count)) {
+        std::fprintf(stderr, "check failed: dome edits converted the whole scene %g times (%g spare banks "
+                     "discarded)\n", fullBuilds, sparesDropped);
         return 1;
     }
     return 0;

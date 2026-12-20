@@ -1143,6 +1143,7 @@ VtDictionary SceneBridge::GetStats() const
         _impl->prototypePool->environmentCache.LiveImportanceBytes()));
     result["conservativeRebuilds"] = VtValue(static_cast<int64_t>(_impl->conservativeRebuilds));
     result["pinnedSnapshotFallbacks"] = VtValue(static_cast<int64_t>(_impl->pinnedSnapshotFallbacks));
+    result["heldBankWaits"] = VtValue(static_cast<int64_t>(_impl->heldBankWaits));
     result["visibilityRecoveryRebuilds"] = VtValue(static_cast<int64_t>(
         _impl->visibilityRecoveryRebuilds));
     result["lastRebuildReason"] = VtValue(_impl->lastRebuildReason);

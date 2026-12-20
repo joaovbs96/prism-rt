@@ -35,6 +35,9 @@ constexpr double kInitialCaptureBudgetMilliseconds = 50.0;
 // Bounded: a host blocks for it once, at load.
 constexpr double kFirstCaptureBudgetMilliseconds = 250.0;
 constexpr double kSteadyCaptureBudgetMilliseconds = 3.0;
+// The longest edits of lights alone wait for the inactive bank to be
+// released (see Prepare) before the build converts the whole scene instead.
+constexpr auto kHeldBankWait = std::chrono::milliseconds(1000);
 
 // What the captured prims tell the renderer's devices before the snapshot's
 // materials compile (varying_emitter_signal.h, SceneOutlook): the
@@ -506,8 +509,31 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         if (deferLighting && _impl->sceneDirty && !_impl->captureActive &&
             !_impl->buildFuture.valid())
             ++_impl->deferredEnvironmentCaptures;
+        // Edits of lights alone also wait, a bounded time, while a frame or
+        // a device preparation still holds the inactive bank (the snapshot
+        // replaced last): a held bank cannot be updated, and the build would
+        // convert the whole scene again instead (the geometry, its upload
+        // and acceleration structures on a GPU) for a change of lighting.
+        // The first image of the displayed snapshot releases it.
+        const bool lightingOnly = _impl->snapshot &&
+            _impl->dirtyKinds == static_cast<unsigned int>(SceneDirtyKind::Environment);
+        const bool bankHeld = lightingOnly && _impl->sceneDirty && !_impl->captureActive &&
+            !_impl->buildFuture.valid() && _impl->inactiveSnapshot &&
+            !prism::revision::Exclusive(_impl->inactiveSnapshot);
+        bool waitForBank = false;
+        if (!bankHeld) {
+            _impl->bankWaitKnown = false;
+        } else if (!_impl->bankWaitKnown) {
+            _impl->bankWaitKnown = true;
+            _impl->bankWaitStart = std::chrono::steady_clock::now();
+            ++_impl->heldBankWaits;
+            waitForBank = true;
+        } else {
+            waitForBank = std::chrono::steady_clock::now() - _impl->bankWaitStart < kHeldBankWait;
+        }
         if (_impl->sceneDirty && !_impl->captureActive &&
-            !_impl->buildFuture.valid() && !deferLighting && readScene) {
+            !_impl->buildFuture.valid() && !deferLighting && !waitForBank && readScene) {
+            _impl->bankWaitKnown = false;
             _impl->captureActive = true;
             _impl->captureGeneration = _impl->requestedGeneration;
             // The host's frame tells a step in time from an edit.

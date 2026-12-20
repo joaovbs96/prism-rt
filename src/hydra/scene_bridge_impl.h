@@ -559,6 +559,11 @@ public:
     uint64_t conservativeRebuilds = 0;
     uint64_t visibilityRecoveryRebuilds = 0;
     uint64_t pinnedSnapshotFallbacks = 0;
+    // Lighting edits waiting for the inactive bank to be released (Prepare):
+    // since when, and how many waits began.
+    bool bankWaitKnown = false;
+    std::chrono::steady_clock::time_point bankWaitStart{};
+    uint64_t heldBankWaits = 0;
     uint64_t sphereBatchFallbacks = 0;
     uint64_t structuralLeafUpdates = 0;
     uint64_t structuralFallbacks = 0;
