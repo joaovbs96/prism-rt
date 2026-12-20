@@ -10,6 +10,7 @@
 #include "cache/policy.h"
 
 #include <cstddef>
+#include <limits>
 #include <string>
 #include <string_view>
 
@@ -266,6 +267,77 @@ inline constexpr Entry kTable[] = {
     {9, key::nativeTasks, "Prism's own presentation, pick and selection tasks"},
 };
 
+// The numeric range of a numeric setting, for host UIs. min and max are what
+// the setting accepts: a value outside is clamped to them (or, for the
+// settings that name an exception, refused or raised). softMin and softMax are
+// the span a slider shows; typing may go beyond them up to min and max. step
+// is the increment of an editor. A bound the setting does not have is NaN.
+// Settings that are not numbers, and the numbers that take any value (the
+// seed, the resource revision), have no entry.
+inline constexpr double kNoBound = std::numeric_limits<double>::quiet_NaN();
+inline constexpr double kIntMax = 2147483647.0;
+struct Range {
+    const char* key;
+    double min = kNoBound;
+    double max = kNoBound;
+    double softMin = kNoBound;
+    double softMax = kNoBound;
+    double step = kNoBound;
+};
+
+// The ranges follow the clamps the delegate applies (task_delegate settings
+// code, render_defaults.h) and the CLI's validation. Exceptions inside a
+// range: gpuTextureBudgetMiB is 0 or at least 64 (other values are raised to
+// 64), previewMaxDimension is 0 or 16 to 1024, gpuTexturePrecision is 8 or 16,
+// and the cache counts are whole numbers.
+inline constexpr Range kRanges[] = {
+    {key::samples, 1, kIntMax, 1, 4096},
+    {key::indirectClamp, 0},
+    {key::directClamp, 0},
+    {key::sampleClamp, 0},
+    {key::adaptiveThreshold, 0, kNoBound, 0, 0.1, 0.001},
+    {key::adaptiveMinSamples, 1, kIntMax},
+    {key::timeLimitSeconds, 0},
+    {key::sobolGroups, 4, kIntMax},
+
+    {key::maxDepth, 1, kIntMax, 1, 64},
+    {key::rouletteDepth, 0, kIntMax, 0, 16},
+    {key::neeMinProbability, 0, 1, 0, 1, 0.01},
+    {key::neeFromDepth, 0, kIntMax, 0, 16},
+
+    {key::subdivisionLevel, 0, 6},
+    {key::subdivisionMaxFaces, 1, kIntMax},
+    {key::subdivisionBudgetFaces, 1, kIntMax},
+    {key::displacementLevel, 0, 6},
+    {key::displacementMaxFaces, 1, kIntMax},
+    {key::hiddenGeometryBudgetMiB, 0, kIntMax},
+    {key::backdropAzimuth, kNoBound, kNoBound, -180, 180, 1},
+
+    {key::refoldDelay, 0},
+    {key::gpuTextureBudgetMiB, 0, kIntMax},
+    {key::gpuTexturePrecision, 8, 16, kNoBound, kNoBound, 8},
+    {key::metersPerUnit, 0},
+
+    {key::cacheBudgetGB, 0, 1048576},
+    {key::shaderCacheBudgetGB, 0, 1048576},
+    {key::sessionCacheGB, 0, 1048576},
+    {key::cacheMaxAgeDays, -1, 36500},
+    {key::shaderCacheMaxAgeDays, -1, 36500},
+    {key::cacheRecentUseHours, -1, 36500},
+    {key::cacheMinFreeGB, 0, 1048576},
+    {key::gpuPreparationPreviewMaxMiB, 0, kIntMax},
+
+    {key::denoiseInterval, 1, kIntMax},
+
+    {key::previewTargetMs, 1, 1000},
+    {key::previewMaxDimension, 0, 1024},
+    {key::refinementDelayMs, 0, 2000},
+
+    {key::selectionOutlineRadius, 0, 16},
+
+    {key::exposure, kNoBound, kNoBound, -10, 10, 0.1},
+};
+
 inline constexpr size_t kTableSize = sizeof(kTable) / sizeof(kTable[0]);
 
 // The group title and label, as the delegate lists them.
@@ -278,6 +350,14 @@ inline Entry const* Find(std::string_view name)
 {
     for (Entry const& entry : kTable)
         if (name == entry.key) return &entry;
+    return nullptr;
+}
+
+// The range of a numeric setting, or null for one without.
+inline Range const* FindRange(std::string_view name)
+{
+    for (Range const& range : kRanges)
+        if (name == range.key) return &range;
     return nullptr;
 }
 
