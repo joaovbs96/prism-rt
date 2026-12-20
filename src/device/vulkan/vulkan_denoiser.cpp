@@ -23,6 +23,7 @@
 #include <format>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 
@@ -182,6 +183,8 @@ struct VulkanDenoiser::Impl {
     VkQueryPool timestamps = VK_NULL_HANDLE;
     float timestampPeriod = 1.0f;
     vulkan::DispatchLimits dispatchLimits;
+    // Test hook (PRISM_TEST_DENOISE_RESOLVE): the output is the resolved colour.
+    bool resolveOnly = false;
 
     ~Impl() { destroy(); }
     void destroy();
@@ -667,7 +670,7 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
         Barrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-        if (prefilter) {
+        if (prefilter && !resolveOnly) {
             vkoidn::DenoiseInputs albedo;
             albedo.color = image(kAlbedo);
             albedo.output = image(kCleanAlbedo);
@@ -691,7 +694,7 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
         vkFreeCommandBuffers(d.device, pool, 1, &commands);
         throw;
     }
-    if (prefilter && cancel) {
+    if (prefilter && cancel && !resolveOnly) {
         // A cancel that came while the guides were denoised skips the
         // colour's network (the same commands, in two submissions).
         submit(commands);
@@ -705,7 +708,7 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
         inputs.output = image(kOutput);
         if (wanted.albedo) inputs.albedo = image(prefilter ? kCleanAlbedo : kAlbedo);
         if (wanted.normal) inputs.normal = image(prefilter ? kCleanNormal : kNormal);
-        Check(color->cmdDenoise(commands, inputs), "the colour filter");
+        if (!resolveOnly) Check(color->cmdDenoise(commands, inputs), "the colour filter");
     } catch (...) {
         vkEndCommandBuffer(commands);
         vkFreeCommandBuffers(d.device, pool, 1, &commands);
@@ -713,7 +716,7 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
     }
     Barrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
             VK_ACCESS_TRANSFER_READ_BIT);
-    VkBufferCopy region{bytes * kOutput, 0, bytes};
+    VkBufferCopy region{bytes * (resolveOnly ? kColor : kOutput), 0, bytes};
     vkCmdCopyBuffer(commands, images.buffer, readback.buffer, 1, &region);
     Barrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_HOST_BIT,
             VK_ACCESS_HOST_READ_BIT);
@@ -874,6 +877,20 @@ void VulkanDenoiser::DenoiseAccumulation(VkDeviceAddress accumulation, std::vect
         auto* scales = static_cast<float*>(impl.scales.mapped);
         // The scale the host applies to the same sums (gpu_device.cpp).
         for (size_t p = 0; p < count; ++p) scales[p] = samples[p] > 0 ? 1.0f / float(samples[p]) : 0.0f;
+        // Test hook: PRISM_TEST_DENOISE_RESOLVE=1 returns the resolved colour
+        // without filtering, =poison also makes the first pixels' scales
+        // NaN and infinite, so the resolve sees non-finite input.
+        static const std::string_view hook = [] {
+            const char* value = std::getenv("PRISM_TEST_DENOISE_RESOLVE");
+            return std::string_view(value ? value : "");
+        }();
+        impl.resolveOnly = !hook.empty();
+        if (hook == "poison" && count >= 4) {
+            scales[0] = std::numeric_limits<float>::quiet_NaN();
+            scales[1] = std::numeric_limits<float>::infinity();
+            scales[2] = -std::numeric_limits<float>::infinity();
+            scales[3] = std::numeric_limits<float>::infinity();
+        }
         impl.run(wanted, [&](VkCommandBuffer commands) {
             PassParams params;
             params.source = accumulation;
@@ -890,6 +907,7 @@ void VulkanDenoiser::DenoiseAccumulation(VkDeviceAddress accumulation, std::vect
         impl.fail(error.what());
         throw;
     }
+    impl.resolveOnly = false;
     output->resize(3 * count);
     auto const* denoised = static_cast<const float*>(impl.readback.mapped);
     for (size_t p = 0; p < count; ++p)

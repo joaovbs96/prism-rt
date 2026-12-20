@@ -1158,6 +1158,24 @@ if(PRISM_ENABLE_VULKAN)
         set_tests_properties(prism_cli_gpu_denoise_fallback_vulkan PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
     endif()
+    if(PRISM_ENABLE_VK_OIDN AND TARGET prism_compare_images)
+        # The resolve pass stores non-finite input as 0 (guides-only layout,
+        # then the four-entry one).
+        foreach(_variant IN ITEMS "" _four_entry)
+            set(_guides_only 1)
+            if(_variant)
+                set(_guides_only 0)
+            endif()
+            add_test(NAME prism_cli_gpu_denoise_nonfinite_vulkan${_variant}
+                COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+                    -DCOMPARE=$<TARGET_FILE:prism_compare_images> -DGUIDES_ONLY=${_guides_only}
+                    -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                    -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_denoise_nonfinite${_variant}
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_denoise_nonfinite.cmake)
+            set_tests_properties(prism_cli_gpu_denoise_nonfinite_vulkan${_variant} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
+        endforeach()
+    endif()
     # The CLI exits while its device is destroyed on a teardown thread:
     # it waits for it, or (exit wait exceeded) exits without it.
     add_test(NAME prism_cli_teardown_exit_vulkan
