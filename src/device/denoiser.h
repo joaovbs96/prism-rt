@@ -62,7 +62,7 @@ struct DenoiseRequest {
 };
 
 // A denoise stopped through DenoiseRequest::cancel.
-class DenoiseCancelled : public std::runtime_error {
+class PRISM_INTERNAL_API DenoiseCancelled : public std::runtime_error {
 public:
     DenoiseCancelled() : std::runtime_error("denoise cancelled") {}
 };

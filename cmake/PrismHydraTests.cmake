@@ -824,6 +824,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         set_tests_properties(prism_hydra_preview_mode_vulkan PROPERTIES TIMEOUT 900
             ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu)
     endif()
+    if(PRISM_ENABLE_METAL)
+        add_test(NAME prism_hydra_preview_mode_metal
+            COMMAND prism_hydra_scene_bridge_test preview-mode metal)
+        set_tests_properties(prism_hydra_preview_mode_metal PROPERTIES TIMEOUT 900
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu)
+    endif()
     # What previews publish: the id outputs are magnified when read, any
     # output a host reads holds each preview, a repeated preview keeps its
     # pixels, and every output matches a render without a preview once
@@ -837,6 +843,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         COMMAND prism_hydra_scene_bridge_test edit-previews)
     set_tests_properties(prism_hydra_edit_previews_cpu PROPERTIES TIMEOUT 300
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    # The same edits on Metal, whose previews trace on the GPU once its
+    # kernel is built and filter on the CPU (no fp64 on the device).
+    if(PRISM_ENABLE_METAL)
+        add_test(NAME prism_hydra_edit_previews_metal
+            COMMAND prism_hydra_scene_bridge_test edit-previews)
+        set_tests_properties(prism_hydra_edit_previews_metal PROPERTIES TIMEOUT 300
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=metal" LABELS gpu RESOURCE_LOCK gpu)
+    endif()
     # The edit racing the spare-bank job (both orderings) alone, on the CPU.
     add_test(NAME prism_hydra_spare_bank_edit
         COMMAND prism_hydra_scene_bridge_test spare-bank-edit cpu)
