@@ -106,6 +106,7 @@ void BindModule(nb::module_& m)
             d["subdivision_budget_faces"] = defaults::kSubdivisionBudgetFaces;
             d["displacement_level"] = defaults::kDisplacementLevel;
             d["displacement_max_faces"] = defaults::kDisplacementMaxFaces;
+            d["default_curve_width"] = defaults::kDefaultCurveWidth;
             d["gpu_texture_budget_mib"] = defaults::kGpuTextureBudgetMiB;
             d["gpu_texture_precision"] = defaults::kGpuTexturePrecision;
             d["gpu_texture_filter"] = defaults::kGpuTextureFilter;
@@ -134,6 +135,7 @@ void BindModule(nb::module_& m)
             d["subdivision_budget_faces"] = e.subdivisionBudgetFaces;
             d["displacement_level"] = e.displacementLevel;
             d["displacement_max_faces"] = e.displacementMaxFaces;
+            d["default_curve_width"] = e.defaultCurveWidth;
             d["shared_tangents"] = nb::cast(e.sharedTangents);
             d["bvh_quality"] = nb::cast(e.bvhQuality);
             d["mnee"] = nb::cast(e.mnee);

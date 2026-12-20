@@ -218,6 +218,17 @@ void BindTypes(nb::module_& m)
         .value("CatmullClark", SubdivisionDesc::Scheme::CatmullClark)
         .value("Loop", SubdivisionDesc::Scheme::Loop)
         .value("Bilinear", SubdivisionDesc::Scheme::Bilinear);
+    nb::enum_<CurvesDesc::Type>(m, "CurveType")
+        .value("Linear", CurvesDesc::Type::Linear)
+        .value("Cubic", CurvesDesc::Type::Cubic);
+    nb::enum_<CurvesDesc::Basis>(m, "CurveBasis")
+        .value("Bezier", CurvesDesc::Basis::Bezier)
+        .value("Bspline", CurvesDesc::Basis::Bspline)
+        .value("CatmullRom", CurvesDesc::Basis::CatmullRom);
+    nb::enum_<CurvesDesc::Wrap>(m, "CurveWrap")
+        .value("Nonperiodic", CurvesDesc::Wrap::Nonperiodic)
+        .value("Periodic", CurvesDesc::Wrap::Periodic)
+        .value("Pinned", CurvesDesc::Wrap::Pinned);
     nb::enum_<MaterialOptions::CompileMode>(m, "CompileMode")
         .value("Auto", MaterialOptions::CompileMode::Auto)
         .value("Class", MaterialOptions::CompileMode::Class)
@@ -230,6 +241,7 @@ void BindTypes(nb::module_& m)
 
     BindHandle<MeshTag>(m, "MeshId");
     BindHandle<SpheresTag>(m, "SpheresId");
+    BindHandle<CurvesTag>(m, "CurvesId");
     BindHandle<InstanceTag>(m, "InstanceId");
     BindHandle<MaterialTag>(m, "MaterialId");
     BindHandle<LightTag>(m, "LightId");
