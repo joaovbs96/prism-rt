@@ -90,9 +90,12 @@ void GpuMotion::at(double time, GpuInstant& out) const
         entry.record.info.y &= ~(kInstancePlacement | kInstanceFlip | kInstanceMirrored);
         entry.record.info.y |= kInstancePlacement;
         if (p.mirrored) entry.record.info.y |= kInstanceMirrored;
+        // The translations for object space (gpu_object_transforms): geometry
+        // flattened into world space keeps its static object space before this.
+        const ObjectTransform o = ObjectTransformOf(m);
         for (int c = 0; c < 3; ++c) {
-            entry.record.normalColumns[c] = {p.normal[c], p.normal[3 + c], p.normal[6 + c], 0.0f};
-            entry.record.tangentColumns[c] = {p.tangent[c], p.tangent[3 + c], p.tangent[6 + c], 0.0f};
+            entry.record.normalColumns[c] = {p.normal[c], p.normal[3 + c], p.normal[6 + c], o.toObject[c][3]};
+            entry.record.tangentColumns[c] = {p.tangent[c], p.tangent[3 + c], p.tangent[6 + c], o.toWorld[c][3]};
         }
         for (int r = 0; r < 3; ++r)
             for (int c = 0; c < 4; ++c) entry.transform[size_t(r * 4 + c)] = float(m[size_t(c)][r]);

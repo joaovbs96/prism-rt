@@ -237,6 +237,9 @@ bool _RefreshSphereBatches(
             snapshot->displayMaterialsByPath.erase(path);
             Material *material = _BaseMaterial(
                 index, path, prim, materials, snapshot);
+            // Now bound to a material that reads object space: placed on its
+            // own by a full build (see _AppendSphere).
+            if (material && material->readsObjectSpace()) return false;
             record.geometry->entries[entry] = {center, worldRadius, material};
             snapshot->scene->placement_materials[record.geomId].triangles.set(entry, material);
             ++snapshot->sphereBatchEntriesUpdated;
@@ -263,6 +266,16 @@ bool _RefreshSphereBatches(
         ++snapshot->prototypePool->topLevelSceneCommits;
     }
     return true;
+}
+
+bool _BatchedSphereReadsObjectSpace(Snapshot const &snapshot)
+{
+    for (auto const &batch : snapshot.sphereBatches) {
+        if (!batch.geometry) continue;
+        for (auto const &entry : batch.geometry->entries)
+            if (entry.material && entry.material->readsObjectSpace()) return true;
+    }
+    return false;
 }
 
 void _AttachSphereBatches(Snapshot *snapshot)
@@ -330,7 +343,10 @@ bool _AppendSphere(HdSceneIndexBaseRefPtr const &sceneIndex,
         _RecordMaterialUser(snapshot, sphereMaterialPath, path);
     Material *material = _BaseMaterial(
         sceneIndex, path, prim, materials, snapshot);
+    // A batched sphere has no placement of its own: a material that reads
+    // object space would see world space there.
     if (attachPlacement && snapshot->sphereBatching && instanceId < 0 &&
+        !(material && material->readsObjectSpace()) &&
         _PlacementEligible(sceneIndex, path, prim.dataSource, instanceChain, renderTags)) {
         Float3 center;
         float scale = 1.0f;

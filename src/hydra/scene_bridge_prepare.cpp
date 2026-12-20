@@ -47,7 +47,7 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
     prism::SceneOutlook outlook;
     outlook.culling = honorDoubleSided;
     outlook.motion = motion;
-    bool engineDome = false, engineDomeTextured = false, stageLights = false;
+    bool engineDome = false, engineDomeTextured = false;
     for (auto const &[path, record] : prims) {
         TfToken const &type = record.primType;
         if (type == HdPrimTypeTokens->sphere) {
@@ -62,7 +62,7 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
         const bool textured =
             !_ContainerValue(light, HdLightTokens->textureFile, SdfAssetPath()).GetAssetPath().empty();
         if (type == HdPrimTypeTokens->domeLight) {
-            // usdview's default dome only lights a scene without lights.
+            // The host's default dome lights the scene besides its own lights.
             if (_IsEngineLightPath(path)) {
                 engineDome = true;
                 engineDomeTextured |= textured;
@@ -76,14 +76,12 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
                 ++outlook.blackDomes;
             outlook.lightLobes |= lobes;
             outlook.textures |= textured;
-            stageLights = true;
             continue;
         }
         if (type != HdPrimTypeTokens->sphereLight && type != HdPrimTypeTokens->rectLight &&
             type != HdPrimTypeTokens->diskLight && type != HdPrimTypeTokens->cylinderLight &&
             type != HdPrimTypeTokens->distantLight)
             continue;
-        stageLights = true;
         outlook.analyticLights = true;
         outlook.lightLobes |= lobes;
         if (type != HdPrimTypeTokens->distantLight)
@@ -101,8 +99,8 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
         outlook.lightLinking |= lightLink || shadowLink;
         outlook.shadowLinks |= shadowLink;
     }
-    if (engineDome && !stageLights) {
-        outlook.domes = 1;
+    if (engineDome) {
+        ++outlook.domes;
         outlook.textures |= engineDomeTextured;
     }
     return outlook;
@@ -1103,13 +1101,26 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     result.prototypeUpdateFallback = true;
                                     result.updateFallbackReason = "tangent decision change requires full rebuild";
                                 }
+                                if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
+                                    !cancel->load(std::memory_order_relaxed) &&
+                                    _BatchedSphereReadsObjectSpace(*bank)) {
+                                    bank = _BuildSnapshot(retained, result.materialService.get(),
+                                        jobSettings, jobMaterials, tags, device, prototypePool, [cancel] {
+                                            return cancel->load(std::memory_order_relaxed);
+                                        });
+                                    if (!bank) return result;
+                                    batchNeedsFullSnapshot = true;
+                                    placementRebuiltAll = true;
+                                    tangentsReconverted = false;
+                                    result.prototypeUpdateFallback = true;
+                                    result.updateFallbackReason = "a batched sphere's material reads object space";
+                                }
                             }
                             if (cancel->load(std::memory_order_relaxed))
                                 return result;
                             if (jobDirtyKinds & static_cast<unsigned int>(
                                     SceneDirtyKind::Environment)) {
                                 bank->domeCount = 0;
-                                bank->stageLightCount = 0;
                                 auto black = std::make_unique<ColorTexture>(
                                     Color3(0.0f));
                                 bank->environment =

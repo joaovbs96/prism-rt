@@ -202,6 +202,7 @@ bool _UpdatePlacements(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot,
             snapshot->scene->geometry.erase(id);
             snapshot->scene->intersection_geometry.erase(id);
             snapshot->scene->placement_transforms.erase(id);
+            snapshot->scene->placement_objects.erase(id);
             snapshot->scene->placement_materials.erase(id);
             snapshot->geomToPrimId.erase(id);
             snapshot->geomToCoarseFaces.erase(id);
@@ -491,7 +492,7 @@ bool _UpdateStructuralLeaves(HdSceneIndexBaseRefPtr const &retained,
                 _TrackPrototypeEnabled(snapshot, id, false);
             }
             snapshot->scene->geometry.erase(id); snapshot->scene->intersection_geometry.erase(id);
-            snapshot->scene->placement_materials.erase(id); snapshot->scene->placement_transforms.erase(id);
+            snapshot->scene->placement_materials.erase(id); snapshot->scene->placement_transforms.erase(id); snapshot->scene->placement_objects.erase(id);
             snapshot->geomToPrimId.erase(id); snapshot->geomToCoarseFaces.erase(id);
             snapshot->geomToInstanceId.erase(id); snapshot->geomToInstanceChain.erase(id);
             snapshot->placementEnabled.erase(id); snapshot->placementMatrices.erase(id);

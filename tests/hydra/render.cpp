@@ -735,8 +735,8 @@ int main(int argc, char** argv) {
             : prism::color::ColorManagement::Create(prism::RendererOptions::FromEnvironment().color);
         engineProfile.reset();
         // A host's default dome light, as usdview's task controller supplies it:
-        // a dome among the engine's lights. The delegate lights a scene with no
-        // lights of its own with it and ignores it in any other scene.
+        // a dome among the engine's lights. The delegate applies it to every scene,
+        // beside the scene's own lights.
         if (defaultDome) {
             GlfSimpleLight dome;
             dome.SetIsDomeLight(true);

@@ -51,6 +51,9 @@ inline bool PrismMdlVerbose()
     return prism::logging::Debug("mdl");
 }
 
+// The transforms of a hit's object space; false: world space (identity).
+PRISM_INTERNAL_API bool ResolveObjectSpace(prism::ObjectSpace const& space, prism::ObjectTransform* out);
+
 // Self-contained MDL material that takes a .mtlx file path, compiles
 // it through the full MaterialX -> MDL -> native CPU pipeline, and
 // provides PrismRT's Material interface for path tracing.
@@ -263,6 +266,7 @@ public:
             m_target.program->functions.displacement_function_index != ~mi::Size(0);
     }
     Float3 displacement(const RayHit& hit) const override;
+    PRISM_INTERNAL_API bool readsObjectSpace() const override;
 
     std::optional<SurfaceMedium> medium(const RayHit& hit, PreparedShadingContext& context) const override;
 
@@ -341,6 +345,11 @@ private:
         // Written by init before any read (MDL's single-init mode), so
         // build_shading_state leaves them uncleared.
         alignas(16) MdlStateFloat4 text_results[128];
+        // The hit's object transforms, for programs that read them
+        // (BuildShadingState's objectSpace); the state points at identity
+        // otherwise. Written before any read, so left uncleared.
+        MdlStateMatrixRow objectToWorld[4];
+        MdlStateMatrixRow worldToObject[4];
         mi::neuraylib::Shading_state_material &base() {
             return reinterpret_cast<mi::neuraylib::Shading_state_material &>(state);
         }
@@ -385,9 +394,11 @@ private:
     void build_shading_state(const RayHit& hit, ShadingStateData& ss) const;
     // `roData`: the read-only data segment of the program the state is for;
     // `textureSpaces`: the texture coordinate sets it reads (sets 1 ..
-    // textureSpaces - 1 are filled from the mesh's tagged primvars).
+    // textureSpaces - 1 are filled from the mesh's tagged primvars);
+    // `objectSpace`: it transforms into object space (CompiledProgram::
+    // uses_transforms), so the state carries the hit's object transforms.
     static void BuildShadingState(const RayHit& hit, ShadingStateData& ss, const char* roData,
-                                  int textureSpaces = 1);
+                                  int textureSpaces = 1, bool objectSpace = false);
 
     // EDF k1 is the direction toward the observer (-ray.d), not
     // the surface normal. With the normal, every EDF was evaluated at

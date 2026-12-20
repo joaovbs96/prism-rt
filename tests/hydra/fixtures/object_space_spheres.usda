@@ -1,0 +1,281 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Object space on spheres that sphere batching (prism:geometry:sphereBatching)
+# may merge: translated and uniformly scaled, under the object_space.usda
+# camera. Rows, top to bottom: position and normal with space "object", and
+# transformpoint of the world position, world to object. Columns: spheres of
+# radius 1 at x = -4, 0, 4 and z = 0, 0.5, -0.5, scaled 0.6, 0.9, 0.75. A
+# display-colour sphere (bottom right) reads no object space.
+# prism_scene_features_test object_space_spheres checks the values.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 120
+        float verticalAperture = 140
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Sphere "SpherePL" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (-4, 5.7, 0)
+        float3 xformOp:scale = (0.6, 0.6, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </World/Looks/PositionMat>
+    }
+
+    def Sphere "SpherePC" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (0, 5.7, 0.5)
+        float3 xformOp:scale = (0.9, 0.9, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </World/Looks/PositionMat>
+    }
+
+    def Sphere "SpherePR" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (4, 5.7, -0.5)
+        float3 xformOp:scale = (0.75, 0.75, 0.75)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </World/Looks/PositionMat>
+    }
+
+    def Sphere "SphereNL" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (-4, 3.8, 0)
+        float3 xformOp:scale = (0.6, 0.6, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </World/Looks/NormalMat>
+    }
+
+    def Sphere "SphereNC" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (0, 3.8, 0.5)
+        float3 xformOp:scale = (0.9, 0.9, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </World/Looks/NormalMat>
+    }
+
+    def Sphere "SphereNR" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (4, 3.8, -0.5)
+        float3 xformOp:scale = (0.75, 0.75, 0.75)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </World/Looks/NormalMat>
+    }
+
+    def Sphere "SphereAL" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (-4, -1.9, 0)
+        float3 xformOp:scale = (0.6, 0.6, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </World/Looks/TransformPointMat>
+    }
+
+    def Sphere "SphereAC" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (0, -1.9, 0.5)
+        float3 xformOp:scale = (0.9, 0.9, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </World/Looks/TransformPointMat>
+    }
+
+    def Sphere "SphereAR" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (4, -1.9, -0.5)
+        float3 xformOp:scale = (0.75, 0.75, 0.75)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </World/Looks/TransformPointMat>
+    }
+
+    def Sphere "Plain"
+    {
+        double radius = 1
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)]
+        double3 xformOp:translate = (4, -5.7, 0)
+        float3 xformOp:scale = (0.75, 0.75, 0.75)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+    }
+
+    def Scope "Looks"
+    {
+        def Material "PositionMat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/PositionMat/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 0
+                float inputs:specular = 0
+                float inputs:emission = 1
+                color3f inputs:emission_color.connect = </World/Looks/PositionMat/Encode.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Value"
+            {
+                uniform token info:id = "ND_position_vector3"
+                string inputs:space = "object"
+                vector3f outputs:out
+            }
+
+            def Shader "Scale"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/PositionMat/Value.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Offset"
+            {
+                uniform token info:id = "ND_add_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/PositionMat/Scale.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Encode"
+            {
+                uniform token info:id = "ND_convert_vector3_color3"
+                vector3f inputs:in.connect = </World/Looks/PositionMat/Offset.outputs:out>
+                color3f outputs:out
+            }
+        }
+
+        def Material "NormalMat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/NormalMat/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 0
+                float inputs:specular = 0
+                float inputs:emission = 1
+                color3f inputs:emission_color.connect = </World/Looks/NormalMat/Encode.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Value"
+            {
+                uniform token info:id = "ND_normal_vector3"
+                string inputs:space = "object"
+                vector3f outputs:out
+            }
+
+            def Shader "Scale"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/NormalMat/Value.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Offset"
+            {
+                uniform token info:id = "ND_add_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/NormalMat/Scale.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Encode"
+            {
+                uniform token info:id = "ND_convert_vector3_color3"
+                vector3f inputs:in.connect = </World/Looks/NormalMat/Offset.outputs:out>
+                color3f outputs:out
+            }
+        }
+
+        def Material "TransformPointMat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/TransformPointMat/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 0
+                float inputs:specular = 0
+                float inputs:emission = 1
+                color3f inputs:emission_color.connect = </World/Looks/TransformPointMat/Encode.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "World"
+            {
+                uniform token info:id = "ND_position_vector3"
+                string inputs:space = "world"
+                vector3f outputs:out
+            }
+
+            def Shader "Value"
+            {
+                uniform token info:id = "ND_transformpoint_vector3"
+                vector3f inputs:in.connect = </World/Looks/TransformPointMat/World.outputs:out>
+                string inputs:fromspace = "world"
+                string inputs:tospace = "object"
+                vector3f outputs:out
+            }
+
+            def Shader "Scale"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/TransformPointMat/Value.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Offset"
+            {
+                uniform token info:id = "ND_add_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/TransformPointMat/Scale.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Encode"
+            {
+                uniform token info:id = "ND_convert_vector3_color3"
+                vector3f inputs:in.connect = </World/Looks/TransformPointMat/Offset.outputs:out>
+                color3f outputs:out
+            }
+        }
+    }
+}

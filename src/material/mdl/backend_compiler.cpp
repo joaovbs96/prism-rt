@@ -24,6 +24,8 @@
 #include <utility>
 #include <mi/base/interface_implement.h>
 #include "core/numeric_locale.h"
+#include "core/exit_guard.h"
+#include "core/load_profile.h"
 
 namespace mdl {
 
@@ -911,6 +913,15 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
     program->sets_normals = setsNormals;
     program->dispersive = NativeTextureRuntime::DispersionWavelengthId(program->target_code.get()) != 0;
     program->texture_spaces = compiled.texture_spaces;
+    program->uses_transforms =
+        (program->target_code->get_render_state_usage() & mi::neuraylib::ITarget_code::SU_TRANSFORMS) != 0;
+    for (auto const* group : {&descs, &cutoutDescs}) {
+        if (group->empty()) continue;
+        auto& functions = program->function_groups.emplace_back();
+        for (auto const& description : *group)
+            functions.emplace_back(description.path ? description.path : "",
+                                   description.base_fname ? description.base_fname : "");
+    }
     program->emission_zero = emissionZero;
     program->backface_emission = backfaceEmission;
     program->backface_emission_matches_surface = backfaceEmissionMatchesSurface;
@@ -951,6 +962,82 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         }
     }
     return result;
+}
+
+namespace {
+
+// HLSL generated for the same functions reads the state's object matrices
+// only for transforms that may involve object space (a constant object space or
+// a space chosen at run time), and its object id only where the code reads it.
+bool TranslationReadsObjectSpace(CompiledProgram const& program)
+{
+    Context const* context = program.owner_identity;
+    if (!context || program.compiled_material_name.empty() || program.function_groups.empty() ||
+        prism::exit_guard::Exiting())
+        return true;
+    prism::ScopedCNumericLocale numericLocale;
+    mi::base::Handle<mi::neuraylib::IMdl_backend_api> backendApi(
+        context->get_neuray()->get_api_component<mi::neuraylib::IMdl_backend_api>());
+    mi::base::Handle<mi::neuraylib::IMdl_backend> hlsl(
+        backendApi ? backendApi->get_backend(mi::neuraylib::IMdl_backend_api::MB_HLSL) : nullptr);
+    mi::base::Handle<mi::neuraylib::IMdl_execution_context> executionContext(
+        context->get_factory()->create_execution_context());
+    if (!hlsl || !executionContext) return true;
+    hlsl->set_option("num_texture_spaces", std::to_string(prism::material::kMaxTextureSpaces).c_str());
+    hlsl->set_option("num_texture_results", "128");
+    hlsl->set_option("enable_auxiliary", "off");
+    mi::base::Handle<mi::neuraylib::IScope> scope(context->get_database()->get_global_scope());
+    mi::base::Handle<mi::neuraylib::ITransaction> transaction(scope->create_transaction());
+    bool reads = true;
+    {
+        mi::base::Handle<const mi::neuraylib::ICompiled_material> compiled(
+            transaction->access<mi::neuraylib::ICompiled_material>(program.compiled_material_name.c_str()));
+        mi::base::Handle<mi::neuraylib::ILink_unit> unit(
+            compiled ? hlsl->create_link_unit(transaction.get(), executionContext.get()) : nullptr);
+        bool added = unit.is_valid_interface();
+        for (auto const& group : program.function_groups) {
+            if (!added) break;
+            std::vector<mi::neuraylib::Target_function_description> functions;
+            for (auto const& [path, name] : group)
+                functions.emplace_back(path.c_str(), name.empty() ? nullptr : name.c_str());
+            added = unit->add_material(compiled.get(), functions.data(), functions.size(),
+                                       executionContext.get()) == 0;
+        }
+        if (added) {
+            mi::base::Handle<const mi::neuraylib::ITarget_code> code(
+                hlsl->translate_link_unit(unit.get(), executionContext.get()));
+            if (code && code->get_code()) {
+                const std::string_view text(code->get_code(), code->get_code_size());
+                reads = text.find("world_to_object") != std::string_view::npos ||
+                        text.find("object_to_world") != std::string_view::npos ||
+                        text.find("object_id") != std::string_view::npos;
+            }
+        }
+    }
+    transaction->commit();
+    return reads;
+}
+
+} // namespace
+
+bool ReadsObjectSpace(CompiledProgram const& program)
+{
+    if (!program.uses_transforms) return false;
+    std::call_once(program.object_space_once, [&] {
+        const auto start = std::chrono::steady_clock::now();
+        bool reads = true;
+        try {
+            reads = TranslationReadsObjectSpace(program);
+        } catch (...) {
+            reads = true;
+        }
+        program.object_space_reads = reads;
+        if (prism::load_profile::Enabled())
+            prism::load_profile::Mark("mdl.object_space_probe",
+                std::format("reads={} ms={:.1f}", reads ? 1 : 0,
+                            std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() * 1e3));
+    });
+    return program.object_space_reads;
 }
 
 TargetCode BackendCompiler::bind_arguments(const TargetCode& prototype,

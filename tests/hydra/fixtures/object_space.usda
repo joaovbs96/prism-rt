@@ -1,0 +1,810 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# MaterialX geometric nodes with space "object" and the transform nodes
+# (emitted as 0.5 + 0.5 v, nothing else scattered), under an orthographic
+# camera looking down -Z (x in [-6, 6], y in [-7, 7]). Rows, top to bottom
+# (y = 5.7 - 1.9 k): position, normal, tangent and viewdirection in object
+# space; transformpoint of the world position, world to object;
+# transformvector of (0.5, 0.3, -0.4), object to world; transformnormal of
+# (0.4, 0.3, 0.5), object to world. Columns: a mesh cube with texture
+# coordinates (x = -4), the same cube placed by a PointInstancer (x = 0), a
+# sphere of radius 1 (x = 4). Each is translated, rotated (rotateXYZ
+# (0, 0, 90) in the first row, (30, 0, 90) in the others) and scaled
+# non-uniformly: cubes (1.2, 0.7, 0.9), spheres (0.9, 0.5, 0.6).
+# prism_scene_features_test object_space checks the values.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        token projection = "orthographic"
+        float horizontalAperture = 120
+        float verticalAperture = 140
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "CubeP" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+        point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+            interpolation = "faceVarying"
+        )
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (-4, 5.7, 0)
+        float3 xformOp:rotateXYZ = (0, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/PositionMat>
+    }
+
+    def Mesh "CubeN" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+        point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+            interpolation = "faceVarying"
+        )
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (-4, 3.8, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/NormalMat>
+    }
+
+    def Mesh "CubeT" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+        point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+            interpolation = "faceVarying"
+        )
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (-4, 1.9, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/TangentMat>
+    }
+
+    def Mesh "CubeV" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+        point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+            interpolation = "faceVarying"
+        )
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (-4, 0, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/ViewMat>
+    }
+
+    def Mesh "CubeA" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+        point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+            interpolation = "faceVarying"
+        )
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (-4, -1.9, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/TransformPointMat>
+    }
+
+    def Mesh "CubeB" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+        point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+            interpolation = "faceVarying"
+        )
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (-4, -3.8, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/TransformVectorMat>
+    }
+
+    def Mesh "CubeC" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+        point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+            interpolation = "faceVarying"
+        )
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (-4, -5.7, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/TransformNormalMat>
+    }
+
+    def PointInstancer "InstancedP"
+    {
+        double3 xformOp:translate = (0, 5.7, 0)
+        float3 xformOp:rotateXYZ = (0, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        point3f[] positions = [(0, 0, 0)]
+        int[] protoIndices = [0]
+        rel prototypes = </World/InstancedP/Prototypes/Cube>
+
+        def Scope "Prototypes"
+        {
+            def Mesh "Cube" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+                point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+                    interpolation = "faceVarying"
+                )
+                texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+                    interpolation = "faceVarying"
+                )
+                uniform token subdivisionScheme = "none"
+                rel material:binding = </World/Looks/PositionMat>
+            }
+        }
+    }
+
+    def PointInstancer "InstancedN"
+    {
+        double3 xformOp:translate = (0, 3.8, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        point3f[] positions = [(0, 0, 0)]
+        int[] protoIndices = [0]
+        rel prototypes = </World/InstancedN/Prototypes/Cube>
+
+        def Scope "Prototypes"
+        {
+            def Mesh "Cube" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+                point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+                    interpolation = "faceVarying"
+                )
+                texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+                    interpolation = "faceVarying"
+                )
+                uniform token subdivisionScheme = "none"
+                rel material:binding = </World/Looks/NormalMat>
+            }
+        }
+    }
+
+    def PointInstancer "InstancedT"
+    {
+        double3 xformOp:translate = (0, 1.9, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        point3f[] positions = [(0, 0, 0)]
+        int[] protoIndices = [0]
+        rel prototypes = </World/InstancedT/Prototypes/Cube>
+
+        def Scope "Prototypes"
+        {
+            def Mesh "Cube" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+                point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+                    interpolation = "faceVarying"
+                )
+                texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+                    interpolation = "faceVarying"
+                )
+                uniform token subdivisionScheme = "none"
+                rel material:binding = </World/Looks/TangentMat>
+            }
+        }
+    }
+
+    def PointInstancer "InstancedV"
+    {
+        double3 xformOp:translate = (0, 0, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        point3f[] positions = [(0, 0, 0)]
+        int[] protoIndices = [0]
+        rel prototypes = </World/InstancedV/Prototypes/Cube>
+
+        def Scope "Prototypes"
+        {
+            def Mesh "Cube" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+                point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+                    interpolation = "faceVarying"
+                )
+                texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+                    interpolation = "faceVarying"
+                )
+                uniform token subdivisionScheme = "none"
+                rel material:binding = </World/Looks/ViewMat>
+            }
+        }
+    }
+
+    def PointInstancer "InstancedA"
+    {
+        double3 xformOp:translate = (0, -1.9, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        point3f[] positions = [(0, 0, 0)]
+        int[] protoIndices = [0]
+        rel prototypes = </World/InstancedA/Prototypes/Cube>
+
+        def Scope "Prototypes"
+        {
+            def Mesh "Cube" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+                point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+                    interpolation = "faceVarying"
+                )
+                texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+                    interpolation = "faceVarying"
+                )
+                uniform token subdivisionScheme = "none"
+                rel material:binding = </World/Looks/TransformPointMat>
+            }
+        }
+    }
+
+    def PointInstancer "InstancedB"
+    {
+        double3 xformOp:translate = (0, -3.8, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        point3f[] positions = [(0, 0, 0)]
+        int[] protoIndices = [0]
+        rel prototypes = </World/InstancedB/Prototypes/Cube>
+
+        def Scope "Prototypes"
+        {
+            def Mesh "Cube" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+                point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+                    interpolation = "faceVarying"
+                )
+                texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+                    interpolation = "faceVarying"
+                )
+                uniform token subdivisionScheme = "none"
+                rel material:binding = </World/Looks/TransformVectorMat>
+            }
+        }
+    }
+
+    def PointInstancer "InstancedC"
+    {
+        double3 xformOp:translate = (0, -5.7, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (1.2, 0.7, 0.9)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        point3f[] positions = [(0, 0, 0)]
+        int[] protoIndices = [0]
+        rel prototypes = </World/InstancedC/Prototypes/Cube>
+
+        def Scope "Prototypes"
+        {
+            def Mesh "Cube" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [4, 5, 6, 7, 0, 3, 2, 1, 1, 2, 6, 5, 0, 4, 7, 3, 3, 7, 6, 2, 0, 1, 5, 4]
+                point3f[] points = [(-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5), (-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5)]
+                normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (0, 0, -1), (1, 0, 0), (1, 0, 0), (1, 0, 0), (1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0), (0, -1, 0)] (
+                    interpolation = "faceVarying"
+                )
+                texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+                    interpolation = "faceVarying"
+                )
+                uniform token subdivisionScheme = "none"
+                rel material:binding = </World/Looks/TransformNormalMat>
+            }
+        }
+    }
+
+    def Sphere "SphereP" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (4, 5.7, 0)
+        float3 xformOp:rotateXYZ = (0, 0, 90)
+        float3 xformOp:scale = (0.9, 0.5, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/PositionMat>
+    }
+
+    def Sphere "SphereN" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (4, 3.8, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (0.9, 0.5, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/NormalMat>
+    }
+
+    def Sphere "SphereT" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (4, 1.9, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (0.9, 0.5, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/TangentMat>
+    }
+
+    def Sphere "SphereV" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (4, 0, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (0.9, 0.5, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/ViewMat>
+    }
+
+    def Sphere "SphereA" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (4, -1.9, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (0.9, 0.5, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/TransformPointMat>
+    }
+
+    def Sphere "SphereB" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (4, -3.8, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (0.9, 0.5, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/TransformVectorMat>
+    }
+
+    def Sphere "SphereC" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        double radius = 1
+        double3 xformOp:translate = (4, -5.7, 0)
+        float3 xformOp:rotateXYZ = (30, 0, 90)
+        float3 xformOp:scale = (0.9, 0.5, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+        rel material:binding = </World/Looks/TransformNormalMat>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "PositionMat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/PositionMat/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 0
+                float inputs:specular = 0
+                float inputs:emission = 1
+                color3f inputs:emission_color.connect = </World/Looks/PositionMat/Encode.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Value"
+            {
+                uniform token info:id = "ND_position_vector3"
+                string inputs:space = "object"
+                vector3f outputs:out
+            }
+
+            def Shader "Scale"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/PositionMat/Value.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Offset"
+            {
+                uniform token info:id = "ND_add_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/PositionMat/Scale.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Encode"
+            {
+                uniform token info:id = "ND_convert_vector3_color3"
+                vector3f inputs:in.connect = </World/Looks/PositionMat/Offset.outputs:out>
+                color3f outputs:out
+            }
+        }
+
+        def Material "NormalMat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/NormalMat/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 0
+                float inputs:specular = 0
+                float inputs:emission = 1
+                color3f inputs:emission_color.connect = </World/Looks/NormalMat/Encode.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Value"
+            {
+                uniform token info:id = "ND_normal_vector3"
+                string inputs:space = "object"
+                vector3f outputs:out
+            }
+
+            def Shader "Scale"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/NormalMat/Value.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Offset"
+            {
+                uniform token info:id = "ND_add_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/NormalMat/Scale.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Encode"
+            {
+                uniform token info:id = "ND_convert_vector3_color3"
+                vector3f inputs:in.connect = </World/Looks/NormalMat/Offset.outputs:out>
+                color3f outputs:out
+            }
+        }
+
+        def Material "TangentMat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/TangentMat/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 0
+                float inputs:specular = 0
+                float inputs:emission = 1
+                color3f inputs:emission_color.connect = </World/Looks/TangentMat/Encode.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Value"
+            {
+                uniform token info:id = "ND_tangent_vector3"
+                string inputs:space = "object"
+                vector3f outputs:out
+            }
+
+            def Shader "Scale"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/TangentMat/Value.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Offset"
+            {
+                uniform token info:id = "ND_add_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/TangentMat/Scale.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Encode"
+            {
+                uniform token info:id = "ND_convert_vector3_color3"
+                vector3f inputs:in.connect = </World/Looks/TangentMat/Offset.outputs:out>
+                color3f outputs:out
+            }
+        }
+
+        def Material "ViewMat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/ViewMat/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 0
+                float inputs:specular = 0
+                float inputs:emission = 1
+                color3f inputs:emission_color.connect = </World/Looks/ViewMat/Encode.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Value"
+            {
+                uniform token info:id = "ND_viewdirection_vector3"
+                string inputs:space = "object"
+                vector3f outputs:out
+            }
+
+            def Shader "Scale"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/ViewMat/Value.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Offset"
+            {
+                uniform token info:id = "ND_add_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/ViewMat/Scale.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Encode"
+            {
+                uniform token info:id = "ND_convert_vector3_color3"
+                vector3f inputs:in.connect = </World/Looks/ViewMat/Offset.outputs:out>
+                color3f outputs:out
+            }
+        }
+
+        def Material "TransformPointMat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/TransformPointMat/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 0
+                float inputs:specular = 0
+                float inputs:emission = 1
+                color3f inputs:emission_color.connect = </World/Looks/TransformPointMat/Encode.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "World"
+            {
+                uniform token info:id = "ND_position_vector3"
+                string inputs:space = "world"
+                vector3f outputs:out
+            }
+
+            def Shader "Value"
+            {
+                uniform token info:id = "ND_transformpoint_vector3"
+                vector3f inputs:in.connect = </World/Looks/TransformPointMat/World.outputs:out>
+                string inputs:fromspace = "world"
+                string inputs:tospace = "object"
+                vector3f outputs:out
+            }
+
+            def Shader "Scale"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/TransformPointMat/Value.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Offset"
+            {
+                uniform token info:id = "ND_add_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/TransformPointMat/Scale.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Encode"
+            {
+                uniform token info:id = "ND_convert_vector3_color3"
+                vector3f inputs:in.connect = </World/Looks/TransformPointMat/Offset.outputs:out>
+                color3f outputs:out
+            }
+        }
+
+        def Material "TransformVectorMat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/TransformVectorMat/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 0
+                float inputs:specular = 0
+                float inputs:emission = 1
+                color3f inputs:emission_color.connect = </World/Looks/TransformVectorMat/Encode.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Value"
+            {
+                uniform token info:id = "ND_transformvector_vector3"
+                vector3f inputs:in = (0.5, 0.3, -0.4)
+                string inputs:fromspace = "object"
+                string inputs:tospace = "world"
+                vector3f outputs:out
+            }
+
+            def Shader "Scale"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/TransformVectorMat/Value.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Offset"
+            {
+                uniform token info:id = "ND_add_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/TransformVectorMat/Scale.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Encode"
+            {
+                uniform token info:id = "ND_convert_vector3_color3"
+                vector3f inputs:in.connect = </World/Looks/TransformVectorMat/Offset.outputs:out>
+                color3f outputs:out
+            }
+        }
+
+        def Material "TransformNormalMat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/TransformNormalMat/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 0
+                float inputs:specular = 0
+                float inputs:emission = 1
+                color3f inputs:emission_color.connect = </World/Looks/TransformNormalMat/Encode.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Value"
+            {
+                uniform token info:id = "ND_transformnormal_vector3"
+                vector3f inputs:in = (0.4, 0.3, 0.5)
+                string inputs:fromspace = "object"
+                string inputs:tospace = "world"
+                vector3f outputs:out
+            }
+
+            def Shader "Scale"
+            {
+                uniform token info:id = "ND_multiply_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/TransformNormalMat/Value.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Offset"
+            {
+                uniform token info:id = "ND_add_vector3FA"
+                vector3f inputs:in1.connect = </World/Looks/TransformNormalMat/Scale.outputs:out>
+                float inputs:in2 = 0.5
+                vector3f outputs:out
+            }
+
+            def Shader "Encode"
+            {
+                uniform token info:id = "ND_convert_vector3_color3"
+                vector3f inputs:in.connect = </World/Looks/TransformNormalMat/Offset.outputs:out>
+                color3f outputs:out
+            }
+        }
+    }
+}

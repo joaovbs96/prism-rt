@@ -11,6 +11,7 @@
 #include <tbb/parallel_for.h>
 #include <tbb/task_group.h>
 
+#include <algorithm>
 #include <deque>
 #include <optional>
 #include <set>
@@ -367,6 +368,14 @@ std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement co
     return storage;
 }
 
+// The object space of placement `key` (SceneManager::placement_objects):
+// its instance's world, flattened into world space or not.
+static void SetObjectSpace(SceneManager& manager, int key, Matrix4d const& world)
+{
+    if (world == Matrix4d()) manager.placement_objects.erase(key);
+    else manager.placement_objects[key] = ObjectTransformOf(world);
+}
+
 // Places revision.placed[id] (visible) as Embree geometry `id` of the
 // revision's top-level scene, with its maps.
 void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
@@ -414,6 +423,7 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
     }
     if (placed.primvars) manager.placement_primvars[key] = placed.primvars;
     else manager.placement_primvars.erase(key);
+    SetObjectSpace(manager, key, placed.world);
     InstanceDesc const& desc = instances.get(placed.instance, "instance");
     info.instance = InstanceId{placed.instance};
     info.primId = desc.primId;
@@ -433,6 +443,7 @@ void Scene::Impl::detach(Revision& revision, unsigned id)
     manager.placement_transforms.erase(key);
     manager.placement_materials.erase(key);
     manager.placement_primvars.erase(key);
+    manager.placement_objects.erase(key);
     manager.placement_link_masks.erase(key);
     revision.placements.erase(id);
 }
@@ -1191,6 +1202,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         manager.disabled_placements = previous.disabled_placements;
         manager.single_sided_placements = previous.single_sided_placements;
         manager.placement_primvars = previous.placement_primvars;
+        manager.placement_objects = previous.placement_objects;
         next->placed = std::move(placed);
         next->placements = committed->placements;
         next->materials = committed->materials;
@@ -1229,6 +1241,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 // has its world in its key, so it is another conversion.
                 revision::MoveInstance(next->top->scene, id, now.world);
                 manager.placement_transforms[int(id)] = PlacementTransformOf(now.world, bool(now.shape));
+                SetObjectSpace(manager, int(id), now.world);
                 changed = true;
             }
             if (old.materials != now.materials) {
@@ -1315,10 +1328,33 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     phase.reset();
 
     // A scene with no lights, emissive geometry or environment would render
-    // black: usdview's default dome, by the Hydra delegate's rule
-    // (scene_bridge.cpp _ApplyDefaultDome).
+    // black: usdview's default dome. Here, where it is added unasked, emissive
+    // geometry stands in for the lights; the Hydra delegate applies the host's
+    // dome whatever the scene emits (scene_bridge.cpp _ApplyDefaultDome).
     next->defaultDome.reset();
-    if (options.defaultDome && environment->black && manager.lights.empty() && !device::SceneHasEmitters(manager)) {
+    const bool domeCandidate = options.defaultDome && environment->black && manager.lights.empty();
+    const bool emitters = domeCandidate && device::SceneHasEmitters(manager);
+    if (emitters) {
+        // Emissive geometry counts as the scene's light, so no default dome is
+        // added; name the emitters so a scene lit by small parts (status LEDs)
+        // that renders dark is easy to explain.
+        std::vector<std::string> names;
+        for (MaterialEntry* entry : entries) {
+            auto const emission = entry->compiled ? entry->compiled->constantEmission() : std::nullopt;
+            if (!emission || device::light_table_detail::Luminance(manager.color(), emission->radiance) <= 0.0f)
+                continue;
+            if (std::find(names.begin(), names.end(), entry->label()) == names.end()) names.push_back(entry->label());
+        }
+        constexpr size_t shown = 3;
+        std::string list;
+        for (size_t i = 0; i < names.size() && i < shown; ++i) list += (i ? ", '" : "'") + names[i] + "'";
+        if (names.size() > shown) list += " and " + std::to_string(names.size() - shown) + " more";
+        diagnose(DiagnosticLevel::Warning, "environment",
+                 "the scene has emissive materials" + (list.empty() ? std::string() : " (" + list + ")") +
+                     ", so USD's default dome is not added; if they are too dim to light the scene, pass --env, "
+                     "--env-color or a dome light");
+    }
+    if (domeCandidate && !emitters) {
         const std::string domeTexture =
             options.defaultDomeTexture.empty() ? DefaultDomeTexture() : options.defaultDomeTexture;
         if (domeTexture.empty()) {

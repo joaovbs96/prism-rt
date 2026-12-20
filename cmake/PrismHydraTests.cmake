@@ -259,6 +259,19 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/material_edit_test.cpp")
             TIMEOUT 900)
     endif()
 endif()
+# Sphere batching keeps spheres whose materials read object space out of its batches, also after edits of an
+# open session (a material gains an object-space node, a sphere is bound to such a material).
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/sphere_batch_object_space_test.cpp")
+    add_executable(prism_hydra_sphere_batch_object_space tests/hydra/sphere_batch_object_space_test.cpp)
+    target_include_directories(prism_hydra_sphere_batch_object_space PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_sphere_batch_object_space PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    set_target_properties(prism_hydra_sphere_batch_object_space PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_test(NAME prism_hydra_sphere_batch_object_space COMMAND prism_hydra_sphere_batch_object_space)
+    set_tests_properties(prism_hydra_sphere_batch_object_space PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/sphere_batch_object_space/cache"
+        TIMEOUT 600)
+endif()
 # Edits of single meshes, transforms, meshes and materials added: each update's
 # image equals a new delegate's of the same stage, bit for bit, on each device
 # (on a GPU device the incremental scene builds keep the other prototypes).

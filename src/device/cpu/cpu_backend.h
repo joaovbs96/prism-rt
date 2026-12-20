@@ -34,6 +34,7 @@ struct CpuHit {
     ::Material* material = nullptr;
     const void* primvarMesh = nullptr;
     const void* instancePrimvars = nullptr;
+    prism::ObjectSpace objectSpace;  // RayHit::objectSpace
     // RayHit::bary_derivatives
     float baryDerivatives[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
@@ -203,6 +204,7 @@ struct CpuBackend {
         hit.surface = FromRayHit(rh);
         hit.primvarMesh = rh.primvarMesh;
         hit.instancePrimvars = rh.instancePrimvars;
+        hit.objectSpace = rh.objectSpace;
         for (int i = 0; i < 4; ++i) hit.baryDerivatives[i] = rh.bary_derivatives[i];
         if (hit.surface.valid) hit.material = material ? material : materialOf(rh);
         if (hit.surface.valid && sphereGeometry(rh.geomid)) {
@@ -223,6 +225,7 @@ struct CpuBackend {
         shading.hit = ToRayHit(hit.surface);
         shading.hit->primvarMesh = hit.primvarMesh;
         shading.hit->instancePrimvars = hit.instancePrimvars;
+        shading.hit->objectSpace = hit.objectSpace;
         for (int i = 0; i < 4; ++i) shading.hit->bary_derivatives[i] = hit.baryDerivatives[i];
         shading.hit->animation_time = animationTime;
         shading.material = hit.material;
@@ -511,6 +514,7 @@ struct CpuBackend {
         RayHit rh = ToRayHit(hit.surface);
         rh.primvarMesh = hit.primvarMesh;
         rh.instancePrimvars = hit.instancePrimvars;
+        rh.objectSpace = hit.objectSpace;
         for (int i = 0; i < 4; ++i) rh.bary_derivatives[i] = hit.baryDerivatives[i];
         rh.animation_time = animationTime;
         return hit.material->cutoutOpacity(rh);

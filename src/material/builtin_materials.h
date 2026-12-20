@@ -169,6 +169,9 @@ class Material {
         // bound only to such materials may merge their corners (prism:geometry:sharedTangents
         // auto). Unknown is false.
         virtual bool tangentIndependent() const { return false; }
+        // Shading reads the placement's object space (MaterialX nodes with space "object", the transform
+        // nodes): geometry bound to it keeps a placement of its own (Hydra's sphere batching does not merge it).
+        virtual bool readsObjectSpace() const { return false; }
         virtual Float3 displacement(const RayHit&) const { return Float3(0.0f); }
         // The medium entered by transmission through the front face (after prepare).
         virtual std::optional<SurfaceMedium> medium(const RayHit&, PreparedShadingContext&) const {

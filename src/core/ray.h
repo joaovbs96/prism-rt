@@ -6,6 +6,7 @@
 
 #include "math_utils.h"
 #include "core/math_types.h"
+#include "core/object_space.h"
 #include "rng.h"
 #include "texture/texture_service.h"
 
@@ -174,6 +175,8 @@ class RayHit {
         const void* primvarMesh = nullptr;
         // The placement's InstancePrimvars (geometry.h), if any.
         const void* instancePrimvars = nullptr;
+        // The placement's object space (MDL state::coordinate_object).
+        prism::ObjectSpace objectSpace;
         int geomid, primid, instid;
         int prototypeid = RTC_INVALID_GEOMETRY_ID;
         prism::RayFootprint ray_footprint;

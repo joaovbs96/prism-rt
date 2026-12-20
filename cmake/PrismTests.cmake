@@ -1370,7 +1370,7 @@ set_tests_properties(prism_cli_failed_usd_material PROPERTIES
 if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     add_test(NAME prism_cli_failed_usd_material_hydra
         COMMAND prism_hydra_render "${_prism_strict_dir}/strict_usd_material_failed.usda" /World/Camera
-            "${_prism_failed_usd_dir}/hydra.exr" 96 64 16 --adaptive-threshold 0 --seed 0)
+            "${_prism_failed_usd_dir}/hydra.exr" 96 64 16 --adaptive-threshold 0 --seed 0 --default-dome false)
     set_tests_properties(prism_cli_failed_usd_material_hydra PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu;PRISM_CACHE_DIR=${_prism_failed_usd_dir}/hydra_cache"
         FIXTURES_SETUP prism_failed_usd_material TIMEOUT 300)

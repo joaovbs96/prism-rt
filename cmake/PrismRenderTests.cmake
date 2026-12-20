@@ -190,7 +190,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
     # Colours tagged lin_rec2020, lin_p3d65 and lin_ap0 (tests/hydra/fixtures/
     # standard_color_tags.usda): MaterialX and UsdPreviewSurface, both loaders,
     # each checked against published matrices, in linear Rec.709.
-    prism_add_parity_fixture(NAME standard_color_tags SCENE tests/hydra/fixtures/standard_color_tags.usda
+    prism_add_parity_fixture(NAME standard_color_tags SCENE tests/hydra/fixtures/standard_color_tags.usda NO_DOME
         WIDTH 160 HEIGHT 128 SPP 16 TOLERANCE 0.05 MEAN_TOLERANCE 0.005
         ARGS --max-depth 1 --working-space lin_rec709)
     foreach(_loader cli hydra)
@@ -335,7 +335,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
             --output "${_prism_color}/macbeth_cli_rec709.exr")
     add_test(NAME prism_color_host_srgb_hydra_render
         COMMAND prism_hydra_render "${_prism_macbeth}" /World/Camera "${_prism_color}/macbeth_host_srgb.png"
-            ${_prism_macbeth_args} --host-srgb)
+            ${_prism_macbeth_args} --host-srgb --default-dome false)
     add_test(NAME prism_color_output_working_render
         COMMAND prism_hydra_render "${_prism_macbeth}" /World/Camera "${_prism_color}/macbeth_working.exr"
             ${_prism_macbeth_args} --working-space acescg --output-space working)
@@ -361,7 +361,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
         string(SUBSTRING "${_case}" ${_colon} -1 _config)
         add_test(NAME prism_hydra_color_fallback_${_name}_render
             COMMAND prism_hydra_render "${_prism_macbeth}" /World/Camera
-                "${_prism_color}/macbeth_fallback_${_name}.png" ${_prism_macbeth_args} --host-srgb)
+                "${_prism_color}/macbeth_fallback_${_name}.png" ${_prism_macbeth_args} --host-srgb --default-dome false)
         set_tests_properties(prism_hydra_color_fallback_${_name}_render PROPERTIES
             ENVIRONMENT "${_prism_color_env};OCIO=${_config}"
             PASS_REGULAR_EXPRESSION "using the built-in OpenColorIO config"
@@ -378,7 +378,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
     # space, and the tagged colours and the sRGB texture still decode.
     add_test(NAME prism_hydra_color_pass_through_render
         COMMAND prism_hydra_render "${_prism_color_fixture}" /World/Camera "${_prism_color}/pass_through.exr"
-            128 64 4 --max-depth 1 --adaptive-threshold 0 --seed 0)
+            128 64 4 --max-depth 1 --adaptive-threshold 0 --seed 0 --default-dome false)
     set_tests_properties(prism_hydra_color_pass_through_render PROPERTIES
         ENVIRONMENT "${_prism_color_env};PRISM_COLOR_PASS_THROUGH=1"
         PASS_REGULAR_EXPRESSION "colour management is pass-through"
@@ -415,7 +415,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
     foreach(_fixture parity lights)
         add_test(NAME prism_color_legacy_hydra_${_fixture}_render
             COMMAND prism_hydra_render "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_fixture}.usda"
-                /World/Camera "${_prism_color}/legacy_hydra_${_fixture}.exr" 64 64 16 --working-space lin_rec709 ${_prism_fixed_sampling})
+                /World/Camera "${_prism_color}/legacy_hydra_${_fixture}.exr" 64 64 16 --working-space lin_rec709 ${_prism_fixed_sampling} --default-dome false)
         add_test(NAME prism_color_legacy_hydra_${_fixture}_test
             COMMAND prism_compare_images "${_prism_legacy}/hydra_${_fixture}.exr"
                 "${_prism_color}/legacy_hydra_${_fixture}.exr")
@@ -437,17 +437,17 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME cutout_clear SCENE tests/hydra/fixtures/cutout_clear.usda)
     # Emissive analytic spheres sampled as lights (prism:paths:emissiveSphereNee on the
     # RenderSettings prim): both loaders build the same sphere records.
-    prism_add_parity_fixture(NAME emissive_spheres SCENE tests/hydra/fixtures/emissive_spheres_nee.usda
+    prism_add_parity_fixture(NAME emissive_spheres SCENE tests/hydra/fixtures/emissive_spheres_nee.usda NO_DOME
         WIDTH 64 HEIGHT 64 SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.01 ARGS --render-settings /Render/Settings)
     # One-sided emitters and a one-sided card under mirroring transforms (scale -1, a mirrored
     # point instance, leftHanded): a mirror keeps the front on the side the mesh's own winding
     # names, so both loaders render the picture of the same scene authored without a mirror.
     # The loaders sample the lights in another order: noise, not bias.
-    prism_add_parity_fixture(NAME mirrored_emitters SCENE tests/hydra/fixtures/mirrored_emitters.usda
+    prism_add_parity_fixture(NAME mirrored_emitters SCENE tests/hydra/fixtures/mirrored_emitters.usda NO_DOME
         WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.2 MEAN_TOLERANCE 0.03)
     # Rotated, non-uniformly scaled and mirrored point instances of an emitter and a one-sided card:
     # a placed hit shades as the same mesh flattened into world space, in both loaders.
-    prism_add_parity_fixture(NAME mirrored_placements SCENE tests/hydra/fixtures/mirrored_placements.usda
+    prism_add_parity_fixture(NAME mirrored_placements SCENE tests/hydra/fixtures/mirrored_placements.usda NO_DOME
         WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.2 MEAN_TOLERANCE 0.03
         ARGS --render-settings /Render/Settings)
     add_test(NAME prism_mirrored_emitters_reference_render
@@ -649,7 +649,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # thin-walled floor that does not emit: the floor's triangles must not
     # count against the (lowered) budget of emitters of varying emission, or
     # the CLI leaves the emitter out of its light table.
-    prism_add_parity_fixture(NAME mtlx_emission SCENE tests/hydra/fixtures/mtlx_emission.usda
+    prism_add_parity_fixture(NAME mtlx_emission SCENE tests/hydra/fixtures/mtlx_emission.usda NO_DOME
         ENV PRISM_MAX_VARYING_EMITTER_TRIANGLES=100)
     # A .mtlx document with colorspace="lin_rec709" referenced into a stage:
     # both loaders read its untagged colours as lin_rec709
@@ -660,7 +660,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # tolerance allows for float noise); see docs/materialx_compatibility_details.md.
     prism_add_parity_fixture(NAME mtlx_document_colorspace SCENE tests/hydra/fixtures/mtlx_document_colorspace.usda)
     # splittb splits on v (the repair splittb-axis): both loaders render the same split.
-    prism_add_parity_fixture(NAME mtlx_splittb SCENE tests/hydra/fixtures/mtlx_splittb.usda)
+    prism_add_parity_fixture(NAME mtlx_splittb SCENE tests/hydra/fixtures/mtlx_splittb.usda NO_DOME)
     # libbsdf's Oren-Nayar returned NaN where the view ray runs along the
     # normal (one camera sample at this size, spp and seed): Hydra rejects a
     # non-finite colour AOV, prism_compare_images a non-finite pixel.
@@ -778,7 +778,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # 0.016 normalized RMSE at 64 samples, 0.081 and 0.099 between two seeds)
     # and the mean agrees, as for the lights fixture.
     foreach(_motion light emitter)
-        prism_add_parity_fixture(NAME motion_${_motion} SCENE tests/hydra/fixtures/motion_${_motion}.usda
+        prism_add_parity_fixture(NAME motion_${_motion} SCENE tests/hydra/fixtures/motion_${_motion}.usda NO_DOME
             SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.01 ARGS --time 1)
     endforeach()
     # Motion blur off renders the frame time's instant bit for bit, whichever
@@ -913,7 +913,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         # Both loaders on the GPU device: the CLI's image mode against the
         # delegate's progressive passes (each a sample index at its instant).
         foreach(_motion transform emitter)
-            prism_add_parity_fixture(NAME motion_${_motion}_${_device} SCENE tests/hydra/fixtures/motion_${_motion}.usda
+            set(_dome)
+            if(_motion STREQUAL "emitter")
+                set(_dome NO_DOME)
+            endif()
+            prism_add_parity_fixture(NAME motion_${_motion}_${_device} SCENE tests/hydra/fixtures/motion_${_motion}.usda ${_dome}
                 SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.01 ARGS --time 1 CLI_DEVICE ${_device} ENV PRISM_DEVICE=${_device})
         endforeach()
     endforeach()
@@ -1189,7 +1193,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         string(REPLACE ":" ";" _parts "${_entry}")
         list(GET _parts 0 _feature)
         list(GET _parts 1 _scene)
-        prism_add_parity_fixture(NAME ${_scene} SCENE tests/hydra/fixtures/${_scene}.usda)
+        set(_dome)
+        if(_scene STREQUAL "textured_emitter")
+            set(_dome NO_DOME)
+        endif()
+        prism_add_parity_fixture(NAME ${_scene} SCENE tests/hydra/fixtures/${_scene}.usda ${_dome})
         if(TARGET prism_scene_features_test)
             foreach(_frontend cli hydra)
                 add_test(NAME prism_scene_features_${_feature}_${_frontend}
@@ -1255,7 +1263,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         endif()
         foreach(_hardware 0 1)
             prism_add_parity_fixture(NAME mirrored_placements_hardware${_hardware}_vulkan
-                SCENE tests/hydra/fixtures/mirrored_placements.usda CLI_DEVICE vulkan
+                SCENE tests/hydra/fixtures/mirrored_placements.usda CLI_DEVICE vulkan NO_DOME
                 WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.2 MEAN_TOLERANCE 0.03
                 ARGS --render-settings /Render/Settings ENV PRISM_VULKAN_HARDWARE_CULLING=${_hardware})
         endforeach()
@@ -1876,7 +1884,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         set_tests_properties(prism_implicit_cube_${_loader}_matches_reference PROPERTIES
             FIXTURES_REQUIRED "prism_parity_implicit_cube;prism_implicit_cube_reference")
     endforeach()
-    prism_add_parity_fixture(NAME emissive SCENE tests/hydra/fixtures/emissive.usda)
+    prism_add_parity_fixture(NAME emissive SCENE tests/hydra/fixtures/emissive.usda NO_DOME)
     # The CLI's --env FILE lights like an untransformed USD dome of FILE at
     # intensity 1 (no extra factor of two): --env, which replaces the scene's
     # dome, against Hydra's dome and against the CLI's own dome.
@@ -1947,6 +1955,116 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                     "${prism_parity_instance_primvars_dir}/${_frontend}/image.exr")
             set_tests_properties(prism_scene_features_instance_primvars_${_frontend} PROPERTIES
                 FIXTURES_REQUIRED prism_parity_instance_primvars)
+        endforeach()
+    endif()
+    # ... object space: MaterialX position, normal, tangent and viewdirection
+    # with space "object" and the transformpoint, transformvector and
+    # transformnormal nodes, on rotated, non-uniformly scaled meshes (flattened
+    # into world space by the CLI), PointInstancer instances and spheres,
+    # checked against each object's transform; the same objects moving and
+    # turning under motion blur (the values follow them over the shutter); and
+    # on translated, uniformly scaled spheres with Hydra's sphere batching.
+    # On Vulkan by both material layouts too (the megakernel and callable
+    # programs), and on Metal, each against the CPU's.
+    set(_prism_object_space_args --max-depth 1 --working-space lin_rec709)
+    prism_add_parity_fixture(NAME object_space SCENE tests/hydra/fixtures/object_space.usda
+        WIDTH 192 HEIGHT 224 SPP 16 NO_DOME ARGS ${_prism_object_space_args})
+    prism_add_parity_fixture(NAME object_space_motion SCENE tests/hydra/fixtures/object_space_motion.usda
+        WIDTH 384 HEIGHT 448 SPP 512 NO_DOME ARGS ${_prism_object_space_args} --time 1)
+    prism_add_parity_fixture(NAME object_space_spheres SCENE tests/hydra/fixtures/object_space_spheres.usda
+        WIDTH 192 HEIGHT 224 SPP 16 ARGS ${_prism_object_space_args} HYDRA_ARGS --sphere-batching)
+    if(TARGET prism_scene_features_test)
+        # name|width|height|samples|the GPU render's frontend (the motion
+        # fixture's pixels are smaller: enough of them see one face over the
+        # whole shutter)
+        foreach(_case IN ITEMS "object_space|192|224|16|cli" "object_space_motion|384|448|512|cli"
+                               "object_space_spheres|192|224|16|hydra")
+            string(REPLACE "|" ";" _fields "${_case}")
+            list(GET _fields 0 _name)
+            list(GET _fields 1 _width)
+            list(GET _fields 2 _height)
+            list(GET _fields 3 _spp)
+            list(GET _fields 4 _gpu_frontend)
+            set(_dir "${prism_parity_${_name}_dir}")
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_name}.usda")
+            set(_extra)
+            if(_name STREQUAL "object_space_motion")
+                set(_extra --time 1)
+            endif()
+            # The emitters of the first two scenes drop the command line's dome;
+            # the spheres scene has none and keeps it.
+            if(NOT _name STREQUAL "object_space_spheres")
+                list(APPEND _extra --default-dome false)
+            endif()
+            foreach(_frontend cli hydra)
+                add_test(NAME prism_scene_features_${_name}_${_frontend}
+                    COMMAND prism_scene_features_test ${_name} "${_dir}/${_frontend}/image.exr")
+                set_tests_properties(prism_scene_features_${_name}_${_frontend} PROPERTIES
+                    FIXTURES_REQUIRED prism_parity_${_name})
+            endforeach()
+            # GPU variants: test-name suffix|device|image folder|PRISM_VULKAN_CALLABLES
+            # (Metal runs the megakernel layout only).
+            set(_gpu_variants)
+            if(PRISM_ENABLE_VULKAN)
+                list(APPEND _gpu_variants "kernel_vulkan|vulkan|vulkan_kernel|0" "callables_vulkan|vulkan|vulkan_callables|1")
+            endif()
+            if(PRISM_ENABLE_METAL)
+                list(APPEND _gpu_variants "metal|metal|metal|0")
+            endif()
+            if(NOT _gpu_variants)
+                continue()
+            endif()
+            # The GPU's reference: the CPU's image, for motion blur with the GPU's estimator
+            # (PRISM_MOTION_TIME=pass: every pixel of a sample index at one instant).
+            set(_reference "${_dir}/${_gpu_frontend}/image.exr")
+            set(_reference_fixture prism_parity_${_name})
+            if(_name STREQUAL "object_space_motion")
+                set(_reference "${_dir}/cpu_pass/image.exr")
+                set(_reference_fixture prism_${_name}_cpu_pass)
+                add_test(NAME prism_scene_features_${_name}_render_cpu_pass
+                    COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width ${_width} --height ${_height}
+                        --spp ${_spp} --device cpu ${_prism_fixed_sampling} --seed 0
+                        ${_prism_object_space_args} ${_extra} --output "${_reference}")
+                set_tests_properties(prism_scene_features_${_name}_render_cpu_pass PROPERTIES
+                    ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu;PRISM_MOTION_TIME=pass"
+                    FIXTURES_SETUP ${_reference_fixture})
+            endif()
+            foreach(_variant IN LISTS _gpu_variants)
+                string(REPLACE "|" ";" _variant_fields "${_variant}")
+                list(GET _variant_fields 0 _suffix)
+                list(GET _variant_fields 1 _device)
+                list(GET _variant_fields 2 _folder)
+                list(GET _variant_fields 3 _callables)
+                set(_environment "${_prism_test_environment};PRISM_DEVICE=${_device}")
+                if(_device STREQUAL "vulkan")
+                    string(APPEND _environment ";PRISM_VULKAN_CALLABLES=${_callables}")
+                endif()
+                set(_image "${_dir}/${_folder}/image.exr")
+                set(_render prism_scene_features_${_name}_render_${_suffix})
+                if(_gpu_frontend STREQUAL "hydra")
+                    add_test(NAME ${_render}
+                        COMMAND prism_hydra_render "${_scene}" /World/Camera "${_image}" ${_width} ${_height} ${_spp}
+                            ${_prism_fixed_sampling} --seed 0 ${_prism_object_space_args} ${_extra} --sphere-batching)
+                else()
+                    add_test(NAME ${_render}
+                        COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width ${_width} --height ${_height}
+                            --spp ${_spp} --device ${_device} ${_prism_fixed_sampling} --seed 0
+                            ${_prism_object_space_args} ${_extra} --output "${_image}")
+                endif()
+                set_tests_properties(${_render} PROPERTIES
+                    ENVIRONMENT "${_environment}"
+                    FIXTURES_SETUP prism_${_name}_${_suffix}
+                    FAIL_REGULAR_EXPRESSION
+                        "magenta error material;cannot render the scene on the GPU;does not render motion blur")
+                add_test(NAME prism_scene_features_${_name}_${_suffix}
+                    COMMAND prism_scene_features_test ${_name} "${_image}")
+                set_tests_properties(prism_scene_features_${_name}_${_suffix} PROPERTIES
+                    FIXTURES_REQUIRED prism_${_name}_${_suffix})
+                add_test(NAME prism_scene_features_${_name}_${_suffix}_match
+                    COMMAND prism_compare_images "${_reference}" "${_image}" --tolerance 0.01)
+                set_tests_properties(prism_scene_features_${_name}_${_suffix}_match PROPERTIES
+                    FIXTURES_REQUIRED "${_reference_fixture};prism_${_name}_${_suffix}")
+            endforeach()
         endforeach()
     endif()
     # ... light and shadow linking (spatial light selection weighs the lights

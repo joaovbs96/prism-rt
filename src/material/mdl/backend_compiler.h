@@ -12,6 +12,7 @@
 #include <vector>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <thread>
 
@@ -247,6 +248,17 @@ struct CompiledProgram {
     // The code reads the path's wavelength (scene data
     // prism::kDispersionWavelengthName): its IOR disperses.
     bool dispersive = false;
+    // The code transforms between spaces (state::transform_*(): object-space
+    // MaterialX nodes): its shading state carries the hit's object transforms.
+    // Also set by MaterialX's world-space normals and tangents, which transform
+    // from the internal space (world space here): ReadsObjectSpace tells them apart.
+    bool uses_transforms = false;
+    // The functions of the native code, one list of (path, base name) per
+    // add_material group: ReadsObjectSpace translates the same ones.
+    std::vector<std::vector<std::pair<std::string, std::string>>> function_groups;
+    // ReadsObjectSpace, computed once.
+    mutable std::once_flag object_space_once;
+    mutable bool object_space_reads = true;
     // The texture coordinate sets the code reads (1 .. kMaxTextureSpaces):
     // build_shading_state fills sets 1 .. texture_spaces - 1.
     int texture_spaces = prism::material::kMaxTextureSpaces;
@@ -327,5 +339,12 @@ private:
     prism::VaryingEmitterSignal* m_varyingEmitters = nullptr;
     prism::material::ProgramEvents* m_programEvents = nullptr;
 };
+
+// Whether the program's code may read object space: transforms involving
+// state::coordinate_object or the object id. False only when uses_transforms is
+// false or an HLSL translation of the program's functions from its stored class
+// reads neither the state's object matrices nor its object id; any failure
+// counts as a read. Translates once per program, on the first call.
+PRISM_INTERNAL_API bool ReadsObjectSpace(CompiledProgram const& program);
 
 } // namespace mdl

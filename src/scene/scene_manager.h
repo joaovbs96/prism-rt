@@ -188,6 +188,7 @@ public:
         RTCGeometry interpolation = nullptr;
         PlacementTransform const *transform = nullptr;
         InstancePrimvars const *primvars = nullptr;
+        prism::ObjectTransform const *object = nullptr;
     };
     HitPlacement hitPlacement(unsigned int placementId) const
     {
@@ -201,6 +202,9 @@ public:
         if (!placement_primvars.empty())
             if (auto primvars = placement_primvars.find(int(placementId)); primvars != placement_primvars.end())
                 facts.primvars = primvars->second.get();
+        if (!placement_objects.empty())
+            if (auto object = placement_objects.find(int(placementId)); object != placement_objects.end())
+                facts.object = &object->second;
         return facts;
     }
 
@@ -278,6 +282,11 @@ public:
             deformedShading(hit, *moving->deformed, geom, pathRay.ray.time);
         if (mesh) hit.primvarMesh = mesh;
         if (facts.primvars) hit.instancePrimvars = facts.primvars;
+        hit.objectSpace.fixed = facts.object;
+        if (moving && !moving->transform.empty()) {
+            hit.objectSpace.moving = moving;
+            hit.objectSpace.time = pathRay.ray.time;
+        }
         hit.ray_footprint = pathRay.footprint;
         hit.geomid = static_cast<int>(placementId);
         if (placement) {
@@ -624,6 +633,10 @@ public:
     // ordinary geometry the Geometry::geom handle is used directly.
     std::unordered_map<int, RTCGeometry> intersection_geometry;
     std::unordered_map<int, PlacementTransform> placement_transforms;
+    // The object space of placements whose prim's local space is not world
+    // space (MDL state::coordinate_object), instanced or flattened into world
+    // space alike. Placements missing here are in world space.
+    std::unordered_map<int, prism::ObjectTransform> placement_objects;
     struct PlacementMaterialBinding {
         Material *fallback = nullptr;
         TriangleMaterials triangles;

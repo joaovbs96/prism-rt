@@ -512,11 +512,12 @@ inline float MDLMaterial::get_opacity(mi::neuraylib::Shading_state_material& sta
 inline void MDLMaterial::build_shading_state(const RayHit& hit, ShadingStateData& ss) const
 {
     BuildShadingState(hit, ss, m_target.program ? m_target.program->ro_data_segment : nullptr,
-                      m_target.program ? m_target.program->texture_spaces : 1);
+                      m_target.program ? m_target.program->texture_spaces : 1,
+                      m_target.program && m_target.program->uses_transforms);
 }
 
 inline void MDLMaterial::BuildShadingState(const RayHit& hit, ShadingStateData& ss, const char* roData,
-                                           int textureSpaces)
+                                           int textureSpaces, bool objectSpace)
 {
     // Everything but the texture results (2 KB of the 2.4 KB): init
     // writes every result the material's functions read.
@@ -646,6 +647,20 @@ inline void MDLMaterial::BuildShadingState(const RayHit& hit, ShadingStateData& 
     ss.state.ro_data_segment = roData;
     ss.state.world_to_object = ss.identity;
     ss.state.object_to_world = ss.identity;
+    // The placement's object space (state::coordinate_object; the internal
+    // space is world space). MDL's state::transform_normal applies the
+    // inverse transpose from these two itself.
+    prism::ObjectTransform object;
+    if (objectSpace && ResolveObjectSpace(hit.objectSpace, &object)) {
+        for (int r = 0; r < 4; ++r) {
+            ss.objectToWorld[r] = {object.toWorld[r][0], object.toWorld[r][1], object.toWorld[r][2],
+                                   object.toWorld[r][3]};
+            ss.worldToObject[r] = {object.toObject[r][0], object.toObject[r][1], object.toObject[r][2],
+                                   object.toObject[r][3]};
+        }
+        ss.state.world_to_object = ss.worldToObject;
+        ss.state.object_to_world = ss.objectToWorld;
+    }
     ss.state.object_id       = 0;
     ss.state.meters_per_scene_unit = 1.0f;
 }

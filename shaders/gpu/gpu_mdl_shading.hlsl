@@ -53,6 +53,41 @@ void gpu_fill_texture_spaces(inout Shading_state_material state)
 }
 #endif
 
+// The object space of the hit's instance (SceneManager::placement_objects;
+// ~0u: none, world space): MDL's state::transform_*() matrices, rows for
+// column vectors. An instance's object space is its placement transform
+// (GpuInstance's columns, translations in w), after the object space of
+// geometry flattened into world space (GpuInstance.emitters.y). MDL applies
+// the inverse transpose to normals itself.
+void gpu_object_transforms(uint record, out float4x4 toWorld, out float4x4 toObject)
+{
+    toWorld = identityMatrix();
+    toObject = identityMatrix();
+    if (record == 0xffffffffu) return;
+    const GpuInstance inst = gpu_instance(record);
+    if ((inst.info.y & kInstancePlacement) != 0u) {
+        toWorld = float4x4(inst.tangentColumns[0], inst.tangentColumns[1], inst.tangentColumns[2],
+                           float4(0.0f, 0.0f, 0.0f, 1.0f));
+        toObject = float4x4(inst.normalColumns[0].x, inst.normalColumns[1].x, inst.normalColumns[2].x,
+                            inst.normalColumns[0].w,
+                            inst.normalColumns[0].y, inst.normalColumns[1].y, inst.normalColumns[2].y,
+                            inst.normalColumns[1].w,
+                            inst.normalColumns[0].z, inst.normalColumns[1].z, inst.normalColumns[2].z,
+                            inst.normalColumns[2].w,
+                            0.0f, 0.0f, 0.0f, 1.0f);
+    }
+    if (inst.emitters.y != kInstanceNoObject) {
+        float4 rows[6];
+        for (uint r = 0u; r < 6u; ++r)
+            rows[r] = float4(gpu_primvar_value(inst.emitters.y + 4u * r), gpu_primvar_value(inst.emitters.y + 4u * r + 1u),
+                             gpu_primvar_value(inst.emitters.y + 4u * r + 2u),
+                             gpu_primvar_value(inst.emitters.y + 4u * r + 3u));
+        const float4 last = float4(0.0f, 0.0f, 0.0f, 1.0f);
+        toWorld = mul(toWorld, float4x4(rows[0], rows[1], rows[2], last));
+        toObject = mul(float4x4(rows[3], rows[4], rows[5], last), toObject);
+    }
+}
+
 // MDLMaterial::build_shading_state
 void gpu_build_mdl_state(SurfaceHit hit, GpuMaterial material, out Shading_state_material state)
 {
@@ -116,8 +151,7 @@ void gpu_build_mdl_state(SurfaceHit hit, GpuMaterial material, out Shading_state
 #endif
     for (int i = 0; i < kMdlTextureResults; ++i) state.text_results[i] = float4(0.0f, 0.0f, 0.0f, 0.0f);
     state.ro_data_segment_offset = 0;
-    state.world_to_object = identityMatrix();
-    state.object_to_world = identityMatrix();
+    gpu_object_transforms(hit.instanceRecord, state.object_to_world, state.world_to_object);
     state.object_id = 0;
     state.meters_per_scene_unit = 1.0f;
     state.arg_block_offset = int(material.info.z);

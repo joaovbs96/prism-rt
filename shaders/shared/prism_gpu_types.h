@@ -235,6 +235,9 @@ struct GpuPrimvar {
 
 struct GpuInstance {
     // Columns of the row-vector 3x3 placement matrices: v' = (dot(v,c0), dot(v,c1), dot(v,c2)).
+    // w: the translations of the placement transform (tangentColumns, row 3 of the
+    // row-vector matrix) and of its inverse (normalColumns), for object space
+    // (gpu_object_transforms).
     float4 normalColumns[3];
     float4 tangentColumns[3];
     uint4 info;   // x: prototype, y: flags, z: first primitive material, w: placement id
@@ -243,7 +246,12 @@ struct GpuInstance {
     uint4 emitters; // x: first entry of the instance's per-primitive emitter densities in the primitive
                     // material table (float bits; negative: front face only; 0: not sampled), or
                     // kInstanceNoEmitters (LightTable::varyingEmitters)
+                    // y: geometry flattened into world space: the first of 24 primvar values holding
+                    // its object space (rows 0-2 of object to world, then of world to object, for
+                    // column vectors, before the placement transform), or kInstanceNoObject
 };
+
+static const uint kInstanceNoObject = 0xffffffffu;
 
 static const uint kInstanceNoEmitters = 0xffffffffu;
 

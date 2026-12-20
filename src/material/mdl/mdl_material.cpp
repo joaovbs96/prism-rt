@@ -6,8 +6,20 @@
 #include "material/mdl/class_programs.h"
 #include "material/mdl/material_compiler_internal.h"
 #include "core/numeric_locale.h"
+#include "motion/motion_layer.h"
 
 #include <cstdio>
+
+bool ResolveObjectSpace(prism::ObjectSpace const& space, prism::ObjectTransform* out)
+{
+    if (space.moving && !space.moving->transform.empty()) {
+        *out = prism::ObjectTransformOf(space.moving->object * space.moving->transformAt(space.time));
+        return true;
+    }
+    if (!space.fixed) return false;
+    *out = *space.fixed;
+    return true;
+}
 
 class MDLMaterial::OutputPrograms final : public prism::MaterialOutputs {
 public:
@@ -97,6 +109,13 @@ public:
     double seconds(size_t k) const { return m_seconds[k]; }
     // Keeps the compiler of outputs compiled without a render program.
     void own(std::unique_ptr<mdl::MaterialCompiler> compiler) { m_ownedCompiler = std::move(compiler); }
+    // Some output's program may read object space (mdl::ReadsObjectSpace).
+    bool readsObjectSpace() const
+    {
+        return std::any_of(m_targets.begin(), m_targets.end(), [](mdl::TargetCode const& target) {
+            return target.program && mdl::ReadsObjectSpace(*target.program);
+        });
+    }
 
 private:
     std::unique_ptr<mdl::MaterialCompiler> m_ownedCompiler;
@@ -105,7 +124,8 @@ private:
         mdl::TargetCode const& target = m_targets[k];
         const unsigned channels = m_infos[k].channels;
         ShadingStateData ss;
-        BuildShadingState(hit, ss, target.program->ro_data_segment, target.program->texture_spaces);
+        BuildShadingState(hit, ss, target.program->ro_data_segment, target.program->texture_spaces,
+                          target.program->uses_transforms);
         auto const& code = *target.program->target_code;
         auto const& functions = target.program->functions;
         mi::Float32_3 value(0.0f, 0.0f, 0.0f);
@@ -126,6 +146,12 @@ private:
     std::vector<mdl::TargetCode> m_targets;
     std::vector<double> m_seconds;
 };
+
+bool MDLMaterial::readsObjectSpace() const
+{
+    return m_valid && ((m_target.program && mdl::ReadsObjectSpace(*m_target.program)) ||
+                       (m_outputs && m_outputs->readsObjectSpace()));
+}
 
 MDLMaterial::MDLMaterial(mdl::TargetCode boundTarget, prism::VaryingEmitterSignal* varyingEmitters)
     : m_target(std::move(boundTarget)), m_valid(m_target.success)

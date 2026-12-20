@@ -164,6 +164,10 @@ struct MovingPlacement {
     TransformSteps transform;
     bool flipWithMirror = true;
     std::shared_ptr<const DeformedSteps> deformed;
+    // The prim's object space in the instanced geometry's space: the
+    // identity, or for geometry baked into world space the world it was
+    // baked with. Object to world at `time` is object * transformAt(time).
+    Matrix4d object;
 
     // The instance transform at Embree time `time` in [0, 1], interpolated
     // as Embree interpolates it.

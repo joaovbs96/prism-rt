@@ -334,6 +334,7 @@ std::shared_ptr<const Layer> BuildLayer(SceneManager& scene, Inputs const& input
             const Matrix4d pivot = placement.baked ? placement.attached.inverse() : Matrix4d();
             const unsigned steps = TransformStepCount(placement.transform, pivot, shutter, GeometryBounds(geometry));
             moving.transform = MakeTransformSteps(placement.transform, pivot, shutter, steps);
+            if (placement.baked) moving.object = placement.attached;
         } else {
             moving.transform.matrices = {placement.attached};
         }

@@ -467,8 +467,9 @@ int runStandaloneCli(int argc, char** argv) {
         sceneOptions.strict = o.strict;
         sceneOptions.materialOutputs = o.materialAovs;
         // A scene with no lights, emissive geometry or environment would render
-        // black: usdview's default dome, which the Hydra delegate applies by
-        // the same rule (scene_bridge.cpp _ApplyDefaultDome).
+        // black: usdview's default dome. The Hydra delegate applies the host's
+        // dome whenever the stage has no lights (scene_bridge.cpp
+        // _ApplyDefaultDome), since the host asked for it.
         // Its texture is USD's default dome texture (prism::DefaultDomeTexture).
         sceneOptions.defaultDome = o.defaultDome;
         prism::Scene scene = renderer.createScene(sceneOptions);

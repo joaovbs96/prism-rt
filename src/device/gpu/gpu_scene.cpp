@@ -529,7 +529,7 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         instance.info.x = prototype;
         instance.info.w = uint32_t(id);
         instance.links = {~0u, ~0u, 0u, 0u};
-        instance.emitters = {kInstanceNoEmitters, 0u, 0u, 0u};
+        instance.emitters = {kInstanceNoEmitters, kInstanceNoObject, 0u, 0u};
         if (scene.lightLinking) {
             auto masks = scene.placement_link_masks.find(id);
             instance.links.x = masks != scene.placement_link_masks.end() ? masks->second.first : 0u;
@@ -564,6 +564,24 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
             for (int c = 0; c < 3; ++c) {
                 instance.normalColumns[c] = {p.normal[c], p.normal[3 + c], p.normal[6 + c], 0.0f};
                 instance.tangentColumns[c] = {p.tangent[c], p.tangent[3 + c], p.tangent[6 + c], 0.0f};
+            }
+        }
+        // Object space (gpu_object_transforms): an instance's is its placement
+        // transform (the translations here); geometry flattened into world
+        // space keeps its own among the primvar values.
+        if (auto object = scene.placement_objects.find(id); object != scene.placement_objects.end()) {
+            ObjectTransform const& o = object->second;
+            if (placement != scene.placement_transforms.end()) {
+                for (int c = 0; c < 3; ++c) {
+                    instance.tangentColumns[c].w = o.toWorld[c][3];
+                    instance.normalColumns[c].w = o.toObject[c][3];
+                }
+            } else {
+                instance.emitters.y = uint32_t(data.primvarValues.size());
+                for (int r = 0; r < 3; ++r)
+                    data.primvarValues.insert(data.primvarValues.end(), o.toWorld[r], o.toWorld[r] + 4);
+                for (int r = 0; r < 3; ++r)
+                    data.primvarValues.insert(data.primvarValues.end(), o.toObject[r], o.toObject[r] + 4);
             }
         }
 
