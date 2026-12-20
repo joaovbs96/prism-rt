@@ -25,6 +25,7 @@
 // validation and are written again too.
 
 #include "core/internal_export.h"
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -139,6 +140,22 @@ PRISM_INTERNAL_API uint64_t LevelRangeBytes(Header const &header, uint32_t first
 
 // Statistics of float texels for a Float32 header.
 PRISM_INTERNAL_API void FloatStatistics(float const *values, size_t count, uint32_t *flags, float *peak);
+
+// Ordered (4 x 4 Bayer) dither of the rounding threshold of mip levels below 0:
+// a uniform fraction (127.5 from 0/255 stripes) keeps its mean within 1/32 of
+// a step. Integers stay exact; one threshold for all channels keeps greys grey.
+inline float DitherThreshold(uint32_t x, uint32_t y)
+{
+    static constexpr uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+    return (float(bayer[y & 3][x & 3]) + 0.5f) * (1.0f / 16.0f);
+}
+
+// `v` in steps of the integer format, rounded up past `threshold`.
+inline float RoundDithered(float v, float threshold)
+{
+    const float r = std::floor(v);
+    return v - r > threshold ? r + 1.0f : r;
+}
 
 // IEEE binary16 conversions (round to nearest even), as the devices use them.
 PRISM_INTERNAL_API uint16_t FloatToHalf(float value);

@@ -66,21 +66,6 @@ inline float Decode(Component c, uint8_t const *texel)
     }
 }
 
-// Ordered (4 x 4 Bayer) dither of the rounding threshold: a uniform fraction
-// (127.5 from 0/255 stripes) keeps its mean within 1/32 of a step. Integers
-// stay exact; one threshold for all channels keeps greys grey.
-inline float DitherThreshold(uint32_t x, uint32_t y)
-{
-    static constexpr uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
-    return (float(bayer[y & 3][x & 3]) + 0.5f) * (1.0f / 16.0f);
-}
-
-inline float RoundDithered(float v, float threshold)
-{
-    const float r = std::floor(v);
-    return v - r > threshold ? r + 1.0f : r;
-}
-
 inline void Encode(Component c, float v, float threshold, uint8_t *texel)
 {
     switch (c) {
