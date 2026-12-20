@@ -99,6 +99,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -696,6 +697,20 @@ struct MetalDevice::Impl {
     // Their sums over the scene builds (AccelerationStats), read from other threads.
     std::atomic<uint64_t> totalKeptStructures{0}, totalBuiltStructures{0};
     std::shared_ptr<const GpuSceneData::EnvironmentTables> uploadedEnvironmentTables;
+    // What a lighting-only edit compares to keep buffers and the instance
+    // structure, as on Vulkan; invalid once a blurring render writes them.
+    std::array<std::vector<uint8_t>, kSlotCount> uploadedBytes;
+    std::shared_ptr<const gpu::MdlShaderCode> uploadedMaterialCode;
+    std::vector<MTLAccelerationStructureInstanceDescriptor> topLevelInstances;
+    bool buffersMirrored = false, topLevelMirrored = false;
+    // The last build kept its instance structure; the scene buffers it
+    // uploaded, uploaded for lighting (the lights, the domes and their
+    // tables), the tables among those, and kept.
+    bool keptTopLevel = false;
+    uint64_t uploadedBuffers = 0, lightingUploads = 0, tableUploads = 0, keptBuffers = 0;
+    std::atomic<uint64_t> totalTopLevelBuilt{0}, totalTopLevelKept{0}, totalGeometryUploads{0},
+        totalBufferUploads{0}, totalLightingUploads{0}, totalBuffersKept{0}, totalEnvironmentTableUploads{0},
+        totalScenePreparations{0};
     id<MTLAccelerationStructure> instanceStructure = nil;
     id<MTLBuffer> accelerationHeader = nil;
     id<MTLBuffer> resourceHeap = nil;
@@ -707,7 +722,9 @@ struct MetalDevice::Impl {
     double lastBuildSeconds = 0.0;
 
     bool ensureScene(SceneManager& scene, std::string* error);
-    bool buildPipeline(std::string* error);
+    // `keep`: the material buffers uploaded last are still bound (the same
+    // material code keeps them).
+    bool buildPipeline(std::string* error, bool keep = false);
     // The kernel for `code` (with the light AOVs: its PRISM_LIGHT_AOVS variant).
     // compileKernel's SPIRV-Cross path: `source` is the assembled kernel, `key` its cache key.
     bool compileSpirvCrossKernel(std::string const& source, std::string const& key, uint32_t programCount,
@@ -715,7 +732,9 @@ struct MetalDevice::Impl {
     bool compileKernel(gpu::MdlShaderCode const& code, uint32_t features, bool lightAovs,
                        id<MTLComputePipelineState>* result, std::string* error);
     bool prepareLightAovs(std::string* error);
-    void uploadBuffers(bool keepGeometry);
+    // `mirrored`: the buffers uploaded last are still bound (the slots of
+    // the same bytes keep them).
+    void uploadBuffers(bool keepGeometry, bool mirrored);
     void uploadImages();
     // With `motionMode` (a blurring render, motion.overlay set) the deforming
     // prototypes' structures and the instance structure allow refits, and
@@ -892,9 +911,23 @@ id<MTLBuffer> MetalDevice::Impl::renderBuffer(int slot, size_t size)
 template <class T>
 static size_t Bytes(std::vector<T> const& v) { return v.size() * sizeof(T); }
 
-void MetalDevice::Impl::uploadBuffers(bool keepGeometry)
+void MetalDevice::Impl::uploadBuffers(bool keepGeometry, bool mirrored)
 {
     GpuSceneData const& d = *data;
+    uploadedBuffers = lightingUploads = tableUploads = keptBuffers = 0;
+    // The geometry slots are kept by SameGeometry and the tables by identity;
+    // the others by their bytes, which are what the kernel reads.
+    auto upload = [&](int slot, const void* bytes, size_t size, bool lighting) {
+        std::vector<uint8_t>& kept = uploadedBytes[slot];
+        if (mirrored && buffers[slot] && kept.size() == size &&
+            (size == 0 || std::memcmp(kept.data(), bytes, size) == 0)) {
+            ++keptBuffers;
+            return;
+        }
+        setBuffer(slot, buffer(bytes, size));
+        kept.assign(static_cast<const uint8_t*>(bytes), static_cast<const uint8_t*>(bytes) + size);
+        ++(lighting ? lightingUploads : uploadedBuffers);
+    };
     if (!keepGeometry) {
         setBuffer(kSlotPositions, buffer(d.positions.data(), Bytes(d.positions)));
         setBuffer(kSlotNormals, buffer(d.normals.data(), Bytes(d.normals)));
@@ -903,16 +936,17 @@ void MetalDevice::Impl::uploadBuffers(bool keepGeometry)
         setBuffer(kSlotIndices, buffer(d.indices.data(), Bytes(d.indices)));
         setBuffer(kSlotPrototypes, buffer(d.prototypes.data(), Bytes(d.prototypes)));
         setBuffer(kSlotSpheres, buffer(d.spheres.data(), Bytes(d.spheres)));
+        uploadedBuffers += 7;
     }
-    setBuffer(kSlotInstances, buffer(d.instances.data(), Bytes(d.instances)));
-    setBuffer(kSlotPrimitiveMaterials, buffer(d.primitiveMaterials.data(), Bytes(d.primitiveMaterials)));
-    setBuffer(kSlotMaterials, buffer(d.materials.data(), Bytes(d.materials)));
-    setBuffer(kSlotLegacyTextures, buffer(d.legacyTextures.data(), Bytes(d.legacyTextures)));
-    setBuffer(kSlotEnvironment, buffer(d.environments.data(), Bytes(d.environments)));
-    setBuffer(kSlotLights, buffer(d.lights.data(), Bytes(d.lights)));
-    setBuffer(kSlotLightAlias, buffer(d.lightAlias.data(), Bytes(d.lightAlias)));
-    setBuffer(kSlotPrimvarValues, buffer(d.primvarValues.data(), Bytes(d.primvarValues)));
-    setBuffer(kSlotPrimvarDirectory, buffer(d.primvars.data(), Bytes(d.primvars)));
+    upload(kSlotInstances, d.instances.data(), Bytes(d.instances), false);
+    upload(kSlotPrimitiveMaterials, d.primitiveMaterials.data(), Bytes(d.primitiveMaterials), false);
+    upload(kSlotMaterials, d.materials.data(), Bytes(d.materials), false);
+    upload(kSlotLegacyTextures, d.legacyTextures.data(), Bytes(d.legacyTextures), false);
+    upload(kSlotEnvironment, d.environments.data(), Bytes(d.environments), true);
+    upload(kSlotLights, d.lights.data(), Bytes(d.lights), true);
+    upload(kSlotLightAlias, d.lightAlias.data(), Bytes(d.lightAlias), true);
+    upload(kSlotPrimvarValues, d.primvarValues.data(), Bytes(d.primvarValues), false);
+    upload(kSlotPrimvarDirectory, d.primvars.data(), Bytes(d.primvars), false);
     if (!d.environmentTables || d.environmentTables != uploadedEnvironmentTables) {
         static const GpuSceneData::EnvironmentTables none;
         auto const& tables = d.environmentTables ? *d.environmentTables : none;
@@ -920,10 +954,14 @@ void MetalDevice::Impl::uploadBuffers(bool keepGeometry)
         setBuffer(kSlotEnvRowStart, buffer(tables.rowStart.data(), Bytes(tables.rowStart)));
         setBuffer(kSlotEnvColumnStart, buffer(tables.columnStart.data(), Bytes(tables.columnStart)));
         uploadedEnvironmentTables = d.environmentTables;
+        lightingUploads += 3;
+        tableUploads += 3;
+    } else {
+        keptBuffers += 3;
     }
-    setBuffer(kSlotMdlTextures, buffer(d.mdlTextures.data(), Bytes(d.mdlTextures)));
-    setBuffer(kSlotMdlTiles, buffer(d.mdlTiles.data(), Bytes(d.mdlTiles)));
-    setBuffer(kSlotBsdfData, buffer(d.bsdfData.data(), Bytes(d.bsdfData)));
+    upload(kSlotMdlTextures, d.mdlTextures.data(), Bytes(d.mdlTextures), false);
+    upload(kSlotMdlTiles, d.mdlTiles.data(), Bytes(d.mdlTiles), false);
+    upload(kSlotBsdfData, d.bsdfData.data(), Bytes(d.bsdfData), false);
     if (!buffers[kSlotFrame]) setBuffer(kSlotFrame, buffer(nullptr, sizeof(GpuFrame)));
     for (int slot : {kSlotPixels, kSlotRng, kSlotOutput, kSlotAccumulation})
         if (!buffers[slot]) setBuffer(slot, buffer(nullptr, 16));
@@ -1324,6 +1362,7 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
     }
     keptStructures = keepPrimitives ? uint32_t(primitiveStructures.size()) : 0u;
     builtStructures = 0;
+    keptTopLevel = false;
     for (size_t p = 0; p < d.prototypes.size() && !keepPrimitives; ++p) {
         GpuPrototype const& proto = d.prototypes[p];
         if (proto.info.w == 0) continue;
@@ -1447,8 +1486,7 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
     }
 
     const size_t count = d.instances.size();
-    id<MTLBuffer> instanceBuffer = buffer(nullptr, std::max<size_t>(1, count) * sizeof(MTLAccelerationStructureInstanceDescriptor));
-    auto* instances = static_cast<MTLAccelerationStructureInstanceDescriptor*>(instanceBuffer.contents);
+    std::vector<MTLAccelerationStructureInstanceDescriptor> instances(count);
     for (size_t i = 0; i < count; ++i) {
         auto& instance = instances[i];
         std::memset(&instance, 0, sizeof(instance));
@@ -1462,6 +1500,19 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
         instance.mask = (d.instances[i].info.y & kInstanceOpaque) != 0u ? kMaskOpaque : kMaskNonOpaque;
         instance.accelerationStructureIndex = structureOfPrototype[d.instances[i].info.x];
     }
+    // The same instances over the same structures (an edit of lights only)
+    // keep the instance structure and its header: they would be built the same.
+    if (keepPrimitives && !motionMode && descriptors.empty() && topLevelMirrored && instanceStructure &&
+        instances.size() == topLevelInstances.size() &&
+        (count == 0 || std::memcmp(instances.data(), topLevelInstances.data(), Bytes(instances)) == 0)) {
+        keptTopLevel = true;
+        ++totalTopLevelKept;
+        return true;
+    }
+    topLevelMirrored = false;
+    topLevelInstances.clear();
+    id<MTLBuffer> instanceBuffer = buffer(nullptr, std::max<size_t>(1, count) * sizeof(MTLAccelerationStructureInstanceDescriptor));
+    if (count) std::memcpy(instanceBuffer.contents, instances.data(), Bytes(instances));
     NSMutableArray<id<MTLAccelerationStructure>>* structures = [NSMutableArray array];
     for (id<MTLAccelerationStructure> s : primitiveStructures) [structures addObject:s];
     auto* descriptor = [MTLInstanceAccelerationStructureDescriptor descriptor];
@@ -1506,6 +1557,13 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
                                          accelerationHeader.gpuAddress + headerSize, contributions.data(),
                                          contributions.size());
 #endif
+    ++totalTopLevelBuilt;
+    // A blurring render refits its instance structure per pass: only a
+    // static one can be kept by the next build.
+    if (!motionMode) {
+        topLevelInstances = std::move(instances);
+        topLevelMirrored = true;
+    }
     return true;
 }
 
@@ -1546,6 +1604,8 @@ bool MetalDevice::Impl::setInstant(SceneManager& scene, std::shared_ptr<const pr
         // Motion blur off: the static scene again (its light data, the
         // deformed prototypes' geometry, structures without refits).
         if (!motion.bound) return true;
+        // The instants wrote the buffers: the next scene build uploads them.
+        buffersMirrored = false;
         if (!motion.overlay->deformingPrototypes.empty()) {
             WriteEntries(buffers[kSlotPositions], 0, d.positions.data(), Bytes(d.positions));
             WriteEntries(buffers[kSlotNormals], 0, d.normals.data(), Bytes(d.normals));
@@ -1567,6 +1627,9 @@ bool MetalDevice::Impl::setInstant(SceneManager& scene, std::shared_ptr<const pr
             std::cerr << std::format("PrismRT Metal: motion blur overlay in {:.3f} s ({} deforming prototypes)\n",
                                      SecondsSince(start), motion.overlay->deformingPrototypes.size());
     }
+    // The overlay's slots and instants write the buffers and the instance structure.
+    buffersMirrored = false;
+    topLevelMirrored = false;
     if (!motion.bound) {
         gpu::GpuMotion const& o = *motion.overlay;
         bindSlots(o.lights, o.lightAlias, o.materials, o.instances, o.primitiveMaterials);
@@ -1701,7 +1764,7 @@ void MetalDevice::Impl::writeHeap()
     if (accelerationHeader) [readResources addObject:accelerationHeader];
 }
 
-bool MetalDevice::Impl::buildPipeline(std::string* error)
+bool MetalDevice::Impl::buildPipeline(std::string* error, bool keep)
 {
     auto const start = Clock::now();
     std::string layoutReason;
@@ -1711,8 +1774,16 @@ bool MetalDevice::Impl::buildPipeline(std::string* error)
     gpu::ReportMaterialCodeFailures("PrismRT Metal: ", code);
     gpu::ApplyMdlShaderCode(*data, code);
     mdlTextureCount = uint32_t(data->mdlTextures.size());
-    setBuffer(kSlotArgumentBlocks, buffer(code.argumentBlocks.data(), code.argumentBlocks.size()));
-    setBuffer(kSlotRoData, buffer(code.roData.data(), code.roData.size()));
+    // The material code is immutable: the same code keeps its buffers (an
+    // edit of lights only).
+    if (keep && shared == uploadedMaterialCode && buffers[kSlotArgumentBlocks] && buffers[kSlotRoData]) {
+        totalBuffersKept += 2;
+    } else {
+        setBuffer(kSlotArgumentBlocks, buffer(code.argumentBlocks.data(), code.argumentBlocks.size()));
+        setBuffer(kSlotRoData, buffer(code.roData.data(), code.roData.size()));
+        uploadedMaterialCode = shared;
+        totalBufferUploads += 2;
+    }
     // The kernel features the scene may use (kernel_features.h): the others are
     // compiled out, so a kernel carries no code of features it cannot reach. An
     // edit that turns one on (a light added, a cutout material) builds it again.
@@ -2514,6 +2585,11 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     auto const start = Clock::now();
     dirty = false;
     boundScene = &scene;
+    // The buffers kept from the last preparation: only after it succeeded
+    // (a failed one may have replaced some of them).
+    const bool mirrored = buffersMirrored;
+    buffersMirrored = false;
+    ++totalScenePreparations;
     auto previous = std::move(data);
     // Metal traces the caustic pass's light paths (kModeCaustic). The
     // previous build lends its geometry arrays when the prototypes are the
@@ -2530,12 +2606,17 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     for (auto const& warning : data->warnings) std::cerr << "PrismRT Metal: " << warning << '\n';
     // The MDL link step patches materials and adds MDL textures and images,
     // so it runs before the upload.
-    if (!buildPipeline(error)) {
+    if (!buildPipeline(error, mirrored)) {
         failedShaders = true;
         return fail();
     }
     auto const t2 = Clock::now();
-    uploadBuffers(sameGeometry);
+    uploadBuffers(sameGeometry, mirrored);
+    totalBufferUploads += uploadedBuffers;
+    totalLightingUploads += lightingUploads;
+    totalEnvironmentTableUploads += tableUploads;
+    totalBuffersKept += keptBuffers;
+    if (!sameGeometry) ++totalGeometryUploads;
     auto const t3 = Clock::now();
     uploadImages();
     for (size_t i = 0; i < images.size(); ++i)
@@ -2552,6 +2633,7 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     totalBuiltStructures += builtStructures;
     auto const t5 = Clock::now();
     writeHeap();
+    buffersMirrored = true;
     if (Verbose()) std::cerr << std::format("PrismRT Metal: scene data {:.3f} s, shaders {:.3f} s, buffers {:.3f} s, images {:.3f} s, acceleration structures {:.3f} s, heap {:.3f} s\n",
         std::chrono::duration<double>(t1 - start).count(), std::chrono::duration<double>(t2 - t1).count(),
         std::chrono::duration<double>(t3 - t2).count(), std::chrono::duration<double>(t4 - t3).count(),
@@ -2559,9 +2641,13 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     lastBuildSeconds = SecondsSince(start);
     if (prism::load_profile::Enabled())
         prism::load_profile::Mark("metal.scene", std::format("total_s={:.3f} acceleration_s={:.3f} geometry_kept={} "
-                                                             "structures_kept={} structures_built={}",
+                                                             "structures_kept={} structures_built={} top_level_kept={} "
+                                                             "buffers_kept={} buffers_uploaded={} lighting_uploaded={} "
+                                                             "tables_uploaded={}",
                                                              lastBuildSeconds, std::chrono::duration<double>(t5 - t4).count(),
-                                                             sameGeometry ? 1 : 0, keptStructures, builtStructures));
+                                                             sameGeometry ? 1 : 0, keptStructures, builtStructures,
+                                                             keptTopLevel ? 1 : 0, keptBuffers, uploadedBuffers,
+                                                             lightingUploads, tableUploads));
     if (Verbose())
         std::cerr << std::format("PrismRT Metal: scene ready in {:.2f} s ({} instances, {} triangles, {} spheres; "
                                  "{} primitive structures kept, {} built)\n",
@@ -2882,7 +2968,18 @@ void MetalDevice::CancelPreparation() { m_cpu->CancelPreparation(); }
 
 AccelerationStats MetalDevice::Acceleration() const
 {
-    return {m_impl->totalKeptStructures.load(), m_impl->totalBuiltStructures.load()};
+    AccelerationStats stats;
+    stats.structuresKept = m_impl->totalKeptStructures.load();
+    stats.structuresBuilt = m_impl->totalBuiltStructures.load();
+    stats.topLevelBuilt = m_impl->totalTopLevelBuilt.load();
+    stats.topLevelKept = m_impl->totalTopLevelKept.load();
+    stats.scenePreparations = m_impl->totalScenePreparations.load();
+    stats.geometryUploads = m_impl->totalGeometryUploads.load();
+    stats.bufferUploads = m_impl->totalBufferUploads.load();
+    stats.lightingUploads = m_impl->totalLightingUploads.load();
+    stats.environmentTableUploads = m_impl->totalEnvironmentTableUploads.load();
+    stats.buffersKept = m_impl->totalBuffersKept.load();
+    return stats;
 }
 
 bool MetalDevice::PrepareScene(SceneManager& scene, std::string* error)
