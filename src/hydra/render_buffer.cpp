@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
 #include <cstring>
 #include <chrono>
 #include <cmath>
@@ -61,6 +62,7 @@ bool PrismRenderBuffer::Allocate(GfVec3i const &d, HdFormat format, bool ms)
     _multiSampled = ms;
     _pixels = std::make_shared<std::vector<uint8_t>>(
         static_cast<size_t>(_width) * _height * HdDataSizeOfFormat(_format), 0);
+    _deferred.reset();
     _frame.reset();
     _ClearRefinement();
     _denoisedPixels.reset(); _denoisedFrame.reset();
@@ -86,6 +88,7 @@ void PrismRenderBuffer::_Deallocate()
     _allocationRevision.fetch_add(1);
     _format = HdFormatInvalid;
     _pixels.reset();
+    _deferred.reset();
     _frame.reset();
     _ClearRefinement();
     _denoisedPixels.reset(); _denoisedFrame.reset();
@@ -107,6 +110,7 @@ void PrismRenderBuffer::_PinPublished()
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - start).count()));
     if (_mappers.fetch_add(1) == 0) {
+        _ResolveDeferred();
         _mappedPixels = _pixels;
         _mappedFrame = _frame;
         _mappedWidth=_width; _mappedHeight=_height; _mappedFormat=_format;
@@ -229,6 +233,7 @@ PrismRenderBuffer::ReadView PrismRenderBuffer::Capture() const
 {
     std::lock_guard lock(_mutex);
     if(_mappers.load()) return {_mappedPixels,_mappedFrame,_mappedWidth,_mappedHeight,_mappedFormat};
+    _ResolveDeferred();
     return {_pixels,_frame,_width,_height,_format};
 }
 
@@ -248,6 +253,7 @@ void PrismRenderBuffer::SetPresentationClearColor(VtValue const &value)
 PrismRenderBuffer::ReadView PrismRenderBuffer::CapturePublished() const
 {
     std::lock_guard lock(_mutex);
+    _ResolveDeferred();
     return {_pixels,_frame,_width,_height,_format};
 }
 
@@ -255,6 +261,7 @@ void PrismRenderBuffer::SetPresentationPixels(
     std::shared_ptr<const std::vector<uint8_t>> pixels, Frame frame)
 {
     std::lock_guard lock(_mutex);
+    _ResolveDeferred();
     if (!pixels || !frame || frame != _frame || !_pixels || pixels->size()!=_pixels->size()) return;
     _ClearRefinement();
     _refinementPixels=std::move(pixels); _refinementFrame=std::move(frame);
@@ -264,6 +271,7 @@ void PrismRenderBuffer::SetDenoisedPresentation(
     std::shared_ptr<const std::vector<uint8_t>> pixels, Frame frame)
 {
     std::lock_guard lock(_mutex);
+    _ResolveDeferred();
     if (!pixels || !frame || frame != _frame || !_pixels || pixels->size() != _pixels->size()) return;
     _denoisedPixels = std::move(pixels);
     _denoisedFrame = std::move(frame);
@@ -289,6 +297,7 @@ void PrismRenderBuffer::SetPresentationSnapshot(
 {
     if (!snapshot) return;
     std::lock_guard lock(_mutex);
+    _ResolveDeferred();
     auto const &base = snapshot->base;
     if (base.pixels != _pixels || !base.frame || base.frame != _frame ||
         base.width != _width || base.height != _height ||
@@ -470,15 +479,41 @@ static void _StoreIntComponent(HdFormat format, uint8_t *dst, size_t c, int v)
 // publications: the next pass overwrites every one (BeginFrame).
 void PrismRenderBuffer::PublishPreviewFloat(
     unsigned int previewWidth, unsigned int previewHeight,
-    std::vector<float> const &values, size_t components, Frame frame, bool smooth)
+    std::vector<float> const &values, size_t components, Frame frame, bool smooth, bool deferred)
 {
     if (previewWidth == 0 || previewHeight == 0 || components == 0 ||
         values.size() < static_cast<size_t>(previewWidth) * previewHeight *
                             components) return;
     if (_width == 0 || _height == 0 || _format == HdFormatInvalid) return;
     const size_t stride = HdDataSizeOfFormat(_format);
+    if (deferred && !smooth) {
+        // Encoded as the block magnification encodes it; magnified at a read.
+        const size_t count = static_cast<size_t>(previewWidth) * previewHeight;
+        std::vector<uint8_t> encoded(count * stride);
+        tbb::parallel_for(size_t(0), count, [&](size_t pixel) {
+            _Encode(encoded.data() + pixel * stride, values.data() + pixel * components, components, true);
+        });
+        _PublishDeferred(previewWidth, previewHeight, std::move(encoded), std::move(frame));
+        return;
+    }
+    if (_RepublishUnchanged(previewWidth, previewHeight, values.data(),
+                            static_cast<size_t>(previewWidth) * previewHeight * components * sizeof(float),
+                            components, smooth, frame)) return;
     _workingPixels.resize(static_cast<size_t>(_width) * _height * stride);
     uint8_t *const pixels = _workingPixels.data();
+    if (previewWidth == _width && previewHeight == _height) {
+        // A full-resolution preview (the direct-light preview): encoded in
+        // place, the bytes the magnification paths would write at this size.
+        tbb::parallel_for(0u, _height, [&](unsigned int y) {
+            const float *src = values.data() + static_cast<size_t>(y) * _width * components;
+            uint8_t *dst = pixels + static_cast<size_t>(y) * _width * stride;
+            for (unsigned int x = 0; x < _width; ++x, dst += stride, src += components)
+                _Encode(dst, src, components, true);
+        });
+        _PublishWorking(std::move(frame));
+        _RememberPreview();
+        return;
+    }
     if (smooth) {
         // Bilinear magnification between preview pixel centers. The source
         // columns and weight of each buffer column are the same on every row.
@@ -493,28 +528,74 @@ void PrismRenderBuffer::PublishPreviewFloat(
             weights[x] = fx - float(x0);
         }
         const size_t channels = std::min<size_t>(components, 4);
+        // Every preview row interpolated across the buffer's columns once:
+        // a buffer row then interpolates two of these rows, with the values
+        // interpolating each pixel's four neighbours would give.
+        const size_t rowFloats = static_cast<size_t>(_width) * channels;
+        _magnifiedRows.resize(static_cast<size_t>(previewHeight) * rowFloats);
+        float *const magnified = _magnifiedRows.data();
+        tbb::parallel_for(0u, previewHeight, [&](unsigned int py) {
+            const float *row = values.data() + static_cast<size_t>(py) * previewWidth * components;
+            float *out = magnified + static_cast<size_t>(py) * rowFloats;
+            for (unsigned int x = 0; x < _width; ++x, out += channels) {
+                const size_t c0 = columns[2 * x] * components, c1 = columns[2 * x + 1] * components;
+                const float tx = weights[x];
+                for (size_t c = 0; c < channels; ++c) out[c] = std::lerp(row[c0 + c], row[c1 + c], tx);
+            }
+        });
+        // Float RGBA (the colour AOV) and float RGB (the light AOVs): stored
+        // directly, as _Encode stores them.
+        const bool rgba32 = _format == HdFormatFloat32Vec4 && channels == 4;
+        const bool rgb32 = _format == HdFormatFloat32Vec3 && channels == 3;
         tbb::parallel_for(0u, _height, [&](unsigned int y) {
             const float fy = std::clamp((y + 0.5f) * previewHeight / _height - 0.5f,
                                         0.0f, float(previewHeight - 1));
             const unsigned int y0 = static_cast<unsigned int>(fy);
             const unsigned int y1 = std::min(y0 + 1, previewHeight - 1);
             const float ty = fy - float(y0);
-            const float *row0 = values.data() + static_cast<size_t>(y0) * previewWidth * components;
-            const float *row1 = values.data() + static_cast<size_t>(y1) * previewWidth * components;
+            const float *top = magnified + static_cast<size_t>(y0) * rowFloats;
+            const float *bottom = magnified + static_cast<size_t>(y1) * rowFloats;
             uint8_t *dst = pixels + static_cast<size_t>(y) * _width * stride;
-            float value[4] = {};
-            for (unsigned int x = 0; x < _width; ++x, dst += stride) {
-                const size_t c0 = columns[2 * x] * components, c1 = columns[2 * x + 1] * components;
-                const float tx = weights[x];
-                for (size_t c = 0; c < channels; ++c) {
-                    const float top = std::lerp(row0[c0 + c], row0[c1 + c], tx);
-                    const float bottom = std::lerp(row1[c0 + c], row1[c1 + c], tx);
-                    value[c] = std::lerp(top, bottom, ty);
+            if (rgba32) {
+                float *out = reinterpret_cast<float *>(dst);
+                for (unsigned int x = 0; x < _width; ++x, top += 4, bottom += 4, out += 4) {
+                    float v[4];
+                    for (size_t c = 0; c < 4; ++c) v[c] = std::lerp(top[c], bottom[c], ty);
+                    if (_hasOutputTransform) {
+                        auto const &m = _outputTransform;
+                        const float r = v[0], g = v[1], b = v[2];
+                        v[0] = m[0] * r + m[1] * g + m[2] * b;
+                        v[1] = m[3] * r + m[4] * g + m[5] * b;
+                        v[2] = m[6] * r + m[7] * g + m[8] * b;
+                    }
+                    std::memcpy(out, v, sizeof(v));
                 }
+                return;
+            }
+            if (rgb32) {
+                float *out = reinterpret_cast<float *>(dst);
+                for (unsigned int x = 0; x < _width; ++x, top += 3, bottom += 3, out += 3) {
+                    float v[3];
+                    for (size_t c = 0; c < 3; ++c) v[c] = std::lerp(top[c], bottom[c], ty);
+                    if (_hasOutputTransform) {
+                        auto const &m = _outputTransform;
+                        const float r = v[0], g = v[1], b = v[2];
+                        v[0] = m[0] * r + m[1] * g + m[2] * b;
+                        v[1] = m[3] * r + m[4] * g + m[5] * b;
+                        v[2] = m[6] * r + m[7] * g + m[8] * b;
+                    }
+                    std::memcpy(out, v, sizeof(v));
+                }
+                return;
+            }
+            float value[4] = {};
+            for (unsigned int x = 0; x < _width; ++x, dst += stride, top += channels, bottom += channels) {
+                for (size_t c = 0; c < channels; ++c) value[c] = std::lerp(top[c], bottom[c], ty);
                 _Encode(dst, value, channels, true);
             }
         });
         _PublishWorking(std::move(frame));
+        _RememberPreview();
         return;
     }
     std::vector<uint8_t> encoded(
@@ -527,11 +608,12 @@ void PrismRenderBuffer::PublishPreviewFloat(
     }
     _ExpandPreview(previewWidth, previewHeight, encoded);
     _PublishWorking(std::move(frame));
+    _RememberPreview();
 }
 
 void PrismRenderBuffer::PublishPreviewInt(
     unsigned int previewWidth, unsigned int previewHeight,
-    std::vector<int> const &values, size_t components, Frame frame)
+    std::vector<int> const &values, size_t components, Frame frame, bool deferred)
 {
     if (previewWidth == 0 || previewHeight == 0 || components == 0 ||
         values.size() < static_cast<size_t>(previewWidth) * previewHeight *
@@ -539,27 +621,51 @@ void PrismRenderBuffer::PublishPreviewInt(
     if (_width == 0 || _height == 0 || _format == HdFormatInvalid) return;
     const size_t arity = HdGetComponentCount(_format);
     const size_t stride = HdDataSizeOfFormat(_format);
-    std::vector<uint8_t> encoded(
-        static_cast<size_t>(previewWidth) * previewHeight * stride);
+    if (deferred) {
+        const size_t count = static_cast<size_t>(previewWidth) * previewHeight;
+        std::vector<uint8_t> encoded(count * stride);
+        tbb::parallel_for(size_t(0), count, [&](size_t pixel) {
+            uint8_t *dst = encoded.data() + pixel * stride;
+            const int *src = values.data() + pixel * components;
+            for (size_t c = 0; c < arity; ++c) _StoreIntComponent(_format, dst, c, c < components ? src[c] : 0);
+        });
+        _PublishDeferred(previewWidth, previewHeight, std::move(encoded), std::move(frame));
+        return;
+    }
+    if (_RepublishUnchanged(previewWidth, previewHeight, values.data(),
+                            static_cast<size_t>(previewWidth) * previewHeight * components * sizeof(int),
+                            components, false, frame)) return;
+    // A full-resolution preview is encoded in place (no expansion).
+    const bool full = previewWidth == _width && previewHeight == _height;
+    std::vector<uint8_t> encoded;
+    if (full) _workingPixels.resize(static_cast<size_t>(_width) * _height * stride);
+    else encoded.resize(static_cast<size_t>(previewWidth) * previewHeight * stride);
+    uint8_t *const out = full ? _workingPixels.data() : encoded.data();
     for (size_t pixel = 0;
          pixel < static_cast<size_t>(previewWidth) * previewHeight; ++pixel) {
-        uint8_t *dst = encoded.data() + pixel * stride;
+        uint8_t *dst = out + pixel * stride;
         const int *src = values.data() + pixel * components;
         for (size_t c = 0; c < arity; ++c) {
             const int v = c < components ? src[c] : 0;
             _StoreIntComponent(_format, dst, c, v);
         }
     }
-    _ExpandPreview(previewWidth, previewHeight, encoded);
+    if (!full) _ExpandPreview(previewWidth, previewHeight, encoded);
     _PublishWorking(std::move(frame));
+    _RememberPreview();
 }
 
 void PrismRenderBuffer::_ExpandPreview(unsigned int previewWidth, unsigned int previewHeight,
                                        std::vector<uint8_t> const &encoded)
 {
+    _workingPixels.resize(static_cast<size_t>(_width) * _height * HdDataSizeOfFormat(_format));
+    _ExpandInto(_workingPixels.data(), previewWidth, previewHeight, encoded);
+}
+
+void PrismRenderBuffer::_ExpandInto(uint8_t *pixels, unsigned int previewWidth, unsigned int previewHeight,
+                                    std::vector<uint8_t> const &encoded) const
+{
     const size_t stride = HdDataSizeOfFormat(_format);
-    _workingPixels.resize(static_cast<size_t>(_width) * _height * stride);
-    uint8_t *const pixels = _workingPixels.data();
     // Each preview row fills its own block of buffer rows.
     tbb::parallel_for(0u, previewHeight, [&](unsigned int py) {
         const unsigned int y0 = py * _height / previewHeight;
@@ -571,6 +677,14 @@ void PrismRenderBuffer::_ExpandPreview(unsigned int previewWidth, unsigned int p
             const unsigned int x1 = (px + 1) * _width / previewWidth;
             const uint8_t *src = encoded.data() +
                 (static_cast<size_t>(py) * previewWidth + px) * stride;
+            if (stride == sizeof(uint32_t)) {
+                // Depth and ids: one 32-bit word per pixel.
+                uint32_t word;
+                std::memcpy(&word, src, sizeof(word));
+                uint32_t *dst = reinterpret_cast<uint32_t *>(first) + x0;
+                std::fill(dst, dst + (x1 - x0), word);
+                continue;
+            }
             for (unsigned int x = x0; x < x1; ++x)
                 std::memcpy(first + static_cast<size_t>(x) * stride, src, stride);
         }
@@ -578,6 +692,90 @@ void PrismRenderBuffer::_ExpandPreview(unsigned int previewWidth, unsigned int p
             std::memcpy(pixels + static_cast<size_t>(y) * _width * stride, first,
                         static_cast<size_t>(_width) * stride);
     });
+}
+
+void PrismRenderBuffer::_PublishDeferred(unsigned int previewWidth, unsigned int previewHeight,
+                                         std::vector<uint8_t> encoded, Frame frame)
+{
+    // The working pixels are left as they are: the next pass overwrites
+    // every one (BeginFrame), as after any publication.
+    std::shared_ptr<const PresentationSnapshot> previousPresentation;
+    {
+        std::lock_guard lock(_mutex);
+        _deferred = DeferredPreview{std::move(encoded), previewWidth, previewHeight};
+        _frame = std::move(frame);
+        previousPresentation = std::move(_presentationSnapshot);
+        _ClearRefinement();
+        _hasPublished = true;
+    }
+}
+
+void PrismRenderBuffer::_ResolveDeferred() const
+{
+    if (!_deferred) return;
+    const size_t size = static_cast<size_t>(_width) * _height * HdDataSizeOfFormat(_format);
+    // The replaced publication's storage when nothing else holds it. The
+    // pixels get a new pointer all the same: readers tell publications
+    // apart by it.
+    std::shared_ptr<std::vector<uint8_t>> pixels;
+    if (_pixels && _pixels.use_count() == 1)
+        pixels = std::make_shared<std::vector<uint8_t>>(std::move(*_pixels));
+    else
+        pixels = std::make_shared<std::vector<uint8_t>>();
+    pixels->resize(size);
+    // Isolated: the calling thread holds _mutex and must not pick up other
+    // work while it waits for the magnification.
+    tbb::this_task_arena::isolate([&] {
+        _ExpandInto(pixels->data(), _deferred->width, _deferred->height, _deferred->encoded);
+    });
+    _pixels = std::move(pixels);
+    _deferred.reset();
+    _deferredExpansions.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool PrismRenderBuffer::HasDeferredPreview() const
+{
+    std::lock_guard lock(_mutex);
+    return _deferred.has_value();
+}
+
+bool PrismRenderBuffer::_RepublishUnchanged(unsigned int previewWidth, unsigned int previewHeight,
+                                            const void *values, size_t bytes, size_t components,
+                                            bool smooth, Frame &frame)
+{
+    LastPreview &last = _lastPreview;
+    const bool same = last.width == previewWidth && last.height == previewHeight &&
+        last.components == components && last.smooth == smooth &&
+        last.transform == _hasOutputTransform && (!_hasOutputTransform || last.matrix == _outputTransform) &&
+        last.values.size() == bytes && std::memcmp(last.values.data(), values, bytes) == 0;
+    if (same) {
+        std::shared_ptr<const PresentationSnapshot> previousPresentation;
+        {
+            std::lock_guard lock(_mutex);
+            // Only while those pixels are still the publication.
+            auto const pixels = last.pixels.lock();
+            if (pixels && pixels == _pixels && !_deferred) {
+                _frame = std::move(frame);
+                previousPresentation = std::move(_presentationSnapshot);
+                _ClearRefinement();
+                _unchangedPreviews.fetch_add(1, std::memory_order_relaxed);
+                return true;
+            }
+        }
+    }
+    last.width = previewWidth; last.height = previewHeight;
+    last.components = components; last.smooth = smooth;
+    last.transform = _hasOutputTransform; last.matrix = _outputTransform;
+    const auto *begin = static_cast<const uint8_t *>(values);
+    last.values.assign(begin, begin + bytes);
+    last.pixels.reset();
+    return false;
+}
+
+void PrismRenderBuffer::_RememberPreview()
+{
+    std::lock_guard lock(_mutex);
+    _lastPreview.pixels = _pixels;
 }
 
 void PrismRenderBuffer::SetOutputTransform(OutputTransform const &transform)
@@ -690,6 +888,7 @@ void PrismRenderBuffer::Clear(VtValue const &value)
         }
     };
     clearWorking();
+    _deferred.reset();
     _pixels = std::make_shared<std::vector<uint8_t>>(_workingPixels);
     _frame.reset();
     _ClearRefinement();
@@ -752,6 +951,7 @@ void PrismRenderBuffer::BeginFrame(VtValue const &value, bool clearWorking)
     // pass.  Once a preview/complete frame exists, clearing that hidden image
     // on the UI thread is redundant and expensive at viewport resolutions.
     if (_hasPublished && !clearWorking) return;
+    if (clearWorking && value.IsEmpty()) _ResolveDeferred();
     if (clearWorking && value.IsEmpty() && _pixels)
         _workingPixels = *_pixels;
     else
@@ -789,6 +989,7 @@ void PrismRenderBuffer::PublishCleared(VtValue const &value)
         std::fill(_sampleCounts.begin(), _sampleCounts.end(), 0);
         // Mappers keep the pixels they pinned; the next Map sees these.
         previous = std::exchange(_pixels, std::make_shared<std::vector<uint8_t>>(_workingPixels));
+        _deferred.reset();
         _frame.reset();
         _ClearRefinement();
         _denoisedPixels.reset(); _denoisedFrame.reset();
@@ -815,6 +1016,8 @@ void PrismRenderBuffer::_PublishWorking(Frame frame)
     {
         std::lock_guard lock(_mutex);
         previous = std::exchange(_pixels, std::move(next));
+        // A deferred preview nobody read is replaced unmagnified.
+        _deferred.reset();
         _frame = std::move(frame);
         // Releasing a pass can free thousands of tile allocations. Retire
         // those outside the publication lock so a host Map never waits for

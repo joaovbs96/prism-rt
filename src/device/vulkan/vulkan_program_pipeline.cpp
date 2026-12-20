@@ -199,7 +199,7 @@ prism::material::PlannerPolicy PlannerPolicySetting(bool callables)
 }
 
 bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCode>* result, bool* compile,
-                                          std::string* error)
+                                          std::string* error, bool keep)
 {
     auto const start = Clock::now();
     progress::Scope kernelPhase(Phase::Kernel);
@@ -270,11 +270,22 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
     gpu::ReportMaterialCodeFailures("PrismRT Vulkan: ", code, logger, progressModel);
     gpu::ApplyMdlShaderCode(*data, code);
     mdlTextureCount = uint32_t(data->mdlTextures.size());
-    if (!upload(kSlotArgumentBlocks, code.argumentBlocks.data(), code.argumentBlocks.size()) ||
-        !upload(kSlotRoData, code.roData.data(), code.roData.size())) {
-        if (error)
-            *error = "cannot allocate the materials' buffers: the device is out of memory or the allocation failed";
-        return false;
+    // The material code is immutable: the same code keeps its buffers (an
+    // edit of lights only).
+    const bool keepBuffers = keep && shared == uploadedMaterialCode && buffers[kSlotArgumentBlocks].buffer &&
+        buffers[kSlotRoData].buffer;
+    if (keepBuffers) {
+        totalBuffersKept += 2;
+    } else {
+        uploadedMaterialCode.reset();
+        if (!upload(kSlotArgumentBlocks, code.argumentBlocks.data(), code.argumentBlocks.size()) ||
+            !upload(kSlotRoData, code.roData.data(), code.roData.size())) {
+            if (error)
+                *error = "cannot allocate the materials' buffers: the device is out of memory or the allocation failed";
+            return false;
+        }
+        uploadedMaterialCode = shared;
+        totalBufferUploads += 2;
     }
     prism::load_profile::Mark("vulkan.mdl_code",
         std::format("mdl_code_s={:.3f} translate_s={:.3f} programs={} layout={} kernel_estimate_kb={} "

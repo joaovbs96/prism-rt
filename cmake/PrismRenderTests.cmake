@@ -3995,3 +3995,32 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set_tests_properties(prism_hydra_batch_host_raw_exact prism_hydra_batch_host_cli_match PROPERTIES
         FIXTURES_REQUIRED prism_hydra_batch_host)
 endif()
+
+# The direct-light preview limits the depth to 2 with MNEE off. Without the
+# caustic pass that is exactly the image of the visible and direct
+# contributions, sample for sample, in scenes without cutouts (a cutout
+# crossing takes a step of the depth but is no scattering event of the
+# contributions). CPU device.
+if(TARGET PrismRT AND TARGET prism_compare_images)
+    set(_prism_direct_depth "${CMAKE_BINARY_DIR}/direct_depth")
+    set(_prism_direct_depth_preview_parity "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/preview_parity.usda")
+    set(_prism_direct_depth_cornell "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
+    foreach(_scene preview_parity cornell)
+        set(_file "${_prism_direct_depth_${_scene}}")
+        set(_common --scene "${_file}" --camera /World/Camera --width 64 --height 48 --spp 8
+            ${_prism_fixed_sampling} --seed 0 --device cpu --mnee off --caustic-pass off --denoise none)
+        add_test(NAME prism_direct_depth_${_scene}_limit
+            COMMAND PrismRT ${_common} --max-depth 2 --output "${_prism_direct_depth}/${_scene}_limit.exr")
+        add_test(NAME prism_direct_depth_${_scene}_mask
+            COMMAND PrismRT ${_common} --debug-contributions visible,direct
+                --output "${_prism_direct_depth}/${_scene}_mask.exr")
+        set_tests_properties(prism_direct_depth_${_scene}_limit prism_direct_depth_${_scene}_mask PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu"
+            FIXTURES_SETUP prism_direct_depth_${_scene})
+        add_test(NAME prism_direct_depth_${_scene}_exact
+            COMMAND prism_compare_images "${_prism_direct_depth}/${_scene}_limit.exr"
+                "${_prism_direct_depth}/${_scene}_mask.exr" --exact)
+        set_tests_properties(prism_direct_depth_${_scene}_exact PROPERTIES
+            FIXTURES_REQUIRED prism_direct_depth_${_scene})
+    endforeach()
+endif()

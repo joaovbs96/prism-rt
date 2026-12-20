@@ -59,6 +59,7 @@ struct ProgressiveRun {
 
 struct DenoiseJob;
 class DenoiseWorker;
+struct PreviewScratch;
 
 class ProgressiveEngine {
 public:
@@ -133,6 +134,7 @@ private:
     void BeginGpuPreview();
     void EndGpuPreview(device::RenderDevice const &gpu, device::DevicePreference preference);
     void ResetDenoise(size_t pixels);
+    void CancelDenoise();
 
     std::shared_ptr<RendererContext> m_renderer;
     mutable std::mutex m_mutex;  // statistics and the device epochs
@@ -158,6 +160,12 @@ private:
     std::chrono::steady_clock::time_point m_devicePreparationStart;
     std::shared_ptr<device::RenderDevice> m_previewDevice;
     PreviewMeasurement m_previewMeasurement;  // render thread only
+    // Direct-light previews' (PreviewMode::Direct), sized on their own.
+    PreviewMeasurement m_directPreviewMeasurement;  // render thread only
+    // Previews of geometric outputs only (primary rays alone), sized on
+    // their own: they cost far less than a colour preview of the same size.
+    PreviewMeasurement m_geometricPreviewMeasurement;  // render thread only
+    std::unique_ptr<PreviewScratch> m_previewScratch;  // render thread only
     int m_gpuPreviewDelayMs = 1000;
     // The preparation whose wait for m_gpuPreviewDelayMs a stop ended (the
     // host's interaction): later frames of it preview at once.

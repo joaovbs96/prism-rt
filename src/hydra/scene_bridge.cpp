@@ -151,7 +151,15 @@ void SceneBridge::MarkSceneDirtyBatch(std::vector<SceneDirtyNotice> const &notic
     // A sleeping preparation worker has work again, once the host is quiet.
     _impl->lastHostActivity = std::chrono::steady_clock::now();
     _impl->workerWake.notify_all();
-    if (_impl->buildCancel)
+    // A running lighting-only build finishes: Prepare publishes it even
+    // when newer dome edits follow, so a dome dragged faster than a build
+    // takes still shows its intermediate states. A running spare bank
+    // finishes too: without it the next lighting build converts the whole
+    // scene, and so does every build of a drag whose edits keep cancelling
+    // the spare each full build launches. Any other edit cancels either.
+    const bool lightingOnlyEdit = groups.size() == 1 &&
+        groups.begin()->first == SceneDirtyKind::Environment;
+    if (_impl->buildCancel && !(lightingOnlyEdit && (_impl->buildLightingOnly || _impl->buildIsSpare)))
         _impl->buildCancel->store(true, std::memory_order_relaxed);
     _impl->sceneDirty = true;
     ++_impl->requestedGeneration;
@@ -190,6 +198,15 @@ void SceneBridge::MarkSceneDirtyBatch(std::vector<SceneDirtyNotice> const &notic
         case SceneDirtyKind::Material:
             ++_impl->materialInvalidations;
             _impl->lastMaterialEdit = std::chrono::steady_clock::now();
+            if (!_impl->hostMaterialEditKnown || _impl->hostMaterialEditPrepare != _impl->prepareCalls) {
+                // A new edit: the notices of one Prepare interval are one.
+                _impl->rapidMaterialEdits = _impl->hostMaterialEditKnown &&
+                    _impl->lastMaterialEdit - _impl->lastHostMaterialEdit <
+                        std::chrono::milliseconds(_impl->settings.refinementDelayMs);
+                _impl->lastHostMaterialEdit = _impl->lastMaterialEdit;
+                _impl->hostMaterialEditPrepare = _impl->prepareCalls;
+                _impl->hostMaterialEditKnown = true;
+            }
             break;
         case SceneDirtyKind::Environment: ++_impl->environmentInvalidations; break;
         default: ++_impl->conservativeRebuilds; break;
@@ -412,6 +429,10 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.previewTargetMs == settings.previewTargetMs &&
             current.previewMaxDimension == settings.previewMaxDimension &&
             current.refinementDelayMs == settings.refinementDelayMs &&
+            current.previewMode == settings.previewMode &&
+            current.previewMinScale == settings.previewMinScale &&
+            current.previewDenoise == settings.previewDenoise &&
+            current.previewHoldSamples == settings.previewHoldSamples &&
             current.resourceRevision == settings.resourceRevision &&
             current.sphereBatching == settings.sphereBatching &&
             current.honorDoubleSided == settings.honorDoubleSided &&

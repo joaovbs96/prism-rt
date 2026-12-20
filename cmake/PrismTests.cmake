@@ -181,6 +181,25 @@ add_executable(prism_gpu_scene_reuse_test tests/unit/devices/gpu_scene_reuse_tes
 target_link_libraries(prism_gpu_scene_reuse_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_scene_reuse_test COMMAND prism_gpu_scene_reuse_test)
 set_tests_properties(prism_gpu_scene_reuse_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# The approximate preview's filter on the Vulkan device against the host's,
+# bit for bit (exit code 77: no Vulkan device).
+if(PRISM_ENABLE_VULKAN)
+    add_executable(prism_preview_filter_vulkan_test tests/unit/devices/preview_filter_test.cpp)
+    target_link_libraries(prism_preview_filter_vulkan_test PRIVATE PrismRT::core)
+    add_test(NAME prism_preview_filter_vulkan_test COMMAND prism_preview_filter_vulkan_test)
+    set_tests_properties(prism_preview_filter_vulkan_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/preview_filter_cache"
+        SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+endif()
+# Every core Vulkan function the device calls is in the table that builds
+# opening the loader at run time resolve (src/device/vulkan/vulkan_functions.inc),
+# checked on every platform: a missing one compiles only where the loader is
+# linked (Windows).
+if(Python3_EXECUTABLE)
+    add_test(NAME prism_loader_function_table_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_vulkan_functions.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}")
+endif()
 add_executable(prism_gpu_scene_material_tables_test tests/unit/devices/gpu_scene_material_tables_test.cpp)
 target_link_libraries(prism_gpu_scene_material_tables_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_scene_material_tables_test COMMAND prism_gpu_scene_material_tables_test)
@@ -731,6 +750,14 @@ add_executable(prism_adaptive_preview_test tests/unit/session/adaptive_preview_t
 target_include_directories(prism_adaptive_preview_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(prism_adaptive_preview_test PRIVATE prism)
 add_test(NAME prism_adaptive_preview_test COMMAND prism_adaptive_preview_test)
+add_executable(prism_preview_upsample_test tests/unit/session/preview_upsample_test.cpp)
+target_include_directories(prism_preview_upsample_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(prism_preview_upsample_test PRIVATE prism)
+add_test(NAME prism_preview_upsample_test COMMAND prism_preview_upsample_test)
+add_executable(prism_preview_upscale_test tests/unit/session/preview_upscale_test.cpp)
+target_include_directories(prism_preview_upscale_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(prism_preview_upscale_test PRIVATE prism)
+add_test(NAME prism_preview_upscale_test COMMAND prism_preview_upscale_test)
 # Incremental commits: what each dirty kind rebuilds, the spare revision
 # updated in place, renders against full rebuilds, commits beside
 # progressive renders. The core only.

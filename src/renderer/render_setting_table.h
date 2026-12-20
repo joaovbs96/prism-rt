@@ -115,6 +115,10 @@ inline constexpr char adaptivePreview[] = "prism:preview:adaptive";
 inline constexpr char previewTargetMs[] = "prism:preview:targetMs";
 inline constexpr char previewMaxDimension[] = "prism:preview:maxDimension";
 inline constexpr char refinementDelayMs[] = "prism:preview:refinementDelayMs";
+inline constexpr char previewMode[] = "prism:preview:mode";
+inline constexpr char previewMinScale[] = "prism:preview:minScale";
+inline constexpr char previewDenoise[] = "prism:preview:denoise";
+inline constexpr char previewHoldSamples[] = "prism:preview:holdSamples";
 
 inline constexpr char selectionOutline[] = "prism:selection:outline";
 inline constexpr char selectionOutlineRadius[] = "prism:selection:outlineRadius";
@@ -240,6 +244,11 @@ inline constexpr Entry kTable[] = {
     {6, key::previewTargetMs, "Preview target (ms)", List::everyday},
     {6, key::previewMaxDimension, "Preview maximum dimension (0 automatic)"},
     {6, key::refinementDelayMs, "Refinement delay (ms)"},
+    {6, key::previewMode, "Preview shading (approximate, direct, pathTraced)", List::everyday,
+     "approximate,direct,pathTraced"},
+    {6, key::previewMinScale, "Preview minimum scale (0.1 to 1)"},
+    {6, key::previewDenoise, "Denoise the direct preview", List::everyday},
+    {6, key::previewHoldSamples, "Samples before the render replaces the preview (0 none)"},
 
     {7, key::selectionOutline, "Selection outline", List::everyday},
     {7, key::selectionOutlineRadius, "Selection outline radius"},

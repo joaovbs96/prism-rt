@@ -10,6 +10,7 @@
 #include "vulkan_device.h"
 #include "vulkan_dispatch_grid.h"
 #include "vulkan_material_calls.h"
+#include "vulkan_preview_filter.h"
 #if PRISM_HAS_VK_OIDN
 #include "vulkan_denoiser.h"
 #endif
@@ -32,6 +33,7 @@
 
 #include "vulkan_api.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -289,6 +291,24 @@ struct VulkanDevice::Impl {
     // edit that keeps it (gpu::SameGeometry) rebuilds only the top level.
     bool geometryCurrent = false;
     AccelerationStructure topLevel;
+    // An edit that changes only lights (a dome rotation or intensity) keeps
+    // the buffers and the top level whose content it does not change. Each
+    // scene buffer's bytes as uploaded (the slots compared by content), the
+    // environment tables and material code uploaded (immutable, compared by
+    // identity), and the top level's instances. Valid while no other writer
+    // (a blurring render's instants) changed the buffers or the top level.
+    std::array<std::vector<uint8_t>, kSlotCount> uploadedBytes;
+    std::shared_ptr<const GpuSceneData::EnvironmentTables> uploadedEnvironmentTables;
+    std::shared_ptr<const gpu::MdlShaderCode> uploadedMaterialCode;
+    std::vector<VkAccelerationStructureInstanceKHR> topLevelInstances;
+    bool buffersMirrored = false, topLevelMirrored = false;
+    // The last build kept its top level; the scene buffers it uploaded and
+    // kept (lighting: the lights, the domes and their tables), and whether it
+    // uploaded the geometry.
+    bool keptTopLevel = false;
+    std::atomic<uint64_t> totalTopLevelBuilt{0}, totalTopLevelKept{0}, totalGeometryUploads{0},
+        totalBufferUploads{0}, totalLightingUploads{0}, totalBuffersKept{0}, totalEnvironmentTableUploads{0},
+        totalScenePreparations{0};
     VkSampler samplers[kSamplerCount] = {};
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
@@ -579,7 +599,10 @@ struct VulkanDevice::Impl {
     bool prepareScene(SceneManager& scene, std::string* error);
     // Generates the scene's MDL shader code and uploads its data; `compile`
     // tells whether its pipeline still has to be built (compilePipeline).
-    bool prepareMaterials(std::shared_ptr<const gpu::MdlShaderCode>* code, bool* compile, std::string* error);
+    // `keep`: the material buffers uploaded last are still bound (an
+    // unchanged material code keeps them).
+    bool prepareMaterials(std::shared_ptr<const gpu::MdlShaderCode>* code, bool* compile, std::string* error,
+                          bool keep = false);
     // Builds the pipeline of `code`; runs while the scene uploads.
     bool compilePipeline(std::shared_ptr<const gpu::MdlShaderCode> const& shared, std::string* error);
     // The set's pipeline is built: the sealed plan against the speculation (load profile).
@@ -705,6 +728,16 @@ struct VulkanDevice::Impl {
     // Finishes every queued chunk (their results stay for waitChunk); false
     // when one failed.
     bool drainChunks(std::string* error);
+
+    // The approximate preview's filter (vulkan_preview_filter.h): its
+    // features (64-bit floats and integers) are enabled with the device when
+    // the GPU has them (previewFilterUnavailable empty); created at its first
+    // use.
+    std::string previewFilterUnavailable;
+    std::mutex previewFilterMutex;
+    bool previewFilterTried = false;
+    std::unique_ptr<vulkan::VulkanPreviewFilter> previewFilter;
+    vulkan::VulkanPreviewFilter* gpuPreviewFilter();
 
 #if PRISM_HAS_VK_OIDN
     // The denoiser (vk_oidn): its features are enabled with the device when

@@ -316,7 +316,11 @@ void SceneBridge::Render()
             std::lock_guard lock(impl.mutex);
             // Lighting held back during camera motion was published after
             // the camera came to rest: the quiet interval started then.
-            if (impl.refinedCameraKnown && impl.refinedCameraRevision == cameraRevision) return 0;
+            // Material values edited faster than the delay (a slider drag)
+            // wait for it as camera moves do.
+            if (impl.refinedCameraKnown && impl.refinedCameraRevision == cameraRevision &&
+                !(impl.rapidMaterialGeneration != 0 && impl.rapidMaterialGeneration == generation))
+                return 0;
             if (impl.refineFromCameraChange) start = std::min(start, impl.lastCameraChange);
             return impl.settings.refinementDelayMs;
         }
@@ -364,8 +368,20 @@ void SceneBridge::Render()
         }
         void Publish(size_t output, Frame const &frame) override { buffers[output]->Publish(Published(frame)); }
         void SetConverged(size_t output, bool converged) override { buffers[output]->SetConverged(converged); }
+        // The id outputs a task controller binds next to the displayed one
+        // for picking and selection: their previews are magnified only when
+        // something reads them (a pick, a selection highlight, a host that
+        // displays them). Every other output publishes its preview at once.
+        bool DeferPreview(size_t output) const
+        {
+            const AovKind kind = _AovKind(bindings[output].aovName);
+            return kind == AovKind::PrimId || kind == AovKind::InstanceId || kind == AovKind::ElementId;
+        }
+        // The bytes a preview publishes at the view's size (none for a
+        // deferred one).
         uint64_t PublishedBytes(size_t output) const override
         {
+            if (DeferPreview(output)) return 0;
             return static_cast<uint64_t>(width) * height * HdDataSizeOfFormat(buffers[output]->GetFormat());
         }
         void PublishPreviewFloat(size_t output, unsigned previewWidth, unsigned previewHeight,
@@ -373,12 +389,13 @@ void SceneBridge::Render()
                                  bool smooth) override
         {
             buffers[output]->PublishPreviewFloat(previewWidth, previewHeight, values, components,
-                                                 Published(frame), smooth);
+                                                 Published(frame), smooth, DeferPreview(output));
         }
         void PublishPreviewInt(size_t output, unsigned previewWidth, unsigned previewHeight,
                                std::vector<int> const &values, size_t components, Frame const &frame) override
         {
-            buffers[output]->PublishPreviewInt(previewWidth, previewHeight, values, components, Published(frame));
+            buffers[output]->PublishPreviewInt(previewWidth, previewHeight, values, components, Published(frame),
+                                               DeferPreview(output));
         }
         void PublishDenoised(size_t output, std::vector<float> const &rgba, unsigned width, unsigned height,
                              Frame const &frame) override
@@ -520,6 +537,14 @@ void SceneBridge::Render()
                        settings.mnee, settings.causticPass};
     progressive.transparentEscapes = snapshot->domeCount == 0 || !settings.domeLightCameraVisibility;
     progressive.previewEnabled = settings.previewEnabled && settings.enableInteractive;
+    progressive.previewMode = settings.previewMode == RenderSettings::PreviewMode::Approximate
+                                  ? prism::session::PreviewMode::Approximate
+                              : settings.previewMode == RenderSettings::PreviewMode::Direct
+                                  ? prism::session::PreviewMode::Direct
+                                  : prism::session::PreviewMode::PathTraced;
+    progressive.previewMinScale = settings.previewMinScale;
+    progressive.previewDenoise = settings.previewDenoise;
+    progressive.previewHoldSamples = settings.previewHoldSamples;
     progressive.adaptivePreview = settings.adaptivePreview;
     progressive.previewTargetMs = settings.previewTargetMs;
     progressive.previewMaxDimension = settings.previewMaxDimension;
@@ -792,6 +817,16 @@ VtDictionary SceneBridge::GetStats() const
         const prism::device::AccelerationStats acceleration = renderDevice->Acceleration();
         result["prismStructuresKept"] = VtValue(static_cast<int64_t>(acceleration.structuresKept));
         result["prismStructuresBuilt"] = VtValue(static_cast<int64_t>(acceleration.structuresBuilt));
+        // The top level and the scene buffers over the same builds: an edit
+        // of lights only keeps the top level and uploads only lighting.
+        result["prismTopLevelBuilt"] = VtValue(static_cast<int64_t>(acceleration.topLevelBuilt));
+        result["prismTopLevelKept"] = VtValue(static_cast<int64_t>(acceleration.topLevelKept));
+        result["prismScenePreparations"] = VtValue(static_cast<int64_t>(acceleration.scenePreparations));
+        result["prismGeometryUploads"] = VtValue(static_cast<int64_t>(acceleration.geometryUploads));
+        result["prismSceneBufferUploads"] = VtValue(static_cast<int64_t>(acceleration.bufferUploads));
+        result["prismLightingBufferUploads"] = VtValue(static_cast<int64_t>(acceleration.lightingUploads));
+        result["prismEnvironmentTableUploads"] = VtValue(static_cast<int64_t>(acceleration.environmentTableUploads));
+        result["prismSceneBuffersKept"] = VtValue(static_cast<int64_t>(acceleration.buffersKept));
     }
     // The device's material plan (src/material/program/planner.h): zero until a GPU device plans.
     {
@@ -1018,6 +1053,15 @@ VtDictionary SceneBridge::GetStats() const
         _impl->stopRenderMilliseconds);
     result["previewWidth"] = VtValue(static_cast<int64_t>(engineStats.previewWidth));
     result["previewHeight"] = VtValue(static_cast<int64_t>(engineStats.previewHeight));
+    // prism:preview:mode direct: the last preview was direct light only, and
+    // denoised (prism:preview:denoise) in previewDenoiseMilliseconds; direct
+    // previews over prism:preview:targetMs, and passes held back after one.
+    result["previewDirect"] = VtValue(engineStats.previewDirect);
+    result["previewMode"] = VtValue(int64_t(engineStats.previewMode));
+    result["previewDenoised"] = VtValue(engineStats.previewDenoised);
+    result["previewDenoiseMilliseconds"] = VtValue(engineStats.previewDenoiseMilliseconds);
+    result["previewOverTarget"] = VtValue(static_cast<int64_t>(engineStats.previewOverTarget));
+    result["previewHeldPasses"] = VtValue(static_cast<int64_t>(engineStats.previewHeldPasses));
     result["instanceCount"] = VtValue(static_cast<int64_t>(
         _impl->snapshot ? _impl->snapshot->instanceCount : 0));
     result["prototypeCount"] = VtValue(static_cast<int64_t>(
@@ -1124,6 +1168,7 @@ VtDictionary SceneBridge::GetStats() const
         _impl->prototypePool->environmentCache.LiveImportanceBytes()));
     result["conservativeRebuilds"] = VtValue(static_cast<int64_t>(_impl->conservativeRebuilds));
     result["pinnedSnapshotFallbacks"] = VtValue(static_cast<int64_t>(_impl->pinnedSnapshotFallbacks));
+    result["heldBankWaits"] = VtValue(static_cast<int64_t>(_impl->heldBankWaits));
     result["visibilityRecoveryRebuilds"] = VtValue(static_cast<int64_t>(
         _impl->visibilityRecoveryRebuilds));
     result["lastRebuildReason"] = VtValue(_impl->lastRebuildReason);

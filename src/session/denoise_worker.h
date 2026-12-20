@@ -34,6 +34,11 @@ struct DenoiseJob {
     std::string error;
     double milliseconds = 0.0;
     std::atomic<bool> done{false};
+    // Set when its accumulation ends (a camera move, a stop): the denoise
+    // stops early (DenoiseRequest::cancel), `cancelled` is set and the job
+    // is never published.
+    std::atomic<bool> cancel{false};
+    bool cancelled = false;
     bool published = false; // render thread only
 };
 

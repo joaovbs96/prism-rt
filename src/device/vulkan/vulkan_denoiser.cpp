@@ -196,7 +196,11 @@ struct VulkanDenoiser::Impl {
     void pass(VkCommandBuffer commands, PassParams params);
     // Records the denoise of the images in `images` (filled by `fill`, which
     // records into the command buffer) and reads the output back.
-    template <typename Fill> void run(Key const& wanted, Fill&& fill);
+    // cancel (DenoiseRequest::cancel, may be null) is read before the work
+    // and, with the prefilter, between the guides' networks and the
+    // colour's, which then go in two submissions: a set flag throws
+    // DenoiseCancelled there.
+    template <typename Fill> void run(Key const& wanted, Fill&& fill, std::atomic<bool> const* cancel = nullptr);
     vkoidn::BufferImage image(ImageSlot slot) const
     {
         const VkDeviceSize bytes = VkDeviceSize(key.width) * key.height * 16;
@@ -625,7 +629,7 @@ void VulkanDenoiser::Impl::fail(std::string const& what)
               << "); denoising with OIDN's CPU device from now on\n";
 }
 
-template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&& fill)
+template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&& fill, std::atomic<bool> const* cancel)
 {
     // Test hook: PRISM_GPU_SIMULATE_DENOISE_FAILURE=1 fails the first GPU
     // denoise, =lost as a lost device would.
@@ -638,6 +642,8 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
         throw std::runtime_error(std::string("vk_oidn denoiser: simulated failure "
                                              "(PRISM_GPU_SIMULATE_DENOISE_FAILURE)") +
                                  (mode == 2 ? ": device lost" : ""));
+    auto cancelled = [cancel] { return cancel && cancel->load(std::memory_order_relaxed); };
+    if (cancelled()) throw DenoiseCancelled();
     const auto start = std::chrono::steady_clock::now();
     ensureFilters(wanted);
     const auto filtered = std::chrono::steady_clock::now();
@@ -661,11 +667,6 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
         Barrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-        vkoidn::DenoiseInputs inputs;
-        inputs.color = image(kColor);
-        inputs.output = image(kOutput);
-        if (wanted.albedo) inputs.albedo = image(prefilter ? kCleanAlbedo : kAlbedo);
-        if (wanted.normal) inputs.normal = image(prefilter ? kCleanNormal : kNormal);
         if (prefilter) {
             vkoidn::DenoiseInputs albedo;
             albedo.color = image(kAlbedo);
@@ -685,6 +686,25 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
             }
             ComputeBarrier(commands);
         }
+    } catch (...) {
+        vkEndCommandBuffer(commands);
+        vkFreeCommandBuffers(d.device, pool, 1, &commands);
+        throw;
+    }
+    if (prefilter && cancel) {
+        // A cancel that came while the guides were denoised skips the
+        // colour's network (the same commands, in two submissions).
+        submit(commands);
+        if (cancelled()) throw DenoiseCancelled();
+        commands = begin();
+        ComputeBarrier(commands);
+    }
+    try {
+        vkoidn::DenoiseInputs inputs;
+        inputs.color = image(kColor);
+        inputs.output = image(kOutput);
+        if (wanted.albedo) inputs.albedo = image(prefilter ? kCleanAlbedo : kAlbedo);
+        if (wanted.normal) inputs.normal = image(prefilter ? kCleanNormal : kNormal);
         Check(color->cmdDenoise(commands, inputs), "the colour filter");
     } catch (...) {
         vkEndCommandBuffer(commands);
@@ -814,7 +834,10 @@ void VulkanDenoiser::Denoise(DenoiseRequest const& request)
         impl.run(wanted, [&](VkCommandBuffer commands) {
             VkBufferCopy region{0, 0, bytes * (wanted.normal ? 3 : wanted.albedo ? 2 : 1)};
             vkCmdCopyBuffer(commands, impl.upload.buffer, impl.images.buffer, 1, &region);
-        });
+        }, request.cancel);
+    } catch (DenoiseCancelled const&) {
+        // A cancel is not a failure: the GPU denoiser stays in use.
+        throw;
     } catch (std::exception const& error) {
         // Out of memory, a lost device, a timeout: the host images are
         // denoised on the CPU instead.

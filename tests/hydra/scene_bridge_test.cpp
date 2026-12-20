@@ -60,6 +60,7 @@ int RunVisibilityRetentionTests();
 int RunDependencyUpdateTests();
 int RunStructuralUpdateTests();
 int RunProgressiveIntegrationTests();
+int RunEditPreviewTests();
 int RunProgressStatusTests();
 int RunMaterialPlanStatsTests();
 int RunGpuPreparationPreviewTests();
@@ -78,6 +79,8 @@ int RunSharedTangentsEvictionTests();
 int RunGpuBufferLimitTests();
 int RunStaleBufferTests();
 int RunHostStatsTests();
+int RunPreviewModeTests(prism::device::DevicePreference device);
+int RunPreviewPublicationTests();
 int RunMediaUnitsSettingTests();
 int RunDefaultsDriftTests();
 int RunContractDump(int argc, char **argv);
@@ -1198,6 +1201,11 @@ int main(int argc, char **argv)
         return RunMaterialPlanStatsTests();
     // `default-dome-texture` runs only the failing default dome texture checks (CPU device).
     if (argc == 2 && std::string(argv[1]) == "default-dome-texture") return RunDefaultDomeTextureTests();
+    if (argc == 2 && std::string(argv[1]) == "coverage") return RunCoverageIntegrationTests();
+    // `progressive` runs only the progressive display and cancellation checks (CPU device).
+    if (argc == 2 && std::string(argv[1]) == "progressive") return RunProgressiveIntegrationTests();
+    // `edit-previews` runs only the checks of which edits preview (CPU device).
+    if (argc == 2 && std::string(argv[1]) == "edit-previews") return RunEditPreviewTests();
     // `hash-order` runs only the hash-order checks (CPU device).
     if (argc == 2 && std::string(argv[1]) == "hash-order")
         return RunHashOrderTests(argv[0]);
@@ -1227,6 +1235,16 @@ int main(int argc, char **argv)
     // tell whether the image is current or failed (CPU device).
     if (argc == 2 && std::string(argv[1]) == "host-stats")
         return RunHostStatsTests();
+    // `preview-publication` runs only the checks of what a preview publishes
+    // (CPU device).
+    if (argc == 2 && std::string(argv[1]) == "preview-publication")
+        return RunPreviewPublicationTests();
+    // `preview-mode cpu|vulkan|metal` runs only the direct-light preview
+    // checks (prism:preview:mode) on that device.
+    prism::device::DevicePreference previewDevice{};
+    if (argc == 3 && std::string(argv[1]) == "preview-mode" &&
+        prism::device::ParseDevicePreference(argv[2], &previewDevice))
+        return RunPreviewModeTests(previewDevice);
     // `type-change [rounds]` runs only the prim type change checks (CPU device).
     if ((argc == 2 || argc == 3) && std::string(argv[1]) == "type-change")
         return RunTypeChangeTests(argc == 3 ? std::max(1, std::atoi(argv[2])) : 3);

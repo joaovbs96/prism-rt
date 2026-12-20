@@ -114,6 +114,40 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
         set_tests_properties(prism_hydra_cutout_medium_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_cutout_medium)
     endif()
+    # The approximate preview (a short path trace, filtered) under a constant
+    # dome against the path-traced render of the same run: a rough metal
+    # sphere, a diffuse one, and a coloured diffuse one on a black ground
+    # (shadows from below); the RMSE allows the filter's residual noise. The
+    # preview is traced at the view's size (no upsample: tested on its own).
+    # The rough metal's first filtered frame keeps a low-frequency residual
+    # where the normal guide stops the filter across the sphere's quickly
+    # turning normals, hence its looser RMSE; its mean must stay within 2%.
+    foreach(_case "glossy|0.06|0.02" "diffuse|0.1|0.08" "occluded|0.15|0.08")
+        string(REPLACE "|" ";" _case "${_case}")
+        list(GET _case 0 _name)
+        list(GET _case 1 _rmse)
+        list(GET _case 2 _mean)
+        set(_fixture "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/approximate_${_name}_dome.usda")
+        if(NOT EXISTS "${_fixture}")
+            continue()
+        endif()
+        add_test(NAME prism_hydra_approximate_${_name}_dome_render
+            COMMAND prism_hydra_render "${_fixture}"
+                "/World/Camera" "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome.exr" 64 64 512
+                --enable-interactive true --progressive-textures --preview-sequence 1 --preview-min-scale 1
+                --preview-capture "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome_preview.exr"
+                ${_prism_fixed_sampling})
+        add_test(NAME prism_hydra_approximate_${_name}_dome_test
+            COMMAND prism_compare_images
+                "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome.exr"
+                "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome_preview.exr"
+                --tolerance ${_rmse} --mean-tolerance ${_mean} --crop 16 16 48 48)
+        set_tests_properties(prism_hydra_approximate_${_name}_dome_render PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu"
+            FIXTURES_SETUP prism_approximate_${_name}_dome)
+        set_tests_properties(prism_hydra_approximate_${_name}_dome_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_approximate_${_name}_dome)
+    endforeach()
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/animated.usda")
         add_test(NAME prism_hydra_animation_exercise
             COMMAND prism_hydra_render
@@ -259,6 +293,28 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/edit_latency.cpp")
     set_tests_properties(prism_hydra_edit_path_cpu PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_path/cache_cpu"
         TIMEOUT 600)
+    # Dome edits faster than a snapshot build (a rotation or intensity drag): every finished lighting
+    # build is shown, none is discarded, and a rotation keeps the dome's importance tables.
+    foreach(_prism_dome_edit rotation intensity)
+        add_test(NAME prism_hydra_dome_burst_${_prism_dome_edit}_cpu
+            COMMAND prism_hydra_edit_latency "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/InOneWeekend.usda" /World/Camera
+                --size 160 90 --spp 4 --dome-burst 20 --dome-interval 10 --dome-edit ${_prism_dome_edit} --check)
+        set_tests_properties(prism_hydra_dome_burst_${_prism_dome_edit}_cpu PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_path/cache_dome"
+            TIMEOUT 600)
+    endforeach()
+    # The same rotation burst on Vulkan: each lighting edit's preparation uploads only the lights and
+    # the domes, and keeps the geometry, the other scene buffers, the dome's tables and the top level.
+    if(PRISM_ENABLE_VULKAN)
+        add_test(NAME prism_hydra_dome_burst_rotation_vulkan
+            COMMAND prism_hydra_edit_latency "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/InOneWeekend.usda" /World/Camera
+                --size 160 90 --spp 4 --dome-burst 20 --dome-interval 10 --dome-edit rotation
+                --setting prism:device:type vulkan --check --expect-device)
+        set_tests_properties(prism_hydra_dome_burst_rotation_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_path/cache_dome_vulkan"
+            LABELS gpu RESOURCE_LOCK gpu
+            TIMEOUT 600)
+    endif()
 endif()
 # Materials follow incremental edits of an open session (value edit, texture connected and disconnected,
 # topology): the image equals a fresh engine's after each edit. On Vulkan a structural edit plans a new
@@ -681,6 +737,9 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/gpu_buffer_limit_test.cpp
         tests/hydra/stale_buffers_test.cpp
         tests/hydra/host_stats_test.cpp
+        tests/hydra/preview_mode_test.cpp
+        tests/hydra/preview_publication_test.cpp
+        tests/hydra/edit_previews_test.cpp
         tests/hydra/type_change_test.cpp
         tests/hydra/accumulation_integration_test.cpp
         tests/hydra/adaptive_publication_integration_test.cpp
@@ -810,6 +869,48 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         COMMAND prism_hydra_scene_bridge_test host-stats)
     set_tests_properties(prism_hydra_host_stats_cpu PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    # The previews of interactive hosts (prism:preview:mode): the default
+    # approximate one (full size, the same image for every seed, nothing left
+    # in the accumulation; on a GPU against the CPU) and the direct one (size,
+    # agreement with a direct-light render, the accumulation after it,
+    # holdSamples and denoising).
+    add_test(NAME prism_hydra_preview_mode_cpu
+        COMMAND prism_hydra_scene_bridge_test preview-mode cpu)
+    set_tests_properties(prism_hydra_preview_mode_cpu PROPERTIES TIMEOUT 600
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    if(PRISM_ENABLE_VULKAN)
+        add_test(NAME prism_hydra_preview_mode_vulkan
+            COMMAND prism_hydra_scene_bridge_test preview-mode vulkan)
+        set_tests_properties(prism_hydra_preview_mode_vulkan PROPERTIES TIMEOUT 900
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        add_test(NAME prism_hydra_preview_mode_metal
+            COMMAND prism_hydra_scene_bridge_test preview-mode metal)
+        set_tests_properties(prism_hydra_preview_mode_metal PROPERTIES TIMEOUT 900
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+    # What previews publish: the id outputs are magnified when read, any
+    # output a host reads holds each preview, a repeated preview keeps its
+    # pixels, and every output matches a render without a preview once
+    # converged.
+    add_test(NAME prism_hydra_preview_publication_cpu
+        COMMAND prism_hydra_scene_bridge_test preview-publication)
+    set_tests_properties(prism_hydra_preview_publication_cpu PROPERTIES TIMEOUT 300
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    # Which edits preview: single and rapid material value edits, dome edits.
+    add_test(NAME prism_hydra_edit_previews_cpu
+        COMMAND prism_hydra_scene_bridge_test edit-previews)
+    set_tests_properties(prism_hydra_edit_previews_cpu PROPERTIES TIMEOUT 300
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    # The same edits on Metal, whose previews trace on the GPU once its
+    # kernel is built and filter on the CPU (no fp64 on the device).
+    if(PRISM_ENABLE_METAL)
+        add_test(NAME prism_hydra_edit_previews_metal
+            COMMAND prism_hydra_scene_bridge_test edit-previews)
+        set_tests_properties(prism_hydra_edit_previews_metal PROPERTIES TIMEOUT 300
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=metal" LABELS gpu RESOURCE_LOCK gpu)
+    endif()
     # The edit racing the spare-bank job (both orderings) alone, on the CPU.
     add_test(NAME prism_hydra_spare_bank_edit
         COMMAND prism_hydra_scene_bridge_test spare-bank-edit cpu)

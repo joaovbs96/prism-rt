@@ -8,10 +8,10 @@ namespace prism::device {
 SampleResult TraceMovingLightsSample(SceneManager& scene, CpuSceneState const& state, CameraParams const& camera,
                                      SampleSettings const& settings, unsigned x, unsigned y, unsigned width,
                                      unsigned height, unsigned& seed, unsigned sample, unsigned pixelSeed,
-                                     bool lightAovs, SampleMotion const& motion)
+                                     bool lightAovs, SampleMotion const& motion, TraceOverrides const& overrides)
 {
     return TraceWith<CpuMovingLightsPathTracer>(scene, state, camera, settings, x, y, width, height, seed, sample,
-                                               pixelSeed, lightAovs, motion);
+                                               pixelSeed, lightAovs, motion, overrides);
 }
 
 } // namespace prism::device

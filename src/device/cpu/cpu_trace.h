@@ -25,13 +25,29 @@ struct SampleMotion {
     unsigned seed = 0;
 };
 
+// Per-call changes to how a sample is traced. The direct-light preview limits
+// the path to the camera's hit and one scattering vertex (depthLimit 2): light
+// seen directly and light reaching the first surface, with both strategies of
+// that vertex (next-event estimation and the BSDF sample) and nothing after
+// them; manifold NEE is off, since it also weighs the emission a path meets.
+// The approximate preview (approximate) is a short path trace with several
+// light samples at its sharp vertices (PathTracer::approx).
+struct TraceOverrides {
+    int depthLimit = 0;  // 0: the scene's maximum depth
+    bool noMnee = false;
+    bool approximate = false;
+    // PRISM_TMP: comparison switches (CpuBackend::approximateShadowSamples...).
+    uint32_t approximateShadows = 1u;
+    bool approximatePastSharp = false;
+};
+
 // One sample of the shared path tracer; seed carries the pixel's random state.
 // The sampler's sequence is indexed by `sample`, scrambled per pixel.
 template <class Tracer>
 SampleResult TraceWith(SceneManager& scene, CpuSceneState const& state, CameraParams const& camera,
                        SampleSettings const& settings, unsigned x, unsigned y, unsigned width,
                        unsigned height, unsigned& seed, unsigned sample, unsigned pixelSeed,
-                       bool lightAovs, SampleMotion const& motion)
+                       bool lightAovs, SampleMotion const& motion, TraceOverrides const& overrides = {})
 {
     Tracer tracer;
     tracer.aovs = lightAovs;
@@ -41,7 +57,11 @@ SampleResult TraceWith(SceneManager& scene, CpuSceneState const& state, CameraPa
     tracer.backend.placements = state.placements.get();
     tracer.backend.lobes = state.lights && state.lights->lobes;
     tracer.backend.culling = state.culling;
-    tracer.backend.mnee = state.mnee;
+    tracer.backend.mnee = state.mnee && !overrides.noMnee;
+    tracer.backend.depthLimit = overrides.depthLimit;
+    tracer.backend.approximate = overrides.approximate;
+    tracer.backend.approximateShadows = overrides.approximateShadows;
+    tracer.backend.approximatePastSharp = overrides.approximatePastSharp;
     tracer.backend.mneeGlass = state.mneeGlass.get();
     tracer.backend.rng.state = seed;
     tracer.path.sampler = {sample, pixelSeed, 0u, kSobolGroups};
@@ -98,6 +118,7 @@ inline void TraceCausticPath(SceneManager& scene, CpuSceneState const& state, Ca
 SampleResult TraceMovingLightsSample(SceneManager& scene, CpuSceneState const& state, CameraParams const& camera,
                                      SampleSettings const& settings, unsigned x, unsigned y, unsigned width,
                                      unsigned height, unsigned& seed, unsigned sample, unsigned pixelSeed,
-                                     bool lightAovs, SampleMotion const& motion);
+                                     bool lightAovs, SampleMotion const& motion,
+                                     TraceOverrides const& overrides = {});
 
 } // namespace prism::device

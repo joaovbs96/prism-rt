@@ -35,6 +35,9 @@ constexpr double kInitialCaptureBudgetMilliseconds = 50.0;
 // Bounded: a host blocks for it once, at load.
 constexpr double kFirstCaptureBudgetMilliseconds = 250.0;
 constexpr double kSteadyCaptureBudgetMilliseconds = 3.0;
+// The longest edits of lights alone wait for the inactive bank to be
+// released (see Prepare) before the build converts the whole scene instead.
+constexpr auto kHeldBankWait = std::chrono::milliseconds(1000);
 
 // What the captured prims tell the renderer's devices before the snapshot's
 // materials compile (varying_emitter_signal.h, SceneOutlook): the
@@ -225,6 +228,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                 static_cast<unsigned int>(SceneDirtyKind::Placement), {}});
             _impl->lastRebuildReason = "render tags changed";
         }
+        ++_impl->prepareCalls;
         _impl->camera = camera;
         if (cameraChanged) {
             ++_impl->cameraRevision;
@@ -243,6 +247,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     SceneBridge::Impl::BuildResult completed;
     bool hasCompleted = false;
     bool published = false;
+    // A lighting-only build that newer edits did not cancel (only further
+    // lighting edits followed it): complete, and published although superseded.
+    bool completedLightingOnly = false;
     {
         std::lock_guard lock(_impl->mutex);
         if (_impl->buildFuture.valid() &&
@@ -264,6 +271,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                 _impl->materialWorkTotals.programWaitSeconds += work.programWaitSeconds;
                 _impl->materialWorkTotals.textureBytes += work.textureBytes;
             }
+            completedLightingOnly = _impl->buildLightingOnly && !_impl->buildIsSpare &&
+                !(_impl->buildCancel && _impl->buildCancel->load(std::memory_order_relaxed));
             _impl->buildingGeneration = 0;
             _impl->buildCancel.reset();
             _impl->buildIsSpare = false;
@@ -309,9 +318,12 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         bool publish = false;
         {
             std::lock_guard lock(_impl->mutex);
+            // A superseded lighting-only snapshot is shown until the newer
+            // generation's: the dirty journal keeps the records after it for
+            // the next job, which replays them over the inactive bank.
             publish = completed.snapshot && completed.error.empty() &&
-                completed.generation == _impl->requestedGeneration &&
-                !_impl->sceneDirty;
+                ((completed.generation == _impl->requestedGeneration && !_impl->sceneDirty) ||
+                 (completedLightingOnly && completed.generation > _impl->activeGeneration));
             prism::load_profile::Mark(publish ? "snapshot.published" : "snapshot.discarded",
                 "generation=" + std::to_string(completed.generation) +
                 " requested=" + std::to_string(_impl->requestedGeneration) +
@@ -432,9 +444,15 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             // Material values alone (the build compiled no material) over
             // the snapshot whose image is displayed (its accumulation began
             // refining): the accumulation of this snapshot needs no preview.
-            _impl->materialValueGeneration = _impl->buildMaterialOnly && _impl->materialService &&
-                _impl->materialService->GetStats().compilations == 0 && _impl->refinedCameraKnown &&
-                _impl->refinedGeneration == replacedGeneration ? completed.generation : 0;
+            // Material values edited faster than the refinement delay (a
+            // slider drag) preview instead, as camera moves do.
+            const bool materialValues = _impl->buildMaterialOnly && _impl->materialService &&
+                _impl->materialService->GetStats().compilations == 0;
+            _impl->materialValueGeneration = materialValues && !_impl->rapidMaterialEdits &&
+                _impl->refinedCameraKnown && _impl->refinedGeneration == replacedGeneration
+                ? completed.generation : 0;
+            _impl->rapidMaterialGeneration =
+                materialValues && _impl->rapidMaterialEdits ? completed.generation : 0;
             _impl->conversionFailure.clear();
             _impl->PublishErrorLocked();
         } else if (!completed.error.empty()) {
@@ -489,8 +507,31 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         if (deferLighting && _impl->sceneDirty && !_impl->captureActive &&
             !_impl->buildFuture.valid())
             ++_impl->deferredEnvironmentCaptures;
+        // Edits of lights alone also wait, a bounded time, while a frame or
+        // a device preparation still holds the inactive bank (the snapshot
+        // replaced last): a held bank cannot be updated, and the build would
+        // convert the whole scene again instead (the geometry, its upload
+        // and acceleration structures on a GPU) for a change of lighting.
+        // The first image of the displayed snapshot releases it.
+        const bool lightingOnly = _impl->snapshot &&
+            _impl->dirtyKinds == static_cast<unsigned int>(SceneDirtyKind::Environment);
+        const bool bankHeld = lightingOnly && _impl->sceneDirty && !_impl->captureActive &&
+            !_impl->buildFuture.valid() && _impl->inactiveSnapshot &&
+            !prism::revision::Exclusive(_impl->inactiveSnapshot);
+        bool waitForBank = false;
+        if (!bankHeld) {
+            _impl->bankWaitKnown = false;
+        } else if (!_impl->bankWaitKnown) {
+            _impl->bankWaitKnown = true;
+            _impl->bankWaitStart = std::chrono::steady_clock::now();
+            ++_impl->heldBankWaits;
+            waitForBank = true;
+        } else {
+            waitForBank = std::chrono::steady_clock::now() - _impl->bankWaitStart < kHeldBankWait;
+        }
         if (_impl->sceneDirty && !_impl->captureActive &&
-            !_impl->buildFuture.valid() && !deferLighting && readScene) {
+            !_impl->buildFuture.valid() && !deferLighting && !waitForBank && readScene) {
+            _impl->bankWaitKnown = false;
             _impl->captureActive = true;
             _impl->captureGeneration = _impl->requestedGeneration;
             // The host's frame tells a step in time from an edit.

@@ -20,7 +20,11 @@
 #include "core/internal_export.h"
 #include "prism/settings.h"
 
+#include <algorithm>
+#include <atomic>
+#include <cstddef>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 
@@ -49,7 +53,48 @@ struct DenoiseRequest {
     float* output = nullptr;
     unsigned outputStride = 3;
     DenoiseSettings settings;
+    // Set (from any thread) to stop the denoise early: Denoise then throws
+    // DenoiseCancelled and the output is unspecified. The CPU denoiser polls
+    // it between its tiles; the Vulkan denoiser before its work and between
+    // the guides' networks and the colour's; the Metal denoiser finishes
+    // what it submitted (the CPU fallbacks poll it).
+    std::atomic<bool> const* cancel = nullptr;
 };
+
+// A denoise stopped through DenoiseRequest::cancel.
+class PRISM_INTERNAL_API DenoiseCancelled : public std::runtime_error {
+public:
+    DenoiseCancelled() : std::runtime_error("denoise cancelled") {}
+};
+
+// The denoisers filter the premultiplied RGB only and the coverage alpha is
+// kept, so the filter spreads colour into pixels the alpha leaves (partly)
+// transparent. Bounds each denoised pixel whose alpha is below 1 by the
+// larger of its alpha (the most a premultiplied display colour holds) and
+// its own noisy RGB (brighter, high-dynamic-range values seen there): an
+// empty pixel stays black and a partly covered one gains no colour beyond
+// what it held. Opaque pixels are left exactly as denoised. `noisy` holds
+// the noisy RGB (`noisyStride` floats per pixel), `alpha` the coverage
+// (`alphaStride`), `denoised` the denoised RGB (`denoisedStride`).
+inline void LimitDenoisedToCoverage(float const* noisy, size_t noisyStride, float const* alpha, size_t alphaStride,
+                                    float* denoised, size_t denoisedStride, size_t pixels)
+{
+    for (size_t p = 0; p < pixels; ++p) {
+        const float a = alpha[p * alphaStride];
+        if (!(a < 1.0f)) continue;
+        float const* in = noisy + p * noisyStride;
+        const float limit = std::max({a, in[0], in[1], in[2], 0.0f});
+        float* out = denoised + p * denoisedStride;
+        for (int c = 0; c < 3; ++c) out[c] = std::min(out[c], limit);
+    }
+}
+
+// The same for noisy RGBA pixels (the alpha the fourth float).
+inline void LimitDenoisedToCoverage(float const* noisy, size_t noisyStride, float* denoised, size_t denoisedStride,
+                                    size_t pixels)
+{
+    LimitDenoisedToCoverage(noisy, noisyStride, noisy + 3, noisyStride, denoised, denoisedStride, pixels);
+}
 
 class Denoiser {
 public:

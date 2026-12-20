@@ -575,6 +575,59 @@ int main() {
                 ids.Unmap();
                 if (!all) throw std::runtime_error("id preview incomplete");
             }
+            // A light AOV (float RGB) magnifies bilinearly to the values the
+            // colour AOV's RGB gets from the same preview.
+            {
+                PrismRenderBuffer rgb(SdfPath("/smoothRgb"), nullptr), rgba(SdfPath("/smoothRgba"), nullptr);
+                rgb.Allocate(GfVec3i(7, 5, 1), HdFormatFloat32Vec3, false);
+                rgba.Allocate(GfVec3i(7, 5, 1), HdFormatFloat32Vec4, false);
+                std::vector<float> three, four;
+                for (int p = 0; p < 6; ++p) {
+                    for (int c = 0; c < 3; ++c) {
+                        three.push_back(float(p * 3 + c) * 0.25f);
+                        four.push_back(float(p * 3 + c) * 0.25f);
+                    }
+                    four.push_back(1.0f);
+                }
+                rgb.PublishPreviewFloat(3, 2, three, 3, {}, true);
+                rgba.PublishPreviewFloat(3, 2, four, 4, {}, true);
+                const auto *a = static_cast<const float *>(rgb.Map());
+                const auto *b = static_cast<const float *>(rgba.Map());
+                bool same = a && b;
+                bool varies = false;
+                for (size_t p = 0; same && p < 35; ++p)
+                    for (size_t c = 0; c < 3; ++c) {
+                        same &= a[p * 3 + c] == b[p * 4 + c];
+                        varies |= a[p * 3 + c] != a[c];
+                    }
+                rgb.Unmap();
+                rgba.Unmap();
+                if (!same || !varies) throw std::runtime_error("an RGB preview magnified unlike the colour's RGB");
+            }
+            // Full-size previews are encoded in place, without expansion.
+            PrismRenderBuffer full(SdfPath("/fullPreview"), nullptr);
+            full.Allocate(GfVec3i(3, 2, 1), HdFormatFloat32Vec4, false);
+            std::vector<float> fullPixels(24);
+            for (size_t i = 0; i < fullPixels.size(); ++i) fullPixels[i] = float(i);
+            for (int round = 0; round < 3; ++round) {
+                full.PublishPreviewFloat(3, 2, fullPixels, 4, {}, true);
+                const auto *data = static_cast<const float *>(full.Map());
+                bool same = true;
+                for (size_t i = 0; i < fullPixels.size(); ++i) same &= data[i] == fullPixels[i];
+                full.Unmap();
+                if (!same) throw std::runtime_error("full-size preview differs from its source");
+                for (float &v : fullPixels) v += 100.0f;
+            }
+            PrismRenderBuffer fullIds(SdfPath("/fullIds"), nullptr);
+            fullIds.Allocate(GfVec3i(3, 2, 1), HdFormatInt32, false);
+            fullIds.PublishPreviewInt(3, 2, {0, 1, 2, 3, 4, 5}, 1);
+            {
+                const auto *data = static_cast<const int *>(fullIds.Map());
+                bool same = true;
+                for (int i = 0; i < 6; ++i) same &= data[i] == i;
+                fullIds.Unmap();
+                if (!same) throw std::runtime_error("full-size id preview differs from its source");
+            }
         }
         std::cout << "Mapped storage survives publication, nested maps, and resize\n";
     } catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }

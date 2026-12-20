@@ -21,6 +21,7 @@
 #include "scene/scene_manager.h"
 #include "material/program/dispersion.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 
@@ -544,6 +545,14 @@ struct CpuBackend {
     }
 
     bool lightLobes() { return lobes; }
+    // The approximate preview (PathTracer::approx).
+    bool approximate = false;
+    bool approximatePreview() { return approximate; }
+    // PRISM_TMP: comparison switches (PRISM_TMP_PREVIEW_*, cpu_device.cpp).
+    uint32_t approximateShadows = 1u;
+    bool approximatePastSharp = false;
+    uint32_t approximateShadowSamples() { return approximateShadows; }
+    bool approximateGuidePastSharp() { return approximatePastSharp; }
     EnvironmentLobes environmentLobes(float3 direction, float angular)
     {
         profiling::Scope timer(profiling::Environment);
@@ -660,7 +669,9 @@ struct CpuBackend {
         return FromFloat3(NonNegative(triangle.material->emittedRadiance(hit)));
     }
 
-    int maxDepth() { return scene->max_depth; }
+    // A preview's depth limit (TraceOverrides::depthLimit; 0: the scene's).
+    int depthLimit = 0;
+    int maxDepth() { return depthLimit > 0 ? std::min(depthLimit, scene->max_depth) : scene->max_depth; }
     int rouletteDepth() { return scene->rr_min_depth; }
     bool environmentMis() { return scene->environmentSampling; }
 

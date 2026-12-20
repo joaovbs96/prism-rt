@@ -242,6 +242,7 @@ VulkanDevice::Impl::~Impl()
         // The GPU may still run a submission: waiting could take forever and
         // what it uses must not be freed. The device and its objects are
         // leaked (the driver frees them with the process).
+        (void)previewFilter.release();
         if (callableShaders) {
             callableShaders->cancel();
             (void)callableShaders.release();
@@ -254,6 +255,7 @@ VulkanDevice::Impl::~Impl()
     }
     phase("vulkan.destroy.idle");
     vkDeviceWaitIdle(device);
+    previewFilter.reset();
     // Device memory first (images, buffers, structures): a device created
     // meanwhile waits for it (WaitForReleasedMemory), not for the compiles.
     phase("vulkan.destroy.images");
@@ -535,6 +537,18 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     features.features.samplerAnisotropy = VK_TRUE;
     features.pNext = &vulkan12;
+    {
+        // The preview filter's 64-bit floats and integers
+        // (shaders/gpu/vulkan/preview_filter.hlsl); without them the host filters.
+        VkPhysicalDeviceFeatures supported{};
+        vkGetPhysicalDeviceFeatures(physical, &supported);
+        if (supported.shaderFloat64 && supported.shaderInt64) {
+            features.features.shaderFloat64 = VK_TRUE;
+            features.features.shaderInt64 = VK_TRUE;
+        } else {
+            previewFilterUnavailable = "the device lacks 64-bit floats or integers in shaders";
+        }
+    }
 #if PRISM_HAS_VK_OIDN
     // The denoiser's features (vk_oidn), when the GPU has them all; chained
     // in front: features -> 1.1 -> 1.3 [-> cooperative matrices] -> 1.2 -> ...
@@ -1072,6 +1086,11 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     beginPhase("vulkan.prepare.gpu_scene");
     dirty = false;
     boundScene = &scene;
+    // The buffers kept from the last preparation: only after it succeeded
+    // (a failed one may have replaced some of them).
+    const bool mirrored = buffersMirrored;
+    buffersMirrored = false;
+    ++totalScenePreparations;
     progress::Scope uploadPhase(Phase::Upload);
     progress::Detail(Phase::Upload, "converting the scene");
     auto previous = std::move(data);
@@ -1114,7 +1133,7 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     // the allocations they and its structures need, then again with the
     // images MDL code generation adds.
     if (!checkImageLimit(false, error) || !checkSceneAllocations(*data, error)) return fail();
-    if (!prepareMaterials(&code, &compile, error)) return fail();
+    if (!prepareMaterials(&code, &compile, error, mirrored)) return fail();
     if (!checkImageLimit(true, error) || !checkSceneAllocations(*data, error)) return fail();
     if (stop()) return fail();
     auto const piped = Clock::now();
@@ -1192,12 +1211,54 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     // A failed allocation leaves its slot without a buffer: the scene then
     // renders on the CPU instead of binding nothing.
     bool allocated = true;
+    // An edit of lights only (a dome rotation or intensity) changes the
+    // lights' and domes' slots: the other slots of the same bytes keep their
+    // buffers, and the environment's tables are kept while they are the same
+    // (immutable) tables. The slots' contents are what the kernel reads, so
+    // a kept buffer renders the same image as a new one.
+    auto environmentTable = [](int slot) {
+        return slot == kSlotEnvTexelPdf || slot == kSlotEnvRowStart || slot == kSlotEnvColumnStart;
+    };
+    auto lightingSlot = [&](int slot) {
+        return slot == kSlotEnvironment || slot == kSlotLights || slot == kSlotLightAlias || environmentTable(slot);
+    };
+    const bool keepTables = mirrored && d.environmentTables == uploadedEnvironmentTables &&
+        buffers[kSlotEnvTexelPdf].buffer && buffers[kSlotEnvRowStart].buffer && buffers[kSlotEnvColumnStart].buffer;
+    if (!keepTables) uploadedEnvironmentTables.reset();
+    uint64_t keptBuffers = 0, uploadedBuffers = 0, lightingUploads = 0, tableUploads = 0;
     for (SlotData const& s : slots) {
         if (sameGeometry && geometrySlot(s.slot)) continue;
+        std::vector<uint8_t>& kept = uploadedBytes[s.slot];
+        if (environmentTable(s.slot)) {
+            if (keepTables) {
+                ++keptBuffers;
+                continue;
+            }
+        } else if (!geometrySlot(s.slot)) {
+            if (mirrored && buffers[s.slot].buffer && kept.size() == s.bytes &&
+                (s.bytes == 0 || std::memcmp(kept.data(), s.data, s.bytes) == 0)) {
+                ++keptBuffers;
+                continue;
+            }
+        }
+        kept.clear();
         if (s.slot == kSlotPositions && splits)
             allocated &= upload(s.slot, s.data, s.bytes, inactiveVertex, sizeof(inactiveVertex));
         else allocated &= upload(s.slot, s.data, s.bytes);
+        // The geometry slots are kept by SameGeometry and the tables by
+        // identity; the others by their bytes.
+        if (!geometrySlot(s.slot) && !environmentTable(s.slot) && s.bytes)
+            kept.assign(static_cast<const uint8_t*>(s.data), static_cast<const uint8_t*>(s.data) + s.bytes);
+        if (lightingSlot(s.slot)) ++lightingUploads;
+        else ++uploadedBuffers;
+        if (environmentTable(s.slot)) ++tableUploads;
     }
+    if (!keepTables) uploadedEnvironmentTables = d.environmentTables;
+    totalBuffersKept += keptBuffers;
+    totalBufferUploads += uploadedBuffers;
+    totalLightingUploads += lightingUploads;
+    totalEnvironmentTableUploads += tableUploads;
+    if (!sameGeometry) ++totalGeometryUploads;
     if (!buffers[kSlotFrame].buffer) allocated &= upload(kSlotFrame, nullptr, sizeof(GpuFrame));
     for (int slot : {kSlotPixels, kSlotRng, kSlotOutput, kSlotAccumulation})
         if (!buffers[slot].buffer) allocated &= upload(slot, nullptr, 16);
@@ -1249,6 +1310,7 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     auto const shadersReady = Clock::now();
     if (compile) notePlanOutcome();
     if (!writeDescriptors(error)) return fail();
+    buffersMirrored = true;
     {
         std::lock_guard lock(streaming.mutex);
         streaming.active = !streaming.sources.empty();
@@ -1257,14 +1319,16 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     prism::load_profile::Mark("vulkan.scene",
         std::format("total_s={:.3f} gpu_scene_s={:.3f} mdl_code_s={:.3f} buffers_s={:.3f} images_s={:.3f} "
                     "acceleration_s={:.3f} shader_wait_s={:.3f} images={} geometry_kept={} structures_kept={} "
-                    "structures_built={}",
+                    "structures_built={} top_level_kept={} buffers_kept={} buffers_uploaded={} lighting_uploaded={} "
+                    "tables_uploaded={}",
                     SecondsSince(sceneStart), std::chrono::duration<double>(sceneBuilt - sceneStart).count(),
                     std::chrono::duration<double>(piped - sceneBuilt).count(),
                     std::chrono::duration<double>(uploaded - piped).count(),
                     std::chrono::duration<double>(imaged - uploaded).count(),
                     std::chrono::duration<double>(structured - imaged).count(),
                     std::chrono::duration<double>(shadersReady - structured).count(), d.images.size(),
-                    sameGeometry ? 1 : 0, keptStructures, builtStructures));
+                    sameGeometry ? 1 : 0, keptStructures, builtStructures, keptTopLevel ? 1 : 0, keptBuffers,
+                    uploadedBuffers, lightingUploads, tableUploads));
     if (gpu::GpuVerbose())
         std::cerr << std::format("PrismRT Vulkan: scene {:.3f} s (buffers {:.3f}, images {:.3f}, "
                                  "acceleration structures {:.3f}; {} prototypes, {} instances{})\n",
@@ -1563,7 +1627,18 @@ TextureStreamingStats VulkanDevice::TextureStreaming() const { return m_impl->st
 
 AccelerationStats VulkanDevice::Acceleration() const
 {
-    return {m_impl->totalKeptStructures.load(), m_impl->totalBuiltStructures.load()};
+    AccelerationStats stats;
+    stats.structuresKept = m_impl->totalKeptStructures.load();
+    stats.structuresBuilt = m_impl->totalBuiltStructures.load();
+    stats.topLevelBuilt = m_impl->totalTopLevelBuilt.load();
+    stats.topLevelKept = m_impl->totalTopLevelKept.load();
+    stats.scenePreparations = m_impl->totalScenePreparations.load();
+    stats.geometryUploads = m_impl->totalGeometryUploads.load();
+    stats.bufferUploads = m_impl->totalBufferUploads.load();
+    stats.lightingUploads = m_impl->totalLightingUploads.load();
+    stats.environmentTableUploads = m_impl->totalEnvironmentTableUploads.load();
+    stats.buffersKept = m_impl->totalBuffersKept.load();
+    return stats;
 }
 prism::material::PlanCounts VulkanDevice::MaterialPlan() const
 {
@@ -1704,6 +1779,43 @@ bool VulkanDevice::SubmitChunk(GpuFrame const& frame, uint32_t const* list, uint
     return m_impl->submitChunk(frame, count, offset, error);
 }
 bool VulkanDevice::WaitChunk(double* gpuSeconds, std::string* error) { return m_impl->waitChunk(gpuSeconds, error); }
+
+vulkan::VulkanPreviewFilter* VulkanDevice::Impl::gpuPreviewFilter()
+{
+    std::lock_guard lock(previewFilterMutex);
+    if (!previewFilterTried) {
+        previewFilterTried = true;
+        if (previewFilterUnavailable.empty()) {
+            vulkan::PreviewFilterDevice host;
+            host.physical = physical;
+            host.device = device;
+            host.queue = queue;
+            host.queueFamily = queueFamily;
+            host.queueMutex = &queueMutex;
+            previewFilter = vulkan::VulkanPreviewFilter::Create(host, &previewFilterUnavailable);
+        }
+        if (!previewFilter)
+            std::cerr << "PrismRT Vulkan: the approximate preview is filtered on the host ("
+                      << previewFilterUnavailable << ")\n";
+    }
+    return previewFilter.get();
+}
+
+bool VulkanDevice::FilterPreview(PreviewFilterRequest const& request)
+{
+    if (m_impl->hung.load()) return false;
+    vulkan::VulkanPreviewFilter* filter = m_impl->gpuPreviewFilter();
+    if (!filter) return false;
+    std::string error;
+    if (filter->Filter(request, &error)) {
+        if (gpu::GpuVerbose())
+            std::cerr << std::format("PrismRT Vulkan: preview filter {}x{}, GPU {:.2f} ms\n", request.width,
+                                     request.height, filter->LastGpuMilliseconds());
+        return true;
+    }
+    std::cerr << "PrismRT Vulkan: the preview filter failed (" << error << "); filtering on the host\n";
+    return false;
+}
 
 std::shared_ptr<Denoiser> VulkanDevice::CreateDenoiser(std::string* error)
 {

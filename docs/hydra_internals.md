@@ -107,7 +107,7 @@ Small rounding differences send some paths elsewhere, so a large scene is not id
 
 ## Interactive rendering
 
-- After a camera move, the delegate shows a low-resolution preview, then starts the full render after `prism:preview:refinementDelayMs`. Preview samples are not part of the final image.
+- After a camera move, the delegate shows a low-resolution preview, then starts the full render after `prism:preview:refinementDelayMs`. Preview samples are not part of the final image. A single edit of material values keeps the image on display and refines at once; material values edited faster than the refinement delay (a slider drag) preview and wait like camera moves.
 - Edits of lights alone wait while the camera moves.
 - During a pass, the colour AOV shows the pass's finished 32x32 tiles, in the viewport and to a host that reads it with `Map()`: each `Map()` gets the last completed pass with the tiles finished so far (a copy of the image, made when new tiles arrive, at most every 100 ms). Once a denoise of the accumulation is published, the colour shows the denoises instead ([Denoising](denoising.md#in-a-viewport)). Other AOVs, and a colour AOV in another format than `HdFormatFloat32Vec4` (the default), change only at the end of a pass. Converged images are the same either way.
 - If only geometric AOVs are bound, the delegate renders one pass through the pixel centres, without jitter, and no colour AOV.

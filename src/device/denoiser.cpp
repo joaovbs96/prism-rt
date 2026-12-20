@@ -74,6 +74,8 @@ public:
         const bool albedo = request.albedo.pixels != nullptr;
         const bool normal = albedo && request.normal.pixels != nullptr;
         const bool prefilter = request.settings.prefilter && albedo;
+        if (request.cancel && request.cancel->load(std::memory_order_relaxed)) throw DenoiseCancelled();
+        m_cancel = request.cancel;
         HostImage albedoImage = request.albedo, normalImage = request.normal;
         if (prefilter) {
             // The guides, denoised in place in packed copies (the inputs stay
@@ -93,6 +95,7 @@ public:
         m_color.set("hdr", request.settings.hdr);
         m_color.set("cleanAux", prefilter);
         m_color.set("quality", OidnQuality(request.settings.quality));
+        m_color.setProgressMonitorFunction(m_cancel ? &Continue : nullptr, this);
         m_color.commit();
         Check("denoise: cannot set up OIDN's filter");
         m_color.execute();
@@ -100,10 +103,19 @@ public:
     }
 
 private:
+    // OIDN's progress monitor: false stops the filter (DenoiseRequest::cancel).
+    static bool Continue(void* user, double)
+    {
+        std::atomic<bool> const* cancel = static_cast<OidnCpuDenoiser*>(user)->m_cancel;
+        return !(cancel && cancel->load(std::memory_order_relaxed));
+    }
+
     void Check(const char* what)
     {
         const char* message = nullptr;
-        if (m_device.getError(message) != oidn::Error::None)
+        const oidn::Error error = m_device.getError(message);
+        if (error == oidn::Error::Cancelled) throw DenoiseCancelled();
+        if (error != oidn::Error::None)
             throw std::runtime_error(std::string(what) + ": " + (message ? message : "unknown error"));
     }
 
@@ -125,6 +137,7 @@ private:
         filter.setImage(name, scratch->data(), oidn::Format::Float3, width, height);
         filter.setImage("output", scratch->data(), oidn::Format::Float3, width, height);
         filter.set("quality", OidnQuality(settings.quality));
+        filter.setProgressMonitorFunction(m_cancel ? &Continue : nullptr, this);
         filter.commit();
         Check("denoise: cannot set up OIDN's prefilter");
         filter.execute();
@@ -138,6 +151,7 @@ private:
     // the same size reuses its memory.
     oidn::FilterRef m_color = {}, m_albedoFilter = {}, m_normalFilter = {};
     std::vector<float> m_albedo, m_normal;
+    std::atomic<bool> const* m_cancel = nullptr; // the current request's (under m_mutex)
 };
 
 } // namespace

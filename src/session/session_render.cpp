@@ -2,6 +2,7 @@
 // and UV layouts, on the session's device.
 
 #include "session_impl.h"
+#include "device/denoiser.h"
 #include "device/pixel_center_hit.h"
 
 #include <tbb/parallel_for.h>
@@ -199,6 +200,10 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             // training range), so the exposure applies after.
             if (scale != 1.0f)
                 for (float& value : denoised) value *= scale;
+            // The denoised RGB takes the colour's coverage as its alpha.
+            const size_t pixels = size_t(width) * height;
+            if (coverage.size() == pixels && color.size() == 3 * pixels && denoised.size() == 3 * pixels)
+                device::LimitDenoisedToCoverage(color.data(), 3, coverage.data(), 1, denoised.data(), 3, pixels);
             if (options.denoisedColor) color = denoised;
             if (wants(Aov::Denoised)) result.aovs[Aov::Denoised] = adopt(denoised);
         }

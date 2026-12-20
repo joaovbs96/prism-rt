@@ -88,7 +88,10 @@ int RunGeometricAovIntegrationTests()
             subset.camera.focalLength = 50;
             subset.camera.focusDistance = 3;
             subset.bindings.resize(1);
+            // The path-traced preview mode: an approximate one previews a
+            // geometric-only view before its pass (preview_mode_test).
             auto settings = subset.bridge->GetSettings(); settings.samples = 1;
+            settings.previewMode = decltype(settings.previewMode)::PathTraced;
             subset.bridge->SetSettings(settings);
             std::vector<std::unique_ptr<PrismRenderBuffer>> outputs;
             size_t bytesPerPixel = 0;
@@ -215,6 +218,7 @@ int RunGeometricAovIntegrationTests()
             geometric.bindings.erase(geometric.bindings.begin());
             auto settings = geometric.bridge->GetSettings();
             settings.samples = 900; settings.refinementDelayMs = 2000;
+            settings.previewMode = decltype(settings.previewMode)::PathTraced;
             geometric.bridge->SetSettings(settings);
             auto prepare = [&](unsigned width, unsigned height) {
                 Wait([&] {
