@@ -3,6 +3,7 @@
 #include "hydra/bridge/snapshot.h"
 #include "usd/gf_convert.h"
 
+#include "pxr/imaging/hd/meshSchema.h"
 #include "pxr/imaging/hd/primvarSchema.h"
 
 #include <algorithm>
@@ -171,12 +172,43 @@ bool _IsSampled(HdSampledDataSourceHandle const &source)
         -1.0f, 1.0f, &samples) && samples.size() > 1;
 }
 
+bool _ShadesBackFaces(HdContainerDataSourceHandle const &mesh)
+{
+    HdMeshSchema const schema = HdMeshSchema::GetFromParent(mesh);
+    if (!schema) return false;
+    HdBoolDataSourceHandle const doubleSided = schema.GetDoubleSided();
+    return doubleSided && doubleSided->GetTypedValue(0.0f);
+}
+
 std::shared_ptr<Material> _ResolveMaterial(
     HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &materialPath,
-    MaterialService *materials, Snapshot *snapshot)
+    MaterialService *materials, Snapshot *snapshot, bool backFaces)
 {
     if (materialPath.IsEmpty() ||
         (!materials && !snapshot->materialsSeeded)) return {};
+    if (backFaces) {
+        // Recorded under the variant's path, also where the material needs
+        // none (then the material itself), so each binding decides once.
+        const SdfPath variantPath = MaterialService::BackSurfaceVariantPath(materialPath);
+        if (variantPath.IsEmpty()) return _ResolveMaterial(sceneIndex, materialPath, materials, snapshot);
+        auto const found = snapshot->resolvedMaterials.find(variantPath);
+        if (found != snapshot->resolvedMaterials.end()) return found->second;
+        if (!materials) {
+            snapshot->materialSeedMissed = true;
+            return {};
+        }
+        HdSceneIndexPrim const materialPrim = sceneIndex->GetPrim(materialPath);
+        std::shared_ptr<Material> resolved;
+        if (auto variant = MaterialService::BackSurfaceVariant(materialPrim.dataSource, materialPath)) {
+            resolved = materials->Resolve(variant, variantPath);
+            std::lock_guard lock(snapshot->prototypePool->resolutionMutex);
+            ++snapshot->prototypePool->materialResolutions[variantPath];
+        } else {
+            resolved = _ResolveMaterial(sceneIndex, materialPath, materials, snapshot);
+        }
+        snapshot->resolvedMaterials.emplace(variantPath, resolved);
+        return resolved;
+    }
     auto const found = snapshot->resolvedMaterials.find(materialPath);
     if (found != snapshot->resolvedMaterials.end()) return found->second;
     if (!materials) {

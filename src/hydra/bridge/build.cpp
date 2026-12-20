@@ -198,10 +198,22 @@ void _CollectMaterialRequests(HdSceneIndexBaseRefPtr const &scene,
 {
     if (cancelled && cancelled()) return;
     HdSceneIndexPrim const prim = scene->GetPrim(path);
+    // Double-sided meshes (and their subsets) also bind the back-surface
+    // variant of a material that has one (_ResolveMaterial).
+    const bool backFaces = prim.primType == HdPrimTypeTokens->mesh && _ShadesBackFaces(prim.dataSource);
     auto add = [&](HdContainerDataSourceHandle const& source) {
         const SdfPath materialPath = _MaterialPath(source, purposes);
-        if (!materialPath.IsEmpty() && seen->insert(materialPath).second)
-            requests->push_back({scene->GetPrim(materialPath).dataSource, materialPath});
+        if (materialPath.IsEmpty()) return;
+        HdContainerDataSourceHandle materialSource;
+        if (seen->insert(materialPath).second) {
+            materialSource = scene->GetPrim(materialPath).dataSource;
+            requests->push_back({materialSource, materialPath});
+        }
+        const SdfPath variantPath = MaterialService::BackSurfaceVariantPath(materialPath);
+        if (!backFaces || variantPath.IsEmpty() || !seen->insert(variantPath).second) return;
+        if (!materialSource) materialSource = scene->GetPrim(materialPath).dataSource;
+        if (auto variant = MaterialService::BackSurfaceVariant(materialSource, materialPath))
+            requests->push_back({variant, variantPath});
     };
     // Retained supported geometry needs materials before its first visibility-on.
     if (prim.primType == HdPrimTypeTokens->mesh || prim.primType == HdPrimTypeTokens->sphere) {

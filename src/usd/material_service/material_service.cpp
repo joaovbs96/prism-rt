@@ -9,10 +9,47 @@
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
 
+#include <pxr/imaging/hd/overlayContainerDataSource.h>
+#include <pxr/imaging/hd/retainedDataSource.h>
+
 namespace prism::materials {
 using namespace service_detail;
 
 namespace {
+
+// The prim data source field of a back-surface variant
+// (MaterialService::BackSurfaceVariant), and the entry Prepare adds to its
+// captured network's configuration, so every cache and template key built from
+// the network tells the variant from the material.
+TfToken const& BackSurfaceField()
+{
+    static const TfToken token("prismBackSurface");
+    return token;
+}
+
+TfToken const& BackSurfaceConfigKey()
+{
+    static const TfToken token("prism:backSurface");
+    return token;
+}
+
+bool RequestsBackSurface(HdContainerDataSourceHandle const& prim)
+{
+    if (!prim) return false;
+    const auto value = HdTypedSampledDataSource<bool>::Cast(prim->Get(BackSurfaceField()));
+    return value && value->GetTypedValue(0.0f);
+}
+
+// The converted document's material also names its surface shader as its
+// backsurfaceshader.
+void ShareBackSurfaceShader(mx::DocumentPtr const& doc)
+{
+    for (auto const& material : doc->getMaterialNodes()) {
+        auto front = material->getInput("surfaceshader");
+        if (!front || !front->hasNodeName() || material->getInput("backsurfaceshader")) continue;
+        material->addInput("backsurfaceshader", "surfaceshader")->setNodeName(front->getNodeName());
+    }
+}
 
 using prism::materialx::AddDisplacementShader;
 using prism::materialx::FixPreviewSurfaceNormalOutput;
@@ -330,6 +367,12 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
         prism::color::UntaggedColorSpace(prism::color::UntaggedColorInput::PreviewTexture, materials.untaggedColors),
         EightBitColorImage);
     result.network = CaptureNetwork(netInterface, contextName, materialPath);
+    const bool backSurface = RequestsBackSurface(primDataSource);
+    if (backSurface) {
+        auto& config = result.network.config;
+        config.emplace_back(BackSurfaceConfigKey(), VtValue(true));
+        std::sort(config.begin(), config.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
     result.conversionNetwork = result.network;
     result.resolverContext = ArGetResolver().GetCurrentContext();
     result.resourceRevision = resourceRevision;
@@ -604,6 +647,7 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
         // preserving all graph nodes.
         const auto materialNodes = converted->getMaterialNodes();
         if (!materialNodes.empty()) materialNodes.front()->setName("PrismMaterial");
+        if (backSurface) ShareBackSurfaceShader(converted);
     };
     finish(doc);
     if (checkedDocument) finish(checkedDocument);
@@ -860,6 +904,52 @@ bool MaterialService::TangentFrameFree(const HdContainerDataSourceHandle& materi
     } catch (...) {
         return false;
     }
+}
+
+HdContainerDataSourceHandle MaterialService::BackSurfaceVariant(const HdContainerDataSourceHandle& materialPrimDataSource,
+                                                                const SdfPath& materialPath)
+{
+    try {
+        HdMaterialSchema material = HdMaterialSchema::GetFromParent(materialPrimDataSource);
+        if (!material || !materialPath.IsPrimPath() || RequestsBackSurface(materialPrimDataSource)) return nullptr;
+        // The network Prepare converts.
+        HdMaterialNetworkSchema network = material.GetMaterialNetwork(TfToken("mtlx"));
+        if (!network) network = material.GetMaterialNetwork(HdMaterialSchemaTokens->universalRenderContext);
+        if (!network) return nullptr;
+        prism::materialx::OrderedMaterialNetworkInterface net(materialPath, network.GetContainer(),
+                                                              materialPrimDataSource);
+        const TfToken terminalName = SurfaceTerminalName(net);
+        if (terminalName.IsEmpty()) return nullptr;
+        const auto terminal = net.GetTerminalConnection(terminalName);
+        if (!terminal.first) return nullptr;
+        const TfToken surface = terminal.second.upstreamNodeName;
+        if (net.GetNodeType(surface) != TfToken("ND_gltf_pbr_surfaceshader")) return nullptr;
+        auto connected = [&](const char* input) {
+            return !net.GetNodeInputConnection(surface, TfToken(input)).empty();
+        };
+        // As the glTF loader decides it: emissive (whatever the strength),
+        // and no volume thickness.
+        bool emissive = connected("emissive");
+        if (!emissive) {
+            const VtValue value = net.GetNodeParameterValue(surface, TfToken("emissive"));
+            emissive = value.IsHolding<GfVec3f>() && value.UncheckedGet<GfVec3f>() != GfVec3f(0.0f);
+        }
+        if (!emissive || connected("thickness")) return nullptr;
+        const VtValue thickness = net.GetNodeParameterValue(surface, TfToken("thickness"));
+        if (thickness.IsHolding<float>() && thickness.UncheckedGet<float>() != 0.0f) return nullptr;
+        if (thickness.IsHolding<double>() && thickness.UncheckedGet<double>() != 0.0) return nullptr;
+        return HdOverlayContainerDataSource::New(
+            HdRetainedContainerDataSource::New(BackSurfaceField(), HdRetainedTypedSampledDataSource<bool>::New(true)),
+            materialPrimDataSource);
+    } catch (...) {
+        return nullptr;
+    }
+}
+
+SdfPath MaterialService::BackSurfaceVariantPath(const SdfPath& materialPath)
+{
+    static const TfToken name("prism:backSurface");
+    return materialPath.IsPrimPath() ? materialPath.AppendProperty(name) : SdfPath();
 }
 
 std::vector<std::shared_ptr<prism::MaterialOutputs>> MaterialService::ResolveOutputs(

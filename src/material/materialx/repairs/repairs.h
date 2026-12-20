@@ -160,6 +160,9 @@ void ExpandThinWalledOpenPbr(const MaterialX::DocumentPtr& doc, bool couple);
 // surface is `node` (its graph published) get it as their back surface too.
 size_t MakeSurfacesThinWalled(const MaterialX::NodeGraphPtr& graph);
 void ShareBackSurface(const MaterialX::NodePtr& node);
+// gltf_pbr of a constant IOR of at most 1 without a specular input gets
+// specular 0 (gltf_pbr.cpp).
+void ZeroUnitIorSpecular(const MaterialX::DocumentPtr& doc);
 // The gltf_pbr extension table's edits that `repairs` enables (gltf_pbr.cpp);
 // `couple` also couples the edited nodes' reflection and transmission (the
 // transmission-fresnel repair).

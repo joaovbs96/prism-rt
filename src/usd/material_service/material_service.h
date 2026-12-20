@@ -136,6 +136,23 @@ public:
     static bool TangentFrameFree(const pxr::HdContainerDataSourceHandle& materialPrimDataSource,
                                  const pxr::SdfPath& materialPath);
 
+    // Back faces of double-sided geometry (USD doubleSided) shade like their
+    // front faces, as a double-sided glTF material does. MDL emits from the
+    // front side of a closed surface only, so the back of a double-sided
+    // emitter would stay black: geometry with doubleSided bound to a material
+    // whose surface is an emissive gltf_pbr (emissive connected or not
+    // black) that is not a solid (thickness unconnected and 0) binds the
+    // material's back-surface variant instead, the same network converted
+    // with the surface also as its backsurfaceshader, which DocumentLoader
+    // makes thin-walled (gltf-pbr-thin-walled). The front ends request it
+    // through BackSurfaceVariant at BackSurfaceVariantPath (a property path of
+    // the material, so the material's dirty notices and subtree invalidations
+    // reach it). Null when the material needs no variant. Reads the network
+    // only; compiles nothing.
+    static pxr::HdContainerDataSourceHandle BackSurfaceVariant(
+        const pxr::HdContainerDataSourceHandle& materialPrimDataSource, const pxr::SdfPath& materialPath);
+    static pxr::SdfPath BackSurfaceVariantPath(const pxr::SdfPath& materialPath);
+
     // Captures a batch on the calling Hydra sync thread, then resolves it with
     // a bounded worker pool, converting on the workers. Do not call this from
     // multiple sync threads.

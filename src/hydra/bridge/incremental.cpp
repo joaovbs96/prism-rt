@@ -861,8 +861,12 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
     if (paths.empty()) {
         snapshot->resolvedMaterials.clear();
     } else {
-        for (SdfPath const &dirtyPath : paths) {
+        for (SdfPath const &dirty : paths) {
+            // A material's back-surface variant (a property path of it, as
+            // the service's promoted materials name it) refreshes with it.
+            const SdfPath dirtyPath = dirty.GetPrimPath();
             snapshot->resolvedMaterials.erase(dirtyPath);
+            snapshot->resolvedMaterials.erase(MaterialService::BackSurfaceVariantPath(dirtyPath));
             if (snapshot->prototypes.count(dirtyPath))
                 affectedPrototypes.insert(dirtyPath);
             auto users = snapshot->materialUsers.find(dirtyPath);
@@ -916,8 +920,9 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
         const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
         if (!materialPath.IsEmpty())
             _RecordMaterialUser(snapshot, materialPath, path);
+        const bool backFaces = _ShadesBackFaces(prim.dataSource);
         if (auto resolved = _ResolveMaterial(
-                index, materialPath, materials, snapshot))
+                index, materialPath, materials, snapshot, backFaces))
             base = resolved.get();
         std::unordered_map<int, Material *> faceMaterials;
         for (SdfPath const &childPath : index->GetChildPrimPaths(path)) {
@@ -931,7 +936,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
             if (!subsetMaterialPath.IsEmpty())
                 _RecordMaterialUser(snapshot, subsetMaterialPath, path);
             if (auto resolved = _ResolveMaterial(
-                    index, subsetMaterialPath, materials, snapshot))
+                    index, subsetMaterialPath, materials, snapshot, backFaces))
                 for (int face : faces) if (face >= 0)
                     faceMaterials[face] = resolved.get();
         }
