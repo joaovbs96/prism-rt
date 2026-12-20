@@ -510,9 +510,10 @@ struct GpuBackend {
         const uint i1 = hit.surface.vertex1;
         const uint i2 = hit.surface.vertex2;
         const float3 p0 = gpu_position(i0);
-        const float3 n0 = gpu_vertex_normal(i0);
-        const float3 n1 = gpu_vertex_normal(i1);
-        const float3 n2 = gpu_vertex_normal(i2);
+        const GpuPrototype proto = gpu_prototype(inst.info.x);
+        const float3 n0 = gpu_vertex_normal(proto, i0);
+        const float3 n1 = gpu_vertex_normal(proto, i1);
+        const float3 n2 = gpu_vertex_normal(proto, i2);
         const float u = hit.surface.bary_u;
         const float v = hit.surface.bary_v;
         MneeFrame f;

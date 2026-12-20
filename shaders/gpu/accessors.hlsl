@@ -9,20 +9,28 @@ float3 gpu_position(uint v)
     StructuredBuffer<float> b = positionsBuffer();
     return float3(b[3u * v], b[3u * v + 1u], b[3u * v + 2u]);
 }
-float3 gpu_vertex_normal(uint v)
+// The attributes of vertex `v` (an index into the positions) of triangle
+// prototype `proto`; zero where the prototype stores none (kAttributeAbsent).
+float3 gpu_vertex_normal(GpuPrototype proto, uint v)
 {
+    if (proto.attributes.x == kAttributeAbsent) return (float3)0.0f;
+    const uint i = proto.attributes.x + (v - proto.info.y);
     StructuredBuffer<float> b = normalsBuffer();
-    return float3(b[3u * v], b[3u * v + 1u], b[3u * v + 2u]);
+    return float3(b[3u * i], b[3u * i + 1u], b[3u * i + 2u]);
 }
-float2 gpu_texcoord(uint v)
+float2 gpu_texcoord(GpuPrototype proto, uint v)
 {
+    if (proto.attributes.y == kAttributeAbsent) return (float2)0.0f;
+    const uint i = proto.attributes.y + (v - proto.info.y);
     StructuredBuffer<float> b = texcoordsBuffer();
-    return float2(b[2u * v], b[2u * v + 1u]);
+    return float2(b[2u * i], b[2u * i + 1u]);
 }
-float4 gpu_tangent(uint v)
+float4 gpu_tangent(GpuPrototype proto, uint v)
 {
+    if (proto.attributes.z == kAttributeAbsent) return (float4)0.0f;
+    const uint i = proto.attributes.z + (v - proto.info.y);
     StructuredBuffer<float> b = tangentsBuffer();
-    return float4(b[4u * v], b[4u * v + 1u], b[4u * v + 2u], b[4u * v + 3u]);
+    return float4(b[4u * i], b[4u * i + 1u], b[4u * i + 2u], b[4u * i + 3u]);
 }
 uint gpu_index(uint i) { return indicesBuffer()[i]; }
 GpuPrototype gpu_prototype(uint i) { return prototypesBuffer()[i]; }

@@ -430,6 +430,11 @@ add_executable(prism_gpu_resource_limits_test tests/unit/devices/gpu_resource_li
 target_link_libraries(prism_gpu_resource_limits_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_resource_limits_test COMMAND prism_gpu_resource_limits_test)
 
+add_executable(prism_gpu_vertex_attributes_test tests/unit/devices/gpu_vertex_attributes.cpp)
+target_link_libraries(prism_gpu_vertex_attributes_test PRIVATE PrismRT::core)
+add_test(NAME prism_gpu_vertex_attributes_test COMMAND prism_gpu_vertex_attributes_test)
+set_tests_properties(prism_gpu_vertex_attributes_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
 add_executable(prism_texture_writer_test tests/unit/textures/texture_writer.cpp)
 target_link_libraries(prism_texture_writer_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_writer_test COMMAND prism_texture_writer_test)

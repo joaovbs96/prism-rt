@@ -1500,8 +1500,14 @@ bool MetalDevice::Impl::setInstant(SceneManager& scene, std::shared_ptr<const pr
         WriteEntries(buffers[kSlotPrimitiveMaterials], size_t(run.first) * 4, run.values.data(), run.values.size() * 4);
     for (auto const& v : instant.vertices) {
         WriteEntries(buffers[kSlotPositions], size_t(v.first) * 12, v.positions.data(), v.positions.size() * 4);
-        WriteEntries(buffers[kSlotNormals], size_t(v.first) * 12, v.normals.data(), v.normals.size() * 4);
-        WriteEntries(buffers[kSlotTangents], size_t(v.first) * 16, v.tangents.data(), v.tangents.size() * 4);
+        // Normals and tangents where the prototype stores them, at most its vertices'.
+        GpuPrototype const& proto = d.prototypes[v.prototype];
+        if (proto.attributes.x != kAttributeAbsent)
+            WriteEntries(buffers[kSlotNormals], size_t(proto.attributes.x) * 12, v.normals.data(),
+                         std::min<size_t>(v.normals.size(), 3 * size_t(proto.attributes.w)) * 4);
+        if (proto.attributes.z != kAttributeAbsent)
+            WriteEntries(buffers[kSlotTangents], size_t(proto.attributes.z) * 16, v.tangents.data(),
+                         std::min<size_t>(v.tangents.size(), 4 * size_t(proto.attributes.w)) * 4);
     }
     for (auto const& sp : instant.spheres) {
         WriteEntries(buffers[kSlotSpheres], size_t(sp.first) * sizeof(float4), sp.spheres.data(),

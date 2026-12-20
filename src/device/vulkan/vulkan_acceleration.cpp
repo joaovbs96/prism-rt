@@ -629,17 +629,16 @@ bool VulkanDevice::Impl::setInstant(SceneManager& scene, std::shared_ptr<const p
                              proto.info.w * sizeof(float4), copies, staged);
                 continue;
             }
-            // The prototype's vertices: up to the next prototype's first.
-            uint32_t end = uint32_t(d.positions.size() / 3);
-            for (GpuPrototype const& other : d.prototypes)
-                if (other.info.x == kProtoTriangles && other.info.y > proto.info.y) end = std::min(end, other.info.y);
-            const size_t count = end - proto.info.y;
+            // The prototype's vertices, and the normals and tangents it stores.
+            const size_t count = proto.attributes.w;
             writeEntries(kSlotPositions, VkDeviceSize(proto.info.y) * 12, &d.positions[3 * size_t(proto.info.y)],
                          count * 12, copies, staged);
-            writeEntries(kSlotNormals, VkDeviceSize(proto.info.y) * 12, &d.normals[3 * size_t(proto.info.y)],
-                         count * 12, copies, staged);
-            writeEntries(kSlotTangents, VkDeviceSize(proto.info.y) * 16, &d.tangents[4 * size_t(proto.info.y)],
-                         count * 16, copies, staged);
+            if (proto.attributes.x != kAttributeAbsent)
+                writeEntries(kSlotNormals, VkDeviceSize(proto.attributes.x) * 12,
+                             &d.normals[3 * size_t(proto.attributes.x)], count * 12, copies, staged);
+            if (proto.attributes.z != kAttributeAbsent)
+                writeEntries(kSlotTangents, VkDeviceSize(proto.attributes.z) * 16,
+                             &d.tangents[4 * size_t(proto.attributes.z)], count * 16, copies, staged);
         }
         releaseMotion();
         if (!copies.empty()) {
@@ -712,8 +711,14 @@ bool VulkanDevice::Impl::setInstant(SceneManager& scene, std::shared_ptr<const p
                      copies, staged);
     for (auto const& v : instant.vertices) {
         writeEntries(kSlotPositions, VkDeviceSize(v.first) * 12, v.positions.data(), v.positions.size() * 4, copies, staged);
-        writeEntries(kSlotNormals, VkDeviceSize(v.first) * 12, v.normals.data(), v.normals.size() * 4, copies, staged);
-        writeEntries(kSlotTangents, VkDeviceSize(v.first) * 16, v.tangents.data(), v.tangents.size() * 4, copies, staged);
+        // Normals and tangents where the prototype stores them, at most its vertices'.
+        GpuPrototype const& proto = d.prototypes[v.prototype];
+        if (proto.attributes.x != kAttributeAbsent)
+            writeEntries(kSlotNormals, VkDeviceSize(proto.attributes.x) * 12, v.normals.data(),
+                         std::min<size_t>(v.normals.size(), 3 * size_t(proto.attributes.w)) * 4, copies, staged);
+        if (proto.attributes.z != kAttributeAbsent)
+            writeEntries(kSlotTangents, VkDeviceSize(proto.attributes.z) * 16, v.tangents.data(),
+                         std::min<size_t>(v.tangents.size(), 4 * size_t(proto.attributes.w)) * 4, copies, staged);
     }
     for (auto const& s : instant.spheres) {
         writeEntries(kSlotSpheres, VkDeviceSize(s.first) * sizeof(float4), s.spheres.data(),
