@@ -28,8 +28,10 @@
 //                                 the converged image is unchanged by mapping
 //   scene-index-tasks SCENE       the scene-index path (HdRendererPlugin::CreateRenderer
 //                                 with HdxTaskControllerSceneIndex, as UsdImagingGLEngine):
-//                                 prism:hydra:nativeTasks picks with Prism's or the
-//                                 host's stock pick task, switched between frames; "launcher": started with PRISM_HYDRA_NATIVE_TASKS=1
+//                                 tasks created with prism:hydra:nativeTasks off stay the
+//                                 stock ones; "launcher" (PRISM_HYDRA_NATIVE_TASKS=1): Prism's
+//                                 or the stock pick task, switched between frames
+//   delegate-state                GetRenderSettingsVersion, IsPaused and IsStopped
 //   scene-filter-plugins SCENE    the scene filters as scene index plugins of PrismRT:
 //                                 their order, applied once by the host's render index
 //                                 or by a delegate without a renderer name
@@ -1573,6 +1575,35 @@ void SceneIndexFilters(std::string const &scene, std::string const &camera)
     Require(covered > 0, "Nothing rendered");
     Require(d.differing == 0, "The host's scene index plugins give another image than the plugin's own filters");
 }
+// A delegate's state as a host queries it: the settings version moves with
+// every change of a setting's value only, and the pause and stop states
+// follow the render thread (no render yet: stopped).
+void DelegateState()
+{
+    HdPluginRenderDelegateUniqueHandle delegate =
+        HdRendererPluginRegistry::GetInstance().CreateRenderDelegate(TfToken("HdPrismRendererPlugin"));
+    Require(bool(delegate), "HdPrismRendererPlugin did not load (PXR_PLUGINPATH_NAME?)");
+    const TfToken samples("prism:sampling:samples");
+    const unsigned int initial = delegate->GetRenderSettingsVersion();
+    delegate->SetRenderSetting(samples, VtValue(7));
+    const unsigned int changed = delegate->GetRenderSettingsVersion();
+    delegate->SetRenderSetting(samples, VtValue(7));
+    const unsigned int same = delegate->GetRenderSettingsVersion();
+    delegate->SetRenderSetting(samples, VtValue());
+    const unsigned int reset = delegate->GetRenderSettingsVersion();
+    std::cout << "delegate-state: settings versions " << initial << ", " << changed << ", " << same << ", "
+              << reset << '\n';
+    Require(changed != initial, "A changed setting left GetRenderSettingsVersion");
+    Require(same == changed, "An unchanged setting moved GetRenderSettingsVersion");
+    Require(reset != same, "A reset setting left GetRenderSettingsVersion");
+    Require(delegate->IsStopped(), "No render running, yet the delegate is not stopped");
+    Require(!delegate->IsPaused(), "The delegate starts paused");
+    delegate->Pause();
+    Require(delegate->IsPaused(), "Pause: the delegate does not say paused");
+    delegate->Resume();
+    Require(!delegate->IsPaused(), "Resume: the delegate still says paused");
+}
+
 // 9. Deleting the delegate while it prepares the scene (materials, GPU
 // shaders) returns within MAX_MS. Run with an empty PRISM_CACHE_DIR, so the
 // preparation compiles: the test empties it first when its name says so.
@@ -2067,13 +2098,14 @@ void TileProgress(std::string const &scene)
 
 // The scene-index path (Hydra 2.0 hosts: UsdImagingGLEngine, usdview,
 // usdrecord): HdRendererPlugin::CreateRenderer over the stage's scene index
-// merged with an HdxTaskControllerSceneIndex. The plugin swaps the task
-// controller's pick, selection and AOV input tasks for Prism's own while
-// prism:hydra:nativeTasks is on; off, the stock tasks run. A pick through the
-// triangle's centre runs one or the other; the setting changes between frames.
-// Untouched, the setting is off and the host's stock tasks run (a pick works
-// through them); with the usdview launchers' PRISM_HYDRA_NATIVE_TASKS=1
-// (launcher), Prism's tasks run from the start.
+// merged with an HdxTaskControllerSceneIndex. With prism:hydra:nativeTasks on
+// as the tasks are created (the usdview launchers' PRISM_HYDRA_NATIVE_TASKS=1,
+// "launcher"), the plugin wraps the task controller's pick, selection and AOV
+// input tasks so that Prism's own run while the setting is on and the stock
+// ones while it is off; a pick through the triangle's centre runs one or the
+// other as the setting changes between frames. Untouched, the setting is off,
+// the stock tasks are left unwrapped (no switched task runs) and turning the
+// setting on later changes nothing; a pick works through them.
 void SceneIndexTasks(std::string const &scene, bool launcher)
 {
     auto stage = Open(scene);
@@ -2174,7 +2206,11 @@ void SceneIndexTasks(std::string const &scene, bool launcher)
         std::cout << "scene-index-tasks: nativeTasks " << (native ? "on" : "off") << ": Prism's tasks ran "
                   << nativeRuns << ", stock tasks ran " << hostRuns << ", pick "
                   << (hit.IsEmpty() ? std::string("none") : hit.GetString()) << '\n';
-        if (native) {
+        if (!launcher) {
+            Require(nativeRuns == 0 && hostRuns == 0,
+                    "nativeTasks off as the tasks were created: a switched task ran");
+            Require(hit == SdfPath("/World/Triangle"), "unwrapped stock tasks: the pick missed the triangle");
+        } else if (native) {
             Require(nativeRuns > 0 && hostRuns == 0, "nativeTasks on: the stock pick task ran");
             Require(hit == SdfPath("/World/Triangle"), "nativeTasks on: the pick missed the triangle");
         } else {
@@ -2331,6 +2367,9 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         get = [&](char const *key) { return delegate->GetRenderSetting(TfToken(key)); };
         stats = [&] { return delegate->GetRenderStats(); };
     } else {
+        // The tasks are switchable only when prism:hydra:nativeTasks is on as
+        // they are created: start with it on, as the usdview launchers do.
+        SetEnvironment("PRISM_HYDRA_NATIVE_TASKS", "1");
         HdxTaskControllerSceneIndex::Parameters parameters{
             SdfPath("/HostTasks"),
             [&control](TfToken const &name) { return control ? control->GetDefaultAovDescriptor(name) : HdAovDescriptor(); },
@@ -2631,8 +2670,9 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
 
 int main(int argc, char **argv){
     try {
-        Require(argc >= 3, "usage: prism_hydra_host_contract_test MODE ARGS...");
+        Require(argc >= 2, "usage: prism_hydra_host_contract_test MODE ARGS...");
         const std::string mode = argv[1];
+        Require(argc >= 3 || mode == "delegate-state", "usage: prism_hydra_host_contract_test MODE ARGS...");
         // The build's tests all get PRISM_CACHE_DIR=<build>/test-cache last:
         // a test of its own cache directory names it here.
         if (const char *cache = std::getenv("PRISM_TEST_CACHE_DIR")) SetEnvironment("PRISM_CACHE_DIR", cache);
@@ -2689,6 +2729,8 @@ int main(int argc, char **argv){
             DenoisedColor(argv[2]);
         } else if (mode == "tile-progress") {
             TileProgress(argv[2]);
+        } else if (mode == "delegate-state") {
+            DelegateState();
         } else if (mode == "scene-index-tasks") {
             SceneIndexTasks(argv[2], argc > 3 && std::string(argv[3]) == "launcher");
         } else if (mode == "pick-selection") {
