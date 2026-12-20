@@ -435,6 +435,15 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME lights SCENE tests/hydra/fixtures/lights.usda
         TOLERANCE 0.1 MEAN_TOLERANCE 0.01)
     prism_add_parity_fixture(NAME cutout_clear SCENE tests/hydra/fixtures/cutout_clear.usda)
+    # BasisCurves as round tubes: types, bases, wraps, widths (and the default
+    # width), ribbons, an invalid curve, and native and point instancing.
+    prism_add_parity_fixture(NAME curves_bases SCENE tests/hydra/fixtures/curves_bases.usda WIDTH 96 HEIGHT 96)
+    prism_add_parity_fixture(NAME curves_wrap SCENE tests/hydra/fixtures/curves_wrap.usda WIDTH 96 HEIGHT 96)
+    prism_add_parity_fixture(NAME curves_widths SCENE tests/hydra/fixtures/curves_widths.usda WIDTH 96 HEIGHT 96)
+    prism_add_parity_fixture(NAME curves_default_width SCENE tests/hydra/fixtures/curves_widths.usda
+        WIDTH 96 HEIGHT 96 ARGS --default-curve-width 0.6)
+    prism_add_parity_fixture(NAME curves_instanced SCENE tests/hydra/fixtures/curves_instanced.usda
+        WIDTH 96 HEIGHT 96)
     # Emissive analytic spheres sampled as lights (prism:paths:emissiveSphereNee on the
     # RenderSettings prim): both loaders build the same sphere records.
     prism_add_parity_fixture(NAME emissive_spheres SCENE tests/hydra/fixtures/emissive_spheres_nee.usda NO_DOME

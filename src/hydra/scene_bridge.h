@@ -73,6 +73,8 @@ struct RenderSettings {
     int subdivisionBudgetFaces = prism::defaults::FromEnvironment().subdivisionBudgetFaces;
     int displacementLevel = prism::defaults::FromEnvironment().displacementLevel;
     int displacementMaxFaces = prism::defaults::FromEnvironment().displacementMaxFaces;
+    // The diameter of curves without widths (prism:geometry:defaultCurveWidth).
+    double defaultCurveWidth = prism::defaults::FromEnvironment().defaultCurveWidth;
     // GPU texture budget in MiB, 0: 45% of device memory
     // (prism:materials:gpuTextureBudgetMiB, default PRISM_GPU_TEXTURE_BUDGET_MIB).
     int gpuTextureBudgetMiB = prism::defaults::FromEnvironment().gpuTextureBudgetMiB;

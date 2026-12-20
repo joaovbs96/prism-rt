@@ -59,7 +59,7 @@ struct LoadOptions {
 };
 
 struct LoadResult {
-    size_t meshPlacements = 0, spheres = 0;  // placements that render
+    size_t meshPlacements = 0, spheres = 0;  // placements that render (curves count as meshes)
     size_t lights = 0, domes = 0;
     size_t materials = 0;                    // compiled MaterialX materials
     // The cameras added to the scene (LoadOptions::cameras), by prim path.

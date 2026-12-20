@@ -185,6 +185,8 @@ void help() {
         "                 maximum faces and all of them within the budget; 0 renders control hulls)\n"
         "  --displacement-level 4 --displacement-max-faces 262144 (meshes their material displaces)\n"
         "                 Defaults: $PRISM_SUBDIVISION_LEVEL etc. (docs/hydra_settings.md)\n"
+        "  --default-curve-width W (default 1 scene unit, $PRISM_DEFAULT_CURVE_WIDTH): the diameter of\n"
+        "                 curves that author no widths\n"
         "  --shared-tangents off|auto|on (default auto: merges the corners of meshes whose materials are\n"
         "                 free of the tangent frame, by position, normal, UV and primvars first, then one\n"
         "                 tangent per merged vertex; on does so for every mesh; off keeps per-corner tangents;\n"
@@ -551,6 +553,7 @@ Options parse(int argc, char** argv) {
         else if (key == "--subdivision-budget-faces") o.subdivisionBudgetFaces = integer(value);
         else if (key == "--displacement-level") o.displacementLevel = integer(value);
         else if (key == "--displacement-max-faces") o.displacementMaxFaces = integer(value);
+        else if (key == "--default-curve-width") o.defaultCurveWidth = number(value);
         else if (key == "--shutter") {
             const auto comma = value.find(',');
             if (comma == std::string::npos) throw std::runtime_error("--shutter takes OPEN,CLOSE time code offsets");
@@ -637,6 +640,8 @@ void validate(Options const& o) {
         throw std::runtime_error("--time-limit must be a nonnegative number of seconds");
     if (o.gpuTextureBudgetMiB < 0)
         throw std::runtime_error("--gpu-texture-budget-mib must be nonnegative (0: automatic)");
+    if (!prism::defaults::ValidCurveWidth(o.defaultCurveWidth))
+        throw std::runtime_error("--default-curve-width must be positive");
     if (!(o.metersPerUnit >= 0) || !std::isfinite(o.metersPerUnit))
         throw std::runtime_error("--meters-per-unit must be nonnegative (0: the scene's)");
     if (!prism::defaults::ValidGpuTexturePrecision(o.gpuTexturePrecision))
@@ -684,6 +689,7 @@ const char* SettingFlag(std::string_view name) {
         {key::subdivisionLevel, "--subdivision-level"}, {key::subdivisionMaxFaces, "--subdivision-max-faces"},
         {key::subdivisionBudgetFaces, "--subdivision-budget-faces"},
         {key::displacementLevel, "--displacement-level"}, {key::displacementMaxFaces, "--displacement-max-faces"},
+        {key::defaultCurveWidth, "--default-curve-width"},
         {key::deviceType, "--device"}, {key::colorConfig, "--ocio-config"},
         {key::colorWorkingSpace, "--working-space"}, {key::colorDisplay, "--display"}, {key::colorView, "--view"},
         {key::colorOutputSpace, "--output-space"}};
@@ -770,6 +776,7 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
     set(r.subdivisionBudgetFaces, o.subdivisionBudgetFaces);
     set(r.displacementLevel, o.displacementLevel);
     set(r.displacementMaxFaces, o.displacementMaxFaces);
+    set(r.defaultCurveWidth, o.defaultCurveWidth);
     set(r.device, o.device);
     set(r.colorConfig, o.color.config);
     set(r.colorWorkingSpace, o.color.workingSpace);

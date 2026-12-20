@@ -68,6 +68,7 @@ TfToken const _subdivisionMaxFaces(prism::settings::key::subdivisionMaxFaces);
 TfToken const _subdivisionBudgetFaces(prism::settings::key::subdivisionBudgetFaces);
 TfToken const _displacementLevel(prism::settings::key::displacementLevel);
 TfToken const _displacementMaxFaces(prism::settings::key::displacementMaxFaces);
+TfToken const _defaultCurveWidth(prism::settings::key::defaultCurveWidth);
 TfToken const _gpuTextureBudgetMiB(prism::settings::key::gpuTextureBudgetMiB);
 TfToken const _gpuTexturePrecision(prism::settings::key::gpuTexturePrecision);
 TfToken const _gpuTextureFilter(prism::settings::key::gpuTextureFilter);
@@ -388,6 +389,7 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_subdivisionBudgetFaces, VtValue(d.subdivisionBudgetFaces)},
         {_displacementLevel, VtValue(d.displacementLevel)},
         {_displacementMaxFaces, VtValue(d.displacementMaxFaces)},
+        {_defaultCurveWidth, VtValue(float(d.defaultCurveWidth))},
         {_sharedTangents, VtValue(std::string(prism::SharedTangentsName(d.sharedTangents)))},
         {_bvhQuality, VtValue(std::string(prism::BvhQualityName(d.bvhQuality)))},
         {_honorDoubleSided, VtValue(d.honorDoubleSided)},
@@ -546,6 +548,7 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _subdivisionBudgetFaces) return VtValue(s.subdivisionBudgetFaces);
     if (key == _displacementLevel) return VtValue(s.displacementLevel);
     if (key == _displacementMaxFaces) return VtValue(s.displacementMaxFaces);
+    if (key == _defaultCurveWidth) return VtValue(float(s.defaultCurveWidth));
     if (key == _gpuTextureBudgetMiB) return VtValue(s.gpuTextureBudgetMiB);
     if (key == _gpuTexturePrecision) return VtValue(s.gpuTexturePrecision);
     if (key == _gpuTextureFilter) return VtValue(std::string(prism::defaults::GpuTextureFilterName(s.gpuTextureFilter)));
@@ -783,6 +786,10 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         s.displacementLevel = prism::defaults::ClampSubdivisionLevel(_Number(value, s.displacementLevel));
     else if (key == _displacementMaxFaces)
         s.displacementMaxFaces = prism::defaults::ClampFaces(_Number<int64_t>(value, s.displacementMaxFaces));
+    else if (key == _defaultCurveWidth) {
+        const double width = _Number(value, s.defaultCurveWidth);
+        if (prism::defaults::ValidCurveWidth(width)) s.defaultCurveWidth = width;
+    }
     else if (key == _gpuTextureBudgetMiB)
         s.gpuTextureBudgetMiB = prism::defaults::ClampGpuTextureBudgetMiB(_Number<int64_t>(value, s.gpuTextureBudgetMiB));
     else if (key == _gpuTexturePrecision) {
