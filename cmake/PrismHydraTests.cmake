@@ -66,7 +66,8 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
         if(PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
             # A scene the Vulkan device rejects up front (more images than it can bind;
             # PRISM_VULKAN_MAX_IMAGES=0 forces it) renders on the CPU device, after the
-            # GPU scene is released, and matches a CPU render.
+            # GPU scene is released, and matches a CPU render. The fallback is what it
+            # checks: strict mode is off.
             add_test(NAME prism_hydra_vulkan_fallback_render
                 COMMAND ${CMAKE_COMMAND}
                     "-DRENDER=$<TARGET_FILE:prism_hydra_render>"
@@ -76,7 +77,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
                     "-DARGS=${_prism_fixed_sampling}"
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/vulkan_fallback_test.cmake")
             set_tests_properties(prism_hydra_vulkan_fallback_render PROPERTIES
-                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=vulkan;PRISM_VULKAN_MAX_IMAGES=0;PRISM_GPU_VERBOSE=1"
+                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=vulkan;PRISM_VULKAN_MAX_IMAGES=0;PRISM_GPU_VERBOSE=1;PRISM_GPU_STRICT=0"
                 FIXTURES_SETUP prism_vulkan_fallback)
             add_test(NAME prism_hydra_vulkan_fallback_cpu_render
                 COMMAND prism_hydra_render
