@@ -10,7 +10,7 @@
 # One pattern per group of tests, each matched on its own: CMake limits a
 # regular expression to a few parenthesised groups.
 set(_prism_gpu_test_patterns
-    "^prism_hydra_(adaptive_publication_vulkan|gpu_buffer_limit_vulkan|material_plan_stats_vulkan|kernel_features_vulkan|host_(stop_latency|teardown_compiling(_cold)?|create_destroy)_vulkan|render_exercise|transparent_background_export|depth1_render|depth_change_render|setting_change_test|cutout_(medium|clear)_render|cutout_medium_test|animation_exercise(_metal_callables)?|pass_camera_test|scene_bridge_test|streaming_(cold|warm|whole)|streaming_.*_matches_.*|determinism_vulkan_(render_[ab]|test))$"
+    "^prism_hydra_(adaptive_publication_vulkan|gpu_buffer_limit_vulkan|material_plan_stats_vulkan|kernel_features_vulkan|host_(stop_latency|teardown_compiling(_cold)?|create_destroy)_vulkan|render_exercise|transparent_background_export|depth1_render|depth_change_render|setting_change_test|cutout_(medium|clear)_render|cutout_medium_test|animation_exercise(_metal_callables)?|pass_camera_test|scene_bridge_test|streaming_(cold|warm|whole)|streaming_.*_matches_.*|determinism_vulkan_(render_[ab]|test)|vulkan_fallback_(render|cpu_render|test))$"
     "^prism_(gpu_shader_compile_[a-z0-9_]+|device_selection_test|cli_clean_exit_vulkan|cli_gpu_denoise_fallback_vulkan|cli_gpu_device_lost_vulkan|cli_gpu_failure_vulkan|cli_gpu_kernel_failure_(vulkan|metal)|cli_gpu_size_limit_vulkan|cli_gpu_timeout_vulkan|cli_teardown_exit_vulkan)$"
     "^prism_(gltf|obj)_.*_(vulkan|metal)_(render|parity|test|exact)$"
     "^prism_parity_.*_(vulkan|metal)_(cli|hydra|match)$"

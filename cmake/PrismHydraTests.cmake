@@ -63,6 +63,36 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
             ENVIRONMENT "${_prism_test_environment}" FIXTURES_SETUP prism_depth_change)
         set_tests_properties(prism_hydra_setting_change_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_depth_change)
+        if(PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
+            # A scene the Vulkan device rejects up front (more images than it can bind;
+            # PRISM_VULKAN_MAX_IMAGES=0 forces it) renders on the CPU device, after the
+            # GPU scene is released, and matches a CPU render.
+            add_test(NAME prism_hydra_vulkan_fallback_render
+                COMMAND ${CMAKE_COMMAND}
+                    "-DRENDER=$<TARGET_FILE:prism_hydra_render>"
+                    "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/parity.usda"
+                    "-DCAMERA=/World/Camera"
+                    "-DOUTPUT=${CMAKE_BINARY_DIR}/hydra/parity_vulkan_fallback.exr"
+                    "-DARGS=${_prism_fixed_sampling}"
+                    -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/vulkan_fallback_test.cmake")
+            set_tests_properties(prism_hydra_vulkan_fallback_render PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=vulkan;PRISM_VULKAN_MAX_IMAGES=0;PRISM_GPU_VERBOSE=1"
+                FIXTURES_SETUP prism_vulkan_fallback)
+            add_test(NAME prism_hydra_vulkan_fallback_cpu_render
+                COMMAND prism_hydra_render
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/parity.usda"
+                    "/World/Camera" "${CMAKE_BINARY_DIR}/hydra/parity_vulkan_fallback_cpu.exr"
+                    64 64 8 ${_prism_fixed_sampling})
+            set_tests_properties(prism_hydra_vulkan_fallback_cpu_render PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
+                FIXTURES_SETUP prism_vulkan_fallback)
+            add_test(NAME prism_hydra_vulkan_fallback_test
+                COMMAND prism_compare_images
+                    "${CMAKE_BINARY_DIR}/hydra/parity_vulkan_fallback_cpu.exr"
+                    "${CMAKE_BINARY_DIR}/hydra/parity_vulkan_fallback.exr" --exact)
+            set_tests_properties(prism_hydra_vulkan_fallback_test PROPERTIES
+                ENVIRONMENT "${_prism_test_environment}" FIXTURES_REQUIRED prism_vulkan_fallback)
+        endif()
     endif()
     # A path leaving closed glass through a cutout hole leaves its medium:
     # a negligible medium then renders like none at all.
