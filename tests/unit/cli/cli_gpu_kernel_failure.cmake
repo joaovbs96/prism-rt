@@ -1,11 +1,14 @@
 # A GPU kernel that cannot be built: an explicitly chosen device fails the
 # render with the reason; auto warns and renders on the CPU. The kernel fails
 # to compile (a missing shader compiler, a fresh cache) and, on Metal, its
-# cached library cannot be loaded.
+# cached library cannot be loaded. In strict mode (PRISM_GPU_STRICT) the
+# fallback ends the process with exit code 3 and no image.
 # -DPRISMRT=<exe> -DSCENE=<usda> -DOUTPUT=<image> -DCACHE=<dir> -DDEVICE=<vulkan|metal> [-DDXC=<dxc>]
 file(REMOVE_RECURSE "${CACHE}")
 set(ENV{PRISM_CACHE_DIR} "${CACHE}")
 unset(ENV{PRISM_DEVICE})
+# The fallback is what this test checks; strict mode is turned on per run.
+set(ENV{PRISM_GPU_STRICT} 0)
 set(common --scene "${SCENE}" --camera /World/Camera --width 16 --height 16 --spp 1 --denoise none --no-progress
     --output "${OUTPUT}")
 
@@ -32,6 +35,14 @@ function(check_failure reason)
     endif()
     if(NOT EXISTS "${OUTPUT}")
         message(FATAL_ERROR "auto wrote no image")
+    endif()
+    file(REMOVE "${OUTPUT}")
+    set(ENV{PRISM_GPU_STRICT} 1)
+    execute_process(COMMAND "${PRISMRT}" ${common} --device auto RESULT_VARIABLE result OUTPUT_VARIABLE out
+        ERROR_VARIABLE err)
+    set(ENV{PRISM_GPU_STRICT} 0)
+    if(NOT result EQUAL 3 OR NOT err MATCHES "PRISM_GPU_STRICT: .*${reason}" OR EXISTS "${OUTPUT}")
+        message(FATAL_ERROR "strict mode must end the fallback with exit code 3 and no image (${result}):\n${out}\n${err}")
     endif()
 endfunction()
 

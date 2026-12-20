@@ -6,6 +6,7 @@
 #include "device/pixel_center_hit.h"
 #include "motion/motion.h"
 #include "renderer/logger.h"
+#include "shader_failure.h"
 
 #include "scene/scene_manager.h"
 #include "color/color_management.h"
@@ -531,7 +532,11 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     const bool traceColor = request.traceColor && prepared;
     bool lightAovs = traceColor && request.lightAovs;
     if (lightAovs && !PrepareLightAovs(&error)) {
-        std::cerr << LogPrefix() << "cannot build the light AOV kernel: " << error << '\n';
+        // The colour still renders on the GPU; the light AOVs (and the
+        // denoiser's guides) of this render are not written.
+        gpu::ReportShaderFailure(std::string(LogPrefix()) + "cannot build the light AOV kernel; the light AOVs and "
+                                 "denoising guides are not rendered: " + error,
+                                 gpu::ShaderFailureEffect::Degraded);
         lightAovs = false;
     }
     const bool guidesOnly = lightAovs && request.lightAovGuidesOnly && GuidesOnlyAovs();
@@ -820,7 +825,11 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     }
     bool lightAovs = bool(request.writeLightAovs);
     if (lightAovs && !PrepareLightAovs(&error)) {
-        std::cerr << LogPrefix() << "cannot build the light AOV kernel: " << error << '\n';
+        // The colour still renders on the GPU; the light AOVs (and the
+        // denoiser's guides) of this render are not written.
+        gpu::ReportShaderFailure(std::string(LogPrefix()) + "cannot build the light AOV kernel; the light AOVs and "
+                                 "denoising guides are not rendered: " + error,
+                                 gpu::ShaderFailureEffect::Degraded);
         lightAovs = false;
     }
     auto const traceStart = std::chrono::steady_clock::now();

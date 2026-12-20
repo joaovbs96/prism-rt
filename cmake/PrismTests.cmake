@@ -42,6 +42,9 @@ set_tests_properties(prism_generated_mdl_concurrent_process_test PROPERTIES
     ENVIRONMENT "${_prism_test_environment}")
 add_executable(prism_texture_cache_benchmark tools/bench/texture_cache_benchmark.cpp)
 target_link_libraries(prism_texture_cache_benchmark PRIVATE PrismRT::core)
+# Edit latency of a large instanced scene (public Scene API, CPU device).
+add_executable(prism_inplace_edit_benchmark tools/bench/inplace_edit_benchmark.cpp)
+target_link_libraries(prism_inplace_edit_benchmark PRIVATE prism)
 add_executable(prism_texture_digest tests/unit/textures/texture_digest.cpp)
 target_link_libraries(prism_texture_digest PRIVATE PrismRT::core)
 
@@ -213,6 +216,30 @@ set_tests_properties(prism_program_kernel_fresh_process_test PROPERTIES ENVIRONM
 add_executable(prism_device_selection_test tests/unit/devices/device_selection.cpp)
 target_link_libraries(prism_device_selection_test PRIVATE PrismRT::core)
 add_test(NAME prism_device_selection_test COMMAND prism_device_selection_test)
+# Device selection reports the CPU fallback it tests: never strict.
+set_tests_properties(prism_device_selection_test PROPERTIES ENVIRONMENT "PRISM_GPU_STRICT=0")
+# GPU shader failures are reported (device/gpu/shader_failure.h), and strict
+# mode ends the process on one. No device is opened: the GPU devices are
+# disabled, which strict mode does not count as a fallback.
+add_executable(prism_gpu_shader_failure_test tests/unit/devices/shader_failure_test.cpp)
+target_link_libraries(prism_gpu_shader_failure_test PRIVATE PrismRT::core)
+add_test(NAME prism_gpu_shader_failure_test COMMAND prism_gpu_shader_failure_test)
+add_test(NAME prism_gpu_shader_failure_strict_report COMMAND prism_gpu_shader_failure_test strict-report)
+set_tests_properties(prism_gpu_shader_failure_strict_report PROPERTIES
+    PASS_REGULAR_EXPRESSION "PRISM_GPU_STRICT: ending the process \\(exit code 3\\)"
+    FAIL_REGULAR_EXPRESSION "returned normally")
+# The build's shader check catches an error in a static shader: the kernels
+# name an undefined identifier (--inject-error) and the check fails with
+# DXC's message. Runs DXC only and opens no device.
+if(TARGET prism_shader_check)
+    add_test(NAME prism_gpu_shader_compile_check_broken
+        COMMAND ${CMAKE_COMMAND} "-DTOOL=$<TARGET_FILE:prism_shader_check>"
+            "-DWORK=${CMAKE_BINARY_DIR}/shader_check_broken" "-DDLL_DIRS=${_prism_shader_check_path}"
+            "-DDXC=${PRISM_DXC_EXECUTABLE}" "-DSHADERS=${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+            "-DEXTRA_ARGS=--inject-error|--only|-kernel-none" "-DEXPECT_ERROR=undeclared identifier 'kPrismTestUndefinedName'"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunShaderCheck.cmake")
+    set_tests_properties(prism_gpu_shader_compile_check_broken PROPERTIES TIMEOUT 300)
+endif()
 # What prism.dll has the loader map before main (src/core/tbbmalloc_import.cpp,
 # src/core/delay_load.h).
 add_executable(prism_startup_imports_test tests/unit/sdk/startup_imports.cpp)
@@ -920,6 +947,22 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures")
         set_tests_properties(prism_material_aovs_usd_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 600)
+        # A scene renders bit-identical after other scenes in one process: the
+        # process-wide material caches must not change which program a later
+        # scene's material compiles into. The combined stage's OpenPBR materials
+        # share a template; the scenes before it compile its OpenPBR material
+        # on its own (with the specular-layering repair, and without it).
+        add_executable(prism_material_order_test tests/unit/materials/material_order_test.cpp)
+        target_link_libraries(prism_material_order_test PRIVATE prism prism_usd)
+        set(_prism_order_fixtures "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures")
+        add_test(NAME prism_material_order_test
+            COMMAND ${CMAKE_COMMAND} "-DTEST=$<TARGET_FILE:prism_material_order_test>"
+                "-DOUT=${CMAKE_BINARY_DIR}/material_order"
+                "-DSCENE=${_prism_order_fixtures}/specular_layering_combined.usda"
+                "-DBEFORE=${_prism_order_fixtures}/specular_layering_openpbr.usda^${_prism_order_fixtures}/specular_layering_openpbr.usda|-specular-layering^${_prism_order_fixtures}/specular_layering_standard.usda"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/material_order.cmake")
+        set_tests_properties(prism_material_order_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu" LABELS cpu TIMEOUT 600)
     endif()
     # Rough diffuse (libbsdf's Oren-Nayar) stays finite near normal incidence.
     add_executable(prism_rough_diffuse_finite_test tests/unit/materials/rough_diffuse_finite.cpp)
@@ -1020,6 +1063,14 @@ if(PRISM_ENABLE_VULKAN)
             -DCACHE=${CMAKE_BINARY_DIR}/cli_gpu_kernel_failure_cache -DDEVICE=vulkan
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_kernel_failure.cmake)
     set_tests_properties(prism_cli_gpu_kernel_failure_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    add_test(NAME prism_cli_gpu_shader_failure_vulkan
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_shader_failure.png
+            -DCACHE=${CMAKE_BINARY_DIR}/cli_gpu_shader_failure_cache -DDEVICE=vulkan
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_shader_failure.cmake)
+    set_tests_properties(prism_cli_gpu_shader_failure_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
     add_test(NAME prism_cli_gpu_size_limit_vulkan
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>

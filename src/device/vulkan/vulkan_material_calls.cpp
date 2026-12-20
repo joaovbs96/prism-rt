@@ -9,6 +9,7 @@
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/shader_sources.h"
+#include "device/gpu/shader_failure.h"
 #include "material/program/program_producers.h"
 #include "material/program/texcoord_sets.h"
 #include "core/load_profile.h"
@@ -1085,8 +1086,10 @@ bool MaterialCallPipeline::build(gpu::MdlShaderCode const& code, VkPipelineLayou
         if (shaders[i]->error.empty()) continue;
         if (full.empty() && !MaterialCallSources(code, reorder, &full, error, false)) return false;
         if (full[i] == sources[i]) continue;
-        std::cerr << std::format("PrismRT Vulkan: material callable {} compiles with the whole link unit ({})\n",
-                                 i - 1, shaders[i]->error.substr(0, 300));
+        gpu::ReportShaderFailure(std::format("PrismRT Vulkan: material callable {} failed and compiles with the whole "
+                                             "link unit instead: {}",
+                                             i - 1, shaders[i]->error),
+                                 gpu::ShaderFailureEffect::Recovered);
         shaders[i] = shaderSet.shader(full[i], false);
     }
     m_report.raygenWaitSeconds = std::max(0.0, std::chrono::duration<double>(raygenReady - callablesReady).count());

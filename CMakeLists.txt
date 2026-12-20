@@ -461,6 +461,7 @@ if(WIN32 AND TARGET Python3::Python)
 endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismCore.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismShaderCheck.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismModules.cmake")
 

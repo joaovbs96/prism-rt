@@ -6,6 +6,8 @@
 #include "scene/scene_manager.h"
 
 #include <algorithm>
+#include <map>
+#include <tuple>
 #include <unordered_map>
 
 namespace prism::device {
@@ -74,12 +76,23 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
         return found->second;
     };
 
-    bool allOpaque = true, cutouts = false;
-    for (auto const& [id, geometry] : scene.geometry) {
-        Placement& placement = result.m_placements[size_t(id)];
-        auto binding = scene.placement_materials.find(id);
-        auto const* bound = binding != scene.placement_materials.end() ? &binding->second : nullptr;
+    // The classification by materials depends on the geometry, the
+    // binding's fallback and triangle table, and whether the placement is an
+    // instance: the placements of one prototype with one binding (the
+    // binding tables are shared, see TriangleMaterials) are classified once,
+    // and their mixed placements share one flag table.
+    struct Classification {
+        Kind kind = Kind::NotOpaque;
+        uint32_t primitives = 0;
+    };
+    using ClassKey = std::tuple<Geometry const*, Material const*, const void*, bool>;
+    std::map<ClassKey, Classification> classified;
 
+    // A placement's classification by its materials (Geometry::getMaterial
+    // does not depend on the instance id it is given).
+    auto classify = [&](Geometry* geometry, SceneManager::PlacementMaterialBinding const* bound,
+                        unsigned instance) {
+        Classification c;
         // The materials the placement may show, as SceneManager::getMaterial
         // resolves them.
         bool anyBlocks = false, anyPasses = false, recognised = true;
@@ -105,16 +118,14 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
         }
 
         if (!recognised || (anyPasses && !anyBlocks)) {
-            placement.kind = Kind::NotOpaque;
+            c.kind = Kind::NotOpaque;
         } else if (!anyPasses) {
-            placement.kind = Kind::Opaque;
+            c.kind = Kind::Opaque;
         } else {
             // Mixed materials (a merged glTF or OBJ mesh): a flag per primitive.
-            placement.kind = Kind::Mixed;
-            placement.primitives = uint32_t(result.m_primitives.size());
+            c.kind = Kind::Mixed;
+            c.primitives = uint32_t(result.m_primitives.size());
             std::vector<uint8_t>& flags = result.m_primitives.emplace_back(primitives, uint8_t(0));
-            const unsigned instance = scene.intersection_geometry.contains(id) ? unsigned(id)
-                                                                               : RTC_INVALID_GEOMETRY_ID;
             Material* last = nullptr;
             bool lastBlocks = false;
             for (size_t p = 0; p < primitives; ++p) {
@@ -142,10 +153,27 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
             const bool someCutout = std::find(flags.begin(), flags.end(), uint8_t(0)) != flags.end();
             if (!someOpaque || !someCutout) {
                 result.m_primitives.pop_back();
-                placement.kind = someOpaque ? Kind::Opaque : Kind::NotOpaque;
-                placement.primitives = 0;
+                c.kind = someOpaque ? Kind::Opaque : Kind::NotOpaque;
+                c.primitives = 0;
             }
         }
+        return c;
+    };
+
+    bool allOpaque = true, cutouts = false;
+    for (auto const& [id, geometry] : scene.geometry) {
+        Placement& placement = result.m_placements[size_t(id)];
+        auto binding = scene.placement_materials.find(id);
+        auto const* bound = binding != scene.placement_materials.end() ? &binding->second : nullptr;
+        const unsigned instance = scene.intersection_geometry.contains(id) ? unsigned(id)
+                                                                           : RTC_INVALID_GEOMETRY_ID;
+        const ClassKey classKey{geometry, bound ? bound->fallback : nullptr,
+                                bound ? bound->triangles.storage() : nullptr,
+                                instance != RTC_INVALID_GEOMETRY_ID};
+        auto [known, firstOfKey] = classified.try_emplace(classKey);
+        if (firstOfKey) known->second = classify(geometry, bound, instance);
+        placement.kind = known->second.kind;
+        placement.primitives = known->second.primitives;
 
         if (shadowBits != 0u && placement.kind != Kind::NotOpaque) {
             auto masks = scene.placement_link_masks.find(id);
@@ -174,10 +202,9 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
 
         if (placement.kind != Kind::Opaque || placement.cull) allOpaque = false;
         if (placement.kind == Kind::NotOpaque) cutouts = true;
-        if (placement.kind == Kind::Mixed) {
-            auto const& flags = result.m_primitives[placement.primitives];
-            if (std::find(flags.begin(), flags.end(), uint8_t(0)) != flags.end()) cutouts = true;
-        }
+        // A mixed classification has some cutout primitive (classify keeps
+        // only those).
+        if (placement.kind == Kind::Mixed) cutouts = true;
     }
     result.m_allOpaque = allOpaque;
     result.m_mayHaveCutouts = cutouts;

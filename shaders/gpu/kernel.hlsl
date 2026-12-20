@@ -25,6 +25,15 @@
 
 typedef PathTracer<GpuBackend, GpuHit, GpuShading> GpuPathTracer;
 
+// Tests of shader failures (PRISM_TEST_BROKEN_SHADER, AssembleShader):
+// a name that is not defined, in every kernel (1) or in the light AOV
+// variants only (2). Never defined otherwise.
+#if defined(PRISM_TEST_BROKEN_SHADER)
+#if PRISM_TEST_BROKEN_SHADER == 1 || (PRISM_TEST_BROKEN_SHADER == 2 && PRISM_LIGHT_AOVS)
+static const uint prismTestBrokenShader = kPrismTestUndefinedName;
+#endif
+#endif
+
 // The pinhole ray through a pixel's center, for geometric outputs.
 PathRay pixelCenterRay(CameraParams camera, uint x, uint y, uint width, uint height)
 {

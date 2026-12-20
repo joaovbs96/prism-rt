@@ -118,6 +118,8 @@ struct EarlyCacheEntry {
     std::weak_ptr<Material> material;
     // Compiled for edits (EditedMaterials::promoted).
     bool editable = false;
+    // The record scope of the service that compiled it (MaterialService::Impl::recordScope).
+    uint64_t scope = 0;
 };
 
 struct ConversionArtifact {
@@ -153,6 +155,10 @@ extern std::mutex gMaterialCacheMutex;
 extern std::condition_variable gMaterialCacheCondition;
 extern std::unordered_set<std::string> gMaterialCompiling;
 extern std::unordered_map<std::string, SharedCacheEntry>& gMaterialCache;
+// gMaterialCache holds a document's programs by compile recipe
+// (MaterialService::Impl::RecipeKey); this maps the document's key to its
+// latest program's, per association scope (MaterialService::Impl::LatestKey).
+extern std::unordered_map<std::string, std::string>& gMaterialCacheLatest;
 extern uint64_t gCacheClock;
 extern uint64_t gCacheEvictions;
 void TrimUnusedMaterialsLocked();
@@ -257,6 +263,15 @@ public:
     std::unordered_set<SdfPath, SdfPath::Hash> refold;
     // The key of a compiled document in gMaterialCache.
     std::string CompiledKey(const std::string& artifactKey, bool editable) const;
+    // How a prepared material compiles (fold policy, kept values, class
+    // sharing): one document compiled two ways gives two programs that do not
+    // render bit-identically, so gMaterialCache keys carry it.
+    static std::string RecipeKey(const Prepared& prepared);
+    // gMaterialCacheLatest's key of a document's key in this scope.
+    std::string LatestKey(const std::string& key) const { return std::to_string(recordScope) + ":" + key; }
+    // Publishes `material`'s template (CompatibleTemplateRegistry) for the
+    // variants of its batch.
+    void PublishTemplate(const Prepared& prepared, const std::shared_ptr<MDLMaterial>& material);
     void PublishEarlyLocked(const Prepared& prepared, const std::shared_ptr<Material>& material);
     Impl(mdl::Context* context, prism::RendererOptions const& options,
          prism::MaterialSettings settings, uint64_t requestedAssociationScope);
@@ -313,6 +328,13 @@ public:
     std::filesystem::path CacheDir() const { return prism::cache::Root() / "materials"; }
     uint64_t resourceRevision = 0;
     uint64_t associationScope = 0;
+    // The scope that tags this service's early-cache entries, templates and
+    // latest programs, which it alone then finds: its association scope when
+    // that is a private one (kPrivateScope, a standalone scene load, whose
+    // materials must not depend on what rendered before them in the
+    // process); 0, shared by all such services, otherwise (render delegates,
+    // whose sessions share compiled materials).
+    uint64_t recordScope = 0;
     // Prefetch compile policy (MaterialOptions::compileMode): fold every class
     // parameter that no material of the batch needs to rebind (Auto), or keep
     // all but strings runtime arguments (Class), which is how Resolve and the

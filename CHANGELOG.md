@@ -28,7 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - **Hydra: the host's default dome is always applied.** With **Lights > Enable Default Dome Light** on, usdview's dome now lights every scene, as it does with every other renderer. PrismRT used to drop it when any material emitted, so a scene with a few small emissive parts (status LEDs, for example) rendered black, and when the stage had lights or dome lights of its own. The dome adds to the stage's lights; turn it off in the menu for the stage's lighting alone. The command line, C++ SDK and Python keep adding their default dome only to scenes without emissive geometry, and now log a warning that names the emissive materials when that rule leaves the scene without a dome.
 
-## 1.0.1 - 2026-12-??
+## 1.0.1 - 2026-12-17
 
 ### Fixed
 

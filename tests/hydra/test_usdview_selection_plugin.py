@@ -443,6 +443,24 @@ class UsdviewSampleHudTest(unittest.TestCase):
                 "prismDevice": "cpu (Vulkan fallback: kernel too large)"}),
             (" Device: cpu (Vulkan fallback: kernel too large)", "warning"))
 
+    def test_shader_line_warns_about_failed_gpu_shaders(self):
+        self.assertEqual(prismUsdview.shader_line({}), None)
+        self.assertEqual(prismUsdview.shader_line({"prismGpuShaderFailures": 0}), None)
+        failed = {"prismGpuShaderFailures": 2,
+                  "prismGpuShaderFailure": "PrismRT Vulkan: cannot build the light AOV kernel",
+                  "prismPhase": "rendering",
+                  "prismDevice": "vulkan: NVIDIA GeForce RTX 4070 Ti"}
+        self.assertEqual(
+            prismUsdview.shader_line(failed),
+            ("Shaders: 2 failed: PrismRT Vulkan: cannot build the light AOV kernel", "warning"))
+        long = dict(failed, prismGpuShaderFailure="x" * 200)
+        self.assertEqual(len(prismUsdview.shader_line(long)[0]), len("Shaders: 2 failed: ") + 100)
+        # Right after the device line, whatever the state.
+        self.assertEqual(
+            [t for t, _ in prismUsdview.hud_lines(failed, 40, 256, False)][:2],
+            [" Device: vulkan (RTX 4070 Ti)",
+             "Shaders: 2 failed: PrismRT Vulkan: cannot build the light AOV kernel"])
+
     def test_cpu_preview_keeps_gpu_phase_and_counts_samples(self):
         preview = {"prismPhase": "kernel", "prismPhaseSeconds": 12.4,
                    "prismDevice": "cpu (preview while the GPU prepares)",

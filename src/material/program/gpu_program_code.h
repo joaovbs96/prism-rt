@@ -22,6 +22,11 @@
 
 namespace prism::material {
 
+// The error of a material record (MdlMaterialRecord, ProgramSetMaterial)
+// whose MDL material failed itself: invalid on every device, the CPU's
+// too, unlike the other record errors, which only the GPU devices have.
+inline constexpr char kInvalidMdlMaterialError[] = "invalid MDL material";
+
 // One entry of the GPU texture index space used by generated MDL code.
 // Index 0 is the invalid texture.
 struct MdlTexture {

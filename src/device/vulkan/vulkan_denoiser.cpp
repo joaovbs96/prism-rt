@@ -7,6 +7,7 @@
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/shader_sources.h"
+#include "device/gpu/shader_failure.h"
 
 #include <vk_oidn/vk_oidn.h>
 
@@ -425,14 +426,21 @@ bool VulkanDenoiser::Impl::initialize(DenoiseDevice const& device, std::string* 
     timestampPeriod = properties.limits.timestampPeriod;
     dispatchLimits = vulkan::DispatchLimitsOf(properties.limits);
     std::vector<char> spirv;
-    if (!PassSpirv(&spirv, error)) return false;
+    // The denoiser's own shader: a failure denoises with OIDN's CPU device.
+    auto shaderFailed = [&] {
+        gpu::ReportShaderFailure("PrismRT Vulkan: the GPU denoiser's shader failed; denoising with OIDN's CPU "
+                                 "device instead: " + *error,
+                                 gpu::ShaderFailureEffect::Degraded);
+        return false;
+    };
+    if (!PassSpirv(&spirv, error)) return shaderFailed();
     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
     moduleInfo.codeSize = spirv.size();
     moduleInfo.pCode = reinterpret_cast<const uint32_t*>(spirv.data());
     VkShaderModule module = VK_NULL_HANDLE;
     if (vkCreateShaderModule(d.device, &moduleInfo, nullptr, &module) != VK_SUCCESS) {
         *error = "cannot create the denoiser's shader module";
-        return false;
+        return shaderFailed();
     }
     VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(PassParams)};
     VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -451,7 +459,7 @@ bool VulkanDenoiser::Impl::initialize(DenoiseDevice const& device, std::string* 
     vkDestroyShaderModule(d.device, module, nullptr);
     if (result != VK_SUCCESS) {
         *error = VulkanError("creating the denoiser's pipeline", result);
-        return false;
+        return shaderFailed();
     }
     return true;
 }

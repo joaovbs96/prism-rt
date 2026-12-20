@@ -85,6 +85,12 @@ public:
     // policy and the worker counts come from `options` (the renderer's;
     // an empty MDL path is <libraries>/mdl); `materials` holds the colour
     // management every material compiles in (the renderer's current one).
+    // An association scope with this bit set is private: the service reuses
+    // no early-cache entry, template or compiled material that services of
+    // other scopes recorded, so that its materials compile the same whatever
+    // was loaded before in the process (programs compiled the same way are
+    // still shared).
+    static constexpr uint64_t kPrivateScope = uint64_t(1) << 63;
     MaterialService(mdl::Context* context,
                     prism::RendererOptions const& options,
                     prism::MaterialSettings materials,

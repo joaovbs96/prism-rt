@@ -1,6 +1,7 @@
 // USDMesh: a stage's gprims, instances, materials and motion, and their
 // placements in a prism::Scene (usd_stage_mesh.h).
 #include "usd/usd_stage_mesh.h"
+
 #include "material/material_pipeline.h"
 #include "material/materialx/repairs/registry.h"
 #include "core/progress.h"
@@ -8,6 +9,7 @@
 #include "mesh/subdivision.h"
 
 #include <algorithm>
+#include <atomic>
 #include <functional>
 #include <future>
 #include <map>
@@ -254,7 +256,14 @@ void USDMesh::load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
             settings.mdlResourceMode = serviceOptions.materials.mdlResourceMode;
         }
         if (settings.cacheDirectory.empty()) settings.cacheDirectory = prism::PersistentCacheRoot();
-        job->service = std::make_unique<prism::materials::MaterialService>(mdl_context, serviceOptions, settings);
+        // Each load is an association scope of its own: a scene's materials
+        // reuse no template or compiled material of another scene's batches
+        // that compiled them another way, so they render the same whatever
+        // rendered before them in the process.
+        static std::atomic<uint64_t> loads{0};
+        const uint64_t scope = prism::materials::MaterialService::kPrivateScope | ++loads;
+        job->service = std::make_unique<prism::materials::MaterialService>(mdl_context, serviceOptions, settings,
+                                                                           scope);
         prism::materials::MaterialService& service = *job->service;
         // Loads the MaterialX and MDL libraries while bindings are read.
         service.Prewarm();

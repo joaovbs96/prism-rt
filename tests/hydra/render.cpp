@@ -860,6 +860,9 @@ int main(int argc, char** argv) {
                 }
                 std::cout << "Hydra render converged and saved " << view.output << '\n';
             }
+            for (const auto& [name,value] : engine.GetRenderStats())
+                std::cout << "Render stat " << name << ": " << value << '\n';
+            std::cout.flush();
             return 0;
         }
         auto const& view = views.front();

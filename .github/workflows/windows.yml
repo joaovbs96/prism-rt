@@ -639,8 +639,10 @@ jobs:
           wheels: ${{ runner.temp }}/wheels
 
   # An early warning on the newest CPython pre-release; never fails the run.
+  # Disabled while numpy has no build for the pre-release: the job can only fail.
   wheel-test-prerelease:
     name: Wheels on the CPython pre-release (non-blocking)
+    if: ${{ false }}
     needs: [build]
     runs-on: windows-2022
     timeout-minutes: 90

@@ -2177,6 +2177,13 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/light_aov_kernel_alongside.cmake")
             set_tests_properties(prism_hydra_light_aov_kernel_alongside_vulkan PROPERTIES
                 ENVIRONMENT "${_prism_test_environment}" TIMEOUT 900)
+            # A broken kernel and a broken light AOV variant show in the stats.
+            add_test(NAME prism_hydra_gpu_shader_failure_vulkan
+                COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render> "-DSCENE=${_prism_denoise_scene}"
+                    "-DCACHE=${_prism_denoise_dir}/shader_failure_cache" "-DOUT=${_prism_denoise_dir}/shader_failure"
+                    -DDEVICE=vulkan -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_shader_failure.cmake")
+            set_tests_properties(prism_hydra_gpu_shader_failure_vulkan PROPERTIES
+                ENVIRONMENT "${_prism_test_environment}" TIMEOUT 900)
         endif()
         if(PRISM_ENABLE_METAL AND TARGET prism_hydra_render)
             add_test(NAME prism_hydra_light_aov_kernel_alongside_metal

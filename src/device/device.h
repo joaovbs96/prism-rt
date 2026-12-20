@@ -321,6 +321,10 @@ public:
     // does not compile) is an error (a std::runtime_error from Prepare and the
     // rendering calls) rather than rendered by the CPU device. Before rendering.
     virtual void RequireDevice() {}
+    // Why the device renders the scene it last prepared on the CPU device
+    // (a GPU device whose shaders or buffers for it failed); empty when it
+    // renders it itself. Does not wait for a render.
+    virtual std::string CpuFallbackReason() const { return {}; }
 
     virtual std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) = 0;
     virtual void RenderPass(SceneManager& scene, PassRequest const& request) = 0;
