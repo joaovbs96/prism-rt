@@ -1,0 +1,51 @@
+#!/bin/sh
+# Makes the assets of a release and, with --publish, attaches them to the draft
+# GitHub release of the tag. The release workflow's publishing job and its
+# rehearsal (the dists job) both run this script, so the rehearsal exercises
+# the same asset code; only --publish (the gh calls) differs.
+#
+#   attach_release.sh --version <version> --tag <tag> --packages <dir> --wheels <dir> [--publish]
+#
+# The assets are written to a fresh folder under RUNNER_TEMP (or the system
+# temporary folder): never into the checkout, whose tracked assets/ folder is
+# not empty. GH_TOKEN and GH_REPO must be set with --publish.
+set -eu
+
+version= tag= packages= wheels= publish=
+while [ $# -gt 0 ]; do
+  case $1 in
+  --version) version=$2; shift 2 ;;
+  --tag) tag=$2; shift 2 ;;
+  --packages) packages=$2; shift 2 ;;
+  --wheels) wheels=$2; shift 2 ;;
+  --publish) publish=1; shift ;;
+  *) echo "attach_release.sh: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+for value in "$version" "$tag" "$packages" "$wheels"; do
+  [ -n "$value" ] || { echo "attach_release.sh: --version, --tag, --packages and --wheels are required" >&2; exit 2; }
+done
+
+here=$(dirname "$0")
+out=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/release-assets.XXXXXX")
+python3 -I "$here/release_assets.py" --version "$version" --packages "$packages" --wheels "$wheels" --out "$out"
+
+if [ -z "$publish" ]; then
+  echo "Rehearsal: would attach $(ls "$out" | wc -l) assets to the draft release of $tag"
+  exit 0
+fi
+
+# Retry the GitHub calls: an upload of a large asset can fail on the network.
+attempt=1
+while :; do
+  if gh release view "$tag" > /dev/null 2>&1; then
+    gh release upload "$tag" "$out"/* --clobber && break
+  else
+    gh release create "$tag" "$out"/* --draft --verify-tag --title "PrismRT ${tag#v}" --notes "" && break
+  fi
+  [ "$attempt" -lt 3 ] || { echo "::error::attaching the assets to the release of $tag failed" >&2; exit 1; }
+  echo "::warning::attaching the assets failed (attempt $attempt of 3); retrying" >&2
+  sleep $((attempt * 20))
+  attempt=$((attempt + 1))
+done
+echo "Draft release of $tag: $(ls "$out" | wc -l) assets" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

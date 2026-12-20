@@ -22,6 +22,9 @@ name: Release
 # tag: dispatch this workflow on main with the commit, and tag it once the
 # run is green.
 #
+# A publishing run attaches the checked files to the draft GitHub release
+# first; the upload to PyPI then waits for the reviewers of "pypi".
+#
 # The upload to PyPI uses trusted publishing: it must run in this file, in
 # the environment "pypi", with an OIDC token (no API token is stored), and it
 # uploads the wheels with attestations. The companions go first, since
@@ -147,7 +150,12 @@ jobs:
         if: inputs.publish-pypi || inputs.github-release
         env:
           REF: ${{ github.ref }}
+          PUBLISH_PYPI: ${{ inputs.publish-pypi }}
+          GITHUB_RELEASE: ${{ inputs.github-release }}
         run: |
+          # The draft release comes before PyPI: PyPI alone is refused.
+          [ "$PUBLISH_PYPI" != true ] || [ "$GITHUB_RELEASE" = true ] ||
+            { echo "::error::publish-pypi needs github-release: the draft release with its assets comes first"; exit 1; }
           case $REF in
           refs/tags/v*) ;;
           *) echo "::error::publishing needs a run on a vX.Y.Z tag, not $REF"; exit 1 ;;
@@ -293,74 +301,13 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/twine"
           "$RUNNER_TEMP/twine/bin/python" -m pip install --disable-pip-version-check "twine==$twine"
           "$RUNNER_TEMP/twine/bin/twine" check --strict dist/*.whl
-      # The release's assets, made as the release job makes them: the packages
-      # named by the commit's version, the wheel zips and the checksums.
-      - name: Release assets
+      # The release job's own script, without the gh calls: the assets are
+      # made the same way (the packages named by the commit's version, the
+      # wheel zips and the checksums, in a folder under RUNNER_TEMP).
+      - name: Release assets (rehearsal of the attach job)
         run: |
           version=$(python3 -I -c "import sys; sys.path.insert(0, 'tools'); from build_wheel import read_version; print(read_version())")
-          python3 -I tools/ci/release_assets.py --version "$version" --packages packages --wheels dist \
-            --out "$RUNNER_TEMP/assets"
-
-  pypi:
-    name: Publish to PyPI
-    needs: [version, dists]
-    if: >-
-      !cancelled() && needs.dists.result == 'success' &&
-      needs.version.outputs.mode != 'check' &&
-      inputs.publish-pypi && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    environment:
-      name: pypi
-      url: https://pypi.org/project/prismrt/
-    permissions:
-      contents: read # the checkout of the verification script
-      id-token: write # trusted publishing and attestations
-      actions: read # the artifacts of the run
-      attestations: read # the provenance of the wheels
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.version.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.version.outputs.run-id == ''
-        with:
-          pattern: wheels-*
-          path: dist
-          merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.version.outputs.run-id != ''
-        with:
-          pattern: wheels-*
-          path: dist
-          merge-multiple: true
-          run-id: ${{ needs.version.outputs.run-id }}
-          github-token: ${{ github.token }}
-      # The files downloaded again are the ones that were checked.
-      - name: Build provenance of the wheels
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ needs.version.outputs.sha }}
-          SOURCE_REF: ${{ needs.version.outputs.source-ref }}
-        run: sh tools/ci/verify_attestations.sh "$GITHUB_REPOSITORY" "$SHA" "$SOURCE_REF" dist
-      - name: Companions first, then prismrt
-        run: |
-          mkdir -p companions main
-          mv dist/prismrt_core-*.whl dist/prismrt_mdl-*.whl dist/prismrt_denoiser-*.whl companions/
-          mv dist/prismrt-*.whl main/
-          [ -z "$(ls dist)" ] || { echo "::error::unexpected files: $(ls dist)"; exit 1; }
-          ls -l companions main
-      - name: Upload prismrt-core, prismrt-mdl and prismrt-denoiser
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          packages-dir: companions/
-          attestations: true
-      - name: Upload prismrt
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
-        with:
-          packages-dir: main/
-          attestations: true
+          sh tools/ci/attach_release.sh --version "$version" --tag "v$version" --packages packages --wheels dist
 
   github-release:
     name: Attach to the GitHub release
@@ -416,19 +363,75 @@ jobs:
           SOURCE_REF: ${{ needs.version.outputs.source-ref }}
         run: sh tools/ci/verify_attestations.sh "$GITHUB_REPOSITORY" "$SHA" "$SOURCE_REF" packages wheels
       # The packages as built (named by the tag's version), the wheels of each
-      # platform in one zip and the checksums of every asset.
-      - name: Release assets
-        env:
-          TAG: ${{ github.ref_name }}
-        run: python3 -I tools/ci/release_assets.py --version "${TAG#v}" --packages packages --wheels wheels --out assets
+      # platform in one zip and the checksums of every asset, attached to the
+      # draft release. The same script as the rehearsal in the dists job.
       - name: Draft release with the assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+        run: sh tools/ci/attach_release.sh --version "${TAG#v}" --tag "$TAG" --packages packages --wheels wheels --publish
+
+  pypi:
+    name: Publish to PyPI
+    # After the draft release, so its assets can be looked at before the
+    # environment's required reviewers approve the upload.
+    needs: [version, dists, github-release]
+    if: >-
+      !cancelled() && needs.dists.result == 'success' &&
+      needs.github-release.result == 'success' &&
+      needs.version.outputs.mode != 'check' &&
+      inputs.publish-pypi && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: pypi
+      url: https://pypi.org/project/prismrt/
+    permissions:
+      contents: read # the checkout of the verification script
+      id-token: write # trusted publishing and attestations
+      actions: read # the artifacts of the run
+      attestations: read # the provenance of the wheels
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.version.outputs.run-id == ''
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.version.outputs.run-id != ''
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+          run-id: ${{ needs.version.outputs.run-id }}
+          github-token: ${{ github.token }}
+      # The files downloaded again are the ones that were checked.
+      - name: Build provenance of the wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.version.outputs.sha }}
+          SOURCE_REF: ${{ needs.version.outputs.source-ref }}
+        run: sh tools/ci/verify_attestations.sh "$GITHUB_REPOSITORY" "$SHA" "$SOURCE_REF" dist
+      - name: Companions first, then prismrt
         run: |
-          if gh release view "$TAG" > /dev/null 2>&1; then
-            gh release upload "$TAG" assets/* --clobber
-          else
-            gh release create "$TAG" assets/* --draft --verify-tag --title "PrismRT ${TAG#v}" --notes ""
-          fi
+          mkdir -p companions main
+          mv dist/prismrt_core-*.whl dist/prismrt_mdl-*.whl dist/prismrt_denoiser-*.whl companions/
+          mv dist/prismrt-*.whl main/
+          [ -z "$(ls dist)" ] || { echo "::error::unexpected files: $(ls dist)"; exit 1; }
+          ls -l companions main
+      - name: Upload prismrt-core, prismrt-mdl and prismrt-denoiser
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: companions/
+          attestations: true
+      - name: Upload prismrt
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: main/
+          attestations: true
