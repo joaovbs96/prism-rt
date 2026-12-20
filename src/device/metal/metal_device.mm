@@ -2662,7 +2662,8 @@ bool MetalDevice::RendersOnCpu(SceneManager& scene)
         progress::Device("cpu (Metal fallback: " + summary + ")");
         const std::string message = std::string(LogPrefix()) + error + '\n' + LogPrefix() +
             "warning: cannot render the scene on the GPU (" + summary + "); rendering it with the CPU device";
-        gpu::StrictFallback(message);
+        // Strict mode ends the process instead: no word of a CPU render.
+        gpu::StrictFallback(std::string(LogPrefix()) + "cannot render the scene on the GPU (" + summary + "): " + error);
         if (m_impl->failedShaders) gpu::ReportShaderFailure(message, gpu::ShaderFailureEffect::CpuFallback);
         else std::cerr << message << '\n';
         std::lock_guard reasonLock(m_cpuReasonMutex);

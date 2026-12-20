@@ -5,7 +5,7 @@
 #   renders again on the CPU device from its first sample, with one warning:
 #   the image equals a render with --device cpu;
 # - in strict mode (PRISM_GPU_STRICT=1) the fallback ends the process with
-#   exit code 3 and no image.
+#   exit code 3 and no image, without the CPU fallback warning.
 # Each run says once what a lost device most likely means.
 # PRISM_GPU_SIMULATE_DEVICE_LOST=<n> reports the n-th kernel wait as a lost device.
 # -DPRISMRT=<exe> -DCOMPARE=<prism_compare_images> -DSCENE=<usda> -DOUTPUT=<png>
@@ -88,4 +88,7 @@ run(auto 1 "${gpuImage}")
 unset(ENV{PRISM_GPU_STRICT})
 if(NOT result EQUAL 3 OR EXISTS "${gpuImage}" OR NOT err MATCHES "PRISM_GPU_STRICT: [^\n]*device lost")
     message(FATAL_ERROR "strict mode must end the process with exit code 3 and no image (${result}):\n${log}")
+endif()
+if(err MATCHES "rendering it with the CPU device")
+    message(FATAL_ERROR "strict mode renders nothing on the CPU, yet said it would:\n${err}")
 endif()

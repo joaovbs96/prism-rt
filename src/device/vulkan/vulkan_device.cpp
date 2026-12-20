@@ -1460,7 +1460,8 @@ bool VulkanDevice::RendersOnCpu(SceneManager& scene)
         progress::Device("cpu (Vulkan fallback: " + summary + ")");
         const std::string message = std::string(LogPrefix()) + error + '\n' + LogPrefix() +
             "warning: cannot render the scene on the GPU (" + summary + "); rendering it with the CPU device";
-        gpu::StrictFallback(message);
+        // Strict mode ends the process instead: no word of a CPU render.
+        gpu::StrictFallback(std::string(LogPrefix()) + "cannot render the scene on the GPU (" + summary + "): " + error);
         if (m_impl->failedShaders) {
             gpu::ReportShaderFailure(message, gpu::ShaderFailureEffect::CpuFallback, m_impl->logger,
                                      m_impl->progressModel);
