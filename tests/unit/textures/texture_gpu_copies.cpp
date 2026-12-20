@@ -171,14 +171,14 @@ int main()
                   "a version 2 copy was accepted");
             const fs::path copy = service->gpuImage(*resource, &error);
             prism::gpu_texture::Header header{};
-            check(!copy.empty() && prism::gpu_texture::Read(copy, &header, nullptr, &error) && header.version == 5,
+            check(!copy.empty() && prism::gpu_texture::Read(copy, &header, nullptr, &error) && header.version == 6,
                   "a version 2 copy was not written again: " + error);
         }
 
         // At GPU texture precision 16 an 8-bit UNORM copy with mip levels is
         // widened to a .u16.gpu sibling: level 0 exactly (257 * k), levels
         // filtered at 16 bits (one-texel 0/255 stripes: 0.5, which 8 bits
-        // round to 128/255). Other copies, and single-level ones, stay as
+        // dither between 127/255 and 128/255). Other copies, and single-level ones, stay as
         // they are.
         {
             prism::TextureService::RequestGpuCopies(true);

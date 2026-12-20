@@ -165,6 +165,9 @@ void ConvertLevels(gpu_texture::Header const& h, Storage storage, uint32_t first
         uint8_t const* in = raw + (h.levels[l].offset - h.levels[first].offset);
         uint8_t* dst = out + at;
         offsets->push_back(VkDeviceSize(at));
+        const size_t width = h.levels[l].width;
+        const bool dither = !same && l > 0 && (storage == Storage::Unorm8 || storage == Storage::Unorm16);
+        const float top = storage == Storage::Unorm8 ? 255.0f : 65535.0f;
         tbb::parallel_for(tbb::blocked_range<size_t>(0, texels, size_t(1) << 14),
             [&](tbb::blocked_range<size_t> const& range) {
                 float values[4];
@@ -177,6 +180,21 @@ void ConvertLevels(gpu_texture::Header const& h, Storage storage, uint32_t first
                     }
                     OIIO::convert_pixel_values(type, in + p * channels * inBytes, OIIO::TypeDesc::FLOAT, values,
                                                channels);
+                    if (dither) {
+                        // The filtered levels of k/255 float copies, rounded as BuildMipChain rounds.
+                        const float threshold = gpu_texture::DitherThreshold(uint32_t(p % width), uint32_t(p / width));
+                        for (int c = 0; c < stored; ++c) {
+                            const float v = c < channels ? std::clamp(values[c], 0.0f, 1.0f) * top : 0.0f;
+                            const float k = gpu_texture::RoundDithered(v, threshold);
+                            if (outBytes == 1) {
+                                texel[c] = uint8_t(k);
+                            } else {
+                                const uint16_t u = uint16_t(k);
+                                std::memcpy(texel + c * 2, &u, 2);
+                            }
+                        }
+                        continue;
+                    }
                     for (int c = 0; c < stored; ++c)
                         EncodeTexel(storage, c < channels ? values[c] : 0.0f, texel + c * outBytes);
                 }
