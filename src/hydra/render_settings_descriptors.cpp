@@ -598,6 +598,7 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
     // it): an empty value restores its default.
     if (key == HdRenderSettingsTokens->enableInteractive && value.IsEmpty()) {
         _SetSetting(key, VtValue(true));
+        noteChange();
         return;
     }
     if (value.IsEmpty()) {
