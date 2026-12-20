@@ -109,16 +109,27 @@ echo "OpenUSD $usd_tag -> $usd_prefix (no source patches)"
 echo "oneTBB $tbb_root, Python $found_python $python, OpenColorIO $found_ocio $ocio_root"
 
 clone() { # url tag dest
-    rm -rf "$3"
-    # core.autocrlf=false: the checkout matches the repository byte for byte.
-    git clone --quiet --depth 1 --config core.autocrlf=false --branch "$2" "$1" "$3"
+    local attempt
+    # A checkout of this tag left by an earlier attempt of the same step is kept, with its
+    # build tree, so a retried build continues instead of starting over.
+    if [ -d "$3/.git" ] && [ "$(git -C "$3" describe --tags --exact-match 2>/dev/null)" = "$2" ]; then
+        echo "reusing $3 at $2"
+        return 0
+    fi
+    for attempt in 1 2 3 4; do  # the network fails now and then: backoff 10, 20, 30 s
+        rm -rf "$3"
+        # core.autocrlf=false: the checkout matches the repository byte for byte.
+        git clone --quiet --depth 1 --config core.autocrlf=false --branch "$2" "$1" "$3" && return 0
+        [ "$attempt" = 4 ] || sleep $((attempt * 10))
+    done
+    return 1
 }
 
 # usdview is only built when its Python modules import; pyside6-uic generates
 # its forms.
 if [ "$no_python" = 0 ]; then
     if [ "$skip_pip" = 0 ]; then
-        "$python" -m pip install --disable-pip-version-check \
+        "$python" "$repo/tools/ci/retry.py" -- "$python" -m pip install --disable-pip-version-check \
             "PySide6==$(dep python packages PySide6)" "PyOpenGL==$(dep python packages PyOpenGL)"
     fi
     "$python" -c "import PySide6, OpenGL; print('PySide6', PySide6.__version__, 'PyOpenGL', OpenGL.__version__)"
@@ -220,6 +231,12 @@ cmake -S "$usd_src" -B "$usd_src/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DPXR_BUILD_DOCUMENTATION=OFF -DPXR_BUILD_HTML_DOCUMENTATION=OFF \
     -DPXR_BUILD_IMAGING=ON -DPXR_BUILD_USD_IMAGING=ON -DPXR_ENABLE_MATERIALX_SUPPORT=ON \
     "${usd_options[@]}"
+# usdzip includes usdUtilsValidators' validatorTokens.h, copied into the build tree by that
+# project, without depending on it: build the owner first so the order does not depend on
+# the scheduler.
+if [ -d "$usd_src/build/pxr/usdValidation/usdUtilsValidators" ]; then
+    cmake --build "$usd_src/build" --target usdUtilsValidators "${parallel[@]}"
+fi
 cmake --build "$usd_src/build" --target install "${parallel[@]}"
 
 [ ! -d "$usd_prefix/include/tbb" ] || fail "the OpenUSD install has legacy TBB headers: built against the wrong TBB"

@@ -53,8 +53,12 @@ export CXXFLAGS="-ffile-prefix-map=$work=src -ffile-prefix-map=$root=deps${CXXFL
 build() {
     local name=$1 url=$2 tag=$3 prefix=$4 src="$work/src/$1"
     shift 4
-    rm -rf "$src"
-    git clone --quiet --depth 1 --config core.autocrlf=false --branch "$tag" "$url" "$src"
+    for attempt in 1 2 3 4; do  # the network fails now and then: backoff 10, 20, 30 s
+        rm -rf "$src"
+        git clone --quiet --depth 1 --config core.autocrlf=false --branch "$tag" "$url" "$src" && break
+        [ "$attempt" -lt 4 ] || { echo "error: git clone of $url failed" >&2; exit 1; }
+        sleep $((attempt * 10))
+    done
     echo "== $name $tag -> $prefix"
     cmake -S "$src" -B "$src/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
         "-DCMAKE_INSTALL_PREFIX=$prefix" -DCMAKE_INSTALL_LIBDIR=lib "$@" > "$work/$name.configure.log" 2>&1 ||

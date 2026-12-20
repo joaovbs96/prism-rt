@@ -44,8 +44,17 @@ mkdir -p "$src"
 
 run() { echo "== $1"; shift; "$@"; }
 clone() {  # clone <url> <tag> <dest>: core.autocrlf=false, the repository byte for byte
-    rm -rf "$3"
-    run "clone $1 $2" git clone --quiet --depth 1 --config core.autocrlf=false --branch "$2" "$1" "$3"
+    local attempt
+    for attempt in 1 2 3 4; do  # the network fails now and then: backoff 10, 20, 30 s
+        if [ -d "$3/.git" ] && [ "$(git -C "$3" describe --tags --exact-match 2>/dev/null)" = "$2" ]; then
+            echo "reusing $3 at $2"
+            return 0
+        fi
+        rm -rf "$3"
+        run "clone $1 $2" git clone --quiet --depth 1 --config core.autocrlf=false --branch "$2" "$1" "$3" && return 0
+        (( attempt == 4 )) || sleep $((attempt * 10))
+    done
+    return 1
 }
 common=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
 
@@ -54,7 +63,7 @@ if (( ! skip_pip )); then
     mapfile -t requirements < <("$python" -c "import json; d = json.load(open('$repo/tools/deps.json'))
 packages = d['python']['packages']
 for name in sorted(packages): print(f'{name}=={packages[name]}')")
-    (( ${#requirements[@]} == 0 )) || run "pip modules for usdview" "$python" -m pip install --disable-pip-version-check "${requirements[@]}"
+    (( ${#requirements[@]} == 0 )) || run "pip modules for usdview" "$python" "$repo/tools/ci/retry.py" -- "$python" -m pip install --disable-pip-version-check "${requirements[@]}"
 fi
 run "check the usdview Python modules" "$python" -c "import PySide6, OpenGL; print('PySide6', PySide6.__version__, 'PyOpenGL', OpenGL.__version__)"
 
@@ -92,6 +101,12 @@ run "configure OpenUSD" cmake -S "$src/openusd" -B "$src/openusd/build" "${commo
     -DPXR_BUILD_GPU_SUPPORT=ON -DPXR_ENABLE_PYTHON_SUPPORT=ON \
     -DPXR_ENABLE_MATERIALX_SUPPORT=ON -DPXR_BUILD_USD_TOOLS=ON \
     -DPXR_BUILD_OPENCOLORIO_PLUGIN=ON -DOCIO_LOCATION="$ocio"
+# usdzip includes usdUtilsValidators' validatorTokens.h, copied into the build tree by that
+# project, without depending on it: build the owner first so the order does not depend on
+# the scheduler.
+if [ -d "$src/openusd/build/pxr/usdValidation/usdUtilsValidators" ]; then
+    run "build usdUtilsValidators" cmake --build "$src/openusd/build" --target usdUtilsValidators -j"$jobs"
+fi
 run "build OpenUSD" cmake --build "$src/openusd/build" --target install -j"$jobs"
 
 # usd_hdx links the OpenColorIO of --ocio (not a copy in the install), and no legacy TBB headers.

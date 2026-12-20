@@ -18,6 +18,9 @@ inputs:
   push-cache:
     description: "'true' writes the layers to the cache repository, otherwise it is only read"
     default: "false"
+  retry-once:
+    description: "'true' runs a failed build once more (for the dependency stages: the layers that finished are cached); the retry is noted in the step summary"
+    default: "false"
   token:
     description: A token that can read (and, to push, write) the cache repository's packages
     required: true
@@ -79,14 +82,23 @@ runs:
         OUT: ${{ inputs.out }}
         REPO: ${{ inputs.cache-repo }}
         PUSH: ${{ inputs.push-cache }}
+        RETRY: ${{ inputs.retry-once }}
       run: |
         podman --version
         cache=(--cache-from "$REPO")
         [ "$PUSH" != true ] || cache+=(--cache-to "$REPO")
         # JOBS is a build argument of every stage: the same value on every
         # runner keeps the cached layers valid.
-        # shellcheck disable=SC2086
-        tools/build_wheels_manylinux.sh --engine podman --jobs 4 "${cache[@]}" $ARGS \
-          --pbrt-source scene-plugins/usd-pbrt --mitsuba-source scene-plugins/usd-mitsuba \
-          --core-source scene-plugins/usd-pbrt/external/core "$OUT"
+        build() {
+          # shellcheck disable=SC2086
+          tools/build_wheels_manylinux.sh --engine podman --jobs 4 "${cache[@]}" $ARGS \
+            --pbrt-source scene-plugins/usd-pbrt --mitsuba-source scene-plugins/usd-mitsuba \
+            --core-source scene-plugins/usd-pbrt/external/core "$OUT"
+        }
+        if ! build; then
+          [ "$RETRY" = true ] || exit 1
+          echo "::warning::the dependency build failed; running it once more"
+          echo "- **manylinux dependencies ($ARGS)**: the first attempt failed; retried once" >> "$GITHUB_STEP_SUMMARY"
+          build
+        fi
         df -h /

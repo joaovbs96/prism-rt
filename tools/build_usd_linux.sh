@@ -67,9 +67,13 @@ usdview=OFF
 [ $gpu = ON ] && [ $with_python = ON ] && usdview=ON
 
 src="$work/openusd-$usd_version"
-rm -rf "${src:?}"
-git clone --quiet --depth 1 --config core.autocrlf=false --branch "$usd_tag" \
-    "${OPENUSD_SOURCE:-https://github.com/PixarAnimationStudios/OpenUSD}" "$src"
+for attempt in 1 2 3 4; do  # the network fails now and then: backoff 10, 20, 30 s
+    rm -rf "${src:?}"
+    git clone --quiet --depth 1 --config core.autocrlf=false --branch "$usd_tag" \
+        "${OPENUSD_SOURCE:-https://github.com/PixarAnimationStudios/OpenUSD}" "$src" && break
+    [ "$attempt" -lt 4 ] || { echo "error: git clone of OpenUSD failed" >&2; exit 1; }
+    sleep $((attempt * 10))
+done
 
 start=$(date +%s)
 # The work tree's and the prefixes' paths in the binaries (__FILE__, debug information) as "src"
@@ -87,6 +91,13 @@ cmake -S "$src" -B "$src/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLI
     "-DPXR_BUILD_GPU_SUPPORT=$gpu" -DPXR_ENABLE_GL_SUPPORT=$gpu -DPXR_ENABLE_MATERIALX_SUPPORT=ON \
     -DPXR_BUILD_USD_TOOLS=ON "-DPXR_BUILD_OPENCOLORIO_PLUGIN=$gpu" "-DOCIO_LOCATION=$images" \
     > "$work/openusd.configure.log" 2>&1 || { tail -40 "$work/openusd.configure.log"; exit 1; }
+# usdzip includes usdUtilsValidators' validatorTokens.h, copied into the build tree by that
+# project, without depending on it: build the owner first so the order does not depend on
+# the scheduler.
+if [ -d "$src/build/pxr/usdValidation/usdUtilsValidators" ]; then
+    cmake --build "$src/build" --target usdUtilsValidators -j "$jobs" > "$work/openusd.validators.log" 2>&1 ||
+        { grep -E 'error:|FAILED' "$work/openusd.validators.log" | head -20; exit 1; }
+fi
 cmake --build "$src/build" --target install -j "$jobs" > "$work/openusd.build.log" 2>&1 ||
     { grep -E 'error:|FAILED' "$work/openusd.build.log" | head -20; exit 1; }
 [ $usdview = OFF ] || cp "$src/pxr/usdImaging/bin/usdview/usdview.py" "$prefix/lib/python/usdview.py"

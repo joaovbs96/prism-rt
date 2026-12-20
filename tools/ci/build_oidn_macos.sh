@@ -72,7 +72,7 @@ prefix="$(cd "$prefix" && pwd)"
 fetch() {  # fetch URL FILE SHA256
     if [ ! -f "$2" ]; then
         echo "Downloading $1"
-        curl -fL --retry 3 -o "$2.part" "$1"
+        curl -fL --retry 5 -o "$2.part" "$1"
         mv "$2.part" "$2"
     fi
     local hash

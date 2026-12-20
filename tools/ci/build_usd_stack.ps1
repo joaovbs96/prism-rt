@@ -69,10 +69,22 @@ function Run([string] $what, [scriptblock] $block) {
     Write-Host "::endgroup::"
 }
 function Clone([string] $url, [string] $tag, [string] $dest) {
+    # A checkout of this tag left by an earlier attempt of the same step is kept,
+    # with its build tree, so a retried build continues instead of starting over.
+    if ((Test-Path -LiteralPath (Join-Path $dest ".git")) -and ((git -C $dest describe --tags --exact-match 2>$null) -eq $tag)) {
+        Write-Host "reusing $dest at $tag"
+        return
+    }
     if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
     # core.autocrlf=false: the checkout matches the repository byte for byte, so
     # sources match upstream on any Git configuration.
-    Run "clone $url $tag" { git clone --quiet --depth 1 --config core.autocrlf=false --branch $tag $url $dest }
+    Run "clone $url $tag" {
+        Invoke-PrismRetry "git clone of $url" {
+            if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+            git clone --quiet --depth 1 --config core.autocrlf=false --branch $tag $url $dest
+            if ($LASTEXITCODE) { throw "git clone exited with $LASTEXITCODE" }
+        }
+    }
 }
 function Fwd([string] $path) { return $path.Replace('\', '/') }
 
@@ -144,7 +156,10 @@ $usdview = -not ($NoGpu -or $NoPython)
 if ($usdview -and -not $SkipPipInstall) {
     $requirements = Get-PrismPipRequirements
     Run "pip modules for the usdview build" {
-        python -m pip install --disable-pip-version-check @requirements
+        Invoke-PrismRetry "pip install" {
+            python -m pip install --disable-pip-version-check @requirements
+            if ($LASTEXITCODE) { throw "pip install exited with $LASTEXITCODE" }
+        }
     }
 }
 if ($usdview) {
@@ -200,6 +215,15 @@ Run "configure OpenUSD" {
         "-DPXR_BUILD_GPU_SUPPORT=$gpu" "-DPXR_ENABLE_GL_SUPPORT=$gpu" `
         -DPXR_ENABLE_MATERIALX_SUPPORT=ON "-DPXR_BUILD_USD_TOOLS=$gpu" "-DPXR_BUILD_EXEC=$gpu" `
         "-DPXR_BUILD_OPENCOLORIO_PLUGIN=$gpu" "-DOCIO_LOCATION=$(Fwd $OcioRoot)"
+}
+# usdzip includes usdUtilsValidators' validatorTokens.h, which that project copies
+# into the build tree, but the usdzip project does not depend on it. MSBuild
+# (--parallel) can compile usdzip before the copy and stop with C1083. Building
+# the project that owns the header first fixes the order; OpenUSD is unchanged.
+if (Test-Path -LiteralPath (Join-Path $usdSrc "build\pxr\usdValidation\usdUtilsValidators\usdUtilsValidators.vcxproj")) {
+    Run "build usdUtilsValidators (owner of generated headers other projects include)" {
+        cmake --build "$usdSrc\build" --target usdUtilsValidators --config $Configuration @parallel
+    }
 }
 Run "build OpenUSD" { cmake --build "$usdSrc\build" --target install --config $Configuration @parallel }
 

@@ -51,11 +51,7 @@ function Run([string] $what, [scriptblock] $block) {
     Write-Host "::endgroup::"
 }
 function Get-File([string] $url, [string] $file) {
-    if ($PSVersionTable.PSVersion.Major -ge 7) {
-        Invoke-WebRequest -Uri $url -OutFile $file -MaximumRetryCount 3 -RetryIntervalSec 5
-    } else {
-        Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing # Windows PowerShell
-    }
+    Save-PrismDownload $url $file
 }
 function Fwd([string] $path) { return $path.Replace('\', '/') }
 if ($Jobs -le 0) { $Jobs = [Environment]::ProcessorCount }
@@ -78,7 +74,11 @@ if (-not (Test-Path -LiteralPath (Join-Path $src "CMakeLists.txt"))) {
     $env:GIT_LFS_SKIP_SMUDGE = "1"
     # core.autocrlf=false: the checkout matches the repository byte for byte.
     Run "clone MDL SDK $MdlTag" {
-        git clone --quiet --depth 1 --config core.autocrlf=false --branch $MdlTag https://github.com/NVIDIA/MDL-SDK.git $src
+        Invoke-PrismRetry "git clone of the MDL SDK" {
+            if (Test-Path -LiteralPath $src) { Remove-Item -LiteralPath $src -Recurse -Force }
+            git clone --quiet --depth 1 --config core.autocrlf=false --branch $MdlTag https://github.com/NVIDIA/MDL-SDK.git $src
+            if ($LASTEXITCODE) { throw "git clone exited with $LASTEXITCODE" }
+        }
     }
 }
 

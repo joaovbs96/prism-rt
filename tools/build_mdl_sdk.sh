@@ -89,7 +89,7 @@ clang_series=${clang_version%.*}
 archive="$work/downloads/$boost_release-cmake.tar.xz"
 if [ ! -f "$archive" ]; then
     mkdir -p "$work/downloads"
-    curl -fsSL --retry 2 -o "$archive.part" \
+    curl -fsSL --retry 5 -o "$archive.part" \
         "https://github.com/boostorg/boost/releases/download/$boost_release/$boost_release-cmake.tar.xz"
     mv "$archive.part" "$archive"
 fi
@@ -116,8 +116,12 @@ cmake --install "$work/build/boost" > "$work/boost.install.log" 2>&1
 # The SDK at its tag.
 src="$work/src/MDL-SDK-$version"
 if [ ! -f "$src/CMakeLists.txt" ]; then
-    rm -rf "${src:?}"
-    GIT_LFS_SKIP_SMUDGE=1 git clone --quiet --depth 1 --branch "$tag" https://github.com/NVIDIA/MDL-SDK "$src"
+    for attempt in 1 2 3 4; do  # the network fails now and then: backoff 10, 20, 30 s
+        rm -rf "${src:?}"
+        GIT_LFS_SKIP_SMUDGE=1 git clone --quiet --depth 1 --branch "$tag" https://github.com/NVIDIA/MDL-SDK "$src" && break
+        [ "$attempt" -lt 4 ] || { echo "error: git clone of the MDL SDK failed" >&2; exit 1; }
+        sleep $((attempt * 10))
+    done
 fi
 [ -z "$(git -C "$src" status --porcelain)" ] || { echo "error: $src has local changes" >&2; exit 1; }
 echo "== MDL SDK $version ($(git -C "$src" rev-parse --short HEAD))"

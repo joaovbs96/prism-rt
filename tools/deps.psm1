@@ -159,4 +159,39 @@ function Set-PrismParallelCompile {
     $env:_CL_ = if ($Jobs -gt 0) { "/MP$Jobs" } else { "/MP" }
 }
 
-Export-ModuleMember -Function Get-PrismDeps, Get-PrismImageDepVersion, Get-PrismPythonExe, Get-PrismPythonInfo, Get-PrismPipRequirements, Get-PrismFilesHash, Get-PrismCacheKey, Set-PrismBuildPathTrim, Set-PrismParallelCompile
+# Runs a script block again when it throws, with exponential backoff (5, 10,
+# 20 s ...): for downloads and clones, which fail on the network now and then.
+# A native command's block must throw on a non-zero $LASTEXITCODE.
+function Invoke-PrismRetry {
+    param(
+        [Parameter(Mandatory)] [string] $What,
+        [Parameter(Mandatory)] [scriptblock] $Script,
+        [int] $Attempts = 4,
+        [int] $DelaySeconds = 5,
+        # A retry is also noted in the step summary (a dependency build that
+        # passed on its second try must show in the run).
+        [string] $SummaryTitle = ""
+    )
+    for ($attempt = 1; ; $attempt++) {
+        try { & $Script; return } catch {
+            if ($attempt -ge $Attempts) { throw }
+            $wait = $DelaySeconds * [math]::Pow(2, $attempt - 1)
+            Write-Host "::warning::$What failed (attempt $attempt of $Attempts): $($_.Exception.Message); retrying in $wait s"
+            if ($SummaryTitle -and $env:GITHUB_STEP_SUMMARY) {
+                Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- **${SummaryTitle}**: attempt $attempt of $Attempts failed; retried"
+            }
+            Start-Sleep -Seconds $wait
+        }
+    }
+}
+
+# Downloads a file with retries. -UseBasicParsing is the only option that
+# Windows PowerShell 5.1 and PowerShell 7 share.
+function Save-PrismDownload {
+    param([Parameter(Mandatory)] [string] $Uri, [Parameter(Mandatory)] [string] $OutFile)
+    # Progress output makes Windows PowerShell 5.1 download many times slower.
+    $ProgressPreference = "SilentlyContinue"
+    Invoke-PrismRetry "download of $Uri" { Invoke-WebRequest -Uri $Uri -OutFile $OutFile -UseBasicParsing }
+}
+
+Export-ModuleMember -Function Invoke-PrismRetry, Save-PrismDownload, Get-PrismDeps, Get-PrismImageDepVersion, Get-PrismPythonExe, Get-PrismPythonInfo, Get-PrismPipRequirements, Get-PrismFilesHash, Get-PrismCacheKey, Set-PrismBuildPathTrim, Set-PrismParallelCompile

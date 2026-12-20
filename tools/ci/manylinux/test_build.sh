@@ -29,7 +29,8 @@ python=$(echo /deps/usdview/python-*/bin/python3)
 pytest=$("$python" -I -c "import json, sys; print(json.load(open(sys.argv[1]))['python']['packages']['pytest'])" \
     "$source/tools/deps.json") || exit 1
 wheels=$(mktemp -d)
-{ /opt/python/cp312-cp312/bin/python3 -m pip download --no-cache-dir --disable-pip-version-check --only-binary :all: \
+{ /opt/python/cp312-cp312/bin/python3 "$source/tools/ci/retry.py" -- \
+      /opt/python/cp312-cp312/bin/python3 -m pip download --no-cache-dir --disable-pip-version-check --only-binary :all: \
       --dest "$wheels" "pytest==$pytest" &&
   "$python" -m pip install --no-cache-dir --disable-pip-version-check --root-user-action=ignore --no-index \
       --find-links "$wheels" "pytest==$pytest"; } > "$logs/pytest_install.log" 2>&1 ||
