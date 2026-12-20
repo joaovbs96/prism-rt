@@ -26,12 +26,19 @@
 // previous one, and that build is shown), when a rotation rebuilds the dome's importance tables, or
 // when edits convert the whole scene instead of updating a bank: any spare bank cancelled by the
 // next edit, or more than one full conversion per ten edits (a bank still held by the previous
-// image past the delegate's bounded wait).
+// image past the delegate's bounded wait). On a GPU device (--setting prism:device:type vulkan) it
+// also fails when the edits' preparations rebuild the device's scene: a top level built, the
+// geometry or any scene buffer other than the lights and domes uploaded, or (a rotation) the
+// dome's importance tables, beyond what the whole-scene conversions allowed above may cost;
+// --expect-device fails when no GPU device prepared the edited scenes. --output FILE writes the
+// last edit's converged colour buffer (raw render-buffer bytes) for exact comparisons.
 #include "core/load_profile.h"
 
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/vt/dictionary.h>
+#include <pxr/imaging/hd/renderBuffer.h>
 #include <pxr/imaging/hd/tokens.h>
+#include <pxr/imaging/hd/types.h>
 #include <pxr/usd/sdf/types.h>
 #include <pxr/usd/usd/editContext.h>
 #include <pxr/usd/usd/primRange.h>
@@ -88,6 +95,8 @@ std::string Text(VtDictionary const& stats, const char* name)
 struct Options {
     bool early = false; // the next edit starts at the first full-resolution pass, not at convergence
     bool check = false;
+    bool devicePreparations = false; // --expect-device: --check also fails when no GPU device prepared the scene
+    std::string output;              // --output: the dome burst's converged colour buffer, raw
 };
 
 struct Timing {
@@ -226,6 +235,9 @@ VtValue ParseSetting(std::string const& text)
 int DomeBurst(UsdImagingGLEngine& engine, UsdStageRefPtr const& stage, int count, int intervalMs,
               std::string const& kind, Options const& options)
 {
+    // The results reach a redirected stdout even if the process ends without
+    // flushing it (a device's teardown).
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
     UsdLuxDomeLight dome;
     for (UsdPrim prim : stage->Traverse())
         if (prim.IsA<UsdLuxDomeLight>()) {
@@ -286,6 +298,21 @@ int DomeBurst(UsdImagingGLEngine& engine, UsdStageRefPtr const& stage, int count
         }
     }
     const VtDictionary after = engine.GetRenderStats();
+    if (!options.output.empty()) {
+        // The last edit's converged colour, as the render buffer holds it.
+        Render(engine, stage, Clock::now(), options);
+        HdRenderBuffer* buffer = engine.GetAovRenderBuffer(HdAovTokens->color);
+        if (!buffer) throw std::runtime_error("no colour buffer to write");
+        const size_t bytes = size_t(buffer->GetWidth()) * buffer->GetHeight() * HdDataSizeOfFormat(buffer->GetFormat());
+        const void* pixels = buffer->Map();
+        FILE* file = std::fopen(options.output.c_str(), "wb");
+        const bool written = file && pixels && std::fwrite(pixels, 1, bytes, file) == bytes;
+        if (file) std::fclose(file);
+        buffer->Unmap();
+        if (!written) throw std::runtime_error("cannot write " + options.output);
+        std::printf("DOMEBURST wrote %s (%u x %u, %zu bytes)\n", options.output.c_str(), buffer->GetWidth(),
+                    buffer->GetHeight(), bytes);
+    }
     std::vector<double> latencies;
     int skipped = 0;
     for (size_t i = 0; i < edits.size(); ++i) {
@@ -326,6 +353,31 @@ int DomeBurst(UsdImagingGLEngine& engine, UsdStageRefPtr const& stage, int count
                      "discarded)\n", fullBuilds, sparesDropped);
         return 1;
     }
+    // A GPU device's preparations of the edited scenes: lighting edits upload only the lights and the
+    // domes (and, for a rotation, not the dome's importance tables), keep the geometry, the other
+    // scene buffers and the top level. A whole-scene conversion (above, at most one per ten edits)
+    // may rebuild them once.
+    auto delta = [&](const char* key) { return Stat(after, key) - Stat(before, key); };
+    const double preparations = delta("prismScenePreparations");
+    const double topLevels = delta("prismTopLevelBuilt"), geometry = delta("prismGeometryUploads");
+    const double sceneBuffers = delta("prismSceneBufferUploads"), tables = delta("prismEnvironmentTableUploads");
+    std::printf("DOMEBURST device_preparations=%g top_level_built=%g top_level_kept=%g geometry_uploads=%g "
+                "scene_buffer_uploads=%g lighting_uploads=%g table_uploads=%g buffers_kept=%g\n",
+                preparations, topLevels, delta("prismTopLevelKept"), geometry, sceneBuffers,
+                delta("prismLightingBufferUploads"), tables, delta("prismSceneBuffersKept"));
+    if (options.check && options.devicePreparations && preparations == 0) {
+        std::fprintf(stderr, "check failed: no GPU device prepared the edited scenes\n");
+        return 1;
+    }
+    // Each conversion may upload every scene buffer and the three tables once.
+    const bool rebuilt = topLevels > fullBuilds || geometry > fullBuilds || (sceneBuffers > 0 && fullBuilds == 0) ||
+        (kind == "rotation" && tables > 3 * fullBuilds);
+    if (options.check && preparations > 0 && rebuilt) {
+        std::fprintf(stderr, "check failed: lighting edits rebuilt the device's scene: %g top levels, %g "
+                     "geometry uploads, %g scene buffers, %g environment tables (%g whole-scene conversions)\n",
+                     topLevels, geometry, sceneBuffers, tables, fullBuilds);
+        return 1;
+    }
     return 0;
 }
 
@@ -363,6 +415,8 @@ int main(int argc, char** argv)
             else if (option == "--subdiv") subdiv = true;
             else if (option == "--early") options.early = true;
             else if (option == "--check") options.check = true;
+            else if (option == "--expect-device") options.devicePreparations = true;
+            else if (option == "--output") options.output = next();
             else if (option == "--first") first = next();
             else if (option == "--first-only") firstOnly = true;
             else if (option == "--dome-burst") domeBurst = std::stoi(next());

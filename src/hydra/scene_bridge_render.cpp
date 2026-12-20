@@ -802,6 +802,16 @@ VtDictionary SceneBridge::GetStats() const
         const prism::device::AccelerationStats acceleration = renderDevice->Acceleration();
         result["prismStructuresKept"] = VtValue(static_cast<int64_t>(acceleration.structuresKept));
         result["prismStructuresBuilt"] = VtValue(static_cast<int64_t>(acceleration.structuresBuilt));
+        // The top level and the scene buffers over the same builds: an edit
+        // of lights only keeps the top level and uploads only lighting.
+        result["prismTopLevelBuilt"] = VtValue(static_cast<int64_t>(acceleration.topLevelBuilt));
+        result["prismTopLevelKept"] = VtValue(static_cast<int64_t>(acceleration.topLevelKept));
+        result["prismScenePreparations"] = VtValue(static_cast<int64_t>(acceleration.scenePreparations));
+        result["prismGeometryUploads"] = VtValue(static_cast<int64_t>(acceleration.geometryUploads));
+        result["prismSceneBufferUploads"] = VtValue(static_cast<int64_t>(acceleration.bufferUploads));
+        result["prismLightingBufferUploads"] = VtValue(static_cast<int64_t>(acceleration.lightingUploads));
+        result["prismEnvironmentTableUploads"] = VtValue(static_cast<int64_t>(acceleration.environmentTableUploads));
+        result["prismSceneBuffersKept"] = VtValue(static_cast<int64_t>(acceleration.buffersKept));
     }
     // The device's material plan (src/material/program/planner.h): zero until a GPU device plans.
     {

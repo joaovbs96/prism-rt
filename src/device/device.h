@@ -327,6 +327,20 @@ struct TextureStreamingStats {
 struct AccelerationStats {
     uint64_t structuresKept = 0;
     uint64_t structuresBuilt = 0;
+    // The top level built and kept (its instances unchanged: an edit of
+    // lights only), the scene preparations and those that uploaded the
+    // geometry, and the scene buffers uploaded (other than lighting),
+    // uploaded for lighting (lights, domes and their tables), the
+    // environment tables among those, and the buffers kept. Zero on devices
+    // that do not count them.
+    uint64_t topLevelBuilt = 0;
+    uint64_t topLevelKept = 0;
+    uint64_t scenePreparations = 0;
+    uint64_t geometryUploads = 0;
+    uint64_t bufferUploads = 0;
+    uint64_t lightingUploads = 0;
+    uint64_t environmentTableUploads = 0;
+    uint64_t buffersKept = 0;
 };
 
 class PRISM_INTERNAL_API RenderDevice {

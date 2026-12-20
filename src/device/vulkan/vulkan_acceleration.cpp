@@ -98,7 +98,7 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
     }
     keptStructures = keepBottomLevel ? uint32_t(bottomLevel.size()) : 0u;
     builtStructures = 0;
-    destroyStructure(topLevel);
+    keptTopLevel = false;
     const VkDeviceSize scratchAlignment =
         std::max<VkDeviceSize>(accelerationProperties.minAccelerationStructureScratchOffsetAlignment, 256);
     auto alignUp = [](VkDeviceSize v, VkDeviceSize a) { return (v + a - 1) / a * a; };
@@ -350,6 +350,22 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
             ? partLevel[entry.part].address
             : bottomLevel[structureOfPrototype[d.instances[entry.record].info.x]].address;
     }
+    // The same instances over the same structures (an edit of lights only)
+    // keep the top level: it would be built the same.
+    if (keepBottomLevel && keepParts && !motionMode && builds.empty() && topLevelMirrored && topLevel.handle &&
+        instances.size() == topLevelInstances.size() &&
+        (instances.empty() ||
+         std::memcmp(instances.data(), topLevelInstances.data(),
+                     instances.size() * sizeof(VkAccelerationStructureInstanceKHR)) == 0)) {
+        destroyBuffer(boxBuffer);
+        destroyBuffer(partIndexBuffer);
+        keptTopLevel = true;
+        ++totalTopLevelKept;
+        return true;
+    }
+    destroyStructure(topLevel);
+    topLevelMirrored = false;
+    topLevelInstances.clear();
     if (!createBuffer(instances.size() * sizeof(VkAccelerationStructureInstanceKHR),
                       VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, &instanceBuffer))
         return failed("cannot allocate the acceleration structure's instances");
@@ -427,6 +443,13 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
         VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
     addressInfo.accelerationStructure = topLevel.handle;
     topLevel.address = getStructureAddress(device, &addressInfo);
+    ++totalTopLevelBuilt;
+    // A blurring render updates its top level per pass: only a static one
+    // can be kept by the next build.
+    if (!motionMode) {
+        topLevelInstances = std::move(instances);
+        topLevelMirrored = true;
+    }
     return ok;
 }
 
@@ -488,6 +511,8 @@ bool VulkanDevice::Impl::setInstant(SceneManager& scene, std::shared_ptr<const p
         // Motion blur off: the static scene again (its light data, the
         // deformed prototypes' geometry, structures without updates).
         if (!motion.bound) return true;
+        // The instants wrote the buffers: the next scene build uploads them.
+        buffersMirrored = false;
         std::vector<std::pair<int, VkBufferCopy>> copies;
         std::vector<uint8_t> staged;
         for (uint32_t p : motion.overlay->deformingPrototypes) {
@@ -540,6 +565,9 @@ bool VulkanDevice::Impl::setInstant(SceneManager& scene, std::shared_ptr<const p
             std::cerr << std::format("PrismRT Vulkan: motion blur overlay in {:.3f} s ({} deforming prototypes)\n",
                                      SecondsSince(start), motion.overlay->deformingPrototypes.size());
     }
+    // The overlay's slots and instants write the buffers and the top level.
+    buffersMirrored = false;
+    topLevelMirrored = false;
     if (!motion.bound) {
         gpu::GpuMotion const& o = *motion.overlay;
         planInstanceSplit(d, true);
