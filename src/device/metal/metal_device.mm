@@ -2638,14 +2638,14 @@ bool MetalDevice::Impl::dispatch(GpuFrame const& frame, uint32_t threads, double
             if (error) *error = "Metal command buffer failed: " + commandError(commands);
             return false;
         }
-        // Test hook: PRISM_GPU_SIMULATE_DEVICE_LOST=1 reports the first
-        // kernel command buffer as a lost device (after it completed, so no
-        // work is left running when the process ends).
-        static std::atomic<bool> simulateLost = [] {
+        // Test hook: PRISM_GPU_SIMULATE_DEVICE_LOST=<n> reports the n-th
+        // kernel command buffer (1 the first) as a lost device (after it
+        // completed, so no work is left running when the process ends).
+        static std::atomic<int> simulateLost = [] {
             const char* value = std::getenv("PRISM_GPU_SIMULATE_DEVICE_LOST");
-            return value && std::string_view(value) == "1";
+            return value && *value ? std::max(0, std::atoi(value)) : 0;
         }();
-        if (simulateLost.exchange(false)) {
+        if (simulateLost.load() > 0 && simulateLost.fetch_sub(1) == 1) {
             markLost("simulated: PRISM_GPU_SIMULATE_DEVICE_LOST");
             if (error) *error = "Metal command buffer failed: device lost (simulated: PRISM_GPU_SIMULATE_DEVICE_LOST)";
             return false;
@@ -2785,39 +2785,60 @@ bool MetalDevice::RendersOnCpu(SceneManager& scene)
     return true;
 }
 
+bool MetalDevice::LostDuringWork(SceneManager& scene, bool lostBefore)
+{
+    if (lostBefore || m_required || !m_impl->lost.load()) return false;
+    return RendersOnCpu(scene);
+}
+
+// A device lost during the GPU's work (metal::LosesDevice): its results are
+// discarded and, with the automatic placement, the work is done again from
+// its start with the CPU device, which renders every later scene too. An
+// image then equals the CPU device's render of the same request.
+
 std::vector<float> MetalDevice::RenderImage(SceneManager& scene, ImageRequest const& request)
 {
     if (RendersOnCpu(scene)) return m_cpu->RenderImage(scene, request);
+    const bool lostBefore = m_impl->lost.load();
     try {
         return GpuRenderDevice::RenderImage(scene, request);
-    } catch (std::exception const&) {
-        // The device was lost during the render: without a request for the
-        // Metal device the frame is rendered again on the CPU, from its first
-        // sample (RendersOnCpu warns once).
-        if (m_required || !m_impl->lost.load()) throw;
+    } catch (...) {
+        if (!LostDuringWork(scene, lostBefore)) throw;
     }
-    RendersOnCpu(scene);
     return m_cpu->RenderImage(scene, request);
 }
 
 void MetalDevice::RenderPass(SceneManager& scene, PassRequest const& request)
 {
+    m_restartAccumulation.store(false);
     const bool traces = request.traceColor || (request.tracePrimary && request.resolvePrimary);
     if (traces && RendersOnCpu(scene)) return m_cpu->RenderPass(scene, request);
-    GpuRenderDevice::RenderPass(scene, request);
+    const bool lostBefore = m_impl->lost.load();
+    try {
+        GpuRenderDevice::RenderPass(scene, request);
+    } catch (...) {
+        if (!LostDuringWork(scene, lostBefore)) throw;
+        m_restartAccumulation.store(true);
+        return;
+    }
+    // A failed pass returns early with part of its output: the frontend
+    // starts the accumulation again (TakeAccumulationRestart), on the CPU.
+    if (traces && LostDuringWork(scene, lostBefore)) m_restartAccumulation.store(true);
 }
 
 bool MetalDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)
 {
     if (RendersOnCpu(scene)) return m_cpu->RenderPreview(scene, request);
+    const bool lostBefore = m_impl->lost.load();
+    bool rendered = false;
     try {
-        return GpuRenderDevice::RenderPreview(scene, request);
-    } catch (std::exception const&) {
-        // As RenderImage: a lost device previews on the CPU.
-        if (m_required || !m_impl->lost.load()) throw;
+        rendered = GpuRenderDevice::RenderPreview(scene, request);
+    } catch (...) {
+        if (!LostDuringWork(scene, lostBefore)) throw;
+        return m_cpu->RenderPreview(scene, request);
     }
-    RendersOnCpu(scene);
-    return m_cpu->RenderPreview(scene, request);
+    if (LostDuringWork(scene, lostBefore)) return m_cpu->RenderPreview(scene, request);
+    return rendered;
 }
 
 void MetalDevice::Prepare(SceneManager& scene)
