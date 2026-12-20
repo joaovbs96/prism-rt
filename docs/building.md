@@ -164,6 +164,13 @@ CMake uses the first Python 3.12 it finds, and needs its development files (head
 | `PRISM_ENABLE_OIDN`, `PRISM_ENABLE_VK_OIDN`, `PRISM_ENABLE_KTX` | Optional libraries, on when found |
 | `PRISM_CPU_AVX2` | Windows (MSVC) only: compile PrismRT for AVX2 (`/arch:AVX2`). Off by default. Other compilers ignore it |
 | `PRISM_STRICT_DEPENDENCY_VERSIONS` | Fail if a version differs from `tools/deps.json`. On by default on Windows |
+| `PRISM_CHECK_SHADERS` | Compile every GPU shader variant with DXC during the build (below). On by default |
+
+### GPU shader check
+
+The GPU devices compile their shaders with DXC at run time. So that a shader error fails the build and not a render, the build compiles every built-in shader variant with the configured DXC: the kernels for each set of kernel features, with and without light AOVs, the callable and raygen variants, the per-material callables and the denoiser, for Vulkan (SPIR-V) and for both Metal paths (DXIL and SPIR-V). The check (`prism_shader_check`, target `prism_shader_check_run`) runs again only when a shader or the core library changed, and then compiles only the variants whose source changed. It checks DXC's front end (`-fcgl`); `prism_shader_check --full` compiles with the devices' own options, which takes much longer. The steps after DXC on macOS (Apple's converter, SPIRV-Cross, Metal's compiler) and each scene's material code are not part of it.
+
+The sources of the variants that failed are in `<build folder>/shader_check/<config>`. `prism_shader_check --list` lists the variants, `--only <text>` compiles some of them and `--dump` writes their sources.
 
 ### Several Python versions
 

@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace prism::device {
@@ -30,6 +31,11 @@ public:
     void CancelPreparation() override;
     AccelerationStats Acceleration() const override;
     void RequireDevice() override { m_required = true; }
+    std::string CpuFallbackReason() const override
+    {
+        std::lock_guard lock(m_cpuReasonMutex);
+        return m_cpuReason;
+    }
     // OIDN's Metal device on this device's queue when OIDN has one
     // (PRISM_HAS_METAL_OIDN, docs/denoising.md), else OIDN's CPU device on
     // host copies.
@@ -64,6 +70,8 @@ private:
     std::unique_ptr<Impl> m_impl;
     std::unique_ptr<RenderDevice> m_cpu;
     std::string m_cpuReason; // the failure last reported
+    // Guards m_cpuReason for CpuFallbackReason, which does not wait for a render.
+    mutable std::mutex m_cpuReasonMutex;
     // Whether the last scene prepared falls back to m_cpu: read without
     // m_renderMutex (PrepareAhead), unlike m_cpuReason.
     std::atomic<bool> m_onCpu{false};

@@ -43,6 +43,22 @@ To keep a process off the GPU, set `PRISM_DISABLE_VULKAN=1` or `PRISM_DISABLE_ME
 
 In C++ and Python, `allowFallback` (`allow_fallback=True`) selects the CPU instead of the error. The session's device note gives the reason.
 
+### GPU shader failures
+
+A GPU shader that does not compile, or a pipeline that cannot be created, is never silent. PrismRT logs an error in the `gpu` category, with the compiler's message, once per failure. C++ and Python callers receive it through the log sink (`RendererOptions::log`; in Python the `prismrt` logger), and the session's device note says when the scene renders on the CPU. Hydra hosts see it in the render stats `prismGpuShaderFailures` (the count) and `prismGpuShaderFailure` (the first line of the latest one), and the usdview HUD shows a `Shaders:` warning line.
+
+| What fails | Result |
+| --- | --- |
+| The scene's kernel or pipeline | As in the table above: CPU (auto, Hydra, `allowFallback`) or an error (a named device) |
+| The GPU code of some materials | Those materials render magenta on the GPU; the others render as usual |
+| The light AOV variant of the kernel (Hydra, progressive renders) | The colour renders on the GPU; the light AOVs and the denoising guides are not rendered. A final-frame render fails with an error |
+| A trimmed material callable | It compiles with all of the scene's material code instead (a warning) |
+| The GPU denoiser's shaders | Denoising runs on the CPU |
+
+A material that fails to load renders magenta on every device. That is a material error, not a shader failure.
+
+Set `PRISM_GPU_STRICT=1` to make any of these, and any fallback from a GPU device to the CPU, end the process with exit code 3. The GPU tests run in this mode. A device turned off with `PRISM_DISABLE_VULKAN` or `PRISM_DISABLE_METAL` is not a fallback.
+
 ## Differences between devices
 
 <figure class="pr-compare" markdown="span">
@@ -81,6 +97,8 @@ Scenes with many materials use *callables*: each material compiles on its own in
 
 If you change DXC or its flags, run `PrismRT --clear-cache shaders`.
 
+A source build compiles every built-in GPU shader variant with DXC (the `prism_shader_check_run` target), so a shader error fails the build instead of a render. See [Building](building.md#gpu-shader-check).
+
 ## GPU memory
 
 - **Textures** use at most 45% of the device's memory. Above that they lose resolution, and PrismRT prints how many did. Change the limit with `--gpu-texture-budget-mib`.
@@ -111,6 +129,8 @@ Besides the variables above, these are for tuning and diagnosis. The images stay
 | `PRISM_GPU_MEDIUM_GUIDING=0` | Turns [medium guiding](hydra_settings.md#paths-prismpaths) off on the GPU |
 | `PRISM_GPU_OMIT_MEDIUM_GUIDING=1` | With `PRISM_GPU_MEDIUM_GUIDING=0`, also leaves its code out of the kernels |
 | `PRISM_DXC` | The DXC executable to use |
+| `PRISM_GPU_STRICT=1` | Ends the process (exit code 3) on any GPU shader failure or fallback from a GPU device to the CPU |
+| `PRISM_TEST_BROKEN_SHADER=1` or `=2` | Tests only: breaks every kernel (`1`) or only the light AOV variant (`2`) |
 | `PRISM_DXC_MEMORY_MIB` | Memory limit of a DXC process in MiB; default a quarter of the RAM, at most 8 GiB. Windows only |
 | `PRISM_VULKAN_RETRY_LARGE=1` | Retries kernels that exceeded `PRISM_DXC_MEMORY_MIB` in an earlier run |
 | `PRISM_VULKAN_SPLIT_CUTOUTS=1` | Separates opaque and cutout triangles of a mesh, for faster shadow rays |
@@ -136,7 +156,7 @@ Besides the variables above, these are for tuning and diagnosis. The images stay
 
 ### The device is listed, but the scene renders on the CPU
 
-The kernel did not compile, usually because DXC is missing. PrismRT prints the compiler's error once. Set `PRISM_DXC` to a DXC executable; version 1.8 from the Vulkan SDK works.
+The kernel did not compile, usually because DXC is missing. PrismRT logs the compiler's error once; in Hydra hosts, `prismDevice` reads `cpu (Vulkan fallback: ...)` and `prismGpuShaderFailures` counts the failure. Set `PRISM_DXC` to a DXC executable; version 1.8 from the Vulkan SDK works. To make sure a script or test never measures the CPU by mistake, set `PRISM_GPU_STRICT=1`.
 
 ### A large scene compiles slowly or fails to compile
 
@@ -148,7 +168,7 @@ Update the driver. For very long passes, raise `PRISM_GPU_TIMEOUT_SECONDS`. `--d
 
 ### A large scene fails with "out of device memory" or "device lost"
 
-Before it builds the acceleration structures, the Vulkan device checks that they fit in the free GPU memory, and stops with "out of device memory" and the sizes when they do not. Some drivers page GPU memory out instead of refusing it, and the GPU can then stop: a lost device (on Windows, Event Viewer > Windows Logs > System may show a Display or nvlddmkm event). PrismRT then prints the likely causes once and does not use the device again in that process: scenes render on the CPU, or fail if `--device vulkan` was given. To keep the GPU, lower the texture budget (`--gpu-texture-budget-mib`), close other programs that use the GPU, or render with `--device cpu`.
+Before it builds the acceleration structures, the Vulkan device checks that they fit in the free GPU memory, and stops with "out of device memory" and the sizes when they do not. Some drivers page GPU memory out instead of refusing it, and the GPU can then stop: a lost device (on Windows, Event Viewer > Windows Logs > System may show a Display or nvlddmkm event). PrismRT then prints the likely causes once and does not use the device again in that process. With the automatic device, the render in progress starts again from its first sample on the CPU (the image is the CPU device's, the GPU's samples are discarded), and later scenes render on the CPU; Hydra hosts show `cpu (Vulkan fallback: GPU device lost)` in `prismDevice`. With `--device vulkan` the render fails, and with `PRISM_GPU_STRICT=1` the process ends with exit code 3. To keep the GPU, lower the texture budget (`--gpu-texture-budget-mib`), close other programs that use the GPU, or render with `--device cpu`.
 
 ### Reporting a GPU problem
 

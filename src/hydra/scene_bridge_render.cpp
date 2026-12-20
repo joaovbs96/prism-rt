@@ -653,6 +653,12 @@ VtDictionary SceneBridge::GetProgressStats() const
     result["prismPhaseSeconds"] = VtValue(progress.phaseSeconds);
     result["prismDevice"] = VtValue(progress.device);
     result["prismError"] = VtValue(progress.error);
+    // GPU shaders or pipelines that failed to compile or be created (the
+    // scene then renders on the CPU, or partly wrong on the GPU): how many,
+    // and the latest one's message (device/gpu/shader_failure.h).
+    result["prismGpuShaderFailures"] = VtValue(static_cast<int>(
+        std::min<uint64_t>(progress.gpuShaderFailures, std::numeric_limits<int>::max())));
+    result["prismGpuShaderFailure"] = VtValue(progress.gpuShaderFailure);
     // True while the CPU device renders a preview for a GPU that is preparing.
     result["prismGpuPreview"] = VtValue(SessionAccess::counters(_impl->session).gpuPreviewActive);
     std::string active;

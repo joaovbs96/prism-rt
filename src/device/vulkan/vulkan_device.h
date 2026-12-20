@@ -8,6 +8,7 @@
 #include <atomic>
 #include <iosfwd>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace prism::device {
@@ -29,11 +30,17 @@ public:
     void SceneChanged(SceneManager& scene) override;
     std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) override;
     void RequireDevice() override { m_required = true; }
+    std::string CpuFallbackReason() const override
+    {
+        std::lock_guard lock(m_cpuReasonMutex);
+        return m_cpuReason;
+    }
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
     bool RenderPreview(SceneManager& scene, PreviewRequest const& request) override;
     void Prepare(SceneManager& scene) override;
     void CancelPreparation() override;
     bool AccumulationOutdated(SceneManager& scene) override;
+    bool TakeAccumulationRestart() override { return m_restartAccumulation.exchange(false); }
     bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
     TextureStreamingStats TextureStreaming() const override;
     AccelerationStats Acceleration() const override;
@@ -86,12 +93,30 @@ private:
     // Prepares the scene; on failure reports it (once per reason) and
     // returns true: the scene is then rendered by m_cpu.
     bool RendersOnCpu(SceneManager& scene);
+    // After GPU work that lost the device (it was not lost before: `lostBefore`):
+    // true when the work is to be done again with m_cpu (the fallback is
+    // reported once, by RendersOnCpu); false when the device was asked for
+    // (RequireDevice) or the device is not lost, and the GPU work's result stands.
+    bool LostDuringWork(SceneManager& scene, bool lostBefore);
 
     std::unique_ptr<Impl> m_impl;
     CpuDevice m_cpu;
     std::string m_cpuReason; // the failure last reported
+    // Guards m_cpuReason for CpuFallbackReason, which does not wait for a render.
+    mutable std::mutex m_cpuReasonMutex;
     bool m_required = false; // RequireDevice: such a failure is an error
+    // The last RenderPass lost the device (TakeAccumulationRestart).
+    std::atomic<bool> m_restartAccumulation{false};
 };
+
+// The compute kernel's HLSL source for the given MDL code (also for the
+// build's shader check): with lightAovs the light AOV variant, the kernel
+// features compiled in, the cost profile variant, and the code's form.
+PRISM_INTERNAL_API bool AssembleVulkanKernel(std::string const& mdlCode, std::string* source, std::string* error,
+                                             bool lightAovs = false, uint32_t kernelFeatures = 0xffffffffu,
+                                             bool costProfile = false,
+                                             prism::material::ProgramForm form =
+                                                 prism::material::ProgramForm::HlslSource);
 
 // The Vulkan kernel for the given MDL code, as SPIR-V (exposed for the shader compile test).
 // With lightAovs, the variant that also writes the light AOVs (PRISM_LIGHT_AOVS);

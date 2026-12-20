@@ -153,12 +153,8 @@ const char* ResultText(VkResult result);
 bool StreamingEnabled();
 bool StreamingExpected();
 
-// The compute kernel's source and base size, and the planner's view of the
-// device and settings (vulkan_program_pipeline.cpp).
-bool AssembleVulkanKernel(std::string const& mdlCode, std::string* source, std::string* error,
-                          bool lightAovs = false, uint32_t kernelFeatures = gpu::kAllKernelFeatures,
-                          bool costProfile = false,
-                          prism::material::ProgramForm form = prism::material::ProgramForm::HlslSource);
+// The compute kernel's base size (AssembleVulkanKernel, vulkan_device.h), and
+// the planner's view of the device and settings (vulkan_program_pipeline.cpp).
 size_t KernelBaseBytes();
 prism::material::DeviceMaterialCaps PlannerCaps(bool callables, bool reorders);
 prism::material::PlannerPolicy PlannerPolicySetting(bool callables);
@@ -236,6 +232,9 @@ struct VulkanDevice::Impl {
     // A scene that failed to prepare fails again until it changes.
     SceneManager const* failedScene = nullptr;
     std::string failedError;
+    // The failure was the scene's shaders or pipeline (compilePipeline), not
+    // its buffers, images or acceleration structures.
+    bool failedShaders = false;
     std::unique_ptr<GpuSceneData> data;
     uint32_t mdlTextureCount = 1;
 

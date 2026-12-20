@@ -14,6 +14,7 @@
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/shader_sources.h"
+#include "device/gpu/shader_failure.h"
 #include "core/progress.h"
 #include "core/load_profile.h"
 #include "material/program/program_producers.h"
@@ -265,8 +266,8 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
                                      estimate >> 10, source.size() >> 10, linkUnit->programCount);
     }
     gpu::MdlShaderCode const& code = *shared;
-    if (!code.success)
-        std::cerr << "PrismRT Vulkan: MDL materials unavailable on the GPU (" << code.error << ")\n";
+    // Materials whose GPU code failed render as invalid here, not on the CPU.
+    gpu::ReportMaterialCodeFailures("PrismRT Vulkan: ", code, logger, progressModel);
     gpu::ApplyMdlShaderCode(*data, code);
     mdlTextureCount = uint32_t(data->mdlTextures.size());
     if (!upload(kSlotArgumentBlocks, code.argumentBlocks.data(), code.argumentBlocks.size()) ||

@@ -166,7 +166,7 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 | `InvalidHandle` | A removed object |
 | `NotFound` | A missing file, or an AOV that was not rendered |
 | `Unsupported` | The build or the machine does not have the device or the denoiser |
-| `DeviceLost` | The GPU device was lost during `render()` |
+| `DeviceLost` | The GPU device that was asked for was lost during `render()` (with the automatic device, the render starts again on the CPU instead, and `deviceNote()` says so) |
 | `OutOfMemory` | The GPU device had no memory left for `render()` |
 | `Cancelled` | A callback or `cancel()` stopped the work |
 | `Internal` | Any other error PrismRT detects |
@@ -292,7 +292,7 @@ for (prism::usd::RenderProductSpec const& product : file.products) {
 `SessionOptions` sets the image size, the camera, the AOVs, the device, denoising and the `RenderSettings`. [Render settings](hydra_settings.md) describes each setting.
 
 - `device` is `Auto`, `Cpu`, `Vulkan` or `Metal`. `Auto` uses the GPU if it can, else the CPU.
-- A device that is not available throws `Unsupported`. With `allowFallback`, the CPU replaces it and `deviceNote()` gives the reason.
+- A device that is not available throws `Unsupported`. With `allowFallback`, the CPU replaces it and `deviceNote()` gives the reason. `deviceNote()` also says when a GPU device renders the current scene on the CPU because its shaders failed; the failure itself goes to the log sink (category `gpu`, see [GPU shader failures](devices.md#gpu-shader-failures)).
 - `Renderer::devices()` lists the devices. See [Render devices](devices.md).
 - `setSettings`, `setCamera`, `resize`, `setAovs`, `setMaterialAovs`, `setUvLayout` and `setDenoise` apply to the next render.
 - For repeatable images, set `adaptiveThreshold` to 0 and fix `samples`.

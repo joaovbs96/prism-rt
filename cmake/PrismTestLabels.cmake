@@ -11,7 +11,7 @@
 # regular expression to a few parenthesised groups.
 set(_prism_gpu_test_patterns
     "^prism_hydra_(adaptive_publication_vulkan|gpu_buffer_limit_vulkan|material_plan_stats_vulkan|kernel_features_vulkan|host_(stop_latency|teardown_compiling(_cold)?|create_destroy)_vulkan|render_exercise|transparent_background_export|depth1_render|depth_change_render|setting_change_test|cutout_(medium|clear)_render|cutout_medium_test|animation_exercise(_metal_callables)?|pass_camera_test|scene_bridge_test|streaming_(cold|warm|whole)|streaming_.*_matches_.*|determinism_vulkan_(render_[ab]|test)|vulkan_fallback_(render|cpu_render|test))$"
-    "^prism_(gpu_shader_compile_[a-z0-9_]+|device_selection_test|cli_clean_exit_vulkan|cli_gpu_denoise_fallback_vulkan|cli_gpu_device_lost_vulkan|cli_gpu_failure_vulkan|cli_gpu_kernel_failure_(vulkan|metal)|cli_gpu_size_limit_vulkan|cli_gpu_timeout_vulkan|cli_teardown_exit_vulkan)$"
+    "^prism_(gpu_shader_compile_[a-z0-9_]+|device_selection_test|cli_clean_exit_vulkan|cli_gpu_denoise_fallback_vulkan|cli_gpu_device_lost_vulkan|cli_gpu_failure_vulkan|cli_gpu_(kernel|shader)_failure_(vulkan|metal)|cli_gpu_size_limit_vulkan|cli_gpu_timeout_vulkan|cli_teardown_exit_vulkan)$"
     "^prism_(gltf|obj)_.*_(vulkan|metal)_(render|parity|test|exact)$"
     "^prism_parity_.*_(vulkan|metal)_(cli|hydra|match)$"
     "^prism_parity_.*_(vulkan|metal)_.*_(match|layer|exact)$"
@@ -19,6 +19,7 @@ set(_prism_gpu_test_patterns
     "^prism_kernel_features_.*_(vulkan|metal)_(all|scene|kept|omit|match|phase_lobes)(_callables)?$"
     "^prism_kernel_programs_vulkan_[a-z_]+_(programs|link_unit|match)$"
     "^prism_hydra_light_aov_kernel_alongside_(vulkan|metal)(_callables)?$"
+    "^prism_hydra_gpu_(shader_failure_(vulkan|metal)|device_lost_vulkan)$"
     "^prism_mdl_layout_parity_(vulkan|metal)_[a-z_0-9]+$"
     "^prism_metal_callables_(edit(_clear)?|light_aovs_[A-Za-z_]+)$"
     "^prism_metal_device_limits_test$"
@@ -128,6 +129,14 @@ foreach(_test IN LISTS _prism_tests)
         get_test_property(${_test} LABELS _prism_labels)
         if(NOT "gpu" IN_LIST _prism_labels)
             set_property(TEST ${_test} APPEND PROPERTY LABELS gpu)
+        endif()
+        # Strict mode (device/gpu/shader_failure.h): a GPU shader that fails
+        # or a render that falls back to the CPU device ends the test, which
+        # would otherwise compare the CPU with itself. Tests of the fallback
+        # itself set PRISM_GPU_STRICT=0.
+        get_test_property(${_test} ENVIRONMENT _prism_environment)
+        if(NOT _prism_environment MATCHES "(^|;)PRISM_GPU_STRICT=")
+            set_property(TEST ${_test} APPEND PROPERTY ENVIRONMENT "PRISM_GPU_STRICT=1")
         endif()
         # The shader compile parts only run DXC and create no device: gpu
         # label, no lock, so they may run beside GPU work.

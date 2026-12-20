@@ -270,6 +270,12 @@ public:
     // device asks for a bounded number of restarts per accumulation, once
     // the residency its feedback asked for is in place.
     virtual bool AccumulationOutdated(SceneManager& scene) { (void)scene; return false; }
+    // After a RenderPass: true (once) when the device stopped using its GPU
+    // during that pass (a lost device) and renders on the CPU device from
+    // now on. The pass's output is incomplete and the samples before it come
+    // from the GPU, so the frontend discards them and starts the
+    // accumulation again at sample 0.
+    virtual bool TakeAccumulationRestart() { return false; }
     // Renders a few passes of `request` (camera, size, seed and shading; no
     // outputs) that only collect texture feedback, loads what they ask for,
     // and returns once residency is stable; the next accumulation then keeps
@@ -321,6 +327,10 @@ public:
     // does not compile) is an error (a std::runtime_error from Prepare and the
     // rendering calls) rather than rendered by the CPU device. Before rendering.
     virtual void RequireDevice() {}
+    // Why the device renders the scene it last prepared on the CPU device
+    // (a GPU device whose shaders or buffers for it failed); empty when it
+    // renders it itself. Does not wait for a render.
+    virtual std::string CpuFallbackReason() const { return {}; }
 
     virtual std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) = 0;
     virtual void RenderPass(SceneManager& scene, PassRequest const& request) = 0;
