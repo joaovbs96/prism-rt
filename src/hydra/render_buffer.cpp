@@ -997,15 +997,16 @@ void PrismRenderBuffer::BeginFrame(VtValue const &value, bool clearWorking)
     // The denoised display belongs to the accumulation that ends here (a
     // texture streaming restart keeps the frame).
     _denoisedPixels.reset(); _denoisedFrame.reset();
-    // Cleared in parallel: a full-resolution accumulation takes a single
-    // thread tens of milliseconds, which delay the first pass.
+    // Cleared in parallel: on one thread a full-resolution accumulation
+    // delays the first pass.
     tbb::this_task_arena::isolate([&] {
-        tbb::parallel_for(tbb::blocked_range<size_t>(0, _sampleCounts.size(), size_t(1) << 15),
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, _accumulation.size(), size_t(1) << 17),
             [&](tbb::blocked_range<size_t> const &range) {
-                const size_t components = _sampleCounts.empty() ? 0 : _accumulation.size() / _sampleCounts.size();
-                std::fill(_accumulation.begin() + range.begin() * components,
-                          _accumulation.begin() + range.end() * components, 0.0f);
-                std::fill(_sampleCounts.begin() + range.begin(), _sampleCounts.begin() + range.end(), 0u);
+                std::fill(_accumulation.begin() + range.begin(), _accumulation.begin() + range.end(), 0.0f);
+            });
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, _sampleCounts.size(), size_t(1) << 17),
+            [&](tbb::blocked_range<size_t> const &range) {
+                std::fill(_sampleCounts.begin() + range.begin(), _sampleCounts.begin() + range.end(), 0);
             });
     });
     // Every supported AOV overwrites every working pixel in the first full
