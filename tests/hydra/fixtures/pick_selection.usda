@@ -1,0 +1,115 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# prism_hydra_host_pick_selection_*: quads facing the camera, for Hydra's
+# stock pick and selection tasks. A plain mesh, two native instances that each
+# hold two nested native instances, and a PointInstancer of three cards (the
+# middle one hidden by invisibleIds, so ordinals and authored indices differ).
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 36
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 10)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "Plate"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-3.8, 1.7, 0), (-2.2, 1.7, 0), (-2.2, 3.3, 0), (-3.8, 3.3, 0)]
+        color3f[] primvars:displayColor = [(0.6, 0.6, 0.6)]
+    }
+
+    def Xform "Group"
+    {
+        def "Outer_0" (
+            instanceable = true
+            references = </Library/Outer>
+        )
+        {
+            double3 xformOp:translate = (-1.5, -2.2, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def "Outer_1" (
+            instanceable = true
+            references = </Library/Outer>
+        )
+        {
+            double3 xformOp:translate = (1.5, -2.2, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def PointInstancer "Cards"
+    {
+        point3f[] positions = [(-0.6, 2.5, 0), (0.6, 2.5, 0), (1.8, 2.5, 0), (3.0, 2.5, 0)]
+        int[] protoIndices = [0, 0, 0, 0]
+        int64[] invisibleIds = [1]
+        rel prototypes = </World/Cards/Prototypes/Card>
+
+        def Scope "Prototypes"
+        {
+            def Mesh "Card"
+            {
+                uniform token subdivisionScheme = "none"
+                int[] faceVertexCounts = [4]
+                int[] faceVertexIndices = [0, 1, 2, 3]
+                point3f[] points = [(-0.4, -0.4, 0), (0.4, -0.4, 0), (0.4, 0.4, 0), (-0.4, 0.4, 0)]
+                color3f[] primvars:displayColor = [(0.2, 0.3, 0.8)]
+            }
+        }
+    }
+
+    def DomeLight "Environment"
+    {
+        color3f inputs:color = (1, 1, 1)
+        float inputs:intensity = 1
+    }
+}
+
+class "Library"
+{
+    def Xform "Outer"
+    {
+        def "Inner_0" (
+            instanceable = true
+            references = </Library/Inner>
+        )
+        {
+            double3 xformOp:translate = (-0.6, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def "Inner_1" (
+            instanceable = true
+            references = </Library/Inner>
+        )
+        {
+            double3 xformOp:translate = (0.6, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def Xform "Inner"
+    {
+        def Mesh "Quad"
+        {
+            uniform token subdivisionScheme = "none"
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.4, -0.4, 0), (0.4, -0.4, 0), (0.4, 0.4, 0), (-0.4, 0.4, 0)]
+            color3f[] primvars:displayColor = [(0.8, 0.4, 0.2)]
+        }
+    }
+}

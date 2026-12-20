@@ -66,7 +66,7 @@ mode) to start usdview in another mode, and PRISM_USDVIEW_OCIO_VIEW (and
 PRISM_USDVIEW_OCIO_DISPLAY) for another view; PRISM_USDVIEW_OCIO_VIEW=default
 keeps the config's default view.
 usdview also starts with "Enable Default Dome Light" on, so a scene without lights
-is not black (PrismRT ignores it when the scene has lights of its own). Set
+is not black (it adds to the scene's own lights, as with every renderer). Set
 PRISM_USDVIEW_DEFAULT_DOME_LIGHT=off to start with it off, or saved to keep
 usdview's last setting.
 usdview's Hydra Settings > More... dialog has no scroll bar, so the launcher

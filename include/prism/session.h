@@ -183,6 +183,9 @@ struct ProgressiveOptions {
     // geometry takes more than gpuPreparationPreviewMaxMiB (0: any size).
     bool gpuPreparationPreview = true;
     int gpuPreparationPreviewMaxMiB = 8192;
+    // false: no preview; the first image is the first full-resolution pass
+    // (prism:preview:enabled).
+    bool previewEnabled = true;
 };
 
 // A film of surface points instead of a camera (texture baking,

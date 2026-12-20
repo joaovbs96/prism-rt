@@ -65,14 +65,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes")
         DESTINATION "${CMAKE_INSTALL_BINDIR}/assets/scenes")
 endif()
 if(PRISM_BUILD_HYDRA)
-    # hdPrism sits four levels below the library directory that holds the
-    # prism libraries (lib/usd/plugins/prism/plugin).
+    # hdPrism and hdPrismImaging sit four levels below the library directory
+    # that holds the prism libraries (lib/usd/plugins/prism/plugin).
     if(APPLE)
-        set_property(TARGET hdPrism APPEND PROPERTY INSTALL_RPATH "@loader_path/../../../..")
+        set_property(TARGET hdPrism hdPrismImaging APPEND PROPERTY INSTALL_RPATH "@loader_path/../../../..")
     elseif(UNIX)
-        set_property(TARGET hdPrism APPEND PROPERTY INSTALL_RPATH "$ORIGIN/../../../..")
+        set_property(TARGET hdPrism hdPrismImaging APPEND PROPERTY INSTALL_RPATH "$ORIGIN/../../../..")
     endif()
-    install(TARGETS hdPrism
+    install(TARGETS hdPrism hdPrismImaging
         RUNTIME DESTINATION "${CMAKE_INSTALL_LIBDIR}/usd/plugins/prism/plugin"
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/usd/plugins/prism/plugin")
     install(FILES "${CMAKE_BINARY_DIR}/hydra/resources/plugInfo.json"

@@ -328,7 +328,7 @@ public:
                 pinned=bridge->GetRenderBuffers();
                 bool consistent=!pinned.empty();
                 std::shared_ptr<const prism::hydra::PublishedFrame> frame;
-                for(auto* buffer:pinned) buffer->Map();
+                for(auto* buffer:pinned) buffer->Pin();
                 for(auto* buffer:pinned) {
                     const auto captured=buffer->Capture();
                     if(!frame) frame=captured.frame;

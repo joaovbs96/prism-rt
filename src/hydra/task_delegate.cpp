@@ -1,8 +1,10 @@
 #include "task_delegate.h"
 #include "backdrop_scene_index.h"
 
+#include "index_rprims.h"
 #include "render_buffer.h"
 #include "render_pass.h"
+#include "scene_filters.h"
 #include "scene_bridge.h"
 #include "selection_settings.h"
 #include "native_tasks.h"
@@ -75,6 +77,7 @@ PrismTaskDelegate::PrismTaskDelegate()
       _drive(std::make_shared<prism::hydra::RenderDrive>()),
       _taskContext(std::make_shared<prism::hydra::TaskContext>()),
       _selectionSettings(_taskContext->selectionSettings),
+      _rprimIds(std::make_shared<PrismRprimIds>()),
       _resources(std::make_shared<PrismResourceRegistry>())
 {
     static_cast<PrismResourceRegistry &>(*_resources).SetReload([this](std::string const &path) {
@@ -106,18 +109,28 @@ void PrismTaskDelegate::SetTerminalSceneIndex(
 {
     _transport = dynamic_cast<PrismTransportFilter *>(terminalSceneIndex.operator->());
     if (_transport) {
+        // The transport filter's context replaces the delegate's own; a value
+        // the host set before the render index existed carries over.
+        _transport->GetTaskContext()->nativeTasks.store(_taskContext->nativeTasks.load());
         _taskContext = _transport->GetTaskContext();
         _sourceSceneIndex = _transport->GetSourceSceneIndex();
         _selectionSettings = _taskContext->selectionSettings;
     } else if (terminalSceneIndex) {
         // A host that builds its own HdRenderIndex for the delegate
         // (HdRenderIndex::New, as Hydra 1 hosts do) bypasses the plugin's
-        // _CreateRenderer and its filters: apply them here, so implicit
-        // surfaces, light linking and render settings work in such hosts too.
-        _sourceSceneIndex = PrismBackdropSceneIndex::New(PrismAppendSceneFilters(terminalSceneIndex));
+        // _CreateRenderer. Its render index applies the scene filters as
+        // scene index plugins when the delegate came from the renderer plugin
+        // registry; the ones it did not apply (a delegate made by
+        // CreateRenderDelegate() has no renderer name to look them up by)
+        // are applied here, so implicit surfaces, light linking and render
+        // settings work in such hosts too.
+        _sourceSceneIndex = PrismAppendMissingSceneFilters(terminalSceneIndex);
     }
     if (!_sourceSceneIndex)
         return;
+    _backdropFilter = TfDynamic_cast<TfRefPtr<PrismBackdropSceneIndex>>(
+        PrismFindSceneFilter(_sourceSceneIndex, PrismSceneFilter::Backdrop));
+    _sceneFilterCounts = PrismCountSceneFilters(_sourceSceneIndex);
 
     _ownedBridge = std::make_unique<prism::hydra::SceneBridge>(
         _sourceSceneIndex, _renderThread.get(), _drive);
@@ -153,7 +166,7 @@ void PrismTaskDelegate::Update()
 }
 
 const TfTokenVector &PrismTaskDelegate::GetSupportedRprimTypes() const
-{ static const TfTokenVector v; return v; }
+{ return PrismRprimIds::SupportedTypes(); }
 const TfTokenVector &PrismTaskDelegate::GetSupportedSprimTypes() const
 { static const TfTokenVector v{HdPrimTypeTokens->camera}; return v; }
 const TfTokenVector &PrismTaskDelegate::GetSupportedBprimTypes() const
@@ -163,7 +176,7 @@ HdResourceRegistrySharedPtr PrismTaskDelegate::GetResourceRegistry() const
 
 HdRenderPassSharedPtr PrismTaskDelegate::CreateRenderPass(
     HdRenderIndex *index, HdRprimCollection const &collection)
-{ return std::make_shared<PrismRenderPass>(index, collection, _bridge, _thread); }
+{ return std::make_shared<PrismRenderPass>(index, collection, _bridge, _thread, _rprimIds); }
 // The bridge reads instancers from the scene index, but a host's own render
 // index (HdRenderIndex::New) inserts every instancer it is given and later
 // marks it dirty: without an instancer to track, its change tracker reports a
@@ -172,8 +185,15 @@ HdRenderPassSharedPtr PrismTaskDelegate::CreateRenderPass(
 HdInstancer *PrismTaskDelegate::CreateInstancer(HdSceneDelegate *delegate, SdfPath const &id)
 { return new HdInstancer(delegate, id); }
 void PrismTaskDelegate::DestroyInstancer(HdInstancer *p) { delete p; }
-HdRprim *PrismTaskDelegate::CreateRprim(TfToken const &, SdfPath const &)
-{ return nullptr; }
+// Rprims without data (index_rprims.h): the render pass renders from the
+// scene index, and Hydra's pick and selection tasks resolve and encode the
+// render index's prim ids through them.
+HdRprim *PrismTaskDelegate::CreateRprim(TfToken const &type, SdfPath const &id)
+{
+    auto const &types = PrismRprimIds::SupportedTypes();
+    if (std::find(types.begin(), types.end(), type) == types.end()) return nullptr;
+    return new PrismIndexRprim(id, _rprimIds);
+}
 void PrismTaskDelegate::DestroyRprim(HdRprim *p) { delete p; }
 HdSprim *PrismTaskDelegate::CreateSprim(TfToken const &type, SdfPath const &id)
 { return type == HdPrimTypeTokens->camera ? new HdCamera(id) : nullptr; }
@@ -195,8 +215,10 @@ void PrismTaskDelegate::CommitResources(HdChangeTracker *) {}
 
 HdAovDescriptor PrismTaskDelegate::GetDefaultAovDescriptor(TfToken const &name) const
 {
+    // The colour and the denoised colour clear to transparent black, so the
+    // pixels a pass has not reached yet composite as empty.
     if (name == HdAovTokens->color)
-        return {HdFormatFloat32Vec4, false, VtValue(GfVec4f(0, 0, 0, 1))};
+        return {HdFormatFloat32Vec4, false, VtValue(GfVec4f(0, 0, 0, 0))};
     if (name == HdAovTokens->depth)
         return {HdFormatFloat32, false, VtValue(1.0f)};
     if (name == HdAovTokens->cameraDepth)
@@ -207,7 +229,7 @@ HdAovDescriptor PrismTaskDelegate::GetDefaultAovDescriptor(TfToken const &name) 
     const auto kind = prism::output::AovKindFromName(name.GetString());
     // The denoised colour (docs/denoising.md), like the colour.
     if (kind == prism::output::AovKind::Denoised)
-        return {HdFormatFloat32Vec4, false, VtValue(GfVec4f(0, 0, 0, 1))};
+        return {HdFormatFloat32Vec4, false, VtValue(GfVec4f(0, 0, 0, 0))};
     if (name == HdAovTokens->normal || name == HdAovTokens->Neye ||
         name == HdAovTokens->Peye || kind == prism::output::AovKind::Pworld ||
         prism::output::LightAov(kind))
@@ -236,6 +258,10 @@ VtDictionary PrismTaskDelegate::GetRenderStats() const
 {
     VtDictionary result = _bridge ? _bridge->GetStats() : VtDictionary{};
     result["activeRenderSettings"] = VtValue(_activeRenderSettings.GetString());
+    // Where the scene filters (scene_filters.h) came from: the host's scene
+    // index plugins, or the delegate.
+    result["sceneFiltersFromHost"] = VtValue(static_cast<int64_t>(_sceneFilterCounts.fromHost));
+    result["sceneFiltersOwn"] = VtValue(static_cast<int64_t>(_sceneFilterCounts.own));
     // Process-wide: GPU devices handed to a teardown thread (device_teardown.h).
     const auto teardowns = prism::device::Teardowns();
     result["gpuTeardowns"] = VtValue(static_cast<int64_t>(teardowns.started));
@@ -269,8 +295,16 @@ VtDictionary PrismTaskDelegate::GetRenderStats() const
         _taskContext->presentationAtlasBytes.load(std::memory_order_relaxed)));
     result["presentationAtlasDraws"] = VtValue(static_cast<int64_t>(
         _taskContext->presentationAtlasDraws.load(std::memory_order_relaxed)));
+    // The switched tasks (prism:hydra:nativeTasks): executions of Prism's own
+    // and of the host's stock tasks.
+    result["nativeTaskRuns"] = VtValue(static_cast<int64_t>(
+        _taskContext->nativeTaskRuns.load(std::memory_order_relaxed)));
+    result["hostTaskRuns"] = VtValue(static_cast<int64_t>(
+        _taskContext->hostTaskRuns.load(std::memory_order_relaxed)));
     return result;
 }
+bool PrismTaskDelegate::IsPaused() const { return _thread->IsPauseRequested(); }
+bool PrismTaskDelegate::IsStopped() const { return !_thread->IsRendering(); }
 bool PrismTaskDelegate::Pause() { _thread->PauseRender(); return true; }
 bool PrismTaskDelegate::Resume() { _thread->ResumeRender(); return true; }
 bool PrismTaskDelegate::Stop(bool) {

@@ -17,7 +17,9 @@
 #include <tbb/task_arena.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <new>
+#include <stdexcept>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -45,7 +47,7 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
     prism::SceneOutlook outlook;
     outlook.culling = honorDoubleSided;
     outlook.motion = motion;
-    bool engineDome = false, engineDomeTextured = false, stageLights = false;
+    bool engineDome = false, engineDomeTextured = false;
     for (auto const &[path, record] : prims) {
         TfToken const &type = record.primType;
         if (type == HdPrimTypeTokens->sphere) {
@@ -60,7 +62,7 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
         const bool textured =
             !_ContainerValue(light, HdLightTokens->textureFile, SdfAssetPath()).GetAssetPath().empty();
         if (type == HdPrimTypeTokens->domeLight) {
-            // usdview's default dome only lights a scene without lights.
+            // The host's default dome lights the scene besides its own lights.
             if (_IsEngineLightPath(path)) {
                 engineDome = true;
                 engineDomeTextured |= textured;
@@ -74,14 +76,12 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
                 ++outlook.blackDomes;
             outlook.lightLobes |= lobes;
             outlook.textures |= textured;
-            stageLights = true;
             continue;
         }
         if (type != HdPrimTypeTokens->sphereLight && type != HdPrimTypeTokens->rectLight &&
             type != HdPrimTypeTokens->diskLight && type != HdPrimTypeTokens->cylinderLight &&
             type != HdPrimTypeTokens->distantLight)
             continue;
-        stageLights = true;
         outlook.analyticLights = true;
         outlook.lightLobes |= lobes;
         if (type != HdPrimTypeTokens->distantLight)
@@ -99,8 +99,8 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
         outlook.lightLinking |= lightLink || shadowLink;
         outlook.shadowLinks |= shadowLink;
     }
-    if (engineDome && !stageLights) {
-        outlook.domes = 1;
+    if (engineDome) {
+        ++outlook.domes;
         outlook.textures |= engineDomeTextured;
     }
     return outlook;
@@ -435,11 +435,14 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             _impl->materialValueGeneration = _impl->buildMaterialOnly && _impl->materialService &&
                 _impl->materialService->GetStats().compilations == 0 && _impl->refinedCameraKnown &&
                 _impl->refinedGeneration == replacedGeneration ? completed.generation : 0;
-            _impl->progress.SetError({});
+            _impl->conversionFailure.clear();
+            _impl->PublishErrorLocked();
         } else if (!completed.error.empty()) {
             TF_WARN("PrismRT: background snapshot generation failed: %s",
                     completed.error.c_str());
-            _impl->progress.SetError("scene conversion failed: " + completed.error);
+            std::lock_guard lock(_impl->mutex);
+            _impl->conversionFailure = completed.error;
+            _impl->PublishErrorLocked();
         }
     }
 
@@ -873,6 +876,11 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                     profile.detail("generation=" + std::to_string(generation) +
                                    (bank ? " bank" : " full"));
                     try {
+                        // Test hook: PRISM_TEST_SNAPSHOT_FAILURE set fails
+                        // every scene conversion.
+                        if (const char *failure = std::getenv("PRISM_TEST_SNAPSHOT_FAILURE");
+                            failure && *failure)
+                            throw std::runtime_error("PRISM_TEST_SNAPSHOT_FAILURE: forced scene conversion failure");
                         bool placementTopologyChanged = false;
                         bool sphereBatchTopologyChanged = false;
                         ArResolverContextBinder binder(resolverContext);
@@ -1113,7 +1121,6 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                             if (jobDirtyKinds & static_cast<unsigned int>(
                                     SceneDirtyKind::Environment)) {
                                 bank->domeCount = 0;
-                                bank->stageLightCount = 0;
                                 auto black = std::make_unique<ColorTexture>(
                                     Color3(0.0f));
                                 bank->environment =

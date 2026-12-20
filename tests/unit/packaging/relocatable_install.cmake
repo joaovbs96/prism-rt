@@ -49,7 +49,8 @@ if(output_prefix STREQUAL configured_prefix)
     message(FATAL_ERROR "OUTPUT must differ from the configured prefix: ${OUTPUT}")
 endif()
 foreach(binary "${BINDIR}/PrismRT" "${LIBDIR}/libprism.so" "${LIBDIR}/libprism_usd.so"
-               "${LIBDIR}/usd/plugins/prism/plugin/hdPrism.so")
+               "${LIBDIR}/usd/plugins/prism/plugin/hdPrism.so"
+               "${LIBDIR}/usd/plugins/prism/plugin/hdPrismImaging.so")
     if(NOT EXISTS "${OUTPUT}/${binary}")
         continue()
     endif()

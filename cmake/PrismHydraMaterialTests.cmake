@@ -64,7 +64,7 @@ target_link_libraries(prism_ordered_network_interface_test PRIVATE PrismRT::core
 add_test(NAME prism_ordered_network_interface_test COMMAND prism_ordered_network_interface_test)
 set_tests_properties(prism_ordered_network_interface_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 # A referenced .mtlx document's colorspace reaches both loaders' material
-# networks (src/usd/mtlx_color_space.h; the Hydra side through hdPrism's
+# networks (src/usd/mtlx_color_space.h; the Hydra side through hdPrismImaging's
 # MaterialXConfigAPI adapter, found on PXR_PLUGINPATH_NAME).
 add_executable(prism_mtlx_colorspace_test tests/hydra/mtlx_colorspace_test.cpp)
 target_link_libraries(prism_mtlx_colorspace_test PRIVATE usdImaging hd ${PXR_LIBRARIES})
@@ -74,7 +74,19 @@ if(MSVC)
     # windows.h's COM headers define `interface`, a token Hd's schemas use.
     target_compile_definitions(prism_mtlx_colorspace_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 endif()
-add_dependencies(prism_mtlx_colorspace_test hdPrism)
+add_dependencies(prism_mtlx_colorspace_test hdPrismImaging)
 add_test(NAME prism_mtlx_colorspace_test
     COMMAND prism_mtlx_colorspace_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures")
 set_tests_properties(prism_mtlx_colorspace_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# UsdImaging's colour-space adapters load from hdPrismImaging, which links only
+# OpenUSD: a host that images a stage gets the light's colour-space tags and
+# loads neither hdPrism nor the renderer's core.
+add_executable(prism_hydra_imaging_adapters_test tests/hydra/imaging_adapters_test.cpp)
+target_link_libraries(prism_hydra_imaging_adapters_test PRIVATE usdImaging usdLux usd sdf hd plug tf prism_internal_headers)
+target_include_directories(prism_hydra_imaging_adapters_test PRIVATE ${PXR_INCLUDE_DIRS})
+if(MSVC)
+    target_compile_options(prism_hydra_imaging_adapters_test PRIVATE "/Zc:preprocessor")
+endif()
+add_dependencies(prism_hydra_imaging_adapters_test hdPrismImaging)
+add_test(NAME prism_hydra_imaging_adapters_test COMMAND prism_hydra_imaging_adapters_test)
+set_tests_properties(prism_hydra_imaging_adapters_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")

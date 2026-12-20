@@ -66,7 +66,7 @@ int RunCoverageIntegrationTests() {
         }
         {
             // usdview's default dome light is an engine prim; it lights a scene
-            // without lights and is ignored once the scene has its own.
+            // and is applied whatever lights the scene has: it adds to them.
             const SdfPath engineDome("/_UsdImaging_Test_0/lights/light_1");
             const SdfPath cameraLight("/_UsdImaging_Test_0/lights/light_0");
             const size_t center=(Fixture::Size/2*Fixture::Size+Fixture::Size/2)*4;
@@ -90,10 +90,10 @@ int RunCoverageIntegrationTests() {
             const auto sun=litCenter(StageDistant), sunAndEngine=litCenter(StageDistant|EngineDome);
             Require(sun[0]>0,"The test scene's own light does not light it");
             for(int channel=0;channel<3;++channel) {
-                Require(stageDomeAndEngine[channel]==stageDome[channel],
-                        "The default dome adds to the scene's own dome");
-                Require(sunAndEngine[channel]==sun[channel],
-                        "The default dome adds to the scene's own light");
+                Require(stageDomeAndEngine[channel]>stageDome[channel],
+                        "The default dome does not add to the scene's own dome");
+                Require(sunAndEngine[channel]>sun[channel],
+                        "The default dome does not add to the scene's own light");
             }
             // usdview's camera light is not the scene's light: the dome still applies.
             const auto camera=litCenter(CameraLight), cameraAndEngine=litCenter(CameraLight|EngineDome);

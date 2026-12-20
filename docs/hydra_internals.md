@@ -12,6 +12,7 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 
 - Set [render settings](hydra_settings.md) with `SetRenderSetting`. Settings made before the render index exists are kept.
 - The colour AOV is premultiplied and linear, in the output space (`prism:color:aovColorSpace` names it). With `domeLightCameraVisibility` false, background pixels are exactly (0, 0, 0, 0), so the host's background shows.
+- With `prism:denoise:enabled` (on by default) the colour AOV is the denoised colour; see [Denoising](denoising.md#in-a-viewport). Turn it off for the raw colour, and bind the `denoised` AOV as well for both.
 - AOV buffers can have float32, float16, 8-bit normalised, or 16-bit and 32-bit integer components. The packed depth-stencil format `HdFormatFloat32UInt8` is rejected with a warning.
 - Hydra does not carry the stage's `metersPerUnit`. Set `prism:materials:metersPerUnit` yourself if you use `auto` media units.
 
@@ -32,7 +33,7 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 ### Stop, pause and delete
 
 - `Stop` waits for the render thread and stays stopped until `Restart`, which starts a new accumulation. `Pause` and `Resume` keep the accumulation.
-- `IsStopped` and `IsPaused` are not implemented and return false.
+- `IsPaused` and `IsStopped` follow the render thread: `IsPaused` is true while a pause is requested, `IsStopped` while the thread is not rendering.
 - You can delete the delegate at any time, also while it prepares. Work that cannot be interrupted finishes on its own threads and is discarded.
 - Several delegates can run in one process, each with its own colour working space.
 
@@ -44,9 +45,29 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 - Only the materials and lights that read the file are prepared again.
 - Textures inside USDZ packages cannot be reloaded this way. Textures from `memtex:` can, and changes to them are also found automatically.
 
-### A host's own render index
+### Scene filters
 
-A host that creates its own `HdRenderIndex` gets the same scene filters as usdview, for example for implicit shapes and light linking.
+The delegate needs a few scene index filters: implicit shapes as meshes, computed primvars as values, light links as categories, `RenderSettings` prims with only `prism:*` settings, and the studio backdrop. hdPrism registers them as Hydra scene index plugins of the renderer `PrismRT`, the display name of its renderer plugin, as other render delegates do:
+
+| Plugin | Filter |
+| --- | --- |
+| `PrismImplicitSurfaceSceneIndexPlugin` | Cubes, cones, cylinders, capsules and planes as meshes with their own normals |
+| `PrismComputedPrimvarSceneIndexPlugin` | Primvars of ext computations as values |
+| `PrismLightLinkingSceneIndexPlugin` | Light and shadow link collections as categories |
+| `PrismRenderSettingsSceneIndexPlugin` | The `active` flag of `RenderSettings` prims, and only their `prism:*` settings |
+| `PrismBackdropSceneIndexPlugin` | The prims of the studio backdrop (`prism:geometry:backdrop`) |
+
+They run in this order, after the plugins a host applies for all renderers. A host that applies its renderer's scene index plugins (`HdSceneIndexPluginRegistry::AppendSceneIndicesForRenderer`, as `UsdImagingGLEngine` and `HdRenderIndex::New` do) gets them that way, and scene index debuggers list them by these names. A host that does not, for example one whose delegate comes from `HdRendererPlugin::CreateRenderDelegate()` and so has no renderer name, gets the missing ones from the delegate. Either way each filter applies once. The statistics `sceneFiltersFromHost` and `sceneFiltersOwn` say which.
+
+### Colour-space adapters
+
+Hydra's light data sources carry no colour-space metadata, and a Material prim translated from a `.mtlx` file does not carry its document's colour space. Two UsdImaging API schema adapters publish them on the prims: one for UsdLux lights (`colorSpace` metadata and `UsdColorSpaceAPI`), registered for every prim because `LightAPI` has an adapter already, and one for `MaterialXConfigAPI`. They are in their own library, hdPrismImaging, which links only OpenUSD. UsdImaging loads it in every session that images a stage, whatever the renderer, so a session that renders with Storm or another delegate does not load hdPrism or PrismRT's renderer libraries. Both libraries are listed in the same `plugInfo.json`.
+
+### Tasks
+
+A host that creates the renderer from a scene index (`HdRendererPlugin::CreateRenderer`, as `UsdImagingGLEngine` does) gets PrismRT's own AOV input, pick and selection tasks in place of the task controller's `HdxAovInputTask`, `HdxPickFromRenderBufferTask` and `HdxColorizeSelectionTask`, when `prism:hydra:nativeTasks` is true as the tasks are created (false by default; the usdview launchers set it). False then leaves the stock tasks untouched, and turning it on later needs the renderer created again; see [Hydra settings](hydra_settings.md#hydra-prismhydra). With it true, the render index holds one task per swapped task that runs either side as the setting changes, so a cast of it to the stock task's class fails either way. A host that builds its own render index never has its tasks swapped.
+
+The render index holds an rprim for each mesh and sphere and an instancer for each instancer of the scene, without their data: PrismRT renders from the scene index, and these prims are there for Hydra's own tools. The stock pick task resolves the `primId` AOV with `HdRenderIndex::GetRprimPathFromPrimId`, and the stock selection tracker encodes the selection with the rprims' ids, so the `primId` AOV a host maps (`Map()`) holds the render index's prim ids. `instanceId` holds Hydra's instance index (the nested index into each prototype's instances, as the stock pick task decodes it) and `elementId` the authored face. On the scene-index path the transport filter gives the render index these prims with only their selection, instancing, prim origin and purpose data; their other edits never reach it. PrismRT's own tasks read the renderer's own prim ids, which number its published path table.
 
 ## CLI and Hydra parity
 
@@ -88,7 +109,7 @@ Small rounding differences send some paths elsewhere, so a large scene is not id
 
 - After a camera move, the delegate shows a low-resolution preview, then starts the full render after `prism:preview:refinementDelayMs`. Preview samples are not part of the final image.
 - Edits of lights alone wait while the camera moves.
-- The viewport shows finished 32x32 tiles during a pass. AOV buffers change only at the end of a pass.
+- During a pass, the colour AOV shows the pass's finished 32x32 tiles, in the viewport and to a host that reads it with `Map()`: each `Map()` gets the last completed pass with the tiles finished so far (a copy of the image, made when new tiles arrive, at most every 100 ms). Once a denoise of the accumulation is published, the colour shows the denoises instead ([Denoising](denoising.md#in-a-viewport)). Other AOVs, and a colour AOV in another format than `HdFormatFloat32Vec4` (the default), change only at the end of a pass. Converged images are the same either way.
 - If only geometric AOVs are bound, the delegate renders one pass through the pixel centres, without jitter, and no colour AOV.
 - Edits are applied to a second copy of the scene, which replaces the first when it is ready. Transform, visibility and material edits do not rebuild the geometry.
 
@@ -115,18 +136,34 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `timeLimitReached` | The time limit stopped the render |
 | `activeRenderSettings` | The active `RenderSettings` prim |
 | `denoiser`, `denoises`, `denoiseMilliseconds` | The denoiser, how often it ran and its last time |
+| `denoisedSamples` | The passes the shown denoise read: those of the denoised colour and the `denoised` AOV. 0 before the first denoise of the render |
+| `nativeTaskRuns`, `hostTaskRuns` | How often PrismRT's own tasks and the host's stock tasks ran in their place (`prism:hydra:nativeTasks`) |
+| `sceneFiltersFromHost`, `sceneFiltersOwn` | How many of the delegate's [scene filters](#scene-filters) the host applied as scene index plugins, and how many the delegate added |
 | `prismDevice` | The device, with the reason after a fallback |
 | `prismPhase` | `idle`, `device`, `loading`, `materials`, `textures`, `kernel`, `upload`, `rendering` or `error` |
 | `prismPhaseDetail`, `prismPhaseSeconds`, `prismActivePhases` | Details of the phase, its time, and every active phase |
 | `prism<Kind>Done`, `prism<Kind>Total` for `Meshes`, `Materials`, `Textures` and `Upload` | Progress of each kind of work |
 | `prismGpuPreview` | The CPU renders while the GPU prepares |
-| `prismError` | The last error while loading the scene |
+| `prismError` | The current failures as one line: `scene conversion failed: <reason>` until a conversion succeeds, then `render failed: <reason>` until a render publishes an image or finishes; `prismPhase` is `error` while it is set |
 | `prismGpuShaderFailures`, `prismGpuShaderFailure` | How many GPU shaders or pipelines failed to compile or be created, and the first line of the latest failure. Above 0, part of the scene renders on the CPU or renders wrong on the GPU; `prismDevice` names a fallback to the CPU |
-| `renderError` | Why the last render failed; empty while renders succeed |
+| `renderError` | Why the render of the current scene and camera failed. Empty while it has not, and as soon as the host sets another camera or edits the scene |
 | `snapshotError` | Why the current version of the scene could not be prepared; empty while it can be |
+| `displayedFrameCurrent` | True when the image on show is of the current scene and camera (see below) |
+| `displayedScenePredatesEdits` | The image on show is of a scene older than the host's edits |
+| `requestedCameraRevision`, `displayedCameraRevision` | The camera the host set last, and the camera of the image on show (0: none yet); each camera change adds one |
 | `materialResolutionCounts` | How often each material was prepared |
 
 ### Converged images
+
+`IsConverged()` is true when the render has finished and the image on show is of the current scene and camera (`displayedFrameCurrent`), or when no such image can come: the render failed, there is no scene or no pixel to render, or the host's edits could not be prepared. A host that waits for convergence after it sets a camera or edits the scene therefore never gets an earlier image as the converged one, and never waits for ever.
+
+`displayedFrameCurrent` is true exactly when all three hold:
+
+- `displayedScenePredatesEdits` is false: the image is not of a scene older than the host's edits;
+- `displayedCameraRevision` equals `requestedCameraRevision`: the image is of the camera the host set last;
+- `displayedCameraRevision` is not 0: an image has been shown.
+
+It turns false when the host edits the scene or sets another camera, and true again when the first image of the new scene and camera is published (a preview counts; `completedSamples` and `percentDone` say how far it has refined).
 
 A converged render does not always hold an image of the current scene. Before a host saves or uses a converged image, it should read `renderError` and `snapshotError`:
 

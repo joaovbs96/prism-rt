@@ -61,6 +61,7 @@ struct HostedCounters {
     bool timeLimitReached = false;
     uint64_t denoisesPublished = 0;
     double lastDenoiseMilliseconds = 0.0;
+    uint64_t denoisedSamples = 0;
     uint64_t colorTracedPixels = 0;
     uint64_t geometricOnlyPixels = 0;
     bool gpuPreviewActive = false;

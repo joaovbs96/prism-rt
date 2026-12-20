@@ -28,7 +28,7 @@ namespace prism::hydra::bridge {
 
 namespace {
 // The space a light's colour or texture is read in: its tag (colorSpace
-// metadata or UsdColorSpaceAPI, which hdPrism's API schema adapter publishes
+// metadata or UsdColorSpaceAPI, which hdPrismImaging's API schema adapter publishes
 // on the light prim; src/usd/light_color_space.h) when the colour management
 // knows it, else the space of untagged UsdLux colours.
 std::string _LightColorSpace(Snapshot const *snapshot, TfToken const &tag, prism::color::UntaggedColorInput input)
@@ -199,16 +199,16 @@ bool _IsEngineLightPath(SdfPath const &path)
            scope.GetParentPath().GetName().rfind("_UsdImaging_", 0) == 0;
 }
 
-// The default dome lights a scene without lights of its own (UsdLux lights or
-// emissive geometry). Otherwise it would add to the scene's lights and
-// double-light it. The CLI applies the same rule (standalone_cli.cpp).
+// usdview adds its default dome only when the user turned it on, and its task
+// controller does no check of the scene's lights, so a dome that is present is
+// applied whatever the stage holds: it adds to the stage's lights and domes.
+// The CLI adds its default dome without being asked, so it keeps it away from lit
+// scenes and emissive geometry (scene commit).
 void _ApplyDefaultDome(HdSceneIndexBaseRefPtr const &scene, Snapshot *snapshot)
 {
     SdfPath const path = std::move(snapshot->defaultDomePath);
     snapshot->defaultDomePath = SdfPath();
-    if (path.IsEmpty() || snapshot->domeCount != 0 || snapshot->stageLightCount != 0 ||
-        prism::device::SceneHasEmitters(*snapshot->scene))
-        return;
+    if (path.IsEmpty()) return;
     _SetDomeEnvironment(scene, path, scene->GetPrim(path), snapshot);
 }
 
@@ -341,9 +341,7 @@ void _AddLight(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
                HdSceneIndexPrim const &prim, Snapshot *snapshot)
 {
     if (_BackdropSkips(snapshot, path)) return;
-    const size_t before = snapshot->scene->lights.size();
     _AddAnalyticLight(scene, path, prim, snapshot);
-    if (!_IsEngineLightPath(path)) snapshot->stageLightCount += snapshot->scene->lights.size() - before;
 }
 
 } // namespace prism::hydra::bridge

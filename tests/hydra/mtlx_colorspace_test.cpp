@@ -1,7 +1,7 @@
 // The document colour space of a .mtlx file referenced into a USD stage
 // (src/usd/mtlx_color_space.h): read from the composed prim (the CLI), from
 // the UsdImaging scene index through the delegate's MaterialXConfigAPI
-// adapter (Hydra; needs hdPrism on PXR_PLUGINPATH_NAME), and applied to the
+// adapter (Hydra; needs hdPrismImaging on PXR_PLUGINPATH_NAME), and applied to the
 // untagged colour parameters of the material network only.
 //
 // prism_mtlx_colorspace_test <fixtures dir> (tests/hydra/fixtures)

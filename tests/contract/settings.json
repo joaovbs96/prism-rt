@@ -277,6 +277,12 @@
     "subdivisionMaxFaces": 3
    }
   },
+  "prism:hydra:nativeTasks": {
+   "type": "bool",
+   "default": false,
+   "probe": null,
+   "cli_effects": {}
+  },
   "prism:materials:compileMode": {
    "type": "string",
    "default": "auto",
@@ -488,6 +494,12 @@
    }
   },
   "prism:preview:adaptive": {
+   "type": "bool",
+   "default": true,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:preview:enabled": {
    "type": "bool",
    "default": true,
    "probe": null,

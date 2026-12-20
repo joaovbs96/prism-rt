@@ -15,6 +15,7 @@ namespace prism::hydra { struct PublishedFrame; class RenderDrive; }
 
 PXR_NAMESPACE_OPEN_SCOPE
 class HdRenderThread;
+class PrismRprimIds;
 
 class PrismRenderBuffer final : public HdRenderBuffer
 {
@@ -32,7 +33,15 @@ public:
     unsigned int GetDepth() const override { return 1; }
     HdFormat GetFormat() const override { return _format; }
     bool IsMultiSampled() const override { return _multiSampled; }
+    // Map pins the published pixels until the last Unmap. For the colour it
+    // hands out what the viewport shows of that publication: the denoised
+    // colour, else the published pixels with the finished tiles of the pass
+    // in flight (a copy, made once per tile publication).
     void *Map() override;
+    // Pins the published pixels as Map does, for readers of Capture and
+    // CapturePresentationState (PrismRT's own tasks), without building the
+    // pixels Map hands out. Released by Unmap.
+    void Pin();
     void Unmap() override;
     bool IsMapped() const override { return _mappers.load() != 0; }
     void Resolve() override;
@@ -97,14 +106,23 @@ public:
     // The denoised colour (prism:denoise:enabled, docs/denoising.md): presented
     // instead of the published pixels and their refinement tiles while the
     // buffer publishes `frame` (later passes of the same accumulation
-    // included). Map and Capture keep the raw accumulation. Ignored unless it
-    // matches the published pixels' size.
+    // included). Map returns it too, as Hydra's colour AOV is the final
+    // colour; Capture keeps the raw accumulation, whose frame picking and
+    // the presentation tasks read. Ignored unless it matches the published
+    // pixels' size.
     void SetDenoisedPresentation(std::shared_ptr<const std::vector<uint8_t>> pixels,
                                  Frame frame);
     bool HasDenoisedPresentation(Frame const &frame) const;
+    // `pixels` RGBA floats in render-buffer row order, already in the output
+    // space, encoded in this buffer's format (no output transform).
+    std::shared_ptr<const std::vector<uint8_t>> EncodeRgba(const float *rgba, size_t pixels) const;
     // Only the viewport upload uses this composited copy. Map/Capture retain
     // the original premultiplied RGBA for rendered-image export.
     void SetPresentationClearColor(VtValue const &value);
+    // The primId AOV: Map hands out the render index's prim ids
+    // (index_rprims.h) in place of the renderer's own, which Capture keeps
+    // for PrismRT's tasks. Null: Map hands out the published ids.
+    void SetPrimIdTranslation(std::shared_ptr<PrismRprimIds> ids);
     ReadView CapturePresentation() const;
     void Publish(Frame frame = {});
     // smooth: bilinear magnification (color); otherwise each preview pixel
@@ -162,6 +180,17 @@ private:
     // Replicates one encoded clear pixel over the whole working image.
     void _FillWorking(VtValue const &clearValue);
     void _ClearRefinement();
+    // The pinned Int32 primId publication in the render index's numbering;
+    // cached per publication and translation table.
+    std::shared_ptr<const std::vector<uint8_t>> _TranslatedIds(
+        std::shared_ptr<const std::vector<uint8_t>> const &published) const;
+    // First mapper: pins the publication (Map, Pin).
+    void _PinPublished();
+    // What Map hands out for the pinned publication (see Map).
+    std::shared_ptr<const std::vector<uint8_t>> _MappedView() const;
+    // The snapshot's base pixels with its tiles copied in; cached per snapshot.
+    std::shared_ptr<const std::vector<uint8_t>> _Materialize(
+        std::shared_ptr<const PresentationSnapshot> const &snapshot) const;
     // Publishes the working pixels; they then hold recycled storage of the
     // buffer's size, or new zero-filled storage while the replaced
     // publication is still held (a mapper, a presentation).
@@ -180,6 +209,10 @@ private:
     // never modifies that generation or waits for an application to unmap it.
     std::shared_ptr<std::vector<uint8_t>> _pixels;
     std::shared_ptr<std::vector<uint8_t>> _mappedPixels;
+    // What Map hands out: _mappedPixels, the denoised colour of the same
+    // publication, or the publication with the tiles of the pass in flight.
+    // Built at the first Map of a pinned publication.
+    std::shared_ptr<const std::vector<uint8_t>> _mappedView;
     Frame _frame, _mappedFrame;
     unsigned int _mappedWidth=0,_mappedHeight=0;
     HdFormat _mappedFormat=HdFormatInvalid;
@@ -208,6 +241,10 @@ private:
     mutable std::weak_ptr<const PresentationSnapshot> _materializedSnapshot;
     mutable std::shared_ptr<const std::vector<uint8_t>> _materializedPixels;
     mutable std::atomic<uint64_t> _presentationCopyBytes{0};
+    std::shared_ptr<PrismRprimIds> _primIds;
+    mutable std::weak_ptr<const std::vector<uint8_t>> _translatedSource;
+    mutable std::weak_ptr<const std::vector<int>> _translatedTable;
+    mutable std::shared_ptr<const std::vector<uint8_t>> _translatedPixels;
     HdRenderThread *_renderThread;
     std::shared_ptr<prism::hydra::RenderDrive> _drive;
 };

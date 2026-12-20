@@ -6996,6 +6996,13 @@
    "index": 6,
    "header": "prism/session.h"
   },
+  "prism::ProgressiveOptions::previewEnabled": {
+   "kind": "field",
+   "type": "bool",
+   "default": "true",
+   "index": 7,
+   "header": "prism/session.h"
+  },
   "prism::ProgressiveOptions::previewMaxDimension": {
    "kind": "field",
    "type": "int",

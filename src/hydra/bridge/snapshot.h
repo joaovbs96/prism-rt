@@ -319,11 +319,8 @@ struct Snapshot {
     double sceneTraversalSeconds = 0.0;
     size_t domeCount = 0;
     // The application's default dome light (usdview's "Enable Default Dome
-    // Light"), held back until the scene's own lights are known.
+    // Light"), held back until the scene's own domes are known.
     SdfPath defaultDomePath;
-    // Lights of the scene itself (not the application's, such as usdview's
-    // camera light) that took effect, domes excluded (see domeCount).
-    size_t stageLightCount = 0;
     // The prim of each of scene->lights (moving lights: _ComputeMotion).
     std::vector<SdfPath> lightPaths;
     std::unordered_set<std::string> warnedFeatures;

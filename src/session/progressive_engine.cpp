@@ -165,6 +165,7 @@ void ProgressiveEngine::ResetDenoise(size_t pixels)
     }
     m_denoiseJob.reset();
     m_denoisedSamples = 0;
+    denoisedSamples.store(0);
 }
 
 ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, ProgressiveTarget &target)
@@ -265,7 +266,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     const bool previewLightAovs = std::any_of(outputs.begin(), outputs.end(), [](ProgressiveOutput const &output) {
         return output.bound && output::LightAov(output.kind);
     });
-    if (firstSample == 0 && hasColor && !settings.textureStreamingPrepass && !target.SkipPreview()) {
+    if (firstSample == 0 && hasColor && settings.previewEnabled && !settings.textureStreamingPrepass &&
+        !target.SkipPreview()) {
         // The preview runs on the render thread. The front end captured its
         // outputs after stopping their previous user.
         const auto deviceKind = activeDevice->Info().kind;
@@ -478,6 +480,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         }
         if (settings.denoise) target.PresentDenoisedColor(job->output, width, height, frame);
         denoisesPublished.fetch_add(1);
+        denoisedSamples.store(job->samples);
         lastDenoiseMilliseconds.store(job->milliseconds);
         {
             std::lock_guard lock(m_mutex);

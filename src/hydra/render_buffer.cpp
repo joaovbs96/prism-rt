@@ -1,5 +1,7 @@
 #include "render_buffer.h"
 #include "render_drive.h"
+#include "index_rprims.h"
+#include "scene_bridge.h"
 
 #include "pxr/base/gf/half.h"
 #include "pxr/base/gf/vec3f.h"
@@ -97,7 +99,7 @@ void PrismRenderBuffer::_Deallocate()
     _converged.store(false);
 }
 
-void *PrismRenderBuffer::Map()
+void PrismRenderBuffer::_PinPublished()
 {
     const auto start = std::chrono::steady_clock::now();
     std::lock_guard lock(_mutex);
@@ -108,8 +110,98 @@ void *PrismRenderBuffer::Map()
         _mappedPixels = _pixels;
         _mappedFrame = _frame;
         _mappedWidth=_width; _mappedHeight=_height; _mappedFormat=_format;
+        _mappedView.reset();
     }
-    return !_mappedPixels || _mappedPixels->empty() ? nullptr : _mappedPixels->data();
+}
+
+void PrismRenderBuffer::Pin() { _PinPublished(); }
+
+void *PrismRenderBuffer::Map()
+{
+    std::lock_guard lock(_mutex);
+    _PinPublished();
+    // Built once per pinned publication, so nested mappers share the pixels.
+    // PrismRT's own tasks only pin (Pin), so the viewport does not pay for
+    // the tile copy, which it uploads tile by tile instead.
+    if (!_mappedView) _mappedView = _MappedView();
+    // Hosts read mapped AOVs; the pixels are never written through this pointer.
+    return !_mappedView || _mappedView->empty()
+        ? nullptr : const_cast<uint8_t *>(_mappedView->data());
+}
+
+std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_MappedView() const
+{
+    std::shared_ptr<const std::vector<uint8_t>> published = _mappedPixels;
+    if (!published || !_mappedFrame) return published;
+    if (_primIds && _mappedFormat == HdFormatInt32) return _TranslatedIds(published);
+    // Hydra's colour AOV is the final colour: with the denoiser on, the
+    // denoised image of this accumulation, as the viewport shows it.
+    // Its pixels are immutable once set, like a publication.
+    if (_denoisedPixels && _denoisedFrame == _mappedFrame &&
+        _denoisedPixels->size() == published->size()) return _denoisedPixels;
+    // Otherwise the colour of the pass in flight as the viewport shows it:
+    // the publication with the pass's finished tiles. The tiles are only
+    // ever made for this publication (SetPresentationSnapshot), so they never
+    // mix two accumulations or camera frames.
+    if (_mappedWidth != _width || _mappedHeight != _height || _mappedFormat != _format)
+        return published;
+    if (_presentationSnapshot && _presentationSnapshot->base.pixels == published &&
+        _presentationSnapshot->base.frame == _mappedFrame)
+        return _Materialize(_presentationSnapshot);
+    // Whole-image display pixels (SetPresentationPixels) stay viewport-only.
+    return published;
+}
+
+void PrismRenderBuffer::SetPrimIdTranslation(std::shared_ptr<PrismRprimIds> ids)
+{
+    std::lock_guard lock(_mutex);
+    if (ids == _primIds) return;
+    _primIds = std::move(ids);
+    _translatedPixels.reset();
+}
+
+std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_TranslatedIds(
+    std::shared_ptr<const std::vector<uint8_t>> const &published) const
+{
+    // A render index without the delegate's rprims has no ids to translate to.
+    if (!_mappedFrame->picking || _primIds->Empty()) return published;
+    const auto table = _primIds->Translation(_mappedFrame->picking);
+    if (!table) return published;
+    if (_translatedPixels && _translatedSource.lock() == published &&
+        _translatedTable.lock() == table) return _translatedPixels;
+    const size_t count = published->size() / sizeof(int32_t);
+    auto pixels = std::make_shared<std::vector<uint8_t>>(published->size());
+    const auto *source = reinterpret_cast<const int32_t *>(published->data());
+    auto *target = reinterpret_cast<int32_t *>(pixels->data());
+    tbb::parallel_for(size_t(0), count, [&](size_t i) {
+        const int32_t id = source[i];
+        target[i] = id >= 0 && size_t(id) < table->size() ? (*table)[id] : -1;
+    });
+    _translatedSource = published;
+    _translatedTable = table;
+    _translatedPixels = pixels;
+    return pixels;
+}
+
+std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_Materialize(
+    std::shared_ptr<const PresentationSnapshot> const &snapshot) const
+{
+    if (_materializedSnapshot.lock() == snapshot && _materializedPixels) return _materializedPixels;
+    auto const &base = snapshot->base;
+    auto pixels = std::make_shared<std::vector<uint8_t>>(*base.pixels);
+    _presentationCopyBytes.fetch_add(pixels->size(), std::memory_order_relaxed);
+    // Tiles are float RGBA (SetPresentationSnapshot accepts Float32Vec4 only).
+    for (auto const &tile : snapshot->tiles) {
+        if (!tile) continue;
+        const size_t rowBytes = size_t(tile->width)*sizeof(float)*4;
+        for (unsigned y=0; y<tile->height; ++y)
+            std::memcpy(pixels->data() +
+                (size_t(tile->y+y)*base.width+tile->x)*sizeof(float)*4,
+                tile->rgba.data()+size_t(y)*tile->width*4, rowBytes);
+    }
+    _materializedPixels = std::move(pixels);
+    _materializedSnapshot = snapshot;
+    return _materializedPixels;
 }
 
 void PrismRenderBuffer::Unmap()
@@ -117,8 +209,20 @@ void PrismRenderBuffer::Unmap()
     std::lock_guard lock(_mutex);
     if (!TF_VERIFY(_mappers.load() > 0)) return;
     if (_mappers.fetch_sub(1) == 1) {
-        _mappedPixels.reset(); _mappedFrame.reset();
+        _mappedPixels.reset(); _mappedView.reset(); _mappedFrame.reset();
     }
+}
+
+std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::EncodeRgba(
+    const float *rgba, size_t pixels) const
+{
+    const size_t stride = HdDataSizeOfFormat(_format);
+    auto bytes = std::make_shared<std::vector<uint8_t>>(pixels * stride, 0);
+    if (!stride) return bytes;
+    tbb::parallel_for(size_t(0), pixels, [&](size_t pixel) {
+        _Encode(bytes->data() + pixel * stride, rgba + pixel * 4, 4, false);
+    });
+    return bytes;
 }
 
 PrismRenderBuffer::ReadView PrismRenderBuffer::Capture() const
@@ -246,23 +350,8 @@ PrismRenderBuffer::ReadView PrismRenderBuffer::CapturePresentation() const
         // A mapper may still pin an earlier camera/allocation. Never display
         // a progressive color estimate with that older geometric frame.
         if (state.legacyPixels) view.pixels = state.legacyPixels;
-        if (state.snapshot) {
-            if (_materializedSnapshot.lock() != state.snapshot || !_materializedPixels) {
-                auto pixels = std::make_shared<std::vector<uint8_t>>(*view.pixels);
-                _presentationCopyBytes.fetch_add(pixels->size(), std::memory_order_relaxed);
-                for (auto const &tile : state.snapshot->tiles) {
-                    if (!tile) continue;
-                    const size_t rowBytes = size_t(tile->width)*sizeof(float)*4;
-                    for (unsigned y=0; y<tile->height; ++y)
-                        std::memcpy(pixels->data() +
-                            (size_t(tile->y+y)*view.width+tile->x)*sizeof(float)*4,
-                            tile->rgba.data()+size_t(y)*tile->width*4, rowBytes);
-                }
-                _materializedPixels = std::move(pixels);
-                _materializedSnapshot = state.snapshot;
-            }
-            view.pixels = _materializedPixels;
-        }
+        // The snapshot's base is the raw publication (CapturePresentationState).
+        if (state.snapshot) view.pixels = _Materialize(state.snapshot);
         if (!_hasPresentationClearColor || view.format != HdFormatFloat32Vec4 || !view.pixels)
             return view;
         background = _presentationClearColor;

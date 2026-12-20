@@ -5,6 +5,9 @@
 #include <pxr/base/gf/vec4f.h>
 #include <pxr/imaging/hd/legacyTaskFactory.h>
 #include <pxr/imaging/hd/legacyTaskSchema.h>
+#include <pxr/imaging/hd/meshSchema.h>
+#include <pxr/imaging/hd/purposeSchema.h>
+#include <pxr/imaging/hd/selectionsSchema.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/retainedSceneIndex.h>
 #include <pxr/imaging/hd/tokens.h>
@@ -103,18 +106,27 @@ int main()
 
     const auto factory = std::make_shared<NullTaskFactory>();
     const auto empty = HdRetainedContainerDataSource::New();
+    // A mesh with geometry and a purpose: the render index gets the purpose
+    // (its render tag), not the geometry.
+    const auto meshData = HdRetainedContainerDataSource::New(
+        HdMeshSchema::GetSchemaToken(), empty,
+        HdPurposeSchema::GetSchemaToken(), HdRetainedContainerDataSource::New(
+            HdPurposeSchemaTokens->purpose,
+            HdRetainedTypedSampledDataSource<TfToken>::New(HdRenderTagTokens->geometry)));
     input->AddPrims({
         {SdfPath("/World"), TfToken("xform"), empty},
         {SdfPath("/World/Camera"), HdPrimTypeTokens->camera, empty},
         {SdfPath("/World/Buffer"), HdPrimTypeTokens->renderBuffer, empty},
         {SdfPath("/World/Task"), TfToken("task"), MakeTaskPrim(factory, authored)},
-        {SdfPath("/World/Mesh"), HdPrimTypeTokens->mesh, empty},
+        {SdfPath("/World/Mesh"), HdPrimTypeTokens->mesh, meshData},
         {SdfPath("/World/Material"), HdPrimTypeTokens->material, empty},
         {SdfPath("/World/Instancer"), HdPrimTypeTokens->instancer, empty},
         {SdfPath("/World/Instancer/Child"), HdPrimTypeTokens->mesh, empty},
     });
 
     auto context = std::make_shared<prism::hydra::TaskContext>();
+    // Off by default; PrismRT's own selection task is the one that applies these.
+    context->nativeTasks.store(true);
     auto settings = context->selectionSettings;
     auto filter = PrismTransportFilter::New(input, context);
 
@@ -127,9 +139,34 @@ int main()
                "legacy task should pass through"))
         return 1;
 
-    for (const char* path : {"/World/Mesh", "/World/Material", "/World/Instancer"}) {
-        if (!Check(!filter->GetPrim(SdfPath(path)), "geometry/material/instancer should be stripped"))
-            return 2;
+    // Meshes and instancers reach the render index as data-free rprims and
+    // instancers for Hydra's pick and selection tasks; materials do not.
+    const HdSceneIndexPrim mesh = filter->GetPrim(SdfPath("/World/Mesh"));
+    if (!Check(mesh.primType == HdPrimTypeTokens->mesh && mesh.dataSource,
+               "a mesh should reach the render index as an rprim") ||
+        !Check(!mesh.dataSource->Get(HdMeshSchema::GetSchemaToken()),
+               "a mesh's geometry should be stripped") ||
+        !Check(bool(mesh.dataSource->Get(HdPurposeSchema::GetSchemaToken())),
+               "a mesh's purpose should pass through") ||
+        !Check(!filter->GetPrim(SdfPath("/World/Material")), "a material should be stripped") ||
+        !Check(filter->GetPrim(SdfPath("/World/Instancer")).primType == HdPrimTypeTokens->instancer,
+               "an instancer should reach the render index"))
+        return 2;
+    {
+        RecordingObserver observer;
+        filter->AddObserver(HdSceneIndexObserverPtr(&observer));
+        input->DirtyPrims({{SdfPath("/World/Mesh"), HdDataSourceLocatorSet{
+            HdMeshSchema::GetDefaultLocator(), HdDataSourceLocator(TfToken("primvars"), TfToken("points"))}}});
+        const bool geometryDropped = observer.dirtied.empty();
+        input->DirtyPrims({{SdfPath("/World/Mesh"), HdDataSourceLocatorSet{
+            HdMeshSchema::GetDefaultLocator(), HdSelectionsSchema::GetDefaultLocator()}}});
+        const bool selectionKept = observer.dirtied.size() == 1 &&
+            observer.dirtied.front().dirtyLocators ==
+                HdDataSourceLocatorSet{HdSelectionsSchema::GetDefaultLocator()};
+        filter->RemoveObserver(HdSceneIndexObserverPtr(&observer));
+        if (!Check(geometryDropped, "geometry edits should not reach the render index") ||
+            !Check(selectionKept, "selection edits should reach the render index, alone"))
+            return 7;
     }
     const SdfPathVector filteredChildren = filter->GetChildPrimPaths(SdfPath("/World/Instancer"));
     if (!Check(filteredChildren.size() == 1 &&
@@ -180,6 +217,17 @@ int main()
                     authored.outlineRadius,
                "retained parameter data source must restore host settings"))
         return 6;
+
+    // The host's stock selection task (prism:hydra:nativeTasks off) keeps the
+    // host's outline settings, whatever PrismRT's.
+    settings->overrideTaskSettings.store(true);
+    settings->revision.fetch_add(1);
+    context->nativeTasks.store(false);
+    if (!Check(ReadParams(filter->GetPrim(SdfPath("/World/Task")), &visible) &&
+               visible.enableOutline == authored.enableOutline &&
+               visible.outlineRadius == authored.outlineRadius,
+               "the stock selection task should keep the host's outline settings"))
+        return 8;
 
     std::cout << "Hydra transport filter selection tests passed\n";
     return 0;

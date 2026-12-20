@@ -182,6 +182,7 @@ void SceneBridge::Render()
         width = _impl->width; height = _impl->height;
         generation = _impl->activeGeneration;
         cameraRevision = _impl->cameraRevision;
+        _impl->lastRunWithoutImage = false;
         // A spare bank job never changes what is displayed.
         preparing = _impl->sceneDirty || _impl->captureActive ||
             (_impl->buildFuture.valid() && !_impl->buildIsSpare);
@@ -209,6 +210,7 @@ void SceneBridge::Render()
                 buffer->SetConverged(!preparing);
         {
             std::lock_guard lock(_impl->mutex);
+            _impl->lastRunWithoutImage = true;
             _impl->renderSeconds = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - _impl->startTime).count();
         }
@@ -302,6 +304,9 @@ void SceneBridge::Render()
             {
                 std::lock_guard lock(impl.mutex);
                 impl.lastPublishedFrame = Published(frame);
+                // A run that publishes succeeds: an earlier run's failure
+                // no longer describes what is shown.
+                impl.ClearRenderFailureLocked();
             }
             if (failAfterFrames > 0 && ++framesPublished >= failAfterFrames)
                 throw std::runtime_error("PRISM_TEST_RENDER_FAILURE: forced render failure");
@@ -402,10 +407,19 @@ void SceneBridge::Render()
                     [&](size_t pixel) { ToOutput(pixels + pixel * 4); });
             }
             std::shared_ptr<const std::vector<uint8_t>> shown = std::move(bytes);
-            for (size_t i = 0; i < bindings.size(); ++i)
-                if (_AovKind(bindings[i].aovName) == AovKind::Color && buffers[i] &&
-                    buffers[i]->GetFormat() == HdFormatFloat32Vec4)
+            // A colour buffer of another format (Float16Vec4, for example) gets
+            // the same pixels in its own encoding, so Map() hands every host
+            // the denoised colour.
+            for (size_t i = 0; i < bindings.size(); ++i) {
+                if (_AovKind(bindings[i].aovName) != AovKind::Color || !buffers[i]) continue;
+                if (buffers[i]->GetFormat() == HdFormatFloat32Vec4)
                     buffers[i]->SetDenoisedPresentation(shown, Published(frame));
+                else
+                    buffers[i]->SetDenoisedPresentation(
+                        buffers[i]->EncodeRgba(reinterpret_cast<float const *>(shown->data()),
+                                               static_cast<size_t>(width) * height),
+                        Published(frame));
+            }
         }
         void ResolvePrimary(AovKind kind, RayHit const &hit, float *values, int *id) const override
         {
@@ -505,6 +519,7 @@ void SceneBridge::Render()
                        settings.rouletteMode, settings.sobolGroups, settings.domeFolding,
                        settings.mnee, settings.causticPass};
     progressive.transparentEscapes = snapshot->domeCount == 0 || !settings.domeLightCameraVisibility;
+    progressive.previewEnabled = settings.previewEnabled && settings.enableInteractive;
     progressive.adaptivePreview = settings.adaptivePreview;
     progressive.previewTargetMs = settings.previewTargetMs;
     progressive.previewMaxDimension = settings.previewMaxDimension;
@@ -546,7 +561,7 @@ void SceneBridge::Render()
         }
         finished = SessionAccess::runHosted(_impl->session, run, target);
         std::lock_guard lock(_impl->mutex);
-        if (finished) _impl->renderFailure.clear();
+        if (finished) _impl->ClearRenderFailureLocked();
     } catch (std::bad_alloc const &) {
         failure = "out of memory while rendering the scene";
     } catch (std::exception const &error) {
@@ -557,7 +572,6 @@ void SceneBridge::Render()
     }
     if (!failure.empty()) {
         TF_WARN("PrismRT: the render failed: %s", failure.c_str());
-        _impl->progress.SetError("render failed: " + failure);
         _PublishNoImage(bindings);
         // The cleared buffers hold no accumulation (nor the geometric AOVs
         // that only the first sample writes): the next run starts over.
@@ -565,6 +579,10 @@ void SceneBridge::Render()
         {
             std::lock_guard lock(_impl->mutex);
             _impl->renderFailure = failure;
+            _impl->renderFailureGeneration = generation;
+            _impl->renderFailureCameraRevision = cameraRevision;
+            _impl->lastRunWithoutImage = true;
+            _impl->PublishErrorLocked();
             _impl->renderSeconds = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - _impl->startTime).count();
         }
@@ -584,6 +602,20 @@ void SceneBridge::Render()
             std::chrono::steady_clock::now() - _impl->startTime).count();
     }
     _converged.store(!preparing);
+}
+
+bool SceneBridge::IsConverged() const
+{
+    if (!_converged.load()) return false;
+    std::lock_guard lock(_impl->mutex);
+    if (_impl->lastRunWithoutImage) return true;
+    if (_impl->failedGeneration == _impl->requestedGeneration && !_impl->generationFailure.empty()) return true;
+    const uint64_t displayedCameraRevision = _impl->lastPublishedFrame
+        ? _impl->lastPublishedFrame->cameraRevision : 0;
+    const bool displayedScenePredatesEdits = bool(_impl->snapshot) &&
+        _impl->activeGeneration < _impl->requestedGeneration;
+    return !displayedScenePredatesEdits && displayedCameraRevision != 0 &&
+        displayedCameraRevision == _impl->cameraRevision;
 }
 
 SdfPath SceneBridge::GetPrimPath(int primId) const
@@ -723,6 +755,10 @@ VtDictionary SceneBridge::GetStats() const
     // Denoising (docs/denoising.md): denoises shown and the last one's time.
     result["denoises"] = VtValue(static_cast<int64_t>(counters.denoisesPublished));
     result["denoiseMilliseconds"] = VtValue(counters.lastDenoiseMilliseconds);
+    // The passes the denoised colour and AOV stand for: 0 until this
+    // accumulation has a denoise, and after a restart that has not run yet.
+    result["denoisedSamples"] = VtValue(static_cast<int64_t>(
+        counters.denoisedSamples <= counters.samples ? counters.denoisedSamples : 0));
     result["denoiser"] = VtValue(engineStats.denoiserName);
     result["refinementPublishes"] = VtValue(static_cast<int64_t>(engineStats.refinementPublishes));
     result["devicePreparing"] = VtValue(engineStats.devicePreparing);
@@ -931,14 +967,20 @@ VtDictionary SceneBridge::GetStats() const
         _impl->requestedGeneration));
     result["displayedGeneration"] = VtValue(static_cast<int64_t>(
         _impl->activeGeneration));
-    result["displayedScenePredatesEdits"] = VtValue(
-        bool(_impl->snapshot) &&
-        _impl->activeGeneration < _impl->requestedGeneration);
+    const bool displayedScenePredatesEdits = bool(_impl->snapshot) &&
+        _impl->activeGeneration < _impl->requestedGeneration;
+    const uint64_t displayedCameraRevision = _impl->lastPublishedFrame
+        ? _impl->lastPublishedFrame->cameraRevision : 0;
+    result["displayedScenePredatesEdits"] = VtValue(displayedScenePredatesEdits);
     result["requestedCameraRevision"] = VtValue(static_cast<int64_t>(
         _impl->cameraRevision));
     result["displayedCameraRevision"] = VtValue(static_cast<int64_t>(
-        _impl->lastPublishedFrame
-            ? _impl->lastPublishedFrame->cameraRevision : 0));
+        displayedCameraRevision));
+    // The last published frame is of the current scene and camera: the
+    // three checks above in one statistic.
+    result["displayedFrameCurrent"] = VtValue(
+        !displayedScenePredatesEdits && displayedCameraRevision != 0 &&
+        displayedCameraRevision == _impl->cameraRevision);
     result["buildingGeneration"] = VtValue(static_cast<int64_t>(
         _impl->buildingGeneration));
     result["capturedPrims"] = VtValue(static_cast<int64_t>(
@@ -1089,8 +1131,13 @@ VtDictionary SceneBridge::GetStats() const
     result["snapshotError"] = VtValue(
         _impl->failedGeneration == _impl->requestedGeneration
             ? _impl->generationFailure : std::string());
-    // Why the last render run failed; empty while runs succeed.
-    result["renderError"] = VtValue(_impl->renderFailure);
+    // Why the render of the requested scene generation and camera failed;
+    // empty while it has not, and once the host asks for another camera or
+    // edits the scene.
+    result["renderError"] = VtValue(
+        _impl->renderFailureGeneration == _impl->requestedGeneration &&
+        _impl->renderFailureCameraRevision == _impl->cameraRevision
+            ? _impl->renderFailure : std::string());
     uint64_t writeNs = 0, publishNs = 0, mapNs = 0, presentationCopyBytes = 0;
     std::unordered_set<PrismRenderBuffer *> measuredBuffers;
     for (auto const &binding : _impl->bindings) {

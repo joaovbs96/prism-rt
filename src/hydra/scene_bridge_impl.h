@@ -3,6 +3,7 @@
 #pragma once
 
 #include "hydra/bridge/snapshot.h"
+#include "hydra/scene_filters.h"
 #include "scene/bvh_build_memory.h"
 #include "core/exit_guard.h"
 #include "core/load_profile.h"
@@ -121,6 +122,7 @@ public:
     Impl(HdSceneIndexBaseRefPtr index, HdRenderThread *thread, std::shared_ptr<RenderDrive> sharedDrive)
         : sceneIndex(std::move(index)), renderThread(thread), device(rtcNewDevice(nullptr))
     {
+        backdropScene = PrismFindSceneFilter(sceneIndex, PrismSceneFilter::Backdrop);
         drive = sharedDrive ? std::move(sharedDrive) : std::make_shared<RenderDrive>();
         if (device)
             rtcSetDeviceMemoryMonitorFunction(device, &Impl::MemoryMonitor, embreeMemory.get());
@@ -364,6 +366,8 @@ public:
     std::shared_ptr<EmbreeMemory> embreeMemory = std::make_shared<EmbreeMemory>();
     prism::Session session = SessionAccess::createHosted(renderer, &embreeMemory->live);
     HdSceneIndexBaseRefPtr sceneIndex;
+    // The studio backdrop's filter in sceneIndex's inputs (PrismBackdropSceneIndex), if any.
+    HdSceneIndexBaseRefPtr backdropScene;
     HdRenderThread *renderThread;
     RTCDevice device = nullptr;
     mutable std::mutex mutex;
@@ -476,9 +480,38 @@ public:
     uint64_t failedGeneration = 0;
     unsigned failedBuildAttempts = 0;
     std::string generationFailure;
-    // Why the last render run failed (the renderError statistic): the device
-    // could not render at this size or broke down. Empty while runs succeed.
+    // Why the last render run failed: the device could not render at this
+    // size or broke down. Cleared when a later run publishes a frame or
+    // finishes. The renderError statistic shows it only while the scene
+    // generation and camera revision the run rendered are still the
+    // requested ones, as snapshotError shows a failure only for the
+    // requested generation.
     std::string renderFailure;
+    uint64_t renderFailureGeneration = 0;
+    uint64_t renderFailureCameraRevision = 0;
+    // The last run ended without an image of its own: it failed, or there
+    // was no scene or no pixel to render.
+    bool lastRunWithoutImage = false;
+    // The last scene conversion failure, until a conversion succeeds.
+    std::string conversionFailure;
+    // The progress error (the prismError statistic) holds both failures: a
+    // successful run clears only the render part. Called with `mutex` held.
+    void PublishErrorLocked()
+    {
+        std::string text;
+        if (!conversionFailure.empty()) text = "scene conversion failed: " + conversionFailure;
+        if (!renderFailure.empty()) {
+            if (!text.empty()) text += "; ";
+            text += "render failed: " + renderFailure;
+        }
+        progress.SetError(text);
+    }
+    void ClearRenderFailureLocked()
+    {
+        if (renderFailure.empty()) return;
+        renderFailure.clear();
+        PublishErrorLocked();
+    }
     uint64_t reusedSnapshotBuilds = 0;
     uint64_t prototypeBuilds = 0;
     uint64_t capturedPrims = 0;

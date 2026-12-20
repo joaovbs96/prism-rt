@@ -190,7 +190,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
     # Colours tagged lin_rec2020, lin_p3d65 and lin_ap0 (tests/hydra/fixtures/
     # standard_color_tags.usda): MaterialX and UsdPreviewSurface, both loaders,
     # each checked against published matrices, in linear Rec.709.
-    prism_add_parity_fixture(NAME standard_color_tags SCENE tests/hydra/fixtures/standard_color_tags.usda
+    prism_add_parity_fixture(NAME standard_color_tags SCENE tests/hydra/fixtures/standard_color_tags.usda NO_DOME
         WIDTH 160 HEIGHT 128 SPP 16 TOLERANCE 0.05 MEAN_TOLERANCE 0.005
         ARGS --max-depth 1 --working-space lin_rec709)
     foreach(_loader cli hydra)
@@ -335,7 +335,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
             --output "${_prism_color}/macbeth_cli_rec709.exr")
     add_test(NAME prism_color_host_srgb_hydra_render
         COMMAND prism_hydra_render "${_prism_macbeth}" /World/Camera "${_prism_color}/macbeth_host_srgb.png"
-            ${_prism_macbeth_args} --host-srgb)
+            ${_prism_macbeth_args} --host-srgb --default-dome false)
     add_test(NAME prism_color_output_working_render
         COMMAND prism_hydra_render "${_prism_macbeth}" /World/Camera "${_prism_color}/macbeth_working.exr"
             ${_prism_macbeth_args} --working-space acescg --output-space working)
@@ -361,7 +361,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
         string(SUBSTRING "${_case}" ${_colon} -1 _config)
         add_test(NAME prism_hydra_color_fallback_${_name}_render
             COMMAND prism_hydra_render "${_prism_macbeth}" /World/Camera
-                "${_prism_color}/macbeth_fallback_${_name}.png" ${_prism_macbeth_args} --host-srgb)
+                "${_prism_color}/macbeth_fallback_${_name}.png" ${_prism_macbeth_args} --host-srgb --default-dome false)
         set_tests_properties(prism_hydra_color_fallback_${_name}_render PROPERTIES
             ENVIRONMENT "${_prism_color_env};OCIO=${_config}"
             PASS_REGULAR_EXPRESSION "using the built-in OpenColorIO config"
@@ -378,7 +378,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
     # space, and the tagged colours and the sRGB texture still decode.
     add_test(NAME prism_hydra_color_pass_through_render
         COMMAND prism_hydra_render "${_prism_color_fixture}" /World/Camera "${_prism_color}/pass_through.exr"
-            128 64 4 --max-depth 1 --adaptive-threshold 0 --seed 0)
+            128 64 4 --max-depth 1 --adaptive-threshold 0 --seed 0 --default-dome false)
     set_tests_properties(prism_hydra_color_pass_through_render PROPERTIES
         ENVIRONMENT "${_prism_color_env};PRISM_COLOR_PASS_THROUGH=1"
         PASS_REGULAR_EXPRESSION "colour management is pass-through"
@@ -415,7 +415,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images AND TARGET prism_co
     foreach(_fixture parity lights)
         add_test(NAME prism_color_legacy_hydra_${_fixture}_render
             COMMAND prism_hydra_render "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_fixture}.usda"
-                /World/Camera "${_prism_color}/legacy_hydra_${_fixture}.exr" 64 64 16 --working-space lin_rec709 ${_prism_fixed_sampling})
+                /World/Camera "${_prism_color}/legacy_hydra_${_fixture}.exr" 64 64 16 --working-space lin_rec709 ${_prism_fixed_sampling} --default-dome false)
         add_test(NAME prism_color_legacy_hydra_${_fixture}_test
             COMMAND prism_compare_images "${_prism_legacy}/hydra_${_fixture}.exr"
                 "${_prism_color}/legacy_hydra_${_fixture}.exr")
@@ -437,17 +437,17 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME cutout_clear SCENE tests/hydra/fixtures/cutout_clear.usda)
     # Emissive analytic spheres sampled as lights (prism:paths:emissiveSphereNee on the
     # RenderSettings prim): both loaders build the same sphere records.
-    prism_add_parity_fixture(NAME emissive_spheres SCENE tests/hydra/fixtures/emissive_spheres_nee.usda
+    prism_add_parity_fixture(NAME emissive_spheres SCENE tests/hydra/fixtures/emissive_spheres_nee.usda NO_DOME
         WIDTH 64 HEIGHT 64 SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.01 ARGS --render-settings /Render/Settings)
     # One-sided emitters and a one-sided card under mirroring transforms (scale -1, a mirrored
     # point instance, leftHanded): a mirror keeps the front on the side the mesh's own winding
     # names, so both loaders render the picture of the same scene authored without a mirror.
     # The loaders sample the lights in another order: noise, not bias.
-    prism_add_parity_fixture(NAME mirrored_emitters SCENE tests/hydra/fixtures/mirrored_emitters.usda
+    prism_add_parity_fixture(NAME mirrored_emitters SCENE tests/hydra/fixtures/mirrored_emitters.usda NO_DOME
         WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.2 MEAN_TOLERANCE 0.03)
     # Rotated, non-uniformly scaled and mirrored point instances of an emitter and a one-sided card:
     # a placed hit shades as the same mesh flattened into world space, in both loaders.
-    prism_add_parity_fixture(NAME mirrored_placements SCENE tests/hydra/fixtures/mirrored_placements.usda
+    prism_add_parity_fixture(NAME mirrored_placements SCENE tests/hydra/fixtures/mirrored_placements.usda NO_DOME
         WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.2 MEAN_TOLERANCE 0.03
         ARGS --render-settings /Render/Settings)
     add_test(NAME prism_mirrored_emitters_reference_render
@@ -649,7 +649,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # thin-walled floor that does not emit: the floor's triangles must not
     # count against the (lowered) budget of emitters of varying emission, or
     # the CLI leaves the emitter out of its light table.
-    prism_add_parity_fixture(NAME mtlx_emission SCENE tests/hydra/fixtures/mtlx_emission.usda
+    prism_add_parity_fixture(NAME mtlx_emission SCENE tests/hydra/fixtures/mtlx_emission.usda NO_DOME
         ENV PRISM_MAX_VARYING_EMITTER_TRIANGLES=100)
     # A .mtlx document with colorspace="lin_rec709" referenced into a stage:
     # both loaders read its untagged colours as lin_rec709
@@ -660,7 +660,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # tolerance allows for float noise); see docs/materialx_compatibility_details.md.
     prism_add_parity_fixture(NAME mtlx_document_colorspace SCENE tests/hydra/fixtures/mtlx_document_colorspace.usda)
     # splittb splits on v (the repair splittb-axis): both loaders render the same split.
-    prism_add_parity_fixture(NAME mtlx_splittb SCENE tests/hydra/fixtures/mtlx_splittb.usda)
+    prism_add_parity_fixture(NAME mtlx_splittb SCENE tests/hydra/fixtures/mtlx_splittb.usda NO_DOME)
     # libbsdf's Oren-Nayar returned NaN where the view ray runs along the
     # normal (one camera sample at this size, spp and seed): Hydra rejects a
     # non-finite colour AOV, prism_compare_images a non-finite pixel.
@@ -778,7 +778,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # 0.016 normalized RMSE at 64 samples, 0.081 and 0.099 between two seeds)
     # and the mean agrees, as for the lights fixture.
     foreach(_motion light emitter)
-        prism_add_parity_fixture(NAME motion_${_motion} SCENE tests/hydra/fixtures/motion_${_motion}.usda
+        prism_add_parity_fixture(NAME motion_${_motion} SCENE tests/hydra/fixtures/motion_${_motion}.usda NO_DOME
             SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.01 ARGS --time 1)
     endforeach()
     # Motion blur off renders the frame time's instant bit for bit, whichever
@@ -913,7 +913,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         # Both loaders on the GPU device: the CLI's image mode against the
         # delegate's progressive passes (each a sample index at its instant).
         foreach(_motion transform emitter)
-            prism_add_parity_fixture(NAME motion_${_motion}_${_device} SCENE tests/hydra/fixtures/motion_${_motion}.usda
+            set(_dome)
+            if(_motion STREQUAL "emitter")
+                set(_dome NO_DOME)
+            endif()
+            prism_add_parity_fixture(NAME motion_${_motion}_${_device} SCENE tests/hydra/fixtures/motion_${_motion}.usda ${_dome}
                 SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.01 ARGS --time 1 CLI_DEVICE ${_device} ENV PRISM_DEVICE=${_device})
         endforeach()
     endforeach()
@@ -1189,7 +1193,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         string(REPLACE ":" ";" _parts "${_entry}")
         list(GET _parts 0 _feature)
         list(GET _parts 1 _scene)
-        prism_add_parity_fixture(NAME ${_scene} SCENE tests/hydra/fixtures/${_scene}.usda)
+        set(_dome)
+        if(_scene STREQUAL "textured_emitter")
+            set(_dome NO_DOME)
+        endif()
+        prism_add_parity_fixture(NAME ${_scene} SCENE tests/hydra/fixtures/${_scene}.usda ${_dome})
         if(TARGET prism_scene_features_test)
             foreach(_frontend cli hydra)
                 add_test(NAME prism_scene_features_${_feature}_${_frontend}
@@ -1255,7 +1263,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         endif()
         foreach(_hardware 0 1)
             prism_add_parity_fixture(NAME mirrored_placements_hardware${_hardware}_vulkan
-                SCENE tests/hydra/fixtures/mirrored_placements.usda CLI_DEVICE vulkan
+                SCENE tests/hydra/fixtures/mirrored_placements.usda CLI_DEVICE vulkan NO_DOME
                 WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.2 MEAN_TOLERANCE 0.03
                 ARGS --render-settings /Render/Settings ENV PRISM_VULKAN_HARDWARE_CULLING=${_hardware})
         endforeach()
@@ -1876,7 +1884,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         set_tests_properties(prism_implicit_cube_${_loader}_matches_reference PROPERTIES
             FIXTURES_REQUIRED "prism_parity_implicit_cube;prism_implicit_cube_reference")
     endforeach()
-    prism_add_parity_fixture(NAME emissive SCENE tests/hydra/fixtures/emissive.usda)
+    prism_add_parity_fixture(NAME emissive SCENE tests/hydra/fixtures/emissive.usda NO_DOME)
     # The CLI's --env FILE lights like an untransformed USD dome of FILE at
     # intensity 1 (no extra factor of two): --env, which replaces the scene's
     # dome, against Hydra's dome and against the CLI's own dome.
@@ -1960,9 +1968,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # programs), and on Metal, each against the CPU's.
     set(_prism_object_space_args --max-depth 1 --working-space lin_rec709)
     prism_add_parity_fixture(NAME object_space SCENE tests/hydra/fixtures/object_space.usda
-        WIDTH 192 HEIGHT 224 SPP 16 ARGS ${_prism_object_space_args})
+        WIDTH 192 HEIGHT 224 SPP 16 NO_DOME ARGS ${_prism_object_space_args})
     prism_add_parity_fixture(NAME object_space_motion SCENE tests/hydra/fixtures/object_space_motion.usda
-        WIDTH 384 HEIGHT 448 SPP 512 ARGS ${_prism_object_space_args} --time 1)
+        WIDTH 384 HEIGHT 448 SPP 512 NO_DOME ARGS ${_prism_object_space_args} --time 1)
     prism_add_parity_fixture(NAME object_space_spheres SCENE tests/hydra/fixtures/object_space_spheres.usda
         WIDTH 192 HEIGHT 224 SPP 16 ARGS ${_prism_object_space_args} HYDRA_ARGS --sphere-batching)
     if(TARGET prism_scene_features_test)
@@ -1982,6 +1990,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             set(_extra)
             if(_name STREQUAL "object_space_motion")
                 set(_extra --time 1)
+            endif()
+            # The emitters of the first two scenes drop the command line's dome;
+            # the spheres scene has none and keeps it.
+            if(NOT _name STREQUAL "object_space_spheres")
+                list(APPEND _extra --default-dome false)
             endif()
             foreach(_frontend cli hydra)
                 add_test(NAME prism_scene_features_${_name}_${_frontend}
@@ -2336,6 +2349,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         prism_add_parity_fixture(NAME denoise SCENE tests/hydra/fixtures/denoise.usda
             PRODUCTS denoise.exr denoise_parts.exr LAYERS denoise.exr:Denoised denoise.exr:Albedo
             TOLERANCE 0.05 MEAN_TOLERANCE 0.01)
+        # prism:denoise:enabled on the active settings prim: the CLI writes the
+        # denoised colour as the colour, and the delegate's colour AOV is the
+        # denoised colour (the other loader's raw colour would fail these limits).
+        prism_add_parity_fixture(NAME denoise_replace SCENE tests/hydra/fixtures/denoise_replace.usda
+            PRODUCTS denoise.exr LAYERS denoise.exr:Denoised TOLERANCE 0.05 MEAN_TOLERANCE 0.01)
         add_test(NAME prism_denoise_error_hydra
             COMMAND prism_denoise_test --error "${_prism_denoise_dir}/reference.exr"
                 "${prism_parity_denoise_dir}/hydra/denoise.exr" 0.5 Denoised)
@@ -3936,4 +3954,44 @@ if(TARGET prism_compare_images)
         set_tests_properties(prism_specular_layering_${_variant}_repair_effect PROPERTIES
             FIXTURES_REQUIRED "${_prefix}_repaired;${_prefix}_repaired_seed2;${_prefix}_unrepaired")
     endforeach()
+endif()
+
+# Hydra's enableInteractive sets the delegate's denoise default: a batch host
+# (false, as usdrecord) gets the raw colour: exactly the image of an explicit
+# prism:denoise:enabled false, and the CLI's; an interactive host (true)
+# gets the denoised colour. CPU device. A host's default dome lights every scene, while
+# the CLI adds its own only to scenes without emitters, so the delegate's
+# renders run without one.
+if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+    set(_prism_interactive "${CMAKE_BINARY_DIR}/hydra/interactive")
+    set(_prism_interactive_scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
+    add_test(NAME prism_hydra_batch_host_render
+        COMMAND prism_hydra_render "${_prism_interactive_scene}" /World/Camera "${_prism_interactive}/batch.exr"
+            96 64 16 ${_prism_fixed_sampling} --seed 0 --enable-interactive false --default-dome false)
+    add_test(NAME prism_hydra_batch_host_raw_render
+        COMMAND prism_hydra_render "${_prism_interactive_scene}" /World/Camera "${_prism_interactive}/raw.exr"
+            96 64 16 ${_prism_fixed_sampling} --seed 0 --default-dome false)
+    add_test(NAME prism_hydra_batch_host_cli_render
+        COMMAND PrismRT --scene "${_prism_interactive_scene}" --camera /World/Camera --width 96 --height 64
+            --spp 16 ${_prism_fixed_sampling} --seed 0 --device cpu --output "${_prism_interactive}/cli.exr")
+    add_test(NAME prism_hydra_interactive_host_render
+        COMMAND prism_hydra_render "${_prism_interactive_scene}" /World/Camera "${_prism_interactive}/interactive.exr"
+            96 64 16 ${_prism_fixed_sampling} --seed 0 --enable-interactive true --default-dome false)
+    set_tests_properties(prism_hydra_batch_host_render prism_hydra_batch_host_raw_render
+        prism_hydra_batch_host_cli_render PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu"
+        FIXTURES_SETUP prism_hydra_batch_host)
+    set_tests_properties(prism_hydra_batch_host_render PROPERTIES FAIL_REGULAR_EXPRESSION "Render stat denoises: [1-9]")
+    set_tests_properties(prism_hydra_interactive_host_render PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu"
+        PASS_REGULAR_EXPRESSION "Render stat denoises: [1-9]")
+    add_test(NAME prism_hydra_batch_host_raw_exact
+        COMMAND prism_compare_images "${_prism_interactive}/raw.exr" "${_prism_interactive}/batch.exr" --exact)
+    # The CLI's image and the delegate's differ by rounding in the last bits
+    # of a float; a denoise differs by far more.
+    add_test(NAME prism_hydra_batch_host_cli_match
+        COMMAND prism_compare_images "${_prism_interactive}/cli.exr" "${_prism_interactive}/batch.exr"
+            --tolerance 0.000001 --mean-tolerance 0.000001)
+    set_tests_properties(prism_hydra_batch_host_raw_exact prism_hydra_batch_host_cli_match PROPERTIES
+        FIXTURES_REQUIRED prism_hydra_batch_host)
 endif()

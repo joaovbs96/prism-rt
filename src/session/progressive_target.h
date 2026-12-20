@@ -61,7 +61,9 @@ struct ProgressiveSettings {
     // previewMaxDimension (0: 96 on the CPU, 256 for the CPU preview that
     // covers a GPU's preparation; on GPU devices the full resolution with
     // adaptive previews, else 512), never below AdaptivePreviewDimension's
-    // floor.
+    // floor. Without previewEnabled the first pass is the full-resolution
+    // one.
+    bool previewEnabled = true;
     bool adaptivePreview = true;
     int previewTargetMs = 33;
     int previewMaxDimension = 0;
