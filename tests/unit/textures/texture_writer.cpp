@@ -239,7 +239,7 @@ int main()
         check(prism::gpu_texture::Read(path, &read, &payload, &error) && payload == texels &&
                   read.width == 97 && read.height == 33 && read.channels == 3,
               "GPU copy round trip: " + error);
-        check(read.version == 5 && read.frameCount == 1 && read.fileBytes == std::filesystem::file_size(path) &&
+        check(read.version == 6 && read.frameCount == 1 && read.fileBytes == std::filesystem::file_size(path) &&
                   read.fileBytes < sizeof(prism::gpu_texture::Header) + texels.size(),
               "GPU copy is compressed in frames");
         {
@@ -376,8 +376,8 @@ int main()
                   header.levels[2].width == 1 && payload.size() == header.payloadBytes,
               "mip chain level table");
         // Level 1 texel 0: rows 0..2 into 1 row (center tap: row 1), columns 0 and 1 averaged;
-        // an exact tie (84.5) goes to the even value, so ties do not lift the mean.
-        check(payload[header.levels[1].offset] == uint8_t(std::nearbyint((texels[6] + texels[7]) / 2.0)),
+        // 84.5, rounded with the dither threshold of texel (0, 0), 1/32: up.
+        check(payload[header.levels[1].offset] == uint8_t((texels[6] + texels[7]) / 2 + 1),
               "mip chain filter: " + std::to_string(payload[header.levels[1].offset]));
         const auto path = dir / "mips.gpu";
         std::string error;

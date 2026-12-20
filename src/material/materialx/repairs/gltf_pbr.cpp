@@ -151,8 +151,8 @@ bool MakeThinWall(GltfPbrGraphEdit& edit)
 // at 1.22 (an IOR of 1.2 is unaffected: its base's IOR is above 1). At IOR 1
 // the dielectric's F0 is 0, so the reflection lobes over the transmission get
 // weight 0 where the IOR is at most 1 and the material keeps the
-// transmission's IOR. The glTF loader writes specular 0 at IOR 1 without
-// KHR_materials_specular, so the lobes reflect nothing there; with it, only
+// transmission's IOR. Without a specular input such a node has specular 0
+// (ZeroUnitIorSpecular), so the lobes reflect nothing there; with one, only
 // the Schlick curve's grazing F90 is lost. Thin walls refract nothing (the
 // lobes stay), and coupled glass (transmission-fresnel) reflects and
 // transmits through one dielectric of the transmission's IOR.
@@ -244,6 +244,35 @@ constexpr GltfPbrExtension kExtensions[] = {
 };
 
 } // namespace
+
+// KHR_materials_ior 1 without KHR_materials_specular: an interface between
+// equal media reflects nothing. gltf_pbr keeps the dielectric's Schlick
+// reflectance at `specular` (default 1) whatever the IOR, and libbsdf weights
+// the diffuse base by one minus that curve at the exit direction, so the base
+// would still darken (most at grazing angles). A gltf_pbr whose `ior` is a
+// constant of at most 1 and that has no `specular` input gets specular 0,
+// placed after `ior` as the glTF loader wrote it. A connected IOR, or an
+// authored specular (any value, connected or not), is left as it is. The
+// decision reads the document's own value: template bindings keep an IOR of
+// at most 1 structural (prepared_template.h), so no program decided for one
+// IOR is bound to another.
+void ZeroUnitIorSpecular(const MaterialX::DocumentPtr& doc)
+{
+    for (auto element : doc->traverseTree()) {
+        auto node = element->asA<MaterialX::Node>();
+        if (!node || node->getCategory() != "gltf_pbr" || node->getInput("specular")) continue;
+        auto ior = node->getInput("ior");
+        if (!ior || IsBound(ior)) continue;
+        try {
+            if (!(std::stof(ior->getValueString()) <= 1.0f)) continue;
+        } catch (...) {
+            continue;
+        }
+        node->setInputValue("specular", 0.0f);
+        node->setChildIndex("specular", node->getChildIndex("ior") + 1);
+        if (VerboseMdl()) std::cout << "[MaterialX] " << node->getName() << ": no specular reflection at IOR 1\n";
+    }
+}
 
 void RepairGltfPbrExtensions(const MaterialX::DocumentPtr& doc, bool couple, const MaterialXRepairs& repairs)
 {

@@ -27,6 +27,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -532,6 +533,87 @@ int RunAuthoredSettingsTests()
                         std::string("The JSON list lacks ") + entry.key);
             Require(text.find("\"choices\": [\"auto\", \"on\", \"off\"]") != std::string::npos,
                     "The JSON list lacks the table's choices");
+            // The numeric ranges: each listed setting is numeric, its default
+            // lies inside its range (the soft one too), the JSON carries the
+            // bounds, and the values the setting clamps to are the range's.
+            // A value outside is refused (the previous value stays) by the
+            // settings below; every other setting clamps.
+            const std::set<std::string> refusesBelow = {
+                prism::settings::key::hiddenGeometryBudgetMiB, prism::settings::key::gpuTexturePrecision,
+                prism::settings::key::cacheBudgetGB, prism::settings::key::shaderCacheBudgetGB,
+                prism::settings::key::sessionCacheGB, prism::settings::key::cacheMinFreeGB,
+                prism::settings::key::cacheMaxAgeDays, prism::settings::key::shaderCacheMaxAgeDays,
+                prism::settings::key::cacheRecentUseHours};
+            WarningCatcher refusals;
+            for (prism::settings::Range const &range : prism::settings::kRanges) {
+                const std::string name = range.key;
+                const TfToken token(range.key);
+                const VtValue before = delegate.GetRenderSetting(token);
+                const bool isInt = before.IsHolding<int>();
+                Require(isInt || before.IsHolding<float>(), name + " has a range but is not an int or float");
+                const double value = isInt ? before.UncheckedGet<int>() : before.UncheckedGet<float>();
+                const auto bound = [](double b) { return !std::isnan(b); };
+                if (bound(range.min)) Require(value >= range.min, name + ": the default is below min");
+                if (bound(range.max)) Require(value <= range.max, name + ": the default is above max");
+                if (bound(range.softMin)) Require(value >= range.softMin, name + ": the default is below softMin");
+                if (bound(range.softMax)) Require(value <= range.softMax, name + ": the default is above softMax");
+                if (bound(range.min) && bound(range.max)) Require(range.min <= range.max, name + ": min above max");
+                if (bound(range.softMin) && bound(range.min))
+                    Require(range.softMin >= range.min, name + ": softMin below min");
+                if (bound(range.softMax) && bound(range.max))
+                    Require(range.softMax <= range.max, name + ": softMax above max");
+                if (bound(range.softMin) && bound(range.softMax))
+                    Require(range.softMin < range.softMax, name + ": softMin not below softMax");
+                if (bound(range.step)) Require(range.step > 0, name + ": step is not positive");
+                Require(bound(range.min) || bound(range.max) || bound(range.softMin) || bound(range.softMax) ||
+                            bound(range.step), name + ": a range without a bound");
+                const std::string::size_type at = text.find("{\"key\": \"" + name + "\"");
+                const std::string::size_type end = text.find('}', at);
+                Require(at != std::string::npos, name + ": not in the JSON list");
+                const std::string entry = text.substr(at, end - at);
+                for (const char *field : {"min", "max", "softMin", "softMax", "step"}) {
+                    const double b = std::string(field) == "min" ? range.min
+                        : std::string(field) == "max" ? range.max
+                        : std::string(field) == "softMin" ? range.softMin
+                        : std::string(field) == "softMax" ? range.softMax : range.step;
+                    Require((entry.find(std::string("\"") + field + "\": ") != std::string::npos) == bound(b),
+                            name + ": the JSON's " + field + " does not follow the table");
+                }
+                const auto make = [&](double v) { return isInt ? VtValue(int(v)) : VtValue(float(v)); };
+                // A float setting holds its bounds as floats (0.1 is not exact).
+                const auto held = [&](double b) { return isInt ? b : double(float(b)); };
+                const auto read = [&] {
+                    const VtValue v = delegate.GetRenderSetting(token);
+                    return isInt ? double(v.UncheckedGet<int>()) : double(v.UncheckedGet<float>());
+                };
+                if (bound(range.min)) {
+                    delegate.SetRenderSetting(token, make(range.min));
+                    Require(read() == held(range.min), name + ": min is not accepted");
+                    delegate.SetRenderSetting(token, before);
+                    delegate.SetRenderSetting(token, make(range.min - 1));
+                    Require(read() == (refusesBelow.count(name) ? value : held(range.min)),
+                            name + ": a value below min is not clamped (or refused) as the range says");
+                }
+                if (bound(range.max)) {
+                    delegate.SetRenderSetting(token, before);
+                    delegate.SetRenderSetting(token, make(range.max));
+                    Require(read() == held(range.max), name + ": max is not accepted");
+                    if (range.max < prism::settings::kIntMax) {
+                        delegate.SetRenderSetting(token, before);
+                        delegate.SetRenderSetting(token, make(range.max + 1));
+                        const bool refused = name == prism::settings::key::gpuTexturePrecision;
+                        Require(read() == (refused ? value : held(range.max)),
+                                name + ": a value above max is not clamped (or refused) as the range says");
+                    }
+                }
+                delegate.SetRenderSetting(token, before);
+                Require(read() == value, name + ": did not return to its default");
+            }
+            // Settings the delegate leaves unbounded have no entry, and
+            // strings and booleans never do.
+            for (prism::settings::Range const &range : prism::settings::kRanges)
+                Require(prism::settings::Find(range.key), std::string("A range for an unlisted setting ") + range.key);
+            Require(text.find("\"min\": ") != std::string::npos, "The JSON list has no ranges");
         }
         // A prism: attribute of the active settings prim that no setting uses
         // (an old name) warns once, naming it; the settings next to it apply.

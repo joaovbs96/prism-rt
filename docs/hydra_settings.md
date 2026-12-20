@@ -13,9 +13,9 @@ def RenderSettings "Final" {
 
 A `prism:` attribute that is not a setting is ignored with a warning. With the CLI's `--strict` it is an error.
 
-Hydra hosts build their settings UI from the delegate's descriptors, which list every setting; with `PRISM_HYDRA_SETTINGS=basic` (the usdview launchers set it) they list only the everyday settings. Every setting works in any host by its key either way. In usdview, **Prism > Render Settings...** lists all of them; other hosts can read the full list, as JSON with each setting's group, label, type, default and choices, from the read-only setting `prism:device:settingDescriptors`.
+Hydra hosts build their settings UI from the delegate's descriptors, which list every setting; with `PRISM_HYDRA_SETTINGS=basic` (the usdview launchers set it) they list only the everyday settings. Every setting works in any host by its key either way. In usdview, **Prism > Render Settings...** lists all of them; other hosts can read the full list, as JSON with each setting's group, label, type, default, choices and, for numbers, range, from the read-only setting `prism:device:settingDescriptors`.
 
-The **Change** column tells what a Hydra viewport does when the setting changes:
+The **Range** column gives the values a numeric setting takes: values outside it are clamped, except where the Meaning says otherwise. The slider and step are hints for editors. The JSON list carries them as the optional keys `min`, `max`, `softMin`, `softMax` and `step` of a numeric (`int` or `float`) descriptor, each present only when the setting has that bound; a host that ignores them keeps working. The **Change** column tells what a Hydra viewport does when the setting changes:
 
 | Change | Meaning |
 | --- | --- |
@@ -33,18 +33,18 @@ In the CLI flag column, "Hydra" marks a setting that only exists in Hydra hosts.
 
 ## Sampling (`prism:sampling:*`)
 
-| Setting | Default | CLI flag | Change | Meaning |
-| --- | --- | --- | --- | --- |
-| `prism:sampling:samples` | 2048 | `--spp` | Resume | Samples per pixel. With adaptive sampling, the maximum per pixel |
-| `prism:sampling:seed` | 0 | `--seed` | Restart | Random seed |
-| `prism:sampling:adaptiveThreshold` | 0.01 | `--adaptive-threshold` | Restart | A pixel stops when its error estimate is below this. Lower is cleaner and slower; 0 turns [adaptive sampling](#adaptive-sampling-and-time-limit) off |
-| `prism:sampling:adaptiveMinSamples` | 64 | `--adaptive-min-samples` | Restart | Samples before a pixel may stop |
-| `prism:sampling:timeLimitSeconds` | 0 | `--time-limit` | Resume | [Time limit](#adaptive-sampling-and-time-limit) in seconds; 0 is none |
-| `prism:sampling:indirectClamp` | 0 | `--max-indirect-radiance` | Restart | Limits light that arrives after a bounce; 0 is off. See [Clamps](#clamps) |
-| `prism:sampling:directClamp` | 0 | `--max-direct-radiance` | Restart | Limits light seen directly or lighting the first surface; 0 is off |
-| `prism:sampling:sampleClamp` | 0 | `--max-sample-radiance` | Restart | Limits each whole camera sample; 0 is off |
-| `prism:sampling:pixelCenters` | false (`PRISM_PIXEL_CENTERS`) | `--pixel-centers` | Restart | Sends every camera ray through the pixel centre. No anti-aliasing; for [baking](python.md#baking-the-data-mode) |
-| `prism:sampling:sobolGroups` | 4 | `--sobol-groups` | Restart | Groups of four path dimensions that use Sobol points; later ones are random. At least 4 |
+| Setting | Default | Range | CLI flag | Change | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `prism:sampling:samples` | 2048 | 1 and up (slider 1 to 4096) | `--spp` | Resume | Samples per pixel. With adaptive sampling, the maximum per pixel |
+| `prism:sampling:seed` | 0 | | `--seed` | Restart | Random seed |
+| `prism:sampling:adaptiveThreshold` | 0.01 | 0 and up (slider 0 to 0.1, step 0.001) | `--adaptive-threshold` | Restart | A pixel stops when its error estimate is below this. Lower is cleaner and slower; 0 turns [adaptive sampling](#adaptive-sampling-and-time-limit) off |
+| `prism:sampling:adaptiveMinSamples` | 64 | 1 and up | `--adaptive-min-samples` | Restart | Samples before a pixel may stop |
+| `prism:sampling:timeLimitSeconds` | 0 | 0 and up | `--time-limit` | Resume | [Time limit](#adaptive-sampling-and-time-limit) in seconds; 0 is none |
+| `prism:sampling:indirectClamp` | 0 | 0 and up | `--max-indirect-radiance` | Restart | Limits light that arrives after a bounce; 0 is off. See [Clamps](#clamps) |
+| `prism:sampling:directClamp` | 0 | 0 and up | `--max-direct-radiance` | Restart | Limits light seen directly or lighting the first surface; 0 is off |
+| `prism:sampling:sampleClamp` | 0 | 0 and up | `--max-sample-radiance` | Restart | Limits each whole camera sample; 0 is off |
+| `prism:sampling:pixelCenters` | false (`PRISM_PIXEL_CENTERS`) | | `--pixel-centers` | Restart | Sends every camera ray through the pixel centre. No anti-aliasing; for [baking](python.md#baking-the-data-mode) |
+| `prism:sampling:sobolGroups` | 4 | 4 and up | `--sobol-groups` | Restart | Groups of four path dimensions that use Sobol points; later ones are random. At least 4 |
 
 <figure class="pr-compare" markdown="span">
   ![The Cornell box at 4 samples per pixel, very grainy](images/guides/samples_4.jpg){ loading=lazy data-label="4 spp" }
@@ -55,22 +55,22 @@ In the CLI flag column, "Hydra" marks a setting that only exists in Hydra hosts.
 
 ## Paths (`prism:paths:*`)
 
-| Setting | Default | CLI flag | Change | Meaning |
-| --- | --- | --- | --- | --- |
-| `prism:paths:maxDepth` | 32 | `--max-depth` | Restart | Maximum path length: 1 is emission only, 2 adds direct light, 3 adds the first indirect bounce. Cutouts and smooth thin walls do not count |
-| `prism:paths:rouletteDepth` | 4 | `--rr-min-depth` | Restart | Depth at which Russian roulette starts |
-| `prism:paths:rouletteMode` | `clamped` | `--roulette-mode` | Restart | How likely a path is to continue. `clamped`: its weight, limited to 0.05 to 0.95. `unclamped`: no upper limit |
-| `prism:paths:lightSelection` | `all` | `--light-selection` | Restart | `all`: sample every light at the first hit in scenes with at most 3 analytic lights, else as `spatial`. `spatial`: one light, by its estimated contribution. `power`: one light, by its power |
-| `prism:paths:environmentSampling` | `mis` | `--environment-sampling` | Restart | `mis`: sample the environment as a light. `bsdf`: material sampling only |
-| `prism:paths:neeMinProbability` | 0 | `--nee-probability-min` | Restart | Above 0, dim paths sample lights with a lower probability, at least this one. Faster samples, more noise |
-| `prism:paths:neeFromDepth` | 2 | `--nee-from-depth` | Restart | First depth at which `neeMinProbability` applies |
-| `prism:paths:emissiveSphereNee` | true | `--emissive-sphere-nee` | Restart | Samples emissive spheres as lights. Less noise from small spheres |
-| `prism:paths:separateDome` | true | `--separate-dome` | Restart | Samples the dome and one other light where a single light would be chosen. Less noise when both light the scene, for one more shadow ray |
-| `prism:paths:domeFolding` | false | `--dome-folding` | Restart | Moves dome samples from below opaque surfaces to above them. Less noise under a dome |
-| `prism:paths:mediumGuiding` | true | `--medium-guiding` | Restart | Samples lights through the surface of a scattering medium. Less noise in subsurface scattering and fog |
-| `prism:paths:mnee` | `auto` (`PRISM_MNEE`) | `--mnee` | Restart | Finds small lights through smooth solid glass, such as a bulb in a globe. `auto`: when the scene has such a light and such glass. `on`: always. `off`: never. Not for dome, distant or point lights. Only glass that is a triangle mesh counts: analytic USD spheres of glass are skipped |
-| `prism:paths:causticPass` | `off` (`PRISM_CAUSTIC_PASS`) | `--caustic-pass` | Restart | Traces [caustics](#caustic-pass) from the lights. `auto` and `on` do the same: use it when the scene has a small light and a smooth material |
-| `domeLightCameraVisibility` | true | `--dome-camera-visibility` | Restart | Shows the dome to the camera. A hidden dome still lights the scene, and its pixels have alpha 0. On a `RenderSettings` prim, the attribute is `prism:domeLightCameraVisibility` |
+| Setting | Default | Range | CLI flag | Change | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `prism:paths:maxDepth` | 32 | 1 and up (slider 1 to 64) | `--max-depth` | Restart | Maximum path length: 1 is emission only, 2 adds direct light, 3 adds the first indirect bounce. Cutouts and smooth thin walls do not count |
+| `prism:paths:rouletteDepth` | 4 | 0 and up (slider 0 to 16) | `--rr-min-depth` | Restart | Depth at which Russian roulette starts |
+| `prism:paths:rouletteMode` | `clamped` | | `--roulette-mode` | Restart | How likely a path is to continue. `clamped`: its weight, limited to 0.05 to 0.95. `unclamped`: no upper limit |
+| `prism:paths:lightSelection` | `all` | | `--light-selection` | Restart | `all`: sample every light at the first hit in scenes with at most 3 analytic lights, else as `spatial`. `spatial`: one light, by its estimated contribution. `power`: one light, by its power |
+| `prism:paths:environmentSampling` | `mis` | | `--environment-sampling` | Restart | `mis`: sample the environment as a light. `bsdf`: material sampling only |
+| `prism:paths:neeMinProbability` | 0 | 0 to 1 (slider 0 to 1, step 0.01) | `--nee-probability-min` | Restart | Above 0, dim paths sample lights with a lower probability, at least this one. Faster samples, more noise |
+| `prism:paths:neeFromDepth` | 2 | 0 and up (slider 0 to 16) | `--nee-from-depth` | Restart | First depth at which `neeMinProbability` applies |
+| `prism:paths:emissiveSphereNee` | true | | `--emissive-sphere-nee` | Restart | Samples emissive spheres as lights. Less noise from small spheres |
+| `prism:paths:separateDome` | true | | `--separate-dome` | Restart | Samples the dome and one other light where a single light would be chosen. Less noise when both light the scene, for one more shadow ray |
+| `prism:paths:domeFolding` | false | | `--dome-folding` | Restart | Moves dome samples from below opaque surfaces to above them. Less noise under a dome |
+| `prism:paths:mediumGuiding` | true | | `--medium-guiding` | Restart | Samples lights through the surface of a scattering medium. Less noise in subsurface scattering and fog |
+| `prism:paths:mnee` | `auto` (`PRISM_MNEE`) | | `--mnee` | Restart | Finds small lights through smooth solid glass, such as a bulb in a globe. `auto`: when the scene has such a light and such glass. `on`: always. `off`: never. Not for dome, distant or point lights. Only glass that is a triangle mesh counts: analytic USD spheres of glass are skipped |
+| `prism:paths:causticPass` | `off` (`PRISM_CAUSTIC_PASS`) | | `--caustic-pass` | Restart | Traces [caustics](#caustic-pass) from the lights. `auto` and `on` do the same: use it when the scene has a small light and a smooth material |
+| `domeLightCameraVisibility` | true | | `--dome-camera-visibility` | Restart | Shows the dome to the camera. A hidden dome still lights the scene, and its pixels have alpha 0. On a `RenderSettings` prim, the attribute is `prism:domeLightCameraVisibility` |
 
 These settings change the noise and speed, not the converged image, except `maxDepth` and `domeLightCameraVisibility`. `mediumGuiding` can also change the image when a clamp is on.
 
@@ -93,23 +93,23 @@ These settings change the noise and speed, not the converged image, except `maxD
 
 ## Geometry (`prism:geometry:*`)
 
-| Setting | Default | CLI flag | Change | Meaning |
-| --- | --- | --- | --- | --- |
-| `prism:geometry:subdivisionLevel` | 2 (`PRISM_SUBDIVISION_LEVEL`) | `--subdivision-level` | Meshes | Level of subdivision surfaces, 0 to 6 |
-| `prism:geometry:subdivisionMaxFaces` | 65536 (`PRISM_SUBDIVISION_MAX_FACES`) | `--subdivision-max-faces` | Meshes | Faces one mesh may refine to. Denser meshes use a lower level |
-| `prism:geometry:subdivisionBudgetFaces` | 25165824 (`PRISM_SUBDIVISION_BUDGET_FACES`) | `--subdivision-budget-faces` | Meshes | Faces all refined meshes may add up to. Above it, the densest meshes lose levels first |
-| `prism:geometry:displacementLevel` | 4 (`PRISM_DISPLACEMENT_LEVEL`) | `--displacement-level` | Meshes | Subdivision level of displaced meshes, 0 to 6 |
-| `prism:geometry:displacementMaxFaces` | 262144 (`PRISM_DISPLACEMENT_MAX_FACES`) | `--displacement-max-faces` | Meshes | Faces one displaced mesh may refine to |
-| `prism:geometry:sharedTangents` | `auto` (`PRISM_SHARED_TANGENTS`) | `--shared-tangents` | Meshes | Merges mesh vertices that differ only in their tangent, which saves memory. `auto`: only when no material reads tangents. `on`, `off` |
-| `prism:geometry:bvhQuality` | `auto` (`PRISM_BVH_QUALITY`) | `--bvh-quality` | Meshes | Build quality of the CPU device's BVH: `low`, `medium` or `high`. Higher builds slower and can trace faster. `auto` is `medium` in Hydra and for deforming meshes, else `high` |
-| `prism:geometry:honorDoubleSided` | false | `--honor-double-sided` | Scene | Hides back faces of meshes with `doubleSided = false`, unless their material transmits light |
-| `prism:geometry:motionBlur` | true | `--motion-blur` | Scene | [Motion blur](motion_blur.md) while the shutter of the camera is open. The command line ignores this setting on a RenderSettings prim: use the option |
-| `prism:geometry:backdrop` | `none` (`PRISM_BACKDROP`) | `--backdrop` | Scene | Puts the scene on a [studio backdrop](backdrop.md) with its own lights: `none`, `light` or `dark` |
-| `prism:geometry:backdropShape` | `cyclorama` | `--backdrop-shape` | Scene | Shape of the backdrop: `cyclorama` (the floor curves up into the wall) or `wall` (a flat wall in a sharp corner). An unknown name warns and keeps the previous shape |
-| `prism:geometry:backdropUpAxis` | `y` | `--backdrop-up-axis` | Scene | Up axis of the backdrop: `y` or `z`. Hosts pass the stage's `upAxis`; the command line reads it from the stage |
-| `prism:geometry:backdropAzimuth` | 0 | `--backdrop-azimuth` | Scene | Turns the backdrop and its key light about the up axis, in degrees, counter-clockwise seen from above, from the quarter turn that faces the render camera |
-| `prism:geometry:sphereBatching` | false | Hydra | Scene | Experimental: groups spheres in batches of up to 1024 |
-| `prism:geometry:hiddenGeometryBudgetMiB` | 0 | Hydra | None | Memory kept for hidden meshes; 0 is unlimited |
+| Setting | Default | Range | CLI flag | Change | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `prism:geometry:subdivisionLevel` | 2 (`PRISM_SUBDIVISION_LEVEL`) | 0 to 6 | `--subdivision-level` | Meshes | Level of subdivision surfaces, 0 to 6 |
+| `prism:geometry:subdivisionMaxFaces` | 65536 (`PRISM_SUBDIVISION_MAX_FACES`) | 1 and up | `--subdivision-max-faces` | Meshes | Faces one mesh may refine to. Denser meshes use a lower level |
+| `prism:geometry:subdivisionBudgetFaces` | 25165824 (`PRISM_SUBDIVISION_BUDGET_FACES`) | 1 and up | `--subdivision-budget-faces` | Meshes | Faces all refined meshes may add up to. Above it, the densest meshes lose levels first |
+| `prism:geometry:displacementLevel` | 4 (`PRISM_DISPLACEMENT_LEVEL`) | 0 to 6 | `--displacement-level` | Meshes | Subdivision level of displaced meshes, 0 to 6 |
+| `prism:geometry:displacementMaxFaces` | 262144 (`PRISM_DISPLACEMENT_MAX_FACES`) | 1 and up | `--displacement-max-faces` | Meshes | Faces one displaced mesh may refine to |
+| `prism:geometry:sharedTangents` | `auto` (`PRISM_SHARED_TANGENTS`) | | `--shared-tangents` | Meshes | Merges mesh vertices that differ only in their tangent, which saves memory. `auto`: only when no material reads tangents. `on`, `off` |
+| `prism:geometry:bvhQuality` | `auto` (`PRISM_BVH_QUALITY`) | | `--bvh-quality` | Meshes | Build quality of the CPU device's BVH: `low`, `medium` or `high`. Higher builds slower and can trace faster. `auto` is `medium` in Hydra and for deforming meshes, else `high` |
+| `prism:geometry:honorDoubleSided` | false | | `--honor-double-sided` | Scene | Hides back faces of meshes with `doubleSided = false`, unless their material transmits light |
+| `prism:geometry:motionBlur` | true | | `--motion-blur` | Scene | [Motion blur](motion_blur.md) while the shutter of the camera is open. The command line ignores this setting on a RenderSettings prim: use the option |
+| `prism:geometry:backdrop` | `none` (`PRISM_BACKDROP`) | | `--backdrop` | Scene | Puts the scene on a [studio backdrop](backdrop.md) with its own lights: `none`, `light` or `dark` |
+| `prism:geometry:backdropShape` | `cyclorama` | | `--backdrop-shape` | Scene | Shape of the backdrop: `cyclorama` (the floor curves up into the wall) or `wall` (a flat wall in a sharp corner). An unknown name warns and keeps the previous shape |
+| `prism:geometry:backdropUpAxis` | `y` | | `--backdrop-up-axis` | Scene | Up axis of the backdrop: `y` or `z`. Hosts pass the stage's `upAxis`; the command line reads it from the stage |
+| `prism:geometry:backdropAzimuth` | 0 | any (slider -180 to 180, step 1) | `--backdrop-azimuth` | Scene | Turns the backdrop and its key light about the up axis, in degrees, counter-clockwise seen from above, from the quarter turn that faces the render camera |
+| `prism:geometry:sphereBatching` | false | | Hydra | Scene | Experimental: groups spheres in batches of up to 1024 |
+| `prism:geometry:hiddenGeometryBudgetMiB` | 0 | 0 and up | Hydra | None | Memory kept for hidden meshes; 0 is unlimited |
 
 <figure class="pr-compare" markdown="span">
   ![A faceted red ring: the cage itself](images/guides/subdivision_0.jpg){ loading=lazy data-label="subdivisionLevel 0" }
@@ -123,22 +123,22 @@ These settings change the noise and speed, not the converged image, except `maxD
 
 ## Materials (`prism:materials:*`)
 
-| Setting | Default | CLI flag | Change | Meaning |
-| --- | --- | --- | --- | --- |
-| `prism:materials:textureFiltering` | `filtered` | `--texture-filtering` | Restart | `filtered`: mipmapped, anisotropic. `bilinear`: always full resolution |
-| `prism:materials:compileMode` | `auto` (`PRISM_MDL_COMPILE_MODE`) | `--compile-mode` | Materials | How materials share programs. `auto`: smallest, fastest code. `class`: fewest programs, for many variants of one shader. `shared`: one program per shader, without the parts no material uses |
-| `prism:materials:materialxRepairs` | `all` (`PRISM_MATERIALX_REPAIRS`) | `--materialx-repairs` | Materials | The [MaterialX repairs](materialx_compatibility.md#switching-repairs-off) to apply: `all`, `none`, or a list such as `-thin-walled` |
-| `prism:materials:sssFallback` | false (`PRISM_SSS_FALLBACK`) | `--sss-fallback` | Materials | Renders subsurface scattering as diffuse |
-| `prism:materials:untaggedColors` | `lin_rec709` (`PRISM_UNTAGGED_COLORS`) | `--untagged-colors` | Scene | How [colours without a colour space](color_management.md#untagged-colours) are read: `lin_rec709` or `working` |
-| `prism:materials:mediaUnits` | `scene` (`PRISM_MEDIA_UNITS`) | `--media-units` | Materials | [Units of media](site/media_units.md) lengths: `scene` units, or `auto` for each specification's unit |
-| `prism:materials:metersPerUnit` | 0 | `--meters-per-unit` | Scene | Metres per scene unit, for `auto` media units. 0: the CLI reads the file; a Hydra host must set it, else it is 0.01 |
-| `prism:materials:gpuTextureBudgetMiB` | 0 (`PRISM_GPU_TEXTURE_BUDGET_MIB`) | `--gpu-texture-budget-mib` | Textures | GPU memory for textures, at least 64; 0 is 45% of the device's memory. Textures above it lose resolution |
-| `prism:materials:gpuTextureFilter` | `hardware` (`PRISM_GPU_TEXTURE_FILTER`) | `--gpu-texture-filter` | Textures | `hardware`: the GPU's sampler. `reference`: the CPU's filter, slower, for comparisons |
-| `prism:materials:gpuTexturePrecision` | 8 (`PRISM_GPU_TEXTURE_PRECISION`) | `--gpu-texture-precision` | Textures | Bits per channel of 8-bit textures with mip levels: 8 or 16. 16 matches the CPU and uses twice the memory |
-| `prism:materials:textureStreaming` | true (`PRISM_GPU_TEXTURE_STREAMING=0` turns it off) | `--texture-streaming` | Textures | Vulkan: loads only the mip levels that the image needs |
-| `prism:materials:textureStreamingPrepass` | false (the CLI always does it) | Hydra | Restart | Loads the streamed textures before the first sample, for repeatable final frames |
-| `prism:materials:refoldDelay` | 2 | Hydra | None | Seconds after the last edit before edited materials are optimised again; 0 never does it |
-| `prism:materials:resourceRevision` | 0 | Hydra | Materials | Increase it to reload all material files and domes. To reload one texture, see [Third-party hosts](hydra_internals.md#third-party-hosts) |
+| Setting | Default | Range | CLI flag | Change | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `prism:materials:textureFiltering` | `filtered` | | `--texture-filtering` | Restart | `filtered`: mipmapped, anisotropic. `bilinear`: always full resolution |
+| `prism:materials:compileMode` | `auto` (`PRISM_MDL_COMPILE_MODE`) | | `--compile-mode` | Materials | How materials share programs. `auto`: smallest, fastest code. `class`: fewest programs, for many variants of one shader. `shared`: one program per shader, without the parts no material uses |
+| `prism:materials:materialxRepairs` | `all` (`PRISM_MATERIALX_REPAIRS`) | | `--materialx-repairs` | Materials | The [MaterialX repairs](materialx_compatibility.md#switching-repairs-off) to apply: `all`, `none`, or a list such as `-thin-walled` |
+| `prism:materials:sssFallback` | false (`PRISM_SSS_FALLBACK`) | | `--sss-fallback` | Materials | Renders subsurface scattering as diffuse |
+| `prism:materials:untaggedColors` | `lin_rec709` (`PRISM_UNTAGGED_COLORS`) | | `--untagged-colors` | Scene | How [colours without a colour space](color_management.md#untagged-colours) are read: `lin_rec709` or `working` |
+| `prism:materials:mediaUnits` | `scene` (`PRISM_MEDIA_UNITS`) | | `--media-units` | Materials | [Units of media](site/media_units.md) lengths: `scene` units, or `auto` for each specification's unit |
+| `prism:materials:metersPerUnit` | 0 | 0 and up | `--meters-per-unit` | Scene | Metres per scene unit, for `auto` media units. 0: the CLI reads the file; a Hydra host must set it, else it is 0.01 |
+| `prism:materials:gpuTextureBudgetMiB` | 0 (`PRISM_GPU_TEXTURE_BUDGET_MIB`) | 0 and up | `--gpu-texture-budget-mib` | Textures | GPU memory for textures, at least 64; 0 is 45% of the device's memory. Textures above it lose resolution |
+| `prism:materials:gpuTextureFilter` | `hardware` (`PRISM_GPU_TEXTURE_FILTER`) | | `--gpu-texture-filter` | Textures | `hardware`: the GPU's sampler. `reference`: the CPU's filter, slower, for comparisons |
+| `prism:materials:gpuTexturePrecision` | 8 (`PRISM_GPU_TEXTURE_PRECISION`) | 8 or 16 | `--gpu-texture-precision` | Textures | Bits per channel of 8-bit textures with mip levels: 8 or 16. 16 matches the CPU and uses twice the memory |
+| `prism:materials:textureStreaming` | true (`PRISM_GPU_TEXTURE_STREAMING=0` turns it off) | | `--texture-streaming` | Textures | Vulkan: loads only the mip levels that the image needs |
+| `prism:materials:textureStreamingPrepass` | false (the CLI always does it) | | Hydra | Restart | Loads the streamed textures before the first sample, for repeatable final frames |
+| `prism:materials:refoldDelay` | 2 | 0 and up | Hydra | None | Seconds after the last edit before edited materials are optimised again; 0 never does it |
+| `prism:materials:resourceRevision` | 0 | | Hydra | Materials | Increase it to reload all material files and domes. To reload one texture, see [Third-party hosts](hydra_internals.md#third-party-hosts) |
 
 `compileMode`, `materialxRepairs`, `sssFallback`, `untaggedColors` and `mediaUnits` apply to the whole process.
 
@@ -156,22 +156,22 @@ These settings change the noise and speed, not the converged image, except `maxD
 
 ## Device (`prism:device:*`)
 
-| Setting | Default | CLI flag | Change | Meaning |
-| --- | --- | --- | --- | --- |
-| `prism:device:type` | `auto` (`PRISM_DEVICE`) | `--device` | Scene | `auto`, `cpu`, `vulkan` or `metal`. The renderer does not read the host's `gpuEnabled` create argument, which concerns the host's own GPU use: this setting picks the device. See [Render devices](devices.md) |
-| `prism:device:cacheEnabled` | true (`PRISM_CACHE=off` sets false) | `--no-cache` | None | `false` turns the [caches](caches.md) off for the whole process |
-| `prism:device:cacheBudgetGB` | 0 (`PRISM_DISK_CACHE_GB`) | `--cache-budget-gb` | None | Size limit of the texture and material caches in GiB; 0 is automatic |
-| `prism:device:shaderCacheBudgetGB` | 0 (`PRISM_SHADER_CACHE_GB`) | `--shader-cache-budget-gb` | None | Size limit of the shader caches in GiB; 0 is automatic |
-| `prism:device:sessionCacheGB` | 0 (`PRISM_SESSION_CACHE_GB`) | `--session-cache-gb` | None | GiB one process may add to the texture and material caches; 0 is unlimited |
-| `prism:device:cacheMaxAgeDays` | -1 (`PRISM_CACHE_MAX_AGE_DAYS`) | `--cache-max-age-days` | None | Days before unused texture and material files are removed. 0 keeps them; -1 means 30 |
-| `prism:device:shaderCacheMaxAgeDays` | -1 (`PRISM_SHADER_CACHE_MAX_AGE_DAYS`) | `--shader-cache-max-age-days` | None | The same for shader files; -1 means 60 |
-| `prism:device:cacheRecentUseHours` | -1 (`PRISM_CACHE_RECENT_USE_HOURS`) | `--cache-recent-use-hours` | None | Files used within this many hours stay even above the size limit. 0 turns this off; -1 means 24 |
-| `prism:device:cacheMinFreeGB` | 0 (`PRISM_CACHE_MIN_FREE_GB`) | `--cache-min-free-gb` | None | Disk space the caches leave free, in GiB; 0 is automatic |
-| `prism:device:gpuPreparationPreview` | true (`PRISM_GPU_PREPARATION_PREVIEW`) | Hydra | None | Renders on the CPU while the GPU prepares the scene |
-| `prism:device:cpuReservedThreads` | 2 (`PRISM_CPU_RESERVED_THREADS`) | `--cpu-reserved-threads` | None | CPU threads a render leaves free for the host, 0 or more (at least one thread always renders). The image is the same |
-| `prism:device:cpuWorkerPriority` | `normal` (`PRISM_CPU_WORKER_PRIORITY`) | `--cpu-worker-priority` | None | `normal` or `below`: the CPU render threads' priority on Windows. `below` keeps other programs responsive at some cost in render speed on a busy machine. The image is the same; no effect on other platforms |
-| `prism:device:gpuPreparationPreviewMaxMiB` | 8192 (`PRISM_GPU_PREPARATION_PREVIEW_MAX_MIB`) | Hydra | None | Skips that preview for scenes with more CPU geometry than this; 0 never skips |
-| `prism:device:backgroundPreparation` | `publish` | Hydra | None | What PrismRT prepares between the host's calls: `off`, `publish` or `full`. See [Third-party hosts](hydra_internals.md#third-party-hosts) |
+| Setting | Default | Range | CLI flag | Change | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `prism:device:type` | `auto` (`PRISM_DEVICE`) | | `--device` | Scene | `auto`, `cpu`, `vulkan` or `metal`. The renderer does not read the host's `gpuEnabled` create argument, which concerns the host's own GPU use: this setting picks the device. See [Render devices](devices.md) |
+| `prism:device:cacheEnabled` | true (`PRISM_CACHE=off` sets false) | | `--no-cache` | None | `false` turns the [caches](caches.md) off for the whole process |
+| `prism:device:cacheBudgetGB` | 0 (`PRISM_DISK_CACHE_GB`) | 0 to 1048576 | `--cache-budget-gb` | None | Size limit of the texture and material caches in GiB; 0 is automatic |
+| `prism:device:shaderCacheBudgetGB` | 0 (`PRISM_SHADER_CACHE_GB`) | 0 to 1048576 | `--shader-cache-budget-gb` | None | Size limit of the shader caches in GiB; 0 is automatic |
+| `prism:device:sessionCacheGB` | 0 (`PRISM_SESSION_CACHE_GB`) | 0 to 1048576 | `--session-cache-gb` | None | GiB one process may add to the texture and material caches; 0 is unlimited |
+| `prism:device:cacheMaxAgeDays` | -1 (`PRISM_CACHE_MAX_AGE_DAYS`) | -1 to 36500 | `--cache-max-age-days` | None | Days before unused texture and material files are removed. 0 keeps them; -1 means 30 |
+| `prism:device:shaderCacheMaxAgeDays` | -1 (`PRISM_SHADER_CACHE_MAX_AGE_DAYS`) | -1 to 36500 | `--shader-cache-max-age-days` | None | The same for shader files; -1 means 60 |
+| `prism:device:cacheRecentUseHours` | -1 (`PRISM_CACHE_RECENT_USE_HOURS`) | -1 to 36500 | `--cache-recent-use-hours` | None | Files used within this many hours stay even above the size limit. 0 turns this off; -1 means 24 |
+| `prism:device:cacheMinFreeGB` | 0 (`PRISM_CACHE_MIN_FREE_GB`) | 0 to 1048576 | `--cache-min-free-gb` | None | Disk space the caches leave free, in GiB; 0 is automatic |
+| `prism:device:gpuPreparationPreview` | true (`PRISM_GPU_PREPARATION_PREVIEW`) | | Hydra | None | Renders on the CPU while the GPU prepares the scene |
+| `prism:device:cpuReservedThreads` | 2 (`PRISM_CPU_RESERVED_THREADS`) | 0 to 1024 | `--cpu-reserved-threads` | None | CPU threads a render leaves free for the host, 0 or more (at least one thread always renders). The image is the same |
+| `prism:device:cpuWorkerPriority` | `normal` (`PRISM_CPU_WORKER_PRIORITY`) | | `--cpu-worker-priority` | None | `normal` or `below`: the CPU render threads' priority on Windows. `below` keeps other programs responsive at some cost in render speed on a busy machine. The image is the same; no effect on other platforms |
+| `prism:device:gpuPreparationPreviewMaxMiB` | 8192 (`PRISM_GPU_PREPARATION_PREVIEW_MAX_MIB`) | 0 and up | Hydra | None | Skips that preview for scenes with more CPU geometry than this; 0 never skips |
+| `prism:device:backgroundPreparation` | `publish` | | Hydra | None | What PrismRT prepares between the host's calls: `off`, `publish` or `full`. See [Third-party hosts](hydra_internals.md#third-party-hosts) |
 
 A `RenderSettings` prim cannot set the cache limits, only the host, the command line and the environment. All sizes are in GiB: the `GB` in the names means GiB. [Caches](caches.md#settings) has the automatic values.
 
@@ -181,29 +181,29 @@ See [Denoising](denoising.md).
 
 In Hydra the default of `prism:denoise:enabled` follows Hydra's `enableInteractive` setting: an interactive host (`enableInteractive` true or not set, as usdview) shows the denoised colour; a batch host (`enableInteractive` false, as usdrecord) gets the raw colour, the image the command line and the SDK give by default. A value the host sets and a `RenderSettings` prim's value take precedence over this default in both directions, as for every setting; a value the host sets counts even when it equals the current one, so it stays when `enableInteractive` changes later. An empty value from the host returns to the prim's value, else to this default. The viewport's first denoise comes after `prism:denoise:interval` passes (16 by default), so the first noisy passes are shown raw; a render that converges sooner, or a paused one, is denoised at once.
 
-| Setting | Default | CLI flag | Change | Meaning |
-| --- | --- | --- | --- | --- |
-| `prism:denoise:enabled` | true in an interactive Hydra host, else false | `--denoise none\|aov\|replace` | Restart | Denoises the colour. `aov` adds a `denoised` EXR layer; `replace`, or true on a prim, writes the denoised colour instead of the raw one. In Hydra, true makes the `color` AOV the denoised colour; false with a bound `denoised` AOV gives the raw colour and the denoised one, as `aov` |
-| `prism:denoise:interval` | 16 | Hydra | Resume | Passes between denoised updates of the viewport |
-| `prism:denoise:quality` | `high` | `--denoise-quality` | Resume | `fast`, `balanced` or `high` |
-| `prism:denoise:prefilter` | true | `--denoise-prefilter` | Resume | Denoises the albedo and normal guides first. Better detail, more time |
+| Setting | Default | Range | CLI flag | Change | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `prism:denoise:enabled` | true in an interactive Hydra host, else false | | `--denoise none\|aov\|replace` | Restart | Denoises the colour. `aov` adds a `denoised` EXR layer; `replace`, or true on a prim, writes the denoised colour instead of the raw one. In Hydra, true makes the `color` AOV the denoised colour; false with a bound `denoised` AOV gives the raw colour and the denoised one, as `aov` |
+| `prism:denoise:interval` | 16 | 1 and up | Hydra | Resume | Passes between denoised updates of the viewport |
+| `prism:denoise:quality` | `high` | | `--denoise-quality` | Resume | `fast`, `balanced` or `high` |
+| `prism:denoise:prefilter` | true | | `--denoise-prefilter` | Resume | Denoises the albedo and normal guides first. Better detail, more time |
 
 ## Preview (`prism:preview:*`)
 
 The image a viewport shows while you move the camera, before the full render.
 
-| Setting | Default | CLI flag | Change | Meaning |
-| --- | --- | --- | --- | --- |
-| `prism:preview:enabled` | true | Hydra | None | Shows the preview, then waits `refinementDelayMs` before the full render. False: the first image after a camera change or an edit is the first full-resolution pass, with no wait |
-| `prism:preview:adaptive` | true | Hydra | None | Adapts the resolution to the render time, never below a quarter of the view on a GPU (up to 480 pixels) or 48 pixels on the CPU |
-| `prism:preview:targetMs` | 33 | Hydra | None | Target time per preview, 1 to 1000 ms |
-| `prism:preview:maxDimension` | 0 | Hydra | None | Longest edge, 16 to 1024 pixels; 0 is 96 on the CPU (up to 256 for the CPU preview that covers a GPU's preparation) and, on a GPU, the full resolution with adaptive previews (512 without) |
-| `prism:preview:refinementDelayMs` | 30 | Hydra | None | Wait after a camera move, or after material values edited faster than this, before the full render, 0 to 2000 ms |
-| `prism:preview:mode` | `approximate` | Hydra | None | `approximate`: a noise-free approximation of direct light, the same image for every frame of a still camera, at up to the viewport's resolution. `direct`: one sample per pixel of direct light only (the lights and emitters the camera sees, and the light that reaches the first surface it sees), noisy but unbiased. `pathTraced`: a reduced-resolution path trace (the full light transport). The default is `approximate` in interactive hosts and `pathTraced` when `enableInteractive` is false; a value set by the host or a prim wins |
-| `prism:preview:minScale` | 0.1 | Hydra | None | Approximate and direct previews: the smallest preview, as a fraction of the viewport's long edge, 0.1 to 1. Previews are sized to `targetMs` between this and the full viewport, and magnified bilinearly. The default is 0.1 in interactive hosts and 0.5 when `enableInteractive` is false; a value set by the host or a prim wins |
-| `prism:preview:denoise` | false | Hydra | None | Direct previews: denoise with the albedo and normal guides at fast quality (on the GPU device's denoiser, or OIDN on the CPU). The raw preview shows while the denoiser's kernels build. Approximate previews have no noise and are never denoised |
-| `prism:preview:holdSamples` | 0 | Hydra | None | After an approximate or direct preview, keeps it on display until the full render has this many samples (0: from the first pass). Ends after `holdMs`, so a slow render is never frozen |
-| `prism:preview:holdMs` | 0 (`PRISM_PREVIEW_HOLD_MS`) | Hydra | None | The longest an approximate or direct preview stays on display after the full render starts, 0 to 2000 ms. Unset with `holdSamples` above 0: 500 ms |
+| Setting | Default | Range | CLI flag | Change | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `prism:preview:enabled` | true | | Hydra | None | Shows the preview, then waits `refinementDelayMs` before the full render. False: the first image after a camera change or an edit is the first full-resolution pass, with no wait |
+| `prism:preview:adaptive` | true | | Hydra | None | Adapts the resolution to the render time, never below a quarter of the view on a GPU (up to 480 pixels) or 48 pixels on the CPU |
+| `prism:preview:targetMs` | 33 | 1 to 1000 | Hydra | None | Target time per preview, 1 to 1000 ms |
+| `prism:preview:maxDimension` | 0 | 0 to 1024 | Hydra | None | Longest edge, 16 to 1024 pixels; 0 is 96 on the CPU (up to 256 for the CPU preview that covers a GPU's preparation) and, on a GPU, the full resolution with adaptive previews (512 without) |
+| `prism:preview:refinementDelayMs` | 30 | 0 to 2000 | Hydra | None | Wait after a camera move, or after material values edited faster than this, before the full render, 0 to 2000 ms |
+| `prism:preview:mode` | `approximate` | | Hydra | None | `approximate`: a noise-free approximation of direct light, the same image for every frame of a still camera, at up to the viewport's resolution. `direct`: one sample per pixel of direct light only (the lights and emitters the camera sees, and the light that reaches the first surface it sees), noisy but unbiased. `pathTraced`: a reduced-resolution path trace (the full light transport). The default is `approximate` in interactive hosts and `pathTraced` when `enableInteractive` is false; a value set by the host or a prim wins |
+| `prism:preview:minScale` | 0.1 | 0.1 to 1 | Hydra | None | Approximate and direct previews: the smallest preview, as a fraction of the viewport's long edge, 0.1 to 1. Previews are sized to `targetMs` between this and the full viewport, and magnified bilinearly. The default is 0.1 in interactive hosts and 0.5 when `enableInteractive` is false; a value set by the host or a prim wins |
+| `prism:preview:denoise` | false | | Hydra | None | Direct previews: denoise with the albedo and normal guides at fast quality (on the GPU device's denoiser, or OIDN on the CPU). The raw preview shows while the denoiser's kernels build. Approximate previews have no noise and are never denoised |
+| `prism:preview:holdSamples` | 0 | 0 and up | Hydra | None | After an approximate or direct preview, keeps it on display until the full render has this many samples (0: from the first pass). Ends after `holdMs`, so a slow render is never frozen |
+| `prism:preview:holdMs` | 0 (`PRISM_PREVIEW_HOLD_MS`) | 0 to 2000 | Hydra | None | The longest an approximate or direct preview stays on display after the full render starts, 0 to 2000 ms. Unset with `holdSamples` above 0: 500 ms |
 
 Hydra's own `enableInteractive` setting (`HdRenderSettingsTokens`, true by default; batch hosts set it false) also turns the preview off: there is a preview only when both `enableInteractive` and `prism:preview:enabled` are true. `prism:preview:enabled` is for interactive hosts that stay interactive (progressive passes, tiles, camera changes) but want full-resolution frames, for example a host that captures stills from the viewport after a camera jump. The C++ and Python sessions have the same switch, `ProgressiveOptions::previewEnabled` (`preview_enabled`), also true by default.
 
@@ -213,36 +213,36 @@ Hydra's own `enableInteractive` setting (`HdRenderSettingsTokens`, true by defau
 
 ## Selection (`prism:selection:*`)
 
-| Setting | Default | CLI flag | Change | Meaning |
-| --- | --- | --- | --- | --- |
-| `prism:selection:outline` | true | Hydra | None | Shows the selection as an outline; false fills it. PrismRT's own selection task only (`prism:hydra:nativeTasks`) |
-| `prism:selection:outlineRadius` | 2 | Hydra | None | Outline width in pixels. PrismRT's own selection task only |
-| `prism:selection:useHostSettings` | false | Hydra | None | Uses the host's outline settings instead. The host's stock selection task always uses them |
-| `prism:selection:usdviewSelection` | unset | Hydra | None | Set by PrismRT's usdview plugin (`prismUsdview`): the selected instances |
+| Setting | Default | Range | CLI flag | Change | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `prism:selection:outline` | true | | Hydra | None | Shows the selection as an outline; false fills it. PrismRT's own selection task only (`prism:hydra:nativeTasks`) |
+| `prism:selection:outlineRadius` | 2 | 0 to 16 | Hydra | None | Outline width in pixels. PrismRT's own selection task only |
+| `prism:selection:useHostSettings` | false | | Hydra | None | Uses the host's outline settings instead. The host's stock selection task always uses them |
+| `prism:selection:usdviewSelection` | unset | | Hydra | None | Set by PrismRT's usdview plugin (`prismUsdview`): the selected instances |
 
 ## Color (`prism:color:*`)
 
 See [Colour management](color_management.md).
 
-| Setting | Default | CLI flag | Change | Meaning |
-| --- | --- | --- | --- | --- |
-| `prism:color:ocioConfig` | empty | `--ocio-config` | Scene | OpenColorIO config. Empty uses `OCIO`, then `ocio://studio-config-latest` |
-| `prism:color:workingSpace` | empty (`PRISM_WORKING_SPACE`) | `--working-space` | Scene | Working space, such as `acescg`. Empty uses `renderingColorSpace`, then `lin_rec709` |
+| Setting | Default | Range | CLI flag | Change | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `prism:color:ocioConfig` | empty | | `--ocio-config` | Scene | OpenColorIO config. Empty uses `OCIO`, then `ocio://studio-config-latest` |
+| `prism:color:workingSpace` | empty (`PRISM_WORKING_SPACE`) | | `--working-space` | Scene | Working space, such as `acescg`. Empty uses `renderingColorSpace`, then `lin_rec709` |
 | `prism:color:display`, `prism:color:view` | empty | `--display`, `--view` | None | Display and view of 8-bit files. Hydra hosts use their own. With the built-in config an empty view is `Un-tone-mapped`; a config of your own keeps its default view |
-| `prism:color:outputSpace` | empty | `--output-space` | Restart | Scene-linear colour space of the images given to the host (Hydra) or written to EXR files (CLI, C++, Python). Empty is the working space |
-| `prism:color:exposure` | 0 | `--exposure` | Restart | Exposure in stops, on top of the camera's. Scales the colour, denoised colour and radiance AOVs |
-| `prism:color:aovColorSpace` | read-only | Hydra | None | The colour space of the colour AOV |
+| `prism:color:outputSpace` | empty | | `--output-space` | Restart | Scene-linear colour space of the images given to the host (Hydra) or written to EXR files (CLI, C++, Python). Empty is the working space |
+| `prism:color:exposure` | 0 | any (slider -10 to 10, step 0.1) | `--exposure` | Restart | Exposure in stops, on top of the camera's. Scales the colour, denoised colour and radiance AOVs |
+| `prism:color:aovColorSpace` | read-only | | Hydra | None | The colour space of the colour AOV |
 | `renderingColorSpace` | unset | none | Scene | USD's own attribute for the working space. `prism:color:workingSpace` and `PRISM_WORKING_SPACE` take precedence |
 
 `prism_hydra_render` sets the output space with `--output-space` and the exposure with `--exposure`.
 
 ## Hydra (`prism:hydra:*`)
 
-| Setting | Default | CLI flag | Change | Meaning |
-| --- | --- | --- | --- | --- |
-| `prism:hydra:nativeTasks` | false (`PRISM_HYDRA_NATIVE_TASKS`; the usdview launchers set it to 1) | Hydra | None | True: PrismRT's own tasks show the image, pick and highlight the selection in place of the host's stock Hydra tasks (`HdxAovInputTask`, `HdxPickFromRenderBufferTask`, `HdxColorizeSelectionTask`). False: the host keeps its stock tasks |
-| `prism:hydra:hostThreadPriority` | `auto` (`PRISM_HYDRA_HOST_THREAD_PRIORITY`) | Hydra | None | `auto`, `above`, `highest` or `normal`: the priority of the host thread that runs the render pass while an interactive render is unconverged, on Windows. `auto` is one step above normal. `normal` leaves the thread alone |
-| `prism:hydra:keepPassScratch` | true in interactive hosts, false when `enableInteractive` is false (`PRISM_KEEP_PASS_SCRATCH`) | Hydra | None | Keeps the render's working storage between camera moves at the same size, so a new render starts sooner. False frees it at each restart. The image is the same |
+| Setting | Default | Range | CLI flag | Change | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `prism:hydra:nativeTasks` | false (`PRISM_HYDRA_NATIVE_TASKS`; the usdview launchers set it to 1) | | Hydra | None | True: PrismRT's own tasks show the image, pick and highlight the selection in place of the host's stock Hydra tasks (`HdxAovInputTask`, `HdxPickFromRenderBufferTask`, `HdxColorizeSelectionTask`). False: the host keeps its stock tasks |
+| `prism:hydra:hostThreadPriority` | `auto` (`PRISM_HYDRA_HOST_THREAD_PRIORITY`) | | Hydra | None | `auto`, `above`, `highest` or `normal`: the priority of the host thread that runs the render pass while an interactive render is unconverged, on Windows. `auto` is one step above normal. `normal` leaves the thread alone |
+| `prism:hydra:keepPassScratch` | true in interactive hosts, false when `enableInteractive` is false (`PRISM_KEEP_PASS_SCRATCH`) | | Hydra | None | Keeps the render's working storage between camera moves at the same size, so a new render starts sooner. False frees it at each restart. The image is the same |
 
 The setting applies to hosts that create the renderer from a scene index, such as usdview and other `UsdImagingGLEngine` applications, and is read when the host creates its tasks: with it false then, the stock tasks are left as they are, and turning it on afterwards needs the renderer created again (switch renderers, or set `PRISM_HYDRA_NATIVE_TASKS` before starting the host). Tasks created with it true switch at the next frame when it changes. A host that builds its own render index (`HdRenderIndex::New` with an `HdxTaskController`) always runs its stock tasks.
 

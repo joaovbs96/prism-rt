@@ -616,6 +616,37 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     add_test(NAME prism_parity_gltf_thin_walled_check
         COMMAND prism_gltf_material_test --check-thin "${prism_parity_gltf_thin_walled_dir}/cli/image.exr")
     set_tests_properties(prism_parity_gltf_thin_walled_check PROPERTIES FIXTURES_REQUIRED prism_parity_gltf_thin_walled)
+    # The back of a double-sided emissive gltf_pbr quad emits in both loaders
+    # (its material's back-surface variant); a single-sided quad of the same
+    # material, seen from the back, does not.
+    prism_add_parity_fixture(NAME gltf_double_sided_emission SCENE tests/hydra/fixtures/gltf_double_sided_emission.usda
+        WIDTH 96 HEIGHT 48 SPP 16 NO_DOME)
+    foreach(_side cli hydra)
+        add_test(NAME prism_parity_gltf_double_sided_emission_${_side}_check
+            COMMAND prism_gltf_material_test --check-back-emission
+                "${prism_parity_gltf_double_sided_emission_dir}/${_side}/image.exr")
+        set_tests_properties(prism_parity_gltf_double_sided_emission_${_side}_check PROPERTIES
+            FIXTURES_REQUIRED prism_parity_gltf_double_sided_emission)
+    endforeach()
+    # The same quads on each GPU device (CLI) against the CPU (Hydra): the
+    # back-surface variant reaches the GPU's material programs.
+    set(_prism_back_emission_gpu_devices "")
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_back_emission_gpu_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_back_emission_gpu_devices metal)
+    endif()
+    foreach(_device IN LISTS _prism_back_emission_gpu_devices)
+        prism_add_parity_fixture(NAME gltf_double_sided_emission_${_device}
+            SCENE tests/hydra/fixtures/gltf_double_sided_emission.usda
+            WIDTH 96 HEIGHT 48 SPP 16 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device} NO_DOME)
+        add_test(NAME prism_parity_gltf_double_sided_emission_${_device}_check
+            COMMAND prism_gltf_material_test --check-back-emission
+                "${prism_parity_gltf_double_sided_emission_${_device}_dir}/cli/image.exr")
+        set_tests_properties(prism_parity_gltf_double_sided_emission_${_device}_check PROPERTIES
+            FIXTURES_REQUIRED prism_parity_gltf_double_sided_emission_${_device})
+    endforeach()
     # Dispersion in both loaders: the gltf_pbr and open_pbr_surface wedges part
     # the edge behind them into colour; the gltf_pbr wedge of dispersion 0 (the
     # dispersive one's network with another value) does not.
@@ -3545,10 +3576,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         set_tests_properties(prism_texture_filtering_gltf_vulkan_parity PROPERTIES
             FIXTURES_REQUIRED "prism_texture_filtering_gltf_cpu;prism_texture_filtering_gltf_vulkan")
     endif()
-    # The stripes are all k/255, so a GPU stores them in 8-bit UNORM by default
-    # and its minified levels round 0.5 to 128/255 (0.4% brighter than the CPU).
+    # The stripes are all k/255, so a GPU stores them in 8-bit UNORM by default.
+    # Its minified levels hold 0.5 as a dither of 127/255 and 128/255, so the
+    # mean stays the CPU's (rounding every texel to 128/255 would be 0.4% brighter).
     # At --gpu-texture-precision 16 they keep 0.5: the GPU image is the CPU's
-    # within 0.1% (measured 0.0015% on Metal), which the 8-bit default misses.
+    # within 0.1% per pixel, which the 8-bit dither misses.
     set(_prism_texture_precision_devices "")
     if(PRISM_ENABLE_VULKAN)
         list(APPEND _prism_texture_precision_devices vulkan)
@@ -3557,6 +3589,17 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         list(APPEND _prism_texture_precision_devices metal)
     endif()
     foreach(_device IN LISTS _prism_texture_precision_devices)
+        add_test(NAME prism_texture_filtering_gltf_${_device}_8_render
+            COMMAND PrismRT ${_prism_texture_filtering_gltf_args} --device ${_device} --gpu-texture-precision 8
+                --output "${_prism_texture_filtering}/gltf_${_device}_8.exr")
+        set_tests_properties(prism_texture_filtering_gltf_${_device}_8_render PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" FIXTURES_SETUP prism_texture_filtering_gltf_${_device}_8
+            FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
+        add_test(NAME prism_texture_filtering_gltf_${_device}_8_parity
+            COMMAND prism_compare_images "${_prism_texture_filtering}/gltf_cpu.exr"
+                "${_prism_texture_filtering}/gltf_${_device}_8.exr" --tolerance 0.01 --mean-tolerance 0.0005)
+        set_tests_properties(prism_texture_filtering_gltf_${_device}_8_parity PROPERTIES
+            FIXTURES_REQUIRED "prism_texture_filtering_gltf_cpu;prism_texture_filtering_gltf_${_device}_8")
         add_test(NAME prism_texture_filtering_gltf_${_device}_16_render
             COMMAND PrismRT ${_prism_texture_filtering_gltf_args} --device ${_device} --gpu-texture-precision 16
                 --output "${_prism_texture_filtering}/gltf_${_device}_16.exr")

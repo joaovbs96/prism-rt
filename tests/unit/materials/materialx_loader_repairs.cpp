@@ -329,6 +329,11 @@ std::vector<Case> Cases()
          }},
         {"thin-walled", Shader("open_pbr_surface", Input("geometry_thin_walled", "boolean", "true")),
          [](auto const& doc) { return bool(doc->getNode("M")->getInput("backsurfaceshader")); }},
+        {"gltf-pbr-unit-ior-specular", Shader("gltf_pbr", Input("ior", "float", "1")),
+         [](auto const& doc) {
+             auto specular = doc->getNode("S")->getInput("specular");
+             return specular && specular->getValueString() == "0";
+         }},
         {"gltf-pbr-volume",
          Shader("gltf_pbr", Input("roughness", "float", "0") + Input("transmission", "float", "1") +
                                 Input("thickness", "float", "1") + Input("attenuation_distance", "float", "1") +
@@ -937,9 +942,61 @@ void GltfUnitIorRule()
             "gltf_pbr unit IOR: a thin wall unchanged");
     require(!edited("gltf_unit_ior_opaque", Input("thickness", "float", "1") + Input("ior", "float", "1")),
             "gltf_pbr unit IOR: an opaque surface unchanged");
-    require(!edited("gltf_unit_ior_coupled",
-                    Input("transmission", "float", "1") + Input("thickness", "float", "1") + Input("ior", "float", "1")),
+    require(!edited("gltf_unit_ior_coupled", Input("transmission", "float", "1") + Input("thickness", "float", "1") +
+                                                 Input("ior", "float", "1") + Input("specular", "float", "1")),
             "gltf_pbr unit IOR: coupled glass (specular 1) unchanged");
+    // Without a specular input, IOR 1 has specular 0 (gltf-pbr-unit-ior-specular).
+    require(edited("gltf_unit_ior_no_specular",
+                   Input("transmission", "float", "1") + Input("thickness", "float", "1") + Input("ior", "float", "1")),
+            "gltf_pbr unit IOR: solid glass of IOR 1 without a specular input");
+}
+// gltf-pbr-unit-ior-specular gives specular 0 to gltf_pbr of a constant IOR of
+// at most 1 without a specular input, right after its ior input (as the glTF
+// loader wrote it); an IOR above 1, a connected IOR and an authored specular
+// stay as they are.
+void GltfUnitIorSpecularRule()
+{
+    const std::string image = "  <image name=\"Tex\" type=\"float\">\n" + Input("file", "filename", "t.png") +
+                              "  </image>\n";
+    auto specular = [](const std::string& name, const std::string& body) {
+        auto input = Load(name, body, Options{}, nullptr)->getNode("S")->getInput("specular");
+        return input ? (input->hasNodeName() ? std::string("connected") : input->getValueString()) : std::string();
+    };
+    const std::string base = Input("base_color", "color3", "0.8, 0.2, 0.1") + Input("roughness", "float", "0.4");
+    require(specular("gltf_ior_1", Shader("gltf_pbr", base + Input("ior", "float", "1"))) == "0",
+            "gltf_pbr IOR 1 specular: IOR 1 without specular gets specular 0");
+    require(specular("gltf_ior_below_1", Shader("gltf_pbr", base + Input("ior", "float", "0.9"))) == "0",
+            "gltf_pbr IOR 1 specular: an IOR below 1 gets specular 0");
+    require(specular("gltf_ior_1_5", Shader("gltf_pbr", base + Input("ior", "float", "1.5"))).empty(),
+            "gltf_pbr IOR 1 specular: IOR 1.5 unchanged");
+    require(specular("gltf_ior_default", Shader("gltf_pbr", base)).empty(),
+            "gltf_pbr IOR 1 specular: the default IOR unchanged");
+    require(specular("gltf_ior_1_specular", Shader("gltf_pbr", base + Input("ior", "float", "1") +
+                                                                  Input("specular", "float", "0.5"))) == "0.5",
+            "gltf_pbr IOR 1 specular: an authored specular is kept");
+    require(specular("gltf_ior_1_specular_map",
+                     image + Shader("gltf_pbr", base + Input("ior", "float", "1") +
+                                                    "    <input name=\"specular\" type=\"float\" nodename=\"Tex\" />\n")) ==
+                "connected",
+            "gltf_pbr IOR 1 specular: a connected specular is kept");
+    require(specular("gltf_ior_connected",
+                     image + Shader("gltf_pbr", base + "    <input name=\"ior\" type=\"float\" nodename=\"Tex\" />\n"))
+                .empty(),
+            "gltf_pbr IOR 1 specular: a connected IOR unchanged");
+    // The input order of the glTF loader's documents: specular right after ior.
+    auto doc = Load("gltf_ior_order", Shader("gltf_pbr", base + Input("ior", "float", "1") +
+                                                             Input("transmission", "float", "0.5")),
+                    Options{}, nullptr);
+    auto node = doc->getNode("S");
+    require(node->getChildIndex("specular") == node->getChildIndex("ior") + 1,
+            "gltf_pbr IOR 1 specular: specular follows ior");
+    // Disabled, the document keeps no specular input.
+    MaterialXRepairs without;
+    without.set("gltf-pbr-unit-ior-specular", false);
+    require(!Load("gltf_ior_1_off", Shader("gltf_pbr", base + Input("ior", "float", "1")), Options{}, &without)
+                 ->getNode("S")
+                 ->getInput("specular"),
+            "gltf_pbr IOR 1 specular: written although disabled");
 }
 } // namespace
 
@@ -967,6 +1024,7 @@ int main()
         LayersOverVdfBases();
         DispersionRule();
         GltfUnitIorRule();
+        GltfUnitIorSpecularRule();
         std::cout << "materialx_loader_repairs passed\n";
         return 0;
 #endif

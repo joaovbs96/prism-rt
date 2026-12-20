@@ -335,6 +335,35 @@ std::string _JsonValue(VtValue const &value, std::string *type)
     *type = "string";
     return _JsonString(value.IsHolding<std::string>() ? value.UncheckedGet<std::string>() : std::string());
 }
+
+// A range bound as JSON in the type of its setting (a whole number for int).
+std::string _JsonBound(double bound, std::string const &type)
+{
+    char text[32];
+    if (type == "int") {
+        const auto end = std::to_chars(text, text + sizeof(text), static_cast<long long>(bound)).ptr;
+        return std::string(text, end);
+    }
+    const auto end = std::to_chars(text, text + sizeof(text), static_cast<float>(bound)).ptr;
+    return std::string(text, end);
+}
+
+// The optional range keys of a numeric descriptor, each only when it has the
+// bound: ', "min": ..., "max": ..., "softMin": ..., "softMax": ..., "step": ...'.
+std::string _JsonRange(prism::settings::Range const *range, std::string const &type)
+{
+    if (!range || (type != "int" && type != "float")) return {};
+    std::string json;
+    const auto add = [&](const char *name, double bound) {
+        if (!std::isnan(bound)) json += std::string(", \"") + name + "\": " + _JsonBound(bound, type);
+    };
+    add("min", range->min);
+    add("max", range->max);
+    add("softMin", range->softMin);
+    add("softMax", range->softMax);
+    add("step", range->step);
+    return json;
+}
 }
 
 // Every setting of the table, in its order: what hosts listing all settings
@@ -517,7 +546,7 @@ std::string PrismTaskDelegate::SettingDescriptorsJson() const
                 rest = comma == std::string_view::npos ? std::string_view() : rest.substr(comma + 1);
             }
         }
-        json += "]}";
+        json += "]" + _JsonRange(prism::settings::FindRange(entry->key), type) + "}";
     }
     return json + "\n]";
 }

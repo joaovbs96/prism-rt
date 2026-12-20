@@ -98,6 +98,12 @@ constexpr Repair kRegistry[] = {
                     "backface (and no transmission depth)",
      RepairStage::Library, false,
      [](RepairContext& c) { ExpandThinWalledOpenPbr(c.doc, c.repairs.enabled(kTransmissionFresnel)); }},
+    // Before the extension table: its unit-IOR edit and the coupling read
+    // the specular weight.
+    {"gltf-pbr-unit-ior-specular",
+     "gltf_pbr with a constant IOR of at most 1 and no specular input gets specular 0 (the graph keeps the "
+     "Schlick reflectance at specular whatever the IOR, which darkens the base)",
+     RepairStage::Library, false, [](RepairContext& c) { ZeroUnitIorSpecular(c.doc); }},
     // gltf_pbr's extension table (gltf_pbr.cpp): one entry per extension.
     {"gltf-pbr-volume",
      "gltf_pbr's transmission layered over its KHR_materials_volume attenuation medium (the graph leaves it "

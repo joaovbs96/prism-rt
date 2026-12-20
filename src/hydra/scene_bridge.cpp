@@ -293,8 +293,9 @@ bool SceneBridge::ReloadResource(std::string const &path)
                 // the next preparation hashes its bytes again whatever its
                 // size and modification time.
                 if (_impl->materialService) {
+                    // A back-surface variant (a property path) refreshes as its material.
                     for (SdfPath const &material : _impl->materialService->ReloadResource(spelling))
-                        materials.insert(material);
+                        materials.insert(material.GetPrimPath());
                 } else {
                     prism::TextureService::Acquire()->invalidate(spelling);
                 }

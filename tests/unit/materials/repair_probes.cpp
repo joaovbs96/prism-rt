@@ -650,6 +650,19 @@ std::vector<Probe> Probes(std::string const& self, std::string const& fixtures)
              return Finding{bool(ior), std::string("without the repair the material is ") +
                                            (ior ? "closed" : "thin-walled") + " at thickness 0"};
          }},
+        {"gltf-pbr-unit-ior-specular",
+         "MaterialX's gltf_pbr graph keeps its Schlick reflectance at specular whatever the IOR: at IOR 1 the base "
+         "still darkens toward grazing angles and a white reflection is added",
+         [](Harness& h) {
+             const std::string opaque = Input("metallic", "float", "0") + Input("roughness", "float", "0.5") +
+                                        Input("base_color", "color3", "0.8, 0.2, 0.1") + Input("ior", "float", "1");
+             auto without = h.Valid(Shader("gltf_pbr", opaque), "gltf-pbr-unit-ior-specular");
+             auto reference =
+                 h.Valid(Shader("gltf_pbr", opaque + Input("specular", "float", "0")), "gltf-pbr-unit-ior-specular");
+             const auto a = Measure(*without, HitAt(75.0)).r, b = Measure(*reference, HitAt(75.0)).r;
+             return Finding{Largest(a, b) > 0.02, "reflected at 75 degrees without the repair " + Format(a) +
+                                                      ", with specular 0 " + Format(b)};
+         }},
         {"gltf-pbr-unit-ior",
          "MaterialX's MDL library takes the IOR of a reflection lobe's F0 (at least 1.22) for gltf_pbr glass of IOR 1",
          [gltfGlass](Harness& h) {
