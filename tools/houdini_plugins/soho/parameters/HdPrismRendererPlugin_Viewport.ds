@@ -312,6 +312,29 @@
     }
 
     parm {
+	name	"xn__prismpreviewmode_31ah"
+	label	"Preview shading"
+	type	string
+	default	{ "approximate" }
+	menu	{ "approximate" "approximate" "direct" "direct" "pathTraced" "pathTraced" }
+	help	"Preview shading (approximate, direct, pathTraced)"
+	parmtag	{ "spare_category" "Preview" }
+	parmtag	{ "uiscope" "viewport toolbar" }
+	parmtag	{ "usdvaluetype" "string" }
+    }
+
+    parm {
+	name	"xn__prismpreviewdenoise_z6ah"
+	label	"Denoise the direct preview"
+	type	toggle
+	default	{ "0" }
+	help	"Denoise the direct preview"
+	parmtag	{ "spare_category" "Preview" }
+	parmtag	{ "uiscope" "viewport toolbar" }
+	parmtag	{ "usdvaluetype" "bool" }
+    }
+
+    parm {
 	name	"xn__prismselectionoutline_89aj"
 	label	"Selection outline"
 	type	toggle

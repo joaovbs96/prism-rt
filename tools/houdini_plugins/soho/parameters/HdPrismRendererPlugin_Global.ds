@@ -707,6 +707,28 @@
     }
 
     parm {
+	name	"xn__prismdevicecpuWorkerPriority_nmbg"
+	label	"CPU render thread priority"
+	type	string
+	default	{ "normal" }
+	menu	{ "normal" "normal" "below" "below" }
+	help	"CPU render thread priority (normal, below; Windows)"
+	parmtag	{ "spare_category" "Device" }
+	parmtag	{ "usdvaluetype" "string" }
+    }
+
+    parm {
+	name	"xn__prismdevicecpuReservedThreads_9nbg"
+	label	"CPU threads a render leaves free"
+	type	integer
+	default	{ "2" }
+	range	{ 0! 16 }
+	help	"CPU threads a render leaves free"
+	parmtag	{ "spare_category" "Device" }
+	parmtag	{ "usdvaluetype" "int" }
+    }
+
+    parm {
 	name	"xn__prismdenoiseenabled_z6ah"
 	label	"Denoise the displayed colour"
 	type	toggle
@@ -794,9 +816,63 @@
 	name	"xn__prismpreviewrefinementDelayMs_9nbh"
 	label	"Refinement delay"
 	type	integer
-	default	{ "100" }
+	default	{ "30" }
 	range	{ 0! 2000! }
 	help	"Refinement delay (ms)"
+	parmtag	{ "spare_category" "Preview" }
+	parmtag	{ "usdvaluetype" "int" }
+    }
+
+    parm {
+	name	"xn__prismpreviewmode_31ah"
+	label	"Preview shading"
+	type	string
+	default	{ "approximate" }
+	menu	{ "approximate" "approximate" "direct" "direct" "pathTraced" "pathTraced" }
+	help	"Preview shading (approximate, direct, pathTraced)"
+	parmtag	{ "spare_category" "Preview" }
+	parmtag	{ "usdvaluetype" "string" }
+    }
+
+    parm {
+	name	"xn__prismpreviewminScale_m8ah"
+	label	"Preview minimum scale"
+	type	float
+	default	{ "0.1" }
+	range	{ 0.1! 1! }
+	help	"Preview minimum scale (0.1 to 1)"
+	parmtag	{ "spare_category" "Preview" }
+	parmtag	{ "usdvaluetype" "float" }
+    }
+
+    parm {
+	name	"xn__prismpreviewdenoise_z6ah"
+	label	"Denoise the direct preview"
+	type	toggle
+	default	{ "0" }
+	help	"Denoise the direct preview"
+	parmtag	{ "spare_category" "Preview" }
+	parmtag	{ "usdvaluetype" "bool" }
+    }
+
+    parm {
+	name	"xn__prismpreviewholdSamples_iebh"
+	label	"Samples before the render replaces the preview"
+	type	integer
+	default	{ "0" }
+	range	{ 0! 2147483647! }
+	help	"Samples before the render replaces the preview (0 none)"
+	parmtag	{ "spare_category" "Preview" }
+	parmtag	{ "usdvaluetype" "int" }
+    }
+
+    parm {
+	name	"xn__prismpreviewholdMs_d5ah"
+	label	"Longest preview hold after the render starts"
+	type	integer
+	default	{ "0" }
+	range	{ 0! 2000! }
+	help	"Longest preview hold after the render starts (ms)"
 	parmtag	{ "spare_category" "Preview" }
 	parmtag	{ "usdvaluetype" "int" }
     }
@@ -899,6 +975,27 @@
 	type	toggle
 	default	{ "0" }
 	help	"Prism's own presentation, pick and selection tasks"
+	parmtag	{ "spare_category" "Hydra" }
+	parmtag	{ "usdvaluetype" "bool" }
+    }
+
+    parm {
+	name	"xn__prismhydrahostThreadPriority_nmbf"
+	label	"Host render thread priority while rendering"
+	type	string
+	default	{ "auto" }
+	menu	{ "auto" "auto" "above" "above" "highest" "highest" "normal" "normal" }
+	help	"Host render thread priority while rendering (auto, above, highest, normal; Windows)"
+	parmtag	{ "spare_category" "Hydra" }
+	parmtag	{ "usdvaluetype" "string" }
+    }
+
+    parm {
+	name	"xn__prismhydrakeepPassScratch_rhbf"
+	label	"Keep the render storage between camera moves"
+	type	toggle
+	default	{ "1" }
+	help	"Keep the render storage between camera moves"
 	parmtag	{ "spare_category" "Hydra" }
 	parmtag	{ "usdvaluetype" "bool" }
     }
