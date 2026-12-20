@@ -1182,7 +1182,7 @@ void MetalDevice::Impl::uploadImages()
     // ones are k/255 is known only once read, so every non-float one counts 2.
     // The reference texture filter reads the CPU's levels at 16 bits, as on
     // Vulkan: 8-bit storage would round the k/255 images' minified levels it
-    // filters (a mean of 0.5 stored as 128/255).
+    // filters (0.5 stored as 127/255 or 128/255).
     const bool sixteen = boundScene && (boundScene->gpuTextureFilter == prism::GpuTextureFilter::Reference ||
                                         boundScene->gpuTexturePrecision == 16);
     std::vector<gpu::ImageFootprint> footprints(d.images.size());
