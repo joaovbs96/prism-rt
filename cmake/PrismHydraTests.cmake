@@ -122,6 +122,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
     # The rough metal's first filtered frame keeps a low-frequency residual
     # where the normal guide stops the filter across the sphere's quickly
     # turning normals, hence its looser RMSE; its mean must stay within 2%.
+    # Without the host's default dome: the fixture's dome is the only light.
     foreach(_case "glossy|0.06|0.02" "diffuse|0.1|0.08" "occluded|0.15|0.08")
         string(REPLACE "|" ";" _case "${_case}")
         list(GET _case 0 _name)
@@ -136,7 +137,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
                 "/World/Camera" "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome.exr" 64 64 512
                 --enable-interactive true --progressive-textures --preview-sequence 1 --preview-min-scale 1
                 --preview-capture "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome_preview.exr"
-                ${_prism_fixed_sampling})
+                --default-dome false ${_prism_fixed_sampling})
         add_test(NAME prism_hydra_approximate_${_name}_dome_test
             COMMAND prism_compare_images
                 "${CMAKE_BINARY_DIR}/hydra/approximate_${_name}_dome.exr"
