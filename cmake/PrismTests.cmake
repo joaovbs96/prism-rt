@@ -711,6 +711,13 @@ add_executable(prism_backdrop_test tests/unit/scene/backdrop_test.cpp)
 target_link_libraries(prism_backdrop_test PRIVATE prism)
 add_test(NAME prism_backdrop_test COMMAND prism_backdrop_test)
 set_tests_properties(prism_backdrop_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+# BasisCurves: USD's counts per basis and wrap, the refined pieces, widths,
+# primvars, invalid curves, PrototypeId's layout and rays against placed
+# curves. The core only.
+add_executable(prism_curves_test tests/unit/scene/curves_test.cpp)
+target_link_libraries(prism_curves_test PRIVATE prism)
+add_test(NAME prism_curves_test COMMAND prism_curves_test)
+set_tests_properties(prism_curves_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
 # The public session API and prism_io: a CPU render into a RenderResult,
 # AOVs, exposure, crops, cancellation, files, misuse. The core and
 # prism_io only (no USD).

@@ -26,6 +26,17 @@ namespace prism::device::gpu {
 namespace {
 
 float4 F4(Float3 const& v, float w = 0.0f) { return {v.x(), v.y(), v.z(), w}; }
+
+// The warning for a prototype the GPU devices do not trace (its instances are
+// skipped); one per kind and scene.
+void WarnUnsupported(std::vector<std::string>& warnings, Geometry const* geometry)
+{
+    const std::string message = geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE
+                                    ? "curves are not supported on GPU devices yet and are skipped; "
+                                      "render them with --device cpu"
+                                    : "unsupported geometry type skipped";
+    if (std::find(warnings.begin(), warnings.end(), message) == warnings.end()) warnings.push_back(message);
+}
 float4 F4(float v) { return {v, v, v, v}; }
 float4 F4(Float4 const& v) { return {v.x(), v.y(), v.z(), v.w()}; }
 
@@ -231,7 +242,7 @@ public:
             }
             record.info.w = count;
         } else {
-            m_data.warnings.push_back("unsupported geometry type skipped");
+            WarnUnsupported(m_data.warnings, geometry);
             record.info.x = kProtoTriangles;
             record.info.w = 0;
         }
@@ -493,7 +504,7 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
             builder.adoptPrototypes(geometries);
             for (Geometry* geometry : geometries)
                 if (geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE && geometry->type != RTC_GEOMETRY_TYPE_SPHERE_POINT)
-                    data.warnings.push_back("unsupported geometry type skipped");
+                    WarnUnsupported(data.warnings, geometry);
         } else {
             for (Geometry* geometry : geometries) builder.prototype(geometry);
         }

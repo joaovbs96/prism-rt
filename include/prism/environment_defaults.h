@@ -33,6 +33,7 @@ struct EnvironmentDefaultValues {
     GpuTextureFilter gpuTextureFilter = GpuTextureFilter::Hardware;  // PRISM_GPU_TEXTURE_FILTER
     DevicePreference device = DevicePreference::Auto;  // PRISM_DEVICE
     bool textureStreaming = true;          // PRISM_GPU_TEXTURE_STREAMING
+    double defaultCurveWidth = 1.0;        // PRISM_DEFAULT_CURVE_WIDTH
 };
 
 PRISM_API EnvironmentDefaultValues const& EnvironmentDefaults();

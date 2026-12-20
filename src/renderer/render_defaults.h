@@ -34,6 +34,7 @@ struct EnvironmentSettings {
     int subdivisionMaxFaces = kSubdivisionMaxFaces;      // PRISM_SUBDIVISION_MAX_FACES
     int displacementLevel = kDisplacementLevel;          // PRISM_DISPLACEMENT_LEVEL, 0-6
     int displacementMaxFaces = kDisplacementMaxFaces;    // PRISM_DISPLACEMENT_MAX_FACES
+    double defaultCurveWidth = kDefaultCurveWidth;       // PRISM_DEFAULT_CURVE_WIDTH, > 0
     int subdivisionBudgetFaces = kSubdivisionBudgetFaces;  // PRISM_SUBDIVISION_BUDGET_FACES
     int gpuTextureBudgetMiB = kGpuTextureBudgetMiB;      // PRISM_GPU_TEXTURE_BUDGET_MIB; 0: automatic
     int gpuTexturePrecision = kGpuTexturePrecision;      // PRISM_GPU_TEXTURE_PRECISION: 8 or 16
@@ -115,6 +116,8 @@ inline constexpr int kMinGpuTextureBudgetMiB = 64;
 inline bool ValidGpuTexturePrecision(long long bits) { return bits == 8 || bits == 16; }
 
 inline int ClampSubdivisionLevel(int level) { return std::clamp(level, 0, kMaxSubdivisionLevel); }
+// Curve widths are positive and finite.
+inline bool ValidCurveWidth(double width) { return width > 0.0 && width < 1.0e30; }
 // Face limits are at least one face.
 inline int ClampFaces(long long faces) { return int(std::clamp(faces, 1ll, (long long)INT_MAX)); }
 // 0 is automatic (45% of device memory); explicit budgets are at least 64 MiB.
@@ -137,6 +140,11 @@ inline EnvironmentSettings const& FromEnvironment()
         if (const char* v = text("PRISM_SUBDIVISION_MAX_FACES")) result.subdivisionMaxFaces = ClampFaces(std::atoll(v));
         if (const char* v = text("PRISM_DISPLACEMENT_LEVEL")) result.displacementLevel = ClampSubdivisionLevel(std::atoi(v));
         if (const char* v = text("PRISM_DISPLACEMENT_MAX_FACES")) result.displacementMaxFaces = ClampFaces(std::atoll(v));
+        if (const char* v = text("PRISM_DEFAULT_CURVE_WIDTH")) {
+            if (ValidCurveWidth(std::atof(v))) result.defaultCurveWidth = std::atof(v);
+            else std::fprintf(stderr, "PrismRT: PRISM_DEFAULT_CURVE_WIDTH must be a positive width; using %g\n",
+                              kDefaultCurveWidth);
+        }
         if (const char* v = text("PRISM_SUBDIVISION_BUDGET_FACES")) result.subdivisionBudgetFaces = ClampFaces(std::atoll(v));
         if (const char* v = text("PRISM_GPU_TEXTURE_BUDGET_MIB")) result.gpuTextureBudgetMiB = ClampGpuTextureBudgetMiB(std::atoll(v));
         if (const char* v = text("PRISM_GPU_TEXTURE_PRECISION")) {

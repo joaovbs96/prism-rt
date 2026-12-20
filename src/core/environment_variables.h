@@ -33,7 +33,8 @@ inline constexpr Class N = Class::NotVariable;
 
 inline constexpr Variable kVariables[] = {
     // A: setting defaults
-    {"PRISM_BACKDROP", A}, {"PRISM_BVH_QUALITY", A}, {"PRISM_CAUSTIC_PASS", A}, {"PRISM_DEVICE", A},
+    {"PRISM_BACKDROP", A}, {"PRISM_BVH_QUALITY", A}, {"PRISM_CAUSTIC_PASS", A}, {"PRISM_DEFAULT_CURVE_WIDTH", A},
+    {"PRISM_DEVICE", A},
     {"PRISM_DISPLACEMENT_LEVEL", A}, {"PRISM_DISPLACEMENT_MAX_FACES", A},
     {"PRISM_GPU_TEXTURE_BUDGET_MIB", A}, {"PRISM_GPU_TEXTURE_FILTER", A},
     {"PRISM_GPU_TEXTURE_PRECISION", A}, {"PRISM_GPU_TEXTURE_STREAMING", A},
