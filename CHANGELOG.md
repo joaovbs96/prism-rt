@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Houdini render settings.** Dialog scripts for Houdini's Solaris, generated from the delegate's setting descriptors: the Render Settings LOP lists every setting in folders by group, and the viewport's display options the everyday ones ([docs/hydra_settings.md](docs/hydra_settings.md)).
 - **Hydra: numeric setting ranges.** The descriptors of `prism:device:settingDescriptors` carry the optional keys `min`, `max`, `softMin`, `softMax` and `step` for the numeric settings that have them, and **Prism > Render Settings...** bounds its editors by them. Hosts that ignore the keys keep working ([docs/hydra_settings.md](docs/hydra_settings.md)).
 - **Hydra: `displayedFrameCurrent`.** A render statistic that is true when the image on show is of the current scene and camera, in place of the three checks a host had to combine ([docs/hydra_internals.md](docs/hydra_internals.md#converged-images)).
 - **Turning the preview off.** `prism:preview:enabled` in Hydra and `ProgressiveOptions::previewEnabled` (`preview_enabled` in Python) skip the reduced-resolution preview, so the first image after a camera change is a full-resolution pass, for hosts that capture stills from an interactive render. On by default everywhere, as before ([docs/hydra_settings.md](docs/hydra_settings.md#preview-prismpreview)).
