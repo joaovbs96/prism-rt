@@ -19,7 +19,7 @@ set(_prism_gpu_test_patterns
     "^prism_kernel_features_.*_(vulkan|metal)_(all|scene|kept|omit|match|phase_lobes)(_callables)?$"
     "^prism_kernel_programs_vulkan_[a-z_]+_(programs|link_unit|match)$"
     "^prism_hydra_light_aov_kernel_alongside_(vulkan|metal)(_callables)?$"
-    "^prism_hydra_gpu_shader_failure_(vulkan|metal)$"
+    "^prism_hydra_gpu_(shader_failure_(vulkan|metal)|device_lost_vulkan)$"
     "^prism_mdl_layout_parity_(vulkan|metal)_[a-z_0-9]+$"
     "^prism_metal_callables_(edit(_clear)?|light_aovs_[A-Za-z_]+)$"
     "^prism_metal_device_limits_test$"

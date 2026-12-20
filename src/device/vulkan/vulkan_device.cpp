@@ -1273,23 +1273,60 @@ bool VulkanDevice::RendersOnCpu(SceneManager& scene)
     return true;
 }
 
+bool VulkanDevice::LostDuringWork(SceneManager& scene, bool lostBefore)
+{
+    if (lostBefore || m_required || !m_impl->lost.load()) return false;
+    return RendersOnCpu(scene);
+}
+
+// A device lost during the GPU's work (VK_ERROR_DEVICE_LOST): its results
+// are discarded and, with the automatic placement, the work is done again
+// from its start with the CPU device, which renders every later scene too.
+// An image then equals the CPU device's render of the same request.
+
 std::vector<float> VulkanDevice::RenderImage(SceneManager& scene, ImageRequest const& request)
 {
     if (RendersOnCpu(scene)) return m_cpu.RenderImage(scene, request);
-    return GpuRenderDevice::RenderImage(scene, request);
+    const bool lostBefore = m_impl->lost.load();
+    try {
+        return GpuRenderDevice::RenderImage(scene, request);
+    } catch (...) {
+        if (!LostDuringWork(scene, lostBefore)) throw;
+    }
+    return m_cpu.RenderImage(scene, request);
 }
 
 void VulkanDevice::RenderPass(SceneManager& scene, PassRequest const& request)
 {
+    m_restartAccumulation.store(false);
     const bool traces = request.traceColor || (request.tracePrimary && request.resolvePrimary);
     if (traces && RendersOnCpu(scene)) return m_cpu.RenderPass(scene, request);
-    GpuRenderDevice::RenderPass(scene, request);
+    const bool lostBefore = m_impl->lost.load();
+    try {
+        GpuRenderDevice::RenderPass(scene, request);
+    } catch (...) {
+        if (!LostDuringWork(scene, lostBefore)) throw;
+        m_restartAccumulation.store(true);
+        return;
+    }
+    // A failed pass returns early with part of its output: the frontend
+    // starts the accumulation again (TakeAccumulationRestart), on the CPU.
+    if (traces && LostDuringWork(scene, lostBefore)) m_restartAccumulation.store(true);
 }
 
 bool VulkanDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)
 {
     if (RendersOnCpu(scene)) return m_cpu.RenderPreview(scene, request);
-    return GpuRenderDevice::RenderPreview(scene, request);
+    const bool lostBefore = m_impl->lost.load();
+    bool rendered = false;
+    try {
+        rendered = GpuRenderDevice::RenderPreview(scene, request);
+    } catch (...) {
+        if (!LostDuringWork(scene, lostBefore)) throw;
+        return m_cpu.RenderPreview(scene, request);
+    }
+    if (LostDuringWork(scene, lostBefore)) return m_cpu.RenderPreview(scene, request);
+    return rendered;
 }
 
 void VulkanDevice::Prepare(SceneManager& scene)

@@ -1071,13 +1071,29 @@ if(PRISM_ENABLE_VULKAN)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_timeout.cmake)
     set_tests_properties(prism_cli_gpu_timeout_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}")
+    # The fallback image is compared with a CPU render (prism_compare_images
+    # is built with the Hydra tools; without it the comparison is skipped).
+    set(_prism_device_lost_compare)
+    if(TARGET prism_compare_images)
+        set(_prism_device_lost_compare -DCOMPARE=$<TARGET_FILE:prism_compare_images>)
+    endif()
     add_test(NAME prism_cli_gpu_device_lost_vulkan
-        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_device_lost_compare}
             -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
             -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_device_lost.png
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_device_lost.cmake)
     set_tests_properties(prism_cli_gpu_device_lost_vulkan PROPERTIES
-        ENVIRONMENT "${_prism_test_environment}")
+        ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+        add_test(NAME prism_hydra_gpu_device_lost_vulkan
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
+                -DCOMPARE=$<TARGET_FILE:prism_compare_images>
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_device_lost
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_device_lost.cmake)
+        set_tests_properties(prism_hydra_gpu_device_lost_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" TIMEOUT 900)
+    endif()
     if(PRISM_ENABLE_VK_OIDN)
         add_test(NAME prism_cli_gpu_denoise_fallback_vulkan
             COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
