@@ -785,14 +785,24 @@ void ApplyMdlShaderCode(GpuSceneData& data, MdlShaderCode const& code)
             material.params.w = *record.constantCutout;
         }
     }
-    // Instances whose every material always blocks shadow rays.
+    // Instances whose every material always blocks shadow rays. The answer
+    // depends on the prototype and the instance's primitive material table
+    // only: instances that share a table (BuildGpuScene builds one per
+    // geometry and binding) are scanned once.
     data.hasCutouts = false;
+    std::unordered_map<uint64_t, bool> opaqueTables;
     for (auto& instance : data.instances) {
-        const uint32_t primitives = data.prototypes[instance.info.x].info.w;
-        bool opaque = true;
-        for (uint32_t p = 0; p < primitives && opaque; ++p)
-            opaque = AlwaysBlocksShadows(
-                data.materials[data.primitiveMaterials[instance.info.z + p] & kPrimitiveMaterialMask]);
+        const uint64_t table = (uint64_t(instance.info.x) << 32) | instance.info.z;
+        auto [known, first] = opaqueTables.try_emplace(table, true);
+        if (first) {
+            const uint32_t primitives = data.prototypes[instance.info.x].info.w;
+            bool opaque = true;
+            for (uint32_t p = 0; p < primitives && opaque; ++p)
+                opaque = AlwaysBlocksShadows(
+                    data.materials[data.primitiveMaterials[instance.info.z + p] & kPrimitiveMaterialMask]);
+            known->second = opaque;
+        }
+        bool opaque = known->second;
         if (data.shadowLinks && instance.links.y != ~0u) opaque = false;
         if (opaque) instance.info.y |= kInstanceOpaque;
         else data.hasCutouts = true;

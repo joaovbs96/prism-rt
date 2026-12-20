@@ -11,6 +11,7 @@
 #include "device/opaque_occluders.h"
 #include "device/pixel_center_hit.h"
 #include "color/color_management.h"
+#include "core/load_profile.h"
 
 #include "core/rng.h"
 #include "scene/scene_manager.h"
@@ -24,6 +25,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <optional>
 #include <string_view>
 #include <thread>
 
@@ -145,17 +147,29 @@ std::shared_ptr<const CpuSceneState> CpuDevice::PreparedScene(SceneManager& scen
 {
     std::lock_guard lock(m_stateMutex);
     if (m_stateOf != &scene || !m_state) {
+        // Loading timeline spans of the parts below (PRISM_LOAD_PROFILE).
+        prism::load_profile::Scope total("cpu.scene");
+        std::optional<prism::load_profile::Scope> part;
+        auto beginPart = [&](std::string_view name) {
+            part.reset();
+            if (prism::load_profile::Enabled()) part.emplace(name);
+        };
         auto state = std::make_shared<CpuSceneState>();
+        beginPart("cpu.scene.occluders");
         state->culling = scene.cullsBackFaces();
         // Cutouts, shadow links and culled back faces let shadow rays
         // through some primitives: OpaqueOccluders tells them apart.
         state->occluders = std::make_shared<const OpaqueOccluders>(OpaqueOccluders::Build(scene, state->culling));
+        beginPart("cpu.scene.lights");
         auto lights = std::make_shared<LightTable>(BuildCpuLightTable(scene));
         state->caustic = CausticPassSceneEnabled(scene, lights.get()) && BuildCausticAlias(*lights);
         state->lights = std::move(lights);
+        beginPart("cpu.scene.placements");
         state->placements = std::make_shared<const CpuPlacements>(CpuPlacements::Build(scene, state->lights.get()));
+        beginPart("cpu.scene.mnee");
         state->mnee = MneeSceneEnabled(scene, state->lights.get());
         if (state->mnee) state->mneeGlass = std::make_shared<const MneeGlassBounds>(MneeGlassBoxes(scene));
+        part.reset();
         m_state = std::move(state);
         m_motionState.reset();
         m_stateOf = &scene;

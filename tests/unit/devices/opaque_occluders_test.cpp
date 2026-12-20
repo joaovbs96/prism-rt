@@ -175,6 +175,68 @@ int main()
         rtcReleaseScene(prototypeScene);
     }
 
+    // Placements of one prototype with one binding are classified once
+    // (bindings share their triangle table): instances that share a table
+    // share a classification, and each placement still gets its own shadow
+    // links and its own binding when it differs.
+    {
+        Diffuse opaque(nullptr);
+        prism::hydra::FallbackMaterial cutout(nullptr, 0.5f);
+        SceneManager scene(device, prism::color::ColorManagement::Create({}));
+        Mesh prototype;
+        AddQuad(prototype, -1, 1, 0, 0);
+        AddQuad(prototype, 2, 3, 0, 1);
+        prototype.materials[0] = &opaque;
+        prototype.materials[1] = &opaque;
+        RTCScene prototypeScene = rtcNewScene(device);
+        prototype.setupEmbree(device, prototypeScene);
+        rtcCommitScene(prototypeScene);
+        // The first quad's triangles opaque, the second's a cutout.
+        const TriangleMaterials mixed(std::vector<Material*>{&opaque, &opaque, &cutout, &cutout});
+        const TriangleMaterials cutoutOnly(std::vector<Material*>{&cutout, &cutout, &cutout, &cutout});
+        constexpr int kPlacements = 6;
+        for (int i = 0; i < kPlacements; ++i) {
+            RTCGeometry instance = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_INSTANCE);
+            rtcSetGeometryInstancedScene(instance, prototypeScene);
+            const float moved[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 10.0f * float(i), 0, 0};
+            rtcSetGeometryTransform(instance, 0, RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR, moved);
+            rtcCommitGeometry(instance);
+            const int id = int(rtcAttachGeometry(scene.scene, instance));
+            rtcReleaseGeometry(instance);
+            require(id == i, "placement ids follow attachment");
+            scene.geometry[id] = &prototype;
+            scene.intersection_geometry[id] = prototype.geom;
+            scene.placement_transforms[id] = SceneManager::PlacementTransform{
+                {1, 0, 0, 0, 1, 0, 0, 0, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}, false, false};
+            // 0-2 and 5: the shared mixed table; 3: all cutouts; 4: the
+            // prototype's own materials (opaque).
+            if (i == 3) scene.placement_materials[id] = {nullptr, cutoutOnly};
+            else if (i != 4) scene.placement_materials[id] = {nullptr, mixed};
+        }
+        scene.commitScene();
+        // Placement 5 is outside the linked light's shadow categories.
+        prism::SceneLight light;
+        light.shadowLinkBit = 1u;
+        scene.lights.push_back(light);
+        scene.lightLinking = true;
+        for (int i = 0; i < kPlacements; ++i) scene.placement_link_masks[i] = {~0u, i == 5 ? 0u : 1u};
+        const OpaqueOccluders occluders = OpaqueOccluders::Build(scene, false);
+        for (int i : {0, 1, 2}) {
+            require(occluders.kind(i) == Kind::Mixed, "a placement of the shared table is mixed");
+            require(occluders.opaquePrimitive(i, 0) && occluders.opaquePrimitive(i, 1) &&
+                        !occluders.opaquePrimitive(i, 2) && !occluders.opaquePrimitive(i, 3),
+                    "a placement of the shared table follows its materials");
+            const float x = 10.0f * float(i);
+            require(Occluded(occluders, scene, x, 5.0f, -5.0f), "a shared table's opaque quad blocks");
+            require(!Occluded(occluders, scene, x + 2.5f, 5.0f, -5.0f), "a shared table's cutout quad does not");
+        }
+        require(occluders.kind(3) == Kind::NotOpaque, "the all-cutout binding is not opaque");
+        require(occluders.kind(4) == Kind::Opaque, "the unbound placement is opaque");
+        require(occluders.kind(5) == Kind::NotOpaque, "the shared table outside the shadow links is not opaque");
+        require(!occluders.allOpaque() && occluders.mayHaveCutouts(), "the instanced scene has cutouts");
+        rtcReleaseScene(prototypeScene);
+    }
+
     // A scene of opaque surfaces only takes the plain any-hit query.
     {
         Diffuse opaque(nullptr);

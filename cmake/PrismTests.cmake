@@ -42,6 +42,9 @@ set_tests_properties(prism_generated_mdl_concurrent_process_test PROPERTIES
     ENVIRONMENT "${_prism_test_environment}")
 add_executable(prism_texture_cache_benchmark tools/bench/texture_cache_benchmark.cpp)
 target_link_libraries(prism_texture_cache_benchmark PRIVATE PrismRT::core)
+# Edit latency of a large instanced scene (public Scene API, CPU device).
+add_executable(prism_inplace_edit_benchmark tools/bench/inplace_edit_benchmark.cpp)
+target_link_libraries(prism_inplace_edit_benchmark PRIVATE prism)
 add_executable(prism_texture_digest tests/unit/textures/texture_digest.cpp)
 target_link_libraries(prism_texture_digest PRIVATE PrismRT::core)
 
