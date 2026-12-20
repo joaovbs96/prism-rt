@@ -103,8 +103,26 @@ void SceneBridge::Stop()
         std::lock_guard lock(_impl->mutex);
         _impl->hostStopped = true;
     }
+    _impl->hostBoost.Restore();
     _impl->renderThread->StopRender();
 }
+
+void SceneBridge::NoteHostExecute()
+{
+    HostThreadPriority priority;
+    bool interactive;
+    {
+        std::lock_guard lock(_impl->mutex);
+        priority = _impl->settings.hostThreadPriority;
+        interactive = _impl->settings.enableInteractive;
+    }
+    // Render() restores the thread after it marks the render converged.
+    _impl->hostBoost.NoteExecute(priority, [&] {
+        return interactive && !_converged.load() && !_impl->renderThread->IsPauseRequested();
+    });
+}
+
+void SceneBridge::RestoreHostThread() { _impl->hostBoost.Restore(); }
 
 void SceneBridge::MarkSceneDirty()
 {
@@ -433,6 +451,11 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.previewMinScale == settings.previewMinScale &&
             current.previewDenoise == settings.previewDenoise &&
             current.previewHoldSamples == settings.previewHoldSamples &&
+            current.previewHoldMs == settings.previewHoldMs &&
+            current.cpuReservedThreads == settings.cpuReservedThreads &&
+            current.cpuWorkerPriority == settings.cpuWorkerPriority &&
+            current.keepPassScratch == settings.keepPassScratch &&
+            current.hostThreadPriority == settings.hostThreadPriority &&
             current.resourceRevision == settings.resourceRevision &&
             current.sphereBatching == settings.sphereBatching &&
             current.honorDoubleSided == settings.honorDoubleSided &&

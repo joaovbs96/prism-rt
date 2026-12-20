@@ -626,6 +626,8 @@ int runStandaloneCli(int argc, char** argv) {
         // each view.
         prism::SessionOptions sessionOptions;
         sessionOptions.device = o.device;
+        sessionOptions.progressive.cpuWorkerPriority = o.cpuWorkerPriority;
+        sessionOptions.progressive.cpuReservedThreads = o.cpuReservedThreads;
         prism::RenderSettings& settings = sessionOptions.settings;
         settings.samples = o.samples;
         settings.adaptiveThreshold = o.adaptiveThreshold;

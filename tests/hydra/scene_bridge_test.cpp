@@ -83,6 +83,7 @@ int RunPreviewModeTests(prism::device::DevicePreference device);
 int RunPreviewPublicationTests();
 int RunMediaUnitsSettingTests();
 int RunDefaultsDriftTests();
+int RunHostThreadPriorityTests();
 int RunContractDump(int argc, char **argv);
 
 namespace {
@@ -1214,6 +1215,8 @@ int main(int argc, char **argv)
         return RunHashOrderMaterialChild(argv[2], argv[3]);
     // `defaults-drift` compares every front end's defaults (no device).
     if (argc == 2 && std::string(argv[1]) == "defaults-drift") return RunDefaultsDriftTests();
+    // `host-thread-priority`: the render thread's raise and restore rules (no device).
+    if (argc == 2 && std::string(argv[1]) == "host-thread-priority") return RunHostThreadPriorityTests();
     // `contract-dump settings|cli PROBES`: the live side of the compatibility checks (tools/contract/).
     if (argc >= 3 && std::string(argv[1]) == "contract-dump") return RunContractDump(argc, argv);
     // `media-units-setting` runs only the prism:materials:mediaUnits checks (no device).

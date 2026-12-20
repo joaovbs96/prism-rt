@@ -95,6 +95,10 @@ def test_environment_defaults_match_the_option_structures():
     assert prism.SceneOptions().subdivision_level == e["subdivision_level"]
     assert prism.SceneOptions().bvh_quality == e["bvh_quality"]
     assert prism.SessionOptions().device == e["device"]
+    progressive = prism.ProgressiveOptions()
+    assert progressive.cpu_reserved_threads == e["cpu_reserved_threads"]
+    assert progressive.cpu_worker_priority == e["cpu_worker_priority"]
+    assert progressive.keep_pass_scratch == e["keep_pass_scratch"]
     # The built-in structs ignore the environment.
     built_in = prism.RenderSettings.built_in()
     assert built_in.texture_streaming == prism.defaults()["texture_streaming"]

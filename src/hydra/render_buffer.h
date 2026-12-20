@@ -299,6 +299,12 @@ private:
     std::shared_ptr<const PresentationSnapshot> _presentationSnapshot;
     mutable std::weak_ptr<const PresentationSnapshot> _materializedSnapshot;
     mutable std::shared_ptr<const std::vector<uint8_t>> _materializedPixels;
+    // _Materialize's image, kept between snapshots: the publication and pass
+    // it was copied from and the tiles patched into it.
+    mutable std::shared_ptr<std::vector<uint8_t>> _materializedStorage;
+    mutable std::weak_ptr<const std::vector<uint8_t>> _materializedBase;
+    mutable uint64_t _materializedPass = 0;
+    mutable std::vector<bool> _materializedApplied;
     mutable std::atomic<uint64_t> _presentationCopyBytes{0};
     std::shared_ptr<PrismRprimIds> _primIds;
     mutable std::weak_ptr<const std::vector<uint8_t>> _translatedSource;

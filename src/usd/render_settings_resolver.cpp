@@ -247,6 +247,15 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
         }
         out.device = parsed;
     }
+    if (auto name = text(key::cpuWorkerPriority); !name.empty()) {
+        CpuWorkerPriority parsed;
+        if (!ParseCpuWorkerPriority(name, &parsed))
+            Invalid(std::string(key::cpuWorkerPriority) + " takes normal or below");
+        out.cpuWorkerPriority = parsed;
+    }
+    integer(key::cpuReservedThreads, &out.cpuReservedThreads);
+    if (out.cpuReservedThreads && *out.cpuReservedThreads < 0)
+        Invalid(std::string(key::cpuReservedThreads) + " must be 0 or more");
     for (auto [name, field] : {std::tuple{key::colorConfig, &out.colorConfig},
                                std::tuple{key::colorWorkingSpace, &out.colorWorkingSpace},
                                std::tuple{key::colorDisplay, &out.colorDisplay},
@@ -383,6 +392,8 @@ void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const
 void ResolvedRenderSettings::ApplyTo(SessionOptions& options) const
 {
     if (device) options.device = *device;
+    if (cpuWorkerPriority) options.progressive.cpuWorkerPriority = *cpuWorkerPriority;
+    if (cpuReservedThreads) options.progressive.cpuReservedThreads = *cpuReservedThreads;
     ApplyTo(options.settings);
     if (denoise) {
         if (*denoise && !options.denoise) options.denoise = DenoiseSettings{};

@@ -57,7 +57,23 @@ struct EnvironmentSettings {
     BackdropStyle backdrop = BackdropStyle::None;          // PRISM_BACKDROP: none, light, dark
     // PRISM_DEVICE: auto, cpu, vulkan, metal (an unknown name keeps auto).
     DevicePreference device = DevicePreference::Auto;
+    // PRISM_CPU_WORKER_PRIORITY: normal, below.
+    CpuWorkerPriority cpuWorkerPriority = CpuWorkerPriority::Normal;
+    // PRISM_CPU_RESERVED_THREADS: hardware threads a CPU pass leaves free.
+    int cpuReservedThreads = kCpuReservedThreads;
+    // PRISM_KEEP_PASS_SCRATCH (0 or 1); -1 when unset: the front end's own
+    // default (on in interactive Hydra hosts).
+    int keepPassScratch = -1;
+    // PRISM_PREVIEW_HOLD_MS, 0-2000; -1 when unset (prism:preview:holdMs).
+    int previewHoldMs = -1;
 };
+
+// Hardware threads a CPU pass leaves free at most (prism:device:cpuReservedThreads).
+inline constexpr int kMaxCpuReservedThreads = 1024;
+inline int ClampCpuReservedThreads(long long threads)
+{
+    return int(std::clamp(threads, 0ll, (long long)kMaxCpuReservedThreads));
+}
 
 // "auto", "class" or "shared" (PRISM_MDL_COMPILE_MODE, prism:materials:compileMode);
 // false for another name.
@@ -180,6 +196,11 @@ inline EnvironmentSettings const& FromEnvironment()
         }
         if (const char* v = text("PRISM_DEVICE"); v && !ParseDevicePreference(v, &result.device))
             std::fprintf(stderr, "PrismRT: PRISM_DEVICE must be auto, cpu, vulkan or metal; using auto\n");
+        if (const char* v = text("PRISM_CPU_WORKER_PRIORITY"); v && !ParseCpuWorkerPriority(v, &result.cpuWorkerPriority))
+            std::fprintf(stderr, "PrismRT: PRISM_CPU_WORKER_PRIORITY must be normal or below; using normal\n");
+        if (const char* v = text("PRISM_CPU_RESERVED_THREADS")) result.cpuReservedThreads = ClampCpuReservedThreads(std::atoll(v));
+        if (const char* v = text("PRISM_KEEP_PASS_SCRATCH")) result.keepPassScratch = std::string_view(v) != "0";
+        if (const char* v = text("PRISM_PREVIEW_HOLD_MS")) result.previewHoldMs = int(std::clamp(std::atoll(v), 0ll, 2000ll));
         return result;
     }();
     return settings;

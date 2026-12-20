@@ -21,6 +21,7 @@
 #include <prism/scene.h>
 #include <prism/session.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdlib>
@@ -932,6 +933,29 @@ int RunDefaultsDriftTests()
             same(value, environment.device, "device (PRISM_DEVICE)");
         same(descriptor(key::deviceType).UncheckedGet<std::string>(),
              std::string(prism::device::ToString(environment.device)), "device descriptor (PRISM_DEVICE)");
+        // CPU render threads: priority and reserved threads everywhere; the
+        // delegate's host thread priority, preview hold and scratch storage.
+        for (prism::CpuWorkerPriority value : {cli.cpuWorkerPriority, hydra.cpuWorkerPriority,
+                                               session.progressive.cpuWorkerPriority})
+            same(value, environment.cpuWorkerPriority, "CPU worker priority (PRISM_CPU_WORKER_PRIORITY)");
+        same(descriptor(key::cpuWorkerPriority).UncheckedGet<std::string>(),
+             std::string(prism::CpuWorkerPriorityName(environment.cpuWorkerPriority)), "CPU worker priority descriptor");
+        for (int value : {cli.cpuReservedThreads, hydra.cpuReservedThreads, session.progressive.cpuReservedThreads,
+                          descriptor(key::cpuReservedThreads).UncheckedGet<int>()})
+            same(value, environment.cpuReservedThreads, "CPU reserved threads (PRISM_CPU_RESERVED_THREADS)");
+        same(prism::SessionOptions::BuiltIn().progressive.cpuReservedThreads, d::kCpuReservedThreads,
+             "CPU reserved threads (API built-in default)");
+        same(hydra.previewHoldMs, environment.previewHoldMs, "preview hold (PRISM_PREVIEW_HOLD_MS)");
+        same(descriptor(key::previewHoldMs).UncheckedGet<int>(), std::max(0, environment.previewHoldMs),
+             "preview hold descriptor");
+        same(descriptor(key::hostThreadPriority).UncheckedGet<std::string>(),
+             std::string(prism::hydra::HostThreadPriorityName(prism::hydra::HostThreadPriorityFromEnvironment())),
+             "host thread priority descriptor (PRISM_HYDRA_HOST_THREAD_PRIORITY)");
+        // Interactive hosts (the delegate's default) keep the pass storage unless
+        // the variable turns it off; the API keeps it only when the variable asks.
+        for (bool value : {hydra.keepPassScratch, descriptor(key::keepPassScratch).UncheckedGet<bool>()})
+            same(value, environment.keepPassScratch != 0, "keep pass scratch (PRISM_KEEP_PASS_SCRATCH)");
+        same(session.progressive.keepPassScratch, environment.keepPassScratch == 1, "keep pass scratch (API)");
         same(cli.sssFallback, hydra.sssFallback, "SSS fallback");
         same(cli.materialxRepairs, hydra.materialxRepairs, "MaterialX repairs");
         same(cli.untaggedColors, hydra.untaggedColors, "untagged colours");

@@ -147,6 +147,14 @@ void _PublishNoImage(HdRenderPassAovBindingVector const &bindings)
 
 void SceneBridge::Render()
 {
+    // A converged render lowers the host thread back (NoteHostExecute).
+    struct HostThreadRestore {
+        SceneBridge &bridge;
+        ~HostThreadRestore()
+        {
+            if (bridge._converged.load()) bridge._impl->hostBoost.Restore();
+        }
+    } hostThreadRestore{*this};
     // The delegate's diagnostics and progress on the render thread.
     prism::logging::Bind logBinding(&_impl->renderer->logger());
     prism::progress::Bind progressBinding(&_impl->progress);
@@ -545,6 +553,10 @@ void SceneBridge::Render()
     progressive.previewMinScale = settings.previewMinScale;
     progressive.previewDenoise = settings.previewDenoise;
     progressive.previewHoldSamples = settings.previewHoldSamples;
+    progressive.previewHoldMs = settings.previewHoldMs;
+    progressive.cpuReservedThreads = settings.cpuReservedThreads;
+    progressive.cpuWorkerPriority = settings.cpuWorkerPriority;
+    progressive.keepPassScratch = settings.keepPassScratch;
     progressive.adaptivePreview = settings.adaptivePreview;
     progressive.previewTargetMs = settings.previewTargetMs;
     progressive.previewMaxDimension = settings.previewMaxDimension;

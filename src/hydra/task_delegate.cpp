@@ -305,7 +305,12 @@ VtDictionary PrismTaskDelegate::GetRenderStats() const
 }
 bool PrismTaskDelegate::IsPaused() const { return _thread->IsPauseRequested(); }
 bool PrismTaskDelegate::IsStopped() const { return !_thread->IsRendering(); }
-bool PrismTaskDelegate::Pause() { _thread->PauseRender(); return true; }
+bool PrismTaskDelegate::Pause()
+{
+    _thread->PauseRender();
+    if (_bridge) _bridge->RestoreHostThread();
+    return true;
+}
 bool PrismTaskDelegate::Resume() { _thread->ResumeRender(); return true; }
 bool PrismTaskDelegate::Stop(bool) {
     // HdRenderThread exposes only the blocking StopRender operation here.

@@ -47,6 +47,8 @@
     ],
     "causticPass": "off",
     "compileMode": "auto",
+    "cpuReservedThreads": 2,
+    "cpuWorkerPriority": "normal",
     "dataWindow": null,
     "debugContributions": 7,
     "defaultDome": true,
@@ -165,6 +167,8 @@
     ],
     "causticPass": "off",
     "compileMode": "auto",
+    "cpuReservedThreads": 2,
+    "cpuWorkerPriority": "normal",
     "dataWindow": null,
     "debugContributions": 7,
     "defaultDome": true,
@@ -285,6 +289,8 @@
     ],
     "causticPass": "off",
     "compileMode": "auto",
+    "cpuReservedThreads": 2,
+    "cpuWorkerPriority": "normal",
     "dataWindow": null,
     "debugContributions": 7,
     "defaultDome": true,
@@ -848,6 +854,49 @@
    "effects": {
     "compileMode": "shared"
    }
+  },
+  "--cpu-reserved-threads 3": {
+   "flag": "--cpu-reserved-threads",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--cpu-reserved-threads",
+    "3"
+   ],
+   "effects": {
+    "cpuReservedThreads": 3
+   }
+  },
+  "--cpu-worker-priority below": {
+   "flag": "--cpu-worker-priority",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--cpu-worker-priority",
+    "below"
+   ],
+   "effects": {
+    "cpuWorkerPriority": "below"
+   }
+  },
+  "--cpu-worker-priority normal": {
+   "flag": "--cpu-worker-priority",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--cpu-worker-priority",
+    "normal"
+   ],
+   "effects": {}
   },
   "--data-window 0,0,1,1": {
    "flag": "--data-window",

@@ -48,6 +48,9 @@ EnvironmentDefaultValues const& EnvironmentDefaults()
         result.gpuTextureFilter = environment.gpuTextureFilter;
         result.device = environment.device;
         result.textureStreaming = environment.textureStreaming;
+        result.cpuWorkerPriority = environment.cpuWorkerPriority;
+        result.cpuReservedThreads = environment.cpuReservedThreads;
+        result.keepPassScratch = environment.keepPassScratch == 1;
         return result;
     }();
     return values;
@@ -73,6 +76,9 @@ SessionOptions SessionOptions::BuiltIn()
     SessionOptions options;
     options.device = DevicePreference::Auto;
     options.settings = RenderSettings::BuiltIn();
+    options.progressive.cpuReservedThreads = defaults::kCpuReservedThreads;
+    options.progressive.cpuWorkerPriority = CpuWorkerPriority::Normal;
+    options.progressive.keepPassScratch = false;
     return options;
 }
 

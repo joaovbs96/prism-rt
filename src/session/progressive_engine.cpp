@@ -13,6 +13,7 @@
 #include "renderer/renderer_context.h"
 #include "scene/scene_manager.h"
 
+#include <tbb/blocked_range.h>
 #include <tbb/blocked_range2d.h>
 #include <tbb/parallel_for.h>
 #include <tbb/task_arena.h>
@@ -166,14 +167,37 @@ void ProgressiveEngine::CancelDenoise()
     }
 }
 
+namespace {
+// `values` holds `count` zeros. With `keep`, storage of that size is cleared
+// in parallel rather than allocated again.
+template <class T>
+void ClearScratch(std::vector<T> &values, size_t count, bool keep)
+{
+    if (!keep || values.size() != count) {
+        values.assign(count, T{});
+        return;
+    }
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, count, size_t(1) << 16),
+        [&](tbb::blocked_range<size_t> const &range) {
+            std::fill(values.begin() + range.begin(), values.begin() + range.end(), T{});
+        });
+}
+} // namespace
+
 // A new accumulation of `pixels` pixels (0: not denoised). A denoise in
-// flight is cancelled.
-void ProgressiveEngine::ResetDenoise(size_t pixels)
+// flight is cancelled. `keep`: storage of that size is reused, and kept
+// when the accumulation is not denoised (keepPassScratch).
+void ProgressiveEngine::ResetDenoise(size_t pixels, bool keep)
 {
     CancelDenoise();
     if (pixels) {
-        m_denoiseSums.assign(pixels * kDenoiseFloats, 0.0f);
-        m_denoiseCounts.assign(pixels, 0u);
+        ClearScratch(m_denoiseSums, pixels * kDenoiseFloats, keep);
+        ClearScratch(m_denoiseCounts, pixels, keep);
+    } else if (keep) {
+        // Emptied but not freed: a resumed accumulation that denoises starts
+        // its sums over (their size no longer matches).
+        m_denoiseSums.clear();
+        m_denoiseCounts.clear();
     } else {
         std::vector<float>().swap(m_denoiseSums);
         std::vector<uint32_t>().swap(m_denoiseCounts);
@@ -181,6 +205,11 @@ void ProgressiveEngine::ResetDenoise(size_t pixels)
     m_denoiseJob.reset();
     m_denoisedSamples = 0;
     denoisedSamples.store(0);
+}
+
+void ProgressiveEngine::ReleasePassScratch()
+{
+    m_passScratch = {};
 }
 
 ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, ProgressiveTarget &target)
@@ -209,6 +238,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     const bool guidesOnly = denoising && !hasLight;
     hasLight |= denoising;
     const int sampleCount = hasColor ? std::max(1, settings.samples) : 1;
+    const bool keepScratch = settings.keepPassScratch;
+    if (!keepScratch) ReleasePassScratch();
     // Render progress timing: a new accumulation starts over; the time
     // counts from the end of device preparation to the end of this run.
     {
@@ -461,20 +492,21 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         else
             std::vector<unsigned int>().swap(m_committedRngStates);
         if (hasColor && settings.adaptiveThreshold > 0.0f) {
-            m_adaptiveSums.assign(static_cast<size_t>(width) * height * 7, 0.0f);
+            ClearScratch(m_adaptiveSums, static_cast<size_t>(width) * height * 7, keepScratch);
             m_adaptiveActive.Reset(width, height);
         } else {
-            std::vector<float>().swap(m_adaptiveSums);
+            if (keepScratch) m_adaptiveSums.clear();
+            else std::vector<float>().swap(m_adaptiveSums);
             m_adaptiveActive = {};
         }
         activePixelFraction.store(1.0);
         timeLimitFraction.store(0.0);
         timeLimitReached.store(false);
-        ResetDenoise(denoising ? static_cast<size_t>(width) * height : 0);
+        ResetDenoise(denoising ? static_cast<size_t>(width) * height : 0, keepScratch);
     }
     // A resumed accumulation keeps its sums (they always match its size).
     if (denoising && m_denoiseCounts.size() != static_cast<size_t>(width) * height)
-        ResetDenoise(static_cast<size_t>(width) * height);
+        ResetDenoise(static_cast<size_t>(width) * height, keepScratch);
     CameraRayParameters const &cameraParameters = run.view.rays;
     DumpCameraRayDiagnostics(cameraParameters, width, height, settings.seed, run.diagnosticsLabel);
     // A device that streams textures loads the levels this view asks for and
@@ -530,6 +562,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         }
         resolvedOutputs.push_back({output.bound, kind, plane});
     }
+    const std::vector<size_t> publishOrder =
+        PublicationOrder(outputs.size(), [&](size_t index) { return outputs[index].kind; });
     // Starts a denoise of the accumulation so far on the denoise worker.
     // `interval`: a preview while the render goes on (every denoiseInterval
     // passes), denoised without the guides' prefilter: the guides are means
@@ -603,10 +637,19 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     auto denoiseInFlight = [&] {
         return m_denoiseJob && !m_denoiseJob->done.load(std::memory_order_acquire);
     };
-    std::vector<Color3> passColors(hasColor ? scratchPixels : 0);
-    std::vector<float> passCoverage(hasColor ? scratchPixels : 0);
-    std::vector<device::LightAovPixel> passLightAovs(hasLight ? scratchPixels : 0);
-    std::vector<unsigned int> rngStates(hasColor ? scratchPixels : 0);
+    // The pass's samples and RNG states: this run's, or with keepPassScratch
+    // the engine's, kept between runs. A pass writes every pixel it traces
+    // and nothing reads the others, so kept storage is not cleared.
+    PassScratch localScratch;
+    PassScratch &scratch = keepScratch ? m_passScratch : localScratch;
+    scratch.colors.resize(hasColor ? scratchPixels : 0);
+    scratch.coverage.resize(hasColor ? scratchPixels : 0);
+    scratch.lightAovs.resize(hasLight ? scratchPixels : 0);
+    scratch.rngStates.resize(hasColor ? scratchPixels : 0);
+    std::vector<Color3> &passColors = scratch.colors;
+    std::vector<float> &passCoverage = scratch.coverage;
+    std::vector<device::LightAovPixel> &passLightAovs = scratch.lightAovs;
+    std::vector<unsigned int> &rngStates = scratch.rngStates;
     {
         std::lock_guard lock(m_mutex);
         m_stats.firstPassPrimaryScratchBytes = 0;
@@ -684,7 +727,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             m_adaptiveActive.Reset(width, height);
         }
         samples.store(0);
-        if (denoising) ResetDenoise(static_cast<size_t>(width) * height);
+        if (denoising) ResetDenoise(static_cast<size_t>(width) * height, keepScratch);
         std::lock_guard lock(m_mutex);
         m_timing.passes.clear();
         m_timing.completedPasses = 0;
@@ -693,9 +736,11 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // After a direct-light preview the path-traced passes are brighter (they
     // add the indirect light): the first pass is shown whole rather than tile
     // by tile, and with previewHoldSamples the preview stays until that many
-    // samples. Both only for the first half second, so a slow scene never
-    // looks frozen.
-    const auto handoverDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    // samples. Both only for previewHoldMs (by default half a second with
+    // previewHoldSamples, else none), so a slow scene never looks frozen.
+    const int holdMilliseconds = settings.previewHoldMs >= 0 ? std::min(settings.previewHoldMs, 2000)
+                                 : settings.previewHoldSamples > 0 ? 500 : 0;
+    const auto handoverDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(holdMilliseconds);
     auto handoverOpen = [&] {
         return directPreviewShown && std::chrono::steady_clock::now() < handoverDeadline;
     };
@@ -832,7 +877,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             ready[position].store(true, std::memory_order_release);
         };
         // Reserve execution capacity for the host and coordinator.
-        passRequest.concurrency = std::max(1, tbb::this_task_arena::max_concurrency() - 2);
+        passRequest.concurrency =
+            std::max(1, tbb::this_task_arena::max_concurrency() - std::max(0, settings.cpuReservedThreads));
+        passRequest.workerPriority = settings.cpuWorkerPriority;
         // The CPU preview shares the machine with the GPU preparation (DXC and
         // driver compiles). More preview threads than about a quarter of the
         // machine's slow the preparation noticeably, a few do not: keep an
@@ -1007,7 +1054,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             std::lock_guard lock(m_mutex);
             ++m_stats.previewHeldPasses;
         }
-        for (size_t index = 0; index < outputs.size(); ++index) {
+        for (size_t index : publishOrder) {
             // Geometric AOVs are deterministic and only written on sample 0.
             // Color changes every pass as accumulation progresses.
             if ((sample != 0 || restarted) && !TracedAov(outputs[index].kind)) continue;
@@ -1097,7 +1144,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     }
     if (target.StopRequested()) return Outcome::Stopped;
     if (lastHeld) {
-        for (size_t index = 0; index < outputs.size(); ++index)
+        for (size_t index : publishOrder)
             if (outputs[index].bound && TracedAov(outputs[index].kind) && outputs[index].kind != AovKind::Denoised)
                 target.Publish(index, frame);
         target.FramePublished(frame);

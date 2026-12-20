@@ -88,6 +88,8 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["renderSettings"] = Quote(o.renderSettings);
     d["outputDirectory"] = Quote(o.outputDirectory);
     d["device"] = Quote(prism::device::ToString(o.device));
+    d["cpuWorkerPriority"] = Quote(prism::CpuWorkerPriorityName(o.cpuWorkerPriority));
+    d["cpuReservedThreads"] = std::to_string(o.cpuReservedThreads);
     d["cameraPosition"] = o.cameraPosition ? Triple(*o.cameraPosition) : "null";
     d["cameraTarget"] = o.cameraTarget ? Triple(*o.cameraTarget) : "null";
     d["gltfLightScale"] = Number(o.gltfLightScale);

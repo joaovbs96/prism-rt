@@ -8,6 +8,7 @@
 #include "renderer/renderer_options.h"
 #include "renderer/viewport_defaults.h"
 #include "texture/texture_service.h"
+#include "host_thread_priority.h"
 #include "published_pick_scene.h"
 #include "render_drive.h"
 
@@ -156,7 +157,7 @@ struct RenderSettings {
     // 0: automatic (96 on the CPU; on GPU devices the full resolution with
     // adaptive previews, else 512).
     int previewMaxDimension = 0;
-    int refinementDelayMs = 100;
+    int refinementDelayMs = 30;
     // prism:preview:mode: approximate (the default of interactive hosts;
     // enableInteractive false makes it pathTraced unless the host or a prim
     // sets it), direct or pathTraced.
@@ -169,6 +170,23 @@ struct RenderSettings {
     float previewMinScale = kInteractivePreviewMinScale;
     bool previewDenoise = prism::defaults::ViewportPreviewDenoise();
     int previewHoldSamples = 0;
+    // prism:preview:holdMs (0-2000, default PRISM_PREVIEW_HOLD_MS): how long
+    // the full render may keep an approximate or direct preview on display.
+    // -1 while unset: half a second with previewHoldSamples, else none.
+    int previewHoldMs = prism::defaults::FromEnvironment().previewHoldMs;
+    // The CPU device's passes (prism:device:cpuReservedThreads and
+    // cpuWorkerPriority, default PRISM_CPU_RESERVED_THREADS and
+    // PRISM_CPU_WORKER_PRIORITY).
+    int cpuReservedThreads = prism::defaults::FromEnvironment().cpuReservedThreads;
+    prism::CpuWorkerPriority cpuWorkerPriority = prism::defaults::FromEnvironment().cpuWorkerPriority;
+    // prism:hydra:keepPassScratch: the render's storage stays between camera
+    // moves. On in an interactive host, off with enableInteractive false,
+    // unless the host, a prim or PRISM_KEEP_PASS_SCRATCH sets it.
+    bool keepPassScratch = prism::defaults::FromEnvironment().keepPassScratch != 0;
+    // prism:hydra:hostThreadPriority (default PRISM_HYDRA_HOST_THREAD_PRIORITY):
+    // the host thread that runs the render pass, while an interactive render
+    // is unconverged (host_thread_priority.h).
+    HostThreadPriority hostThreadPriority = HostThreadPriorityFromEnvironment();
     int resourceRevision = 0;
     bool sphereBatching = false;
     // Camera rays through the pixel centre (prism:sampling:pixelCenters; default
@@ -370,6 +388,12 @@ public:
     // The host's Stop: stops the render thread, and the preparation worker
     // does not restart it until the host's next Execute or Restart.
     void Stop();
+    // After the render pass's Execute, on the host's thread: raises that
+    // thread while an interactive render is unconverged
+    // (prism:hydra:hostThreadPriority, host_thread_priority.h).
+    void NoteHostExecute();
+    // Lowers the raised host thread back (the host's Pause).
+    void RestoreHostThread();
     // Ends the preparation worker and cancels running preparation (scene
     // conversion, device jobs), so destruction does not wait for them.
     // Called by the destructor; idempotent.

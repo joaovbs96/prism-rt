@@ -96,6 +96,10 @@ inline constexpr bool kTextureStreaming = true;
 // GPU texture filtering (hardware or reference; PRISM_GPU_TEXTURE_FILTER).
 inline constexpr const char* kGpuTextureFilter = "hardware";
 
+// The CPU device's passes leave this many hardware threads to the host and
+// the render loop (PRISM_CPU_RESERVED_THREADS, prism:device:cpuReservedThreads).
+inline constexpr int kCpuReservedThreads = 2;
+
 // The CPU device's BVH build quality (PRISM_BVH_QUALITY,
 // prism:geometry:bvhQuality; auto, low, medium, high; bvh_quality.h). Auto is
 // high for static geometry in the final-render front ends and medium in the

@@ -133,7 +133,9 @@ private:
                                         ProgressiveSettings const &settings, ProgressiveTarget const &target);
     void BeginGpuPreview();
     void EndGpuPreview(device::RenderDevice const &gpu, device::DevicePreference preference);
-    void ResetDenoise(size_t pixels);
+    void ResetDenoise(size_t pixels, bool keep);
+    // Frees the pass scratch kept between runs (keepPassScratch).
+    void ReleasePassScratch();
     void CancelDenoise();
 
     std::shared_ptr<RendererContext> m_renderer;
@@ -174,6 +176,15 @@ private:
 
     // The accumulation (render thread only).
     std::vector<unsigned int> m_committedRngStates;
+    // A pass's samples and RNG states (ProgressiveSettings::keepPassScratch
+    // keeps them here between runs).
+    struct PassScratch {
+        std::vector<Color3> colors;
+        std::vector<float> coverage;
+        std::vector<device::LightAovPixel> lightAovs;
+        std::vector<unsigned int> rngStates;
+    };
+    PassScratch m_passScratch;
     // Adaptive sampling: per-pixel RGB sums of all and of even-numbered
     // samples and the sample count (7 floats per pixel), and the pixels
     // still sampled.

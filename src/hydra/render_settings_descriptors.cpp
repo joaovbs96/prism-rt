@@ -115,6 +115,11 @@ TfToken const _previewMode(prism::settings::key::previewMode);
 TfToken const _previewMinScale(prism::settings::key::previewMinScale);
 TfToken const _previewDenoise(prism::settings::key::previewDenoise);
 TfToken const _previewHoldSamples(prism::settings::key::previewHoldSamples);
+TfToken const _previewHoldMs(prism::settings::key::previewHoldMs);
+TfToken const _cpuWorkerPriority(prism::settings::key::cpuWorkerPriority);
+TfToken const _cpuReservedThreads(prism::settings::key::cpuReservedThreads);
+TfToken const _hostThreadPriority(prism::settings::key::hostThreadPriority);
+TfToken const _keepPassScratch(prism::settings::key::keepPassScratch);
 TfToken const _environmentSampling(prism::settings::key::environmentSampling);
 TfToken const _textureFiltering(prism::settings::key::textureFiltering);
 TfToken const _textureStreaming(prism::settings::key::textureStreaming);
@@ -166,6 +171,18 @@ T _Get(VtValue const &v, T fallback)
 {
     if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>) return _Number(v, fallback);
     else return v.IsHolding<T>() ? v.UncheckedGet<T>() : fallback;
+}
+
+// prism:preview:holdMs's value for "unset" (_DefaultSetting): the host's or
+// a prim's numbers are clamped to 0-2000 and never mean it.
+constexpr int kUnsetHoldMs = std::numeric_limits<int>::min() + 1;
+
+// prism:hydra:keepPassScratch's default: PRISM_KEEP_PASS_SCRATCH, else on in
+// an interactive host and off in a batch one.
+bool _KeepPassScratchDefault(bool interactive)
+{
+    const int environment = prism::defaults::FromEnvironment().keepPassScratch;
+    return environment >= 0 ? environment != 0 : interactive;
 }
 
 // Whether `key` is one of the cache policy's settings (cache::kPolicySettings).
@@ -398,6 +415,8 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_backgroundPreparation, VtValue(std::string("publish"))},
         {_gpuPreparationPreview, VtValue(true)},
         {_gpuPreparationPreviewMaxMiB, VtValue(8192)},
+        {_cpuWorkerPriority, VtValue(std::string(prism::CpuWorkerPriorityName(d.cpuWorkerPriority)))},
+        {_cpuReservedThreads, VtValue(d.cpuReservedThreads)},
         {_denoise, VtValue(d.denoise)},
         {_denoiseInterval, VtValue(d.denoiseInterval)},
         {_denoiseQuality, VtValue(std::string(prism::device::ToString(d.denoiseSettings.quality)))},
@@ -406,15 +425,19 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_adaptivePreview, VtValue(true)},
         {_previewTargetMs, VtValue(33)},
         {_previewMaxDimension, VtValue(0)},
-        {_refinementDelayMs, VtValue(100)},
+        {_refinementDelayMs, VtValue(d.refinementDelayMs)},
         {_previewMode, VtValue(std::string(_PreviewModeName(d.previewMode)))},
         {_previewMinScale, VtValue(d.previewMinScale)},
         {_previewDenoise, VtValue(d.previewDenoise)},
         {_previewHoldSamples, VtValue(d.previewHoldSamples)},
+        // Unset (-1) reads as 0 (holdSamples alone then holds half a second).
+        {_previewHoldMs, VtValue(std::max(0, d.previewHoldMs))},
         {_selectionOutline, VtValue(true)},
         {_selectionOutlineRadius, VtValue(2)},
         {_selectionUseHostSettings, VtValue(false)},
         {_nativeTasks, VtValue(prism::hydra::NativeTasksDefault())},
+        {_hostThreadPriority, VtValue(std::string(prism::hydra::HostThreadPriorityName(d.hostThreadPriority)))},
+        {_keepPassScratch, VtValue(d.keepPassScratch)},
         {_colorConfig, VtValue(std::string())},
         {_colorWorkingSpace, VtValue(std::string())},
         {_colorDisplay, VtValue(std::string())},
@@ -566,6 +589,12 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _previewMinScale) return VtValue(s.previewMinScale);
     if (key == _previewDenoise) return VtValue(s.previewDenoise);
     if (key == _previewHoldSamples) return VtValue(s.previewHoldSamples);
+    if (key == _previewHoldMs) return VtValue(std::max(0, s.previewHoldMs));
+    if (key == _cpuWorkerPriority) return VtValue(std::string(prism::CpuWorkerPriorityName(s.cpuWorkerPriority)));
+    if (key == _cpuReservedThreads) return VtValue(s.cpuReservedThreads);
+    if (key == _hostThreadPriority)
+        return VtValue(std::string(prism::hydra::HostThreadPriorityName(s.hostThreadPriority)));
+    if (key == _keepPassScratch) return VtValue(s.keepPassScratch);
     if (key == _environmentSampling) return VtValue(std::string(
         s.environmentSampling == prism::hydra::RenderSettings::EnvironmentSampling::Mis
             ? "mis" : "bsdf"));
@@ -849,6 +878,10 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         if (!_hostSettings.count(scaleKey) && !_authoredSettings.count(scaleKey))
             s.previewMinScale = s.enableInteractive ? prism::hydra::kInteractivePreviewMinScale
                                                     : prism::hydra::kBatchPreviewMinScale;
+        // And prism:hydra:keepPassScratch, unless PRISM_KEEP_PASS_SCRATCH sets it.
+        const std::string scratchKey = _keepPassScratch.GetString();
+        if (!_hostSettings.count(scratchKey) && !_authoredSettings.count(scratchKey))
+            s.keepPassScratch = _KeepPassScratchDefault(s.enableInteractive);
     }
     else if (key == _previewMode) {
         const std::optional<PreviewMode> mode = _PreviewModeFrom(value);
@@ -863,6 +896,38 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         s.previewDenoise = _Get(value, s.previewDenoise);
     else if (key == _previewHoldSamples)
         s.previewHoldSamples = std::max(0, _Get(value, s.previewHoldSamples));
+    else if (key == _previewHoldMs) {
+        // Unset (a reset with no prim value, _DefaultSetting): -1, or
+        // PRISM_PREVIEW_HOLD_MS. Other values are clamped.
+        const int ms = _Number(value, std::numeric_limits<int>::min());
+        if (ms == std::numeric_limits<int>::min()) return;
+        s.previewHoldMs = ms == kUnsetHoldMs ? prism::defaults::FromEnvironment().previewHoldMs
+                                             : std::clamp(ms, 0, 2000);
+    }
+    else if (key == _cpuWorkerPriority) {
+        std::string text;
+        if (value.IsHolding<std::string>()) text = value.UncheckedGet<std::string>();
+        else if (value.IsHolding<TfToken>()) text = value.UncheckedGet<TfToken>().GetString();
+        if (!prism::ParseCpuWorkerPriority(text, &s.cpuWorkerPriority)) {
+            TF_WARN("PrismRT: %s takes normal or below, not '%s'; retaining the previous priority",
+                    prism::settings::key::cpuWorkerPriority, text.c_str());
+            return;
+        }
+    }
+    else if (key == _cpuReservedThreads)
+        s.cpuReservedThreads = prism::defaults::ClampCpuReservedThreads(_Number(value, s.cpuReservedThreads));
+    else if (key == _hostThreadPriority) {
+        std::string text;
+        if (value.IsHolding<std::string>()) text = value.UncheckedGet<std::string>();
+        else if (value.IsHolding<TfToken>()) text = value.UncheckedGet<TfToken>().GetString();
+        if (!prism::hydra::ParseHostThreadPriority(text, &s.hostThreadPriority)) {
+            TF_WARN("PrismRT: %s takes auto, above, highest or normal, not '%s'; retaining the previous priority",
+                    prism::settings::key::hostThreadPriority, text.c_str());
+            return;
+        }
+    }
+    else if (key == _keepPassScratch)
+        s.keepPassScratch = _Get(value, s.keepPassScratch);
     else if (key == _domeCameraVisibility)
         s.domeLightCameraVisibility = _Get(value, s.domeLightCameraVisibility);
     else if (key == _sphereBatching)
@@ -1063,6 +1128,9 @@ VtValue PrismTaskDelegate::_DefaultSetting(TfToken const &key) const
     if (key == _previewMinScale)
         return VtValue(_CurrentSettings().enableInteractive ? prism::hydra::kInteractivePreviewMinScale
                                                             : prism::hydra::kBatchPreviewMinScale);
+    if (key == _keepPassScratch) return VtValue(_KeepPassScratchDefault(_CurrentSettings().enableInteractive));
+    // Unset again: holdSamples alone holds the preview half a second.
+    if (key == _previewHoldMs) return VtValue(kUnsetHoldMs);
     for (const auto &descriptor : AllRenderSettingDescriptors())
         if (descriptor.key == key) return descriptor.defaultValue;
     return {};

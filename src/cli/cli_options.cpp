@@ -258,6 +258,10 @@ void help() {
         "Device (prism:device:*):\n"
         "  --device auto|cpu|vulkan|metal (default $PRISM_DEVICE, else auto: GPU if available, else CPU;\n"
         "                 vulkan and metal fail when that device is not available)\n"
+        "  --cpu-worker-priority normal|below (the CPU render threads' priority on Windows; below\n"
+        "                 keeps the host responsive; default $PRISM_CPU_WORKER_PRIORITY, else normal)\n"
+        "  --cpu-reserved-threads N (CPU threads a render leaves free for the host; default\n"
+        "                 $PRISM_CPU_RESERVED_THREADS, else 2; the image is the same)\n"
         "  --no-cache (use no persistent cache: nothing is read from or written to the cache\n"
         "                 folders, this run's files go to a temporary folder removed at exit;\n"
         "                 also prism:device:cacheEnabled false or PRISM_CACHE=off; docs/caches.md)\n"
@@ -394,6 +398,14 @@ Options parse(int argc, char** argv) {
                 throw std::runtime_error(removed.empty() ? "--device must be auto, cpu, vulkan or metal"
                                                          : "--device: " + removed);
             }
+        }
+        else if (key == "--cpu-worker-priority") {
+            if (!prism::ParseCpuWorkerPriority(value, &o.cpuWorkerPriority))
+                throw std::runtime_error("--cpu-worker-priority must be normal or below");
+        }
+        else if (key == "--cpu-reserved-threads") {
+            o.cpuReservedThreads = integer(value);
+            if (o.cpuReservedThreads < 0) throw std::runtime_error("--cpu-reserved-threads must be 0 or more");
         }
         else if (key == "--threads") {
             o.threads = integer(value);
@@ -684,7 +696,8 @@ const char* SettingFlag(std::string_view name) {
         {key::subdivisionLevel, "--subdivision-level"}, {key::subdivisionMaxFaces, "--subdivision-max-faces"},
         {key::subdivisionBudgetFaces, "--subdivision-budget-faces"},
         {key::displacementLevel, "--displacement-level"}, {key::displacementMaxFaces, "--displacement-max-faces"},
-        {key::deviceType, "--device"}, {key::colorConfig, "--ocio-config"},
+        {key::deviceType, "--device"}, {key::cpuWorkerPriority, "--cpu-worker-priority"},
+        {key::cpuReservedThreads, "--cpu-reserved-threads"}, {key::colorConfig, "--ocio-config"},
         {key::colorWorkingSpace, "--working-space"}, {key::colorDisplay, "--display"}, {key::colorView, "--view"},
         {key::colorOutputSpace, "--output-space"}};
     for (auto const& [setting, flag] : flags)
@@ -771,6 +784,8 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
     set(r.displacementLevel, o.displacementLevel);
     set(r.displacementMaxFaces, o.displacementMaxFaces);
     set(r.device, o.device);
+    set(r.cpuWorkerPriority, o.cpuWorkerPriority);
+    set(r.cpuReservedThreads, o.cpuReservedThreads);
     set(r.colorConfig, o.color.config);
     set(r.colorWorkingSpace, o.color.workingSpace);
     set(r.colorDisplay, o.color.display);

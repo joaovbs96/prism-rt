@@ -9,7 +9,8 @@
 //   depth limit of 2 (direct light only) within noise;
 // - it leaves the accumulation after it bit-identical to one without a
 //   preview;
-// - prism:preview:holdSamples keeps it on display for the first passes;
+// - prism:preview:holdSamples keeps it on display for the first passes, for
+//   prism:preview:holdMs (none with 0);
 // - prism:preview:denoise denoises it.
 // A view of geometric outputs only previews too in approximate mode, on
 // every device: at the preview's reduced size, from the primary rays alone
@@ -214,6 +215,14 @@ std::vector<float> DirectPreviewChecks(Fixture &fixture, bool gpu)
     Move(fixture, -2.9);
     Converged(fixture);
     Require(Stat(fixture.bridge->GetStats(), "previewHeldPasses") > held, "no pass was held after a direct preview");
+    // prism:preview:holdMs 0: no hold at all, even with holdSamples.
+    settings.previewHoldMs = 0;
+    fixture.bridge->SetSettings(settings);
+    Move(fixture, -2.95);
+    const int64_t heldUnlimited = Stat(fixture.bridge->GetStats(), "previewHeldPasses");
+    Converged(fixture);
+    Require(Stat(fixture.bridge->GetStats(), "previewHeldPasses") == heldUnlimited, "holdMs 0 held a pass");
+    settings.previewHoldMs = -1;
     // A render that ends (here at its time limit) while its passes are still
     // held: the accumulation is shown at the end all the same, not the
     // preview.

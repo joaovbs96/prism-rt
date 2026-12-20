@@ -176,7 +176,7 @@ ViewSetup Setup(SessionOptions const& options, Scene const& scene, bool batch)
 ProgressiveOptions const& ValidProgressive(ProgressiveOptions const& p)
 {
     Check(p.previewTargetMs > 0 && p.previewMaxDimension >= 0 && p.refinementDelayMs >= 0 && p.denoiseInterval >= 1 &&
-              p.gpuPreparationPreviewMaxMiB >= 0,
+              p.gpuPreparationPreviewMaxMiB >= 0 && p.cpuReservedThreads >= 0,
           "progressive options: previewTargetMs and denoiseInterval must be positive, the others nonnegative");
     return p;
 }

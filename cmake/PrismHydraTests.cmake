@@ -751,6 +751,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     tests/hydra/progressive_integration_test.cpp
         tests/hydra/progress_status_test.cpp
         tests/hydra/gpu_preparation_preview_test.cpp
+        tests/hydra/host_thread_priority_test.cpp
         # The delegate's sources, as hdPrism compiled them (src/hydra/CMakeLists.txt).
         $<TARGET_OBJECTS:prism_hydra_objects>)
     target_sources(prism_hydra_scene_bridge_test PRIVATE
@@ -827,12 +828,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     # Every front end starts from the same defaults (include/prism/defaults.h):
     # the CLI's options, the delegate's settings and descriptors and the C++
     # API's structs, with the PRISM_* variables unset and set. No device opens.
+    # The host render thread's priority: raise and restore rules. No device opens.
+    add_test(NAME prism_hydra_host_thread_priority COMMAND prism_hydra_scene_bridge_test host-thread-priority)
     add_test(NAME prism_defaults_drift COMMAND prism_hydra_scene_bridge_test defaults-drift)
     set_tests_properties(prism_defaults_drift PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
     add_test(NAME prism_defaults_drift_env COMMAND prism_hydra_scene_bridge_test defaults-drift)
     set_tests_properties(prism_defaults_drift_env PROPERTIES
-        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu;PRISM_PIXEL_CENTERS=1;PRISM_SUBDIVISION_LEVEL=3;PRISM_SUBDIVISION_MAX_FACES=1000;PRISM_DISPLACEMENT_LEVEL=1;PRISM_GPU_TEXTURE_PRECISION=16;PRISM_GPU_TEXTURE_FILTER=reference;PRISM_GPU_TEXTURE_BUDGET_MIB=256;PRISM_SHARED_TANGENTS=on;PRISM_MDL_COMPILE_MODE=class;PRISM_MEDIA_UNITS=auto;PRISM_CAUSTIC_PASS=on")
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu;PRISM_PIXEL_CENTERS=1;PRISM_SUBDIVISION_LEVEL=3;PRISM_SUBDIVISION_MAX_FACES=1000;PRISM_DISPLACEMENT_LEVEL=1;PRISM_GPU_TEXTURE_PRECISION=16;PRISM_GPU_TEXTURE_FILTER=reference;PRISM_GPU_TEXTURE_BUDGET_MIB=256;PRISM_SHARED_TANGENTS=on;PRISM_MDL_COMPILE_MODE=class;PRISM_MEDIA_UNITS=auto;PRISM_CAUSTIC_PASS=on;PRISM_CPU_WORKER_PRIORITY=below;PRISM_CPU_RESERVED_THREADS=3;PRISM_PREVIEW_HOLD_MS=250;PRISM_KEEP_PASS_SCRATCH=1;PRISM_HYDRA_HOST_THREAD_PRIORITY=normal")
     # prism:geometry:sharedTangents auto: edited scenes convert their meshes as a fresh load of the
     # edited scene does (vertex counts and images), on the CPU.
     add_test(NAME prism_hydra_shared_tangents_edits

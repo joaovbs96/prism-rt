@@ -585,6 +585,8 @@ public:
     bool workerStop = false;
     bool hostPrepared = false;   // a host Prepare gave the frame's state
     bool hostStopped = false;    // the host's Stop, until its next start or Restart
+    // The host thread that runs the render pass (NoteHostExecute).
+    HostThreadBoost hostBoost;
     // The host's last Execute, scene notice or settings change: the worker
     // waits for the host to be quiet, so the notices of one host update are
     // prepared together, as under Execute.

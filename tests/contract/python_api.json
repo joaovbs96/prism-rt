@@ -3512,6 +3512,18 @@
    "readonly": false,
    "type": "bool"
   },
+  "prismrt.ProgressiveOptions.cpu_reserved_threads": {
+   "default": 2,
+   "kind": "property",
+   "readonly": false,
+   "type": "int"
+  },
+  "prismrt.ProgressiveOptions.cpu_worker_priority": {
+   "default": "CpuWorkerPriority.Normal",
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.CpuWorkerPriority"
+  },
   "prismrt.ProgressiveOptions.denoise_interval": {
    "default": 16,
    "kind": "property",
@@ -3529,6 +3541,12 @@
    "kind": "property",
    "readonly": false,
    "type": "int"
+  },
+  "prismrt.ProgressiveOptions.keep_pass_scratch": {
+   "default": false,
+   "kind": "property",
+   "readonly": false,
+   "type": "bool"
   },
   "prismrt.ProgressiveOptions.preview_enabled": {
    "default": true,
@@ -6242,9 +6260,12 @@
    "default": {
     "__type__": "ProgressiveOptions",
     "adaptive_preview": true,
+    "cpu_reserved_threads": 2,
+    "cpu_worker_priority": "CpuWorkerPriority.Normal",
     "denoise_interval": 16,
     "gpu_preparation_preview": true,
     "gpu_preparation_preview_max_mib": 8192,
+    "keep_pass_scratch": false,
     "preview_enabled": true,
     "preview_max_dimension": 0,
     "preview_target_ms": 33,
@@ -8924,6 +8945,16 @@
    "kind": "property",
    "readonly": true,
    "type": "prismrt._prism.CompileMode | None"
+  },
+  "prismrt.usd.ResolvedRenderSettings.cpu_reserved_threads": {
+   "kind": "property",
+   "readonly": true,
+   "type": "int | None"
+  },
+  "prismrt.usd.ResolvedRenderSettings.cpu_worker_priority": {
+   "kind": "property",
+   "readonly": true,
+   "type": "prismrt._prism.CpuWorkerPriority | None"
   },
   "prismrt.usd.ResolvedRenderSettings.denoise": {
    "kind": "property",

@@ -192,6 +192,8 @@ void BindRenderSettings(nb::module_& m)
     PRISM_RESOLVED_FIELD("denoise", denoise);
     PRISM_RESOLVED_FIELD("denoise_quality", denoiseQuality);
     PRISM_RESOLVED_FIELD("denoise_prefilter", denoisePrefilter);
+    PRISM_RESOLVED_FIELD("cpu_worker_priority", cpuWorkerPriority);
+    PRISM_RESOLVED_FIELD("cpu_reserved_threads", cpuReservedThreads);
     PRISM_RESOLVED_FIELD("subdivision_level", subdivisionLevel);
     PRISM_RESOLVED_FIELD("subdivision_max_faces", subdivisionMaxFaces);
     PRISM_RESOLVED_FIELD("subdivision_budget_faces", subdivisionBudgetFaces);

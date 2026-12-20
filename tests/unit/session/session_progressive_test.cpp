@@ -473,6 +473,48 @@ void previewEnabled(prism::Renderer const& renderer)
     }
 }
 
+// ProgressiveOptions::keepPassScratch: storage kept between accumulations
+// renders the same images as fresh storage, with adaptive sampling and after
+// an accumulation of other settings.
+void keptScratch(prism::Renderer const& renderer)
+{
+    check(!prism::SessionOptions::BuiltIn().progressive.keepPassScratch, "scratch is freed by default");
+    TestScene test = build(renderer);
+    for (float threshold : {0.0f, 0.05f}) {
+        auto render = [&](bool keep) {
+            prism::SessionOptions options = sessionOptions(test.camera, 48);
+            options.settings.adaptiveThreshold = threshold;
+            options.settings.adaptiveMinSamples = 8;
+            options.progressive.keepPassScratch = keep;
+            options.progressive.previewEnabled = false;
+            return renderer.createSession(test.scene, options);
+        };
+        const std::string what = threshold > 0.0f ? " (adaptive)" : "";
+        prism::Session fresh = render(false);
+        fresh.start();
+        within(120, "wait (fresh scratch)", [&] { fresh.wait(); });
+        const prism::Image reference = fresh.aov(prism::Aov::Color);
+
+        prism::Session kept = render(true);
+        kept.start();
+        within(120, "wait (kept scratch)", [&] { kept.wait(); });
+        check(sameFloats(reference, kept.aov(prism::Aov::Color)), "kept scratch renders the same image" + what);
+        prism::RenderSettings settings = kept.options().settings;
+        const int depth = settings.maxDepth;
+        settings.maxDepth = 1;
+        kept.setSettings(settings);
+        within(120, "wait (kept scratch, other settings)", [&] { kept.wait(); });
+        settings.maxDepth = depth;
+        kept.setSettings(settings);
+        within(120, "wait (kept scratch, settings back)", [&] { kept.wait(); });
+        check(sameFloats(reference, kept.aov(prism::Aov::Color)),
+              "kept scratch renders the same image after other settings" + what);
+        kept.restart();
+        within(120, "wait (kept scratch, restart)", [&] { kept.wait(); });
+        check(sameFloats(reference, kept.aov(prism::Aov::Color)), "kept scratch renders the same image again" + what);
+    }
+}
+
 } // namespace
 
 int main()
@@ -494,6 +536,8 @@ int main()
         timing(renderer);
         note("preview enabled");
         previewEnabled(renderer);
+        note("kept scratch");
+        keptScratch(renderer);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: unexpected exception: " << error.what() << '\n';
         return 1;

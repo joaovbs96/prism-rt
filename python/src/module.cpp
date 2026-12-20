@@ -144,6 +144,9 @@ void BindModule(nb::module_& m)
             d["gpu_texture_filter"] = nb::cast(e.gpuTextureFilter);
             d["device"] = nb::cast(e.device);
             d["texture_streaming"] = e.textureStreaming;
+            d["cpu_worker_priority"] = nb::cast(e.cpuWorkerPriority);
+            d["cpu_reserved_threads"] = e.cpuReservedThreads;
+            d["keep_pass_scratch"] = e.keepPassScratch;
             return d;
         },
         "The defaults the PRISM_* environment variables give (EnvironmentDefaults()), by snake_case name.");

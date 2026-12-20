@@ -36,6 +36,10 @@ struct Options {
     std::string renderSettings, outputDirectory;
     // --device, prism:device:type (default PRISM_DEVICE).
     prism::device::DevicePreference device = prism::defaults::FromEnvironment().device;
+    // --cpu-worker-priority, prism:device:cpuWorkerPriority (default PRISM_CPU_WORKER_PRIORITY).
+    prism::CpuWorkerPriority cpuWorkerPriority = prism::defaults::FromEnvironment().cpuWorkerPriority;
+    // --cpu-reserved-threads, prism:device:cpuReservedThreads (default PRISM_CPU_RESERVED_THREADS).
+    int cpuReservedThreads = prism::defaults::FromEnvironment().cpuReservedThreads;
     std::optional<Float3> cameraPosition, cameraTarget;
     // --gltf-light-scale: multiplies the intensity of glTF punctual lights (docs/gltf.md).
     float gltfLightScale = 1.0f;

@@ -131,6 +131,9 @@ void BindTypes(nb::module_& m)
         .value("Auto", CausticPassMode::Auto)
         .value("On", CausticPassMode::On)
         .value("Off", CausticPassMode::Off);
+    nb::enum_<CpuWorkerPriority>(m, "CpuWorkerPriority")
+        .value("Normal", CpuWorkerPriority::Normal)
+        .value("Below", CpuWorkerPriority::Below);
     nb::enum_<BvhQuality>(m, "BvhQuality")
         .value("Auto", BvhQuality::Auto)
         .value("Low", BvhQuality::Low)

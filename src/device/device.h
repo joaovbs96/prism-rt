@@ -204,8 +204,9 @@ struct PassRequest {
     // Called with the tile's position in `tiles` once its color and primary
     // outputs are complete.
     std::function<void(size_t position)> tileFinished;
-    // Worker threads available to the pass (CPU device).
+    // Worker threads available to the pass and their priority (CPU device).
     int concurrency = 1;
+    prism::CpuWorkerPriority workerPriority = prism::CpuWorkerPriority::Normal;
     std::atomic<uint64_t>* colorPixels = nullptr;
     std::atomic<uint64_t>* geometricOnlyPixels = nullptr;
     std::atomic<uint64_t>* rayNanoseconds = nullptr;

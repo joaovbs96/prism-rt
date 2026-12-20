@@ -5,6 +5,7 @@
 #include "cpu_placements.h"
 #include "cpu_backend.h"
 #include "cpu_trace.h"
+#include "worker_priority.h"
 #include "device/caustic_scene.h"
 #include "device/mnee_scene.h"
 #include "device/motion_time.h"
@@ -385,6 +386,9 @@ struct CpuDevice::PassCache {
     std::shared_ptr<const std::vector<unsigned>> pixelSeeds;
     int concurrency = 0;
     std::shared_ptr<tbb::task_arena> arena;
+    // The workers' priority in `arena` (destroyed before it).
+    CpuWorkerPriority priority = CpuWorkerPriority::Normal;
+    std::unique_ptr<tbb::task_scheduler_observer> priorityObserver;
 };
 
 CpuDevice::CpuDevice() : m_pass(std::make_unique<PassCache>()) {}
@@ -439,8 +443,15 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
         std::lock_guard lock(m_pass->mutex);
         const int concurrency = std::max(1, request.concurrency);
         if (!m_pass->arena || m_pass->concurrency != concurrency) {
+            m_pass->priorityObserver.reset();
             m_pass->arena = std::make_shared<tbb::task_arena>(concurrency);
             m_pass->concurrency = concurrency;
+            m_pass->priority = CpuWorkerPriority::Normal;
+        }
+        if (m_pass->priority != request.workerPriority) {
+            m_pass->priorityObserver.reset();
+            m_pass->priorityObserver = ObserveWorkerPriority(*m_pass->arena, request.workerPriority);
+            m_pass->priority = request.workerPriority;
         }
         arena = m_pass->arena;
         if (!m_pass->pixelSeeds || m_pass->width != width || m_pass->height != height ||

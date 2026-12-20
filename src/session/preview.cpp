@@ -979,7 +979,8 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     // default) magnifies them bilinearly.
     char const *lightUpscale = std::getenv("PRISM_TMP_PREVIEW_LIGHT_UPSCALE");
     const bool smoothLight = !(lightUpscale && std::string_view(lightUpscale) == "blocks");
-    for (Target const &t : targets) {
+    for (size_t index : PublicationOrder(targets.size(), [&](size_t i) { return targets[i].kind; })) {
+        Target const &t = targets[index];
         if (!t.ints.empty())
             target.PublishPreviewInt(t.output, result.width, result.height, t.ints, t.components, frame);
         else if (result.upsampled && output::ColorAov(t.kind))

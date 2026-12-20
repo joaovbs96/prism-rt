@@ -20,10 +20,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace prism::session {
@@ -40,6 +42,24 @@ inline bool TracedAov(AovKind kind)
 // What a front end publishes with its pixels (the delegate's picking tables
 // and camera); opaque to the loop, which compares and forwards it.
 using Frame = std::shared_ptr<const void>;
+
+// The order outputs are published in: the colour first, so a host that shows
+// it does not wait for the other outputs (PRISM_HYDRA_COLOR_FIRST=0: the
+// outputs' own order).
+template <class KindOf>
+std::vector<size_t> PublicationOrder(size_t count, KindOf kindOf)
+{
+    static const bool colorFirst = [] {
+        const char *value = std::getenv("PRISM_HYDRA_COLOR_FIRST");
+        return !(value && std::string_view(value) == "0");
+    }();
+    std::vector<size_t> order;
+    order.reserve(count);
+    for (size_t pass = colorFirst ? 0 : 1; pass < 2; ++pass)
+        for (size_t index = 0; index < count; ++index)
+            if (!colorFirst || (kindOf(index) == AovKind::Color) == (pass == 0)) order.push_back(index);
+    return order;
+}
 
 // How the preview while the camera moves is shaded (ProgressiveSettings).
 enum class PreviewMode { PathTraced, Direct, Approximate };
@@ -83,9 +103,19 @@ struct ProgressiveSettings {
     // quality, the device's denoiser).
     bool previewDenoise = false;
     // After a direct preview, the accumulation is shown once it has this
-    // many samples (0: from its first pass). The first pass is shown whole
-    // rather than tile by tile for its first half second.
+    // many samples (0: from its first pass), and the first pass whole rather
+    // than tile by tile, for at most previewHoldMs of the full render
+    // (negative: 500 ms with previewHoldSamples, else 0).
     int previewHoldSamples = 0;
+    int previewHoldMs = -1;
+    // CPU device: the hardware threads a pass leaves to the host and the
+    // coordinator, and its workers' priority.
+    int cpuReservedThreads = 2;
+    CpuWorkerPriority cpuWorkerPriority = CpuWorkerPriority::Normal;
+    // The pass, denoise and adaptive scratch stay between runs of the same
+    // size (an interactive host's camera moves), and only what must start at
+    // zero is cleared, in parallel. Images are the same either way.
+    bool keepPassScratch = false;
     bool textureStreamingPrepass = false;
     // Denoising (docs/denoising.md): `denoise` shows the colour denoised (the
     // target's PresentDenoisedColor); a bound Denoised output denoises

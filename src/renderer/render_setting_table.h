@@ -104,6 +104,8 @@ inline constexpr const char* cacheMinFreeGB = cache::kMinFreeSetting.hydra;
 inline constexpr char backgroundPreparation[] = "prism:device:backgroundPreparation";
 inline constexpr char gpuPreparationPreview[] = "prism:device:gpuPreparationPreview";
 inline constexpr char gpuPreparationPreviewMaxMiB[] = "prism:device:gpuPreparationPreviewMaxMiB";
+inline constexpr char cpuWorkerPriority[] = "prism:device:cpuWorkerPriority";
+inline constexpr char cpuReservedThreads[] = "prism:device:cpuReservedThreads";
 
 inline constexpr char denoiseEnabled[] = "prism:denoise:enabled";
 inline constexpr char denoiseInterval[] = "prism:denoise:interval";
@@ -119,6 +121,7 @@ inline constexpr char previewMode[] = "prism:preview:mode";
 inline constexpr char previewMinScale[] = "prism:preview:minScale";
 inline constexpr char previewDenoise[] = "prism:preview:denoise";
 inline constexpr char previewHoldSamples[] = "prism:preview:holdSamples";
+inline constexpr char previewHoldMs[] = "prism:preview:holdMs";
 
 inline constexpr char selectionOutline[] = "prism:selection:outline";
 inline constexpr char selectionOutlineRadius[] = "prism:selection:outlineRadius";
@@ -135,6 +138,8 @@ inline constexpr char renderingColorSpace[] = "renderingColorSpace";
 
 // The Hydra delegate's own task handling (docs/hydra_settings.md).
 inline constexpr char nativeTasks[] = "prism:hydra:nativeTasks";
+inline constexpr char hostThreadPriority[] = "prism:hydra:hostThreadPriority";
+inline constexpr char keepPassScratch[] = "prism:hydra:keepPassScratch";
 
 inline constexpr char resourceRevision[] = "prism:materials:resourceRevision";
 // Set by hosts and read back, never authored: not in the table.
@@ -233,6 +238,8 @@ inline constexpr Entry kTable[] = {
     {4, key::backgroundPreparation, "Background preparation (off, publish, full)", List::full, "off,publish,full"},
     {4, key::gpuPreparationPreview, "CPU preview while the GPU prepares", List::everyday},
     {4, key::gpuPreparationPreviewMaxMiB, "CPU preview scene limit (MiB, 0 unlimited)"},
+    {4, key::cpuWorkerPriority, "CPU render thread priority (normal, below; Windows)", List::full, "normal,below"},
+    {4, key::cpuReservedThreads, "CPU threads a render leaves free"},
 
     {5, key::denoiseEnabled, "Denoise the displayed colour", List::everyday},
     {5, key::denoiseInterval, "Denoise every N passes", List::everyday},
@@ -249,6 +256,7 @@ inline constexpr Entry kTable[] = {
     {6, key::previewMinScale, "Preview minimum scale (0.1 to 1)"},
     {6, key::previewDenoise, "Denoise the direct preview", List::everyday},
     {6, key::previewHoldSamples, "Samples before the render replaces the preview (0 none)"},
+    {6, key::previewHoldMs, "Longest preview hold after the render starts (ms)"},
 
     {7, key::selectionOutline, "Selection outline", List::everyday},
     {7, key::selectionOutlineRadius, "Selection outline radius"},
@@ -264,6 +272,9 @@ inline constexpr Entry kTable[] = {
     {8, key::renderingColorSpace, "Rendering color space (below the settings prim's; empty: lin_rec709)"},
 
     {9, key::nativeTasks, "Prism's own presentation, pick and selection tasks"},
+    {9, key::hostThreadPriority, "Host render thread priority while rendering (auto, above, highest, normal; Windows)",
+     List::full, "auto,above,highest,normal"},
+    {9, key::keepPassScratch, "Keep the render storage between camera moves"},
 };
 
 inline constexpr size_t kTableSize = sizeof(kTable) / sizeof(kTable[0]);

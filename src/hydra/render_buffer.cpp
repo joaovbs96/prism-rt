@@ -12,12 +12,15 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
 #include <tbb/task_arena.h>
+#include <cstdlib>
 #include <cstring>
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <string_view>
 #include <utility>
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -94,6 +97,8 @@ void PrismRenderBuffer::_Deallocate()
     _denoisedPixels.reset(); _denoisedFrame.reset();
     _presentationSource.reset();
     _presentationPixels.reset();
+    _materializedStorage.reset();
+    _materializedApplied.clear();
     _workingPixels.clear();
     _accumulation.clear();
     _sampleCounts.clear();
@@ -187,23 +192,70 @@ std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_TranslatedIds(
     return pixels;
 }
 
+namespace {
+// PRISM_HYDRA_INCREMENTAL_PRESENTATION=0: every Map of new tiles copies the
+// whole image (for comparisons).
+bool IncrementalPresentation()
+{
+    static const bool incremental = [] {
+        const char *value = std::getenv("PRISM_HYDRA_INCREMENTAL_PRESENTATION");
+        return !(value && std::string_view(value) == "0");
+    }();
+    return incremental;
+}
+
+// Copies a float RGBA tile into an image `width` pixels wide.
+void CopyTile(uint8_t *pixels, unsigned width, PrismRenderBuffer::PresentationTile const &tile)
+{
+    const size_t rowBytes = size_t(tile.width) * sizeof(float) * 4;
+    for (unsigned y = 0; y < tile.height; ++y)
+        std::memcpy(pixels + (size_t(tile.y + y) * width + tile.x) * sizeof(float) * 4,
+                    tile.rgba.data() + size_t(y) * tile.width * 4, rowBytes);
+}
+} // namespace
+
 std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_Materialize(
     std::shared_ptr<const PresentationSnapshot> const &snapshot) const
 {
     if (_materializedSnapshot.lock() == snapshot && _materializedPixels) return _materializedPixels;
     auto const &base = snapshot->base;
-    auto pixels = std::make_shared<std::vector<uint8_t>>(*base.pixels);
-    _presentationCopyBytes.fetch_add(pixels->size(), std::memory_order_relaxed);
-    // Tiles are float RGBA (SetPresentationSnapshot accepts Float32Vec4 only).
-    for (auto const &tile : snapshot->tiles) {
-        if (!tile) continue;
-        const size_t rowBytes = size_t(tile->width)*sizeof(float)*4;
-        for (unsigned y=0; y<tile->height; ++y)
-            std::memcpy(pixels->data() +
-                (size_t(tile->y+y)*base.width+tile->x)*sizeof(float)*4,
-                tile->rgba.data()+size_t(y)*tile->width*4, rowBytes);
+    if (!IncrementalPresentation()) {
+        auto pixels = std::make_shared<std::vector<uint8_t>>(*base.pixels);
+        _presentationCopyBytes.fetch_add(pixels->size(), std::memory_order_relaxed);
+        // Tiles are float RGBA (SetPresentationSnapshot accepts Float32Vec4 only).
+        for (auto const &tile : snapshot->tiles)
+            if (tile) CopyTile(pixels->data(), base.width, *tile);
+        _materializedPixels = std::move(pixels);
+        _materializedSnapshot = snapshot;
+        return _materializedPixels;
     }
-    _materializedPixels = std::move(pixels);
+    // One copy of the image, patched with the tiles that are new since the
+    // last Map of the same publication and pass, while no mapper holds it
+    // (hosts unmap within their frame). A held copy stays as it is.
+    _materializedPixels.reset();
+    const size_t tileCount = snapshot->tiles.size();
+    const bool reuse = _materializedStorage && _materializedStorage.use_count() == 1 &&
+                       _materializedStorage->size() == base.pixels->size();
+    bool patch = reuse && _materializedBase.lock() == base.pixels && _materializedPass == snapshot->pass &&
+                 _materializedApplied.size() == tileCount;
+    for (size_t i = 0; patch && i < tileCount; ++i)
+        if (_materializedApplied[i] && !snapshot->tiles[i]) patch = false;
+    if (!patch) {
+        if (reuse) std::memcpy(_materializedStorage->data(), base.pixels->data(), base.pixels->size());
+        else _materializedStorage = std::make_shared<std::vector<uint8_t>>(*base.pixels);
+        _presentationCopyBytes.fetch_add(base.pixels->size(), std::memory_order_relaxed);
+        _materializedApplied.assign(tileCount, false);
+        _materializedBase = base.pixels;
+        _materializedPass = snapshot->pass;
+    }
+    for (size_t i = 0; i < tileCount; ++i) {
+        auto const &tile = snapshot->tiles[i];
+        if (!tile || _materializedApplied[i]) continue;
+        CopyTile(_materializedStorage->data(), base.width, *tile);
+        _materializedApplied[i] = true;
+        _presentationCopyBytes.fetch_add(tile->rgba.size() * sizeof(float), std::memory_order_relaxed);
+    }
+    _materializedPixels = _materializedStorage;
     _materializedSnapshot = snapshot;
     return _materializedPixels;
 }
@@ -945,8 +997,17 @@ void PrismRenderBuffer::BeginFrame(VtValue const &value, bool clearWorking)
     // The denoised display belongs to the accumulation that ends here (a
     // texture streaming restart keeps the frame).
     _denoisedPixels.reset(); _denoisedFrame.reset();
-    std::fill(_accumulation.begin(), _accumulation.end(), 0.0f);
-    std::fill(_sampleCounts.begin(), _sampleCounts.end(), 0);
+    // Cleared in parallel: a full-resolution accumulation takes a single
+    // thread tens of milliseconds, which delay the first pass.
+    tbb::this_task_arena::isolate([&] {
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, _sampleCounts.size(), size_t(1) << 15),
+            [&](tbb::blocked_range<size_t> const &range) {
+                const size_t components = _sampleCounts.empty() ? 0 : _accumulation.size() / _sampleCounts.size();
+                std::fill(_accumulation.begin() + range.begin() * components,
+                          _accumulation.begin() + range.end() * components, 0.0f);
+                std::fill(_sampleCounts.begin() + range.begin(), _sampleCounts.begin() + range.end(), 0u);
+            });
+    });
     // Every supported AOV overwrites every working pixel in the first full
     // pass.  Once a preview/complete frame exists, clearing that hidden image
     // on the UI thread is redundant and expensive at viewport resolutions.

@@ -353,6 +353,9 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
     s.denoiseSettings = options.denoise.value_or(DenoiseSettings{});
     s.gpuPreparationPreview = options.progressive.gpuPreparationPreview;
     s.gpuPreparationPreviewMaxMiB = options.progressive.gpuPreparationPreviewMaxMiB;
+    s.cpuReservedThreads = options.progressive.cpuReservedThreads;
+    s.cpuWorkerPriority = options.progressive.cpuWorkerPriority;
+    s.keepPassScratch = options.progressive.keepPassScratch;
     run.view.rays = setup.rays;
     motion::ResolveRender(run.view.rays, *revision.manager, device->Info(), true, scene.options().timeCodesPerSecond,
                           &detail::SceneAccess::renderMutex(scene));

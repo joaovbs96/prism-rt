@@ -91,6 +91,26 @@ inline const char* CausticPassModeName(CausticPassMode mode)
     return mode == CausticPassMode::On ? "on" : mode == CausticPassMode::Auto ? "auto" : "off";
 }
 
+// The priority of the CPU device's render threads while they trace a pass
+// (prism:device:cpuWorkerPriority). Below: below normal, so other programs
+// keep their cores when they need them, at a cost in render speed on a busy
+// machine. Windows only; elsewhere the threads keep their priority.
+enum class CpuWorkerPriority { Normal, Below };
+
+// "normal" or "below"; false for another name.
+inline bool ParseCpuWorkerPriority(std::string_view text, CpuWorkerPriority* out)
+{
+    if (text == "normal") *out = CpuWorkerPriority::Normal;
+    else if (text == "below") *out = CpuWorkerPriority::Below;
+    else return false;
+    return true;
+}
+
+inline const char* CpuWorkerPriorityName(CpuWorkerPriority priority)
+{
+    return priority == CpuWorkerPriority::Below ? "below" : "normal";
+}
+
 // Probabilistic next-event estimation: from fromDepth on, lights are sampled
 // with probability clamp(path weight, probabilityMin, 1), which saves NEE
 // work on dim deep paths at a noise cost. A probabilityMin of 0 (the default)
