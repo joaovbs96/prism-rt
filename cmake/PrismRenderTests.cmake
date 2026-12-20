@@ -628,6 +628,25 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         set_tests_properties(prism_parity_gltf_double_sided_emission_${_side}_check PROPERTIES
             FIXTURES_REQUIRED prism_parity_gltf_double_sided_emission)
     endforeach()
+    # The same quads on each GPU device (CLI) against the CPU (Hydra): the
+    # back-surface variant reaches the GPU's material programs.
+    set(_prism_back_emission_gpu_devices "")
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_back_emission_gpu_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_back_emission_gpu_devices metal)
+    endif()
+    foreach(_device IN LISTS _prism_back_emission_gpu_devices)
+        prism_add_parity_fixture(NAME gltf_double_sided_emission_${_device}
+            SCENE tests/hydra/fixtures/gltf_double_sided_emission.usda
+            WIDTH 96 HEIGHT 48 SPP 16 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+        add_test(NAME prism_parity_gltf_double_sided_emission_${_device}_check
+            COMMAND prism_gltf_material_test --check-back-emission
+                "${prism_parity_gltf_double_sided_emission_${_device}_dir}/cli/image.exr")
+        set_tests_properties(prism_parity_gltf_double_sided_emission_${_device}_check PROPERTIES
+            FIXTURES_REQUIRED prism_parity_gltf_double_sided_emission_${_device})
+    endforeach()
     # Dispersion in both loaders: the gltf_pbr and open_pbr_surface wedges part
     # the edge behind them into colour; the gltf_pbr wedge of dispersion 0 (the
     # dispersive one's network with another value) does not.
