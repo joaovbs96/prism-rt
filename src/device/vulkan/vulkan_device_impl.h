@@ -20,6 +20,7 @@
 #include "device/gpu/gpu_motion.h"
 #include "device/gpu/instance_split.h"
 #include "device/gpu/kernel_features.h"
+#include "device/gpu/resource_limits.h"
 #include "device/gpu/texture_budget.h"
 #include "device/gpu/texture_streaming.h"
 #include "core/progress.h"
@@ -53,7 +54,15 @@ namespace prism::device {
 using prism::device::gpu::GpuSceneData;
 
 using Clock = std::chrono::steady_clock;
-constexpr uint32_t kMaxImages = 4096;
+// Descriptor bindings after the slots: the samplers, the cost profile
+// (kCostProfileSlot, 34) and the image array, which has a variable
+// descriptor count and so must be the set's highest binding
+// (shaders/gpu/vulkan/resources.hlsl declares the same numbers).
+constexpr uint32_t kSamplerBinding = kSlotImageBase;
+constexpr uint32_t kImageBinding = kSlotImageBase + 3;
+// Device memory allocations kept for users of the device the device does not
+// count (vk_oidn's own, the driver's).
+constexpr uint32_t kReservedAllocations = 256;
 
 // How an image's texels are stored on the GPU.
 enum class Storage { Unorm8, Unorm16, Float16, Float32 };
@@ -286,6 +295,33 @@ struct VulkanDevice::Impl {
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+    // The image array: declared with `imageCapacity` descriptors (the
+    // device's limits, gpu::ImageCapacity), each set allocated with the
+    // scene's count (variable descriptor count) from a pool of
+    // `poolImages`, made again larger when a scene needs more
+    // (writeDescriptors). With update-after-bind the larger limits apply.
+    uint32_t imageCapacity = 0;
+    uint32_t imageLimit = 0; // imageCapacity, or a lower PRISM_VULKAN_MAX_IMAGES
+    bool imagesUpdateAfterBind = false;
+    uint32_t poolImages = 0;
+    bool createDescriptorPool(uint32_t images);
+    // Fails, with the counts, when the scene has more images than the image
+    // array holds; `complete`: the MDL materials' images are in.
+    bool checkImageLimit(bool complete, std::string* error) const;
+    // Device memory allocations (maxMemoryAllocationCount): every
+    // vkAllocateMemory and vkFreeMemory of the device goes through these,
+    // which refuse an allocation over the limit (allocations.limitError()).
+    gpu::AllocationCount allocations;
+    VkResult allocateMemory(VkMemoryAllocateInfo const& info, VkDeviceMemory* memory);
+    void freeMemory(VkDeviceMemory memory);
+    // Fails, with the counts, when the scene alone needs more allocations
+    // than the device allows (before anything of it is uploaded).
+    bool checkSceneAllocations(GpuSceneData const& d, std::string* error) const;
+    // Frees what the device holds for a scene it failed to prepare (its
+    // host copy, scene buffers, images and acceleration structures), so the
+    // CPU device that renders it instead does not run beside a second copy;
+    // pipelines and render buffers stay.
+    void releaseScene();
     VkPipeline pipeline = VK_NULL_HANDLE;
     std::unordered_map<std::string, VkPipeline> pipelines;
     // Identifies this driver's pipeline-cache data (see PipelineCacheTag).
@@ -539,6 +575,9 @@ struct VulkanDevice::Impl {
     // `kernel`: a render kernel run (waitFence).
     bool submit(VkCommandBuffer commands, std::string* error, bool kernel = false);
     bool ensureScene(SceneManager& scene, std::string* error);
+    // ensureScene's preparation; exceptions from it (out of host memory
+    // included) are failures of ensureScene.
+    bool prepareScene(SceneManager& scene, std::string* error);
     // Generates the scene's MDL shader code and uploads its data; `compile`
     // tells whether its pipeline still has to be built (compilePipeline).
     bool prepareMaterials(std::shared_ptr<const gpu::MdlShaderCode>* code, bool* compile, std::string* error);

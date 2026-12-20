@@ -130,6 +130,8 @@ static std::string FallbackSummary(std::string const& error)
     if (error.find("too large for the driver") != std::string::npos) return "shader too large for the driver";
     if (error.find("too large") != std::string::npos || gpu::HlslTooLarge(error)) return "kernel too large";
     if (error.starts_with("DXC failed") || error.starts_with("cannot run")) return "kernel compile failed";
+    if (error.starts_with("too many images")) return "too many textures for the GPU";
+    if (error.starts_with("too many GPU memory allocations")) return "too many GPU memory allocations";
     std::string first = error.substr(0, error.find_first_of("\r\n"));
     if (first.size() > 60) first = first.substr(0, 57) + "...";
     return first.empty() ? "scene not supported" : first;
@@ -271,7 +273,7 @@ VulkanDevice::Impl::~Impl()
     for (auto& [key, cached] : imageCache) {
         vkDestroyImageView(device, cached.image.view, nullptr);
         vkDestroyImage(device, cached.image.image, nullptr);
-        vkFreeMemory(device, cached.image.memory, nullptr);
+        freeMemory(cached.image.memory);
     }
     imageCache.clear();
     for (auto& buffer : buffers) destroyBuffer(buffer);
@@ -511,12 +513,22 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     acceleration.accelerationStructure = VK_TRUE;
     acceleration.pNext = &rayQuery;
+    // The image array is updated after bind where the device allows it: its
+    // larger descriptor limits then apply (scenes with many UDIM tiles).
+    {
+        VkPhysicalDeviceVulkan12Features supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        query.pNext = &supported;
+        vkGetPhysicalDeviceFeatures2(physical, &query);
+        imagesUpdateAfterBind = supported.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE;
+    }
     VkPhysicalDeviceVulkan12Features vulkan12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     vulkan12.bufferDeviceAddress = VK_TRUE;
     vulkan12.descriptorIndexing = VK_TRUE;
     vulkan12.runtimeDescriptorArray = VK_TRUE;
     vulkan12.descriptorBindingPartiallyBound = VK_TRUE;
     vulkan12.descriptorBindingVariableDescriptorCount = VK_TRUE;
+    vulkan12.descriptorBindingSampledImageUpdateAfterBind = imagesUpdateAfterBind ? VK_TRUE : VK_FALSE;
     vulkan12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
     vulkan12.pNext = &acceleration;
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
@@ -589,11 +601,37 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     deviceProperties = properties2.properties;
     {
         VkPhysicalDeviceMaintenance3Properties maintenance3{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
+        VkPhysicalDeviceDescriptorIndexingProperties indexing{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES};
         VkPhysicalDeviceProperties2 limits2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
         limits2.pNext = &maintenance3;
+        maintenance3.pNext = &indexing;
         vkGetPhysicalDeviceProperties2(physical, &limits2);
         maxBufferBytes = std::min<uint64_t>(deviceProperties.limits.maxStorageBufferRange,
                                             maintenance3.maxMemoryAllocationSize);
+        // The image array's capacity: the device's sampled image limits, less
+        // the set's other descriptors (the slots, the samplers, the cost profile).
+        VkPhysicalDeviceLimits const& limits = deviceProperties.limits;
+        gpu::ImageLimits imageLimits;
+        imageLimits.updateAfterBind = imagesUpdateAfterBind;
+        imageLimits.perStageSampledImages = imagesUpdateAfterBind
+            ? indexing.maxPerStageDescriptorUpdateAfterBindSampledImages : limits.maxPerStageDescriptorSampledImages;
+        imageLimits.perSetSampledImages = imagesUpdateAfterBind
+            ? indexing.maxDescriptorSetUpdateAfterBindSampledImages : limits.maxDescriptorSetSampledImages;
+        imageLimits.perStageResources = imagesUpdateAfterBind
+            ? indexing.maxPerStageUpdateAfterBindResources : limits.maxPerStageResources;
+        imageLimits.otherResources = kSlotCount + kSamplerCount + 1u;
+        imageCapacity = std::max(1u, gpu::ImageCapacity(imageLimits));
+        imageLimit = gpu::EffectiveImageLimit(imageCapacity);
+        // Allocations: the driver's limit, less those kept for vk_oidn and the
+        // driver (none under the test hook, which sets the limit itself).
+        allocations.setLimit(gpu::AllocationCount::EffectiveLimit(limits.maxMemoryAllocationCount),
+                             gpu::AllocationCount::Hooked() ? 0u : kReservedAllocations);
+        if (gpu::GpuVerbose())
+            std::cerr << std::format("PrismRT Vulkan: up to {} images per scene{}; {} device memory allocations "
+                                     "({} kept for other users)\n",
+                                     imageLimit, imagesUpdateAfterBind ? " (update after bind)" : "",
+                                     allocations.limit(), allocations.limit() - allocations.usable());
     }
 
     createAccelerationStructure = reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(
@@ -662,28 +700,30 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
         bindings.push_back(binding);
     }
     VkDescriptorSetLayoutBinding samplerBinding{};
-    samplerBinding.binding = kSlotImageBase + 1;
+    samplerBinding.binding = kSamplerBinding;
     samplerBinding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
     samplerBinding.descriptorCount = kSamplerCount;
     samplerBinding.stageFlags = stages;
     samplerBinding.pImmutableSamplers = samplers;
     bindings.push_back(samplerBinding);
     VkDescriptorSetLayoutBinding imageBinding{};
-    imageBinding.binding = kSlotImageBase;
+    imageBinding.binding = kImageBinding;
     imageBinding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    imageBinding.descriptorCount = kMaxImages;
+    imageBinding.descriptorCount = imageCapacity;
     imageBinding.stageFlags = stages;
     bindings.push_back(imageBinding);
-    // The image array is partially bound: only the scene's images are written.
-    // (A variable count would have to be on the highest binding, the samplers'.)
+    // The image array, the highest binding, has a variable count: each set
+    // holds the scene's images, and only those are written.
     std::vector<VkDescriptorBindingFlags> flags(bindings.size(), 0);
-    flags.back() = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
+    flags.back() = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT |
+        (imagesUpdateAfterBind ? VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT : 0u);
     VkDescriptorSetLayoutBindingFlagsCreateInfo flagInfo{
         VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
     flagInfo.bindingCount = uint32_t(flags.size());
     flagInfo.pBindingFlags = flags.data();
     VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     layoutInfo.pNext = &flagInfo;
+    if (imagesUpdateAfterBind) layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
     layoutInfo.bindingCount = uint32_t(bindings.size());
     layoutInfo.pBindings = bindings.data();
     if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &setLayout) != VK_SUCCESS)
@@ -692,18 +732,7 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     pipelineLayoutInfo.setLayoutCount = 1;
     pipelineLayoutInfo.pSetLayouts = &setLayout;
     vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipelineLayout);
-    const VkDescriptorPoolSize sizes[] = {
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSlotCount + 1u + (costProfile ? 1u : 0u)},
-        {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
-        {VK_DESCRIPTOR_TYPE_SAMPLER, kSamplerCount},
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kMaxImages},
-    };
-    VkDescriptorPoolCreateInfo poolCreate{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    poolCreate.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    poolCreate.maxSets = 1;
-    poolCreate.poolSizeCount = uint32_t(std::size(sizes));
-    poolCreate.pPoolSizes = sizes;
-    vkCreateDescriptorPool(device, &poolCreate, nullptr, &descriptorPool);
+    if (!createDescriptorPool(std::min(imageCapacity, 4096u))) return fail("cannot create the descriptor pool");
     if (rayTracing.pipeline) {
         prism::load_profile::Scope profile("vulkan.create.callables");
         callableShaders = std::make_unique<vulkan::MaterialCallShaders>(device, deviceProperties, rayTracing,
@@ -778,15 +807,72 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     return true;
 }
 
+bool VulkanDevice::Impl::createDescriptorPool(uint32_t images)
+{
+    if (descriptorPool) vkDestroyDescriptorPool(device, descriptorPool, nullptr);
+    descriptorPool = VK_NULL_HANDLE;
+    descriptorSet = VK_NULL_HANDLE;
+    poolImages = 0;
+    images = std::max(1u, images);
+    const VkDescriptorPoolSize sizes[] = {
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSlotCount + 1u + (costProfile ? 1u : 0u)},
+        {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, kSamplerCount},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, images},
+    };
+    VkDescriptorPoolCreateInfo poolCreate{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    poolCreate.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT |
+        (imagesUpdateAfterBind ? VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT : 0u);
+    poolCreate.maxSets = 1;
+    poolCreate.poolSizeCount = uint32_t(std::size(sizes));
+    poolCreate.pPoolSizes = sizes;
+    if (vkCreateDescriptorPool(device, &poolCreate, nullptr, &descriptorPool) != VK_SUCCESS) {
+        descriptorPool = VK_NULL_HANDLE;
+        return false;
+    }
+    poolImages = images;
+    return true;
+}
+
+bool VulkanDevice::Impl::checkImageLimit(bool complete, std::string* error) const
+{
+    const size_t images = data ? data->images.size() : 0;
+    const std::string tooMany = gpu::ImageLimitError(images, imageLimit, imageCapacity, !complete);
+    if (tooMany.empty()) return true;
+    if (error) *error = tooMany;
+    return false;
+}
+
 bool VulkanDevice::Impl::writeDescriptors(std::string* error)
 {
     if (descriptorSet) vkFreeDescriptorSets(device, descriptorPool, 1, &descriptorSet);
     descriptorSet = VK_NULL_HANDLE;
+    // The set holds the scene's images (at least one descriptor); a pool too
+    // small for them is made again, with room to grow.
+    const uint32_t images = std::max<uint32_t>(1u, uint32_t(imageViews.size()));
+    if (images > imageCapacity) {
+        if (error) *error = gpu::ImageLimitError(images, imageCapacity, imageCapacity, false);
+        return false;
+    }
+    if (images > poolImages || !descriptorPool) {
+        uint32_t size = std::max(poolImages, 4096u);
+        while (size < images) size = size > imageCapacity / 2 ? imageCapacity : size * 2;
+        if (!createDescriptorPool(std::min(size, imageCapacity))) {
+            if (error) *error = "cannot create the descriptor pool";
+            return false;
+        }
+    }
+    VkDescriptorSetVariableDescriptorCountAllocateInfo variable{
+        VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO};
+    variable.descriptorSetCount = 1;
+    variable.pDescriptorCounts = &images;
     VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    allocate.pNext = &variable;
     allocate.descriptorPool = descriptorPool;
     allocate.descriptorSetCount = 1;
     allocate.pSetLayouts = &setLayout;
     if (vkAllocateDescriptorSets(device, &allocate, &descriptorSet) != VK_SUCCESS) {
+        descriptorSet = VK_NULL_HANDLE;
         if (error) *error = "cannot allocate the descriptor set";
         return false;
     }
@@ -820,7 +906,7 @@ bool VulkanDevice::Impl::writeDescriptors(std::string* error)
     if (!imageInfos.empty()) {
         VkWriteDescriptorSet images{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         images.dstSet = descriptorSet;
-        images.dstBinding = kSlotImageBase;
+        images.dstBinding = kImageBinding;
         images.descriptorCount = uint32_t(imageInfos.size());
         images.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         images.pImageInfo = imageInfos.data();
@@ -831,6 +917,82 @@ bool VulkanDevice::Impl::writeDescriptors(std::string* error)
     // record nothing), sized by beginCostProfile.
     if (costProfile) return bindCostBuffer(std::max<VkDeviceSize>(costBuffer.size, 16), error);
     return true;
+}
+
+bool VulkanDevice::Impl::checkSceneAllocations(GpuSceneData const& d, std::string* error) const
+{
+    gpu::SceneAllocations need;
+    need.images = d.images.size();
+    need.structures = d.prototypes.size() + 1;
+    need.buffers = kSlotCount;
+    const std::string tooMany = gpu::SceneAllocationError(need, allocations.usable(), allocations.limit());
+    if (tooMany.empty()) return true;
+    if (error) *error = tooMany;
+    return false;
+}
+
+void VulkanDevice::Impl::releaseScene()
+{
+    // A hung submission may still use them: they stay (the device runs nothing again).
+    if (hung.load()) return;
+    {
+        std::lock_guard lock(queueMutex);
+        vkDeviceWaitIdle(device);
+    }
+    {
+        std::lock_guard lock(streaming.mutex);
+        streaming.active = false;
+        streaming.sources.clear();
+        for (auto& ready : streaming.ready) destroyImage(ready.image);
+        streaming.ready.clear();
+    }
+    releaseMotion();
+    const size_t triangles = data ? data->triangleCount() : 0;
+    const size_t structures = bottomLevel.size() + partLevel.size() + (topLevel.handle ? 1 : 0);
+    for (auto& structure : bottomLevel) destroyStructure(structure);
+    for (auto& structure : partLevel) destroyStructure(structure);
+    destroyStructure(topLevel);
+    bottomLevel.clear();
+    bottomKeys.clear();
+    bottomRefits.clear();
+    structureOfPrototype.clear();
+    partLevel.clear();
+    builtParts.clear();
+    geometryCurrent = false;
+    VkDeviceSize imageBytes = 0, bufferBytes = 0;
+    const size_t images = imageCache.size();
+    for (auto& [key, cached] : imageCache) {
+        imageBytes += cached.image.bytes;
+        destroyImage(cached.image);
+    }
+    imageCache.clear();
+    std::vector<VkImageView>().swap(imageViews);
+    reportedReducedImages = 0;
+    {
+        std::lock_guard lock(earlyMutex);
+        residentPaths.clear();
+    }
+    // The scene's slots; the render buffers (frame, pixel list, RNG, output,
+    // accumulation, texture feedback) stay for the next scene.
+    for (int slot = 0; slot < int(kSlotCount); ++slot) {
+        if (slot == kSlotAccel || slot == kSlotFrame || slot == kSlotPixels || slot == kSlotRng ||
+            slot == kSlotOutput || slot == kSlotAccumulation || slot == kSlotTextureFeedback)
+            continue;
+        bufferBytes += buffers[slot].buffer ? buffers[slot].size : 0;
+        destroyBuffer(buffers[slot]);
+    }
+    for (auto& pending : pendingUploads) destroyBuffer(pending.staging);
+    pendingUploads.clear();
+    // The set names the freed resources: a new one is written for the next scene.
+    if (descriptorSet) vkFreeDescriptorSets(device, descriptorPool, 1, &descriptorSet);
+    descriptorSet = VK_NULL_HANDLE;
+    data.reset();
+    if (gpu::GpuVerbose())
+        std::cerr << std::format("PrismRT Vulkan: released the GPU scene ({} triangles, {:.0f} MiB of buffers, "
+                                 "{} images ({:.0f} MiB), {} acceleration structures); {} device memory allocations "
+                                 "remain\n",
+                                 triangles, double(bufferBytes) / 1048576.0, images, double(imageBytes) / 1048576.0,
+                                 structures, allocations.live());
 }
 
 bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
@@ -848,6 +1010,43 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
         return false;
     }
     failedScene = nullptr;
+    (void)allocations.takeRefused();
+    std::string reason;
+    bool prepared = false;
+    try {
+        prepared = prepareScene(scene, &reason);
+    } catch (std::bad_alloc const&) {
+        reason = "out of host memory while preparing the scene for the GPU";
+    } catch (std::exception const& e) {
+        reason = std::string("preparing the scene for the GPU failed: ") + e.what();
+    } catch (...) {
+        reason = "preparing the scene for the GPU failed with an unknown exception";
+    }
+    if (prepared) return true;
+    // An allocation the device's limit refused fails as that, whatever step
+    // it was part of.
+    if (allocations.takeRefused() && reason.find("allocations") == std::string::npos)
+        reason = allocations.limitError() + (reason.empty() ? std::string() : " (" + reason + ")");
+    pipeline = VK_NULL_HANDLE;
+    boundScene = nullptr;
+    failedScene = &scene;
+    failedError = reason.empty() ? std::string("the scene could not be prepared") : reason;
+    if (error) *error = failedError;
+    // The CPU device renders the scene instead: what this device holds for
+    // it goes first, so the two never hold a copy of the scene at once. A
+    // cancelled preparation leaves it to the device's destruction.
+    if (!cancelled.load()) {
+        try {
+            releaseScene();
+        } catch (...) {
+            data.reset();
+        }
+    }
+    return false;
+}
+
+bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
+{
     // Streaming stops while the scene's images change (and resumes for a
     // scene that streams).
     pauseStreaming();
@@ -894,12 +1093,9 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     // generated code, and the uploads do not touch the pipeline.
     std::string compileError;
     std::future<bool> compiled;
+    // ensureScene records the failure and releases the scene.
     auto fail = [&] {
         if (compiled.valid()) compiled.wait();
-        pipeline = VK_NULL_HANDLE;
-        boundScene = nullptr;
-        failedScene = &scene;
-        failedError = error && !error->empty() ? *error : std::string("the scene could not be prepared");
         return false;
     };
     std::shared_ptr<const gpu::MdlShaderCode> code;
@@ -911,7 +1107,13 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
         if (error) *error = "preparation cancelled";
         return true;
     };
+    // A scene over the device's limits fails before MDL code generation, the
+    // kernel compile and any upload: its own images (textures, domes) and
+    // the allocations they and its structures need, then again with the
+    // images MDL code generation adds.
+    if (!checkImageLimit(false, error) || !checkSceneAllocations(*data, error)) return fail();
     if (!prepareMaterials(&code, &compile, error)) return fail();
+    if (!checkImageLimit(true, error) || !checkSceneAllocations(*data, error)) return fail();
     if (stop()) return fail();
     auto const piped = Clock::now();
     beginPhase("vulkan.prepare.buffers");

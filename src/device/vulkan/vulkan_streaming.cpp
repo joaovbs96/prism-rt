@@ -147,9 +147,9 @@ bool VulkanDevice::Impl::createStreamedImages(std::vector<StreamJob> const& jobs
             VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
             allocation.allocationSize = requirements.size;
             allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            if (allocation.memoryTypeIndex == ~0u ||
-                vkAllocateMemory(device, &allocation, nullptr, &image.memory) != VK_SUCCESS) {
-                errors.push_back("out of memory for streamed images");
+            if (allocation.memoryTypeIndex == ~0u || allocateMemory(allocation, &image.memory) != VK_SUCCESS) {
+                errors.push_back(allocations.takeRefused() ? allocations.limitError()
+                                                           : std::string("out of memory for streamed images"));
                 ok = false;
                 break;
             }
@@ -392,7 +392,7 @@ void VulkanDevice::Impl::applyStreaming(bool newAccumulation)
         VkWriteDescriptorSet& write = writes[r];
         write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = descriptorSet;
-        write.dstBinding = kSlotImageBase;
+        write.dstBinding = kImageBinding;
         write.dstArrayElement = uint32_t(source.image);
         write.descriptorCount = 1;
         write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;

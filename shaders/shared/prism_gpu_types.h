@@ -197,12 +197,12 @@ static const uint kSlotPrimvarValues = 29;     // float, named primvars per vert
 static const uint kSlotPrimvarDirectory = 30;  // uint4 per named primvar of a prototype
 static const uint kSlotTextureFeedback = 31;   // uint per image and level (16): weighted requests
 static const uint kSlotCount = 32;
-// Images follow the fixed slots: in the Metal shader converter's heap; as one
-// array binding on Vulkan; on SPIRV-Cross (Metal) the samplers at
-// kSlotImageBase and the images after them.
+// Images follow the fixed slots: in the Metal shader converter's heap; on
+// SPIRV-Cross (Metal) the samplers at kSlotImageBase and the images after
+// them. Vulkan: the samplers at kSlotImageBase, the cost profile at 34
+// (cost_profile.h) and the image array at 35, the highest binding (its
+// count varies with the scene).
 static const uint kSlotImageBase = 32;
-// Vulkan bindings after the image and sampler arrays (33): the cost profile
-// (34, cost_profile.h).
 
 // Sampler slots: anisotropic, mipmapped; index = wrapS * 3 + wrapT with
 // wrap 0: clamp, 1: repeat, 2: mirrored repeat.

@@ -450,7 +450,11 @@ bool VulkanDevice::Impl::recordImage(VkCommandBuffer commands, PreparedImage con
     VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     allocation.allocationSize = requirements.size;
     allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (vkAllocateMemory(device, &allocation, nullptr, &image->memory) != VK_SUCCESS) return false;
+    if (allocateMemory(allocation, &image->memory) != VK_SUCCESS) {
+        vkDestroyImage(device, image->image, nullptr);
+        image->image = VK_NULL_HANDLE;
+        return false;
+    }
     vkBindImageMemory(device, image->image, image->memory, 0);
     image->bytes = requirements.size;
     const uint32_t levels = prepared.levels;
@@ -509,7 +513,7 @@ void VulkanDevice::Impl::destroyImage(Image& image)
 {
     if (image.view) vkDestroyImageView(device, image.view, nullptr);
     if (image.image) vkDestroyImage(device, image.image, nullptr);
-    if (image.memory) vkFreeMemory(device, image.memory, nullptr);
+    freeMemory(image.memory);
     image = {};
 }
 
@@ -517,10 +521,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
 {
     GpuSceneData const& d = *data;
     imageViews.assign(d.images.size(), VK_NULL_HANDLE);
-    if (d.images.size() > kMaxImages) {
-        if (error) *error = "too many images for the Vulkan device";
-        return false;
-    }
+    if (!checkImageLimit(true, error)) return false;
     std::vector<GpuImage> info(d.images.size());
     auto const& service = textures;
     // Images beyond the memory budget are uploaded at lower resolutions.
@@ -694,7 +695,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
         if (found != imageCache.end()) {
             vkDestroyImageView(device, found->second.image.view, nullptr);
             vkDestroyImage(device, found->second.image.image, nullptr);
-            vkFreeMemory(device, found->second.image.memory, nullptr);
+            freeMemory(found->second.image.memory);
             imageCache.erase(found);
         }
         if (shift[i] == 0 && copies[i].valid && !isEnvironment[i]) {
@@ -952,7 +953,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
         if (!it->second.resource.expired()) { ++it; continue; }
         vkDestroyImageView(device, it->second.image.view, nullptr);
         vkDestroyImage(device, it->second.image.image, nullptr);
-        vkFreeMemory(device, it->second.image.memory, nullptr);
+        freeMemory(it->second.image.memory);
         it = imageCache.erase(it);
     }
     VkDeviceSize bytes = 0;

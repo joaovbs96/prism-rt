@@ -426,6 +426,10 @@ add_executable(prism_gpu_acceleration_budget_test tests/unit/devices/gpu_acceler
 target_link_libraries(prism_gpu_acceleration_budget_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_acceleration_budget_test COMMAND prism_gpu_acceleration_budget_test)
 
+add_executable(prism_gpu_resource_limits_test tests/unit/devices/gpu_resource_limits.cpp)
+target_link_libraries(prism_gpu_resource_limits_test PRIVATE PrismRT::core)
+add_test(NAME prism_gpu_resource_limits_test COMMAND prism_gpu_resource_limits_test)
+
 add_executable(prism_texture_writer_test tests/unit/textures/texture_writer.cpp)
 target_link_libraries(prism_texture_writer_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_writer_test COMMAND prism_texture_writer_test)
