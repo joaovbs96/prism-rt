@@ -1,9 +1,6 @@
-// Mip chains of the GPU texture copies keep the mean of the image. Each level
-// of an integer format is filtered from the unrounded level above it, and exact
-// ties round to even; filtering from rounded levels, or rounding ties up, lifts
-// the mean of the coarse levels. Every level of every component is the CPU's
-// prepared level (texture_writer::BuildMipChain) rounded to the component,
-// also for odd and non-square sizes, so both devices filter the same levels.
+// GPU mip chains keep the image's mean: integer levels are filtered from the
+// unrounded level above and rounded with a dither, within a step of the CPU's
+// prepared levels (texture_writer::BuildMipChain), also for odd sizes.
 
 #include "texture/gpu_file.h"
 #include "texture/texture_writer.h"
@@ -83,12 +80,12 @@ void run(uint32_t size, uint32_t channels)
         previous.swap(current);
         width = half;
     }
-    check(worstTexel <= 0.5 + 1e-3, name + ": a texel is " + std::to_string(worstTexel) + " from the float chain");
+    check(worstTexel <= 1.0 + 1e-3, name + ": a texel is " + std::to_string(worstTexel) + " from the float chain");
     std::cout << name << ": largest mean drift " << worstMean << ", largest texel error " << worstTexel << '\n';
 }
 
 // The GPU copy's levels against the CPU's float levels of the same level 0:
-// at most half a step of the component apart (Float32: equal).
+// at most a step of the component apart (the dither; Float32: equal).
 void againstCpu(uint32_t width, uint32_t height, uint32_t channels, prism::gpu_texture::Component component)
 {
     using prism::gpu_texture::Component;
@@ -166,16 +163,60 @@ void againstCpu(uint32_t width, uint32_t height, uint32_t channels, prism::gpu_t
     // near 65535 is 1/256: a few operations from each side leave 16-bit
     // texels within 1/64 of a step beyond the rounding itself.
     const double limit = component == Component::Float32   ? 0.0
-                         : component == Component::Unorm16 ? 0.5 + 1.0 / 64.0
-                                                           : 0.5 + 1e-3;
+                         : component == Component::Unorm16 ? 1.0 + 1.0 / 64.0
+                                                           : 1.0 + 1e-3;
     check(worst <= limit, name + ": a texel is " + std::to_string(worst) + " steps from the CPU's level");
     std::cout << name << ": largest difference from the CPU's levels " << worst << " steps\n";
+}
+
+// One-texel 0/255 stripes or a checker: every texel of every level is 127.5.
+// Rounding them all alike moves the mean half a step (+0.2%); the dither
+// keeps each level's mean at 127.5 down to 4 x 4.
+void uniformFraction(bool checker, prism::gpu_texture::Component component)
+{
+    using prism::gpu_texture::Component;
+    const uint32_t size = 256, channels = 3;
+    const bool wide = component == Component::Unorm16;
+    const double top = wide ? 65535.0 : 255.0;
+    const std::string name = std::string(checker ? "checker" : "stripes") + (wide ? " u16" : " u8");
+    std::vector<uint8_t> level0(size_t(size) * size * channels * (wide ? 2 : 1));
+    for (uint32_t y = 0; y < size; ++y)
+        for (uint32_t x = 0; x < size; ++x)
+            for (uint32_t c = 0; c < channels; ++c) {
+                const bool on = checker ? ((x + y) & 1) != 0 : (x & 1) != 0;
+                const size_t i = (size_t(y) * size + x) * channels + c;
+                if (wide) {
+                    const uint16_t v = on ? 65535 : 0;
+                    std::memcpy(&level0[2 * i], &v, 2);
+                } else {
+                    level0[i] = on ? 255 : 0;
+                }
+            }
+    const auto payload = prism::gpu_texture::BuildMipChain(level0.data(), size, size, channels, component);
+    const auto header = prism::gpu_texture::MakeHeader(size, size, channels, component, 0, 0.0f, 0);
+    for (uint32_t l = 1; l < header.levelCount && header.levels[l].width >= 4; ++l) {
+        const size_t count = size_t(header.levels[l].width) * header.levels[l].height * channels;
+        uint8_t const *stored = payload.data() + header.levels[l].offset;
+        double mean = 0;
+        for (size_t i = 0; i < count; ++i) {
+            uint16_t v = stored[i];
+            if (wide) std::memcpy(&v, stored + 2 * i, 2);
+            mean += v;
+        }
+        mean /= double(count);
+        check(std::abs(mean - top * 0.5) <= 1e-9, name + ": level " + std::to_string(l) + " mean " +
+              std::to_string(mean) + " against " + std::to_string(top * 0.5));
+    }
 }
 
 } // namespace
 
 int main()
 {
+    for (bool checker : {false, true}) {
+        uniformFraction(checker, prism::gpu_texture::Component::Unorm8);
+        uniformFraction(checker, prism::gpu_texture::Component::Unorm16);
+    }
     run(512, 1);
     run(512, 4);
     using prism::gpu_texture::Component;

@@ -66,24 +66,27 @@ inline float Decode(Component c, uint8_t const *texel)
     }
 }
 
-// Nearest integer, exact ties to the even one. A 2 x 2 box over integers lands
-// on a tie in a quarter of the texels; rounding those up would lift the mean of
-// every level by an eighth of a step.
-inline float RoundHalfEven(float v)
+// Ordered (4 x 4 Bayer) dither of the rounding threshold: a uniform fraction
+// (127.5 from 0/255 stripes) keeps its mean within 1/32 of a step. Integers
+// stay exact; one threshold for all channels keeps greys grey.
+inline float DitherThreshold(uint32_t x, uint32_t y)
 {
-    const float r = std::floor(v);
-    const float d = v - r;
-    if (d > 0.5f) return r + 1.0f;
-    if (d < 0.5f) return r;
-    return std::fmod(r, 2.0f) == 0.0f ? r : r + 1.0f;
+    static constexpr uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+    return (float(bayer[y & 3][x & 3]) + 0.5f) * (1.0f / 16.0f);
 }
 
-inline void Encode(Component c, float v, uint8_t *texel)
+inline float RoundDithered(float v, float threshold)
+{
+    const float r = std::floor(v);
+    return v - r > threshold ? r + 1.0f : r;
+}
+
+inline void Encode(Component c, float v, float threshold, uint8_t *texel)
 {
     switch (c) {
-    case Component::Unorm8: *texel = uint8_t(RoundHalfEven(std::clamp(v, 0.0f, 255.0f))); break;
+    case Component::Unorm8: *texel = uint8_t(RoundDithered(std::clamp(v, 0.0f, 255.0f), threshold)); break;
     case Component::Unorm16: {
-        const uint16_t u = uint16_t(RoundHalfEven(std::clamp(v, 0.0f, 65535.0f)));
+        const uint16_t u = uint16_t(RoundDithered(std::clamp(v, 0.0f, 65535.0f), threshold));
         std::memcpy(texel, &u, 2);
         break;
     }
@@ -139,6 +142,7 @@ std::vector<uint8_t> BuildMipChain(void const *level0, uint32_t width, uint32_t 
                     Tap const &ry = ty[y];
                     for (uint32_t x = 0; x < dst.width; ++x) {
                         Tap const &rx = tx[x];
+                        const float threshold = DitherThreshold(x, y);
                         for (uint32_t c = 0; c < channels; ++c) {
                             const float top = fetch(ry.i0, rx.i0, c) * (1.0f - rx.w) + fetch(ry.i0, rx.i1, c) * rx.w;
                             const float bottom = fetch(ry.i1, rx.i0, c) * (1.0f - rx.w) +
@@ -146,7 +150,7 @@ std::vector<uint8_t> BuildMipChain(void const *level0, uint32_t width, uint32_t 
                             const float value = top * (1.0f - ry.w) + bottom * ry.w;
                             const size_t texel = size_t(y) * dst.width + x;
                             if (keep) current[texel * channels + c] = value;
-                            Encode(component, value, out + texel * texelBytes + c * componentBytes);
+                            Encode(component, value, threshold, out + texel * texelBytes + c * componentBytes);
                         }
                     }
                 }

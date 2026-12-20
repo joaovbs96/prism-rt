@@ -32,7 +32,7 @@ namespace prism::gpu_texture {
 namespace {
 
 constexpr char kMagic[8] = {'P', 'R', 'I', 'S', 'M', 'G', 'T', '1'};
-constexpr uint32_t kVersion = 5;
+constexpr uint32_t kVersion = 6;
 constexpr size_t kDigestBlock = size_t(1) << 20;
 
 constexpr uint64_t P1 = 0x9E3779B185EBCA87ull, P2 = 0xC2B2AE3D27D4EB4Full, P3 = 0x165667B19E3779F9ull;

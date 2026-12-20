@@ -13,7 +13,7 @@
 // stored precision), so a device can read any range of levels without the
 // others (texture streaming).
 //
-// File (version 5, little endian): a 1 KiB header, a frame table, then the
+// File (version 6, little endian): a 1 KiB header, a frame table, then the
 // payload compressed with zstd (level 3) in independent frames of
 // frameBytes (256 KiB) of payload each. A level is a run of whole frames (its
 // last one shorter), so level ranges stay seekable and frames decode in
@@ -21,7 +21,7 @@
 // covers the header and the table, and each frame carries zstd's content
 // checksum, so a file cut short, zeroed or damaged by a crash is rejected and
 // written again. Files of an older version (uncompressed version 2, the
-// one-level version 1, or levels filtered as before version 5) fail
+// one-level version 1, or levels filtered or rounded as before version 6) fail
 // validation and are written again too.
 
 #include "core/internal_export.h"
