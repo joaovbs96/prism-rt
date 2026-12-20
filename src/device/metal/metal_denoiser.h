@@ -35,11 +35,16 @@ public:
     // "OIDN 2.5.1 Metal".
     std::string Name() const override;
     // Host images: copied into the shared buffers, denoised, read back.
+    // After a GPU failure (this one's or an earlier one's: out of memory, a
+    // lost device) with OIDN's CPU device, with a warning the first time.
     void Denoise(DenoiseRequest const& request) override;
+    // A GPU denoise failed: the GPU denoiser is not used again.
+    bool Failed() const;
     // A whole-image render's accumulation (GpuRenderDevice::RenderImage's
     // kSlotAccumulation: the colour sums, then the light AOV sums), averaged
     // over each pixel's `samples` by a resolve kernel into the colour, albedo
-    // and normal buffers; *output receives width*height RGB triples.
+    // and normal buffers; *output receives width*height RGB triples. Throws
+    // when the GPU denoise fails (then Failed()).
     void DenoiseAccumulation(id<MTLBuffer> accumulation, std::vector<int> const& samples, unsigned width,
                              unsigned height, DenoiseSettings const& settings, std::vector<float>* output);
     // The render device is going away: releases OIDN's device, the filters

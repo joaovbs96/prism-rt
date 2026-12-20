@@ -14,6 +14,9 @@
 //   mode 3: as mode 0 for an accumulation of the guides only (two planes of
 //           one float4 per pixel: the albedo and the normal's x, then its y
 //           and z; kFrameGuidesOnly)
+// Modes 0 and 3 write NaN and infinite components as 0, so a rare non-finite
+// sample does not reach vk_oidn's filters (OIDN's CPU device sanitises its
+// inputs itself); finite values pass unchanged.
 
 struct Params {
     uint64_t source;
@@ -29,6 +32,11 @@ struct Params {
 
 [[vk::push_constant]] Params params;
 
+float4 Finite(float3 v)
+{
+    return float4(select(isfinite(v), v, float3(0.0f, 0.0f, 0.0f)), 1.0f);
+}
+
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
@@ -40,9 +48,9 @@ void main(uint3 id : SV_DispatchThreadID)
         const uint64_t aov = params.source + 32ull * params.count + 16ull * i;
         const float4 e0 = vk::RawBufferLoad<float4>(aov);
         const float4 e1 = vk::RawBufferLoad<float4>(aov + 16ull * params.count);
-        vk::RawBufferStore<float4>(params.color + 16ull * i, float4(c.x * s, c.y * s, c.z * s, 1.0f));
-        vk::RawBufferStore<float4>(params.albedo + 16ull * i, float4(e0.x * s, e0.y * s, e0.z * s, 1.0f));
-        vk::RawBufferStore<float4>(params.normal + 16ull * i, float4(e0.w * s, e1.x * s, e1.y * s, 1.0f));
+        vk::RawBufferStore<float4>(params.color + 16ull * i, Finite(c.xyz * s));
+        vk::RawBufferStore<float4>(params.albedo + 16ull * i, Finite(e0.xyz * s));
+        vk::RawBufferStore<float4>(params.normal + 16ull * i, Finite(float3(e0.w, e1.x, e1.y) * s));
         return;
     }
     if (params.mode == 0) {
@@ -52,9 +60,9 @@ void main(uint3 id : SV_DispatchThreadID)
         const float4 e0 = vk::RawBufferLoad<float4>(aov);
         const float4 e1 = vk::RawBufferLoad<float4>(aov + 16ull);
         const float4 e2 = vk::RawBufferLoad<float4>(aov + 32ull);
-        vk::RawBufferStore<float4>(params.color + 16ull * i, float4(c.x * s, c.y * s, c.z * s, 1.0f));
-        vk::RawBufferStore<float4>(params.albedo + 16ull * i, float4(e0.x * s, e0.y * s, e0.z * s, 1.0f));
-        vk::RawBufferStore<float4>(params.normal + 16ull * i, float4(e0.w * s, e1.w * s, e2.w * s, 1.0f));
+        vk::RawBufferStore<float4>(params.color + 16ull * i, Finite(c.xyz * s));
+        vk::RawBufferStore<float4>(params.albedo + 16ull * i, Finite(e0.xyz * s));
+        vk::RawBufferStore<float4>(params.normal + 16ull * i, Finite(float3(e0.w, e1.w, e2.w) * s));
         return;
     }
     const uint64_t address = params.source + 16ull * i;

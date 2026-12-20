@@ -51,8 +51,11 @@ uint gpu_next_item()
 [[vk::binding(kSlotAccumulation, 0)]] RWStructuredBuffer<float4> g_accumulation;
 [[vk::binding(kSlotTextureFeedback, 0)]] RWStructuredBuffer<uint> g_textureFeedback;
 [[vk::binding(kSlotAccel, 0)]] RaytracingAccelerationStructure g_scene;
-[[vk::binding(kSlotImageBase, 0)]] Texture2D<float4> g_textures[];
-[[vk::binding(kSlotImageBase + 1, 0)]] SamplerState g_samplers[kSamplerCount];
+// The samplers, then (after the cost profile's binding, kSlotImageBase + 2)
+// the image array: the set's highest binding, as its variable descriptor
+// count requires (vulkan_device_impl.h: kSamplerBinding, kImageBinding).
+[[vk::binding(kSlotImageBase, 0)]] SamplerState g_samplers[kSamplerCount];
+[[vk::binding(kSlotImageBase + 3, 0)]] Texture2D<float4> g_textures[];
 
 // Vulkan drivers implement normalize, sqrt and division approximately (the
 // spec allows several ULP); NVIDIA's normalize of an interpolated constant

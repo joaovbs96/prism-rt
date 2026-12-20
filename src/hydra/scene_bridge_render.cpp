@@ -537,25 +537,34 @@ void SceneBridge::Render()
     // Test hook: PRISM_TEST_RENDER_FAILURE=N fails the run once it has
     // published N frames (0: before it starts).
     bool finished = false;
+    std::string failure;
     try {
-        if (const char *failure = std::getenv("PRISM_TEST_RENDER_FAILURE"); failure && *failure) {
-            target.failAfterFrames = std::atoi(failure);
+        if (const char *forced = std::getenv("PRISM_TEST_RENDER_FAILURE"); forced && *forced) {
+            target.failAfterFrames = std::atoi(forced);
             if (target.failAfterFrames <= 0)
                 throw std::runtime_error("PRISM_TEST_RENDER_FAILURE: forced render failure");
         }
         finished = SessionAccess::runHosted(_impl->session, run, target);
         std::lock_guard lock(_impl->mutex);
         if (finished) _impl->renderFailure.clear();
+    } catch (std::bad_alloc const &) {
+        failure = "out of memory while rendering the scene";
     } catch (std::exception const &error) {
-        TF_WARN("PrismRT: the render failed: %s", error.what());
-        _impl->progress.SetError(std::string("render failed: ") + error.what());
+        failure = *error.what() ? error.what() : "the render failed";
+    } catch (...) {
+        // A render device's exception of no standard type.
+        failure = "the render device failed with an unknown exception";
+    }
+    if (!failure.empty()) {
+        TF_WARN("PrismRT: the render failed: %s", failure.c_str());
+        _impl->progress.SetError("render failed: " + failure);
         _PublishNoImage(bindings);
         // The cleared buffers hold no accumulation (nor the geometric AOVs
         // that only the first sample writes): the next run starts over.
         SessionAccess::restartAccumulation(_impl->session);
         {
             std::lock_guard lock(_impl->mutex);
-            _impl->renderFailure = error.what();
+            _impl->renderFailure = failure;
             _impl->renderSeconds = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - _impl->startTime).count();
         }

@@ -56,13 +56,18 @@ public:
 
     // "vk_oidn 0.2.0 Vulkan (cooperative matrices)" or "(generic convolutions)".
     std::string Name() const override;
-    // Host images: uploaded, denoised, read back.
+    // Host images: uploaded, denoised, read back. After a GPU failure (this
+    // one's or an earlier one's: out of memory, a lost device) with OIDN's
+    // CPU device, with a warning the first time.
     void Denoise(DenoiseRequest const& request) override;
+    // A GPU denoise failed: the GPU denoiser is not used again.
+    bool Failed() const;
     // A whole-image render's accumulation, where it lives (`accumulation`,
     // a device address: GpuRenderDevice::RenderImage's sums, the light AOV
     // sums after the colour's, four entries per pixel or, with `guidesOnly`,
     // two: kFrameGuidesOnly), averaged over each pixel's `samples` by a
-    // resolve pass; *output receives width*height RGB triples.
+    // resolve pass; *output receives width*height RGB triples. Throws when
+    // the GPU denoise fails (then Failed()).
     void DenoiseAccumulation(VkDeviceAddress accumulation, std::vector<int> const& samples, unsigned width,
                              unsigned height, DenoiseSettings const& settings, bool guidesOnly,
                              std::vector<float>* output);

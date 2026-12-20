@@ -36,6 +36,25 @@ uint32_t VulkanDevice::Impl::memoryType(uint32_t bits, VkMemoryPropertyFlags fla
     return ~0u;
 }
 
+VkResult VulkanDevice::Impl::allocateMemory(VkMemoryAllocateInfo const& info, VkDeviceMemory* memory)
+{
+    *memory = VK_NULL_HANDLE;
+    if (!allocations.acquire()) return VK_ERROR_TOO_MANY_OBJECTS;
+    const VkResult result = vkAllocateMemory(device, &info, nullptr, memory);
+    if (result != VK_SUCCESS) {
+        *memory = VK_NULL_HANDLE;
+        allocations.release();
+    }
+    return result;
+}
+
+void VulkanDevice::Impl::freeMemory(VkDeviceMemory memory)
+{
+    if (!memory) return;
+    vkFreeMemory(device, memory, nullptr);
+    allocations.release();
+}
+
 bool VulkanDevice::Impl::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Buffer* buffer, bool hostVisible,
                                       bool hostCached, uint32_t type)
 {
@@ -69,8 +88,7 @@ bool VulkanDevice::Impl::createBuffer(VkDeviceSize size, VkBufferUsageFlags usag
     if (allocation.memoryTypeIndex == ~0u)
         allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits,
             hostVisible ? hostFlags : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (allocation.memoryTypeIndex == ~0u ||
-        vkAllocateMemory(device, &allocation, nullptr, &buffer->memory) != VK_SUCCESS) {
+    if (allocation.memoryTypeIndex == ~0u || allocateMemory(allocation, &buffer->memory) != VK_SUCCESS) {
         vkDestroyBuffer(device, buffer->buffer, nullptr);
         *buffer = {};
         return false;
@@ -86,7 +104,7 @@ bool VulkanDevice::Impl::createBuffer(VkDeviceSize size, VkBufferUsageFlags usag
 void VulkanDevice::Impl::destroyBuffer(Buffer& buffer)
 {
     if (buffer.buffer) vkDestroyBuffer(device, buffer.buffer, nullptr);
-    if (buffer.memory) vkFreeMemory(device, buffer.memory, nullptr);
+    freeMemory(buffer.memory);
     buffer = {};
 }
 
@@ -147,6 +165,18 @@ VulkanDevice::Impl::Placement VulkanDevice::Impl::choosePlacement(uint64_t buffe
                                  double(available) / 1048576.0, double(textures) / 1048576.0,
                                  double(resident) / 1048576.0, fits ? "device-local" : "host memory");
     return fits ? local : Placement::Host;
+}
+
+bool VulkanDevice::Impl::freeDeviceMemory(uint64_t* bytes, uint64_t* heapBudget)
+{
+    if (!memoryBudget) return false;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+    properties.pNext = &budget;
+    vkGetPhysicalDeviceMemoryProperties2(physical, &properties);
+    *bytes = gpu::FreeDeviceMemory(budget.heapBudget[localHeap], budget.heapUsage[localHeap]);
+    if (heapBudget) *heapBudget = budget.heapBudget[localHeap];
+    return true;
 }
 
 // Writes `size` bytes (none when `bytes` is null) and zeroes the rest of a

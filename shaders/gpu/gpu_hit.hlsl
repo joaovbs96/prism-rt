@@ -83,9 +83,9 @@ void gpu_prepare_footprint(inout SurfaceHit hit, GpuPrototype proto, GpuInstance
             uint i2 = proto.info.y + gpu_index(base + 2u);
             float3 e1 = gpu_position(i1) - gpu_position(i0);
             float3 e2 = gpu_position(i2) - gpu_position(i0);
-            float2 t0 = gpu_texcoord(i0);
-            float2 t1 = gpu_texcoord(i1);
-            float2 t2 = gpu_texcoord(i2);
+            float2 t0 = gpu_texcoord(proto, i0);
+            float2 t1 = gpu_texcoord(proto, i1);
+            float2 t2 = gpu_texcoord(proto, i2);
             float du1 = t1.x - t0.x;
             float dv1 = t1.y - t0.y;
             float du2 = t2.x - t0.x;
@@ -257,9 +257,9 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
         hit.vertex2 = i2;
         hit.prototype = inst.info.x;
         float w = 1.0f - u - v;
-        float3 n = w * gpu_vertex_normal(i0) + u * gpu_vertex_normal(i1) + v * gpu_vertex_normal(i2);
-        float2 uv = gpu_texcoord(i0) * w + gpu_texcoord(i1) * u + gpu_texcoord(i2) * v;
-        float4 tangent = gpu_tangent(i0) * w + gpu_tangent(i1) * u + gpu_tangent(i2) * v;
+        float3 n = w * gpu_vertex_normal(proto, i0) + u * gpu_vertex_normal(proto, i1) + v * gpu_vertex_normal(proto, i2);
+        float2 uv = gpu_texcoord(proto, i0) * w + gpu_texcoord(proto, i1) * u + gpu_texcoord(proto, i2) * v;
+        float4 tangent = gpu_tangent(proto, i0) * w + gpu_tangent(proto, i1) * u + gpu_tangent(proto, i2) * v;
         hit.n = normalize(n);
         hit.n = hit.front_face ? hit.n : -hit.n;
         hit.u = uv.x;

@@ -40,6 +40,7 @@ public:
     void Prepare(SceneManager& scene) override;
     void CancelPreparation() override;
     bool AccumulationOutdated(SceneManager& scene) override;
+    bool TakeAccumulationRestart() override { return m_restartAccumulation.exchange(false); }
     bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
     TextureStreamingStats TextureStreaming() const override;
     AccelerationStats Acceleration() const override;
@@ -92,6 +93,11 @@ private:
     // Prepares the scene; on failure reports it (once per reason) and
     // returns true: the scene is then rendered by m_cpu.
     bool RendersOnCpu(SceneManager& scene);
+    // After GPU work that lost the device (it was not lost before: `lostBefore`):
+    // true when the work is to be done again with m_cpu (the fallback is
+    // reported once, by RendersOnCpu); false when the device was asked for
+    // (RequireDevice) or the device is not lost, and the GPU work's result stands.
+    bool LostDuringWork(SceneManager& scene, bool lostBefore);
 
     std::unique_ptr<Impl> m_impl;
     CpuDevice m_cpu;
@@ -99,6 +105,8 @@ private:
     // Guards m_cpuReason for CpuFallbackReason, which does not wait for a render.
     mutable std::mutex m_cpuReasonMutex;
     bool m_required = false; // RequireDevice: such a failure is an error
+    // The last RenderPass lost the device (TakeAccumulationRestart).
+    std::atomic<bool> m_restartAccumulation{false};
 };
 
 // The compute kernel's HLSL source for the given MDL code (also for the

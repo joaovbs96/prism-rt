@@ -449,6 +449,19 @@ add_executable(prism_gpu_instance_split_test tests/unit/devices/gpu_instance_spl
 target_link_libraries(prism_gpu_instance_split_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_instance_split_test COMMAND prism_gpu_instance_split_test)
 
+add_executable(prism_gpu_acceleration_budget_test tests/unit/devices/gpu_acceleration_budget.cpp)
+target_link_libraries(prism_gpu_acceleration_budget_test PRIVATE PrismRT::core)
+add_test(NAME prism_gpu_acceleration_budget_test COMMAND prism_gpu_acceleration_budget_test)
+
+add_executable(prism_gpu_resource_limits_test tests/unit/devices/gpu_resource_limits.cpp)
+target_link_libraries(prism_gpu_resource_limits_test PRIVATE PrismRT::core)
+add_test(NAME prism_gpu_resource_limits_test COMMAND prism_gpu_resource_limits_test)
+
+add_executable(prism_gpu_vertex_attributes_test tests/unit/devices/gpu_vertex_attributes.cpp)
+target_link_libraries(prism_gpu_vertex_attributes_test PRIVATE PrismRT::core)
+add_test(NAME prism_gpu_vertex_attributes_test COMMAND prism_gpu_vertex_attributes_test)
+set_tests_properties(prism_gpu_vertex_attributes_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
 add_executable(prism_texture_writer_test tests/unit/textures/texture_writer.cpp)
 target_link_libraries(prism_texture_writer_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_writer_test COMMAND prism_texture_writer_test)
@@ -1086,6 +1099,38 @@ if(PRISM_ENABLE_VULKAN)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_timeout.cmake)
     set_tests_properties(prism_cli_gpu_timeout_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}")
+    # The fallback image is compared with a CPU render (prism_compare_images
+    # is built with the Hydra tools; without it the comparison is skipped).
+    set(_prism_device_lost_compare)
+    if(TARGET prism_compare_images)
+        set(_prism_device_lost_compare -DCOMPARE=$<TARGET_FILE:prism_compare_images>)
+    endif()
+    add_test(NAME prism_cli_gpu_device_lost_vulkan
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_device_lost_compare}
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_device_lost.png
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_device_lost.cmake)
+    set_tests_properties(prism_cli_gpu_device_lost_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+        add_test(NAME prism_hydra_gpu_device_lost_vulkan
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
+                -DCOMPARE=$<TARGET_FILE:prism_compare_images>
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_device_lost
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_device_lost.cmake)
+        set_tests_properties(prism_hydra_gpu_device_lost_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" TIMEOUT 900)
+    endif()
+    if(PRISM_ENABLE_VK_OIDN)
+        add_test(NAME prism_cli_gpu_denoise_fallback_vulkan
+            COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_denoise_fallback.exr
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_denoise_fallback.cmake)
+        set_tests_properties(prism_cli_gpu_denoise_fallback_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
+    endif()
     # The CLI exits while its device is destroyed on a teardown thread:
     # it waits for it, or (exit wait exceeded) exits without it.
     add_test(NAME prism_cli_teardown_exit_vulkan
@@ -1114,6 +1159,38 @@ if(PRISM_ENABLE_METAL)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_kernel_failure.cmake)
     set_tests_properties(prism_cli_gpu_kernel_failure_metal PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    # As on Vulkan: a lost device (in the CLI and in Hydra, where the
+    # automatic device is Metal), and a failed GPU denoise.
+    set(_prism_metal_lost_compare)
+    if(TARGET prism_compare_images)
+        set(_prism_metal_lost_compare -DCOMPARE=$<TARGET_FILE:prism_compare_images>)
+    endif()
+    add_test(NAME prism_cli_gpu_device_lost_metal
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_metal_lost_compare}
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_device_lost_metal.png -DDEVICE=metal
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_device_lost.cmake)
+    set_tests_properties(prism_cli_gpu_device_lost_metal PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images AND NOT PRISM_ENABLE_VULKAN)
+        add_test(NAME prism_hydra_gpu_device_lost_metal
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
+                -DCOMPARE=$<TARGET_FILE:prism_compare_images> -DBACKEND=Metal
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_device_lost_metal
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_device_lost.cmake)
+        set_tests_properties(prism_hydra_gpu_device_lost_metal PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" TIMEOUT 900)
+    endif()
+    if(PRISM_ENABLE_OIDN)
+        add_test(NAME prism_cli_gpu_denoise_fallback_metal
+            COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_denoise_fallback_metal.exr -DDEVICE=metal
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_denoise_fallback.cmake)
+        set_tests_properties(prism_cli_gpu_denoise_fallback_metal PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
+    endif()
     if(PRISM_METAL_SHADER_CONVERTER AND PRISM_METAL_SPIRV_CROSS)
         # Without the shader converter's library, the Metal device renders on its SPIRV-Cross path.
         add_test(NAME prism_cli_metal_without_converter

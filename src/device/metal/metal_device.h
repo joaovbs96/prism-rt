@@ -28,6 +28,7 @@ public:
     void Prepare(SceneManager& scene) override;
     void PrepareAhead(SceneManager& scene) override;
     bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
+    bool TakeAccumulationRestart() override { return m_restartAccumulation.exchange(false); }
     void CancelPreparation() override;
     AccelerationStats Acceleration() const override;
     void RequireDevice() override { m_required = true; }
@@ -66,6 +67,11 @@ private:
     // Prepares the scene; on failure reports it (once per reason) and
     // returns true: the scene is then rendered by m_cpu.
     bool RendersOnCpu(SceneManager& scene);
+    // After GPU work that lost the device (it was not lost before: `lostBefore`):
+    // true when the work is to be done again with m_cpu (the fallback is
+    // reported once, by RendersOnCpu); false when the device was asked for
+    // (RequireDevice) or the device is not lost, and the GPU work's result stands.
+    bool LostDuringWork(SceneManager& scene, bool lostBefore);
 
     std::unique_ptr<Impl> m_impl;
     std::unique_ptr<RenderDevice> m_cpu;
@@ -76,6 +82,8 @@ private:
     // m_renderMutex (PrepareAhead), unlike m_cpuReason.
     std::atomic<bool> m_onCpu{false};
     bool m_required = false; // RequireDevice: such a failure is an error
+    // The last RenderPass lost the device (TakeAccumulationRestart).
+    std::atomic<bool> m_restartAccumulation{false};
 };
 
 } // namespace prism::device

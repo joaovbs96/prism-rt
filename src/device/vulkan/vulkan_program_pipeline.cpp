@@ -602,6 +602,7 @@ bool VulkanDevice::Impl::buildCallablePipeline(std::shared_ptr<const gpu::MdlSha
     auto found = callablePipelines.find(key);
     if (found == callablePipelines.end()) {
         auto built = std::make_unique<vulkan::MaterialCallPipeline>(device, physical, rayTracing, pipelineCacheTag);
+        built->countAllocations(&allocations);
         if (!built->build(code, pipelineLayout, reorder, *callableShaders, error)) {
             if (error) *error = "callable material pipeline: " + *error;
             return false;

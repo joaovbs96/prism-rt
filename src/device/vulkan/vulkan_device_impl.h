@@ -14,11 +14,13 @@
 #include "vulkan_denoiser.h"
 #endif
 
+#include "device/gpu/acceleration_budget.h"
 #include "device/gpu/link_unit.h"
 #include "device/gpu/program_set_cache.h"
 #include "device/gpu/gpu_motion.h"
 #include "device/gpu/instance_split.h"
 #include "device/gpu/kernel_features.h"
+#include "device/gpu/resource_limits.h"
 #include "device/gpu/texture_budget.h"
 #include "device/gpu/texture_streaming.h"
 #include "core/progress.h"
@@ -52,7 +54,15 @@ namespace prism::device {
 using prism::device::gpu::GpuSceneData;
 
 using Clock = std::chrono::steady_clock;
-constexpr uint32_t kMaxImages = 4096;
+// Descriptor bindings after the slots: the samplers, the cost profile
+// (kCostProfileSlot, 34) and the image array, which has a variable
+// descriptor count and so must be the set's highest binding
+// (shaders/gpu/vulkan/resources.hlsl declares the same numbers).
+constexpr uint32_t kSamplerBinding = kSlotImageBase;
+constexpr uint32_t kImageBinding = kSlotImageBase + 3;
+// Device memory allocations kept for users of the device the device does not
+// count (vk_oidn's own, the driver's).
+constexpr uint32_t kReservedAllocations = 256;
 
 // How an image's texels are stored on the GPU.
 enum class Storage { Unorm8, Unorm16, Float16, Float32 };
@@ -159,6 +169,17 @@ struct VulkanDevice::Impl {
     // it, so nothing is submitted again and nothing it may use is freed (the
     // destructor leaks the device instead of waiting for it).
     std::atomic<bool> hung{false};
+    // A submission or a wait reported VK_ERROR_DEVICE_LOST (noteResult): the
+    // device runs nothing again, so a later scene is not converted and built
+    // only to fail; scenes render on the CPU (RendersOnCpu). Unlike after a
+    // timeout, the device's objects are still freed.
+    std::atomic<bool> lost{false};
+    // Marks the device lost (logging why once) when `result` is
+    // VK_ERROR_DEVICE_LOST; returns `result`.
+    VkResult noteResult(VkResult result);
+    void markLost();
+    // The device runs no more work (hung or lost): true with the error.
+    bool unusable(std::string* error) const;
     // Background teardown (device_teardown.h): the owner of progressModel
     // and logger (DeviceResources::owner), held until the destruction ends;
     // detach() is the part ~VulkanDevice runs itself; memoryReleased is
@@ -273,6 +294,33 @@ struct VulkanDevice::Impl {
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
     VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+    // The image array: declared with `imageCapacity` descriptors (the
+    // device's limits, gpu::ImageCapacity), each set allocated with the
+    // scene's count (variable descriptor count) from a pool of
+    // `poolImages`, made again larger when a scene needs more
+    // (writeDescriptors). With update-after-bind the larger limits apply.
+    uint32_t imageCapacity = 0;
+    uint32_t imageLimit = 0; // imageCapacity, or a lower PRISM_VULKAN_MAX_IMAGES
+    bool imagesUpdateAfterBind = false;
+    uint32_t poolImages = 0;
+    bool createDescriptorPool(uint32_t images);
+    // Fails, with the counts, when the scene has more images than the image
+    // array holds; `complete`: the MDL materials' images are in.
+    bool checkImageLimit(bool complete, std::string* error) const;
+    // Device memory allocations (maxMemoryAllocationCount): every
+    // vkAllocateMemory and vkFreeMemory of the device goes through these,
+    // which refuse an allocation over the limit (allocations.limitError()).
+    gpu::AllocationCount allocations;
+    VkResult allocateMemory(VkMemoryAllocateInfo const& info, VkDeviceMemory* memory);
+    void freeMemory(VkDeviceMemory memory);
+    // Fails, with the counts, when the scene alone needs more allocations
+    // than the device allows (before anything of it is uploaded).
+    bool checkSceneAllocations(GpuSceneData const& d, std::string* error) const;
+    // Frees what the device holds for a scene it failed to prepare (its
+    // host copy, scene buffers, images and acceleration structures), so the
+    // CPU device that renders it instead does not run beside a second copy;
+    // pipelines and render buffers stay.
+    void releaseScene();
     VkPipeline pipeline = VK_NULL_HANDLE;
     std::unordered_map<std::string, VkPipeline> pipelines;
     // Identifies this driver's pipeline-cache data (see PipelineCacheTag).
@@ -526,6 +574,9 @@ struct VulkanDevice::Impl {
     // `kernel`: a render kernel run (waitFence).
     bool submit(VkCommandBuffer commands, std::string* error, bool kernel = false);
     bool ensureScene(SceneManager& scene, std::string* error);
+    // ensureScene's preparation; exceptions from it (out of host memory
+    // included) are failures of ensureScene.
+    bool prepareScene(SceneManager& scene, std::string* error);
     // Generates the scene's MDL shader code and uploads its data; `compile`
     // tells whether its pipeline still has to be built (compilePipeline).
     bool prepareMaterials(std::shared_ptr<const gpu::MdlShaderCode>* code, bool* compile, std::string* error);
@@ -564,6 +615,32 @@ struct VulkanDevice::Impl {
     // prototypes' structures and the top level allow updates (refits per
     // pass) and keep what their updates need (motion).
     bool buildAccelerationStructures(bool keepBottomLevel, std::string* error, bool motionMode = false);
+    // One structure build: its geometry, build inputs and sizes.
+    struct StructureBuild {
+        VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+        VkAccelerationStructureBuildGeometryInfoKHR info{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+        VkAccelerationStructureBuildRangeInfoKHR range{};
+        VkAccelerationStructureBuildSizesInfoKHR sizes{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+        VkDeviceSize scratchOffset = 0;
+    };
+    // The bottom level of prototype `p` (its spheres' boxes at `boxes`), of a
+    // split instance's part (its indices at `partIndices`, ending on the
+    // inactive vertex `inactive`), and the top level of `entries` instances
+    // (at `instances`). The sizes do not depend on the addresses (0 for an
+    // estimate).
+    StructureBuild prototypeBuild(GpuSceneData const& d, size_t p, bool refits, VkDeviceAddress boxes);
+    StructureBuild partBuild(GpuSceneData const& d, gpu::InstanceSplit::Part const& part, uint32_t inactive,
+                             VkDeviceAddress partIndices);
+    StructureBuild topBuild(uint32_t entries, bool motionMode, VkDeviceAddress instances);
+    // Of scratch offsets and bases.
+    VkDeviceSize scratchAlignment() const;
+    // The device-local memory buildAccelerationStructures(keepBottomLevel)
+    // allocates for `d` and the planned instance split; structures it keeps
+    // are not counted (choosePlacement's estimate).
+    gpu::AccelerationMemory accelerationMemory(GpuSceneData const& d, bool keepBottomLevel);
+    // The free device-local memory (gpu::FreeDeviceMemory) and the heap's
+    // budget; false without VK_EXT_memory_budget.
+    bool freeDeviceMemory(uint64_t* bytes, uint64_t* heapBudget = nullptr);
 
     // Motion blur (docs/motion_blur.md):
     // a blurring render binds the motion overlay's light data in place of

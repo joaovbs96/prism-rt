@@ -876,3 +876,29 @@ foreach(_device vulkan metal)
         set_tests_properties(${_prefix}_match PROPERTIES FIXTURES_REQUIRED "${_prefix}_cold;${_prefix}_warm")
     endif()
 endforeach()
+
+# A texture of more UDIM tiles than a fixed table of 4096 image bindings holds
+# (the tiles are generated into the build tree) renders on Vulkan, within the
+# noise floor of a CPU render.
+if(PRISM_ENABLE_VULKAN AND TARGET prism_compare_images AND Python3_EXECUTABLE)
+    set(_dir "${CMAKE_BINARY_DIR}/udim_many_tiles")
+    add_test(NAME prism_udim_many_tiles_generate
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/gpu/fixtures/udim_many/generate.py" "${_dir}")
+    set_tests_properties(prism_udim_many_tiles_generate PROPERTIES FIXTURES_SETUP prism_udim_many_tiles_scene)
+    foreach(_device cpu vulkan)
+        add_test(NAME prism_udim_many_tiles_${_device}_render
+            COMMAND PrismRT --scene "${_dir}/udim_many.usda" --camera /World/Camera --width 128 --height 128
+                --spp 16 --device ${_device} ${_prism_fixed_sampling} --seed 0 --denoise none --no-progress
+                --output "${_dir}/${_device}.exr")
+        set_tests_properties(prism_udim_many_tiles_${_device}_render PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_dir}/cache_${_device}"
+            FIXTURES_REQUIRED prism_udim_many_tiles_scene FIXTURES_SETUP prism_udim_many_tiles_${_device}
+            FAIL_REGULAR_EXPRESSION "too many images;magenta error material;cannot render the scene on the GPU"
+            TIMEOUT 1800)
+    endforeach()
+    set_tests_properties(prism_udim_many_tiles_vulkan_render PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
+    add_test(NAME prism_udim_many_tiles_vulkan_parity
+        COMMAND prism_compare_images "${_dir}/cpu.exr" "${_dir}/vulkan.exr")
+    set_tests_properties(prism_udim_many_tiles_vulkan_parity PROPERTIES
+        FIXTURES_REQUIRED "prism_udim_many_tiles_cpu;prism_udim_many_tiles_vulkan")
+endif()

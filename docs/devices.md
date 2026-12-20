@@ -103,6 +103,7 @@ A source build compiles every built-in GPU shader variant with DXC (the `prism_s
 
 - **Textures** use at most 45% of the device's memory. Above that they lose resolution, and PrismRT prints how many did. Change the limit with `--gpu-texture-budget-mib`.
 - **Image size.** An image that is too large for the device stops with an error before the render. Render it in parts with `--data-window`, or use `--device cpu`.
+- **Textures and allocations.** On Vulkan, a scene can bind as many textures (each UDIM tile counts as one) as the driver's descriptor limits allow, and use as many GPU memory allocations as the driver allows (often 4096; each texture and each mesh's acceleration structure takes one). A scene over either limit renders on the CPU, or fails with `--device vulkan`, with the counts in the message, before its shaders compile. `PRISM_GPU_VERBOSE=1` prints both limits.
 
 ## Metal shader paths
 
@@ -136,6 +137,8 @@ Besides the variables above, these are for tuning and diagnosis. The images stay
 | `PRISM_VULKAN_HARDWARE_CULLING=0` | Culls back faces in the shader instead of the hardware |
 | `PRISM_VULKAN_PERSISTENT_THREADS=1` | Uses fewer GPU threads that take new pixels as they finish |
 | `PRISM_VULKAN_MAX_GROUP_COUNT_X=<n>` | Lowers the workgroups a dispatch may use in x, so dispatches take several rows (tests) |
+| `PRISM_VULKAN_MAX_IMAGES=<n>` | Lowers the textures a scene may bind, so a small scene exceeds it (tests) |
+| `PRISM_VULKAN_MAX_ALLOCATIONS=<n>` | Lowers the GPU memory allocations the device may make, so a small scene exceeds it (tests) |
 | `PRISM_METAL_MATH_MODE` | SPIRV-Cross path: `safe` (default), `relaxed` or `fast`. The last two change the image |
 | `PRISM_METAL_FP_CONTRACT=on` | SPIRV-Cross path: allows fused multiply-add. Changes the image slightly |
 | `PRISM_METAL_BINARY_ARCHIVE=0` | SPIRV-Cross path: no pipeline archives |
@@ -162,6 +165,10 @@ Use `--device cpu`, or raise `PRISM_DXC_MEMORY_MIB`. PrismRT does not retry a ke
 ### The GPU render fails or hangs
 
 Update the driver. For very long passes, raise `PRISM_GPU_TIMEOUT_SECONDS`. `--device cpu` renders an equivalent image, within the sampling noise.
+
+### A large scene fails with "out of device memory" or "device lost"
+
+Before it builds the acceleration structures, the Vulkan and Metal devices check that they fit in the free GPU memory (on Metal: the recommended working set less what PrismRT already holds on the GPU), and stop with "out of device memory" and the sizes when they do not. Some drivers page GPU memory out instead of refusing it, and the GPU can then stop: a lost device (on Windows, Event Viewer > Windows Logs > System may show a Display or nvlddmkm event). PrismRT then prints the likely causes once and does not use the device again in that process. With the automatic device, the render in progress starts again from its first sample on the CPU (the image is the CPU device's, the GPU's samples are discarded), and later scenes render on the CPU; Hydra hosts show `cpu (Vulkan fallback: GPU device lost)` (or `Metal fallback`) in `prismDevice`. With `--device vulkan` or `--device metal` the render fails, and with `PRISM_GPU_STRICT=1` the process ends with exit code 3. On Metal a command buffer stopped by the GPU watchdog, refused access to the GPU or a removed GPU counts as a lost device. To keep the GPU, lower the texture budget (`--gpu-texture-budget-mib`), close other programs that use the GPU, or render with `--device cpu`.
 
 ### Reporting a GPU problem
 

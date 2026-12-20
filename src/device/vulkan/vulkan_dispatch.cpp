@@ -30,20 +30,51 @@ VkCommandBuffer VulkanDevice::Impl::beginCommands()
     return commands;
 }
 
+void VulkanDevice::Impl::markLost()
+{
+    if (!lost.exchange(true)) std::cerr << "PrismRT Vulkan: " << vulkan::DeviceLostAdvice() << '\n';
+}
+
+VkResult VulkanDevice::Impl::noteResult(VkResult result)
+{
+    if (result == VK_ERROR_DEVICE_LOST) markLost();
+    return result;
+}
+
+bool VulkanDevice::Impl::unusable(std::string* error) const
+{
+    if (hung.load()) {
+        if (error) *error = vulkan::FenceTimeoutError();
+        return true;
+    }
+    if (lost.load()) {
+        if (error) *error = vulkan::DeviceLostError();
+        return true;
+    }
+    return false;
+}
+
 VkResult VulkanDevice::Impl::waitFence(VkFence fence, bool kernel)
 {
     const bool wasHung = hung.load();
     VkResult result = vkWaitForFences(device, 1, &fence, VK_TRUE, wasHung ? 0 : vulkan::FenceTimeoutNanoseconds());
-    // Test hook: the first kernel wait reports a timeout (after the real
-    // wait, so no work is left running when the process ends).
-    static std::atomic<bool> simulate = [] {
+    // Test hooks: the first kernel wait reports a timeout, or the n-th
+    // (PRISM_GPU_SIMULATE_DEVICE_LOST=<n>, 1 the first) a lost device (after
+    // the real wait, so no work is left running when the process ends).
+    static std::atomic<bool> simulateTimeout = [] {
         const char* value = std::getenv("PRISM_GPU_SIMULATE_TIMEOUT");
         return value && std::string_view(value) == "1";
     }();
-    if (kernel && result == VK_SUCCESS && simulate.exchange(false)) result = VK_TIMEOUT;
+    static std::atomic<int> simulateLost = [] {
+        const char* value = std::getenv("PRISM_GPU_SIMULATE_DEVICE_LOST");
+        return value && *value ? std::max(0, std::atoi(value)) : 0;
+    }();
+    if (kernel && result == VK_SUCCESS && simulateTimeout.exchange(false)) result = VK_TIMEOUT;
+    if (kernel && result == VK_SUCCESS && simulateLost.load() > 0 && simulateLost.fetch_sub(1) == 1)
+        result = VK_ERROR_DEVICE_LOST;
     if (result == VK_TIMEOUT && !hung.exchange(true))
         std::cerr << "PrismRT Vulkan: " << vulkan::FenceTimeoutError() << '\n';
-    return result;
+    return noteResult(result);
 }
 
 std::string VulkanDevice::Impl::submissionError(VkResult result)
@@ -55,9 +86,8 @@ std::string VulkanDevice::Impl::submissionError(VkResult result)
 bool VulkanDevice::Impl::submit(VkCommandBuffer commands, std::string* error, bool kernel)
 {
     vkEndCommandBuffer(commands);
-    if (hung.load()) {
+    if (unusable(error)) {
         vkFreeCommandBuffers(device, commandPool, 1, &commands);
-        if (error) *error = vulkan::FenceTimeoutError();
         return false;
     }
     VkSubmitInfo info{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -67,7 +97,7 @@ bool VulkanDevice::Impl::submit(VkCommandBuffer commands, std::string* error, bo
     VkResult result;
     {
         std::lock_guard lock(queueMutex);
-        result = vkQueueSubmit(queue, 1, &info, fence);
+        result = noteResult(vkQueueSubmit(queue, 1, &info, fence));
     }
     if (result == VK_SUCCESS) result = waitFence(fence, kernel);
     // A command buffer the GPU may still run stays allocated.
@@ -267,10 +297,7 @@ bool VulkanDevice::Impl::waitChunk(double* gpuSeconds, std::string* error)
 bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chunk, size_t offset,
                              double* gpuSeconds, std::string* error)
 {
-    if (hung.load()) {
-        if (error) *error = vulkan::FenceTimeoutError();
-        return false;
-    }
+    if (unusable(error)) return false;
     GpuFrame frame = work;
     // Persistent threads (work.w bit 31): enough threads to fill the GPU take
     // the pixels from the counter in the output buffer's first word.
@@ -441,7 +468,7 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         VkResult result;
         {
             std::lock_guard lock(queueMutex);
-            result = vkQueueSubmit(queue, 1, &info, chunkFence);
+            result = noteResult(vkQueueSubmit(queue, 1, &info, chunkFence));
         }
         if (result != VK_SUCCESS) {
             vkFreeCommandBuffers(device, commandPool, 1, &commands);

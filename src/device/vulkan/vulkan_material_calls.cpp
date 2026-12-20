@@ -353,6 +353,21 @@ std::string FenceTimeoutError()
                        FenceTimeoutSeconds());
 }
 
+std::string DeviceLostError()
+{
+    return "the Vulkan device was lost earlier (device lost) and is not used again";
+}
+
+std::string DeviceLostAdvice()
+{
+    return "the GPU device was lost (VK_ERROR_DEVICE_LOST). The likely causes: the GPU ran out of memory (the "
+           "driver paged the scene out and could not keep a submission resident), or a submission ran past the "
+           "driver's timeout (on Windows a TDR: look for nvlddmkm or Display events in Event Viewer > Windows "
+           "Logs > System). The device is not used again: scenes render on the CPU, or fail if the Vulkan device "
+           "was requested. To keep the GPU, lower the texture budget (--gpu-texture-budget-mib), close other "
+           "programs that use the GPU, or render with --device cpu";
+}
+
 // PRISM_VULKAN_SHADER_SALT=<n> changes every module's code, so DXC and the
 // driver (which keeps its own cache) compile anew: cold measurements.
 std::string ShaderSaltDefine()
@@ -1032,7 +1047,10 @@ MaterialCallPipeline::~MaterialCallPipeline()
 {
     if (m_pipeline) vkDestroyPipeline(m_device, m_pipeline, nullptr);
     if (m_table) vkDestroyBuffer(m_device, m_table, nullptr);
-    if (m_tableMemory) vkFreeMemory(m_device, m_tableMemory, nullptr);
+    if (m_tableMemory) {
+        vkFreeMemory(m_device, m_tableMemory, nullptr);
+        if (m_allocations) m_allocations->release();
+    }
 }
 
 bool MaterialCallPipeline::build(gpu::MdlShaderCode const& code, VkPipelineLayout layout, ReorderMode reorder,
@@ -1310,7 +1328,13 @@ bool MaterialCallPipeline::createBindingTable(uint32_t groups, std::string* erro
     allocation.pNext = &flags;
     allocation.allocationSize = requirements.size;
     allocation.memoryTypeIndex = type;
+    if (m_allocations && !m_allocations->acquire()) {
+        if (error) *error = m_allocations->limitError();
+        return false;
+    }
     if (type == ~0u || vkAllocateMemory(m_device, &allocation, nullptr, &m_tableMemory) != VK_SUCCESS) {
+        m_tableMemory = VK_NULL_HANDLE;
+        if (m_allocations) m_allocations->release();
         if (error) *error = "cannot allocate the shader binding table";
         return false;
     }

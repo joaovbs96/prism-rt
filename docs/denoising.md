@@ -61,6 +61,8 @@ The denoiser uses two guide images, the albedo and the normal of the first surfa
 
 PrismRT prints which denoiser it uses. All of them give nearly the same image.
 
+If vk_oidn fails (out of GPU memory, a lost device), PrismRT prints a warning and denoises on the CPU, then and for the rest of the process. NaN and infinite pixels of a render reach vk_oidn as 0. The Metal device does the same with OIDN's Metal device.
+
 At 1920x1080, vk_oidn needs about 1.5 GiB of GPU memory with `--denoise-prefilter` (the default), or 385 MiB without it.
 
 ## In a viewport

@@ -144,6 +144,7 @@ public:
         GpuPrototype record;
         const uint32_t firstVertex = uint32_t(m_data.positions.size() / 3);
         record.info.y = firstVertex;
+        record.attributes = uint4(kAttributeAbsent, kAttributeAbsent, kAttributeAbsent, 0u);
         auto pushVertex = [&](float const* p) {
             m_data.positions.insert(m_data.positions.end(), p, p + 3);
         };
@@ -158,23 +159,37 @@ public:
             // Sized once and filled in place: scenes rebuild this on every edit.
             const size_t base = m_data.positions.size() / 3;
             m_data.positions.resize(3 * (base + vertexCount));
-            m_data.normals.resize(3 * (base + vertexCount), 0.0f);
-            m_data.texcoords.resize(2 * (base + vertexCount), 0.0f);
-            m_data.tangents.resize(4 * (base + vertexCount), 0.0f);
             float* positions = m_data.positions.data() + 3 * base;
-            float* normals = m_data.normals.data() + 3 * base;
-            float* texcoords = m_data.texcoords.data() + 2 * base;
             // Float3 and Float2 are packed floats: the arrays copy as they are.
             static_assert(sizeof(Float3) == 3 * sizeof(float) && sizeof(Float2) == 2 * sizeof(float));
             if (embree) std::memcpy(positions, embree, vertexCount * 3 * sizeof(float));
             else if (vertexCount) std::memcpy(positions, mesh->vertices.data(), vertexCount * 3 * sizeof(float));
+            // Normals: one per vertex, beside the positions (the kernels read
+            // them at the vertex index, as they always have; every mesh has
+            // them). Texture coordinates and tangents only where they carry
+            // something: an array that shades as an absent one (a mesh without
+            // texture coordinates has zero ones and zero-length tangents)
+            // takes no room. A partial array is padded with zeros. Scenes with
+            // motion keep every array, since an instant's deformed tangents are
+            // written over them.
+            m_data.normals.resize(3 * (base + vertexCount), 0.0f);
             if (const size_t n = std::min(vertexCount, mesh ? mesh->normals.size() : 0))
-                std::memcpy(normals, mesh->normals.data(), n * 3 * sizeof(float));
-            if (const size_t n = std::min(vertexCount, mesh ? mesh->texcoords.size() : 0))
-                std::memcpy(texcoords, mesh->texcoords.data(), n * 2 * sizeof(float));
-            if (mesh)
-                std::memcpy(m_data.tangents.data() + 4 * base, mesh->tangents.data(),
-                            std::min(4 * vertexCount, mesh->tangents.size()) * sizeof(float));
+                std::memcpy(m_data.normals.data() + 3 * base, mesh->normals.data(), n * 3 * sizeof(float));
+            record.attributes.x = uint32_t(base);
+            record.attributes.w = uint32_t(vertexCount);
+            if (mesh && vertexCount) {
+                auto append = [&](std::vector<float>& array, size_t components, float const* source,
+                                  size_t floats, bool handedness) {
+                    floats = std::min(floats, components * vertexCount);
+                    if (!m_data.motion && ReadsAsAbsent(source, floats, components, handedness))
+                        return kAttributeAbsent;
+                    return AppendAttribute(array, components, vertexCount, source, floats);
+                };
+                record.attributes.y = append(m_data.texcoords, 2,
+                                             reinterpret_cast<float const*>(mesh->texcoords.data()),
+                                             2 * mesh->texcoords.size(), false);
+                record.attributes.z = append(m_data.tangents, 4, mesh->tangents.data(), mesh->tangents.size(), true);
+            }
             const size_t triangles = mesh ? mesh->indices.size() / 3 : 0;
             m_data.indices.insert(m_data.indices.end(), mesh->indices.begin(),
                                   mesh->indices.begin() + triangles * 3);

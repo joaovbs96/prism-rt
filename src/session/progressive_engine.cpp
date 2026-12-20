@@ -559,6 +559,22 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         timeMark = now;
         return timeLimit > 0.0 ? m_accumulationSeconds / timeLimit : 0.0;
     };
+    // Discards the colour accumulation so far; the next pass is sample 0.
+    // Geometric outputs are kept: they do not depend on the device's samples.
+    auto restartAccumulation = [&] {
+        for (size_t index = 0; index < outputs.size(); ++index)
+            if (TracedAov(outputs[index].kind) && outputs[index].bound) target.BeginFrame(index, false);
+        if (!m_adaptiveSums.empty()) {
+            std::fill(m_adaptiveSums.begin(), m_adaptiveSums.end(), 0.0f);
+            m_adaptiveActive.Reset(width, height);
+        }
+        samples.store(0);
+        if (denoising) ResetDenoise(static_cast<size_t>(width) * height);
+        std::lock_guard lock(m_mutex);
+        m_timing.passes.clear();
+        m_timing.completedPasses = 0;
+        m_timing.activePixels = size_t(width) * height;
+    };
     profiling::Attach profile;
     for (int sample = firstSample; sample < sampleCount; ++sample) {
         if (adaptive.Enabled() && m_adaptiveActive.Count() == 0) break;
@@ -621,20 +637,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         // resident, the accumulation starts again (the device bounds how
         // often). Geometric outputs are kept: they do not sample textures.
         if (!previewingGpu && sample > 0 && hasColor && activeDevice->AccumulationOutdated(scene)) {
-            for (size_t index = 0; index < outputs.size(); ++index)
-                if (TracedAov(outputs[index].kind) && outputs[index].bound) target.BeginFrame(index, false);
-            if (!m_adaptiveSums.empty()) {
-                std::fill(m_adaptiveSums.begin(), m_adaptiveSums.end(), 0.0f);
-                m_adaptiveActive.Reset(width, height);
-            }
-            samples.store(0);
-            if (denoising) ResetDenoise(static_cast<size_t>(width) * height);
-            {
-                std::lock_guard lock(m_mutex);
-                m_timing.passes.clear();
-                m_timing.completedPasses = 0;
-                m_timing.activePixels = size_t(width) * height;
-            }
+            restartAccumulation();
             textureStreamingRestarts.fetch_add(1);
             load_profile::Mark("frame.texture_restart", "sample=" + std::to_string(sample));
             restarted = true;
@@ -792,6 +795,19 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         // Release previous raw image references so publication can recycle
         // their storage.
         if (presenting) target.EndPresentation();
+        // The device lost its GPU during the pass and renders on the CPU
+        // device from now on: this pass and the samples before it are
+        // discarded, and the frame renders again from sample 0, so the image
+        // is the CPU device's alone.
+        if (passDevice->TakeAccumulationRestart()) {
+            restartAccumulation();
+            // The geometric outputs were published after the first pass and
+            // its primary hits released; a failed first pass resolves them again.
+            if (sample > 0) restarted = true;
+            load_profile::Mark("frame.device_fallback_restart", "sample=" + std::to_string(sample));
+            sample = -1;
+            continue;
+        }
         // Commit is bounded buffer work: finish it even if a stop arrives.
         // The next RNG state and sample count advance only with publication.
         tbb::parallel_for(tbb::blocked_range2d<unsigned int>(0, height, 8, 0, width, 8),

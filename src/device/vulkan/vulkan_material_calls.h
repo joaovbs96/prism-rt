@@ -16,6 +16,7 @@
 // links them.
 
 #include "core/internal_export.h"
+#include "device/gpu/resource_limits.h"
 #include "core/progress.h"
 #include "material/program/layout_rules.h"
 #include "material/program/material_program.h"
@@ -187,6 +188,10 @@ bool PipelineStatisticsSetting();
 // as hung (PRISM_GPU_TIMEOUT_SECONDS, default 60 s), and the error for it.
 PRISM_INTERNAL_API uint64_t FenceTimeoutNanoseconds();
 PRISM_INTERNAL_API std::string FenceTimeoutError();
+// The error of work asked of a lost device (VK_ERROR_DEVICE_LOST), and what a
+// lost device most likely means and what to do about it (logged once).
+PRISM_INTERNAL_API std::string DeviceLostError();
+PRISM_INTERNAL_API std::string DeviceLostAdvice();
 
 // Shader cache files (SPIR-V, pipeline cache data). They are written whole
 // (a flushed temporary file renamed over the old one) with a trailer of their
@@ -431,6 +436,8 @@ public:
     void trace(VkCommandBuffer commands, uint32_t width, uint32_t height) const;
     VkPipeline pipeline() const { return m_pipeline; }
     CallableBuildReport const& report() const { return m_report; }
+    // Counts the shader binding table's memory in the device's allocations.
+    void countAllocations(gpu::AllocationCount* count) { m_allocations = count; }
 
 private:
     bool createBindingTable(uint32_t groups, std::string* error);
@@ -447,6 +454,7 @@ private:
     VkPipeline m_pipeline = VK_NULL_HANDLE;
     VkBuffer m_table = VK_NULL_HANDLE;
     VkDeviceMemory m_tableMemory = VK_NULL_HANDLE;
+    gpu::AllocationCount* m_allocations = nullptr;
     VkStridedDeviceAddressRegionKHR m_raygen{};
     VkStridedDeviceAddressRegionKHR m_callables{};
     std::vector<uint32_t> m_slots;  // the group (shader) of each callable slot (CallableSlots)

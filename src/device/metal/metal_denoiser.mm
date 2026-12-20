@@ -4,12 +4,14 @@
 #import <Metal/Metal.h>
 
 #include "metal_denoiser.h"
+#include "metal_errors.h"
 
 #include "device/gpu/gpu_device.h"
 
 #include <OpenImageDenoise/oidn.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
@@ -30,9 +32,18 @@ namespace {
 // w of the first three (shaders/gpu/accessors.hlsl). Each is multiplied by
 // the pixel's 1 / samples, as the host does (gpu_device.cpp, ReadLightAovs).
 // The Vulkan device's twin is mode 0 of shaders/gpu/vulkan/denoise.hlsl.
+// NaN and infinite components are written as 0, so a rare non-finite sample
+// does not reach OIDN's filters; finite values pass unchanged. The test is on
+// the exponent bits: the library is compiled with fast math, which may
+// assume isfinite() is always true.
 constexpr const char* kResolveSource = R"msl(
 #include <metal_stdlib>
 using namespace metal;
+
+static float finite(float v)
+{
+    return (as_type<uint>(v) & 0x7f800000u) == 0x7f800000u ? 0.0f : v;
+}
 
 kernel void prism_denoise_resolve(device const float4* sums [[buffer(0)]],
                                   device const float* scales [[buffer(1)]],
@@ -49,15 +60,15 @@ kernel void prism_denoise_resolve(device const float4* sums [[buffer(0)]],
     const float4 e0 = aov[0];
     const float4 e1 = aov[1];
     const float4 e2 = aov[2];
-    color[3 * i] = c.x * s;
-    color[3 * i + 1] = c.y * s;
-    color[3 * i + 2] = c.z * s;
-    albedo[3 * i] = e0.x * s;
-    albedo[3 * i + 1] = e0.y * s;
-    albedo[3 * i + 2] = e0.z * s;
-    normal[3 * i] = e0.w * s;
-    normal[3 * i + 1] = e1.w * s;
-    normal[3 * i + 2] = e2.w * s;
+    color[3 * i] = finite(c.x * s);
+    color[3 * i + 1] = finite(c.y * s);
+    color[3 * i + 2] = finite(c.z * s);
+    albedo[3 * i] = finite(e0.x * s);
+    albedo[3 * i + 1] = finite(e0.y * s);
+    albedo[3 * i + 2] = finite(e0.z * s);
+    normal[3 * i] = finite(e0.w * s);
+    normal[3 * i + 1] = finite(e1.w * s);
+    normal[3 * i + 2] = finite(e2.w * s);
 }
 )msl";
 
@@ -104,8 +115,13 @@ struct MetalDenoiser::Impl {
     };
     Image images[kImageCount];
     id<MTLBuffer> scales = nil; // 1 / samples per pixel (DenoiseAccumulation)
-    std::mutex mutex;
+    mutable std::mutex mutex;
     bool shutdown = false;
+    // A GPU denoise failed (the first error): later denoises of host images
+    // use OIDN's CPU device, and DenoiseAccumulation throws (its caller then
+    // denoises its host images).
+    std::string failure;
+    void fail(std::string const& what);
 
     void check(const char* what);
     id<MTLBuffer> newBuffer(size_t bytes);
@@ -118,6 +134,37 @@ struct MetalDenoiser::Impl {
                    DenoiseSettings const& settings);
     void destroy();
 };
+
+void MetalDenoiser::Impl::fail(std::string const& what)
+{
+    if (!failure.empty()) return;
+    failure = what;
+    std::cerr << "PrismRT Metal: warning: the GPU denoiser failed (" << what
+              << "); denoising with OIDN's CPU device from now on\n";
+}
+
+// Test hook: PRISM_GPU_SIMULATE_DENOISE_FAILURE=1 fails the first GPU
+// denoise, =lost as a lost device would.
+static void SimulateFailure()
+{
+    static std::atomic<int> simulate = [] {
+        const char* value = std::getenv("PRISM_GPU_SIMULATE_DENOISE_FAILURE");
+        const std::string_view v = value ? value : "";
+        return v == "lost" ? 2 : v == "1" ? 1 : 0;
+    }();
+    if (const int mode = simulate.exchange(0))
+        throw std::runtime_error(std::string("OIDN Metal denoiser: simulated failure "
+                                             "(PRISM_GPU_SIMULATE_DENOISE_FAILURE)") +
+                                 (mode == 2 ? ": device lost" : ""));
+}
+
+// OIDN's CPU device, for a released device or after a failed GPU denoise.
+static void DenoiseOnCpu(DenoiseRequest const& request, const char* why)
+{
+    auto cpu = SharedCpuDenoiser();
+    if (!cpu) throw std::runtime_error(std::string("denoise: ") + why + " and there is no CPU denoiser");
+    cpu->Denoise(request);
+}
 
 void MetalDenoiser::Impl::check(const char* what)
 {
@@ -279,6 +326,7 @@ std::string MetalDenoiser::Name() const
 {
     std::lock_guard lock(m_impl->mutex);
     if (m_impl->shutdown) return "OIDN CPU (the Metal device was released)";
+    if (!m_impl->failure.empty()) return "OIDN CPU (after an OIDN Metal failure)";
     return "OIDN " OIDN_VERSION_STRING " Metal";
 }
 
@@ -287,9 +335,12 @@ void MetalDenoiser::Denoise(DenoiseRequest const& request)
     std::unique_lock lock(m_impl->mutex);
     if (m_impl->shutdown) {
         lock.unlock();
-        auto cpu = SharedCpuDenoiser();
-        if (!cpu) throw std::runtime_error("denoise: the Metal device was released and there is no CPU denoiser");
-        cpu->Denoise(request);
+        DenoiseOnCpu(request, "the Metal device was released");
+        return;
+    }
+    if (!m_impl->failure.empty()) {
+        lock.unlock();
+        DenoiseOnCpu(request, "the GPU denoiser failed");
         return;
     }
     Impl& impl = *m_impl;
@@ -302,8 +353,17 @@ void MetalDenoiser::Denoise(DenoiseRequest const& request)
     const bool albedo = request.albedo.pixels != nullptr;
     const bool normal = albedo && request.normal.pixels != nullptr;
     const size_t count = width * height;
-    @autoreleasepool {
+    try {
+        SimulateFailure();
         impl.reserve(count);
+    } catch (std::exception const& error) {
+        // Out of memory, a lost device: the host images are denoised on the CPU instead.
+        impl.fail(error.what());
+        lock.unlock();
+        DenoiseOnCpu(request, "the GPU denoiser failed");
+        return;
+    }
+    @autoreleasepool {
         const HostImage sources[3] = {request.color, albedo ? request.albedo : HostImage{},
                                       normal ? request.normal : HostImage{}};
         for (int k = 0; k < 3; ++k) {
@@ -316,7 +376,14 @@ void MetalDenoiser::Denoise(DenoiseRequest const& request)
                 out[3 * p + 2] = in[2];
             }
         }
-        impl.filter(request.width, request.height, request.settings, albedo, normal);
+        try {
+            impl.filter(request.width, request.height, request.settings, albedo, normal);
+        } catch (std::exception const& error) {
+            impl.fail(error.what());
+            lock.unlock();
+            DenoiseOnCpu(request, "the GPU denoiser failed");
+            return;
+        }
         // request.output may alias request.color, which was copied above.
         auto const* denoised = static_cast<const float*>(impl.images[kOutput].buffer.contents);
         for (size_t p = 0; p < count; ++p)
@@ -331,47 +398,61 @@ void MetalDenoiser::DenoiseAccumulation(id<MTLBuffer> accumulation, std::vector<
     std::lock_guard lock(m_impl->mutex);
     Impl& impl = *m_impl;
     if (impl.shutdown) throw std::runtime_error("denoise: the Metal device was released");
+    if (!impl.failure.empty()) throw std::runtime_error("the GPU denoiser failed earlier: " + impl.failure);
     const size_t count = size_t(width) * height;
     // Colour sums (32 bytes per pixel), then the light AOV sums (64).
     if (!count || samples.size() != count || !accumulation || accumulation.length < count * 96)
         throw std::runtime_error("denoise: the render has no accumulation to denoise");
     const auto start = std::chrono::steady_clock::now();
-    @autoreleasepool {
-        impl.reserve(count);
-        if (!impl.scales || impl.scales.length < count * sizeof(float)) impl.scales = impl.newBuffer(count * sizeof(float));
-        auto* scales = static_cast<float*>(impl.scales.contents);
-        // The scale the host applies to the same sums (gpu_device.cpp).
-        for (size_t p = 0; p < count; ++p) scales[p] = samples[p] > 0 ? 1.0f / float(samples[p]) : 0.0f;
-        id<MTLCommandBuffer> commands = [impl.queue commandBuffer];
-        id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
-        [encoder setComputePipelineState:impl.resolve];
-        [encoder setBuffer:accumulation offset:0 atIndex:0];
-        [encoder setBuffer:impl.scales offset:0 atIndex:1];
-        [encoder setBuffer:impl.images[kColor].buffer offset:0 atIndex:2];
-        [encoder setBuffer:impl.images[kAlbedo].buffer offset:0 atIndex:3];
-        [encoder setBuffer:impl.images[kNormal].buffer offset:0 atIndex:4];
-        const uint32_t pixels = uint32_t(count);
-        [encoder setBytes:&pixels length:sizeof(pixels) atIndex:5];
-        const NSUInteger group = std::min<NSUInteger>(64, impl.resolve.maxTotalThreadsPerThreadgroup);
-        [encoder dispatchThreads:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:MTLSizeMake(group, 1, 1)];
-        [encoder endEncoding];
-        [commands commit];
-        // OIDN's command buffers go to the same queue after this one; the
-        // wait makes the order explicit and surfaces a failed resolve.
-        [commands waitUntilCompleted];
-        if (commands.status != MTLCommandBufferStatusCompleted)
-            throw std::runtime_error("denoise: the resolve kernel failed: " + NsErrorText(commands.error));
-        const auto resolved = std::chrono::steady_clock::now();
-        impl.filter(width, height, settings, true, true);
-        output->resize(3 * count);
-        std::memcpy(output->data(), impl.images[kOutput].buffer.contents, 3 * count * sizeof(float));
-        if (gpu::GpuVerbose())
-            std::cerr << std::format("PrismRT Metal: OIDN denoise {}x{}: resolve {:.1f} ms, filters {:.1f} ms\n",
-                                     width, height,
-                                     std::chrono::duration<double, std::milli>(resolved - start).count(),
-                                     std::chrono::duration<double, std::milli>(
-                                         std::chrono::steady_clock::now() - resolved).count());
+    try {
+        @autoreleasepool {
+            SimulateFailure();
+            impl.reserve(count);
+            if (!impl.scales || impl.scales.length < count * sizeof(float)) impl.scales = impl.newBuffer(count * sizeof(float));
+            auto* scales = static_cast<float*>(impl.scales.contents);
+            // The scale the host applies to the same sums (gpu_device.cpp).
+            for (size_t p = 0; p < count; ++p) scales[p] = samples[p] > 0 ? 1.0f / float(samples[p]) : 0.0f;
+            id<MTLCommandBuffer> commands = [impl.queue commandBuffer];
+            id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+            [encoder setComputePipelineState:impl.resolve];
+            [encoder setBuffer:accumulation offset:0 atIndex:0];
+            [encoder setBuffer:impl.scales offset:0 atIndex:1];
+            [encoder setBuffer:impl.images[kColor].buffer offset:0 atIndex:2];
+            [encoder setBuffer:impl.images[kAlbedo].buffer offset:0 atIndex:3];
+            [encoder setBuffer:impl.images[kNormal].buffer offset:0 atIndex:4];
+            const uint32_t pixels = uint32_t(count);
+            [encoder setBytes:&pixels length:sizeof(pixels) atIndex:5];
+            const NSUInteger group = std::min<NSUInteger>(64, impl.resolve.maxTotalThreadsPerThreadgroup);
+            [encoder dispatchThreads:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:MTLSizeMake(group, 1, 1)];
+            [encoder endEncoding];
+            [commands commit];
+            // OIDN's command buffers go to the same queue after this one; the
+            // wait makes the order explicit and surfaces a failed resolve.
+            [commands waitUntilCompleted];
+            if (commands.status != MTLCommandBufferStatusCompleted)
+                throw std::runtime_error("denoise: the resolve kernel failed: " + metal::CommandBufferError(commands));
+            const auto resolved = std::chrono::steady_clock::now();
+            impl.filter(width, height, settings, true, true);
+            output->resize(3 * count);
+            std::memcpy(output->data(), impl.images[kOutput].buffer.contents, 3 * count * sizeof(float));
+            if (gpu::GpuVerbose())
+                std::cerr << std::format("PrismRT Metal: OIDN denoise {}x{}: resolve {:.1f} ms, filters {:.1f} ms\n",
+                                         width, height,
+                                         std::chrono::duration<double, std::milli>(resolved - start).count(),
+                                         std::chrono::duration<double, std::milli>(
+                                             std::chrono::steady_clock::now() - resolved).count());
+        }
+    } catch (std::exception const& error) {
+        // The caller denoises its host images on the CPU.
+        impl.fail(error.what());
+        throw;
     }
+}
+
+bool MetalDenoiser::Failed() const
+{
+    std::lock_guard lock(m_impl->mutex);
+    return !m_impl->failure.empty();
 }
 
 } // namespace prism::device

@@ -197,12 +197,12 @@ static const uint kSlotPrimvarValues = 29;     // float, named primvars per vert
 static const uint kSlotPrimvarDirectory = 30;  // uint4 per named primvar of a prototype
 static const uint kSlotTextureFeedback = 31;   // uint per image and level (16): weighted requests
 static const uint kSlotCount = 32;
-// Images follow the fixed slots: in the Metal shader converter's heap; as one
-// array binding on Vulkan; on SPIRV-Cross (Metal) the samplers at
-// kSlotImageBase and the images after them.
+// Images follow the fixed slots: in the Metal shader converter's heap; on
+// SPIRV-Cross (Metal) the samplers at kSlotImageBase and the images after
+// them. Vulkan: the samplers at kSlotImageBase, the cost profile at 34
+// (cost_profile.h) and the image array at 35, the highest binding (its
+// count varies with the scene).
 static const uint kSlotImageBase = 32;
-// Vulkan bindings after the image and sampler arrays (33): the cost profile
-// (34, cost_profile.h).
 
 // Sampler slots: anisotropic, mipmapped; index = wrapS * 3 + wrapT with
 // wrap 0: clamp, 1: repeat, 2: mirrored repeat.
@@ -211,10 +211,20 @@ static const uint kSamplerCount = 9;
 static const uint kImageNone = 0xffffffffu;
 static const uint kTileMissing = 0xffffffffu;
 
+// A triangle prototype's normals are stored per vertex, beside its positions.
+// Its texture coordinates and tangents are stored only when they carry
+// something (a mesh without texture coordinates has zero ones and zero-length
+// tangents): GpuPrototype.attributes holds where each starts in its array (in
+// vertices), or kAttributeAbsent, and an absent attribute reads as zero.
+static const uint kAttributeAbsent = 0xffffffffu;
+
 struct GpuPrototype {
     uint4 info;   // x: type, y: first vertex, z: first triangle (or sphere), w: primitive count
     uint4 info2;  // x: has per-vertex texture coordinates, y: first primvar directory entry,
                   // z: primvar count, w: first primvar value
+    uint4 attributes; // first normal (the first vertex), texture coordinate and tangent
+                      // (kAttributeAbsent: none),
+                      // w: vertex count
 };
 
 // One named primvar of a prototype: x: scene data id (string constant of the

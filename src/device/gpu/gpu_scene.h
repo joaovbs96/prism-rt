@@ -12,7 +12,10 @@
 #include "integrator/lights.h"
 #include "device/gpu/program_set_code.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -46,8 +49,45 @@ struct PrototypeKeyHash {
     }
 };
 
+// Appends one triangle prototype's vertex attribute (`components` floats per
+// vertex) to `array`: `vertices` entries from `source` (`sourceFloats`
+// floats; a shorter array is padded with zeros), and returns its first entry
+// (GpuPrototype.attributes), or kAttributeAbsent, appending nothing, when
+// the mesh has none.
+inline uint32_t AppendAttribute(std::vector<float>& array, size_t components, size_t vertices, float const* source,
+                                size_t sourceFloats)
+{
+    if (sourceFloats == 0 || vertices == 0) return kAttributeAbsent;
+    const size_t first = array.size() / components;
+    array.resize(components * (first + vertices), 0.0f);
+    std::copy_n(source, std::min(components * vertices, sourceFloats), array.data() + components * first);
+    return uint32_t(first);
+}
+
+// Whether a vertex attribute (`floats` floats, `components` per vertex)
+// shades exactly as an absent one, which reads as zeros: every float is +0.0,
+// bit for bit. With `handedness` (tangents) the last component of each vertex
+// may also be any non-negative value, since the kernels only test it for
+// being negative. Meshes without texture coordinates hold such arrays: zero
+// texture coordinates, and tangents of zero length.
+inline bool ReadsAsAbsent(float const* source, size_t floats, size_t components, bool handedness)
+{
+    for (size_t i = 0; i < floats; ++i) {
+        if (handedness && i % components == components - 1) {
+            if (!(source[i] >= 0.0f)) return false;
+            continue;
+        }
+        uint32_t bits;
+        std::memcpy(&bits, source + i, sizeof bits);
+        if (bits != 0u) return false;
+    }
+    return true;
+}
+
 struct GpuSceneData {
-    // Geometry. Positions are packed float3 (bottom-level vertex input).
+    // Geometry. Positions are packed float3 (bottom-level vertex input); the
+    // other vertex attributes only for the prototypes that have them
+    // (GpuPrototype.attributes).
     std::vector<float> positions, normals, texcoords, tangents;
     std::vector<uint32_t> indices; // per prototype, relative to its first vertex
     std::vector<GpuPrototype> prototypes;

@@ -201,9 +201,10 @@ LightAovPixel ReadGuides(float const* first, float const* second, float scale)
 std::string FailureHint(std::string const& error)
 {
     if (error.find("device lost") != std::string::npos)
-        return " The GPU stopped responding or its driver reset it (on Windows a TDR: look for nvlddmkm or "
-               "Display events in Event Viewer > Windows Logs > System). Another GPU-heavy program, an "
-               "overclock or a driver problem can cause this; try again with the GPU otherwise idle, or "
+        return " The GPU ran out of memory, stopped responding or its driver reset it (on Windows a TDR: look "
+               "for nvlddmkm or Display events in Event Viewer > Windows Logs > System). A large scene or its "
+               "textures, another GPU-heavy program, an overclock or a driver problem can cause this; lower "
+               "the texture budget (--gpu-texture-budget-mib), try again with the GPU otherwise idle, or "
                "render with --device cpu.";
     if (error.find("did not finish a submission") != std::string::npos)
         return " The GPU may be hung (a kernel that never ends, or a driver that does not reset the GPU). "
