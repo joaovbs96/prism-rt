@@ -144,12 +144,25 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `prismPhaseDetail`, `prismPhaseSeconds`, `prismActivePhases` | Details of the phase, its time, and every active phase |
 | `prism<Kind>Done`, `prism<Kind>Total` for `Meshes`, `Materials`, `Textures` and `Upload` | Progress of each kind of work |
 | `prismGpuPreview` | The CPU renders while the GPU prepares |
-| `prismError` | The last error while loading the scene |
-| `renderError` | Why the last render failed; empty while renders succeed |
+| `prismError` | The current failures as one line: `scene conversion failed: <reason>` until a conversion succeeds, then `render failed: <reason>` until a render publishes an image or finishes; `prismPhase` is `error` while it is set |
+| `renderError` | Why the render of the current scene and camera failed. Empty while it has not, and as soon as the host sets another camera or edits the scene |
 | `snapshotError` | Why the current version of the scene could not be prepared; empty while it can be |
+| `displayedFrameCurrent` | True when the image on show is of the current scene and camera (see below) |
+| `displayedScenePredatesEdits` | The image on show is of a scene older than the host's edits |
+| `requestedCameraRevision`, `displayedCameraRevision` | The camera the host set last, and the camera of the image on show (0: none yet); each camera change adds one |
 | `materialResolutionCounts` | How often each material was prepared |
 
 ### Converged images
+
+`IsConverged()` is true when the render has finished and the image on show is of the current scene and camera (`displayedFrameCurrent`), or when no such image can come: the render failed, there is no scene or no pixel to render, or the host's edits could not be prepared. A host that waits for convergence after it sets a camera or edits the scene therefore never gets an earlier image as the converged one, and never waits for ever.
+
+`displayedFrameCurrent` is true exactly when all three hold:
+
+- `displayedScenePredatesEdits` is false: the image is not of a scene older than the host's edits;
+- `displayedCameraRevision` equals `requestedCameraRevision`: the image is of the camera the host set last;
+- `displayedCameraRevision` is not 0: an image has been shown.
+
+It turns false when the host edits the scene or sets another camera, and true again when the first image of the new scene and camera is published (a preview counts; `completedSamples` and `percentDone` say how far it has refined).
 
 A converged render does not always hold an image of the current scene. Before a host saves or uses a converged image, it should read `renderError` and `snapshotError`:
 

@@ -406,6 +406,8 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.domeFolding == settings.domeFolding &&
             current.mnee == settings.mnee &&
             current.causticPass == settings.causticPass &&
+            current.previewEnabled == settings.previewEnabled &&
+            current.enableInteractive == settings.enableInteractive &&
             current.adaptivePreview == settings.adaptivePreview &&
             current.previewTargetMs == settings.previewTargetMs &&
             current.previewMaxDimension == settings.previewMaxDimension &&

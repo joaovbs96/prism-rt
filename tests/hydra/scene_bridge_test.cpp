@@ -77,6 +77,7 @@ int RunSharedTangentsEditTests();
 int RunSharedTangentsEvictionTests();
 int RunGpuBufferLimitTests();
 int RunStaleBufferTests();
+int RunHostStatsTests();
 int RunMediaUnitsSettingTests();
 int RunDefaultsDriftTests();
 int RunContractDump(int argc, char **argv);
@@ -1222,6 +1223,10 @@ int main(int argc, char **argv)
     // an earlier render's pixels (CPU device).
     if (argc == 2 && std::string(argv[1]) == "stale-buffers")
         return RunStaleBufferTests();
+    // `host-stats` runs only the checks of the statistics a host reads to
+    // tell whether the image is current or failed (CPU device).
+    if (argc == 2 && std::string(argv[1]) == "host-stats")
+        return RunHostStatsTests();
     // `type-change [rounds]` runs only the prim type change checks (CPU device).
     if ((argc == 2 || argc == 3) && std::string(argv[1]) == "type-change")
         return RunTypeChangeTests(argc == 3 ? std::max(1, std::atoi(argv[2])) : 3);

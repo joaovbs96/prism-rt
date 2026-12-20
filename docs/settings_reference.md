@@ -81,6 +81,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Denoise quality | `--denoise-quality` | `prism:denoise:quality` | `DenoiseSettings::quality` | `DenoiseSettings.quality` |  |
 | Denoise prefilter | `--denoise-prefilter` | `prism:denoise:prefilter` | `DenoiseSettings::prefilter` | `DenoiseSettings.prefilter` |  |
 | Denoise HDR | none | none | `DenoiseSettings::hdr` | `DenoiseSettings.hdr` | CLI flag: the colour layers are linear HDR, the default; prism: key: the colour layers are linear HDR, the default |
+| Preview | none | `prism:preview:enabled` | `ProgressiveOptions::previewEnabled` | `ProgressiveOptions.preview_enabled` | CLI flag: interactive viewport behaviour; a final render has no live preview |
 | Adaptive preview | none | `prism:preview:adaptive` | `ProgressiveOptions::adaptivePreview` | `ProgressiveOptions.adaptive_preview` | CLI flag: interactive viewport behaviour; a final render has no live preview |
 | Preview target time | none | `prism:preview:targetMs` | `ProgressiveOptions::previewTargetMs` | `ProgressiveOptions.preview_target_ms` | CLI flag: interactive viewport behaviour; a final render has no live preview |
 | Preview maximum dimension | none | `prism:preview:maxDimension` | `ProgressiveOptions::previewMaxDimension` | `ProgressiveOptions.preview_max_dimension` | CLI flag: interactive viewport behaviour; a final render has no live preview |

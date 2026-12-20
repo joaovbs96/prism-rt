@@ -141,6 +141,11 @@ struct RenderSettings {
     prism::MneeMode mnee = prism::defaults::FromEnvironment().mnee;
     // prism:paths:causticPass (default PRISM_CAUSTIC_PASS).
     prism::CausticPassMode causticPass = prism::defaults::FromEnvironment().causticPass;
+    // prism:preview:enabled: false skips the reduced-resolution preview.
+    bool previewEnabled = true;
+    // Hydra's enableInteractive (HdRenderSettingsTokens): false, as batch
+    // hosts set it, also skips the preview.
+    bool enableInteractive = true;
     bool adaptivePreview = true;
     bool domeLightCameraVisibility = true;
     int previewTargetMs = 33;
@@ -354,7 +359,13 @@ public:
     // Called by the destructor; idempotent.
     void Shutdown();
     void Render();
-    bool IsConverged() const { return _converged.load(); }
+    // The render finished and the frame shown is of the current scene and
+    // camera (displayedFrameCurrent), or no such frame can come: the render
+    // failed, made no image (no scene, an output of zero size), or the edits
+    // could not be prepared (snapshotError). A host that waits for
+    // convergence therefore never saves a stale frame and never waits for
+    // ever.
+    bool IsConverged() const;
     pxr::SdfPath GetPrimPath(int primId) const;
     pxr::SdfPath GetInstancerPath(int primId) const;
     std::vector<pxr::PrismRenderBuffer *> GetRenderBuffers() const;

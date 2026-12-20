@@ -177,9 +177,11 @@ A `RenderSettings` prim cannot set the cache limits, only the host, the command 
 
 See [Denoising](denoising.md).
 
+In Hydra the default of `prism:denoise:enabled` follows Hydra's `enableInteractive` setting: an interactive host (`enableInteractive` true or not set, as usdview) shows the denoised colour; a batch host (`enableInteractive` false, as usdrecord) gets the raw colour, the image the command line and the SDK give by default. A value the host sets and a `RenderSettings` prim's value take precedence over this default in both directions, as for every setting; a value the host sets counts even when it equals the current one, so it stays when `enableInteractive` changes later. An empty value from the host returns to the prim's value, else to this default. The viewport's first denoise comes after `prism:denoise:interval` passes (16 by default), so the first noisy passes are shown raw; a render that converges sooner, or a paused one, is denoised at once.
+
 | Setting | Default | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- |
-| `prism:denoise:enabled` | true in Hydra, else false | `--denoise none\|aov\|replace` | Restart | Denoises the colour. `aov` adds a `denoised` EXR layer; `replace`, or true on a prim, writes the denoised colour instead of the raw one. In Hydra, true makes the `color` AOV the denoised colour; false with a bound `denoised` AOV gives the raw colour and the denoised one, as `aov` |
+| `prism:denoise:enabled` | true in an interactive Hydra host, else false | `--denoise none\|aov\|replace` | Restart | Denoises the colour. `aov` adds a `denoised` EXR layer; `replace`, or true on a prim, writes the denoised colour instead of the raw one. In Hydra, true makes the `color` AOV the denoised colour; false with a bound `denoised` AOV gives the raw colour and the denoised one, as `aov` |
 | `prism:denoise:interval` | 16 | Hydra | Resume | Passes between denoised updates of the viewport |
 | `prism:denoise:quality` | `high` | `--denoise-quality` | Resume | `fast`, `balanced` or `high` |
 | `prism:denoise:prefilter` | true | `--denoise-prefilter` | Resume | Denoises the albedo and normal guides first. Better detail, more time |
@@ -190,10 +192,13 @@ The low-resolution image a viewport shows while you move the camera.
 
 | Setting | Default | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- |
+| `prism:preview:enabled` | true | Hydra | None | Shows the preview, then waits `refinementDelayMs` before the full render. False: the first image after a camera change or an edit is the first full-resolution pass, with no wait |
 | `prism:preview:adaptive` | true | Hydra | None | Adapts the resolution to the render time, never below a quarter of the view on a GPU (up to 480 pixels) or 48 pixels on the CPU |
 | `prism:preview:targetMs` | 33 | Hydra | None | Target time per preview, 1 to 1000 ms |
 | `prism:preview:maxDimension` | 0 | Hydra | None | Longest edge, 16 to 1024 pixels; 0 is 96 on the CPU (up to 256 for the CPU preview that covers a GPU's preparation) and, on a GPU, the full resolution with adaptive previews (512 without) |
 | `prism:preview:refinementDelayMs` | 100 | Hydra | None | Wait after a camera move before the full render, 0 to 2000 ms |
+
+Hydra's own `enableInteractive` setting (`HdRenderSettingsTokens`, true by default; batch hosts set it false) also turns the preview off: there is a preview only when both `enableInteractive` and `prism:preview:enabled` are true. `prism:preview:enabled` is for interactive hosts that stay interactive (progressive passes, tiles, camera changes) but want full-resolution frames, for example a host that captures stills from the viewport after a camera jump. On the CPU a preview is 96 pixels by default, coarse on a large viewport until the first pass. The C++ and Python sessions have the same switch, `ProgressiveOptions::previewEnabled` (`preview_enabled`), also true by default.
 
 ## Selection (`prism:selection:*`)
 

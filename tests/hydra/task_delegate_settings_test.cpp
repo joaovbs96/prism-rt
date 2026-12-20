@@ -294,6 +294,67 @@ int RunAuthoredSettingsTests()
         Require(delegate.GetRenderSetting(hiddenBudget).UncheckedGet<int>() == 12,
                 "Invalid hidden geometry budget replaced the previous value");
         delegate.SetRenderSetting(hiddenBudget, VtValue(0));
+        {
+            // Hydra's enableInteractive: true by default, a host's false
+            // sticks, an empty value restores the default; prism:preview:enabled
+            // is a separate switch.
+            const TfToken interactive = HdRenderSettingsTokens->enableInteractive;
+            const TfToken preview("prism:preview:enabled");
+            Require(delegate.GetRenderSetting(interactive) == VtValue(true), "enableInteractive is not true by default");
+            delegate.SetRenderSetting(interactive, VtValue(false));
+            Require(delegate.GetRenderSetting(interactive) == VtValue(false), "enableInteractive false was not applied");
+            Require(delegate.GetRenderSetting(preview) == VtValue(true),
+                    "enableInteractive changed prism:preview:enabled");
+            delegate.SetRenderSetting(interactive, VtValue());
+            Require(delegate.GetRenderSetting(interactive) == VtValue(true), "an empty enableInteractive did not reset");
+            delegate.SetRenderSetting(preview, VtValue(false));
+            Require(delegate.GetRenderSetting(preview) == VtValue(false), "prism:preview:enabled false was not applied");
+            delegate.SetRenderSetting(preview, VtValue());
+            Require(delegate.GetRenderSetting(preview) == VtValue(true), "an empty prism:preview:enabled did not reset");
+        }
+        {
+            // prism:denoise:enabled follows enableInteractive unless the host
+            // or a prim sets it: on in an interactive host, off in a batch one.
+            const TfToken interactive = HdRenderSettingsTokens->enableInteractive;
+            const TfToken denoise("prism:denoise:enabled");
+            const bool viewport = prism::defaults::ViewportDenoise();
+            auto denoised = [&](PrismTaskDelegate const &d) { return d.GetRenderSetting(denoise) == VtValue(true); };
+            PrismTaskDelegate host;
+            host.SetTerminalSceneIndex(AsPlugin(index));
+            Require(denoised(host) == viewport, "an interactive host does not get the viewport denoise default");
+            host.SetRenderSetting(interactive, VtValue(false));
+            Require(!denoised(host), "a batch host (enableInteractive false) is denoised by default");
+            host.SetRenderSetting(interactive, VtValue(true));
+            Require(denoised(host) == viewport, "enableInteractive true did not restore the viewport denoise");
+            // Explicit host values win both ways, set before or after.
+            host.SetRenderSetting(denoise, VtValue(true));
+            host.SetRenderSetting(interactive, VtValue(false));
+            Require(denoised(host), "an explicit denoise true was dropped by enableInteractive false");
+            host.SetRenderSetting(denoise, VtValue(false));
+            host.SetRenderSetting(interactive, VtValue(true));
+            Require(!denoised(host), "an explicit denoise false was dropped by enableInteractive true");
+            // Unset: the default for the current mode.
+            host.SetRenderSetting(interactive, VtValue(false));
+            host.SetRenderSetting(denoise, VtValue());
+            Require(!denoised(host), "an unset denoise in a batch host is on");
+            host.SetRenderSetting(interactive, VtValue(true));
+            Require(denoised(host) == viewport, "an unset denoise in an interactive host is not the default");
+
+            // A prim's value also wins over the mode's default.
+            auto prims = TfCreateRefPtr(new CountingSceneIndex());
+            prims->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+            HdRenderSettingsSchema::Builder builder;
+            builder.SetNamespacedSettings(HdRetainedContainerDataSource::New(
+                       denoise, HdRetainedTypedSampledDataSource<bool>::New(true)))
+                .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
+            prims->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
+                       HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), builder.Build()));
+            PrismTaskDelegate authored;
+            authored.SetTerminalSceneIndex(AsPlugin(prims));
+            authored.Update();
+            authored.SetRenderSetting(interactive, VtValue(false));
+            Require(denoised(authored), "a prim's denoise true was dropped by enableInteractive false");
+        }
         delegate.Update();
         Require(delegate.GetRenderSetting(TfToken("prism:sampling:samples"))
                     .UncheckedGet<int>() == 23,
@@ -727,6 +788,10 @@ int RunDefaultsDriftTests()
             same(blur, d::kMotionBlur, "motion blur");
         same(api.shutter.open == 0.0 && api.shutter.close == 0.0, true, "the API's shutter (closed)");
         same(cli.honorDoubleSided, hydra.honorDoubleSided, "honorDoubleSided");
+        for (bool preview : {hydra.previewEnabled, session.progressive.previewEnabled,
+                             prism::ProgressiveOptions{}.previewEnabled,
+                             descriptor(key::previewEnabled).UncheckedGet<bool>()})
+            same(preview, true, "preview enabled");
         same(cli.honorDoubleSided, api.honorDoubleSided, "honorDoubleSided");
         same(cli.defaultDome, d::kDefaultDome, "default dome (CLI)");
         same(plainScene.defaultDome, d::kDefaultDome, "default dome (API)");

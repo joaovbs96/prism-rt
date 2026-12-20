@@ -430,6 +430,49 @@ void timing(prism::Renderer const& renderer)
           "the restarted render completes with no time left");
 }
 
+// True when every aligned 2x2 block of the colour holds one value: the
+// nearest-pixel upscale of a 16x12 preview to 32x24.
+bool blocky(prism::Image const& color)
+{
+    const unsigned width = color.width(), height = color.height(), channels = color.channels();
+    float const* pixels = color.floats();
+    for (unsigned y = 0; y < height; ++y)
+        for (unsigned x = 0; x < width; ++x)
+            for (unsigned c = 0; c < channels; ++c)
+                if (pixels[(size_t(y) * width + x) * channels + c] !=
+                    pixels[(size_t(y & ~1u) * width + (x & ~1u)) * channels + c])
+                    return false;
+    return true;
+}
+
+// ProgressiveOptions::previewEnabled: on (the default), the first image is the
+// reduced-resolution preview, held by the refinement delay; off, the first
+// image is a full-resolution pass and there is no delay.
+void previewEnabled(prism::Renderer const& renderer)
+{
+    check(prism::ProgressiveOptions{}.previewEnabled, "previews are on by default");
+    TestScene test = build(renderer);
+    for (bool enabled : {true, false}) {
+        prism::SessionOptions options = sessionOptions(test.camera, 1000000);
+        options.progressive.adaptivePreview = false;
+        options.progressive.previewMaxDimension = 16;
+        options.progressive.refinementDelayMs = 2000;
+        options.progressive.previewEnabled = enabled;
+        prism::Session session = renderer.createSession(test.scene, options);
+        session.start();
+        prism::Image first;
+        check(eventually([&] { first = session.aov(prism::Aov::Color); return !first.empty(); }),
+              "the colour is published");
+        const std::string which = enabled ? "with the preview" : "without the preview";
+        check(!first.empty() && blocky(first) == enabled,
+              "the first image " + which + (enabled ? " is not the preview" : " is the preview"));
+        check(eventually([&] { return session.status().samples >= 2; }), "passes complete " + which);
+        check(!blocky(session.aov(prism::Aov::Color)), "the passes " + which + " are at full resolution");
+        session.cancel();
+        within(60, "cancel (preview)", [&] { session.wait(); });
+    }
+}
+
 } // namespace
 
 int main()
@@ -449,6 +492,8 @@ int main()
         cancelAfterCommit(renderer);
         note("timing");
         timing(renderer);
+        note("preview enabled");
+        previewEnabled(renderer);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: unexpected exception: " << error.what() << '\n';
         return 1;

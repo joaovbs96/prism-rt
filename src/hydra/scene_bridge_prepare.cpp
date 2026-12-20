@@ -17,7 +17,9 @@
 #include <tbb/task_arena.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <new>
+#include <stdexcept>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -435,11 +437,14 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             _impl->materialValueGeneration = _impl->buildMaterialOnly && _impl->materialService &&
                 _impl->materialService->GetStats().compilations == 0 && _impl->refinedCameraKnown &&
                 _impl->refinedGeneration == replacedGeneration ? completed.generation : 0;
-            _impl->progress.SetError({});
+            _impl->conversionFailure.clear();
+            _impl->PublishErrorLocked();
         } else if (!completed.error.empty()) {
             TF_WARN("PrismRT: background snapshot generation failed: %s",
                     completed.error.c_str());
-            _impl->progress.SetError("scene conversion failed: " + completed.error);
+            std::lock_guard lock(_impl->mutex);
+            _impl->conversionFailure = completed.error;
+            _impl->PublishErrorLocked();
         }
     }
 
@@ -873,6 +878,11 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                     profile.detail("generation=" + std::to_string(generation) +
                                    (bank ? " bank" : " full"));
                     try {
+                        // Test hook: PRISM_TEST_SNAPSHOT_FAILURE set fails
+                        // every scene conversion.
+                        if (const char *failure = std::getenv("PRISM_TEST_SNAPSHOT_FAILURE");
+                            failure && *failure)
+                            throw std::runtime_error("PRISM_TEST_SNAPSHOT_FAILURE: forced scene conversion failure");
                         bool placementTopologyChanged = false;
                         bool sphereBatchTopologyChanged = false;
                         ArResolverContextBinder binder(resolverContext);

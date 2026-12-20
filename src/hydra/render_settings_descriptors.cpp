@@ -87,6 +87,7 @@ TfToken const _shaderCacheMaxAgeDays(prism::settings::key::shaderCacheMaxAgeDays
 TfToken const _cacheRecentUseHours(prism::settings::key::cacheRecentUseHours);
 TfToken const _cacheMinFreeGB(prism::settings::key::cacheMinFreeGB);
 TfToken const _adaptivePreview(prism::settings::key::adaptivePreview);
+TfToken const _previewEnabled(prism::settings::key::previewEnabled);
 TfToken const _neeProbabilityMin(prism::settings::key::neeMinProbability);
 TfToken const _neeFromDepth(prism::settings::key::neeFromDepth);
 TfToken const _lightSelection(prism::settings::key::lightSelection);
@@ -375,6 +376,7 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_denoiseInterval, VtValue(d.denoiseInterval)},
         {_denoiseQuality, VtValue(std::string(prism::device::ToString(d.denoiseSettings.quality)))},
         {_denoisePrefilter, VtValue(d.denoiseSettings.prefilter)},
+        {_previewEnabled, VtValue(true)},
         {_adaptivePreview, VtValue(true)},
         {_previewTargetMs, VtValue(33)},
         {_previewMaxDimension, VtValue(0)},
@@ -511,6 +513,8 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _cacheRecentUseHours) return VtValue(s.cachePolicy.cacheRecentUseHours);
     if (key == _cacheMinFreeGB) return VtValue(float(s.cachePolicy.cacheMinFreeGiB));
     if (key == _adaptivePreview) return VtValue(s.adaptivePreview);
+    if (key == _previewEnabled) return VtValue(s.previewEnabled);
+    if (key == HdRenderSettingsTokens->enableInteractive) return VtValue(s.enableInteractive);
     if (key == _neeProbabilityMin) return VtValue(s.neeProbabilityMin);
     if (key == _neeFromDepth) return VtValue(s.neeFromDepth);
     if (key == _lightSelection)
@@ -587,16 +591,18 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
     // equals the default is still explicit when it differs from the current
     // value, as nothing marks a reset.
     const std::string name = key.GetString();
+    // Hydra's interactive switch is not a prism: setting (no prim authors
+    // it): an empty value restores its default.
+    if (key == HdRenderSettingsTokens->enableInteractive && value.IsEmpty()) {
+        _SetSetting(key, VtValue(true));
+        return;
+    }
     if (value.IsEmpty()) {
         if (_hostSettings.erase(name)) {
             const auto authored = _authoredSettings.find(name);
             if (authored != _authoredSettings.end()) _SetSetting(key, authored->second);
-            else
-                for (const auto &descriptor : AllRenderSettingDescriptors())
-                    if (descriptor.key == key) {
-                        _SetSetting(key, descriptor.defaultValue);
-                        break;
-                    }
+            else if (const VtValue fallback = _DefaultSetting(key); !fallback.IsEmpty())
+                _SetSetting(key, fallback);
         }
         return;
     }
@@ -604,8 +610,10 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
     // value equal to the current one changes nothing: usdview's "More
     // renderer settings" Apply sends every widget, pre-filled with the
     // current values.
+    // prism:denoise:enabled from the host is explicit even at its current
+    // value: it must then stay when enableInteractive changes its default.
     if (name.rfind("prism:", 0) == 0 && name.rfind("prism:selection:", 0) != 0 &&
-        !_hostSettings.count(name) && GetRenderSetting(key) != value)
+        !_hostSettings.count(name) && (GetRenderSetting(key) != value || key == _denoise))
         _hostSettings.insert(name);
     _SetSetting(key, value);
 }
@@ -773,6 +781,16 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         s.neeFromDepth = std::max(0, _Get(value, s.neeFromDepth));
     else if (key == _adaptivePreview)
         s.adaptivePreview = _Get(value, s.adaptivePreview);
+    else if (key == _previewEnabled)
+        s.previewEnabled = _Get(value, s.previewEnabled);
+    else if (key == HdRenderSettingsTokens->enableInteractive) {
+        s.enableInteractive = _Get(value, s.enableInteractive);
+        // Without an explicit prism:denoise:enabled (host or prim), a batch
+        // host gets the raw colour, as the CLI and the SDK give by default.
+        const std::string denoiseKey = _denoise.GetString();
+        if (!_hostSettings.count(denoiseKey) && !_authoredSettings.count(denoiseKey))
+            s.denoise = s.enableInteractive && prism::defaults::ViewportDenoise();
+    }
     else if (key == _domeCameraVisibility)
         s.domeLightCameraVisibility = _Get(value, s.domeLightCameraVisibility);
     else if (key == _sphereBatching)
@@ -964,6 +982,15 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
     else _pendingSettings = std::make_unique<prism::hydra::RenderSettings>(s);
 }
 
+VtValue PrismTaskDelegate::_DefaultSetting(TfToken const &key) const
+{
+    if (key == _denoise)
+        return VtValue(_CurrentSettings().enableInteractive && prism::defaults::ViewportDenoise());
+    for (const auto &descriptor : AllRenderSettingDescriptors())
+        if (descriptor.key == key) return descriptor.defaultValue;
+    return {};
+}
+
 void PrismTaskDelegate::_SyncBackdrop(prism::hydra::RenderSettings const &s)
 {
     PrismBackdropSceneIndex *filter = get_pointer(_backdropFilter);
@@ -1070,7 +1097,7 @@ void PrismTaskDelegate::_SyncAuthoredSettings()
     for (const auto& descriptor : AllRenderSettingDescriptors()) {
         const auto key = descriptor.key.GetString();
         if (_authoredSettings.count(key) && !authored.count(key) && !_hostSettings.count(key))
-            _SetSetting(descriptor.key, descriptor.defaultValue);
+            _SetSetting(descriptor.key, _DefaultSetting(descriptor.key));
     }
     for (const auto& [name, value] : authored) {
         const auto old = _authoredSettings.find(name);

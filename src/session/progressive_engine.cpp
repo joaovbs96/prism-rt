@@ -266,7 +266,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     const bool previewLightAovs = std::any_of(outputs.begin(), outputs.end(), [](ProgressiveOutput const &output) {
         return output.bound && output::LightAov(output.kind);
     });
-    if (firstSample == 0 && hasColor && !settings.textureStreamingPrepass && !target.SkipPreview()) {
+    if (firstSample == 0 && hasColor && settings.previewEnabled && !settings.textureStreamingPrepass &&
+        !target.SkipPreview()) {
         // The preview runs on the render thread. The front end captured its
         // outputs after stopping their previous user.
         const auto deviceKind = activeDevice->Info().kind;

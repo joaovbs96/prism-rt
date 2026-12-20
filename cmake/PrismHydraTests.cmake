@@ -632,6 +632,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/shared_tangents_eviction_test.cpp
         tests/hydra/gpu_buffer_limit_test.cpp
         tests/hydra/stale_buffers_test.cpp
+        tests/hydra/host_stats_test.cpp
         tests/hydra/type_change_test.cpp
         tests/hydra/accumulation_integration_test.cpp
         tests/hydra/adaptive_publication_integration_test.cpp
@@ -752,6 +753,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     add_test(NAME prism_hydra_stale_buffers_cpu
         COMMAND prism_hydra_scene_bridge_test stale-buffers)
     set_tests_properties(prism_hydra_stale_buffers_cpu PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    # The statistics a host reads to tell whether the displayed frame is of
+    # the current scene and camera and whether the render failed
+    # (renderError, prismError, displayedFrameCurrent), and
+    # prism:preview:enabled, on the CPU.
+    add_test(NAME prism_hydra_host_stats_cpu
+        COMMAND prism_hydra_scene_bridge_test host-stats)
+    set_tests_properties(prism_hydra_host_stats_cpu PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
     # The edit racing the spare-bank job (both orderings) alone, on the CPU.
     add_test(NAME prism_hydra_spare_bank_edit
