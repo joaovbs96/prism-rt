@@ -421,8 +421,9 @@ bool _AppendMesh(HdSceneIndexBaseRefPtr const &sceneIndex,
     const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
     if (!materialPath.IsEmpty())
         _RecordMaterialUser(snapshot, materialPath, path);
+    const bool backFaces = _ShadesBackFaces(prim.dataSource);
     if (std::shared_ptr<Material> resolved = _ResolveMaterial(
-            sceneIndex, materialPath, materials, snapshot))
+            sceneIndex, materialPath, materials, snapshot, backFaces))
         material = resolved.get();
 
     // Hydra 2 represents authored material subsets as geomSubset children of
@@ -446,7 +447,7 @@ bool _AppendMesh(HdSceneIndexBaseRefPtr const &sceneIndex,
             (!materials && !snapshot->materialsSeeded)) continue;
         _RecordMaterialUser(snapshot, subsetMaterialPath, path);
         std::shared_ptr<Material> resolved = _ResolveMaterial(
-            sceneIndex, subsetMaterialPath, materials, snapshot);
+            sceneIndex, subsetMaterialPath, materials, snapshot, backFaces);
         if (!resolved) continue;
         Material *const subsetMaterial = resolved.get();
         for (int const face : std::as_const(faces)) {

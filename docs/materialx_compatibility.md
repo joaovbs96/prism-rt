@@ -80,6 +80,7 @@ A * marks a repair without which the affected documents do not compile.
 | `gltf-pbr-volume` | `gltf_pbr` absorbs light inside volumes |
 | `gltf-pbr-thin-walled` | Transmissive `gltf_pbr` with `thickness` 0 is thin-walled. See [gltf_pbr thin walls](#gltf_pbr-thin-walls) |
 | `gltf-pbr-unit-ior` | Solid `gltf_pbr` glass with IOR 1 does not refract |
+| `gltf-pbr-unit-ior-specular` | `gltf_pbr` with IOR 1 and no `specular` input reflects nothing. See [gltf_pbr at IOR 1](#gltf_pbr-at-ior-1) |
 | `dispersion` | `gltf_pbr` and `open_pbr_surface` render [dispersion](#dispersion) |
 
 <figure class="pr-compare" markdown="span">
@@ -106,6 +107,14 @@ An unknown name gives a warning, and the values are read as linear Rec.709.
 A transmissive `gltf_pbr` is thin-walled if `thickness` is the constant 0. Any other value, or a connection, makes it solid. The value has no other effect.
 
 A `gltf_pbr` that is also the `backsurfaceshader` of its material is thin-walled too, so that its back faces emit light.
+
+The glTF loader names the shader as the `backsurfaceshader` of a double-sided material that emits light and is not a solid. USD has no back-surface terminal, so the USD loaders (the CLI and the Hydra delegate) do the same from the geometry: a mesh with `doubleSided = 1` (or a face subset of one) bound to a material whose surface is a `gltf_pbr` that emits (`emissive` connected or not black) and is not a solid (`thickness` unconnected and 0) gets a variant of the material with that back surface. The same material on single-sided geometry is unchanged, and so are other surface shaders and analytic spheres.
+
+## gltf_pbr at IOR 1
+
+`gltf_pbr` keeps the Schlick reflectance of its dielectric layer at `specular` (1 by default) whatever the IOR. At IOR 1, an interface between equal media, it still adds a white reflection toward grazing angles and darkens the base under it. A `gltf_pbr` whose `ior` is a constant of at most 1 and that has no `specular` input gets `specular` 0. This covers `KHR_materials_ior` 1 without `KHR_materials_specular` in the glTF loader's documents and the same materials written to USD.
+
+Not repaired: a connected `ior`, and an authored `specular` (connected or of any value), which states its own strength.
 
 ## Dispersion
 

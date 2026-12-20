@@ -493,9 +493,14 @@ void _RecordMaterialUser(Snapshot *snapshot, SdfPath const &material,
 void _RemovePrototypeMaterialUsers(Snapshot *snapshot,
                                    SdfPath const &prototype);
 bool _IsSampled(HdSampledDataSourceHandle const &source);
+// `backFaces`: the geometry is doubleSided (_ShadesBackFaces) and binds the
+// material's back-surface variant where it has one
+// (MaterialService::BackSurfaceVariant).
 std::shared_ptr<Material> _ResolveMaterial(
     HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &materialPath,
-    MaterialService *materials, Snapshot *snapshot);
+    MaterialService *materials, Snapshot *snapshot, bool backFaces = false);
+// Whether a mesh prim's data source says doubleSided.
+bool _ShadesBackFaces(HdContainerDataSourceHandle const &mesh);
 Material const *_DisplacingMaterial(HdSceneIndexBaseRefPtr const &sceneIndex,
                                     HdContainerDataSourceHandle const &ds,
                                     MaterialService *materials, Snapshot *snapshot);

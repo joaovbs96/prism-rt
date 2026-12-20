@@ -70,6 +70,20 @@ HasMtlxSurfaceOutput(const UsdShadeMaterial& material)
     return static_cast<bool>(surfaceSource);
 }
 
+/// Whether geometry (a face subset: its mesh) is doubleSided, so that it binds
+/// its material's back-surface variant (MaterialService::BackSurfaceVariant).
+/// Analytic spheres are closed: as in the Hydra delegate, they keep the
+/// material.
+static bool
+ShadesBackFaces(const UsdPrim& prim, UsdTimeCode time)
+{
+    const UsdPrim geometry = prim.IsA<UsdGeomSubset>() ? prim.GetParent() : prim;
+    if (!geometry.IsA<UsdGeomGprim>() || geometry.IsA<UsdGeomSphere>()) return false;
+    bool doubleSided = false;
+    UsdGeomGprim(geometry).GetDoubleSidedAttr().Get(&doubleSided, time);
+    return doubleSided;
+}
+
 // ---------------------------------------------------------------------------
 // Collection: the materials bound to supported geometry
 // ---------------------------------------------------------------------------
@@ -177,12 +191,16 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
     // point-instancer prototype subtrees remain included; no camera/frustum
     // test is involved, so offscreen shadow/reflection materials stay live.
     std::set<SdfPath> required;
+    // The materials double-sided geometry binds (their back-surface variants).
+    std::set<SdfPath> doubleSided;
     for (const UsdPrim& geometry : UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies())) {
         if (!geometry.IsA<UsdGeomMesh>() && !geometry.IsA<UsdGeomSphere>() && !geometry.IsA<UsdGeomCube>() &&
             !geometry.IsA<UsdGeomCylinder>() && !geometry.IsA<UsdGeomCone>() && !geometry.IsA<UsdGeomCapsule>() &&
             !geometry.IsA<UsdGeomPlane>() && !geometry.IsA<UsdGeomSubset>()) continue;
-        if (auto material = ComputeBoundMaterialFor(geometry, bindingPurposes, bindingCaches))
+        if (auto material = ComputeBoundMaterialFor(geometry, bindingPurposes, bindingCaches)) {
             required.insert(material.GetPath());
+            if (ShadesBackFaces(geometry, time)) doubleSided.insert(material.GetPath());
+        }
     }
     for (const SdfPath& materialPath : required) {
         const UsdPrim prim = stage->GetPrimAtPath(materialPath);
@@ -195,6 +213,10 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
             if (auto source = UsdMaterialDataSource(material, time)) {
                 if (UsdMaterialVerbose())
                     std::cout << "[MtlxCollect] UsdShade material: " << materialPath << "\n";
+                using prism::materials::MaterialService;
+                if (doubleSided.count(materialPath))
+                    if (auto variant = MaterialService::BackSurfaceVariant(source, materialPath))
+                        result[MaterialService::BackSurfaceVariantPath(materialPath)].dataSource = std::move(variant);
                 result[materialPath].dataSource = std::move(source);
                 continue;
             }
@@ -215,17 +237,21 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
 
 Material* USDMesh::boundMaterial(pxr::UsdPrim const& prim)
 {
-    if (m_materialJob) {
-        // Deferred materials: the bound material's placeholder.
-        pxr::UsdShadeMaterial bound = ComputeBoundMaterialFor(prim, m_bindingPurposes, &m_bindingCaches);
-        if (!bound) return nullptr;
-        return placeholder(bound.GetPrim().GetPath());
-    }
-    if (m_mdl_material_lookup.empty()) return nullptr;
+    if (!m_materialJob && m_mdl_material_lookup.empty()) return nullptr;
     pxr::UsdShadeMaterial bound = ComputeBoundMaterialFor(prim, m_bindingPurposes, &m_bindingCaches);
     if (!bound) return nullptr;
-    auto it = m_mdl_material_lookup.find(bound.GetPrim().GetPath());
-    return it == m_mdl_material_lookup.end() ? nullptr : materials.at(it->second);
+    const pxr::SdfPath path = bound.GetPrim().GetPath();
+    // Deferred materials: the bound material's placeholder.
+    auto find = [&](pxr::SdfPath const& material) -> Material* {
+        if (m_materialJob) return placeholder(material);
+        auto it = m_mdl_material_lookup.find(material);
+        return it == m_mdl_material_lookup.end() ? nullptr : materials.at(it->second);
+    };
+    // Double-sided geometry binds the back-surface variant where the
+    // collection made one (CollectBoundMaterials).
+    if (ShadesBackFaces(prim, m_options.time))
+        if (Material* variant = find(prism::materials::MaterialService::BackSurfaceVariantPath(path))) return variant;
+    return find(path);
 }
 
 Material* USDMesh::fallbackMaterial(pxr::UsdPrim const& prim)

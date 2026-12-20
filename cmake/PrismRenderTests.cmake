@@ -616,6 +616,18 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     add_test(NAME prism_parity_gltf_thin_walled_check
         COMMAND prism_gltf_material_test --check-thin "${prism_parity_gltf_thin_walled_dir}/cli/image.exr")
     set_tests_properties(prism_parity_gltf_thin_walled_check PROPERTIES FIXTURES_REQUIRED prism_parity_gltf_thin_walled)
+    # The back of a double-sided emissive gltf_pbr quad emits in both loaders
+    # (its material's back-surface variant); a single-sided quad of the same
+    # material, seen from the back, does not.
+    prism_add_parity_fixture(NAME gltf_double_sided_emission SCENE tests/hydra/fixtures/gltf_double_sided_emission.usda
+        WIDTH 96 HEIGHT 48 SPP 16)
+    foreach(_side cli hydra)
+        add_test(NAME prism_parity_gltf_double_sided_emission_${_side}_check
+            COMMAND prism_gltf_material_test --check-back-emission
+                "${prism_parity_gltf_double_sided_emission_dir}/${_side}/image.exr")
+        set_tests_properties(prism_parity_gltf_double_sided_emission_${_side}_check PROPERTIES
+            FIXTURES_REQUIRED prism_parity_gltf_double_sided_emission)
+    endforeach()
     # Dispersion in both loaders: the gltf_pbr and open_pbr_surface wedges part
     # the edge behind them into colour; the gltf_pbr wedge of dispersion 0 (the
     # dispersive one's network with another value) does not.
