@@ -642,10 +642,15 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // and nothing reads the others, so kept storage is not cleared.
     PassScratch localScratch;
     PassScratch &scratch = keepScratch ? m_passScratch : localScratch;
-    scratch.colors.resize(hasColor ? scratchPixels : 0);
-    scratch.coverage.resize(hasColor ? scratchPixels : 0);
-    scratch.lightAovs.resize(hasLight ? scratchPixels : 0);
-    scratch.rngStates.resize(hasColor ? scratchPixels : 0);
+    // A plane this run doesn't use is freed, not kept for a later run.
+    auto size = [](auto &plane, bool used, size_t count) {
+        if (used) plane.resize(count);
+        else std::decay_t<decltype(plane)>().swap(plane);
+    };
+    size(scratch.colors, hasColor, scratchPixels);
+    size(scratch.coverage, hasColor, scratchPixels);
+    size(scratch.lightAovs, hasLight, scratchPixels);
+    size(scratch.rngStates, hasColor, scratchPixels);
     std::vector<Color3> &passColors = scratch.colors;
     std::vector<float> &passCoverage = scratch.coverage;
     std::vector<device::LightAovPixel> &passLightAovs = scratch.lightAovs;
