@@ -115,11 +115,16 @@ jobs:
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
-          tools/build_onetbb_macos.sh "$WORK/tbb" "$BASE" "$JOBS"
-          tools/build_embree_macos.sh "$WORK/embree" "$BASE" "$BASE/onetbb-$tbb_version" "$JOBS"
-          tools/build_image_deps_macos.sh "$WORK/image" "$BASE" "$JOBS"
-          tools/build_spirv_cross_macos.sh "$WORK/spirv-cross" "$BASE" "$JOBS"
+          # A dependency build is retried once (never the tests or PrismRT's build).
+          build() {
+            tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
+            tools/build_onetbb_macos.sh "$WORK/tbb" "$BASE" "$JOBS"
+            tools/build_embree_macos.sh "$WORK/embree" "$BASE" "$BASE/onetbb-$tbb_version" "$JOBS"
+            tools/build_image_deps_macos.sh "$WORK/image" "$BASE" "$JOBS"
+            tools/build_spirv_cross_macos.sh "$WORK/spirv-cross" "$BASE" "$JOBS"
+          }
+          export -f build
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS oneTBB, Embree, image libraries and SPIRV-Cross" -- bash -e -o pipefail -c build
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -164,18 +169,21 @@ jobs:
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          tools/ci/fetch_python_macos.sh "$WORK/python" "$USD"
-          python=$(echo "$USD"/python-*/bin/python3)
-          "$python" -m venv "$USD/venv"
-          requirements=$(python3 -I -c "import json
-          p = json.load(open('tools/deps.json'))['python']['packages']
-          print(' '.join(f'{k}=={p[k]}' for k in ('PySide6', 'PyOpenGL', 'numpy', 'opencolorio', 'pytest')))")
-          # shellcheck disable=SC2086
-          "$USD/venv/bin/python" -m pip install --disable-pip-version-check $requirements
-          tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
-          tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --prefix "$USD" \
-            --tbb-root "$BASE/onetbb-$tbb_version" --ocio-root "$(echo "$BASE"/image-deps-*)" \
-            --python "$USD/venv/bin/python" --jobs "$JOBS" --skip-pip-install
+          # A dependency build is retried once (never the tests or PrismRT's build).
+          build() {
+            tools/ci/fetch_python_macos.sh "$WORK/python" "$USD"
+            python=$(echo "$USD"/python-*/bin/python3)
+            "$python" -m venv "$USD/venv"
+            requirements=$(python3 -I -c "import json; p = json.load(open('tools/deps.json'))['python']['packages']; print(' '.join(f'{k}=={p[k]}' for k in ('PySide6', 'PyOpenGL', 'numpy', 'opencolorio', 'pytest')))")
+            # shellcheck disable=SC2086
+            python3 -I tools/ci/retry.py -- "$USD/venv/bin/python" -m pip install --disable-pip-version-check $requirements
+            tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
+            tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --prefix "$USD" \
+              --tbb-root "$BASE/onetbb-$tbb_version" --ocio-root "$(echo "$BASE"/image-deps-*)" \
+              --python "$USD/venv/bin/python" --jobs "$JOBS" --skip-pip-install
+          }
+          export -f build
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS Python and OpenUSD stack" -- bash -e -o pipefail -c build
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -226,11 +234,16 @@ jobs:
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
-          tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --osd-prefix "$USD/osd" \
-            --materialx-prefix "$USD/mtlx" --usd-prefix "$USD_WHEEL" \
-            --tbb-root "$BASE/onetbb-$tbb_version" --ocio-root "$(echo "$BASE"/image-deps-*)" \
-            --jobs "$JOBS" --usd-only --no-python
+          # A dependency build is retried once (never the tests or PrismRT's build).
+          build() {
+            tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
+            tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --osd-prefix "$USD/osd" \
+              --materialx-prefix "$USD/mtlx" --usd-prefix "$USD_WHEEL" \
+              --tbb-root "$BASE/onetbb-$tbb_version" --ocio-root "$(echo "$BASE"/image-deps-*)" \
+              --jobs "$JOBS" --usd-only --no-python
+          }
+          export -f build
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS OpenUSD without Python" -- bash -e -o pipefail -c build
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -278,9 +291,14 @@ jobs:
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          tools/ci/fetch_clang_macos.sh "$WORK/clang" "$WORK/tools"
-          tools/build_mdl_sdk.sh "$WORK/mdl" "$MDL" "$(echo "$BASE"/image-deps-*)" \
-            "$(echo "$WORK"/tools/clang-*/bin/clang)" "$JOBS"
+          # A dependency build is retried once (never the tests or PrismRT's build).
+          build() {
+            tools/ci/fetch_clang_macos.sh "$WORK/clang" "$WORK/tools"
+            tools/build_mdl_sdk.sh "$WORK/mdl" "$MDL" "$(echo "$BASE"/image-deps-*)" \
+              "$(echo "$WORK"/tools/clang-*/bin/clang)" "$JOBS"
+          }
+          export -f build
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS MDL SDK" -- bash -e -o pipefail -c build
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -329,10 +347,15 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           command -v ninja || brew install ninja
-          versions=$(python3 -I -c "import json; d = json.load(open('tools/deps.json')); print(d['onetbb']['version'], d['oidn']['version'])")
-          read -r tbb_version oidn_version <<< "$versions"
-          tools/ci/build_oidn_macos.sh --work-dir "$WORK/oidn" --prefix "$OIDN/oidn-$oidn_version" \
-            --tbb-root "$BASE/onetbb-$tbb_version" --jobs "$JOBS"
+          # A dependency build is retried once (never the tests or PrismRT's build).
+          build() {
+            versions=$(python3 -I -c "import json; d = json.load(open('tools/deps.json')); print(d['onetbb']['version'], d['oidn']['version'])")
+            read -r tbb_version oidn_version <<< "$versions"
+            tools/ci/build_oidn_macos.sh --work-dir "$WORK/oidn" --prefix "$OIDN/oidn-$oidn_version" \
+              --tbb-root "$BASE/onetbb-$tbb_version" --jobs "$JOBS"
+          }
+          export -f build
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS Open Image Denoise" -- bash -e -o pipefail -c build
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -404,7 +427,7 @@ jobs:
           read -r version sha256 < <(python3 -I -c "import json
           v = json.load(open('tools/deps.json'))['vulkan_sdk']
           print(v['version'], v['sha256']['macos'])")
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/vulkan-sdk.zip" \
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/vulkan-sdk.zip" \
             "https://sdk.lunarg.com/sdk/download/$version/mac/vulkansdk-macos-$version.zip"
           echo "$sha256  $RUNNER_TEMP/vulkan-sdk.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/vulkan-sdk.zip" -d "$RUNNER_TEMP/vulkan-sdk"
@@ -418,7 +441,8 @@ jobs:
       - name: Dependency roots and nanobind
         run: |
           nanobind=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['nanobind']['version'])")
-          "$USD/venv/bin/python" -m pip install --disable-pip-version-check --no-deps \
+          rm -rf "$NANOBIND"
+          python3 -I tools/ci/retry.py -- "$USD/venv/bin/python" -m pip install --disable-pip-version-check --no-deps \
             --target "$NANOBIND" "nanobind==$nanobind"
           {
             echo "PRISM_OPENUSD_ROOT=$USD/usd"

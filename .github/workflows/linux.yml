@@ -65,6 +65,7 @@ jobs:
       - uses: ./.github/actions/manylinux
         with:
           args: --until usd
+          retry-once: true # dependencies only, never the PrismRT build
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
@@ -91,6 +92,7 @@ jobs:
       - uses: ./.github/actions/manylinux
         with:
           args: --until mdl
+          retry-once: true # dependencies only, never the PrismRT build
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}

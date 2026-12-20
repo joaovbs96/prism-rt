@@ -82,7 +82,12 @@ jobs:
           lookup-only: true
       - name: Build the image libraries
         if: steps.cache.outputs.cache-hit != 'true'
-        run: ./tools/build_image_deps_windows.ps1 -WorkDir "$env:WORK\image" -Root $env:IMAGE_DEPS -Jobs 4
+        run: |
+          # A dependency build is retried once (never the tests or PrismRT's build).
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "Image libraries" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows image libraries" {
+            ./tools/build_image_deps_windows.ps1 -WorkDir "$env:WORK\image" -Root $env:IMAGE_DEPS -Jobs 4
+          }
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -142,9 +147,12 @@ jobs:
       - name: Build OpenSubdiv, MaterialX and OpenUSD
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          ./tools/ci/build_usd_stack.ps1 -Prefix $env:DEPS `
-            -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
-            -OcioRoot "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO" -SourceDir "$env:WORK\usd-stack"
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "OpenUSD stack" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows OpenSubdiv, MaterialX and OpenUSD" {
+            ./tools/ci/build_usd_stack.ps1 -Prefix $env:DEPS `
+              -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
+              -OcioRoot "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO" -SourceDir "$env:WORK\usd-stack"
+          }
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -208,10 +216,13 @@ jobs:
       - name: Build OpenUSD without GPU support or Python
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          ./tools/ci/build_usd_stack.ps1 -UsdOnly -NoGpu -NoPython `
-            -OsdPrefix "$env:DEPS\osd" -MaterialXPrefix "$env:DEPS\mtlx" -UsdPrefix "$env:DEPS\usd-wheel" `
-            -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
-            -OcioRoot "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO" -SourceDir "$env:WORK\usd-wheel"
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "OpenUSD for the wheels" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows OpenUSD for the wheels" {
+            ./tools/ci/build_usd_stack.ps1 -UsdOnly -NoGpu -NoPython `
+              -OsdPrefix "$env:DEPS\osd" -MaterialXPrefix "$env:DEPS\mtlx" -UsdPrefix "$env:DEPS\usd-wheel" `
+              -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
+              -OcioRoot "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO" -SourceDir "$env:WORK\usd-wheel"
+          }
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -262,8 +273,11 @@ jobs:
       - name: Build the MDL SDK without CUDA
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          ./tools/ci/build_mdl_sdk.ps1 -Prefix "$env:DEPS\mdl" -WorkDir "$env:WORK\mdl" `
-            -ImageDepsPrefix "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO"
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "MDL SDK" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows MDL SDK" {
+            ./tools/ci/build_mdl_sdk.ps1 -Prefix "$env:DEPS\mdl" -WorkDir "$env:WORK\mdl" `
+              -ImageDepsPrefix "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO"
+          }
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -305,8 +319,11 @@ jobs:
       - name: Build Open Image Denoise
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          ./tools/ci/build_oidn.ps1 -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
-            -WorkDir "$env:WORK\oidn" -Prefix "$env:DEPS\oidn"
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "Open Image Denoise" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows Open Image Denoise" {
+            ./tools/ci/build_oidn.ps1 -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
+              -WorkDir "$env:WORK\oidn" -Prefix "$env:DEPS\oidn"
+          }
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -400,11 +417,11 @@ jobs:
 
       - name: Install the Vulkan SDK
         run: |
+          Import-Module ./tools/deps.psm1
           $version = $env:PRISM_DEP_VULKAN_SDK
           $installer = "$env:RUNNER_TEMP\vulkan-sdk.exe"
           $ProgressPreference = "SilentlyContinue"
-          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe" `
-            -OutFile $installer -MaximumRetryCount 3 -RetryIntervalSec 5
+          Save-PrismDownload "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe" $installer
           $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash
           if ($hash -ne $env:PRISM_DEP_VULKAN_SDK_SHA256) { throw "Vulkan SDK installer: SHA-256 $hash, expected $env:PRISM_DEP_VULKAN_SDK_SHA256" }
           Start-Process -FilePath $installer -Wait -ArgumentList `
@@ -416,8 +433,7 @@ jobs:
           # runner (no GPU driver) lacks. The LunarG runtime provides the loader
           # for the tests and for the package.
           $rt = "$env:RUNNER_TEMP\VulkanRT.zip"
-          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$version/windows/VulkanRT-X64-$version-Components.zip" `
-            -OutFile $rt -MaximumRetryCount 3 -RetryIntervalSec 5
+          Save-PrismDownload "https://sdk.lunarg.com/sdk/download/$version/windows/VulkanRT-X64-$version-Components.zip" $rt
           $hash = (Get-FileHash -Algorithm SHA256 $rt).Hash
           if ($hash -ne $env:PRISM_DEP_VULKAN_RT_SHA256) { throw "Vulkan runtime: SHA-256 $hash, expected $env:PRISM_DEP_VULKAN_RT_SHA256" }
           Expand-Archive $rt -DestinationPath $env:RUNNER_TEMP\vulkan-rt -Force
@@ -433,10 +449,16 @@ jobs:
       - name: Python packages and nanobind
         run: |
           Import-Module ./tools/deps.psm1
-          python -m pip install --disable-pip-version-check @(Get-PrismPipRequirements)
-          if ($LASTEXITCODE) { throw "pip install failed" }
-          python -m pip install --disable-pip-version-check --no-deps --target "$env:DEPS\nanobind" "nanobind==$env:PRISM_DEP_NANOBIND"
-          if ($LASTEXITCODE) { throw "nanobind install failed" }
+          $requirements = @(Get-PrismPipRequirements)
+          Invoke-PrismRetry "pip install" {
+            python -m pip install --disable-pip-version-check @requirements
+            if ($LASTEXITCODE) { throw "pip install failed" }
+          }
+          Invoke-PrismRetry "nanobind install" {
+            Remove-Item -LiteralPath "$env:DEPS\nanobind" -Recurse -Force -ErrorAction SilentlyContinue
+            python -m pip install --disable-pip-version-check --no-deps --target "$env:DEPS\nanobind" "nanobind==$env:PRISM_DEP_NANOBIND"
+            if ($LASTEXITCODE) { throw "nanobind install failed" }
+          }
 
       - name: Dependency roots
         run: |
