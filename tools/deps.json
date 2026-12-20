@@ -124,6 +124,12 @@
     "_comment": "Python bindings (python/, docs/python.md): pip install --no-deps --target <prefix> nanobind==<version>, then nanobind_DIR=<prefix>/nanobind/cmake. The wheel carries robin_map.",
     "version": "3.1.0"
   },
+  "openvdb": {
+    "_comment": "OpenVDB core with the NanoVDB headers, from the stock source archive of tag on GitHub (checked against sha512), shared, against onetbb and the image prefix's zstd and zlib (tools/build_openvdb_windows.ps1). Since 13.2 OpenVDB needs no Boost and since 14.0 no external Blosc (a reduced copy is part of the library). Used only when PRISM_ENABLE_OPENVDB is ON.",
+    "version": "14.0.0", "tag": "v14.0.0",
+    "repository": "AcademySoftwareFoundation/openvdb",
+    "sha512": "d237d36f5dd361c2a8e8ce8c12bde9876e7519b1fada87a3c0424a52a1845a4ef0e0175f84e6c51eb8349ac2dc9b42cf870fa430e809572f8811134717ea6829"
+  },
   "scene_plugins": {
     "_comment": "OpenUSD file format plugins that open pbrt-v4 (.pbrt) and Mitsuba 3 (.xml) scenes, shipped in the wheel and the release packages. tools/build_scene_plugins.py (tools/build_scene_plugins.ps1 on Windows) builds them from the repository at the commit given here; the core commit is the one recorded by each plugin's own submodule. Nothing in PrismRT links them: USD finds them as plug-ins.",
     "usd_pbrt": { "repository": "joaovbs96/usd-pbrt", "version": "1.0.0", "commit": "8eef39f9d72cffb8a9173cb8e9486691005efd09" },
