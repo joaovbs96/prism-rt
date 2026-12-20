@@ -48,15 +48,15 @@ function(prism_add_scene_plugin_tests _name _variable _folder _scene _camera)
                 --output "${_dir}/${_run}.exr")
         set_tests_properties(prism_scene_plugin_${_name}_${_run} PROPERTIES
             ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu;PRISM_CACHE_DIR=${_dir}/cache"
+            ENVIRONMENT_MODIFICATION "PXR_PLUGINPATH_NAME=path_list_append:${_resources}"
             FIXTURES_SETUP prism_scene_plugin_${_name})
-        list(APPEND _tests prism_scene_plugin_${_name}_${_run})
     endforeach()
     add_test(NAME prism_scene_plugin_${_name}_stable
         COMMAND prism_compare_images "${_dir}/first.exr" "${_dir}/second.exr" --exact)
     set_tests_properties(prism_scene_plugin_${_name}_stable PROPERTIES
         FIXTURES_REQUIRED prism_scene_plugin_${_name})
 
-    # The plugin folder joins the list the tests already set (the Hydra delegate's).
+    # The plugin folder joins the list the parity test already set (the Hydra delegate's).
     foreach(_test IN LISTS _tests)
         set_property(TEST ${_test} APPEND PROPERTY ENVIRONMENT_MODIFICATION
             "PXR_PLUGINPATH_NAME=path_list_append:${_resources}")

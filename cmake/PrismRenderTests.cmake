@@ -3921,6 +3921,11 @@ if(TARGET prism_compare_images)
                 ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache;PRISM_DEVICE=cpu"
                 FIXTURES_SETUP ${_prefix}_${_name}
                 FAIL_REGULAR_EXPRESSION "magenta error material")
+            if(_variant STREQUAL "combined")
+                # After other cases in one process these renders differ slightly (float rounding
+                # to a relative error of 2e-4), so they keep a process of their own.
+                set_tests_properties(${_prefix}_render_${_name} PROPERTIES PRISM_RENDER_SEPARATE TRUE)
+            endif()
         endforeach()
         add_test(NAME prism_specular_layering_${_variant}_repair_effect
             COMMAND ${CMAKE_COMMAND} "-DCOMPARE=$<TARGET_FILE:prism_compare_images>"
