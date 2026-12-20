@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **GPU textures: mip levels keep their mean.** The 8-bit and 16-bit mip levels of the GPU texture files, and the levels the Vulkan device converts from float copies to 8 or 16 bits, are now rounded with an ordered dither instead of to the nearest step, so a fine pattern such as 0/255 stripes keeps its mean brightness in the smaller levels, as on the CPU. Textured renders that sample those levels change slightly. The `.gpu` files of the texture cache are written again once (file version 6).
 - **Hydra: the host's default dome is always applied.** With **Lights > Enable Default Dome Light** on, usdview's dome now lights every scene, as it does with every other renderer. PrismRT used to drop it when any material emitted, so a scene with a few small emissive parts (status LEDs, for example) rendered black, and when the stage had lights or dome lights of its own. The dome adds to the stage's lights; turn it off in the menu for the stage's lighting alone. The command line, C++ SDK and Python keep adding their default dome only to scenes without emissive geometry, and now log a warning that names the emissive materials when that rule leaves the scene without a dome.
 
 ## 1.0.1 - 2026-12-17
