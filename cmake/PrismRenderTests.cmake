@@ -620,7 +620,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # (its material's back-surface variant); a single-sided quad of the same
     # material, seen from the back, does not.
     prism_add_parity_fixture(NAME gltf_double_sided_emission SCENE tests/hydra/fixtures/gltf_double_sided_emission.usda
-        WIDTH 96 HEIGHT 48 SPP 16)
+        WIDTH 96 HEIGHT 48 SPP 16 NO_DOME)
     foreach(_side cli hydra)
         add_test(NAME prism_parity_gltf_double_sided_emission_${_side}_check
             COMMAND prism_gltf_material_test --check-back-emission
@@ -640,7 +640,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     foreach(_device IN LISTS _prism_back_emission_gpu_devices)
         prism_add_parity_fixture(NAME gltf_double_sided_emission_${_device}
             SCENE tests/hydra/fixtures/gltf_double_sided_emission.usda
-            WIDTH 96 HEIGHT 48 SPP 16 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+            WIDTH 96 HEIGHT 48 SPP 16 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device} NO_DOME)
         add_test(NAME prism_parity_gltf_double_sided_emission_${_device}_check
             COMMAND prism_gltf_material_test --check-back-emission
                 "${prism_parity_gltf_double_sided_emission_${_device}_dir}/cli/image.exr")
