@@ -332,6 +332,8 @@ inline constexpr Range kRanges[] = {
     {key::previewTargetMs, 1, 1000},
     {key::previewMaxDimension, 0, 1024},
     {key::refinementDelayMs, 0, 2000},
+    {key::previewMinScale, 0.1, 1, kNoBound, kNoBound, 0.05},
+    {key::previewHoldSamples, 0, kIntMax},
 
     {key::selectionOutlineRadius, 0, 16},
 

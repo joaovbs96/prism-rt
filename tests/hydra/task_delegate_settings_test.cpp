@@ -579,27 +579,29 @@ int RunAuthoredSettingsTests()
                             name + ": the JSON's " + field + " does not follow the table");
                 }
                 const auto make = [&](double v) { return isInt ? VtValue(int(v)) : VtValue(float(v)); };
+                // A float setting holds its bounds as floats (0.1 is not exact).
+                const auto held = [&](double b) { return isInt ? b : double(float(b)); };
                 const auto read = [&] {
                     const VtValue v = delegate.GetRenderSetting(token);
                     return isInt ? double(v.UncheckedGet<int>()) : double(v.UncheckedGet<float>());
                 };
                 if (bound(range.min)) {
                     delegate.SetRenderSetting(token, make(range.min));
-                    Require(read() == range.min, name + ": min is not accepted");
+                    Require(read() == held(range.min), name + ": min is not accepted");
                     delegate.SetRenderSetting(token, before);
                     delegate.SetRenderSetting(token, make(range.min - 1));
-                    Require(read() == (refusesBelow.count(name) ? value : range.min),
+                    Require(read() == (refusesBelow.count(name) ? value : held(range.min)),
                             name + ": a value below min is not clamped (or refused) as the range says");
                 }
                 if (bound(range.max)) {
                     delegate.SetRenderSetting(token, before);
                     delegate.SetRenderSetting(token, make(range.max));
-                    Require(read() == range.max, name + ": max is not accepted");
+                    Require(read() == held(range.max), name + ": max is not accepted");
                     if (range.max < prism::settings::kIntMax) {
                         delegate.SetRenderSetting(token, before);
                         delegate.SetRenderSetting(token, make(range.max + 1));
                         const bool refused = name == prism::settings::key::gpuTexturePrecision;
-                        Require(read() == (refused ? value : range.max),
+                        Require(read() == (refused ? value : held(range.max)),
                                 name + ": a value above max is not clamped (or refused) as the range says");
                     }
                 }
