@@ -105,7 +105,7 @@ MdlShaderCode LinkUnitCode(std::vector<MDLMaterial const*> const& materials)
     for (size_t i = 0; i < materials.size(); ++i) {
         auto& record = result.materials[i];
         MDLMaterial const* material = materials[i];
-        if (!material || !material->is_valid()) { record.error = "invalid MDL material"; continue; }
+        if (!material || !material->is_valid()) { record.error = kInvalidMdlMaterialError; continue; }
         auto const& target = material->get_target_code();
         auto const* program = target.program.get();
         if (!program || program->compiled_material_name.empty()) {

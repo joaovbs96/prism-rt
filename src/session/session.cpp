@@ -6,6 +6,7 @@
 
 #include "camera/clipping_range.h"
 #include "core/exit_guard.h"
+#include "device/gpu/shader_failure.h"
 #include "material/program/program_events.h"
 
 namespace prism {
@@ -386,7 +387,21 @@ Session::Session(std::shared_ptr<Impl> impl) : m_impl(std::move(impl)) {}
 Session::~Session() = default;
 
 DeviceInfo Session::device() const { return m_impl->info; }
-std::string Session::deviceNote() const { return m_impl->note; }
+std::string Session::deviceNote() const
+{
+    std::shared_ptr<device::RenderDevice> device;
+    std::string note;
+    {
+        std::lock_guard lock(m_impl->deviceMutex);
+        device = m_impl->device;
+        note = m_impl->note;
+    }
+    // A GPU device that renders the scene on the CPU device (its shaders
+    // or buffers for the scene failed) says so here too.
+    const std::string reason = device ? device->CpuFallbackReason() : std::string();
+    if (reason.empty()) return note;
+    return (note.empty() ? std::string() : note + "; ") + "the scene renders on the CPU device: " + reason;
+}
 SessionOptions Session::options() const { return m_impl->options(); }
 
 void Session::setSettings(RenderSettings const& settings)
@@ -732,8 +747,12 @@ detail::HostedDevice Session::Impl::acquireDevice(device::DevicePreference prefe
     } catch (std::exception const& e) {
         result.error = e.what();
     }
-    if (!created.device)
+    if (!created.device) {
+        if (preference != device::DevicePreference::Cpu)
+            device::gpu::StrictFallback("the render device could not be created (" + result.error +
+                                        "); using the CPU device");
         created.device = device::CreateDevice(device::DevicePreference::Cpu, context->deviceOptions(), &created.note);
+    }
     context->progress().SetDevice(session::ProgressiveEngine::DescribeDevice(*created.device, preference, created.note));
     {
         std::lock_guard lock(deviceMutex);

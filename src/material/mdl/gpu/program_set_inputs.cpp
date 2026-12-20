@@ -68,7 +68,7 @@ ProgramSetMaterial ProgramSetMaterialOf(Material const* material)
 {
     ProgramSetMaterial result;
     auto const* mdl = AsMdl(material);
-    if (!mdl || !mdl->is_valid()) { result.error = "invalid MDL material"; return result; }
+    if (!mdl || !mdl->is_valid()) { result.error = kInvalidMdlMaterialError; return result; }
     auto const* program = mdl->get_target_code().program.get();
     if (!program || program->compiled_material_name.empty()) { result.error = "program has no compiled class"; return result; }
     if (program->builtin_resources) { result.error = "program uses the SDK resource handler"; return result; }
