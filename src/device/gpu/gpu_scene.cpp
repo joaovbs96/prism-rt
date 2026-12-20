@@ -164,12 +164,18 @@ public:
             static_assert(sizeof(Float3) == 3 * sizeof(float) && sizeof(Float2) == 2 * sizeof(float));
             if (embree) std::memcpy(positions, embree, vertexCount * 3 * sizeof(float));
             else if (vertexCount) std::memcpy(positions, mesh->vertices.data(), vertexCount * 3 * sizeof(float));
-            // Normals, texture coordinates and tangents only where they carry
-            // something: an array that shades as an absent one (zeros; a mesh
-            // without texture coordinates has zero ones and zero-length
-            // tangents) takes no room. A partial array is padded with zeros.
-            // Scenes with motion keep every array, since an instant's
-            // deformed normals and tangents are written over them.
+            // Normals: one per vertex, beside the positions (the kernels read
+            // them at the vertex index, as they always have; every mesh has
+            // them). Texture coordinates and tangents only where they carry
+            // something: an array that shades as an absent one (a mesh without
+            // texture coordinates has zero ones and zero-length tangents)
+            // takes no room. A partial array is padded with zeros. Scenes with
+            // motion keep every array, since an instant's deformed tangents are
+            // written over them.
+            m_data.normals.resize(3 * (base + vertexCount), 0.0f);
+            if (const size_t n = std::min(vertexCount, mesh ? mesh->normals.size() : 0))
+                std::memcpy(m_data.normals.data() + 3 * base, mesh->normals.data(), n * 3 * sizeof(float));
+            record.attributes.x = uint32_t(base);
             record.attributes.w = uint32_t(vertexCount);
             if (mesh && vertexCount) {
                 auto append = [&](std::vector<float>& array, size_t components, float const* source,
@@ -179,8 +185,6 @@ public:
                         return kAttributeAbsent;
                     return AppendAttribute(array, components, vertexCount, source, floats);
                 };
-                record.attributes.x = append(m_data.normals, 3, reinterpret_cast<float const*>(mesh->normals.data()),
-                                             3 * mesh->normals.size(), false);
                 record.attributes.y = append(m_data.texcoords, 2,
                                              reinterpret_cast<float const*>(mesh->texcoords.data()),
                                              2 * mesh->texcoords.size(), false);

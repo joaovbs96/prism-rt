@@ -13,8 +13,8 @@ float3 gpu_position(uint v)
 // prototype `proto`; zero where the prototype stores none (kAttributeAbsent).
 float3 gpu_vertex_normal(GpuPrototype proto, uint v)
 {
-    if (proto.attributes.x == kAttributeAbsent) return (float3)0.0f;
-    const uint i = proto.attributes.x + (v - proto.info.y);
+    // One normal per vertex, beside the positions (attributes.x == info.y).
+    const uint i = v;
     StructuredBuffer<float> b = normalsBuffer();
     return float3(b[3u * i], b[3u * i + 1u], b[3u * i + 2u]);
 }

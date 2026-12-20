@@ -1,10 +1,11 @@
 // The GPU scene stores a triangle prototype's normals, texture coordinates
-// and tangents only when they carry something (GpuPrototype.attributes):
+// and tangents (GpuPrototype.attributes): normals per vertex beside the
+// positions, texture coordinates and tangents only when they carry something:
 // - AppendAttribute packs an attribute after the earlier ones, pads a short
 //   array with zeros and appends nothing for an absent one;
 // - ReadsAsAbsent accepts only arrays that shade as zeros;
-// - BuildGpuScene leaves out the texture coordinates and tangents of meshes
-//   without texture coordinates, and every vertex shades (read through the
+// - BuildGpuScene keeps every normal and leaves out the texture coordinates
+//   and tangents of meshes without texture coordinates, and every vertex shades (read through the
 //   prototype's first entries, as accessors.hlsl does) as with the full
 //   layout, one entry per vertex;
 // - a build that takes a previous build's arrays gives the same layout.
@@ -145,7 +146,7 @@ void CheckLayout(SceneManager const& scene, GpuSceneData const& data, std::strin
 {
     const std::vector<Mesh const*> meshes = PrototypeMeshes(scene);
     check(meshes.size() == data.prototypes.size(), what + ": one prototype per geometry");
-    size_t normals = 0, texcoords = 0, tangents = 0, absentTexcoords = 0, presentTexcoords = 0;
+    size_t texcoords = 0, tangents = 0, absentTexcoords = 0, presentTexcoords = 0;
     for (size_t p = 0; p < data.prototypes.size() && p < meshes.size(); ++p) {
         GpuPrototype const& proto = data.prototypes[p];
         Mesh const* mesh = meshes[p];
@@ -158,15 +159,13 @@ void CheckLayout(SceneManager const& scene, GpuSceneData const& data, std::strin
                                              2 * mesh->texcoords.size());
         const bool hasTangents = TangentsCarry(mesh->tangents);
         check(hasNormals, what + ": every mesh has normals");
-        check((proto.attributes.x == kAttributeAbsent) == !hasNormals,
-              what + ": normals are stored exactly when the mesh has them");
+        check(proto.attributes.x == proto.info.y, what + ": normals are stored per vertex, beside the positions");
         check((proto.attributes.y == kAttributeAbsent) == !hasTexcoords,
               what + ": texture coordinates are stored exactly when the mesh has them");
         check((proto.attributes.z == kAttributeAbsent) == !hasTangents,
               what + ": tangents are stored exactly when they have a direction");
         check(hasTangents == hasTexcoords, what + ": a box has tangents exactly when it has texture coordinates");
         (hasTexcoords ? presentTexcoords : absentTexcoords) += 1;
-        if (hasNormals) normals += vertices;
         if (hasTexcoords) texcoords += vertices;
         if (hasTangents) tangents += vertices;
         bool same = true;
@@ -182,7 +181,7 @@ void CheckLayout(SceneManager const& scene, GpuSceneData const& data, std::strin
         }
         check(same, what + ": prototype " + std::to_string(p) + " shades as with the full layout");
     }
-    check(data.normals.size() == 3 * normals && data.texcoords.size() == 2 * texcoords &&
+    check(data.normals.size() == data.positions.size() && data.texcoords.size() == 2 * texcoords &&
               data.tangents.size() == 4 * tangents,
           what + ": the arrays hold only the meshes that have each attribute (texture coordinates " +
               std::to_string(data.texcoords.size()) + " floats for " + std::to_string(texcoords) + " vertices)");

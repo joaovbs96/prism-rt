@@ -211,7 +211,8 @@ static const uint kSamplerCount = 9;
 static const uint kImageNone = 0xffffffffu;
 static const uint kTileMissing = 0xffffffffu;
 
-// A triangle prototype's vertex attributes are stored only when they carry
+// A triangle prototype's normals are stored per vertex, beside its positions.
+// Its texture coordinates and tangents are stored only when they carry
 // something (a mesh without texture coordinates has zero ones and zero-length
 // tangents): GpuPrototype.attributes holds where each starts in its array (in
 // vertices), or kAttributeAbsent, and an absent attribute reads as zero.
@@ -221,7 +222,8 @@ struct GpuPrototype {
     uint4 info;   // x: type, y: first vertex, z: first triangle (or sphere), w: primitive count
     uint4 info2;  // x: has per-vertex texture coordinates, y: first primvar directory entry,
                   // z: primvar count, w: first primvar value
-    uint4 attributes; // first normal, texture coordinate and tangent (kAttributeAbsent: none),
+    uint4 attributes; // first normal (the first vertex), texture coordinate and tangent
+                      // (kAttributeAbsent: none),
                       // w: vertex count
 };
 
