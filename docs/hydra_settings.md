@@ -100,6 +100,7 @@ These settings change the noise and speed, not the converged image, except `maxD
 | `prism:geometry:subdivisionBudgetFaces` | 25165824 (`PRISM_SUBDIVISION_BUDGET_FACES`) | 1 and up | `--subdivision-budget-faces` | Meshes | Faces all refined meshes may add up to. Above it, the densest meshes lose levels first |
 | `prism:geometry:displacementLevel` | 4 (`PRISM_DISPLACEMENT_LEVEL`) | 0 to 6 | `--displacement-level` | Meshes | Subdivision level of displaced meshes, 0 to 6 |
 | `prism:geometry:displacementMaxFaces` | 262144 (`PRISM_DISPLACEMENT_MAX_FACES`) | 1 and up | `--displacement-max-faces` | Meshes | Faces one displaced mesh may refine to |
+| `prism:geometry:defaultCurveWidth` | 1 (`PRISM_DEFAULT_CURVE_WIDTH`) | above 0 | `--default-curve-width` | Curves | Diameter, in scene units, of BasisCurves that author no widths (each such prim is reported once) |
 | `prism:geometry:sharedTangents` | `auto` (`PRISM_SHARED_TANGENTS`) | | `--shared-tangents` | Meshes | Merges mesh vertices that differ only in their tangent, which saves memory. `auto`: only when no material reads tangents. `on`, `off` |
 | `prism:geometry:bvhQuality` | `auto` (`PRISM_BVH_QUALITY`) | | `--bvh-quality` | Meshes | Build quality of the CPU device's BVH: `low`, `medium` or `high`. Higher builds slower and can trace faster. `auto` is `medium` in Hydra and for deforming meshes, else `high` |
 | `prism:geometry:honorDoubleSided` | false | | `--honor-double-sided` | Scene | Hides back faces of meshes with `doubleSided = false`, unless their material transmits light |

@@ -49,6 +49,7 @@
     "compileMode": "auto",
     "dataWindow": null,
     "debugContributions": 7,
+    "defaultCurveWidth": 1,
     "defaultDome": true,
     "defocusAngle": 0,
     "denoise": "none",
@@ -167,6 +168,7 @@
     "compileMode": "auto",
     "dataWindow": null,
     "debugContributions": 7,
+    "defaultCurveWidth": 1,
     "defaultDome": true,
     "defocusAngle": 0,
     "denoise": "none",
@@ -287,6 +289,7 @@
     "compileMode": "auto",
     "dataWindow": null,
     "debugContributions": 7,
+    "defaultCurveWidth": 1,
     "defaultDome": true,
     "defocusAngle": 0,
     "denoise": "none",
@@ -925,6 +928,21 @@
    ],
    "effects": {
     "debugContributions": 1
+   }
+  },
+  "--default-curve-width 3": {
+   "flag": "--default-curve-width",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--default-curve-width",
+    "3"
+   ],
+   "effects": {
+    "defaultCurveWidth": 3
    }
   },
   "--default-dome false": {
