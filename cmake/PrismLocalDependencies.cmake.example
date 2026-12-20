@@ -77,3 +77,7 @@ endif()
 # Optional: folders of external test assets (PrismExternalAssets.cmake). Tests over assets found
 # there register with the label external; a missing asset only prints a configure status line.
 #   set(PRISM_TEST_ASSET_ROOTS "<assets>;<suites>" CACHE STRING "External test asset roots")
+# Optional: OpenVDB with the NanoVDB headers (PRISM_ENABLE_OPENVDB), built by tools/build_openvdb_windows.ps1:
+if(DEFINED ENV{PRISM_OPENVDB_ROOT})
+    set(OpenVDB_DIR "$ENV{PRISM_OPENVDB_ROOT}/lib/cmake/OpenVDB" CACHE PATH "OpenVDB package config")
+endif()

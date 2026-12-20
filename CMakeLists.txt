@@ -346,6 +346,24 @@ if(PRISM_ENABLE_VK_OIDN)
     find_package(vk_oidn 0.2 CONFIG REQUIRED)
     get_filename_component(PRISM_VK_OIDN_ROOT "${vk_oidn_DIR}/../../.." ABSOLUTE)
 endif()
+# OpenVDB (.vdb reading) and the NanoVDB headers: tools/build_openvdb_windows.ps1, tools/deps.json
+# openvdb. Off by default; ON defines the target prism_openvdb for the code that reads volumes.
+option(PRISM_ENABLE_OPENVDB "Build with OpenVDB and NanoVDB (volume grids)" OFF)
+if(PRISM_ENABLE_OPENVDB)
+    # OpenVDB's shared target lists ZLIB::ZLIB without its package config finding it.
+    find_package(ZLIB REQUIRED)
+    find_package(OpenVDB CONFIG REQUIRED COMPONENTS openvdb)
+    # NanoVDB's own target also defines NANOVDB_USE_BLOSC and _ZIP (file I/O), which need libraries
+    # this build does not link; only its headers (beside OpenVDB's) are used.
+    add_library(prism_openvdb INTERFACE)
+    target_link_libraries(prism_openvdb INTERFACE OpenVDB::openvdb)
+    # NanoVDB's headers test __cplusplus, which MSVC reports as 199711 without this.
+    target_compile_options(prism_openvdb INTERFACE $<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus>)
+    # Enables NanoVDB's conversion from OpenVDB grids.
+    target_compile_definitions(prism_openvdb INTERFACE NANOVDB_USE_OPENVDB)
+    # The runtime library is in the prefix's bin (the package config is in lib/cmake/OpenVDB).
+    get_filename_component(PRISM_OPENVDB_RUNTIME "${OpenVDB_DIR}/../../../bin" ABSOLUTE)
+endif()
 prism_check_dependency_versions()
 
 # OpenUSD built against a Python whose interpreter statically links libpython

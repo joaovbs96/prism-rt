@@ -1795,3 +1795,12 @@ add_test(NAME prism_exit_status_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/core/exit_status.py"
         $<TARGET_FILE:prism_exit_status_test>)
 set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
+# NanoVDB grids from OpenVDB grids, sampled (volume dependencies; PRISM_ENABLE_OPENVDB).
+if(PRISM_ENABLE_OPENVDB)
+    add_executable(prism_nanovdb_sampling_test tests/unit/volumes/nanovdb_sampling.cpp)
+    target_link_libraries(prism_nanovdb_sampling_test PRIVATE prism_openvdb)
+    add_test(NAME prism_nanovdb_sampling_test COMMAND prism_nanovdb_sampling_test)
+    set_tests_properties(prism_nanovdb_sampling_test PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${PRISM_OPENVDB_RUNTIME};PATH=path_list_prepend:${PRISM_TBB_REDIST}")
+endif()
