@@ -98,9 +98,10 @@ int RunProgressiveIntegrationTests()
         Require(Stat(stats,"firstPassPrimaryScratchBytes") ==
                 static_cast<int64_t>(size)*size*sizeof(int),
                 "Prim-ID staging retained unused geometric attributes");
-        // Approximate mode (the interactive default): after the direct-light
-        // preview the first pass's tiles are held for a half-second handover
-        // window that starts once the preview is published. The preview stays
+        // Approximate mode (the interactive default) with a half-second hold
+        // (prism:preview:holdMs): after the direct-light preview the first
+        // pass's tiles are held for a handover window that starts once the
+        // preview is published. The preview stays
         // until the window ends or the pass does, whichever comes first.
         {
             Fixture held;
@@ -112,6 +113,7 @@ int RunProgressiveIntegrationTests()
             heldSettings.samples = 2;
             heldSettings.device = prism::device::DevicePreference::Cpu;
             heldSettings.previewMode = decltype(heldSettings.previewMode)::Approximate;
+            heldSettings.previewHoldMs = 500;
             // The pass starts right after the preview, inside the window.
             heldSettings.refinementDelayMs = 0;
             held.bridge->SetSettings(heldSettings);
