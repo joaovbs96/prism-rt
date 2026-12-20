@@ -46,6 +46,7 @@
 
 #include "metal_device.h"
 #if PRISM_HAS_METAL_SPIRV_CROSS
+#include "metal_errors.h"
 #include "metal_spirv_cross.h"
 #else
 namespace prism::device::metal {
@@ -65,6 +66,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include "metal_denoiser.h"
 #endif
 
+#include "device/gpu/acceleration_budget.h"
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/gpu_motion.h"
 #include "device/gpu/program_set_cache.h"
@@ -84,6 +86,8 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include "core/system_utils.h"
 #include "texture/gpu_file.h"
 #include "texture/texture_service.h"
+
+#include <prism/types.h>
 
 #include <tbb/parallel_for.h>
 #include <tbb/task_group.h>
@@ -107,6 +111,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include <iostream>
 #include <mutex>
 #include <sstream>
+#include <string_view>
 #include <thread>
 #include <type_traits>
 #include <unordered_map>
@@ -753,6 +758,20 @@ struct MetalDevice::Impl {
     id<MTLBuffer> renderBuffer(int slot, size_t size);
     bool dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error);
 
+    // A command buffer failed in a way that loses the device (a watchdog
+    // timeout, revoked access, a removed GPU: metal::LosesDevice), or a
+    // denoise on it did: nothing is submitted again, so a later scene is not
+    // converted and built only to fail; scenes render on the CPU (RendersOnCpu).
+    std::atomic<bool> lost{false};
+    // Marks the device lost, saying once what that likely means.
+    void markLost(std::string const& cause);
+    // The error of `commands`, which did not complete
+    // (metal::CommandBufferError); marks the device lost when it is.
+    std::string commandError(id<MTLCommandBuffer> commands);
+    // The memory free for new allocations: the device's recommended working
+    // set less what this process holds on it (gpu::FreeDeviceMemory).
+    uint64_t freeDeviceMemory() const;
+
 #if PRISM_HAS_METAL_OIDN
     // The denoiser (OIDN's Metal device), created at its first use, which
     // logs once which denoiser the device uses.
@@ -764,6 +783,47 @@ struct MetalDevice::Impl {
 #endif
     ~Impl();
 };
+
+namespace {
+
+std::string DeviceLostError() { return "the Metal device was lost earlier (device lost) and is not used again"; }
+
+std::string DeviceLostAdvice(std::string const& cause)
+{
+    return "the GPU device was lost (" + cause + "). The likely causes: the GPU ran out of memory, or a command "
+           "buffer ran past the GPU's watchdog timeout. The device is not used again: scenes render on the CPU, "
+           "or fail if the Metal device was requested. To keep the GPU, lower the texture budget "
+           "(--gpu-texture-budget-mib), close other programs that use the GPU, or render with --device cpu";
+}
+
+// A short reason for a scene the GPU cannot render, for the host's status line.
+std::string FallbackSummary(std::string const& error)
+{
+    if (error.find("device lost") != std::string::npos) return "GPU device lost";
+    if (error.find("out of device memory") != std::string::npos) return "out of GPU memory";
+    if (error.starts_with("DXC failed") || error.starts_with("cannot run")) return "kernel compile failed";
+    std::string summary = error.substr(0, error.find_first_of("\r\n"));
+    if (summary.size() > 60) summary = summary.substr(0, 57) + "...";
+    return summary;
+}
+
+} // namespace
+
+void MetalDevice::Impl::markLost(std::string const& cause)
+{
+    if (!lost.exchange(true)) std::cerr << "PrismRT Metal: " << DeviceLostAdvice(cause) << '\n';
+}
+
+std::string MetalDevice::Impl::commandError(id<MTLCommandBuffer> commands)
+{
+    if (metal::LosesDevice(commands.error)) markLost(metal::CommandBufferErrorName(commands.error.code));
+    return metal::CommandBufferError(commands);
+}
+
+uint64_t MetalDevice::Impl::freeDeviceMemory() const
+{
+    return gpu::FreeDeviceMemory(device.recommendedMaxWorkingSetSize, device.currentAllocatedSize);
+}
 
 #if PRISM_HAS_METAL_OIDN
 std::shared_ptr<MetalDenoiser> MetalDevice::Impl::gpuDenoiser()
@@ -1207,9 +1267,11 @@ void MetalDevice::Impl::uploadImages()
     }
 }
 
-static id<MTLAccelerationStructure> BuildStructure(id<MTLDevice> device, id<MTLCommandQueue> queue,
-                                                   MTLAccelerationStructureDescriptor* descriptor)
+static id<MTLAccelerationStructure> BuildStructure(MetalDevice::Impl& impl,
+                                                   MTLAccelerationStructureDescriptor* descriptor, std::string* error)
 {
+    id<MTLDevice> device = impl.device;
+    id<MTLCommandQueue> queue = impl.queue;
     MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:descriptor];
     id<MTLAccelerationStructure> structure = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
     id<MTLBuffer> scratch = [device newBufferWithLength:std::max<NSUInteger>(sizes.buildScratchBufferSize, 16)
@@ -1220,7 +1282,9 @@ static id<MTLAccelerationStructure> BuildStructure(id<MTLDevice> device, id<MTLC
     [encoder endEncoding];
     [commands commit];
     [commands waitUntilCompleted];
-    return commands.status == MTLCommandBufferStatusCompleted ? structure : nil;
+    if (commands.status == MTLCommandBufferStatusCompleted) return structure;
+    if (error) *error = "instance acceleration structure build failed: " + impl.commandError(commands);
+    return nil;
 }
 
 bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::string* error, bool motionMode)
@@ -1333,8 +1397,27 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
     std::vector<NSUInteger> scratchOffsets(descriptors.size());
     std::vector<NSUInteger> refitScratch(primitiveStructures.size(), 0); // per structure
     NSUInteger scratchSize = 0;
+    // Before anything is allocated, the primitive structures, their shared
+    // scratch and the instance records must fit in the free memory: past the
+    // recommended working set Metal pages, and a command buffer that cannot
+    // keep its resources resident fails or stops the GPU.
+    std::vector<MTLAccelerationStructureSizes> structureSizes(descriptors.size());
+    {
+        gpu::AccelerationMemory need;
+        for (size_t i = 0; i < descriptors.size(); ++i) {
+            structureSizes[i] = [device accelerationStructureSizesWithDescriptor:descriptors[i]];
+            need.storage += structureSizes[i].accelerationStructureSize;
+            need.scratch += (structureSizes[i].buildScratchBufferSize + 255) & ~NSUInteger(255);
+        }
+        need.instances = std::max<size_t>(1, d.instances.size()) * sizeof(MTLAccelerationStructureInstanceDescriptor);
+        const std::string tooLarge = gpu::AccelerationMemoryError(need, freeDeviceMemory());
+        if (!tooLarge.empty()) {
+            if (error) *error = tooLarge;
+            return false;
+        }
+    }
     for (size_t i = 0; i < descriptors.size(); ++i) {
-        MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:descriptors[i]];
+        MTLAccelerationStructureSizes const& sizes = structureSizes[i];
         primitiveStructures[builtStructure[i]] = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
         scratchOffsets[i] = scratchSize;
         scratchSize += (sizes.buildScratchBufferSize + 255) & ~NSUInteger(255);
@@ -1358,7 +1441,7 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
         [commands commit];
         [commands waitUntilCompleted];
         if (commands.status != MTLCommandBufferStatusCompleted) {
-            if (error) *error = "primitive acceleration structure build failed";
+            if (error) *error = "primitive acceleration structure build failed: " + commandError(commands);
             return false;
         }
     }
@@ -1397,11 +1480,21 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
         motion.scratch = [device newBufferWithLength:std::max<NSUInteger>(refitScratchSize + topScratch, 256)
                                              options:MTLResourceStorageModePrivate];
     }
-    instanceStructure = BuildStructure(device, queue, descriptor);
-    if (!instanceStructure) {
-        if (error) *error = "instance acceleration structure build failed";
-        return false;
+    // The instance structure, against what is free once the primitive
+    // structures are allocated.
+    {
+        const MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:descriptor];
+        gpu::AccelerationMemory need;
+        need.storage = sizes.accelerationStructureSize;
+        need.scratch = sizes.buildScratchBufferSize;
+        const std::string tooLarge = gpu::AccelerationMemoryError(need, freeDeviceMemory());
+        if (!tooLarge.empty()) {
+            if (error) *error = tooLarge;
+            return false;
+        }
     }
+    instanceStructure = BuildStructure(*this, descriptor, error);
+    if (!instanceStructure) return false;
 #if PRISM_HAS_METAL_IRCONVERTER
     // The shader converter's kernels reach the structure through this header
     // (the SPIRV-Cross path binds the structure itself).
@@ -1553,8 +1646,7 @@ bool MetalDevice::Impl::setInstant(SceneManager& scene, std::shared_ptr<const pr
         [commands commit];
         [commands waitUntilCompleted];
         if (commands.status != MTLCommandBufferStatusCompleted) {
-            if (error) *error = std::string("Metal acceleration structure refit failed: ") +
-                (commands.error ? commands.error.localizedDescription.UTF8String : "unknown error");
+            if (error) *error = "Metal acceleration structure refit failed: " + commandError(commands);
             return false;
         }
     }
@@ -2388,6 +2480,12 @@ bool MetalDevice::Impl::compileSpirvCrossCallables(gpu::MdlShaderCode const& cod
 
 bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
 {
+    // After a lost device the scene renders on the CPU (RendersOnCpu),
+    // without being converted for a device that runs nothing.
+    if (lost.load()) {
+        if (error) *error = DeviceLostError();
+        return false;
+    }
     if (boundScene == &scene && !dirty.load() && pipeline) return true;
     if (failedScene == &scene && !dirty.load()) {
         if (error) *error = failedError;
@@ -2469,6 +2567,10 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
 bool MetalDevice::Impl::dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error)
 {
     if (threads == 0) return true;
+    if (lost.load()) {
+        if (error) *error = DeviceLostError();
+        return false;
+    }
     std::memcpy(buffers[kSlotFrame].contents, &frame, sizeof(frame));
     @autoreleasepool {
         id<MTLCommandBuffer> commands = [queue commandBuffer];
@@ -2533,8 +2635,19 @@ bool MetalDevice::Impl::dispatch(GpuFrame const& frame, uint32_t threads, double
         [commands commit];
         [commands waitUntilCompleted];
         if (commands.status != MTLCommandBufferStatusCompleted) {
-            if (error) *error = std::string("Metal command buffer failed: ") +
-                (commands.error ? commands.error.localizedDescription.UTF8String : "unknown error");
+            if (error) *error = "Metal command buffer failed: " + commandError(commands);
+            return false;
+        }
+        // Test hook: PRISM_GPU_SIMULATE_DEVICE_LOST=1 reports the first
+        // kernel command buffer as a lost device (after it completed, so no
+        // work is left running when the process ends).
+        static std::atomic<bool> simulateLost = [] {
+            const char* value = std::getenv("PRISM_GPU_SIMULATE_DEVICE_LOST");
+            return value && std::string_view(value) == "1";
+        }();
+        if (simulateLost.exchange(false)) {
+            markLost("simulated: PRISM_GPU_SIMULATE_DEVICE_LOST");
+            if (error) *error = "Metal command buffer failed: device lost (simulated: PRISM_GPU_SIMULATE_DEVICE_LOST)";
             return false;
         }
         if (gpuSeconds) *gpuSeconds += commands.GPUEndTime - commands.GPUStartTime;
@@ -2646,12 +2759,18 @@ bool MetalDevice::RendersOnCpu(SceneManager& scene)
         m_onCpu = false;
         return false;
     }
-    std::string summary = error.substr(0, error.find_first_of("\r\n"));
-    if (error.starts_with("DXC failed") || error.starts_with("cannot run")) summary = "kernel compile failed";
-    if (summary.size() > 60) summary = summary.substr(0, 57) + "...";
-    if (m_required)
-        throw std::runtime_error("the metal device was requested and cannot render the scene (" + summary +
-                                 "): " + error);
+    // A lost device fails every later scene the same way: one report (the
+    // command buffer's error the first time, then this one) instead of one per scene.
+    if (m_impl->lost.load()) error = DeviceLostError();
+    const std::string summary = FallbackSummary(error);
+    if (m_required) {
+        const std::string message =
+            "the metal device was requested and cannot render the scene (" + summary + "): " + error;
+        if (error.find("device lost") != std::string::npos) throw prism::Error(prism::ErrorCode::DeviceLost, message);
+        if (error.find("out of device memory") != std::string::npos)
+            throw prism::Error(prism::ErrorCode::OutOfMemory, message);
+        throw std::runtime_error(message);
+    }
     if (error != m_cpuReason) {
         progress::Device("cpu (Metal fallback: " + summary + ")");
         const std::string message = std::string(LogPrefix()) + error + '\n' + LogPrefix() +
@@ -2669,7 +2788,16 @@ bool MetalDevice::RendersOnCpu(SceneManager& scene)
 std::vector<float> MetalDevice::RenderImage(SceneManager& scene, ImageRequest const& request)
 {
     if (RendersOnCpu(scene)) return m_cpu->RenderImage(scene, request);
-    return GpuRenderDevice::RenderImage(scene, request);
+    try {
+        return GpuRenderDevice::RenderImage(scene, request);
+    } catch (std::exception const&) {
+        // The device was lost during the render: without a request for the
+        // Metal device the frame is rendered again on the CPU, from its first
+        // sample (RendersOnCpu warns once).
+        if (m_required || !m_impl->lost.load()) throw;
+    }
+    RendersOnCpu(scene);
+    return m_cpu->RenderImage(scene, request);
 }
 
 void MetalDevice::RenderPass(SceneManager& scene, PassRequest const& request)
@@ -2682,7 +2810,14 @@ void MetalDevice::RenderPass(SceneManager& scene, PassRequest const& request)
 bool MetalDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)
 {
     if (RendersOnCpu(scene)) return m_cpu->RenderPreview(scene, request);
-    return GpuRenderDevice::RenderPreview(scene, request);
+    try {
+        return GpuRenderDevice::RenderPreview(scene, request);
+    } catch (std::exception const&) {
+        // As RenderImage: a lost device previews on the CPU.
+        if (m_required || !m_impl->lost.load()) throw;
+    }
+    RendersOnCpu(scene);
+    return m_cpu->RenderPreview(scene, request);
 }
 
 void MetalDevice::Prepare(SceneManager& scene)
@@ -2761,7 +2896,9 @@ bool MetalDevice::Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuS
 std::shared_ptr<Denoiser> MetalDevice::CreateDenoiser(std::string* error)
 {
 #if PRISM_HAS_METAL_OIDN
-    if (auto denoiser = m_impl->gpuDenoiser()) return denoiser;
+    // A lost device denoises with OIDN's CPU device.
+    if (!m_impl->lost.load())
+        if (auto denoiser = m_impl->gpuDenoiser()) return denoiser;
 #endif
     return GpuRenderDevice::CreateDenoiser(error);
 }
@@ -2770,10 +2907,20 @@ bool MetalDevice::DenoiseAccumulation(ImageRequest const& request, std::vector<i
 {
 #if PRISM_HAS_METAL_OIDN
     // Under m_renderMutex (RenderImage): the accumulation stays in place.
+    // False (RenderImage then denoises its host images on the CPU) without a
+    // GPU denoiser, on a lost device, and when the GPU denoise fails.
+    if (m_impl->lost.load()) return false;
     auto denoiser = m_impl->gpuDenoiser();
-    if (!denoiser) return false;
-    denoiser->DenoiseAccumulation(m_impl->buffers[kSlotAccumulation], samples, request.width, request.height,
-                                  request.denoise, request.denoised);
+    if (!denoiser || denoiser->Failed()) return false;
+    try {
+        denoiser->DenoiseAccumulation(m_impl->buffers[kSlotAccumulation], samples, request.width, request.height,
+                                      request.denoise, request.denoised);
+    } catch (std::exception const& failure) {
+        // The denoiser warned; a lost device is not used again.
+        if (std::string_view(failure.what()).find("device lost") != std::string_view::npos)
+            m_impl->markLost("the GPU denoise");
+        return false;
+    }
     if (request.denoiser) *request.denoiser = denoiser->Name();
     return true;
 #else

@@ -1,14 +1,20 @@
-# A lost GPU device (VK_ERROR_DEVICE_LOST) during a CLI render:
-# - with --device vulkan the render fails with an error that names it and
-#   writes no image;
+# A lost GPU device (VK_ERROR_DEVICE_LOST, a Metal command buffer error)
+# during a CLI render:
+# - with --device vulkan or metal the render fails with an error that names it,
+#   and writes no image;
 # - with the automatic device the GPU's samples are discarded and the frame
 #   renders again on the CPU device from its first sample, with one warning:
 #   the image equals a render with --device cpu;
 # - in strict mode (PRISM_GPU_STRICT=1) the fallback ends the process with
 #   exit code 3 and no image.
 # Each run says once what a lost device most likely means.
-# PRISM_GPU_SIMULATE_DEVICE_LOST=<n> reports the n-th kernel wait as a lost device.
+# PRISM_GPU_SIMULATE_DEVICE_LOST=<n> reports the n-th kernel wait (Vulkan) or
+# kernel command buffer (Metal) as a lost device.
 # -DPRISMRT=<exe> -DCOMPARE=<prism_compare_images> -DSCENE=<usda> -DOUTPUT=<png>
+# [-DDEVICE=vulkan|metal, default vulkan]
+if(NOT DEVICE)
+    set(DEVICE vulkan)
+endif()
 unset(ENV{PRISM_DEVICE})
 unset(ENV{PRISM_GPU_STRICT})
 get_filename_component(dir "${OUTPUT}" DIRECTORY)
@@ -32,7 +38,8 @@ function(run device lost output)
 endfunction()
 
 function(advised_once)
-    string(REGEX MATCHALL "the GPU device was lost \\(VK_ERROR_DEVICE_LOST\\)" advice "${err}")
+    # Vulkan names VK_ERROR_DEVICE_LOST, Metal the command buffer error.
+    string(REGEX MATCHALL "the GPU device was lost \\(" advice "${err}")
     list(LENGTH advice count)
     if(NOT count EQUAL 1)
         message(FATAL_ERROR "the lost device advice was printed ${count} times, not once:\n${err}")
@@ -40,16 +47,16 @@ function(advised_once)
 endfunction()
 
 # The explicitly chosen device: an error.
-run(vulkan 1 "${OUTPUT}")
+run(${DEVICE} 1 "${OUTPUT}")
 if(result EQUAL 0)
-    message(FATAL_ERROR "PrismRT exited 0 after a lost device with --device vulkan:\n${log}")
+    message(FATAL_ERROR "PrismRT exited 0 after a lost device with --device ${DEVICE}:\n${log}")
 endif()
 if(NOT err MATCHES "GPU render failed at sample 1 of 4 \\(32x32[^\n]*device lost")
     message(FATAL_ERROR "missing the lost device message:\n${err}")
 endif()
 advised_once()
 if(EXISTS "${OUTPUT}")
-    message(FATAL_ERROR "PrismRT wrote ${OUTPUT} after a lost device with --device vulkan")
+    message(FATAL_ERROR "PrismRT wrote ${OUTPUT} after a lost device with --device ${DEVICE}")
 endif()
 
 # The automatic device: the CPU renders the frame. The device is lost at the

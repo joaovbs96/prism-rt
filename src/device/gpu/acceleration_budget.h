@@ -1,7 +1,8 @@
 #pragma once
 
 // Checks of the Vulkan acceleration structure build: the device-local memory
-// a build allocates against what the heap has free, the grouping of
+// a build allocates against what the heap has free (the Metal device makes
+// the same check against its recommended working set), the grouping of
 // bottom-level builds into submissions that share one capped scratch buffer,
 // and the device limits a scene must fit. Pure arithmetic, so the checks can
 // be tested without a device.
@@ -31,7 +32,8 @@ inline std::string MemorySize(uint64_t bytes)
 }
 
 // Free device-local memory: the heap's budget less its usage
-// (VK_EXT_memory_budget). PRISM_GPU_FREE_MEMORY_MIB lowers it (a test hook:
+// (VK_EXT_memory_budget; on Metal the recommended working set less the
+// device's current allocations). PRISM_GPU_FREE_MEMORY_MIB lowers it (a test hook:
 // a small scene then meets the checks that a large one meets).
 inline uint64_t FreeDeviceMemory(uint64_t heapBudget, uint64_t heapUsage)
 {

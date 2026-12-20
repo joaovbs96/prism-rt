@@ -1,11 +1,17 @@
-# A lost GPU device (VK_ERROR_DEVICE_LOST) during a Hydra render with the
+# A lost GPU device (VK_ERROR_DEVICE_LOST, a Metal command buffer error)
+# during a Hydra render with the
 # automatic device: the delegate discards the GPU's samples and renders the
 # frame on the CPU device from its first sample. The render stats say so
 # (prismDevice), and the image equals a render with the CPU device. Strict
 # mode (PRISM_GPU_STRICT=1) ends the process with exit code 3.
-# PRISM_GPU_SIMULATE_DEVICE_LOST=<n> reports the n-th kernel wait as a lost
-# device: the first is the preview's, later ones are the passes'.
+# PRISM_GPU_SIMULATE_DEVICE_LOST=<n> reports the n-th kernel wait (Vulkan) or
+# kernel command buffer (Metal) as a lost device: the first is the preview's,
+# later ones are the passes'.
 # -DRENDER=<prism_hydra_render> -DCOMPARE=<prism_compare_images> -DSCENE=<usda> -DOUT=<directory>
+# [-DBACKEND=Vulkan|Metal, the automatic device's, default Vulkan]
+if(NOT BACKEND)
+    set(BACKEND Vulkan)
+endif()
 file(REMOVE_RECURSE "${OUT}")
 file(MAKE_DIRECTORY "${OUT}")
 
@@ -32,10 +38,11 @@ foreach(lost 1 3)
     if(NOT result EQUAL 0 OR NOT EXISTS "${OUT}/lost_${lost}.exr")
         message(FATAL_ERROR "a lost device must fall back to the CPU (${result}, wait ${lost}):\n${log}")
     endif()
-    if(NOT log MATCHES "Render stat prismDevice: cpu \\(Vulkan fallback: GPU device lost\\)")
+    if(NOT log MATCHES "Render stat prismDevice: cpu \\(${BACKEND} fallback: GPU device lost\\)")
         message(FATAL_ERROR "the stats must show the fallback (wait ${lost}):\n${log}")
     endif()
-    string(REGEX MATCHALL "the GPU device was lost \\(VK_ERROR_DEVICE_LOST\\)" advice "${log}")
+    # Vulkan names VK_ERROR_DEVICE_LOST, Metal the command buffer error.
+    string(REGEX MATCHALL "the GPU device was lost \\(" advice "${log}")
     list(LENGTH advice count)
     if(NOT count EQUAL 1)
         message(FATAL_ERROR "the lost device advice was printed ${count} times, not once (wait ${lost}):\n${log}")
