@@ -238,6 +238,7 @@ MaterialService::Impl::Impl(mdl::Context* context, prism::RendererOptions const&
     , mdlPath(options.materials.materialxMdlPath)
     , associationScope(requestedAssociationScope ? requestedAssociationScope :
           static_cast<uint64_t>(reinterpret_cast<std::uintptr_t>(context)))
+    , recordScope(associationScope & MaterialService::kPrivateScope ? associationScope : 0)
     , foldParameters(options.materials.compileMode != prism::MaterialOptions::CompileMode::Class)
     , shareClasses(options.materials.compileMode == prism::MaterialOptions::CompileMode::Shared)
     , prewarmEnabled(options.materials.prewarm)
@@ -378,7 +379,10 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
         std::lock_guard<std::mutex> cacheLock(gMaterialCacheMutex);
         for (auto it = gEarlyMaterialCache.rbegin(); !documentOnly && it != gEarlyMaterialCache.rend(); ++it) {
             auto cachedMaterial = it->material.lock();
-            if (cachedMaterial && it->libraries == libraries &&
+            // Only this scope's records when they are private (recordScope):
+            // a material another scene compiled may have folded values that
+            // this one's batch keeps as arguments.
+            if (cachedMaterial && it->scope == recordScope && it->libraries == libraries &&
                 it->mdlPath == mdlPath && it->materialIdentity == materialIdentity &&
                 it->resourceRevision == result.resourceRevision &&
                 it->resolverContext == result.resolverContext &&
@@ -400,7 +404,8 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
             CompatibleTemplate entry;
             if (!allowTemplate || documentOnly || !TemplateStructure(result.network, &structure) ||
                 !prism::materialx::CompatibleTemplateRegistry::Shared().find(
-                    context, libraries, mdlPath, structure, materialIdentity, &entry, result.editable))
+                    context, libraries, mdlPath, structure, materialIdentity, &entry, result.editable,
+                    recordScope))
                 return false;
             result.templatePrototype = entry.prototype;
             result.templateBindings = entry.bindings;
@@ -638,11 +643,18 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
         gMaterialCacheCondition.wait(cacheLock, [&] {
             return !gMaterialCompiling.count(result.key);
         });
-        auto found = gMaterialCache.find(result.key);
+        // The document's latest program of this scope (gMaterialCache holds
+        // them by compile recipe).
+        auto latest = [&](const std::string& key) {
+            const auto compiled = gMaterialCacheLatest.find(LatestKey(key));
+            return compiled == gMaterialCacheLatest.end() ? gMaterialCache.end()
+                                                          : gMaterialCache.find(compiled->second);
+        };
+        auto found = latest(result.key);
         unsigned collision = 0;
         while (found != gMaterialCache.end() && found->second.xml != result.xml) {
             result.key = baseKey + "-" + std::to_string(++collision);
-            found = gMaterialCache.find(result.key);
+            found = latest(result.key);
         }
         if (found != gMaterialCache.end()) {
             ++contentCacheHits;

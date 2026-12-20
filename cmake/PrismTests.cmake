@@ -920,6 +920,22 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures")
         set_tests_properties(prism_material_aovs_usd_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 600)
+        # A scene renders bit-identical after other scenes in one process: the
+        # process-wide material caches must not change which program a later
+        # scene's material compiles into. The combined stage's OpenPBR materials
+        # share a template; the scenes before it compile its OpenPBR material
+        # on its own (with the specular-layering repair, and without it).
+        add_executable(prism_material_order_test tests/unit/materials/material_order_test.cpp)
+        target_link_libraries(prism_material_order_test PRIVATE prism prism_usd)
+        set(_prism_order_fixtures "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures")
+        add_test(NAME prism_material_order_test
+            COMMAND ${CMAKE_COMMAND} "-DTEST=$<TARGET_FILE:prism_material_order_test>"
+                "-DOUT=${CMAKE_BINARY_DIR}/material_order"
+                "-DSCENE=${_prism_order_fixtures}/specular_layering_combined.usda"
+                "-DBEFORE=${_prism_order_fixtures}/specular_layering_openpbr.usda^${_prism_order_fixtures}/specular_layering_openpbr.usda|-specular-layering^${_prism_order_fixtures}/specular_layering_standard.usda"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/material_order.cmake")
+        set_tests_properties(prism_material_order_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu" LABELS cpu TIMEOUT 600)
     endif()
     # Rough diffuse (libbsdf's Oren-Nayar) stays finite near normal incidence.
     add_executable(prism_rough_diffuse_finite_test tests/unit/materials/rough_diffuse_finite.cpp)

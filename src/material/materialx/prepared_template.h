@@ -437,19 +437,23 @@ public:
     // One per process, in the USD module (src/usd/usd_module_state.cpp).
     PRISM_USD_INTERNAL_API static CompatibleTemplateRegistry& Shared();
     // materialIdentity (MaterialSettings::Identity): compiled code holds the
-    // working space's colour transforms.
+    // working space's colour transforms. scope: the association scope (a
+    // render delegate, a scene load) that published the template; another
+    // scope's template keeps other values as arguments, and binding it would
+    // make a scene's programs depend on what rendered before it.
     bool find(mdl::Context* context, const std::string& libraries,
               const std::string& mdlPath,
               const CapturedMaterialGraph& structure,
               const std::string& materialIdentity,
-              CompatibleMaterialTemplate* result, bool editable = false) const {
+              CompatibleMaterialTemplate* result, bool editable = false,
+              uint64_t scope = 0) const {
         const std::string& color=materialIdentity;
         std::lock_guard lock(m_mutex);
         for (auto it = m_entries.rbegin(); it != m_entries.rend(); ++it) {
             auto prototype=it->prototype.lock();
             if (it->context == context && it->libraries == libraries && it->color == color &&
-                it->mdlPath == mdlPath && it->editable == editable && it->structure == structure &&
-                prototype && prototype->is_valid()) {
+                it->mdlPath == mdlPath && it->editable == editable && it->scope == scope &&
+                it->structure == structure && prototype && prototype->is_valid()) {
                 *result = {it->context,it->libraries,it->mdlPath,it->structure,
                            std::move(prototype),it->bindings,it->editable};
                 return true;
@@ -477,19 +481,19 @@ public:
                     [&](const auto& parameter) { return parameter.name==binding.uniform; });
             });
     }
-    void publish(CompatibleMaterialTemplate entry, const std::string& materialIdentity) {
+    void publish(CompatibleMaterialTemplate entry, const std::string& materialIdentity, uint64_t scope = 0) {
         if (!IsBindable(entry)) return;
         const std::string& color=materialIdentity;
         std::lock_guard lock(m_mutex);
         std::erase_if(m_entries, [&](const auto& old) {
             return old.context == entry.context && old.libraries == entry.libraries && old.color == color &&
                 old.mdlPath == entry.mdlPath && old.editable == entry.editable &&
-                old.structure == entry.structure;
+                old.scope == scope && old.structure == entry.structure;
         });
         if (m_entries.size() >= 512) m_entries.erase(m_entries.begin());
         m_entries.push_back({entry.context,std::move(entry.libraries),
             std::move(entry.mdlPath),std::move(entry.structure),entry.prototype,
-            std::move(entry.bindings),color,entry.editable});
+            std::move(entry.bindings),color,entry.editable,scope});
     }
     void eraseContext(mdl::Context* context) {
         std::lock_guard lock(m_mutex);
@@ -506,6 +510,7 @@ private:
         std::vector<CompatibleBinding> bindings;
         std::string color;
         bool editable = false;
+        uint64_t scope = 0;
     };
     mutable std::mutex m_mutex;
     std::vector<StoredTemplate> m_entries;
