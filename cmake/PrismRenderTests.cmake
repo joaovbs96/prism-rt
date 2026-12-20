@@ -3952,22 +3952,24 @@ endif()
 # Hydra's enableInteractive sets the delegate's denoise default: a batch host
 # (false, as usdrecord) gets the raw colour: exactly the image of an explicit
 # prism:denoise:enabled false, and the CLI's; an interactive host (true)
-# gets the denoised colour. CPU device.
+# gets the denoised colour. CPU device. A host's default dome lights every scene, while
+# the CLI adds its own only to scenes without emitters, so the delegate's
+# renders run without one.
 if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set(_prism_interactive "${CMAKE_BINARY_DIR}/hydra/interactive")
     set(_prism_interactive_scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
     add_test(NAME prism_hydra_batch_host_render
         COMMAND prism_hydra_render "${_prism_interactive_scene}" /World/Camera "${_prism_interactive}/batch.exr"
-            96 64 16 ${_prism_fixed_sampling} --seed 0 --enable-interactive false)
+            96 64 16 ${_prism_fixed_sampling} --seed 0 --enable-interactive false --default-dome false)
     add_test(NAME prism_hydra_batch_host_raw_render
         COMMAND prism_hydra_render "${_prism_interactive_scene}" /World/Camera "${_prism_interactive}/raw.exr"
-            96 64 16 ${_prism_fixed_sampling} --seed 0)
+            96 64 16 ${_prism_fixed_sampling} --seed 0 --default-dome false)
     add_test(NAME prism_hydra_batch_host_cli_render
         COMMAND PrismRT --scene "${_prism_interactive_scene}" --camera /World/Camera --width 96 --height 64
             --spp 16 ${_prism_fixed_sampling} --seed 0 --device cpu --output "${_prism_interactive}/cli.exr")
     add_test(NAME prism_hydra_interactive_host_render
         COMMAND prism_hydra_render "${_prism_interactive_scene}" /World/Camera "${_prism_interactive}/interactive.exr"
-            96 64 16 ${_prism_fixed_sampling} --seed 0 --enable-interactive true)
+            96 64 16 ${_prism_fixed_sampling} --seed 0 --enable-interactive true --default-dome false)
     set_tests_properties(prism_hydra_batch_host_render prism_hydra_batch_host_raw_render
         prism_hydra_batch_host_cli_render PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu"
