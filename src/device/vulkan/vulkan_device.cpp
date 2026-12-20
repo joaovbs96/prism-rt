@@ -32,6 +32,7 @@
 #include "shared/cost_profile.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/shader_sources.h"
+#include "device/gpu/shader_failure.h"
 #include "core/progress.h"
 #include "scene/scene_manager.h"
 #include "texture/texture_service.h"
@@ -848,6 +849,7 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
         return false;
     }
     failedScene = nullptr;
+    failedShaders = false;
     // Streaming stops while the scene's images change (and resumes for a
     // scene that streams).
     pauseStreaming();
@@ -1035,6 +1037,7 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     if (prism::load_profile::Enabled()) shaderWait.emplace("vulkan.prepare.shader_wait");
     if (compiled.valid() && !compiled.get()) {
         if (error) *error = compileError;
+        failedShaders = !cancelled.load();
         return fail();
     }
     if (!pipeline) {
@@ -1233,6 +1236,7 @@ bool VulkanDevice::RendersOnCpu(SceneManager& scene)
     std::string error;
     if (m_impl->ensureScene(scene, &error)) {
         if (!m_cpuReason.empty()) progress::Device("vulkan: " + m_impl->name);
+        std::lock_guard reasonLock(m_cpuReasonMutex);
         m_cpuReason.clear();
         return false;
     }
@@ -1250,11 +1254,21 @@ bool VulkanDevice::RendersOnCpu(SceneManager& scene)
         throw std::runtime_error(message);
     }
     if (error != m_cpuReason) {
-        progress::Device("cpu (Vulkan fallback: " + FallbackSummary(error) + ")");
-        std::cerr << LogPrefix() << error << '\n'
-                  << LogPrefix() << "warning: cannot render the scene on the GPU (" << FallbackSummary(error)
-                  << "); rendering it with the CPU device\n";
-        m_cpuReason = error;
+        const std::string summary = FallbackSummary(error);
+        progress::Device("cpu (Vulkan fallback: " + summary + ")");
+        const std::string message = std::string(LogPrefix()) + error + '\n' + LogPrefix() +
+            "warning: cannot render the scene on the GPU (" + summary + "); rendering it with the CPU device";
+        gpu::StrictFallback(message);
+        if (m_impl->failedShaders) {
+            gpu::ReportShaderFailure(message, gpu::ShaderFailureEffect::CpuFallback, m_impl->logger,
+                                     m_impl->progressModel);
+        } else {
+            std::cerr << message << '\n';
+        }
+        {
+            std::lock_guard lock(m_cpuReasonMutex);
+            m_cpuReason = error;
+        }
     }
     return true;
 }

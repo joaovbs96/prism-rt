@@ -60,6 +60,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 } // namespace prism::device::metal
 #endif
 #include "renderer/logger.h"
+#include "device/gpu/shader_failure.h"
 #if PRISM_HAS_METAL_OIDN
 #include "metal_denoiser.h"
 #endif
@@ -571,6 +572,9 @@ struct MetalDevice::Impl {
     // The scene that could not be prepared, and why: not tried again until it changes.
     SceneManager const* failedScene = nullptr;
     std::string failedError;
+    // The failure was the scene's shaders or pipeline (buildPipeline), not
+    // its buffers, textures or acceleration structures.
+    bool failedShaders = false;
 
     // Scene resources.
     std::unique_ptr<GpuSceneData> data;
@@ -1605,11 +1609,8 @@ bool MetalDevice::Impl::buildPipeline(std::string* error)
     std::string layoutReason;
     const auto shared = layoutCode(data->mdlMaterials, /*track=*/true, &layoutReason);
     gpu::MdlShaderCode const& code = *shared;
-    if (!code.success)
-        std::cerr << "PrismRT Metal: MDL materials unavailable on the GPU (" << code.error << ")\n";
-    for (size_t i = 0; i < code.materials.size(); ++i)
-        if (code.success && !code.materials[i].valid)
-            std::cerr << "PrismRT Metal: MDL material rendered as invalid: " << code.materials[i].error << '\n';
+    // Materials whose GPU code failed render as invalid here, not on the CPU.
+    gpu::ReportMaterialCodeFailures("PrismRT Metal: ", code);
     gpu::ApplyMdlShaderCode(*data, code);
     mdlTextureCount = uint32_t(data->mdlTextures.size());
     setBuffer(kSlotArgumentBlocks, buffer(code.argumentBlocks.data(), code.argumentBlocks.size()));
@@ -1732,18 +1733,11 @@ void MetalDevice::Impl::joinAovCompiles(std::shared_ptr<const gpu::MdlShaderCode
 bool MetalDevice::Impl::compileKernel(gpu::MdlShaderCode const& code, uint32_t features, bool lightAovs,
                                       id<MTLComputePipelineState>* result, std::string* error)
 {
-    std::string mdlCode;
-    if (!gpu::RewriteHlslToFp32(code.code, &mdlCode, error)) return false;
     std::string source;
     const bool spirvCross = SpirvCrossPath();
-    if (!gpu::AssembleShader("gpu/kernel.hlsl", {spirvCross ? "gpu/metal_spirv" : "gpu/metal"}, mdlCode, &source,
-                             error))
+    if (!gpu::MetalKernelSource(code.code, code.form, features, lightAovs, spirvCross, ShaderSaltDefine(), &source,
+                                error))
         return false;
-    source = gpu::KernelFeatureDefines(features) + source;
-    // Programs translated alone keep their own resource tables in the kernel.
-    if (code.form != prism::material::ProgramForm::HlslSource) source = "#define PRISM_MDL_PROGRAM_TABLES 1\n" + source;
-    if (lightAovs) source = "#define PRISM_LIGHT_AOVS 1\n" + source;
-    source = ShaderSaltDefine() + source;
     // The SPIRV-Cross path's keys differ by the translation's signature as well.
     const std::string key = spirvCross ? gpu::SourceDigest(source + metal::SpirvToMslSignature())
                                        : gpu::SourceDigest(source);
@@ -1959,12 +1953,9 @@ bool MetalDevice::Impl::compileCallables(gpu::MdlShaderCode const& code, uint32_
         Piece& raygen = pieces[0];
         raygen.entry = "raygen";
         raygen.stage = IRShaderStageRayGeneration;
-        if (!gpu::AssembleShader("gpu/kernel.hlsl", {"gpu/metal"}, std::string(), &raygen.source, error)) return false;
-        std::string defines = ShaderSaltDefine() + "#define PRISM_CALL_MATERIALS 1\n";
-        if (!code.nestedDielectrics) defines += "#define PRISM_NESTED_DIELECTRICS 0\n";
-        if (code.varyingEmitters) defines += "#define PRISM_VARYING_EMITTERS 1\n";
-        if (lightAovs) defines += "#define PRISM_LIGHT_AOVS 1\n";
-        raygen.source = defines + gpu::KernelFeatureDefines(features) + raygen.source;
+        if (!gpu::MetalCallingKernelSource(false, code.nestedDielectrics, code.varyingEmitters, lightAovs, features,
+                                           ShaderSaltDefine(), &raygen.source, error))
+            return false;
     }
     for (size_t p = 0; p < programs; ++p) {
         Piece& piece = pieces[1 + p];
@@ -2172,29 +2163,16 @@ bool MetalDevice::Impl::compileSpirvCrossCallables(gpu::MdlShaderCode const& cod
     {
         Piece& kernel = pieces[0];
         kernel.entry = "main0";
-        if (!gpu::AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, std::string(), &kernel.source, error))
+        if (!gpu::MetalCallingKernelSource(true, code.nestedDielectrics, code.varyingEmitters, lightAovs, features,
+                                           ShaderSaltDefine(), &kernel.source, error))
             return false;
-        std::string defines = ShaderSaltDefine() + "#define PRISM_CALL_MATERIALS 1\n#define PRISM_MATERIAL_FUNCTIONS 1\n";
-        if (!code.nestedDielectrics) defines += "#define PRISM_NESTED_DIELECTRICS 0\n";
-        if (code.varyingEmitters) defines += "#define PRISM_VARYING_EMITTERS 1\n";
-        if (lightAovs) defines += "#define PRISM_LIGHT_AOVS 1\n";
-        kernel.source = defines + gpu::KernelFeatureDefines(features) + kernel.source;
         kernel.key = gpu::SourceDigest(kernel.source + signature);
     }
-    const std::string fusedLights = (features & gpu::kFeatureFusedLights) != 0u ? "#define PRISM_FUSED_LIGHTS 1\n" : "";
     for (size_t p = 0; p < programs; ++p) {
         gpu::MdlProgramCode const& program = *code.programs[p];
         Piece& piece = pieces[1 + p];
-        std::string fp32;
-        if (!gpu::RewriteHlslToFp32(program.code, &fp32, error)) return false;
         std::string body;
-        if (!gpu::AssembleShader("gpu/metal_spirv/material_function.hlsl", {"gpu/metal_spirv"}, fp32, &body, error))
-            return false;
-        body = ShaderSaltDefine() + "#define PRISM_MDL_PROGRAM_TABLES 1\n#define PRISM_MATERIAL_CALL_WHOLE 1\n" +
-            fusedLights +
-            std::format("#define PRISM_FEATURE_TEXTURE_SPACES {}\n",
-                        std::clamp<uint32_t>(program.textureSpaces, 1u, uint32_t(prism::material::kMaxTextureSpaces))) +
-            body;
+        if (!gpu::MetalMaterialFunctionSource(program, features, ShaderSaltDefine(), &body, error)) return false;
         // Named by the source: distinct in a pipeline, the same in any set.
         piece.key = gpu::SourceDigest(body + signature);
         piece.entry = "material_" + piece.key.substr(0, 32);
@@ -2416,6 +2394,7 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
         return false;
     }
     failedScene = nullptr;
+    failedShaders = false;
     auto fail = [&] {
         pipeline = nil;
         callables = nullptr;
@@ -2447,7 +2426,10 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     for (auto const& warning : data->warnings) std::cerr << "PrismRT Metal: " << warning << '\n';
     // The MDL link step patches materials and adds MDL textures and images,
     // so it runs before the upload.
-    if (!buildPipeline(error)) return fail();
+    if (!buildPipeline(error)) {
+        failedShaders = true;
+        return fail();
+    }
     auto const t2 = Clock::now();
     uploadBuffers(sameGeometry);
     auto const t3 = Clock::now();
@@ -2659,6 +2641,7 @@ bool MetalDevice::RendersOnCpu(SceneManager& scene)
     std::string error;
     if (m_impl->ensureScene(scene, &error)) {
         if (!m_cpuReason.empty()) progress::Device("metal: " + Info().name);
+        std::lock_guard reasonLock(m_cpuReasonMutex);
         m_cpuReason.clear();
         m_onCpu = false;
         return false;
@@ -2671,9 +2654,12 @@ bool MetalDevice::RendersOnCpu(SceneManager& scene)
                                  "): " + error);
     if (error != m_cpuReason) {
         progress::Device("cpu (Metal fallback: " + summary + ")");
-        std::cerr << LogPrefix() << error << '\n'
-                  << LogPrefix() << "warning: cannot render the scene on the GPU (" << summary
-                  << "); rendering it with the CPU device\n";
+        const std::string message = std::string(LogPrefix()) + error + '\n' + LogPrefix() +
+            "warning: cannot render the scene on the GPU (" + summary + "); rendering it with the CPU device";
+        gpu::StrictFallback(message);
+        if (m_impl->failedShaders) gpu::ReportShaderFailure(message, gpu::ShaderFailureEffect::CpuFallback);
+        else std::cerr << message << '\n';
+        std::lock_guard reasonLock(m_cpuReasonMutex);
         m_cpuReason = error;
     }
     m_onCpu = true;

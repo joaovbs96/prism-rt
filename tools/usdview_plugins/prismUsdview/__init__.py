@@ -408,6 +408,25 @@ def device_line(stats):
     return "Device".rjust(7) + ": " + device, kind
 
 
+def shader_line(stats):
+    """(text, kind) when GPU shaders failed, or None.
+
+    "Shaders: 2 failed: PrismRT Vulkan: ..." from prismGpuShaderFailures and
+    prismGpuShaderFailure: the scene renders on the CPU (the device line says
+    so) or partly wrong on the GPU. Always a warning.
+    """
+    failures = int(stats.get("prismGpuShaderFailures") or 0)
+    if failures <= 0:
+        return None
+    message = str(stats.get("prismGpuShaderFailure") or "").strip()
+    if len(message) > 100:
+        message = message[:97] + "..."
+    text = "Shaders".rjust(7) + ": %d failed" % failures
+    if message:
+        text += ": " + message
+    return text, "warning"
+
+
 def phase_lines(stats):
     """[(text, kind)] describing work in progress, or [] once rendering.
 
@@ -484,7 +503,8 @@ def texture_line(stats):
 def hud_lines(stats, completed, target, converged):
     """Every HUD line for one refresh as [(text, kind)].
 
-    The device line comes first; then either the phase lines (nothing is
+    The device line comes first, then a warning if GPU shaders failed; then
+    either the phase lines (nothing is
     rendering yet, or a scene edit is being converted) or the texture
     streaming line, the sample count and state.
     """
@@ -492,6 +512,9 @@ def hud_lines(stats, completed, target, converged):
     device = device_line(stats)
     if device:
         lines.append(device)
+    shaders = shader_line(stats)
+    if shaders:
+        lines.append(shaders)
     busy = phase_lines(stats)
     if busy:
         # The CPU renders a preview while the GPU prepares ("prismGpuPreview"):

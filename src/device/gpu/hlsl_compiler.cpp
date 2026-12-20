@@ -388,8 +388,10 @@ const char* TargetOptions(HlslTarget target)
 // The profile and entry options of a stage.
 std::string StageOptions(HlslStage const& stage)
 {
-    return stage.entry.empty() ? std::format("-T {}", stage.profile)
-                               : std::format("-T {} -E {}", stage.profile, stage.entry);
+    std::string options = stage.entry.empty() ? std::format("-T {}", stage.profile)
+                                              : std::format("-T {} -E {}", stage.profile, stage.entry);
+    if (!stage.options.empty()) options += " " + stage.options;
+    return options;
 }
 
 namespace {

@@ -246,8 +246,9 @@ PRISM_INTERNAL_API bool MaterialCallSources(gpu::MdlShaderCode const& code, Reor
 // fusedLights: its payload carries a second light sample, as the raygen
 // shader's does with kFeatureFusedLights; referenceTextures: it carries the
 // reference texture filter (kFeatureReferenceTextures).
-bool ProgramCallableSource(gpu::MdlProgramCode const& program, MaterialCallPart part, bool fusedLights,
-                           std::string* source, std::string* error, bool referenceTextures = false);
+PRISM_INTERNAL_API bool ProgramCallableSource(gpu::MdlProgramCode const& program, MaterialCallPart part,
+                                              bool fusedLights, std::string* source, std::string* error,
+                                              bool referenceTextures = false);
 // The parts a program's code of `codeBytes` compiles to (Whole, or Sample and Evaluate).
 std::vector<MaterialCallPart> ProgramParts(size_t codeBytes);
 extern PRISM_INTERNAL_API const char* const kMaterialCallProfile; // lib_6_6
