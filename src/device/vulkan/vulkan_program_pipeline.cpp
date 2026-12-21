@@ -312,13 +312,11 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
                     code.perProgram ? "programs" : "link_unit", estimate >> 10, facts.imagePrograms,
                     caps.reordersCallables ? 1 : 0));
     // The kernel features the scene may use (kernel_features.h): the others
-    // are compiled out of the raygen shader, which an edit that turns one on
-    // (an analytic light added, a material given a cutout) builds again. The
-    // compute kernel keeps them all, so that only its materials key it.
-    sceneFeatures = gpu::SceneKernelFeatures(*data, code, streamScene && !data->images.empty()) |
+    // are compiled out of the kernel or raygen shader. An edit that turns
+    // one on (an analytic light added, a material given a cutout) builds
+    // the pipeline again.
+    const uint32_t features = gpu::SceneKernelFeatures(*data, code, streamScene && !data->images.empty()) |
         gpu::ForcedKernelFeatures();
-    const uint32_t kernelFeatures = gpu::ComputeKernelFeatures(code, sceneFeatures);
-    const uint32_t features = programPlan.layout == Layout::Kernel ? kernelFeatures : sceneFeatures;
     if (keyedCode != shared) {
         keyedCode = shared;
         keyedPrograms.clear();
@@ -330,8 +328,7 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
     publishPlanCounts(true);
     // The same generated code and features (an edit that kept the materials
     // and the features) keep their pipeline.
-    *compile = !(shared == pipelineBase && pipelineCode &&
-                 pipelineCode->kernelFeatures == (callables ? sceneFeatures : kernelFeatures) &&
+    *compile = !(shared == pipelineBase && pipelineCode && pipelineCode->kernelFeatures == features &&
                  pipeline != VK_NULL_HANDLE && (!interim || interimAllowed));
     if (*compile) {
         pipeline = VK_NULL_HANDLE;
@@ -401,13 +398,8 @@ bool VulkanDevice::Impl::compilePipeline(std::shared_ptr<const gpu::MdlShaderCod
         return buildCallablePipeline(shared, programPlan.layoutReason, error);
     }
     // Callables a kernel of programs translated alone falls back to: its
-    // per-program layout (CallableFallbackCode), with the scene's features.
-    std::shared_ptr<const gpu::MdlShaderCode> callableCode = gpu::CallableFallbackCode(shared);
-    if (callableCode->kernelFeatures != sceneFeatures) {
-        auto variant = std::make_shared<gpu::MdlShaderCode>(*callableCode);
-        variant->kernelFeatures = sceneFeatures;
-        callableCode = std::move(variant);
-    }
+    // per-program layout, with the kernel's features (CallableFallbackCode).
+    const std::shared_ptr<const gpu::MdlShaderCode> callableCode = gpu::CallableFallbackCode(shared);
     // All but the smallest material sets use the callable pipeline: above the
     // size threshold (vulkan_material_calls.h), when DXC was found unable to
     // compile the kernel, or when it fails now for lack of memory.

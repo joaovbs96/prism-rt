@@ -78,12 +78,6 @@ constexpr uint32_t kAllKernelFeatures = 0xffffffffu;
 PRISM_INTERNAL_API uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code,
                                                 bool textureFeedback);
 
-// The features of the compute kernel of `code`: every one, so that edits of
-// lights or geometry keep the kernel, except the second phase lobe, which only
-// the materials decide and whose live state changes the code of the others.
-// With PRISM_GPU_KERNEL_FEATURES set: `scene`, the scene's own and the forced.
-PRISM_INTERNAL_API uint32_t ComputeKernelFeatures(MdlShaderCode const& code, uint32_t scene);
-
 // The features SceneKernelFeatures will likely give a scene, predicted while
 // it loads (the raygen prediction): `scene` is the
 // front end's outlook (none: no lights, domes, spheres or motion), `media`
@@ -136,7 +130,7 @@ PRISM_INTERNAL_API std::string KernelFeatureDefines(uint32_t features);
 PRISM_INTERNAL_API std::string AbsentKernelFeatures(uint32_t features);
 
 // PRISM_GPU_KERNEL_FEATURES: features compiled in whatever the scene ("all",
-// "none", or names as in AbsentKernelFeatures, comma
+// "none" (the default), or names as in AbsentKernelFeatures, comma
 // separated; "all,-name" leaves one out). For measurements and as a fallback.
 PRISM_INTERNAL_API uint32_t ForcedKernelFeatures();
 

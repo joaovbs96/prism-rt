@@ -428,8 +428,6 @@ struct VulkanDevice::Impl {
     bool createKernelPipeline(std::vector<uint32_t> spirv, std::atomic<bool> const* cancel, VkPipeline* result,
                               std::string* error);
     std::filesystem::path kernelPipelineCacheFile(std::string const& key) const;
-    // The scene's kernel features (gpu::SceneKernelFeatures), for the raygen shader of its callables.
-    uint32_t sceneFeatures = 0xffffffffu;
     // The material set's plan (prepareMaterials); its layout reason is why the
     // scene's materials use the per-program layout (callables), for the log.
     prism::material::ProgramSetPlan programPlan;

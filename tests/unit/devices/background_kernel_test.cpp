@@ -214,13 +214,13 @@ void TestSwap(prism::Renderer const& renderer)
     check(Difference(first, waited) < kRounding, "the callables' image differs from the kernel's");
     check(Same(after, waited), "the image after the swap differs from a session's that waited for the kernel");
 
-    // The kernel serves an edit that adds a light, without callables in between.
+    // A first light needs another kernel: callables again until it is ready.
     t.scene.addLight(Light());
     t.scene.commit();
     session.restart();
-    const std::vector<float> lit = Finish(session, "light added");
-    check(Layout(session) == "kernel", "adding a light left the kernel");
-    check(Same(lit, Waited(renderer, 0, true)), "the image with an added light differs from a fresh session's");
+    Finish(session, "light added");
+    check(Layout(session) == "callables", "adding a light waited for a kernel");
+    check(Same(AfterSwap(session, "light added"), Waited(renderer, 0, true)), "the image with an added light differs from a fresh session's");
 
     // Light AOVs, asked for once the kernel is in use.
     session.setAovs({prism::Aov::Color, prism::Aov::Albedo});
