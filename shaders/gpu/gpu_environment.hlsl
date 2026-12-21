@@ -22,13 +22,42 @@ float gpu_latlong_s(float3 d)
     return s < 0.0f ? s + 1.0f : s;
 }
 
+// EnvironmentMap::lookupRadiance's anisotropic filter, at most 16 trilinear
+// probes: hardware samplers choose the level and the probes their own way.
+float3 gpu_latlong_filtered(uint image, float2 st, float2 dx, float2 dy)
+{
+    const GpuImage img = gpu_image(image);
+    const float2 size = float2(float(img.info.x), float(img.info.y));
+    const float px = length(dx * size);
+    const float py = length(dy * size);
+    const float major = max(px, py);
+    float lod = 0.0f;
+    float2 axis = float2(0.0f, 0.0f);
+    int probes = 1;
+    if (major > 1.0f && isfinite(major)) {
+        probes = int(min(16.0f, ceil(major / max(min(px, py), major / 16.0f))));
+        lod = max(0.0f, log2(major / float(probes)));
+        axis = px >= py ? dx : dy;
+    }
+#if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
+    if (g_prism_feedback != 0u) gpu_texture_request(image, uint(lod));
+#endif
+    lod = max(0.0f, lod - float(img.info.w));
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < probes; ++i) {
+        const float o = (float(i) + 0.5f) / float(probes) - 0.5f;
+        sum += gpu_xyz(imageTexture(image).SampleLevel(imageSampler(3u), st + o * axis, lod));
+    }
+    return sum / float(probes);
+}
+
 // EnvironmentMap::lookupRadiance: the radiance at the map's coordinates st
 // with the footprint's derivatives dx and dy.
 float3 gpu_latlong_lookup(GpuEnvironment env, float2 st, float2 dx, float2 dy)
 {
     float3 result;
     if (env.info.y != kImageNone) {
-        result = gpu_xyz(env.multiplier) * gpu_xyz(gpu_image_sample(env.info.y, st, dx, dy, 1u, 0u));
+        result = gpu_xyz(env.multiplier) * gpu_latlong_filtered(env.info.y, st, dx, dy);
     } else {
         result = gpu_xyz(env.multiplier) * gpu_xyz(env.color0);
     }
