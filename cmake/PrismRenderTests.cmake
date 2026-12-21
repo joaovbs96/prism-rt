@@ -4118,4 +4118,35 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
                 PASS_REGULAR_EXPRESSION "${_message}" FIXTURES_REQUIRED prism_volume_fixture)
         endforeach()
     endforeach()
+
+    # Units (docs/site/media_units.md): with auto media units the density is
+    # an extinction per metre. The same volume in a metre stage and, scaled
+    # by 100, in a centimetre stage renders the same image on both loaders
+    # (the delegate through prism:materials:metersPerUnit, which
+    # prism_hydra_render sets from the stage); both warn about the units.
+    foreach(_units IN ITEMS cm m)
+        configure_file(tests/hydra/fixtures/volume_units_${_units}.usda.in
+            "${_prism_volume_fixture}/volume_units_${_units}.usda" COPYONLY)
+        prism_add_parity_fixture(NAME volume_units_${_units} SCENE "${_prism_volume_fixture}/volume_units_${_units}.usda"
+            SPP 32 ARGS --media-units auto)
+        set_tests_properties(prism_parity_volume_units_${_units}_cli prism_parity_volume_units_${_units}_hydra
+            PROPERTIES FIXTURES_REQUIRED prism_volume_fixture)
+    endforeach()
+    add_test(NAME prism_volume_units_cm_m_match
+        COMMAND prism_compare_images "${prism_parity_volume_units_m_dir}/cli/image.exr"
+            "${prism_parity_volume_units_cm_dir}/cli/image.exr" --tolerance 0.005 --mean-tolerance 0.005)
+    set_tests_properties(prism_volume_units_cm_m_match PROPERTIES
+        FIXTURES_REQUIRED "prism_parity_volume_units_cm;prism_parity_volume_units_m")
+    set(_scene "${_prism_volume_fixture}/volume_units_cm.usda")
+    add_test(NAME prism_volume_units_warning_cli
+        COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 8 --height 8 --spp 1 --device cpu
+            ${_prism_fixed_sampling} --media-units auto --output "${_prism_volume_fixture}/units_warning_cli.exr")
+    add_test(NAME prism_volume_units_warning_hydra
+        COMMAND prism_hydra_render "${_scene}" /World/Camera "${_prism_volume_fixture}/units_warning_hydra.exr"
+            8 8 1 ${_prism_fixed_sampling} --media-units auto)
+    foreach(_frontend cli hydra)
+        set_tests_properties(prism_volume_units_warning_${_frontend} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
+            PASS_REGULAR_EXPRESSION "volumes and 0\\.01 metres per scene unit" FIXTURES_REQUIRED prism_volume_fixture)
+    endforeach()
 endif()

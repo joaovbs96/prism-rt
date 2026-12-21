@@ -1349,6 +1349,11 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     manager.lights = lightStorage->lights;
     next->volumes = buildVolumes();
     manager.volumes = next->volumes;
+    if (manager.metersPerUnit != 1.0f && warnedVolumeMetersPerUnit != metersPerUnit() &&
+        volume::HasVolumes(next->volumes)) {
+        warnedVolumeMetersPerUnit = metersPerUnit();
+        diagnose(DiagnosticLevel::Warning, "volume", VolumeMetersPerUnitNote(metersPerUnit()));
+    }
     manager.lightLinking = !lightStorage->lightCategories.empty() || !lightStorage->shadowCategories.empty();
     manager.placement_link_masks.clear();
     if (manager.lightLinking) {

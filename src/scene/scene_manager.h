@@ -94,6 +94,16 @@ inline std::string MetersPerUnitNote(double metersPerUnit)
                        metersPerUnit, metersPerUnit);
 }
 
+// The same warning for a scene with volumes, whose density auto media units
+// read as an extinction per metre.
+inline std::string VolumeMetersPerUnitNote(double metersPerUnit)
+{
+    return std::format("the scene has volumes and {:g} metres per scene unit: with auto media units a volume's "
+                       "density is an extinction per metre, multiplied by {:g} per scene unit; "
+                       "prism:materials:mediaUnits scene reads it per scene unit (docs/site/media_units.md)",
+                       metersPerUnit, metersPerUnit);
+}
+
 class SceneManager
 {
 public:

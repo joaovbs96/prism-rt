@@ -314,6 +314,8 @@ struct Scene::Impl {
     std::optional<double> fileMetersPerUnit;
     // The value the metres-per-unit warning was given for (1: none yet).
     double warnedMetersPerUnit = 1.0;
+    // The same for the volumes' warning.
+    double warnedVolumeMetersPerUnit = 1.0;
     // The scale of media: 1 in scene media units (every value in scene
     // units), else the scene's metres per unit.
     double metersPerUnit() const
