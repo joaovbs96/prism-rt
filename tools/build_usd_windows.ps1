@@ -88,7 +88,8 @@ cmake -S $src -B "$src\build" -G "Visual Studio 17 2022" -A x64 "-DCMAKE_INSTALL
     -DPXR_BUILD_TESTS=OFF -DPXR_BUILD_EXAMPLES=OFF -DPXR_BUILD_TUTORIALS=OFF -DPXR_BUILD_DOCUMENTATION=OFF `
     -DPXR_BUILD_HTML_DOCUMENTATION=OFF -DPXR_BUILD_IMAGING=ON -DPXR_BUILD_USD_IMAGING=ON -DPXR_BUILD_USDVIEW=ON `
     -DPXR_BUILD_GPU_SUPPORT=ON -DPXR_ENABLE_PYTHON_SUPPORT=ON -DPXR_ENABLE_MATERIALX_SUPPORT=ON `
-    -DPXR_BUILD_USD_TOOLS=ON -DPXR_BUILD_OPENCOLORIO_PLUGIN=ON "-DOCIO_LOCATION=$(Fwd $images)" `
+    -DPXR_BUILD_USD_TOOLS=ON -DPXR_BUILD_OPENCOLORIO_PLUGIN=ON `
+    "-DOpenColorIO_DIR=$(Fwd $images)/lib/cmake/OpenColorIO" `
     > "$WorkDir\openusd.configure.log" 2>&1
 if ($LASTEXITCODE) { Get-Content "$WorkDir\openusd.configure.log" -Tail 40; throw "configure failed" }
 cmake --build "$src\build" --target install --config $Configuration --parallel $Jobs > "$WorkDir\openusd.build.log" 2>&1

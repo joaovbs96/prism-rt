@@ -181,7 +181,7 @@ Run "build MaterialX" { cmake --build "$mtlxSrc\build" --target install --config
 # Windows; PXR_PYTHON_INSTALL_DIR keeps the lib\python layout that
 # prism_env.ps1, the package and the tests expect.
 # OpenColorIO gives Hdx's colour correction task its openColorIO mode (usdview,
-# usdrecord); OCIO_LOCATION makes OpenUSD's FindOpenColorIO module find -OcioRoot's.
+# usdrecord); OpenUSD finds it as a CMake package (since 26.11), -OcioRoot's through OpenColorIO_DIR.
 $usdSrc = Join-Path $SourceDir "OpenUSD"
 Clone "https://github.com/PixarAnimationStudios/OpenUSD" $UsdTag $usdSrc
 $gpu = if ($NoGpu) { "OFF" } else { "ON" }
@@ -199,7 +199,8 @@ Run "configure OpenUSD" {
         -DPXR_BUILD_IMAGING=ON -DPXR_BUILD_USD_IMAGING=ON "-DPXR_BUILD_USDVIEW=$(if ($usdview) { 'ON' } else { 'OFF' })" `
         "-DPXR_BUILD_GPU_SUPPORT=$gpu" "-DPXR_ENABLE_GL_SUPPORT=$gpu" `
         -DPXR_ENABLE_MATERIALX_SUPPORT=ON "-DPXR_BUILD_USD_TOOLS=$gpu" "-DPXR_BUILD_EXEC=$gpu" `
-        "-DPXR_BUILD_OPENCOLORIO_PLUGIN=$gpu" "-DOCIO_LOCATION=$(Fwd $OcioRoot)"
+        "-DPXR_BUILD_OPENCOLORIO_PLUGIN=$gpu" `
+        "-DOpenColorIO_DIR=$(Fwd $OcioRoot)/lib/cmake/OpenColorIO"
 }
 Run "build OpenUSD" { cmake --build "$usdSrc\build" --target install --config $Configuration @parallel }
 

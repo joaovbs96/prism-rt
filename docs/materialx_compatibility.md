@@ -100,7 +100,7 @@ A * marks a repair without which the affected documents do not compile.
 
 MaterialX converts `lin_rec709`, `acescg`, `lin_adobergb`, `lin_displayp3` and the gamma-encoded Rec.709 spaces (`srgb_texture`, `g22_rec709`, `g18_rec709`). PrismRT adds `lin_rec2020` and `lin_ap0`, and accepts common aliases such as `lin_p3d65`, `lin_rec2020_scene` and `ACES2065-1`.
 
-An unknown name gives a warning, and the values are read as linear Rec.709.
+An unknown name gives a warning, and the values are not converted: they are read as values of the working space, as MaterialX 1.39.5 read them. MaterialX 1.39.6 fails to generate a material with a colour space it cannot convert, so the loader marks such values as data (`none`).
 
 ## gltf_pbr thin walls
 
@@ -163,6 +163,16 @@ These cases still lose some energy or differ from the specification:
 - The clearcoat of `gltf_pbr`, and layers that a document defines itself.
 - `heighttonormal` of a height from another node graph, which returns the unbumped normal with a warning.
 - Missing UDIM tiles, which are black instead of the default colour.
+
+## MaterialX 1.39.6
+
+PrismRT is tested with MaterialX 1.39.5 and 1.39.6. MaterialX 1.39.6 fixes some library graphs that PrismRT repairs, so those repairs find nothing to change there and leave the material as it is: `oren-nayar-energy`, `thin-walled-subsurface-color`, `one-output-color-transform`, `uniform-colors` and `standard-surface-conductor-clamp`. They stay for 1.39.3 to 1.39.5.
+
+Other differences from 1.39.5:
+
+- A colour space that MaterialX cannot convert stops material generation instead of being skipped; the loader marks such values as data (see [Colour space names](#colour-space-names)).
+- The `gltf_pbr` sheen weight is a `maxcomponent` node; graph pruning folds it like the older form, so a black sheen still drops its lobe.
+- The MDL conductor BSDFs are layered over the rest of the material instead of mixed with it. Metals render with the same expectation, but a render draws different samples, so images of metallic `standard_surface` materials differ from 1.39.5 by noise at a fixed sample count.
 
 ## Older MaterialX: 1.39.3 and 1.39.4
 

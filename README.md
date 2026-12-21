@@ -20,7 +20,7 @@
 
 ## Features
 
-- **Front ends**: the hdPrism render delegate for usdview and other Hydra hosts built on a matching OpenUSD (26.08 in the packages), a command-line renderer, a C++ SDK and the `prismrt` Python package.
+- **Front ends**: the hdPrism render delegate for usdview and other Hydra hosts built on a matching OpenUSD (26.11.1 in the packages), a command-line renderer, a C++ SDK and the `prismrt` Python package.
 - **Devices**: one path tracer on the CPU, Vulkan and Metal.
 - **Parity**: the command line, C++ and Python render identical images; Hydra and the GPUs match them within the sampling noise ([Parity](https://joaovbs96.github.io/prism-rt/parity/)).
 - **Scenes**: USD in every front end; glTF 2.0 and OBJ from the command line, C++ and Python; pbrt-v4 and Mitsuba 3 through optional [OpenUSD plugins](https://joaovbs96.github.io/prism-rt/scene_plugins/).

@@ -44,6 +44,13 @@ std::string CanonicalColorSpace(std::string const& name)
         {"utility - linear - rec.2020", "lin_rec2020"},
         {"lin_ap0", "lin_ap0"}, {"lin_ap0_scene", "lin_ap0"}, {"aces2065-1", "lin_ap0"},
         {"aces - aces2065-1", "lin_ap0"},
+        // MaterialX's own aliases (its default colour management remaps them
+        // when it generates; canonical here, so they count as known).
+        {"gamma18", "g18_rec709"}, {"gamma22", "g22_rec709"}, {"gamma24", "rec709_display"},
+        {"g18_rec709_scene", "g18_rec709"}, {"g22_rec709_scene", "g22_rec709"},
+        {"g24_rec709_scene", "rec709_display"}, {"g22_ap1_scene", "g22_ap1"},
+        {"srgb_p3d65_scene", "srgb_displayp3"}, {"lin_adobergb_scene", "lin_adobergb"},
+        {"g22_adobergb_scene", "adobergb"},
     };
     for (auto const& [alias, canonical] : aliases)
         if (key == alias) return canonical;
@@ -317,7 +324,9 @@ void NormalizeColorSpaces(const MaterialX::DocumentPtr& doc, const MaterialX::Do
     const std::string& attribute = MaterialX::Element::COLOR_SPACE_ATTRIBUTE;
     // The spaces the colour management library converts (its
     // <space>_to_lin_rec709 transforms) and the two it needs none for. A tag
-    // outside them is left unconverted, so say so once per input.
+    // outside them is not converted: it becomes "none", which every MaterialX
+    // version passes through (1.39.6's generator fails on a transform it does
+    // not know; 1.39.5's left it out), and is reported once per input.
     std::set<std::string> known{"lin_rec709", "none"};
     if (library) {
         const std::string suffix = "_to_lin_rec709";
@@ -327,23 +336,26 @@ void NormalizeColorSpaces(const MaterialX::DocumentPtr& doc, const MaterialX::Do
                 known.insert(node.substr(0, node.size() - suffix.size()));
         }
     }
+    // A library without colour transforms (no colour management library
+    // loaded) cannot tell which spaces convert: tags are only canonicalised.
+    const bool judged = known.size() > 2;
     std::set<std::string> warned;
-    auto warnUnknown = [&](std::string const& space, MaterialX::ElementPtr const& element) {
-        if (!library || space.empty() || known.count(space)) return;
-        if (!warned.insert(space + "|" + element->getNamePath()).second) return;
-        std::cerr << "[MaterialX] WARNING: unknown colour space '" << space << "' on " << element->getNamePath()
-                  << ": its values are used as linear Rec.709 (known spaces: lin_rec709, lin_rec2020, lin_p3d65, "
-                     "lin_ap0, acescg, lin_adobergb, srgb_texture, g22_rec709, ...)\n";
+    // The canonical name of `value`, or "none" for a space the library does
+    // not convert (reported).
+    auto resolve = [&](std::string const& value, MaterialX::ElementPtr const& element) {
+        std::string space = CanonicalColorSpace(value);
+        if (!judged || space.empty() || known.count(space)) return space;
+        if (warned.insert(space + "|" + element->getNamePath()).second)
+            std::cerr << "[MaterialX] WARNING: unknown colour space '" << space << "' on " << element->getNamePath()
+                      << ": its values are not converted (known spaces: lin_rec709, lin_rec2020, lin_p3d65, "
+                         "lin_ap0, acescg, lin_adobergb, srgb_texture, g22_rec709, ...)\n";
+        return std::string("none");
     };
-    if (doc->hasAttribute(attribute)) {
-        doc->setAttribute(attribute, CanonicalColorSpace(doc->getAttribute(attribute)));
-        warnUnknown(doc->getAttribute(attribute), doc);
-    }
+    if (doc->hasAttribute(attribute)) doc->setAttribute(attribute, resolve(doc->getAttribute(attribute), doc));
     for (auto element : doc->traverseTree()) {
         if (!element->hasAttribute(attribute)) continue;
         const std::string value = element->getAttribute(attribute);
-        const std::string canonical = CanonicalColorSpace(value);
-        warnUnknown(canonical, element);
+        const std::string canonical = resolve(value, element);
         if (canonical != value) {
             element->setAttribute(attribute, canonical);
             if (VerboseMdl())

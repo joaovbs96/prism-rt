@@ -192,7 +192,7 @@ If CMake reports an old compiler after a Visual Studio update, delete `build\CMa
 
 ## Minimum versions
 
-Configure fails below the hard minimum, and warns below the tested minimum. These are minimums: the scripts build, and the packages use, the versions pinned in `tools/deps.json` ([supported versions](site/supported-versions.md)), such as MaterialX 1.39.5, the MDL SDK 2026.0.2, nanobind 3.1.0 and the Vulkan SDK 1.4.321.0.
+Configure fails below the hard minimum, and warns below the tested minimum. These are minimums: the scripts build, and the packages use, the versions pinned in `tools/deps.json` ([supported versions](site/supported-versions.md)), such as MaterialX 1.39.6, the MDL SDK 2026.0.2, nanobind 3.1.0 and the Vulkan SDK 1.4.321.0.
 
 | Dependency | Hard | Tested | Reason for the hard minimum |
 | --- | --- | --- | --- |

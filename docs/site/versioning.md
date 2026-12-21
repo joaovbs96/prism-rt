@@ -24,4 +24,4 @@ The environment variables are classified in [Environment variables](../environme
 
 ## OpenUSD
 
-The packages and wheels contain OpenUSD 26.08, which is also the oldest supported version. [Supported versions](supported-versions.md) lists the other dependencies. The Hydra delegate and `prismrt.usd` work only with the OpenUSD build they were compiled with. For a host with another build, [build PrismRT](../building.md) with it.
+The packages and wheels contain OpenUSD 26.11.1. The oldest supported version is 26.08. [Supported versions](supported-versions.md) lists the other dependencies. The Hydra delegate and `prismrt.usd` work only with the OpenUSD build they were compiled with. For a host with another build, [build PrismRT](../building.md) with it.

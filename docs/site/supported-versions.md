@@ -6,8 +6,8 @@ The packages and wheels are built and tested with these versions:
 
 | Dependency | Version |
 | --- | --- |
-| OpenUSD | 26.08 |
-| MaterialX | 1.39.5 |
+| OpenUSD | 26.11.1 |
+| MaterialX | 1.39.6 |
 | NVIDIA MDL SDK | 2026.0.2 |
 | OpenSubdiv | 3.6.1 |
 | oneTBB | 2022.2.0 |
@@ -31,6 +31,5 @@ The versions come from `tools/deps.json`. [Build PrismRT](../building.md) lists 
 
 ## Newer versions
 
-- OpenUSD 26.11.1 with MaterialX 1.39.5 builds and passes the test suite on Windows and macOS. Its build needs OpenColorIO on `CMAKE_PREFIX_PATH`, because OpenUSD 26.11 finds it as a CMake config package.
-- The text-comparison tests of the pbrt and Mitsuba scene plugins report differences with OpenUSD 26.11, because it writes reference list-ops as `add` instead of `append`. The scenes they produce are equivalent.
-- MaterialX 1.39.6 is not supported yet. Some materials compile or render differently, and unknown colour spaces fail. Support is planned for the next minor release.
+- OpenUSD 26.11 finds OpenColorIO as a CMake config package: an OpenUSD build with the OpenColorIO plugin needs `OpenColorIO_DIR` (or OpenColorIO on `CMAKE_PREFIX_PATH`). The build scripts pass it.
+- MaterialX 1.39.6 fixes several library graphs PrismRT used to repair; the repairs stay for 1.39.3 to 1.39.5 and change nothing with 1.39.6 ([MaterialX compatibility](../materialx_compatibility.md#materialx-1396)).
