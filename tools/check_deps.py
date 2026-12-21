@@ -156,7 +156,7 @@ def check_minimums(deps, errors):
         tested = entry["tested"]
         if "hard" in entry and version_tuple(entry["hard"]) > version_tuple(tested):
             errors.append(f"tools/deps.json: minimums.{key}.hard {entry['hard']} is above tested {tested}")
-        if "relaxed" in entry and ("hard" not in entry or version_tuple(entry["relaxed"]) > version_tuple(entry["hard"])):
+        if "relaxed" in entry and ("hard" not in entry or version_tuple(entry["relaxed"]) >= version_tuple(entry["hard"])):
             errors.append(f"tools/deps.json: minimums.{key}.relaxed {entry['relaxed']} is not below hard")
         if pinned[name] is not None and version_tuple(tested) > version_tuple(pinned[name]):
             errors.append(f"tools/deps.json: minimums.{key}.tested {tested} is above the pinned {pinned[name]}")
