@@ -413,6 +413,16 @@ struct Scene::Impl {
     // Edits since the last commit (DirtyKind bits), and the version counter.
     uint32_t dirty = 0;
     uint64_t versions = 0;
+    // The instances setTransform moved since the last commit, and whether
+    // anything else was edited (moveInstances applies moves alone).
+    std::vector<uint64_t> movedInstances;
+    bool editedBesidesMoves = false;
+    // By instance slot, its id in Revision::placed (-1: none); and the ids
+    // `spare` has other transforms for than `committed` (none: unknown).
+    std::vector<int> placementOfSlot;
+    std::optional<std::vector<int>> spareBehind;
+    std::shared_ptr<Revision> moveInstances(RTCDevice& device, std::vector<int>& changed, CommitResult& result);
+    void publish(std::shared_ptr<Revision> next, std::optional<std::vector<int>> changed, CommitResult& result);
     // Shared by revisions: the grey of geometry without a material, the
     // prototype pool, sphere prototypes, the default dome and the faces
     // meshes refine to (by mesh, version and displacement).
@@ -433,8 +443,12 @@ struct Scene::Impl {
         if (print) std::cerr << "PrismRT: " << message << '\n';
         diagnostics.push_back({level, std::move(category), std::move(message), materialLoadFailed});
     }
-    void edited(DirtyKind kind) { dirty |= uint32_t(kind); }
-    void edited(uint32_t kinds) { dirty |= kinds; }
+    void edited(DirtyKind kind) { edited(uint32_t(kind)); }
+    void edited(uint32_t kinds)
+    {
+        dirty |= kinds;
+        editedBesidesMoves = true;
+    }
 
     std::shared_ptr<Material> compile(MaterialEntry& entry);
     // compile() in three steps, so that commit() compiles MaterialX materials

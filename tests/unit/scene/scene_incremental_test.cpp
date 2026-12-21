@@ -472,6 +472,43 @@ void copiedRevision(prism::Renderer const& renderer)
     check(sameRender(render(renderer, b), render(renderer, fresh)), "moves of a copy render as a fresh scene");
 }
 
+// Commits that move other instances than the one before: the spare revision
+// also takes the moves it missed, also after an edit of another kind.
+void alternatingMoves(prism::Renderer const& renderer)
+{
+    State state;
+    Built b = build(renderer, state);
+    b.scene.commit();
+    auto step = [&](std::string const& what, State const& next, size_t updated) {
+        apply(b, state, next);
+        state = next;
+        const prism::CommitResult r = b.scene.commit();
+        check(r.placementsAttached == 0 && r.placementsUpdated == updated, what + " (" + describe(r) + ")");
+        Built fresh = build(renderer, state);
+        fresh.scene.commit();
+        check(sameRender(render(renderer, b), render(renderer, fresh)), what + ": renders as a fresh scene");
+    };
+    State next = state;
+    next.tri1 = translate(0.3, 1.2, 0);
+    step("move one instance", next, 1);
+    next.tri2 = translate(2.2, 0.8, 0);
+    step("move another", next, 2);
+    next.sphere = scaled(0.6, 0.2, -1.4, 0);
+    step("move the spheres", next, 2);
+    next.tri1 = State().tri1;
+    step("move the first back", next, 2);
+    next.red = Color3(0.2f, 0.3f, 0.9f);
+    next.tri2 = translate(2.4, 1.1, 0);
+    step("move and change a material", next, 3);
+    next.tri1 = translate(-0.2, 0.9, 0);
+    step("move after another edit", next, 3);
+    next.sphere = State().sphere;
+    step("move the spheres back", next, 2);
+    b.scene.setTransform(b.tri1, prism::Constant(translate(3, 3, 0)));
+    b.scene.setTransform(b.tri1, prism::Constant(state.tri1));
+    step("move and undo", next, 1);
+}
+
 // One Vulkan session across commits: instance moves alone update its scene in
 // place, other edits and moves of emitters prepare it again; every render
 // equals a fresh scene's, bit for bit.
@@ -729,6 +766,7 @@ int main(int argc, char** argv)
         run("dirty-kinds", dirtyKinds);
         run("pinned-spare", pinnedSpare);
         run("copied-revision", copiedRevision);
+        run("alternating-moves", alternatingMoves);
         run("vulkan-moves", vulkanMoves, true);
         run("consistent-revision", consistentRevision);
         run("stress", stress);
