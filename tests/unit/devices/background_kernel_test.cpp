@@ -153,14 +153,17 @@ std::vector<float> Finish(prism::Session const& session, std::string const& what
     return Pixels(session.aov(prism::Aov::Color));
 }
 
-// Restarts the accumulation until it renders with the compute kernel; its image.
+// Restarts the accumulation until the compute kernel took over; the image of the next one, all of the kernel.
 std::vector<float> AfterSwap(prism::Session& session, std::string const& what)
 {
     const auto deadline = Clock::now() + std::chrono::seconds(400);
     while (Clock::now() < deadline) {
         session.restart();
-        std::vector<float> image = Finish(session, what);
-        if (Layout(session) == "kernel") return image;
+        Finish(session, what);
+        if (Layout(session) == "kernel") {
+            session.restart();
+            return Finish(session, what);
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
     }
     check(false, what + ": the kernel never replaced the callables");
@@ -281,7 +284,8 @@ void TestSwapWhileAccumulating(prism::Renderer const& renderer, int kind, bool l
     }
     std::cout << what << ": by sample " << swapped << " of " << kSamples << ", " << differing << " of " << image.size()
               << " values differ, largest " << largest << ", RMSE " << Difference(image, reference) << std::endl;
-    check(Same(image, reference), what + ": the image differs from the kernel's");
+    // The two layouts round differently: measured up to 1.5e-6 relative RMSE and 7.2e-5 per value (glass).
+    check(Difference(image, reference) < 1e-5 && largest < 1e-3f, what + ": the image differs from the kernel's");
 }
 
 void TestEditsAndBatch(prism::Renderer const& renderer)
@@ -303,7 +307,7 @@ void TestEditsAndBatch(prism::Renderer const& renderer)
     const std::vector<float> edited = Finish(session, "material edit");
     check(Layout(session) == "callables", "the material edit waited for a kernel");
 
-    // The device holds callables and compiles their kernel: render() waits for it.
+    // The device holds callables and compiles their kernel: render() waits for it, so it never mixes layouts.
     session.cancel();
     session.wait();
     const std::vector<float> batch = Pixels(session.render().aov(prism::Aov::Color));
