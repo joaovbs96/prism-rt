@@ -4,7 +4,7 @@
 // rebuild bit for bit, a progressive render sees one revision at a time while
 // commits run, a stress of rapid edits, and no deadlock between commits,
 // batch renders and progressive sessions of one scene. CPU, the core only;
-// `vulkan-moves`, named alone, checks the Vulkan device's instance moves.
+// `vulkan-moves` and `metal-moves`, named alone, check the device's instance moves.
 //   prism_scene_incremental_test [test]
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -472,19 +472,20 @@ void copiedRevision(prism::Renderer const& renderer)
     check(sameRender(render(renderer, b), render(renderer, fresh)), "moves of a copy render as a fresh scene");
 }
 
-// One Vulkan session across commits: instance moves alone update its scene in
+// One GPU session across commits: instance moves alone update its scene in
 // place, other edits and moves of emitters prepare it again; every render
 // equals a fresh scene's, bit for bit.
-void vulkanMoves(prism::Renderer const& renderer)
+void deviceMoves(prism::Renderer const& renderer, prism::DevicePreference preference, prism::DeviceKind kind,
+                 std::string const& name)
 {
     State state;
     Built b = build(renderer, state);
     b.scene.commit();
     prism::SessionOptions options = batchOptions(b.camera);
-    options.device = prism::DevicePreference::Vulkan;
+    options.device = preference;
     prism::Session session = renderer.createSession(b.scene, options);
-    if (session.device().kind != prism::DeviceKind::Vulkan) {
-        note("  no Vulkan device: skipped (" + session.deviceNote() + ")");
+    if (session.device().kind != kind) {
+        note("  no " + name + " device: skipped (" + session.deviceNote() + ")");
         return;
     }
     auto stats = [&] { return prism::detail::SessionAccess::device(session)->Acceleration(); };
@@ -492,7 +493,7 @@ void vulkanMoves(prism::Renderer const& renderer)
         Built fresh = build(renderer, s);
         fresh.scene.commit();
         prism::SessionOptions o = batchOptions(fresh.camera);
-        o.device = prism::DevicePreference::Vulkan;
+        o.device = preference;
         return renderer.createSession(fresh.scene, o).render();
     };
     check(sameRender(session.render(), freshRender(state)), "the first render equals a fresh scene's");
@@ -542,6 +543,16 @@ void vulkanMoves(prism::Renderer const& renderer)
                   " scene preparations");
         check(sameRender(result, freshRender(state)), step.name + ": the render differs from a fresh scene's");
     }
+}
+
+void vulkanMoves(prism::Renderer const& renderer)
+{
+    deviceMoves(renderer, prism::DevicePreference::Vulkan, prism::DeviceKind::Vulkan, "Vulkan");
+}
+
+void metalMoves(prism::Renderer const& renderer)
+{
+    deviceMoves(renderer, prism::DevicePreference::Metal, prism::DeviceKind::Metal, "Metal");
 }
 
 // A progressive render while another thread commits: every published image
@@ -730,6 +741,7 @@ int main(int argc, char** argv)
         run("pinned-spare", pinnedSpare);
         run("copied-revision", copiedRevision);
         run("vulkan-moves", vulkanMoves, true);
+        run("metal-moves", metalMoves, true);
         run("consistent-revision", consistentRevision);
         run("stress", stress);
         run("no-deadlock", noDeadlock);
