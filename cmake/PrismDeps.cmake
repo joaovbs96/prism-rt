@@ -147,7 +147,7 @@ function(prism_require_minimum_version key name found)
     if(_prism_hard AND found VERSION_LESS _prism_hard)
         set(_prism_relaxed_hint "")
         if(PRISM_STRICT_DEPENDENCY_VERSIONS AND DEFINED PRISM_RELAXED_${key} AND NOT found VERSION_LESS PRISM_RELAXED_${key})
-            set(_prism_relaxed_hint " Or pass -DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF to accept ${name} down to "
+            string(CONCAT _prism_relaxed_hint " Or pass -DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF to accept ${name} down to "
                 "${PRISM_RELAXED_${key}} (best effort, docs/deployment.md, Older dependency stacks).")
         endif()
         message(FATAL_ERROR "${name} ${found} is older than the oldest version PrismRT can build against, "
