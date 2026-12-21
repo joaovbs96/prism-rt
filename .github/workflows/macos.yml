@@ -238,8 +238,8 @@ jobs:
           path: ${{ env.USD_WHEEL }}
           key: ${{ needs.keys.outputs.usd_wheel }}
 
-  # The MDL SDK; its LLVM 12 bitcode is compiled by LLVM's x86_64 clang 12
-  # release, which runs under Rosetta 2.
+  # The MDL SDK; its LLVM 12 bitcode is compiled by a clang 12 built natively
+  # from LLVM's source release.
   mdl:
     name: MDL SDK
     needs: [keys, base]
@@ -268,17 +268,13 @@ jobs:
         run: |
           sudo xcode-select --switch "/Applications/Xcode_$XCODE_VERSION.app/Contents/Developer"
           xcodebuild -version
-      # Before the clang 12 step: the runner images do not list Rosetta 2.
-      - name: Ninja and Rosetta 2
+      - name: Ninja
         if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          command -v ninja || brew install ninja
-          /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
-          /usr/bin/arch -x86_64 /usr/bin/true
+        run: command -v ninja || brew install ninja
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          tools/ci/fetch_clang_macos.sh "$WORK/clang" "$WORK/tools"
+          tools/ci/build_clang_macos.sh "$WORK/clang" "$WORK/tools" "$JOBS"
           tools/build_mdl_sdk.sh "$WORK/mdl" "$MDL" "$(echo "$BASE"/image-deps-*)" \
             "$(echo "$WORK"/tools/clang-*/bin/clang)" "$JOBS"
       - name: Save cache

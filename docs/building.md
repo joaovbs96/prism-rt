@@ -100,7 +100,8 @@ tools/build_embree_macos.sh <work> <deps> <oneTBB>
 tools/build_image_deps_macos.sh <work> <deps>
 tools/ci/build_usd_stack_macos.sh --source-dir <work>/usd --prefix <deps> --tbb-root <oneTBB> \
     --ocio-root <image libraries> --python <python3.12>
-tools/build_mdl_sdk.sh <work> <deps> <image libraries> <clang 12.0.x>   # LLVM's clang 12.0.0 release for macOS
+tools/ci/build_clang_macos.sh <work> <deps>   # clang 12.0.1 for the MDL SDK, built natively
+tools/build_mdl_sdk.sh <work> <deps> <image libraries> <clang 12.0.x>
 tools/build_spirv_cross_macos.sh <work> <deps>   # for the Metal device: <deps>/spirv-cross-<version>
 # Optional:
 tools/ci/build_oidn_macos.sh --work-dir <work> --prefix <deps>/oidn --tbb-root <oneTBB>

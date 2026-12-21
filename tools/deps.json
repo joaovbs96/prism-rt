@@ -73,10 +73,9 @@
       "sha512": "6f1eb4ef9885ea7ce56581000e42595f72be37901c213377c8716d160b84441fd017a0a062b188e574a6873b320d3bf2c850beb9822cf4c0025c543effb37a00"
     },
     "clang_macos": {
-      "_comment": "LLVM's macOS release archive of clang (tools/ci/fetch_clang_macos.sh), from https://github.com/llvm/llvm-project/releases/download/llvmorg-<version>/<archive>, checked against sha512. LLVM 12 has no 12.0.1 or arm64 macOS archive: this x86_64 one runs under Rosetta 2.",
-      "version": "12.0.0",
-      "archive": "clang+llvm-12.0.0-x86_64-apple-darwin.tar.xz",
-      "sha512": "2e74791425c12dacc201c5cfc38be7abe0ac670ddb079e75d477bf3f78d1dad442d1b4c819d67e0ba51c4474d8b7a726d4c50b7ad69d536e30edc38d1dce78b8"
+      "_comment": "LLVM's source archive of clang (tools/ci/build_clang_macos.sh), from https://github.com/llvm/llvm-project/releases/download/llvmorg-<clang>/<archive>, checked against sha256. LLVM 12 has no arm64 macOS archive: clang is built natively from it.",
+      "archive": "llvm-project-12.0.1.src.tar.xz",
+      "sha256": "129cb25cd13677aad951ce5c2deb0fe4afc1e9d98950f53b51bdcfb5a73afa0e"
     },
     "boost": {
       "_comment": "Headers for the SDK's build (tools/build_mdl_sdk.sh, tools/ci/build_mdl_sdk.ps1): the CMake release archive https://github.com/boostorg/boost/releases/download/<release>/<release>-cmake.tar.xz (the .zip on Windows), checked against sha512 (sha512_zip on Windows).",
