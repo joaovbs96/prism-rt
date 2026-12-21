@@ -11,7 +11,10 @@
 // - light AOVs asked for after the first kernel is ready;
 // - a session destroyed while its kernel compiles goes at once;
 // - a kernel that fails to compile leaves the scene on callables.
-//   prism_background_kernel_test (an empty PRISM_CACHE_DIR; exit code 77 without a Vulkan device)
+//   prism_background_kernel_test [cold | raygen]
+//     cold: only the first image from an empty PRISM_CACHE_DIR, of whichever layout is ready first
+//     raygen: compiles the raygen shaders of the other checks, which expect them in PRISM_CACHE_DIR
+// Exit code 77 without a Vulkan device.
 #include <prism/renderer.h>
 #include <prism/scene.h>
 #include <prism/session.h>
@@ -201,6 +204,16 @@ std::vector<float> Waited(prism::Renderer const& renderer, int kind, bool light)
 // The two layouts may round differently: far below the noise of 32 samples.
 constexpr double kRounding = 0.01;
 
+void TestCold(prism::Renderer const& renderer)
+{
+    TestScene t = Build(renderer, 0, false);
+    prism::Session session = renderer.createSession(t.scene, Options(t));
+    session.start();
+    const std::vector<float> first = Finish(session, "cold");
+    std::cout << "the first image is of the " << Layout(session) << std::endl;
+    check(Difference(first, Waited(renderer, 0, false)) < kRounding, "the first image differs from the kernel's");
+}
+
 void TestSwap(prism::Renderer const& renderer)
 {
     TestScene t = Build(renderer, 0, false);
@@ -297,6 +310,7 @@ void TestTeardown(prism::Renderer const& renderer)
 
     // A kernel that does not compile (PRISM_TEST_BROKEN_SHADER): the callables stay.
     SetEnvironment("PRISM_TEST_BROKEN_SHADER", "3");
+    SetEnvironment("PRISM_GPU_STRICT", "0");
     {
         prism::Session session = renderer.createSession(t.scene, Options(t));
         session.start();
@@ -313,8 +327,10 @@ void TestTeardown(prism::Renderer const& renderer)
 
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
+    const std::string mode = argc > 1 ? argv[1] : "";
+    if (mode == "raygen") SetEnvironment("PRISM_VULKAN_CALLABLES", "1");
     // No CPU preview: every sample comes from the GPU.
     SetEnvironment("PRISM_GPU_PREPARATION_PREVIEW_DELAY_MS", "600000");
     try {
@@ -325,9 +341,18 @@ int main()
             std::cout << "skipped: no Vulkan device\n";
             return 77;
         }
-        TestSwap(renderer);
-        TestEditsAndBatch(renderer);
-        TestTeardown(renderer);
+        if (mode == "cold") {
+            TestCold(renderer);
+        } else if (mode == "raygen") {
+            for (bool light : {false, true}) {
+                TestScene t = Build(renderer, 0, light);
+                renderer.createSession(t.scene, Options(t)).render();
+            }
+        } else {
+            TestSwap(renderer);
+            TestEditsAndBatch(renderer);
+            TestTeardown(renderer);
+        }
     } catch (std::exception const& error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;

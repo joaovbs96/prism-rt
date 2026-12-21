@@ -391,6 +391,9 @@ struct VulkanDevice::Impl {
     // shader: prepareLightAovs then links it at once.
     std::shared_ptr<const gpu::MdlShaderCode> callableBase, aovWarmBase;
     std::shared_future<std::shared_ptr<const vulkan::ShaderBuild>> aovWarm;
+    // Starts compiling the raygen shader of `code`'s callables, as MaterialCallShaders::warmRaygen.
+    std::shared_future<std::shared_ptr<const vulkan::ShaderBuild>> warmRaygen(gpu::MdlShaderCode const& code,
+                                                                              bool lightAovs);
     void warmLightAovs(std::shared_ptr<const gpu::MdlShaderCode> const& base);
     bool lightAovsPending();
     void joinAovSpirv(std::shared_ptr<const gpu::MdlShaderCode> const* base);
@@ -420,6 +423,8 @@ struct VulkanDevice::Impl {
     void cancelKernelJob();
     // Waits for the running job when it compiles `code`; false once cancelled.
     bool waitKernelJob(gpu::MdlShaderCode const& code);
+    // Compiles the raygen shader of `code`'s callables beside the job; false when the kernel is ready first.
+    bool raygenBeforeKernel(gpu::MdlShaderCode const& code);
     void takeBackgroundKernel();
     // The kernel's SPIR-V and driver pipeline are in the caches.
     bool kernelCached(gpu::MdlShaderCode const& code, bool lightAovs);

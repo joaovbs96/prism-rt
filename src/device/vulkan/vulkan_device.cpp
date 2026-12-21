@@ -1353,6 +1353,19 @@ void VulkanDevice::Impl::startAovSpirv(std::shared_ptr<const gpu::MdlShaderCode>
     });
 }
 
+std::shared_future<std::shared_ptr<const vulkan::ShaderBuild>>
+VulkanDevice::Impl::warmRaygen(gpu::MdlShaderCode const& code, bool lightAovs)
+{
+    // The raygen shader buildCallablePipeline asks for (MaterialCallSources).
+    const vulkan::ReorderMode reorder = vulkan::ResolveReorderMode(rayTracing.reorder, code.programCount);
+    const uint32_t programs = uint32_t(code.perProgram ? code.programs.size() : code.programDispatch.size());
+    std::string source, error;
+    if (!vulkan::RaygenSource(reorder, programs, code.varyingEmitters, &source, &error, lightAovs,
+                              code.nestedDielectrics, code.kernelFeatures))
+        return {}; // the pipeline's build reports it
+    return callableShaders->warmRaygen(std::move(source));
+}
+
 void VulkanDevice::Impl::warmLightAovs(std::shared_ptr<const gpu::MdlShaderCode> const& base)
 {
     if (!callableShaders || cancelled.load()) return;
@@ -1360,16 +1373,9 @@ void VulkanDevice::Impl::warmLightAovs(std::shared_ptr<const gpu::MdlShaderCode>
         std::lock_guard lock(kernelCompilingMutex);
         if (aovWarmBase == base && aovWarm.valid()) return;
     }
-    // The raygen shader prepareLightAovs' build of the variant asks for
-    // (buildCallablePipeline, MaterialCallSources).
-    gpu::MdlShaderCode const& code = *base;
-    const vulkan::ReorderMode reorder = vulkan::ResolveReorderMode(rayTracing.reorder, code.programCount);
-    const uint32_t programs = uint32_t(code.perProgram ? code.programs.size() : code.programDispatch.size());
-    std::string source, error;
-    if (!vulkan::RaygenSource(reorder, programs, code.varyingEmitters, &source, &error, true, code.nestedDielectrics,
-                              code.kernelFeatures))
-        return; // the variant's build reports it
-    auto warm = callableShaders->warmRaygen(std::move(source));
+    // The raygen shader of prepareLightAovs' build of the variant.
+    auto warm = warmRaygen(*base, true);
+    if (!warm.valid()) return;
     std::lock_guard lock(kernelCompilingMutex);
     aovWarmBase = base;
     aovWarm = std::move(warm);

@@ -440,14 +440,15 @@ bool VulkanDevice::Impl::compilePipeline(std::shared_ptr<const gpu::MdlShaderCod
             startKernelJob(shared);
             constexpr const char* why = "the compute kernel compiles in the background";
             std::string failure;
-            if (buildCallablePipeline(callableCode, why, &failure)) {
+            const bool callablesFirst = raygenBeforeKernel(*callableCode);
+            if (callablesFirst && buildCallablePipeline(callableCode, why, &failure)) {
                 kernelCode = shared;
                 interim = true;
                 prism::material::MoveToCallables(programPlan, why);
                 publishPlanCounts(false);
                 return true;
             }
-            if (!cancelled.load())
+            if (callablesFirst && !cancelled.load())
                 gpu::ReportShaderFailure("PrismRT Vulkan: " + failure + "; waiting for the compute kernel",
                                          gpu::ShaderFailureEffect::Recovered, logger, progressModel);
         }
@@ -748,6 +749,18 @@ bool VulkanDevice::Impl::waitKernelJob(gpu::MdlShaderCode const& code)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     return !cancelled.load();
+}
+
+bool VulkanDevice::Impl::raygenBeforeKernel(gpu::MdlShaderCode const& code)
+{
+    // Cached for most scenes; otherwise it takes about as long as the kernel, and still
+    // finishes for later scenes.
+    const auto raygen = warmRaygen(code, false);
+    while (raygen.valid() && raygen.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready) {
+        if (cancelled.load()) break;
+        if (kernelJob->done.load() && kernelJob->ok) return false;
+    }
+    return true;
 }
 
 void VulkanDevice::Impl::takeBackgroundKernel()
