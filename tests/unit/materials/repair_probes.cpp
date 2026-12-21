@@ -565,6 +565,38 @@ std::vector<Probe> Probes(std::string const& self, std::string const& fixtures)
                                       Input("texcoord", "vector2", "0.2, 0.8") + "  </splittb>\n" + Emitting("S");
              return EmissionDiffers(h, body, "splittb-axis");
          }},
+        {"hair-slot", "MaterialX's MDL library (MDL 1.9 and later) drops the hair slot from the surface material",
+         [](Harness& h) {
+             const std::string body = "  <chiang_hair_bsdf name=\"H\" type=\"BSDF\" />\n" + Scattering("H");
+             auto with = h.Valid(body, "");
+             auto without = h.Valid(body, "hair-slot");
+             require(with->hairBsdf(), "the probe material has no hair BSDF with every repair");
+             return Finding{!without->hairBsdf(),
+                            std::string("without the repair the material ") +
+                                (without->hairBsdf() ? "has" : "has no") + " hair BSDF"};
+         }},
+        {"hair-cuticle-angle", "MaterialX's MDL library passes chiang_hair_bsdf's cuticle_angle in [0, 1] as radians",
+         [](Harness& h) {
+             // A smooth fibre seen across its axis: its reflection peak moves with the cuticle tilt.
+             const std::string body = "  <chiang_hair_bsdf name=\"H\" type=\"BSDF\">\n" +
+                                      Input("roughness_R", "vector2", "0.2, 0.2") +
+                                      Input("absorption_coefficient", "vector3", "1, 1, 1") +
+                                      "  </chiang_hair_bsdf>\n" + Scattering("H");
+             auto with = h.Valid(body, "");
+             auto without = h.Valid(body, "hair-cuticle-angle");
+             RayHit hit = HitAt(30.0);
+             hit.curve = true;
+             const Float3 mirror(hit.d.x(), hit.d.y(), -hit.d.z());
+             auto value = [&](MDLMaterial& material) {
+                 Material::PreparedShadingContext context;
+                 require(material.prepare(hit, context), "prepare failed");
+                 const Color3 f = material.evaluatePrepared(hit, mirror, context).value;
+                 return std::array<double, 3>{f.x(), f.y(), f.z()};
+             };
+             const auto a = value(*with), b = value(*without);
+             return Finding{Largest(a, b) > 1e-3 * std::max(1e-6, a[0]),
+                            "mirror BSDF with " + Format(a) + ", without " + Format(b)};
+         }},
         {"layers-over-mixes", "MaterialX's MDL generator drops the base of a layer whose top is a mix of BSDFs",
          [](Harness& h) {
              const std::string body =

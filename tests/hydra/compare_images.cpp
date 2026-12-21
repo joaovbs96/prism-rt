@@ -46,10 +46,12 @@ bool Channels(OIIO::ImageSpec const& spec, std::string const& layer, int* indice
 // most --max-value (radiance clamps) and at least --min-peak.
 // --max-dark-fraction <luminance> <fraction>: at most that fraction of those
 // pixels is darker than the luminance (black spots on a bright image).
+// --layer NAME reads that layer's channels (an AOV) instead of the colour.
 int ExpectMean(int argc, char** argv) {
     double expected = 0, tolerance = .01, maxDeviation = -1, maxValue = -1, minPeak = -1;
     double darkLuminance = 0, maxDarkFraction = -1;
     int crop[4] = {0, 0, -1, -1};
+    std::string layer;
     bool usage = false;
     for (int i = 2; i < argc && !usage; ++i) {
         const std::string option = argv[i];
@@ -58,6 +60,7 @@ int ExpectMean(int argc, char** argv) {
         else if (option == "--max-deviation" && i + 1 < argc) maxDeviation = std::stod(argv[++i]);
         else if (option == "--max-value" && i + 1 < argc) maxValue = std::stod(argv[++i]);
         else if (option == "--min-peak" && i + 1 < argc) minPeak = std::stod(argv[++i]);
+        else if (option == "--layer" && i + 1 < argc) layer = argv[++i];
         else if (option == "--crop" && i + 4 < argc)
             for (int k = 0; k < 4; ++k) crop[k] = std::stoi(argv[++i]);
         else if (option == "--max-dark-fraction" && i + 2 < argc) {
@@ -67,10 +70,10 @@ int ExpectMean(int argc, char** argv) {
     }
     OIIO::ImageBuf image(argv[1]);
     int c[3];
-    if (usage || !image.read(0, 0, true, OIIO::TypeDesc::FLOAT) || !Channels(image.spec(), {}, c)) {
+    if (usage || !image.read(0, 0, true, OIIO::TypeDesc::FLOAT) || !Channels(image.spec(), layer, c)) {
         std::cerr << "usage: prism_compare_images image.exr --expect-mean <value> [--mean-tolerance 0.01]"
                      " [--max-deviation <d>] [--crop x0 y0 x1 y1] [--max-value <v>] [--min-peak <v>]"
-                     " [--max-dark-fraction <luminance> <fraction>] "
+                     " [--max-dark-fraction <luminance> <fraction>] [--layer NAME] "
                   << image.geterror() << '\n';
         return 2;
     }

@@ -250,6 +250,7 @@ struct CpuBackend {
         shading.hit->animation_time = animationTime;
         shading.material = hit.material;
         shading.thin = hit.curve;
+        shading.hit->curve = hit.curve;
         hit.material->perturbNormal(*shading.hit);
         hit.material->prepare(*shading.hit, shading.prepared);
         return shading;
@@ -538,6 +539,7 @@ struct CpuBackend {
         rh.objectSpace = hit.objectSpace;
         for (int i = 0; i < 4; ++i) rh.bary_derivatives[i] = hit.baryDerivatives[i];
         rh.animation_time = animationTime;
+        rh.curve = hit.curve;
         return hit.material->cutoutOpacity(rh);
     }
 

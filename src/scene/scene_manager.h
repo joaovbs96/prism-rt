@@ -287,6 +287,7 @@ public:
         if (mesh) hit.primvarMesh = mesh;
         CurveGeometry::Axes curveAxes;
         if (curve) curve->prepareHit(hit, curveNormal.normalize(), &curveAxes);
+        hit.curve = curve != nullptr;
         if (facts.primvars) hit.instancePrimvars = facts.primvars;
         hit.objectSpace.fixed = facts.object;
         if (moving && !moving->transform.empty()) {
