@@ -1640,6 +1640,151 @@
    ],
    "header": "prism/settings.h"
   },
+  "prism::CurvesDesc": {
+   "kind": "struct",
+   "bases": [],
+   "final": false,
+   "template": null,
+   "header": "prism/scene.h",
+   "aggregate": true,
+   "nested_types": [
+    "Basis",
+    "Type",
+    "Wrap"
+   ]
+  },
+  "prism::CurvesDesc::Basis": {
+   "kind": "enum",
+   "scoped": true,
+   "underlying": null,
+   "enumerators": [
+    [
+     "Bezier",
+     "0"
+    ],
+    [
+     "Bspline",
+     "1"
+    ],
+    [
+     "CatmullRom",
+     "2"
+    ]
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::Type": {
+   "kind": "enum",
+   "scoped": true,
+   "underlying": null,
+   "enumerators": [
+    [
+     "Linear",
+     "0"
+    ],
+    [
+     "Cubic",
+     "1"
+    ]
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::Wrap": {
+   "kind": "enum",
+   "scoped": true,
+   "underlying": null,
+   "enumerators": [
+    [
+     "Nonperiodic",
+     "0"
+    ],
+    [
+     "Periodic",
+     "1"
+    ],
+    [
+     "Pinned",
+     "2"
+    ]
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::basis": {
+   "kind": "field",
+   "type": "Basis",
+   "default": "Basis::Bezier",
+   "index": 1,
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::curveIndices": {
+   "kind": "field",
+   "type": "BufferView",
+   "default": null,
+   "index": 4,
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::curveVertexCounts": {
+   "kind": "field",
+   "type": "BufferView",
+   "default": null,
+   "index": 3,
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::normals": {
+   "kind": "field",
+   "type": "BufferView",
+   "default": null,
+   "index": 8,
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::points": {
+   "kind": "field",
+   "type": "Sampled<BufferView>",
+   "default": null,
+   "index": 5,
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::primvars": {
+   "kind": "field",
+   "type": "std::vector<Primvar>",
+   "default": null,
+   "index": 9,
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::type": {
+   "kind": "field",
+   "type": "Type",
+   "default": "Type::Cubic",
+   "index": 0,
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::widths": {
+   "kind": "field",
+   "type": "BufferView",
+   "default": null,
+   "index": 6,
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::widthsInterpolation": {
+   "kind": "field",
+   "type": "Interpolation",
+   "default": "Interpolation::Vertex",
+   "index": 7,
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesDesc::wrap": {
+   "kind": "field",
+   "type": "Wrap",
+   "default": "Wrap::Nonperiodic",
+   "index": 2,
+   "header": "prism/scene.h"
+  },
+  "prism::CurvesId": {
+   "kind": "alias",
+   "target": "Handle<struct CurvesTag>",
+   "template": null,
+   "header": "prism/scene.h"
+  },
   "prism::DataType": {
    "kind": "enum",
    "scoped": true,
@@ -2049,6 +2194,13 @@
    "type": "CpuWorkerPriority",
    "default": "CpuWorkerPriority::Normal",
    "index": 15,
+   "header": "prism/environment_defaults.h"
+  },
+  "prism::EnvironmentDefaultValues::defaultCurveWidth": {
+   "kind": "field",
+   "type": "double",
+   "default": "1.0",
+   "index": 18,
    "header": "prism/environment_defaults.h"
   },
   "prism::EnvironmentDefaultValues::device": {
@@ -5006,7 +5158,7 @@
   },
   "prism::InstanceDesc::prototype": {
    "kind": "field",
-   "type": "std::variant<MeshId, SpheresId>",
+   "type": "PrototypeId",
    "default": null,
    "index": 0,
    "header": "prism/scene.h"
@@ -7129,6 +7281,280 @@
    "index": 3,
    "header": "prism/session.h"
   },
+  "prism::PrototypeId": {
+   "kind": "class",
+   "bases": [],
+   "final": false,
+   "template": null,
+   "header": "prism/scene.h",
+   "aggregate": false,
+   "nested_types": [
+    "Kind"
+   ]
+  },
+  "prism::PrototypeId::Kind": {
+   "kind": "enum",
+   "scoped": true,
+   "underlying": "uint8_t",
+   "enumerators": [
+    [
+     "Mesh",
+     "0"
+    ],
+    [
+     "Spheres",
+     "1"
+    ],
+    [
+     "Curves",
+     "2"
+    ]
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::PrototypeId::KindName": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "Kind",
+       "name": "kind",
+       "default": null
+      }
+     ],
+     "returns": "char const*",
+     "qualifiers": [],
+     "static": true,
+     "explicit": false,
+     "constexpr": true,
+     "template": null
+    }
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::PrototypeId::PrototypeId": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": null,
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": true,
+     "template": null,
+     "constructor": true
+    },
+    {
+     "params": [
+      {
+       "type": "MeshId",
+       "name": "id",
+       "default": null
+      }
+     ],
+     "returns": null,
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": true,
+     "template": null,
+     "constructor": true
+    },
+    {
+     "params": [
+      {
+       "type": "SpheresId",
+       "name": "id",
+       "default": null
+      }
+     ],
+     "returns": null,
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": true,
+     "template": null,
+     "constructor": true
+    },
+    {
+     "params": [
+      {
+       "type": "CurvesId",
+       "name": "id",
+       "default": null
+      }
+     ],
+     "returns": null,
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": true,
+     "template": null,
+     "constructor": true
+    },
+    {
+     "params": [
+      {
+       "type": "std::variant<MeshId, SpheresId> const&",
+       "name": "id",
+       "default": null
+      }
+     ],
+     "returns": null,
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null,
+     "constructor": true
+    }
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::PrototypeId::curves": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "CurvesId",
+     "qualifiers": [
+      "const"
+     ],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::PrototypeId::kind": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "Kind",
+     "qualifiers": [
+      "const"
+     ],
+     "static": false,
+     "explicit": false,
+     "constexpr": true,
+     "template": null
+    }
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::PrototypeId::mesh": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "MeshId",
+     "qualifiers": [
+      "const"
+     ],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::PrototypeId::operator bool": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": null,
+     "qualifiers": [
+      "const"
+     ],
+     "static": false,
+     "explicit": true,
+     "constexpr": true,
+     "template": null
+    }
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::PrototypeId::operator std::variant<MeshId, SpheresId>": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": null,
+     "qualifiers": [
+      "const"
+     ],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::PrototypeId::operator==": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "PrototypeId const&",
+       "name": "other",
+       "default": null
+      }
+     ],
+     "returns": "bool",
+     "qualifiers": [
+      "const"
+     ],
+     "static": false,
+     "explicit": false,
+     "constexpr": true,
+     "template": null
+    }
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::PrototypeId::spheres": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "SpheresId",
+     "qualifiers": [
+      "const"
+     ],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::PrototypeId::value": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "uint64_t",
+     "qualifiers": [
+      "const"
+     ],
+     "static": false,
+     "explicit": false,
+     "constexpr": true,
+     "template": null
+    }
+   ],
+   "header": "prism/scene.h"
+  },
   "prism::ReleaseCache": {
    "kind": "function",
    "overloads": [
@@ -8032,6 +8458,27 @@
    ],
    "header": "prism/scene.h"
   },
+  "prism::Scene::addCurves": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "CurvesDesc const&",
+       "name": null,
+       "default": null
+      }
+     ],
+     "returns": "CurvesId",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/scene.h"
+  },
   "prism::Scene::addEnvironment": {
    "kind": "function",
    "overloads": [
@@ -8350,6 +8797,21 @@
     {
      "params": [
       {
+       "type": "CurvesId",
+       "name": null,
+       "default": null
+      }
+     ],
+     "returns": "void",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    },
+    {
+     "params": [
+      {
        "type": "InstanceId",
        "name": null,
        "default": null
@@ -8579,6 +9041,32 @@
       },
       {
        "type": "CameraDesc const&",
+       "name": null,
+       "default": null
+      }
+     ],
+     "returns": "void",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/scene.h"
+  },
+  "prism::Scene::updateCurves": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "CurvesId",
+       "name": null,
+       "default": null
+      },
+      {
+       "type": "CurvesDesc const&",
        "name": null,
        "default": null
       }
@@ -8840,6 +9328,13 @@
    "type": "BvhQuality",
    "default": "EnvironmentDefaults().bvhQuality",
    "index": 6,
+   "header": "prism/scene.h"
+  },
+  "prism::SceneOptions::defaultCurveWidth": {
+   "kind": "field",
+   "type": "double",
+   "default": "EnvironmentDefaults().defaultCurveWidth",
+   "index": 13,
    "header": "prism/scene.h"
   },
   "prism::SceneOptions::defaultDome": {
@@ -10953,6 +11448,13 @@
    "kind": "variable",
    "type": "int",
    "value": "2",
+   "constexpr": true,
+   "header": "prism/defaults.h"
+  },
+  "prism::defaults::kDefaultCurveWidth": {
+   "kind": "variable",
+   "type": "double",
+   "value": "1.0",
    "constexpr": true,
    "header": "prism/defaults.h"
   },
@@ -13179,6 +13681,13 @@
    "type": "std::optional<CpuWorkerPriority>",
    "default": null,
    "index": 41,
+   "header": "prism/usd_render_settings.h"
+  },
+  "prism::usd::ResolvedRenderSettings::defaultCurveWidth": {
+   "kind": "field",
+   "type": "std::optional<double>",
+   "default": null,
+   "index": 68,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::denoise": {

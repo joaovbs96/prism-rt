@@ -51,6 +51,7 @@ enum KernelFeature : uint32_t {
     kFeatureMnee = 1u << 22,            // PRISM_FEATURE_MNEE: manifold next-event estimation through smooth glass
     kFeatureCausticPass = 1u << 23,     // PRISM_FEATURE_CAUSTIC_PASS: light paths of the caustic pass (kModeCaustic)
     kFeatureReferenceTextures = 1u << 24, // PRISM_FEATURE_REFERENCE_TEXTURES: the reference texture filter (gpuTextureFilter)
+    kFeatureCurves = 1u << 25,          // PRISM_FEATURE_CURVES: round linear curves
     // PRISM_FEATURE_TEXTURE_SPACES, a count rather than a switch: the texture
     // coordinate sets the material state fills, minus one, in these two bits
     // (all set: every set, as the full kernel fills them).
@@ -80,7 +81,7 @@ PRISM_INTERNAL_API uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlSha
 
 // The features SceneKernelFeatures will likely give a scene, predicted while
 // it loads (the raygen prediction): `scene` is the
-// front end's outlook (none: no lights, domes, spheres or motion), `media`
+// front end's outlook (none: no lights, domes, spheres, curves or motion), `media`
 // some program seen so far has a volume coefficient, `materialCutouts` some
 // material may let shadow rays through, `images` the scene will have images
 // (material, dome or light textures), `streaming` its textures stream,

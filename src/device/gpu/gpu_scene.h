@@ -91,7 +91,7 @@ struct GpuSceneData {
     std::vector<float> positions, normals, texcoords, tangents;
     std::vector<uint32_t> indices; // per prototype, relative to its first vertex
     std::vector<GpuPrototype> prototypes;
-    std::vector<float4> spheres;   // center, radius
+    std::vector<float4> spheres;   // center, radius; then the curves' records (kProtoCurves)
     std::vector<GpuInstance> instances;
     // Row-major 3x4 object-to-world matrix per instance.
     std::vector<std::array<float, 12>> instanceTransforms;
@@ -192,9 +192,10 @@ struct GpuSceneData {
 // `previous`, a device's earlier build: when the prototypes are the same
 // (their keys, in order), their geometry arrays move from it instead of being
 // converted again, which leaves it without them. The result is the same
-// either way.
+// either way. `curves`: the device traces curves (kProtoCurves); without,
+// curve prototypes are skipped with a warning.
 PRISM_INTERNAL_API GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass = false,
-                                              GpuSceneData* previous = nullptr);
+                                              GpuSceneData* previous = nullptr, bool curves = false);
 
 // The buffers a light table's GPU form fills (ApplyLightTable).
 struct GpuLights {

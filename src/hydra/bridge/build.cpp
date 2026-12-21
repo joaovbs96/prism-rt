@@ -70,7 +70,10 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
     if (cancelled && cancelled()) return;
     HdSceneIndexPrim prim = scene->GetPrim(path);
     if (prim.primType == HdPrimTypeTokens->mesh ||
-        prim.primType == HdPrimTypeTokens->sphere) {
+        prim.primType == HdPrimTypeTokens->sphere ||
+        prim.primType == HdPrimTypeTokens->basisCurves) {
+        // Spheres and curves: one prototype per prim.
+        auto const appendOther = prim.primType == HdPrimTypeTokens->sphere ? _AppendSphere : _AppendCurves;
         const GfMatrix4d world = _WorldTransform(scene, path);
         const bool isInstanced = bool(
             HdInstancedBySchema::GetFromParent(prim.dataSource));
@@ -117,14 +120,14 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
                 _AppendMesh(scene, path, prim, materials, snapshot,
                             world, SdfPath(), -1, {}, renderTags, prepared);
             else
-                _AppendSphere(scene, path, prim, materials, snapshot,
-                              world, SdfPath(), -1, {}, renderTags);
+                appendOther(scene, path, prim, materials, snapshot,
+                            world, SdfPath(), -1, {}, renderTags, true);
         } else if (placements.empty()) {
             if (prim.primType == HdPrimTypeTokens->mesh)
                 _AppendMesh(scene, path, prim, materials, snapshot,
                     world, {}, -1, {}, renderTags, prepared, false);
             else
-                _AppendSphere(scene, path, prim, materials, snapshot,
+                appendOther(scene, path, prim, materials, snapshot,
                     world, {}, -1, {}, renderTags, false);
         } else {
             for (InstancePlacement const &placement : placements) {
@@ -135,9 +138,9 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
                                 placement.instanceId, placement.chain, renderTags,
                                 prepared);
                 else
-                    _AppendSphere(scene, path, prim, materials, snapshot,
-                                  placement.transform, placement.instancerPath,
-                                  placement.instanceId, placement.chain, renderTags);
+                    appendOther(scene, path, prim, materials, snapshot,
+                                placement.transform, placement.instancerPath,
+                                placement.instanceId, placement.chain, renderTags, true);
             }
         }
     }
@@ -148,7 +151,7 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
     else if (HdPrimTypeIsLight(prim.primType) && HdLightSchema::GetFromParent(prim.dataSource))
         _AddLight(scene, path, prim, snapshot);
     static const std::unordered_set<std::string> unsupportedPrimTypes{
-        "basisCurves", "nurbsCurves", "points", "volume", "tetMesh"};
+        "nurbsCurves", "points", "volume", "tetMesh"};
     std::string const type = prim.primType.GetString();
     if (unsupportedPrimTypes.count(type) &&
         snapshot->warnedFeatures.insert("primType:" + type).second) {
@@ -173,7 +176,8 @@ bool _RestoreEvictedPrototypes(HdSceneIndexBaseRefPtr const &scene,
         if (cancelled && cancelled()) return restored;
         auto const prim = scene->GetPrim(path);
         if ((prim.primType != HdPrimTypeTokens->mesh &&
-             prim.primType != HdPrimTypeTokens->sphere) ||
+             prim.primType != HdPrimTypeTokens->sphere &&
+             prim.primType != HdPrimTypeTokens->basisCurves) ||
             !_HasEligiblePlacement(scene, path, prim, tags)) continue;
         snapshot->displayMaterialsByPath.erase(path);
         _Walk(scene, path, materials, snapshot, tags, cancelled, nullptr, false);
@@ -216,7 +220,8 @@ void _CollectMaterialRequests(HdSceneIndexBaseRefPtr const &scene,
             requests->push_back({variant, variantPath});
     };
     // Retained supported geometry needs materials before its first visibility-on.
-    if (prim.primType == HdPrimTypeTokens->mesh || prim.primType == HdPrimTypeTokens->sphere) {
+    if (prim.primType == HdPrimTypeTokens->mesh || prim.primType == HdPrimTypeTokens->sphere ||
+        prim.primType == HdPrimTypeTokens->basisCurves) {
         add(prim.dataSource);
         if (prim.primType == HdPrimTypeTokens->mesh) {
             for (auto const& childPath : scene->GetChildPrimPaths(path)) {
@@ -254,7 +259,8 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     }
     std::erase_if(result->evictedPrototypes, [&](SdfPath const &path) {
         auto const type = scene->GetPrim(path).primType;
-        return type != HdPrimTypeTokens->mesh && type != HdPrimTypeTokens->sphere;
+        return type != HdPrimTypeTokens->mesh && type != HdPrimTypeTokens->sphere &&
+               type != HdPrimTypeTokens->basisCurves;
     });
     if (seedMaterials) {
         result->resolvedMaterials = *seedMaterials;
@@ -287,6 +293,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     result->scene->gpuTexturePrecision = settings.gpuTexturePrecision;
     result->scene->gpuTextureFilter = settings.gpuTextureFilter;
     result->sphereBatching = settings.sphereBatching;
+    result->defaultCurveWidth = settings.defaultCurveWidth;
     result->subdivision = _SubdivisionSettingsFrom(settings);
     result->fallbackTexture = std::make_unique<ColorTexture>(Color3(0.5f));
     result->fallbackMaterial = std::make_unique<Diffuse>(result->fallbackTexture.get());
