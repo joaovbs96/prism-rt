@@ -166,17 +166,21 @@ def copy_tree(source: Path, destination: Path, copied: dict[Path, Path], skip_di
             continue
         if path.is_dir() and not path.is_symlink():
             continue
-        if SKIP_FILES.search(path.name):
-            continue
-        target = destination / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if path.is_symlink():
-            if target.is_symlink() or target.exists():
-                target.unlink()
-            target.symlink_to(path.readlink())
-            continue
-        shutil.copy2(path, target)
-        copied[path.resolve()] = target
+        copy_tree_entry(path, destination / relative, copied)
+
+
+def copy_tree_entry(path: Path, target: Path, copied: dict[Path, Path]) -> None:
+    """One file or symlink of a tree, as copy_tree copies it."""
+    if SKIP_FILES.search(path.name):
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        if target.is_symlink() or target.exists():
+            target.unlink()
+        target.symlink_to(path.readlink())
+        return
+    shutil.copy2(path, target)
+    copied[path.resolve()] = target
 
 
 def copy_file(source: Path, target: Path, copied: dict[Path, Path]) -> None:
@@ -416,6 +420,18 @@ def nlohmann_json_license(header: Path) -> str | None:
     return match.group(0) if match else None
 
 
+def usd_library_entries(usd_root: Path, other_roots: list[Path]) -> list[Path]:
+    """The entries of USD's lib folder the package copies to usd/lib: all of
+    them in a prefix of its own; in one merged prefix (USD's root is another
+    component's too), USD's libraries and its usd and python folders only,
+    the rest placed in lib like any other dependency."""
+    lib = usd_root / "lib"
+    entries = sorted(lib.iterdir())
+    if usd_root.resolve() not in {root.resolve() for root in other_roots}:
+        return entries
+    return [entry for entry in entries if entry.name.startswith("libusd_") or entry.name in ("usd", "python")]
+
+
 def prefix_licenses(usd_root: Path, materialx: Path, mdl_root: Path, tbb_root: Path
                     ) -> list[tuple[str, tuple[Path, ...], str | None, bool]]:
     """The licences of the dependencies installed in prefixes, at a prefix's
@@ -544,7 +560,12 @@ def main() -> int:
     # 2. OpenUSD (libraries, Python modules, plug-in resources, usdview),
     #    with the pbrt-v4 and Mitsuba 3 scene plugins beside USD's own
     #    plug-ins (USD's plugin/usd/plugInfo.json includes */resources/).
-    copy_tree(usd_root / "lib", package / "usd/lib", copied)
+    for entry in usd_library_entries(usd_root, [mdl_root, Path(runtime["materialXRoot"])]):
+        if entry.is_dir() and not entry.is_symlink():
+            if entry.name not in SKIP_DIRS:
+                copy_tree(entry, package / "usd/lib" / entry.name, copied)
+        else:
+            copy_tree_entry(entry, package / "usd/lib" / entry.name, copied)
     if (usd_root / "plugin").is_dir():
         copy_tree(usd_root / "plugin", package / "usd/plugin", copied)
     scene = scene_plugins(cache, ".so")
