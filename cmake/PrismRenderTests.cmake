@@ -4210,3 +4210,18 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
         endforeach()
     endforeach()
 endif()
+
+# A build without OpenVDB skips volumes with a warning on both front ends.
+if(NOT PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render)
+    set(_prism_volume_off_dir "${CMAKE_BINARY_DIR}/volume_off")
+    set(_prism_volume_off_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/volume_missing_file.usda")
+    add_test(NAME prism_volume_off_warning_cli
+        COMMAND PrismRT --scene "${_prism_volume_off_scene}" --camera /World/Camera --width 8 --height 8 --spp 1
+            --device cpu ${_prism_fixed_sampling} --output "${_prism_volume_off_dir}/cli.exr")
+    add_test(NAME prism_volume_off_warning_hydra
+        COMMAND prism_hydra_render "${_prism_volume_off_scene}" /World/Camera "${_prism_volume_off_dir}/hydra.exr"
+            8 8 1 ${_prism_fixed_sampling})
+    set_tests_properties(prism_volume_off_warning_cli prism_volume_off_warning_hydra PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
+        PASS_REGULAR_EXPRESSION "reads no OpenVDB files")
+endif()
