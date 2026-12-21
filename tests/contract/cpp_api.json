@@ -9723,6 +9723,13 @@
    "index": 11,
    "header": "prism/session.h"
   },
+  "prism::SessionStatus::passScratchBytes": {
+   "kind": "field",
+   "type": "uint64_t",
+   "default": "0",
+   "index": 13,
+   "header": "prism/session.h"
+  },
   "prism::SessionStatus::revision": {
    "kind": "field",
    "type": "uint64_t",

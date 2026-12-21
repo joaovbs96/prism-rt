@@ -6411,6 +6411,11 @@
    "readonly": true,
    "type": "prismrt._prism.MaterialPlanStatus"
   },
+  "prismrt.SessionStatus.pass_scratch_bytes": {
+   "kind": "property",
+   "readonly": true,
+   "type": "int"
+  },
   "prismrt.SessionStatus.revision": {
    "kind": "property",
    "readonly": true,
