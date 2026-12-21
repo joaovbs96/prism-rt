@@ -4,6 +4,9 @@
 //     (OpenVDB's fog volume convention) and the majorant bounds every lookup;
 //   - NaN and infinite densities read as 0;
 //   - a majorant below the density is counted (volumeMajorantMiss);
+//   - double and half grids load as float grids with the same values, and an
+//     unnamed field takes the first fog grid;
+//   - a level set is rejected, by name or as the only grid.
 //   prism_volume_grid_load_test <directory for the files>
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/types.h"
@@ -12,6 +15,7 @@
 #include "device/cpu/cpu_volumes.h"
 
 #include <openvdb/openvdb.h>
+#include <openvdb/tools/LevelSetSphere.h>
 
 #include <cmath>
 #include <cstdio>
@@ -165,6 +169,67 @@ void NonFinite()
     Check(loaded->nonFiniteValues == 2, "the non-finite values are counted");
 }
 
+template <typename GridType>
+typename GridType::Ptr Blob(std::string const& name)
+{
+    using Value = typename GridType::ValueType;
+    auto grid = GridType::create(Value(0.0f));
+    grid->setName(name);
+    grid->setGridClass(openvdb::GRID_FOG_VOLUME);
+    grid->setTransform(openvdb::math::Transform::createLinearTransform(0.05));
+    auto accessor = grid->getAccessor();
+    for (int k = -6; k <= 6; ++k)
+        for (int j = -6; j <= 6; ++j)
+            for (int i = -6; i <= 6; ++i) {
+                const int r2 = i * i + j * j + k * k;
+                // Quarters, exact in half precision.
+                if (r2 < 36) accessor.setValue(openvdb::Coord(i, j, k), Value(float(36 - r2) * 0.25f));
+            }
+    return grid;
+}
+
+void GridTypes()
+{
+    auto floatGrid = Blob<openvdb::FloatGrid>("float");
+    auto doubleGrid = Blob<openvdb::DoubleGrid>("double");
+    auto halfGrid = Blob<openvdb::HalfGrid>("half");
+    auto level = openvdb::tools::createLevelSetSphere<openvdb::FloatGrid>(0.3f, openvdb::Vec3f(0.0f), 0.05f);
+    level->setName("surface");
+    const std::string path = Write("types.vdb", {level, doubleGrid, floatGrid, halfGrid});
+    const TestBackend reference{Volumes(prism::volume::LoadGrid(path, "float", -1))};
+    std::mt19937 random(3);
+    std::uniform_real_distribution<float> coordinate(-7.0f, 7.0f);
+    for (char const* name : {"double", "half", ""}) {
+        std::shared_ptr<const prism::volume::Grid> grid;
+        try {
+            grid = prism::volume::LoadGrid(path, name, -1);
+        } catch (std::exception const& e) {
+            Check(false, std::string("the grid '") + name + "' loads: " + e.what());
+            continue;
+        }
+        const TestBackend backend{Volumes(grid)};
+        bool same = true;
+        for (int i = 0; i < 2000 && same; ++i) {
+            const float3 p(coordinate(random), coordinate(random), coordinate(random));
+            same = backend.volumeDensity(0, p) == reference.volumeDensity(0, p);
+        }
+        Check(same, std::string("the grid '") + name + "' reads as the float grid");
+        Check(grid->activeVoxels == floatGrid->activeVoxelCount(), std::string("the grid '") + name + "' keeps its voxels");
+    }
+    // A level set, by name and as the only grid of a file.
+    const std::string only = Write("level_set.vdb", {level});
+    for (auto [file, name] : {std::pair{path, std::string("surface")}, std::pair{only, std::string()}}) {
+        std::string message;
+        try {
+            prism::volume::LoadGrid(file, name, -1);
+        } catch (std::exception const& e) {
+            message = e.what();
+        }
+        std::printf("level set: %s\n", message.c_str());
+        Check(message.find("level set") != std::string::npos, "a level set grid is rejected");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -178,6 +243,7 @@ int main(int argc, char** argv)
     openvdb::initialize();
     InactiveValues();
     NonFinite();
+    GridTypes();
     if (failures) return 1;
     std::printf("volume grid loading: ok\n");
     return 0;

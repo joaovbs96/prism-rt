@@ -181,6 +181,32 @@ std::shared_ptr<const Grid> FromOpenVdb(openvdb::FloatGrid::Ptr source, std::str
     return grid;
 }
 
+// A density grid of a file as a float grid: float grids as they are, double
+// and half grids converted (values, transform and metadata); null for other
+// value types.
+openvdb::FloatGrid::Ptr AsFloatGrid(openvdb::GridBase::Ptr const& base)
+{
+    if (auto grid = openvdb::gridPtrCast<openvdb::FloatGrid>(base)) return grid;
+    auto convert = [](auto const& source) {
+        openvdb::FloatGrid::Ptr grid = openvdb::FloatGrid::create(std::make_shared<openvdb::FloatTree>(source.tree()));
+        grid->setTransform(source.transform().copy());
+        grid->insertMeta(source);
+        return grid;
+    };
+    if (auto grid = openvdb::gridConstPtrCast<openvdb::DoubleGrid>(base)) return convert(*grid);
+    if (auto grid = openvdb::gridConstPtrCast<openvdb::HalfGrid>(base)) return convert(*grid);
+    return nullptr;
+}
+
+// A grid that can be a density: a float, double or half grid that is not a
+// level set (a signed distance, whose narrow band is no density).
+bool DensityCandidate(openvdb::GridBase const& grid)
+{
+    return (grid.isType<openvdb::FloatGrid>() || grid.isType<openvdb::DoubleGrid>() ||
+            grid.isType<openvdb::HalfGrid>()) &&
+           grid.getGridClass() != openvdb::GRID_LEVEL_SET;
+}
+
 } // namespace
 
 std::shared_ptr<const Grid> LoadGrid(std::string const& path, std::string const& name, int index)
@@ -198,19 +224,24 @@ std::shared_ptr<const Grid> LoadGrid(std::string const& path, std::string const&
             int position = 0;
             for (auto it = file.beginName(); it != file.endName(); ++it, ++position) {
                 openvdb::GridBase::Ptr candidate = file.readGrid(it.gridName());
-                if (index >= 0 ? position == index : candidate->isType<openvdb::FloatGrid>()) {
+                if (index >= 0 ? position == index : DensityCandidate(*candidate)) {
                     base = candidate;
                     break;
                 }
             }
-            if (!base) throw std::runtime_error(what + (index >= 0 ? ": no grid at that index" : ": no float grid"));
+            if (!base)
+                throw std::runtime_error(what + (index >= 0 ? ": no grid at that index" : ": no density grid (float, double "
+                                                                                          "or half, not a level set)"));
         }
         file.close();
     } catch (openvdb::Exception const& e) {
         throw std::runtime_error(what + ": " + e.what());
     }
-    openvdb::FloatGrid::Ptr grid = openvdb::gridPtrCast<openvdb::FloatGrid>(base);
-    if (!grid) throw std::runtime_error(what + ": the grid is of type " + base->valueType() + ", not float");
+    if (base->getGridClass() == openvdb::GRID_LEVEL_SET)
+        throw std::runtime_error(what + ": the grid is a level set (a signed distance), not a density");
+    openvdb::FloatGrid::Ptr grid = AsFloatGrid(base);
+    if (!grid)
+        throw std::runtime_error(what + ": the grid is of type " + base->valueType() + ", not float, double or half");
     return FromOpenVdb(grid, what);
 }
 

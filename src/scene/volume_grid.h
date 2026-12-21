@@ -46,8 +46,10 @@ struct Grid {
 // The warning for a grid with non-finite values (`file`: its file, if any).
 PRISM_INTERNAL_API std::string NonFiniteNote(Grid const& grid, std::string const& file);
 
-// The float grid of an OpenVDB file: by name, else the `index`th grid (-1:
-// the first float grid). Throws std::runtime_error naming the file and grid.
+// The density grid of an OpenVDB file as a float grid: by name, else the
+// `index`th grid (-1: the first float, double or half grid that is not a
+// level set). Level sets and other value types throw std::runtime_error
+// naming the file and grid.
 PRISM_INTERNAL_API std::shared_ptr<const Grid> LoadGrid(std::string const& path, std::string const& name, int index);
 
 // A dense grid: dims[0] * dims[1] * dims[2] values, x fastest; voxel (i, j, k)

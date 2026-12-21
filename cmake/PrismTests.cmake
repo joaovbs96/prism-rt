@@ -1821,7 +1821,8 @@ if(PRISM_ENABLE_OPENVDB)
     set_tests_properties(prism_volume_tracking_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
         TIMEOUT 600)
 
-    # OpenVDB files as the scene reads them: inactive and non-finite values, the majorant's bound.
+    # OpenVDB files as the scene reads them: inactive and non-finite values, the majorant's bound,
+    # grid value types and level sets.
     add_executable(prism_volume_grid_load_test tests/unit/volumes/volume_grid_load.cpp)
     target_include_directories(prism_volume_grid_load_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
         "${CMAKE_CURRENT_SOURCE_DIR}/src")

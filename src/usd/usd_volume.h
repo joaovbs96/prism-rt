@@ -32,7 +32,7 @@ struct VolumeFieldSource {
 
 // The volume's description from its "density" field: the file resolved
 // through the resolver (relative to the layer that authored it), the grid by
-// name (else the file's first float grid). `transform` is the volume prim's
+// name (else the file's first density grid). `transform` is the volume prim's
 // local-to-world. Other fields, fields that are not scalar OpenVDB grids and
 // a file that does not exist are warnings (once per message); nullopt when
 // the volume cannot render.

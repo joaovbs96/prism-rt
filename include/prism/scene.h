@@ -173,11 +173,12 @@ struct LightDesc {
     std::string lightLinkCategory, shadowLinkCategory;      // empty: every surface
 };
 
-// A field of a volume: an OpenVDB file's float grid, or a dense grid.
+// A field of a volume: an OpenVDB file's float, double or half grid (not a
+// level set), or a dense grid.
 struct VolumeFieldDesc {
     std::string name = "density";  // the field's name (the default volume reads "density")
     // An OpenVDB file (.vdb): the grid `gridName`, else the `gridIndex`th
-    // grid of the file (-1: its first float grid).
+    // grid of the file (-1: its first such grid).
     std::string file, gridName;
     int gridIndex = -1;
     // Without a file: dims[0] * dims[1] * dims[2] Float32 values, x fastest;
