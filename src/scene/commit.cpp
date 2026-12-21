@@ -368,26 +368,20 @@ std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement co
     return storage;
 }
 
-// The object space of placement `key` (SceneManager::placement_objects):
-// its instance's world, flattened into world space or not.
-static void SetObjectSpace(SceneManager& manager, int key, Matrix4d const& world)
-{
-    if (world == Matrix4d()) manager.placement_objects.erase(key);
-    else manager.placement_objects[key] = ObjectTransformOf(world);
-}
-
 // A scene with deforming meshes rebuilds its top level (which holds the
 // meshes that are not instanced) at every time.
-static bool Deforming(std::vector<Placed> const& placed)
+static bool Deforming(PlacementTable<Placed> const& placed)
 {
-    return std::any_of(placed.begin(), placed.end(), [](Placed const& p) { return p.shape && p.shape->conversion; });
+    for (auto const& [id, p] : placed)
+        if (p.shape && p.shape->conversion) return true;
+    return false;
 }
 
 // Places revision.placed[id] (visible) as Embree geometry `id` of the
 // revision's top-level scene, with its maps.
 void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
 {
-    Placed const& placed = revision.placed[id];
+    Placed const& placed = revision.placed.at(int(id));
     SceneManager& manager = *revision.manager;
     RTCScene top = revision.top->scene;
     const int key = int(id);
@@ -410,13 +404,14 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
         }
         if (!shape.instanced) {
             rtcAttachGeometryByID(top, mesh->geom, id);
+            if (!(placed.world == Matrix4d())) manager.placement_objects[key] = PlacementTransformOf(placed.world, false);
         } else {
             AttachInstance(device, top, shape.scene, placed.world, id);
             manager.intersection_geometry[key] = mesh->geom;
             manager.placement_transforms[key] = PlacementTransformOf(placed.world, true);
         }
         manager.geometry[key] = mesh;
-        manager.placement_materials[key] = BindingOf(&shape, placed.materials);
+        manager.placement_materials[key] = BindingOf(&shape, *placed.materials);
         info.coarseFaces = shape.coarseFaces;
         info.triangleList = shape.verbatim;
     } else {
@@ -426,17 +421,16 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
         manager.intersection_geometry[key] = spheres.geometry->geom;
         // Reflection changes the UV frame's handedness, not sphere winding.
         manager.placement_transforms[key] = PlacementTransformOf(placed.world, false);
-        manager.placement_materials[key] = BindingOf(nullptr, placed.materials);
+        manager.placement_materials[key] = BindingOf(nullptr, *placed.materials);
     }
     if (placed.primvars) manager.placement_primvars[key] = placed.primvars;
     else manager.placement_primvars.erase(key);
-    SetObjectSpace(manager, key, placed.world);
     InstanceDesc const& desc = instances.get(placed.instance, "instance");
     info.instance = InstanceId{placed.instance};
     info.primId = desc.primId;
     info.instanceId = desc.instanceId;
     info.userData = desc.userData;
-    revision.placements[id] = std::move(info);
+    revision.placements[key] = std::move(info);
 }
 
 // A new revision placing what `from` places, with its maps. Its top level
@@ -451,9 +445,8 @@ std::shared_ptr<Revision> Scene::Impl::copyRevision(Revision const& from, RTCDev
     manager.setBvhQuality(quality);
     copy->top = std::make_shared<TopLevel>();
     copy->top->scene = manager.scene;
-    for (size_t i = 0; i < from.placed.size(); ++i)
-        if (from.placed[i].visible)
-            rtcAttachGeometryByID(manager.scene, rtcGetGeometry(from.top->scene, unsigned(i)), unsigned(i));
+    for (auto const& [id, placed] : from.placed)
+        if (placed.visible) rtcAttachGeometryByID(manager.scene, rtcGetGeometry(from.top->scene, unsigned(id)), unsigned(id));
     manager.geometry = previous.geometry;
     manager.intersection_geometry = previous.intersection_geometry;
     manager.placement_transforms = previous.placement_transforms;
@@ -484,7 +477,7 @@ void Scene::Impl::detach(Revision& revision, unsigned id)
     manager.placement_primvars.erase(key);
     manager.placement_objects.erase(key);
     manager.placement_link_masks.erase(key);
-    revision.placements.erase(id);
+    revision.placements.erase(key);
 }
 
 namespace {
@@ -584,7 +577,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     auto counts = [&](Revision const& revision) {
         std::set<Mesh const*> meshes;
         result.instances = result.triangles = result.vertices = 0;
-        for (Placed const& placed : revision.placed) {
+        for (auto const& [id, placed] : revision.placed) {
             if (!placed.visible) continue;
             ++result.instances;
             if (!placed.shape) continue;
@@ -1042,7 +1035,15 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         prism::load_profile::Scope wait("scene.commit.shapes_ahead.wait");
         ahead.group.wait();
     }
-    std::vector<Placed> placed;
+    PlacementTable<Placed> placed;
+    auto place = [&placed](Placed entry) { placed[int(placed.size())] = std::move(entry); };
+    // The placements' material lists, one per distinct list.
+    std::map<std::vector<Material*>, std::shared_ptr<const std::vector<Material*>>> materialLists;
+    auto shareMaterials = [&materialLists](std::vector<Material*> list) {
+        auto& shared = materialLists[list];
+        if (!shared) shared = std::make_shared<const std::vector<Material*>>(std::move(list));
+        return shared;
+    };
     std::map<std::tuple<uint64_t, uint64_t, bool>, std::vector<size_t>> facesUsed;
     if (lightingOnly) {
         report("geometry", 0, 0);
@@ -1159,9 +1160,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             entry.shape = shape.storage;
             entry.world = placement.world;
             entry.visible = placement.desc->visible;
-            entry.materials = raw(placement.materials);
+            entry.materials = shareMaterials(raw(placement.materials));
             entry.primvars = meshPlacementPrimvars(*placement.desc, shape);
-            placed.push_back(std::move(entry));
+            place(std::move(entry));
         }
         instances.forEach([&](uint64_t handle, InstanceDesc& instance) {
             auto const* spheresId = std::get_if<SpheresId>(&instance.prototype);
@@ -1196,9 +1197,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             placement.spheres = std::move(prototype);
             placement.world = Nearest(instance.transform);
             placement.visible = instance.visible;
-            placement.materials = {resolve(instance.materials)[0].get()};
+            placement.materials = shareMaterials({resolve(instance.materials)[0].get()});
             placement.primvars = instancePrimvars(instance);
-            placed.push_back(std::move(placement));
+            place(std::move(placement));
         });
     }
     if (greyUsed) used.push_back(grey);
@@ -1223,8 +1224,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     auto sameInstances = [&](Revision const& revision) {
         if (revision.placed.size() != placed.size()) return false;
         for (size_t i = 0; i < placed.size(); ++i)
-            if (revision.placed[i].instance != placed[i].instance ||
-                bool(revision.placed[i].shape) != bool(placed[i].shape))
+            if (Placed const &was = revision.placed.at(int(i)), &now = placed.at(int(i));
+                was.instance != now.instance || bool(was.shape) != bool(now.shape))
                 return false;
         return true;
     };
@@ -1263,16 +1264,17 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         SceneManager& manager = *next->manager;
         manager.colorManagement = colorManagement;
         for (size_t i = 0; i < placed.size(); ++i) {
-            Placed& old = next->placed[i];
-            Placed& now = placed[i];
             const unsigned id = unsigned(i);
+            Placed const& old = next->placed.at(int(id));
+            Placed& now = placed[int(id)];
             const bool sameShape = old.shape == now.shape && old.spheres == now.spheres;
             if (!sameShape || old.visible != now.visible) {
                 // Another conversion, or shown or hidden: placed again.
                 const bool update = old.visible || now.visible;
+                const bool attaches = now.visible;
                 if (old.visible) detach(*next, id);
-                old = std::move(now);
-                if (old.visible) {
+                next->placed[int(id)] = std::move(now);
+                if (attaches) {
                     attach(*next, id, device);
                     ++result.placementsAttached;
                 }
@@ -1280,7 +1282,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 continue;
             }
             if (!now.visible) {
-                old = std::move(now);
+                next->placed[int(id)] = std::move(now);
                 continue;
             }
             bool changed = false;
@@ -1293,11 +1295,10 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 AttachInstance(device, next->top->scene, now.shape ? now.shape->scene : now.spheres->scene, now.world,
                                id);
                 manager.placement_transforms[int(id)] = PlacementTransformOf(now.world, bool(now.shape));
-                SetObjectSpace(manager, int(id), now.world);
                 changed = true;
             }
-            if (old.materials != now.materials) {
-                manager.placement_materials[int(id)] = BindingOf(now.shape.get(), now.materials);
+            if (*old.materials != *now.materials) {
+                manager.placement_materials[int(id)] = BindingOf(now.shape.get(), *now.materials);
                 changed = true;
             }
             if (SamePrimvars(old.primvars, now.primvars)) {
@@ -1308,13 +1309,17 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 changed = true;
             }
             if (changed) ++result.placementsUpdated;
-            old = std::move(now);
+            // Written only where they differ: revisions share the rest.
+            InstanceDesc const& desc = instances.get(now.instance, "instance");
+            if (changed) next->placed[int(id)] = std::move(now);
             // The id AOVs' record.
-            InstanceDesc const& desc = instances.get(old.instance, "instance");
-            detail::PlacementInfo& info = next->placements[id];
-            info.primId = desc.primId;
-            info.instanceId = desc.instanceId;
-            info.userData = desc.userData;
+            if (detail::PlacementInfo const& was = next->placements.at(int(id));
+                was.primId != desc.primId || was.instanceId != desc.instanceId || was.userData != desc.userData) {
+                detail::PlacementInfo& info = next->placements[int(id)];
+                info.primId = desc.primId;
+                info.instanceId = desc.instanceId;
+                info.userData = desc.userData;
+            }
         }
         next->materials = used;
         next->materialHandles = entryHandles;
@@ -1326,9 +1331,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         next->top = std::make_shared<TopLevel>();
         next->top->scene = next->manager->scene;
         next->placed = std::move(placed);
-        for (size_t i = 0; i < next->placed.size(); ++i) {
-            if (!next->placed[i].visible) continue;
-            attach(*next, unsigned(i), device);
+        for (auto const& [id, entry] : next->placed) {
+            if (!entry.visible) continue;
+            attach(*next, unsigned(id), device);
             ++result.placementsAttached;
         }
         next->materials = used;
@@ -1361,10 +1366,10 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 return std::find(names.begin(), names.end(), category) != names.end();
             });
         };
-        for (size_t i = 0; i < next->placed.size(); ++i) {
-            if (!next->placed[i].visible) continue;
-            InstanceDesc const& instance = instances.get(next->placed[i].instance, "instance");
-            manager.placement_link_masks[int(i)] = {mask(lightStorage->lightCategories, instance.lightLinkCategories),
+        for (auto const& [id, entry] : next->placed) {
+            if (!entry.visible) continue;
+            InstanceDesc const& instance = instances.get(entry.instance, "instance");
+            manager.placement_link_masks[id] = {mask(lightStorage->lightCategories, instance.lightLinkCategories),
                                                     mask(lightStorage->shadowCategories, instance.shadowLinkCategories)};
         }
     }
@@ -1439,8 +1444,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         for (size_t i = 0; i < lightStorage->motion.size(); ++i)
             if (!lightStorage->motion[i].empty())
                 inputs->lights.emplace(i, motion::LightMotion{lightStorage->motion[i], lightStorage->placed[i]});
-        for (size_t i = 0; i < next->placed.size(); ++i) {
-            Placed const& placed = next->placed[i];
+        for (auto const& [id, placed] : next->placed) {
             if (!placed.visible) continue;
             InstanceDesc const& desc = instances.get(placed.instance, "instance");
             const bool rigid = motion::Animated(desc.transform);
@@ -1454,7 +1458,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             moving.flipWithMirror = bool(placed.shape);
             moving.prototype = motion::RetainedScene(placed.shape ? placed.shape->scene : placed.spheres->scene);
             moving.deformer = std::move(deformer);
-            inputs->placements.emplace(int(i), std::move(moving));
+            inputs->placements.emplace(id, std::move(moving));
         }
         manager.setMotion(std::move(inputs));
     }
@@ -1470,10 +1474,14 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         manager.placement_link_masks == committed->manager->placement_link_masks &&
         next->placed.size() == committed->placed.size();
     for (size_t i = 0; movesOnly && i < next->placed.size(); ++i) {
-        Placed const& now = next->placed[i];
-        Placed const& was = committed->placed[i];
+        if (next->placed.sharesChunk(committed->placed, int(i))) {
+            i |= PlacementTable<Placed>::kChunk - 1;
+            continue;
+        }
+        Placed const& now = next->placed.at(int(i));
+        Placed const& was = committed->placed.at(int(i));
         movesOnly = now.instance == was.instance && now.shape == was.shape && now.spheres == was.spheres &&
-            now.visible == was.visible && now.materials == was.materials && SamePrimvars(now.primvars, was.primvars);
+            now.visible == was.visible && *now.materials == *was.materials && SamePrimvars(now.primvars, was.primvars);
         if (!movesOnly || SameBits(now.world, was.world)) continue;
         movesOnly = now.visible && (now.spheres || now.shape->instanced);
         moved.push_back(int(i));

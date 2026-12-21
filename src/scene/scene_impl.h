@@ -286,14 +286,15 @@ struct Placed {
     std::shared_ptr<SphereStorage> spheres;  // sphere placements
     Matrix4d world;
     bool visible = true;
-    std::vector<Material*> materials;        // slots (slot 0 resolved)
+    // Slots (slot 0 resolved); placements with the same ones share the list.
+    std::shared_ptr<const std::vector<Material*>> materials;
     std::shared_ptr<const InstancePrimvars> primvars;
 };
 
 struct Revision {
     std::unique_ptr<SceneManager> manager;
     std::shared_ptr<TopLevel> top;           // owns manager->scene
-    std::vector<Placed> placed;
+    PlacementTable<Placed> placed;           // by id, from 0 without gaps
     std::vector<std::shared_ptr<Material>> materials;
     std::vector<uint64_t> materialHandles;   // the MaterialId of each of `materials`
     // The materials that declare outputs, with them (material AOVs).
@@ -301,7 +302,7 @@ struct Revision {
     std::shared_ptr<EnvironmentStorage> environment;
     std::shared_ptr<LightStorage> lights;
     std::shared_ptr<DefaultDomeStorage> defaultDome;
-    std::unordered_map<unsigned, detail::PlacementInfo> placements;
+    PlacementTable<detail::PlacementInfo> placements;
 };
 
 struct Scene::Impl {
