@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iostream>
+#include <optional>
 #include <thread>
 
 int RunProgressiveIntegrationTests()
@@ -142,25 +143,31 @@ int RunProgressiveIntegrationTests()
             const auto heldUntil = previewShown + std::chrono::milliseconds(400);
             // Pausing the workers partway through the window keeps a pass
             // still running then from ending, so the window must release its
-            // finished tiles.
+            // finished tiles. A pause before the pass starts would hold it at
+            // its boundary with nothing to release: on a loaded machine the
+            // pass can start late, so the pause waits until it is tracing.
             const auto pauseAt = previewShown + std::chrono::milliseconds(300);
+            const auto tracedAtPreview = Stat(held.bridge->GetStats(),"colorTracedPixels");
+            std::optional<Clock::time_point> passTracing;
             bool paused = false;
             Clock::duration released{};
             for (;;) {
-                if (!paused && Clock::now() >= pauseAt) { held.thread.PauseRender(); paused = true; }
+                if (!passTracing && Stat(held.bridge->GetStats(),"colorTracedPixels") > tracedAtPreview)
+                    passTracing = Clock::now();
+                if (!paused && passTracing && Clock::now() >= pauseAt) { held.thread.PauseRender(); paused = true; }
                 const size_t tilesShown = heldTiles();
                 const bool replaced = held.color.Capture().pixels != preview.pixels;
                 const auto now = Clock::now();
                 Require(!(tilesShown > 0 && now < heldUntil),
                         "First-pass tiles replaced the preview inside the handover window");
                 // Inside the window only the finished pass replaces the preview.
-                if (tilesShown > 0 || replaced) { released = now - previewShown; break; }
+                if (tilesShown > 0 || replaced) { released = now - std::max(previewShown, passTracing.value_or(now)); break; }
                 Require(now < previewShown + std::chrono::seconds(20),
                         "The preview was never replaced");
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             // The window plus one 100 ms tile publication interval, with room
-            // for a loaded machine.
+            // for a loaded machine; from the pass's start when it began late.
             Require(released < std::chrono::milliseconds(1000),
                     "First-pass tiles waited past the handover window");
             held.thread.StopRender();
