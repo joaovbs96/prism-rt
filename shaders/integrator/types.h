@@ -323,10 +323,6 @@ struct SurfaceHit {
     uint prototype;
     // GPU devices: the instance record (per-instance primvars); ~0u: none.
     uint instanceRecord;
-#if defined(__HLSL_VERSION) && PRISM_FEATURE_CURVES
-    // GPU devices: a curve piece (RayHit::curve; the CPU keeps CpuHit::curve).
-    bool curve;
-#endif
 };
 
 struct BsdfSample {

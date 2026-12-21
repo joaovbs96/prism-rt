@@ -38,11 +38,17 @@ SurfaceHit gpu_empty_hit(PathRay ray)
     h.vertex2 = 0u;
     h.prototype = 0xffffffffu;
     h.instanceRecord = 0xffffffffu;
-#if PRISM_FEATURE_CURVES
-    h.curve = false;
-#endif
     return h;
 }
+
+#if PRISM_FEATURE_CURVES
+// A hit on a curve piece, from its prototype (gpu_curve_hit sets it): also
+// in a material's callable shader, whose payload carries the prototype.
+bool gpu_on_curve(SurfaceHit hit)
+{
+    return hit.prototype != 0xffffffffu && gpu_prototype(hit.prototype).info.x == kProtoCurves;
+}
+#endif
 
 float3 gpu_plane_differential(SurfaceHit hit, float3 dO, float3 dD, float predicted)
 {
@@ -173,6 +179,9 @@ struct GpuHit {
     SurfaceHit surface;
     uint material;
     bool sphere;     // analytic sphere primitive
+#if PRISM_FEATURE_CURVES
+    bool curve;      // a curve piece: thin, outside the light table
+#endif
     uint instanceIndex;
 };
 
@@ -234,6 +243,9 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
     GpuHit result;
     result.material = 0u;
     result.sphere = false;
+#if PRISM_FEATURE_CURVES
+    result.curve = false;
+#endif
     result.instanceIndex = 0u;
     SurfaceHit hit = gpu_empty_hit(ray);
     if (!raw.hit) {
@@ -259,7 +271,7 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
     result.material = gpu_primitive_material(inst.info.z + localPrimitive) & kPrimitiveMaterialMask;
     result.sphere = type == kProtoSpheres;
 #if PRISM_FEATURE_CURVES
-    hit.curve = type == kProtoCurves; // thin, outside the light table
+    result.curve = type == kProtoCurves;
 #endif
     result.instanceIndex = raw.instance;
     hit.instanceRecord = raw.instance;

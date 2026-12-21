@@ -46,8 +46,6 @@ static const uint kMaterialCallEvaluated = 1u << 26u;
 static const uint kMaterialCallEvaluateOnly = 1u << 28u;
 // In: the call carries the path's wavelength (setMaterialCallWavelength).
 static const uint kMaterialCallDispersion = 1u << 22u;
-// In: the shading point is on a curve (SurfaceHit::curve).
-static const uint kMaterialCallCurve = 1u << 31u;
 // The caller's texture feedback: on, and its path weight (9 bits from bit 12).
 static const uint kMaterialCallFeedback = 1024u;
 static const uint kMaterialCallFeedbackWeightShift = 12u;
@@ -155,9 +153,6 @@ MaterialCall materialCall(SurfaceHit hit, uint material, uint mode)
     call.material = material;
     call.flags = mode | (hit.front_face ? kMaterialCallFrontFace : 0u) |
                  (hit.texture_footprint.filtered ? kMaterialCallFiltered : 0u);
-#if PRISM_FEATURE_CURVES
-    if (hit.curve) call.flags |= kMaterialCallCurve;
-#endif
 #if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
     if (g_prism_feedback != 0u)
         call.flags |= kMaterialCallFeedback | (g_prism_feedback_weight << kMaterialCallFeedbackWeightShift);
@@ -210,9 +205,6 @@ SurfaceHit materialCallSurface(MaterialCall call)
     hit.vertex2 = call.vertex2;
     hit.prototype = call.prototype;
     hit.instanceRecord = call.instanceRecord;
-#if PRISM_FEATURE_CURVES
-    hit.curve = (call.flags & kMaterialCallCurve) != 0u;
-#endif
     return hit;
 }
 

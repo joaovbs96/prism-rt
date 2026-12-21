@@ -92,7 +92,7 @@ void gpu_object_transforms(uint record, out float4x4 toWorld, out float4x4 toObj
 // A curve hit of a program with a hair BSDF, which scatters with it.
 bool gpu_mdl_hair(SurfaceHit hit, GpuMaterial material)
 {
-    return hit.curve && prism_mdl_has_hair(material.info.y);
+    return gpu_on_curve(hit) && prism_mdl_has_hair(material.info.y);
 }
 
 // MDLMaterial::HairFrame: the fibre axis as texture tangent u, the normal
