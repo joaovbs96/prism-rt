@@ -63,6 +63,9 @@ SampleResult TraceWith(SceneManager& scene, CpuSceneState const& state, CameraPa
     tracer.backend.approximateShadows = overrides.approximateShadows;
     tracer.backend.approximatePastSharp = overrides.approximatePastSharp;
     tracer.backend.mneeGlass = state.mneeGlass.get();
+#if PRISM_FEATURE_VOLUMES
+    tracer.backend.volumes = state.volumes.get();
+#endif
     tracer.backend.rng.state = seed;
     tracer.path.sampler = {sample, pixelSeed, 0u, kSobolGroups};
     std::optional<CameraParams> movedCamera;

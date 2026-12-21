@@ -26,11 +26,11 @@ inline float volumeGridVoxel(pnanovdb_buf_t buf, PNANOVDB_INOUT(pnanovdb_readacc
 // a + w (b - a): NanoVDB's TrilinearSampler (math/SampleFromVoxels.h).
 inline float volumeGridLerp(float a, float b, float w) { return a + w * (b - a); }
 
-// The trilinear value at a world-space position of the float grid at byte
+// The trilinear value at an index-space position of the float grid at byte
 // `gridOffset` of `buf` (a multiple of 32, NanoVDB's alignment): the voxel
-// values sit at integer index coordinates. The same arithmetic as NanoVDB's
-// createSampler<1> on worldToIndexF.
-inline float volumeGridSampleTrilinear(pnanovdb_buf_t buf, uint gridOffset, float3 position)
+// values sit at integer index coordinates. NanoVDB's TrilinearSampler
+// (createSampler<1>) arithmetic.
+inline float volumeGridSampleIndex(pnanovdb_buf_t buf, uint gridOffset, float3 index)
 {
     pnanovdb_grid_handle_t grid;
     grid.address = pnanovdb_address_offset(pnanovdb_address_null(), gridOffset);
@@ -38,11 +38,6 @@ inline float volumeGridSampleTrilinear(pnanovdb_buf_t buf, uint gridOffset, floa
     pnanovdb_readaccessor_t acc;
     pnanovdb_readaccessor_init(PNANOVDB_REF(acc), root);
 
-    pnanovdb_vec3_t world;
-    world.x = position.x;
-    world.y = position.y;
-    world.z = position.z;
-    const pnanovdb_vec3_t index = pnanovdb_grid_world_to_indexf(buf, grid, PNANOVDB_REF(world));
     const float fx = floor(index.x), fy = floor(index.y), fz = floor(index.z);
     const float u = index.x - fx, v = index.y - fy, w = index.z - fz;
     pnanovdb_coord_t ijk;
@@ -71,4 +66,18 @@ inline float volumeGridSampleTrilinear(pnanovdb_buf_t buf, uint gridOffset, floa
 
     return volumeGridLerp(volumeGridLerp(volumeGridLerp(v000, v001, w), volumeGridLerp(v010, v011, w), v),
                           volumeGridLerp(volumeGridLerp(v100, v101, w), volumeGridLerp(v110, v111, w), v), u);
+}
+
+// The trilinear value at a world-space position: the grid's own map (PNanoVDB's
+// float map) to index space, then volumeGridSampleIndex.
+inline float volumeGridSampleTrilinear(pnanovdb_buf_t buf, uint gridOffset, float3 position)
+{
+    pnanovdb_grid_handle_t grid;
+    grid.address = pnanovdb_address_offset(pnanovdb_address_null(), gridOffset);
+    pnanovdb_vec3_t world;
+    world.x = position.x;
+    world.y = position.y;
+    world.z = position.z;
+    const pnanovdb_vec3_t index = pnanovdb_grid_world_to_indexf(buf, grid, PNANOVDB_REF(world));
+    return volumeGridSampleIndex(buf, gridOffset, float3(index.x, index.y, index.z));
 }

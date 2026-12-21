@@ -11,7 +11,15 @@
 // The integrator's stages in the render profile (PRISM_RENDER_PROFILE).
 #include "core/render_profile.h"
 #define PRISM_PROFILE(stage) ::prism::profiling::Scope prismProfileScope(::prism::profiling::stage)
+#if PRISM_HAS_OPENVDB
+// Heterogeneous volumes (integrator/volumes.h; the grids' buffers in cpu_volumes.h).
+#define PRISM_FEATURE_VOLUMES 1
+#endif
 #include "integrator/path_tracer.h"
+#if PRISM_FEATURE_VOLUMES
+#include "integrator/volume_grid.h"
+#include "device/cpu/cpu_volumes.h"
+#endif
 #include "device/light_table.h"
 #include "device/mnee_scene.h"
 #include "device/opaque_occluders.h"
@@ -674,6 +682,19 @@ struct CpuBackend {
     int maxDepth() { return depthLimit > 0 ? std::min(depthLimit, scene->max_depth) : scene->max_depth; }
     int rouletteDepth() { return scene->rr_min_depth; }
     bool environmentMis() { return scene->environmentSampling; }
+
+#if PRISM_FEATURE_VOLUMES
+    // CpuSceneState::volumes (null: none).
+    CpuVolumes const* volumes = nullptr;
+    uint volumeCount() const { return volumes ? uint(volumes->records.size()) : 0u; }
+    VolumeRecord volume(uint i) const { return volumes->records[i]; }
+    float volumeDensity(uint i, float3 index) const
+    {
+        return max(0.0f, volumeGridSampleIndex(volumes->buffers[i], 0u, index));
+    }
+    float volumeMajorant(uint i, uint cell) const { return volumes->majorants[i][cell]; }
+    void volumeStepCap() const { volumes->set->stepCaps.fetch_add(1u, std::memory_order_relaxed); }
+#endif
 
     static prism::RayFootprint ToFootprint(::RayFootprint const& f)
     {
