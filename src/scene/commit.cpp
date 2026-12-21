@@ -109,7 +109,8 @@ std::shared_ptr<const InstancePrimvars> ConstantDisplayPrimvars(MeshDesc const& 
 }
 
 constexpr uint32_t kAllKinds = DirtyKind::Placement | DirtyKind::Prototype | DirtyKind::Material |
-                               DirtyKind::Light | DirtyKind::Environment | DirtyKind::Structure;
+                               DirtyKind::Light | DirtyKind::Environment | DirtyKind::Structure |
+                               DirtyKind::Volume;
 
 } // namespace
 
@@ -303,6 +304,50 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
         storage->environments.push_back(std::move(composite));
     }
     return storage;
+}
+
+// The volumes: each one's density field, loaded once per description, placed
+// with the default volume's coefficients in scene units. A field that cannot
+// be read is an Error diagnostic and its volume is left out.
+std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
+{
+    auto set = std::make_shared<volume::VolumeSet>();
+    const float unit = float(metersPerUnit());
+    volumes.forEach([&](uint64_t, VolumeEntry& entry) {
+        VolumeDesc const& desc = entry.desc;
+        VolumeFieldDesc const* density = nullptr;
+        for (VolumeFieldDesc const& field : desc.fields)
+            if (field.name == "density") density = &field;
+        if (!density && desc.fields.size() == 1) density = &desc.fields.front();
+        if (!density) {
+            diagnose(DiagnosticLevel::Error, "volume", "a volume has no density field; it is not rendered");
+            return;
+        }
+        if (!entry.grid) {
+            try {
+                entry.grid = density->file.empty()
+                                 ? volume::DenseGrid(density->dims, static_cast<float const*>(density->values.data),
+                                                     density->indexToObject)
+                                 : volume::LoadGrid(density->file, density->gridName, density->gridIndex);
+            } catch (std::exception const& e) {
+                diagnose(DiagnosticLevel::Error, "volume", std::string(e.what()) + "; the volume is not rendered");
+                return;
+            }
+        }
+        if (entry.grid->activeVoxels == 0) return;
+        volume::Placed placed;
+        placed.grid = entry.grid;
+        placed.worldToIndex = volume::WorldToIndex(*entry.grid, Nearest(desc.transform));
+        for (int c = 0; c < 3; ++c) {
+            const float extinction = std::max(0.0f, desc.extinction[c]) * unit;
+            const float albedo = std::clamp(desc.albedo[c], 0.0f, 1.0f);
+            placed.sigmaS[size_t(c)] = extinction * albedo;
+            placed.sigmaA[size_t(c)] = extinction - placed.sigmaS[size_t(c)];
+        }
+        placed.g = std::isfinite(desc.anisotropy) ? std::clamp(desc.anisotropy, -0.99f, 0.99f) : 0.0f;
+        set->volumes.push_back(std::move(placed));
+    });
+    return set;
 }
 
 // Lights, and the light and shadow link categories: a category bit per
@@ -743,7 +788,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         // Last: destroyed first, it waits for its tasks (a cancelled commit unwinds past the wait).
         tbb::task_group group;
     } ahead;
-    const bool lightingOnly = committed && (edits & ~(DirtyKind::Light | DirtyKind::Environment)) == 0;
+    // Volumes are no geometry of the acceleration structure (volume boxes are clipped by the integrator).
+    const bool lightingOnly =
+        committed && (edits & ~(DirtyKind::Light | DirtyKind::Environment | DirtyKind::Volume)) == 0;
     auto convertAhead = [&] {
         if (ahead.plan) return;
         try {
@@ -1306,6 +1353,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     manager.environment = environment->environment;
     manager.noEnvironment = environment->black;
     manager.lights = lightStorage->lights;
+    next->volumes = buildVolumes();
+    manager.volumes = next->volumes;
     manager.lightLinking = !lightStorage->lightCategories.empty() || !lightStorage->shadowCategories.empty();
     manager.placement_link_masks.clear();
     if (manager.lightLinking) {

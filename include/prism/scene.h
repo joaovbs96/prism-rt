@@ -48,6 +48,7 @@ using MaterialId = Handle<struct MaterialTag>;
 using LightId = Handle<struct LightTag>;
 using EnvironmentId = Handle<struct EnvironmentTag>;
 using CameraId = Handle<struct CameraTag>;
+using VolumeId = Handle<struct VolumeTag>;
 
 // USD's primvar interpolations.
 enum class Interpolation { Constant, Uniform, Varying, Vertex, FaceVarying, Instance };
@@ -170,6 +171,36 @@ struct LightDesc {
     Shaping shaping;
     std::string texture, textureColorSpace = "lin_rec709";  // rect lights
     std::string lightLinkCategory, shadowLinkCategory;      // empty: every surface
+};
+
+// A field of a volume: an OpenVDB file's float grid, or a dense grid.
+struct VolumeFieldDesc {
+    std::string name = "density";  // the field's name (the default volume reads "density")
+    // An OpenVDB file (.vdb): the grid `gridName`, else the `gridIndex`th
+    // grid of the file (-1: its first float grid).
+    std::string file, gridName;
+    int gridIndex = -1;
+    // Without a file: dims[0] * dims[1] * dims[2] Float32 values, x fastest;
+    // voxel (i, j, k) sits at the point (i, j, k) of index space, which
+    // indexToObject maps into the volume's own space.
+    std::array<int, 3> dims{0, 0, 0};
+    BufferView values;
+    Matrix4d indexToObject;
+};
+
+// A heterogeneous volume: its fields placed by `transform`.
+// It renders as the default volume of its "density" field (the only field
+// read): extinction density * `extinction` (per unit density, per scene unit;
+// per metre with auto media units, as media coefficients), single-scattering
+// `albedo` and Henyey-Greenstein `anisotropy`. Negative densities read as 0.
+// Rendered by the CPU device; builds without volume support (or a field that
+// cannot be read) report an Error diagnostic at commit and skip the volume.
+struct VolumeDesc {
+    std::vector<VolumeFieldDesc> fields;
+    Sampled<Matrix4d> transform = Constant(Matrix4d());  // the volume's space to world (the sample nearest time 0)
+    Color3 extinction{1.0f};
+    Color3 albedo{1.0f};
+    float anisotropy = 0.0f;
 };
 
 struct EnvironmentDesc {
@@ -303,6 +334,7 @@ enum class DirtyKind : uint32_t {
     Light = 1u << 3,        // lights
     Environment = 1u << 4,  // environments
     Structure = 1u << 5,    // added or removed meshes, spheres and instances; instance updates
+    Volume = 1u << 6,       // volumes
 };
 constexpr uint32_t operator|(DirtyKind a, DirtyKind b) { return uint32_t(a) | uint32_t(b); }
 constexpr uint32_t operator|(uint32_t a, DirtyKind b) { return a | uint32_t(b); }
@@ -375,6 +407,8 @@ public:
     CameraId addCamera(CameraDesc const&);
     void updateCamera(CameraId, CameraDesc const&);
     CameraDesc camera(CameraId) const;
+    VolumeId addVolume(VolumeDesc const&);
+    void updateVolume(VolumeId, VolumeDesc const&);
 
     void remove(MeshId);
     void remove(SpheresId);
@@ -383,6 +417,7 @@ public:
     void remove(LightId);
     void remove(EnvironmentId);
     void remove(CameraId);
+    void remove(VolumeId);
 
     // Publishes the edits as a new revision: compiles new materials, converts
     // the meshes whose conversion changed (subdivision, displacement), loads

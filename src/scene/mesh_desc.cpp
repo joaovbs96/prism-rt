@@ -108,6 +108,21 @@ SpheresDesc RetainSpheres(SpheresDesc desc)
     return desc;
 }
 
+VolumeDesc RetainVolume(VolumeDesc desc)
+{
+    Check(!desc.transform.empty(), "a volume needs a transform");
+    for (VolumeFieldDesc& field : desc.fields) {
+        if (!field.file.empty()) continue;
+        field.values = Retain(std::move(field.values), "volume field values");
+        Check(field.values.type == DataType::Float32 && field.values.components == 1,
+              "a dense volume field needs Float32 values");
+        Check(field.dims[0] > 0 && field.dims[1] > 0 && field.dims[2] > 0 &&
+                  field.values.count == size_t(field.dims[0]) * size_t(field.dims[1]) * size_t(field.dims[2]),
+              "a dense volume field needs dims[0] * dims[1] * dims[2] values");
+    }
+    return desc;
+}
+
 InstanceDesc RetainInstance(InstanceDesc desc)
 {
     Check(!desc.transform.empty(), "an instance needs a transform");

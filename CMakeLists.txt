@@ -363,6 +363,8 @@ if(PRISM_ENABLE_OPENVDB)
     target_compile_definitions(prism_openvdb INTERFACE NANOVDB_USE_OPENVDB)
     # The runtime library is in the prefix's bin (the package config is in lib/cmake/OpenVDB).
     get_filename_component(PRISM_OPENVDB_RUNTIME "${OpenVDB_DIR}/../../../bin" ABSOLUTE)
+else()
+    set(PRISM_OPENVDB_RUNTIME "")
 endif()
 prism_check_dependency_versions()
 
@@ -460,7 +462,7 @@ if(NOT PRISM_PYTHON_ROOT AND Python3_EXECUTABLE)
         endif()
     endif()
 endif()
-foreach(_runtime_path IN ITEMS PRISM_USD_ROOT PRISM_OPENSUBDIV_ROOT PRISM_MATERIALX_ROOT PRISM_MATERIALX_LIBRARY_PATH PRISM_MATERIALX_MDL MDL_SDK_DIR PRISM_TBB_REDIST PRISM_EMBREE_RUNTIME_DIR PRISM_EMBREE_BUILD_RUNTIME PRISM_IMAGE_DEPS_BIN PRISM_PYTHON_ROOT PRISM_OIDN_RUNTIME PRISM_VK_OIDN_ROOT)
+foreach(_runtime_path IN ITEMS PRISM_USD_ROOT PRISM_OPENSUBDIV_ROOT PRISM_MATERIALX_ROOT PRISM_MATERIALX_LIBRARY_PATH PRISM_MATERIALX_MDL MDL_SDK_DIR PRISM_TBB_REDIST PRISM_EMBREE_RUNTIME_DIR PRISM_EMBREE_BUILD_RUNTIME PRISM_IMAGE_DEPS_BIN PRISM_PYTHON_ROOT PRISM_OIDN_RUNTIME PRISM_VK_OIDN_ROOT PRISM_OPENVDB_RUNTIME)
     file(TO_CMAKE_PATH "${${_runtime_path}}" ${_runtime_path}_JSON)
 endforeach()
 # prism-runtime.json is written after the targets (below), which its libraryDirs come from.

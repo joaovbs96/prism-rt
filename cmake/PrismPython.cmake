@@ -137,7 +137,8 @@ endforeach()
 # The build tree's DLL directories and environment defaults (prismrt/_dll.py).
 set(_prism_python_dll_dirs "$<TARGET_FILE_DIR:prism>" "$<TARGET_FILE_DIR:prism_usd>" "$<TARGET_FILE_DIR:usd>")
 foreach(_dir IN ITEMS "${PRISM_IMAGE_DEPS_BIN}" "${PRISM_TBB_REDIST}" "${PRISM_EMBREE_RUNTIME_DIR}"
-        "${PRISM_EMBREE_BUILD_RUNTIME}" "${PRISM_OIDN_RUNTIME}" "${MDL_SDK_DIR}/bin" "${MDL_SDK_DIR}/nt-x86-64/lib"
+        "${PRISM_EMBREE_BUILD_RUNTIME}" "${PRISM_OIDN_RUNTIME}" "${PRISM_OPENVDB_RUNTIME}" "${MDL_SDK_DIR}/bin"
+        "${MDL_SDK_DIR}/nt-x86-64/lib"
         "${PRISM_USD_ROOT}/bin" "${PRISM_USD_ROOT}/lib" "${PRISM_OPENSUBDIV_ROOT}/bin"
         "${PRISM_MATERIALX_ROOT}/bin" "${PRISM_MATERIALX_ROOT}/lib")
     if(_dir AND EXISTS "${_dir}" AND NOT _dir MATCHES "^/")

@@ -31,6 +31,8 @@
 #include "prism/math/matrix4d.h"
 #include "motion/motion_layer.h"
 
+namespace prism::volume { struct VolumeSet; }
+
 // The materials of a placement's triangles that differ from its fallback: a
 // dense table indexed by primitive id, null where the fallback applies. The
 // placements of one prototype share the table; set() copies it first when
@@ -656,6 +658,8 @@ public:
     // empty without linking. Placements missing here belong to none.
     std::unordered_map<int, std::pair<uint32_t, uint32_t>> placement_link_masks;
     bool lightLinking = false;
+    // Heterogeneous volumes (scene/volume_grid.h); null or empty: none.
+    std::shared_ptr<const prism::volume::VolumeSet> volumes;
     int rr_min_depth = 4;
     int max_depth = 32;
     bool environmentSampling = true;

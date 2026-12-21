@@ -195,6 +195,19 @@ CameraDesc Scene::camera(CameraId id) const
     return m_impl->cameras.get(id.v, "camera");
 }
 
+VolumeId Scene::addVolume(VolumeDesc const& desc)
+{
+    const VolumeId id{m_impl->volumes.add({RetainVolume(desc), nullptr})};
+    m_impl->edited(DirtyKind::Volume);
+    return id;
+}
+void Scene::updateVolume(VolumeId id, VolumeDesc const& desc)
+{
+    auto& volume = m_impl->volumes.get(id.v, "volume");
+    volume = {RetainVolume(desc), nullptr};
+    m_impl->edited(DirtyKind::Volume);
+}
+
 void Scene::remove(MeshId id)
 {
     m_impl->meshes.remove(id.v, "mesh");
@@ -224,6 +237,11 @@ void Scene::remove(EnvironmentId id)
 {
     m_impl->environments.remove(id.v, "environment");
     m_impl->edited(DirtyKind::Environment);
+}
+void Scene::remove(VolumeId id)
+{
+    m_impl->volumes.remove(id.v, "volume");
+    m_impl->edited(DirtyKind::Volume);
 }
 void Scene::remove(CameraId id)
 {

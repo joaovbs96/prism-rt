@@ -424,6 +424,18 @@ if(PRISM_ENABLE_OIDN)
     endif()
     target_compile_definitions(prism PUBLIC PRISM_HAS_OIDN=1)
 endif()
+if(PRISM_ENABLE_OPENVDB)
+    # Volume grids: OpenVDB reads .vdb files (src/scene/volume_grid.cpp), the CPU backend samples
+    # them through PNanoVDB (shaders/integrator/volume_grid.h). Every source sees PRISM_HAS_OPENVDB,
+    # as the integrator's state differs with it. NanoVDB's C++ headers need the options of
+    # prism_openvdb, given to the one source that includes them.
+    target_link_libraries(prism PRIVATE OpenVDB::openvdb)
+    target_compile_definitions(prism PRIVATE PRISM_HAS_OPENVDB=1)
+    set_property(SOURCE src/scene/volume_grid.cpp APPEND PROPERTY COMPILE_DEFINITIONS NANOVDB_USE_OPENVDB)
+    if(MSVC)
+        set_property(SOURCE src/scene/volume_grid.cpp APPEND PROPERTY COMPILE_OPTIONS /Zc:__cplusplus)
+    endif()
+endif()
 # Delay-loaded: the Vulkan loader and OIDN load at their first use, not at
 # process start (src/core/delay_load.h; callers check delay_load::Load first).
 if(MSVC)

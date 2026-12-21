@@ -1,0 +1,75 @@
+#pragma once
+
+// Volume grids: density grids read with OpenVDB (.vdb files) or made from
+// dense arrays, held as NanoVDB float grids (the bytes the integrator reads
+// through PNanoVDB, shaders/integrator/volume_grid.h) with a majorant grid
+// for delta and ratio tracking (shaders/integrator/volumes.h), and the
+// committed scene's placed volumes (VolumeSet).
+
+#include "core/internal_export.h"
+
+#include <prism/math/matrix4d.h>
+
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace prism::volume {
+
+// Whether this build reads volume grids (PRISM_ENABLE_OPENVDB).
+PRISM_INTERNAL_API bool Supported();
+
+// One density grid.
+struct Grid {
+    // The NanoVDB float grid, as 32-bit words. Its background is 0: values
+    // outside the active voxels read as no density.
+    std::vector<uint32_t> words;
+    // Index space to the grid's own space (row vectors, as Matrix4d).
+    Matrix4d indexToObject;
+    // The index-space box outside which every trilinear lookup is 0: the
+    // active voxels' bounds grown by one voxel.
+    std::array<float, 3> boxMin{}, boxMax{};
+    // The majorant grid over the box: cells per axis (x fastest), their size
+    // (index units) and per cell the largest density a trilinear lookup in
+    // it returns (negative values read as 0).
+    std::array<uint32_t, 3> cells{1u, 1u, 1u};
+    std::array<float, 3> cellSize{1.0f, 1.0f, 1.0f};
+    std::vector<float> majorant;
+    uint64_t activeVoxels = 0;
+};
+
+// The float grid of an OpenVDB file: by name, else the `index`th grid (-1:
+// the first float grid). Throws std::runtime_error naming the file and grid.
+PRISM_INTERNAL_API std::shared_ptr<const Grid> LoadGrid(std::string const& path, std::string const& name, int index);
+
+// A dense grid: dims[0] * dims[1] * dims[2] values, x fastest; voxel (i, j, k)
+// is index (i, j, k). Zero voxels stay inactive.
+PRISM_INTERNAL_API std::shared_ptr<const Grid> DenseGrid(std::array<int, 3> const& dims, float const* values,
+                                                         Matrix4d const& indexToObject);
+
+// A volume of the committed scene: its density grid, placed in the world,
+// with the default volume's coefficients per unit density (per scene unit).
+struct Placed {
+    std::shared_ptr<const Grid> grid;
+    // World to index space: index = (p, 1) * worldToIndex (row vectors).
+    Matrix4d worldToIndex;
+    std::array<float, 3> sigmaA{}, sigmaS{};
+    float g = 0.0f;
+};
+
+struct VolumeSet {
+    std::vector<Placed> volumes;
+    // Free-flight and transmittance walks that reached their step limit
+    // (kVolumeMaxSteps; the path ended there).
+    mutable std::atomic<uint64_t> stepCaps{0};
+};
+
+inline bool HasVolumes(std::shared_ptr<const VolumeSet> const& set) { return set && !set->volumes.empty(); }
+
+// World to index space of a grid placed by objectToWorld.
+PRISM_INTERNAL_API Matrix4d WorldToIndex(Grid const& grid, Matrix4d const& objectToWorld);
+
+} // namespace prism::volume
