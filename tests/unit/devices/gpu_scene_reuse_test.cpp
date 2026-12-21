@@ -6,7 +6,9 @@
 //   keeps the other prototypes' acceleration structures), and the scene data
 //   again equals a build from nothing;
 // - SameGeometry decides by the keys, also against a build whose arrays moved
-//   on, and by the arrays for builds without the same keys.
+//   on, and by the arrays for builds without the same keys;
+// - instance moves alone: MoveGpuInstances gives what a build from nothing
+//   does, also when a move changes the scene's bounds.
 // CPU only, no device.
 #include "device/gpu/gpu_scene.h"
 #include "scene/scene_manager.h"
@@ -18,6 +20,7 @@
 
 #include <cstring>
 #include <iostream>
+#include <optional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -138,6 +141,36 @@ int main()
         check(SameGeometry(first, moved), "SameGeometry keeps the geometry of a build whose arrays moved on");
         CheckEqual(moved, BuildGpuScene(*scene, true), "a placement edit");
         check(moved.prototypeKeys == firstKeys, "a placement edit keeps every prototype key");
+
+        // Moves of an instance within the scene's bounds, then mirrored.
+        for (bool mirror : {false, true}) {
+            const uint64_t from = scene->state;
+            GpuSceneData previous = moved;
+            prism::Matrix4d world = Translation(0.25, 0.25, 2.5);
+            if (mirror) world[0][0] = -1.0;
+            api.setTransform(twinId, prism::Constant(world));
+            api.commit();
+            scene = &prism::detail::SceneAccess::committed(api);
+            const std::string what = mirror ? "a mirroring move" : "a move";
+            check(scene->moves && scene->moves->from == from && scene->moves->placements.size() == 1,
+                  what + " commits the moved placement alone");
+            const auto records = scene->moves ? MoveGpuInstances(*scene, previous, scene->moves->placements)
+                                              : std::nullopt;
+            check(records && records->records.size() == 1 && !records->lights, what + " moves one instance record");
+            moved = BuildGpuScene(*scene, true);
+            CheckEqual(previous, moved, what);
+        }
+        {
+            GpuSceneData previous = moved;
+            api.setTransform(twinId, prism::Constant(Translation(0.25, 0.25, 4.0)));
+            api.commit();
+            scene = &prism::detail::SceneAccess::committed(api);
+            const auto records = scene->moves ? MoveGpuInstances(*scene, previous, scene->moves->placements)
+                                              : std::nullopt;
+            check(records && records->records.size() == 1, "a move that changes the scene's bounds");
+            moved = BuildGpuScene(*scene, true);
+            CheckEqual(previous, moved, "a move that changes the scene's bounds");
+        }
 
         // One mesh's points: its key alone changes.
         std::vector<float> points;

@@ -333,10 +333,12 @@ struct AccelerationStats {
     // geometry, and the scene buffers uploaded (other than lighting),
     // uploaded for lighting (lights, domes and their tables), the
     // environment tables among those, and the buffers kept. Zero on devices
-    // that do not count them.
+    // that do not count them. instanceMoves: scene changes that moved some
+    // instances only, updated without a scene preparation.
     uint64_t topLevelBuilt = 0;
     uint64_t topLevelKept = 0;
     uint64_t scenePreparations = 0;
+    uint64_t instanceMoves = 0;
     uint64_t geometryUploads = 0;
     uint64_t bufferUploads = 0;
     uint64_t lightingUploads = 0;

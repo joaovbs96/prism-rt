@@ -332,6 +332,17 @@ inline bool MovingLightsExcluded()
 
 } // namespace light_table_detail
 
+float LightSceneRadius(SceneManager const& scene)
+{
+    if (!scene.scene) return 1.0f;
+    RTCBounds bounds{};
+    rtcGetSceneBounds(scene.scene, &bounds);
+    const Float3 extent(bounds.upper_x - bounds.lower_x, bounds.upper_y - bounds.lower_y,
+                        bounds.upper_z - bounds.lower_z);
+    const float r = 0.5f * extent.length();
+    return std::isfinite(r) && r > 0.0f ? r : 1.0f;
+}
+
 LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
                            std::shared_ptr<const prism::motion::Layer> layer)
 {
@@ -349,15 +360,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
     // Moving records: (record, entry), and the weight of each record.
     auto moves = [&](int placement) { return layer && layer->find(placement); };
 
-    float sceneRadius = 1.0f;
-    if (scene.scene) {
-        RTCBounds bounds{};
-        rtcGetSceneBounds(scene.scene, &bounds);
-        const Float3 extent(bounds.upper_x - bounds.lower_x, bounds.upper_y - bounds.lower_y,
-                            bounds.upper_z - bounds.lower_z);
-        const float r = 0.5f * extent.length();
-        if (std::isfinite(r) && r > 0.0f) sceneRadius = r;
-    }
+    const float sceneRadius = LightSceneRadius(scene);
 
     table.lobes = EnvironmentHasLobes(scene.environment);
     std::vector<double> weights;

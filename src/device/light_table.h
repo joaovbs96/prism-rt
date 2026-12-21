@@ -366,6 +366,10 @@ PRISM_INTERNAL_API std::vector<float4> BuildAliasTable(std::vector<double> const
 // between lights), after the alias entries (LightShaping).
 void AppendShapingBlocks(LightTable& table, std::vector<prism::SceneLight const*> const& shaped);
 
+// The radius of the scene's bounding sphere that distant lights and domes
+// weigh their power with (1 for an empty scene).
+float LightSceneRadius(SceneManager const& scene);
+
 // `layer`: a blurring render's motion layer: its moving emitters and lights
 // stay in the table, placed at a ray's time (MovedLightRecord) and selected
 // by their power over the shutter (docs/motion_blur.md).

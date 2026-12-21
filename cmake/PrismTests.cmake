@@ -765,6 +765,13 @@ add_executable(prism_scene_incremental_test tests/unit/scene/scene_incremental_t
 target_link_libraries(prism_scene_incremental_test PRIVATE prism)
 add_test(NAME prism_scene_incremental_test COMMAND prism_scene_incremental_test)
 set_tests_properties(prism_scene_incremental_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 900)
+# Instance moves on one Vulkan session's device against fresh scenes.
+if(PRISM_ENABLE_VULKAN)
+    add_test(NAME prism_scene_incremental_vulkan_test COMMAND prism_scene_incremental_test vulkan-moves)
+    set_tests_properties(prism_scene_incremental_vulkan_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/scene_incremental_vulkan_cache"
+        TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
+endif()
 # Camera rays from the public CameraDesc match Gf and CameraUtil bit for bit.
 add_executable(prism_camera_projection_test tests/unit/camera/camera_projection_test.cpp)
 target_link_libraries(prism_camera_projection_test PRIVATE PrismRT::core ${PXR_LIBRARIES})

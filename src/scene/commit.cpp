@@ -376,6 +376,13 @@ static void SetObjectSpace(SceneManager& manager, int key, Matrix4d const& world
     else manager.placement_objects[key] = ObjectTransformOf(world);
 }
 
+// A scene with deforming meshes rebuilds its top level (which holds the
+// meshes that are not instanced) at every time.
+static bool Deforming(std::vector<Placed> const& placed)
+{
+    return std::any_of(placed.begin(), placed.end(), [](Placed const& p) { return p.shape && p.shape->conversion; });
+}
+
 // Places revision.placed[id] (visible) as Embree geometry `id` of the
 // revision's top-level scene, with its maps.
 void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
@@ -430,6 +437,38 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
     info.instanceId = desc.instanceId;
     info.userData = desc.userData;
     revision.placements[id] = std::move(info);
+}
+
+// A new revision placing what `from` places, with its maps. Its top level
+// shares `from`'s Embree geometry, instances included: updates in place
+// replace the instances they move instead of modifying them.
+std::shared_ptr<Revision> Scene::Impl::copyRevision(Revision const& from, RTCDevice& device, BvhQuality quality)
+{
+    auto copy = std::make_shared<Revision>();
+    copy->manager = std::make_unique<SceneManager>(device, from.manager->colorManagement);
+    SceneManager& manager = *copy->manager;
+    SceneManager const& previous = *from.manager;
+    manager.setBvhQuality(quality);
+    copy->top = std::make_shared<TopLevel>();
+    copy->top->scene = manager.scene;
+    for (size_t i = 0; i < from.placed.size(); ++i)
+        if (from.placed[i].visible)
+            rtcAttachGeometryByID(manager.scene, rtcGetGeometry(from.top->scene, unsigned(i)), unsigned(i));
+    manager.geometry = previous.geometry;
+    manager.intersection_geometry = previous.intersection_geometry;
+    manager.placement_transforms = previous.placement_transforms;
+    manager.placement_materials = previous.placement_materials;
+    manager.placement_primvars = previous.placement_primvars;
+    manager.placement_objects = previous.placement_objects;
+    copy->placed = from.placed;
+    copy->placements = from.placements;
+    return copy;
+}
+
+uint64_t Scene::Impl::NewState()
+{
+    static std::atomic<uint64_t> states{0};
+    return ++states;
 }
 
 // Removes placement `id` (attached) from the revision's top-level scene.
@@ -1177,7 +1216,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     beginPhase("scene.commit.revision");
     // ── The revision: lighting edits share the committed one's geometry; a
     // spare bank nothing renders, placing the same instances, is updated in
-    // place; otherwise a new revision over the pooled conversions.
+    // place; without one (the first edit, or a spare still held), a copy of
+    // the committed revision is; otherwise a new revision over the pooled
+    // conversions.
     std::shared_ptr<Revision> next;
     auto sameInstances = [&](Revision const& revision) {
         if (revision.placed.size() != placed.size()) return false;
@@ -1187,6 +1228,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 return false;
         return true;
     };
+    const bool reuseSpare =
+        !lightingOnly && revision::Exclusive(spare) && revision::Exclusive(spare->top) && sameInstances(*spare);
+    const bool copyCommitted = !lightingOnly && !reuseSpare && committed && sameInstances(*committed);
     if (lightingOnly) {
         next = std::make_shared<Revision>();
         next->manager = std::make_unique<SceneManager>(device, colorManagement);
@@ -1209,9 +1253,13 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         next->materialHandles = committed->materialHandles;
         next->materialOutputs = committed->materialOutputs;
         result.accelerationShared = true;
-    } else if (revision::Exclusive(spare) && revision::Exclusive(spare->top) && sameInstances(*spare)) {
-        next = std::move(spare);
-        result.revisionReused = true;
+    } else if (reuseSpare || copyCommitted) {
+        if (reuseSpare) {
+            next = std::move(spare);
+            result.revisionReused = true;
+        } else {
+            next = copyRevision(*committed, device, ResolveBvhQuality(options.bvhQuality, false, Deforming(placed)));
+        }
         SceneManager& manager = *next->manager;
         manager.colorManagement = colorManagement;
         for (size_t i = 0; i < placed.size(); ++i) {
@@ -1238,8 +1286,12 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             bool changed = false;
             if (!SameBits(old.world, now.world)) {
                 // Only Embree instances move here: a world-space conversion
-                // has its world in its key, so it is another conversion.
-                revision::MoveInstance(next->top->scene, id, now.world);
+                // has its world in its key, so it is another conversion. A
+                // new instance replaces the old one, which a copied revision
+                // shares with the revision it was copied from.
+                rtcDetachGeometry(next->top->scene, id);
+                AttachInstance(device, next->top->scene, now.shape ? now.shape->scene : now.spheres->scene, now.world,
+                               id);
                 manager.placement_transforms[int(id)] = PlacementTransformOf(now.world, bool(now.shape));
                 SetObjectSpace(manager, int(id), now.world);
                 changed = true;
@@ -1270,12 +1322,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     } else {
         next = std::make_shared<Revision>();
         next->manager = std::make_unique<SceneManager>(device, colorManagement);
-        // The top level holds the meshes that are not instanced: a scene with deforming meshes is
-        // rebuilt at every time.
-        const bool deforming = std::any_of(placed.begin(), placed.end(), [](Placed const& p) {
-            return p.shape && p.shape->conversion;
-        });
-        next->manager->setBvhQuality(ResolveBvhQuality(options.bvhQuality, false, deforming));
+        next->manager->setBvhQuality(ResolveBvhQuality(options.bvhQuality, false, Deforming(placed)));
         next->top = std::make_shared<TopLevel>();
         next->top->scene = next->manager->scene;
         next->placed = std::move(placed);
@@ -1412,6 +1459,26 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         manager.setMotion(std::move(inputs));
     }
 
+    // ── Instance moves alone (SceneManager::moves): devices update their
+    // copy of the committed revision instead of converting this one.
+    std::vector<int> moved;
+    bool movesOnly = committed && !lightingOnly && edits == uint32_t(DirtyKind::Placement) &&
+        environment == committed->environment && lightStorage == committed->lights &&
+        next->defaultDome == committed->defaultDome && next->materials == committed->materials &&
+        !manager.hasMotion() && !committed->manager->hasMotion() &&
+        manager.metersPerUnit == committed->manager->metersPerUnit &&
+        manager.placement_link_masks == committed->manager->placement_link_masks &&
+        next->placed.size() == committed->placed.size();
+    for (size_t i = 0; movesOnly && i < next->placed.size(); ++i) {
+        Placed const& now = next->placed[i];
+        Placed const& was = committed->placed[i];
+        movesOnly = now.instance == was.instance && now.shape == was.shape && now.spheres == was.spheres &&
+            now.visible == was.visible && now.materials == was.materials && SamePrimvars(now.primvars, was.primvars);
+        if (!movesOnly || SameBits(now.world, was.world)) continue;
+        movesOnly = now.visible && (now.spheres || now.shape->instanced);
+        moved.push_back(int(i));
+    }
+
     std::shared_ptr<Revision> retired;
     {
         // Sessions render the committed revision (and set their render
@@ -1419,6 +1486,14 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         // yields at its next pass boundary and takes this revision. The
         // replaced one becomes the spare bank.
         detail::RenderLock lock(renderMutex, renderWaiters);
+        manager.state = NewState();
+        manager.moves.reset();
+        if (movesOnly) {
+            auto moves = std::make_shared<SceneManager::InstanceMoves>();
+            moves->from = committed->manager->state;
+            moves->placements = std::move(moved);
+            manager.moves = std::move(moves);
+        }
         manager.max_depth = renderSettings.maxDepth;
         manager.rr_min_depth = renderSettings.rouletteDepth;
         manager.environmentSampling = renderSettings.environmentSampling;

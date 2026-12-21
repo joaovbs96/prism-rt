@@ -424,6 +424,48 @@ void BuildEnvironment(Environment const* environment, Builder& builder, GpuScene
     }
 }
 
+// Fills the transforms and shading frames of placement `id`'s instance. Returns
+// the object space of geometry flattened into world space, for the caller to store.
+ObjectTransform const* PlaceInstance(SceneManager const& scene, int id, bool instanced, GpuInstance& instance,
+                                     std::array<float, 12>& transform)
+{
+    transform = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    if (instanced) {
+        if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
+            rtcGetGeometryTransform(embree, 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, transform.data());
+    }
+    auto placement = scene.placement_transforms.find(id);
+    if (placement != scene.placement_transforms.end()) {
+        auto const& p = placement->second;
+        instance.info.y |= kInstancePlacement;
+        if (p.mirrored) instance.info.y |= kInstanceMirrored;
+        for (int c = 0; c < 3; ++c) {
+            instance.normalColumns[c] = {p.normal[c], p.normal[3 + c], p.normal[6 + c], 0.0f};
+            instance.tangentColumns[c] = {p.tangent[c], p.tangent[3 + c], p.tangent[6 + c], 0.0f};
+        }
+    }
+    auto object = scene.placement_objects.find(id);
+    if (object == scene.placement_objects.end()) return nullptr;
+    if (placement == scene.placement_transforms.end()) return &object->second;
+    for (int c = 0; c < 3; ++c) {
+        instance.tangentColumns[c].w = object->second.toWorld[c][3];
+        instance.normalColumns[c].w = object->second.toObject[c][3];
+    }
+    return nullptr;
+}
+
+// emissiveSphereNee and separateDome only matter with emissive spheres in the
+// table, or a dome beside other lights: other scenes' kernels leave their code
+// out (GpuSceneData::samplingOptions).
+bool SamplingOptions(SceneManager const& scene, LightTable const& lights)
+{
+    const size_t dome = lights.records.size();
+    const bool spheres = scene.emissiveSphereNee && lights.emitterSpheres > 0;
+    const bool separate = scene.separateDome && dome > 0 && lights.alias.size() > dome &&
+        std::bit_cast<uint32_t>(lights.alias[dome].w) != 0u;
+    return scene.rouletteMode != 0 || scene.sobolGroups > 4 || scene.domeFolding || spheres || separate;
+}
+
 } // namespace
 
 bool SameGeometry(GpuSceneData const& a, GpuSceneData const& b)
@@ -565,39 +607,16 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
                     data.primvarNames.push_back(value.name);
                 }
             }
-        std::array<float, 12> transform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        std::array<float, 12> transform;
         const bool instanced = scene.intersection_geometry.contains(id);
-        if (instanced) {
-            if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
-                rtcGetGeometryTransform(embree, 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, transform.data());
-        }
-        auto placement = scene.placement_transforms.find(id);
-        if (placement != scene.placement_transforms.end()) {
-            auto const& p = placement->second;
-            instance.info.y |= kInstancePlacement;
-            if (p.mirrored) instance.info.y |= kInstanceMirrored;
-            for (int c = 0; c < 3; ++c) {
-                instance.normalColumns[c] = {p.normal[c], p.normal[3 + c], p.normal[6 + c], 0.0f};
-                instance.tangentColumns[c] = {p.tangent[c], p.tangent[3 + c], p.tangent[6 + c], 0.0f};
-            }
-        }
-        // Object space (gpu_object_transforms): an instance's is its placement
-        // transform (the translations here); geometry flattened into world
-        // space keeps its own among the primvar values.
-        if (auto object = scene.placement_objects.find(id); object != scene.placement_objects.end()) {
-            ObjectTransform const& o = object->second;
-            if (placement != scene.placement_transforms.end()) {
-                for (int c = 0; c < 3; ++c) {
-                    instance.tangentColumns[c].w = o.toWorld[c][3];
-                    instance.normalColumns[c].w = o.toObject[c][3];
-                }
-            } else {
-                instance.emitters.y = uint32_t(data.primvarValues.size());
-                for (int r = 0; r < 3; ++r)
-                    data.primvarValues.insert(data.primvarValues.end(), o.toWorld[r], o.toWorld[r] + 4);
-                for (int r = 0; r < 3; ++r)
-                    data.primvarValues.insert(data.primvarValues.end(), o.toObject[r], o.toObject[r] + 4);
-            }
+        // Geometry flattened into world space keeps its object space among
+        // the primvar values.
+        if (ObjectTransform const* o = PlaceInstance(scene, id, instanced, instance, transform)) {
+            instance.emitters.y = uint32_t(data.primvarValues.size());
+            for (int r = 0; r < 3; ++r)
+                data.primvarValues.insert(data.primvarValues.end(), o->toWorld[r], o->toWorld[r] + 4);
+            for (int r = 0; r < 3; ++r)
+                data.primvarValues.insert(data.primvarValues.end(), o->toObject[r], o->toObject[r] + 4);
         }
 
         auto binding = scene.placement_materials.find(id);
@@ -666,22 +685,12 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
     for (auto const& light : scene.lights) data.shadowLinks |= scene.lightLinking && light.shadowLinkBit != 0u;
 
     LightTable lights = BuildLightTable(scene);
+    data.lightSceneRadius = LightSceneRadius(scene);
     data.mnee = MneeSceneEnabled(scene, &lights);
     data.causticPass = causticPass && CausticPassSceneEnabled(scene, &lights) && BuildCausticAlias(lights);
     data.analyticLights = lights.analyticCount;
     data.lightLobes = lights.lobes;
-    // emissiveSphereNee and separateDome (on by default) change the sampling
-    // only of scenes with emissive spheres in the table, or with a dome beside
-    // other lights (its own alias table, LightTable::alias): other scenes'
-    // kernels leave the sampling settings' code out, as with them off.
-    {
-        const size_t dome = lights.records.size();
-        const bool spheres = scene.emissiveSphereNee && lights.emitterSpheres > 0;
-        const bool separate = scene.separateDome && dome > 0 && lights.alias.size() > dome &&
-            std::bit_cast<uint32_t>(lights.alias[dome].w) != 0u;
-        data.samplingOptions = scene.rouletteMode != 0 || scene.sobolGroups > 4 || scene.domeFolding || spheres ||
-            separate;
-    }
+    data.samplingOptions = SamplingOptions(scene, lights);
     GpuLights target{data.lights, data.lightAlias, data.materials, data.instances, data.primitiveMaterials};
     ApplyLightTable(lights, target, [&](std::shared_ptr<const prism::TextureResource> const& resource) {
         return builder.image(resource);
@@ -712,6 +721,72 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         if (auto const* material = builder.materialAt(i)) data.materialIndices.emplace(material, i);
     data.mdlTextures.resize(1);
     return data;
+}
+
+std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data, std::vector<int> const& placements)
+{
+    // Light records of emitters and MNEE's glass boxes are in world space; a
+    // blurring render places its instances per pass.
+    if (data.motion || data.mnee || data.causticPass || scene.hasMotion()) return std::nullopt;
+    GpuMoves moves;
+    // Distant lights and domes weigh their power with the scene's bounds: a
+    // move that changes them makes the light table again, when it holds
+    // analytic lights alone.
+    const float radius = LightSceneRadius(scene);
+    std::vector<LightRecord> lightRecords;
+    std::vector<float4> lightAlias;
+    if (radius != data.lightSceneRadius) {
+        LightTable lights = BuildLightTable(scene);
+        if (lights.records.size() != lights.analyticCount || !lights.emitters.empty() ||
+            !lights.varyingEmitters.empty() || !lights.sphereEmitters.empty() ||
+            lights.analyticCount != data.analyticLights || lights.lobes != data.lightLobes ||
+            SamplingOptions(scene, lights) != data.samplingOptions || MneeSceneEnabled(scene, &lights) ||
+            CausticPassSceneEnabled(scene, &lights))
+            return std::nullopt;
+        bool imaged = true;
+        GpuLights target{lightRecords, lightAlias, data.materials, data.instances, data.primitiveMaterials};
+        ApplyLightTable(lights, target, [&](std::shared_ptr<const prism::TextureResource> const& resource) -> uint32_t {
+            for (uint32_t i = 0; i < data.images.size(); ++i)
+                if (data.images[i] == resource) return i;
+            imaged = false;
+            return kImageNone;
+        }, [](Material const*) -> std::optional<uint32_t> { return std::nullopt; });
+        if (!imaged) return std::nullopt;
+        moves.lights = true;
+    }
+    std::vector<uint32_t>& records = moves.records;
+    for (int id : placements) {
+        // The records are in placement order (BuildGpuScene).
+        auto found = std::lower_bound(data.instances.begin(), data.instances.end(), uint32_t(id),
+                                      [](GpuInstance const& i, uint32_t v) { return i.info.w < v; });
+        if (found == data.instances.end() || found->info.w != uint32_t(id) ||
+            !scene.placement_transforms.contains(id) || !scene.intersection_geometry.contains(id))
+            return std::nullopt;
+        GpuInstance& instance = *found;
+        if (instance.emitters.x != kInstanceNoEmitters) return std::nullopt;
+        const uint32_t primitives = data.prototypes[instance.info.x].info.w;
+        for (uint32_t p = 0; p < primitives; ++p)
+            if (data.materials[data.primitiveMaterials[instance.info.z + p] & kPrimitiveMaterialMask].emitter.x != 0.0f)
+                return std::nullopt;
+        records.push_back(uint32_t(found - data.instances.begin()));
+    }
+    for (uint32_t record : records) {
+        GpuInstance& instance = data.instances[record];
+        GpuInstance placed;
+        PlaceInstance(scene, int(instance.info.w), true, placed, data.instanceTransforms[record]);
+        constexpr uint32_t flags = kInstancePlacement | kInstanceMirrored;
+        instance.info.y = (instance.info.y & ~flags) | (placed.info.y & flags);
+        for (int c = 0; c < 3; ++c) {
+            instance.normalColumns[c] = placed.normalColumns[c];
+            instance.tangentColumns[c] = placed.tangentColumns[c];
+        }
+    }
+    if (moves.lights) {
+        data.lights = std::move(lightRecords);
+        data.lightAlias = std::move(lightAlias);
+        data.lightSceneRadius = radius;
+    }
+    return moves;
 }
 
 void ApplyLightTable(LightTable const& lights, GpuLights target,

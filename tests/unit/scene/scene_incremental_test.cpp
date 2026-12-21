@@ -3,14 +3,17 @@
 // in place only when nothing holds it, edits then a render match a full
 // rebuild bit for bit, a progressive render sees one revision at a time while
 // commits run, a stress of rapid edits, and no deadlock between commits,
-// batch renders and progressive sessions of one scene. CPU, the core only.
-//   prism_scene_incremental_test
+// batch renders and progressive sessions of one scene. CPU, the core only;
+// `vulkan-moves`, named alone, checks the Vulkan device's instance moves.
+//   prism_scene_incremental_test [test]
 #include <prism/renderer.h>
 #include <prism/scene.h>
 #include <prism/session.h>
 
+#include "device/device.h"
 #include "scene/scene_manager.h"
 #include "scene/scene_internal.h"
+#include "session/session_internal.h"
 
 #include <atomic>
 #include <chrono>
@@ -324,10 +327,11 @@ void dirtyKinds(prism::Renderer const& renderer)
     using DK = prism::DirtyKind;
     auto only = [](uint32_t bits) { return bits; };
     std::vector<Step> steps{
-        {"move an instance (a new revision: no spare yet)", [](State& s) { s.tri1 = translate(0.3, 1.2, 0); },
+        {"move an instance (no spare yet: a copy of the revision)", [](State& s) { s.tri1 = translate(0.3, 1.2, 0); },
          [&](auto const& r) {
              return r.dirty == only(uint32_t(DK::Placement)) && r.meshesConverted == 0 && r.meshesReused == 2 &&
-                    !r.revisionReused && r.placementsAttached == 4 && !r.lightingRebuilt && r.materialsCompiled == 0;
+                    !r.revisionReused && r.placementsAttached == 0 && r.placementsUpdated == 1 &&
+                    !r.lightingRebuilt && r.materialsCompiled == 0;
          }},
         {"move it again (the spare, in place)", [](State& s) { s.tri1 = translate(0.5, 1.1, 0); },
          [&](auto const& r) {
@@ -407,7 +411,8 @@ void pinnedSpare(prism::Renderer const& renderer)
     b.scene.commit();  // revision 1 (pinned) becomes the spare
     b.scene.setTransform(b.tri1, prism::Constant(translate(0.2, 1, 0)));
     prism::CommitResult r = b.scene.commit();
-    check(!r.revisionReused, "a revision a session holds is not updated in place");
+    check(!r.revisionReused && r.placementsAttached == 0 && r.placementsUpdated == 1,
+          "a revision a session holds is not updated in place: a copy of the committed one is (" + describe(r) + ")");
     check(pinned.manager->placement_transforms.size() == 3 && pinned.revision == 1,
           "the held revision keeps its placements");
     const RayHit hit = pinned.manager->cast_ray(initialize_ray(Float3(0, 1, 5), Float3(0, 0, -1)));
@@ -419,6 +424,124 @@ void pinnedSpare(prism::Renderer const& renderer)
     b.scene.setTransform(b.tri1, prism::Constant(translate(0.4, 1, 0)));
     r = b.scene.commit();
     check(r.revisionReused, "and again, alternating banks (" + describe(r) + ")");
+}
+
+// The first edit updates a copy of the committed revision, which shares its
+// Embree instances: a session that holds the committed revision still sees
+// its instances where they were, and the edits render as a fresh scene.
+void copiedRevision(prism::Renderer const& renderer)
+{
+    State state;
+    Built b = build(renderer, state);
+    b.scene.commit();
+    prism::detail::CommittedRevision pinned;
+    {
+        prism::detail::RenderLock lock(b.scene);
+        pinned = prism::detail::SceneAccess::committedRevision(b.scene);
+    }
+    auto hits = [](SceneManager& manager, float x) {
+        const RayHit hit = manager.cast_ray(initialize_ray(Float3(x, 1, 5), Float3(0, 0, -1)));
+        return hit.geomid != int(RTC_INVALID_GEOMETRY_ID);
+    };
+    check(hits(*pinned.manager, 0.0f), "the committed revision places tri1 at x = 0");
+    State next = state;
+    next.tri1 = translate(0, 4, 0);  // out of the ray's way
+    apply(b, state, next);
+    state = next;
+    prism::CommitResult r = b.scene.commit();
+    check(r.placementsAttached == 0 && r.placementsUpdated == 1, "the first edit copies (" + describe(r) + ")");
+    check(hits(*pinned.manager, 0.0f), "the held revision keeps its instance where it was");
+    {
+        prism::detail::RenderLock lock(b.scene);
+        check(!hits(*prism::detail::SceneAccess::committedRevision(b.scene).manager, 0.0f),
+              "the copy moved its own instance");
+    }
+    // More moves, with the held revision as the spare (held: copies again).
+    for (double y : {1.0, 1.3, 0.7}) {
+        next.tri1 = translate(0.2, y, 0);
+        next.sphere = scaled(0.8, 0.1 * y, -1.5, 0);
+        apply(b, state, next);
+        state = next;
+        r = b.scene.commit();
+        check(r.placementsAttached == 0 && r.placementsUpdated == 2, "moves update in place (" + describe(r) + ")");
+        check(hits(*pinned.manager, 0.0f), "the held revision is never modified");
+    }
+    pinned = {};
+    Built fresh = build(renderer, state);
+    fresh.scene.commit();
+    check(sameRender(render(renderer, b), render(renderer, fresh)), "moves of a copy render as a fresh scene");
+}
+
+// One Vulkan session across commits: instance moves alone update its scene in
+// place, other edits and moves of emitters prepare it again; every render
+// equals a fresh scene's, bit for bit.
+void vulkanMoves(prism::Renderer const& renderer)
+{
+    State state;
+    Built b = build(renderer, state);
+    b.scene.commit();
+    prism::SessionOptions options = batchOptions(b.camera);
+    options.device = prism::DevicePreference::Vulkan;
+    prism::Session session = renderer.createSession(b.scene, options);
+    if (session.device().kind != prism::DeviceKind::Vulkan) {
+        note("  no Vulkan device: skipped (" + session.deviceNote() + ")");
+        return;
+    }
+    auto stats = [&] { return prism::detail::SessionAccess::device(session)->Acceleration(); };
+    auto freshRender = [&](State const& s) {
+        Built fresh = build(renderer, s);
+        fresh.scene.commit();
+        prism::SessionOptions o = batchOptions(fresh.camera);
+        o.device = prism::DevicePreference::Vulkan;
+        return renderer.createSession(fresh.scene, o).render();
+    };
+    check(sameRender(session.render(), freshRender(state)), "the first render equals a fresh scene's");
+    struct Step {
+        std::string name;
+        std::function<void(State&)> edit;
+        bool moves;  // updated in place
+    };
+    std::vector<Step> steps{
+        {"move an instance", [](State& s) { s.tri1 = translate(0.3, 0.8, 0); }, true},
+        {"move it again", [](State& s) { s.tri1 = translate(0.5, 0.6, 0); }, true},
+        {"move it a third time", [](State& s) { s.tri1 = translate(0.4, 0.9, 0); }, true},
+        {"move two instances, a sphere among them", [](State& s) {
+             s.tri2 = translate(2.5, 0.8, 0);
+             s.sphere = scaled(0.8, 0.3, -1.5, 0);
+         }, true},
+        {"mirror an instance", [](State& s) {
+             s.tri2 = translate(2.5, 0.8, 0);
+             s.tri2[0][0] = -1;
+         }, true},
+        // The dome weighs its power with the scene's bounds: the lights again.
+        {"move an instance past the scene's bounds", [](State& s) { s.tri1 = translate(0.4, 1.5, 0); }, true},
+        {"move an instance and change a material", [](State& s) {
+             s.tri1 = translate(0.2, 1.0, 0);
+             s.singleMaterial = 1;
+         }, false},
+        {"move after the full preparation", [](State& s) { s.tri1 = translate(0.1, 0.7, 0); }, true},
+        {"an emissive material", [](State& s) { s.tri1Material = 2; }, false},
+        {"move the emitter", [](State& s) { s.tri1 = translate(0.3, 0.8, 0); }, false},
+        {"move a world-space mesh", [](State& s) { s.single = translate(-2.5, 0.9, 0); }, false},
+        {"hide an instance", [](State& s) { s.tri2Visible = false; }, false},
+        {"move a visible one", [](State& s) { s.sphere = scaled(0.8, 0.2, -1.5, 0); }, true},
+    };
+    for (Step const& step : steps) {
+        State next = state;
+        step.edit(next);
+        apply(b, state, next);
+        state = next;
+        b.scene.commit();
+        const prism::device::AccelerationStats before = stats();
+        const prism::RenderResult result = session.render();
+        const prism::device::AccelerationStats after = stats();
+        const uint64_t moved = after.instanceMoves - before.instanceMoves;
+        const uint64_t prepared = after.scenePreparations - before.scenePreparations;
+        check(step.moves ? moved == 1 && prepared == 0 : moved == 0 && prepared == 1,
+              step.name + ": " + std::to_string(moved) + " instance moves, " + std::to_string(prepared) +
+                  " scene preparations");
+        check(sameRender(result, freshRender(state)), step.name + ": the render differs from a fresh scene's");
+    }
 }
 
 // A progressive render while another thread commits: every published image
@@ -597,13 +720,16 @@ int main(int argc, char** argv)
         options.color.workingSpace = "lin_rec709";
         prism::Renderer renderer(options);
         const std::string only = argc > 1 ? argv[1] : "";
-        auto run = [&](const char* name, void (*f)(prism::Renderer const&)) {
-            if (!only.empty() && only != name) return;
+        // GPU tests run only when named.
+        auto run = [&](const char* name, void (*f)(prism::Renderer const&), bool gpu = false) {
+            if (only.empty() ? gpu : only != name) return;
             note(name);
             f(renderer);
         };
         run("dirty-kinds", dirtyKinds);
         run("pinned-spare", pinnedSpare);
+        run("copied-revision", copiedRevision);
+        run("vulkan-moves", vulkanMoves, true);
         run("consistent-revision", consistentRevision);
         run("stress", stress);
         run("no-deadlock", noDeadlock);

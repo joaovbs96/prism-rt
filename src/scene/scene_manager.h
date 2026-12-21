@@ -704,6 +704,16 @@ public:
     // Instance-rate primvars by placement (InstancePrimvars).
     std::unordered_map<int, std::shared_ptr<const InstancePrimvars>> placement_primvars;
 
+    // `state` names this content with these settings (0: unnamed). `moves`, when
+    // set, lists the visible instances whose transforms are all that differs
+    // from state `moves->from`, so a device can update its copy.
+    struct InstanceMoves {
+        uint64_t from = 0;
+        std::vector<int> placements;
+    };
+    uint64_t state = 0;
+    std::shared_ptr<const InstanceMoves> moves;
+
     // Whether some geometry is single-sided while doubleSided is honoured.
     bool cullsBackFaces() const
     {
