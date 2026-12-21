@@ -19,6 +19,11 @@ namespace prism::device::metal {
 // The first argument buffer entry of the image array (after the samplers).
 PRISM_INTERNAL_API uint32_t SpirvImageBase();
 
+// The image array's declared size (SPIR-V's is unsized). Metal's API
+// validation checks the argument buffer against the kernel's whole declared
+// length, so it holds SpirvImageBase() + SpirvImageArrayBound() entries.
+PRISM_INTERNAL_API uint32_t SpirvImageArrayBound();
+
 // Translates `spirv` (a compute kernel with entry point main) to MSL 3.1.
 PRISM_INTERNAL_API bool SpirvToMsl(std::vector<uint32_t> const& spirv, std::string* msl, std::string* error);
 
