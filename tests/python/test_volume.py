@@ -54,6 +54,8 @@ def test_add_volume_from_file(renderer):
 
 
 def test_add_volume_dense(renderer):
+    if not renderer.capabilities().volumes:
+        pytest.skip("this build reads no volume grids")
     scene = renderer.create_scene()
     scene.add_environment(color=(0.5, 0.5, 0.5))
     values = np.full((4, 4, 4), 2.0, np.float32)
@@ -63,3 +65,11 @@ def test_add_volume_dense(renderer):
     assert image.min() < 0.5  # the slab absorbs the environment behind it
     with pytest.raises(prism.InvalidArgumentError):
         scene.add_volume(values=np.zeros((4, 4), np.float32))
+
+
+def test_add_volume_without_openvdb(renderer):
+    # A build without PRISM_ENABLE_OPENVDB says so up front.
+    if renderer.capabilities().volumes:
+        pytest.skip("this build reads volume grids")
+    with pytest.raises(prism.UnsupportedError, match="PRISM_ENABLE_OPENVDB"):
+        renderer.create_scene().add_volume(values=np.ones((2, 2, 2), np.float32))

@@ -10,7 +10,7 @@ import numpy as np
 from . import _prism
 from ._buffers import (
     _FLOATS, _INDICES, buffer, _buffer_or_empty, _is_samples, _samples, _matrix, _output_descs, _set_fields, _copy)
-from .errors import InvalidArgumentError, NotFoundError
+from .errors import InvalidArgumentError, NotFoundError, UnsupportedError
 
 if TYPE_CHECKING:
     from ._renderer import Renderer
@@ -357,6 +357,8 @@ class Scene:
         ``index_to_object`` (4x4, voxel (i, j, k) at the point (i, j, k)).
         ``transform`` places the volume; ``extinction`` (per unit density per
         scene unit), ``albedo`` and ``anisotropy`` are keywords."""
+        if not self.renderer.capabilities().volumes:
+            raise UnsupportedError("add_volume: this build reads no volume grids (built without PRISM_ENABLE_OPENVDB)")
         d = _copy(desc) if desc is not None else _prism.VolumeDesc()
         arrays = {}
         if file is not None or values is not None:

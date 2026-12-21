@@ -161,6 +161,7 @@ CMake uses the first Python 3.12 it finds, and needs its development files (head
 | `PRISM_METAL_SHADER_CONVERTER_DIR` | Folder of Apple's converter, with `include` and `lib`. Required with `PRISM_METAL_SHADER_CONVERTER` |
 | `PRISM_METAL_SPIRV_CROSS` | Build the SPIRV-Cross path of the Metal device |
 | `PRISM_SPIRV_CROSS_ROOT` | Folder of SPIRV-Cross. Without it, CMake uses the Vulkan SDK's copy |
+| `PRISM_ENABLE_OPENVDB` | Read OpenVDB volumes (UsdVol, `Scene.add_volume`; needs OpenVDB with its NanoVDB headers). Off by default: volumes then render nothing and warn |
 | `PRISM_ENABLE_OIDN`, `PRISM_ENABLE_VK_OIDN`, `PRISM_ENABLE_KTX` | Optional libraries, on when found |
 | `PRISM_CPU_AVX2` | Windows (MSVC) only: compile PrismRT for AVX2 (`/arch:AVX2`). Off by default. Other compilers ignore it |
 | `PRISM_STRICT_DEPENDENCY_VERSIONS` | Fail if a version differs from `tools/deps.json`. On by default on Windows |
