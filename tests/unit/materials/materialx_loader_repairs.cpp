@@ -458,6 +458,26 @@ std::vector<Case> Cases()
                     (uv ? uv->getInput("value")->getValueString() : v->getInput("in")->getValueString()) ==
                         "0.2, 0.8";
          }},
+        // A surface over a hair BSDF keeps the hair slot: prism_hair_surface.
+        {"hair-slot",
+         "  <chiang_hair_bsdf name=\"H\" type=\"BSDF\" />\n"
+         "  <surface name=\"S\" type=\"surfaceshader\">\n"
+         "    <input name=\"bsdf\" type=\"BSDF\" nodename=\"H\" />\n  </surface>\n",
+         [](auto const& doc) {
+             auto s = doc->getNode("S");
+             return s->getCategory() == "prism_hair_surface" && s->getNodeDefString() == "ND_prism_hair_surface" &&
+                    doc->getNodeDef("ND_prism_hair_surface");
+         }},
+        // The hair BSDF remaps its cuticle angle to radians: prism_chiang_hair_bsdf.
+        {"hair-cuticle-angle",
+         "  <chiang_hair_bsdf name=\"H\" type=\"BSDF\">\n" + Input("cuticle_angle", "float", "0.6") +
+             "  </chiang_hair_bsdf>\n",
+         [](auto const& doc) {
+             auto h = doc->getNode("H");
+             auto def = doc->getNodeDef("ND_prism_chiang_hair_bsdf");
+             return h->getCategory() == "prism_chiang_hair_bsdf" && def && def->getInput("roughness_TRT") &&
+                    h->getInput("cuticle_angle")->getValueString() == "0.6";
+         }},
         // The library's open_pbr_surface layers its reflection, a mix of two
         // lobes, over its substrate.
         {"old-mdl-layers-over-mixes", Shader("open_pbr_surface", ""),

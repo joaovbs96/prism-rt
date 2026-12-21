@@ -896,6 +896,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_bsdf_consistency_mapped_normal_test COMMAND prism_bsdf_consistency_test -m 40)
     set_tests_properties(prism_bsdf_consistency_mapped_normal_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # The hair BSDF on curve hits: its white furnace, sampled against evaluated weights.
+    add_executable(prism_hair_bsdf_test tests/unit/materials/hair_bsdf.cpp)
+    target_link_libraries(prism_hair_bsdf_test PRIVATE prism)
+    add_test(NAME prism_hair_bsdf_test COMMAND prism_hair_bsdf_test)
+    set_tests_properties(prism_hair_bsdf_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
     # EON (energy-compensated Oren-Nayar) albedo per channel, and its white furnace.
     add_executable(prism_eon_albedo_test tests/unit/materials/eon_albedo.cpp)
     target_link_libraries(prism_eon_albedo_test PRIVATE prism)
@@ -907,7 +913,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     # that fixes it fails the probe instead of leaving an obsolete repair.
     set(_prism_repair_probes
         unique-graph-node-names one-output-color-transform empty-image-color-space layers-over-mixes
-        geomprop-values remap-color4 splittb-axis uniform-colors constant-address-defaults
+        geomprop-values remap-color4 splittb-axis hair-slot hair-cuticle-angle uniform-colors constant-address-defaults
         thin-walled gltf-pbr-unit-ior-specular gltf-pbr-volume gltf-pbr-thin-walled gltf-pbr-unit-ior transmission-fresnel
         usd-preview-transmission lama-dielectric lama-generalized-schlick black-bases oren-nayar-energy
         dispersion thin-walled-subsurface-color layer-split height-gradients rough-dielectric-reflection

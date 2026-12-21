@@ -379,7 +379,20 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         compiled.compiled_material->lookup_sub_expression("surface.scattering"));
     mi::base::Handle<const mi::neuraylib::IExpression> backfaceScattering(
         compiled.compiled_material->lookup_sub_expression("backface.scattering"));
-    const bool reflectionOnly = surfaceScattering &&
+    // A hair BSDF other than the empty hair_bsdf(): curve hits scatter with it.
+    bool hasHair = false;
+    {
+        mi::base::Handle<const mi::neuraylib::IExpression> hair(
+            compiled.compiled_material->lookup_sub_expression("hair"));
+        hasHair = bool(hair);
+        if (hair && hair->get_kind() == mi::neuraylib::IExpression::EK_CONSTANT) {
+            mi::base::Handle<const mi::neuraylib::IExpression_constant> constant(
+                hair->get_interface<mi::neuraylib::IExpression_constant>());
+            mi::base::Handle<const mi::neuraylib::IValue> value(constant->get_value());
+            hasHair = value && value->get_kind() != mi::neuraylib::IValue::VK_INVALID_DF;
+        }
+    }
+    const bool reflectionOnly = !hasHair && surfaceScattering &&
         IsReflectionOnlyBsdf(surfaceScattering.get(), compiled.compiled_material.get(), compiled.transaction.get()) &&
         (thinWalledNever || !backfaceScattering ||
          IsReflectionOnlyBsdf(backfaceScattering.get(), compiled.compiled_material.get(), compiled.transaction.get()));
@@ -407,7 +420,8 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         prism::material::TextureSpacesClassSuffix(compiled.texture_spaces);
     const std::string materialHash = std::format("{}:{}", static_cast<const void*>(&m_ctx), classHash) +
         ":native-deriv-textures-v3:mdl-" MI_NEURAYLIB_PRODUCT_VERSION_STRING
-        ":callables-init-bsdf-edf-cutout-thin-volume-displacement-cutoutinit-v5:spaces-1:results-128";
+        ":callables-init-bsdf-edf-cutout-thin-volume-displacement-cutoutinit-v5:spaces-1:results-128" +
+        std::string(hasHair ? ":hair" : "");
     if (VerboseMdl())
         std::cout << "  class cache key: " << materialHash
                   << " reusable=" << compiled.allowTargetCodeReuse << "\n";
@@ -665,6 +679,13 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         descs.push_back(mi::neuraylib::Target_function_description("backface.emission.intensity"));
     }
 
+    // The hair BSDF (curve hits), last, so programs without one keep their functions.
+    size_t hair_idx = 0;
+    if (hasHair) {
+        hair_idx = descs.size();
+        descs.push_back(mi::neuraylib::Target_function_description("hair"));
+    }
+
     if (VerboseMdl()) std::cout << std::format("  Registering {} sub-expressions with link unit\n", descs.size());
 
     // A cutout that varies over the surface gets its own init and function
@@ -744,6 +765,7 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         program->functions.backface_emission_intensity_function_index =
             descs[backface_emission_intensity_idx].function_index;
     }
+    if (hair_idx) program->functions.hair_bsdf_function_index = descs[hair_idx].function_index;
 
     if (VerboseMdl()) std::cout << "[OK] All sub-expressions added to link unit\n";
 

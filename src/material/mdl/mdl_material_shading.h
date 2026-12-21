@@ -218,6 +218,33 @@ inline BRDFSample MDLMaterial::sampleWithState(const RayHit& ray_hit, unsigned i
         sd.xi.w = rnd(seed);
     }
 
+    // A curve hit of a material with a hair BSDF: the hair BSDF, over the
+    // whole sphere (it takes its own IOR; curves bound no medium).
+    if (const mi::Size hair = ray_hit.curve ? hairIndex() : ~mi::Size(0); hair != ~mi::Size(0)) {
+        sd.ior1 = mi::Float32_3(1.0f, 1.0f, 1.0f);
+        sd.ior2 = mi::Float32_3(MI_NEURAYLIB_BSDF_USE_MATERIAL_IOR);
+        SetOutgoingDirection(Float3(wo.x, wo.y, wo.z));
+        if (m_target.program->target_code->execute_bsdf_sample(hair + mdl::MaterialFunctions::DF_SAMPLE, &sd,
+                ss.base(), m_target.texture_handler(), m_target.argument_data()) != 0)
+            return error_sample();
+        s.emission = get_emission(ss, wo, backface);
+        if (sd.event_type == mi::neuraylib::BSDF_EVENT_ABSORB ||
+            !(finite3(sd.bsdf_over_pdf) && finite3(sd.k2) && isFinite(sd.pdf))) {
+            s.scattered = false;
+            s.color = Color3(0.0f);
+            s.wi = Float3(0.0f);
+            return s;
+        }
+        s.scattered = true;
+        s.wi = Float3(sd.k2.x, sd.k2.y, sd.k2.z);
+        s.color = Color3(sd.bsdf_over_pdf.x, sd.bsdf_over_pdf.y, sd.bsdf_over_pdf.z);
+        s.pdf = sd.pdf;
+        s.delta = (sd.event_type & mi::neuraylib::BSDF_EVENT_SPECULAR) != 0;
+        s.nee_compatible = !s.delta && s.pdf > 0.0f;
+        s.transmitted = (sd.event_type & mi::neuraylib::BSDF_EVENT_TRANSMISSION) != 0;
+        return s;
+    }
+
     const mi::Size bsdf_index = backface && thinWalled
         ? m_target.program->functions.backface_bsdf_function_index
         : m_target.program->functions.surface_bsdf_function_index;
@@ -290,6 +317,27 @@ inline BRDFEvaluation MDLMaterial::evaluateWithState(const RayHit& ray_hit,const
     if(!prepared) build_shading_state(ray_hit,ss);
     if (!prepared && m_target.program->target_code->execute_init(m_target.program->functions.init_function_index,
         ss.base(), m_target.texture_handler(), m_target.argument_data()) != 0) return result;
+    if (const mi::Size hair = ray_hit.curve ? hairIndex() : ~mi::Size(0); hair != ~mi::Size(0)) {
+        mi::neuraylib::Bsdf_evaluate_data<mi::neuraylib::DF_HSM_NONE> ed;
+        memset(&ed, 0, sizeof(ed));
+        const Float3 wo = -ray_hit.d.normalize(), in = wi.normalize();
+        ed.k1 = mi::Float32_3(wo.x(), wo.y(), wo.z());
+        ed.k2 = mi::Float32_3(in.x(), in.y(), in.z());
+        ed.ior1 = mi::Float32_3(1.0f);
+        ed.ior2 = mi::Float32_3(MI_NEURAYLIB_BSDF_USE_MATERIAL_IOR);
+        SetOutgoingDirection(wo);
+        if (m_target.program->target_code->execute_bsdf_evaluate(hair + mdl::MaterialFunctions::DF_EVALUATE, &ed,
+                ss.base(), m_target.texture_handler(), m_target.argument_data()) != 0 ||
+            !(finite3(ed.bsdf_diffuse) && finite3(ed.bsdf_glossy) && isFinite(ed.pdf)))
+            return result;
+        result.value = Color3(ed.bsdf_diffuse.x + ed.bsdf_glossy.x, ed.bsdf_diffuse.y + ed.bsdf_glossy.y,
+                              ed.bsdf_diffuse.z + ed.bsdf_glossy.z);
+        result.diffuse = Color3(ed.bsdf_diffuse.x, ed.bsdf_diffuse.y, ed.bsdf_diffuse.z);
+        // libbsdf's hair evaluate reports the density its sample function draws with.
+        result.pdf = ed.pdf;
+        result.valid = result.pdf >= 0.0f;
+        return result;
+    }
     const bool thinWalled = get_thin_walled(ss);
     const mi::Size index = backface && thinWalled
         ? m_target.program->functions.backface_bsdf_function_index
@@ -514,6 +562,29 @@ inline void MDLMaterial::build_shading_state(const RayHit& hit, ShadingStateData
     BuildShadingState(hit, ss, m_target.program ? m_target.program->ro_data_segment : nullptr,
                       m_target.program ? m_target.program->texture_spaces : 1,
                       m_target.program && m_target.program->uses_transforms);
+    if (hit.curve && hairBsdf()) HairFrame(hit, ss);
+}
+
+inline void MDLMaterial::HairFrame(const RayHit& hit, ShadingStateData& ss)
+{
+    if (hit.tangent.is_zero()) return;
+    const Float3 axis = hit.tangent.normalize();
+    // libbsdf's Chiang BSDF measures the offset across the fibre and the
+    // azimuth from a normal perpendicular to the axis: the tube's normal
+    // without its tilt along the axis (rounded cones, end caps), else the
+    // direction back along the ray.
+    auto across = [&](Float3 const& v) { return v - dot(v, axis) * axis; };
+    Float3 n = across(hit.n_g.is_zero() ? hit.n : hit.n_g);
+    if (dot(n, n) < 1e-6f) n = across(-hit.d.normalize());
+    if (dot(n, n) < 1e-12f)
+        n = std::abs(axis.x()) > std::abs(axis.z()) ? Float3(-axis.y(), axis.x(), 0.0f)
+                                                    : Float3(0.0f, -axis.z(), axis.y());
+    n = n.normalize();
+    Float3 b = cross(n, axis);
+    if (hit.bitangent_sign < 0.0f) b = -b;
+    ss.state.normal = ss.state.geom_normal = mi::Float32_3(n.x(), n.y(), n.z());
+    ss.tangent_u[0] = mi::Float32_3(axis.x(), axis.y(), axis.z());
+    ss.tangent_v[0] = mi::Float32_3(b.x(), b.y(), b.z());
 }
 
 inline void MDLMaterial::BuildShadingState(const RayHit& hit, ShadingStateData& ss, const char* roData,

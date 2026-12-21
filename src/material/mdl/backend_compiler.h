@@ -192,6 +192,9 @@ struct MaterialFunctions {
     // to geometry at load time).
     mi::Size displacement_function_index = ~mi::Size(0);
 
+    // The material's hair BSDF base index (curve hits; absent when hair is hair_bsdf()).
+    mi::Size hair_bsdf_function_index = ~mi::Size(0);
+
     // Convenience: DF sub-function offset constants
     static constexpr mi::Size DF_SAMPLE    = 0;
     static constexpr mi::Size DF_EVALUATE  = 1;
