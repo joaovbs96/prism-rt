@@ -444,6 +444,19 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         WIDTH 96 HEIGHT 96 ARGS --default-curve-width 0.6)
     prism_add_parity_fixture(NAME curves_instanced SCENE tests/hydra/fixtures/curves_instanced.usda
         WIDTH 96 HEIGHT 96)
+    # The hair BSDF on curves (and a hair material on a sphere: black), and
+    # its white furnace: every pixel renders the dome's radiance.
+    prism_add_parity_fixture(NAME curves_hair SCENE tests/hydra/fixtures/curves_hair.usda
+        WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.03)
+    prism_add_parity_fixture(NAME curves_hair_furnace SCENE tests/hydra/fixtures/curves_hair_furnace.usda
+        WIDTH 64 HEIGHT 64 SPP 32)
+    foreach(_frontend IN ITEMS cli hydra)
+        add_test(NAME prism_parity_curves_hair_furnace_${_frontend}_white
+            COMMAND prism_compare_images "${prism_parity_curves_hair_furnace_dir}/${_frontend}/image.exr"
+                --expect-mean 1 --mean-tolerance 0.01 --max-dark-fraction 0.9 0.01)
+        set_tests_properties(prism_parity_curves_hair_furnace_${_frontend}_white PROPERTIES
+            FIXTURES_REQUIRED prism_parity_curves_hair_furnace)
+    endforeach()
     # Emissive analytic spheres sampled as lights (prism:paths:emissiveSphereNee on the
     # RenderSettings prim): both loaders build the same sphere records.
     prism_add_parity_fixture(NAME emissive_spheres SCENE tests/hydra/fixtures/emissive_spheres_nee.usda NO_DOME
@@ -3193,6 +3206,23 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 "${CMAKE_BINARY_DIR}/scene_features/glass_furnace_mis.exr" --tolerance 0.005 --mean-tolerance 0.001)
         set_tests_properties(prism_scene_features_glass_furnace_sampling PROPERTIES
             FIXTURES_REQUIRED prism_scene_features_glass_furnace_sampling)
+        # The hair BSDF's evaluation and pdf agree with its sampling: the dome
+        # lights the fibres alike through BSDF samples alone and with MIS.
+        foreach(_sampling mis bsdf)
+            add_test(NAME prism_scene_features_curves_hair_${_sampling}_render
+                COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/curves_hair.usda"
+                    --camera /World/Camera --width 64 --height 64 --spp 256 ${_prism_fixed_sampling} --device cpu
+                    --environment-sampling ${_sampling}
+                    --output "${CMAKE_BINARY_DIR}/scene_features/curves_hair_${_sampling}.exr")
+            set_tests_properties(prism_scene_features_curves_hair_${_sampling}_render PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
+                FIXTURES_SETUP prism_scene_features_curves_hair_sampling)
+        endforeach()
+        add_test(NAME prism_scene_features_curves_hair_sampling
+            COMMAND prism_compare_images "${CMAKE_BINARY_DIR}/scene_features/curves_hair_bsdf.exr"
+                "${CMAKE_BINARY_DIR}/scene_features/curves_hair_mis.exr" --tolerance 0.05 --mean-tolerance 0.01)
+        set_tests_properties(prism_scene_features_curves_hair_sampling PROPERTIES
+            FIXTURES_REQUIRED prism_scene_features_curves_hair_sampling)
         # Rough thin walls conserve energy: the thin-walled glass sphere of
         # roughness 0.5 renders the dome with BSDF sampling alone.
         add_test(NAME prism_scene_features_thin_glass_furnace_render
