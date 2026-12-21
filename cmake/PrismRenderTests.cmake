@@ -457,6 +457,24 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         set_tests_properties(prism_parity_curves_hair_furnace_${_frontend}_white PROPERTIES
             FIXTURES_REQUIRED prism_parity_curves_hair_furnace)
     endforeach()
+    # The hair BSDF's albedo AOV (the sample weight): 1 on a white fibre, the
+    # directional albedo (as the colour after one scattering) on an absorbing one.
+    prism_add_parity_fixture(NAME curves_hair_albedo SCENE tests/hydra/fixtures/curves_hair_albedo.usda
+        PRODUCTS curves_hair_albedo.exr LAYERS curves_hair_albedo.exr:Albedo)
+    foreach(_frontend IN ITEMS cli hydra)
+        set(_image "${prism_parity_curves_hair_albedo_dir}/${_frontend}/curves_hair_albedo.exr")
+        add_test(NAME prism_parity_curves_hair_albedo_${_frontend}_white
+            COMMAND prism_compare_images "${_image}" --expect-mean 1 --mean-tolerance 0.005 --layer Albedo
+                --crop 14 0 26 64)
+        add_test(NAME prism_parity_curves_hair_albedo_${_frontend}_tinted
+            COMMAND prism_compare_images "${_image}" --expect-mean 0.315 --mean-tolerance 0.01 --layer Albedo
+                --crop 38 0 50 64)
+        add_test(NAME prism_parity_curves_hair_albedo_${_frontend}_tinted_color
+            COMMAND prism_compare_images "${_image}" --expect-mean 0.315 --mean-tolerance 0.01 --crop 38 0 50 64)
+        set_tests_properties(prism_parity_curves_hair_albedo_${_frontend}_white
+            prism_parity_curves_hair_albedo_${_frontend}_tinted prism_parity_curves_hair_albedo_${_frontend}_tinted_color
+            PROPERTIES FIXTURES_REQUIRED prism_parity_curves_hair_albedo)
+    endforeach()
     # Emissive analytic spheres sampled as lights (prism:paths:emissiveSphereNee on the
     # RenderSettings prim): both loaders build the same sphere records.
     prism_add_parity_fixture(NAME emissive_spheres SCENE tests/hydra/fixtures/emissive_spheres_nee.usda NO_DOME
