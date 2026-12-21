@@ -37,6 +37,8 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
             set(_env "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
             if(_variant STREQUAL "all")
                 list(APPEND _env "PRISM_GPU_KERNEL_FEATURES=all,-phase_lobes")
+            else()
+                list(APPEND _env "PRISM_GPU_KERNEL_FEATURES=none")
             endif()
             add_test(NAME ${_prefix}_${_variant}
                 COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/${_scene}" --camera /World/Camera
@@ -77,6 +79,8 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
         set(_env "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache;PRISM_VULKAN_CALLABLES=0")
         if(_variant STREQUAL "phase_lobes")
             list(APPEND _env "PRISM_GPU_KERNEL_FEATURES=phase_lobes")
+        else()
+            list(APPEND _env "PRISM_GPU_KERNEL_FEATURES=none")
         endif()
         add_test(NAME ${_prefix}_${_variant}
             COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/sss_glossy_cube.usda"
@@ -129,6 +133,8 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
         set(_env "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
         if(_variant MATCHES "^all")
             list(APPEND _env "PRISM_GPU_KERNEL_FEATURES=dispersion")
+        else()
+            list(APPEND _env "PRISM_GPU_KERNEL_FEATURES=none")
         endif()
         if(_variant MATCHES "callables$")
             list(APPEND _env "PRISM_VULKAN_CALLABLES=1")
@@ -178,6 +184,8 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
         set(_env "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
         if(_variant MATCHES "^all")
             list(APPEND _env "PRISM_GPU_KERNEL_FEATURES=medium_scattering,medium_guiding")
+        else()
+            list(APPEND _env "PRISM_GPU_KERNEL_FEATURES=none")
         endif()
         if(_variant MATCHES "callables$")
             list(APPEND _env "PRISM_VULKAN_CALLABLES=1")
@@ -845,6 +853,19 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_METAL AND TARGET prism_compare_images)
     set_tests_properties(prism_metal_callables_edit PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_dir}/cache;PRISM_LOAD_PROFILE=1;PRISM_METAL_CALLABLES=auto"
         FIXTURES_REQUIRED prism_metal_callables_edit_clear SKIP_RETURN_CODE 77 TIMEOUT 900)
+endif()
+
+# The compute kernel compiled in the background of a progressive render, from an empty shader cache.
+if(PRISM_ENABLE_VULKAN)
+    add_executable(prism_background_kernel_test tests/unit/devices/background_kernel_test.cpp)
+    target_link_libraries(prism_background_kernel_test PRIVATE prism)
+    set(_dir "${CMAKE_BINARY_DIR}/background_kernel")
+    add_test(NAME prism_background_kernel_vulkan_clear COMMAND ${CMAKE_COMMAND} -E rm -rf "${_dir}/cache")
+    set_tests_properties(prism_background_kernel_vulkan_clear PROPERTIES FIXTURES_SETUP prism_background_kernel_vulkan)
+    add_test(NAME prism_background_kernel_vulkan COMMAND prism_background_kernel_test)
+    set_tests_properties(prism_background_kernel_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_dir}/cache;PRISM_GPU_VERBOSE=1"
+        FIXTURES_REQUIRED prism_background_kernel_vulkan SKIP_RETURN_CODE 77 TIMEOUT 1800)
 endif()
 
 # Link-unit translations on each GPU device: a render of the prune gallery with an empty cache,

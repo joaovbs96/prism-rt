@@ -220,7 +220,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/kernel_features_edit_test.cpp
         add_test(NAME prism_hydra_kernel_features_${_device}
             COMMAND prism_hydra_kernel_features_vulkan ${_device})
         set_tests_properties(prism_hydra_kernel_features_${_device} PROPERTIES
-            ENVIRONMENT "${_prism_test_environment};PRISM_GPU_VERBOSE=1" TIMEOUT 900)
+            ENVIRONMENT "${_prism_test_environment};PRISM_GPU_VERBOSE=1;PRISM_GPU_KERNEL_FEATURES=none" TIMEOUT 900)
     endforeach()
     if(PRISM_ENABLE_METAL)
         set_tests_properties(prism_hydra_kernel_features_metal PROPERTIES LABELS gpu)
