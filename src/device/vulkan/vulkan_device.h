@@ -94,7 +94,7 @@ protected:
 
 private:
     explicit VulkanDevice(std::unique_ptr<Impl> impl);
-    // An accumulation begins: the kernel compiled in the background, if ready, replaces the interim callables.
+    // Before a pass: the kernel compiled in the background, if ready, replaces the interim callables.
     void TakeBackgroundKernel();
     // Prepares the scene; on failure reports it (once per reason) and
     // returns true: the scene is then rendered by m_cpu.

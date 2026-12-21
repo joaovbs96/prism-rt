@@ -93,7 +93,7 @@ To match the CPU's texture filtering more closely, use these options. Both cost 
 
 A GPU device compiles shaders for each new set of materials, so the first render takes longer. The results are [cached](caches.md). In usdview, the CPU renders a preview meanwhile.
 
-On Vulkan, an interactive render (usdview, or a progressive session of the C++ and Python APIs) starts with the callables described below while the kernel compiles in the background. The kernel takes over at the next restart of the accumulation, such as a camera move or an edit. Offline renders (the CLI, `render()`, `prism_hydra_render`) wait for the kernel, so the same command always gives the same image. `PRISM_VULKAN_BACKGROUND_KERNEL=0` makes every render wait.
+On Vulkan, an interactive render (usdview, or a progressive session of the C++ and Python APIs) starts with the callables described below while the kernel compiles in the background. The kernel takes over at the first pass after it is ready, and the accumulation continues. Offline renders (the CLI, `render()`, `prism_hydra_render`) wait for the kernel, so the same command always gives the same image. `PRISM_VULKAN_BACKGROUND_KERNEL=0` makes every render wait.
 
 Scenes with many materials use *callables*: each material compiles on its own instead of into one kernel. They compile faster and render slightly slower. `PRISM_VULKAN_CALLABLES` and `PRISM_METAL_CALLABLES` override the choice: `0` never, `1` always, `auto` (the default).
 

@@ -1582,7 +1582,7 @@ void VulkanDevice::RenderPass(SceneManager& scene, PassRequest const& request)
     m_restartAccumulation.store(false);
     const bool traces = request.traceColor || (request.tracePrimary && request.resolvePrimary);
     if (traces && RendersOnCpu(scene)) return m_cpu.RenderPass(scene, request);
-    if (request.traceColor && request.sample == 0) TakeBackgroundKernel();
+    if (request.traceColor) TakeBackgroundKernel();
     const bool lostBefore = m_impl->lost.load();
     try {
         GpuRenderDevice::RenderPass(scene, request);

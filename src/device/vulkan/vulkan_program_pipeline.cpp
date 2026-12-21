@@ -501,7 +501,7 @@ bool VulkanDevice::Impl::compilePipeline(std::shared_ptr<const gpu::MdlShaderCod
         return false;
     }
     pipelineCode = shared;
-    noteKernelBuilt();
+    noteKernelBuilt(kernelSetMarker);
     prism::load_profile::Mark("vulkan.pipeline",
         std::format("callables=0 spirv_s={:.3f} pipeline_s={:.3f} programs={}",
                     std::chrono::duration<double>(compiled - generated).count(), SecondsSince(compiled),
@@ -694,7 +694,7 @@ void VulkanDevice::Impl::startKernelJob(std::shared_ptr<const gpu::MdlShaderCode
         if (cancelled.load()) job->cancel.store(true);
     }
     // No progress binding: the device renders meanwhile, and its line stays on the render.
-    kernelWorkers.Start(job, [this, job, log = &prism::logging::Current()] {
+    kernelWorkers.Start(job, [this, job, marker = kernelSetMarker, log = &prism::logging::Current()] {
         prism::logging::Bind logBinding(log);
         prism::load_profile::Scope profile("vulkan.background_kernel");
         try {
@@ -724,6 +724,7 @@ void VulkanDevice::Impl::startKernelJob(std::shared_ptr<const gpu::MdlShaderCode
             }
             if (job->ok && job->lightAovs)
                 job->ok = createKernelPipeline(std::move(aovWords), &job->cancel, &job->aovKernel, &job->error);
+            if (job->ok) noteKernelBuilt(marker);
         } catch (std::exception const& e) {
             job->ok = false;
             job->error = e.what();
@@ -799,7 +800,6 @@ void VulkanDevice::Impl::takeBackgroundKernel()
     programPlan.layoutReason.clear();
     prism::material::SealProgramSet(programPlan, programPlan.programs, pipelineCode->kernelFeatures);
     publishPlanCounts(false);
-    noteKernelBuilt();
     prism::load_profile::Mark("vulkan.kernel_swap");
     if (gpu::GpuVerbose()) std::cerr << "PrismRT Vulkan: the compute kernel replaces the interim callable shaders\n";
 }

@@ -398,8 +398,8 @@ struct VulkanDevice::Impl {
     bool lightAovsPending();
     void joinAovSpirv(std::shared_ptr<const gpu::MdlShaderCode> const* base);
     // Interim callables (interimAllowed, AllowInterimLayout): they render a scene whose kernel is not
-    // cached while a worker compiles it. The kernel replaces them only when an accumulation begins
-    // (takeBackgroundKernel), so none mixes the two layouts.
+    // cached while a worker compiles it. The kernel replaces them before the next pass
+    // (takeBackgroundKernel), which continues the accumulation: both trace the same paths.
     struct KernelJob {
         std::shared_ptr<const gpu::MdlShaderCode> code;
         bool lightAovs = false;           // the light AOV variant too
@@ -651,13 +651,13 @@ struct VulkanDevice::Impl {
     // The material set's KernelSetMarker (empty: none), set by prepareMaterials.
     std::filesystem::path kernelSetMarker;
     // Writes it once the set's compute kernel is ready.
-    void noteKernelBuilt()
+    static void noteKernelBuilt(std::filesystem::path const& marker)
     {
-        if (kernelSetMarker.empty()) return;
+        if (marker.empty()) return;
         std::error_code ignored;
-        if (!std::filesystem::exists(kernelSetMarker, ignored)) {
-            std::filesystem::create_directories(kernelSetMarker.parent_path(), ignored);
-            std::ofstream(kernelSetMarker) << "compute kernel built\n";
+        if (!std::filesystem::exists(marker, ignored)) {
+            std::filesystem::create_directories(marker.parent_path(), ignored);
+            std::ofstream(marker) << "compute kernel built\n";
         }
     }
     bool prepareLightAovs(std::string* error);

@@ -401,8 +401,8 @@ public:
     // inside its render call. A caller that must stay responsive (a viewport)
     // waits here first, where it can stop. Any thread; optional.
     virtual bool LightAovsPending() const { return false; }
-    // Whether other shaders may stand in for a kernel that compiles in the background, until an
-    // accumulation begins. The last bits then depend on timing: off by default.
+    // Whether other shaders may stand in for a kernel that compiles in the background, until
+    // it is ready. The last bits then depend on timing: off by default.
     // False when the scene must be prepared again. Any thread.
     virtual bool AllowInterimLayout(bool allow) { (void)allow; return true; }
     // Before the device is destroyed (a front end's teardown): ends running

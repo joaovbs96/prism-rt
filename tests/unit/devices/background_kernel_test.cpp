@@ -14,6 +14,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -62,6 +63,13 @@ prism::MaterialDesc Material(int kind)
         "<input name=\"base_color\" type=\"color3\" value=\"0.2, 0.3, 0.8\" />"
         "<input name=\"roughness\" type=\"float\" value=\"0.6\" />"
         "<input name=\"metallic\" type=\"float\" value=\"0\" /></gltf_pbr>",
+        "<open_pbr_surface name=\"S\" type=\"surfaceshader\">"
+        "<input name=\"transmission_weight\" type=\"float\" value=\"1\" />"
+        "<input name=\"specular_roughness\" type=\"float\" value=\"0.3\" /></open_pbr_surface>",
+        "<open_pbr_surface name=\"S\" type=\"surfaceshader\">"
+        "<input name=\"base_color\" type=\"color3\" value=\"0.7, 0.6, 0.2\" />"
+        "<input name=\"base_metalness\" type=\"float\" value=\"0.5\" />"
+        "<input name=\"coat_weight\" type=\"float\" value=\"1\" /></open_pbr_surface>",
     };
     prism::MaterialDesc desc;
     desc.kind = prism::MaterialDesc::Kind::MaterialXString;
@@ -230,6 +238,52 @@ void TestSwap(prism::Renderer const& renderer)
     check(std::any_of(albedo.begin(), albedo.end(), [](float v) { return v > 0.0f; }), "the albedo is black");
 }
 
+// The kernel takes over in the middle of an accumulation, which continues.
+void TestSwapWhileAccumulating(prism::Renderer const& renderer, int kind, bool light)
+{
+    const std::string what = std::format("swap while accumulating (material {}, light {})", kind, light);
+    constexpr uint64_t kSamples = 4096;
+    TestScene t = Build(renderer, kind, light);
+    prism::SessionOptions options = Options(t);
+    options.settings.samples = int(kSamples);
+    std::vector<float> image;
+    uint64_t swapped = 0;
+    {
+        prism::Session session = renderer.createSession(t.scene, options);
+        session.start();
+        // A few passes at a time until the kernel is there, so that samples are left for it.
+        for (const auto start = Clock::now(); swapped == 0 && Clock::now() - start < std::chrono::seconds(400);) {
+            const uint64_t before = session.status().samples;
+            while (session.status().samples == before && session.status().state != prism::SessionState::Converged)
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            session.pause();
+            session.wait();
+            const prism::SessionStatus status = session.status();
+            if (before == 0) check(status.materialPlan.layout == "callables", what + ": it began with the kernel");
+            if (status.materialPlan.layout == "kernel") swapped = status.samples;
+            else std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            session.resume();
+        }
+        image = Finish(session, what);
+        check(session.status().samples == kSamples, what + ": the sample count differs");
+    }
+    check(swapped > 1 && swapped < kSamples, what + ": the kernel did not take over in between");
+    options.progressive.gpuPreparationPreview = false;
+    prism::Session session = renderer.createSession(t.scene, options);
+    session.start();
+    const std::vector<float> reference = Finish(session, what + ", reference");
+    check(Layout(session) == "kernel", what + ": the reference used " + Layout(session));
+    size_t differing = 0;
+    float largest = 0.0f;
+    for (size_t i = 0; i < std::min(image.size(), reference.size()); ++i) {
+        differing += image[i] != reference[i];
+        largest = std::max(largest, std::abs(image[i] - reference[i]));
+    }
+    std::cout << what << ": by sample " << swapped << " of " << kSamples << ", " << differing << " of " << image.size()
+              << " values differ, largest " << largest << ", RMSE " << Difference(image, reference) << std::endl;
+    check(Same(image, reference), what + ": the image differs from the kernel's");
+}
+
 void TestEditsAndBatch(prism::Renderer const& renderer)
 {
     TestScene t = Build(renderer, 1, false);
@@ -331,12 +385,14 @@ int main(int argc, char** argv)
         if (mode == "cold") {
             TestCold(renderer);
         } else if (mode == "raygen") {
-            for (bool light : {false, true}) {
-                TestScene t = Build(renderer, 0, light);
+            for (auto const& [kind, light] : {std::pair(0, false), {0, true}, {3, false}, {4, true}}) {
+                TestScene t = Build(renderer, kind, light);
                 renderer.createSession(t.scene, Options(t)).render();
             }
         } else {
             TestSwap(renderer);
+            TestSwapWhileAccumulating(renderer, 3, false);
+            TestSwapWhileAccumulating(renderer, 4, true);
             TestEditsAndBatch(renderer);
             TestTeardown(renderer);
         }
