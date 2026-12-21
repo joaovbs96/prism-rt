@@ -18,8 +18,10 @@ namespace prism::device::metal {
 namespace {
 
 // The declared size of the image array (SPIR-V's is unsized), large enough for
-// any scene; only the entries the host writes are read.
-constexpr uint32_t kImageArrayBound = 1u << 20;
+// any scene and within Metal's limit of textures a stage can access from an
+// argument buffer (Metal Feature Set Tables, tier 2); only the entries the
+// host writes are read.
+constexpr uint32_t kImageArrayBound = 1000000;
 
 spirv_cross::MSLResourceBinding Binding(spirv_cross::SPIRType::BaseType type, uint32_t binding, uint32_t count)
 {
@@ -67,6 +69,8 @@ void ReloadBufferPointers(std::string* msl)
 } // namespace
 
 uint32_t SpirvImageBase() { return kSlotImageBase + kSamplerCount; }
+
+uint32_t SpirvImageArrayBound() { return kImageArrayBound; }
 
 #ifndef PRISM_SPIRV_CROSS_BUILD_ID
 #define PRISM_SPIRV_CROSS_BUILD_ID "unknown"
@@ -137,9 +141,9 @@ std::string SpirvToMslSignature()
     // does not change with every SPIRV-Cross release, so the linked libraries'
     // digest (PRISM_SPIRV_CROSS_BUILD_ID, from CMake) names the build.
     return std::format("spirv-cross {}.{} {} msl 3.1 argument-buffers tier2 padded constant-frame reload 1 "
-                       "material-functions 1 contract-{} 1 inline-precise 1",
+                       "material-functions 1 contract-{} 1 inline-precise 1 images {}",
                        SPVC_C_API_VERSION_MAJOR, SPVC_C_API_VERSION_MINOR, PRISM_SPIRV_CROSS_BUILD_ID,
-                       KeepContraction() ? "on" : "off");
+                       KeepContraction() ? "on" : "off", kImageArrayBound);
 }
 
 bool SpirvToMsl(std::vector<uint32_t> const& spirv, std::string* msl, std::string* error)

@@ -718,6 +718,7 @@ struct MetalDevice::Impl {
     std::vector<id<MTLSamplerState>> samplers;
     // The SPIRV-Cross path's argument buffer (SpirvCrossPath()), in place of the heaps.
     id<MTLBuffer> argumentBuffer = nil;
+    size_t argumentEntries = 0; // the entries the last preparation wrote
     NSMutableArray<id<MTLResource>>* readResources = nil;
     double lastBuildSeconds = 0.0;
 
@@ -1741,17 +1742,22 @@ void MetalDevice::Impl::writeHeap()
         IRDescriptorTableSetTexture(&heap[kSlotImageBase + i], images[i], 0.0f, 0);
 #endif
     if (SpirvCrossPath()) {
-        // One 8-byte entry per binding (metal_spirv_cross.h).
-        const size_t count = metal::SpirvImageBase() + std::max<size_t>(1, images.size());
-        if (!argumentBuffer || argumentBuffer.length < count * sizeof(uint64_t))
-            argumentBuffer = buffer(nullptr, count * sizeof(uint64_t));
+        // One 8-byte entry per binding (metal_spirv_cross.h), allocated for the
+        // whole declared image array once; only the entries written are read.
+        // Images past the declared array are past the kernel's reach as well.
+        const size_t written = std::min<size_t>(images.size(), metal::SpirvImageArrayBound());
+        const size_t count = metal::SpirvImageBase() + std::max<size_t>(1, written);
+        if (!argumentBuffer)
+            argumentBuffer = buffer(nullptr, (size_t(metal::SpirvImageBase()) + metal::SpirvImageArrayBound()) *
+                                                 sizeof(uint64_t));
         auto* table = static_cast<uint64_t*>(argumentBuffer.contents);
-        std::memset(table, 0, count * sizeof(uint64_t));
+        std::memset(table, 0, std::max(count, argumentEntries) * sizeof(uint64_t));
+        argumentEntries = count;
         for (int slot = 0; slot < kSlotCount; ++slot)
             if (slot != kSlotAccel && buffers[slot]) table[slot] = buffers[slot].gpuAddress;
         if (instanceStructure) table[kSlotAccel] = ResourceId(instanceStructure.gpuResourceID);
         for (size_t i = 0; i < samplers.size(); ++i) table[kSlotImageBase + i] = ResourceId(samplers[i].gpuResourceID);
-        for (size_t i = 0; i < images.size(); ++i)
+        for (size_t i = 0; i < written; ++i)
             table[metal::SpirvImageBase() + i] = ResourceId(images[i].gpuResourceID);
     }
 

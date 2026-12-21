@@ -1743,6 +1743,10 @@ if(PRISM_ENABLE_METAL)
         endif()
     endif()
     if(PRISM_METAL_SPIRV_CROSS)
+        # Metal's API validation checks the argument buffer against the length
+        # the kernel declares, its whole image array included.
+        prism_add_metal_shader_path_test(spirv_cross_validation "Rendered 16x16"
+            PRISM_METAL_SHADER_PATH=spirv-cross MTL_DEBUG_LAYER=1)
         # The SPIRV-Cross path's math mode through the compile options of
         # systems before macOS 15 (fastMathEnabled; mathMode is macOS 15's),
         # forced with PRISM_METAL_LEGACY_MATH_OPTIONS. Its safe setting
