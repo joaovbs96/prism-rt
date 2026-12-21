@@ -6,9 +6,10 @@
     upAxis = "Y"
 )
 
-# The density box of volume_oracle_box.usda inside a smooth glass box (IOR
-# 1.5, no medium) of the same size. volume_oracle_medium_glass.usda is the
-# same glass holding the homogeneous medium.
+# A box of density inside a smooth glass box (IOR 1.5, no medium) of the same
+# size. Its ramps end on the glass: density outside it would scatter the
+# lights unlike the medium. volume_oracle_medium_glass.usda is the same glass
+# holding the homogeneous medium.
 def Xform "World"
 {
     def Mesh "Box" (
@@ -50,7 +51,7 @@ def Xform "World"
 
         def OpenVDBAsset "density"
         {
-            asset filePath = @./volume_oracle_box.vdb@
+            asset filePath = @./volume_oracle_box_inside.vdb@
             token fieldName = "density"
         }
     }

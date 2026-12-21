@@ -4156,10 +4156,13 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     # homogeneous medium behind an index-matched boundary; the box inside an
     # index-matched absorbing medium against one medium with both
     # coefficients; the box inside smooth glass against the glass holding
-    # the medium. The scenes sit beside volume_oracle_box.vdb.
+    # the medium. The scenes sit beside the .vdb files.
     add_test(NAME prism_volume_box_fixture
         COMMAND prism_make_volume_fixture "${_prism_volume_fixture}/volume_oracle_box.vdb" --box)
-    set_tests_properties(prism_volume_box_fixture PROPERTIES FIXTURES_SETUP prism_volume_fixture
+    add_test(NAME prism_volume_box_inside_fixture
+        COMMAND prism_make_volume_fixture "${_prism_volume_fixture}/volume_oracle_box_inside.vdb" --box-inside)
+    set_tests_properties(prism_volume_box_fixture prism_volume_box_inside_fixture PROPERTIES
+        FIXTURES_SETUP prism_volume_fixture
         ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${PRISM_OPENVDB_RUNTIME};PATH=path_list_prepend:${PRISM_TBB_REDIST}")
     configure_file(tests/hydra/fixtures/volume_oracle_lights.usda "${_prism_volume_fixture}/volume_oracle_lights.usda"
         COPYONLY)
@@ -4171,7 +4174,9 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     set(_prism_volume_oracle_dir "${CMAKE_BINARY_DIR}/volume_oracle")
     # <case>:<volume scene>:<reference scene>:<samples>:<noise floor fraction>:<mean tolerance>. The
     # floor is the reference's own noise; inside the absorbing medium the volume has no next-event
-    # estimation (phase sampling finds the light) and is that much noisier than its reference.
+    # estimation (phase sampling finds the light) and is that much noisier than its reference. Behind
+    # glass a rare path of a very large weight can outweigh the mean tolerance, so contributions are
+    # clamped alike in all three renders, far above the lamp's radiance (20).
     foreach(_case "box:box:medium:256:1.5:0.01" "in_medium:in_medium:medium_mixed:2048:12:0.01"
                   "in_glass:in_glass:medium_glass:2048:1.5:0.01")
         string(REPLACE ":" ";" _parts "${_case}")
@@ -4182,6 +4187,10 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
         list(GET _parts 4 _fraction)
         list(GET _parts 5 _mean)
         set(_renders "reference_1:${_reference}:cpu:1" "reference_2:${_reference}:cpu:2")
+        set(_clamps "")
+        if(_name STREQUAL "in_glass")
+            set(_clamps --max-direct-radiance 500 --max-indirect-radiance 500)
+        endif()
         foreach(_device IN LISTS _prism_volume_oracle_devices)
             list(APPEND _renders "volume_${_device}:${_volume}:${_device}:1")
         endforeach()
@@ -4194,7 +4203,8 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
             add_test(NAME prism_volume_oracle_${_name}_${_label}
                 COMMAND PrismRT --scene "${_prism_volume_fixture}/volume_oracle_${_scene}.usda" --camera /World/Camera
                     --width 64 --height 64 --spp ${_spp} --seed ${_seed} ${_prism_fixed_sampling} --caustic-pass off
-                    --mnee off --device ${_device} --output "${_prism_volume_oracle_dir}/${_name}_${_label}.exr")
+                    --mnee off ${_clamps} --device ${_device}
+                    --output "${_prism_volume_oracle_dir}/${_name}_${_label}.exr")
             set_tests_properties(prism_volume_oracle_${_name}_${_label} PROPERTIES
                 ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_device}"
                 FIXTURES_REQUIRED prism_volume_fixture FIXTURES_SETUP prism_volume_oracle_${_name}_${_label}

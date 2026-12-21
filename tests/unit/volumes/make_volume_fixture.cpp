@@ -2,8 +2,10 @@
 // blob with a denser core, voxel size 0.1) and "temperature" (a field the
 // renderer ignores); with --box, "density" alone: 128 voxels per axis of
 // density 1.5, 1/64 apart and centred on the origin, so that the trilinear
-// ramps at its faces centre on the box [-1, 1]^3.
-//   make_volume_fixture <output.vdb> [--box]
+// ramps at its faces centre on the box [-1, 1]^3; with --box-inside, 255
+// voxels per axis, 1/128 apart, whose ramps end on that box, so that no
+// density lies outside it, and as much density along each axis.
+//   make_volume_fixture <output.vdb> [--box|--box-inside]
 
 #include <openvdb/openvdb.h>
 
@@ -13,20 +15,24 @@
 
 int main(int argc, char** argv)
 {
-    const bool box = argc == 3 && std::string(argv[2]) == "--box";
+    const bool inside = argc == 3 && std::string(argv[2]) == "--box-inside";
+    const bool box = inside || (argc == 3 && std::string(argv[2]) == "--box");
     if (argc != 2 && !box) {
-        std::cerr << "usage: make_volume_fixture <output.vdb> [--box]\n";
+        std::cerr << "usage: make_volume_fixture <output.vdb> [--box|--box-inside]\n";
         return 2;
     }
     openvdb::initialize();
     if (box) {
+        const int voxels = inside ? 255 : 128;
+        const double spacing = inside ? 1.0 / 128.0 : 1.0 / 64.0;
         auto density = openvdb::FloatGrid::create(0.0f);
         density->setName("density");
         density->setGridClass(openvdb::GRID_FOG_VOLUME);
-        auto transform = openvdb::math::Transform::createLinearTransform(1.0 / 64.0);
-        transform->postTranslate(openvdb::Vec3d(-63.5 / 64.0));
+        auto transform = openvdb::math::Transform::createLinearTransform(spacing);
+        transform->postTranslate(openvdb::Vec3d(-0.5 * (voxels - 1) * spacing));
         density->setTransform(transform);
-        density->fill(openvdb::CoordBBox(openvdb::Coord(0), openvdb::Coord(127)), 1.5f, true);
+        density->fill(openvdb::CoordBBox(openvdb::Coord(0), openvdb::Coord(voxels - 1)),
+                      float(1.5 * 2.0 / (voxels * spacing)), true);
         try {
             openvdb::io::File file(argv[1]);
             file.write(openvdb::GridCPtrVec{density});
