@@ -1002,6 +1002,7 @@ void VulkanDevice::Impl::releaseScene()
     if (descriptorSet) vkFreeDescriptorSets(device, descriptorPool, 1, &descriptorSet);
     descriptorSet = VK_NULL_HANDLE;
     data.reset();
+    boundState = 0;
     if (gpu::GpuVerbose())
         std::cerr << std::format("PrismRT Vulkan: released the GPU scene ({} triangles, {:.0f} MiB of buffers, "
                                  "{} images ({:.0f} MiB), {} acceleration structures); {} device memory allocations "
@@ -1030,7 +1031,7 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     std::string reason;
     bool prepared = false;
     try {
-        prepared = prepareScene(scene, &reason);
+        prepared = moveInstances(scene) || prepareScene(scene, &reason);
     } catch (std::bad_alloc const&) {
         reason = "out of host memory while preparing the scene for the GPU";
     } catch (std::exception const& e) {
@@ -1086,6 +1087,7 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     beginPhase("vulkan.prepare.gpu_scene");
     dirty = false;
     boundScene = &scene;
+    boundState = 0;
     // The buffers kept from the last preparation: only after it succeeded
     // (a failed one may have replaced some of them).
     const bool mirrored = buffersMirrored;
@@ -1336,6 +1338,108 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
                                  std::chrono::duration<double>(imaged - uploaded).count(), SecondsSince(imaged),
                                  d.prototypes.size(), d.instances.size(),
                                  sameGeometry ? "; geometry kept" : "");
+    boundState = scene.state;
+    return true;
+}
+
+bool VulkanDevice::Impl::moveInstances(SceneManager& scene)
+{
+    // The geometry, materials, images and bottom levels stay: the moved
+    // instances' records and the top level change.
+    auto const moves = scene.moves;
+    if (!moves || !boundState || moves->from != boundState || !data || !pipeline || !descriptorSet ||
+        !geometryCurrent || motion.bound || !buffersMirrored || !topLevelMirrored)
+        return false;
+    auto const start = Clock::now();
+    const std::optional<gpu::GpuMoves> moved = gpu::MoveGpuInstances(scene, *data, moves->placements);
+    if (!moved) return false;
+    std::vector<uint32_t> const& records = moved->records;
+    dirty = false;
+    boundScene = &scene;
+    boundState = 0;
+    pauseStreaming();
+    {
+        std::lock_guard lock(queueMutex);
+        vkDeviceWaitIdle(device);
+    }
+    GpuSceneData const& d = *data;
+    const gpu::InstanceSplit before = instanceSplit;
+    planInstanceSplit(d, false);
+    std::vector<uint8_t>& kept = uploadedBytes[kSlotInstances];
+    bool ok = true;
+    std::string error;
+    // The same parts, and the same extra entries for every record: only the
+    // moved records' entries change.
+    if (instanceSplit.parts == before.parts && instanceSplit.extraFirst == before.extraFirst &&
+        instanceSplit.extraCount == before.extraCount) {
+        // The moved records' entries (a split record's other parts follow its
+        // extra entries), and the host's copy of the slot.
+        std::vector<std::pair<int, VkBufferCopy>> copies;
+        std::vector<uint8_t> staged;
+        for (uint32_t record : records) {
+            const uint32_t count = 1u + instanceSplit.extraCount[record];
+            for (uint32_t k = 0; k < count; ++k) {
+                const uint32_t index = k == 0 ? record : instanceSplit.extraFirst[record] + k - 1u;
+                const GpuInstance traced = gpu::TracedRecord(d.instances[record], instanceSplit.entries[index]);
+                const size_t offset = size_t(index) * sizeof(GpuInstance);
+                writeEntries(kSlotInstances, offset, &traced, sizeof(traced), copies, staged);
+                if (offset + sizeof(traced) <= kept.size()) std::memcpy(kept.data() + offset, &traced, sizeof(traced));
+            }
+        }
+        if (!copies.empty()) {
+            Buffer staging;
+            ok = createBuffer(staged.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &staging);
+            if (ok) {
+                std::memcpy(staging.mapped, staged.data(), staged.size());
+                VkCommandBuffer commands = beginCommands();
+                for (auto const& [slot, region] : copies)
+                    vkCmdCopyBuffer(commands, staging.buffer, buffers[slot].buffer, 1, &region);
+                VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+                                     1, &barrier, 0, nullptr, 0, nullptr);
+                ok = submit(commands, &error);
+                if (ok || !hung.load()) destroyBuffer(staging);
+            }
+        }
+    } else {
+        // Another split (a mirrored instance culled in hardware): the whole slot.
+        const std::vector<GpuInstance> traced = gpu::TracedInstances(d.instances, instanceSplit);
+        const size_t bytes = traced.size() * sizeof(GpuInstance);
+        ok = upload(kSlotInstances, traced.data(), bytes) && flushUploads(&error);
+        kept.assign(reinterpret_cast<const uint8_t*>(traced.data()), reinterpret_cast<const uint8_t*>(traced.data()) + bytes);
+    }
+    if (ok && moved->lights) {
+        // Light records and alias table weighed with the new bounds.
+        for (int slot : {kSlotLights, kSlotLightAlias}) {
+            const void* bytes = slot == kSlotLights ? static_cast<const void*>(d.lights.data()) : d.lightAlias.data();
+            const size_t size = slot == kSlotLights ? d.lights.size() * sizeof(LightRecord)
+                                                    : d.lightAlias.size() * sizeof(float4);
+            ok = ok && upload(slot, bytes, size);
+            uploadedBytes[slot].assign(static_cast<const uint8_t*>(bytes), static_cast<const uint8_t*>(bytes) + size);
+        }
+        ok = ok && flushUploads(&error);
+    }
+    ok = ok && buildAccelerationStructures(true, &error) && writeDescriptors(&error);
+    {
+        std::lock_guard lock(streaming.mutex);
+        streaming.active = !streaming.sources.empty();
+    }
+    if (streaming.active) resumeStreaming();
+    if (!ok) {
+        // prepareScene converts the scene again, its geometry included.
+        geometryCurrent = false;
+        buffersMirrored = false;
+        topLevelMirrored = false;
+        if (gpu::GpuVerbose()) std::cerr << "PrismRT Vulkan: moving instances failed (" << error << ")\n";
+        return false;
+    }
+    ++totalInstanceMoves;
+    boundState = scene.state;
+    if (gpu::GpuVerbose())
+        std::cerr << std::format("PrismRT Vulkan: moved {} instances in {:.3f} s (top level rebuilt{})\n",
+                                 records.size(), SecondsSince(start), moved->lights ? ", lights weighed again" : "");
     return true;
 }
 
@@ -1633,6 +1737,7 @@ AccelerationStats VulkanDevice::Acceleration() const
     stats.topLevelBuilt = m_impl->totalTopLevelBuilt.load();
     stats.topLevelKept = m_impl->totalTopLevelKept.load();
     stats.scenePreparations = m_impl->totalScenePreparations.load();
+    stats.instanceMoves = m_impl->totalInstanceMoves.load();
     stats.geometryUploads = m_impl->totalGeometryUploads.load();
     stats.bufferUploads = m_impl->totalBufferUploads.load();
     stats.lightingUploads = m_impl->totalLightingUploads.load();
@@ -1674,6 +1779,7 @@ bool VulkanDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::
     if (!m_impl->hung.load()) m_impl->releaseMotion();  // a hung submission may still use them
     m_impl->geometryCurrent = false;
     m_impl->boundScene = nullptr;
+    m_impl->boundState = 0;
     m_impl->failedScene = &scene;
     m_impl->failedError =
         error && !error->empty() ? *error : std::string("the scene could not be placed at its shutter time");

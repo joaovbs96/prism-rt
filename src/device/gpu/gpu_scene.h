@@ -177,6 +177,9 @@ struct GpuSceneData {
     std::array<float, 3> luminanceWeights{0.2126f, 0.7152f, 0.0722f};
     // The scale of media (SceneManager::metersPerUnit; GpuFrame::color.w).
     float metersPerUnit = 1.0f;
+    // Host only: the scene radius the light table weighs lights with
+    // (LightSceneRadius).
+    float lightSceneRadius = 1.0f;
     // The record of each scene material in `materials` (host only: a
     // blurring render's light table, GpuMotion).
     std::unordered_map<Material const*, uint32_t> materialIndices;
@@ -195,6 +198,16 @@ struct GpuSceneData {
 // either way.
 PRISM_INTERNAL_API GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass = false,
                                               GpuSceneData* previous = nullptr);
+
+// Updates `data` to what BuildGpuScene would make after only `placements` moved
+// (SceneManager::moves). Returns nothing, with `data` unchanged, for emitters,
+// flattened geometry, motion, MNEE and the caustic pass.
+struct GpuMoves {
+    std::vector<uint32_t> records;
+    bool lights = false;
+};
+PRISM_INTERNAL_API std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data,
+                                                            std::vector<int> const& placements);
 
 // The buffers a light table's GPU form fills (ApplyLightTable).
 struct GpuLights {

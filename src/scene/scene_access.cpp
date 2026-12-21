@@ -86,6 +86,9 @@ void SceneAccess::setRenderSettings(Scene& scene, SceneRenderSettings const& set
     ++scene.m_impl->renderSettingsGeneration;
     if (auto& revision = scene.m_impl->committed) {
         SceneManager& manager = *revision->manager;
+        // Other settings: devices convert the scene again.
+        manager.state = Scene::Impl::NewState();
+        manager.moves.reset();
         manager.max_depth = settings.maxDepth;
         manager.rr_min_depth = settings.rouletteDepth;
         manager.environmentSampling = settings.environmentSampling;

@@ -173,7 +173,9 @@ struct GeometryDeleter {
 // The scene keeps the published revision and the one before it (the spare
 // bank): when nothing renders the spare any more and its placements are the
 // same instances, a commit updates it in place (transforms, visibility,
-// materials, primvars) instead of building a new revision.
+// materials, primvars) instead of building a new revision. Without such a
+// spare (the first edit, or a spare still held), a copy of the published
+// revision that shares its Embree geometry is updated in place.
 
 // A mesh's conversion for one set of inputs (ShapeKey).
 struct ShapeStorage {
@@ -467,6 +469,9 @@ struct Scene::Impl {
     std::shared_ptr<LightStorage> buildLights(color::ColorManagement const& color);
     void attach(Revision& revision, unsigned id, RTCDevice device);
     void detach(Revision& revision, unsigned id);
+    std::shared_ptr<Revision> copyRevision(Revision const& from, RTCDevice& device, BvhQuality quality);
+    // A new SceneManager::state (commits, render settings).
+    static uint64_t NewState();
 };
 
 } // namespace prism

@@ -321,9 +321,9 @@ struct CommitResult {
     size_t materialsCompiled = 0;
     // Mesh conversions done, and the ones taken over from earlier revisions.
     size_t meshesConverted = 0, meshesReused = 0;
-    // Placements attached to the acceleration structure, and placements of a
-    // reused revision updated in place (transform, visibility, materials,
-    // primvars).
+    // Placements attached to the acceleration structure, and placements
+    // updated in place (transform, visibility, materials, primvars) in a
+    // reused revision or a copy of the committed one.
     size_t placementsAttached = 0, placementsUpdated = 0;
     // Lighting edits alone: the revision shares the previous one's
     // acceleration structure.
