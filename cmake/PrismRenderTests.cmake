@@ -489,11 +489,16 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             prism_parity_curves_hair_albedo_${_frontend}_tinted prism_parity_curves_hair_albedo_${_frontend}_tinted_color
             PROPERTIES FIXTURES_REQUIRED prism_parity_curves_hair_albedo)
     endforeach()
+    # Hair BSDFs with a cutout: constant (0.5) and varying along the fibres.
+    prism_add_parity_fixture(NAME curves_hair_cutout SCENE tests/hydra/fixtures/curves_hair_cutout.usda
+        WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.03)
     # The hair BSDF on Vulkan (the CLI) against the CPU (the delegate), with
     # the furnace and albedo expectations on the Vulkan images.
     if(PRISM_ENABLE_VULKAN)
         prism_add_parity_fixture(NAME curves_hair_vulkan SCENE tests/hydra/fixtures/curves_hair.usda
             WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
+        prism_add_parity_fixture(NAME curves_hair_cutout_vulkan SCENE tests/hydra/fixtures/curves_hair_cutout.usda
+            WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
         prism_add_parity_fixture(NAME curves_hair_furnace_vulkan SCENE tests/hydra/fixtures/curves_hair_furnace.usda
             WIDTH 64 HEIGHT 64 SPP 32 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
         add_test(NAME prism_parity_curves_hair_furnace_vulkan_white
