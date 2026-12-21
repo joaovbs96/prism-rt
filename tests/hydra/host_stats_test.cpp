@@ -229,6 +229,56 @@ void VersionChecks(Fixture &fixture)
             "prismVersionNumber is not major * 10000 + minor * 100 + patch");
 }
 
+// Restart() prepares a scene again whose preparation failed, and does nothing
+// to a scene that is fine.
+void RestartRetryChecks(Fixture &fixture)
+{
+    // Nothing failed: Restart prepares nothing again.
+    PrepareSettled(fixture);
+    const int64_t generation = Stat(fixture.bridge->GetStats(), "preparationGeneration");
+    fixture.bridge->RestartAccumulation();
+    PrepareSettled(fixture);
+    Require(Stat(fixture.bridge->GetStats(), "preparationGeneration") == generation,
+            "Restart prepared the scene again with no failure pending");
+
+    // Two forced failures (the attempt and its automatic retry), then
+    // success: the scene stays failed until the host's Restart.
+    SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE_COUNT", "2");
+    fixture.scene->AddPrims({{SdfPath("/RetryA"), HdPrimTypeTokens->mesh, Plane(3.0f)}});
+    fixture.bridge->MarkSceneDirty();
+    PrepareSettled(fixture);
+    Require(!StringStat(fixture.bridge->GetStats(), "snapshotError").empty(), "the forced failures are not reported");
+    fixture.bridge->RestartAccumulation();
+    Require(StringStat(fixture.bridge->GetStats(), "snapshotError").empty(),
+            "snapshotError stays after Restart while the retry runs");
+    RenderAt(fixture);
+    auto stats = fixture.bridge->GetStats();
+    Require(StringStat(stats, "snapshotError").empty(),
+            ("Restart did not recover the scene: " + StringStat(stats, "snapshotError")).c_str());
+    Require(Current(fixture), "the retried scene's render is not current");
+    SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE_COUNT", nullptr);
+
+    // A failure that persists: Restart retries, fails again and reports it.
+    SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", "1");
+    fixture.scene->AddPrims({{SdfPath("/RetryB"), HdPrimTypeTokens->mesh, Plane(-3.0f)}});
+    fixture.bridge->MarkSceneDirty();
+    PrepareSettled(fixture);
+    Require(!StringStat(fixture.bridge->GetStats(), "snapshotError").empty(), "the persistent failure is not reported");
+    fixture.bridge->RestartAccumulation();
+    PrepareSettled(fixture);
+    Require(!StringStat(fixture.bridge->GetStats(), "snapshotError").empty(),
+            "the persistent failure disappeared after Restart");
+    fixture.thread.StartRender();
+    Wait([&] { return fixture.bridge->IsConverged(); }, "a scene that cannot be prepared keeps a host waiting");
+    fixture.thread.StopRender();
+    // The cause goes; the next Restart recovers.
+    SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", nullptr);
+    fixture.bridge->RestartAccumulation();
+    RenderAt(fixture);
+    Require(StringStat(fixture.bridge->GetStats(), "snapshotError").empty(), "Restart did not recover after the cause went");
+    Require(Current(fixture), "the recovered scene's render is not current");
+}
+
 // passScratchBytes: 0 while keepPassScratch is off, the held storage (at
 // least 20 bytes per pixel) while it is on.
 void PassScratchChecks(Fixture &fixture)
@@ -341,10 +391,12 @@ int RunHostStatsTests()
         ConversionErrorChecks(fixture);
         CurrentFrameChecks(fixture);
         PreviewChecks(fixture);
+        RestartRetryChecks(fixture);
         PassScratchChecks(fixture);
     } catch (std::exception const &error) {
         SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
         SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", nullptr);
+        SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE_COUNT", nullptr);
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;
     }

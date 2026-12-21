@@ -338,6 +338,15 @@ void SceneBridge::RestartAccumulation()
     // The host's Restart ends its Stop.
     _impl->hostStopped = false;
     _impl->lastHostActivity = std::chrono::steady_clock::now();
+    // A scene that could not be prepared is prepared again: the host's
+    // Restart is an explicit request to retry. This holds the mutex of the
+    // worker's failure path, so it cannot race the worker's own retry.
+    if (_impl->failedGeneration == _impl->requestedGeneration && !_impl->generationFailure.empty()) {
+        _impl->generationFailure.clear();
+        _impl->failedBuildAttempts = 0;
+        _impl->sceneDirty = true;
+        _impl->lastRebuildReason = "host restart after a failed preparation";
+    }
     _impl->workerWake.notify_all();
     SessionAccess::restartAccumulation(_impl->session);
     // A restart starts over as for a new view: a preview, then the

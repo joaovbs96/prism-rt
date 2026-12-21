@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <mutex>
 #include <new>
 #include <stdexcept>
 
@@ -107,6 +108,27 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
         outlook.textures |= engineDomeTextured;
     }
     return outlook;
+}
+
+// Test hook: PRISM_TEST_SNAPSHOT_FAILURE_COUNT=N fails the next N scene
+// conversions and then lets them succeed. A new value of the variable (or
+// unsetting it) re-arms the count.
+bool _TestFailureCountDue()
+{
+    static std::mutex mutex;
+    static std::string armed;
+    static int remaining = 0;
+    const char *value = std::getenv("PRISM_TEST_SNAPSHOT_FAILURE_COUNT");
+    std::lock_guard lock(mutex);
+    if (!value || !*value) {
+        armed.clear();
+        return false;
+    }
+    if (armed != value) {
+        armed = value;
+        remaining = std::atoi(value);
+    }
+    return remaining-- > 0;
 }
 
 } // namespace bridge
@@ -917,8 +939,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                     profile.detail("generation=" + std::to_string(generation) +
                                    (bank ? " bank" : " full"));
                     try {
-                        // Test hook: PRISM_TEST_SNAPSHOT_FAILURE set fails
-                        // every scene conversion.
+                        // Test hooks: PRISM_TEST_SNAPSHOT_FAILURE set fails
+                        // every scene conversion; see _TestFailureCountDue.
+                        if (bridge::_TestFailureCountDue())
+                            throw std::runtime_error("PRISM_TEST_SNAPSHOT_FAILURE_COUNT: forced scene conversion failure");
                         if (const char *failure = std::getenv("PRISM_TEST_SNAPSHOT_FAILURE");
                             failure && *failure)
                             throw std::runtime_error("PRISM_TEST_SNAPSHOT_FAILURE: forced scene conversion failure");

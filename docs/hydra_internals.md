@@ -32,7 +32,7 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 
 ### Stop, pause and delete
 
-- `Stop` waits for the render thread and stays stopped until `Restart`, which starts a new accumulation. `Pause` and `Resume` keep the accumulation.
+- `Stop` waits for the render thread and stays stopped until `Restart`, which starts a new accumulation. `Pause` and `Resume` keep the accumulation. `Restart` also prepares a scene again whose preparation failed (`snapshotError` set): the delegate retries a failed preparation once by itself, and after that waits for a scene change, so a host that wants to try again, for example after it freed memory, calls `Restart`. `snapshotError` is empty while the retry runs, and `prismPhase` shows the preparation. The retry can fail the same way, also after an out-of-memory failure, and then `snapshotError` returns. `Restart` with no failure pending prepares nothing again.
 - `IsPaused` and `IsStopped` follow the render thread: `IsPaused` is true while a pause is requested, `IsStopped` while the thread is not rendering.
 - You can delete the delegate at any time, also while it prepares. Work that cannot be interrupted finishes on its own threads and is discarded.
 - Several delegates can run in one process, each with its own colour working space.
@@ -196,7 +196,7 @@ It turns false when the host edits the scene or sets another camera, and true ag
 A converged render does not always hold an image of the current scene. Before a host saves or uses a converged image, it should read `renderError` and `snapshotError`:
 
 - `renderError` set: the render failed. The delegate also warns `PrismRT: the render failed: <reason>`. Every bound AOV holds its empty value, the value a render of an empty scene gives: colour and `denoised` 0 (transparent), `depth` 1, `cameraDepth` infinity, the id AOVs -1, the others 0.
-- `snapshotError` set: the last edits could not be prepared, and the image shows the last version of the scene that could.
+- `snapshotError` set: the last edits could not be prepared, and the image shows the last version of the scene that could. The delegate does not try again until the scene changes or the host calls `Restart`.
 
 With no scene, or an output of zero size, the AOVs also hold their empty values once the render converges. The `denoised` AOV of a converged render is always the final denoise of that render; while it refines, it holds the preview, the latest denoise or the empty value, never an image of an earlier render.
 
