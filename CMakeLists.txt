@@ -361,8 +361,23 @@ if(PRISM_ENABLE_OPENVDB)
     target_compile_options(prism_openvdb INTERFACE $<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus>)
     # Enables NanoVDB's conversion from OpenVDB grids.
     target_compile_definitions(prism_openvdb INTERFACE NANOVDB_USE_OPENVDB)
-    # The runtime library is in the prefix's bin (the package config is in lib/cmake/OpenVDB).
-    get_filename_component(PRISM_OPENVDB_RUNTIME "${OpenVDB_DIR}/../../../bin" ABSOLUTE)
+    # The runtime library's directory, from the imported target (the DLL in bin on Windows, the
+    # shared library in lib or lib64 elsewhere); else the prefix's bin or library directory.
+    set(PRISM_OPENVDB_RUNTIME "")
+    foreach(_prism_openvdb_property IMPORTED_LOCATION_RELEASE IMPORTED_LOCATION_RELWITHDEBINFO
+                                    IMPORTED_LOCATION_NOCONFIG IMPORTED_LOCATION)
+        get_target_property(_prism_openvdb_location OpenVDB::openvdb ${_prism_openvdb_property})
+        if(_prism_openvdb_location AND NOT PRISM_OPENVDB_RUNTIME)
+            get_filename_component(PRISM_OPENVDB_RUNTIME "${_prism_openvdb_location}" DIRECTORY)
+        endif()
+    endforeach()
+    if(NOT PRISM_OPENVDB_RUNTIME)
+        if(WIN32)
+            get_filename_component(PRISM_OPENVDB_RUNTIME "${OpenVDB_DIR}/../../../bin" ABSOLUTE)
+        else()
+            get_filename_component(PRISM_OPENVDB_RUNTIME "${OpenVDB_DIR}/../.." ABSOLUTE)
+        endif()
+    endif()
 else()
     set(PRISM_OPENVDB_RUNTIME "")
 endif()
