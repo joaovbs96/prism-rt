@@ -29,7 +29,7 @@ Configure with `-DCMAKE_PREFIX_PATH=<prefix>`. The core library needs no other p
 | `Prism::prism_gltf` | `gltf` | `prism/gltf.h` | glTF scenes | Embree, OpenImageIO, MaterialX |
 | `Prism::prism_obj` | `obj` | `prism/obj.h` | OBJ scenes | Embree, OpenImageIO, MaterialX |
 
-- Add the prefixes of the packages to `CMAKE_PREFIX_PATH`. They must be the packages PrismRT was built with.
+- The packages must be the ones PrismRT was built with (OpenUSD and its dependencies, OpenImageIO, MaterialX, Embree, oneTBB). `Prism` records their configuration directories and sets `<Package>_DIR` to them when you set none, so no `CMAKE_PREFIX_PATH` entry is needed. A `<Package>_DIR` that names another build is an error that names both directories, and so is a recorded directory that no longer exists (set `<Package>_DIR` to the same build). The packages' own dependencies (fmt, expat, ...) are searched in the install prefixes of those packages. `-DPRISM_ALLOW_DEPENDENCY_MISMATCH=ON` skips the mismatch check only: the defaults stay, so one package can be overridden, and the build's prefixes are searched last. The result is undefined if the builds differ.
 - The `usd` component also needs the dependencies of OpenUSD (MaterialX, the image libraries, Embree, oneTBB and OpenSubdiv) and Python 3.12 with its development files.
 - An install from a source build finds its dependencies at their location on the build machine, so use it on that machine. To run a program elsewhere, use the libraries of a [package](deployment.md), or put the dependencies on the library path.
 - Use C++20. On Windows, build your program in the same configuration as PrismRT (`RelWithDebInfo` or `Release`), because the C++ runtimes must match.

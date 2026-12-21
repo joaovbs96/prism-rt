@@ -55,6 +55,71 @@ if(_result)
     message(FATAL_ERROR "building the package consumer failed: ${_result}")
 endif()
 
+# The prefixes the install records, for the check on where the packages resolve.
+file(GLOB_RECURSE _config "${_install}/*/PrismConfig.cmake")
+list(GET _config 0 _config)
+file(STRINGS "${_config}" _prefix_lines REGEX "_prism_pinned_prefixes \"")
+set(_build_prefixes "")
+foreach(_line IN LISTS _prefix_lines)
+    if(_line MATCHES "\"([^\"]+)\"")
+        list(APPEND _build_prefixes "${CMAKE_MATCH_1}")
+    endif()
+endforeach()
+if(NOT _build_prefixes)
+    message(FATAL_ERROR "the installed PrismConfig.cmake records no prefixes")
+endif()
+
+# The package holds the components' packages to the build's: with no prefix or <Package>_DIR for them it
+# defaults to the build's, and another <Package>_DIR is an error naming both.
+file(WRITE "${WORK}/pinned/CMakeLists.txt"
+"cmake_minimum_required(VERSION 3.20)
+project(PrismPinnedDependencies LANGUAGES CXX)
+find_package(Prism CONFIG REQUIRED COMPONENTS usd io gltf obj)
+include(\"${CMAKE_CURRENT_LIST_DIR}/pinned_check.cmake\")
+")
+execute_process(COMMAND "${CMAKE_COMMAND}" -S "${WORK}/pinned" -B "${WORK}/pinned/default" ${_generator}
+                        "-DCMAKE_PREFIX_PATH=${_install}" "-DPRISM_TEST_PREFIXES=${_build_prefixes}"
+                RESULT_VARIABLE _result OUTPUT_VARIABLE _output ERROR_VARIABLE _output)
+if(_result)
+    message(FATAL_ERROR "find_package(Prism COMPONENTS usd io gltf obj) with the install alone failed: ${_output}")
+endif()
+execute_process(COMMAND "${CMAKE_COMMAND}" -S "${WORK}/pinned" -B "${WORK}/pinned/other" ${_generator}
+                        "-DCMAKE_PREFIX_PATH=${_install}" "-Dpxr_DIR=${WORK}"
+                RESULT_VARIABLE _result OUTPUT_VARIABLE _output ERROR_VARIABLE _output)
+# CMake wraps the message.
+string(REGEX REPLACE "[ \n]+" " " _output "${_output}")
+if(_result EQUAL 0 OR NOT _output MATCHES "pxr is not the package PrismRT was built with")
+    message(FATAL_ERROR "another pxr_DIR was not refused as expected (${_result}): ${_output}")
+endif()
+if(NOT _output MATCHES "pxr_DIR is '[^']*'" OR NOT _output MATCHES "built with '[^']+'")
+    message(FATAL_ERROR "the mismatch message names no directories: ${_output}")
+endif()
+
+# PRISM_ALLOW_DEPENDENCY_MISMATCH=ON accepts another OpenImageIO (here a config that includes the build's)
+# and keeps the defaults of the other packages.
+foreach(_entry IN LISTS PACKAGE_DIRS)
+    if(_entry MATCHES "^OpenImageIO=(.+)$")
+        file(WRITE "${WORK}/pinned/oiio/OpenImageIOConfig.cmake"
+            "include(\"${CMAKE_MATCH_1}/OpenImageIOConfig.cmake\")\n")
+    endif()
+endforeach()
+if(EXISTS "${WORK}/pinned/oiio/OpenImageIOConfig.cmake")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${WORK}/pinned" -B "${WORK}/pinned/override" ${_generator}
+                            "-DCMAKE_PREFIX_PATH=${_install}" "-DOpenImageIO_DIR=${WORK}/pinned/oiio"
+                    RESULT_VARIABLE _result OUTPUT_VARIABLE _output ERROR_VARIABLE _output)
+    string(REGEX REPLACE "[ \n]+" " " _output "${_output}")
+    if(_result EQUAL 0 OR NOT _output MATCHES "OpenImageIO is not the package PrismRT was built with")
+        message(FATAL_ERROR "another OpenImageIO_DIR was not refused as expected (${_result}): ${_output}")
+    endif()
+    execute_process(COMMAND "${CMAKE_COMMAND}" -S "${WORK}/pinned" -B "${WORK}/pinned/allowed" ${_generator}
+                            "-DCMAKE_PREFIX_PATH=${_install}" "-DOpenImageIO_DIR=${WORK}/pinned/oiio"
+                            -DPRISM_ALLOW_DEPENDENCY_MISMATCH=ON
+                    RESULT_VARIABLE _result OUTPUT_VARIABLE _output ERROR_VARIABLE _output)
+    if(_result)
+        message(FATAL_ERROR "overriding OpenImageIO_DIR with PRISM_ALLOW_DEPENDENCY_MISMATCH=ON failed: ${_output}")
+    endif()
+endif()
+
 # Windows finds prism.dll and prism_usd.dll in the install's bin (as the installed prism_env.ps1 sets);
 # Linux through the run paths. On macOS the installed libraries name only @loader_path, so the
 # programs run after the installed bin/prism_env.sh, which puts the dependencies on the library path.
