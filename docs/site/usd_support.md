@@ -15,7 +15,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | Primvars | Yes | All interpolations. Materials read them with `geompropvalue` |
 | Texture coordinates | Yes | Any number of sets, by name |
 | Tangents | Partial | Computed from the UVs; authored tangents are not read |
-| Curves | Partial | `BasisCurves`: linear and cubic (Bezier, B-spline, Catmull-Rom), every wrap, widths of every interpolation, primvars. They render as round tubes on the CPU and Vulkan devices; the Metal device skips them with a warning. Ribbons (authored normals) render as tubes; Hermite and `NurbsCurves` are skipped. Without widths a curve is 1 scene unit wide (`prism:geometry:defaultCurveWidth`) |
+| Curves | Partial | `BasisCurves`: linear and cubic (Bezier, B-spline, Catmull-Rom), every wrap, widths of every interpolation, primvars. They render as round tubes on the CPU and Vulkan devices, with MaterialX hair BSDFs (`chiang_hair_bsdf`); the Metal device skips them with a warning. Ribbons (authored normals) render as tubes; Hermite and `NurbsCurves` are skipped. Without widths a curve is 1 scene unit wide (`prism:geometry:defaultCurveWidth`) |
 | Points | No | |
 | Volumes (`UsdVol`, OpenVDB) | No | Fog and smoke inside a closed mesh work as a [material](#media) |
 
