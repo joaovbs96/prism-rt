@@ -472,6 +472,64 @@ void copiedRevision(prism::Renderer const& renderer)
     check(sameRender(render(renderer, b), render(renderer, fresh)), "moves of a copy render as a fresh scene");
 }
 
+// Moving an instance of a curves prototype: the moves update in place, and the
+// renders match a scene built with the curves where they ended.
+void curveMoves(prism::Renderer const& renderer)
+{
+    static const std::vector<float> points{0, -1, 0, 0, 1, 0};
+    static const std::vector<int32_t> counts{2};
+    static const std::vector<float> widths{0.4f, 0.4f};
+    struct Placed {
+        prism::Scene scene;
+        prism::InstanceId moved;
+        prism::CameraId camera;
+    };
+    auto make = [&](prism::Matrix4d const& first) {
+        Placed p{renderer.createScene(), {}, {}};
+        prism::CurvesDesc curves;
+        curves.type = prism::CurvesDesc::Type::Linear;
+        curves.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+        curves.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+        curves.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+        const prism::CurvesId prototype = p.scene.addCurves(curves);
+        const prism::MaterialId red = p.scene.addMaterial(diffuse(Color3(0.8f, 0.1f, 0.1f)));
+        prism::InstanceDesc desc;
+        desc.prototype = prototype;
+        desc.materials = {red};
+        desc.transform = prism::Constant(first);
+        desc.primId = 1;
+        p.moved = p.scene.addInstance(desc);
+        desc.transform = prism::Constant(translate(2, 0, 0));
+        desc.primId = 2;
+        p.scene.addInstance(desc);
+        p.scene.addLight(light(10.0f));
+        p.scene.addEnvironment(environment(Color3(0.25f, 0.5f, 0.75f)));
+        prism::CameraDesc camera;
+        camera.cameraToWorld = prism::Constant(translate(0, 0, 8));
+        camera.focalLength = 20;
+        camera.nearClip = 0.1f;
+        camera.farClip = 100.0f;
+        p.camera = p.scene.addCamera(camera);
+        return p;
+    };
+    auto image = [&](Placed const& p) {
+        prism::Session session = renderer.createSession(p.scene, batchOptions(p.camera));
+        return session.render();
+    };
+    Placed edited = make(translate(-2, 0, 0));
+    edited.scene.commit();
+    int step = 0;
+    for (prism::Matrix4d const& to : {translate(-1.5, 0.5, 0), translate(-1, 0.2, 0), translate(-2.5, -0.4, 0)}) {
+        edited.scene.setTransform(edited.moved, prism::Constant(to));
+        const prism::CommitResult r = edited.scene.commit();
+        check(r.placementsAttached == 0 && r.placementsUpdated == 1 && r.meshesConverted == 0,
+              "move a curve instance " + std::to_string(++step) + " (" + describe(r) + ")");
+        Placed fresh = make(to);
+        fresh.scene.commit();
+        check(sameRender(image(edited), image(fresh)), "the moved curve instance renders as a fresh scene");
+    }
+}
+
 // One Vulkan session across commits: instance moves alone update its scene in
 // place, other edits and moves of emitters prepare it again; every render
 // equals a fresh scene's, bit for bit.
@@ -729,6 +787,7 @@ int main(int argc, char** argv)
         run("dirty-kinds", dirtyKinds);
         run("pinned-spare", pinnedSpare);
         run("copied-revision", copiedRevision);
+        run("curve-moves", curveMoves);
         run("vulkan-moves", vulkanMoves, true);
         run("consistent-revision", consistentRevision);
         run("stress", stress);
