@@ -30,7 +30,7 @@
 - **Light transport**: subsurface scattering, absorbing and nested dielectrics, caustics, dispersion, adaptive sampling.
 - **Output**: [denoising](https://joaovbs96.github.io/prism-rt/denoising/), AOVs, multi-part EXR, OpenColorIO [colour management](https://joaovbs96.github.io/prism-rt/color_management/).
 
-Points and OpenVDB volumes do not render yet, and the Metal device skips curves. See the [known limitations](https://joaovbs96.github.io/prism-rt/roadmap/).
+Points and OpenVDB volumes do not render yet. See the [known limitations](https://joaovbs96.github.io/prism-rt/roadmap/).
 
 ## Try it with Python
 

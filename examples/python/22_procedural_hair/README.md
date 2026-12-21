@@ -8,7 +8,7 @@ scene.add_curves(points, counts, basis="catmull_rom", wrap="pinned", widths=widt
 scene.add_instance("hair", materials=["straw"])
 ```
 
-Curves without widths are `SceneOptions.default_curve_width` (1 scene unit) wide. They render on the CPU device.
+Curves without widths are `SceneOptions.default_curve_width` (1 scene unit) wide. The example renders them on the CPU device; the GPU devices render curves too.
 
 ## Run
 

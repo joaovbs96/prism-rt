@@ -29,13 +29,10 @@ namespace {
 float4 F4(Float3 const& v, float w = 0.0f) { return {v.x(), v.y(), v.z(), w}; }
 
 // The warning for a prototype the GPU devices do not trace (its instances are
-// skipped); one per kind and scene.
-void WarnUnsupported(std::vector<std::string>& warnings, Geometry const* geometry)
+// skipped); one per scene.
+void WarnUnsupported(std::vector<std::string>& warnings)
 {
-    const std::string message = geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE
-                                    ? "curves are not supported on this GPU device yet and are skipped; "
-                                      "render them with --device cpu"
-                                    : "unsupported geometry type skipped";
+    const std::string message = "unsupported geometry type skipped";
     if (std::find(warnings.begin(), warnings.end(), message) == warnings.end()) warnings.push_back(message);
 }
 float4 F4(float v) { return {v, v, v, v}; }
@@ -43,8 +40,7 @@ float4 F4(Float4 const& v) { return {v.x(), v.y(), v.z(), v.w()}; }
 
 class Builder {
 public:
-    // `curves`: the device traces curve prototypes (else they are skipped).
-    Builder(GpuSceneData& data, bool curves) : m_data(data), m_curves(curves) {}
+    explicit Builder(GpuSceneData& data) : m_data(data) {}
 
     uint32_t image(std::shared_ptr<const prism::TextureResource> const& resource)
     {
@@ -243,10 +239,10 @@ public:
                 count = 1;
             }
             record.info.w = count;
-        } else if (geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE && m_curves) {
+        } else if (geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE) {
             curvePrototype(static_cast<CurveGeometry const&>(*geometry), record);
         } else {
-            WarnUnsupported(m_data.warnings, geometry);
+            WarnUnsupported(m_data.warnings);
             record.info.x = kProtoTriangles;
             record.info.w = 0;
         }
@@ -327,7 +323,6 @@ private:
     };
 
     GpuSceneData& m_data;
-    bool m_curves = false;
     std::unordered_map<const void*, uint32_t> m_images;
     std::unordered_map<const void*, uint32_t> m_textures;
     std::unordered_map<Material*, uint32_t> m_materials;
@@ -543,10 +538,10 @@ bool SameGeometry(GpuSceneData const& a, GpuSceneData const& b)
         same(a.tangents, b.tangents);
 }
 
-GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* previous, bool curves)
+GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* previous)
 {
     GpuSceneData data;
-    Builder builder(data, curves);
+    Builder builder(data);
     data.maxDepth = scene.max_depth;
     data.rouletteDepth = scene.rr_min_depth;
     data.environmentMis = scene.environmentSampling;
@@ -595,8 +590,8 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
             builder.adoptPrototypes(geometries);
             for (Geometry* geometry : geometries)
                 if (geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE && geometry->type != RTC_GEOMETRY_TYPE_SPHERE_POINT &&
-                    !(curves && geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE))
-                    WarnUnsupported(data.warnings, geometry);
+                    geometry->type != RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE)
+                    WarnUnsupported(data.warnings);
         } else {
             for (Geometry* geometry : geometries) builder.prototype(geometry);
         }

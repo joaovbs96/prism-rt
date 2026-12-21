@@ -195,10 +195,9 @@ struct GpuSceneData {
 // `previous`, a device's earlier build: when the prototypes are the same
 // (their keys, in order), their geometry arrays move from it instead of being
 // converted again, which leaves it without them. The result is the same
-// either way. `curves`: the device traces curves (kProtoCurves); without,
-// curve prototypes are skipped with a warning.
+// either way.
 PRISM_INTERNAL_API GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass = false,
-                                              GpuSceneData* previous = nullptr, bool curves = false);
+                                              GpuSceneData* previous = nullptr);
 
 // Updates `data` to what BuildGpuScene would make after only `placements` moved
 // (SceneManager::moves). Returns nothing, with `data` unchanged, for emitters,

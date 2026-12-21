@@ -1100,7 +1100,7 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     // previous build lends its geometry arrays when the prototypes are the
     // same. Curves are traced as procedural pieces.
     data = std::make_unique<GpuSceneData>(
-        gpu::BuildGpuScene(scene, /*causticPass=*/true, previous.get(), /*curves=*/true));
+        gpu::BuildGpuScene(scene, /*causticPass=*/true, previous.get()));
     // Edits that keep the geometry (placements, materials, lights) keep the
     // geometry buffers and the bottom-level structures, as on Metal; edits of
     // some meshes keep the other meshes' structures (buildAccelerationStructures).

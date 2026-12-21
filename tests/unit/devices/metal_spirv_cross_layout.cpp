@@ -158,7 +158,7 @@ int main(int argc, char** argv)
     const prism::Renderer renderer(prism::test::TestRendererOptions());
     prism::Scene api = renderer.createScene();
     SceneManager& scene = prism::test::LoadUsd(api, argv[1]);
-    GpuSceneData data = BuildGpuScene(scene, /*causticPass=*/true, nullptr, /*curves=*/true);
+    GpuSceneData data = BuildGpuScene(scene, /*causticPass=*/true, nullptr);
     std::vector<Material const*> materials(data.mdlMaterials.begin(), data.mdlMaterials.end());
     if (callables) return Callables(materials, data);
     std::string why, error;
