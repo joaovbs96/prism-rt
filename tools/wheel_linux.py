@@ -479,6 +479,10 @@ def main(args, build_wheel) -> int:
     for real in walker.found:
         if real.name.startswith("_prism") and ".abi3." in real.name:
             relative = Path(real.name)
+        elif real.parent == usd_lib and real.name.startswith("libusd_"):
+            # Before the MDL SDK: a prefix may hold both in one lib, and USD
+            # finds its plug-ins relative to libusd_plug.so.
+            relative = Path("usd/lib") / file_name(walker, real)
         elif real.parent == mdl_lib:
             relative = Path("mdl/lib") / real.name
         elif real.parent == plugins or real.parent in scene_dirs:
@@ -542,9 +546,11 @@ def main(args, build_wheel) -> int:
     prefix = Path(cache.get("CMAKE_PREFIX_PATH", "").split(";")[0] or ".")
     absent = build_wheel.licenses(stage, runtime, cache, prefix / "bin", with_usd)
     for component, directory, names in (
-            ("oneTBB", cache.get("TBB_DIR"), ("LICENSE.txt", "share/doc/TBB/LICENSE.txt")),
+            ("oneTBB", cache.get("TBB_DIR"), ("LICENSE.txt", "share/doc/TBB/LICENSE.txt",
+                                               "share/licenses/onetbb/LICENSE.txt")),
             ("Embree", cache.get("embree_DIR"), ("doc/LICENSE.txt", "LICENSE.txt",
-                                                 "share/doc/embree4/LICENSE.txt"))):
+                                                 "share/doc/embree4/LICENSE.txt",
+                                                 "share/licenses/embree/LICENSE.txt"))):
         if component not in absent or not directory:
             continue
         root = Path(directory)

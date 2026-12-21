@@ -1782,6 +1782,20 @@ endif()
 add_test(NAME prism_check_dists_licences_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/check_dists_test.py")
 set_tests_properties(prism_check_dists_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "licence check: ok")
+# The wheel finds its dependencies' licences at a prefix's top level and in
+# share/licenses/<name>/.
+add_test(NAME prism_wheel_licences_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/wheel_licenses_test.py")
+set_tests_properties(prism_wheel_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "wheel licences: ok")
+# The Linux package finds the prefixes' licences in both places too.
+add_test(NAME prism_package_licences_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_licenses_test.py")
+set_tests_properties(prism_package_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "package licences: ok")
+# In one merged prefix the Linux package copies only USD's own entries of the
+# shared lib folder to usd/lib.
+add_test(NAME prism_package_usd_lib_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_usd_lib_test.py")
+set_tests_properties(prism_package_usd_lib_test PROPERTIES PASS_REGULAR_EXPRESSION "package usd lib: ok")
 # The release's assets (tools/ci/release_assets.py): the version first, the
 # wheels of each platform in one zip, the checksums of every asset.
 add_test(NAME prism_release_assets_test

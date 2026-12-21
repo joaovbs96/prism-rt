@@ -548,6 +548,12 @@ def usdview_licenses(out: Path, pyside_version: str, site_packages: str, qt_file
     (out / "PySide6-Qt-NOTICE.txt").write_text(notice, encoding="utf-8")
 
 
+def installed_license(root: Path, name: str, file: str) -> tuple[Path, Path]:
+    """Where a prefix holds a licence file: at its top level, or in
+    share/licenses/<name>/ (the prism-rt-deps layout)."""
+    return root / file, root / "share/licenses" / name / file
+
+
 def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd: bool) -> list[str]:
     """Copies the licence files of what the wheel bundles; returns the
     components without one."""
@@ -566,9 +572,11 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd:
         take("PrismRT-NOTICE", ROOT / "NOTICE")
     take("THIRD_PARTY_NOTICES", ROOT / "THIRD_PARTY_NOTICES.md")
     tbb_root = Path(runtime["tbbRuntime"]).parents[2] if runtime.get("tbbRuntime") else None
-    take("oneTBB", tbb_root and tbb_root / "LICENSE.txt")
-    if tbb_root and (tbb_root / "third-party-programs.txt").is_file():
-        copy(tbb_root / "third-party-programs.txt", out / "oneTBB-third-party-programs.txt")
+    take("oneTBB", *(installed_license(tbb_root, "onetbb", "LICENSE.txt") if tbb_root else ()))
+    for programs in installed_license(tbb_root, "onetbb", "third-party-programs.txt") if tbb_root else ():
+        if programs.is_file():
+            copy(programs, out / "oneTBB-third-party-programs.txt")
+            break
     embree_root = Path(runtime.get("embreeRuntime") or runtime.get("embreeBuildRuntime")).parent
     take("Embree", embree_root / "doc/LICENSE.txt", embree_root / "LICENSE.txt")
     if (embree_root / "doc/third-party-programs.txt").is_file():
@@ -586,17 +594,20 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd:
         take("oidn-weights", vk / "prefilter/LICENSE-oidn-weights.txt")
     mdl = Path(runtime["mdlSdkRoot"])
     for name in ("LICENSE.md", "LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md"):
-        take(f"MDL-SDK-{Path(name).stem}", mdl / name)
+        take(f"MDL-SDK-{Path(name).stem}", *installed_license(mdl, "mdl-sdk", name))
     materialx = Path(runtime["materialXRoot"])
-    take("MaterialX", materialx / "LICENSE")
-    if (materialx / "THIRD-PARTY.md").is_file():
-        copy(materialx / "THIRD-PARTY.md", out / "MaterialX-THIRD-PARTY.md")
+    take("MaterialX", *installed_license(materialx, "materialx", "LICENSE"))
+    for third_party in installed_license(materialx, "materialx", "THIRD-PARTY.md"):
+        if third_party.is_file():
+            copy(third_party, out / "MaterialX-THIRD-PARTY.md")
+            break
     subdiv = Path(runtime.get("openSubdivRoot") or "")
-    take("OpenSubdiv", subdiv / "LICENSE.txt", ROOT / "tools/licenses/OpenSubdiv-LICENSE.txt")
+    take("OpenSubdiv", *installed_license(subdiv, "opensubdiv", "LICENSE.txt"),
+         ROOT / "tools/licenses/OpenSubdiv-LICENSE.txt")
     if with_usd:
         usd = Path(runtime["usdRoot"])
-        take("OpenUSD", usd / "LICENSE.txt")
-        take("OpenUSD-NOTICE", usd / "NOTICE.txt")
+        take("OpenUSD", *installed_license(usd, "openusd", "LICENSE.txt"))
+        take("OpenUSD-NOTICE", *installed_license(usd, "openusd", "NOTICE.txt"))
         extension = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
         absent += scene_plugin_licenses(scene_plugins(cache, extension), out)
     # DXC (NCSA) from the Vulkan SDK, whose licence file covers its components.
