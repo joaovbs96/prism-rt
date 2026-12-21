@@ -694,6 +694,7 @@ struct CpuBackend {
     }
     float volumeMajorant(uint i, uint cell) const { return volumes->majorants[i][cell]; }
     void volumeStepCap() const { volumes->set->stepCaps.fetch_add(1u, std::memory_order_relaxed); }
+    void volumeMajorantMiss() const { volumes->set->majorantMisses.fetch_add(1u, std::memory_order_relaxed); }
 #endif
 
     static prism::RayFootprint ToFootprint(::RayFootprint const& f)

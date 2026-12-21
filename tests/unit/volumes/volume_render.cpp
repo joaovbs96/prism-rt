@@ -135,6 +135,12 @@ uint64_t StepCaps(prism::Scene& scene)
     return manager.volumes ? manager.volumes->stepCaps.load() : 0u;
 }
 
+uint64_t MajorantMisses(prism::Scene& scene)
+{
+    SceneManager& manager = prism::detail::SceneAccess::committed(scene);
+    return manager.volumes ? manager.volumes->majorantMisses.load() : 0u;
+}
+
 void AbsorbingSlab(prism::Renderer const& renderer)
 {
     prism::Scene scene = renderer.createScene({});
@@ -163,6 +169,7 @@ void AbsorbingSlab(prism::Renderer const& renderer)
               "the absorbing slab's transmittance, channel " + std::to_string(c));
     }
     Check(StepCaps(scene) == 0, "no walk reached the step limit (slab)");
+    Check(MajorantMisses(scene) == 0, "no lookup above the majorant (slab)");
 }
 
 void Furnace(prism::Renderer const& renderer)
@@ -193,6 +200,7 @@ void Furnace(prism::Renderer const& renderer)
         }
     }
     Check(StepCaps(scene) == 0, "no walk reached the step limit (furnace)");
+    Check(MajorantMisses(scene) == 0, "no lookup above the majorant (furnace)");
 }
 
 prism::MeshDesc Ground()
@@ -247,6 +255,7 @@ void NeeAgainstPhaseSampling(prism::Renderer const& renderer)
     scene.commit();
     CompareNee(renderer, scene, id, "lit volume");
     Check(StepCaps(scene) == 0, "no walk reached the step limit (lit volume)");
+    Check(MajorantMisses(scene) == 0, "no lookup above the majorant (lit volume)");
 }
 
 void Unreadable(prism::Renderer const& renderer)

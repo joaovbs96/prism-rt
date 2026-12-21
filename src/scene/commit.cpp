@@ -333,6 +333,8 @@ std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
                 diagnose(DiagnosticLevel::Error, "volume", std::string(e.what()) + "; the volume is not rendered");
                 return;
             }
+            if (entry.grid->nonFiniteValues > 0)
+                diagnose(DiagnosticLevel::Warning, "volume", volume::NonFiniteNote(*entry.grid, density->file));
         }
         if (entry.grid->activeVoxels == 0) return;
         set->volumes.push_back(volume::PlaceDefault(

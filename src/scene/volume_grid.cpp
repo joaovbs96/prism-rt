@@ -8,6 +8,7 @@
 #include <nanovdb/tools/CreateNanoGrid.h>
 #include <openvdb/openvdb.h>
 #include <openvdb/tools/ChangeBackground.h>
+#include <openvdb/tools/ValueTransformer.h>
 
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
@@ -23,6 +24,12 @@ namespace prism::volume {
 Matrix4d WorldToIndex(Grid const& grid, Matrix4d const& objectToWorld)
 {
     return (grid.indexToObject * objectToWorld).inverse();
+}
+
+std::string NonFiniteNote(Grid const& grid, std::string const& file)
+{
+    return (file.empty() ? std::string("a dense volume grid") : "volume file '" + file + "'") + " has " +
+           std::to_string(grid.nonFiniteValues) + " NaN or infinite densities; they read as 0";
 }
 
 Placed PlaceDefault(std::shared_ptr<const Grid> grid, Matrix4d const& objectToWorld,
@@ -103,15 +110,29 @@ std::shared_ptr<const Grid> FromOpenVdb(openvdb::FloatGrid::Ptr source, std::str
 {
     if (!source->transform().isLinear())
         throw std::runtime_error(what + ": the grid's transform is not linear (frustum grids are not supported)");
-    // Fog volumes are 0 outside their active voxels; a level set's background
-    // (or any other) would fill the box.
+    // A fog volume is 0 outside its active voxels: its inactive voxels hold
+    // the background, 0 (OpenVDB's convention). PNanoVDB reads a leaf's
+    // values whatever their active state and the majorant and the box cover
+    // only active values, so inactive values are set to 0. Non-finite
+    // densities read as 0 too.
     if (source->background() != 0.0f) openvdb::tools::changeBackground(source->tree(), 0.0f);
+    openvdb::tools::foreach(source->tree().beginValueOff(), [](openvdb::FloatTree::ValueOffIter const& it) {
+        if (*it != 0.0f) it.setValue(0.0f);
+    });
+    std::atomic<uint64_t> nonFinite{0};
+    openvdb::tools::foreach(source->tree().beginValueOn(), [&](openvdb::FloatTree::ValueOnIter const& it) {
+        if (!std::isfinite(*it)) {
+            it.setValue(0.0f);
+            nonFinite.fetch_add(1, std::memory_order_relaxed);
+        }
+    });
 
     auto grid = std::make_shared<Grid>();
     const openvdb::math::Mat4d m = source->transform().baseMap()->getAffineMap()->getMat4();
     for (int r = 0; r < 4; ++r)
         for (int c = 0; c < 4; ++c) grid->indexToObject[size_t(r)][size_t(c)] = m(r, c);
     grid->activeVoxels = source->activeVoxelCount();
+    grid->nonFiniteValues = nonFinite.load();
 
     const openvdb::CoordBBox active = source->evalActiveVoxelBoundingBox();
     if (active.empty()) {

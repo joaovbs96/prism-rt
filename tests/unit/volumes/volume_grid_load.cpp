@@ -1,0 +1,184 @@
+// OpenVDB files read by the scene's volume grid code (src/scene/volume_grid.h)
+// and looked up as the integrator does (shaders/integrator/volume_grid.h):
+//   - a fog volume whose inactive voxels hold nonzero values: they read as 0
+//     (OpenVDB's fog volume convention) and the majorant bounds every lookup;
+//   - NaN and infinite densities read as 0;
+//   - a majorant below the density is counted (volumeMajorantMiss);
+//   prism_volume_grid_load_test <directory for the files>
+#include "integrator/cpp/hlsl_math.h"
+#include "integrator/types.h"
+#include "integrator/volume_grid.h"
+#include "integrator/volumes.h"
+#include "device/cpu/cpu_volumes.h"
+
+#include <openvdb/openvdb.h>
+
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <random>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+int failures = 0;
+std::filesystem::path directory;
+
+void Check(bool ok, std::string const& what)
+{
+    if (!ok) {
+        std::fprintf(stderr, "FAILED: %s\n", what.c_str());
+        ++failures;
+    }
+}
+
+using prism::device::CpuVolumes;
+
+// The CPU backend's lookups; `majorantScale` lowers the majorant to test the
+// counter of lookups above it.
+struct TestBackend {
+    std::shared_ptr<const CpuVolumes> volumes;
+    float majorantScale = 1.0f;
+    mutable uint64_t caps = 0, misses = 0;
+    uint volumeCount() const { return uint(volumes->records.size()); }
+    VolumeRecord volume(uint i) const { return volumes->records[i]; }
+    float volumeDensity(uint i, float3 index) const
+    {
+        return max(0.0f, volumeGridSampleIndex(volumes->buffers[i], 0u, index));
+    }
+    float volumeMajorant(uint i, uint cell) const { return volumes->majorants[i][cell] * majorantScale; }
+    void volumeStepCap() const { ++caps; }
+    void volumeMajorantMiss() const { ++misses; }
+};
+
+std::shared_ptr<const CpuVolumes> Volumes(std::shared_ptr<const prism::volume::Grid> grid)
+{
+    auto set = std::make_shared<prism::volume::VolumeSet>();
+    prism::volume::Placed placed;
+    placed.grid = grid;
+    placed.worldToIndex = prism::volume::WorldToIndex(*grid, prism::Matrix4d());
+    placed.sigmaA = {0.5f, 0.5f, 0.5f};
+    placed.sigmaS = {0.5f, 1.0f, 1.5f};
+    set->volumes.push_back(placed);
+    return CpuVolumes::Build(set);
+}
+
+std::string Write(std::string const& name, openvdb::GridPtrVec const& grids)
+{
+    const std::string path = (directory / name).string();
+    openvdb::io::File file(path);
+    file.write(grids);
+    file.close();
+    return path;
+}
+
+// Lookups at random points of the box above their cell's majorant.
+size_t PointsAboveMajorant(TestBackend const& backend)
+{
+    const VolumeRecord v = backend.volume(0);
+    std::mt19937 random(11);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    size_t over = 0;
+    for (int i = 0; i < 100000; ++i) {
+        const float3 p(v.boxMin.x + (v.boxMax.x - v.boxMin.x) * unit(random),
+                       v.boxMin.y + (v.boxMax.y - v.boxMin.y) * unit(random),
+                       v.boxMin.z + (v.boxMax.z - v.boxMin.z) * unit(random));
+        const int x = std::clamp(int(std::floor((p.x - v.boxMin.x) / v.cellSize.x)), 0, int(v.cellsX) - 1);
+        const int y = std::clamp(int(std::floor((p.y - v.boxMin.y) / v.cellSize.y)), 0, int(v.cellsY) - 1);
+        const int z = std::clamp(int(std::floor((p.z - v.boxMin.z) / v.cellSize.z)), 0, int(v.cellsZ) - 1);
+        const uint cell = (uint(z) * v.cellsY + uint(y)) * v.cellsX + uint(x);
+        if (backend.volumeDensity(0, p) > backend.volumeMajorant(0, cell)) ++over;
+    }
+    return over;
+}
+
+// Delta tracking along rays across the box near the last active layer
+// (index z in [15, 16]); returns the majorant misses.
+uint64_t TrackAcross(TestBackend const& backend)
+{
+    for (int i = 0; i < 2000; ++i) {
+        const float3 origin(-4.0f, 0.37f + 0.0071f * float(i % 97), 1.505f + 0.0009f * float(i % 100));
+        volumeFlight(backend, origin, float3(1.0f, 0.03f, 0.0f), 0.0f, 40.0f, hashUint(uint(i) + 5u));
+    }
+    return backend.misses;
+}
+
+void InactiveValues()
+{
+    // 16^3 active voxels of density 1 (voxel size 0.1), and in the same
+    // leaves inactive voxels of value 8 for z in [16, 23].
+    auto grid = openvdb::FloatGrid::create(0.0f);
+    grid->setName("density");
+    grid->setTransform(openvdb::math::Transform::createLinearTransform(0.1));
+    auto accessor = grid->getAccessor();
+    for (int k = 0; k < 24; ++k)
+        for (int j = 0; j < 16; ++j)
+            for (int i = 0; i < 16; ++i) {
+                if (k < 16) accessor.setValue(openvdb::Coord(i, j, k), 1.0f);
+                else accessor.setValueOff(openvdb::Coord(i, j, k), 8.0f);
+            }
+    const std::string path = Write("inactive.vdb", {grid});
+    const auto loaded = prism::volume::LoadGrid(path, "density", -1);
+    const TestBackend backend{Volumes(loaded)};
+    const float inside = backend.volumeDensity(0, float3(8.0f, 8.0f, 8.0f));
+    const float inactive = backend.volumeDensity(0, float3(8.0f, 8.0f, 20.0f));
+    std::printf("inactive values: active %.3f, inactive %.3f\n", inside, inactive);
+    Check(inside == 1.0f, "an active voxel reads its value");
+    Check(inactive == 0.0f, "inactive voxels read as 0 (the fog volume's background)");
+    const size_t over = PointsAboveMajorant(backend);
+    const uint64_t misses = TrackAcross(backend);
+    std::printf("inactive values: %zu random points above the majorant, %llu misses while tracking\n", over,
+                (unsigned long long)misses);
+    Check(over == 0, "the majorant bounds every lookup of a grid with inactive values");
+    Check(misses == 0, "no tracking lookup above the majorant");
+
+    // The counter: the same grid with its majorant halved.
+    const TestBackend low{backend.volumes, 0.5f};
+    Check(TrackAcross(low) > 0, "lookups above a majorant are counted");
+}
+
+void NonFinite()
+{
+    auto grid = openvdb::FloatGrid::create(0.0f);
+    grid->setName("density");
+    auto accessor = grid->getAccessor();
+    for (int k = 0; k < 8; ++k)
+        for (int j = 0; j < 8; ++j)
+            for (int i = 0; i < 8; ++i) accessor.setValue(openvdb::Coord(i, j, k), 2.0f);
+    accessor.setValue(openvdb::Coord(3, 3, 3), std::numeric_limits<float>::quiet_NaN());
+    accessor.setValue(openvdb::Coord(5, 5, 5), std::numeric_limits<float>::infinity());
+    const auto loaded = prism::volume::LoadGrid(Write("nonfinite.vdb", {grid}), "density", -1);
+    const TestBackend backend{Volumes(loaded)};
+    const float atNan = backend.volumeDensity(0, float3(3.0f, 3.0f, 3.0f));
+    const float beside = backend.volumeDensity(0, float3(3.5f, 3.0f, 3.0f));
+    const float atInf = backend.volumeDensity(0, float3(5.0f, 5.0f, 5.0f));
+    bool finiteMajorant = true;
+    for (float m : loaded->majorant) finiteMajorant = finiteMajorant && std::isfinite(m);
+    std::printf("non-finite values: %.3f %.3f %.3f, %llu reported\n", atNan, beside, atInf,
+                (unsigned long long)loaded->nonFiniteValues);
+    Check(atNan == 0.0f && atInf == 0.0f && beside == 1.0f, "NaN and infinite densities read as 0");
+    Check(finiteMajorant, "the majorant stays finite");
+    Check(loaded->nonFiniteValues == 2, "the non-finite values are counted");
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc != 2) {
+        std::fprintf(stderr, "usage: prism_volume_grid_load_test <directory>\n");
+        return 2;
+    }
+    directory = argv[1];
+    std::filesystem::create_directories(directory);
+    openvdb::initialize();
+    InactiveValues();
+    NonFinite();
+    if (failures) return 1;
+    std::printf("volume grid loading: ok\n");
+    return 0;
+}

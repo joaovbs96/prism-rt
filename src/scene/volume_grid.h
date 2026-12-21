@@ -39,7 +39,12 @@ struct Grid {
     std::array<float, 3> cellSize{1.0f, 1.0f, 1.0f};
     std::vector<float> majorant;
     uint64_t activeVoxels = 0;
+    // Active values that were NaN or infinite (read as 0).
+    uint64_t nonFiniteValues = 0;
 };
+
+// The warning for a grid with non-finite values (`file`: its file, if any).
+PRISM_INTERNAL_API std::string NonFiniteNote(Grid const& grid, std::string const& file);
 
 // The float grid of an OpenVDB file: by name, else the `index`th grid (-1:
 // the first float grid). Throws std::runtime_error naming the file and grid.
@@ -65,6 +70,9 @@ struct VolumeSet {
     // Free-flight and transmittance walks that reached their step limit
     // (kVolumeMaxSteps; the path ended there).
     mutable std::atomic<uint64_t> stepCaps{0};
+    // Density lookups above their cell's majorant (a biased walk; 0 unless
+    // the majorant grid is wrong).
+    mutable std::atomic<uint64_t> majorantMisses{0};
 };
 
 inline bool HasVolumes(std::shared_ptr<const VolumeSet> const& set) { return set && !set->volumes.empty(); }

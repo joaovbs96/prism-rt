@@ -71,6 +71,9 @@ void _AppendVolume(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path, HdS
                      std::string(e.what()) + "; the volume " + path.GetString() + " is not rendered");
         return;
     }
+    if (grid->nonFiniteValues > 0)
+        log.warnOnce("volume", path.GetString() + "|nonfinite",
+                     "volume " + path.GetString() + ": " + prism::volume::NonFiniteNote(*grid, volume.fields.front().file));
     if (grid->activeVoxels == 0) return;
     snapshot->volumes.push_back(prism::volume::PlaceDefault(
         std::move(grid), prism::usd::ToMatrix4d(world), {volume.extinction[0], volume.extinction[1], volume.extinction[2]},

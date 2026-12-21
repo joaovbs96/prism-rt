@@ -30,6 +30,7 @@
 //   float        volumeDensity(uint i, float3 indexPosition)  trilinear, >= 0
 //   float        volumeMajorant(uint i, uint cell)            largest density a trilinear
 //                                                             lookup in the cell can return
+//   void         volumeMajorantMiss()                         counts a lookup above it
 
 #include "types.h"
 
@@ -286,6 +287,7 @@ VolumeTrack volumeDeltaTrack(PRISM_IN(Backend) backend, uint index, VolumeRecord
                     return track;
                 }
                 const float density = backend.volumeDensity(index, s.origin + s.direction * t);
+                if (density * v.majorantScale > majorant) backend.volumeMajorantMiss();
                 const float3 sigmaT = extinction * density;
                 if (rng.next() * majorant < heroExtinction * density) {
                     track.t = t;
@@ -325,6 +327,7 @@ float3 volumeRatioTrack(PRISM_IN(Backend) backend, uint index, VolumeRecord v, V
                     return (float3)0.0f;
                 }
                 const float density = backend.volumeDensity(index, s.origin + s.direction * t);
+                if (density * v.majorantScale > majorant) backend.volumeMajorantMiss();
                 transmittance *= volumePositive((float3)1.0f - extinction * (density / majorant));
                 const float peak = maxComponent(transmittance);
                 if (peak < kVolumeRouletteThreshold) {

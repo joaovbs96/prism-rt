@@ -1821,6 +1821,15 @@ if(PRISM_ENABLE_OPENVDB)
     set_tests_properties(prism_volume_tracking_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
         TIMEOUT 600)
 
+    # OpenVDB files as the scene reads them: inactive and non-finite values, the majorant's bound.
+    add_executable(prism_volume_grid_load_test tests/unit/volumes/volume_grid_load.cpp)
+    target_include_directories(prism_volume_grid_load_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(prism_volume_grid_load_test PRIVATE prism prism_openvdb)
+    add_test(NAME prism_volume_grid_load_test
+        COMMAND prism_volume_grid_load_test "${CMAKE_BINARY_DIR}/volume_grid_load")
+    set_tests_properties(prism_volume_grid_load_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
     # Volumes rendered by the CPU device: an absorbing slab, a white furnace, NEE against phase sampling.
     add_executable(prism_volume_render_test tests/unit/volumes/volume_render.cpp)
     target_link_libraries(prism_volume_render_test PRIVATE PrismRT::core prism)

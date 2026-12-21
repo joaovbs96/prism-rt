@@ -35,7 +35,7 @@ using prism::device::CpuVolumes;
 
 struct TestBackend {
     std::shared_ptr<const CpuVolumes> volumes;
-    mutable uint64_t caps = 0;
+    mutable uint64_t caps = 0, misses = 0;
     uint volumeCount() const { return uint(volumes->records.size()); }
     VolumeRecord volume(uint i) const { return volumes->records[i]; }
     float volumeDensity(uint i, float3 index) const
@@ -44,6 +44,7 @@ struct TestBackend {
     }
     float volumeMajorant(uint i, uint cell) const { return volumes->majorants[i][cell]; }
     void volumeStepCap() const { ++caps; }
+    void volumeMajorantMiss() const { ++misses; }
 };
 
 prism::Matrix4d Scaled(double s, double tx, double ty, double tz)
@@ -208,6 +209,7 @@ void Homogeneous(TestBackend const& backend, const char* name)
     Check(survivalOk, "delta tracking's survival weight is the transmittance");
     Check(scatterOk, "delta tracking's scattering weight per distance bin");
     Check(backend.caps == 0, "no walk reached the step limit");
+    Check(backend.misses == 0, "no lookup above the majorant");
 }
 
 } // namespace
