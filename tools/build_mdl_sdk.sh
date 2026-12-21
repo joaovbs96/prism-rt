@@ -10,8 +10,8 @@
 # checked against its SHA-512), and OpenImageIO for the nv_openimageio plugin
 # from the image libraries' prefix (tools/build_image_deps_linux.sh or
 # _macos.sh), shared, the same library PrismRT links. Packages outside these
-# prefixes are ignored. clang 12.0.1 (tools/deps.json mdl_sdk.clang), or another
-# 12.0.x (macOS has no 12.0.1 release binary; 12.0.0 is), compiles the SDK's
+# prefixes are ignored. clang 12.0.1 (tools/deps.json mdl_sdk.clang; built on
+# macOS by tools/ci/build_clang_macos.sh), or another 12.0.x, compiles the SDK's
 # LLVM 12 bitcode libraries; it is not the host compiler. The SDK's
 # tag comes from tools/deps.json; it is cloned without Git LFS content.
 #
