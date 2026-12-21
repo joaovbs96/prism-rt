@@ -58,7 +58,8 @@ if(PRISM_ENABLE_METAL AND PRISM_METAL_SPIRV_CROSS)
     target_link_libraries(prism_metal_spirv_cross_layout_test PRIVATE PrismRT::core)
     foreach(_case "spheres|assets/scenes/InOneWeekend.usda|spheres" "textures|tests/hydra/fixtures/texture_filtering.usda|"
                   "callables|tests/hydra/fixtures/texture_filtering.usda|callables"
-                  "callables_layering|tests/hydra/fixtures/specular_layering_combined.usda|callables")
+                  "callables_layering|tests/hydra/fixtures/specular_layering_combined.usda|callables"
+                  "hair|tests/hydra/fixtures/curves_hair.usda|hair" "hair_callables|tests/hydra/fixtures/curves_hair.usda|callables")
         string(REPLACE "|" ";" _fields "${_case}")
         list(GET _fields 0 _name)
         list(GET _fields 1 _scene)

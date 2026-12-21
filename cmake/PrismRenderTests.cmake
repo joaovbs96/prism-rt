@@ -446,18 +446,25 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_linking SCENE tests/hydra/fixtures/curves_linking.usda
         WIDTH 96 HEIGHT 64)
-    # The same curves on Vulkan (procedural round-cone pieces) against the
-    # CPU's Embree curves: the CLI on Vulkan, and the delegate on Vulkan once.
+    # The same curves on each GPU device (procedural round-cone pieces) against
+    # the CPU's Embree curves: the CLI on the GPU, and the delegate on it once.
+    set(_prism_curves_gpu_devices "")
     if(PRISM_ENABLE_VULKAN)
-        foreach(_curves IN ITEMS bases wrap widths instanced)
-            prism_add_parity_fixture(NAME curves_${_curves}_vulkan SCENE tests/hydra/fixtures/curves_${_curves}.usda
-                WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
-        endforeach()
-        prism_add_parity_fixture(NAME curves_linking_vulkan SCENE tests/hydra/fixtures/curves_linking.usda
-            WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
-        prism_add_parity_fixture(NAME curves_instanced_hydra_vulkan SCENE tests/hydra/fixtures/curves_instanced.usda
-            WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 HYDRA_DEVICE vulkan)
+        list(APPEND _prism_curves_gpu_devices vulkan)
     endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_curves_gpu_devices metal)
+    endif()
+    foreach(_device IN LISTS _prism_curves_gpu_devices)
+        foreach(_curves IN ITEMS bases wrap widths instanced)
+            prism_add_parity_fixture(NAME curves_${_curves}_${_device} SCENE tests/hydra/fixtures/curves_${_curves}.usda
+                WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+        endforeach()
+        prism_add_parity_fixture(NAME curves_linking_${_device} SCENE tests/hydra/fixtures/curves_linking.usda
+            WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+        prism_add_parity_fixture(NAME curves_instanced_hydra_${_device} SCENE tests/hydra/fixtures/curves_instanced.usda
+            WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 HYDRA_DEVICE ${_device})
+    endforeach()
     # The hair BSDF on curves (and a hair material on a sphere: black), and
     # its white furnace: every pixel renders the dome's radiance.
     prism_add_parity_fixture(NAME curves_hair SCENE tests/hydra/fixtures/curves_hair.usda
@@ -492,36 +499,36 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # Hair BSDFs with a cutout: constant (0.5) and varying along the fibres.
     prism_add_parity_fixture(NAME curves_hair_cutout SCENE tests/hydra/fixtures/curves_hair_cutout.usda
         WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.03)
-    # The hair BSDF on Vulkan (the CLI) against the CPU (the delegate), with
-    # the furnace and albedo expectations on the Vulkan images.
-    if(PRISM_ENABLE_VULKAN)
-        prism_add_parity_fixture(NAME curves_hair_vulkan SCENE tests/hydra/fixtures/curves_hair.usda
-            WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
-        prism_add_parity_fixture(NAME curves_hair_cutout_vulkan SCENE tests/hydra/fixtures/curves_hair_cutout.usda
-            WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
-        prism_add_parity_fixture(NAME curves_hair_furnace_vulkan SCENE tests/hydra/fixtures/curves_hair_furnace.usda
-            WIDTH 64 HEIGHT 64 SPP 32 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
-        add_test(NAME prism_parity_curves_hair_furnace_vulkan_white
-            COMMAND prism_compare_images "${prism_parity_curves_hair_furnace_vulkan_dir}/cli/image.exr"
+    # The hair BSDF on each GPU device (the CLI) against the CPU (the delegate),
+    # with the furnace and albedo expectations on the GPU images.
+    foreach(_device IN LISTS _prism_curves_gpu_devices)
+        prism_add_parity_fixture(NAME curves_hair_${_device} SCENE tests/hydra/fixtures/curves_hair.usda
+            WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+        prism_add_parity_fixture(NAME curves_hair_cutout_${_device} SCENE tests/hydra/fixtures/curves_hair_cutout.usda
+            WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+        prism_add_parity_fixture(NAME curves_hair_furnace_${_device} SCENE tests/hydra/fixtures/curves_hair_furnace.usda
+            WIDTH 64 HEIGHT 64 SPP 32 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+        add_test(NAME prism_parity_curves_hair_furnace_${_device}_white
+            COMMAND prism_compare_images "${prism_parity_curves_hair_furnace_${_device}_dir}/cli/image.exr"
                 --expect-mean 1 --mean-tolerance 0.01 --max-dark-fraction 0.9 0.01)
-        set_tests_properties(prism_parity_curves_hair_furnace_vulkan_white PROPERTIES
-            FIXTURES_REQUIRED prism_parity_curves_hair_furnace_vulkan)
-        prism_add_parity_fixture(NAME curves_hair_albedo_vulkan SCENE tests/hydra/fixtures/curves_hair_albedo.usda
-            TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan
+        set_tests_properties(prism_parity_curves_hair_furnace_${_device}_white PROPERTIES
+            FIXTURES_REQUIRED prism_parity_curves_hair_furnace_${_device})
+        prism_add_parity_fixture(NAME curves_hair_albedo_${_device} SCENE tests/hydra/fixtures/curves_hair_albedo.usda
+            TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device}
             PRODUCTS curves_hair_albedo.exr LAYERS curves_hair_albedo.exr:Albedo)
-        set(_image "${prism_parity_curves_hair_albedo_vulkan_dir}/cli/curves_hair_albedo.exr")
-        add_test(NAME prism_parity_curves_hair_albedo_vulkan_white
+        set(_image "${prism_parity_curves_hair_albedo_${_device}_dir}/cli/curves_hair_albedo.exr")
+        add_test(NAME prism_parity_curves_hair_albedo_${_device}_white
             COMMAND prism_compare_images "${_image}" --expect-mean 1 --mean-tolerance 0.005 --layer Albedo
                 --crop 14 0 26 64)
-        add_test(NAME prism_parity_curves_hair_albedo_vulkan_tinted
+        add_test(NAME prism_parity_curves_hair_albedo_${_device}_tinted
             COMMAND prism_compare_images "${_image}" --expect-mean 0.315 --mean-tolerance 0.01 --layer Albedo
                 --crop 38 0 50 64)
-        add_test(NAME prism_parity_curves_hair_albedo_vulkan_tinted_color
+        add_test(NAME prism_parity_curves_hair_albedo_${_device}_tinted_color
             COMMAND prism_compare_images "${_image}" --expect-mean 0.315 --mean-tolerance 0.01 --crop 38 0 50 64)
-        set_tests_properties(prism_parity_curves_hair_albedo_vulkan_white prism_parity_curves_hair_albedo_vulkan_tinted
-            prism_parity_curves_hair_albedo_vulkan_tinted_color
-            PROPERTIES FIXTURES_REQUIRED prism_parity_curves_hair_albedo_vulkan)
-    endif()
+        set_tests_properties(prism_parity_curves_hair_albedo_${_device}_white prism_parity_curves_hair_albedo_${_device}_tinted
+            prism_parity_curves_hair_albedo_${_device}_tinted_color
+            PROPERTIES FIXTURES_REQUIRED prism_parity_curves_hair_albedo_${_device})
+    endforeach()
     # Emissive analytic spheres sampled as lights (prism:paths:emissiveSphereNee on the
     # RenderSettings prim): both loaders build the same sphere records.
     prism_add_parity_fixture(NAME emissive_spheres SCENE tests/hydra/fixtures/emissive_spheres_nee.usda NO_DOME
