@@ -1,20 +1,6 @@
-// The Vulkan compute kernel compiled in the background of a progressive
-// render (VulkanDevice::Impl::KernelJob), with an empty shader cache:
-// - the first samples come from callable shaders, and once the kernel is
-//   ready a new accumulation renders with it (the plan's layout says which);
-//   the callables' image agrees with the kernel's within rounding, and the
-//   kernel's equals, bit for bit, that of a session that waited for it;
-// - render() waits for the kernel, also on a device that shows callables: its
-//   image is the one of a warm, fresh session;
-// - materials and lights edited while the kernel compiles render as in a
-//   fresh session, before and after the new kernel takes over;
-// - light AOVs asked for after the first kernel is ready;
-// - a session destroyed while its kernel compiles goes at once;
-// - a kernel that fails to compile leaves the scene on callables.
-//   prism_background_kernel_test [cold | raygen]
-//     cold: only the first image from an empty PRISM_CACHE_DIR, of whichever layout is ready first
-//     raygen: compiles the raygen shaders of the other checks, which expect them in PRISM_CACHE_DIR
-// Exit code 77 without a Vulkan device.
+// The Vulkan compute kernel compiled in the background of a progressive render (VulkanDevice::Impl::KernelJob).
+// Usage: prism_background_kernel_test [cold | raygen]; exit code 77 without a Vulkan device.
+// The checks without an argument expect the raygen shaders of `raygen` in PRISM_CACHE_DIR, and no kernels.
 #include <prism/renderer.h>
 #include <prism/scene.h>
 #include <prism/session.h>
@@ -204,14 +190,15 @@ std::vector<float> Waited(prism::Renderer const& renderer, int kind, bool light)
 // The two layouts may round differently: far below the noise of 32 samples.
 constexpr double kRounding = 0.01;
 
+// Of a material and light no other check combines: their kernels must not be in the cache yet.
 void TestCold(prism::Renderer const& renderer)
 {
-    TestScene t = Build(renderer, 0, false);
+    TestScene t = Build(renderer, 2, false);
     prism::Session session = renderer.createSession(t.scene, Options(t));
     session.start();
     const std::vector<float> first = Finish(session, "cold");
     std::cout << "the first image is of the " << Layout(session) << std::endl;
-    check(Difference(first, Waited(renderer, 0, false)) < kRounding, "the first image differs from the kernel's");
+    check(Difference(first, Waited(renderer, 2, false)) < kRounding, "the first image differs from the kernel's");
 }
 
 void TestSwap(prism::Renderer const& renderer)

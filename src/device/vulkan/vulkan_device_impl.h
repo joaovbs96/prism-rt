@@ -397,12 +397,9 @@ struct VulkanDevice::Impl {
     void warmLightAovs(std::shared_ptr<const gpu::MdlShaderCode> const& base);
     bool lightAovsPending();
     void joinAovSpirv(std::shared_ptr<const gpu::MdlShaderCode> const* base);
-    // Interim callables: a material set whose compute kernel is not in the
-    // caches renders with callables while a worker compiles the kernel
-    // (KernelJob), which replaces them when an accumulation begins
-    // (takeBackgroundKernel), so no accumulation mixes the two layouts. Only
-    // with interimAllowed (AllowInterimLayout); a scene prepared without it
-    // waits for the kernel, so its layout never depends on timing or caches.
+    // Interim callables (interimAllowed, AllowInterimLayout): they render a scene whose kernel is not
+    // cached while a worker compiles it. The kernel replaces them only when an accumulation begins
+    // (takeBackgroundKernel), so none mixes the two layouts.
     struct KernelJob {
         std::shared_ptr<const gpu::MdlShaderCode> code;
         bool lightAovs = false;           // the light AOV variant too
