@@ -632,6 +632,7 @@ int runStandaloneCli(int argc, char** argv) {
         settings.adaptiveMinSamples = o.adaptiveMinSamples;
         settings.maxDepth = o.depth;
         settings.rouletteDepth = o.roulette;
+        settings.maxVolumeDepth = o.volumeDepth;
         settings.seed = o.seed;
         settings.sampleClamp = o.clamp;
         settings.exposure = o.renderExposure;

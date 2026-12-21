@@ -662,6 +662,8 @@ public:
     std::shared_ptr<const prism::volume::VolumeSet> volumes;
     int rr_min_depth = 4;
     int max_depth = 32;
+    // Scattering events in volumes per path (RenderSettings::maxVolumeDepth).
+    int max_volume_depth = prism::defaults::kMaxVolumeDepth;
     bool environmentSampling = true;
     // Emissive analytic spheres in the light table (prism:paths:emissiveSphereNee).
     bool emissiveSphereNee = prism::defaults::kEmissiveSphereNee;

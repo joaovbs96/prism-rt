@@ -272,6 +272,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     ++result->prototypePool->topLevelSceneBuilds;
     result->scene->max_depth = settings.maxDepth;
     result->scene->rr_min_depth = settings.rouletteDepth;
+    result->scene->max_volume_depth = settings.maxVolumeDepth;
     result->scene->emissiveSphereNee = settings.emissiveSphereNee;
     result->scene->separateDome = settings.separateDome;
     result->scene->rouletteMode = settings.rouletteMode;

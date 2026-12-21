@@ -281,6 +281,9 @@ struct PathState {
     int depth;                 // scattering vertices so far
     int nullCrossings;         // cutout crossings in a row (environment MIS)
     int volumeEvents;          // scattering events inside media
+#if PRISM_FEATURE_VOLUMES
+    int volumeScatters;        // of which in heterogeneous volumes (maxVolumeDepth)
+#endif
     // The medium the path travels in (entered through a front face), traced
     // as a random walk with spectral (hero channel) MIS: the innermost
     // interior's (activateMedium).
@@ -1994,6 +1997,7 @@ struct PathTracer {
         path.nullCrossings = 0;
         path.volumeEvents = 0;
 #if PRISM_FEATURE_VOLUMES
+        path.volumeScatters = 0;
         crossVolumes = false;
 #endif
 #if PRISM_FEATURE_MATCHED_BOUNDARY
@@ -2909,11 +2913,12 @@ struct PathTracer {
     }
 
     // A real collision in volume `index` at distance t along the path's ray
-    // (the weight already holds the tracking's): the path ends at the media's
-    // event cap (counted: volumeEventCap); Russian roulette as in media, its
-    // survival at most 0.95 (an albedo 1 path keeps its weight, so an
-    // unclamped survival would never end it); next-event estimation (one
-    // light chosen as at a surface; outside
+    // (the weight already holds the tracking's): the path ends past the
+    // volume depth (backend.maxVolumeDepth(), scattering events in volumes)
+    // or the media's event cap (counted: volumeEventCap); Russian roulette
+    // as in media, its survival at most 0.95 (an albedo 1 path keeps its
+    // weight, so an unclamped survival would never end it); next-event
+    // estimation (one light chosen as at a surface; outside
     // interiors only, as no shadow ray leaves them), then a Henyey-Greenstein
     // direction whose MIS state the next segment's lights are weighted with.
     void scatterInVolume(float t, uint index)
@@ -2949,6 +2954,10 @@ struct PathTracer {
 #endif
         if (++path.volumeEvents > kMaxVolumeEvents) {
             backend.volumeEventCap();
+            path.active = false;
+            return;
+        }
+        if (++path.volumeScatters > backend.maxVolumeDepth()) {
             path.active = false;
             return;
         }

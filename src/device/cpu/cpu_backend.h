@@ -696,6 +696,7 @@ struct CpuBackend {
     void volumeStepCap() const { volumes->set->stepCaps.fetch_add(1u, std::memory_order_relaxed); }
     void volumeMajorantMiss() const { volumes->set->majorantMisses.fetch_add(1u, std::memory_order_relaxed); }
     void volumeEventCap() const { volumes->set->eventCaps.fetch_add(1u, std::memory_order_relaxed); }
+    int maxVolumeDepth() const { return scene->max_volume_depth; }
 #endif
 
     static prism::RayFootprint ToFootprint(::RayFootprint const& f)

@@ -1464,6 +1464,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         detail::RenderLock lock(renderMutex, renderWaiters);
         manager.max_depth = renderSettings.maxDepth;
         manager.rr_min_depth = renderSettings.rouletteDepth;
+        manager.max_volume_depth = renderSettings.maxVolumeDepth;
         manager.environmentSampling = renderSettings.environmentSampling;
         manager.emissiveSphereNee = renderSettings.emissiveSphereNee;
         manager.separateDome = renderSettings.separateDome;

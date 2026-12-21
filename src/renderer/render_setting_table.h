@@ -42,6 +42,7 @@ inline constexpr char sobolGroups[] = "prism:sampling:sobolGroups";
 
 inline constexpr char maxDepth[] = "prism:paths:maxDepth";
 inline constexpr char rouletteDepth[] = "prism:paths:rouletteDepth";
+inline constexpr char maxVolumeDepth[] = "prism:paths:maxVolumeDepth";
 inline constexpr char neeMinProbability[] = "prism:paths:neeMinProbability";
 inline constexpr char neeFromDepth[] = "prism:paths:neeFromDepth";
 inline constexpr char lightSelection[] = "prism:paths:lightSelection";
@@ -178,6 +179,7 @@ inline constexpr Entry kTable[] = {
 
     {1, key::maxDepth, "Maximum depth", List::everyday},
     {1, key::rouletteDepth, "Roulette depth", List::everyday},
+    {1, key::maxVolumeDepth, "Maximum volume depth (scattering events in volumes)"},
     {1, key::neeMinProbability, "Minimum NEE probability (0 always samples)"},
     {1, key::neeFromDepth, "Probabilistic NEE from depth"},
     {1, key::lightSelection, "Light selection (all, spatial, power)", List::full, "all,spatial,power"},
@@ -302,6 +304,7 @@ inline constexpr Range kRanges[] = {
 
     {key::maxDepth, 1, kIntMax, 1, 64},
     {key::rouletteDepth, 0, kIntMax, 0, 16},
+    {key::maxVolumeDepth, 0, 1024, 0, 1024},
     {key::neeMinProbability, 0, 1, 0, 1, 0.01},
     {key::neeFromDepth, 0, kIntMax, 0, 16},
 

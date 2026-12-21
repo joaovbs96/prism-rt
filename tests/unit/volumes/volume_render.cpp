@@ -10,6 +10,8 @@
 //     through the volume, from the volume and from the ground);
 //   - a dense volume of albedo 1 under unclamped Russian roulette ends its
 //     paths by roulette, not at the event cap;
+//   - the volume depth: 0 only attenuates, 1 scatters once, more converge to
+//     the furnace's 1;
 //   - an unreadable field is an Error diagnostic and the volume is left out.
 //   prism_volume_render_test [--write <prefix>]
 #include <prism/io.h>
@@ -293,6 +295,34 @@ void DenseAlbedoOne(prism::Renderer const& renderer)
     Check(StepCaps(dense) == 0 && MajorantMisses(dense) == 0, "no step limit or majorant miss (dense volume)");
 }
 
+void VolumeDepth(prism::Renderer const& renderer)
+{
+    // The furnace's volume, grey.
+    prism::Scene scene = renderer.createScene({});
+    const std::array<int, 3> dims{24, 24, 24};
+    prism::VolumeDesc volume;
+    volume.fields = {Field(dims, 0.1, Blob(dims))};
+    volume.extinction = Color3(3.0f);
+    volume.albedo = Color3(1.0f);
+    volume.transform = prism::Constant(Translated(0.0, 0.0, 0.0, 1.5));
+    scene.addVolume(volume);
+    scene.addEnvironment(WhiteEnvironment());
+    prism::CameraDesc camera;
+    camera.cameraToWorld = prism::Constant(Translated(1.15 * 1.5, 1.15 * 1.5, 1.15 * 1.5));
+    camera.focalLength = 10;
+    const prism::CameraId id = scene.addCamera(camera);
+    scene.commit();
+    double previous = 0.0;
+    for (int depth : {0, 1, 2, 1024}) {
+        const Render r = RenderScene(renderer, scene, id, 16, 256, true, "depth_" + std::to_string(depth), false,
+                                     [&](prism::RenderSettings& s) { s.maxVolumeDepth = depth; });
+        std::printf("volume depth %d: %.5f\n", depth, r.mean(0));
+        Check(r.mean(0) > previous + 0.01 || depth == 1024, "each volume depth adds light (" + std::to_string(depth) + ")");
+        previous = r.mean(0);
+    }
+    Check(std::abs(previous - 1.0) < 0.01, "the full volume depth is the furnace's 1");
+}
+
 void Unreadable(prism::Renderer const& renderer)
 {
     prism::Scene scene = renderer.createScene({});
@@ -325,6 +355,7 @@ int main(int argc, char** argv)
     Furnace(renderer);
     NeeAgainstPhaseSampling(renderer);
     DenseAlbedoOne(renderer);
+    VolumeDepth(renderer);
     Unreadable(renderer);
     if (failures) return 1;
     std::printf("volume renders: ok\n");

@@ -32,6 +32,7 @@
 //                                                             lookup in the cell can return
 //   void         volumeMajorantMiss()                         counts a lookup above it
 // and, for the path tracer's scattering events in volumes (path_tracer.h):
+//   int          maxVolumeDepth()                             scattering events in volumes per path
 //   void         volumeEventCap()                             counts a path ended at kMaxVolumeEvents
 
 #include "types.h"

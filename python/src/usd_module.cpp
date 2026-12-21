@@ -170,6 +170,7 @@ void BindRenderSettings(nb::module_& m)
     PRISM_RESOLVED_FIELD("sobol_groups", sobolGroups);
     PRISM_RESOLVED_FIELD("max_depth", maxDepth);
     PRISM_RESOLVED_FIELD("roulette_depth", rouletteDepth);
+    PRISM_RESOLVED_FIELD("max_volume_depth", maxVolumeDepth);
     PRISM_RESOLVED_FIELD("nee_min_probability", neeMinProbability);
     PRISM_RESOLVED_FIELD("nee_from_depth", neeFromDepth);
     PRISM_RESOLVED_FIELD("light_selection", lightSelection);

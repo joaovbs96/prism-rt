@@ -103,6 +103,7 @@ struct ResolvedRenderSettings {
     std::optional<int> sobolGroups;                      // prism:sampling:sobolGroups (at least 4 applied)
     std::optional<int> maxDepth;                         // prism:paths:maxDepth
     std::optional<int> rouletteDepth;                    // prism:paths:rouletteDepth
+    std::optional<int> maxVolumeDepth;                   // prism:paths:maxVolumeDepth
     std::optional<float> neeMinProbability;              // prism:paths:neeMinProbability
     std::optional<int> neeFromDepth;                     // prism:paths:neeFromDepth
     std::optional<std::string> lightSelection;           // prism:paths:lightSelection: all, spatial, power

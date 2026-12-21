@@ -50,6 +50,7 @@ struct RenderSettings {
     int samples = prism::defaults::kSamplesPerPixel;
     int maxDepth = prism::defaults::kMaxDepth;
     int rouletteDepth = prism::defaults::kRouletteDepth;
+    int maxVolumeDepth = prism::defaults::kMaxVolumeDepth;
     int seed = int(prism::defaults::kSeed);
     // The radiance clamps (RenderSettings::indirectClamp).
     float indirectClamp = prism::defaults::kIndirectClamp;

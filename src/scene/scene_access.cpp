@@ -88,6 +88,7 @@ void SceneAccess::setRenderSettings(Scene& scene, SceneRenderSettings const& set
         SceneManager& manager = *revision->manager;
         manager.max_depth = settings.maxDepth;
         manager.rr_min_depth = settings.rouletteDepth;
+        manager.max_volume_depth = settings.maxVolumeDepth;
         manager.environmentSampling = settings.environmentSampling;
         manager.emissiveSphereNee = settings.emissiveSphereNee;
         manager.separateDome = settings.separateDome;

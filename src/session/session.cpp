@@ -24,6 +24,7 @@ detail::SceneRenderSettings SceneSettings(RenderSettings const& settings)
     detail::SceneRenderSettings scene;
     scene.maxDepth = settings.maxDepth;
     scene.rouletteDepth = settings.rouletteDepth;
+    scene.maxVolumeDepth = settings.maxVolumeDepth;
     scene.environmentSampling = settings.environmentMis;
     scene.emissiveSphereNee = settings.nee.emissiveSphereNee;
     scene.separateDome = settings.nee.separateDome;
@@ -45,6 +46,8 @@ void Validate(RenderSettings const& s)
 {
     Check(s.samples > 0, "render settings: samples must be positive");
     Check(s.maxDepth > 0 && s.rouletteDepth >= 0, "render settings: maxDepth must be positive and rouletteDepth nonnegative");
+    Check(s.maxVolumeDepth >= 0 && s.maxVolumeDepth <= defaults::kMaxVolumeDepth,
+          "render settings: maxVolumeDepth must be in [0, 1024]");
     Check(s.sampleClamp >= 0 && s.indirectClamp >= 0 && s.directClamp >= 0,
           "render settings: sampleClamp, indirectClamp and directClamp must be nonnegative");
     Check(s.nee.probabilityMin >= 0 && s.nee.probabilityMin <= 1 && s.nee.fromDepth >= 0,
