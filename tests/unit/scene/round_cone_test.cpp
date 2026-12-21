@@ -1,8 +1,5 @@
-// The GPU devices' round-cone intersector (shaders/integrator/round_cone.h)
-// against Embree's RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE, which the CPU device
-// traces: random curves (sharp bends, steep tapers, short pieces) and rays
-// from outside, from inside tubes and joints, grazing, along the axis and
-// from far away; hits, distances, piece parameters and normals agree.
+// The GPU round-cone intersector against Embree's round linear curves, for
+// random curves and rays from outside, inside, along the axis and grazing.
 //   prism_round_cone_test [-v]
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/round_cone.h"

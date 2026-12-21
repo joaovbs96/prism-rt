@@ -10,11 +10,9 @@
 static const uint kProtoTriangles = 0u;
 // 1 was quads (the former analytic Quad and Box shapes).
 static const uint kProtoSpheres = 2u;
-// Round linear curves (Embree's ROUND_LINEAR_CURVE pieces). Their records
-// follow the spheres' in the same float4 array, from GpuPrototype.info.z: a
-// record per piece (x: its first vertex, as uint bits, y: kCurveLeft |
-// kCurveRight neighbour flags, z: its curve's length), then per vertex the
-// centre and radius, the tangent and curve u, and the frame vector.
+// Round linear curves, in the spheres' float4 array from info.z: per piece (first
+// vertex bits, neighbour flags, curve length), then per vertex (centre, radius),
+// (tangent, curve u) and (frame).
 static const uint kProtoCurves = 3u;
 static const uint kCurveLeft = 1u;   // the previous piece ends at this one's first vertex
 static const uint kCurveRight = 2u;  // the next piece starts at this one's last vertex

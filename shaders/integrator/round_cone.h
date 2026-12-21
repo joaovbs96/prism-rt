@@ -1,13 +1,6 @@
-// Ray intersection with one piece of a round linear curve, as Embree's
-// RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE traces it on the CPU, so the GPU
-// devices hit the same tubes (shared by C++ and HLSL).
-//
-// A piece from v0 to v1 (xyz: centre, w: radius) is the cone tangent to the
-// spheres at both ends, between its tangent caps, with the sphere at its end,
-// and the sphere at its start where no piece precedes it. Cone hits inside a
-// neighbouring piece (vL before, vR after) and end-sphere hits past the next
-// piece's start cap are inside the curve and dropped. The first root in
-// [tnear, tfar] wins: the entry, else the exit (a ray starting inside a tube).
+// One piece of a round linear curve, intersected as Embree's ROUND_LINEAR_CURVE
+// does on the CPU (shared by C++ and HLSL): a capped cone, its end sphere, and
+// its start sphere without a previous piece; hits inside neighbours are dropped.
 
 #pragma once
 

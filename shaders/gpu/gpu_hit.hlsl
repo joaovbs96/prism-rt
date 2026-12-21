@@ -186,10 +186,8 @@ struct GpuHit {
 };
 
 #if PRISM_FEATURE_CURVES
-// CurveGeometry::prepareHit: a curve hit's barycentrics and vertices (the
-// primvar lookups read the piece as triangle (a, b, b)), st (authored, else u
-// along and v around the curve), prototype-space tangent and surface
-// derivatives. `u`: along the piece; `localNormal`: unit, out of the tube.
+// CurveGeometry::prepareHit: the piece as triangle (a, b, b) for primvars, st,
+// tangent and derivatives. `u`: along the piece; `localNormal`: out of the tube.
 void gpu_curve_hit(inout SurfaceHit hit, GpuPrototype proto, uint prototype, uint primitive, float u,
                    float3 localNormal, out float3 dpdu, out float3 dpdv)
 {
