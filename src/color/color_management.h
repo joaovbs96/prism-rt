@@ -60,10 +60,13 @@ public:
     static std::shared_ptr<const ColorManagement> Create(Options const &options, bool view = true);
     // Never throws: Create(options, view), else with the built-in config
     // (kDefaultConfig) and the same working space, else the built-in config's
-    // defaults, else PassThrough(options). Each failure goes to `warn`.
+    // defaults, else PassThrough(options). Each failure goes to `warn`; the
+    // fallback of kDefaultConfig to a versioned built-in config is not a
+    // failure and goes to `info` (standard error when empty).
     // requested() is `options` whichever succeeded.
     static std::shared_ptr<const ColorManagement> CreateOrFallback(
-        Options const &options, bool view, std::function<void(std::string const &)> const &warn);
+        Options const &options, bool view, std::function<void(std::string const &)> const &warn,
+        std::function<void(std::string const &)> const &info = {});
     // Linear Rec.709 working space without a config: nothing converts,
     // every colour space name resolves to itself, ApplyView only clamps.
     static std::shared_ptr<const ColorManagement> PassThrough(Options const &requested);

@@ -324,16 +324,18 @@ void TestDefaultConfigFallback(std::filesystem::path const& directory)
 
     std::vector<std::string> warnings;
     auto warn = [&](std::string const& message) { warnings.push_back(message); };
+    std::vector<std::string> infos;
+    auto info = [&](std::string const& message) { infos.push_back(message); };
     prism::color::SetDefaultConfigUnavailableForTesting(true);
-    auto fallback = ColorManagement::CreateOrFallback({}, true, warn);
+    auto fallback = ColorManagement::CreateOrFallback({}, true, warn, info);
     prism::color::SetDefaultConfigUnavailableForTesting(false);
     const auto names = prism::color::BuiltinConfigNames();
     const std::string chosen = SelectBuiltinStudioConfig(names);
     Check(!chosen.empty() && !fallback->passThrough() && fallback->config() == "ocio://" + chosen &&
               fallback->rec709() && fallback->Resolve("lin_rec709") == fallback->rec709Space() &&
-              !fallback->view().empty() && !fallback->display().empty() && warnings.size() == 1,
-          "an unavailable default config loads the newest built-in studio config: " + fallback->config() +
-              (warnings.empty() ? "" : " / " + warnings[0]));
+              !fallback->view().empty() && !fallback->display().empty() && warnings.empty() && infos.size() == 1,
+          "an unavailable default config loads the newest built-in studio config, with an info line and no warning: " +
+              fallback->config() + (infos.empty() ? "" : " / " + infos[0]));
 
     // A view (or display) the config lacks: the config's default, noted.
     std::filesystem::create_directories(directory);
