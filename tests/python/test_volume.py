@@ -1,0 +1,65 @@
+"""Volumes through the package: a UsdVol volume loaded from a stage, and
+Scene.add_volume (an OpenVDB file, a dense grid). CPU device only."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import prismrt as prism
+
+usd = pytest.importorskip("prismrt.usd")
+
+FIXTURE = Path(os.environ.get("PRISM_TEST_PACKAGE", "")).parent / "volume_fixture"
+needs_fixture = pytest.mark.skipif(not (FIXTURE / "volume_cloud.usda").exists(),
+                                   reason="needs the volume fixture (CTest, PRISM_ENABLE_OPENVDB)")
+
+
+def render(renderer, scene, camera, size=16):
+    scene.commit()
+    session = renderer.create_session(scene, device="cpu", allow_fallback=False, width=size, height=size,
+                                      camera=camera, samples=4, adaptive_threshold=0.0)
+    return session.render().aov("color").numpy()[..., :3]
+
+
+@needs_fixture
+def test_usd_volume_loads_and_renders(renderer):
+    path = str(FIXTURE / "volume_cloud.usda")
+    scene = renderer.create_scene()
+    loaded = usd.load(scene, path)
+    assert loaded.volumes == 1 and loaded.renderable_placements >= 2
+    image = render(renderer, scene, usd.load_camera(path, "/World/Camera"))
+    # A stage with a missing file loads no volume.
+    other = renderer.create_scene()
+    missing = usd.load(other, str(Path(__file__).resolve().parents[1] / "hydra" / "fixtures" / "volume_missing_file.usda"))
+    assert missing.volumes == 0
+    assert not np.allclose(image, render(renderer, other, usd.load_camera(path, "/World/Camera")))
+
+
+@needs_fixture
+def test_add_volume_from_file(renderer):
+    scene = renderer.create_scene()
+    scene.add_environment(color=(0.2, 0.2, 0.2))
+    scene.add_light("sphere", transform=prism.translate(2, 3, 4), intensity=300)
+    volume = scene.add_volume(str(FIXTURE / "volume_cloud.vdb"), grid_name="density", extinction=(1, 1, 1), name="cloud")
+    camera = prism.Camera.look_at((0, 0, 5), (0, 0, 0), vertical_fov=40, aspect=1.0)
+    with_volume = render(renderer, scene, camera)
+    scene.update_volume("cloud", extinction=(0, 0, 0))
+    without = render(renderer, scene, camera)
+    assert not np.allclose(with_volume, without)
+    scene.remove(volume)
+
+
+def test_add_volume_dense(renderer):
+    scene = renderer.create_scene()
+    scene.add_environment(color=(0.5, 0.5, 0.5))
+    values = np.full((4, 4, 4), 2.0, np.float32)
+    scene.add_volume(values=values, index_to_object=prism.scale(0.5), albedo=(0, 0, 0))
+    camera = prism.Camera.look_at((0, 0, 5), (1, 1, 1), vertical_fov=30, aspect=1.0)
+    image = render(renderer, scene, camera)
+    assert image.min() < 0.5  # the slab absorbs the environment behind it
+    with pytest.raises(prism.InvalidArgumentError):
+        scene.add_volume(values=np.zeros((4, 4), np.float32))

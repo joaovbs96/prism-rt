@@ -222,7 +222,7 @@ if(PRISM_BUILD_HYDRA)
         "PRISM_TEST_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
         "PRISM_TEST_VERSION=${PRISM_VERSION_STRING}"
         "PRISM_TEST_OUTPUT=${CMAKE_BINARY_DIR}/python_tests")
-    foreach(_prism_python_test IN ITEMS api defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout caustic caustic_settings exr_metadata cache_policy render_settings cli_equivalents vulkan)
+    foreach(_prism_python_test IN ITEMS api volume defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout caustic caustic_settings exr_metadata cache_policy render_settings cli_equivalents vulkan)
         set(_name prism_python_${_prism_python_test})
         if(_prism_python_test STREQUAL "vulkan")
             if(NOT PRISM_ENABLE_VULKAN)
@@ -256,6 +256,10 @@ if(PRISM_BUILD_HYDRA)
             LABELS python TIMEOUT 900
             SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
     endforeach()
+    if(PRISM_ENABLE_OPENVDB)
+        set_tests_properties(prism_python_volume prism_python_parity_volume_usd PROPERTIES
+            FIXTURES_REQUIRED prism_volume_fixture)
+    endif()
     # The caches start on first use: importing the package, loading the Hydra
     # plugin, PrismRT --version/--help/--list-devices and constructing a
     # Renderer leave the platform's default cache folder (here a scratch one
