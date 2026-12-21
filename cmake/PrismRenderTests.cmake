@@ -444,6 +444,20 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         WIDTH 96 HEIGHT 96 ARGS --default-curve-width 0.6)
     prism_add_parity_fixture(NAME curves_instanced SCENE tests/hydra/fixtures/curves_instanced.usda
         WIDTH 96 HEIGHT 96)
+    prism_add_parity_fixture(NAME curves_linking SCENE tests/hydra/fixtures/curves_linking.usda
+        WIDTH 96 HEIGHT 64)
+    # The same curves on Vulkan (procedural round-cone pieces) against the
+    # CPU's Embree curves: the CLI on Vulkan, and the delegate on Vulkan once.
+    if(PRISM_ENABLE_VULKAN)
+        foreach(_curves IN ITEMS bases wrap widths instanced)
+            prism_add_parity_fixture(NAME curves_${_curves}_vulkan SCENE tests/hydra/fixtures/curves_${_curves}.usda
+                WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
+        endforeach()
+        prism_add_parity_fixture(NAME curves_linking_vulkan SCENE tests/hydra/fixtures/curves_linking.usda
+            WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
+        prism_add_parity_fixture(NAME curves_instanced_hydra_vulkan SCENE tests/hydra/fixtures/curves_instanced.usda
+            WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 HYDRA_DEVICE vulkan)
+    endif()
     # Emissive analytic spheres sampled as lights (prism:paths:emissiveSphereNee on the
     # RenderSettings prim): both loaders build the same sphere records.
     prism_add_parity_fixture(NAME emissive_spheres SCENE tests/hydra/fixtures/emissive_spheres_nee.usda NO_DOME
