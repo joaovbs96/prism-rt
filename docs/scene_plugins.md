@@ -52,7 +52,7 @@ The plugins are separate projects. Their documentation lists what they convert a
 
 In PrismRT also note:
 
-- **Curves render on the CPU device only.** The plugins convert them to USD curves, which PrismRT renders as round tubes; GPU devices skip them.
+- **Curves render on the CPU and Vulkan devices.** The plugins convert them to USD curves, which PrismRT renders as round tubes; the Metal device skips them.
 - Images do not match the original renderer exactly. Materials become OpenPBR, colours become RGB, and sampler and filter settings are not used.
 - usd-mitsuba claims the `.xml` extension. An `.xml` file that is not a Mitsuba scene fails with an error.
 

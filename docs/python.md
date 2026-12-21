@@ -238,7 +238,7 @@ See [In-memory textures](in_memory_textures.md).
 | `add_material(diffuse=...)`, `add_material(mtlx_file=...)`, `add_material(mtlx_string=...)` | A material |
 | `add_mesh(points, indices=..., counts=..., uvs=...)` | A mesh prototype: triangles, or polygons with `counts` (vertices per face) |
 | `add_spheres(centers, radii)` | A sphere prototype |
-| `add_curves(points, counts, basis=..., wrap=..., widths=...)` | A curves prototype: `BasisCurves` as round tubes (CPU device) |
+| `add_curves(points, counts, basis=..., wrap=..., widths=...)` | A curves prototype: `BasisCurves` as round tubes (CPU and Vulkan devices) |
 | `add_instance(prototype, transform=..., materials=[...])` | A placement of a prototype |
 | `add_light("rect", width=2, height=2, intensity=10, transform=...)` | A light |
 | `add_environment(color=...)`, `add_environment(texture=...)` | A constant environment or a dome |
