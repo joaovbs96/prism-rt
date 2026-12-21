@@ -145,9 +145,14 @@ function(prism_require_minimum_version key name found)
         set(_prism_hard "${PRISM_RELAXED_${key}}")
     endif()
     if(_prism_hard AND found VERSION_LESS _prism_hard)
+        set(_prism_relaxed_hint "")
+        if(PRISM_STRICT_DEPENDENCY_VERSIONS AND DEFINED PRISM_RELAXED_${key} AND NOT found VERSION_LESS PRISM_RELAXED_${key})
+            set(_prism_relaxed_hint " Or pass -DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF to accept ${name} down to "
+                "${PRISM_RELAXED_${key}} (best effort, docs/deployment.md, Older dependency stacks).")
+        endif()
         message(FATAL_ERROR "${name} ${found} is older than the oldest version PrismRT can build against, "
             "${_prism_hard} (tools/deps.json, \"minimums\"; docs/building.md, Minimum versions). "
-            "Point the build at a newer ${name}.")
+            "Point the build at a newer ${name}.${_prism_relaxed_hint}")
     endif()
     if(found VERSION_LESS PRISM_TESTED_${key})
         message(WARNING "${name} ${found} is older than the oldest version PrismRT is tested with, "
@@ -176,10 +181,8 @@ macro(prism_check_dependency_versions)
     set(_prism_dependency_mismatches "")
     prism_require_minimum_version(MATERIALX MaterialX "${MaterialX_VERSION}")
     prism_require_minimum_version(OPENSUBDIV OpenSubdiv "${OpenSubdiv_VERSION}")
-    # Classic TBB (2020.x, through cmake/compat/classic-tbb) predates oneTBB's numbering: skip the minimum.
-    if(NOT TBB_VERSION OR NOT TBB_VERSION VERSION_LESS 2021)
-        prism_require_minimum_version(ONETBB oneTBB "${TBB_VERSION}")
-    endif()
+    # Classic TBB 2020.x (cmake/compat/classic-tbb) is below the oneTBB minimum: only the relaxed one accepts it.
+    prism_require_minimum_version(ONETBB oneTBB "${TBB_VERSION}")
     prism_require_minimum_version(EMBREE Embree "${embree_VERSION}")
     prism_require_minimum_version(OPENIMAGEIO OpenImageIO "${OpenImageIO_VERSION}")
     prism_require_minimum_version(OPENEXR OpenEXR "${OpenEXR_VERSION}")
