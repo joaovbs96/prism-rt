@@ -25,7 +25,7 @@ build-linux/PrismRT --list-devices
 | Platform | Tools |
 | --- | --- |
 | Windows x64 | Visual Studio 2022, PowerShell 7, git |
-| Linux x86_64 | GCC or Clang with C++20, Ninja |
+| Linux x86_64 | GCC 14 or newer, or Clang with C++20; Ninja |
 | macOS 14, Apple silicon | Command Line Tools, Ninja. Xcode for Open Image Denoise |
 | All | CMake 3.24, Python 3.12 |
 
