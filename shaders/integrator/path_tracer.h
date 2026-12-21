@@ -7,7 +7,7 @@
 // PathTracer<Backend, Hit, Shading> traces with a device backend:
 //
 //   Hit      backend.intersect(PathRay)        prepared closest hit; hit.surface.valid
-//   Shading  backend.prepare(Hit)              Material::perturbNormal + prepare
+//   Shading  backend.prepare(Hit)              Material::prepare
 //   MaterialResult backend.shade(Shading, MaterialQuery)   the material, once per vertex:
 //                                               sample: the BSDF sampled at query.xi (materials
 //                                                 without a sample point draw from backend.rng)

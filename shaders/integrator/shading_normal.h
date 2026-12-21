@@ -53,3 +53,16 @@ inline float3 adaptShadingNormal(float3 n, float3 ng, float3 wo)
         (float3)lift * ng;
     return (float3)side * normalize(wo + lifted);
 }
+
+// A mapped normal adapted against the interpolated normal (`shading`) or the
+// triangle's (`ng`), whichever changes it less: a flat map keeps the smooth
+// surface's look, one that restores the faces of a smoothed mesh keeps theirs.
+inline float3 adaptMappedNormal(float3 n, float3 shading, float3 ng, float3 wo)
+{
+    const float3 smooth = adaptShadingNormal(n, shading, wo);
+    const float3 smoothChange = smooth - n;
+    if (!(dot(smoothChange, smoothChange) > 0.0f)) return smooth;
+    const float3 flat = adaptShadingNormal(n, ng, wo);
+    const float3 flatChange = flat - n;
+    return dot(flatChange, flatChange) < dot(smoothChange, smoothChange) ? flat : smooth;
+}

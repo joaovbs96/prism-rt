@@ -41,7 +41,7 @@ struct CpuHit {
 };
 
 struct CpuShading {
-    std::optional<RayHit> hit;   // after Material::perturbNormal
+    std::optional<RayHit> hit;
     ::Material* material = nullptr;
     // prepare() results are only read through the shading context.
     mutable ::Material::PreparedShadingContext prepared;
@@ -230,7 +230,6 @@ struct CpuBackend {
         for (int i = 0; i < 4; ++i) shading.hit->bary_derivatives[i] = hit.baryDerivatives[i];
         shading.hit->animation_time = animationTime;
         shading.material = hit.material;
-        hit.material->perturbNormal(*shading.hit);
         hit.material->prepare(*shading.hit, shading.prepared);
         return shading;
     }
@@ -503,7 +502,7 @@ struct CpuBackend {
         if (causticFilm) causticFilm->add(pixel, value, rng.next());
     }
     // The wall's BSDF sampled towards -hit.surface.d at xi, as a path's vertex
-    // samples it (perturbNormal, prepare).
+    // samples it (prepare).
     BsdfSample thinSample(CpuHit const& hit, float4 xi)
     {
         const CpuShading shading = prepare(hit);

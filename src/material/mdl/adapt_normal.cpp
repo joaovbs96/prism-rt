@@ -127,11 +127,21 @@ void NativeTextureRuntime::AdaptNormal(float out[3],
         const float3 view(origin[0] - p.x, origin[1] - p.y, origin[2] - p.z);
         const float viewSquared = dot(view, view);
         if (viewSquared > 0.0f && isfinite(viewSquared)) {
+            const float* s = thread.shadingNormal;
             const float* t = thread.geometryNormal;
             const auto& g = state->geom_normal;
-            const float3 geometric = thread.trueGeometryNormal ? float3(t[0], t[1], t[2]) : float3(g.x, g.y, g.z);
-            result = adaptShadingNormal(n, geometric, view / (float3)std::sqrt(viewSquared));
+            const float3 shading = thread.overridesGeometry ? float3(s[0], s[1], s[2]) : float3(g.x, g.y, g.z);
+            result = adaptMappedNormal(n, shading, float3(t[0], t[1], t[2]), view / (float3)std::sqrt(viewSquared));
         }
+    } else if (state && thread.overridesGeometry) {
+        // A lobe that keeps the interpolated normal beside a mapped one takes
+        // the mapped one where its own faces away from the viewer.
+        const float* origin = thread.viewOrigin;
+        const float* c = thread.capturedNormal;
+        const auto& p = state->position.val;
+        const float3 view(origin[0] - p.x, origin[1] - p.y, origin[2] - p.z);
+        const float3 mapped(c[0], c[1], c[2]);
+        if (dot(n, view) * dot(mapped, view) < 0.0f) result = mapped;
     }
     if (state && !own && thread.captureNormals) {
         float* c = thread.capturedNormal;

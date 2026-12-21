@@ -143,7 +143,7 @@ struct GpuBackend {
     bool mayHaveCutouts() { return false; }
 #endif
 
-    // Material::perturbNormal + Material::prepare
+    // Material::prepare
     GpuShading prepare(GpuHit hit)
     {
         PRISM_COST_START(costPrepare);
@@ -151,7 +151,6 @@ struct GpuBackend {
         GpuShading shading;
         shading.surface = hit.surface;
         shading.material = hit.material;
-        shading.surface.n_g = normalize(shading.surface.n);
 #ifndef PRISM_CALL_MATERIALS
         if (material.info.x == kMaterialMdl) gpu_mdl_init_shading(shading, material);
 #endif
@@ -417,7 +416,6 @@ struct GpuBackend {
     {
         const GpuMaterial material = gpu_material(hit.material);
         SurfaceHit surface = hit.surface;
-        surface.n_g = normalize(surface.n); // prepare
 #ifdef PRISM_CALL_MATERIALS
         MaterialCall call = materialCall(surface, hit.material, kMaterialCallShade);
         call.xi = xi;
@@ -701,7 +699,6 @@ struct GpuBackend {
         raw.objectOrigin = (float3)0.0f;
         raw.objectDirection = (float3)0.0f;
         GpuHit hit = gpu_hit_from_raw(raw, ray);
-        hit.surface.n_g = normalize(hit.surface.n); // Material::perturbNormal, as in prepare
         const GpuMaterial material = gpu_material(hit.material);
         float3 radiance = (float3)0.0f;
         if (material.info.x == kMaterialEmissive) {

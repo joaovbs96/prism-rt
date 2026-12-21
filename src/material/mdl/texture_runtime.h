@@ -129,10 +129,13 @@ public:
         int capturedNormals = 0;
         bool capturedSeveral = false;
         float capturedNormal[3] = {0.0f, 0.0f, 0.0f};
-        // While set, the hook adapts against this geometric normal instead of
-        // the state's (whose geometric normal ShadingGeometry overrides).
-        bool trueGeometryNormal = false;
+        // The triangle's normal at the shaded point; the state's geometric
+        // normal is the interpolated one.
         float geometryNormal[3] = {0.0f, 0.0f, 0.0f};
+        // While set, ShadingGeometry overrides the state's geometric normal,
+        // and the interpolated one is here.
+        bool overridesGeometry = false;
+        float shadingNormal[3] = {0.0f, 0.0f, 0.0f};
     };
     // The calling thread's: one thread-local in the core library, which
     // every module of the process sets and the compiled materials read.
