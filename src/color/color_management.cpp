@@ -148,6 +148,27 @@ OCIO::ConstColorSpaceRcPtr FindRec709(OCIO::ConstConfigRcPtr const &config)
     return nullptr;
 }
 
+// USD's colour space names and the alias OpenColorIO 2.2's built-in configs give
+// the same space (lin_adobergb_scene, lin_ciexyzd65_scene, srgb_p3d65_scene and
+// g22_adobergb_scene have none there); linear Rec.709 has kRec709Names.
+constexpr struct { const char *name, *older; } kOlderNames[] = {
+    {"lin_ap1_scene", "lin_ap1"},         {"lin_ap0_scene", "lin_ap0"},
+    {"lin_p3d65_scene", "lin_p3d65"},     {"lin_rec2020_scene", "lin_rec2020"},
+    {"srgb_rec709_scene", "srgb_tx"},     {"g24_rec709_scene", "g24_rec709"},
+    {"g22_rec709_scene", "g22_rec709"},   {"g18_rec709_scene", "g18_rec709"},
+    {"srgb_ap1_scene", "srgb_ap1"},       {"g22_ap1_scene", "g22_ap1"}};
+
+// The config's space `name`; only when it has none, the one under the older
+// name of the same space. Null when it has neither.
+OCIO::ConstColorSpaceRcPtr FindSpace(OCIO::ConstConfigRcPtr const &config, std::string const &name)
+{
+    if (auto space = config->getColorSpace(name.c_str())) return space;
+    const std::string lower = Lower(name);
+    for (auto const &entry : kOlderNames)
+        if (lower == entry.name) return config->getColorSpace(entry.older);
+    return nullptr;
+}
+
 bool DataToken(std::string const &token)
 {
     return token == "data" || token == "raw" || token == "identity";
@@ -197,7 +218,7 @@ void WarnAboutMissingBuiltinNames(OCIO::ConstConfigRcPtr const &config)
     std::call_once(once, [&] {
         std::string missing;
         auto add = [&](std::string const &what) { missing += std::string(missing.empty() ? "" : ", ") + what; };
-        if (!config->getColorSpace("lin_ap1_scene")) add("colour space 'lin_ap1_scene'");
+        if (!FindSpace(config, "lin_ap1_scene")) add("colour space 'lin_ap1_scene'");
         bool gamma22 = false, aces2 = false;
         for (int d = 0; d < config->getNumDisplays(); ++d) {
             const std::string display = config->getDisplay(d);
@@ -222,7 +243,7 @@ std::string RenderingSpace(OCIO::ConstConfigRcPtr const &config, std::string con
     // authors in linear Rec.709 when untagged.
     OCIO::ConstColorSpaceRcPtr space;
     if (DataToken(token) || IsRec709Name(token)) space = FindRec709(config);
-    if (!space) space = config->getColorSpace(token.c_str());
+    if (!space) space = FindSpace(config, token);
     if (space && !space->isData() && config->isColorSpaceLinear(space->getName(), OCIO::REFERENCE_SPACE_SCENE))
         return space->getName();
     if (warning)
@@ -313,6 +334,7 @@ struct ColorManagement::Impl {
     bool passThrough = false;
     mutable std::mutex mutex;
     mutable std::set<std::string> warnedPassThrough;
+    mutable std::set<std::string> warnedTags;
     mutable std::map<std::string, OCIO::ConstCPUProcessorRcPtr> toWorking;
 };
 
@@ -415,7 +437,7 @@ try {
         else if (auto rec709 = FindRec709(config)) working = rec709->getName();
         else if (auto role = config->getColorSpace(OCIO::ROLE_SCENE_LINEAR)) working = role->getName();
     }
-    auto space = working.empty() ? nullptr : config->getColorSpace(working.c_str());
+    auto space = working.empty() ? nullptr : FindSpace(config, working);
     if (!space && IsRec709Name(working)) space = FindRec709(config);
     if (!space)
         throw std::runtime_error("the OpenColorIO config '" + impl->config +
@@ -525,7 +547,7 @@ bool ColorManagement::OutputMatrix(std::string const &space, Matrix3 *matrix, st
     try {
         auto const &config = m_impl->ocio;
         OCIO::ConstColorSpaceRcPtr found = rec709 ? config->getColorSpace(m_impl->rec709Name.c_str())
-                                                  : config->getColorSpace(space.c_str());
+                                                  : FindSpace(config, space);
         if (!found || found->isData() || !config->isColorSpaceLinear(found->getName(), OCIO::REFERENCE_SPACE_SCENE))
             return fail("'" + space + "' is not a scene-linear colour space of the OpenColorIO config");
         const std::string resolved = found->getName();
@@ -555,7 +577,7 @@ bool ColorManagement::ResolveOutputSpace(std::string const &space, Matrix3 *matr
 std::string ColorManagement::MaterialXSpaceOf(std::string const &space) const
 {
     if (m_impl->passThrough) return "lin_rec709";
-    auto found = m_impl->ocio->getColorSpace(space.c_str());
+    auto found = FindSpace(m_impl->ocio, space);
     if (!found) return {};
     const std::string name = MaterialXName(found);
     return name == "prism_working" ? std::string() : name;
@@ -589,11 +611,20 @@ std::string ColorManagement::Resolve(std::string const &space) const
 {
     if (space.empty()) return {};
     if (m_impl->passThrough) return space;
-    auto found = m_impl->ocio->getColorSpace(space.c_str());
+    auto found = FindSpace(m_impl->ocio, space);
     if (found) return found->getName();
     // Linear Rec.709 under another of its names (kLightColorSpace in a config
     // without that alias).
     return IsRec709Name(space) ? m_impl->rec709Name : std::string{};
+}
+
+void ColorManagement::WarnUnknownTag(std::string const &tag) const
+{
+    if (tag == "unknown") return;  // USD's token for a colour in no known space
+    std::lock_guard lock(m_impl->mutex);
+    if (m_impl->warnedTags.insert(tag).second)
+        std::cerr << "PrismRT: the OpenColorIO config '" << m_impl->config << "' has no colour space '" << tag
+                  << "'; colours and textures tagged with it are read as untagged" << std::endl;
 }
 
 bool ColorManagement::NeedsConversion(std::string const &space) const

@@ -68,6 +68,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -302,6 +304,68 @@ void TestOutputAndFallbacks(std::filesystem::path const& directory)
     pass->ToWorkingSpace("ACEScg", acescg, 1, 3);
     Check(!pass->NeedsConversion("ACEScg") && acescg[0] == 0.5f && acescg[1] == 0.2f && acescg[2] == 0.1f,
           "pass-through cannot convert other primaries and leaves them as they are");
+}
+
+// USD's colour space names in configs that have only the older names of the
+// same spaces, both, or neither.
+void TestOlderSpaceNames(std::filesystem::path const& directory)
+{
+    using prism::color::ColorManagement;
+    using prism::color::ColorToWorkingSpace;
+    std::filesystem::create_directories(directory);
+    auto write = [&](std::string const& name, std::string const& spaces) {
+        const auto path = directory / (name + ".ocio");
+        std::ofstream(path) <<
+            "ocio_profile_version: 2\n\nname: prism-test-" + name + "\nroles:\n  default: Rec709\n"
+            "  scene_linear: Rec709\n  data: Raw\n\ndisplays:\n  Display:\n    - !<View> {name: Raw, colorspace: Raw}\n\n"
+            "colorspaces:\n  - !<ColorSpace>\n    name: Rec709\n    aliases: [lin_rec709]\n"
+            "    encoding: scene-linear\n    isdata: false\n"
+            "  - !<ColorSpace>\n    name: Raw\n    encoding: data\n    isdata: true\n" + spaces;
+        return ColorManagement::Create({path.string(), "lin_rec709", "", ""});
+    };
+    // A linear space `scale` times the reference, so each space is told from the others.
+    auto space = [](std::string const& name, std::string const& aliases, std::string const& scale) {
+        return "  - !<ColorSpace>\n    name: " + name + "\n    aliases: [" + aliases + "]\n    encoding: scene-linear\n"
+               "    isdata: false\n    to_scene_reference: !<MatrixTransform> {matrix: [" + scale + ", 0, 0, 0, 0, " +
+               scale + ", 0, 0, 0, 0, " + scale + ", 0, 0, 0, 0, 1]}\n";
+    };
+    const Float3 c(0.5f, 0.25f, 0.125f);
+
+    auto older = write("older", space("Ap1", "lin_ap1", "2") + space("Texture", "srgb_tx", "4"));
+    Check(older->Resolve("lin_ap1_scene") == "Ap1" && older->Resolve("LIN_AP1_SCENE") == "Ap1" &&
+              older->Resolve("srgb_rec709_scene") == "Texture" && older->Resolve("lin_rec709_scene") == "Rec709",
+          "USD names resolve through the config's older names");
+    Check(Near(ColorToWorkingSpace(*older, c, "lin_ap1_scene"), Float3(1.0f, 0.5f, 0.25f), 1e-6f) &&
+              Near(ColorToWorkingSpace(*older, c, "srgb_rec709_scene"), Float3(2.0f, 1.0f, 0.5f), 1e-6f),
+          "and convert from that space");
+    Check(older->Resolve("lin_ap0_scene").empty() && older->Resolve("lin_adobergb_scene").empty(),
+          "a name whose older name the config lacks, or that has none, stays unknown");
+    prism::color::Matrix3 m{};
+    std::string name, error;
+    Check(older->OutputMatrix("lin_ap1_scene", &m, &name, &error) && name == "Ap1", "as an output space: " + error);
+    Check(ColorManagement::Create({(directory / "older.ocio").string(), "lin_ap1_scene", "", ""})->workingSpace() == "Ap1",
+          "as the working space");
+    Check(prism::color::RenderingColorSpaceWorkingSpace("lin_ap1_scene", (directory / "older.ocio").string()) == "Ap1",
+          "as the rendering colour space");
+
+    auto both = write("both", space("Ap1", "lin_ap1", "2") + space("Interop", "lin_ap1_scene", "3"));
+    Check(both->Resolve("lin_ap1_scene") == "Interop" && both->Resolve("lin_ap1") == "Ap1",
+          "a name the config has is never replaced");
+
+    auto neither = write("neither", "");
+    std::ostringstream log;
+    std::streambuf* previous = std::cerr.rdbuf(log.rdbuf());
+    std::string read;
+    for (int i = 0; i < 3; ++i)
+        read = prism::color::TaggedOrUntaggedColorSpace(neither.get(), "lin_ap1_scene",
+                                                        prism::color::UntaggedColorInput::LightColor,
+                                                        prism::color::kDefaultUntaggedColorPolicy);
+    std::cerr.rdbuf(previous);
+    const std::string text = log.str();
+    const size_t first = text.find("'lin_ap1_scene'");
+    Check(neither->Resolve("lin_ap1_scene").empty() && read == "lin_rec709", "an unknown tag reads as untagged");
+    Check(first != std::string::npos && text.find("'lin_ap1_scene'", first + 1) == std::string::npos,
+          "with one warning naming it: " + text);
 }
 
 // kDefaultConfig on an OpenColorIO without studio-config-latest (2.2), the
@@ -1135,6 +1199,8 @@ int main(int argc, char** argv)
             const char* cache = std::getenv("PRISM_CACHE_DIR");
             TestOutputAndFallbacks(std::filesystem::path(cache && *cache ? cache : std::filesystem::temp_directory_path().string()) /
                                    "color_management_configs");
+            TestOlderSpaceNames(std::filesystem::path(cache && *cache ? cache : std::filesystem::temp_directory_path().string()) /
+                                "color_older_names");
             TestDefaultConfigFallback(std::filesystem::path(cache && *cache ? cache : std::filesystem::temp_directory_path().string()) /
                                       "color_default_config");
         }
