@@ -413,7 +413,7 @@ void pinnedSpare(prism::Renderer const& renderer)
     prism::CommitResult r = b.scene.commit();
     check(!r.revisionReused && r.placementsAttached == 0 && r.placementsUpdated == 1,
           "a revision a session holds is not updated in place: a copy of the committed one is (" + describe(r) + ")");
-    check(pinned.manager->placement_transforms.size() == 3 && pinned.revision == 1,
+    check(pinned.manager->placements().size() == 4 && pinned.revision == 1,
           "the held revision keeps its placements");
     const RayHit hit = pinned.manager->cast_ray(initialize_ray(Float3(0, 1, 5), Float3(0, 0, -1)));
     check(hit.geomid != int(RTC_INVALID_GEOMETRY_ID), "the held revision still renders its own placement");

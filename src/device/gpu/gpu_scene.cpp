@@ -434,9 +434,9 @@ PlacementTransform const* PlaceInstance(SceneManager const& scene, int id, bool 
         if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
             rtcGetGeometryTransform(embree, 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, transform.data());
     }
-    auto placement = scene.placement_transforms.find(id);
-    if (placement != scene.placement_transforms.end()) {
-        auto const& p = placement->second;
+    PlacementTransform const* placement = scene.placementTransform(id);
+    if (placement) {
+        auto const& p = *placement;
         instance.info.y |= kInstancePlacement;
         if (p.mirrored) instance.info.y |= kInstanceMirrored;
         for (int c = 0; c < 3; ++c) {
@@ -444,11 +444,11 @@ PlacementTransform const* PlaceInstance(SceneManager const& scene, int id, bool 
             instance.tangentColumns[c] = {p.tangent[c], p.tangent[3 + c], p.tangent[6 + c], 0.0f};
         }
     }
-    if (placement == scene.placement_transforms.end()) return scene.placement_objects.get(id);
-    if (!placement->second.object) return nullptr;
+    if (!placement) return scene.flattenedObject(id);
+    if (!placement->object) return nullptr;
     for (int c = 0; c < 3; ++c) {
-        instance.tangentColumns[c].w = placement->second.toWorldOrigin[c];
-        instance.normalColumns[c].w = placement->second.toObjectOrigin[c];
+        instance.tangentColumns[c].w = placement->toWorldOrigin[c];
+        instance.normalColumns[c].w = placement->toObjectOrigin[c];
     }
     return nullptr;
 }
@@ -497,8 +497,8 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
 
     // Deterministic order: by placement id.
     std::vector<int> placements;
-    placements.reserve(scene.geometry.size());
-    for (auto const& [id, geometry] : scene.geometry)
+    placements.reserve(scene.placements().size());
+    for (auto const& [id, geometry] : scene.placements())
         if (!scene.disabled_placements.contains(id)) placements.push_back(id);
     std::sort(placements.begin(), placements.end());
 
@@ -510,7 +510,7 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         std::vector<Geometry*> geometries;
         std::unordered_map<Geometry*, uint32_t> seen;
         for (int id : placements)
-            if (Geometry* geometry = scene.geometry.at(id); geometry && seen.emplace(geometry, 0).second)
+            if (Geometry* geometry = scene.placedGeometry(id); geometry && seen.emplace(geometry, 0).second)
                 geometries.push_back(geometry);
         data.prototypeKeys.reserve(geometries.size());
         for (Geometry* geometry : geometries)
@@ -577,7 +577,7 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
     data.instances.reserve(placements.size());
     data.instanceTransforms.reserve(placements.size());
     for (int id : placements) {
-        Geometry* geometry = scene.geometry.at(id);
+        Geometry* geometry = scene.placedGeometry(id);
         if (!geometry) continue;
         const uint32_t prototype = builder.prototype(geometry);
         GpuPrototype const& proto = data.prototypes[prototype];
@@ -589,27 +589,26 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         instance.links = {~0u, ~0u, 0u, 0u};
         instance.emitters = {kInstanceNoEmitters, kInstanceNoObject, 0u, 0u};
         if (scene.lightLinking) {
-            auto masks = scene.placement_link_masks.find(id);
-            instance.links.x = masks != scene.placement_link_masks.end() ? masks->second.first : 0u;
-            instance.links.y = masks != scene.placement_link_masks.end() ? masks->second.second : 0u;
+            const auto masks = scene.linkMasks(id);
+            instance.links.x = masks.first;
+            instance.links.y = masks.second;
         }
         // Per-instance primvars: directory entries after the prototypes',
         // their value at an absolute offset (GpuInstance.links.z, .w).
-        if (!scene.placement_primvars.empty())
-            if (auto pv = scene.placement_primvars.find(id); pv != scene.placement_primvars.end() && pv->second) {
-                instance.links.z = uint32_t(data.primvars.size());
-                instance.links.w = uint32_t(pv->second->values.size());
-                for (auto const& value : pv->second->values) {
-                    GpuPrimvar entry;
-                    entry.info = {0u, uint32_t(value.components), uint32_t(data.primvarValues.size()), 0u};
-                    data.primvarValues.insert(data.primvarValues.end(), value.value.begin(),
-                                              value.value.begin() + value.components);
-                    data.primvars.push_back(entry);
-                    data.primvarNames.push_back(value.name);
-                }
+        if (auto const* primvars = scene.instancePrimvars(id)) {
+            instance.links.z = uint32_t(data.primvars.size());
+            instance.links.w = uint32_t(primvars->values.size());
+            for (auto const& value : primvars->values) {
+                GpuPrimvar entry;
+                entry.info = {0u, uint32_t(value.components), uint32_t(data.primvarValues.size()), 0u};
+                data.primvarValues.insert(data.primvarValues.end(), value.value.begin(),
+                                          value.value.begin() + value.components);
+                data.primvars.push_back(entry);
+                data.primvarNames.push_back(value.name);
             }
+        }
         std::array<float, 12> transform;
-        const bool instanced = scene.intersection_geometry.contains(id);
+        const bool instanced = scene.instanced(id);
         // Geometry flattened into world space keeps its object space among
         // the primvar values.
         if (PlacementTransform const* flattened = PlaceInstance(scene, id, instanced, instance, transform)) {
@@ -621,11 +620,11 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
                 data.primvarValues.insert(data.primvarValues.end(), o.toObject[r], o.toObject[r] + 4);
         }
 
-        auto binding = scene.placement_materials.find(id);
-        const bool bound = binding != scene.placement_materials.end();
+        auto const* binding = scene.binding(id);
+        const bool bound = binding != nullptr;
         const bool cullsTriangles = culling && proto.info.x == kProtoTriangles;
-        const TableKey key{geometry, bound, bound ? binding->second.fallback : nullptr,
-                           bound ? binding->second.triangles.storage() : nullptr, instanced,
+        const TableKey key{geometry, bound, bound ? binding->fallback : nullptr,
+                           bound ? binding->triangles.storage() : nullptr, instanced,
                            cullsTriangles && scene.single_sided_placements.contains(id)};
         if (auto known = tables.find(key); known != tables.end()) {
             instance.info.z = known->second.offset;
@@ -646,12 +645,12 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         for (uint32_t prim = 0; prim < primitives; ++prim) {
             Material* material = nullptr;
             bool resolved = false;
-            if (binding != scene.placement_materials.end()) {
-                if (Material* triangle = binding->second.triangles.at(size_t(prim))) {
+            if (binding) {
+                if (Material* triangle = binding->triangles.at(size_t(prim))) {
                     material = triangle;
                     resolved = true;
-                } else if (binding->second.fallback) {
-                    material = binding->second.fallback;
+                } else if (binding->fallback) {
+                    material = binding->fallback;
                     resolved = true;
                 }
             }
@@ -762,7 +761,7 @@ std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data
         auto found = std::lower_bound(data.instances.begin(), data.instances.end(), uint32_t(id),
                                       [](GpuInstance const& i, uint32_t v) { return i.info.w < v; });
         if (found == data.instances.end() || found->info.w != uint32_t(id) ||
-            !scene.placement_transforms.contains(id) || !scene.intersection_geometry.contains(id))
+            !scene.placementTransform(id) || !scene.instanced(id))
             return std::nullopt;
         GpuInstance& instance = *found;
         if (instance.emitters.x != kInstanceNoEmitters) return std::nullopt;

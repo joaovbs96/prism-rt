@@ -404,27 +404,24 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
         }
         if (!shape.instanced) {
             rtcAttachGeometryByID(top, mesh->geom, id);
-            if (!(placed.world == Matrix4d())) manager.placement_objects[key] = PlacementTransformOf(placed.world, false);
+            if (!(placed.world == Matrix4d())) manager.setFlattenedObject(key, PlacementTransformOf(placed.world, false));
         } else {
             AttachInstance(device, top, shape.scene, placed.world, id);
-            manager.intersection_geometry[key] = mesh->geom;
-            manager.placement_transforms[key] = PlacementTransformOf(placed.world, true);
+            manager.setPlacementTransform(key, PlacementTransformOf(placed.world, true));
         }
-        manager.geometry[key] = mesh;
-        manager.placement_materials[key] = BindingOf(&shape, *placed.materials);
+        manager.place(key, mesh, shape.instanced);
+        manager.bind(key, BindingOf(&shape, *placed.materials));
         info.coarseFaces = shape.coarseFaces;
         info.triangleList = shape.verbatim;
     } else {
         SphereStorage& spheres = *placed.spheres;
         AttachInstance(device, top, spheres.scene, placed.world, id);
-        manager.geometry[key] = spheres.geometry.get();
-        manager.intersection_geometry[key] = spheres.geometry->geom;
+        manager.place(key, spheres.geometry.get(), true);
         // Reflection changes the UV frame's handedness, not sphere winding.
-        manager.placement_transforms[key] = PlacementTransformOf(placed.world, false);
-        manager.placement_materials[key] = BindingOf(nullptr, *placed.materials);
+        manager.setPlacementTransform(key, PlacementTransformOf(placed.world, false));
+        manager.bind(key, BindingOf(nullptr, *placed.materials));
     }
-    if (placed.primvars) manager.placement_primvars[key] = placed.primvars;
-    else manager.placement_primvars.erase(key);
+    manager.setInstancePrimvars(key, placed.primvars);
     InstanceDesc const& desc = instances.get(placed.instance, "instance");
     info.instance = InstanceId{placed.instance};
     info.primId = desc.primId;
@@ -447,12 +444,7 @@ std::shared_ptr<Revision> Scene::Impl::copyRevision(Revision const& from, RTCDev
     copy->top->scene = manager.scene;
     for (auto const& [id, placed] : from.placed)
         if (placed.visible) rtcAttachGeometryByID(manager.scene, rtcGetGeometry(from.top->scene, unsigned(id)), unsigned(id));
-    manager.geometry = previous.geometry;
-    manager.intersection_geometry = previous.intersection_geometry;
-    manager.placement_transforms = previous.placement_transforms;
-    manager.placement_materials = previous.placement_materials;
-    manager.placement_primvars = previous.placement_primvars;
-    manager.placement_objects = previous.placement_objects;
+    manager.sharePlacements(previous);
     copy->placed = from.placed;
     copy->placements = from.placements;
     return copy;
@@ -470,13 +462,7 @@ void Scene::Impl::detach(Revision& revision, unsigned id)
     SceneManager& manager = *revision.manager;
     const int key = int(id);
     rtcDetachGeometry(revision.top->scene, id);
-    manager.geometry.erase(key);
-    manager.intersection_geometry.erase(key);
-    manager.placement_transforms.erase(key);
-    manager.placement_materials.erase(key);
-    manager.placement_primvars.erase(key);
-    manager.placement_objects.erase(key);
-    manager.placement_link_masks.erase(key);
+    manager.removePlacement(key);
     revision.placements.erase(key);
 }
 
@@ -594,7 +580,7 @@ std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vec
         rtcDetachGeometry(next->top->scene, unsigned(id));
         AttachInstance(device, next->top->scene, placed.shape ? placed.shape->scene : placed.spheres->scene, now,
                        unsigned(id));
-        manager.placement_transforms[id] = PlacementTransformOf(now, bool(placed.shape));
+        manager.setPlacementTransform(id, PlacementTransformOf(now, bool(placed.shape)));
         next->placed[id].world = now;
         ++result.placementsUpdated;
     }
@@ -611,7 +597,7 @@ std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vec
     manager.noEnvironment = previous.noEnvironment;
     manager.lights = previous.lights;
     manager.lightLinking = previous.lightLinking;
-    manager.placement_link_masks = previous.placement_link_masks;
+    manager.shareLinkMasks(previous);
     auto still = std::make_shared<motion::Inputs>();
     still->timeCodesPerSecond = options.timeCodesPerSecond;
     manager.setMotion(std::move(still));
@@ -1370,14 +1356,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         rtcReleaseScene(manager.scene);
         next->top = committed->top;
         manager.scene = next->top->scene;
-        manager.geometry = previous.geometry;
-        manager.intersection_geometry = previous.intersection_geometry;
-        manager.placement_transforms = previous.placement_transforms;
-        manager.placement_materials = previous.placement_materials;
+        manager.sharePlacements(previous);
         manager.disabled_placements = previous.disabled_placements;
         manager.single_sided_placements = previous.single_sided_placements;
-        manager.placement_primvars = previous.placement_primvars;
-        manager.placement_objects = previous.placement_objects;
         next->placed = std::move(placed);
         next->placements = committed->placements;
         next->materials = committed->materials;
@@ -1424,18 +1405,17 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 rtcDetachGeometry(next->top->scene, id);
                 AttachInstance(device, next->top->scene, now.shape ? now.shape->scene : now.spheres->scene, now.world,
                                id);
-                manager.placement_transforms[int(id)] = PlacementTransformOf(now.world, bool(now.shape));
+                manager.setPlacementTransform(int(id), PlacementTransformOf(now.world, bool(now.shape)));
                 changed = true;
             }
             if (*old.materials != *now.materials) {
-                manager.placement_materials[int(id)] = BindingOf(now.shape.get(), *now.materials);
+                manager.bind(int(id), BindingOf(now.shape.get(), *now.materials));
                 changed = true;
             }
             if (SamePrimvars(old.primvars, now.primvars)) {
                 now.primvars = old.primvars;
             } else {
-                if (now.primvars) manager.placement_primvars[int(id)] = now.primvars;
-                else manager.placement_primvars.erase(int(id));
+                manager.setInstancePrimvars(int(id), now.primvars);
                 changed = true;
             }
             if (changed) ++result.placementsUpdated;
@@ -1489,7 +1469,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     manager.noEnvironment = environment->black;
     manager.lights = lightStorage->lights;
     manager.lightLinking = !lightStorage->lightCategories.empty() || !lightStorage->shadowCategories.empty();
-    manager.placement_link_masks.clear();
+    manager.clearLinkMasks();
     if (manager.lightLinking) {
         auto mask = [](revision::LinkCategories<std::string> const& categories, std::vector<std::string> const& names) {
             return categories.mask([&](std::string const& category) {
@@ -1499,8 +1479,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         for (auto const& [id, entry] : next->placed) {
             if (!entry.visible) continue;
             InstanceDesc const& instance = instances.get(entry.instance, "instance");
-            manager.placement_link_masks[id] = {mask(lightStorage->lightCategories, instance.lightLinkCategories),
-                                                mask(lightStorage->shadowCategories, instance.shadowLinkCategories)};
+            manager.setLinkMasks(id, {mask(lightStorage->lightCategories, instance.lightLinkCategories),
+                                      mask(lightStorage->shadowCategories, instance.shadowLinkCategories)});
         }
     }
 
@@ -1609,7 +1589,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         next->defaultDome == committed->defaultDome && next->materials == committed->materials &&
         !manager.hasMotion() && !committed->manager->hasMotion() &&
         manager.metersPerUnit == committed->manager->metersPerUnit &&
-        manager.placement_link_masks == committed->manager->placement_link_masks &&
+        manager.sameLinkMasks(*committed->manager) &&
         next->placed.size() == committed->placed.size();
     for (size_t i = 0; movesOnly && i < next->placed.size(); ++i) {
         if (next->placed.sharesChunk(committed->placed, int(i))) {

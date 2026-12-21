@@ -112,10 +112,9 @@ int main()
         rtcCommitGeometry(instance);
         const unsigned instanceId = rtcAttachGeometry(scene.scene, instance);
         rtcReleaseGeometry(instance);
-        scene.geometry[int(instanceId)] = &prototype;
-        scene.intersection_geometry[int(instanceId)] = prototype.geom;
-        scene.placement_transforms[int(instanceId)] = SceneManager::PlacementTransform{
-            {1, 0, 0, 0, 1, 0, 0, 0, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}, false, false};
+        scene.place(int(instanceId), &prototype, true);
+        scene.setPlacementTransform(int(instanceId), SceneManager::PlacementTransform{
+            {1, 0, 0, 0, 1, 0, 0, 0, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}, false, false});
         scene.commitScene();
 
         {
@@ -144,8 +143,8 @@ int main()
             light.shadowLinkBit = 1u;
             scene.lights.push_back(light);
             scene.lightLinking = true;
-            scene.placement_link_masks[0] = {~0u, 1u};
-            scene.placement_link_masks[2] = {~0u, 0u};
+            scene.setLinkMasks(0, {~0u, 1u});
+            scene.setLinkMasks(2, {~0u, 0u});
             const OpaqueOccluders occluders = OpaqueOccluders::Build(scene, scene.cullsBackFaces());
             require(occluders.kind(0) == Kind::Opaque, "the linked wall stays opaque");
             require(occluders.kind(2) == Kind::NotOpaque, "the unlinked merged mesh is not opaque");
@@ -153,7 +152,7 @@ int main()
             require(!Occluded(occluders, scene, 2.5f, 5.0f, -5.0f), "the unlinked opaque quad does not block");
             scene.lights.clear();
             scene.lightLinking = false;
-            scene.placement_link_masks.clear();
+            scene.clearLinkMasks();
         }
 
         // Culling (prism:geometry:honorDoubleSided): the wall's back face lets rays
@@ -204,14 +203,13 @@ int main()
             const int id = int(rtcAttachGeometry(scene.scene, instance));
             rtcReleaseGeometry(instance);
             require(id == i, "placement ids follow attachment");
-            scene.geometry[id] = &prototype;
-            scene.intersection_geometry[id] = prototype.geom;
-            scene.placement_transforms[id] = SceneManager::PlacementTransform{
-                {1, 0, 0, 0, 1, 0, 0, 0, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}, false, false};
+            scene.place(id, &prototype, true);
+            scene.setPlacementTransform(id, SceneManager::PlacementTransform{
+                {1, 0, 0, 0, 1, 0, 0, 0, 1}, {1, 0, 0, 0, 1, 0, 0, 0, 1}, false, false});
             // 0-2 and 5: the shared mixed table; 3: all cutouts; 4: the
             // prototype's own materials (opaque).
-            if (i == 3) scene.placement_materials[id] = {nullptr, cutoutOnly};
-            else if (i != 4) scene.placement_materials[id] = {nullptr, mixed};
+            if (i == 3) scene.bind(id, {nullptr, cutoutOnly});
+            else if (i != 4) scene.bind(id, {nullptr, mixed});
         }
         scene.commitScene();
         // Placement 5 is outside the linked light's shadow categories.
@@ -219,7 +217,7 @@ int main()
         light.shadowLinkBit = 1u;
         scene.lights.push_back(light);
         scene.lightLinking = true;
-        for (int i = 0; i < kPlacements; ++i) scene.placement_link_masks[i] = {~0u, i == 5 ? 0u : 1u};
+        for (int i = 0; i < kPlacements; ++i) scene.setLinkMasks(i, {~0u, i == 5 ? 0u : 1u});
         const OpaqueOccluders occluders = OpaqueOccluders::Build(scene, false);
         for (int i : {0, 1, 2}) {
             require(occluders.kind(i) == Kind::Mixed, "a placement of the shared table is mixed");

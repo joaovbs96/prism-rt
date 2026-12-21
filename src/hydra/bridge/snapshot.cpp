@@ -251,11 +251,10 @@ unsigned int _AttachPrototype(Snapshot *snapshot, SdfPath const &path,
     const prism::Matrix4d matrix = prism::usd::ToMatrix4d(world);
     const unsigned int id = prism::revision::AttachInstance(
         snapshot->device, snapshot->scene->scene, prototype.scene, matrix);
-    snapshot->scene->geometry.emplace(id, prototype.geometry);
-    snapshot->scene->intersection_geometry.emplace(id, prototype.geometry->geom);
-    snapshot->scene->placement_transforms.emplace(id, prism::revision::PlacementTransformOf(
+    snapshot->scene->place(int(id), prototype.geometry, true);
+    snapshot->scene->setPlacementTransform(int(id), prism::revision::PlacementTransformOf(
         matrix, prototype.geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE));
-    snapshot->scene->placement_materials.emplace(id, prototype.binding);
+    snapshot->scene->bind(int(id), prototype.binding);
     snapshot->scene->disabled_placements.erase(id);
     snapshot->placementEnabled[id] = true;
     snapshot->placementMatrices[id] = world;
@@ -276,8 +275,8 @@ void _SetInstanceTransform(Snapshot *snapshot, unsigned int id,
     if (previous != snapshot->placementMatrices.end() && previous->second == world) return;
     const prism::Matrix4d matrix = prism::usd::ToMatrix4d(world);
     if (!prism::revision::MoveInstance(snapshot->scene->scene, id, matrix)) return;
-    snapshot->scene->placement_transforms[id] = prism::revision::PlacementTransformOf(
-        matrix, prototype.geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE);
+    snapshot->scene->setPlacementTransform(int(id), prism::revision::PlacementTransformOf(
+        matrix, prototype.geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE));
     snapshot->placementMatrices[id] = world;
     ++snapshot->lastPlacementTransformsUpdated;
 }
@@ -520,11 +519,7 @@ bool _ApplyHiddenGeometryBudget(Snapshot *snapshot, bool useCurrentEligibility)
             --snapshot->enabledPlacementCount;
             _TrackPrototypeEnabled(snapshot, id, false);
         }
-        snapshot->scene->geometry.erase(id);
-        snapshot->scene->intersection_geometry.erase(id);
-        snapshot->scene->placement_materials.erase(id);
-        snapshot->scene->placement_transforms.erase(id);
-        snapshot->scene->placement_objects.erase(id);
+        snapshot->scene->removePlacement(int(id));
         auto instance = snapshot->geomToInstanceId.find(id);
         if (instance != snapshot->geomToInstanceId.end() && instance->second >= 0)
             --snapshot->instanceCount;

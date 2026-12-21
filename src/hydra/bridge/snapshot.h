@@ -389,9 +389,7 @@ struct Snapshot {
             ++prototypePool->residencyClock;
         }
         if (scene) {
-            scene->geometry.clear();
-            scene->intersection_geometry.clear();
-            scene->placement_materials.clear();
+            scene->clearPlacements();
             if (scene->scene) rtcReleaseScene(scene->scene);
         }
         scene.reset();

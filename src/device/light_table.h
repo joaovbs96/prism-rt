@@ -186,9 +186,8 @@ inline bool MovingTriangle(SceneManager& scene, prism::motion::Layer const& laye
                            unsigned primitive, bool swapped, float time, Float3 local[3], Float3 world[3],
                            PlacementAtTime* cache = nullptr)
 {
-    auto found = scene.geometry.find(placement);
-    if (found == scene.geometry.end() || !found->second) return false;
-    auto* mesh = dynamic_cast<Mesh*>(found->second);
+    Geometry* geometry = scene.placedGeometry(placement);
+    auto* mesh = dynamic_cast<Mesh*>(geometry);
     if (!mesh || 3 * size_t(primitive) + 2 >= mesh->indices.size()) return false;
     prism::motion::MovingPlacement const* moving = layer.find(placement);
     unsigned const* idx = &mesh->indices[3 * size_t(primitive)];
@@ -206,8 +205,8 @@ inline bool MovingTriangle(SceneManager& scene, prism::motion::Layer const& laye
             local[c] = Float3(pa[0] + f * (pb[0] - pa[0]), pa[1] + f * (pb[1] - pa[1]), pa[2] + f * (pb[2] - pa[2]));
         }
     } else {
-        float const* v = found->second->geom ? static_cast<float const*>(
-            rtcGetGeometryBufferData(found->second->geom, RTC_BUFFER_TYPE_VERTEX, 0)) : nullptr;
+        float const* v = geometry->geom ? static_cast<float const*>(
+            rtcGetGeometryBufferData(geometry->geom, RTC_BUFFER_TYPE_VERTEX, 0)) : nullptr;
         for (int c = 0; c < 3; ++c)
             local[c] = v ? Float3(v[3 * size_t(idx[c])], v[3 * size_t(idx[c]) + 1], v[3 * size_t(idx[c]) + 2])
                          : mesh->vertices[idx[c]];

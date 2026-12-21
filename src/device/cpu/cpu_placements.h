@@ -21,8 +21,8 @@ struct CpuPlacement {
     SceneManager::PlacementMaterialBinding const* binding = nullptr;
     bool sphere = false;    // analytic spheres (RTC_GEOMETRY_TYPE_SPHERE_POINT)
     bool triangle = false;  // RTC_GEOMETRY_TYPE_TRIANGLE
-    bool instanced = false; // its geometry is in intersection_geometry
-    std::pair<uint32_t, uint32_t> linkMasks{0u, 0u};             // placement_link_masks (absent: 0, 0)
+    bool instanced = false; // SceneManager::instanced
+    std::pair<uint32_t, uint32_t> linkMasks{0u, 0u};             // SceneManager::linkMasks
     std::vector<float> const* varyingEmitter = nullptr;          // LightTable::varyingEmitters
     std::vector<uint32_t> const* sphereEmitters = nullptr;       // LightTable::sphereEmitters
     SceneManager::HitPlacement hit;                              // SceneManager::hitPlacement
@@ -38,11 +38,11 @@ public:
     {
         CpuPlacements t;
         unsigned top = 0;
-        for (auto const& [id, geometry] : scene.geometry)
+        for (auto const& [id, geometry] : scene.placements())
             if (id >= 0 && unsigned(id) < kMaxTableId) top = std::max(top, unsigned(id) + 1u);
         t.m_byId.resize(top);
         t.m_complete = true;
-        for (auto const& [id, geometry] : scene.geometry) {
+        for (auto const& [id, geometry] : scene.placements()) {
             if (id < 0 || unsigned(id) >= kMaxTableId) {
                 t.m_complete = false;
                 continue;
@@ -51,11 +51,10 @@ public:
             p.geometry = geometry;
             p.sphere = geometry && geometry->type == RTC_GEOMETRY_TYPE_SPHERE_POINT;
             p.triangle = geometry && geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE;
-            p.instanced = scene.intersection_geometry.contains(id);
+            p.instanced = scene.instanced(id);
             if (geometry) p.hit = scene.hitPlacement(unsigned(id));
-            if (auto b = scene.placement_materials.find(id); b != scene.placement_materials.end()) p.binding = &b->second;
-            if (auto m = scene.placement_link_masks.find(id); m != scene.placement_link_masks.end())
-                p.linkMasks = m->second;
+            p.binding = scene.binding(id);
+            p.linkMasks = scene.linkMasks(id);
             if (lights) {
                 if (auto v = lights->varyingEmitters.find(id); v != lights->varyingEmitters.end())
                     p.varyingEmitter = &v->second;

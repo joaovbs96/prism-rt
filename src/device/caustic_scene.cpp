@@ -37,11 +37,12 @@ MaterialsVerdict CausticSceneMaterials(SceneManager const& scene)
         dispersive = dispersive || material->dispersive();
         return true;
     };
-    for (auto const& [id, binding] : scene.placement_materials) {
-        if (scene.disabled_placements.contains(id)) continue;
-        if (!check(binding.fallback)) return MaterialsVerdict::DispersiveCrossed;
-        for (size_t i = 0; i < binding.triangles.size(); ++i)
-            if (!check(binding.triangles.at(i))) return MaterialsVerdict::DispersiveCrossed;
+    for (auto const& [id, geometry] : scene.placements()) {
+        auto const* binding = scene.binding(id);
+        if (!binding || scene.disabled_placements.contains(id)) continue;
+        if (!check(binding->fallback)) return MaterialsVerdict::DispersiveCrossed;
+        for (size_t i = 0; i < binding->triangles.size(); ++i)
+            if (!check(binding->triangles.at(i))) return MaterialsVerdict::DispersiveCrossed;
     }
     if (smooth) return MaterialsVerdict::Eligible;
     return dispersive ? MaterialsVerdict::NoSmoothButDispersive : MaterialsVerdict::NoSmooth;

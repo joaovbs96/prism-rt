@@ -76,9 +76,8 @@ struct CpuBackend {
     bool sphereGeometry(int id) const
     {
         if (CpuPlacement const* p = placement(unsigned(id))) return p->sphere;
-        auto geometry = scene->geometry.find(id);
-        return geometry != scene->geometry.end() && geometry->second &&
-               geometry->second->type == RTC_GEOMETRY_TYPE_SPHERE_POINT;
+        Geometry const* geometry = scene->placedGeometry(id);
+        return geometry && geometry->type == RTC_GEOMETRY_TYPE_SPHERE_POINT;
     }
     // The primitives that always block shadow rays (CpuSceneState::occluders;
     // null: none known, every shadow ray takes the per-hit path).
@@ -211,7 +210,7 @@ struct CpuBackend {
         if (hit.surface.valid && sphereGeometry(rh.geomid)) {
             // An analytic sphere's radius scales its intersection error.
             CpuPlacement const* known = placement(unsigned(rh.geomid));
-            Geometry* geometry = known ? known->geometry : scene->geometry.at(rh.geomid);
+            Geometry* geometry = known ? known->geometry : scene->placedGeometry(rh.geomid);
             float radius = 0.0f;
             if (geometry->analyticSphere(unsigned(rh.primid), nullptr, &radius))
                 hit.surface.offsetError = hitOffsetError(hit.surface.o, hit.surface.t, radius);
@@ -581,9 +580,7 @@ struct CpuBackend {
     {
         if (!scene->lightLinking) return {~0u, ~0u};
         if (CpuPlacement const* p = placement(hit.surface.instance)) return p->linkMasks;
-        auto found = scene->placement_link_masks.find(int(hit.surface.instance));
-        return found == scene->placement_link_masks.end() ? std::pair<uint32_t, uint32_t>{0u, 0u}
-                                                          : found->second;
+        return scene->linkMasks(int(hit.surface.instance));
     }
 
     float emitterPdfArea(CpuHit const& hit)
@@ -608,10 +605,8 @@ struct CpuBackend {
         if (found == lights->emitters.end()) return 0.0f;
         if (!found->second.twoSided && !hit.surface.front_face) return 0.0f;
         if (CpuPlacement const* p = placement(hit.surface.instance)) return p->triangle ? found->second.pdfArea : 0.0f;
-        auto geometry = scene->geometry.find(int(hit.surface.instance));
-        if (geometry == scene->geometry.end() || !geometry->second ||
-            geometry->second->type != RTC_GEOMETRY_TYPE_TRIANGLE)
-            return 0.0f;
+        Geometry const* geometry = scene->placedGeometry(int(hit.surface.instance));
+        if (!geometry || geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE) return 0.0f;
         return found->second.pdfArea;
     }
     bool varyingEmitters() const { return lights && !lights->varyingEmitters.empty(); }
@@ -635,17 +630,17 @@ struct CpuBackend {
         profiling::Scope timer(profiling::Emission);
         using namespace light_table_detail;
         const int placement = int(asuint(light.p0.w));
-        auto found = scene->geometry.find(placement);
-        if (found == scene->geometry.end() || !found->second || !found->second->geom) return float3(0.0f);
-        auto* mesh = dynamic_cast<Mesh*>(found->second);
+        Geometry* geometry = scene->placedGeometry(placement);
+        if (!geometry || !geometry->geom) return float3(0.0f);
+        auto* mesh = dynamic_cast<Mesh*>(geometry);
         if (!mesh || size_t(light.info.z) * 3 + 2 >= mesh->indices.size()) return float3(0.0f);
         float const* vertices = static_cast<float const*>(
-            rtcGetGeometryBufferData(found->second->geom, RTC_BUFFER_TYPE_VERTEX, 0));
+            rtcGetGeometryBufferData(geometry->geom, RTC_BUFFER_TYPE_VERTEX, 0));
         if (!vertices) return float3(0.0f);
         EmitterTriangle triangle;
         triangle.placement = placement;
         triangle.primitive = light.info.z;
-        triangle.instanced = scene->intersection_geometry.contains(placement);
+        triangle.instanced = scene->instanced(placement);
         const unsigned* idx = &mesh->indices[3 * size_t(light.info.z)];
         Float3 a(vertices[3 * idx[0]], vertices[3 * idx[0] + 1], vertices[3 * idx[0] + 2]);
         Float3 b(vertices[3 * idx[1]], vertices[3 * idx[1] + 1], vertices[3 * idx[1] + 2]);
@@ -661,7 +656,7 @@ struct CpuBackend {
             }
         }
         triangle.objectNormal = cross(b - a, c - a);
-        triangle.material = PrimitiveMaterial(*scene, placement, found->second, light.info.z, triangle.instanced);
+        triangle.material = PrimitiveMaterial(*scene, placement, geometry, light.info.z, triangle.instanced);
         if (!triangle.material) return float3(0.0f);
         RayHit hit = EmitterHit(*scene, triangle, barycentrics.x, barycentrics.y, ToFloat3(ray.ray.origin),
                                 ToFloat3(ray.ray.direction), distance, ToFootprint(ray.footprint), layer, time);

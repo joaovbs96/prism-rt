@@ -270,7 +270,7 @@ void geometry(prism::Renderer const& renderer)
         const RayHit hit = cast(manager, Float3(0.25f, 0.5f, 2), Float3(0, 0, -1));
         check(hit.geomid != int(RTC_INVALID_GEOMETRY_ID) && std::abs(hit.p.z() + 2.0f) < 1e-5f,
               "a transformed triangle list is hit at its place");
-        check(manager.intersection_geometry.size() == 1 && manager.placement_primvars.size() == 1,
+        check(manager.placements().size() == 1 && manager.instanced(hit.geomid) && manager.instancePrimvars(hit.geomid),
               "it is an instance with its instance primvars");
         float tint[2] = {0, 0};
         check(hit.instancePrimvars &&
@@ -303,7 +303,7 @@ void geometry(prism::Renderer const& renderer)
         const RayHit a = cast(manager, Float3(0, 0, 5), Float3(0, 0, -1));
         const RayHit b = cast(manager, Float3(5, 0, 5), Float3(0, 0, -1));
         check(result.meshes == 1 && result.instances == 2 && a.geomid != b.geomid &&
-                  manager.geometry.at(a.geomid) == manager.geometry.at(b.geomid),
+                  manager.placedGeometry(a.geomid) == manager.placedGeometry(b.geomid),
               "two instances of a mesh share its prototype");
     }
     // Per-face material slots.
@@ -339,7 +339,7 @@ void geometry(prism::Renderer const& renderer)
         const RayHit a = cast(manager, Float3(0, 0, 5), Float3(0, 0, -1));
         const RayHit b = cast(manager, Float3(3, 0, 5), Float3(0, 0, -1));
         check(std::abs(a.p.z() - 1.0f) < 1e-4f && std::abs(b.p.z() - 0.5f) < 1e-4f &&
-                  dynamic_cast<BatchedSpheres*>(manager.geometry.at(a.geomid)),
+                  dynamic_cast<BatchedSpheres*>(manager.placedGeometry(a.geomid)),
               "a spheres description renders its analytic spheres");
     }
     // Light linking: categories become bits, in light order.
@@ -358,8 +358,7 @@ void geometry(prism::Renderer const& renderer)
         scene.commit();
         SceneManager& manager = prism::detail::SceneAccess::committed(scene);
         check(manager.lightLinking && manager.lights[0].lightLinkBit == 1u && manager.lights[1].shadowLinkBit == 1u &&
-                  manager.placement_link_masks.size() == 1 &&
-                  manager.placement_link_masks.begin()->second == std::pair<uint32_t, uint32_t>(1u, 1u),
+                  manager.placements().size() == 1 && manager.linkMasks(0) == SceneManager::LinkMasks(1u, 1u),
               "link categories become bits of the lights and the placement");
     }
 }

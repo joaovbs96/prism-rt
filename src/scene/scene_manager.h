@@ -136,9 +136,98 @@ public:
         if (!mesh->vertices.empty() && !mesh->indices.empty()) {
             mesh->bvhQuality = bvhQuality;
             const unsigned id = mesh->setupEmbree(*device, scene);
-            geometry.emplace(id, mesh);
+            place(int(id), mesh, false);
         }
     }
+
+    // ── Placements, by id: the Embree geometry or instance id.
+    struct PlacementMaterialBinding {
+        Material *fallback = nullptr;
+        TriangleMaterials triangles;
+    };
+    using LinkMasks = std::pair<uint32_t, uint32_t>;
+    // (id, geometry) pairs in id order.
+    prism::PlacementTable<Geometry *> const& placements() const { return m_geometry; }
+    // Null: no such placement.
+    Geometry *placedGeometry(int id) const
+    {
+        Geometry *const *placed = m_geometry.get(id);
+        return placed ? *placed : nullptr;
+    }
+    // Whether it is an Embree instance rather than geometry of the top level.
+    bool instanced(int id) const { return m_instanced.contains(id); }
+    // Its shading transform (null: its geometry is in world space).
+    PlacementTransform const *placementTransform(int id) const { return m_transforms.get(id); }
+    // The object space (MDL state::coordinate_object) of geometry flattened
+    // into world space whose prim's local space is not world space. Instances
+    // have it in placementTransform.
+    PlacementTransform const *flattenedObject(int id) const { return m_flattened.get(id); }
+    // The materials bound to it (null: its geometry's own).
+    PlacementMaterialBinding const *binding(int id) const { return m_bindings.get(id); }
+    // Its instance-rate primvars (null: none).
+    InstancePrimvars const *instancePrimvars(int id) const
+    {
+        auto const *primvars = m_primvars.get(id);
+        return primvars ? primvars->get() : nullptr;
+    }
+    // Its light and shadow link categories (bits, see SceneLight).
+    LinkMasks linkMasks(int id) const
+    {
+        LinkMasks const *masks = m_linkMasks.get(id);
+        return masks ? *masks : LinkMasks{0u, 0u};
+    }
+
+    void place(int id, Geometry *geometry, bool instance)
+    {
+        m_geometry[id] = geometry;
+        if (instance) m_instanced[id] = geometry->geom;
+        else m_instanced.erase(id);
+    }
+    void setPlacementTransform(int id, PlacementTransform const& transform) { m_transforms[id] = transform; }
+    void setFlattenedObject(int id, PlacementTransform const& object) { m_flattened[id] = object; }
+    void bind(int id, PlacementMaterialBinding binding) { m_bindings[id] = std::move(binding); }
+    void bindPrimitive(int id, size_t primitive, Material *material) { m_bindings[id].triangles.set(primitive, material); }
+    // Null: none.
+    void setInstancePrimvars(int id, std::shared_ptr<const InstancePrimvars> primvars)
+    {
+        if (primvars) m_primvars[id] = std::move(primvars);
+        else m_primvars.erase(id);
+    }
+    void clearInstancePrimvars() { m_primvars.clear(); }
+    void setLinkMasks(int id, LinkMasks masks) { m_linkMasks[id] = masks; }
+    void clearLinkMasks() { m_linkMasks.clear(); }
+    void removePlacement(int id)
+    {
+        m_geometry.erase(id);
+        m_instanced.erase(id);
+        m_transforms.erase(id);
+        m_flattened.erase(id);
+        m_bindings.erase(id);
+        m_primvars.erase(id);
+        m_linkMasks.erase(id);
+    }
+    void clearPlacements()
+    {
+        m_geometry.clear();
+        m_instanced.clear();
+        m_transforms.clear();
+        m_flattened.clear();
+        m_bindings.clear();
+        m_primvars.clear();
+        m_linkMasks.clear();
+    }
+    // The placements of `other`, sharing its tables, without their link masks.
+    void sharePlacements(SceneManager const& other)
+    {
+        m_geometry = other.m_geometry;
+        m_instanced = other.m_instanced;
+        m_transforms = other.m_transforms;
+        m_flattened = other.m_flattened;
+        m_bindings = other.m_bindings;
+        m_primvars = other.m_primvars;
+    }
+    void shareLinkMasks(SceneManager const& other) { m_linkMasks = other.m_linkMasks; }
+    bool sameLinkMasks(SceneManager const& other) const { return m_linkMasks == other.m_linkMasks; }
 
     RTCRayHit intersectRaw(prism::PathRay const &pathRay)
     {
@@ -173,13 +262,13 @@ public:
     {
         HitPlacement facts;
         const int id = int(placementId);
-        facts.geometry = geometry.at(id);
+        facts.geometry = m_geometry.at(id);
         facts.interpolation = facts.geometry->geom;
-        if (RTCGeometry const *leaf = intersection_geometry.get(id)) facts.interpolation = *leaf;
-        facts.transform = placement_transforms.get(id);
-        if (auto const *primvars = placement_primvars.get(id)) facts.primvars = primvars->get();
+        if (RTCGeometry const *leaf = m_instanced.get(id)) facts.interpolation = *leaf;
+        facts.transform = placementTransform(id);
+        facts.primvars = instancePrimvars(id);
         facts.object = facts.transform ? (facts.transform->object ? facts.transform : nullptr)
-                                       : placement_objects.get(id);
+                                       : flattenedObject(id);
         return facts;
     }
 
@@ -559,12 +648,11 @@ public:
 
     Material *getMaterial(RayHit const &hit)
     {
-        auto binding = placement_materials.find(hit.geomid);
-        if (binding != placement_materials.end()) {
-            if (Material *triangle = binding->second.triangles.at(hit.primid)) return triangle;
-            if (binding->second.fallback) return binding->second.fallback;
+        if (auto const *bound = binding(hit.geomid)) {
+            if (Material *triangle = bound->triangles.at(hit.primid)) return triangle;
+            if (bound->fallback) return bound->fallback;
         }
-        return geometry.at(hit.geomid)->getMaterial(hit.primid, hit.instid);
+        return m_geometry.at(hit.geomid)->getMaterial(hit.primid, hit.instid);
     }
 
     Material *getMaterial(RTCRayHit const &hit)
@@ -572,16 +660,15 @@ public:
         const unsigned int placementId =
             hit.hit.instID[0] != RTC_INVALID_GEOMETRY_ID
                 ? hit.hit.instID[0] : hit.hit.geomID;
-        auto binding = placement_materials.find(placementId);
-        if (binding != placement_materials.end()) {
-            if (Material *primitive = binding->second.triangles.at(size_t(hit.hit.primID)))
+        if (auto const *bound = binding(int(placementId))) {
+            if (Material *primitive = bound->triangles.at(size_t(hit.hit.primID)))
                 return primitive;
-            if (binding->second.fallback) return binding->second.fallback;
+            if (bound->fallback) return bound->fallback;
         }
         const unsigned int instanceId =
             hit.hit.instID[0] != RTC_INVALID_GEOMETRY_ID
                 ? hit.hit.instID[0] : RTC_INVALID_GEOMETRY_ID;
-        return geometry.at(placementId)->getMaterial(
+        return m_geometry.at(int(placementId))->getMaterial(
             hit.hit.primID, instanceId);
     }
 
@@ -591,7 +678,7 @@ public:
         // scene is committed. setPosition applies and resets its own, so
         // this does nothing unless a geometry's transform was set directly;
         // it is one transform per geometry, not one per time sample.
-        for (auto it = geometry.begin(); it != geometry.end(); it++)
+        for (auto it = m_geometry.begin(); it != m_geometry.end(); it++)
         {
             it->second->applyTransform();
         }
@@ -603,20 +690,6 @@ public:
     std::shared_ptr<const prism::color::ColorManagement> colorManagement;
     RTCDevice *device;
     RTCScene scene;
-    prism::PlacementTable<Geometry *> geometry;
-    // Top-level placement id -> leaf geometry used for interpolation.  For
-    // ordinary geometry the Geometry::geom handle is used directly.
-    prism::PlacementTable<RTCGeometry> intersection_geometry;
-    prism::PlacementTable<PlacementTransform> placement_transforms;
-    // The object space (MDL state::coordinate_object) of geometry flattened
-    // into world space whose prim's local space is not world space; instances
-    // have it in placement_transforms. Other placements are in world space.
-    prism::PlacementTable<PlacementTransform> placement_objects;
-    struct PlacementMaterialBinding {
-        Material *fallback = nullptr;
-        TriangleMaterials triangles;
-    };
-    prism::PlacementTable<PlacementMaterialBinding> placement_materials;
     // Placements disabled in the Embree scene (Hydra visibility). Embree
     // cannot be queried for this; GPU devices mirror the scene from here.
     std::unordered_set<int> disabled_placements;
@@ -627,9 +700,7 @@ public:
     bool noEnvironment = false;
     // Analytic lights (UsdLux shapes); domes are the environment.
     std::vector<prism::SceneLight> lights;
-    // Light/shadow-link categories of placements (bits, see SceneLight);
-    // empty without linking. Placements missing here belong to none.
-    prism::PlacementTable<std::pair<uint32_t, uint32_t>> placement_link_masks;
+    // Whether lights are linked (linkMasks).
     bool lightLinking = false;
     int rr_min_depth = 4;
     int max_depth = 32;
@@ -676,8 +747,6 @@ public:
     // triangles Mesh::single_sided marks (the CLI's merged mesh).
     bool honorDoubleSided = false;
     std::unordered_set<int> single_sided_placements;
-    // Instance-rate primvars by placement (InstancePrimvars).
-    prism::PlacementTable<std::shared_ptr<const InstancePrimvars>> placement_primvars;
 
     // `state` names this content with these settings (0: unnamed). `moves`, when
     // set, lists the visible instances whose transforms are all that differs
@@ -694,7 +763,7 @@ public:
     {
         if (!honorDoubleSided) return false;
         if (!single_sided_placements.empty()) return true;
-        for (auto const& [id, g] : geometry)
+        for (auto const& [id, g] : m_geometry)
             if (auto const* mesh = dynamic_cast<Mesh const*>(g);
                 mesh && (mesh->single_sided_all || !mesh->single_sided.empty())) return true;
         return false;
@@ -705,25 +774,22 @@ public:
     {
         if (!honorDoubleSided || primitive < 0) return false;
         bool single = single_sided_placements.contains(placement);
-        auto found = geometry.find(placement);
-        if (found == geometry.end() || !found->second || found->second->type != RTC_GEOMETRY_TYPE_TRIANGLE)
-            return false;
+        Geometry *placed = placedGeometry(placement);
+        if (!placed || placed->type != RTC_GEOMETRY_TYPE_TRIANGLE) return false;
         if (!single) {
-            auto const* mesh = dynamic_cast<Mesh const*>(found->second);
+            auto const* mesh = dynamic_cast<Mesh const*>(placed);
             single = mesh && (mesh->single_sided_all ||
                 (size_t(primitive) < mesh->single_sided.size() && mesh->single_sided[size_t(primitive)]));
         }
         if (!single) return false;
         Material* material = nullptr;
-        auto binding = placement_materials.find(placement);
-        if (binding != placement_materials.end()) {
-            material = binding->second.triangles.at(primitive);
-            if (!material) material = binding->second.fallback;
+        if (auto const *bound = binding(placement)) {
+            material = bound->triangles.at(primitive);
+            if (!material) material = bound->fallback;
         }
         if (!material) {
-            const unsigned instance = intersection_geometry.contains(placement) ? unsigned(placement)
-                                                                                 : RTC_INVALID_GEOMETRY_ID;
-            try { material = found->second->getMaterial(primitive, instance); }
+            const unsigned instance = instanced(placement) ? unsigned(placement) : RTC_INVALID_GEOMETRY_ID;
+            try { material = placed->getMaterial(primitive, instance); }
             catch (std::exception const&) { material = nullptr; }
         }
         return !(material && material->transmissive());
@@ -779,4 +845,14 @@ public:
         MotionCache(MotionCache const &) {}
         MotionCache &operator=(MotionCache const &) { layer.reset(); return *this; }
     } motionCache;
+
+private:
+    prism::PlacementTable<Geometry *> m_geometry;
+    // The instances' leaf geometry, whose attributes hits interpolate.
+    prism::PlacementTable<RTCGeometry> m_instanced;
+    prism::PlacementTable<PlacementTransform> m_transforms;
+    prism::PlacementTable<PlacementTransform> m_flattened;
+    prism::PlacementTable<PlacementMaterialBinding> m_bindings;
+    prism::PlacementTable<std::shared_ptr<const InstancePrimvars>> m_primvars;
+    prism::PlacementTable<LinkMasks> m_linkMasks;
 };
