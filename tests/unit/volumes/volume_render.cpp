@@ -8,6 +8,8 @@
 //   - a scattering volume over a diffuse ground under a sphere light: next-event
 //     estimation with MIS and phase/BSDF sampling alone agree (shadow rays
 //     through the volume, from the volume and from the ground);
+//   - a dense volume of albedo 1 under unclamped Russian roulette ends its
+//     paths by roulette, not at the event cap;
 //   - an unreadable field is an Error diagnostic and the volume is left out.
 //   prism_volume_render_test [--write <prefix>]
 #include <prism/io.h>
@@ -24,6 +26,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -105,7 +108,8 @@ struct Render {
 };
 
 Render RenderScene(prism::Renderer const& renderer, prism::Scene& scene, prism::CameraId camera, unsigned size,
-                   int samples, bool nee, std::string const& name, bool centers = false)
+                   int samples, bool nee, std::string const& name, bool centers = false,
+                   std::function<void(prism::RenderSettings&)> const& adjust = {})
 {
     prism::SessionOptions session;
     session.device = prism::DevicePreference::Cpu;
@@ -118,6 +122,7 @@ Render RenderScene(prism::Renderer const& renderer, prism::Scene& scene, prism::
     session.settings.environmentMis = nee;
     session.settings.maxDepth = 64;
     if (centers) session.settings.pixelSampling = prism::PixelSampling::Center;
+    if (adjust) adjust(session.settings);
     prism::Session s = renderer.createSession(scene, session);
     const prism::RenderResult result = s.render();
     if (!writePrefix.empty()) prism::io::Write(writePrefix + name + ".exr", result, renderer);
@@ -133,6 +138,12 @@ uint64_t StepCaps(prism::Scene& scene)
 {
     SceneManager& manager = prism::detail::SceneAccess::committed(scene);
     return manager.volumes ? manager.volumes->stepCaps.load() : 0u;
+}
+
+uint64_t EventCaps(prism::Scene& scene)
+{
+    SceneManager& manager = prism::detail::SceneAccess::committed(scene);
+    return manager.volumes ? manager.volumes->eventCaps.load() : 0u;
 }
 
 uint64_t MajorantMisses(prism::Scene& scene)
@@ -258,6 +269,30 @@ void NeeAgainstPhaseSampling(prism::Renderer const& renderer)
     Check(MajorantMisses(scene) == 0, "no lookup above the majorant (lit volume)");
 }
 
+void DenseAlbedoOne(prism::Renderer const& renderer)
+{
+    // A dense volume of albedo 1 (an optical radius near 40): its paths would
+    // pass the 1024 event cap if roulette never ended them.
+    prism::Scene dense = renderer.createScene({});
+    const std::array<int, 3> box{12, 12, 12};
+    prism::VolumeDesc thick;
+    thick.fields = {Field(box, 0.2, std::make_shared<std::vector<float>>(size_t(12 * 12 * 12), 1.0f))};
+    thick.extinction = Color3(40.0f);
+    thick.albedo = Color3(1.0f);
+    dense.addVolume(thick);
+    dense.addEnvironment(WhiteEnvironment());
+    prism::CameraDesc inside;
+    inside.cameraToWorld = prism::Constant(Translated(1.1, 1.1, 1.1));
+    const prism::CameraId denseCamera = dense.addCamera(inside);
+    dense.commit();
+    const Render r = RenderScene(renderer, dense, denseCamera, 8, 16, true, "dense_unclamped", false,
+                                 [](prism::RenderSettings& s) { s.nee.rouletteMode = 1; });
+    std::printf("dense volume, unclamped roulette: %.5f, %llu paths at the event cap\n", r.mean(0),
+                (unsigned long long)EventCaps(dense));
+    Check(EventCaps(dense) == 0, "unclamped roulette ends albedo 1 volume paths before the event cap");
+    Check(StepCaps(dense) == 0 && MajorantMisses(dense) == 0, "no step limit or majorant miss (dense volume)");
+}
+
 void Unreadable(prism::Renderer const& renderer)
 {
     prism::Scene scene = renderer.createScene({});
@@ -289,6 +324,7 @@ int main(int argc, char** argv)
     AbsorbingSlab(renderer);
     Furnace(renderer);
     NeeAgainstPhaseSampling(renderer);
+    DenseAlbedoOne(renderer);
     Unreadable(renderer);
     if (failures) return 1;
     std::printf("volume renders: ok\n");

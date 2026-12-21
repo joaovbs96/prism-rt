@@ -31,6 +31,8 @@
 //   float        volumeMajorant(uint i, uint cell)            largest density a trilinear
 //                                                             lookup in the cell can return
 //   void         volumeMajorantMiss()                         counts a lookup above it
+// and, for the path tracer's scattering events in volumes (path_tracer.h):
+//   void         volumeEventCap()                             counts a path ended at kMaxVolumeEvents
 
 #include "types.h"
 

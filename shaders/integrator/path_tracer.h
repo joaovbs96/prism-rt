@@ -2909,8 +2909,11 @@ struct PathTracer {
     }
 
     // A real collision in volume `index` at distance t along the path's ray
-    // (the weight already holds the tracking's): Russian roulette as in media,
-    // next-event estimation (one light chosen as at a surface; outside
+    // (the weight already holds the tracking's): the path ends at the media's
+    // event cap (counted: volumeEventCap); Russian roulette as in media, its
+    // survival at most 0.95 (an albedo 1 path keeps its weight, so an
+    // unclamped survival would never end it); next-event estimation (one
+    // light chosen as at a surface; outside
     // interiors only, as no shadow ray leaves them), then a Henyey-Greenstein
     // direction whose MIS state the next segment's lights are weighted with.
     void scatterInVolume(float t, uint index)
@@ -2945,16 +2948,12 @@ struct PathTracer {
         }
 #endif
         if (++path.volumeEvents > kMaxVolumeEvents) {
+            backend.volumeEventCap();
             path.active = false;
             return;
         }
-#if PRISM_FEATURE_SAMPLING_OPTIONS
-        const float q = rouletteSurvival();
-        if (path.volumeEvents > 8 && q < 1.0f) {
-#else
         if (path.volumeEvents > 8) {
             const float q = clamp(maxComponent(path.throughput), 0.05f, 0.95f);
-#endif
             if (path.sampler.next1() >= q) {
                 path.active = false;
                 return;

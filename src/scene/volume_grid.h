@@ -75,6 +75,9 @@ struct VolumeSet {
     // Density lookups above their cell's majorant (a biased walk; 0 unless
     // the majorant grid is wrong).
     mutable std::atomic<uint64_t> majorantMisses{0};
+    // Paths ended at the media's event cap by a scattering event in a
+    // volume (kMaxVolumeEvents).
+    mutable std::atomic<uint64_t> eventCaps{0};
 };
 
 inline bool HasVolumes(std::shared_ptr<const VolumeSet> const& set) { return set && !set->volumes.empty(); }
