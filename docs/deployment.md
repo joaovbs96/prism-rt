@@ -183,7 +183,7 @@ Two other inputs cover the cases without a usable `main` run. `rebuild` builds e
 
 ## Older dependency stacks (best effort)
 
-A host application can force older libraries on PrismRT. Configure with `-DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF`: versions that differ from `tools/deps.json` then warn instead of failing, and a dependency with a `relaxed` minimum there (OpenEXR 3.1) is accepted below its hard one. The other hard minimums stay fatal. This option is ON by default on Windows and OFF elsewhere. CI builds and tests only the versions that `tools/deps.json` pins; the rows below are known results with older versions (see also [Minimum versions](building.md#minimum-versions)).
+A host application can force older libraries on PrismRT. Configure with `-DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF`: versions that differ from `tools/deps.json` then warn instead of failing, and a dependency with a `relaxed` minimum there (OpenEXR 3.1, classic TBB 2020.3) is accepted below its hard one. The other hard minimums stay fatal. This option is ON by default on Windows and OFF elsewhere. CI builds and tests only the versions that `tools/deps.json` pins; the rows below are known results with older versions (see also [Minimum versions](building.md#minimum-versions)).
 
 | Dependency | Version | Checked |
 |---|---|---|
@@ -191,7 +191,7 @@ A host application can force older libraries on PrismRT. Configure with `-DPRISM
 | OpenColorIO | 2.2.x | Compiles, and `tests/ocio22` runs | <!-- deps: historical -->
 | MaterialX | 1.39.3, 1.39.4 | Loader tests and albedo tests pass | <!-- deps: historical -->
 | Open Image Denoise | 2.3.x | Compiles | <!-- deps: historical -->
-| oneTBB | Classic TBB 2020.3 through `cmake/compat/classic-tbb` | The sources use only API that 2020.3 has; the oneTBB minimum is skipped for TBB older than 2021. OpenUSD must be built against the same TBB: its API has TBB types in function signatures (`UsdShadeMaterialBindingAPI::ComputeBoundMaterial`), so the executables do not link against an OpenUSD built with oneTBB, whose config also asks for oneTBB | <!-- deps: historical -->
+| oneTBB | Classic TBB 2020.3 through `cmake/compat/classic-tbb` | The sources use only API that 2020.3 has; `relaxed` in `tools/deps.json` is 2020.3, so it needs the same flag. OpenUSD must be built against the same TBB: its API has TBB types in function signatures (`UsdShadeMaterialBindingAPI::ComputeBoundMaterial`), so the executables do not link against an OpenUSD built with oneTBB, whose config also asks for oneTBB | <!-- deps: historical -->
 | OpenEXR | 3.1.x | Compiles, and the CPU tests pass with OpenEXR 3.1 and an OpenImageIO built against it; the tile counts of prepared textures are computed instead of read with `exr_get_tile_counts` (3.2). `prism_exr_dwa_older_openexr_test` runs only against OpenEXR older than 3.2. OpenImageIO must be built against the same OpenEXR: the OpenEXRCore functions carry no version in their names, so with two OpenEXR versions in one process the calls of one go to the other, and writing EXR files fails | <!-- deps: historical -->
 
 ### Older OpenColorIO (Windows)
