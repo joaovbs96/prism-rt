@@ -111,7 +111,15 @@ Small rounding differences send some paths elsewhere, so a large scene is not id
 - Edits of lights alone wait while the camera moves.
 - During a pass, the colour AOV shows the pass's finished 32x32 tiles, in the viewport and to a host that reads it with `Map()`: each `Map()` gets the last completed pass with the tiles finished so far (one image the delegate keeps, into which only the newly finished tiles are copied, at most every 100 ms; `PRISM_HYDRA_INCREMENTAL_PRESENTATION=0` copies the whole image each time). The colour AOV is published before the other AOVs (`PRISM_HYDRA_COLOR_FIRST=0` keeps the binding order). Once a denoise of the accumulation is published, the colour shows the denoises instead ([Denoising](denoising.md#in-a-viewport)). Other AOVs, and a colour AOV in another format than `HdFormatFloat32Vec4` (the default), change only at the end of a pass. Converged images are the same either way.
 - If only geometric AOVs are bound, the delegate renders one pass through the pixel centres, without jitter, and no colour AOV.
-- Edits are applied to a second copy of the scene, which replaces the first when it is ready. Transform, visibility and material edits do not rebuild the geometry.
+- Edits are applied to a second copy of the scene, which replaces the first when it is ready. Transform, visibility and material edits do not rebuild the geometry. [Adding and removing prims](#adding-and-removing-prims) below says which structural edits are applied the same way.
+
+### Adding and removing prims
+
+- **Incremental.** Adding or removing a subtree whose prims are all untyped, `scope`, `xform`, `instancer`, `geomSubset`, `mesh` or `sphere` updates the scene in place: the new meshes convert at once, and the delegate does not prepare the scene again.
+- **Rebuilds the scene.** A subtree with any other prim type, such as a `Material` and its shaders, a light, a camera or curves, is not applied in place. The delegate then builds the whole scene again (the traversal, the top-level acceleration structure, the light table and the upload). The build reuses what it can: materials come from the material caches, and the acceleration structures of meshes whose data did not change are shared, so it costs far less than a first load, but it is not an edit.
+- **Re-creating a prim.** Removing a mesh and adding it again with the same data converts it again once the removal has reached the scene; for a small mesh that is cheap. A full build converts the meshes of re-created prims again, but reuses their acceleration structures while another copy of the scene still holds them.
+- **Statistics.** `structuralLeafUpdates` counts the structural edits applied in place and `structuralFallbacks` the ones that fell back to a full build. `lastRebuildReason` says why the latest full build ran. If a host's edit makes the scene prepare again, these tell which case it was.
+- **Workarounds.** To hide a prim for a while, change its visibility or move it instead of removing and re-creating it. When a subtree must be re-created, keep its material outside that subtree, so that the subtree holds only the prim types above.
 
 ### CPU preview while the GPU prepares
 
@@ -154,6 +162,8 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `displayedFrameCurrent` | True when the image on show is of the current scene and camera (see below) |
 | `displayedScenePredatesEdits` | The image on show is of a scene older than the host's edits |
 | `requestedCameraRevision`, `displayedCameraRevision` | The camera the host set last, and the camera of the image on show (0: none yet); each camera change adds one |
+| `structuralLeafUpdates`, `structuralFallbacks` | Prim additions and removals applied in place, and the ones that fell back to a full build (see [Adding and removing prims](#adding-and-removing-prims)) |
+| `lastRebuildReason` | Why the latest full build of the scene ran |
 | `materialResolutionCounts` | How often each material was prepared |
 
 ### Memory held between renders
