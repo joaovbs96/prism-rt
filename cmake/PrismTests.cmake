@@ -1811,6 +1811,23 @@ if(PRISM_ENABLE_OPENVDB)
     target_link_libraries(prism_volume_grid_sampling_test PRIVATE prism_openvdb)
     add_test(NAME prism_volume_grid_sampling_test COMMAND prism_volume_grid_sampling_test)
 
+    # Delta and ratio tracking (shaders/integrator/volumes.h) against the analytic homogeneous
+    # medium, and the majorant grid's bound.
+    add_executable(prism_volume_tracking_test tests/unit/volumes/volume_tracking.cpp)
+    target_include_directories(prism_volume_tracking_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(prism_volume_tracking_test PRIVATE prism prism_openvdb)
+    add_test(NAME prism_volume_tracking_test COMMAND prism_volume_tracking_test)
+    set_tests_properties(prism_volume_tracking_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        TIMEOUT 600)
+
+    # Volumes rendered by the CPU device: an absorbing slab, a white furnace, NEE against phase sampling.
+    add_executable(prism_volume_render_test tests/unit/volumes/volume_render.cpp)
+    target_link_libraries(prism_volume_render_test PRIVATE PrismRT::core prism)
+    add_test(NAME prism_volume_render_test COMMAND prism_volume_render_test)
+    set_tests_properties(prism_volume_render_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        SKIP_RETURN_CODE 77 TIMEOUT 900)
+
     # The same lookup as HLSL: DXC to SPIR-V with the Vulkan device's options (unoptimized) and
     # with the Metal SPIRV-Cross path's (-O3). PNanoVDB.h sizes its grid-type tables for 32 types
     # and initializes 28; C zero-fills the rest, HLSL rejects it, so the kernels include a copy
