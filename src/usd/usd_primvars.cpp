@@ -1,6 +1,7 @@
 // Mesh sources and primvars of the standalone USD loader's gprims, and
 // USDMesh's instance primvars (usd_stage_mesh.h).
 #include "usd/usd_stage_mesh.h"
+#include "usd/usd_curves_source.h"
 
 // ============================================================================
 // Mesh sources: UsdGeomMesh and implicit surfaces as the shared conversion
@@ -25,7 +26,8 @@ inline prism::usd::UsdPrimvarData ReadPrimvar(pxr::UsdGeomPrimvar const& primvar
 // The named primvars of a gprim with the constant primvars it inherits
 // (UsdImaging flattens inherited primvars into each prim); points, normals
 // and namespaced primvars are not among them.
-inline void ReadNamedPrimvars(pxr::UsdPrim const& prim, pxr::UsdTimeCode time, prism::usd::UsdMeshSource* source)
+template <class Source>
+inline void ReadNamedPrimvars(pxr::UsdPrim const& prim, pxr::UsdTimeCode time, Source* source)
 {
     static const std::unordered_set<std::string> geometry = {
         "points", "normals", "widths", "velocities", "accelerations", "angularVelocities"};
@@ -204,4 +206,58 @@ std::shared_ptr<const InstancePrimvars> USDMesh::instancePrimvars(std::vector<In
     }
     if (values->values.empty()) return nullptr;
     return values;
+}
+
+// ============================================================================
+// BasisCurves: their source as UsdImaging presents it to the Hydra delegate
+// (primvars:widths over widths, primvars:normals over normals).
+// ============================================================================
+
+size_t USDMesh::curvesFor(pxr::UsdPrim const& prim)
+{
+    if (auto found = m_curvesOfPrim.find(prim.GetPath()); found != m_curvesOfPrim.end()) return found->second;
+    using prism::usd_detail::ReadPrimvar;
+    const pxr::UsdGeomBasisCurves curves(prim);
+    const pxr::UsdTimeCode time = m_options.time;
+    prism::usd::UsdCurvesSource source;
+    curves.GetCurveVertexCountsAttr().Get(&source.curveVertexCounts, time);
+    curves.GetTypeAttr().Get(&source.type, time);
+    curves.GetBasisAttr().Get(&source.basis, time);
+    curves.GetWrapAttr().Get(&source.wrap, time);
+    pxr::VtValue points;
+    if (curves.GetPointsAttr().Get(&points, time)) source.points.value = std::move(points);
+    source.points.interpolation = pxr::UsdGeomTokens->vertex;
+    pxr::UsdGeomPrimvarsAPI primvars(prim);
+    pxr::UsdGeomPrimvar widths = primvars.GetPrimvar(pxr::UsdGeomTokens->widths);
+    if (widths && widths.HasValue()) {
+        source.widths = ReadPrimvar(widths, time);
+    } else {
+        pxr::VtValue value;
+        if (curves.GetWidthsAttr().Get(&value, time)) {
+            source.widths.value = std::move(value);
+            source.widths.interpolation = curves.GetWidthsInterpolation();
+        }
+    }
+    pxr::UsdGeomPrimvar normals = primvars.GetPrimvar(pxr::UsdGeomTokens->normals);
+    if (normals && normals.HasValue()) {
+        source.normals = ReadPrimvar(normals, time);
+    } else {
+        pxr::VtValue value;
+        if (curves.GetNormalsAttr().Get(&value, time)) {
+            source.normals.value = std::move(value);
+            source.normals.interpolation = curves.GetNormalsInterpolation();
+        }
+    }
+    prism::usd_detail::ReadNamedPrimvars(prim, time, &source);
+    prism::CurvesDesc desc;
+    std::vector<std::string> warnings;
+    const bool ok = prism::usd::CurvesDescOf(source, prim.GetPath().GetString(), &desc, &warnings);
+    for (std::string const& warning : warnings) std::cerr << "PrismRT: " << warning << '\n';
+    size_t index = SIZE_MAX;
+    if (ok) {
+        index = m_curves.size();
+        m_curves.push_back(std::make_shared<const prism::CurvesDesc>(std::move(desc)));
+    }
+    m_curvesOfPrim.emplace(prim.GetPath(), index);
+    return index;
 }

@@ -51,6 +51,7 @@ EnvironmentDefaultValues const& EnvironmentDefaults()
         result.cpuWorkerPriority = environment.cpuWorkerPriority;
         result.cpuReservedThreads = environment.cpuReservedThreads;
         result.keepPassScratch = environment.keepPassScratch == 1;
+        result.defaultCurveWidth = environment.defaultCurveWidth;
         return result;
     }();
     return values;
@@ -94,6 +95,7 @@ SceneOptions SceneOptions::BuiltIn()
     options.displacementMaxFaces = uint64_t(defaults::kDisplacementMaxFaces);
     options.sharedTangents = SharedTangents::Auto;
     options.bvhQuality = BvhQuality::Auto;
+    options.defaultCurveWidth = defaults::kDefaultCurveWidth;
     return options;
 }
 

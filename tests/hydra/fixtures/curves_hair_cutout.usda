@@ -1,0 +1,161 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# Hair BSDFs with a cutout, in front of a red card: opaque fibres (left), a
+# constant opacity of 0.5 (middle), and an opacity that fades along each fibre
+# from its root (right).
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 1
+    }
+
+    def Mesh "Card"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-2, -1.5, -0.6), (2, -1.5, -0.6), (2, 1.5, -0.6), (-2, 1.5, -0.6)]
+        color3f[] primvars:displayColor = [(0.8, 0.1, 0.1)]
+    }
+
+    def BasisCurves "Opaque" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2, 2, 2]
+        point3f[] points = [(-1.25, -0.6, 0), (-1.2, 0.6, 0), (-1.0, -0.6, 0), (-1.0, 0.6, 0), (-0.75, -0.6, 0), (-0.8, 0.6, 0)]
+        float[] widths = [0.12] (interpolation = "constant")
+        rel material:binding = </World/Looks/Opaque>
+    }
+
+    def BasisCurves "Half" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2, 2, 2]
+        point3f[] points = [(-0.25, -0.6, 0), (-0.2, 0.6, 0), (0, -0.6, 0), (0, 0.6, 0), (0.25, -0.6, 0), (0.2, 0.6, 0)]
+        float[] widths = [0.12] (interpolation = "constant")
+        rel material:binding = </World/Looks/Half>
+    }
+
+    def BasisCurves "Fading" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2, 2, 2]
+        point3f[] points = [(0.75, -0.6, 0), (0.8, 0.6, 0), (1.0, -0.6, 0), (1.0, 0.6, 0), (1.25, -0.6, 0), (1.2, 0.6, 0)]
+        float[] widths = [0.12] (interpolation = "constant")
+        rel material:binding = </World/Looks/Fading>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Opaque"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Opaque/Surface.outputs:out>
+
+            def Shader "Hair"
+            {
+                uniform token info:id = "ND_chiang_hair_bsdf"
+                float2 inputs:roughness_R = (0.3, 0.3)
+                float2 inputs:roughness_TT = (0.3, 0.3)
+                float2 inputs:roughness_TRT = (0.4, 0.4)
+                float3 inputs:absorption_coefficient = (0.2, 0.8, 2)
+                token outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_surface"
+                token inputs:bsdf.connect = </World/Looks/Opaque/Hair.outputs:out>
+                token outputs:out
+            }
+        }
+
+        def Material "Half"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Half/Surface.outputs:out>
+
+            def Shader "Hair"
+            {
+                uniform token info:id = "ND_chiang_hair_bsdf"
+                float2 inputs:roughness_R = (0.3, 0.3)
+                float2 inputs:roughness_TT = (0.3, 0.3)
+                float2 inputs:roughness_TRT = (0.4, 0.4)
+                float3 inputs:absorption_coefficient = (0.2, 0.8, 2)
+                token outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_surface"
+                token inputs:bsdf.connect = </World/Looks/Half/Hair.outputs:out>
+                float inputs:opacity = 0.5
+                token outputs:out
+            }
+        }
+
+        def Material "Fading"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Fading/Surface.outputs:out>
+
+            def Shader "Hair"
+            {
+                uniform token info:id = "ND_chiang_hair_bsdf"
+                float2 inputs:roughness_R = (0.3, 0.3)
+                float2 inputs:roughness_TT = (0.3, 0.3)
+                float2 inputs:roughness_TRT = (0.4, 0.4)
+                float3 inputs:absorption_coefficient = (0.2, 0.8, 2)
+                token outputs:out
+            }
+
+            def Shader "Along"
+            {
+                uniform token info:id = "ND_texcoord_vector2"
+                token outputs:out
+            }
+
+            def Shader "U"
+            {
+                uniform token info:id = "ND_extract_vector2"
+                float2 inputs:in.connect = </World/Looks/Fading/Along.outputs:out>
+                int inputs:index = 0
+                token outputs:out
+            }
+
+            def Shader "Opacity"
+            {
+                uniform token info:id = "ND_subtract_float"
+                float inputs:in1 = 1
+                float inputs:in2.connect = </World/Looks/Fading/U.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_surface"
+                token inputs:bsdf.connect = </World/Looks/Fading/Hair.outputs:out>
+                float inputs:opacity.connect = </World/Looks/Fading/Opacity.outputs:out>
+                token outputs:out
+            }
+        }
+    }
+}

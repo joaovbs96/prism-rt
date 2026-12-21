@@ -86,6 +86,8 @@ inline constexpr int kSubdivisionMaxFaces = 1 << 16;
 inline constexpr int kSubdivisionBudgetFaces = 24 << 20;
 inline constexpr int kDisplacementLevel = 4;
 inline constexpr int kDisplacementMaxFaces = 1 << 18;
+// The width of curves without widths, in scene units (PRISM_DEFAULT_CURVE_WIDTH).
+inline constexpr double kDefaultCurveWidth = 1.0;
 
 // GPU textures: the budget in MiB (0: automatic, PRISM_GPU_TEXTURE_BUDGET_MIB)
 // and the bits per component of 8-bit mip-mapped images (8 or 16,

@@ -101,7 +101,7 @@ struct Fixture {
         mesh.velocities = velocities;
         return scene.addMesh(mesh);
     }
-    void Place(std::variant<prism::MeshId, prism::SpheresId> prototype,
+    void Place(prism::PrototypeId prototype,
                prism::Sampled<prism::Matrix4d> transform = prism::Constant(prism::Matrix4d()),
                std::optional<prism::MaterialId> material = std::nullopt)
     {
