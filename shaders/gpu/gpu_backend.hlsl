@@ -240,8 +240,7 @@ struct GpuBackend {
         MaterialResult result = shadeMaterial(shading, query);
 #if PRISM_FEATURE_CURVES && !defined(PRISM_MATERIAL_CALLABLE)
         // Curves are thin: a ray never enters a medium through one (CpuBackend::shade).
-        if (entersMedium(result.sample, shading.surface.front_face) && shading.surface.instanceRecord != 0xffffffffu &&
-            gpu_prototype(gpu_instance(shading.surface.instanceRecord).info.x).info.x == kProtoCurves) {
+        if (shading.surface.curve && entersMedium(result.sample, shading.surface.front_face)) {
             result.medium = noMedium();
             result.interior = false;
             result.ior = 1.0f;
@@ -521,7 +520,7 @@ struct GpuBackend {
     {
         if (!hit.surface.valid || hit.sphere) return invalidMneeFrame();
 #if PRISM_FEATURE_CURVES
-        if (hit.curve) return invalidMneeFrame();
+        if (hit.surface.curve) return invalidMneeFrame();
 #endif
         const GpuInstance inst = gpu_instance(hit.instanceIndex);
         const uint i0 = hit.surface.vertex0;
@@ -684,7 +683,7 @@ struct GpuBackend {
         if (material.emitter.y == 0.0f && !hit.surface.front_face) return 0.0f;
 #if PRISM_FEATURE_CURVES
         // Curves are not in the light table.
-        if (hit.curve) return 0.0f;
+        if (hit.surface.curve) return 0.0f;
 #endif
         return hit.sphere ? 0.0f : material.emitter.x;
     }

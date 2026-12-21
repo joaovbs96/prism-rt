@@ -379,19 +379,7 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         compiled.compiled_material->lookup_sub_expression("surface.scattering"));
     mi::base::Handle<const mi::neuraylib::IExpression> backfaceScattering(
         compiled.compiled_material->lookup_sub_expression("backface.scattering"));
-    // A hair BSDF other than the empty hair_bsdf(): curve hits scatter with it.
-    bool hasHair = false;
-    {
-        mi::base::Handle<const mi::neuraylib::IExpression> hair(
-            compiled.compiled_material->lookup_sub_expression("hair"));
-        hasHair = bool(hair);
-        if (hair && hair->get_kind() == mi::neuraylib::IExpression::EK_CONSTANT) {
-            mi::base::Handle<const mi::neuraylib::IExpression_constant> constant(
-                hair->get_interface<mi::neuraylib::IExpression_constant>());
-            mi::base::Handle<const mi::neuraylib::IValue> value(constant->get_value());
-            hasHair = value && value->get_kind() != mi::neuraylib::IValue::VK_INVALID_DF;
-        }
-    }
+    const bool hasHair = HasHairBsdf(compiled.compiled_material.get());
     const bool reflectionOnly = !hasHair && surfaceScattering &&
         IsReflectionOnlyBsdf(surfaceScattering.get(), compiled.compiled_material.get(), compiled.transaction.get()) &&
         (thinWalledNever || !backfaceScattering ||

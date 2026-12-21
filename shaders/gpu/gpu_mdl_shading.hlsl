@@ -88,6 +88,38 @@ void gpu_object_transforms(uint record, out float4x4 toWorld, out float4x4 toObj
     }
 }
 
+#if PRISM_FEATURE_CURVES && defined(PRISM_HAIR_PROGRAMS)
+// A curve hit of a program with a hair BSDF, which scatters with it.
+bool gpu_mdl_hair(SurfaceHit hit, GpuMaterial material)
+{
+    return hit.curve && prism_mdl_has_hair(material.info.y);
+}
+
+// MDLMaterial::HairFrame: the fibre axis as texture tangent u, the normal
+// across the fibre (the tube's normal without its tilt along the axis, else
+// the reversed ray direction), as libbsdf's hair BSDF needs.
+void gpu_hair_frame(SurfaceHit hit, inout Shading_state_material state)
+{
+    if (isZero(hit.tangent)) return;
+    const float3 axis = normalize(hit.tangent);
+    float3 n = isZero(hit.n_g) ? hit.n : hit.n_g;
+    n -= dot(n, axis) * axis;
+    if (dot(n, n) < 1e-6f) {
+        const float3 back = -normalize(hit.d);
+        n = back - dot(back, axis) * axis;
+    }
+    if (dot(n, n) < 1e-12f)
+        n = abs(axis.x) > abs(axis.z) ? float3(-axis.y, axis.x, 0.0f) : float3(0.0f, -axis.z, axis.y);
+    n = normalize(n);
+    float3 b = cross(n, axis);
+    if (hit.bitangent_sign < 0.0f) b = -b;
+    state.normal = n;
+    state.geom_normal = n;
+    state.tangent_u[0] = axis;
+    state.tangent_v[0] = b;
+}
+#endif
+
 // MDLMaterial::build_shading_state
 void gpu_build_mdl_state(SurfaceHit hit, GpuMaterial material, out Shading_state_material state)
 {
@@ -159,6 +191,9 @@ void gpu_build_mdl_state(SurfaceHit hit, GpuMaterial material, out Shading_state
     g_prism_rodata_base = material.textures.x;
     g_prism_texture_table = material.textures.y;
     g_prism_string_table = material.textures.z;
+#endif
+#if PRISM_FEATURE_CURVES && defined(PRISM_HAIR_PROGRAMS)
+    if (gpu_mdl_hair(hit, material)) gpu_hair_frame(hit, state);
 #endif
 }
 
@@ -249,6 +284,81 @@ bool gpu_mdl_side_allowed(bool flat, float3 mapped, float3 geometric, float3 k1,
     return !event || ((dot(geometric, k1) * dot(geometric, k2) < 0.0f) == transmission);
 }
 
+#if PRISM_FEATURE_CURVES && defined(PRISM_HAIR_PROGRAMS)
+// MDLMaterial::sampleWithState on a curve hit of a hair program: the hair
+// BSDF over the whole sphere (it takes its own IOR; curves bound no medium).
+BsdfSample gpu_mdl_hair_sample(GpuMaterial material, inout Shading_state_material state, float4 xi, float3 wo,
+                               bool backface)
+{
+    Bsdf_sample_data data;
+    data.ior1 = (float3)1.0f;
+    data.ior2 = (float3)-1.0f;
+    data.k1 = wo;
+    data.k2 = (float3)0.0f;
+    data.xi = xi;
+    data.pdf = 0.0f;
+    data.bsdf_over_pdf = (float3)0.0f;
+    data.event_type = 0;
+    data.handle = 0;
+#ifdef PRISM_MDL_BSDF_FLAGS
+    data.flags = 3; // DF_FLAGS_ALLOW_REFLECT_AND_TRANSMIT
+#else
+    data.flags = 0;
+#endif
+#ifdef PRISM_OUTGOING_PROGRAMS
+    g_prism_outgoing_direction = wo;
+#endif
+    prism_mdl_hair_sample(material.info.y, data, state);
+    BsdfSample s = gpu_bsdf_sample_empty();
+    if (data.event_type != 0 && gpu_finite3(data.bsdf_over_pdf) && gpu_finite3(data.k2) && isfinite(data.pdf)) {
+        s.scattered = true;
+        s.wi = data.k2;
+        s.color = data.bsdf_over_pdf;
+        s.pdf = data.pdf;
+        s.delta = (data.event_type & 4) != 0;
+        s.transmitted = (data.event_type & 16) != 0; // BSDF_EVENT_TRANSMISSION
+    }
+    s.emission = gpu_mdl_emission(material, state, wo, backface);
+    return s;
+}
+
+// MDLMaterial::evaluateWithState on a curve hit of a hair program: libbsdf's
+// hair evaluate reports the density its sample function draws with.
+BsdfEvaluation gpu_mdl_hair_evaluate(SurfaceHit hit, GpuMaterial material, inout Shading_state_material state,
+                                     float3 wi)
+{
+    BsdfEvaluation result;
+    result.value = (float3)0.0f;
+    result.pdf = 0.0f;
+    result.valid = false;
+    result.diffuse = (float3)0.0f;
+    Bsdf_evaluate_data data;
+    data.k1 = -normalize(hit.d);
+    data.k2 = normalize(wi);
+    data.ior1 = (float3)1.0f;
+    data.ior2 = (float3)-1.0f;
+    data.bsdf_diffuse = (float3)0.0f;
+    data.bsdf_glossy = (float3)0.0f;
+    data.pdf = 0.0f;
+#ifdef PRISM_MDL_BSDF_FLAGS
+    data.flags = 3;
+#else
+    data.flags = 0;
+#endif
+#ifdef PRISM_OUTGOING_PROGRAMS
+    g_prism_outgoing_direction = data.k1;
+#endif
+    if (!prism_mdl_hair_evaluate(material.info.y, data, state) ||
+        !(gpu_finite3(data.bsdf_diffuse) && gpu_finite3(data.bsdf_glossy) && isfinite(data.pdf)))
+        return result;
+    result.value = data.bsdf_diffuse + data.bsdf_glossy;
+    result.diffuse = data.bsdf_diffuse;
+    result.pdf = data.pdf;
+    result.valid = result.pdf >= 0.0f;
+    return result;
+}
+#endif
+
 BsdfSample gpu_mdl_sample(SurfaceHit hit, GpuMaterial material, inout Shading_state_material state,
                           inout Rng rng, float4 xi, float outsideIor)
 {
@@ -256,6 +366,9 @@ BsdfSample gpu_mdl_sample(SurfaceHit hit, GpuMaterial material, inout Shading_st
     float3 wo = -normalize(hit.d);
     float opacity = gpu_mdl_opacity(material, state);
     if (opacity <= 0.0f || (opacity < 1.0f && rng.next() >= opacity)) return gpu_null_sample(hit);
+#if PRISM_FEATURE_CURVES && defined(PRISM_HAIR_PROGRAMS)
+    if (gpu_mdl_hair(hit, material)) return gpu_mdl_hair_sample(material, state, xi, wo, backface);
+#endif
     bool thinWalled = prism_mdl_thin_walled(material.info.y, state);
     Bsdf_sample_data data;
     // Nested dielectrics: the far side is outsideIor (MDLMaterial::sampleWithState).
@@ -319,6 +432,9 @@ BsdfEvaluation gpu_mdl_evaluate(SurfaceHit hit, GpuMaterial material, inout Shad
     result.pdf = 0.0f;
     result.valid = false;
     result.diffuse = (float3)0.0f;
+#if PRISM_FEATURE_CURVES && defined(PRISM_HAIR_PROGRAMS)
+    if (gpu_mdl_hair(hit, material)) return gpu_mdl_hair_evaluate(hit, material, state, wi);
+#endif
     bool backface = !hit.front_face;
     bool thinWalled = prism_mdl_thin_walled(material.info.y, state);
     Bsdf_evaluate_data data;

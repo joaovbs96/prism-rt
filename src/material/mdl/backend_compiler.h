@@ -124,6 +124,8 @@ PRISM_INTERNAL_API std::string DirectionalBiasPath(mi::neuraylib::ICompiled_mate
 // (CompiledProgram::volume_notes); each material with a medium reports them
 // once (MDLMaterial::volumeNotes).
 PRISM_INTERNAL_API std::vector<std::string> VolumePhaseWarnings(mi::neuraylib::ICompiled_material const* material);
+// A hair BSDF other than the empty hair_bsdf(): curve hits scatter with it.
+PRISM_INTERNAL_API bool HasHairBsdf(mi::neuraylib::ICompiled_material const* material);
 
 // Stores the function indices for the generated target code.
 // These indices are used with ITarget_code::execute_*() methods.

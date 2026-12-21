@@ -38,6 +38,9 @@ SurfaceHit gpu_empty_hit(PathRay ray)
     h.vertex2 = 0u;
     h.prototype = 0xffffffffu;
     h.instanceRecord = 0xffffffffu;
+#if PRISM_FEATURE_CURVES
+    h.curve = false;
+#endif
     return h;
 }
 
@@ -170,9 +173,6 @@ struct GpuHit {
     SurfaceHit surface;
     uint material;
     bool sphere;     // analytic sphere primitive
-#if PRISM_FEATURE_CURVES
-    bool curve;      // a curve piece: thin, outside the light table
-#endif
     uint instanceIndex;
 };
 
@@ -234,9 +234,6 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
     GpuHit result;
     result.material = 0u;
     result.sphere = false;
-#if PRISM_FEATURE_CURVES
-    result.curve = false;
-#endif
     result.instanceIndex = 0u;
     SurfaceHit hit = gpu_empty_hit(ray);
     if (!raw.hit) {
@@ -262,7 +259,7 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
     result.material = gpu_primitive_material(inst.info.z + localPrimitive) & kPrimitiveMaterialMask;
     result.sphere = type == kProtoSpheres;
 #if PRISM_FEATURE_CURVES
-    result.curve = type == kProtoCurves;
+    hit.curve = type == kProtoCurves; // thin, outside the light table
 #endif
     result.instanceIndex = raw.instance;
     hit.instanceRecord = raw.instance;
