@@ -416,6 +416,29 @@ def nlohmann_json_license(header: Path) -> str | None:
     return match.group(0) if match else None
 
 
+def prefix_licenses(usd_root: Path, materialx: Path, mdl_root: Path, tbb_root: Path
+                    ) -> list[tuple[str, tuple[Path, ...], str | None, bool]]:
+    """The licences of the dependencies installed in prefixes, at a prefix's
+    top level or in share/licenses/<name>/ (the prism-rt-deps layout): each
+    (component, candidates, the package's file name or None, required)."""
+    mdl_extra = tuple((f"MDL-SDK-{Path(name).stem}", installed_license(mdl_root, "mdl-sdk", name), None, False)
+                      for name in ("LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md"))
+    tbb = tuple(tbb_root / name for name in ("LICENSE.txt", "licensing/LICENSE.txt", "share/doc/TBB/LICENSE.txt",
+                                            "share/doc/tbb/LICENSE.txt", "share/licenses/onetbb/LICENSE.txt"))
+    tbb_programs = tuple(tbb_root / name for name in ("third-party-programs.txt", "doc/third-party-programs.txt",
+                                                     "share/licenses/onetbb/third-party-programs.txt"))
+    return [("OpenUSD", installed_license(usd_root, "openusd", "LICENSE.txt"), None, True),
+            ("OpenUSD-NOTICE", installed_license(usd_root, "openusd", "NOTICE.txt"), None, True),
+            ("MaterialX", installed_license(materialx, "materialx", "LICENSE"), None, True),
+            ("MaterialX", installed_license(materialx, "materialx", "THIRD-PARTY.md"), "MaterialX-THIRD-PARTY.md",
+             False),
+            ("MDL-SDK", (*installed_license(mdl_root, "mdl-sdk", "LICENSE.md"), mdl_root / "LICENSE.txt",
+                         mdl_root / "LICENSE"), None, True),
+            *mdl_extra,
+            ("oneTBB", tbb, None, True),
+            ("oneTBB", tbb_programs, "oneTBB-third-party-programs.txt", False)]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--build-dir", type=Path, default=ROOT / "build-linux")
@@ -740,26 +763,23 @@ def main() -> int:
     take("PrismRT-NOTICE", ROOT / "NOTICE")
     take("THIRD_PARTY_NOTICES", ROOT / "THIRD_PARTY_NOTICES.md")
     take("StandardShaderBall", ROOT / "resources/shaderball/LICENCE")
-    take("OpenUSD", usd_root / "LICENSE.txt")
-    take("OpenUSD-NOTICE", usd_root / "NOTICE.txt")
     licenses.mkdir(parents=True, exist_ok=True)
     absent += scene_plugin_licenses(scene, licenses)
-    materialx = Path(runtime["materialXRoot"])
-    take("MaterialX", materialx / "LICENSE")
-    also("MaterialX", materialx / "THIRD-PARTY.md", "MaterialX-THIRD-PARTY.md")
-    take("MDL-SDK", *installed_license(mdl_root, "mdl-sdk", "LICENSE.md"), mdl_root / "LICENSE.txt",
-         mdl_root / "LICENSE")
-    for name in ("LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md"):
-        for source in installed_license(mdl_root, "mdl-sdk", name):
-            if source.is_file():
-                also(f"MDL-SDK-{Path(name).stem}", source)
-                break
+    tbb_root = Path(cache.get("TBB_DIR", "/"))
+    while tbb_root != tbb_root.parent and not (tbb_root / "lib").is_dir():
+        tbb_root = tbb_root.parent
+    for component, candidates, name, required in prefix_licenses(usd_root, Path(runtime["materialXRoot"]),
+                                                                  mdl_root, tbb_root):
+        if required:
+            take(component, *candidates)
+        else:
+            source = next((candidate for candidate in candidates if candidate.is_file()), None)
+            if source:
+                also(component, source, name)
     subdiv = Path(runtime.get("openSubdivRoot") or "/nonexistent")
     take("OpenSubdiv", subdiv / "LICENSE.txt", ROOT / "tools/licenses/OpenSubdiv-LICENSE.txt")
-    for component, key, names in (("oneTBB", "TBB_DIR", ("LICENSE.txt", "licensing/LICENSE.txt",
-                                                         "share/doc/TBB/LICENSE.txt", "share/doc/tbb/LICENSE.txt")),
-                                  ("Embree", "embree_DIR", ("doc/LICENSE.txt", "LICENSE.txt",
-                                                            "share/doc/embree4/LICENSE.txt"))):
+    for component, key, names in (("Embree", "embree_DIR", ("doc/LICENSE.txt", "LICENSE.txt",
+                                                            "share/doc/embree4/LICENSE.txt")),):
         root = Path(cache.get(key, "/"))
         while root != root.parent and not (root / "lib").is_dir():
             root = root.parent
