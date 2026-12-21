@@ -1,20 +1,42 @@
 // Writes the OpenVDB file of the volume scene fixtures: "density" (a smooth
 // blob with a denser core, voxel size 0.1) and "temperature" (a field the
-// renderer ignores).
-//   make_volume_fixture <output.vdb>
+// renderer ignores); with --box, "density" alone: 128 voxels per axis of
+// density 1.5, 1/64 apart and centred on the origin, so that the trilinear
+// ramps at its faces centre on the box [-1, 1]^3.
+//   make_volume_fixture <output.vdb> [--box]
 
 #include <openvdb/openvdb.h>
 
 #include <cmath>
 #include <iostream>
+#include <string>
 
 int main(int argc, char** argv)
 {
-    if (argc != 2) {
-        std::cerr << "usage: make_volume_fixture <output.vdb>\n";
+    const bool box = argc == 3 && std::string(argv[2]) == "--box";
+    if (argc != 2 && !box) {
+        std::cerr << "usage: make_volume_fixture <output.vdb> [--box]\n";
         return 2;
     }
     openvdb::initialize();
+    if (box) {
+        auto density = openvdb::FloatGrid::create(0.0f);
+        density->setName("density");
+        density->setGridClass(openvdb::GRID_FOG_VOLUME);
+        auto transform = openvdb::math::Transform::createLinearTransform(1.0 / 64.0);
+        transform->postTranslate(openvdb::Vec3d(-63.5 / 64.0));
+        density->setTransform(transform);
+        density->fill(openvdb::CoordBBox(openvdb::Coord(0), openvdb::Coord(127)), 1.5f, true);
+        try {
+            openvdb::io::File file(argv[1]);
+            file.write(openvdb::GridCPtrVec{density});
+            file.close();
+        } catch (openvdb::Exception const& e) {
+            std::cerr << e.what() << "\n";
+            return 1;
+        }
+        return 0;
+    }
     const auto transform = openvdb::math::Transform::createLinearTransform(0.1);
     auto density = openvdb::FloatGrid::create(0.0f);
     density->setName("density");

@@ -1837,6 +1837,17 @@ if(PRISM_ENABLE_OPENVDB)
     add_test(NAME prism_volume_render_test COMMAND prism_volume_render_test)
     set_tests_properties(prism_volume_render_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
         SKIP_RETURN_CODE 77 TIMEOUT 900)
+    add_executable(prism_volume_oracle_test tests/unit/volumes/volume_oracle.cpp)
+    target_link_libraries(prism_volume_oracle_test PRIVATE PrismRT::core prism)
+
+    # Analytic volume renders for every device that renders volumes: a slab of linearly varying
+    # density, two overlapping chromatic volumes in a white furnace.
+    set(_prism_volume_oracle_devices cpu)
+    foreach(_device IN LISTS _prism_volume_oracle_devices)
+        add_test(NAME prism_volume_oracle_${_device}_test COMMAND prism_volume_oracle_test --device ${_device})
+        set_tests_properties(prism_volume_oracle_${_device}_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900)
+    endforeach()
 
     # The same lookup as HLSL: DXC to SPIR-V with the Vulkan device's options (unoptimized) and
     # with the Metal SPIRV-Cross path's (-O3). PNanoVDB.h sizes its grid-type tables for 32 types
