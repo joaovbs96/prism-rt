@@ -15,6 +15,10 @@
 #ifndef PRISM_FEATURE_SPHERES
 #define PRISM_FEATURE_SPHERES 1
 #endif
+// Round linear curves (procedural primitives).
+#ifndef PRISM_FEATURE_CURVES
+#define PRISM_FEATURE_CURVES 1
+#endif
 // prism:geometry:honorDoubleSided back-face culling of triangles.
 #ifndef PRISM_FEATURE_CULLING
 #define PRISM_FEATURE_CULLING 1

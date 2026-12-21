@@ -11,6 +11,10 @@ struct GpuRawHit {
     float2 barycentrics;  // triangles: weights of the second and third vertex
     float3 objectOrigin;  // object-space ray (spheres)
     float3 objectDirection;
+#if PRISM_FEATURE_CURVES
+    float curveU;         // curves: along the piece, and the object-space normal (round_cone.h)
+    float3 curveNormal;
+#endif
 };
 
 // Embree's sphere-point test: the nearest root within [tmin, tmax], else the
@@ -44,6 +48,34 @@ float gpu_intersect_sphere(float3 origin, float3 direction, float4 sphere,
     return -1.0f;
 }
 
+
+#if PRISM_FEATURE_CURVES
+#include "integrator/round_cone.h"
+
+// Whether a ray starting inside a tube hits its wall from inside (the exit
+// root), as the CPU device's Embree curves report it; 0 drops those hits.
+#ifndef PRISM_CURVE_EXITS
+#define PRISM_CURVE_EXITS 1
+#endif
+
+// Piece `primitive` of a curve prototype (kProtoCurves) against an
+// object-space ray.
+RoundConeHit gpu_intersect_curve(GpuPrototype proto, uint primitive, float3 origin, float3 direction, float tmin,
+                                 float tmax)
+{
+    const float4 piece = gpu_sphere(proto.info.z + primitive);
+    const uint a = asuint(piece.x);
+    const uint flags = asuint(piece.y);
+    const uint vertices = proto.info.z + proto.info.w;
+    const bool left = (flags & kCurveLeft) != 0u;
+    const bool right = (flags & kCurveRight) != 0u;
+    const float4 v0 = gpu_sphere(vertices + a);
+    const float4 v1 = gpu_sphere(vertices + a + 1u);
+    const float4 vL = left ? gpu_sphere(vertices + a - 1u) : v0;
+    const float4 vR = right ? gpu_sphere(vertices + a + 2u) : v1;
+    return roundConeIntersect(origin, direction, v0, v1, vL, vR, left, right, tmin, tmax, PRISM_CURVE_EXITS != 0);
+}
+#endif
 
 // prism:geometry:honorDoubleSided in the traversal hardware
 // (PRISM_HARDWARE_CULLING, set by the host): every query culls back-facing
@@ -105,16 +137,37 @@ GpuRawHit gpu_trace(Ray ray, uint mask)
     desc.TMax = empty ? ray.tnear : ray.tfar;
     RayQuery<PRISM_TRACE_FLAGS> query;
     query.TraceRayInline(scene, PRISM_TRACE_FLAGS, empty ? 0u : mask, desc);
+#if PRISM_FEATURE_CURVES
+    // The committed curve hit's attributes, from its intersection.
+    float curveU = 0.0f;
+    float3 curveNormal = float3(0.0f, 0.0f, 0.0f);
+#endif
     while (query.Proceed()) {
-#if PRISM_FEATURE_SPHERES
+#if PRISM_FEATURE_SPHERES || PRISM_FEATURE_CURVES
         if (query.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE) {
             GpuInstance inst = gpu_instance(query.CandidateInstanceIndex());
             GpuPrototype proto = gpu_prototype(inst.info.x);
+#if PRISM_FEATURE_CURVES
+            if (proto.info.x == kProtoCurves) {
+                const RoundConeHit curve = gpu_intersect_curve(
+                    proto, query.CandidatePrimitiveIndex(), query.CandidateObjectRayOrigin(),
+                    query.CandidateObjectRayDirection(), query.RayTMin(), query.CommittedRayT());
+                if (curve.t >= 0.0f) {
+                    query.CommitProceduralPrimitiveHit(curve.t);
+                    curveU = curve.u;
+                    curveNormal = curve.ng;
+                }
+            } else
+#endif
+            {
+#if PRISM_FEATURE_SPHERES
             float4 sphere = gpu_sphere(proto.info.z + query.CandidatePrimitiveIndex());
             float t = gpu_intersect_sphere(query.CandidateObjectRayOrigin(),
                                            query.CandidateObjectRayDirection(), sphere,
                                            query.RayTMin(), query.CommittedRayT());
             if (t >= 0.0f) query.CommitProceduralPrimitiveHit(t);
+#endif
+            }
         } else
 #endif
         if (!gpu_culled_triangle(query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex(),
@@ -130,6 +183,10 @@ GpuRawHit gpu_trace(Ray ray, uint mask)
     hit.barycentrics = float2(0.0f, 0.0f);
     hit.objectOrigin = float3(0.0f, 0.0f, 0.0f);
     hit.objectDirection = float3(0.0f, 0.0f, 0.0f);
+#if PRISM_FEATURE_CURVES
+    hit.curveU = curveU;
+    hit.curveNormal = curveNormal;
+#endif
     if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT) {
         hit.hit = true;
         hit.instance = query.CommittedInstanceIndex();
@@ -137,7 +194,7 @@ GpuRawHit gpu_trace(Ray ray, uint mask)
         hit.t = query.CommittedRayT();
         hit.barycentrics = query.CommittedTriangleBarycentrics();
     }
-#if PRISM_FEATURE_SPHERES
+#if PRISM_FEATURE_SPHERES || PRISM_FEATURE_CURVES
     else if (query.CommittedStatus() == COMMITTED_PROCEDURAL_PRIMITIVE_HIT) {
         hit.hit = true;
         hit.instance = query.CommittedInstanceIndex();
@@ -164,14 +221,26 @@ bool gpu_occluded_by_opaque(Ray ray)
     RayQuery<PRISM_OCCLUSION_FLAGS> query;
     query.TraceRayInline(sceneStructure(), PRISM_OCCLUSION_FLAGS, empty ? 0u : kMaskOpaque, desc);
     while (query.Proceed()) {
-#if PRISM_FEATURE_SPHERES
+#if PRISM_FEATURE_SPHERES || PRISM_FEATURE_CURVES
         if (query.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE) {
             GpuInstance inst = gpu_instance(query.CandidateInstanceIndex());
             GpuPrototype proto = gpu_prototype(inst.info.x);
+#if PRISM_FEATURE_CURVES
+            if (proto.info.x == kProtoCurves) {
+                const RoundConeHit curve = gpu_intersect_curve(
+                    proto, query.CandidatePrimitiveIndex(), query.CandidateObjectRayOrigin(),
+                    query.CandidateObjectRayDirection(), query.RayTMin(), query.CommittedRayT());
+                if (curve.t >= 0.0f) query.CommitProceduralPrimitiveHit(curve.t);
+            } else
+#endif
+            {
+#if PRISM_FEATURE_SPHERES
             float4 sphere = gpu_sphere(proto.info.z + query.CandidatePrimitiveIndex());
             float t = gpu_intersect_sphere(query.CandidateObjectRayOrigin(), query.CandidateObjectRayDirection(),
                                            sphere, query.RayTMin(), query.CommittedRayT());
             if (t >= 0.0f) query.CommitProceduralPrimitiveHit(t);
+#endif
+            }
         } else
 #endif
         if (!gpu_culled_triangle(query.CandidateInstanceIndex(), query.CandidatePrimitiveIndex(),

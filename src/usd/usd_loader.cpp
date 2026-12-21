@@ -353,6 +353,7 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     result.spheres = reader->sphereCount();
     result.materials = reader->materials.size();
     outlook.spheres = result.spheres > 0;
+    outlook.curves = reader->curvePlacementCount() > 0;
     if (auto const& signal = renderer.varyingEmitters()) signal->NoteScene(outlook);
     reader->emit(scene, links.active() ? USDMesh::LinkCategories(
         [&](SdfPath const& path, std::vector<std::string>* light, std::vector<std::string>* shadow) {

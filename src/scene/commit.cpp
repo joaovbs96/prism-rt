@@ -895,6 +895,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 environments.forEach(
                     [&](uint64_t, EnvironmentDesc& environment) { AddEnvironmentOutlook(outlook, environment); });
                 spheres.forEach([&](uint64_t, SpheresEntry&) { outlook.spheres = true; });
+                curves.forEach([&](uint64_t, CurvesEntry&) { outlook.curves = true; });
                 bool singleSided = false;
                 meshes.forEach([&](uint64_t, MeshEntry& mesh) {
                     singleSided = singleSided || !mesh.desc.doubleSided || mesh.desc.singleSidedFaces.count > 0;
