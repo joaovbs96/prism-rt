@@ -479,6 +479,10 @@ def main(args, build_wheel) -> int:
     for real in walker.found:
         if real.name.startswith("_prism") and ".abi3." in real.name:
             relative = Path(real.name)
+        elif real.parent == usd_lib and real.name.startswith("libusd_"):
+            # Before the MDL SDK: a prefix may hold both in one lib, and USD
+            # finds its plug-ins relative to libusd_plug.so.
+            relative = Path("usd/lib") / file_name(walker, real)
         elif real.parent == mdl_lib:
             relative = Path("mdl/lib") / real.name
         elif real.parent == plugins or real.parent in scene_dirs:
