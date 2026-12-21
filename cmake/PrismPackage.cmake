@@ -65,6 +65,16 @@ _prism_build_only_usage(prism_io KEEP prism ${_prism_io_links})
 _prism_build_only_usage(prism_gltf KEEP prism ${_prism_gltf_links})
 _prism_build_only_usage(prism_obj KEEP prism ${_prism_obj_links})
 
+# The package configuration directories the build found; PrismConfig.cmake holds the components'
+# packages, and the ones those find, to them.
+set(PRISM_PINNED_DEPENDENCIES "")
+foreach(_prism_package IN ITEMS pxr OpenImageIO MaterialX embree TBB OpenSubdiv OpenColorIO OpenEXR Imath)
+    if(${_prism_package}_DIR)
+        file(TO_CMAKE_PATH "${${_prism_package}_DIR}" _prism_package_dir)
+        string(APPEND PRISM_PINNED_DEPENDENCIES "set(_prism_pinned_${_prism_package} \"${_prism_package_dir}\")\n")
+    endif()
+endforeach()
+
 foreach(_prism_export IN ITEMS PrismTargets PrismUsdTargets PrismIoTargets PrismGltfTargets PrismObjTargets)
     install(EXPORT ${_prism_export} NAMESPACE Prism:: DESTINATION "${PRISM_INSTALL_CMAKEDIR}")
 endforeach()
