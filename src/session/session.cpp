@@ -506,6 +506,7 @@ void Session::prepare()
     Validate(options.settings);
     progress::Bind progressBinding(&m_impl->context->progress());
     logging::Bind logBinding(&m_impl->context->logger());
+    m_impl->device->AllowInterimLayout(false);
     m_impl->device->Prepare(m_impl->sceneForDevice(options));
 }
 

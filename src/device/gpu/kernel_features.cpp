@@ -151,6 +151,16 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
     return features;
 }
 
+uint32_t ComputeKernelFeatures(MdlShaderCode const& code, uint32_t scene)
+{
+    static const bool specialised = [] {
+        const char* value = std::getenv("PRISM_GPU_KERNEL_FEATURES");
+        return value && *value;
+    }();
+    if (specialised) return scene;
+    return code.phaseLobes && code.mediumScattering ? kAllKernelFeatures : kAllKernelFeatures & ~kFeaturePhaseLobes;
+}
+
 uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene, bool media, bool materialCutouts,
                                  bool images, bool streaming, bool scattering, bool thinWalls, bool emitters)
 {

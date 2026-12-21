@@ -342,6 +342,9 @@ struct VulkanDevice::Impl {
     // pipelines and render buffers stay.
     void releaseScene();
     VkPipeline pipeline = VK_NULL_HANDLE;
+    // The compute pipelines by the digest of their SPIR-V (pipelinesMutex: a
+    // kernel compiling in the background adds its own).
+    std::mutex pipelinesMutex;
     std::unordered_map<std::string, VkPipeline> pipelines;
     // Identifies this driver's pipeline-cache data (see PipelineCacheTag).
     std::string pipelineCacheTag;
@@ -391,6 +394,42 @@ struct VulkanDevice::Impl {
     void warmLightAovs(std::shared_ptr<const gpu::MdlShaderCode> const& base);
     bool lightAovsPending();
     void joinAovSpirv(std::shared_ptr<const gpu::MdlShaderCode> const* base);
+    // Interim callables: a material set whose compute kernel is not in the
+    // caches renders with callables while a worker compiles the kernel
+    // (KernelJob), which replaces them when an accumulation begins
+    // (takeBackgroundKernel), so no accumulation mixes the two layouts. Only
+    // with interimAllowed (AllowInterimLayout); a scene prepared without it
+    // waits for the kernel, so its layout never depends on timing or caches.
+    struct KernelJob {
+        std::shared_ptr<const gpu::MdlShaderCode> code;
+        bool lightAovs = false;           // the light AOV variant too
+        std::atomic<bool> cancel{false};  // CancelPreparation, or an edit made the kernel useless
+        std::atomic<bool> done{false};    // the fields below are written
+        bool ok = false;
+        bool reported = false;            // its failure (render thread)
+        std::string error;
+        VkPipeline kernel = VK_NULL_HANDLE, aovKernel = VK_NULL_HANDLE; // owned by `pipelines`
+    };
+    std::atomic<bool> interimAllowed{false};
+    std::atomic<bool> interim{false};     // `callables` stand in for kernelCode's kernel
+    std::shared_ptr<const gpu::MdlShaderCode> kernelCode;
+    std::mutex kernelJobMutex;            // guards kernelJob for CancelPreparation
+    std::shared_ptr<KernelJob> kernelJob;
+    KeyedWorkers<std::shared_ptr<KernelJob>> kernelWorkers;
+    void startKernelJob(std::shared_ptr<const gpu::MdlShaderCode> const& code);
+    void cancelKernelJob();
+    // Waits for the running job when it compiles `code`; false once cancelled.
+    bool waitKernelJob(gpu::MdlShaderCode const& code);
+    void takeBackgroundKernel();
+    // The kernel's SPIR-V and driver pipeline are in the caches.
+    bool kernelCached(gpu::MdlShaderCode const& code, bool lightAovs);
+    // The compute pipeline of `spirv`, from `pipelines` or the driver.
+    // `cancel`: ends the wait, as `cancelled` does.
+    bool createKernelPipeline(std::vector<uint32_t> spirv, std::atomic<bool> const* cancel, VkPipeline* result,
+                              std::string* error);
+    std::filesystem::path kernelPipelineCacheFile(std::string const& key) const;
+    // The scene's kernel features (gpu::SceneKernelFeatures), for the raygen shader of its callables.
+    uint32_t sceneFeatures = 0xffffffffu;
     // The material set's plan (prepareMaterials); its layout reason is why the
     // scene's materials use the per-program layout (callables), for the log.
     prism::material::ProgramSetPlan programPlan;

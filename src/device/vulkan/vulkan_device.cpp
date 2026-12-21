@@ -183,6 +183,7 @@ void VulkanDevice::Impl::detach()
 {
     // Preparation fails fast, queued compiles are dropped and DXC stops.
     cancelled.store(true);
+    cancelKernelJob();
     if (callableShaders) callableShaders->cancel();
     // Nothing outside reaches the device after this.
     if (programListener && programEvents) programEvents->unsubscribe(programListener);
@@ -231,6 +232,7 @@ VulkanDevice::Impl::~Impl()
     detach();
     if (earlyWorker.joinable()) earlyWorker.join();
     joinAovSpirv(nullptr);
+    kernelWorkers.Join(nullptr);
     if (streaming.worker.joinable()) streaming.worker.join();
 #if PRISM_HAS_VK_OIDN
     phase("vulkan.destroy.denoiser");
@@ -1015,7 +1017,7 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     // After a GPU timeout or a lost device the scene renders on the CPU
     // (RendersOnCpu), without being converted for a device that runs nothing.
     if (unusable(error)) return false;
-    if (boundScene == &scene && !dirty.load() && pipeline) return true;
+    if (boundScene == &scene && !dirty.load() && pipeline && (!interim || interimAllowed)) return true;
     if (failedScene == &scene && !dirty.load()) {
         if (error) *error = failedError;
         return false;
@@ -1044,6 +1046,8 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     if (allocations.takeRefused() && reason.find("allocations") == std::string::npos)
         reason = allocations.limitError() + (reason.empty() ? std::string() : " (" + reason + ")");
     pipeline = VK_NULL_HANDLE;
+    interim = false;
+    cancelKernelJob();
     boundScene = nullptr;
     failedScene = &scene;
     failedError = reason.empty() ? std::string("the scene could not be prepared") : reason;
@@ -1400,7 +1404,9 @@ bool VulkanDevice::Impl::prepareLightAovs(std::string* error)
     auto variant = std::make_shared<gpu::MdlShaderCode>(*pipelineCode);
     variant->lightAovs = true;
     callables = nullptr;
-    const bool built = compilePipeline(variant, error);
+    // The variant of interim callables is callable too, whatever the plan gives the kernel.
+    const bool built = interim ? buildCallablePipeline(variant, programPlan.layoutReason, error)
+                               : compilePipeline(variant, error);
     if (built) {
         aovPipeline = pipeline;
         aovCallables = callables;
@@ -1553,6 +1559,8 @@ bool VulkanDevice::LostDuringWork(SceneManager& scene, bool lostBefore)
 
 std::vector<float> VulkanDevice::RenderImage(SceneManager& scene, ImageRequest const& request)
 {
+    // An image is the same whatever the compile timing (AllowInterimLayout).
+    m_impl->interimAllowed.store(false);
     if (RendersOnCpu(scene)) return m_cpu.RenderImage(scene, request);
     const bool lostBefore = m_impl->lost.load();
     try {
@@ -1568,6 +1576,7 @@ void VulkanDevice::RenderPass(SceneManager& scene, PassRequest const& request)
     m_restartAccumulation.store(false);
     const bool traces = request.traceColor || (request.tracePrimary && request.resolvePrimary);
     if (traces && RendersOnCpu(scene)) return m_cpu.RenderPass(scene, request);
+    if (request.traceColor && request.sample == 0) TakeBackgroundKernel();
     const bool lostBefore = m_impl->lost.load();
     try {
         GpuRenderDevice::RenderPass(scene, request);
@@ -1584,6 +1593,7 @@ void VulkanDevice::RenderPass(SceneManager& scene, PassRequest const& request)
 bool VulkanDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)
 {
     if (RendersOnCpu(scene)) return m_cpu.RenderPreview(scene, request);
+    TakeBackgroundKernel();
     const bool lostBefore = m_impl->lost.load();
     bool rendered = false;
     try {
@@ -1601,9 +1611,25 @@ void VulkanDevice::Prepare(SceneManager& scene)
     if (RendersOnCpu(scene) && !m_impl->cancelled.load()) m_cpu.Prepare(scene);
 }
 
+bool VulkanDevice::AllowInterimLayout(bool allow)
+{
+    m_impl->interimAllowed.store(allow);
+    return allow || !m_impl->interim.load();
+}
+
+void VulkanDevice::TakeBackgroundKernel()
+{
+    std::lock_guard lock(m_renderMutex);
+    m_impl->takeBackgroundKernel();
+}
+
 void VulkanDevice::CancelPreparation()
 {
     m_impl->cancelled.store(true);
+    {
+        std::lock_guard lock(m_impl->kernelJobMutex);
+        if (m_impl->kernelJob) m_impl->kernelJob->cancel.store(true);
+    }
     // Thread safe; the device and its shader set outlive this call (the
     // caller holds the device).
     if (m_impl->callableShaders) m_impl->callableShaders->cancel();

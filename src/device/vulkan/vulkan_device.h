@@ -38,6 +38,7 @@ public:
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
     bool RenderPreview(SceneManager& scene, PreviewRequest const& request) override;
     void Prepare(SceneManager& scene) override;
+    bool AllowInterimLayout(bool allow) override;
     void CancelPreparation() override;
     bool AccumulationOutdated(SceneManager& scene) override;
     bool TakeAccumulationRestart() override { return m_restartAccumulation.exchange(false); }
@@ -93,6 +94,8 @@ protected:
 
 private:
     explicit VulkanDevice(std::unique_ptr<Impl> impl);
+    // An accumulation begins: the kernel compiled in the background, if ready, replaces the interim callables.
+    void TakeBackgroundKernel();
     // Prepares the scene; on failure reports it (once per reason) and
     // returns true: the scene is then rendered by m_cpu.
     bool RendersOnCpu(SceneManager& scene);

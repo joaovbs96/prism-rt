@@ -281,6 +281,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // The light AOVs (and denoising's guides) are asked for from the first
     // pass: the device may build their kernel alongside the scene's.
     if (renderDevice && hasLight) renderDevice->ExpectLightAovs();
+    // Where a CPU preview may cover the preparation, the images already
+    // depend on its timing: the GPU may then start before its kernel is built.
+    if (renderDevice &&
+        !renderDevice->AllowInterimLayout(settings.gpuPreparationPreview && !settings.textureStreamingPrepass)) {
+        std::lock_guard lock(m_mutex);
+        m_devicePreparedEpoch = 0;
+    }
     device::RenderDevice *activeDevice = renderDevice.get();
     bool previewingGpu = false;
     if (hasColor || hasGeometric) {
