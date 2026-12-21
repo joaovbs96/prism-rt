@@ -330,6 +330,17 @@ void TestScene()
     moved[3][0] = 3.0;
     instance.transform = prism::Constant(moved);
     scene.addInstance(instance);
+    // Rotated (z to -y) and scaled unevenly (x 2, along 1.5) at x -4: radius
+    // 0.5 along x, 0.25 along z.
+    prism::Matrix4d turned;
+    turned[0][0] = 2.0;
+    turned[1][1] = 0.0;
+    turned[1][2] = 1.0;
+    turned[2][1] = -1.5;
+    turned[2][2] = 0.0;
+    turned[3][0] = -4.0;
+    instance.transform = prism::Constant(turned);
+    scene.addInstance(instance);
     scene.commit();
     bool reported = false;
     for (prism::Diagnostic const& diagnostic : scene.diagnostics())
@@ -344,6 +355,36 @@ void TestScene()
     }
     const RayHit miss = manager.cast_ray(initialize_ray(Float3(0.5f, -5.0f, 0.0f), Float3(0, 1, 0)));
     check(miss.geomid == int(RTC_INVALID_GEOMETRY_ID), "a ray beside the tube misses");
+    // Curves are thin: a ray starting inside a tube leaves it without a hit
+    // (CurveGeometry's filter), traced or tested for occlusion.
+    for (double x : {0.0, 3.0}) {
+        for (Float3 d : {Float3(0, 1, 0), Float3(0, 0.3f, 1).normalize(), Float3(1, 0, 0)}) {
+            const RayHit inside = manager.cast_ray(initialize_ray(Float3(float(x), 0.1f, 0.0f), d));
+            check(inside.geomid == int(RTC_INVALID_GEOMETRY_ID) || x == 0.0 && d.x() > 0.0f,
+                  "a ray from inside the tube at x " + std::to_string(x) + " leaves it without a hit");
+            RTCRay shadow = initialize_ray(Float3(float(x), 0.1f, 0.0f), d);
+            shadow.tfar = 1.0f;
+            rtcOccluded1(manager.scene, &shadow);
+            check(shadow.tfar >= 0.0f, "a shadow ray from inside the tube at x " + std::to_string(x) + " is not blocked");
+        }
+    }
+    for (Float3 d : {Float3(0, 0, 1), Float3(-1, 0, 0), Float3(-1, 0.5f, -1).normalize()}) {
+        const RayHit inside = manager.cast_ray(initialize_ray(Float3(-4.0f, 0.0f, 0.1f), d));
+        check(inside.geomid == int(RTC_INVALID_GEOMETRY_ID), "a ray from inside the turned tube leaves it without a hit");
+    }
+    const RayHit turnedHit = manager.cast_ray(initialize_ray(Float3(-4.0f, 0.0f, -5.0f), Float3(0, 0, 1)));
+    check(turnedHit.geomid != int(RTC_INVALID_GEOMETRY_ID) && std::abs(turnedHit.t - 4.75f) < 1e-3f &&
+              turnedHit.front_face && turnedHit.curve,
+          "a ray hits the turned tube from outside (t " + std::to_string(turnedHit.t) + ")");
+    const RayHit turnedSide = manager.cast_ray(initialize_ray(Float3(-9.0f, 0.0f, 0.0f), Float3(1, 0, 0)));
+    check(turnedSide.geomid != int(RTC_INVALID_GEOMETRY_ID) && std::abs(turnedSide.t - 4.5f) < 1e-3f,
+          "the turned tube's radius along x is 0.5 (t " + std::to_string(turnedSide.t) + ")");
+    // From inside the first tube towards the second: the second still blocks
+    // (at x 3 - sqrt(0.25^2 - 0.1^2)).
+    const RayHit across = manager.cast_ray(initialize_ray(Float3(0.0f, 0.1f, 0.0f), Float3(1, 0, 0)));
+    check(across.geomid != int(RTC_INVALID_GEOMETRY_ID) && std::abs(across.t - 2.770871f) < 1e-3f &&
+              across.front_face,
+          "a ray leaving one tube hits the next from outside (t " + std::to_string(across.t) + ")");
 
     // Kind checks: an instance of removed curves and a kind mismatch throw.
     check(throws([&] {

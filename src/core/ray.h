@@ -185,6 +185,9 @@ class RayHit {
         // MDL state::animation_time: the sample's time in seconds from the
         // frame time (0 without motion blur).
         float animation_time = 0.0f;
+        // A curve hit: n_g is the tube's normal, tangent the fibre axis
+        // (materials with a hair BSDF scatter with it there).
+        bool curve = false;
 };
 
 inline RTCRay initialize_ray(Float3 o, Float3 d){
