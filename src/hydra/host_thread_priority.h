@@ -1,11 +1,7 @@
 #pragma once
 
-// The priority of the host thread that runs the render pass
-// (prism:hydra:hostThreadPriority). While the CPU device's passes keep every
-// core busy, a host thread that waits by yielding (a GL driver's texture
-// upload, a present) gets the core back only after a scheduler quantum, so
-// its frames take far longer than their work. One step above normal is
-// enough for the scheduler to run it as soon as it is ready.
+// Priority of the host thread that runs the render pass (prism:hydra:hostThreadPriority).
+// A host thread that waits by yielding (a GL upload) otherwise loses its core to render threads.
 
 #include <cstdint>
 #include <functional>
@@ -24,13 +20,8 @@ const char* HostThreadPriorityName(HostThreadPriority priority);
 // PRISM_HYDRA_HOST_THREAD_PRIORITY, else Auto.
 HostThreadPriority HostThreadPriorityFromEnvironment();
 
-// One delegate's raise of the thread that runs its render pass. A thread is
-// raised once it ran the pass twice (a host's render loop, not a thread that
-// renders once), only from normal priority and only while `active` says the
-// render is interactive and unconverged. Restore lowers it back when its
-// priority is still the one set here. Holders of the same thread share it
-// through a process-wide count; the last one restores it. Windows only;
-// elsewhere nothing changes.
+// Raises the pass thread from normal on its second Execute while `active`; the
+// last holder of a thread restores it if still at the raised level. Windows only.
 class HostThreadBoost {
 public:
     HostThreadBoost() = default;

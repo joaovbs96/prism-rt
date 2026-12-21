@@ -91,10 +91,8 @@ inline const char* CausticPassModeName(CausticPassMode mode)
     return mode == CausticPassMode::On ? "on" : mode == CausticPassMode::Auto ? "auto" : "off";
 }
 
-// The priority of the CPU device's render threads while they trace a pass
-// (prism:device:cpuWorkerPriority). Below: below normal, so other programs
-// keep their cores when they need them, at a cost in render speed on a busy
-// machine. Windows only; elsewhere the threads keep their priority.
+// The CPU render threads' priority during a pass (prism:device:cpuWorkerPriority).
+// Below: below normal, so other programs keep their cores; Windows only.
 enum class CpuWorkerPriority { Normal, Below };
 
 // "normal" or "below"; false for another name.

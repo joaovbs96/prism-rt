@@ -186,18 +186,12 @@ struct ProgressiveOptions {
     // false: no preview; the first image is the first full-resolution pass
     // (prism:preview:enabled).
     bool previewEnabled = true;
-    // The CPU device's passes leave cpuReservedThreads hardware threads to
-    // the application (prism:device:cpuReservedThreads, default
-    // PRISM_CPU_RESERVED_THREADS, else 2), and run their threads at
-    // cpuWorkerPriority (prism:device:cpuWorkerPriority, default
-    // PRISM_CPU_WORKER_PRIORITY, else Normal; Below is Windows only).
+    // Hardware threads the CPU passes leave free, and their threads' priority
+    // (prism:device:cpuReservedThreads, prism:device:cpuWorkerPriority).
     int cpuReservedThreads = EnvironmentDefaults().cpuReservedThreads;
     CpuWorkerPriority cpuWorkerPriority = EnvironmentDefaults().cpuWorkerPriority;
-    // Keeps the pass, denoise and adaptive sampling storage between
-    // accumulations of the same size, for sessions whose camera moves often
-    // (prism:hydra:keepPassScratch, default PRISM_KEEP_PASS_SCRATCH, else
-    // false). The images are the same; the memory stays until the session
-    // ends or the size changes.
+    // Keeps the pass storage between accumulations of the same size
+    // (prism:hydra:keepPassScratch); images are unchanged.
     bool keepPassScratch = EnvironmentDefaults().keepPassScratch;
 };
 

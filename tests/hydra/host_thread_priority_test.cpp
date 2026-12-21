@@ -1,7 +1,5 @@
-// The host render thread's priority (prism:hydra:hostThreadPriority): raised
-// only on a thread that runs the pass repeatedly, only from normal priority
-// and only while the render is active; restored by the last holder, and only
-// when the priority is still the one that was set.
+// prism:hydra:hostThreadPriority: raise only from normal, on a repeated pass
+// thread while active; restore by the last holder if still at the raised level.
 
 #include "hydra/host_thread_priority.h"
 
