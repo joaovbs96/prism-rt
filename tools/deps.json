@@ -12,7 +12,7 @@
     "embree": { "hard": "4.0", "tested": "4.0" },
     "oidn": { "tested": "2.3.0" },
     "openimageio": { "hard": "2.5", "tested": "2.5" },
-    "openexr": { "hard": "3.2", "tested": "3.5.2" },
+    "openexr": { "hard": "3.2", "relaxed": "3.1", "tested": "3.5.2" },
     "opencolorio": { "hard": "2.2", "tested": "2.5" },
     "nanobind": { "hard": "2.4.0", "tested": "2.4.0" },
     "vulkan_sdk": { "tested": "1.3.261" }
