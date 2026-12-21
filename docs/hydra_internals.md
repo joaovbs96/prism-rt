@@ -139,6 +139,7 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `denoisedSamples` | The passes the shown denoise read: those of the denoised colour and the `denoised` AOV. 0 before the first denoise of the render |
 | `nativeTaskRuns`, `hostTaskRuns` | How often PrismRT's own tasks and the host's stock tasks ran in their place (`prism:hydra:nativeTasks`) |
 | `sceneFiltersFromHost`, `sceneFiltersOwn` | How many of the delegate's [scene filters](#scene-filters) the host applied as scene index plugins, and how many the delegate added |
+| `prismVersion`, `prismVersionNumber` | The PrismRT version, as the string `prism::Version()` returns (`1.1.0`) and as the integer major * 10000 + minor * 100 + patch (`10100`), present from the renderer's construction, before any scene is prepared. A host that gates on a feature compares the integer; a missing key means PrismRT 1.0.x |
 | `prismDevice` | The device, with the reason after a fallback |
 | `prismPhase` | `idle`, `device`, `loading`, `materials`, `textures`, `kernel`, `upload`, `rendering` or `error` |
 | `prismPhaseDetail`, `prismPhaseSeconds`, `prismActivePhases` | Details of the phase, its time, and every active phase |

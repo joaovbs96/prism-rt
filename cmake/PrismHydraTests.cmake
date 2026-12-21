@@ -759,6 +759,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/contract/contract_dump.cpp
         src/cli/cli_options.cpp src/cli/cache_commands.cpp src/cli/clear_cache.cpp)
     target_include_directories(prism_hydra_scene_bridge_test PRIVATE ${PXR_INCLUDE_DIRS})
+    target_compile_definitions(prism_hydra_scene_bridge_test PRIVATE PRISM_EXPECTED_VERSION="${PRISM_VERSION_STRING}")
     target_link_libraries(prism_hydra_scene_bridge_test PRIVATE
         PrismRT::core hd hdx ${PXR_LIBRARIES})
     set_target_properties(prism_hydra_scene_bridge_test PROPERTIES

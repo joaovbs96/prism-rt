@@ -5,6 +5,7 @@
 #include "camera/camera_rays.h"
 #include "core/resource_limits.h"
 #include "material/materialx/resolved_resource.h"
+#include "prism/version.h"
 #include "usd/gf_convert.h"
 
 #include "pxr/imaging/hd/renderBuffer.h"
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -753,6 +755,15 @@ VtDictionary SceneBridge::GetStats() const
     // Progress first and lock-free: it must stay current while the bridge
     // mutex below is busy.
     VtDictionary result = GetProgressStats();
+    // The build's version, for hosts that gate on it before any scene exists:
+    // the string, and major * 10000 + minor * 100 + patch to compare.
+    {
+        const std::string version = prism::Version();
+        int parts[3] = {0, 0, 0};
+        std::sscanf(version.c_str(), "%d.%d.%d", &parts[0], &parts[1], &parts[2]);
+        result["prismVersion"] = VtValue(version);
+        result["prismVersionNumber"] = VtValue(parts[0] * 10000 + parts[1] * 100 + parts[2]);
+    }
     const prism::detail::HostedCounters counters = SessionAccess::counters(_impl->session);
     const int64_t completed = static_cast<int64_t>(counters.samples);
     const bool converged = _converged.load();
