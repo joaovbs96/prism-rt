@@ -56,7 +56,7 @@ int main() {
             EnvironmentSample s=brightMap.sampleDirection(seed);
             worstPdf = std::max(worstPdf, std::fabs(s.pdf-brightMap.directionPdf(s.wi)) / s.pdf);
             int x=std::min(int(LatLongS(s.wi)*8),7);
-            int y=std::min(int(std::acosf(std::clamp(s.wi.y(),-1.f,1.f))*4/PI),3);
+            int y=std::min(int(std::acos(std::clamp(s.wi.y(),-1.f,1.f))*4/PI),3);
             if(y*8+x==bright) { ++observed; brightDirection += s.wi; }
         }
         std::cout << "dome sample against queried density: " << worstPdf << " at most\n";
