@@ -569,10 +569,8 @@ inline void MDLMaterial::HairFrame(const RayHit& hit, ShadingStateData& ss)
 {
     if (hit.tangent.is_zero()) return;
     const Float3 axis = hit.tangent.normalize();
-    // libbsdf's Chiang BSDF measures the offset across the fibre and the
-    // azimuth from a normal perpendicular to the axis: the tube's normal
-    // without its tilt along the axis (rounded cones, end caps), else the
-    // direction back along the ray.
+    // libbsdf's Chiang BSDF needs a normal perpendicular to the axis: the tube's
+    // normal without its tilt along the axis, else the reversed ray direction.
     auto across = [&](Float3 const& v) { return v - dot(v, axis) * axis; };
     Float3 n = across(hit.n_g.is_zero() ? hit.n : hit.n_g);
     if (dot(n, n) < 1e-6f) n = across(-hit.d.normalize());

@@ -656,10 +656,8 @@ void EnsureHairSurface(const MaterialX::DocumentPtr& doc)
 
 } // namespace
 
-// MaterialX's MDL library for MDL 1.9 and later (pbrlib_1_9 mx_surface,
-// re-exported by pbrlib_1_10) builds the surface material without the BSDF's
-// hair slot, so chiang_hair_bsdf reaches no material. Surface nodes reading
-// one become prism_hair_surface, the older library's mx_surface.
+// MaterialX's MDL library for MDL 1.9+ (pbrlib_1_9 mx_surface) drops the BSDF's
+// hair slot. Surfaces over a hair BSDF become prism_hair_surface (pbrlib_1_6's).
 void KeepHairSlot(const MaterialX::DocumentPtr& doc)
 {
     for (auto const& node : AllNodes(doc)) {
@@ -673,11 +671,9 @@ void KeepHairSlot(const MaterialX::DocumentPtr& doc)
     }
 }
 
-// chiang_hair_bsdf's cuticle_angle is in [0, 1], 0.5 for no tilt, remapped to
-// [-pi/2, pi/2] (the specification, MaterialX's GLSL); MaterialX's MDL library
-// (mx_chiang_hair_bsdf) passes it to df::chiang_hair_bsdf, which reads
-// radians. The node becomes prism_chiang_hair_bsdf: the library's call with
-// the angle remapped.
+// cuticle_angle in [0, 1] (0.5: no tilt) maps to [-pi/2, pi/2] radians, as in the
+// specification; MaterialX's MDL library passes it unmapped. The node becomes
+// prism_chiang_hair_bsdf: the library's call with the angle remapped.
 void RemapHairCuticleAngle(const MaterialX::DocumentPtr& doc)
 {
     const std::string category = "prism_chiang_hair_bsdf", name = "ND_" + category;

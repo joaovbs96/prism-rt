@@ -1,11 +1,6 @@
-// MaterialX chiang_hair_bsdf through MDL's hair slot (df::chiang_hair_bsdf)
-// on curve hits: the program has a hair function and other materials none;
-// a white fibre (no absorption) reflects and transmits all light (white
-// furnace: its pdf and its value integrate to 1 over the sphere); for an
-// absorbing fibre the sampled weights average to the evaluated BSDF's
-// integral; a mesh hit of a hair-only material scatters nothing. Roughness
-// 0.3 and up keeps libbsdf's longitudinal term on its exact branch.
-// -v prints every estimate.
+// chiang_hair_bsdf on curve hits: white fibres conserve energy, sampled weights
+// match the evaluated BSDF, mesh hits scatter nothing. Roughness >= 0.3 keeps
+// libbsdf's longitudinal term exact. -v prints every estimate.
 #include "material/mdl/context.h"
 #include "material/mdl/mdl_material.h"
 #include "renderer/renderer_options.h"
