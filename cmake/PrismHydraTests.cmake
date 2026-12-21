@@ -887,6 +887,18 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         COMMAND prism_hydra_scene_bridge_test host-stats)
     set_tests_properties(prism_hydra_host_stats_cpu PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    # Progressive display isolation, cancellation and the preview to render
+    # hand-over, on the CPU.
+    add_test(NAME prism_hydra_progressive_cpu
+        COMMAND prism_hydra_scene_bridge_test progressive)
+    set_tests_properties(prism_hydra_progressive_cpu PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+    # Dome camera visibility, fractional coverage and its denoise, and the
+    # host's default dome, on the CPU.
+    add_test(NAME prism_hydra_coverage_cpu
+        COMMAND prism_hydra_scene_bridge_test coverage)
+    set_tests_properties(prism_hydra_coverage_cpu PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
     # The previews of interactive hosts (prism:preview:mode): the default
     # approximate one (full size, the same image for every seed, nothing left
     # in the accumulation; on a GPU against the CPU) and the direct one (size,
