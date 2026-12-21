@@ -52,14 +52,9 @@ float gpu_intersect_sphere(float3 origin, float3 direction, float4 sphere,
 #if PRISM_FEATURE_CURVES
 #include "integrator/round_cone.h"
 
-// Whether a ray starting inside a tube hits its wall from inside (the exit
-// root), as the CPU device's Embree curves report it; 0 drops those hits.
-#ifndef PRISM_CURVE_EXITS
-#define PRISM_CURVE_EXITS 1
-#endif
-
 // Piece `primitive` of a curve prototype (kProtoCurves) against an
-// object-space ray.
+// object-space ray. Curves are thin: as in the CPU device's Embree filter, a
+// ray starting inside a tube leaves it without a hit (exit roots dropped).
 RoundConeHit gpu_intersect_curve(GpuPrototype proto, uint primitive, float3 origin, float3 direction, float tmin,
                                  float tmax)
 {
@@ -73,7 +68,7 @@ RoundConeHit gpu_intersect_curve(GpuPrototype proto, uint primitive, float3 orig
     const float4 v1 = gpu_sphere(vertices + a + 1u);
     const float4 vL = left ? gpu_sphere(vertices + a - 1u) : v0;
     const float4 vR = right ? gpu_sphere(vertices + a + 2u) : v1;
-    return roundConeIntersect(origin, direction, v0, v1, vL, vR, left, right, tmin, tmax, PRISM_CURVE_EXITS != 0);
+    return roundConeIntersect(origin, direction, v0, v1, vL, vR, left, right, tmin, tmax, false);
 }
 #endif
 
