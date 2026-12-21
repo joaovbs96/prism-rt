@@ -542,9 +542,11 @@ def main(args, build_wheel) -> int:
     prefix = Path(cache.get("CMAKE_PREFIX_PATH", "").split(";")[0] or ".")
     absent = build_wheel.licenses(stage, runtime, cache, prefix / "bin", with_usd)
     for component, directory, names in (
-            ("oneTBB", cache.get("TBB_DIR"), ("LICENSE.txt", "share/doc/TBB/LICENSE.txt")),
+            ("oneTBB", cache.get("TBB_DIR"), ("LICENSE.txt", "share/doc/TBB/LICENSE.txt",
+                                               "share/licenses/onetbb/LICENSE.txt")),
             ("Embree", cache.get("embree_DIR"), ("doc/LICENSE.txt", "LICENSE.txt",
-                                                 "share/doc/embree4/LICENSE.txt"))):
+                                                 "share/doc/embree4/LICENSE.txt",
+                                                 "share/licenses/embree/LICENSE.txt"))):
         if component not in absent or not directory:
             continue
         root = Path(directory)
