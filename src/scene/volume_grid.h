@@ -69,6 +69,13 @@ struct VolumeSet {
 
 inline bool HasVolumes(std::shared_ptr<const VolumeSet> const& set) { return set && !set->volumes.empty(); }
 
+// The placed volume of a grid under the default volume: extinction (per
+// unit density, per scene unit; `unit` converts media units), single-scattering
+// albedo and Henyey-Greenstein anisotropy.
+PRISM_INTERNAL_API Placed PlaceDefault(std::shared_ptr<const Grid> grid, Matrix4d const& objectToWorld,
+                                       std::array<float, 3> const& extinction, std::array<float, 3> const& albedo,
+                                       float anisotropy, float unit);
+
 // World to index space of a grid placed by objectToWorld.
 PRISM_INTERNAL_API Matrix4d WorldToIndex(Grid const& grid, Matrix4d const& objectToWorld);
 

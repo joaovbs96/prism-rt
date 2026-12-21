@@ -16,7 +16,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | Texture coordinates | Yes | Any number of sets, by name |
 | Tangents | Partial | Computed from the UVs; authored tangents are not read |
 | Curves and points | No | |
-| Volumes (`UsdVol`, OpenVDB) | No | Fog and smoke inside a closed mesh work as a [material](#media) |
+| Volumes (`UsdVol`, OpenVDB) | Partial | A `Volume` with an `OpenVDBAsset` `density` field renders on the CPU with a default material (below); other fields are ignored. Fog and smoke inside a closed mesh work as a [material](#media) |
 
 ## Instancing
 
@@ -147,7 +147,9 @@ Applying `ShapingAPI` without values also applies USD's default cone of 90 degre
 
 ### Media
 
-Subsurface scattering, coloured glass and fog in a closed mesh come from the material. Their lengths follow [Units of media](media_units.md). Volume prims and scene-wide atmosphere are not supported.
+Subsurface scattering, coloured glass and fog in a closed mesh come from the material. Their lengths follow [Units of media](media_units.md). Scene-wide atmosphere is not supported.
+
+A `UsdVolVolume` renders on the CPU (a build with OpenVDB; the GPU devices leave it out with a warning) from its `density` field, an `OpenVDBAsset`: `filePath` (resolved relative to its layer, at the render time; a file on disk), `fieldName` (the grid; the file's first float grid when empty) and the volume's transform. The extinction is the density per scene unit (per metre with auto media units), the albedo 1 and the phase isotropic. Other fields, a bound volume material, instanced volumes, `fieldIndex` above 0 and time-sampled animation within the shutter are not read; each is a warning, as is a file that does not exist.
 
 <figure class="pr-compare" markdown="span">
   ![A statue of a horse filled with white fog](../images/guides/media_horse_fog.jpg){ loading=lazy width="1280" height="800" data-label="fog" }

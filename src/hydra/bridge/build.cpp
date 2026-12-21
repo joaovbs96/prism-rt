@@ -141,6 +141,8 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
             }
         }
     }
+    if (prim.primType == HdPrimTypeTokens->volume)
+        _AppendVolume(scene, path, prim, snapshot, _WorldTransform(scene, path), renderTags);
     if (prim.primType == HdPrimTypeTokens->domeLight && _IsEngineLightPath(path))
         snapshot->defaultDomePath = path;
     else if (prim.primType == HdPrimTypeTokens->domeLight)
@@ -148,7 +150,7 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
     else if (HdPrimTypeIsLight(prim.primType) && HdLightSchema::GetFromParent(prim.dataSource))
         _AddLight(scene, path, prim, snapshot);
     static const std::unordered_set<std::string> unsupportedPrimTypes{
-        "basisCurves", "nurbsCurves", "points", "volume", "tetMesh"};
+        "basisCurves", "nurbsCurves", "points", "tetMesh"};
     std::string const type = prim.primType.GetString();
     if (unsupportedPrimTypes.count(type) &&
         snapshot->warnedFeatures.insert("primType:" + type).second) {
@@ -371,6 +373,11 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     walkProfile.reset();
     if (cancelled && cancelled()) return {};
     _ApplyDefaultDome(scene, result.get());
+    if (!result->volumes.empty()) {
+        auto set = std::make_shared<prism::volume::VolumeSet>();
+        set->volumes = std::move(result->volumes);
+        result->scene->volumes = std::move(set);
+    }
     _FlushSphereBatches(result.get());
     _ApplyLinkMasks(scene, result.get());
     _ApplyInstancePrimvars(scene, result.get());

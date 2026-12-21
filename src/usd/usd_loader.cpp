@@ -8,6 +8,7 @@
 #include "usd/usd_stage_mesh.h"
 #include "usd/light_color_space.h"
 #include "usd/usd_load_deferred.h"
+#include "usd/usd_volume.h"
 
 #include <prism/usd.h>
 
@@ -18,6 +19,7 @@
 #include "material/material_environment.h"
 #include "material/materialx/shared_mdl_context.h"
 #include "material/mdl/context.h"
+#include "renderer/logger.h"
 #include "renderer/renderer_context.h"
 #include "scene/scene_internal.h"
 #include "scene/scene_outlook.h"
@@ -26,10 +28,12 @@
 
 #include <pxr/usd/ar/resolver.h>
 #include <pxr/usd/usd/collectionAPI.h>
+#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usd/collectionMembershipQuery.h>
 #include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/imageable.h>
 #include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/pointInstancer.h>
 #include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdLux/blackbody.h>
 #include <pxr/usd/usdLux/cylinderLight.h>
@@ -42,6 +46,10 @@
 #include <pxr/usd/usdLux/shapingAPI.h>
 #include <pxr/usd/usdLux/sphereLight.h>
 #include <pxr/usd/usdLux/tokens.h>
+#include <pxr/usd/usdShade/material.h>
+#include <pxr/usd/usdShade/materialBindingAPI.h>
+#include <pxr/usd/usdVol/openVDBAsset.h>
+#include <pxr/usd/usdVol/volume.h>
 
 #include <algorithm>
 #include <filesystem>
@@ -152,6 +160,64 @@ SceneOutlook LightOutlook(std::vector<LightDesc> const& lights, std::vector<Envi
     for (auto const& dome : domes) AddEnvironmentOutlook(outlook, dome);
     for (auto const& light : lights) AddLightOutlook(outlook, light);
     return outlook;
+}
+
+// The UsdVolVolume prims (visible, rendered purposes) as volumes of the
+// scene: each one's field prims at the load time, the volume's transform.
+// Volumes in instances are not rendered (as in the Hydra delegate).
+size_t AddVolumes(Scene& scene, UsdStageRefPtr const& stage, LoadOptions const& options)
+{
+    const UsdTimeCode time = options.time;
+    UsdGeomXformCache transforms(time);
+    size_t count = 0;
+    for (const UsdPrim& prim : UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies())) {
+        if (!prim.IsA<UsdVolVolume>()) continue;
+        const std::string path = prim.GetPath().GetString();
+        const UsdGeomImageable imageable(prim);
+        if (imageable.ComputeVisibility(time) == UsdGeomTokens->invisible) continue;
+        const TfToken purpose = imageable.ComputePurpose();
+        if (purpose != UsdGeomTokens->default_) {
+            auto const& included = options.includedPurposes;
+            const bool rendered = included.empty() ? purpose == UsdGeomTokens->render
+                                                   : std::find(included.begin(), included.end(), purpose) != included.end();
+            if (!rendered) continue;
+        }
+        bool instanced = prim.IsInstanceProxy();
+        for (UsdPrim parent = prim.GetParent(); parent && !instanced; parent = parent.GetParent())
+            instanced = parent.IsA<UsdGeomPointInstancer>();
+        if (instanced) {
+            prism::logging::Current().warnOnce("volume", path + "|instanced",
+                                               "volume " + path + " is instanced; instanced volumes are not rendered");
+            continue;
+        }
+        // Volume materials are not read: the default volume renders.
+        if (const UsdShadeMaterial material = UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial())
+            if (material.ComputeVolumeSource())
+                prism::logging::Current().warnOnce("volume", path + "|material",
+                                                   "volume " + path + ": its volume material is not read; the default volume renders");
+        std::vector<volumes::VolumeFieldSource> fields;
+        for (auto const& [name, fieldPath] : UsdVolVolume(prim).GetFieldPaths()) {
+            const UsdPrim field = stage->GetPrimAtPath(fieldPath);
+            volumes::VolumeFieldSource source;
+            source.name = name.GetString();
+            source.path = fieldPath.GetString();
+            source.openVdb = field && field.IsA<UsdVolOpenVDBAsset>();
+            if (field) {
+                field.GetAttribute(TfToken("filePath")).Get(&source.file, time);
+                TfToken token;
+                if (field.GetAttribute(TfToken("fieldName")).Get(&token, time)) source.fieldName = token.GetString();
+                if (field.GetAttribute(TfToken("fieldDataType")).Get(&token, time)) source.dataType = token.GetString();
+                field.GetAttribute(TfToken("fieldIndex")).Get(&source.fieldIndex, time);
+            }
+            fields.push_back(std::move(source));
+        }
+        if (auto desc = volumes::MakeVolumeDesc(path, fields, stage->GetPathResolverContext(),
+                                               ToMatrix4d(transforms.GetLocalToWorldTransform(prim)))) {
+            scene.addVolume(*desc);
+            ++count;
+        }
+    }
+    return count;
 }
 
 } // namespace
@@ -360,6 +426,7 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     if (reader->materialsDeferred())
         detail::SceneAccess::setCommitBarrier(scene, [reader](Scene& committing) { reader->finishMaterials(committing); });
 
+    result.volumes = AddVolumes(scene, stage, options);
     for (auto const& light : lights) scene.addLight(light);
     for (auto const& dome : domes) scene.addEnvironment(dome);
     result.lights = lights.size();

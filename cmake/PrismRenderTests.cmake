@@ -4067,3 +4067,55 @@ if(TARGET PrismRT AND TARGET prism_compare_images)
             FIXTURES_REQUIRED prism_direct_depth_${_scene})
     endforeach()
 endif()
+
+# UsdVol volumes (OpenVDB files): the CLI and the Hydra delegate read the
+# same volume prim. The OpenVDB file is written at test time beside the
+# scene (no binary in the tree).
+if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_images)
+    add_executable(prism_make_volume_fixture tests/unit/volumes/make_volume_fixture.cpp)
+    target_link_libraries(prism_make_volume_fixture PRIVATE prism_openvdb)
+    set(_prism_volume_fixture "${CMAKE_BINARY_DIR}/volume_fixture")
+    configure_file(tests/hydra/fixtures/volume_cloud.usda.in "${_prism_volume_fixture}/volume_cloud.usda" COPYONLY)
+    add_test(NAME prism_volume_usd_fixture
+        COMMAND prism_make_volume_fixture "${_prism_volume_fixture}/volume_cloud.vdb")
+    set_tests_properties(prism_volume_usd_fixture PROPERTIES FIXTURES_SETUP prism_volume_fixture
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${PRISM_OPENVDB_RUNTIME};PATH=path_list_prepend:${PRISM_TBB_REDIST}")
+
+    prism_add_parity_fixture(NAME volume_usd SCENE "${_prism_volume_fixture}/volume_cloud.usda" SPP 32)
+    set_tests_properties(prism_parity_volume_usd_cli prism_parity_volume_usd_hydra PROPERTIES
+        FIXTURES_REQUIRED prism_volume_fixture)
+
+    # The volume is in the image: the scene without it (a file that does not
+    # exist) renders differently.
+    prism_add_parity_fixture(NAME volume_missing_file SCENE tests/hydra/fixtures/volume_missing_file.usda SPP 32)
+    add_test(NAME prism_volume_usd_differs
+        COMMAND prism_compare_images "${prism_parity_volume_usd_dir}/cli/image.exr"
+            "${prism_parity_volume_missing_file_dir}/cli/image.exr" --tolerance 0.005 --mean-tolerance 0.005)
+    set_tests_properties(prism_volume_usd_differs PROPERTIES WILL_FAIL TRUE
+        FIXTURES_REQUIRED "prism_parity_volume_usd;prism_parity_volume_missing_file")
+
+    # Warnings of both front ends: a missing file, an ignored field.
+    foreach(_case "missing_file:volume_missing_file.usda:does not resolve"
+                  "ignored_field:volume_cloud.usda:field 'temperature' is ignored")
+        string(REPLACE ":" ";" _parts "${_case}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _file)
+        list(GET _parts 2 _message)
+        if(_name STREQUAL "ignored_field")
+            set(_scene "${_prism_volume_fixture}/${_file}")
+        else()
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_file}")
+        endif()
+        add_test(NAME prism_volume_usd_${_name}_cli
+            COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 8 --height 8 --spp 1
+                --device cpu ${_prism_fixed_sampling} --output "${_prism_volume_fixture}/${_name}_cli.exr")
+        add_test(NAME prism_volume_usd_${_name}_hydra
+            COMMAND prism_hydra_render "${_scene}" /World/Camera "${_prism_volume_fixture}/${_name}_hydra.exr"
+                8 8 1 ${_prism_fixed_sampling})
+        foreach(_frontend cli hydra)
+            set_tests_properties(prism_volume_usd_${_name}_${_frontend} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
+                PASS_REGULAR_EXPRESSION "${_message}" FIXTURES_REQUIRED prism_volume_fixture)
+        endforeach()
+    endforeach()
+endif()

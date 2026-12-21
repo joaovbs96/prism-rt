@@ -1,5 +1,7 @@
 #include "volume_grid.h"
 
+#include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 #if PRISM_HAS_OPENVDB
@@ -21,6 +23,23 @@ namespace prism::volume {
 Matrix4d WorldToIndex(Grid const& grid, Matrix4d const& objectToWorld)
 {
     return (grid.indexToObject * objectToWorld).inverse();
+}
+
+Placed PlaceDefault(std::shared_ptr<const Grid> grid, Matrix4d const& objectToWorld,
+                    std::array<float, 3> const& extinction, std::array<float, 3> const& albedo, float anisotropy,
+                    float unit)
+{
+    Placed placed;
+    placed.worldToIndex = WorldToIndex(*grid, objectToWorld);
+    placed.grid = std::move(grid);
+    for (size_t c = 0; c < 3; ++c) {
+        const float sigmaT = std::max(0.0f, extinction[c]) * unit;
+        const float single = std::clamp(albedo[c], 0.0f, 1.0f);
+        placed.sigmaS[c] = sigmaT * single;
+        placed.sigmaA[c] = sigmaT - placed.sigmaS[c];
+    }
+    placed.g = std::isfinite(anisotropy) ? std::clamp(anisotropy, -0.99f, 0.99f) : 0.0f;
+    return placed;
 }
 
 #if PRISM_HAS_OPENVDB

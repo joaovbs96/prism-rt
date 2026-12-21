@@ -335,17 +335,9 @@ std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
             }
         }
         if (entry.grid->activeVoxels == 0) return;
-        volume::Placed placed;
-        placed.grid = entry.grid;
-        placed.worldToIndex = volume::WorldToIndex(*entry.grid, Nearest(desc.transform));
-        for (int c = 0; c < 3; ++c) {
-            const float extinction = std::max(0.0f, desc.extinction[c]) * unit;
-            const float albedo = std::clamp(desc.albedo[c], 0.0f, 1.0f);
-            placed.sigmaS[size_t(c)] = extinction * albedo;
-            placed.sigmaA[size_t(c)] = extinction - placed.sigmaS[size_t(c)];
-        }
-        placed.g = std::isfinite(desc.anisotropy) ? std::clamp(desc.anisotropy, -0.99f, 0.99f) : 0.0f;
-        set->volumes.push_back(std::move(placed));
+        set->volumes.push_back(volume::PlaceDefault(
+            entry.grid, Nearest(desc.transform), {desc.extinction[0], desc.extinction[1], desc.extinction[2]},
+            {desc.albedo[0], desc.albedo[1], desc.albedo[2]}, desc.anisotropy, unit));
     });
     return set;
 }
