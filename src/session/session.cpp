@@ -198,6 +198,7 @@ SceneManager& Session::Impl::sceneForDevice(SessionOptions const& options)
     const uint64_t generation = detail::SceneAccess::renderSettingsGeneration(scene);
     if (scene.revision() != preparedRevision || generation != preparedSettings) {
         device->SceneChanged(manager);
+        preparedScene = &manager;
         preparedRevision = scene.revision();
         preparedSettings = generation;
     }
