@@ -56,8 +56,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_wheel import (SCENE_PLUGIN_FIXTURES, check_no_embedded_build_paths, check_no_local_paths,  # noqa: E402
-                         check_scene_plugins, license_name, remove_bytecode, scene_plugin_licenses, scene_plugins,
-                         usdview_licenses)
+                         check_scene_plugins, installed_license, license_name, remove_bytecode,
+                         scene_plugin_licenses, scene_plugins, usdview_licenses)
 import wheel_linux  # noqa: E402
 from wheel_linux import (MDL_LIBRARIES, SYSTEM_LICENSES, Dynamic, Walker, check, dxc_library, file_name,  # noqa: E402
                          is_elf, relink, run, strip_symbols)
@@ -747,9 +747,13 @@ def main() -> int:
     materialx = Path(runtime["materialXRoot"])
     take("MaterialX", materialx / "LICENSE")
     also("MaterialX", materialx / "THIRD-PARTY.md", "MaterialX-THIRD-PARTY.md")
-    take("MDL-SDK", mdl_root / "LICENSE.md", mdl_root / "LICENSE.txt", mdl_root / "LICENSE")
+    take("MDL-SDK", *installed_license(mdl_root, "mdl-sdk", "LICENSE.md"), mdl_root / "LICENSE.txt",
+         mdl_root / "LICENSE")
     for name in ("LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md"):
-        also(f"MDL-SDK-{Path(name).stem}", mdl_root / name)
+        for source in installed_license(mdl_root, "mdl-sdk", name):
+            if source.is_file():
+                also(f"MDL-SDK-{Path(name).stem}", source)
+                break
     subdiv = Path(runtime.get("openSubdivRoot") or "/nonexistent")
     take("OpenSubdiv", subdiv / "LICENSE.txt", ROOT / "tools/licenses/OpenSubdiv-LICENSE.txt")
     for component, key, names in (("oneTBB", "TBB_DIR", ("LICENSE.txt", "licensing/LICENSE.txt",

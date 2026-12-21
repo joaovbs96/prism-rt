@@ -22,6 +22,9 @@ FILES = [
     ("OpenSubdiv", "osd", "opensubdiv", "LICENSE.txt", "OpenSubdiv-LICENSE.txt"),
     ("OpenUSD", "usd", "openusd", "LICENSE.txt", "OpenUSD-LICENSE.txt"),
     ("OpenUSD-NOTICE", "usd", "openusd", "NOTICE.txt", "OpenUSD-NOTICE.txt"),
+    ("MDL-SDK-LICENSE", "mdl", "mdl-sdk", "LICENSE.md", "MDL-SDK-LICENSE.md"),
+    ("MDL-SDK-LICENSE_THIRDPARTY", "mdl", "mdl-sdk", "LICENSE_THIRDPARTY.md", "MDL-SDK-LICENSE_THIRDPARTY.md"),
+    ("MDL-SDK-LICENSE_IMAGES", "mdl", "mdl-sdk", "LICENSE_IMAGES.md", "MDL-SDK-LICENSE_IMAGES.md"),
 ]
 
 

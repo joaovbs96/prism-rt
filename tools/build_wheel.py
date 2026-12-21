@@ -594,7 +594,7 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd:
         take("oidn-weights", vk / "prefilter/LICENSE-oidn-weights.txt")
     mdl = Path(runtime["mdlSdkRoot"])
     for name in ("LICENSE.md", "LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md"):
-        take(f"MDL-SDK-{Path(name).stem}", mdl / name)
+        take(f"MDL-SDK-{Path(name).stem}", *installed_license(mdl, "mdl-sdk", name))
     materialx = Path(runtime["materialXRoot"])
     take("MaterialX", *installed_license(materialx, "materialx", "LICENSE"))
     for third_party in installed_license(materialx, "materialx", "THIRD-PARTY.md"):
