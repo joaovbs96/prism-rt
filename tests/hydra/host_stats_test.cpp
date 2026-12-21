@@ -223,8 +223,34 @@ void VersionChecks(Fixture &fixture)
             ("prismVersion is '" + StringStat(stats, "prismVersion") + "', CMake says " PRISM_EXPECTED_VERSION).c_str());
     int major = 0, minor = 0, patch = 0;
     Require(std::sscanf(PRISM_EXPECTED_VERSION, "%d.%d.%d", &major, &minor, &patch) == 3, "unparsable version");
-    Require(Stat(stats, "prismVersionNumber") == major * 10000 + minor * 100 + patch,
+    auto number = stats.find("prismVersionNumber");
+    Require(number != stats.end() && number->second.IsHolding<int>() &&
+                number->second.UncheckedGet<int>() == major * 10000 + minor * 100 + patch,
             "prismVersionNumber is not major * 10000 + minor * 100 + patch");
+}
+
+// passScratchBytes: 0 while keepPassScratch is off, the held storage (at
+// least 20 bytes per pixel) while it is on.
+void PassScratchChecks(Fixture &fixture)
+{
+    auto settings = fixture.bridge->GetSettings();
+    settings.keepPassScratch = false;
+    fixture.bridge->SetSettings(settings);
+    MoveCamera(fixture, -3.1);
+    RenderAt(fixture);
+    Require(Stat(fixture.bridge->GetStats(), "passScratchBytes") == 0, "storage is held with keepPassScratch off");
+    settings.keepPassScratch = true;
+    fixture.bridge->SetSettings(settings);
+    MoveCamera(fixture, -3.0);
+    RenderAt(fixture);
+    const int64_t held = Stat(fixture.bridge->GetStats(), "passScratchBytes");
+    Require(held >= int64_t(Fixture::Size) * Fixture::Size * 20,
+            ("passScratchBytes is " + std::to_string(held) + " with keepPassScratch on").c_str());
+    settings.keepPassScratch = false;
+    fixture.bridge->SetSettings(settings);
+    MoveCamera(fixture, -3.1);
+    RenderAt(fixture);
+    Require(Stat(fixture.bridge->GetStats(), "passScratchBytes") == 0, "storage is still held after keepPassScratch went off");
 }
 
 void PreviewChecks(Fixture &fixture)
@@ -315,6 +341,7 @@ int RunHostStatsTests()
         ConversionErrorChecks(fixture);
         CurrentFrameChecks(fixture);
         PreviewChecks(fixture);
+        PassScratchChecks(fixture);
     } catch (std::exception const &error) {
         SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
         SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", nullptr);

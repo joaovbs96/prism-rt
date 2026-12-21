@@ -129,6 +129,8 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | Key | Meaning |
 | --- | --- |
 | `percentDone` | Progress; 100 only when converged |
+| `passScratchBytes` | Bytes of render storage held between runs for `prism:hydra:keepPassScratch`; 0 when the setting is off or nothing is held. See [Memory held between renders](#memory-held-between-renders) |
+| `colorPassScratchBytes` | Bytes of the colour pass storage of the latest run (colours, coverage and light AOVs, without the random states), whether it is kept or not. A diagnostic: hosts read `passScratchBytes` |
 | `activePixelFraction` | Share of pixels that are still sampled |
 | `elapsedSeconds` | Render time since the last restart |
 | `samplesPerSecond` | Pixel samples per second over the last passes |
@@ -153,6 +155,21 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `displayedScenePredatesEdits` | The image on show is of a scene older than the host's edits |
 | `requestedCameraRevision`, `displayedCameraRevision` | The camera the host set last, and the camera of the image on show (0: none yet); each camera change adds one |
 | `materialResolutionCounts` | How often each material was prepared |
+
+### Memory held between renders
+
+With `prism:hydra:keepPassScratch` on, which is the default in interactive hosts, a renderer keeps the storage of its passes between camera moves and edits, so a new render starts sooner. `passScratchBytes` is what it holds, in bytes, and is 0 when the setting is off or nothing is held. It is read without taking the render's locks.
+
+The storage is per pixel of the render, one copy per renderer:
+
+| Storage | Bytes per pixel |
+| --- | --- |
+| Pass colours | 12 |
+| Pass coverage | 4 |
+| Random states | 4 |
+| Light AOVs and denoiser guides | 60, only when the render needs them (a light AOV, or a denoised colour) |
+
+That is 20 bytes per pixel, and 80 with denoising: 1920 x 1080 holds about 40 MB, or about 165 MB with denoising. A host that keeps several renderers, or renders stills it does not move the camera for, sets `prism:hydra:keepPassScratch` to false to hold none.
 
 ### Converged images
 

@@ -866,6 +866,7 @@ VtDictionary SceneBridge::GetStats() const
     result["firstPassPrimaryScratchBytes"] = VtValue(static_cast<int64_t>(engineStats.firstPassPrimaryScratchBytes));
     result["colorTracedPixels"] = VtValue(static_cast<int64_t>(counters.colorTracedPixels));
     result["geometricOnlyPixels"] = VtValue(static_cast<int64_t>(counters.geometricOnlyPixels));
+    result["passScratchBytes"] = VtValue(static_cast<int64_t>(engineStats.passScratchBytes));
     result["colorPassScratchBytes"] = VtValue(static_cast<int64_t>(engineStats.colorPassScratchBytes));
     result["colorRngStorageBytes"] = VtValue(static_cast<int64_t>(engineStats.colorRngStorageBytes));
     result["lastPassTraceMilliseconds"] = VtValue(engineStats.lastPassTraceMilliseconds);

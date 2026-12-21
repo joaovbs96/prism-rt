@@ -210,6 +210,8 @@ void ProgressiveEngine::ResetDenoise(size_t pixels, bool keep)
 void ProgressiveEngine::ReleasePassScratch()
 {
     m_passScratch = {};
+    std::lock_guard lock(m_mutex);
+    m_stats.passScratchBytes = 0;
 }
 
 ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, ProgressiveTarget &target)
@@ -664,6 +666,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         m_stats.colorPassScratchBytes = passColors.capacity() * sizeof(Color3) +
             passCoverage.capacity() * sizeof(float) +
             passLightAovs.capacity() * sizeof(device::LightAovPixel);
+        m_stats.passScratchBytes = !keepScratch ? 0 :
+            passColors.capacity() * sizeof(Color3) + passCoverage.capacity() * sizeof(float) +
+            passLightAovs.capacity() * sizeof(device::LightAovPixel) + rngStates.capacity() * sizeof(unsigned int);
         m_stats.colorRngStorageBytes = (rngStates.capacity() + m_committedRngStates.capacity()) * sizeof(unsigned int);
     }
     if (!hasColor && !hasGeometric) {

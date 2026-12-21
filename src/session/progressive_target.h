@@ -361,6 +361,9 @@ struct ProgressiveStats {
     uint64_t previewHeldPasses = 0;
     uint64_t firstPassPrimaryScratchBytes = 0;
     uint64_t colorPassScratchBytes = 0;
+    // The pass storage held between runs (keepPassScratch): colours, coverage,
+    // light AOVs and RNG states; 0 when none is kept.
+    uint64_t passScratchBytes = 0;
     uint64_t colorRngStorageBytes = 0;
     double lastPassTraceMilliseconds = 0;
     double lastPassCommitMilliseconds = 0;
