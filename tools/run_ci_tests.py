@@ -63,6 +63,8 @@ REQUIRED_COMMON: dict[str, str] = {
     "PRISM_ENABLE_OIDN": "ON",
     # The KTX2 texture tests.
     "PRISM_ENABLE_KTX": "ON",
+    # The volume tests.
+    "PRISM_ENABLE_OPENVDB": "ON",
     # The pbrt-v4 and Mitsuba 3 scene plugin tests, registered when
     # PRISM_USD_PBRT_ROOT and PRISM_USD_MITSUBA_ROOT name installed plugins
     # (cmake/PrismScenePluginTests.cmake).
