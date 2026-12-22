@@ -4,10 +4,9 @@
     upAxis = "Y"
 )
 
-# A dome of white noise (128 x 64) seen directly by 120-degree cameras: at
-# 16 x 16 pixels a footprint spans several texels, so the image shows the
-# level each lookup reads. "Horizon" sees nearly round footprints, "Up" those
-# that stretch towards the pole.
+# White noise seen directly by 120-degree cameras: at 16 x 16 pixels the image
+# shows the mip level each lookup reads. "Horizon" sees nearly round
+# footprints, "Up" those that stretch towards the pole.
 def Xform "World"
 {
     def DomeLight "Dome"

@@ -1767,12 +1767,17 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         prism_add_parity_fixture(NAME dome_usdz_vulkan SCENE tests/hydra/fixtures/dome_assets/scene_usdz.usda
             WIDTH 96 HEIGHT 96 SPP 32 ARGS --working-space lin_rec709
             CLI_ARGS --max-sample-radiance 0 --max-indirect-radiance 0 HYDRA_ARGS --sample-clamp 0 --indirect-clamp 0 CLI_DEVICE vulkan)
-        # The level a dome is looked up at, near the horizon and towards the pole.
-        foreach(_camera Horizon Up)
-            prism_add_parity_fixture(NAME dome_noise_${_camera}_vulkan SCENE tests/hydra/fixtures/dome_noise.usda
-                CAMERA /World/${_camera} WIDTH 16 HEIGHT 16 CLI_DEVICE vulkan)
-        endforeach()
     endif()
+    # The level a dome is looked up at, near the horizon and towards the pole.
+    foreach(_device vulkan metal)
+        string(TOUPPER "${_device}" _upper)
+        if(PRISM_ENABLE_${_upper})
+            foreach(_camera Horizon Up)
+                prism_add_parity_fixture(NAME dome_noise_${_camera}_${_device} SCENE tests/hydra/fixtures/dome_noise.usda
+                    CAMERA /World/${_camera} WIDTH 16 HEIGHT 16 CLI_DEVICE ${_device})
+            endforeach()
+        endif()
+    endforeach()
     # prism:materials:sssFallback (and --sss-fallback) from the render settings, on both
     # loaders; the check shows the setting took effect.
     prism_add_parity_fixture(NAME sss_fallback SCENE tests/hydra/fixtures/sss_fallback.usda
