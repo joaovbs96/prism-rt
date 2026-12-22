@@ -119,6 +119,25 @@ void TestLayouts()
             check(layout.varyingCount == c.varying, name + ": varying " + std::to_string(layout.varyingCount));
         }
     }
+    // One point fewer than a curve needs: the warning says how many it takes.
+    for (Type type : {Type::Linear, Type::Cubic})
+        for (Basis basis : {Basis::Bezier, Basis::Bspline, Basis::CatmullRom})
+            for (Wrap wrap : {Wrap::Nonperiodic, Wrap::Periodic, Wrap::Pinned}) {
+                prism::curves::CurveLayout layout;
+                int least = 1;
+                while (!prism::curves::LayoutCurve(type, basis, wrap, uint32_t(least), &layout)) ++least;
+                Curves shorter;
+                shorter.points.assign(size_t(3 * (least - 1)), 0.0f);
+                shorter.counts = {least - 1};
+                shorter.desc.type = type;
+                shorter.desc.basis = basis;
+                shorter.desc.wrap = wrap;
+                const auto refined = prism::curves::Refine(shorter.build(), 1.0);
+                const std::string warning = refined.warnings.empty() ? "" : refined.warnings[0];
+                const size_t number = warning.find_first_of("0123456789", warning.find("need"));
+                check(number != std::string::npos && std::stoi(warning.substr(number)) == least,
+                      "a curve that needs " + std::to_string(least) + " points: '" + warning + "'");
+            }
     // The weights of every basis add up to one.
     for (Basis basis : {Basis::Bezier, Basis::Bspline, Basis::CatmullRom})
         for (double t : {0.0, 0.3, 1.0}) {

@@ -33,6 +33,18 @@ double Element(BufferView const& view, size_t i, uint32_t c)
 
 int64_t Integer(BufferView const& view, size_t i) { return int64_t(Element(view, i, 0)); }
 
+// The point counts LayoutCurve takes, for messages.
+std::string ValidCounts(Type type, Basis basis, Wrap wrap)
+{
+    const bool periodic = wrap == Wrap::Periodic;
+    const std::string kind = periodic ? "periodic " : "";
+    if (type == Type::Linear) return kind + "linear curves need at least " + (periodic ? "3" : "2");
+    if (basis == Basis::Bezier) return kind + "cubic Bezier curves need " + (periodic ? "3, 6, 9, ..." : "4, 7, 10, ...");
+    return (wrap == Wrap::Pinned ? "pinned " : kind) + "cubic " +
+           (basis == Basis::Bspline ? "B-spline" : "Catmull-Rom") + " curves need at least " +
+           (periodic ? "3" : wrap == Wrap::Pinned ? "2" : "4");
+}
+
 struct Vec {
     double x = 0, y = 0, z = 0;
     Vec operator+(Vec const& o) const { return {x + o.x, y + o.y, z + o.z}; }
@@ -246,7 +258,8 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
             if (out.warnings.size() < 16) out.warnings.push_back("curve " + std::to_string(c) + " " + why + "; skipped");
         };
         if (!valid[c]) {
-            drop("has an invalid vertex count (" + std::to_string(count) + ")");
+            drop("has an invalid vertex count (" + std::to_string(count) + "): " +
+                 ValidCounts(desc.type, desc.basis, desc.wrap));
             continue;
         }
         CurveLayout const& layout = layouts[c];
