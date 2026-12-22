@@ -446,6 +446,11 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
         weights.push_back(std::max(1e-12, weight));
     }
     table.analyticCount = uint32_t(table.records.size());
+    // Every ray tests every analytic light (PathTracer::crossedLights).
+    if (table.analyticCount > kManyAnalyticLights)
+        prism::logging::Current().warnOnce("lights", "manyAnalyticLights", std::format(
+            "the scene has {} lights, counting each instance of a light in a prototype; every ray tests all of them, "
+            "so render time grows with their number", table.analyticCount));
     // Emissive spheres count as analytic lights (spatial selection, every
     // light at the first hit) while there are few; beyond, they follow the
     // analytic lights as their own block, selected by power, so the loops

@@ -115,6 +115,8 @@ constexpr size_t kMaxEmitterSpheres = size_t(1) << 16;
 // Analytic lights and emissive spheres together up to this many: the spheres
 // join the analytic lights (PathTracer::kMaxSpatialLights).
 constexpr size_t kMaxAnalyticEmitterSpheres = 64;
+// Analytic lights beyond this many slow every ray down enough to warn about.
+constexpr uint32_t kManyAnalyticLights = 1000;
 // Triangles of varying emission beyond this many are left to BSDF sampling
 // (a record is 112 bytes). PRISM_MAX_VARYING_EMITTER_TRIANGLES lowers the
 // limit for tests of what counts against it.
