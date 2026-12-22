@@ -9,10 +9,9 @@
     renderSettingsPrimPath = "/Render/Settings"
 )
 
-# Prototypes authored outside their instancers also draw where they are authored:
-# "Dots" (a PointInstancer) and "Tile" (a native instance), both listed by "Moving"
-# and "Still". Every copy has an id and a motion of its own; only the copies of
-# "Moving" move (rendered at time 1).
+# "Dots" (a PointInstancer) and "Tile" (a native instance), prototypes of "Moving" and
+# "Still" authored outside them, also draw in place. Every copy has its own id and motion;
+# only the copies of "Moving" move (rendered at time 1).
 class "Library"
 {
     def Xform "Tile"
