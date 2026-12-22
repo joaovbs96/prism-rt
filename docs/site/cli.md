@@ -66,6 +66,8 @@ Example results of the commands above, on Metal with `--spp 1024 --adaptive-thre
 
 </div>
 
+`PrismRT --self-test [report file]` checks a machine and writes a report to attach to an issue ([Self-test](../self_test.md)).
+
 An option overrides the scene's RenderSettings, which override `PRISM_*` environment variables. The most used render options are:
 
 | Option | Default | Effect |
