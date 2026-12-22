@@ -22,7 +22,7 @@ float gpu_latlong_s(float3 d)
     return s < 0.0f ? s + 1.0f : s;
 }
 
-// EnvironmentMap::lookupRadiance's level: one probe for a nearly round footprint,
+// A nearly round footprint: one probe at the level of two, as EnvironmentMap::lookupRadiance;
 // else the hardware sampler's anisotropic lookup.
 float3 gpu_latlong_filtered(uint image, float2 st, float2 dx, float2 dy)
 {
@@ -35,7 +35,7 @@ float3 gpu_latlong_filtered(uint image, float2 st, float2 dx, float2 dy)
     if (major > 1.0f && isfinite(major)) {
         const float stretch = major / max(min(px, py), major / 16.0f);
         if (!(stretch < 1.5f)) return gpu_xyz(gpu_image_sample(image, st, dx, dy, 1u, 0u));
-        lod = max(0.0f, log2(major / min(16.0f, ceil(stretch))));
+        lod = max(0.0f, log2(0.5f * major));
     }
 #if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
     if (g_prism_feedback != 0u) gpu_texture_request(image, uint(lod));

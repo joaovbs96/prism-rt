@@ -315,6 +315,36 @@ int main() {
             require(sharp < 0.002 && filtered < 0.4 && filteredMean < 0.008,
                     "in-memory dome lookups must match the texture system's");
         }
+        // Nearly round footprints, exactly round ones included, are looked up
+        // at the level of half their extent: no jump at the horizon.
+        {
+            const int w = 512, h = 256;
+            std::vector<unsigned char> grey(size_t(w) * h * 3, 128);
+            auto greyTexture = image(grey, w, h);
+            EnvironmentMap map(&greyTexture, Color3(1.0f), *kColor);
+            map.lookupInMemory = true;
+            const float texels = 6.0f;
+            const prism::DirectionFootprint footprint{texels * PI / float(h), prism::TextureFiltering::Filtered};
+            map.radiance(Float3(0, 0, 1), footprint);
+            // Each level's texels hold its index, so a lookup returns its level.
+            auto& levels = map.levelsState->levels;
+            require(levels.size() > 3, "the dome needs its levels");
+            for (size_t i = 0; i < levels.size(); ++i) {
+                levels[i].half.clear();
+                levels[i].wide.assign(size_t(levels[i].width) * levels[i].height * 3, float(i));
+            }
+            float worst = 0.0f;
+            for (int i = 0; i < 40000; ++i) {
+                const float range = (i % 2 == 0 ? 0.2f : 47.0f) * PI / 180.0f;
+                const float elevation = (2.0f * rnd(seed) - 1.0f) * range, longitude = 2.0f * PI * rnd(seed);
+                const Float3 d(std::cos(elevation) * std::sin(longitude), std::sin(elevation),
+                               std::cos(elevation) * std::cos(longitude));
+                const float expected = std::log2(0.5f * texels / std::cos(elevation));
+                worst = std::max(worst, std::fabs(map.radiance(d, footprint)[0] - expected));
+            }
+            std::cout << "dome level of nearly round footprints: off by " << worst << " at most\n";
+            require(worst < 0.02f, "a nearly round dome footprint must be looked up at the level of half its extent");
+        }
         {
             // The guided search finds the entry and fraction the plain one
             // does, bit for bit: skewed masses (a sun among dark texels),
