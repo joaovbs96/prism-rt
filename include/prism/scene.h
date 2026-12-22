@@ -211,7 +211,8 @@ struct InstanceDesc {
     PrototypeId prototype;
     Sampled<Matrix4d> transform = Constant(Matrix4d());  // local to world
     // Material slots; slot 0 is the default (and the fallback of empty slots).
-    // Spheres use slot 0. No material: a grey Diffuse. Volumes use none.
+    // Spheres use slot 0. No material: a grey Diffuse. Volumes read slot 0:
+    // a MaterialX volumematerial (VolumeDesc).
     std::vector<MaterialId> materials;
     std::vector<Primvar> primvars;  // instance-rate (constant interpolation)
     bool visible = true;
@@ -274,10 +275,16 @@ struct VolumeFieldDesc {
 };
 
 // A heterogeneous volume in its own (prototype) space, placed by instances.
-// It renders as the default volume of its "density" field (the only field
-// read): extinction density * `extinction` (per unit density, per scene unit;
-// per metre with auto media units, as media coefficients), single-scattering
-// `albedo` and Henyey-Greenstein `anisotropy`. Negative densities read as 0.
+// Its instance's material, a MaterialX volumematerial over the volume node,
+// gives its absorption, scattering and anisotropy as a function of one float
+// field and its emission as one of another (geompropvalue names a field);
+// constant coefficients fill the box of the density's active voxels. A
+// material that needs more is a Warning diagnostic. Without a material, or
+// under one that cannot be used, it renders as the default volume of its
+// "density" field: extinction density * `extinction` (per unit density, per
+// scene unit; per metre with auto media units, as media coefficients),
+// single-scattering `albedo` and Henyey-Greenstein `anisotropy`. Negative
+// field values read as 0.
 // Rendered by the CPU device; builds without volume support (or a field that
 // cannot be read) report an Error diagnostic at commit and skip the volume.
 struct VolumeDesc {

@@ -7,7 +7,6 @@
 #include "material/mdl/mdl_material.h"
 #include "material/materialx/loader.h"
 #include "material/materialx/mdl_generator.h"
-#include "renderer/logger.h"
 
 #include <MaterialXFormat/XmlIo.h>
 
@@ -183,7 +182,7 @@ VolumeShader::~VolumeShader() = default;
 
 bool VolumeShader::IsVolumeMaterial(std::string const& document, std::string const& name)
 {
-    if (document.find("volume") == std::string::npos) return false;
+    if (document.find("volumematerial") == std::string::npos) return false;
     try {
         ScopedCNumericLocale numericLocale;
         auto doc = MaterialX::createDocument();

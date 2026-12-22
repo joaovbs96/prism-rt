@@ -5,6 +5,7 @@
 #include "material/materialx/cached_document.h"
 #include "material/materialx/shared_mdl_context.h"
 #include "material/volume_shader.h"
+#include "renderer/material_settings.h"
 #include "renderer/renderer_options.h"
 
 #include <cmath>

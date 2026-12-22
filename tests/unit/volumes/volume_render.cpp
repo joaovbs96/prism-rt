@@ -14,7 +14,11 @@
 //     the furnace's 1;
 //   - two instances of a volume share its grid; moving, hiding and removing
 //     them are volume edits, which share the acceleration structure;
-//   - an unreadable field is an Error diagnostic and the volume is left out.
+//   - an unreadable field is an Error diagnostic and the volume is left out;
+//   - MaterialX volume materials: a chromatic density multiplier and a squared
+//     density against Beer-Lambert, the white furnace of albedo 1 under both,
+//     a glowing slab with and without absorption, instances of one volume
+//     under different materials, edits, and the warnings and errors.
 //   prism_volume_render_test [--write <prefix>]
 #include <prism/io.h>
 #include <prism/renderer.h>
@@ -28,8 +32,10 @@
 #include "../scoped_cache_dir.h"
 
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <string>
@@ -400,6 +406,235 @@ void Unreadable(prism::Renderer const& renderer)
           "the unreadable volume is left out");
 }
 
+std::string Node(std::string const& category, std::string const& name, std::string const& type,
+                 std::string const& inputs)
+{
+    return "  <" + category + " name=\"" + name + "\" type=\"" + type + "\">\n" + inputs + "  </" + category + ">\n";
+}
+
+// An input of a value, or of the node `value` (names start with a letter).
+std::string Input(std::string const& name, std::string const& type, std::string const& value)
+{
+    const bool node = std::isalpha(static_cast<unsigned char>(value[0])) != 0;
+    return "    <input name=\"" + name + "\" type=\"" + type + "\" " + (node ? "nodename" : "value") + "=\"" + value +
+           "\" />\n";
+}
+
+std::string Field(std::string const& name, std::string const& field)
+{
+    return "  <geompropvalue name=\"" + name + "\" type=\"float\">\n"
+           "    <input name=\"geomprop\" type=\"string\" value=\"" + field + "\" />\n  </geompropvalue>\n";
+}
+
+// A volume material: absorption, scattering and emission colours times the
+// float node `scale` of `nodes`.
+prism::MaterialDesc VolumeMaterial(std::string const& name, std::string const& nodes, std::string const& scale,
+                                   std::string const& absorption, std::string const& scattering,
+                                   std::string const& anisotropy, std::string const& emission = "0, 0, 0")
+{
+    auto scaled = [&](std::string const& output, std::string const& type, std::string const& value) {
+        return Node("multiply", output, type, Input("in1", type, value) + Input("in2", "float", scale));
+    };
+    prism::MaterialDesc desc;
+    desc.kind = prism::MaterialDesc::Kind::MaterialXString;
+    desc.name = name;
+    desc.document =
+        "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n" + nodes + scaled("Absorption", "vector3", absorption) +
+        scaled("Scattering", "vector3", scattering) + scaled("Emission", "color3", emission) +
+        Node("anisotropic_vdf", "Vdf", "VDF",
+             Input("absorption", "vector3", "Absorption") + Input("scattering", "vector3", "Scattering") +
+                 Input("anisotropy", "float", anisotropy)) +
+        Node("uniform_edf", "Edf", "EDF", Input("color", "color3", "Emission")) +
+        Node("volume", "Shader", "volumeshader", Input("vdf", "VDF", "Vdf") + Input("edf", "EDF", "Edf")) +
+        Node("volumematerial", "Material", "material", Input("volumeshader", "volumeshader", "Shader")) +
+        "</materialx>\n";
+    return desc;
+}
+
+const std::string kSquaredDensity =
+    Field("D", "density") + Node("multiply", "D2", "float", Input("in1", "float", "D") + Input("in2", "float", "D"));
+
+// AbsorbingSlab's slab, `density` everywhere, and its camera.
+struct Slab {
+    prism::Scene scene;
+    prism::InstanceId instance;
+    prism::CameraId camera;
+    Slab(prism::Renderer const& renderer, float density, prism::MaterialDesc const& material, float background)
+        : scene(renderer.createScene({}))
+    {
+        prism::VolumeDesc volume;
+        volume.fields = {Field({16, 16, 8}, 0.1, std::make_shared<std::vector<float>>(size_t(16 * 16 * 8), density))};
+        prism::InstanceDesc desc;
+        desc.prototype = scene.addVolume(volume);
+        desc.materials = {scene.addMaterial(material)};
+        instance = scene.addInstance(desc);
+        prism::EnvironmentDesc environment = WhiteEnvironment();
+        environment.color = Color3(background);
+        scene.addEnvironment(environment);
+        prism::CameraDesc c;
+        c.projection = prism::CameraDesc::Projection::Orthographic;
+        c.horizontalAperture = c.verticalAperture = 8;
+        c.cameraToWorld = prism::Constant(Translated(0.75, 0.75, 5.0));
+        camera = scene.addCamera(c);
+        scene.commit();
+    }
+    std::vector<prism::volume::Placed> const& placed()
+    {
+        return prism::detail::SceneAccess::committed(scene).volumes->volumes;
+    }
+    void expect(prism::Renderer const& renderer, std::string const& name, std::array<double, 3> const& expected)
+    {
+        const Render r = RenderScene(renderer, scene, camera, 8, 1024, true, name, true);
+        for (int c = 0; c < 3; ++c) {
+            std::printf("%s channel %d: %.5f, expected %.5f\n", name.c_str(), c, r.mean(c), expected[size_t(c)]);
+            Check(std::abs(r.mean(c) - expected[size_t(c)]) < 0.01 * expected[size_t(c)] + 0.002,
+                  name + ", channel " + std::to_string(c));
+        }
+        Check(MajorantMisses(scene) == 0, "no lookup above the majorant (" + name + ")");
+        Check(StepCaps(scene) == 0, "no walk reached the step limit (" + name + ")");
+    }
+};
+
+void MaterialSlabs(prism::Renderer const& renderer)
+{
+    // Density 0.5 times a chromatic multiplier: the depths of AbsorbingSlab.
+    Slab multiplied(renderer, 0.5f, VolumeMaterial("Multiplier", Field("D", "density"), "D", "2, 4, 1", "0, 0, 0", "0"),
+                    1.0f);
+    Check(multiplied.placed().size() == 1 && !multiplied.placed()[0].table && multiplied.scene.diagnostics().empty(),
+          "a scaled density keeps the linear record");
+    multiplied.expect(renderer, "material density multiplier", {std::exp(-0.8), std::exp(-1.6), std::exp(-0.4)});
+    // The squared density: 7 voxels of 1 and the two ramps' thirds.
+    const double depth = 0.1 * (7.0 + 2.0 / 3.0);
+    Slab squared(renderer, 1.0f, VolumeMaterial("Squared", kSquaredDensity, "D2", "1, 2, 0.5", "0, 0, 0", "0"), 1.0f);
+    Check(squared.placed().size() == 1 && squared.placed()[0].table, "a squared density has a table");
+    squared.expect(renderer, "material squared density", {std::exp(-depth), std::exp(-2 * depth), std::exp(-0.5 * depth)});
+    // Emission alone, optically thin or not, and with the absorption of the same field.
+    Slab glowing(renderer, 1.0f,
+                 VolumeMaterial("Glow", Field("D", "density"), "D", "0, 0, 0", "0, 0, 0", "0", "1, 0.5, 0.01"), 0.0f);
+    Check(glowing.placed().size() == 1 && glowing.placed()[0].emission, "an emission without extinction");
+    glowing.expect(renderer, "material emission", {0.8, 0.4, 0.008});
+    Slab absorbing(renderer, 1.0f,
+                   VolumeMaterial("Fire", Field("D", "density"), "D", "1, 2, 0.5", "0, 0, 0", "0", "1, 0.5, 2"), 1.0f);
+    absorbing.expect(renderer, "material emission through absorption",
+                     {1.0 * (1 - std::exp(-0.8)) + std::exp(-0.8), 0.25 * (1 - std::exp(-1.6)) + std::exp(-1.6),
+                      4.0 * (1 - std::exp(-0.4)) + std::exp(-0.4)});
+}
+
+// One extinction for the three channels: the weights of a chromatic one are noisier than the tolerance.
+void MaterialFurnace(prism::Renderer const& renderer)
+{
+    for (bool squared : {false, true}) {
+        prism::Scene scene = renderer.createScene({});
+        const std::array<int, 3> dims{24, 24, 24};
+        prism::VolumeDesc volume;
+        volume.fields = {Field(dims, 0.1, Blob(dims))};
+        prism::InstanceDesc instance;
+        instance.prototype = scene.addVolume(volume);
+        instance.transform = prism::Constant(Translated(-1.0, 0.5, 2.0, 1.5));
+        instance.materials = {scene.addMaterial(VolumeMaterial("Furnace", kSquaredDensity, squared ? "D2" : "D", "0, 0, 0",
+                                                               "5, 5, 5", "0.5"))};
+        scene.addInstance(instance);
+        scene.addEnvironment(WhiteEnvironment());
+        prism::CameraDesc camera;
+        camera.cameraToWorld = prism::Constant(Translated(-1.0 + 1.15 * 1.5, 0.5 + 1.15 * 1.5, 2.0 + 1.15 * 1.5));
+        camera.focalLength = 10;
+        const prism::CameraId id = scene.addCamera(camera);
+        scene.commit();
+        auto const& placed = prism::detail::SceneAccess::committed(scene).volumes->volumes;
+        Check(placed.size() == 1 && std::abs(placed[0].g - 0.5f) < 1e-5f && bool(placed[0].table) == squared,
+              "the material's anisotropy");
+        const Render r = RenderScene(renderer, scene, id, 16, 1024, false, squared ? "furnace_squared" : "furnace_material");
+        for (int c = 0; c < 3; ++c) {
+            std::printf("material furnace%s channel %d: %.5f\n", squared ? " (squared)" : "", c, r.mean(c));
+            Check(std::abs(r.mean(c) - 1.0) < 0.003, "the white furnace of a volume material is 1");
+        }
+        Check(MajorantMisses(scene) == 0, "no lookup above the majorant (material furnace)");
+    }
+}
+
+// The messages of the scene's last commit, by level.
+std::string Messages(prism::Scene const& scene, prism::DiagnosticLevel level)
+{
+    std::string text;
+    for (auto const& d : scene.diagnostics())
+        if (d.level == level) text += d.message + "\n";
+    return text;
+}
+
+void MaterialBindings(prism::Renderer const& renderer)
+{
+    const prism::MaterialDesc grey = VolumeMaterial("Grey", Field("D", "density"), "D", "1, 1, 1", "0, 0, 0", "0");
+    const prism::MaterialDesc dense = VolumeMaterial("Dense", Field("D", "density"), "D", "3, 3, 3", "0, 0, 0", "0");
+    Slab slab(renderer, 1.0f, grey, 1.0f);
+    // A second instance of the volume, behind the first, under another material.
+    prism::InstanceDesc behind;
+    behind.prototype = slab.scene.addVolume({});
+    const prism::VolumeId shared = behind.prototype.volume();
+    prism::VolumeDesc volume;
+    volume.fields = {Field({16, 16, 8}, 0.1, std::make_shared<std::vector<float>>(size_t(16 * 16 * 8), 1.0f))};
+    volume.albedo = Color3(0.0f);
+    slab.scene.updateVolume(shared, volume);
+    const prism::MaterialId first = slab.scene.addMaterial(grey), second = slab.scene.addMaterial(dense);
+    behind.materials = {first};
+    behind.transform = prism::Constant(Translated(0.0, 0.0, -3.0));
+    slab.scene.addInstance(behind);
+    behind.materials = {second};
+    behind.transform = prism::Constant(Translated(0.0, 0.0, -6.0));
+    const prism::InstanceId last = slab.scene.addInstance(behind);
+    slab.scene.commit();
+    Check(slab.placed().size() == 3 && slab.placed()[1].grid == slab.placed()[2].grid,
+          "instances under different materials share the grid");
+    slab.expect(renderer, "instances under materials", {std::exp(-4.0), std::exp(-4.0), std::exp(-4.0)});
+    // An edited material, and no material: the default volume of the description.
+    slab.scene.updateMaterial(second, grey);
+    slab.scene.commit();
+    slab.expect(renderer, "an edited volume material", {std::exp(-2.4), std::exp(-2.4), std::exp(-2.4)});
+    slab.scene.setMaterials(last, {});
+    volume.extinction = Color3(0.25f);
+    slab.scene.updateVolume(shared, volume);
+    slab.scene.commit();
+    slab.expect(renderer, "no volume material", {std::exp(-1.8), std::exp(-1.8), std::exp(-1.8)});
+}
+
+void MaterialWarnings(prism::Renderer const& renderer)
+{
+    auto warns = [&](char const* what, prism::MaterialDesc const& material, std::string const& text, size_t placed,
+                     prism::DiagnosticLevel level = prism::DiagnosticLevel::Warning) {
+        Slab slab(renderer, 1.0f, material, 1.0f);
+        const std::string messages = Messages(slab.scene, level);
+        Check(messages.find(text) != std::string::npos, std::string(what) + ": " + messages);
+        Check(slab.placed().size() == placed, std::string(what) + ": the volumes placed");
+        slab.scene.commit();
+    };
+    warns("a surface material", [] {
+        prism::MaterialDesc diffuse;
+        diffuse.name = "Paint";
+        return diffuse;
+    }(), "material Paint of a volume is not a MaterialX volume material", 1);
+    const std::string two = Field("D", "density") + Field("T", "temperature") +
+                            Node("multiply", "DT", "float", Input("in1", "float", "D") + Input("in2", "float", "T"));
+    warns("two fields", VolumeMaterial("Two", two, "DT", "1, 1, 1", "0, 0, 0", "0"), "more than one field", 1);
+    warns("a missing field", VolumeMaterial("Missing", Field("F", "flame"), "F", "1, 1, 1", "0, 0, 0", "0"),
+          "reads field 'flame', which the volume does not have", 0);
+    prism::MaterialDesc broken = VolumeMaterial("Broken", Field("D", "density"), "D", "1, 1, 1", "0, 0, 0", "0");
+    const size_t vdf = broken.document.find("anisotropic_vdf name");
+    broken.document.replace(vdf, 15, "no_such_vdf_not");
+    const size_t end = broken.document.find("</anisotropic_vdf>");
+    broken.document.replace(end, 18, "</no_such_vdf_not>");
+    warns("a material that does not compile", broken, "material Broken failed to load", 1, prism::DiagnosticLevel::Error);
+
+    // A volume material on a surface.
+    prism::Scene scene = renderer.createScene({});
+    prism::InstanceDesc ground;
+    ground.prototype = scene.addMesh(Ground());
+    ground.materials = {scene.addMaterial(VolumeMaterial("Fog", Field("D", "density"), "D", "1, 1, 1", "0, 0, 0", "0"))};
+    scene.addInstance(ground);
+    scene.commit();
+    Check(Messages(scene, prism::DiagnosticLevel::Warning).find("volume material Fog is bound to a surface") !=
+              std::string::npos,
+          "a volume material on a surface is a warning");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -418,6 +653,12 @@ int main(int argc, char** argv)
     VolumeDepth(renderer);
     Instances(renderer);
     Unreadable(renderer);
+    if (std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) {
+        MaterialSlabs(renderer);
+        MaterialFurnace(renderer);
+        MaterialBindings(renderer);
+        MaterialWarnings(renderer);
+    }
     if (failures) return 1;
     std::printf("volume renders: ok\n");
     return 0;

@@ -170,6 +170,8 @@ void Scene::updateMaterial(MaterialId id, MaterialDesc const& desc)
     auto& entry = m_impl->materials.get(id.v, "material");
     entry.desc = desc;
     entry.compiled.reset();
+    entry.volume.reset();
+    entry.surfaceWarned = false;
     entry.prebuilt = false;
     entry.converted = false;
     entry.problems.clear();
@@ -223,14 +225,14 @@ CameraDesc Scene::camera(CameraId id) const
 
 VolumeId Scene::addVolume(VolumeDesc const& desc)
 {
-    const VolumeId id{m_impl->volumes.add({RetainVolume(desc), nullptr})};
+    const VolumeId id{m_impl->volumes.add({RetainVolume(desc), {}, {}})};
     m_impl->edited(DirtyKind::Volume);
     return id;
 }
 void Scene::updateVolume(VolumeId id, VolumeDesc const& desc)
 {
     auto& volume = m_impl->volumes.get(id.v, "volume");
-    volume = {RetainVolume(desc), nullptr};
+    volume = {RetainVolume(desc), {}, {}};
     m_impl->edited(DirtyKind::Volume);
 }
 

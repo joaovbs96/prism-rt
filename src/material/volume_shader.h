@@ -6,13 +6,13 @@
 // the coefficients or tables the integrator reads (scene/volume_material.h).
 
 #include "core/internal_export.h"
-#include "renderer/material_settings.h"
 
 #include <array>
 #include <memory>
 #include <string>
 #include <vector>
 
+namespace prism { struct MaterialSettings; }
 namespace mdl { class Context; }
 
 namespace prism::material {
