@@ -48,7 +48,7 @@ void ReportVulkanPrograms(SceneManager& scene, std::ostream& out,
                           prism::VaryingEmitterSignal const* varyingEmitters)
 {
     using namespace std::chrono;
-    const GpuSceneData data = gpu::BuildGpuScene(scene, /*causticPass=*/true);
+    const GpuSceneData data = gpu::BuildGpuScene(scene, /*causticPass=*/true, nullptr);
     size_t varying = 0;
     for (auto const* m : data.mdlMaterials) varying += m->variesEmission() ? 1 : 0;
     out << std::format("materials {} varying_emitters {}\n", data.mdlMaterials.size(), varying);

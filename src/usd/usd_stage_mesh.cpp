@@ -33,6 +33,7 @@ struct USDMesh::MaterialJob {
     struct Emitted {
         prism::InstanceId instance;
         bool sphere = false;
+        bool curves = false;
         size_t placement = 0;
         std::vector<prism::MaterialId> materials;
     };
@@ -103,7 +104,7 @@ size_t USDMesh::renderablePlacementCount() const
     size_t count = 0;
     for (auto const& p : m_meshPlacements) count += p.enabled;
     for (auto const& p : m_spherePlacements) count += p.enabled;
-    return count;
+    return count + m_curvePlacements.size();
 }
 
 void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
@@ -124,11 +125,11 @@ void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
     auto idOf = [&](Material* material) { return sceneMaterial(scene, material, ids); };
     // Deferred materials: the placements binding a placeholder, bound again by finishMaterials.
     auto note = [&](prism::InstanceId instance, bool sphere, size_t placement, std::vector<Material*> const& slots,
-                    std::vector<prism::MaterialId> const& bound) {
+                    std::vector<prism::MaterialId> const& bound, bool curves = false) {
         if (!m_materialJob) return;
         for (Material* material : slots)
             if (material && m_materialJob->placeholderPaths.count(material)) {
-                m_materialJob->emitted.push_back({instance, sphere, placement, bound});
+                m_materialJob->emitted.push_back({instance, sphere, curves, placement, bound});
                 return;
             }
     };
@@ -225,6 +226,28 @@ void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
         const prism::InstanceId added = scene.addInstance(instance);
         if (!forced) note(added, true, p, {bound}, instance.materials);
     }
+    std::vector<prism::CurvesId> curves(m_curves.size());
+    for (size_t p = 0; p < m_curvePlacements.size(); ++p) {
+        CurvePlacement const& placement = m_curvePlacements[p];
+        auto& prototype = curves[placement.curves];
+        if (!prototype) {
+            try {
+                prototype = scene.addCurves(*m_curves[placement.curves]);
+            } catch (prism::Error const& error) {
+                std::cerr << "[USDMesh] curves <" << placement.gprim << "> are skipped: " << error.what() << '\n';
+                m_curves[placement.curves] = nullptr;
+            }
+        }
+        if (!prototype) continue;
+        prism::InstanceDesc instance = instanceOf(placement.ids, placement.world, placement.instancePrimvars,
+                                                  placement.worldSamples);
+        instance.prototype = prototype;
+        const prism::MaterialId forced = overrideOf(placement.ids.path);
+        Material* bound = material_override ? material_override : placement.material;
+        instance.materials.push_back(forced ? forced : idOf(bound));
+        const prism::InstanceId added = scene.addInstance(instance);
+        if (!forced) note(added, false, p, {bound}, instance.materials, true);
+    }
 }
 
 void USDMesh::load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
@@ -317,7 +340,8 @@ void USDMesh::load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
     for (auto const& placement : m_meshPlacements) instanced += m_shapes[placement.shape]->instanced;
     std::cout << "Finished processing USD file:\n"
               << "    Mesh placements: " << m_meshPlacements.size() << " (" << instanced
-              << " instanced), spheres: " << m_spherePlacements.size() << "\n"
+              << " instanced), spheres: " << m_spherePlacements.size()
+              << ", curves: " << m_curvePlacements.size() << "\n"
               << "    Total materials: " << materials.size()
               << (m_materialJob ? " (the bound MaterialX materials compile meanwhile)" : "") << "\n";
 }
@@ -449,7 +473,12 @@ void USDMesh::finishMaterials(prism::Scene& scene)
     // fallback and a face subset to the subsets before it.
     for (auto const& emitted : job->emitted) {
         std::vector<Material*> slots;
-        if (emitted.sphere) {
+        if (emitted.curves) {
+            CurvePlacement& placement = m_curvePlacements[emitted.placement];
+            placement.material = compiled(placement.material);
+            if (!placement.material) placement.material = fallbackMaterial(job->stage->GetPrimAtPath(placement.gprim));
+            slots = {material_override ? material_override : placement.material};
+        } else if (emitted.sphere) {
             SpherePlacement& placement = m_spherePlacements[emitted.placement];
             placement.material = compiled(placement.material);
             if (!placement.material) placement.material = fallbackMaterial(job->stage->GetPrimAtPath(placement.gprim));
@@ -861,7 +890,13 @@ void USDMesh::addGprim(pxr::UsdPrim const& prim)
 {
     const bool isMesh = prim.IsA<pxr::UsdGeomMesh>();
     const bool isSphere = prim.IsA<pxr::UsdGeomSphere>();
-    if (!isMesh && !isSphere && !prism::usd_detail::IsImplicitSurface(prim)) return;
+    const bool isCurves = prim.IsA<pxr::UsdGeomBasisCurves>();
+    if (prim.IsA<pxr::UsdGeomNurbsCurves>()) {
+        static std::once_flag warned;
+        std::call_once(warned, [] { std::cerr << "[USDMesh] NurbsCurves are not supported and are skipped\n"; });
+        return;
+    }
+    if (!isMesh && !isSphere && !isCurves && !prism::usd_detail::IsImplicitSurface(prim)) return;
     bool instanced = false;
     std::vector<Instance> placements = placementsOf(prim, &instanced);
     if (!instanced) {
@@ -888,6 +923,13 @@ void USDMesh::addGprim(pxr::UsdPrim const& prim)
         if (isSphere) {
             captureSphere(pxr::UsdGeomSphere(prim), placement.toWorld, material, enabled, ids,
                           instancePrimvars(placement.chain));
+            continue;
+        }
+        if (isCurves) {
+            const size_t curves = curvesFor(prim);
+            if (curves != SIZE_MAX)
+                m_curvePlacements.push_back({curves, placement.toWorld, material, ids,
+                                             instancePrimvars(placement.chain), {}, prim.GetPath()});
             continue;
         }
         MeshPlacement mesh;
@@ -978,7 +1020,7 @@ void USDMesh::transformPass(pxr::UsdTimeCode time, std::vector<pxr::UsdPrim> con
     for (pxr::UsdPrim const& root : roots)
         for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root)) {
             if (!prim.IsA<pxr::UsdGeomMesh>() && !prim.IsA<pxr::UsdGeomSphere>() &&
-                !prism::usd_detail::IsImplicitSurface(prim))
+                !prim.IsA<pxr::UsdGeomBasisCurves>() && !prism::usd_detail::IsImplicitSurface(prim))
                 continue;
             bool instanced = false;
             std::vector<Instance> placements = placementsOf(prim, &instanced);
@@ -1027,6 +1069,10 @@ void USDMesh::collectMotion(pxr::UsdStageRefPtr const& stage, std::vector<pxr::U
         moving += !placement.worldSamples.empty();
     }
     for (auto& placement : m_spherePlacements) {
+        placement.worldSamples = samplesOf(placement.ids, placement.world);
+        moving += !placement.worldSamples.empty();
+    }
+    for (auto& placement : m_curvePlacements) {
         placement.worldSamples = samplesOf(placement.ids, placement.world);
         moving += !placement.worldSamples.empty();
     }

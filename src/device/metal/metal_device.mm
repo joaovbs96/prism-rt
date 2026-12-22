@@ -101,6 +101,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1389,13 +1390,29 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
             }
         }
         MTLAccelerationStructureGeometryDescriptor* geometry = nil;
-        if (proto.info.x == kProtoSpheres) {
+        if (proto.info.x == kProtoSpheres || proto.info.x == kProtoCurves) {
             std::vector<MTLAxisAlignedBoundingBox> bounds(proto.info.w);
-            for (uint32_t s = 0; s < proto.info.w; ++s) {
+            for (uint32_t s = 0; s < proto.info.w && proto.info.x == kProtoSpheres; ++s) {
                 float4 const& sphere = d.spheres[proto.info.z + s];
                 const float r = std::abs(sphere.w);
                 bounds[s].min = {sphere.x - r, sphere.y - r, sphere.z - r};
                 bounds[s].max = {sphere.x + r, sphere.y + r, sphere.z + r};
+            }
+            // A curve piece within its end spheres, padded for the rounding of
+            // the intersector's roots, as on Vulkan (vulkan_acceleration.cpp).
+            const size_t vertices = size_t(proto.info.z) + proto.info.w;
+            for (uint32_t s = 0; s < proto.info.w && proto.info.x == kProtoCurves; ++s) {
+                const uint32_t a = std::bit_cast<uint32_t>(d.spheres[proto.info.z + s].x);
+                float4 const& v0 = d.spheres[vertices + a];
+                float4 const& v1 = d.spheres[vertices + a + 1];
+                const float r = std::max(std::abs(v0.w), std::abs(v1.w));
+                const float lo[3] = {std::min(v0.x, v1.x), std::min(v0.y, v1.y), std::min(v0.z, v1.z)};
+                const float hi[3] = {std::max(v0.x, v1.x), std::max(v0.y, v1.y), std::max(v0.z, v1.z)};
+                float scale = 0.0f;
+                for (int k = 0; k < 3; ++k) scale = std::max({scale, std::abs(lo[k]), std::abs(hi[k])});
+                const float pad = 1.0001f * r + 1e-6f * scale;
+                bounds[s].min = {lo[0] - pad, lo[1] - pad, lo[2] - pad};
+                bounds[s].max = {hi[0] + pad, hi[1] + pad, hi[2] + pad};
             }
             id<MTLBuffer> boxBuffer = buffer(bounds.data(), Bytes(bounds));
             boxes.push_back(boxBuffer);
@@ -2608,8 +2625,10 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     auto previous = std::move(data);
     // Metal traces the caustic pass's light paths (kModeCaustic). The
     // previous build lends its geometry arrays when the prototypes are the
-    // same (gpu::SameGeometry still compares it: by its keys).
-    data = std::make_unique<GpuSceneData>(gpu::BuildGpuScene(scene, /*causticPass=*/true, previous.get()));
+    // same (gpu::SameGeometry still compares it: by its keys). Curves are
+    // traced as procedural pieces.
+    data = std::make_unique<GpuSceneData>(
+        gpu::BuildGpuScene(scene, /*causticPass=*/true, previous.get()));
     // Edits that keep the geometry (placements, materials) keep the geometry
     // buffers and the per-prototype acceleration structures, unless a
     // blurring render moved them (motion blur places the new scene again).
@@ -3008,7 +3027,7 @@ void MetalDevice::PrepareAhead(SceneManager& scene)
     // one rendering, under the render mutex. Nothing of the rendering state
     // is touched here but the pipelines by digest.
     if (m_onCpu.load()) return;
-    auto data = gpu::BuildGpuScene(scene, /*causticPass=*/true);
+    auto data = gpu::BuildGpuScene(scene, /*causticPass=*/true, nullptr);
     const auto code = m_impl->layoutCode(data.mdlMaterials, /*track=*/false, nullptr);
     if (!code->success) return;
     gpu::ApplyMdlShaderCode(data, *code);

@@ -238,6 +238,11 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
     integer(key::subdivisionBudgetFaces, &out.subdivisionBudgetFaces);
     integer(key::displacementLevel, &out.displacementLevel);
     integer(key::displacementMaxFaces, &out.displacementMaxFaces);
+    number(key::defaultCurveWidth, &out.defaultCurveWidth);
+    if (out.defaultCurveWidth && !prism::defaults::ValidCurveWidth(*out.defaultCurveWidth)) {
+        out.warnings.push_back(std::string(key::defaultCurveWidth) + " must be positive; ignored");
+        out.defaultCurveWidth.reset();
+    }
     if (auto name = text(key::deviceType); !name.empty()) {
         DevicePreference parsed;
         if (!prism::device::ParseDevicePreference(name, &parsed)) {
@@ -347,6 +352,7 @@ void ResolvedRenderSettings::ApplyTo(SceneOptions& options) const
     if (sharedTangents) options.sharedTangents = *sharedTangents;
     if (bvhQuality) options.bvhQuality = *bvhQuality;
     if (metersPerUnit) options.metersPerUnit = double(*metersPerUnit);
+    if (defaultCurveWidth) options.defaultCurveWidth = *defaultCurveWidth;
 }
 
 void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const

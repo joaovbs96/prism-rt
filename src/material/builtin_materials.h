@@ -107,6 +107,8 @@ class Material {
         // shaders/integrator/dispersion.h): a path that reaches it keeps one
         // wavelength, and that wavelength's channel weights, from then on.
         virtual bool dispersive() const { return false; }
+        // A hair BSDF scatters at curve hits (RayHit::curve) instead of the surface's.
+        virtual bool hairBsdf() const { return false; }
         // The BSDF may transmit (refract): back faces of single-sided geometry
         // with such a material are never culled (prism:geometry:honorDoubleSided).
         virtual bool transmissive() const { return false; }

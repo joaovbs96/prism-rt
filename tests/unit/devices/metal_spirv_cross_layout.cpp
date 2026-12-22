@@ -3,8 +3,9 @@
 // entries the host writes (metal_device.mm): every buffer at its kSlot*, the
 // acceleration structure at kSlotAccel, the samplers from kSlotImageBase and
 // the images from SpirvImageBase(), after them.
-//   prism_metal_spirv_cross_layout_test <scene.usda> [spheres|callables]
-// With "spheres" the kernel must also commit procedural (sphere) candidates.
+//   prism_metal_spirv_cross_layout_test <scene.usda> [spheres|hair|callables]
+// With "spheres" the kernel must also commit procedural (sphere) candidates;
+// with "hair" also curve pieces, and dispatch the scene's hair BSDFs.
 // With "callables" the callable layout instead (metal_device.mm
 // compileSpirvCrossCallables): the kernel calls the material functions through
 // the visible function table at MaterialFunctionTableSlot(), each program is a
@@ -148,15 +149,16 @@ int Callables(std::vector<Material const*> const& materials, GpuSceneData const&
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        std::cerr << "usage: prism_metal_spirv_cross_layout_test <scene.usda> [spheres]\n";
+        std::cerr << "usage: prism_metal_spirv_cross_layout_test <scene.usda> [spheres|hair|callables]\n";
         return 2;
     }
-    const bool spheres = argc > 2 && std::string_view(argv[2]) == "spheres";
+    const bool hair = argc > 2 && std::string_view(argv[2]) == "hair";
+    const bool spheres = hair || (argc > 2 && std::string_view(argv[2]) == "spheres");
     const bool callables = argc > 2 && std::string_view(argv[2]) == "callables";
     const prism::Renderer renderer(prism::test::TestRendererOptions());
     prism::Scene api = renderer.createScene();
     SceneManager& scene = prism::test::LoadUsd(api, argv[1]);
-    GpuSceneData data = BuildGpuScene(scene, /*causticPass=*/true);
+    GpuSceneData data = BuildGpuScene(scene, /*causticPass=*/true, nullptr);
     std::vector<Material const*> materials(data.mdlMaterials.begin(), data.mdlMaterials.end());
     if (callables) return Callables(materials, data);
     std::string why, error;
@@ -170,6 +172,10 @@ int main(int argc, char** argv)
               AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, mdlCode, &source, &error),
           "kernel source: " + error);
     source = KernelFeatureDefines(features) + source;
+    if (hair)
+        check((features & kFeatureCurves) != 0u && source.find("#define PRISM_HAIR_PROGRAMS 1") != std::string::npos &&
+                  source.find("prism_mdl_hair_sample(uint program") != std::string::npos,
+              "the kernel traces curves and dispatches hair BSDFs");
     if (code->form != prism::material::ProgramForm::HlslSource) source = "#define PRISM_MDL_PROGRAM_TABLES 1\n" + source;
     std::vector<char> bytes;
     const bool compiled = CompileHlsl(source, HlslTarget::SpirvOptimized, ShaderCacheDirectory("test"), &bytes, &error);

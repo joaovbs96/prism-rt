@@ -23,6 +23,7 @@ src/core/resource_limits.h -> src/cache/cache.h  # core includes the higher laye
 src/core/resource_limits.h -> src/cache/trim_engine.h  # core includes the higher layer foundation
 src/core/resource_limits.h -> src/renderer/runtime.h  # core includes the higher layer session
 src/device/caustic_scene.cpp -> src/renderer/logger.h  # device includes the higher layer session
+src/device/cpu/cpu_device.cpp -> src/renderer/logger.h  # device_cpu includes the higher layer session
 src/device/device.h -> src/renderer/renderer_options.h  # device includes the higher layer session
 src/device/gpu/gpu_device.cpp -> src/renderer/logger.h  # device_gpu includes the higher layer session
 src/device/gpu/gpu_scene.cpp -> src/hydra/fallback_material.h  # device_gpu includes the higher layer hydra

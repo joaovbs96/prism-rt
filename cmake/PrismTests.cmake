@@ -58,7 +58,8 @@ if(PRISM_ENABLE_METAL AND PRISM_METAL_SPIRV_CROSS)
     target_link_libraries(prism_metal_spirv_cross_layout_test PRIVATE PrismRT::core)
     foreach(_case "spheres|assets/scenes/InOneWeekend.usda|spheres" "textures|tests/hydra/fixtures/texture_filtering.usda|"
                   "callables|tests/hydra/fixtures/texture_filtering.usda|callables"
-                  "callables_layering|tests/hydra/fixtures/specular_layering_combined.usda|callables")
+                  "callables_layering|tests/hydra/fixtures/specular_layering_combined.usda|callables"
+                  "hair|tests/hydra/fixtures/curves_hair.usda|hair" "hair_callables|tests/hydra/fixtures/curves_hair.usda|callables")
         string(REPLACE "|" ";" _fields "${_case}")
         list(GET _fields 0 _name)
         list(GET _fields 1 _scene)
@@ -711,6 +712,19 @@ add_executable(prism_backdrop_test tests/unit/scene/backdrop_test.cpp)
 target_link_libraries(prism_backdrop_test PRIVATE prism)
 add_test(NAME prism_backdrop_test COMMAND prism_backdrop_test)
 set_tests_properties(prism_backdrop_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+# BasisCurves: USD's counts per basis and wrap, the refined pieces, widths,
+# primvars, invalid curves, PrototypeId's layout and rays against placed
+# curves. The core only.
+add_executable(prism_curves_test tests/unit/scene/curves_test.cpp)
+target_link_libraries(prism_curves_test PRIVATE prism)
+add_test(NAME prism_curves_test COMMAND prism_curves_test)
+set_tests_properties(prism_curves_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+# The GPU devices' round-cone intersector against Embree's round linear
+# curves on random curves and rays. The core only.
+add_executable(prism_round_cone_test tests/unit/scene/round_cone_test.cpp)
+target_link_libraries(prism_round_cone_test PRIVATE prism)
+add_test(NAME prism_round_cone_test COMMAND prism_round_cone_test)
+set_tests_properties(prism_round_cone_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
 # The public session API and prism_io: a CPU render into a RenderResult,
 # AOVs, exposure, crops, cancellation, files, misuse. The core and
 # prism_io only (no USD).
@@ -903,6 +917,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_bsdf_consistency_mapped_normal_test COMMAND prism_bsdf_consistency_test -m 40)
     set_tests_properties(prism_bsdf_consistency_mapped_normal_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # The hair BSDF on curve hits: its white furnace, sampled against evaluated weights.
+    add_executable(prism_hair_bsdf_test tests/unit/materials/hair_bsdf.cpp)
+    target_link_libraries(prism_hair_bsdf_test PRIVATE prism)
+    add_test(NAME prism_hair_bsdf_test COMMAND prism_hair_bsdf_test)
+    set_tests_properties(prism_hair_bsdf_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
     # EON (energy-compensated Oren-Nayar) albedo per channel, and its white furnace.
     add_executable(prism_eon_albedo_test tests/unit/materials/eon_albedo.cpp)
     target_link_libraries(prism_eon_albedo_test PRIVATE prism)
@@ -914,7 +934,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     # that fixes it fails the probe instead of leaving an obsolete repair.
     set(_prism_repair_probes
         unique-graph-node-names one-output-color-transform empty-image-color-space layers-over-mixes
-        geomprop-values remap-color4 splittb-axis uniform-colors constant-address-defaults
+        geomprop-values remap-color4 splittb-axis hair-slot hair-cuticle-angle uniform-colors constant-address-defaults
         thin-walled gltf-pbr-unit-ior-specular gltf-pbr-volume gltf-pbr-thin-walled gltf-pbr-unit-ior transmission-fresnel
         usd-preview-transmission lama-dielectric lama-generalized-schlick black-bases oren-nayar-energy
         dispersion thin-walled-subsurface-color layer-split height-gradients rough-dielectric-reflection

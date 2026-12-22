@@ -651,4 +651,16 @@ std::string DirectionalBiasPath(mi::neuraylib::ICompiled_material const* materia
     return PhaseFunctionOf(material).components[0].value;
 }
 
+bool HasHairBsdf(mi::neuraylib::ICompiled_material const* material)
+{
+    if (!material) return false;
+    mi::base::Handle<const mi::neuraylib::IExpression> hair(material->lookup_sub_expression("hair"));
+    if (!hair) return false;
+    if (hair->get_kind() != mi::neuraylib::IExpression::EK_CONSTANT) return true;
+    mi::base::Handle<const mi::neuraylib::IExpression_constant> constant(
+        hair->get_interface<mi::neuraylib::IExpression_constant>());
+    mi::base::Handle<const mi::neuraylib::IValue> value(constant->get_value());
+    return value && value->get_kind() != mi::neuraylib::IValue::VK_INVALID_DF;
+}
+
 } // namespace mdl

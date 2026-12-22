@@ -10,6 +10,12 @@
 static const uint kProtoTriangles = 0u;
 // 1 was quads (the former analytic Quad and Box shapes).
 static const uint kProtoSpheres = 2u;
+// Round linear curves, in the spheres' float4 array from info.z: per piece (first
+// vertex bits, neighbour flags, curve length), then per vertex (centre, radius),
+// (tangent, curve u) and (frame).
+static const uint kProtoCurves = 3u;
+static const uint kCurveLeft = 1u;   // the previous piece ends at this one's first vertex
+static const uint kCurveRight = 2u;  // the next piece starts at this one's last vertex
 
 // Instance flags.
 static const uint kInstancePlacement = 1u;   // has a placement transform (normal/tangent matrices)
@@ -226,6 +232,7 @@ struct GpuPrototype {
     uint4 attributes; // first normal (the first vertex), texture coordinate and tangent
                       // (kAttributeAbsent: none),
                       // w: vertex count
+                      // Curves: y the st primvar's offset (kAttributeAbsent: none), w vertex count
 };
 
 // One named primvar of a prototype: x: scene data id (string constant of the
