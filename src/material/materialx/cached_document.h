@@ -14,6 +14,7 @@
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #ifdef _WIN32
@@ -23,6 +24,12 @@
 #endif
 
 namespace prism::materialx {
+
+namespace resource_detail {
+// Holds the PublicationLock of `path` (material_resource.h, whose system headers
+// stay out of this one) until the result is destroyed; null when it is refused.
+PRISM_INTERNAL_API std::shared_ptr<void> LockPublication(const std::filesystem::path& path);
+} // namespace resource_detail
 
 // cacheDir / "<prefix><sha1 of xml>.mtlx", written once (temporary file and
 // rename). Throws when it cannot be written.

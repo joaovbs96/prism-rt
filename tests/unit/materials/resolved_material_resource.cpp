@@ -1,6 +1,7 @@
 #include "material/materialx/resolved_resource.h"
 
 #include "cache/store.h"
+#include "core/internal_export.h"
 
 #include <chrono>
 #include <atomic>
@@ -8,10 +9,20 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+// Declared in usd/material_service/material_service_impl.h.
+namespace prism::materials::service_detail {
+PRISM_USD_INTERNAL_API bool PublishImmutableText(std::filesystem::path const &cacheDir, std::string const &key,
+                                                 std::string const &text, std::filesystem::path *published);
+}
+#endif
 
 namespace {
 void require(bool condition, char const *message)
@@ -53,6 +64,28 @@ std::filesystem::path uniqueRoot(char const *stem)
     return std::filesystem::temp_directory_path() /
         (stem + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 }
+
+#ifdef _WIN32
+// Whether a second publisher of a document gets through while the first is
+// between its look at the cache and its rename.
+bool publishersOverlap(std::function<std::filesystem::path()> const &publish)
+{
+    std::atomic<int> uses{0};
+    std::future<std::filesystem::path> second;
+    bool overlap = false;
+    prism::cache::testing::SetUseHook([&](std::filesystem::path const &) {
+        // A publisher lists the document before that look and before it writes.
+        if (++uses != 2) return;
+        second = std::async(std::launch::async, publish);
+        overlap = second.wait_for(std::chrono::milliseconds(200)) == std::future_status::ready;
+    });
+    const auto first = publish();
+    prism::cache::testing::SetUseHook({});
+    require(second.valid() && second.get() == first && std::filesystem::exists(first),
+            "two publishers of one document returned different files");
+    return overlap;
+}
+#endif
 
 // Threads that read the resolver timestamps of their own files at the same
 // moment, as the first time stamps are read in the process (texture prefetch
@@ -208,6 +241,22 @@ int main(int argc, char **argv)
             require(removed && std::filesystem::exists(again->path),
                     "a cached resource removed before its listing was returned missing");
         }
+
+#ifdef _WIN32
+        // Publishers of one document take turns, in one process as in several:
+        // plain opens of its name fail while a rename creates or replaces it.
+        {
+            const auto documents = root / "documents";
+            const std::string xml = "<materialx version=\"1.39\"/>\n";
+            require(!publishersOverlap([&] {
+                        std::filesystem::path path;
+                        require(prism::materials::service_detail::PublishImmutableText(documents, "usd", xml, &path),
+                                "cannot publish a converted USD document");
+                        return path;
+                    }),
+                    "a converted USD document was published twice at the same time");
+        }
+#endif
 
         const auto concurrentSource = root / "concurrent.mtlx";
         writeBytes(concurrentSource, "<materialx name=\"shared\">concurrent</materialx>");

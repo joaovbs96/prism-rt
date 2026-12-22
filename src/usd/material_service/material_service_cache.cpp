@@ -2,6 +2,7 @@
 // associations, conversion artifacts), the converted documents it publishes,
 // and Impl::Compile, which binds a template or compiles and records the result.
 #include "material_service_impl.h"
+#include "material/materialx/cached_document.h"
 #include "material/materialx/loader.h"
 #include "cache/disk_guard.h"
 
@@ -38,6 +39,11 @@ bool PublishImmutableTextUnmarked(const std::filesystem::path& cacheDir,
     std::filesystem::create_directories(cacheDir, error);
     if (error) return false;
     auto candidate = cacheDir / (key + ".mtlx");
+#ifdef _WIN32
+    // One publisher at a time: Windows refuses plain opens of a name while a
+    // rename creates or replaces it, and MaterialX opens the document by name.
+    const auto publication = prism::materialx::resource_detail::LockPublication(candidate);
+#endif
     if (std::filesystem::exists(candidate, error) && !error) {
         std::ifstream input(candidate, std::ios::binary);
         const std::string existing((std::istreambuf_iterator<char>(input)), {});

@@ -184,9 +184,9 @@ extern std::unordered_map<uint64_t, EditedMaterials>& gEditedMaterials;
 extern std::vector<ConversionArtifact>& gConversionArtifacts;
 bool TemplateStructure(NetworkSnapshot graph, NetworkSnapshot* structure);
 std::string HashText(const std::string& text);
-bool PublishImmutableText(const std::filesystem::path& cacheDir,
-                          const std::string& key, const std::string& text,
-                          std::filesystem::path* published);
+PRISM_USD_INTERNAL_API bool PublishImmutableText(const std::filesystem::path& cacheDir,
+                                                 const std::string& key, const std::string& text,
+                                                 std::filesystem::path* published);
 
 // A network's textures (texture_assets.cpp).
 std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
