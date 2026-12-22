@@ -28,7 +28,7 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 | `full` | Also captures the scene. Use it only if the host never edits the stage outside its calls |
 
 - Once the render runs, the host can poll `IsConverged()`. The statistic `preparationWaitsForExecute` is true when only another `Execute` can make progress.
-- Calling `Execute` again without changes is cheap and does not restart the render.
+- Calling `Execute` again without changes is cheap and does not restart the render. If something other than `Stop` interrupted the render, such as the allocation of another render buffer, it continues.
 - A render ends in a fixed order: its last pass is published, then its final denoise, then the render buffers report `IsConverged()`, then the render pass does. After a failure, or with nothing to render, the buffers get their [empty values](#converged-images) before they report converged. A render that ends while an edit is still being prepared does not report converged.
 - So when the render pass is converged, the buffers hold the final image, and the next `Map()` returns it unless an earlier `Map()` is still open. Whether the host has shown it yet depends on where it reads convergence:
 

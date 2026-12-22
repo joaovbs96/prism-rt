@@ -366,6 +366,29 @@ void FailureWhileRenderingChecks(Fixture &fixture)
     Require(Current(fixture), "the render after the failures is not current");
 }
 
+// The allocation of a buffer outside the bindings stops the render: the next
+// host frame continues it. After the host's Stop only a change does.
+void InterruptedRenderChecks(Fixture &fixture)
+{
+    PrismRenderBuffer unbound(SdfPath("/unbound"), &fixture.thread);
+    StartHeldRun(fixture);
+    unbound.Allocate(GfVec3i(8, 8, 1), HdFormatFloat32Vec4, false);
+    Require(!fixture.thread.IsRendering(), "the allocation did not stop the render");
+    fixture.thread.ResumeRender();
+    HostFrame(fixture);
+    Wait([&] { return fixture.bridge->IsConverged(); }, "a render that an allocation stopped never converges");
+    Require(Current(fixture), "the continued render is not current");
+
+    StartHeldRun(fixture);
+    fixture.bridge->Stop();
+    HostFrame(fixture);
+    Require(!fixture.thread.IsRendering(), "a host frame without a change ended the host's Stop");
+    fixture.thread.ResumeRender();
+    fixture.bridge->RestartAccumulation();
+    RenderAt(fixture);
+    Require(Current(fixture), "the render after Stop and Restart is not current");
+}
+
 // passScratchBytes: 0 while keepPassScratch is off, the held storage (at
 // least 20 bytes per pixel) while it is on.
 void PassScratchChecks(Fixture &fixture)
@@ -482,6 +505,7 @@ int RunHostStatsTests()
         FailedRerenderChecks(fixture);
         RestartRetryChecks(fixture);
         FailureWhileRenderingChecks(fixture);
+        InterruptedRenderChecks(fixture);
         PassScratchChecks(fixture);
         PreviewChecks(fixture);
     } catch (std::exception const &error) {

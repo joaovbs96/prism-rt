@@ -145,6 +145,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     bool renderTagsChanged = false;
     bool stateChanged = false;
     bool resumeRequested = false;
+    bool interrupted = false;
     *advancedOut = false;
     // A background step keeps the frame's state as the host gave it.
     static const HdRenderPassAovBindingVector noBindings;
@@ -201,6 +202,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             readScene = _impl->settings.backgroundPreparation == RenderSettings::BackgroundPreparation::Full;
         stateChanged = _impl->stateDirty;
         resumeRequested = _impl->resumeRequested;
+        // Stopped without a change (an unbound buffer's allocation, a frame
+        // with an invalid framing): the render goes on.
+        interrupted = !background && !_impl->hostStopped &&
+            !_impl->renderThread->IsRendering() && !_converged.load();
         hasPreparationWork = _impl->sceneDirty || _impl->captureActive ||
             _impl->buildFuture.valid();
         spareOnly = !_impl->sceneDirty && !_impl->captureActive &&
@@ -211,7 +216,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         if (background && !hasPreparationWork && !refold) return false;
         if (!_impl->sceneDirty && !_impl->stateDirty && !resumeRequested && !cameraChanged &&
             !bindingsChanged && !renderTagsChanged && !hasPreparationWork &&
-            !clearNeeded && !refold)
+            !clearNeeded && !refold && !interrupted)
             return false;
     }
 
@@ -1380,7 +1385,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     _impl->RefreshLoadingPhaseLocked();
     *advancedOut = hasCompleted || published || captureWorked;
     if (spareOnly && !stateChanged && !resumeRequested && !cameraChanged && !bindingsChanged &&
-        !renderTagsChanged && !clearNeeded && !published && !captureWorked &&
+        !renderTagsChanged && !clearNeeded && !published && !captureWorked && !interrupted &&
         !_impl->sceneDirty && !_impl->captureActive) {
         // Only the spare bank advanced. The displayed frame is unchanged, so
         // neither restart the render worker nor clear its convergence.
