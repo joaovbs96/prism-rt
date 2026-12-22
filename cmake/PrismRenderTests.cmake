@@ -942,11 +942,13 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # transforms (translation, rotation, an analytic sphere), the camera,
     # time-sampled points (and a refined subdivision surface), velocities and
     # accelerations, PointInstancer positions, velocities and angular
-    # velocities, and UsdSkel skinning at each step.
-    foreach(_motion transform camera deform velocity instancer skel)
+    # velocities, UsdSkel skinning at each step, and transforms of curves.
+    foreach(_motion transform camera deform velocity instancer skel curves)
         prism_add_parity_fixture(NAME motion_${_motion} SCENE tests/hydra/fixtures/motion_${_motion}.usda
             SPP 32 ARGS --time 1)
     endforeach()
+    set_tests_properties(prism_parity_motion_curves_cli prism_parity_motion_curves_hydra PROPERTIES
+        FAIL_REGULAR_EXPRESSION "the deformation of curves is not motion-blurred")
     # Moving lights sampled at each path's time (docs/motion_blur.md): UsdLux lights moved by their transforms (a parent's too, a
     # shaped light), and emissive meshes that move and deform. The loaders
     # order lights differently, so the parity is within the noise (0.064 and
@@ -1005,7 +1007,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 FIXTURES_REQUIRED "prism_motion_off_${name};prism_motion_off_${name}_${_label}")
         endforeach()
     endfunction()
-    foreach(_motion transform camera deform velocity instancer skel light emitter)
+    foreach(_motion transform camera deform velocity instancer skel curves light emitter)
         _prism_motion_off(${_motion} motion_${_motion}
             cli_flag:cli:motion_${_motion}.usda:--motion-blur+false
             cli_closed:cli:motion_${_motion}.usda:--shutter+0,0
@@ -1064,7 +1066,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         # 0.027); at 1024 samples against the per-sample CPU 0.0042, 0.0028,
         # 0.024, 0.010, 0.0072.
         foreach(_case IN ITEMS "transform|0.01|0.01" "deform|0.01|0.01" "emitter|0.02|0.05" "light|0.02|0.03"
-                               "quad|0.01|0.02")
+                               "quad|0.01|0.02" "curves|0.02|0.02")
             string(REPLACE "|" ";" _fields "${_case}")
             list(GET _fields 0 _name)
             list(GET _fields 1 _pass_tolerance)
