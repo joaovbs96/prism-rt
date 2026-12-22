@@ -1944,6 +1944,19 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # A face count beyond the face vertex indices: the face is skipped.
     prism_add_parity_fixture(NAME huge_face_count
         SCENE tests/hydra/fixtures/huge_face_count.usda WIDTH 64 HEIGHT 32 SPP 4)
+    # Displacement by the materials of geometry subsets, next to faces without it, ...
+    prism_add_parity_fixture(NAME displacement_subsets SCENE tests/hydra/fixtures/displacement_subsets.usda
+        WIDTH 96 HEIGHT 64)
+    # ... on black boxes with an emitter inside: they stay closed, so nothing is lit.
+    prism_add_parity_fixture(NAME displacement_subsets_closed SCENE tests/hydra/fixtures/displacement_subsets_closed.usda
+        NO_DOME WIDTH 144 HEIGHT 96)
+    foreach(_frontend IN ITEMS cli hydra)
+        add_test(NAME prism_parity_displacement_subsets_closed_${_frontend}_black
+            COMMAND prism_compare_images "${prism_parity_displacement_subsets_closed_dir}/${_frontend}/image.exr"
+                --expect-mean 0 --mean-tolerance 0 --max-value 0)
+        set_tests_properties(prism_parity_displacement_subsets_closed_${_frontend}_black PROPERTIES
+            FIXTURES_REQUIRED prism_parity_displacement_subsets_closed)
+    endforeach()
     # ... load-time displacement and implicit surfaces (refined), a UsdPreviewSurface
     # emitter on refined meshes, mesh holes, leftHanded and mirrored meshes,
     # GeomSubset bindings, uniform and constant normals, purposes (both

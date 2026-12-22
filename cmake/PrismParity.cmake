@@ -45,7 +45,7 @@ set(_prism_lit_parity_fixtures
     color_rendering_space_setting colorspace_open_pbr_acescg colorspace_open_pbr_lin_rec709
     cornell_box cutout_clear cutout_medium declaration_repairs default_sampling_dome_sun
     default_sampling_glass default_sampling_sss deferred_material_bindings denoise dispersion
-    displacement displacement_shared_tangents display_color_interpolation display_color_reader
+    displacement displacement_shared_tangents displacement_subsets display_color_interpolation display_color_reader
     dome_camera_visibility dome_color_temperature dome_loose dome_orientation_NegZ
     dome_orientation_PosZ dome_usdz double_sided empty_face_counts env_dome exposure exposure_base
     faceted_mesh facevarying_shared_tangents facevarying_shared_tangents_auto foliage_cards

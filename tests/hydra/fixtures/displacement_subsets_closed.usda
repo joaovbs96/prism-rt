@@ -1,0 +1,198 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Closed boxes, a polygon mesh and a Catmull-Clark surface, black outside with a bright one inside:
+# the front and the top are displaced by a material each, the right side by none. Any light in the
+# image leaked through the edges where they meet.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 70
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 7)
+        float3 xformOp:rotateXYZ = (0, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Mesh "Box" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        uniform bool doubleSided = 1
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]
+        point3f[] points = [(-0.69499, -0.50128, -0.12532), (0.13035, -0.77199, 0.3702), (-0.69499, 0.3763, 0.3541), (0.13035, 0.1056, 0.84962), (-0.13035, 0.77199, -0.3702), (0.69499, 0.50128, 0.12532), (-0.13035, -0.1056, -0.84962), (0.69499, -0.3763, -0.3541)]
+        double3 xformOp:translate = (-0.95, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/Black>
+
+        def GeomSubset "Front" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [0]
+            rel material:binding = </World/Looks/Raised>
+        }
+
+        def GeomSubset "Top" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [1]
+            rel material:binding = </World/Looks/RaisedMore>
+        }
+    }
+
+    def Mesh "BoxLight" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        uniform bool doubleSided = 1
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]
+        point3f[] points = [(-0.62549, -0.45115, -0.11279), (0.11731, -0.69479, 0.33318), (-0.62549, 0.33867, 0.31869), (0.11731, 0.09504, 0.76466), (-0.11731, 0.69479, -0.33318), (0.62549, 0.45115, 0.11279), (-0.11731, -0.09504, -0.76466), (0.62549, -0.33867, -0.31869)]
+        double3 xformOp:translate = (-0.95, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/Bright>
+    }
+
+    def Mesh "Rounded" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "catmullClark"
+        uniform bool doubleSided = 1
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]
+        point3f[] points = [(-1.04248, -0.75192, -0.18798), (0.19552, -1.15798, 0.5553), (-1.04248, 0.56445, 0.53115), (0.19552, 0.15839, 1.27443), (-0.19552, 1.15798, -0.5553), (1.04248, 0.75192, 0.18798), (-0.19552, -0.15839, -1.27443), (1.04248, -0.56445, -0.53115)]
+        double3 xformOp:translate = (0.95, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/Black>
+
+        def GeomSubset "Front" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [0]
+            rel material:binding = </World/Looks/Raised>
+        }
+
+        def GeomSubset "Top" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [1]
+            rel material:binding = </World/Looks/RaisedMore>
+        }
+    }
+
+    def Mesh "RoundedLight" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "catmullClark"
+        uniform bool doubleSided = 1
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]
+        point3f[] points = [(-0.88611, -0.63914, -0.15979), (0.16619, -0.98428, 0.472), (-0.88611, 0.47978, 0.45148), (0.16619, 0.13463, 1.08327), (-0.16619, 0.98428, -0.472), (0.88611, 0.63914, 0.15979), (-0.16619, -0.13463, -1.08327), (0.88611, -0.47978, -0.45148)]
+        double3 xformOp:translate = (0.95, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/Bright>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Black"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Black/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 1
+                color3f inputs:base_color = (0, 0, 0)
+                float inputs:specular = 0
+                token outputs:out
+            }
+        }
+
+        def Material "Raised"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Raised/Surface.outputs:out>
+            token outputs:mtlx:displacement.connect = </World/Looks/Raised/Displace.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 1
+                color3f inputs:base_color = (0, 0, 0)
+                float inputs:specular = 0
+                token outputs:out
+            }
+
+            def Shader "Displace"
+            {
+                uniform token info:id = "ND_displacement_float"
+                float inputs:displacement = 1
+                float inputs:scale = 0.08
+                token outputs:out
+            }
+        }
+
+        def Material "RaisedMore"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/RaisedMore/Surface.outputs:out>
+            token outputs:mtlx:displacement.connect = </World/Looks/RaisedMore/Displace.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 1
+                color3f inputs:base_color = (0, 0, 0)
+                float inputs:specular = 0
+                token outputs:out
+            }
+
+            def Shader "Displace"
+            {
+                uniform token info:id = "ND_displacement_float"
+                float inputs:displacement = 1
+                float inputs:scale = 0.16
+                token outputs:out
+            }
+        }
+
+        def Material "Bright"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Bright/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 1
+                color3f inputs:base_color = (0, 0, 0)
+                float inputs:specular = 0
+                float inputs:emission = 100
+                color3f inputs:emission_color = (1, 1, 1)
+                token outputs:out
+            }
+        }
+    }
+}
