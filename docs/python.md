@@ -126,6 +126,7 @@ scene.commit()
 ```
 
 - `prism.gltf.load` takes `light_scale` and `variant`, as `--gltf-light-scale` and `--gltf-variant`. Its result lists the file's cameras in `cameras` (`name`, `index`, `desc`; not added to the scene). `prism.gltf.camera(gltf, "top", width, height)` picks one by name or index and gives it the image's aspect ratio, as `--camera` does: pass it as `create_session`'s `camera` or `SessionOptions.camera_desc`.
+- `prism.gltf.load` and `prism.obj.load` open a file as the command line does: through OpenUSD's file format plugin for it when there is one ([glTF](gltf.md), [OBJ](obj.md)), else through the built-in loader. With both, the meshes placed once are one mesh in world space (`result.mesh`, prim id 0), and `result.meshes` and `result.instances` list everything the file added. If `prismrt.usd` cannot be imported, for example because another USD build is loaded, the built-in loader opens the file.
 - `prism.environment_from_file(path, exposure=0)` is the command line's `--env FILE --env-exposure STOPS`, and `prism.constant_environment(color, exposure=0)` is `--env-color`. Add the result with `scene.add_environment(desc=...)`. The command line uses them in place of the file's domes: pass `domes=False` to `prism.usd.load` and `dome=False` to `add_backdrop`.
 
 ### USD

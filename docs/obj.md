@@ -13,7 +13,7 @@ prism.obj.load(scene, "model.obj")
 
 The second command shows one MTL material on the [material preview](material_preview.md) scene.
 
-When OpenUSD has a file format plugin for OBJ (on `PXR_PLUGINPATH_NAME`), the command line opens the file through it, as usdview does; otherwise it uses PrismRT's built-in loader and says so. [`--strict`](hydra_settings.md#strict-mode) also fails when the plugin drops or replaces data of the file. The sections below describe the built-in loader.
+When OpenUSD has a file format plugin for OBJ (on `PXR_PLUGINPATH_NAME`), the command line and Python open the file through it, as usdview does; otherwise they use PrismRT's built-in loader. In C++, `prism::obj::Load` always uses the built-in loader, and `prism::usd::Load` the plugin. [`--strict`](hydra_settings.md#strict-mode) also fails when the plugin drops or replaces data of the file. The sections below describe the built-in loader.
 
 <figure markdown="span">
   ![The Sponza atrium with coloured curtains, banners and plants, lit by a sunny sky](images/guides/obj_sponza.jpg){ loading=lazy }

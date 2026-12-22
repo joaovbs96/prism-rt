@@ -18,7 +18,13 @@ prism.gltf.load(scene, "model.glb")
 | `--gltf-light-scale F` | Multiply the light intensities |
 | `--honor-double-sided true` | Hide the back faces of single-sided materials |
 
-When OpenUSD has a file format plugin for glTF (on `PXR_PLUGINPATH_NAME`), the command line opens the file through it, as usdview does; otherwise it uses PrismRT's built-in loader and says so. `--camera`, `--gltf-variant` and `--gltf-light-scale` work with both. Through the plugin, node animations play as in any USD file: `--time` chooses the time code, and without it the nodes are at rest. The built-in loader ignores animations. `TANGENT` is not used through the plugin: tangents come from the UVs. [`--strict`](hydra_settings.md#strict-mode) also fails when the plugin drops or replaces data of the file. The sections below describe the built-in loader.
+When OpenUSD has a file format plugin for glTF (on `PXR_PLUGINPATH_NAME`), the command line and Python open the file through it, as usdview does; otherwise they use PrismRT's built-in loader. In C++, `prism::gltf::Load` always uses the built-in loader, and `prism::usd::Load` the plugin. `--camera`, `--gltf-variant` and `--gltf-light-scale` work with both. [`--strict`](hydra_settings.md#strict-mode) also fails when the plugin drops or replaces data of the file. Through the plugin:
+
+- Node animations play as in any USD file: `--time` chooses the time code, and without it the nodes are at rest. The built-in loader ignores animations.
+- Lines are drawn, as tubes of the default curve width (`--default-curve-width`, 1 scene unit). The built-in loader skips them.
+- `TANGENT` is not used: tangents come from the UVs.
+
+The sections below describe the built-in loader.
 
 ## Geometry
 
