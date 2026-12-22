@@ -13,6 +13,7 @@
     OIDN_KEY      / oidn_key  Open Image Denoise cache key
     OPENVDB_KEY   / openvdb_key  OpenVDB cache key
     PRISM_DEP_<NAME>          one per version (ONETBB, EMBREE, PYTHON, NANOBIND, ...)
+    PRISM_DEP_VULKAN_SDK_SHA256, PRISM_DEP_VULKAN_RT_SHA256  of the Vulkan SDK's installer and runtime
     python                    for actions/setup-python
   Outside Actions (no GITHUB_ENV) it prints them, as a dry run.
 #>
@@ -38,6 +39,8 @@ $values = [ordered]@{
     PRISM_DEP_MDL_SDK         = $d.mdl_sdk.version
     PRISM_DEP_PYTHON          = $d.python.version
     PRISM_DEP_VULKAN_SDK      = $d.vulkan_sdk.version
+    PRISM_DEP_VULKAN_SDK_SHA256 = $d.vulkan_sdk.sha256.windows
+    PRISM_DEP_VULKAN_RT_SHA256  = $d.vulkan_sdk.sha256.windows_runtime
     PRISM_DEP_NANOBIND        = $d.nanobind.version
 }
 $outputs = [ordered]@{

@@ -461,6 +461,8 @@ jobs:
           $ProgressPreference = "SilentlyContinue"
           Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe" `
             -OutFile $installer -MaximumRetryCount 3 -RetryIntervalSec 5
+          $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash
+          if ($hash -ne $env:PRISM_DEP_VULKAN_SDK_SHA256) { throw "Vulkan SDK installer: SHA-256 $hash, expected $env:PRISM_DEP_VULKAN_SDK_SHA256" }
           Start-Process -FilePath $installer -Wait -ArgumentList `
             "--root", "$env:RUNNER_TEMP\VulkanSDK\$version", "--accept-licenses", "--default-answer", "--confirm-command", "install"
           if (-not (Test-Path "$env:RUNNER_TEMP\VulkanSDK\$version\Bin\dxc.exe")) { throw "Vulkan SDK install failed" }
@@ -472,6 +474,8 @@ jobs:
           $rt = "$env:RUNNER_TEMP\VulkanRT.zip"
           Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$version/windows/VulkanRT-X64-$version-Components.zip" `
             -OutFile $rt -MaximumRetryCount 3 -RetryIntervalSec 5
+          $hash = (Get-FileHash -Algorithm SHA256 $rt).Hash
+          if ($hash -ne $env:PRISM_DEP_VULKAN_RT_SHA256) { throw "Vulkan runtime: SHA-256 $hash, expected $env:PRISM_DEP_VULKAN_RT_SHA256" }
           Expand-Archive $rt -DestinationPath $env:RUNNER_TEMP\vulkan-rt -Force
           $loaderDir = "$env:RUNNER_TEMP\vulkan-rt\VulkanRT-X64-$version-Components\x64"
           if (-not (Test-Path "$loaderDir\vulkan-1.dll")) { throw "Vulkan loader missing" }

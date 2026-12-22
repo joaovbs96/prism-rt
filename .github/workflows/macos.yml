@@ -448,9 +448,12 @@ jobs:
       # the Vulkan SDK of tools/deps.json.
       - name: Install the Vulkan SDK
         run: |
-          version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['vulkan_sdk']['version'])")
+          read -r version sha256 < <(python3 -I -c "import json
+          v = json.load(open('tools/deps.json'))['vulkan_sdk']
+          print(v['version'], v['sha256']['macos'])")
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/vulkan-sdk.zip" \
             "https://sdk.lunarg.com/sdk/download/$version/mac/vulkansdk-macos-$version.zip"
+          echo "$sha256  $RUNNER_TEMP/vulkan-sdk.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/vulkan-sdk.zip" -d "$RUNNER_TEMP/vulkan-sdk"
           installer=$(echo "$RUNNER_TEMP"/vulkan-sdk/vulkansdk-macOS-*.app/Contents/MacOS/vulkansdk-macOS-*)
           sudo "$installer" --root "$HOME/VulkanSDK/$version" --accept-licenses --default-answer --confirm-command install
