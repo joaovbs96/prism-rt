@@ -620,7 +620,8 @@ std::string ColorManagement::Resolve(std::string const &space) const
 
 void ColorManagement::WarnUnknownTag(std::string const &tag) const
 {
-    if (tag == "unknown") return;  // USD's token for a colour in no known space
+    // USD's tokens for a colour in no known space and for values without one.
+    if (tag == "unknown" || DataToken(tag)) return;
     std::lock_guard lock(m_impl->mutex);
     if (m_impl->warnedTags.insert(tag).second)
         std::cerr << "PrismRT: the OpenColorIO config '" << m_impl->config << "' has no colour space '" << tag

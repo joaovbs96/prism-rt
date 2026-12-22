@@ -360,12 +360,17 @@ void TestOlderSpaceNames(std::filesystem::path const& directory)
         read = prism::color::TaggedOrUntaggedColorSpace(neither.get(), "lin_ap1_scene",
                                                         prism::color::UntaggedColorInput::LightColor,
                                                         prism::color::kDefaultUntaggedColorPolicy);
+    for (const char* token : {"identity", "unknown"})
+        prism::color::TaggedOrUntaggedColorSpace(neither.get(), token, prism::color::UntaggedColorInput::LightColor,
+                                                 prism::color::kDefaultUntaggedColorPolicy);
     std::cerr.rdbuf(previous);
     const std::string text = log.str();
     const size_t first = text.find("'lin_ap1_scene'");
     Check(neither->Resolve("lin_ap1_scene").empty() && read == "lin_rec709", "an unknown tag reads as untagged");
     Check(first != std::string::npos && text.find("'lin_ap1_scene'", first + 1) == std::string::npos,
           "with one warning naming it: " + text);
+    Check(text.find("'identity'") == std::string::npos && text.find("'unknown'") == std::string::npos,
+          "USD's tokens for no colour space give no warning: " + text);
 }
 
 // kDefaultConfig on an OpenColorIO without studio-config-latest (2.2), the
