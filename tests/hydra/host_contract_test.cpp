@@ -34,8 +34,8 @@
 //                                 tasks created with prism:hydra:nativeTasks off stay the
 //                                 stock ones; "launcher" (PRISM_HYDRA_NATIVE_TASKS=1): Prism's
 //                                 or the stock pick task, switched between frames
-//   delegate-state                GetRenderSettingsVersion, IsPaused, IsStopped and
-//                                 the version statistics
+//   delegate-state                GetRenderSettingsVersion, IsPaused, IsStopped, the
+//                                 version statistics and the imageRevision setting
 //   scene-filter-plugins SCENE    the scene filters as scene index plugins of PrismRT:
 //                                 their order, applied once by the host's render index
 //                                 or by a delegate without a renderer name
@@ -1638,9 +1638,28 @@ void DelegateState()
                 when + ": prismVersionNumber is not major * 10000 + minor * 100 + patch");
     };
     requireVersion("No render index");
-    Require(StatInt(delegate->GetRenderStats(), "imageRevision") == 0, "No render index: imageRevision is not 0");
+    // The imageRevision statistic as a setting: read only, and not listed.
+    const TfToken imageRevision("prism:hydra:imageRevision");
+    auto requireRevision = [&](std::string const &when) {
+        const VtValue setting = delegate->GetRenderSetting(imageRevision);
+        const auto stats = delegate->GetRenderStats();
+        const auto statistic = stats.find("imageRevision");
+        Require(setting.IsHolding<int64_t>() && statistic != stats.end() && statistic->second == setting,
+                when + ": prism:hydra:imageRevision is not the imageRevision statistic");
+    };
+    requireRevision("No render index");
+    Require(delegate->GetRenderSetting(imageRevision) == VtValue(int64_t(0)), "The first imageRevision is not 0");
+    const unsigned int version = delegate->GetRenderSettingsVersion();
+    for (VtValue const &value : {VtValue(int64_t(7)), VtValue()}) {
+        delegate->SetRenderSetting(imageRevision, value);
+        requireRevision("After a write");
+        Require(delegate->GetRenderSettingsVersion() == version, "Writing imageRevision moved GetRenderSettingsVersion");
+    }
+    for (auto const &descriptor : delegate->GetRenderSettingDescriptors())
+        Require(descriptor.key != imageRevision, "imageRevision is among the settings hosts list");
     std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(delegate.Get(), {}));
     requireVersion("With a render index");
+    requireRevision("With a render index");
 }
 
 // 9. Deleting the delegate while it prepares the scene (materials, GPU
@@ -2278,20 +2297,21 @@ void ImageRevision(std::string const &scene)
     converge("the render with the prim again");
 
     // The documented rule, without its slow call: this host shows the colour
-    // after each Execute.
+    // after each Execute. Enough samples for looks between two changes.
+    host.Set("prism:sampling:samples", VtValue(64));
     host.SetCameraZ(0.6);
     std::vector<uint8_t> shown;
-    int64_t last = -1;
+    VtValue last;
     int executes = 0, skipped = 0;
-    for (bool edited = true, converged = false;; edited = false) {
-        const auto stats = host.Stats();
-        const int64_t revision = StatInt(stats, "imageRevision");
-        const bool finishedNow = StatDouble(stats, "percentDone") >= 100.0;
-        if (edited || revision != last || finishedNow != converged || StatBool(stats, "preparationPending")) {
+    for (bool edited = true, pending = false, converged = false;; edited = false) {
+        const VtValue revision = host.Get("prism:hydra:imageRevision");
+        const bool convergedNow = host.PassConverged();
+        if (edited || pending || revision != last || convergedNow != converged) {
             host.Execute();
             shown = host.Bytes(HdAovTokens->color);
+            pending = StatBool(host.Stats(), "preparationPending");
             last = revision;
-            converged = finishedNow;
+            converged = convergedNow;
             ++executes;
         } else if (converged) break;
         else ++skipped;
@@ -2303,6 +2323,8 @@ void ImageRevision(std::string const &scene)
 
     // One number per delegate.
     const int64_t changes = StatInt(host.Stats(), "imageRevision");
+    Require(host.Get("prism:hydra:imageRevision") == VtValue(changes),
+            "prism:hydra:imageRevision is not the imageRevision statistic");
     {
         Host other(Open(scene), Options{});
         other.RenderToConvergence();

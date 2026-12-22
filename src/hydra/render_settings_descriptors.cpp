@@ -4,6 +4,7 @@
 #include "task_delegate.h"
 
 #include "render_buffer.h"
+#include "render_drive.h"
 #include "render_pass.h"
 #include "scene_bridge.h"
 #include "selection_settings.h"
@@ -151,6 +152,7 @@ TfToken const _renderingColorSpace(prism::settings::key::renderingColorSpace);
 // Read-only: the OCIO name of the colour space the colour AOV is in.
 TfToken const _colorAovSpace(prism::settings::key::aovColorSpace);
 TfToken const _settingDescriptors(prism::settings::key::settingDescriptors);
+TfToken const _imageRevision(prism::settings::key::imageRevision);
 
 // A number of any numeric type (authored attributes may be float, double or
 // int64), as the CLI reads the RenderSettings prim. A value the type cannot
@@ -553,6 +555,8 @@ std::string PrismTaskDelegate::SettingDescriptorsJson() const
 
 VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
 {
+    // Hosts poll it: no bridge lock and no copy of the settings.
+    if (key == _imageRevision) return VtValue(static_cast<int64_t>(_drive->ImageRevision()));
     prism::hydra::RenderSettings s = _CurrentSettings();
     if (key == _samples) return VtValue(s.samples);
     if (key == _maxDepth) return VtValue(s.maxDepth);
@@ -676,6 +680,8 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
 
 void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &value)
 {
+    // Read only. It changes by itself, which is no change of a setting.
+    if (key == _imageRevision) return;
     // A host's value is explicit: it stays over the active render settings
     // prim, whether the prim changes later or another prim becomes active.
     // An empty value is the one reset Hydra can express: the setting then

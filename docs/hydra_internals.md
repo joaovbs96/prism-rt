@@ -53,6 +53,7 @@ Even then, call `Execute` two to four times per second while the render is not c
 
 Also note:
 
+- `GetRenderStats()` collects every statistic. A host that looks often reads the number from the read-only setting `prism:hydra:imageRevision`, with `GetRenderSetting`, and asks the render pass whether it is converged. It then needs `preparationPending` only once after each `Execute`, because only an `Execute` or the host's own changes can make it true.
 - Close every `Map()` before the next read. While one is open, another returns the same image, whatever the number says.
 - Do not tell images apart by the pointer that `Map()` returns: storage is used again, and tiles are written in place.
 - The number covers all buffers of one delegate. An AOV that changes with every pass, such as a light AOV, therefore changes it also while a denoise is on show. Another delegate has its own number.
