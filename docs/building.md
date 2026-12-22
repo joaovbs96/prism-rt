@@ -192,7 +192,7 @@ If CMake reports an old compiler after a Visual Studio update, delete `build\CMa
 
 ## Minimum versions
 
-Configure fails below the hard minimum, and warns below the tested minimum. With `-DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF`, OpenEXR 3.1 is accepted below its hard minimum (`relaxed` in `tools/deps.json`). These are minimums: the scripts build, and the packages use, the versions pinned in `tools/deps.json` ([supported versions](site/supported-versions.md)), such as MaterialX 1.39.6, the MDL SDK 2026.0.2, nanobind 3.1.0 and the Vulkan SDK 1.4.321.0.
+Configure fails below the hard minimum, and warns below the tested minimum. With `-DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF`, the default on Linux and macOS, OpenEXR 3.1 and classic TBB 2020.3 are accepted below their hard minimums, with a warning (`relaxed` in `tools/deps.json`). These are minimums: the scripts build, and the packages use, the versions pinned in `tools/deps.json` ([supported versions](site/supported-versions.md)), such as MaterialX 1.39.6, the MDL SDK 2026.0.2, nanobind 3.1.0 and the Vulkan SDK 1.4.321.0.
 
 | Dependency | Hard | Tested | Reason for the hard minimum |
 | --- | --- | --- | --- |
@@ -201,7 +201,7 @@ Configure fails below the hard minimum, and warns below the tested minimum. With
 | MaterialX | 1.39.3 | 1.39.5 | First MDL 1.10 generator |
 | NVIDIA MDL SDK | 2026.0.0 | 2026.0.0 | BSDF data structures |
 | OpenSubdiv | 3.5.1 | 3.5.1 | CMake package |
-| oneTBB | 2021.3 | 2021.9 | Task API that OpenUSD uses |
+| oneTBB | 2021.3 | 2021.9 | Task API that OpenUSD uses. Classic TBB 2020.3 is accepted with `PRISM_STRICT_DEPENDENCY_VERSIONS=OFF` |
 | Embree | 4.0 | 4.0 | Embree 4 ray queries |
 | Open Image Denoise | none | 2.3.0 | |
 | OpenImageIO | 2.5 | 2.5 | Texture system API |
