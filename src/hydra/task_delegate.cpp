@@ -13,6 +13,7 @@
 #include "device/device_teardown.h"
 #include "output/aov.h"
 #include "core/load_profile.h"
+#include "prism/version.h"
 #include "renderer/render_setting_table.h"
 #include "renderer/logger.h"
 
@@ -38,6 +39,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <mutex>
 #include <limits>
@@ -257,6 +259,13 @@ prism::hydra::RenderSettings PrismTaskDelegate::_CurrentSettings() const
 VtDictionary PrismTaskDelegate::GetRenderStats() const
 {
     VtDictionary result = _bridge ? _bridge->GetStats() : VtDictionary{};
+    // The build's version, for hosts that gate on it before they build a
+    // render index: the string, and major * 10000 + minor * 100 + patch to compare.
+    const std::string version = prism::Version();
+    int parts[3] = {0, 0, 0};
+    std::sscanf(version.c_str(), "%d.%d.%d", &parts[0], &parts[1], &parts[2]);
+    result["prismVersion"] = VtValue(version);
+    result["prismVersionNumber"] = VtValue(parts[0] * 10000 + parts[1] * 100 + parts[2]);
     result["activeRenderSettings"] = VtValue(_activeRenderSettings.GetString());
     // Where the scene filters (scene_filters.h) came from: the host's scene
     // index plugins, or the delegate.

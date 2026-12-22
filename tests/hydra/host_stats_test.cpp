@@ -7,7 +7,6 @@
 // device.
 #include "integration_fixture.h"
 
-#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -247,20 +246,6 @@ void CurrentFrameChecks(Fixture &fixture)
     Require(Current(fixture), "the frame of the new camera is not current");
 }
 
-// The version statistics exist before any scene is prepared.
-void VersionChecks(Fixture &fixture)
-{
-    const auto stats = fixture.bridge->GetStats();
-    Require(StringStat(stats, "prismVersion") == PRISM_EXPECTED_VERSION,
-            ("prismVersion is '" + StringStat(stats, "prismVersion") + "', CMake says " PRISM_EXPECTED_VERSION).c_str());
-    int major = 0, minor = 0, patch = 0;
-    Require(std::sscanf(PRISM_EXPECTED_VERSION, "%d.%d.%d", &major, &minor, &patch) == 3, "unparsable version");
-    auto number = stats.find("prismVersionNumber");
-    Require(number != stats.end() && number->second.IsHolding<int>() &&
-                number->second.UncheckedGet<int>() == major * 10000 + minor * 100 + patch,
-            "prismVersionNumber is not major * 10000 + minor * 100 + patch");
-}
-
 // Restart() prepares a scene again whose preparation failed, and does nothing
 // to a scene that is fine.
 void RestartRetryChecks(Fixture &fixture)
@@ -414,7 +399,6 @@ int RunHostStatsTests()
         settings.device = prism::device::DevicePreference::Cpu;
         settings.samples = 4;
         fixture.bridge->SetSettings(settings);
-        VersionChecks(fixture);
         fixture.scene->AddPrims({{SdfPath("/Plane"), HdPrimTypeTokens->mesh, Plane()},
                                  {SdfPath("/Dome"), HdPrimTypeTokens->domeLight, Dome()}});
         SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);

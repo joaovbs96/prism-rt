@@ -473,6 +473,7 @@ add_executable(prism_hydra_host_contract_test tests/hydra/host_contract_test.cpp
     src/hydra/implicit_mesh_scene_index.cpp)
 prism_enable_long_paths(prism_hydra_host_contract_test)
 target_include_directories(prism_hydra_host_contract_test PRIVATE ${PXR_INCLUDE_DIRS})
+target_compile_definitions(prism_hydra_host_contract_test PRIVATE PRISM_EXPECTED_VERSION="${PRISM_VERSION_STRING}")
 target_link_libraries(prism_hydra_host_contract_test PRIVATE
     PrismRT::core hd hdx hdsi usdImaging ${PXR_LIBRARIES} OpenImageIO::OpenImageIO TBB::tbb
     $<$<PLATFORM_ID:Windows>:psapi>)
@@ -759,7 +760,6 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/contract/contract_dump.cpp
         src/cli/cli_options.cpp src/cli/cache_commands.cpp src/cli/clear_cache.cpp)
     target_include_directories(prism_hydra_scene_bridge_test PRIVATE ${PXR_INCLUDE_DIRS})
-    target_compile_definitions(prism_hydra_scene_bridge_test PRIVATE PRISM_EXPECTED_VERSION="${PRISM_VERSION_STRING}")
     target_link_libraries(prism_hydra_scene_bridge_test PRIVATE
         PrismRT::core hd hdx ${PXR_LIBRARIES})
     set_target_properties(prism_hydra_scene_bridge_test PROPERTIES

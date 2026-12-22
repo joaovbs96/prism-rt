@@ -31,7 +31,8 @@
 //                                 tasks created with prism:hydra:nativeTasks off stay the
 //                                 stock ones; "launcher" (PRISM_HYDRA_NATIVE_TASKS=1): Prism's
 //                                 or the stock pick task, switched between frames
-//   delegate-state                GetRenderSettingsVersion, IsPaused and IsStopped
+//   delegate-state                GetRenderSettingsVersion, IsPaused, IsStopped and
+//                                 the version statistics
 //   scene-filter-plugins SCENE    the scene filters as scene index plugins of PrismRT:
 //                                 their order, applied once by the host's render index
 //                                 or by a delegate without a renderer name
@@ -1576,8 +1577,9 @@ void SceneIndexFilters(std::string const &scene, std::string const &camera)
     Require(d.differing == 0, "The host's scene index plugins give another image than the plugin's own filters");
 }
 // A delegate's state as a host queries it: the settings version moves with
-// every change of a setting's value only, and the pause and stop states
-// follow the render thread (no render yet: stopped).
+// every change of a setting's value only, the pause and stop states follow
+// the render thread (no render yet: stopped), and the version statistics are
+// there before the host builds its render index.
 void DelegateState()
 {
     HdPluginRenderDelegateUniqueHandle delegate =
@@ -1602,6 +1604,20 @@ void DelegateState()
     Require(delegate->IsPaused(), "Pause: the delegate does not say paused");
     delegate->Resume();
     Require(!delegate->IsPaused(), "Resume: the delegate still says paused");
+    auto requireVersion = [&](std::string const &when) {
+        int major = 0, minor = 0, patch = 0;
+        Require(std::sscanf(PRISM_EXPECTED_VERSION, "%d.%d.%d", &major, &minor, &patch) == 3, "Unparsable version");
+        const auto stats = delegate->GetRenderStats();
+        Require(StatString(stats, "prismVersion") == PRISM_EXPECTED_VERSION,
+                when + ": prismVersion is '" + StatString(stats, "prismVersion") + "', not " PRISM_EXPECTED_VERSION);
+        const auto number = stats.find("prismVersionNumber");
+        Require(number != stats.end() && number->second.IsHolding<int>() &&
+                number->second.UncheckedGet<int>() == major * 10000 + minor * 100 + patch,
+                when + ": prismVersionNumber is not major * 10000 + minor * 100 + patch");
+    };
+    requireVersion("No render index");
+    std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(delegate.Get(), {}));
+    requireVersion("With a render index");
 }
 
 // 9. Deleting the delegate while it prepares the scene (materials, GPU
