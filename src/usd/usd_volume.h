@@ -29,14 +29,16 @@ struct VolumeFieldSource {
     std::string dataType;   // fieldDataType ("float", "half"; empty: unauthored)
 };
 
-// The volume's description from its "density" field: the file resolved
-// through the resolver (relative to the layer that authored it), the grid by
-// name (else the file's first density grid). Other fields, fields that are not scalar OpenVDB grids and
-// a file that does not exist are warnings (once per message); nullopt when
+// The volume's description from its "density" field and the fields its
+// material reads (`materialFields`): the file resolved through the resolver
+// (relative to the layer that authored it), the grid by name (else the file's
+// first density grid). Other fields, fields that are not scalar OpenVDB grids
+// and a file that does not exist are warnings (once per message); nullopt when
 // the volume cannot render.
 PRISM_USD_INTERNAL_API std::optional<VolumeDesc> MakeVolumeDesc(std::string const& volumePath,
                                                                 std::vector<VolumeFieldSource> const& fields,
-                                                                pxr::ArResolverContext const& context);
+                                                                pxr::ArResolverContext const& context,
+                                                                std::vector<std::string> const& materialFields = {});
 
 // The volume prim types a scene index may carry for a field (Hydra bprims).
 inline bool IsOpenVdbFieldType(std::string const& primType) { return primType == "openvdbAsset"; }

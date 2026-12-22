@@ -57,14 +57,29 @@ PRISM_INTERNAL_API std::shared_ptr<const Grid> LoadGrid(std::string const& path,
 PRISM_INTERNAL_API std::shared_ptr<const Grid> DenseGrid(std::array<int, 3> const& dims, float const* values,
                                                          Matrix4d const& indexToObject);
 
-// A volume of the committed scene: its density grid, placed in the world,
-// with the default volume's coefficients per unit density (per scene unit).
+// The coefficients of a volume whose material is not proportional to its
+// field: absorption and scattering (6 floats per node) at field values
+// uniform from 0, interpolated linearly, and per majorant cell of the grid
+// the largest extinction in it. For emission, the absorption columns hold
+// the radiance per distance.
+struct CoefficientTable {
+    uint32_t intervals = 1;
+    float scale = 1.0f;  // intervals per unit field value
+    std::vector<float> values;
+    std::vector<float> majorant;
+};
+
+// A volume of the committed scene: its field's grid, placed in the world, with
+// its coefficients per unit field value (per scene unit) or their table.
 struct Placed {
     std::shared_ptr<const Grid> grid;
     // World to index space: index = (p, 1) * worldToIndex (row vectors).
     Matrix4d worldToIndex;
     std::array<float, 3> sigmaA{}, sigmaS{};
     float g = 0.0f;
+    std::shared_ptr<const CoefficientTable> table;  // null: proportional
+    // Emission only: the radiance per distance, in sigmaA.
+    bool emission = false;
 };
 
 struct VolumeSet {

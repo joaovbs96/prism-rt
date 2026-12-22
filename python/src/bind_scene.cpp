@@ -117,8 +117,8 @@ void BindDescriptions(nb::module_& m)
         .rw("index_to_object", &VolumeFieldDesc::indexToObject)
         .finish();
     Struct<VolumeDesc>(m, "VolumeDesc",
-                       "A heterogeneous volume in its own space (add_instance places it), rendered as the default "
-                       "volume of its density field: extinction "
+                       "A heterogeneous volume in its own space (add_instance places it, with a MaterialX "
+                       "volumematerial or without one), else rendered as the default volume of its density field: extinction "
                        "= density * `extinction` per scene unit, single-scattering `albedo`, Henyey-Greenstein "
                        "`anisotropy`. Rendered by the CPU and Vulkan devices.")
         .rw("fields", &VolumeDesc::fields)

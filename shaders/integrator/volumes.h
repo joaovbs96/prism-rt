@@ -24,6 +24,14 @@
 // Overlapping volumes are independent trackers; the nearest real collision
 // wins (superposed collision processes).
 //
+// A volume whose coefficients are not proportional to its field (a material's
+// curve) has a table of them over the field's values, interpolated linearly;
+// its majorant cells then bound the extinction itself and majorantScale is 1.
+//
+// Emission (radiance per distance) has records of its own after the volumes',
+// each with the field it reads: sigmaA is the radiance per unit field value
+// (or the table's first column), the majorant cells bound it.
+//
 // The backend provides:
 //   uint         volumeCount()
 //   VolumeRecord volume(uint i)
@@ -32,6 +40,9 @@
 //                                                             lookup in the cell can return
 //   void         volumeMajorantMiss()                         counts a lookup above it
 //   bool         volumeStepsLeft(uint steps)                  a walk may do its `steps`th collision
+//   float3       volumeTable(uint i, uint node, uint column)  a table's sigmaA (column 0) or
+//                                                             sigmaS (1) at a node
+//   uint         volumeEmissionCount()                        emission records, after the volumes'
 // and, for the path tracer's scattering events in volumes (path_tracer.h):
 //   int          maxVolumeDepth()                             scattering events in volumes per path
 //   void         volumeEventCap()                             counts a path ended at kMaxVolumeEvents
@@ -66,6 +77,9 @@ struct VolumeRecord {
     uint cellsY;
     uint cellsZ;
     float3 cellSize;
+    // The coefficient table's intervals (0: none) and intervals per unit field value.
+    uint tableSize;
+    float tableScale;
 };
 
 // Free-flight and transmittance walks of the CPU stop after this many
@@ -240,6 +254,38 @@ inline void volumeDdaAdvance(VolumeRecord v, PRISM_INOUT(VolumeDda) dda)
 
 inline float3 volumeExtinction(VolumeRecord v) { return v.sigmaA + v.sigmaS; }
 
+// A column of the volume's table at a field value.
+template <typename Backend>
+float3 volumeTableAt(PRISM_IN(Backend) backend, uint index, VolumeRecord v, float value, uint column)
+{
+    const float x = clamp(value * v.tableScale, 0.0f, float(v.tableSize));
+    const uint node = min(uint(x), v.tableSize - 1u);
+    const float3 a = backend.volumeTable(index, node, column);
+    const float3 b = backend.volumeTable(index, node + 1u, column);
+    return a + (b - a) * (x - float(node));
+}
+
+// sigma_t at a field value.
+template <typename Backend>
+float3 volumeExtinctionAt(PRISM_IN(Backend) backend, uint index, VolumeRecord v, float value)
+{
+    if (v.tableSize == 0u) return volumeExtinction(v) * value;
+    return volumeTableAt(backend, index, v, value, 0u) + volumeTableAt(backend, index, v, value, 1u);
+}
+
+// The volume at a collision: with a table, its coefficients there (else per
+// unit field value; their ratios are the same).
+template <typename Backend>
+VolumeRecord volumeAt(PRISM_IN(Backend) backend, uint index, float value)
+{
+    VolumeRecord v = backend.volume(index);
+    if (v.tableSize != 0u) {
+        v.sigmaA = volumeTableAt(backend, index, v, value, 0u);
+        v.sigmaS = volumeTableAt(backend, index, v, value, 1u);
+    }
+    return v;
+}
+
 inline float volumeChannel(float3 c, uint i) { return i == 0u ? c.x : (i == 1u ? c.y : c.z); }
 
 inline float3 volumePositive(float3 c) { return float3(max(c.x, 0.0f), max(c.y, 0.0f), max(c.z, 0.0f)); }
@@ -258,6 +304,7 @@ inline float3 volumeRenormalized(float3 n)
 // real collision (collided, t) and the product of the null factors before it.
 struct VolumeTrack {
     float t;
+    float value;   // the field at the collision
     float3 nulls;
     bool collided;
     bool capped;   // no steps left (volumeStepsLeft)
@@ -269,13 +316,12 @@ VolumeTrack volumeDeltaTrack(PRISM_IN(Backend) backend, uint index, VolumeRecord
 {
     VolumeTrack track;
     track.t = tEnd;
+    track.value = 0.0f;
     track.nulls = (float3)1.0f;
     track.collided = false;
     track.capped = false;
     VolumeRng rng = volumeRng(seed, index);
     const uint hero = min(uint(rng.next() * 3.0f), 2u);
-    const float3 extinction = volumeExtinction(v);
-    const float heroExtinction = volumeChannel(extinction, hero);
     VolumeDda dda = volumeDda(v, s, tEnd);
     uint steps = 0u;
     while (!dda.done) {
@@ -291,10 +337,11 @@ VolumeTrack volumeDeltaTrack(PRISM_IN(Backend) backend, uint index, VolumeRecord
                     return track;
                 }
                 const float density = backend.volumeDensity(index, s.origin + s.direction * t);
-                if (density * v.majorantScale > majorant) backend.volumeMajorantMiss();
-                const float3 sigmaT = extinction * density;
-                if (rng.next() * majorant < heroExtinction * density) {
+                const float3 sigmaT = volumeExtinctionAt(backend, index, v, density);
+                if (maxComponent(sigmaT) > majorant) backend.volumeMajorantMiss();
+                if (rng.next() * majorant < volumeChannel(sigmaT, hero)) {
                     track.t = t;
+                    track.value = density;
                     track.collided = true;
                     return track;
                 }
@@ -331,8 +378,11 @@ float3 volumeRatioTrack(PRISM_IN(Backend) backend, uint index, VolumeRecord v, V
                     return (float3)0.0f;
                 }
                 const float density = backend.volumeDensity(index, s.origin + s.direction * t);
-                if (density * v.majorantScale > majorant) backend.volumeMajorantMiss();
-                transmittance *= volumePositive((float3)1.0f - extinction * (density / majorant));
+                float3 real;  // the share of real collisions per channel
+                if (v.tableSize == 0u) real = extinction * (density / majorant);
+                else real = volumeExtinctionAt(backend, index, v, density) / majorant;
+                if (maxComponent(real) > 1.0f + 1e-6f) backend.volumeMajorantMiss();
+                transmittance *= volumePositive((float3)1.0f - real);
                 const float peak = maxComponent(transmittance);
                 if (peak < kVolumeRouletteThreshold) {
                     const float survival = peak / kVolumeRouletteThreshold;
@@ -353,6 +403,7 @@ struct VolumeFlight {
     bool capped;     // a walk had no steps left (the path ends)
     float t;
     uint volume;
+    float value;     // the volume's field at the collision
     float3 weight;   // the path's weight factor (see the top of this file)
 };
 
@@ -380,6 +431,7 @@ VolumeFlight volumeFlight(PRISM_IN(Backend) backend, float3 origin, float3 direc
     flight.capped = false;
     flight.t = tmax;
     flight.volume = 0u;
+    flight.value = 0.0f;
     flight.weight = (float3)1.0f;
     float3 survived = (float3)1.0f;  // the survival weights since the winner (or all)
     float3 winnerNulls = (float3)1.0f;
@@ -398,6 +450,7 @@ VolumeFlight volumeFlight(PRISM_IN(Backend) backend, float3 origin, float3 direc
             flight.collided = true;
             flight.t = track.t;
             flight.volume = i;
+            flight.value = track.value;
             winnerNulls = track.nulls;
             survived = (float3)1.0f;
         } else {
@@ -419,7 +472,7 @@ VolumeFlight volumeFlight(PRISM_IN(Backend) backend, float3 origin, float3 direc
         }
         survived *= track.nulls / volumeAverage(track.nulls);
     }
-    const VolumeRecord winner = backend.volume(flight.volume);
+    const VolumeRecord winner = volumeAt(backend, flight.volume, flight.value);
     flight.weight = survived * winnerNulls * winner.sigmaS / volumeAverage(winnerNulls * volumeExtinction(winner));
     return flight;
 }
@@ -440,4 +493,62 @@ float3 volumeTransmittance(PRISM_IN(Backend) backend, float3 origin, float3 dire
         if (!(maxComponent(transmittance) > 0.0f)) return (float3)0.0f;
     }
     return transmittance;
+}
+
+// Whether a ray segment overlaps some emission record's box (no random numbers).
+template <typename Backend>
+bool volumeEmissionOverlaps(PRISM_IN(Backend) backend, float3 origin, float3 direction, float tmin, float tmax)
+{
+    const uint first = backend.volumeCount();
+    const uint count = backend.volumeEmissionCount();
+    for (uint i = 0u; i < count; ++i)
+        if (volumeSegment(backend.volume(first + i), origin, direction, tmin, tmax).overlaps) return true;
+    return false;
+}
+
+// An estimate of the radiance the volumes emit toward the ray's origin on
+// [tmin, tmax]: one point per emitting majorant cell, uniform in the cell's
+// part of the segment, seen through every volume (ratio tracking between the
+// points, whose product is unbiased) and through a homogeneous medium of
+// extinction mediumSigmaT around them. With mediumScatters, tmax is a sampled
+// scattering distance in that medium, divided out by its survival probability.
+// It is independent of the path's own free flight on the segment.
+template <typename Backend>
+float3 volumeEmission(PRISM_IN(Backend) backend, float3 origin, float3 direction, float tmin, float tmax, uint seed,
+                      float3 mediumSigmaT, bool mediumScatters, PRISM_INOUT(bool) capped)
+{
+    float3 sum = (float3)0.0f;
+    const uint first = backend.volumeCount();
+    const uint end = first + backend.volumeEmissionCount();
+    for (uint i = first; i < end; ++i) {
+        const VolumeRecord v = backend.volume(i);
+        const VolumeSegment s = volumeSegment(v, origin, direction, tmin, tmax);
+        if (!s.overlaps) continue;
+        VolumeRng rng = volumeRng(seed, i);
+        float3 transmittance = (float3)1.0f;
+        float from = tmin;
+        VolumeDda dda = volumeDda(v, s, tmax);
+        while (!dda.done) {
+            const float length = volumeDdaCellEnd(dda) - dda.t;
+            if (length > 0.0f && backend.volumeMajorant(i, volumeDdaCell(v, dda)) > 0.0f) {
+                const float t = dda.t + rng.next() * length;
+                transmittance *= volumeTransmittance(backend, origin, direction, from, t,
+                                                     hashUint(rng.state ^ 0x2545f491u), capped);
+                if (!(maxComponent(transmittance) > 0.0f)) break;
+                from = t;
+                const float value = backend.volumeDensity(i, s.origin + s.direction * t);
+                float3 radiance;
+                if (v.tableSize == 0u) radiance = v.sigmaA * value;
+                else radiance = volumeTableAt(backend, i, v, value, 0u);
+                float3 medium = exp(-mediumSigmaT * t);
+                if (mediumScatters) {
+                    const float survival = volumeAverage(medium);
+                    if (survival > 0.0f) medium *= 1.0f / survival;
+                }
+                sum += transmittance * medium * radiance * (length * s.scale);
+            }
+            volumeDdaAdvance(v, dda);
+        }
+    }
+    return sum;
 }

@@ -2842,6 +2842,29 @@ struct PathTracer {
         return transmittance;
     }
 
+    // The volumes' emission on the path's segment up to the hit (or the ray's
+    // end), whatever the free flight does there. No light sample reaches it.
+    void gatherVolumeEmission(PRISM_IN(Hit) hit, bool inMedium, float lightMis)
+    {
+        const float tEnd = hit.surface.valid ? hit.surface.t : path.ray.ray.tfar;
+        const float3 origin = path.ray.ray.origin;
+        const float3 direction = path.ray.ray.direction;
+        if (!volumeEmissionOverlaps(backend, origin, direction, path.ray.ray.tnear, tEnd)) return;
+        float3 mediumSigmaT = (float3)0.0f;
+        bool mediumScatters = false;
+        if (inMedium) {
+            mediumSigmaT = mediumExtinction(path.medium);
+#if PRISM_FEATURE_MEDIUM_SCATTERING
+            mediumScatters = maxComponent(path.medium.sigmaS) > 0.0f;
+#endif
+        }
+        bool capped = false;
+        const float3 radiance = volumeEmission(backend, origin, direction, path.ray.ray.tnear, tEnd, volumeSeed(),
+                                               mediumSigmaT, mediumScatters, capped);
+        if (capped) backend.volumeStepCap();
+        PRISM_GATHER(path.weight * radiance * (lightMis * contributionWeight(settings.contributions, path.depth)));
+    }
+
     // One light sample at a scattering event in a volume: the light `pick`
     // from `position`, weighted against phase sampling by the power heuristic
     // (delta lights: weight one). The shadow ray sees every volume and surface
@@ -2911,7 +2934,7 @@ struct PathTracer {
                      contribution * visibleLight);
     }
 
-    // A real collision in volume `index` at distance t along the path's ray
+    // A real collision in volume `index`, its field `value`, at distance t along the path's ray
     // (the weight already holds the tracking's): the path ends past the
     // volume depth (backend.maxVolumeDepth(), scattering events in volumes)
     // or the media's event cap (counted: volumeEventCap); Russian roulette
@@ -2920,9 +2943,9 @@ struct PathTracer {
     // estimation (one light chosen as at a surface; outside
     // interiors only, as no shadow ray leaves them), then a Henyey-Greenstein
     // direction whose MIS state the next segment's lights are weighted with.
-    void scatterInVolume(float t, uint index)
+    void scatterInVolume(float t, uint index, float value)
     {
-        const VolumeRecord v = backend.volume(index);
+        const VolumeRecord v = volumeAt(backend, index, value);
         path.sharpChain = false;
 #if PRISM_FEATURE_MNEE
         path.mneeCount = -1;
@@ -3097,6 +3120,13 @@ struct PathTracer {
         // there; otherwise the path goes on with the tracking's weight, which
         // multiplies in after the lights the segment crosses (those see the
         // volumes through their own estimate, volumeLightTransmittance).
+        if (!probe && backend.volumeEmissionCount() > 0u) {
+#if PRISM_FEATURE_MEDIUM_GUIDING
+            gatherVolumeEmission(hit, inMedium, lightMis);
+#else
+            gatherVolumeEmission(hit, inMedium, 1.0f);
+#endif
+        }
         bool volumeSegment = false;
         float3 volumeWeight = (float3)1.0f;
         if (!probe && backend.volumeCount() > 0u) {
@@ -3151,7 +3181,7 @@ struct PathTracer {
                     }
                     path.weight *= volumeWeight;
                     path.throughput *= volumeWeight;
-                    scatterInVolume(flight.t, flight.volume);
+                    scatterInVolume(flight.t, flight.volume, flight.value);
                     hit.surface.valid = false;
                     PRISM_COST_EXTEND_END(costExtend, inMedium);
                     return hit;

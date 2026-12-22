@@ -15,6 +15,7 @@
 //                                                           are the pinned ones
 #include "material/mdl/context.h"
 #include "material/mdl/mdl_material.h"
+#include "material/volume_shader.h"
 #include "material/materialx/generated_cache.h"
 #include "material/materialx/mdl_generator.h"
 #include "material/materialx/repairs/registry.h"
@@ -191,6 +192,30 @@ public:
     std::unique_ptr<MDLMaterial> Compile(std::string const& body, std::string const& repair,
                                          std::vector<std::string> const& also = {})
     {
+        const prism::MaterialSettings settings = Settings(repair, also);
+        const std::filesystem::path path = Write(Document(body));
+        const char* libraries = std::getenv("PRISM_MATERIALX_LIBRARY_PATH");
+        const char* mdlPath = std::getenv("PRISM_MATERIALX_MDL");
+        return std::make_unique<MDLMaterial>(path.string(), m_context, libraries, mdlPath, settings);
+    }
+
+    // A volume material over the VDF node "Vdf" of `body`, compiled as Compile does.
+    std::shared_ptr<const prism::material::VolumeShader> Volume(std::string const& body, std::string const& repair)
+    {
+        const std::filesystem::path path =
+            Write("<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n" + body +
+                  "  <volume name=\"V\" type=\"volumeshader\">\n"
+                  "    <input name=\"vdf\" type=\"VDF\" nodename=\"Vdf\" />\n  </volume>\n"
+                  "  <volumematerial name=\"PrismMaterial\" type=\"material\">\n"
+                  "    <input name=\"volumeshader\" type=\"volumeshader\" nodename=\"V\" />\n"
+                  "  </volumematerial>\n</materialx>\n");
+        return prism::material::VolumeShader::Compile(path.string(), "", m_context,
+                                                      std::getenv("PRISM_MATERIALX_LIBRARY_PATH"),
+                                                      std::getenv("PRISM_MATERIALX_MDL"), Settings(repair, {}), "probe");
+    }
+
+    prism::MaterialSettings Settings(std::string const& repair, std::vector<std::string> const& also) const
+    {
         // In ACEScg: several upstream behaviours the probes check show only where
         // the documents' colour spaces convert into another working space (with
         // the default, linear Rec.709, they do not show).
@@ -204,14 +229,15 @@ public:
         settings.materialxRepairs = MaterialXRepairs::Parse(spec).spec();
         settings.generationCache = false;
         settings.mediaUnits = mediaUnits;
+        return settings;
+    }
+
+    std::filesystem::path Write(std::string const& document)
+    {
         const auto path = m_dir / ("probe_" + std::to_string(m_serial++) + ".mtlx");
-        {
-            std::ofstream out(path);
-            out << Document(body);
-        }
-        const char* libraries = std::getenv("PRISM_MATERIALX_LIBRARY_PATH");
-        const char* mdlPath = std::getenv("PRISM_MATERIALX_MDL");
-        return std::make_unique<MDLMaterial>(path.string(), m_context, libraries, mdlPath, settings);
+        std::ofstream out(path);
+        out << document;
+        return path;
     }
 
     // How the compiles read media lengths.
@@ -629,6 +655,32 @@ std::vector<Probe> Probes(std::string const& self, std::string const& fixtures)
              const auto a = value(*with), b = value(*without);
              return Finding{Largest(a, b) > 1e-3 * std::max(1e-6, a[0]),
                             "mirror BSDF with " + Format(a) + ", without " + Format(b)};
+         }},
+        {"volume-shader", "MaterialX's MDL library drops a volume's phase function and has no volumematerial",
+         [](Harness& h) {
+             const std::string body = "  <anisotropic_vdf name=\"Vdf\" type=\"VDF\">\n" +
+                                      Input("scattering", "vector3", "1, 1, 1") + Input("anisotropy", "float", "0.5") +
+                                      "  </anisotropic_vdf>\n";
+             const float value = 0.0f;
+             require(std::abs(h.Volume(body, "")->extinction(&value).g - 0.5f) < 1e-5f, "the repaired anisotropy");
+             try {
+                 const float g = h.Volume(body, "volume-shader")->extinction(&value).g;
+                 return Finding{std::abs(g - 0.5f) > 1e-3f, "anisotropy without the repair " + std::to_string(g) + " (0.5)"};
+             } catch (std::exception const& e) {
+                 return Finding{true, std::string("without the repair: ") + e.what()};
+             }
+         }},
+        {"volume-vdf-multiply", "MaterialX's MDL library computes a weighted VDF's absorption as 1 - w (1 - a)",
+         [](Harness& h) {
+             auto without = h.Volume("  <absorption_vdf name=\"A\" type=\"VDF\">\n" +
+                                         Input("absorption", "vector3", "0.25, 0.25, 0.25") + "  </absorption_vdf>\n"
+                                         "  <multiply name=\"Vdf\" type=\"VDF\">\n"
+                                         "    <input name=\"in1\" type=\"VDF\" nodename=\"A\" />\n" +
+                                         Input("in2", "float", "0.5") + "  </multiply>\n",
+                                     "volume-vdf-multiply");
+             const float value = 0.0f, absorption = without->extinction(&value).sigmaA[0];
+             return Finding{std::abs(absorption - 0.125f) > 1e-3f,
+                            "absorption without the repair " + std::to_string(absorption) + " (0.25 weighted by 0.5)"};
          }},
         {"layers-over-mixes", "MaterialX's MDL generator drops the base of a layer whose top is a mix of BSDFs",
          [](Harness& h) {

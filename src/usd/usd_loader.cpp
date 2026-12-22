@@ -16,6 +16,7 @@
 #include "lights/ies.h"
 #include "material/materialx/light_texture_file.h"
 #include "usd/material_service/material_service.h"
+#include "usd/material_service/volume_material.h"
 #include "material/material_environment.h"
 #include "material/materialx/shared_mdl_context.h"
 #include "material/mdl/context.h"
@@ -54,6 +55,8 @@
 #include <algorithm>
 #include <filesystem>
 #include <iostream>
+#include <map>
+#include <optional>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -162,11 +165,59 @@ SceneOutlook LightOutlook(std::vector<LightDesc> const& lights, std::vector<Envi
     return outlook;
 }
 
-// The UsdVolVolume prims (visible, rendered purposes) as volumes of the
-// scene: each one's field prims at the load time, the volume's transform.
-// Volumes in instances are not rendered (as in the Hydra delegate).
-size_t AddVolumes(Scene& scene, UsdStageRefPtr const& stage, LoadOptions const& options)
+// The volume material bound to `prim`, as a material of the scene, and the
+// fields it reads. None, or one that cannot be used (a warning): invalid.
+MaterialId BoundVolumeMaterial(Scene& scene, UsdPrim const& prim, LoadOptions const& options,
+                               std::string const& libraries, std::map<SdfPath, MaterialId>& added,
+                               std::vector<std::string>* fields)
 {
+    const UsdShadeMaterial material = ComputeBoundMaterialFor(prim, options.bindingPurposes);
+    if (!material) return {};
+    const std::string path = material.GetPath().GetString();
+    std::optional<materials::VolumeMaterialDocument> document;
+    if (auto source = UsdVolumeMaterialDataSource(material, options.time))
+        document = materials::ReadVolumeMaterial(source, material.GetPath(), libraries);
+    else if (const UsdShadeShader shader = material.ComputeVolumeSource({TfToken("mtlx")})) {
+        // UsdImaging leaves out a terminal node that is not registered.
+        TfToken id;
+        shader.GetShaderId(&id);
+        document.emplace();
+        document->problem = materials::UnknownVolumeNode(shader.GetPath().GetString(), id.GetString());
+    }
+    if (!document)
+        for (UsdShadeOutput const& output : material.GetVolumeOutputs())
+            if (output.HasConnectedSource()) {
+                document.emplace();
+                document->problem = materials::OtherVolumeContext(
+                    TfStringGetBeforeSuffix(output.GetBaseName().GetString(), ':'));
+                break;
+            }
+    if (!document) return {};
+    if (!document->problem.empty()) {
+        prism::logging::Current().warnOnce("volume", prim.GetPath().GetString() + "|material",
+                                           "volume " + prim.GetPath().GetString() + ": material " + path + ": " +
+                                               document->problem + "; the default volume renders");
+        return {};
+    }
+    *fields = document->fields;
+    MaterialId& id = added[material.GetPath()];
+    if (!id) {
+        MaterialDesc desc;
+        desc.kind = MaterialDesc::Kind::MaterialXString;
+        desc.document = std::move(document->document);
+        desc.name = path;
+        id = scene.addMaterial(desc);
+    }
+    return id;
+}
+
+// The UsdVolVolume prims (visible, rendered purposes) as volumes of the
+// scene: each one's field prims at the load time, its volume material and transform.
+// Volumes in instances are not rendered (as in the Hydra delegate).
+size_t AddVolumes(Scene& scene, UsdStageRefPtr const& stage, LoadOptions const& options,
+                  std::string const& libraries)
+{
+    std::map<SdfPath, MaterialId> added;
     const UsdTimeCode time = options.time;
     UsdGeomXformCache transforms(time);
     size_t count = 0;
@@ -190,11 +241,8 @@ size_t AddVolumes(Scene& scene, UsdStageRefPtr const& stage, LoadOptions const& 
                                                "volume " + path + " is instanced; instanced volumes are not rendered");
             continue;
         }
-        // Volume materials are not read: the default volume renders.
-        if (const UsdShadeMaterial material = UsdShadeMaterialBindingAPI(prim).ComputeBoundMaterial())
-            if (material.ComputeVolumeSource())
-                prism::logging::Current().warnOnce("volume", path + "|material",
-                                                   "volume " + path + ": its volume material is not read; the default volume renders");
+        std::vector<std::string> materialFields;
+        const MaterialId material = BoundVolumeMaterial(scene, prim, options, libraries, added, &materialFields);
         std::vector<volumes::VolumeFieldSource> fields;
         for (auto const& [name, fieldPath] : UsdVolVolume(prim).GetFieldPaths()) {
             const UsdPrim field = stage->GetPrimAtPath(fieldPath);
@@ -211,10 +259,11 @@ size_t AddVolumes(Scene& scene, UsdStageRefPtr const& stage, LoadOptions const& 
             }
             fields.push_back(std::move(source));
         }
-        if (auto desc = volumes::MakeVolumeDesc(path, fields, stage->GetPathResolverContext())) {
+        if (auto desc = volumes::MakeVolumeDesc(path, fields, stage->GetPathResolverContext(), materialFields)) {
             InstanceDesc instance;
             instance.prototype = scene.addVolume(*desc);
             instance.transform = Constant(ToMatrix4d(transforms.GetLocalToWorldTransform(prim)));
+            if (material) instance.materials = {material};
             scene.addInstance(instance);
             ++count;
         }
@@ -395,7 +444,7 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     }
     // The renderer's devices learn the scene's lights before its materials
     // compile below (the Vulkan device predicts its raygen shader variant).
-    result.volumes = AddVolumes(scene, stage, options);
+    result.volumes = AddVolumes(scene, stage, options, renderer.options().materials.materialxLibraries);
     SceneOutlook outlook = LightOutlook(lights, domes, motion);
     outlook.volumes = result.volumes > 0;
     if (auto const& signal = renderer.varyingEmitters()) signal->NoteScene(outlook);

@@ -238,6 +238,17 @@ bool MaterialXOlderThan(const std::string& version)
     return std::tuple(linkedMajor, linkedMinor, linkedPatch) < std::tuple(major, minor, patch);
 }
 
+// A volume material over the VDF node `vdf`, and the VDF V0.
+std::string VolumeOf(const std::string& vdf)
+{
+    return "  <anisotropic_vdf name=\"V0\" type=\"VDF\">\n" + Input("anisotropy", "float", "0.5") +
+           "  </anisotropic_vdf>\n"
+           "  <volume name=\"V\" type=\"volumeshader\">\n"
+           "    <input name=\"vdf\" type=\"VDF\" nodename=\"" + vdf + "\" />\n  </volume>\n"
+           "  <volumematerial name=\"VM\" type=\"material\">\n"
+           "    <input name=\"volumeshader\" type=\"volumeshader\" nodename=\"V\" />\n  </volumematerial>\n";
+}
+
 std::vector<Case> Cases()
 {
     const std::string glass = Input("base_weight", "float", "0") + Input("specular_roughness", "float", "0") +
@@ -496,6 +507,18 @@ std::vector<Case> Cases()
              return h->getCategory() == "prism_chiang_hair_bsdf" && def && def->getInput("roughness_TRT") &&
                     h->getInput("cuticle_angle")->getValueString() == "0.6";
          }},
+        // The volume and its material become a surface pair that generates MDL.
+        {"volume-shader", VolumeOf("V0"),
+         [](auto const& doc) {
+             return doc->getNode("V")->getCategory() == "prism_volume" && doc->getNodeDef("ND_prism_volume") &&
+                    doc->getNode("VM")->getCategory() == "surfacematerial" && doc->getNode("VM")->getInput("surfaceshader");
+         }},
+        // A weighted VDF weighs both coefficients.
+        {"volume-vdf-multiply",
+         VolumeOf("W") + "  <multiply name=\"W\" type=\"VDF\">\n"
+                         "    <input name=\"in1\" type=\"VDF\" nodename=\"V0\" />\n" +
+             Input("in2", "float", "2") + "  </multiply>\n",
+         [](auto const& doc) { return doc->getNode("W")->getCategory() == "prism_multiply_vdf_float"; }},
         // The library's open_pbr_surface layers its reflection, a mix of two
         // lobes, over its substrate.
         {"old-mdl-layers-over-mixes", Shader("open_pbr_surface", ""),

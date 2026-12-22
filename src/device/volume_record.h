@@ -28,6 +28,9 @@ inline VolumeRecord MakeVolumeRecord(prism::volume::Placed const& placed)
     r.cellsY = grid.cells[1];
     r.cellsZ = grid.cells[2];
     r.cellSize = float3(grid.cellSize[0], grid.cellSize[1], grid.cellSize[2]);
+    r.tableSize = placed.table ? placed.table->intervals : 0u;
+    r.tableScale = placed.table ? placed.table->scale : 0.0f;
+    if (placed.table) r.majorantScale = 1.0f; // its majorant cells hold the extinction
     return r;
 }
 

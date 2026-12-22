@@ -708,7 +708,8 @@ struct CpuBackend {
 #if PRISM_FEATURE_VOLUMES
     // CpuSceneState::volumes (null: none).
     CpuVolumes const* volumes = nullptr;
-    uint volumeCount() const { return volumes ? uint(volumes->records.size()) : 0u; }
+    uint volumeCount() const { return volumes ? volumes->volumeCount : 0u; }
+    uint volumeEmissionCount() const { return volumes ? uint(volumes->records.size()) - volumes->volumeCount : 0u; }
     VolumeRecord volume(uint i) const { return volumes->records[i]; }
     float volumeDensity(uint i, float3 index) const
     {
@@ -716,6 +717,11 @@ struct CpuBackend {
     }
     float volumeMajorant(uint i, uint cell) const { return volumes->majorants[i][cell]; }
     bool volumeStepsLeft(uint steps) const { return steps <= kVolumeMaxSteps; }
+    float3 volumeTable(uint i, uint node, uint column) const
+    {
+        float const* entry = volumes->tables[i] + size_t(node) * 6u + size_t(column) * 3u;
+        return float3(entry[0], entry[1], entry[2]);
+    }
     void volumeStepCap() const { volumes->set->stepCaps.fetch_add(1u, std::memory_order_relaxed); }
     void volumeMajorantMiss() const { volumes->set->majorantMisses.fetch_add(1u, std::memory_order_relaxed); }
     void volumeEventCap() const { volumes->set->eventCaps.fetch_add(1u, std::memory_order_relaxed); }

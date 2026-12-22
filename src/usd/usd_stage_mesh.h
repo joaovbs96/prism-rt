@@ -196,6 +196,10 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
                       UsdTimeCode time = UsdTimeCode::Default(),
                       UsdBindingCaches* bindingCaches = nullptr);
 
+// The material prim data source of a volume material's network
+// (materials::ReadVolumeMaterial), or null: it has no MaterialX volume output.
+HdContainerDataSourceHandle UsdVolumeMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time);
+
 // Mesh sources of gprims for the shared conversion (usd_primvars.cpp).
 namespace prism::usd_detail {
 std::optional<prism::usd::UsdMeshSource> MeshSourceFromUsd(pxr::UsdGeomMesh const& mesh, pxr::UsdTimeCode time,

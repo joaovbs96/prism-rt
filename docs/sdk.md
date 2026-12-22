@@ -189,6 +189,8 @@ An `InstanceDesc` has a transform, materials (`faceMaterialSlots` selects one pe
 
 `InstanceDesc::prototype` is a `PrototypeId`: a `MeshId`, `SpheresId`, `CurvesId` or `VolumeId` converts to it, and `kind()` with `mesh()`, `spheres()`, `curves()` or `volume()` reads it back (the call for another kind throws `InvalidArgument`). Code that read it as a `std::variant<MeshId, SpheresId>` keeps compiling through a deprecated conversion, removed in 2.0; `std::get` and `std::visit` on the field itself no longer compile.
 
+A volume instance's first material is a MaterialX `volumematerial`; without one, `VolumeDesc`'s `extinction`, `albedo` and `anisotropy` describe the default volume of its `density` field ([volumes](site/usd_support.md#volumes)).
+
 Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or several time samples for [motion blur](motion_blur.md). `velocities` and `accelerations` also move points.
 
 ### Materials

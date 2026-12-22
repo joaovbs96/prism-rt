@@ -34,7 +34,8 @@
 #include "renderer/logger.h"
 #include "renderer/renderer_context.h"
 #include "scene_manager.h"
-#include "volume_grid.h"
+#include "volume_material.h"
+#include "material/volume_shader.h"
 
 #include <algorithm>
 #include <atomic>
@@ -319,6 +320,8 @@ struct Scene::Impl {
     double warnedMetersPerUnit = 1.0;
     // The same for the volumes' warning.
     double warnedVolumeMetersPerUnit = 1.0;
+    // The (volume, material) pairs reported as no volume material.
+    std::set<std::pair<uint64_t, uint64_t>> volumeWarnedMaterials;
     // The scale of media: 1 in scene media units (every value in scene
     // units), else the scene's metres per unit.
     double metersPerUnit() const
@@ -357,6 +360,9 @@ struct Scene::Impl {
     struct MaterialEntry {
         MaterialDesc desc;
         std::shared_ptr<Material> compiled;  // null: not compiled yet
+        // A volume material: what volumes render (surfaces take `compiled`, a grey).
+        std::shared_ptr<const material::VolumeShader> volume;
+        bool surfaceWarned = false;  // a surface with a volume material was reported
         bool prebuilt = false;
         bool converted = false; // SceneAccess::addConvertedMaterial
         // What is wrong with the material (strict mode): it failed to load, or
@@ -404,8 +410,17 @@ struct Scene::Impl {
     scene_detail::Slots<LightDesc> lights;
     scene_detail::Slots<EnvironmentDesc> environments;
     struct VolumeEntry {
+        // The volume under a material, untransformed, kept while an instance uses it.
+        struct Applied {
+            std::shared_ptr<const material::VolumeShader> shader;
+            float unit = 1.0f;
+            volume::MaterialVolumes volumes;
+            bool used = false;
+        };
         VolumeDesc desc;
-        std::shared_ptr<const volume::Grid> grid;  // null: not loaded yet; its instances share it
+        // The fields' grids loaded so far, by name; its instances share them.
+        std::map<std::string, std::shared_ptr<const volume::Grid>> grids;
+        std::vector<Applied> applied;
     };
     scene_detail::Slots<VolumeEntry> volumes;
     // Sessions read cameras when a render starts, on their own threads, while
@@ -481,6 +496,10 @@ struct Scene::Impl {
         std::string failure;             // set: failed before or while compiling
         std::exception_ptr notFound;      // an Error(NotFound) to rethrow
         std::shared_ptr<Material> material;
+        // A volume material: compiled into `volume`, with `grey` as its material.
+        bool isVolume = false;
+        std::shared_ptr<const material::VolumeShader> volume;
+        std::shared_ptr<Material> grey;
     };
     std::shared_ptr<Material> prepareCompile(MaterialEntry& entry, CompileJob& job);
     static void runCompile(CompileJob& job) noexcept;

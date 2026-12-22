@@ -87,6 +87,14 @@ constexpr Repair kRegistry[] = {
      "chiang_hair_bsdf reads its cuticle_angle in [0, 1] (0.5 for no tilt), remapped to radians, as the specification "
      "and MaterialX's GLSL do (MaterialX's MDL library passes it to MDL as radians)",
      RepairStage::Library, false, [](RepairContext& c) { RemapHairCuticleAngle(c.doc); }},
+    {"volume-vdf-multiply",
+     "a VDF multiplied by a weight under a volume shader scales its absorption by the weight (MaterialX's MDL library "
+     "computes 1 - w (1 - a))",
+     RepairStage::Library, false, [](RepairContext& c) { ScaleVolumeAbsorption(c.doc); }},
+    {"volume-shader",
+     "volume shaders keep their VDF's phase function and emit their EDF's radiance per distance, and volumematerial "
+     "generates MDL (MaterialX's MDL library drops the phase function, emits pi times more and has no volumematerial)",
+     RepairStage::Library, false, [](RepairContext& c) { KeepVolumeShader(c.doc); }},
     {"uniform-colors",
      "colour-tagged constants on uniform inputs converted into the working space (MDL rejects their varying "
      "transform)",

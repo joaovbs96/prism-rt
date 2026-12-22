@@ -307,47 +307,98 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
     return storage;
 }
 
-// The visible volume instances: each description's density field, loaded once,
-// placed with the default volume's coefficients in scene units. A field that
-// cannot be read is an Error diagnostic and its volume is left out.
+// The visible volume instances: each under its volume material (slot 0), or as
+// the default volume of its density field, in scene units. Grids load once;
+// one that cannot be read is an Error diagnostic and its volume is left out.
 std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
 {
     auto set = std::make_shared<volume::VolumeSet>();
     const float unit = float(metersPerUnit());
-    std::set<uint64_t> skipped;  // reported this commit
+    std::set<std::pair<uint64_t, std::string>> failed;  // fields reported this commit
+    volumes.forEach([](uint64_t, VolumeEntry& entry) {
+        for (VolumeEntry::Applied& applied : entry.applied) applied.used = false;
+    });
     instances.forEach([&](uint64_t, InstanceDesc& instance) {
         if (instance.prototype.kind() != PrototypeId::Kind::Volume || !instance.visible) return;
         const uint64_t handle = instance.prototype.value();
-        if (skipped.count(handle)) return;
         VolumeEntry& entry = volumes.get(handle, "volume (of an instance)");
         VolumeDesc const& desc = entry.desc;
+        auto load = [&](VolumeFieldDesc const& field) -> std::shared_ptr<const volume::Grid> {
+            if (failed.count({handle, field.name})) return nullptr;
+            std::shared_ptr<const volume::Grid>& grid = entry.grids[field.name];
+            if (grid) return grid;
+            try {
+                grid = field.file.empty()
+                           ? volume::DenseGrid(field.dims, static_cast<float const*>(field.values.data),
+                                               field.indexToObject)
+                           : volume::LoadGrid(field.file, field.gridName, field.gridIndex);
+            } catch (std::exception const& e) {
+                diagnose(DiagnosticLevel::Error, "volume", std::string(e.what()) + "; the volume is not rendered");
+                failed.insert({handle, field.name});
+                return nullptr;
+            }
+            if (grid->nonFiniteValues > 0)
+                diagnose(DiagnosticLevel::Warning, "volume", volume::NonFiniteNote(*grid, field.file));
+            return grid;
+        };
         VolumeFieldDesc const* density = nullptr;
         for (VolumeFieldDesc const& field : desc.fields)
             if (field.name == "density") density = &field;
         if (!density && desc.fields.size() == 1) density = &desc.fields.front();
-        if (!density) {
-            diagnose(DiagnosticLevel::Error, "volume", "a volume has no density field; it is not rendered");
-            skipped.insert(handle);
-            return;
-        }
-        if (!entry.grid) {
-            try {
-                entry.grid = density->file.empty()
-                                 ? volume::DenseGrid(density->dims, static_cast<float const*>(density->values.data),
-                                                     density->indexToObject)
-                                 : volume::LoadGrid(density->file, density->gridName, density->gridIndex);
-            } catch (std::exception const& e) {
-                diagnose(DiagnosticLevel::Error, "volume", std::string(e.what()) + "; the volume is not rendered");
-                skipped.insert(handle);
+
+        const MaterialId id = instance.materials.empty() ? MaterialId{} : instance.materials.front();
+        MaterialEntry const* material = id ? &materials.get(id.v, "material") : nullptr;
+        if (material && !material->volume && material->problems.empty() &&
+            volumeWarnedMaterials.insert({handle, id.v}).second)
+            diagnose(DiagnosticLevel::Warning, "volume", "material " + material->label() +
+                     " of a volume is not a MaterialX volume material; the default volume renders");
+        if (material && material->volume && !desc.fields.empty()) {
+            auto found = std::find_if(entry.applied.begin(), entry.applied.end(), [&](VolumeEntry::Applied const& a) {
+                return a.shader == material->volume && a.unit == unit;
+            });
+            if (found == entry.applied.end()) {
+                volume::MaterialFields fields;
+                fields.domain = load(density ? *density : desc.fields.front());
+                if (!fields.domain) return;
+                bool readable = true;
+                fields.find = [&](std::string const& name) -> std::shared_ptr<const volume::Grid> {
+                    for (VolumeFieldDesc const& field : desc.fields)
+                        if (field.name == name) {
+                            auto grid = load(field);
+                            readable = readable && grid;
+                            return grid;
+                        }
+                    return nullptr;
+                };
+                volume::MaterialVolumes applied = volume::ApplyMaterial(*material->volume, fields, unit);
+                if (!readable) return;
+                for (std::string const& note : applied.notes)
+                    diagnose(DiagnosticLevel::Warning, "volume", "volume material " + material->label() + ": " + note);
+                entry.applied.push_back({material->volume, unit, std::move(applied)});
+                found = std::prev(entry.applied.end());
+            }
+            found->used = true;
+            if (found->volumes.supported) {
+                for (volume::Placed placed : found->volumes.placed) {
+                    placed.worldToIndex = volume::WorldToIndex(*placed.grid, Nearest(instance.transform));
+                    set->volumes.push_back(std::move(placed));
+                }
                 return;
             }
-            if (entry.grid->nonFiniteValues > 0)
-                diagnose(DiagnosticLevel::Warning, "volume", volume::NonFiniteNote(*entry.grid, density->file));
         }
-        if (entry.grid->activeVoxels == 0) return;
+        if (!density) {
+            if (failed.insert({handle, ""}).second)
+                diagnose(DiagnosticLevel::Error, "volume", "a volume has no density field; it is not rendered");
+            return;
+        }
+        const std::shared_ptr<const volume::Grid> grid = load(*density);
+        if (!grid || grid->activeVoxels == 0) return;
         set->volumes.push_back(volume::PlaceDefault(
-            entry.grid, Nearest(instance.transform), {desc.extinction[0], desc.extinction[1], desc.extinction[2]},
+            grid, Nearest(instance.transform), {desc.extinction[0], desc.extinction[1], desc.extinction[2]},
             {desc.albedo[0], desc.albedo[1], desc.albedo[2]}, desc.anisotropy, unit));
+    });
+    volumes.forEach([](uint64_t, VolumeEntry& entry) {
+        std::erase_if(entry.applied, [](VolumeEntry::Applied const& applied) { return !applied.used; });
     });
     return set;
 }
@@ -997,6 +1048,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         for (size_t i = 0; i < jobs.size(); ++i) {
             const bool compiledOk = bool(jobs[i].material);
             pending[i]->compiled = finishCompile(jobs[i]);
+            pending[i]->volume = std::move(jobs[i].volume);
             if (!compiledOk)
                 pending[i]->problems.push_back({jobs[i].label, "", "failed to load (" +
                     (jobs[i].failure.empty() ? std::string("unknown error") : jobs[i].failure) + ")"});
@@ -1022,6 +1074,17 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     if (images) images->collect();
     inspectMaterials(entries);
     checkStrict();
+    if (std::any_of(entries.begin(), entries.end(), [](MaterialEntry* entry) { return bool(entry->volume); }))
+        instances.forEach([&](uint64_t, InstanceDesc& instance) {
+            if (instance.prototype.kind() == PrototypeId::Kind::Volume) return;
+            for (MaterialId id : instance.materials) {
+                if (!id) continue;
+                MaterialEntry& entry = materials.get(id.v, "material");
+                if (!entry.volume || std::exchange(entry.surfaceWarned, true)) continue;
+                diagnose(DiagnosticLevel::Warning, "material", "volume material " + entry.label() +
+                         " is bound to a surface, which renders with the default grey material");
+            }
+        });
     std::vector<std::shared_ptr<Material>> used;
     used.reserve(entries.size());
     detail::SceneAccess::MaterialOutputTable usedOutputs;
