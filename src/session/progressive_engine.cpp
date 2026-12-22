@@ -46,12 +46,12 @@ void WarnVolumeLimits(SceneManager const &scene)
     auto const &log = logging::Current();
     if (const uint64_t n = set.stepCaps.load(std::memory_order_relaxed))
         log.warnOnce("volume", "stepCaps",
-                     std::to_string(n) + " volume walks reached the collision limit of one segment and ended "
-                                         "there; the image is darker where they did");
+                     std::to_string(n) + " volume walks reached the limit of density lookups and ended there; the "
+                                         "image is darker where they did");
     if (const uint64_t n = set.eventCaps.load(std::memory_order_relaxed))
         log.warnOnce("volume", "eventCaps",
                      std::to_string(n) + " paths reached " + std::to_string(defaults::kMaxVolumeDepth) +
-                         " scattering events in volumes and media and ended there");
+                         " scattering events in volumes and media and ended there; the image is darker where they did");
     if (const uint64_t n = set.majorantMisses.load(std::memory_order_relaxed))
         log.warnOnce("volume", "majorantMisses",
                      std::to_string(n) + " volume density lookups were above their majorant; the image is biased there");

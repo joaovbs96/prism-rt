@@ -13,6 +13,7 @@
 #define PRISM_PROFILE(stage) ::prism::profiling::Scope prismProfileScope(::prism::profiling::stage)
 #if PRISM_HAS_OPENVDB
 // Heterogeneous volumes (integrator/volumes.h; the grids' buffers in cpu_volumes.h).
+#undef PRISM_FEATURE_VOLUMES // features.h's default, included before this file
 #define PRISM_FEATURE_VOLUMES 1
 #endif
 #include "integrator/path_tracer.h"

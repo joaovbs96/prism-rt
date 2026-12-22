@@ -2952,9 +2952,10 @@ struct PathTracer {
     // on the path's weight, in either rouletteMode without an upper bound (0.95
     // per event raises the weights of a white volume's long paths without
     // limit, and few of them then carry the light); next-event
-    // estimation (one light chosen as at a surface; outside
-    // interiors only, as no shadow ray leaves them), then a Henyey-Greenstein
-    // direction whose MIS state the next segment's lights are weighted with.
+    // estimation (one light chosen as at a surface; in an interior only a
+    // scattering medium behind an index-matched boundary, mediumLights: no
+    // shadow ray leaves the others), then a Henyey-Greenstein direction whose
+    // MIS state the next segment's lights are weighted with.
     void scatterInVolume(float t, uint index, float value)
     {
         const VolumeRecord v = volumeAt(backend, index, value);
@@ -3067,6 +3068,17 @@ struct PathTracer {
         path.previousDiffuse = (float3)1.0f; // lights see scattering in volumes as diffuse
 #if PRISM_FEATURE_MATCHED_BOUNDARY
         path.mediumNee = false;
+        if (path.inMedium && path.matchedBoundary && mediumScatters(path.medium)) {
+            // The light samples of the medium's own events, with the volume's phase function.
+            const MediumCoefficients medium = path.medium;
+            path.medium.g = v.g;
+#if PRISM_FEATURE_PHASE_LOBES
+            path.medium.weight1 = 0.0f;
+#endif
+            matchedBoundaryLights(position, forward);
+            mediumLights(position, forward, direction);
+            path.medium = medium;
+        }
 #endif
 #if PRISM_FEATURE_MEDIUM_GUIDING
         path.guideProbability = (float3)0.0f;

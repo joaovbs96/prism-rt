@@ -655,8 +655,9 @@ struct GlassCube {
         desc.cameraToWorld = prism::Constant(Translated(0.0, 0.0, distance));
         camera = scene.addCamera(desc);
     }
-    // An absorbing box of `extinction`: dims voxels of `spacing` from `origin`.
-    void smoke(std::array<int, 3> dims, std::array<double, 3> spacing, std::array<double, 3> origin, float extinction)
+    // A box of `extinction`: dims voxels of `spacing` from `origin`.
+    void smoke(std::array<int, 3> dims, std::array<double, 3> spacing, std::array<double, 3> origin, float extinction,
+               float albedo = 0.0f)
     {
         prism::VolumeDesc volume;
         volume.fields = {Field(dims, 1.0, std::make_shared<std::vector<float>>(size_t(dims[0] * dims[1] * dims[2]), 1.0f))};
@@ -664,7 +665,7 @@ struct GlassCube {
         for (int axis = 0; axis < 3; ++axis) m[axis][axis] = spacing[size_t(axis)];
         volume.fields[0].indexToObject = m;
         volume.extinction = Color3(extinction);
-        volume.albedo = Color3(0.0f);
+        volume.albedo = Color3(albedo);
         Place(scene, volume);
     }
 };
@@ -690,16 +691,17 @@ void SmokeBeforeGlass(prism::Renderer const& renderer)
     Check(std::abs(lit[1] / lit[0] - std::exp(-2.0)) < 0.1 * std::exp(-2.0), "smoke dims the glass behind it");
 }
 
-// An absorbing volume that fills a scattering medium of IOR 1 is the medium with both extinctions: the light
-// samples of the medium's events see the volume.
+// A volume that fills a scattering medium of IOR 1 is the medium with both extinctions: the light samples of the
+// medium's events see the volume, and those of a volume's events cross the medium's boundary.
 void VolumeInMedium(prism::Renderer const& renderer)
 {
     const double scattering = 0.2, absorption = 0.05, extinction = 1.0;
-    for (bool distant : {false, true}) {
+    for (bool distant : {false, true}) for (bool white : {false, true}) {
         double mean[2];
         for (bool volume : {false, true}) {
             const double depth = scattering + absorption + (volume ? 0.0 : extinction);
-            GlassCube cube(renderer, CloudyGlass("1", "0", std::exp(-depth), scattering), 20.0, 240);
+            const double inside = scattering + (white && !volume ? extinction : 0.0);
+            GlassCube cube(renderer, CloudyGlass("1", "0", std::exp(-depth), inside), 20.0, 240);
             prism::LightDesc light;
             prism::Matrix4d down;  // -Z to -Y
             down[1][1] = down[2][2] = 0.0;
@@ -712,15 +714,18 @@ void VolumeInMedium(prism::Renderer const& renderer)
             light.radius = 1.0f;
             light.intensity = distant ? 10.0f : 20.0f;
             cube.scene.addLight(light);
-            if (volume) cube.smoke({50, 50, 50}, {0.04, 0.04, 0.04}, {-0.98, -0.98, -0.98}, float(extinction));
+            if (volume)
+                cube.smoke({50, 50, 50}, {0.04, 0.04, 0.04}, {-0.98, -0.98, -0.98}, float(extinction), white ? 1.0f : 0.0f);
             cube.scene.commit();
-            const std::string name = std::string(volume ? "medium_volume" : "medium") + (distant ? "_distant" : "_sphere");
+            const std::string name = std::string(volume ? "medium_volume" : "medium") +
+                                     (distant ? "_distant" : "_sphere") + (white ? "_white" : "");
             mean[volume] = RenderScene(renderer, cube.scene, cube.camera, 16, 256, true, name).mean(0);
         }
-        std::printf("an index-matched medium with a volume, %s light: %.5f, one medium %.5f\n",
-                    distant ? "distant" : "sphere", mean[1], mean[0]);
+        std::printf("an index-matched medium with a%s volume, %s light: %.5f, one medium %.5f\n",
+                    white ? " white" : "n absorbing", distant ? "distant" : "sphere", mean[1], mean[0]);
         Check(mean[0] > 0.01 && std::abs(mean[1] - mean[0]) < 0.05 * mean[0],
-              "a volume inside a medium attenuates its light samples");
+              white ? "a volume's events in a medium sample the lights outside"
+                    : "a volume inside a medium attenuates its light samples");
     }
 }
 
