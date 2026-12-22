@@ -153,4 +153,39 @@ function Set-PrismParallelCompile {
     $env:_CL_ = if ($Jobs -gt 0) { "/MP$Jobs" } else { "/MP" }
 }
 
-Export-ModuleMember -Function Get-PrismDeps, Get-PrismImageDepVersion, Get-PrismPythonExe, Get-PrismPythonInfo, Get-PrismPipRequirements, Get-PrismFilesHash, Get-PrismCacheKey, Set-PrismBuildPathTrim, Set-PrismParallelCompile
+# Runs a script block again when it throws, waiting twice as long after each failure: for downloads,
+# clones and dependency builds. A block that runs a native command throws on its exit code. With
+# -SummaryTitle a retry is also a line in the workflow's step summary.
+function Invoke-PrismRetry {
+    param(
+        [Parameter(Mandatory)] [string] $What,
+        [Parameter(Mandatory)] [scriptblock] $Script,
+        [int] $Attempts = 4,
+        [int] $DelaySeconds = 5,
+        [string] $SummaryTitle = ""
+    )
+    for ($attempt = 1; ; $attempt++) {
+        try { & $Script; return } catch {
+            if ($attempt -ge $Attempts) { throw }
+            $wait = $DelaySeconds * [Math]::Pow(2, $attempt - 1)
+            Write-Host "::warning::$What failed (attempt $attempt of $Attempts): $($_.Exception.Message); retrying in $wait s"
+            if ($SummaryTitle -and $env:GITHUB_STEP_SUMMARY) {
+                Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- **${SummaryTitle}**: attempt $attempt of $Attempts failed; retried"
+            }
+            Start-Sleep -Seconds $wait
+        }
+    }
+}
+
+# Downloads a file with retries, under a temporary name until it is complete.
+function Save-PrismDownload {
+    param([Parameter(Mandatory)] [string] $Uri, [Parameter(Mandatory)] [string] $OutFile)
+    # The progress display makes Windows PowerShell download many times slower.
+    $ProgressPreference = "SilentlyContinue"
+    Invoke-PrismRetry "download of $Uri" {
+        Invoke-WebRequest -Uri $Uri -OutFile "$OutFile.part" -UseBasicParsing
+        Move-Item -LiteralPath "$OutFile.part" -Destination $OutFile -Force
+    }
+}
+
+Export-ModuleMember -Function Invoke-PrismRetry, Save-PrismDownload, Get-PrismDeps, Get-PrismImageDepVersion, Get-PrismPythonExe, Get-PrismPythonInfo, Get-PrismPipRequirements, Get-PrismFilesHash, Get-PrismCacheKey, Set-PrismBuildPathTrim, Set-PrismParallelCompile

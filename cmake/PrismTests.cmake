@@ -1855,6 +1855,10 @@ set_tests_properties(prism_package_usd_lib_test PROPERTIES PASS_REGULAR_EXPRESSI
 add_test(NAME prism_release_assets_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/release_assets_test.py")
 set_tests_properties(prism_release_assets_test PROPERTIES PASS_REGULAR_EXPRESSION "release assets: ok")
+# The CI's retries (tools/ci/retry.py): the backoff, the step summary, the prefix of a failed attempt.
+add_test(NAME prism_ci_retry_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/ci_retry_test.py")
+set_tests_properties(prism_ci_retry_test PROPERTIES PASS_REGULAR_EXPRESSION "ci retry: ok")
 
 # A process exiting with guarded background work pending keeps its exit status.
 add_executable(prism_exit_status_test tests/unit/core/exit_status.cpp)
