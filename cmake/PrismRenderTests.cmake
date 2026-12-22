@@ -1017,6 +1017,32 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         hydra_no_shutter:hydra:motion_transform_noshutter.usda
         cli_disabled:cli:motion_transform_disabled.usda
         hydra_disabled:hydra:motion_transform_disabled.usda)
+    # Deforming curves (time-sampled points, velocities) stay at the frame
+    # time: the image with motion blur is the one without, with a warning.
+    foreach(_deform IN ITEMS deform velocity)
+        set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_curves_${_deform}.usda")
+        set(_out "${CMAKE_BINARY_DIR}/motion_curves/${_deform}")
+        set(_prefix prism_motion_curves_${_deform})
+        foreach(_blur IN ITEMS true false)
+            add_test(NAME ${_prefix}_cli_${_blur}
+                COMMAND PrismRT --scene "${_scene}" --camera /World/Camera ${_prism_motion_off_args} --motion-blur ${_blur}
+                    --output "${_out}/cli_${_blur}.exr")
+            add_test(NAME ${_prefix}_hydra_${_blur}
+                COMMAND prism_hydra_render "${_scene}" /World/Camera "${_out}/hydra_${_blur}.exr"
+                    32 32 4 --seed 0 --time 1 ${_prism_fixed_sampling} --motion-blur ${_blur})
+        endforeach()
+        set_tests_properties(${_prefix}_cli_true ${_prefix}_hydra_true PROPERTIES
+            PASS_REGULAR_EXPRESSION "the deformation of curves is not motion-blurred")
+        set_tests_properties(${_prefix}_cli_false ${_prefix}_hydra_false PROPERTIES
+            FAIL_REGULAR_EXPRESSION "the deformation of curves is not motion-blurred")
+        set_tests_properties(${_prefix}_cli_true ${_prefix}_cli_false ${_prefix}_hydra_true ${_prefix}_hydra_false
+            PROPERTIES ENVIRONMENT "${_prism_motion_off_env}" FIXTURES_SETUP ${_prefix})
+        foreach(_frontend IN ITEMS cli hydra)
+            add_test(NAME ${_prefix}_${_frontend}_exact
+                COMMAND prism_compare_images "${_out}/${_frontend}_true.exr" "${_out}/${_frontend}_false.exr" --exact)
+            set_tests_properties(${_prefix}_${_frontend}_exact PROPERTIES FIXTURES_REQUIRED ${_prefix})
+        endforeach()
+    endforeach()
     # GPU motion blur (docs/motion_blur.md): each fixture on each GPU device against the CPU device with
     # PRISM_MOTION_TIME=pass (the same estimator: every pixel of a sample index
     # at one instant) at the noise floor, against the CPU's per-sample times at

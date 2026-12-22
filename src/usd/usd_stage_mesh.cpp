@@ -7,6 +7,7 @@
 #include "core/progress.h"
 #include "mesh/mesh_conversion.h"
 #include "mesh/subdivision.h"
+#include "motion/motion_render.h"
 
 #include <algorithm>
 #include <atomic>
@@ -1117,6 +1118,18 @@ void USDMesh::collectMotion(pxr::UsdStageRefPtr const& stage, std::vector<pxr::U
         if (!consistent || !moves) continue;
         shape->pointSamples = std::make_shared<const std::vector<pxr::VtVec3fArray>>(std::move(samples));
         ++deforming;
+    }
+    // Curves keep their points at the frame time.
+    for (auto const& [path, index] : m_curvesOfPrim) {
+        if (index == SIZE_MAX) continue;
+        const pxr::UsdGeomPointBased curves(stage->GetPrimAtPath(path));
+        if (!curves.GetPointsAttr().ValueMightBeTimeVarying() && !curves.GetVelocitiesAttr().HasAuthoredValue()) continue;
+        std::vector<pxr::VtVec3fArray> samples;
+        if (!curves.ComputePointsAtTimes(&samples, times, m_options.time)) continue;
+        if (std::any_of(samples.begin(), samples.end(), [&](auto const& points) { return points != samples.front(); })) {
+            prism::motion::WarnDeformingCurves(path.GetString());
+            break;
+        }
     }
     std::cout << "[USDMesh] motion blur: " << steps << " sample times over the shutter [" << m_options.shutter.open
               << ", " << m_options.shutter.close << "]; " << moving << " moving placement(s), " << deforming

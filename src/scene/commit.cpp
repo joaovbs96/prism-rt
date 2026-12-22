@@ -8,6 +8,7 @@
 
 #include "core/load_profile.h"
 #include "device/light_table.h"
+#include "motion/motion_render.h"
 
 #include <tbb/parallel_for.h>
 #include <tbb/task_group.h>
@@ -1204,6 +1205,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         // Curves: a prototype per curves description (refined into round
         // linear pieces), placed like spheres.
         size_t defaultWidthCurves = 0, curvesWithNormals = 0;
+        bool deformingCurves = false;
         instances.forEach([&](uint64_t handle, InstanceDesc& instance) {
             if (instance.prototype.kind() != PrototypeId::Kind::Curves) return;
             CurvesEntry const& entry = curves.get(instance.prototype.value(), "curves (of an instance)");
@@ -1219,6 +1221,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                              "curves: " + std::to_string(refined.droppedCurves) + " curves skipped in all");
                 defaultWidthCurves += refined.defaultWidths ? 1 : 0;
                 curvesWithNormals += refined.normalsIgnored ? 1 : 0;
+                deformingCurves = deformingCurves || motion::Animated(entry.desc.points);
                 prototype = std::make_shared<SphereStorage>();
                 prototype->geometry.reset(new CurveGeometry(std::move(refined)));
                 prototype->scene = rtcNewScene(device);
@@ -1247,6 +1250,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                      std::to_string(curvesWithNormals) + " curves description(s) with normals render as tubes "
                                                          "(ribbons are not supported yet)",
                      false);
+        if (deformingCurves)
+            diagnose(DiagnosticLevel::Warning, "geometry", motion::WarnDeformingCurves(), false);
     }
     if (greyUsed) used.push_back(grey);
 

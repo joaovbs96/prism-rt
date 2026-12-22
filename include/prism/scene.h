@@ -189,7 +189,9 @@ struct CurvesDesc {
     Wrap wrap = Wrap::Nonperiodic;
     BufferView curveVertexCounts;       // Int32 per curve
     BufferView curveIndices;            // Int32 or UInt32 into points; empty: points in order
-    // 3 Float32 or Float64 per point; the sample nearest to time 0 renders.
+    // 3 Float32 or Float64 per point; the sample nearest to time 0 renders
+    // (motion blur follows the instances' transforms only, with a Warning
+    // diagnostic when there are several samples).
     Sampled<BufferView> points;
     // Diameters (Float32). Empty: SceneOptions::defaultCurveWidth.
     BufferView widths;

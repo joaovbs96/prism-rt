@@ -1,5 +1,6 @@
 // Curves: USD's counts per type, basis and wrap, refinement against the cubic,
-// wraps, widths, primvars, invalid curves, PrototypeId, and SDK ray hits.
+// wraps, widths, primvars, invalid curves, PrototypeId, SDK ray hits, and the
+// warning about time-sampled points.
 //   prism_curves_test
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -402,6 +403,52 @@ void TestScene()
           "inconsistent curves throw when added");
 }
 
+// Time-sampled points render the sample nearest to time 0: a diagnostic, and
+// one warning in the renderer's log. Time-sampled transforms give neither.
+void TestDeformingCurves()
+{
+    int logged = 0;
+    prism::RendererOptions options = prism::RendererOptions::FromEnvironment();
+    options.log = [&](prism::LogLevel, std::string_view category, std::string_view) {
+        logged += category == "motion" ? 1 : 0;
+    };
+    prism::Renderer renderer(options);
+    prism::Scene scene = renderer.createScene();
+    const auto reported = [&] {
+        int count = 0;
+        for (prism::Diagnostic const& diagnostic : scene.diagnostics())
+            count += diagnostic.message.find("deformation of curves") != std::string::npos ? 1 : 0;
+        return count;
+    };
+    Curves line;
+    line.points = {0, 0, -1, 0, 0, 1};
+    line.counts = {2};
+    line.desc.type = Type::Linear;
+    prism::InstanceDesc instance;
+    instance.prototype = scene.addCurves(line.build());
+    prism::Matrix4d moved;
+    moved[3][0] = 1.0;
+    instance.transform = {{0.0, prism::Matrix4d()}, {1.0, moved}};
+    scene.addInstance(instance);
+    scene.commit();
+    check(reported() == 0 && logged == 0, "moving curves: no warning");
+
+    static const std::vector<float> later{0, 1, -1, 0, 1, 1};
+    for (int i = 1; i <= 2; ++i) {
+        prism::CurvesDesc desc = line.build();
+        desc.points.push_back({double(i), prism::BufferView::Of(later, 3, prism::DataType::Float32)});
+        instance.prototype = scene.addCurves(desc);
+        scene.addInstance(instance);
+        scene.commit();
+        check(reported() >= 1, "time-sampled points: a diagnostic");
+        check(logged == 1, "time-sampled points: one warning (" + std::to_string(logged) + ")");
+    }
+    SceneManager& manager = prism::detail::SceneAccess::committed(scene);
+    const RayHit hit = manager.cast_ray(initialize_ray(Float3(0.0f, -5.0f, 0.0f), Float3(0, 1, 0)));
+    check(hit.geomid != int(RTC_INVALID_GEOMETRY_ID) && std::abs(hit.t - 4.5f) < 1e-3f,
+          "the points nearest to time 0 render (t " + std::to_string(hit.t) + ")");
+}
+
 } // namespace
 
 int main()
@@ -411,6 +458,7 @@ int main()
     TestData();
     TestPrototypeId();
     TestScene();
+    TestDeformingCurves();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
