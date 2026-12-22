@@ -1,8 +1,15 @@
 // The shader pack (src/device/gpu/shader_pack.h): what is written is read
 // back, damage is a miss, the key follows the source and DXC's options and
-// nothing of the machine, and a PRISM_DXC of the user's turns the pack off.
-//   prism_shader_pack_test <scratch directory>
+// nothing of the machine, a PRISM_DXC of the user's turns the pack off, and
+// the device's own raygen sources for common scenes are in the pack's list
+// (src/device/vulkan/packed_shaders.h) and are found without DXC. No device.
+//   prism_shader_pack_test <scratch directory> [<pack of the build>]
+#include "device/gpu/kernel_features.h"
 #include "device/gpu/shader_pack.h"
+#ifdef PRISM_HAS_VULKAN
+#include "device/vulkan/packed_shaders.h"
+#include "device/vulkan/vulkan_speculation.h"
+#endif
 
 #include <cstdlib>
 #include <filesystem>
@@ -122,12 +129,81 @@ void CheckChoice(fs::path const& scratch)
           "PRISM_SHADER_PACK names a file");
 }
 
+#ifdef PRISM_HAS_VULKAN
+// The raygen source a device predicts for a scene (PredictRaygen).
+std::string PredictedSource(prism::SceneOutlook const& scene, prism::MaterialTraits const& material, uint32_t programs,
+                            bool reorders)
+{
+    prism::VaryingEmitterSignal notes;
+    notes.NoteScene(scene);
+    notes.NoteMaterial(material);
+    const auto p = prism::device::PredictRaygen(notes.Current(), programs, false, false, true, reorders);
+    std::string source, error;
+    check(prism::device::vulkan::RaygenSource(p.reorder, p.programs, p.varyingEmitters, &source, &error, false,
+                                              p.nestedDielectrics, p.kernelFeatures),
+          "a predicted raygen shader is assembled: " + error);
+    return source;
+}
+
+void CheckSources(fs::path const& scratch, const char* buildPack)
+{
+    namespace vk = prism::device::vulkan;
+    std::vector<vk::PackedSource> sources;
+    std::string error;
+    check(vk::PackedSources(&sources, &error), "the pack's shaders are assembled: " + error);
+    std::cout << std::format("{} raygen variants, {} shaders\n", vk::PackedRaygens().size(), sources.size());
+    std::set<std::string> keys;
+    std::vector<std::pair<std::string, std::vector<char>>> entries;
+    for (auto const& shader : sources) {
+        const std::string key = HlslPackKey(shader.source, HlslTarget::Spirv, shader.stage);
+        check(keys.insert(key).second, shader.name + " is in the list once");
+        entries.push_back({key, Bytes(shader.name)});
+    }
+
+    // Common scenes' predictions are in the list.
+    const HlslStage library{vk::kMaterialCallProfile, ""};
+    prism::SceneOutlook dome, lights, both;
+    dome.domes = both.domes = 1;
+    dome.textures = both.textures = true;
+    lights.analyticLights = both.analyticLights = true;
+    lights.litLights = both.litLights = 2;
+    prism::MaterialTraits opaque, glass;
+    glass.interior = true;
+    for (bool reorders : {false, true})
+        for (uint32_t programs : {2u, 20u})
+            for (auto const* scene : {&dome, &lights, &both})
+                for (auto const* material : {&opaque, &glass})
+                    check(keys.contains(HlslPackKey(PredictedSource(*scene, *material, programs, reorders),
+                                                    HlslTarget::Spirv, library)),
+                          std::format("the list has the shader of a scene of {} programs, {} domes, {} lights, "
+                                      "interiors {}, reordering {}",
+                                      programs, scene->domes, scene->litLights, material->interior, reorders));
+
+    // The process's lookup finds every one, with a DXC that cannot run.
+    const fs::path file = scratch / "sources.pack";
+    check(WriteShaderPack(file, "", entries, &error), "the list's pack is written: " + error);
+    SetVariable("PRISM_DXC", "no/such/dxc");
+    SetVariable("PRISM_SHADER_PACK", buildPack ? buildPack : file.string().c_str());
+    std::vector<char> bytes;
+    for (auto const& shader : sources) {
+        check(PackedShader(shader.source, HlslTarget::Spirv, shader.stage, &bytes), shader.name + " is found");
+        if (buildPack)
+            check(bytes.size() > 20 && bytes.size() % 4 == 0 && bytes[0] == 0x03 && bytes[1] == 0x02 &&
+                      bytes[2] == 0x23 && bytes[3] == 0x07,
+                  shader.name + " is SPIR-V");
+        else check(bytes == Bytes(shader.name), shader.name + " comes back");
+    }
+    check(!PackedShader(sources.front().source + "// edited\n", HlslTarget::Spirv, sources.front().stage, &bytes),
+          "an edited shader misses");
+}
+#endif
+
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        std::cerr << "usage: prism_shader_pack_test <scratch directory>\n";
+        std::cerr << "usage: prism_shader_pack_test <scratch directory> [<pack of the build>]\n";
         return 2;
     }
     const fs::path scratch = argv[1];
@@ -135,6 +211,9 @@ int main(int argc, char** argv)
     CheckFile(scratch);
     CheckKey();
     CheckChoice(scratch);
+#ifdef PRISM_HAS_VULKAN
+    CheckSources(scratch, argc > 2 ? argv[2] : nullptr);
+#endif
     if (failures) return 1;
     std::cout << "shader pack: all checks passed\n";
     return 0;

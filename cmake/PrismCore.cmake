@@ -325,7 +325,8 @@ if(PRISM_ENABLE_VULKAN)
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_compile_budget.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/link_unit_trimmer.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_cost_profile.cpp"
-                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_preview_filter.cpp")
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_preview_filter.cpp"
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/packed_shaders.cpp")
     target_compile_definitions(prism PRIVATE PRISM_HAS_VULKAN=1)
     if(WIN32)
         target_link_libraries(prism PUBLIC Vulkan::Vulkan)
