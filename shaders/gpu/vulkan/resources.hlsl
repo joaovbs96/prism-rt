@@ -105,8 +105,10 @@ RWStructuredBuffer<float4> outputBuffer() { return g_output; }
 RWStructuredBuffer<float4> accumulationBuffer() { return g_accumulation; }
 RWStructuredBuffer<uint> textureFeedbackBuffer() { return g_textureFeedback; }
 RaytracingAccelerationStructure sceneStructure() { return g_scene; }
-Texture2D<float4> imageTexture(uint image) { return g_textures[NonUniformResourceIndex(image)]; }
-SamplerState imageSampler(uint index) { return g_samplers[NonUniformResourceIndex(index)]; }
+// Macros, not functions: DXC marks a sampled image NonUniform only where
+// NonUniformResourceIndex, the array access and the sample are one expression.
+#define imageTexture(image) g_textures[NonUniformResourceIndex(image)]
+#define imageSampler(index) g_samplers[NonUniformResourceIndex(index)]
 
 #ifdef PRISM_CALL_MATERIALS
 // Material programs are the callable shaders of the ray tracing pipeline, two
