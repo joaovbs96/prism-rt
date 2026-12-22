@@ -115,6 +115,24 @@ void PrepareOnce(Fixture &fixture)
     fixture.bridge->Prepare(fixture.camera, fixture.bindings, Tags(), Fixture::Size, Fixture::Size);
 }
 
+// One host frame, as the render pass makes it.
+void HostFrame(Fixture &fixture)
+{
+    if (fixture.bridge->Prepare(fixture.camera, fixture.bindings, Tags(), Fixture::Size, Fixture::Size))
+        fixture.thread.StartRender();
+}
+
+// Restarts the accumulation and leaves its run in flight, paused before the
+// first pass, until thread.ResumeRender().
+void StartHeldRun(Fixture &fixture)
+{
+    fixture.thread.PauseRender();
+    fixture.bridge->RestartAccumulation();
+    HostFrame(fixture);
+    Wait([&] { return VtDictionaryGet<double>(fixture.bridge->GetStats(), "elapsedSeconds") > 0.0; },
+         "the held run did not start");
+}
+
 void RenderErrorChecks(Fixture &fixture)
 {
     // 1. A failure is reported for its own camera, and no longer once the
@@ -296,6 +314,34 @@ void RestartRetryChecks(Fixture &fixture)
     Require(Current(fixture), "the recovered scene's render is not current");
 }
 
+// A preparation that fails for good while the earlier scene renders: the
+// render still converges, without another host frame.
+void FailureWhileRenderingChecks(Fixture &fixture)
+{
+    SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", "1");
+    for (const bool edit : {true, false}) {
+        if (edit) {
+            fixture.scene->AddPrims({{SdfPath("/Fails"), HdPrimTypeTokens->mesh, Plane(4.0f)}});
+            fixture.bridge->MarkSceneDirty();
+        }
+        // Without an edit, the Restart in here prepares the failed one again.
+        StartHeldRun(fixture);
+        Wait([&] {
+            HostFrame(fixture);
+            return !StringStat(fixture.bridge->GetStats(), "snapshotError").empty();
+        }, "the failure during a render is not reported");
+        fixture.thread.ResumeRender();
+        Wait([&] { return fixture.bridge->IsConverged(); }, edit
+            ? "a render never converges after an edit that cannot be prepared"
+            : "a render never converges after a Restart that cannot prepare the scene");
+    }
+    SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", nullptr);
+    fixture.scene->RemovePrims({SdfPath("/Fails")});
+    fixture.bridge->MarkSceneDirty();
+    RenderAt(fixture);
+    Require(Current(fixture), "the render after the failures is not current");
+}
+
 // passScratchBytes: 0 while keepPassScratch is off, the held storage (at
 // least 20 bytes per pixel) while it is on.
 void PassScratchChecks(Fixture &fixture)
@@ -410,6 +456,7 @@ int RunHostStatsTests()
         ConversionErrorChecks(fixture);
         CurrentFrameChecks(fixture);
         RestartRetryChecks(fixture);
+        FailureWhileRenderingChecks(fixture);
         PassScratchChecks(fixture);
         PreviewChecks(fixture);
     } catch (std::exception const &error) {

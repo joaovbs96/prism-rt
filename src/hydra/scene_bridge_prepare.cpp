@@ -338,6 +338,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         }
     } else if (hasCompleted) {
         bool publish = false;
+        bool gaveUp = false;
         {
             std::lock_guard lock(_impl->mutex);
             // A superseded lighting-only snapshot is shown until the newer
@@ -368,13 +369,19 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                     // Report the failure and wait for a scene change or Restart.
                     _impl->generationFailure = completed.error;
                     _impl->lastRebuildReason = "background generation failed";
-                    TF_RUNTIME_ERROR("PrismRT: scene preparation failed (%s); "
-                        "the scene is not rebuilt until it changes or the host calls Restart", completed.error.c_str());
+                    gaveUp = true;
                 } else {
                     _impl->sceneDirty = true;
                     _impl->lastRebuildReason = "background generation failed";
                 }
             }
+        }
+        if (gaveUp) {
+            // A run that began during the preparation never converges; the
+            // caller starts another, which continues the accumulation.
+            _impl->renderThread->StopRender();
+            TF_RUNTIME_ERROR("PrismRT: scene preparation failed (%s); "
+                "the scene is not rebuilt until it changes or the host calls Restart", completed.error.c_str());
         }
         if (publish) {
             auto const stopStart = std::chrono::steady_clock::now();
