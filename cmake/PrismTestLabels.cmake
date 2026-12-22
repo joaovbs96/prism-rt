@@ -162,10 +162,8 @@ foreach(_test IN LISTS _prism_tests)
 endforeach()
 
 # Every test that names a GPU device must be labelled gpu: a missing pattern
-# would let `ctest -LE gpu` open the device. Tests that name "metal" as a
-# material, not the device, are the only exceptions.
-set(_prism_gpu_name_exceptions
-    "^prism_mis_density_mis_rough_metal(_dome)?_(reference|cpu_render|cpu_match)$")
+# would let `ctest -LE gpu` open the device. In a test's name "metal" is always
+# the device; a test of a metallic material says "conductor".
 set(_prism_unlabelled_gpu_tests "")
 foreach(_test IN LISTS _prism_tests)
     if(NOT _test MATCHES "_(vulkan|metal)")
@@ -173,16 +171,7 @@ foreach(_test IN LISTS _prism_tests)
     endif()
     # Some tests set the label where they are added.
     get_test_property(${_test} LABELS _prism_labels)
-    if("gpu" IN_LIST _prism_labels)
-        continue()
-    endif()
-    set(_prism_excepted FALSE)
-    foreach(_pattern IN LISTS _prism_gpu_name_exceptions)
-        if(_test MATCHES "${_pattern}")
-            set(_prism_excepted TRUE)
-        endif()
-    endforeach()
-    if(NOT _prism_excepted)
+    if(NOT "gpu" IN_LIST _prism_labels)
         list(APPEND _prism_unlabelled_gpu_tests ${_test})
     endif()
 endforeach()

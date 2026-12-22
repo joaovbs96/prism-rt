@@ -1678,8 +1678,10 @@ endif()
 if(PRISM_ENABLE_METAL)
     list(APPEND _prism_mis_density_devices metal)
 endif()
-foreach(_scene IN ITEMS mis_rough_metal mis_rough_metal_dome)
-    set(_args --scene "${_prism_mis_density_dir}/${_scene}.usda" --camera /World/Camera --width 64 --height 64
+foreach(_scene IN ITEMS mis_rough_conductor mis_rough_conductor_dome)
+    # The files say "metal", which in a test's name means the GPU device.
+    string(REPLACE "conductor" "metal" _file "${_scene}")
+    set(_args --scene "${_prism_mis_density_dir}/${_file}.usda" --camera /World/Camera --width 64 --height 64
         --adaptive-threshold 0 --seed 0 --no-progress)
     add_test(NAME prism_mis_density_${_scene}_reference
         COMMAND PrismRT ${_args} --spp 1024 --environment-sampling bsdf --device cpu
