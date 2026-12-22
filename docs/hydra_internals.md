@@ -40,12 +40,12 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 
 ### Skipping an `Execute`
 
-Each `Execute` costs the host a whole Hydra frame, even when there is nothing new to show. The statistic `imageRevision` is a number that changes whenever the bytes that `Map()` returns for one of the delegate's render buffers may have changed: with a preview, finished tiles of a pass, a pass, a denoise, the removal of a stopped pass's tiles, the empty values of a failed render, a change of prim ids or a reallocation. It can also change when the bytes did not. A pass that ends behind a held preview (`prism:preview:holdSamples`) or under a denoise does not change the colour on show, so it leaves the number alone.
+Each `Execute` costs the host a whole Hydra frame, even when there is nothing new to show. The statistic `imageRevision` is a number that changes whenever the bytes that `Map()` returns for one of the delegate's render buffers may have changed: with a preview, finished tiles of a pass, a pass, a denoise, the removal of a stopped pass's tiles, the empty values of a failed render, a change of prim ids or a reallocation. It can also change when the bytes did not. A pass that ends behind a held preview (`prism:preview:holdSamples`) or under a denoise does not change the colour on show, so it leaves the number alone. Only the first held pass changes it, once, when depth or id AOVs are bound, because it publishes them.
 
 A host can skip an `Execute` when all of these hold:
 
 - The number is still the one it read before its last `Execute`. Read it before, not after: the render goes on, so a number read after an `Execute` can belong to an image that this `Execute` did not show.
-- The host has changed nothing since: scene, camera, settings, outputs, size.
+- The host has changed nothing since: scene, camera, settings, outputs, size, or a `memtex:` texture it writes. A `Restart` counts as a change.
 - `preparationPending` is false.
 - The render pass's converged state, or `percentDone` 100, is still what it was before the last `Execute`.
 
@@ -60,7 +60,7 @@ Also note:
 
 ### Stop, pause and delete
 
-- `Stop` waits for the render thread and stays stopped until `Restart`, which starts a new accumulation. `Pause` and `Resume` keep the accumulation. `Restart` also prepares a scene again whose preparation failed (`snapshotError` set): the delegate retries a failed preparation once by itself, and after that waits for a scene change, so a host that wants to try again, for example after it freed memory, calls `Restart`. `snapshotError` is empty while the retry runs, and `prismActivePhases` shows the preparation; `prismPhase` stays `error`, and `prismError` keeps the old failure, until the scene is prepared. The retry can fail the same way, also after an out-of-memory failure, and then `snapshotError` returns. `Restart` with no failure pending prepares nothing again.
+- `Stop` waits for the render thread. The render stays stopped until `Restart`, which starts a new accumulation, or until an `Execute` that brings a change. `Pause` and `Resume` keep the accumulation. `Restart` also prepares a scene again whose preparation failed (`snapshotError` set): the delegate retries a failed preparation once by itself, and after that waits for a scene change, so a host that wants to try again, for example after it freed memory, calls `Restart`. The retry starts with the next `Execute`, or by itself with `prism:device:backgroundPreparation` `full`. `snapshotError` is empty while the retry runs, and `prismActivePhases` shows the preparation; `prismPhase` stays `error`, and `prismError` keeps the old failure, until the scene is prepared. The retry can fail the same way, also after an out-of-memory failure, and then `snapshotError` returns. `Restart` with no failure pending prepares nothing again.
 - `IsPaused` and `IsStopped` follow the render thread: `IsPaused` is true while a pause is requested, `IsStopped` while the thread is not rendering.
 - You can delete the delegate at any time, also while it prepares. Work that cannot be interrupted finishes on its own threads and is discarded.
 - Several delegates can run in one process, each with its own colour working space.
@@ -71,7 +71,7 @@ Also note:
 - A changed file is read again when the host re-syncs the material, or when it calls `HdResourceRegistry::ReloadResource(HdResourceTypeTokens->texture, path)`. Call it between frames, from the thread that drives `Execute`.
 - `path` is the absolute path, the resolved path or an asset path that the resolver accepts. A relative path such as `./a.png` does not work.
 - Only the materials and lights that read the file are prepared again.
-- Textures inside USDZ packages cannot be reloaded this way. Textures from `memtex:` can, and changes to them are also found automatically.
+- Textures inside USDZ packages cannot be reloaded this way. Textures from `memtex:` can, and each `Execute` also finds changes to them by itself.
 
 ### Scene filters
 
