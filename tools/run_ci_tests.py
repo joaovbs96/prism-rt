@@ -78,11 +78,12 @@ REQUIRED_COMMON: dict[str, str] = {
     "PRISM_SCENE_PLUGIN_TESTS_MITSUBA": "ON",
 }
 REQUIRED_PLATFORM: dict[str, dict[str, str]] = {
-    "windows": {"PRISM_PYTHON_WHEEL_SPLIT": "ON"},
+    # With the shader pack, prism_shader_pack_test reads the built one too.
+    "windows": {"PRISM_PYTHON_WHEEL_SPLIT": "ON", "PRISM_SHADER_PACK": "ON"},
     "macos": {"PRISM_PYTHON_WHEEL_SPLIT": "ON", "PRISM_METAL_SHADER_CONVERTER": "OFF"},
     # The Linux tests run in the usdview build, which builds no wheels;
     # readelf registers the relocatable-install test.
-    "linux": {"PRISM_READELF": FOUND},
+    "linux": {"PRISM_READELF": FOUND, "PRISM_SHADER_PACK": "ON"},
 }
 
 # Tests that skip without the scene plugins or patchelf, and must run in CI.
