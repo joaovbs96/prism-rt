@@ -350,7 +350,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     }();
     const double kBatchTargetSeconds = BatchTargetSeconds();
     double secondsPerSample = 0.0; // of the last dispatch (0: none yet)
-    ImageParts parts{PartSeconds()};
+    PartSizes parts(PartSeconds());
     bool listChanged = true;
     for (int sample = 0; sample < request.samples && !list.empty();) {
         // Cancelled (ImageRequest::cancel): stop at this sample boundary.
@@ -385,7 +385,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
         if (listChanged) {
             std::memcpy(RenderBuffer(kSlotPixels, list.size() * 4), list.data(), list.size() * 4);
             listChanged = false;
-            parts.cost = ImageParts::kFirstCost; // its pixels may cost far more than the last one's
+            parts.PixelsChanged();
         }
         if (replicas > 1) RenderBuffer(kSlotOutput, outputBytes);
         GpuFrame f = frame;
@@ -444,7 +444,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
         const double gpuBefore = gpuSeconds;
         const bool dispatched = sample == failSample
             ? (error = "simulated dispatch failure (PRISM_GPU_FAIL_DISPATCH_AT)", false)
-            : DispatchParts(f, list, replicas, parts, &gpuSeconds, &error, addReplicas);
+            : DispatchParts(f, list.data(), list.size(), replicas, parts, &gpuSeconds, &error, addReplicas);
         if (dispatched && replicas == 1) secondsPerSample = (gpuSeconds - gpuBefore) / double(batch);
         if (!dispatched)
             ThrowRenderFailure(std::string(LogPrefix()) + std::format(
@@ -522,40 +522,42 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     if (request.coverage) *request.coverage = std::move(coverage);
     if (GpuVerbose())
         std::cerr << LogPrefix() << std::format("{} samples, GPU {:.3f} s, {} dispatches\n", request.samples, gpuSeconds,
-                                                parts.dispatches);
+                                                parts.Dispatches());
     return pixels;
 }
 
 double GpuRenderDevice::PartSeconds() const
 {
-    return Data().mediumScattering ? 8.0 * BatchTargetSeconds() : 1e9;
+    return Data().mediumScattering ? 8.0 * BatchTargetSeconds() : 0.0;
 }
 
-bool GpuRenderDevice::DispatchParts(GpuFrame frame, std::vector<uint32_t> const& list, int replicas, ImageParts& parts,
+bool GpuRenderDevice::DispatchParts(GpuFrame frame, uint32_t const* list, size_t pixels, int replicas, PartSizes& sizes,
                                     double* gpuSeconds, std::string* error,
                                     std::function<void(size_t, size_t)> const& addReplicas)
 {
-    const size_t threads = parts.threads();
-    const size_t count = std::max<size_t>((list.size() * size_t(replicas) + threads - 1) / threads, 1);
-    const size_t size = (list.size() + count - 1) / count;
-    double cost = 0.0;
-    for (size_t first = 0; first < list.size(); first += size) {
-        const size_t part = std::min(size, list.size() - first);
-        if (count > 1) std::memcpy(RenderBuffer(kSlotPixels, list.size() * 4), list.data() + first, part * 4);
-        frame.work.x = uint32_t(part * size_t(replicas));
-        if (replicas > 1) frame.work.y = uint32_t(part);
-        // Every part of a settle round sees the same texture levels.
-        if (first + part < list.size()) KeepFeedback();
+    // Each pixel's replicas, or the consecutive samples of its thread.
+    const size_t paths = size_t(replicas) * std::max(frame.work.w & 0x7fffffffu, 1u);
+    bool split = false;
+    for (size_t first = 0, size = 0; first < pixels; first += size) {
+        size = sizes.Next(pixels - first, paths);
+        const bool last = first + size == pixels;
+        split = split || !last;
+        if (split) std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), list + first, size * 4);
+        if (replicas > 1) frame.work.y = uint32_t(size);
+        frame.work.x = uint32_t(size * size_t(replicas));
+        if (!last) KeepFeedback();
+        const auto start = std::chrono::steady_clock::now();
         double seconds = 0.0;
         if (!Dispatch(frame, frame.work.x, &seconds, error)) return false;
+        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
         if (gpuSeconds) *gpuSeconds += seconds;
-        cost = std::max(cost, seconds / double(frame.work.x));
-        ++parts.dispatches;
-        if (replicas > 1) addReplicas(first, part);
+        // A queue without timestamps reports no time.
+        sizes.Traced(size * paths, seconds > 0.0 ? std::min(seconds, elapsed) : elapsed);
+        if (replicas > 1) addReplicas(first, size);
     }
     // The caustic pass and the next dispatch read the whole list.
-    if (count > 1) std::memcpy(RenderBuffer(kSlotPixels, list.size() * 4), list.data(), list.size() * 4);
-    if (cost > 0.0) parts.cost = cost;
+    if (split) std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), list, pixels * 4);
+    sizes.EndSample();
     return true;
 }
 
@@ -1013,7 +1015,7 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
     if (mode == kModePass) RenderBuffer(kSlotOutput, size_t(pixels) * 16);
     FullFeedback(true);
     BeginWork(mode, 0);
-    ImageParts parts{PartSeconds()};
+    PartSizes parts(PartSeconds());
     std::string error;
     const auto start = std::chrono::steady_clock::now();
     int rounds = 0;
@@ -1037,7 +1039,7 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
         f.work = {pixels, 0, mode, 0};
         f.counts.z = uint32_t(rounds);
         if (rounds == 0) f.settings.z |= kFrameSeedRng;
-        if (!DispatchParts(f, list, 1, parts, nullptr, &error)) {
+        if (!DispatchParts(f, list.data(), pixels, 1, parts, nullptr, &error)) {
             std::cerr << LogPrefix() << error << '\n';
             break;
         }

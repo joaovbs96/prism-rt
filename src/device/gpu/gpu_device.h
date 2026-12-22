@@ -7,9 +7,9 @@
 
 #include "device/device.h"
 #include "buffer_limits.h"
+#include "dispatch_parts.h"
 #include "gpu_scene.h"
 
-#include <algorithm>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -213,21 +213,14 @@ private:
     // rounds and holds nothing.
     void SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint32_t pixels, int holdSample = 0,
                          std::function<bool()> const& abandoned = {});
-    // The sizes of image dispatches. One sample of a large image of dense
-    // scattering media could outlast the display driver's time limit: such
-    // scenes are traced in parts (PartSeconds).
-    struct ImageParts {
-        static constexpr double kFirstCost = 4e-6;
-        double seconds;           // one dispatch should take about this long
-        double cost = kFirstCost; // GPU seconds per thread, of the slowest part
-        int dispatches = 0;
-        size_t threads() const { return size_t(std::clamp(seconds / cost, 4096.0, 1e9)); }
-    };
-    double PartSeconds() const; // no limit without scattering media
-    // Runs `frame` over the pixels of `list` (in kSlotPixels), `replicas`
-    // threads each, in parts; the image is that of one dispatch. `addReplicas`
-    // takes the first entry and the size of each part of a replicated one.
-    bool DispatchParts(GpuFrame frame, std::vector<uint32_t> const& list, int replicas, ImageParts& parts,
+    // The time one part of a dispatch should take; 0 (one part) without
+    // scattering media.
+    double PartSeconds() const;
+    // Runs `frame` over the `pixels` pixels of `list` (in kSlotPixels),
+    // `replicas` threads each, in parts (dispatch_parts.h); the image is that
+    // of one dispatch. `addReplicas` takes the first entry and the size of
+    // each part of a replicated one.
+    bool DispatchParts(GpuFrame frame, uint32_t const* list, size_t pixels, int replicas, PartSizes& sizes,
                        double* gpuSeconds, std::string* error,
                        std::function<void(size_t first, size_t size)> const& addReplicas = {});
 };

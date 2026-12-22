@@ -469,6 +469,10 @@ add_executable(prism_gpu_instance_split_test tests/unit/devices/gpu_instance_spl
 target_link_libraries(prism_gpu_instance_split_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_instance_split_test COMMAND prism_gpu_instance_split_test)
 
+add_executable(prism_gpu_dispatch_parts_test tests/unit/devices/gpu_dispatch_parts.cpp)
+target_link_libraries(prism_gpu_dispatch_parts_test PRIVATE PrismRT::core)
+add_test(NAME prism_gpu_dispatch_parts_test COMMAND prism_gpu_dispatch_parts_test)
+
 add_executable(prism_gpu_acceleration_budget_test tests/unit/devices/gpu_acceleration_budget.cpp)
 target_link_libraries(prism_gpu_acceleration_budget_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_acceleration_budget_test COMMAND prism_gpu_acceleration_budget_test)
