@@ -718,7 +718,7 @@ void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
     scene.placement_link_masks.clear();
     scene.lightLinking = !snapshot->lightLinkBits.empty() || !snapshot->shadowLinkBits.empty();
     if (!scene.lightLinking) return;
-    std::unordered_map<TfToken, HdCollectionExpressionEvaluator, TfToken::HashFunctor> collections;
+    std::unordered_map<Snapshot::LinkCategory, HdCollectionExpressionEvaluator, TfHash> collections;
     for (auto const &[category, expression] : snapshot->linkCollections)
         collections.try_emplace(category, index, expression);
     struct Masks {
@@ -739,13 +739,15 @@ void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
             HdCategoriesSchema categories = HdCategoriesSchema::GetFromParent(index->GetPrim(path).dataSource);
             auto const chain = snapshot->geomToInstanceChain.find(id);
             if (categories) {
-                apply([&](TfToken const &category) { return categories.IsIncludedInCategory(category); });
+                apply([&](Snapshot::LinkCategory const &category) {
+                    return categories.IsIncludedInCategory(category.first);
+                });
             } else if (chain != snapshot->geomToInstanceChain.end() && !chain->second.empty()) {
                 const std::vector<SdfPath> paths = _InstancePaths(index, path, chain->second, &masks.perInstance);
-                apply([&](TfToken const &category) {
+                apply([&](Snapshot::LinkCategory const &category) {
                     auto const collection = collections.find(category);
-                    return collection != collections.end() && prism::usd::LinkIncludes(
-                        [&](SdfPath const &p) { return bool(collection->second.Match(p)); }, paths);
+                    return collection != collections.end() &&
+                        bool(collection->second.Match(prism::usd::LinkPath(paths, category.second)));
                 });
             }
             cached = byPath.insert_or_assign(path, masks).first;

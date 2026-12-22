@@ -7,8 +7,8 @@
 
 # Light and shadow linking with instances: collections of lights inside
 # prototypes (they name the prims of every instance) and collections that name
-# an instancer, a native instance or a prim in one. The variant "authored"
-# holds the same models without instances.
+# an instancer, a native instance or a prim in one, by targets and by
+# expressions. The variant "authored" holds the same models without instances.
 class "Library"
 {
     def Xform "Lamp"
@@ -68,6 +68,19 @@ class "Library"
             uniform bool collection:lightLink:includeRoot = 0
             rel collection:lightLink:includes = </Library/Post/Plate>
         }
+
+        def SphereLight "Spark" (
+            prepend apiSchemas = ["CollectionAPI:lightLink"]
+        )
+        {
+            float inputs:radius = 0.08
+            float inputs:intensity = 20
+            color3f inputs:color = (1, 0.3, 0.8)
+            double3 xformOp:translate = (0, 0.5, 0.1)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            uniform bool collection:lightLink:includeRoot = 0
+            uniform pathExpression collection:lightLink:membershipExpression = "// - /Library/Post/Sign//"
+        }
     }
 }
 
@@ -122,6 +135,19 @@ def Xform "World" (
         uniform token[] xformOpOrder = ["xformOp:translate"]
         uniform bool collection:lightLink:includeRoot = 0
         rel collection:lightLink:includes = </World/PostB/Sign>
+    }
+
+    def SphereLight "Key" (
+        prepend apiSchemas = ["CollectionAPI:lightLink"]
+    )
+    {
+        float inputs:radius = 0.1
+        float inputs:intensity = 60
+        color3f inputs:color = (0.4, 1, 0.4)
+        double3 xformOp:translate = (1.4, 2, 1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool collection:lightLink:includeRoot = 0
+        uniform pathExpression collection:lightLink:membershipExpression = "// - /World/PostA//"
     }
 
     def Xform "PostA" (
@@ -204,6 +230,11 @@ def Xform "World" (
                 {
                     rel collection:lightLink:includes = [</World/PostA/Plate>, </World/PostB/Plate>]
                 }
+
+                over "Spark"
+                {
+                    uniform pathExpression collection:lightLink:membershipExpression = "// - /World/PostA/Sign// - /World/PostB/Sign//"
+                }
             }
 
             over "PostB"
@@ -211,6 +242,11 @@ def Xform "World" (
                 over "Panel"
                 {
                     rel collection:lightLink:includes = [</World/PostA/Plate>, </World/PostB/Plate>]
+                }
+
+                over "Spark"
+                {
+                    uniform pathExpression collection:lightLink:membershipExpression = "// - /World/PostA/Sign// - /World/PostB/Sign//"
                 }
             }
         }

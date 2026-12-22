@@ -279,9 +279,11 @@ struct Snapshot {
     // With several domes: each of them; `environment` is then their composite.
     std::vector<std::unique_ptr<Environment>> domeEnvironments;
     // Light/shadow-link categories of the lights, as bits (SceneLight), and
-    // their collections, which instanced prims are matched with.
-    prism::revision::LinkCategories<TfToken, TfToken::HashFunctor> lightLinkBits, shadowLinkBits;
-    std::unordered_map<TfToken, SdfPathExpression, TfToken::HashFunctor> linkCollections;
+    // their collections, which instanced prims are matched with. A category is
+    // told apart by the native prototype its light lies in (prism::usd::LinkPath).
+    using LinkCategory = std::pair<TfToken, SdfPath>;
+    prism::revision::LinkCategories<LinkCategory, TfHash> lightLinkBits, shadowLinkBits;
+    std::unordered_map<LinkCategory, SdfPathExpression, TfHash> linkCollections;
     std::unordered_map<unsigned int, int> geomToPrimId;
     std::unordered_map<unsigned int, SharedFaceTable> geomToCoarseFaces;
     std::unordered_map<unsigned int, int> geomToInstanceId;

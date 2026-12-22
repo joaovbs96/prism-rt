@@ -91,8 +91,9 @@ LightDesc::Shaping ShapingParameters(UsdPrim const& prim, UsdTimeCode time)
 
 // Light and shadow linking as the Hydra delegate gets it from
 // HdsiLightLinkingSceneIndex: a category per distinct collection that does
-// not include everything (at most 32 of each kind), named by its rules, and
-// on each placement the categories of the collections that include its prim.
+// not include everything (at most 32 of each kind), named by its rules (and
+// the native prototype its light lies in), and on each placement the
+// categories of the collections that include its prim.
 class LightLinks {
 public:
     // The category of a light's lightLink or shadowLink collection (empty:
@@ -101,7 +102,8 @@ public:
     {
         if (!collection) return {};
         UsdCollectionMembershipQuery query = collection.ComputeMembershipQuery();
-        std::string key;
+        const SdfPath prototype = NativePrototype(collection.GetPrim().GetPath());
+        std::string key = prototype.IsEmpty() ? std::string() : prototype.GetString() + ":";
         if (query.UsesPathExpansionRuleMap()) {
             auto const& rules = query.GetAsPathExpansionRuleMap();
             if (rules.size() == 1 && rules.begin()->first == SdfPath::AbsoluteRootPath() &&
@@ -110,7 +112,7 @@ public:
         } else {
             const SdfPathExpression expression = collection.ResolveCompleteMembershipExpression();
             if (expression == SdfPathExpression::Everything()) return {};
-            key = "expression:" + expression.GetText();
+            key += "expression:" + expression.GetText();
         }
         auto& kind = shadow ? m_shadow : m_light;
         for (auto const& category : kind)
@@ -120,7 +122,8 @@ public:
             m_warned = true;
             return {};
         }
-        kind.push_back({key, std::move(query)});
+        kind.push_back({key, prototype, std::move(query)});
+        m_inPrototypes = m_inPrototypes || !prototype.IsEmpty();
         return key;
     }
     bool active() const { return !m_light.empty() || !m_shadow.empty(); }
@@ -129,7 +132,7 @@ public:
                     std::vector<std::string>* shadow) const
     {
         SdfPathVector paths{path};
-        for (UsdPrim prim = stage->GetPrimAtPath(path); prim && prim.IsInstanceProxy();
+        for (UsdPrim prim = m_inPrototypes ? stage->GetPrimAtPath(path) : UsdPrim(); prim && prim.IsInstanceProxy();
              prim = stage->GetPrimAtPath(paths.front())) {
             UsdPrim instance = prim;
             while (instance.IsInstanceProxy()) instance = instance.GetParent();
@@ -138,8 +141,7 @@ public:
         }
         auto add = [&](std::vector<Category> const& kind, std::vector<std::string>* keys) {
             for (auto const& category : kind)
-                if (LinkIncludes([&](SdfPath const& p) { return category.query.IsPathIncluded(p); }, paths))
-                    keys->push_back(category.key);
+                if (category.query.IsPathIncluded(LinkPath(paths, category.prototype))) keys->push_back(category.key);
         };
         add(m_light, light);
         add(m_shadow, shadow);
@@ -148,9 +150,11 @@ public:
 private:
     struct Category {
         std::string key;
+        SdfPath prototype;
         UsdCollectionMembershipQuery query;
     };
     std::vector<Category> m_light, m_shadow;
+    bool m_inPrototypes = false;  // a category of a light in a native prototype
     bool m_warned = false;
 };
 

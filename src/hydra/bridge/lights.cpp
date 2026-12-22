@@ -345,9 +345,10 @@ void _AddAnalyticLight(HdSceneIndexBaseRefPtr const &scene,
         _LightColorSpace(snapshot, tags.focusTint, prism::color::UntaggedColorInput::LightColor);
     // Light linking (HdsiLightLinkingSceneIndex): a category per non-trivial
     // collection, at most 32 of each kind.
+    SdfPath const prototype = prism::usd::NativePrototype(_PrototypePrimPath(path));
     auto categoryBit = [&](TfToken const &link, auto &bits) -> uint32_t {
-        TfToken const category = _ContainerValue(light, link, TfToken());
-        const uint32_t bit = bits.bit(category, !category.IsEmpty());
+        Snapshot::LinkCategory const category{_ContainerValue(light, link, TfToken()), prototype};
+        const uint32_t bit = bits.bit(category, !category.first.IsEmpty());
         if (bits.overflowed && snapshot->warnedFeatures.insert("linkCategories").second)
             TF_WARN("PrismRT: more than 32 light or shadow link collections; further ones are ignored");
         auto const collection = HdCollectionsSchema::GetFromParent(prim.dataSource).GetCollection(link).GetMembershipExpression();

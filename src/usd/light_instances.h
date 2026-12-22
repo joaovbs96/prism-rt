@@ -7,6 +7,7 @@
 #include "renderer/logger.h"
 
 #include <pxr/usd/sdf/path.h>
+#include <pxr/usd/usd/prim.h>
 
 #include <string>
 #include <vector>
@@ -21,19 +22,22 @@ inline void WarnInstancedDome(PXR_NS::SdfPath const& path)
         "dome light <" + name + "> lies in a prototype with several instances; it lights the scene once, as placed here");
 }
 
-// Whether a light's link collection, which `match` evaluates on a path,
-// includes a prim. `paths`: the prim in the native prototypes it lies in,
-// innermost first, then in the scene. A collection of a light inside a
-// prototype names that prototype's prims (/__Prototype_<n>/...): of every instance.
-template <class Match>
-bool LinkIncludes(Match const& match, std::vector<PXR_NS::SdfPath> const& paths)
+// The native prototype (/__Prototype_<n>) a prim lies in; empty: none.
+inline PXR_NS::SdfPath NativePrototype(PXR_NS::SdfPath const& path)
 {
-    if (paths.size() > 1) {
-        const bool elsewhere = match(PXR_NS::SdfPath("/__Prototype_"));
-        for (size_t i = 0; i + 1 < paths.size(); ++i)
-            if (match(paths[i]) != elsewhere) return !elsewhere;
-    }
-    return match(paths.back());
+    return PXR_NS::UsdPrim::IsPathInPrototype(path) ? path.GetPrefixes().front() : PXR_NS::SdfPath();
+}
+
+// The path to match a prim with a light's link collection: a light in a native prototype
+// names the prims there (of every instance), other lights the scene's. `paths`: the prim in
+// the native prototypes it lies in, innermost first, then in the scene.
+inline PXR_NS::SdfPath const& LinkPath(std::vector<PXR_NS::SdfPath> const& paths,
+                                       PXR_NS::SdfPath const& lightPrototype)
+{
+    if (!lightPrototype.IsEmpty())
+        for (PXR_NS::SdfPath const& path : paths)
+            if (path.HasPrefix(lightPrototype)) return path;
+    return paths.back();
 }
 
 } // namespace prism::usd
