@@ -91,7 +91,7 @@ struct GpuSceneData {
     std::vector<float> positions, normals, texcoords, tangents;
     std::vector<uint32_t> indices; // per prototype, relative to its first vertex
     std::vector<GpuPrototype> prototypes;
-    std::vector<float4> spheres;   // center, radius
+    std::vector<float4> spheres;   // center, radius; then the curves' records (kProtoCurves)
     std::vector<GpuInstance> instances;
     // Row-major 3x4 object-to-world matrix per instance.
     std::vector<std::array<float, 12>> instanceTransforms;

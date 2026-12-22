@@ -217,6 +217,14 @@
     "bvhQuality": "low"
    }
   },
+  "prism:geometry:defaultCurveWidth": {
+   "type": "float",
+   "default": 1,
+   "probe": "0.5",
+   "cli_effects": {
+    "defaultCurveWidth": 0.5
+   }
+  },
   "prism:geometry:displacementLevel": {
    "type": "int",
    "default": 4,

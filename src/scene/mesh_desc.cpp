@@ -3,6 +3,7 @@
 // displacement of triangle slots, deforming points).
 
 #include "scene_impl.h"
+#include "curve_conversion.h"
 #include "material/program/texcoord_sets.h"
 
 namespace prism::scene_detail {
@@ -105,6 +106,34 @@ SpheresDesc RetainSpheres(SpheresDesc desc)
     Check(desc.radii.components == 1 && desc.radii.type == DataType::Float32, "sphere radii need Float32 values");
     Check(!desc.radii.empty() && desc.radii.count == Nearest(desc.centers).count,
           "spheres need one radius per center");
+    return desc;
+}
+
+CurvesDesc RetainCurves(CurvesDesc desc)
+{
+    Check(!desc.points.empty(), "curves need points");
+    for (auto& sample : desc.points) {
+        sample.value = Retain(std::move(sample.value), "curve points");
+        CheckArray(sample.value, "curve points", 3, true, false);
+    }
+    desc.curveVertexCounts = Retain(std::move(desc.curveVertexCounts), "curveVertexCounts");
+    desc.curveIndices = Retain(std::move(desc.curveIndices), "curveIndices");
+    CheckArray(desc.curveVertexCounts, "curveVertexCounts", 1, false, true);
+    CheckArray(desc.curveIndices, "curveIndices", 1, false, true);
+    desc.widths = Retain(std::move(desc.widths), "curve widths");
+    Check(desc.widths.empty() || (desc.widths.components == 1 && desc.widths.type == DataType::Float32),
+          "curve widths need Float32 values");
+    desc.normals = Retain(std::move(desc.normals), "curve normals");
+    CheckArray(desc.normals, "curve normals", 3, true, false);
+    for (auto& primvar : desc.primvars) {
+        primvar.data = Retain(std::move(primvar.data), "primvar");
+        Check(primvar.data.components >= 1 && primvar.data.components <= 4, "primvar '" + primvar.name +
+              "' needs 1-4 components");
+        Check(primvar.data.type != DataType::UInt8, "primvar '" + primvar.name + "' has an unsupported data type");
+    }
+    // Sizes and counts: the conversion checks them now, so an inconsistent
+    // description fails here and not at commit.
+    curves::Refine(desc, 1.0, true);
     return desc;
 }
 

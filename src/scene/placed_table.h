@@ -36,7 +36,7 @@ public:
     struct Placed {
         uint32_t instance;  // its slot
         std::shared_ptr<ShapeStorage> const& shape;     // mesh placements
-        std::shared_ptr<SphereStorage> const& spheres;  // sphere placements
+        std::shared_ptr<SphereStorage> const& spheres;  // sphere and curve placements
         std::vector<Material*> const& materials;        // slot 0 resolved
         std::shared_ptr<const InstancePrimvars> const& primvars;
     };

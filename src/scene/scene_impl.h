@@ -141,6 +141,7 @@ Sampled<T> Sorted(Sampled<T> samples)
 // Descriptions and their conversions (mesh_desc.cpp).
 MeshDesc RetainMesh(MeshDesc desc);
 SpheresDesc RetainSpheres(SpheresDesc desc);
+CurvesDesc RetainCurves(CurvesDesc desc);
 InstanceDesc RetainInstance(InstanceDesc desc);
 float FloatAt(BufferView const& v, size_t i);
 int IntAt(BufferView const& v, size_t i);
@@ -324,8 +325,15 @@ struct Scene::Impl {
         SpheresDesc desc;
         uint64_t version = 0;
     };
+    struct CurvesEntry {
+        CurvesDesc desc;
+        uint64_t version = 0;
+    };
     scene_detail::Slots<MeshEntry> meshes;
     scene_detail::Slots<SpheresEntry> spheres;
+    scene_detail::Slots<CurvesEntry> curves;
+    // The prototype's description exists (Error(InvalidArgument) otherwise).
+    void checkPrototype(PrototypeId prototype);
     scene_detail::InstanceTable instances;
     struct MaterialEntry {
         MaterialDesc desc;
@@ -412,7 +420,8 @@ struct Scene::Impl {
     // `spare` has other transforms for than `committed` (none: unknown).
     std::vector<int> placementOfSlot;
     std::optional<std::vector<int>> spareBehind;
-    std::shared_ptr<Revision> moveInstances(RTCDevice& device, std::vector<int>& changed, CommitResult& result);
+    std::shared_ptr<Revision> moveInstances(RTCDevice& device, std::vector<int>& changed, CommitResult& result,
+                                            std::function<void()> const& report);
     void publish(std::shared_ptr<Revision> next, std::optional<std::vector<int>> changed, CommitResult& result);
     // Shared by revisions: the grey of geometry without a material, the
     // prototype pool, sphere prototypes, the default dome and the faces
@@ -422,6 +431,7 @@ struct Scene::Impl {
     std::function<void()> commitBarrier;
     std::map<ShapeKey, std::weak_ptr<ShapeStorage>> shapePool;
     std::map<std::pair<uint64_t, uint64_t>, std::weak_ptr<SphereStorage>> spherePool;
+    std::map<std::pair<uint64_t, uint64_t>, std::weak_ptr<SphereStorage>> curvePool;
     std::shared_ptr<DefaultDomeStorage> defaultDome;
     std::map<std::tuple<uint64_t, uint64_t, bool>, std::vector<size_t>> refinementFaces;
     // Domes' importance tables, shared by revisions (and by a dome's moves).

@@ -57,6 +57,7 @@ ProgramTraits TraitsOf(mi::neuraylib::ICompiled_material const* material)
     traits.phase = mdl::PhaseFunctionOf(material);
     traits.backfaceScatteringIsSurface = material->get_slot_hash(mi::neuraylib::SLOT_BACKFACE_SCATTERING) ==
                                          material->get_slot_hash(mi::neuraylib::SLOT_SURFACE_SCATTERING);
+    traits.hair = mdl::HasHairBsdf(material);
     return traits;
 }
 
@@ -76,6 +77,7 @@ bool NeedsEntry(ProgramTraits const& t, size_t entry)
         return NeedsEntry(t, E_PHASE_SECOND) && index % 2 < t.phase.components[index / 2].weights.size();
     }
     case E_IOR: return t.thinWalled != 1; // nested dielectrics: the IOR of an interior
+    case E_HAIR: return t.hair;
     default: return true;
     }
 }
@@ -84,7 +86,7 @@ const char* EntryPath(ProgramTraits const& t, size_t entry)
 {
     if (entry == E_VOLUME_ANISOTROPY) return t.anisotropyPath.c_str();
     if (entry == E_PHASE_SECOND) return t.phase.components[1].value.c_str();
-    if (entry >= E_PHASE_WEIGHT00) {
+    if (entry >= E_PHASE_WEIGHT00 && entry <= E_PHASE_WEIGHT11) {
         const size_t index = entry - E_PHASE_WEIGHT00;
         return t.phase.components[index / 2].weights[index % 2].c_str();
     }

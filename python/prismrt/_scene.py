@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 # ── Scene objects by name ───────────────────────────────────────────────
 
 _KINDS = {
-    _prism.MeshId: "mesh", _prism.SpheresId: "spheres", _prism.InstanceId: "instance",
+    _prism.MeshId: "mesh", _prism.SpheresId: "spheres", _prism.CurvesId: "curves", _prism.InstanceId: "instance",
     _prism.MaterialId: "material", _prism.LightId: "light", _prism.EnvironmentId: "environment",
     _prism.CameraId: "camera",
 }
@@ -147,12 +147,12 @@ class Scene:
         raise InvalidArgumentError(f"expected a {cls.__name__} or a name, got {type(value).__name__}")
 
     def _prototype(self, value):
-        if isinstance(value, (_prism.MeshId, _prism.SpheresId)):
+        kinds = (_prism.MeshId, _prism.SpheresId, _prism.CurvesId)
+        if isinstance(value, kinds):
             return value
-        if isinstance(value, str) and value in self._entries and \
-                isinstance(self._entries[value].handle, (_prism.MeshId, _prism.SpheresId)):
+        if isinstance(value, str) and value in self._entries and isinstance(self._entries[value].handle, kinds):
             return self._entries[value].handle
-        raise NotFoundError(f"no mesh or spheres named '{value}' in this scene")
+        raise NotFoundError(f"no mesh, spheres or curves named '{value}' in this scene")
 
     def _materials(self, values):
         if values is None:
@@ -261,9 +261,52 @@ class Scene:
         self._register("spheres", handle, d, name, arrays)
         return handle
 
+    @staticmethod
+    def _curves_desc(d, fields, arrays):
+        for key, value in fields.items():
+            if key == "points":
+                if not _is_samples(value):
+                    arrays[key] = value
+                d.points = _samples(value, lambda a: buffer(a, np.float32, components=3, name="points",
+                                                            accept=(np.float32, np.float64)))
+            elif key in ("counts", "curve_vertex_counts"):
+                arrays[key] = value
+                d.curve_vertex_counts = buffer(value, np.int32, components=1, name="counts")
+            elif key in ("indices", "curve_indices"):
+                arrays[key] = value
+                d.curve_indices = buffer(value, np.int32, components=1, name="indices")
+            elif key in ("widths", "normals"):
+                arrays[key] = value
+                setattr(d, key, buffer(value, np.float32, components=1 if key == "widths" else 3, name=key))
+            elif key == "primvars":
+                d.primvars = [p if isinstance(p, _prism.Primvar) else _primvar(*p) for p in (value or [])]
+            else:
+                _set_fields(d, {key: value}, "add_curves")
+
+    def add_curves(self, points=None, counts=None, *, desc: _prism.CurvesDesc | None = None,
+                   name: str | None = None, **fields) -> _prism.CurvesId:
+        """BasisCurves rendered as round tubes: ``points`` (N, 3) float32/float64
+        (or (time, points) pairs), ``counts`` vertices per curve (int32).
+        Other CurvesDesc fields as keywords (``type``, ``basis``, ``wrap``,
+        ``indices``, ``widths`` (diameters), ``widths_interpolation``,
+        ``primvars``, ...). Without widths the curves are
+        ``SceneOptions.default_curve_width`` wide."""
+        d = _copy(desc) if desc is not None else _prism.CurvesDesc()
+        arrays = {}
+        given = dict(fields)
+        if points is not None:
+            given["points"] = points
+        if counts is not None:
+            given["counts"] = counts
+        self._curves_desc(d, given, arrays)
+        self._check_name(name)
+        handle = self._native.add_curves(d)
+        self._register("curves", handle, d, name, arrays)
+        return handle
+
     def add_instance(self, prototype, transform=None, materials=None, *, desc: _prism.InstanceDesc | None = None,
                      name: str | None = None, **fields) -> _prism.InstanceId:
-        """A placement of a mesh or spheres (handle or name): ``transform``
+        """A placement of a mesh, spheres or curves (handle or name): ``transform``
         (4x4 local-to-world, or (time, matrix) pairs), ``materials`` (handles
         or names; slot 0 is the default). Other InstanceDesc fields as
         keywords (``visible``, ``prim_id``, ``light_link_categories``, ...)."""
@@ -431,6 +474,10 @@ class Scene:
                     raise TypeError(f"update: unexpected field '{key}'")
                 if not _is_samples(value):
                     entry.arrays[key] = value
+        elif entry.kind == "curves":
+            arrays = {}
+            self._curves_desc(desc, fields, arrays)
+            entry.arrays.update(arrays)
         else:
             fields = dict(fields)
             for key in ("transform", "camera_to_world"):
@@ -454,6 +501,9 @@ class Scene:
 
     def update_spheres(self, spheres, **fields) -> None:
         self._update(self._entry(spheres, "spheres"), fields)
+
+    def update_curves(self, curves, **fields) -> None:
+        self._update(self._entry(curves, "curves"), fields)
 
     def update_instance(self, instance, **fields) -> None:
         self._update(self._entry(instance, "instance"), fields)

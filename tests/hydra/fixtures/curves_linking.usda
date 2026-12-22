@@ -1,0 +1,75 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Light and shadow linking on BasisCurves: Key lights only the floor and
+# StrandsA; StrandsB casts no shadow from Sun.
+def Xform "World"
+{
+    def Mesh "Floor"
+    {
+        uniform token subdivisionScheme = "none"
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-4, 0, 4), (4, 0, 4), (4, 0, -4), (-4, 0, -4)]
+        color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
+    }
+
+    def BasisCurves "StrandsA"
+    {
+        uniform token type = "cubic"
+        uniform token basis = "bspline"
+        int[] curveVertexCounts = [5, 5]
+        point3f[] points = [(-1.6, 0, 0), (-1.4, 0.5, 0.2), (-1.7, 1, 0), (-1.4, 1.5, -0.2), (-1.5, 2, 0), (-1.0, 0, 0), (-0.8, 0.5, -0.2), (-1.1, 1, 0), (-0.8, 1.5, 0.2), (-0.9, 2, 0)]
+        float[] widths = [0.12] (interpolation = "constant")
+        color3f[] primvars:displayColor = [(0.9, 0.6, 0.3)] (interpolation = "constant")
+    }
+
+    def BasisCurves "StrandsB"
+    {
+        uniform token type = "cubic"
+        uniform token basis = "catmullRom"
+        int[] curveVertexCounts = [5, 5]
+        point3f[] points = [(0.9, 0, 0), (1.1, 0.5, 0.2), (0.8, 1, 0), (1.1, 1.5, -0.2), (1.0, 2, 0), (1.5, 0, 0), (1.7, 0.5, -0.2), (1.4, 1, 0), (1.7, 1.5, 0.2), (1.6, 2, 0)]
+        float[] widths = [0.16, 0.04] (interpolation = "uniform")
+        color3f[] primvars:displayColor = [(0.3, 0.6, 0.9)] (interpolation = "constant")
+    }
+
+    def SphereLight "Key" (
+        prepend apiSchemas = ["CollectionAPI:lightLink"]
+    )
+    {
+        float inputs:radius = 0.2
+        float inputs:intensity = 60
+        double3 xformOp:translate = (0, 2.5, 1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        uniform bool collection:lightLink:includeRoot = 0
+        rel collection:lightLink:includes = [</World/Floor>, </World/StrandsA>]
+    }
+
+    def DistantLight "Sun" (
+        prepend apiSchemas = ["CollectionAPI:shadowLink"]
+    )
+    {
+        float inputs:angle = 1
+        float inputs:intensity = 3
+        bool inputs:normalize = 1
+        float3 xformOp:rotateXYZ = (-60, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        uniform bool collection:shadowLink:includeRoot = 1
+        rel collection:shadowLink:excludes = </World/StrandsB>
+    }
+
+    def Camera "Camera"
+    {
+        float focalLength = 30
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        double3 xformOp:translate = (0, 1.5, 6)
+        float3 xformOp:rotateXYZ = (-10, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}

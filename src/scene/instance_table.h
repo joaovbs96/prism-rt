@@ -19,8 +19,6 @@
 
 namespace prism::scene_detail {
 
-using InstancePrototype = std::variant<MeshId, SpheresId>;
-
 // Prototype and material list are indices into the table's shared values.
 struct InstanceRecord {
     static constexpr uint32_t kLive = 1u << 31;     // the slot is in use
@@ -80,11 +78,8 @@ struct InstanceRecords {
 
 class InstanceTable {
     struct PrototypeValue {
-        InstancePrototype value;
-        std::tuple<size_t, uint64_t> key() const
-        {
-            return {value.index(), std::visit([](auto id) { return id.v; }, value)};
-        }
+        PrototypeId value;
+        std::tuple<uint32_t, uint64_t> key() const { return {uint32_t(value.kind()), value.value()}; }
     };
     struct MaterialsValue {
         std::vector<MaterialId> ids;
@@ -100,7 +95,7 @@ public:
     // An instance as the table holds it, valid until the table is written.
     class Instance {
     public:
-        InstancePrototype const& prototype() const { return m_table->m_prototypes[m_record->prototype].value; }
+        PrototypeId prototype() const { return m_table->m_prototypes[m_record->prototype].value; }
         std::vector<MaterialId> const& materials() const { return m_table->m_materials[m_record->materials].ids; }
         bool visible() const { return m_record->visible(); }
         int32_t primId() const { return m_record->primId; }

@@ -4,6 +4,7 @@
 // CLI's environments), or the spare revision updated in place.
 
 #include "scene_impl.h"
+#include "curve_conversion.h"
 
 #include "core/load_profile.h"
 #include "device/light_table.h"
@@ -545,9 +546,10 @@ private:
 } // namespace
 
 // The next revision when the edits since the last commit only move instances
-// (null: they need the whole plan), and the ids it `changed`.
+// (null: they need the whole plan), and the ids it `changed`. `report` runs
+// before anything is written: it may throw to stop the commit.
 std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vector<int>& changed,
-                                                     CommitResult& result)
+                                                     CommitResult& result, std::function<void()> const& report)
 {
     if (editedBesidesMoves || !committed || !changedImages.empty() || commitBarrier || committed->manager->hasMotion())
         return nullptr;
@@ -555,10 +557,16 @@ std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vec
     for (uint64_t handle : movedInstances) {
         const size_t slot = size_t(handle & 0xffffffffu);
         const int id = slot < placementOfSlot.size() ? placementOfSlot[slot] : -1;
-        if (id < 0 || !instances.get(handle).motion().empty()) return nullptr;
+        const InstanceTable::Instance instance = instances.get(handle);
+        if (id < 0 || !instance.motion().empty()) return nullptr;
         const PlacedTable::Placed placed = committed->placed[id];
         if (committed->instances.handle(placed.instance) != handle || !committed->instances.visible(placed.instance) ||
             !(placed.spheres || (placed.shape && placed.shape->instanced)))
+            return nullptr;
+        // A triangle list's only instance is placed in world space at the
+        // identity, as another shape: the whole plan finds out.
+        if (placed.shape && placed.shape->verbatim && instance.world() == Matrix4d() &&
+            !meshes.get(instance.prototype().value(), "mesh").desc.instanced)
             return nullptr;
         ids.push_back(id);
     }
@@ -573,6 +581,7 @@ std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vec
     // whole plan finds them.
     const bool reuseSpare = revision::Exclusive(spare) && revision::Exclusive(spare->top);
     if (reuseSpare && !spareBehind) return nullptr;
+    report();
     std::shared_ptr<Revision> next;
     if (reuseSpare) {
         ids.insert(ids.end(), spareBehind->begin(), spareBehind->end());
@@ -713,11 +722,13 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         return result;
     }
     result.dirty = edits;
+    diagnostics.clear();
     if (edits == uint32_t(DirtyKind::Placement)) {
         std::vector<int> changed;
-        if (std::shared_ptr<Revision> next = moveInstances(device, changed, result)) {
+        if (std::shared_ptr<Revision> next =
+                moveInstances(device, changed, result, [&] { report("acceleration", 0, 0); })) {
             checkStrict();
-            result.materials = next->materials.size();
+            result.materials = next->materialHandles.size();
             counts(*next);
             result.meshesReused = result.meshes;
             publish(std::move(next), std::move(changed), result);
@@ -725,7 +736,6 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             return result;
         }
     }
-    diagnostics.clear();
 
     // Loading timeline spans of the commit's phases (PRISM_LOAD_PROFILE).
     std::optional<prism::load_profile::Scope> phase;
@@ -786,13 +796,14 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         auto& placements = plan.placements;
         std::map<uint64_t, size_t> instanceCounts;
         instances.forEach([&](uint64_t, InstanceTable::Instance const& instance) {
-            if (auto const* mesh = std::get_if<MeshId>(&instance.prototype())) ++instanceCounts[mesh->v];
+            const PrototypeId prototype = instance.prototype();
+            if (prototype.kind() == PrototypeId::Kind::Mesh) ++instanceCounts[prototype.value()];
         });
         std::map<std::tuple<uint64_t, Material*, std::vector<Material*>>, size_t> shapeIndex;
         instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
-            auto const* meshId = std::get_if<MeshId>(&instance.prototype());
-            if (!meshId) return;
-            MeshEntry const& entry = meshes.get(meshId->v, "mesh (of an instance)");
+            if (instance.prototype().kind() != PrototypeId::Kind::Mesh) return;
+            const uint64_t meshHandle = instance.prototype().value();
+            MeshEntry const& entry = meshes.get(meshHandle, "mesh (of an instance)");
             MeshDesc const& desc = entry.desc;
             Placement placement;
             placement.instance = handle;
@@ -807,12 +818,12 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             } else if (placement.materials[0]->hasDisplacement()) {
                 displacer = placement.materials[0];
             }
-            const bool single = instanceCounts[meshId->v] == 1 && !desc.instanced;
-            auto key = std::make_tuple(meshId->v, displacer.get(), raw(slotMaterials));
+            const bool single = instanceCounts[meshHandle] == 1 && !desc.instanced;
+            auto key = std::make_tuple(meshHandle, displacer.get(), raw(slotMaterials));
             auto found = shapeIndex.find(key);
             if (found == shapeIndex.end() || single) {
                 auto shape = std::make_unique<Shape>();
-                shape->mesh = meshId->v;
+                shape->mesh = meshHandle;
                 shape->entry = &entry;
                 shape->verbatim = verbatim;
                 shape->displacer = displacer;
@@ -1049,6 +1060,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 environments.forEach(
                     [&](uint64_t, EnvironmentDesc& environment) { AddEnvironmentOutlook(outlook, environment); });
                 spheres.forEach([&](uint64_t, SpheresEntry&) { outlook.spheres = true; });
+                curves.forEach([&](uint64_t, CurvesEntry&) { outlook.curves = true; });
                 bool singleSided = false;
                 meshes.forEach([&](uint64_t, MeshEntry& mesh) {
                     singleSided = singleSided || !mesh.desc.doubleSided || mesh.desc.singleSidedFaces.count > 0;
@@ -1274,11 +1286,11 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                                        meshPlacementPrimvars(instances.get(placement.instance), shape)});
         }
         instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
-            auto const* spheresId = std::get_if<SpheresId>(&instance.prototype());
-            if (!spheresId) return;
-            SpheresEntry const& entry = spheres.get(spheresId->v, "spheres (of an instance)");
+            if (instance.prototype().kind() != PrototypeId::Kind::Spheres) return;
+            const uint64_t spheresHandle = instance.prototype().value();
+            SpheresEntry const& entry = spheres.get(spheresHandle, "spheres (of an instance)");
             SpheresDesc const& desc = entry.desc;
-            const auto key = std::make_pair(spheresId->v, entry.version);
+            const auto key = std::make_pair(spheresHandle, entry.version);
             std::shared_ptr<SphereStorage> prototype;
             if (auto found = spherePool.find(key); found != spherePool.end()) prototype = found->second.lock();
             if (!prototype) {
@@ -1304,6 +1316,47 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             placed.set(placed.size(), {uint32_t(handle), nullptr, prototype, {resolve(instance.materials())[0].get()},
                                        instancePrimvars(instance)});
         });
+        // Curves: a prototype per curves description (refined into round
+        // linear pieces), placed like spheres.
+        size_t defaultWidthCurves = 0, curvesWithNormals = 0;
+        instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
+            if (instance.prototype().kind() != PrototypeId::Kind::Curves) return;
+            const uint64_t curvesHandle = instance.prototype().value();
+            CurvesEntry const& entry = curves.get(curvesHandle, "curves (of an instance)");
+            const auto key = std::make_pair(curvesHandle, entry.version);
+            std::shared_ptr<SphereStorage> prototype;
+            if (auto found = curvePool.find(key); found != curvePool.end()) prototype = found->second.lock();
+            if (!prototype) {
+                curves::RefinedCurves refined = curves::Refine(entry.desc, options.defaultCurveWidth);
+                for (std::string const& warning : refined.warnings)
+                    diagnose(DiagnosticLevel::Warning, "geometry", "curves: " + warning);
+                if (refined.droppedCurves > 16)
+                    diagnose(DiagnosticLevel::Warning, "geometry",
+                             "curves: " + std::to_string(refined.droppedCurves) + " curves skipped in all");
+                defaultWidthCurves += refined.defaultWidths ? 1 : 0;
+                curvesWithNormals += refined.normalsIgnored ? 1 : 0;
+                prototype = std::make_shared<SphereStorage>();
+                prototype->geometry.reset(new CurveGeometry(std::move(refined)));
+                prototype->scene = rtcNewScene(device);
+                SetSceneBvhQuality(prototype->scene, subdivision.bvhQuality);
+                prototype->geometry->setupEmbree(device, prototype->scene);
+                rtcCommitScene(prototype->scene);
+                curvePool[key] = prototype;
+            }
+            placed.set(placed.size(), {uint32_t(handle), nullptr, prototype, {resolve(instance.materials())[0].get()},
+                                       instancePrimvars(instance)});
+        });
+        // Not printed: the loaders name each prim.
+        if (defaultWidthCurves)
+            diagnose(DiagnosticLevel::Warning, "geometry",
+                     std::to_string(defaultWidthCurves) + " curves description(s) without widths; using " +
+                         std::to_string(options.defaultCurveWidth) + " (SceneOptions::defaultCurveWidth)",
+                     false);
+        if (curvesWithNormals)
+            diagnose(DiagnosticLevel::Warning, "geometry",
+                     std::to_string(curvesWithNormals) + " curves description(s) with normals render as tubes "
+                                                         "(ribbons are not supported yet)",
+                     false);
     }
     if (greyUsed) used.push_back(grey);
 

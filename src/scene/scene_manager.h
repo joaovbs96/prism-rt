@@ -29,6 +29,7 @@
 #include "core/sampling.h"
 #include "material/builtin_materials.h"
 #include "geometry.h"
+#include "curve_geometry.h"
 #include "environment.h"
 #include "scene_lights.h"
 #include "core/render_profile.h"
@@ -107,6 +108,7 @@ struct alignas(64) PlacementRecord {
         kFlattened = 4u,   // `transform` is the object space of geometry in world space
         kTriangles = 8u,   // RTC_GEOMETRY_TYPE_TRIANGLE
         kSpheres = 16u,    // RTC_GEOMETRY_TYPE_SPHERE_POINT
+        kCurves = 32u,     // RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE
     };
     prism::PlacementTransform transform;
     uint32_t flags = 0;
@@ -210,9 +212,10 @@ public:
     }
     // Whether it is an Embree instance rather than geometry of the top level.
     bool instanced(int id) const { return has(id, PlacementRecord::kInstanced); }
-    // Whether its geometry is triangles, or analytic spheres.
+    // Whether its geometry is triangles, analytic spheres, or curves.
     bool triangles(int id) const { return has(id, PlacementRecord::kTriangles); }
     bool spheres(int id) const { return has(id, PlacementRecord::kSpheres); }
+    bool curves(int id) const { return has(id, PlacementRecord::kCurves); }
     // Its shading transform (null: its geometry is in world space).
     PlacementTransform const *placementTransform(int id) const
     {
@@ -253,7 +256,9 @@ public:
         uint32_t flags = instance ? PlacementRecord::kInstanced : 0u;
         if (geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE) flags |= PlacementRecord::kTriangles;
         if (geometry->type == RTC_GEOMETRY_TYPE_SPHERE_POINT) flags |= PlacementRecord::kSpheres;
-        setFlags(id, PlacementRecord::kInstanced | PlacementRecord::kTriangles | PlacementRecord::kSpheres, flags);
+        if (geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE) flags |= PlacementRecord::kCurves;
+        setFlags(id, PlacementRecord::kInstanced | PlacementRecord::kTriangles | PlacementRecord::kSpheres |
+                         PlacementRecord::kCurves, flags);
     }
     void setPlacementTransform(int id, PlacementTransform const& transform)
     {
@@ -407,6 +412,9 @@ public:
         }
         Float3 localAnalyticNormal;
         Float3 const *analyticNormal = nullptr;
+        CurveGeometry const *curve = geom->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE
+            ? static_cast<CurveGeometry const *>(geom) : nullptr;
+        Float3 curveNormal(e_rayhit.hit.Ng_x, e_rayhit.hit.Ng_y, e_rayhit.hit.Ng_z);
         // Only Mesh (and its loaders' subclasses) makes triangle geometry, so the
         // type check stands in for a per-hit dynamic_cast.
         Mesh const *mesh = geom->type == RTC_GEOMETRY_TYPE_TRIANGLE ? static_cast<Mesh const *>(geom) : nullptr;
@@ -434,6 +442,9 @@ public:
         if (moving && moving->deformed && mesh)
             deformedShading(hit, *moving->deformed, geom, pathRay.ray.time);
         if (mesh) hit.primvarMesh = mesh;
+        CurveGeometry::Axes curveAxes;
+        if (curve) curve->prepareHit(hit, curveNormal.normalize(), &curveAxes);
+        hit.curve = curve != nullptr;
         if (facts.primvars) hit.instancePrimvars = facts.primvars;
         hit.objectSpace.fixed = facts.object;
         if (moving && !moving->transform.empty()) {
@@ -463,7 +474,7 @@ public:
             if (placement->mirrored)
                 hit.bitangent_sign *= -1.0f;
         }
-        prepareFootprint(hit, geom, placement, mesh ? &triangle : nullptr);
+        prepareFootprint(hit, geom, placement, mesh ? &triangle : nullptr, curve ? &curveAxes : nullptr);
         return hit;
     }
 
@@ -618,10 +629,12 @@ public:
         prepareFootprint(hit, geom, placement, &triangle);
     }
 
-    // `triangle`: a triangle hit's fetched vertices (null: not a triangle).
+    // `triangle`: a triangle hit's fetched vertices (null: not a triangle);
+    // `curve`: a curve hit's surface derivatives in prototype space.
     void prepareFootprint(RayHit &hit, Geometry *geom,
                           PlacementTransform const *placement,
-                          TriangleFetch const *triangle)
+                          TriangleFetch const *triangle,
+                          CurveGeometry::Axes const *curve = nullptr)
     {
         auto rayOrigin = hit.o;
         auto rayDirection = hit.d;
@@ -677,6 +690,9 @@ public:
                     dpdv=inverse*(-du2*e1+du1*e2);
                 }
             }
+        } else if (curve) {
+            dpdu = curve->dpdu;
+            dpdv = curve->dpdv;
         } else if (geom->type == RTC_GEOMETRY_TYPE_SPHERE_POINT) {
             Float3 sphereCenter;
             float radius = 0.0f;
