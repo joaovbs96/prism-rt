@@ -38,8 +38,8 @@ struct FilterGuide {
     uint none;
 };
 
-// std::max(a, b) and std::clamp as the C++ library defines them (the first
-// argument when neither is larger), which keeps the sign of a zero.
+// std::max(a, b) as the C++ library defines it (the first argument when
+// neither is larger), which keeps the sign of a zero.
 // A subnormal float as a zero of its sign (Flush in src/session/preview.cpp).
 float filterFlush(float x)
 {
@@ -49,7 +49,6 @@ float filterFlush(float x)
 
 float filterMax(float a, float b) { return a < b ? b : a; }
 double filterMaxDouble(double a, double b) { return a < b ? b : a; }
-float filterClamp(float v, float lo, float hi) { return v < lo ? lo : (hi < v ? hi : v); }
 
 float filterDivide(float a, float b)
 {

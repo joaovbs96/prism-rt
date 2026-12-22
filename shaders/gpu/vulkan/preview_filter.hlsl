@@ -163,10 +163,8 @@ void atrousPass(uint i)
             float exponent = 0.0f;
             const float g = filterGuideTerm(gp, stepScale, loadGuide(q), exponent);
             if (g <= 0.0f) continue;
-            {
-                precise float e = filterFlush(exponent + filterFlush(abs(filterFlush(lp - filterLuminance(cq.xyz))) * stop));
-                exponent = e;
-            }
+            precise float e = filterFlush(exponent + filterFlush(abs(filterFlush(lp - filterLuminance(cq.xyz))) * stop));
+            exponent = e;
             precise float kernel = filterFlush(filterKernel(k + 2) * filterKernel(j + 2));
             precise float guided = filterFlush(kernel * g);
             precise float weight = filterFlush(guided * (exponent > 0.0f ? filterNegativeExp(exponent) : 1.0f));

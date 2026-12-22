@@ -95,7 +95,7 @@ struct VulkanPreviewFilter::Impl {
     double gpuMilliseconds = 0.0;
     DispatchLimits dispatchLimits;
     Buffer input;   // host: the colour, then the guides
-    Buffer work;    // device: the direct light, the rest, two pass images, the prepared guides, the factors
+    Buffer work;    // device: the filtered light, the pass's other image, the prepared guides, the factors
     Buffer output;  // host: the filtered colour
 
     ~Impl() { destroy(); }
