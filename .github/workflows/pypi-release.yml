@@ -87,6 +87,7 @@ jobs:
     permissions:
       contents: read
       actions: read # reading the runs and their artifacts
+      checks: read # the warnings of the run's jobs
     outputs:
       mode: ${{ steps.mode.outputs.mode }}
       sha: ${{ steps.mode.outputs.sha }}
@@ -193,6 +194,28 @@ jobs:
           [ -z "$missing" ] || { echo "::error::run $run lacks these artifacts, missing or expired:$missing. Run ci.yml again for the commit, or use rebuild: true."; exit 1; }
           echo "run-id=$run" >> "$GITHUB_OUTPUT"
           echo "CI run: https://github.com/$GH_REPO/actions/runs/$run" >> "$GITHUB_STEP_SUMMARY"
+      # From the run's "Flaky test" warnings (GitHub keeps ten of a step). A
+      # job has its check run's ID. Every attempt is read, because jobs copied
+      # into a later one lose their warnings.
+      - name: Flaky tests of the main CI run
+        if: steps.main.outputs.run-id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ steps.main.outputs.run-id }}
+        run: |
+          jobs=$(gh api --paginate "repos/$GH_REPO/actions/runs/$RUN/jobs?filter=all&per_page=100" --jq '.jobs[].id')
+          for job in $jobs; do
+            gh api "repos/$GH_REPO/check-runs/$job/annotations?per_page=100" \
+              --jq '.[] | select(.title == "Flaky test") | "- " + .message'
+          done > "$RUNNER_TEMP/warnings.txt"
+          sort -u "$RUNNER_TEMP/warnings.txt" > "$RUNNER_TEMP/flaky.txt"
+          if [ -s "$RUNNER_TEMP/flaky.txt" ]; then
+            printf '\nFlaky tests of that run:\n\n' | cat - "$RUNNER_TEMP/flaky.txt" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Flaky tests of the CI run::$(wc -l < "$RUNNER_TEMP/flaky.txt") test(s) passed only on the retry (see the summary)"
+          else
+            echo "No flaky tests in run $RUN"
+          fi
 
   windows:
     needs: [version]
