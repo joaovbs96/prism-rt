@@ -526,6 +526,14 @@ public:
         renderFailure.clear();
         PublishErrorLocked();
     }
+    // The image on show is of a scene older than the host's edits. Its frame
+    // decides: an installed scene is on show only from its first image on.
+    // With no image yet, the installed scene does.
+    bool DisplayedScenePredatesEditsLocked() const
+    {
+        return snapshot &&
+            (lastPublishedFrame ? lastPublishedFrame->generation : activeGeneration) < requestedGeneration;
+    }
     uint64_t reusedSnapshotBuilds = 0;
     uint64_t prototypeBuilds = 0;
     uint64_t capturedPrims = 0;

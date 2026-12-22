@@ -160,7 +160,7 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `renderError` | Why the render of the current scene and camera failed. Empty while it has not, and as soon as the host sets another camera or edits the scene |
 | `snapshotError` | Why the current version of the scene could not be prepared; empty while it can be |
 | `displayedFrameCurrent` | True when the image on show is of the current scene and camera (see below) |
-| `displayedScenePredatesEdits` | The image on show is of a scene older than the host's edits |
+| `displayedScenePredatesEdits` | The image on show is of a scene older than the host's edits: true from an edit until the first image of the edited scene, and after a render that failed before one |
 | `requestedCameraRevision`, `displayedCameraRevision` | The camera the host set last, and the camera of the image on show (0: none yet); each camera change adds one |
 | `structuralLeafUpdates`, `structuralFallbacks` | Prim additions and removals applied in place, and the ones that fell back to a full build (see [Adding and removing prims](#adding-and-removing-prims)) |
 | `lastRebuildReason` | Why the latest full build of the scene ran |
@@ -191,7 +191,7 @@ That is 20 bytes per pixel, and 80 with denoising: 1920 x 1080 holds about 40 MB
 - `displayedCameraRevision` equals `requestedCameraRevision`: the image is of the camera the host set last;
 - `displayedCameraRevision` is not 0: an image has been shown.
 
-It turns false when the host edits the scene or sets another camera, and true again when the first image of the new scene and camera is published (a preview counts; `completedSamples` and `percentDone` say how far it has refined).
+It turns false when the host edits the scene or sets another camera, and true again when the first image of the new scene and camera is published (a preview counts; `completedSamples` and `percentDone` say how far it has refined). A render that fails before its first image leaves it false, so a host waits for `IsConverged()`, not for this statistic, and then reads `renderError`.
 
 A converged render does not always hold an image of the current scene. Before a host saves or uses a converged image, it should read `renderError` and `snapshotError`:
 

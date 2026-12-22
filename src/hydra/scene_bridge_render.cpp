@@ -293,6 +293,9 @@ void SceneBridge::Render()
             if (resumed) {
                 std::lock_guard lock(impl.mutex);
                 frame = impl.lastPublishedFrame;
+                // A run stopped before it published left an older frame.
+                if (frame && (frame->generation != generation || frame->cameraRevision != cameraRevision))
+                    frame.reset();
             }
             if (!frame) {
                 auto initialFrame = std::make_shared<PublishedFrame>();
@@ -651,9 +654,7 @@ bool SceneBridge::IsConverged() const
     if (_impl->failedGeneration == _impl->requestedGeneration && !_impl->generationFailure.empty()) return true;
     const uint64_t displayedCameraRevision = _impl->lastPublishedFrame
         ? _impl->lastPublishedFrame->cameraRevision : 0;
-    const bool displayedScenePredatesEdits = bool(_impl->snapshot) &&
-        _impl->activeGeneration < _impl->requestedGeneration;
-    return !displayedScenePredatesEdits && displayedCameraRevision != 0 &&
+    return !_impl->DisplayedScenePredatesEditsLocked() && displayedCameraRevision != 0 &&
         displayedCameraRevision == _impl->cameraRevision;
 }
 
@@ -1026,8 +1027,7 @@ VtDictionary SceneBridge::GetStats() const
         _impl->requestedGeneration));
     result["displayedGeneration"] = VtValue(static_cast<int64_t>(
         _impl->activeGeneration));
-    const bool displayedScenePredatesEdits = bool(_impl->snapshot) &&
-        _impl->activeGeneration < _impl->requestedGeneration;
+    const bool displayedScenePredatesEdits = _impl->DisplayedScenePredatesEditsLocked();
     const uint64_t displayedCameraRevision = _impl->lastPublishedFrame
         ? _impl->lastPublishedFrame->cameraRevision : 0;
     result["displayedScenePredatesEdits"] = VtValue(displayedScenePredatesEdits);

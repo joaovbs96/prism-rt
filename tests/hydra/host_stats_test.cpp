@@ -206,6 +206,34 @@ void CurrentFrameChecks(Fixture &fixture)
     Require(!Current(fixture), "the frame is current during the rebuild, before the new camera rendered");
     RenderAt(fixture);
     Require(Current(fixture), "the frame of the edited scene and new camera is not current");
+    // An edit alone: once its scene is installed, the image on show is still
+    // the old scene's until the new one renders.
+    fixture.scene->RemovePrims({SdfPath("/Third")});
+    fixture.bridge->MarkSceneDirty();
+    PrepareSettled(fixture);
+    {
+        const auto stats = fixture.bridge->GetStats();
+        Require(Stat(stats, "displayedGeneration") == Stat(stats, "preparationGeneration") &&
+                    Stat(stats, "displayedCameraRevision") == Stat(stats, "requestedCameraRevision"),
+                "the edit is not installed under the same camera");
+    }
+    Require(!Current(fixture), "the old scene's frame is current once the edited scene is installed");
+    Require(!fixture.bridge->IsConverged(), "converged before the edited scene rendered");
+    RenderAt(fixture);
+    Require(Current(fixture), "the frame of the edited scene is not current");
+    // A render of an edit that fails before its first image ends the wait,
+    // and the old scene's frame does not count as the edit's.
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", "0");
+    fixture.scene->AddPrims({{SdfPath("/Third"), HdPrimTypeTokens->mesh, Plane(-2.0f)}});
+    fixture.bridge->MarkSceneDirty();
+    RenderAt(fixture);
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
+    Require(!StringStat(fixture.bridge->GetStats(), "renderError").empty(), "the failed render of the edit is not reported");
+    Require(!Current(fixture), "the old scene's frame is current after the edited scene's render failed");
+    Require(fixture.bridge->IsConverged(), "the failed render of the edit does not converge: a host would wait for ever");
+    fixture.bridge->RestartAccumulation();
+    RenderAt(fixture);
+    Require(Current(fixture), "the frame of the edited scene is not current after the failure");
     // A camera change alone.
     MoveCamera(fixture, -3.0);
     PrepareOnce(fixture);
