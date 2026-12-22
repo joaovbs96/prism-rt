@@ -289,6 +289,8 @@ bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out
             }
             corner += size_t(std::max(0, count));
         }
+        // As the merge above: a point between mirrored UVs gets a vertex per handedness.
+        if (mergeCorners) SplitMirroredVertices(out);
     }
     out.single_sided_all = source.doubleSided ? !*source.doubleSided : true;
     return !out.indices.empty();

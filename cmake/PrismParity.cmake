@@ -67,7 +67,7 @@ set(_prism_lit_parity_fixtures
     hydra_gpu_motion hydra_gpu_sss untagged_colors untagged_tags backdrop culling_instances
     culling_instances_hardware double_sided_hardware_culling dome_orientation curves_instanced
     curves_instanced_hydra curves_linking curves_hair curves_hair_furnace curves_hair_albedo
-    curves_hair_cutout)
+    curves_hair_cutout averaged_tangents)
 function(prism_add_parity_fixture)
     cmake_parse_arguments(P "ADAPTIVE;NO_DOME" "NAME;SCENE;CAMERA;WIDTH;HEIGHT;SPP;TOLERANCE;MEAN_TOLERANCE;CLI_DEVICE;HYDRA_DEVICE"
         "ARGS;CLI_ARGS;HYDRA_ARGS;ENV;PRODUCTS;LAYERS;EXACT_LAYERS;RELABEL_LAYERS" ${ARGN})

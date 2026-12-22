@@ -656,7 +656,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     subdivision.budgetFaces = size_t(options.subdivisionBudgetFaces);
     subdivision.displacementLevel = options.displacementLevel;
     subdivision.displacementMaxFaces = size_t(options.displacementMaxFaces);
-    subdivision.sharedTangents = options.sharedTangents;
+    subdivision.sharedTangents = mesh::ResolveSharedTangents(options.sharedTangents);
     subdivision.bvhQuality = ResolveBvhQuality(options.bvhQuality, false, false);
 
     // The shapes and placements with the materials `materialsOf` binds to the instances' material ids:

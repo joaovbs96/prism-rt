@@ -34,6 +34,37 @@ std::vector<uint8_t> CornerHandedness(Mesh const &mesh)
     return leftHanded;
 }
 
+void SplitMirroredVertices(Mesh &mesh)
+{
+    const size_t triangles = mesh.indices.size() / 3;
+    // The sign of the UV area is CornerHandedness' answer.
+    std::vector<uint8_t> left(triangles, 0), sides(mesh.vertices.size(), 0);  // sides: 1 right, 2 left
+    for (size_t t = 0; t < triangles; ++t) {
+        const Float2 uv0 = mesh.texcoords[mesh.indices[3 * t]];
+        const Float2 uv1 = mesh.texcoords[mesh.indices[3 * t + 1]], uv2 = mesh.texcoords[mesh.indices[3 * t + 2]];
+        const float det = (uv1.u() - uv0.u()) * (uv2.v() - uv0.v()) - (uv2.u() - uv0.u()) * (uv1.v() - uv0.v());
+        left[t] = det <= -1e-12f;
+        for (size_t k = 0; k < 3; ++k) sides[mesh.indices[3 * t + k]] |= left[t] ? 2 : 1;
+    }
+    std::unordered_map<unsigned, unsigned> copies;  // vertex -> its left-handed copy
+    for (size_t t = 0; t < triangles; ++t) {
+        if (!left[t]) continue;
+        for (size_t k = 0; k < 3; ++k) {
+            unsigned &index = mesh.indices[3 * t + k];
+            if (sides[index] != 3) continue;
+            auto const [copy, added] = copies.emplace(index, unsigned(mesh.vertices.size()));
+            if (added) {
+                mesh.vertices.push_back(Float3(mesh.vertices[index]));
+                mesh.normals.push_back(Float3(mesh.normals[index]));
+                mesh.texcoords.push_back(Float2(mesh.texcoords[index]));
+                for (int c = 0; c < mesh.primvarStride; ++c)
+                    mesh.primvarValues.push_back(float(mesh.primvarValues[size_t(index) * mesh.primvarStride + c]));
+            }
+            index = copy->second;
+        }
+    }
+}
+
 void MergeVertices(Mesh &mesh, std::vector<unsigned> *points, size_t uniqueEstimate,
                    std::span<const uint8_t> leftHanded)
 {

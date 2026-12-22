@@ -1952,8 +1952,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # The same with prism:geometry:sharedTangents on (--shared-tangents true in both).
     prism_add_parity_fixture(NAME displacement_shared_tangents SCENE tests/hydra/fixtures/displacement.usda
         ARGS --shared-tangents true)
-    # auto never holds more vertices, triangles or meshes than off: meshes that share geometry with
-    # different materials decide together.
+    # auto merges as on does, and never holds more vertices, triangles or meshes than off.
     add_test(NAME prism_shared_tangents_groups
         COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
             -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/shared_tangents_groups.usda
@@ -1972,6 +1971,10 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         ARGS --shared-tangents on)
     prism_add_parity_fixture(NAME facevarying_shared_tangents_auto SCENE tests/hydra/fixtures/shared_tangents_facevarying.usda
         ARGS --shared-tangents auto)
+    # Averaged tangents by default on smooth polygon meshes: UVs per point and per corner, mirrored
+    # ones, and polygons, under a material that shows the tangent.
+    prism_add_parity_fixture(NAME averaged_tangents SCENE tests/hydra/fixtures/averaged_tangents.usda
+        WIDTH 96 HEIGHT 64)
     prism_add_parity_fixture(NAME implicit_surfaces SCENE tests/hydra/fixtures/implicit_surfaces.usda)
     # A dome's lat-long map read through USD's asset system: inside a usdz package, like a map a
     # resolver plugin serves from memory, it gives the image of the same map as a loose file.

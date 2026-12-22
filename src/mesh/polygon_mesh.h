@@ -29,7 +29,7 @@ namespace prism::mesh {
 // face-varying data merge by position, normal, UV, primvars and the handedness of
 // their UVs, as ConvertMesh merges them (MergeVertices), and the tangents, which the
 // scene derives afterwards over the merged vertices, are shared between the faces
-// there. A mesh indexed by point has one vertex per point either way. Off (the
+// there. A mesh indexed by point has one vertex per point, two between mirrored UVs. Off (the
 // default) leaves every mesh as it was.
 bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out, std::vector<int>& coarseFaces,
                       bool mergeCorners = false);
