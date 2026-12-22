@@ -14,6 +14,7 @@
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <variant>
 #include <vector>
@@ -286,6 +287,49 @@ void TestData()
     const auto m = prism::curves::Refine(mixed.build(), 1.0);
     check(m.curves == 1 && m.droppedCurves == 1 && !m.warnings.empty(), "invalid count: dropped");
 
+    // Negative and non-finite widths count as 0, with one warning. A curve
+    // without any width above 0 is dropped; a tip of 0 is silent.
+    using prism::Interpolation;
+    const float nan = std::numeric_limits<float>::quiet_NaN(), infinite = std::numeric_limits<float>::infinity();
+    struct WidthCase {
+        const char* name;
+        Interpolation interpolation;
+        std::vector<float> widths;
+        size_t invalidWarnings, dropped;
+    };
+    const WidthCase widthCases[] = {
+        {"constant, negative", Interpolation::Constant, {-0.1f}, 1, 2},
+        {"constant, NaN", Interpolation::Constant, {nan}, 1, 2},
+        {"constant, infinite", Interpolation::Constant, {infinite}, 1, 2},
+        {"constant, 0", Interpolation::Constant, {0.0f}, 0, 2},
+        {"uniform, 0", Interpolation::Uniform, {0.0f, 0.1f}, 0, 1},
+        {"uniform, negative", Interpolation::Uniform, {0.1f, -0.1f}, 1, 1},
+        {"varying, 0", Interpolation::Varying, {0.0f, 0.0f, 0.1f, 0.0f}, 0, 1},
+        {"vertex, tips of 0", Interpolation::Vertex, {0.1f, 0.0f, 0.1f, 0.0f}, 0, 0},
+        {"vertex, two invalid", Interpolation::Vertex, {0.1f, nan, -0.1f, 0.1f}, 1, 0},
+    };
+    for (WidthCase const& c : widthCases) {
+        Curves two;
+        two.points = {0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1};
+        two.counts = {2, 2};
+        two.desc.type = Type::Linear;
+        two.widths = c.widths;
+        two.desc.widthsInterpolation = c.interpolation;
+        const auto r = prism::curves::Refine(two.build(), 1.0);
+        size_t invalid = 0, dropped = 0;
+        for (std::string const& warning : r.warnings) {
+            invalid += warning.find("widths count as 0") != std::string::npos ? 1 : 0;
+            dropped += warning.find("has no width above 0") != std::string::npos ? 1 : 0;
+        }
+        bool sized = true;
+        for (size_t i = 3; i < r.vertices.size(); i += 4)
+            sized = sized && std::isfinite(r.vertices[i]) && r.vertices[i] >= 0.0f;
+        check(invalid == c.invalidWarnings && dropped == c.dropped && r.warnings.size() == invalid + dropped,
+              std::string("widths: warnings (") + c.name + ")");
+        check(r.droppedCurves == c.dropped && r.curves == 2 - c.dropped && sized,
+              std::string("widths: curves (") + c.name + ")");
+    }
+
     // Inconsistent descriptions throw.
     Curves wrong;
     wrong.points = {0, 0, 0, 1, 0, 0, 2, 0, 0};
@@ -419,6 +463,18 @@ void TestScene()
               scene.addCurves(wrong.build());
           }),
           "inconsistent curves throw when added");
+
+    // Curves without a valid width render nothing; diagnostics say why.
+    line.widths = {-0.1f};
+    line.desc.widthsInterpolation = prism::Interpolation::Constant;
+    instance.prototype = scene.addCurves(line.build());
+    scene.addInstance(instance);
+    scene.commit();
+    int reasons = 0;
+    for (prism::Diagnostic const& diagnostic : scene.diagnostics())
+        reasons += diagnostic.message.find("widths count as 0") != std::string::npos ||
+                           diagnostic.message.find("has no width above 0") != std::string::npos ? 1 : 0;
+    check(reasons == 2, "curves of a negative width: " + std::to_string(reasons) + " diagnostics");
 }
 
 // Time-sampled points render the sample nearest to time 0: a diagnostic once

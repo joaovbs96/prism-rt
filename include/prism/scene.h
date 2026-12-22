@@ -193,7 +193,8 @@ struct CurvesDesc {
     // (motion blur follows the instances' transforms only, with a Warning
     // diagnostic when there are several samples).
     Sampled<BufferView> points;
-    // Diameters (Float32). Empty: SceneOptions::defaultCurveWidth.
+    // Diameters (Float32). Empty: SceneOptions::defaultCurveWidth. Negative
+    // and non-finite ones count as 0, with a Warning diagnostic.
     BufferView widths;
     Interpolation widthsInterpolation = Interpolation::Vertex;
     // Ribbon orientation: not supported yet (the curves render as tubes, with

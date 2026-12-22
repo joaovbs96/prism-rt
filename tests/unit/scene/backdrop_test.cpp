@@ -16,6 +16,7 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -126,13 +127,14 @@ void bounds(prism::Renderer const& renderer)
 }
 
 // Two lines of curves, placed twice as large at x = 1: the bounds hold their
-// control points with the widest radius, or the default curve width's.
+// control points with the widest valid radius, or the default curve width's.
 void curveBounds(prism::Renderer const& renderer)
 {
     static const std::vector<float> points{0, 0, 0, 2, 0, 0, 0, 1, 0, 2, 1, 0};
     static const std::vector<int32_t> counts{2, 2};
-    static const std::vector<float> widths{0.25f, 0.5f};
-    for (const bool authored : {false, true}) {
+    static const std::vector<float> widths[] = {
+        {}, {0.25f, 0.5f}, {-3.0f, 0.5f}, {std::numeric_limits<float>::infinity(), 0.5f}};
+    for (std::vector<float> const& authored : widths) {
         prism::SceneOptions sceneOptions;
         sceneOptions.defaultCurveWidth = 2.0;
         prism::Scene scene = renderer.createScene(sceneOptions);
@@ -140,8 +142,8 @@ void curveBounds(prism::Renderer const& renderer)
         curves.type = prism::CurvesDesc::Type::Linear;
         curves.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
         curves.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
-        if (authored) {
-            curves.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+        if (!authored.empty()) {
+            curves.widths = prism::BufferView::Of(authored, 1, prism::DataType::Float32);
             curves.widthsInterpolation = prism::Interpolation::Uniform;
         }
         prism::InstanceDesc instance;
@@ -150,11 +152,12 @@ void curveBounds(prism::Renderer const& renderer)
         placement[0][0] = placement[1][1] = placement[2][2] = 2;
         instance.transform = prism::Constant(placement);
         scene.addInstance(instance);
-        const double r = authored ? 0.5 : 2.0;  // in world space
+        const double r = authored.empty() ? 2.0 : 0.5;  // in world space
         const prism::Bounds b = prism::SceneBounds(scene);
         check(near(b.min[0], 1 - r) && near(b.min[1], -r) && near(b.min[2], -r) && near(b.max[0], 5 + r) &&
                   near(b.max[1], 2 + r) && near(b.max[2], r),
-              std::string("the bounds hold curves with ") + (authored ? "their widest radius" : "the default width"));
+              "the bounds hold curves with " +
+                  (authored.empty() ? "the default width" : "widths from " + std::to_string(authored[0])));
     }
 }
 

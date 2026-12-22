@@ -194,6 +194,16 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
     out.defaultWidths = !hasWidths;
     out.normalsIgnored = !desc.normals.empty();
     const double defaultRadius = 0.5 * defaultWidth;
+    // The radius of width i: negative and non-finite widths count as 0.
+    auto radius = [&](size_t i) {
+        const double r = 0.5 * Element(widths, i, 0);
+        return std::isfinite(r) && r > 0.0 ? r : 0.0;
+    };
+    for (size_t i = 0; i < widths.count; ++i)
+        if (const double width = Element(widths, i, 0); !std::isfinite(width) || width < 0.0) {
+            out.warnings.push_back("negative or non-finite widths count as 0");
+            break;
+        }
 
     // Primvars of a supported interpolation and size, by name.
     std::vector<Source> sources;
@@ -256,7 +266,7 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
                     Element(points, size_t(point), 2)};
             if (!std::isfinite(cp.p.x) || !std::isfinite(cp.p.y) || !std::isfinite(cp.p.z)) ok = false;
             if (!hasWidths) cp.r = defaultRadius;
-            else if (widthsInterpolation == Interpolation::Vertex) cp.r = 0.5 * Element(widths, size_t(point), 0);
+            else if (widthsInterpolation == Interpolation::Vertex) cp.r = radius(size_t(point));
             cp.primvars.assign(size_t(stride), 0.0);
             for (Source const& source : sources)
                 if (source.interpolation == Interpolation::Vertex)
@@ -269,11 +279,17 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
         }
         // Per curve: constant and uniform values; varying ones per segment end.
         double curveRadius = defaultRadius;
-        if (hasWidths && widthsInterpolation == Interpolation::Constant) curveRadius = 0.5 * Element(widths, 0, 0);
-        if (hasWidths && widthsInterpolation == Interpolation::Uniform) curveRadius = 0.5 * Element(widths, c, 0);
+        if (hasWidths && widthsInterpolation == Interpolation::Constant) curveRadius = radius(0);
+        if (hasWidths && widthsInterpolation == Interpolation::Uniform) curveRadius = radius(c);
         const bool varyingWidths = hasWidths && widthsInterpolation == Interpolation::Varying;
         if (hasWidths && (widthsInterpolation == Interpolation::Constant || widthsInterpolation == Interpolation::Uniform))
             for (ControlPoint& cp : control) cp.r = curveRadius;
+        bool wide = std::any_of(control.begin(), control.end(), [](ControlPoint const& cp) { return cp.r > 0.0; });
+        for (uint32_t k = 0; varyingWidths && k < layout.varyingCount; ++k) wide = wide || radius(varyingFirst + k) > 0.0;
+        if (!wide) {
+            drop("has no width above 0");
+            continue;
+        }
 
         // The wrapped control points (phantoms reflect the end points: 2 P[0] - P[1]).
         auto controlAt = [&](int64_t index) -> ControlPoint {
@@ -322,7 +338,7 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
             // Varying values: linear over the segment.
             const size_t v0 = varyingFirst + s;
             const size_t v1 = varyingFirst + (desc.wrap == Wrap::Periodic ? (s + 1) % layout.varyingCount : s + 1);
-            if (varyingWidths) sample.r = 0.5 * (Element(widths, v0, 0) * (1.0 - t) + Element(widths, v1, 0) * t);
+            if (varyingWidths) sample.r = radius(v0) * (1.0 - t) + radius(v1) * t;
             for (Source const& source : sources) {
                 if (source.interpolation == Interpolation::Vertex) continue;
                 for (int k = 0; k < source.components; ++k) {

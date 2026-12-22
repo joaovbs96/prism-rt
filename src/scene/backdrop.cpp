@@ -37,7 +37,9 @@ void backdrop::ExtendByCurves(Bounds& bounds, CurvesDesc const& desc, double def
     if (desc.points.empty()) return;
     BufferView const& points = Nearest(desc.points);
     double r = desc.widths.empty() ? 0.5 * defaultWidth : 0.0;
-    for (size_t i = 0; i < desc.widths.count; ++i) r = std::max(r, 0.5 * std::abs(FloatAt(desc.widths, i)));
+    // As they render: negative and non-finite widths count as 0.
+    for (size_t i = 0; i < desc.widths.count; ++i)
+        if (const double width = FloatAt(desc.widths, i); std::isfinite(width)) r = std::max(r, 0.5 * width);
     for (size_t i = 0; i < points.count; ++i) {
         const Vec3d c(FloatAt(points, 3 * i), FloatAt(points, 3 * i + 1), FloatAt(points, 3 * i + 2));
         for (int k = 0; k < 8; ++k)
