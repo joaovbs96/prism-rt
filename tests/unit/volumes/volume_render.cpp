@@ -20,7 +20,9 @@
 //     density against Beer-Lambert, the white furnace of albedo 1 under both,
 //     a glowing slab with and without absorption, over black and over nothing
 //     (alpha), instances of one volume under different materials, edits, and
-//     the warnings and errors.
+//     the warnings and errors;
+//   - smoke between a light and cloudy glass: the light the boundary probes of
+//     medium guiding find is attenuated as any other.
 //   prism_volume_render_test [--write <prefix>]
 #include <prism/io.h>
 #include <prism/renderer.h>
@@ -580,6 +582,93 @@ void GlowOverNothing(prism::Renderer const& renderer)
     }
 }
 
+// A cube of 2 units about the origin.
+prism::MeshDesc Cube()
+{
+    static const std::vector<float> points = {-1, -1, -1, -1, -1, 1, -1, 1, -1, -1, 1, 1,
+                                              1,  -1, -1, 1,  -1, 1, 1,  1, -1, 1,  1, 1};
+    static const std::vector<int32_t> counts(6, 4);
+    static const std::vector<int32_t> indices = {0, 1, 3, 2, 4, 6, 7, 5, 0, 4, 5, 1, 2, 3, 7, 6, 0, 2, 6, 4, 1, 5, 7, 3};
+    prism::MeshDesc desc;
+    desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+    desc.faceVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+    desc.faceVertexIndices = prism::BufferView::Of(indices, 1, prism::DataType::Int32);
+    return desc;
+}
+
+// Smooth glass that holds a grey medium: its transmittance over one unit and its scattering coefficient.
+prism::MaterialDesc CloudyGlass(std::string const& ior, std::string const& specular, double transmittance, double scattering)
+{
+    auto grey = [](double value) {
+        const std::string text = std::to_string(value);
+        return text + ", " + text + ", " + text;
+    };
+    prism::MaterialDesc desc;
+    desc.kind = prism::MaterialDesc::Kind::MaterialXString;
+    desc.name = "Glass";
+    desc.document =
+        "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n" +
+        Node("open_pbr_surface", "Surface", "surfaceshader",
+             Input("base_weight", "float", "0") + Input("transmission_weight", "float", "1") +
+                 Input("transmission_color", "color3", grey(transmittance)) + Input("transmission_depth", "float", "1") +
+                 Input("transmission_scatter", "color3", grey(scattering)) + Input("specular_roughness", "float", "0") +
+                 Input("specular_weight", "float", specular) + Input("specular_ior", "float", ior)) +
+        Node("surfacematerial", "Glass", "material", Input("surfaceshader", "surfaceshader", "Surface")) + "</materialx>\n";
+    return desc;
+}
+
+// The cube under `material`, seen from the front, with nothing else in the scene.
+struct GlassCube {
+    prism::Scene scene;
+    prism::CameraId camera;
+    GlassCube(prism::Renderer const& renderer, prism::MaterialDesc const& material, double distance, float focalLength)
+        : scene(renderer.createScene({}))
+    {
+        prism::InstanceDesc cube;
+        cube.prototype = scene.addMesh(Cube());
+        cube.materials = {scene.addMaterial(material)};
+        scene.addInstance(cube);
+        prism::CameraDesc desc;
+        desc.horizontalAperture = desc.verticalAperture = 24;
+        desc.focalLength = focalLength;
+        desc.cameraToWorld = prism::Constant(Translated(0.0, 0.0, distance));
+        camera = scene.addCamera(desc);
+    }
+    // An absorbing box of `extinction`: dims voxels of `spacing` from `origin`.
+    void smoke(std::array<int, 3> dims, std::array<double, 3> spacing, std::array<double, 3> origin, float extinction)
+    {
+        prism::VolumeDesc volume;
+        volume.fields = {Field(dims, 1.0, std::make_shared<std::vector<float>>(size_t(dims[0] * dims[1] * dims[2]), 1.0f))};
+        prism::Matrix4d m = Translated(origin[0], origin[1], origin[2]);
+        for (int axis = 0; axis < 3; ++axis) m[axis][axis] = spacing[size_t(axis)];
+        volume.fields[0].indexToObject = m;
+        volume.extinction = Color3(extinction);
+        volume.albedo = Color3(0.0f);
+        Place(scene, volume);
+    }
+};
+
+// Smoke of depth 2 between a far light and a cube of cloudy glass that only the light's rays cross: it dims the
+// cube to exp(-2). Boundary probes find most of that light.
+void SmokeBeforeGlass(prism::Renderer const& renderer)
+{
+    double lit[2];
+    for (bool smoke : {false, true}) {
+        GlassCube cube(renderer, CloudyGlass("1.5", "1", 0.9, 2.0), 4.9, 62);
+        prism::LightDesc light;
+        light.shape = prism::LightDesc::Shape::Sphere;
+        light.radius = 5.0f;
+        light.intensity = 50.0f;
+        light.transform = prism::Constant(Translated(0.0, 40.0, 0.0));
+        cube.scene.addLight(light);
+        if (smoke) cube.smoke({12, 15, 12}, {0.5, 0.1, 0.5}, {-2.75, 1.55, -2.75}, 2.0f / 1.5f);
+        cube.scene.commit();
+        lit[smoke] = RenderScene(renderer, cube.scene, cube.camera, 24, 512, true, smoke ? "glass_smoke" : "glass_clear").mean(0);
+    }
+    std::printf("cloudy glass behind smoke: %.5f of %.5f, expected %.5f\n", lit[1], lit[0], std::exp(-2.0) * lit[0]);
+    Check(std::abs(lit[1] / lit[0] - std::exp(-2.0)) < 0.1 * std::exp(-2.0), "smoke dims the glass behind it");
+}
+
 // The furnace of a material of albedo 1, its density as it is and squared (a table).
 void MaterialFurnace(prism::Renderer const& renderer, std::string const& name, std::string const& scattering,
                      std::array<double, 3> const& tolerance)
@@ -718,6 +807,7 @@ int main(int argc, char** argv)
     if (std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) {
         MaterialSlabs(renderer);
         GlowOverNothing(renderer);
+        SmokeBeforeGlass(renderer);
         // Tolerances of at least six standard deviations of a render's mean over seeds.
         MaterialFurnace(renderer, "furnace_grey", "5, 5, 5", {0.003, 0.003, 0.003});
         MaterialFurnace(renderer, "furnace_chromatic", "1, 1.5, 2", {0.006, 0.001, 0.0075});

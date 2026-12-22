@@ -3113,8 +3113,11 @@ struct PathTracer {
                 PRISM_COST_EXTEND_END(costExtend, inMedium);
                 return hit;
             }
-            const float3 transmittance = exp(-(path.medium.sigmaA + path.medium.sigmaS) * hit.surface.t);
+            float3 transmittance = exp(-(path.medium.sigmaA + path.medium.sigmaS) * hit.surface.t);
             const float factor = path.probePhase / (path.probePhase * average(transmittance) + path.probeDensity);
+#if PRISM_FEATURE_VOLUMES
+            transmittance *= volumeLightTransmittance(path.ray, hit.surface.t);
+#endif
             path.weight *= transmittance * factor;
             path.throughput *= transmittance * factor;
             PRISM_COST_EXTEND_END(costExtend, inMedium);
@@ -3259,7 +3262,7 @@ struct PathTracer {
         float3 crossed = (float3)0.0f;
         if (crossable > 0u || hitQuery) {
 #if PRISM_FEATURE_VOLUMES
-            crossVolumes = volumeSegment;
+            crossVolumes = volumeSegment || probe; // a probe has no free flight
 #endif
             crossed = crossedLights(path.ray, hit.surface.valid ? hit.surface.t : path.ray.ray.tfar,
                                                  !hit.surface.valid, cameraSegment(), weighted, path.previousPdf,
