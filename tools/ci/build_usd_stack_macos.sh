@@ -186,6 +186,9 @@ cmake -S "$usd_src" -B "$usd_src/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DPXR_BUILD_DOCUMENTATION=OFF -DPXR_BUILD_HTML_DOCUMENTATION=OFF \
     -DPXR_BUILD_IMAGING=ON -DPXR_BUILD_USD_IMAGING=ON -DPXR_ENABLE_MATERIALX_SUPPORT=ON \
     "${usd_options[@]}"
+# usdzip includes a header that usdUtilsValidators copies into the build tree, without
+# depending on it: that target first.
+cmake --build "$usd_src/build" --target usdUtilsValidators "${parallel[@]}"
 cmake --build "$usd_src/build" --target install "${parallel[@]}"
 
 [ ! -d "$usd_prefix/include/tbb" ] || fail "the OpenUSD install has legacy TBB headers: built against the wrong TBB"

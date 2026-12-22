@@ -88,7 +88,10 @@ cmake -S "$src" -B "$src/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLI
     -DPXR_BUILD_USD_TOOLS=ON "-DPXR_BUILD_OPENCOLORIO_PLUGIN=$gpu" \
     "-DOpenColorIO_DIR=$images/lib/cmake/OpenColorIO" \
     > "$work/openusd.configure.log" 2>&1 || { tail -40 "$work/openusd.configure.log"; exit 1; }
-cmake --build "$src/build" --target install -j "$jobs" > "$work/openusd.build.log" 2>&1 ||
+# usdzip includes a header that usdUtilsValidators copies into the build tree, without
+# depending on it: that target first.
+{ cmake --build "$src/build" --target usdUtilsValidators -j "$jobs" &&
+    cmake --build "$src/build" --target install -j "$jobs"; } > "$work/openusd.build.log" 2>&1 ||
     { grep -E 'error:|FAILED' "$work/openusd.build.log" | head -20; exit 1; }
 [ $usdview = OFF ] || cp "$src/pxr/usdImaging/bin/usdview/usdview.py" "$prefix/lib/python/usdview.py"
 cp "$src/LICENSE.txt" "$src/NOTICE.txt" "$prefix/"

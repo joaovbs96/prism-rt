@@ -202,6 +202,11 @@ Run "configure OpenUSD" {
         "-DPXR_BUILD_OPENCOLORIO_PLUGIN=$gpu" `
         "-DOpenColorIO_DIR=$(Fwd $OcioRoot)/lib/cmake/OpenColorIO"
 }
+# usdzip (not built with -NoGpu) includes a header that usdUtilsValidators copies into the build
+# tree, without depending on it: that target first, or a parallel build may miss the header.
+if (-not $NoGpu) {
+    Run "build usdUtilsValidators" { cmake --build "$usdSrc\build" --target usdUtilsValidators --config $Configuration @parallel }
+}
 Run "build OpenUSD" { cmake --build "$usdSrc\build" --target install --config $Configuration @parallel }
 
 $ocioDll = "OpenColorIO_{0}_{1}.dll" -f $ocioVersion.Split('.')[0], $ocioVersion.Split('.')[1]
