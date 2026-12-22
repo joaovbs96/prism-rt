@@ -238,8 +238,9 @@ bool gpu_bsdf_inputs_finite(Shading_state_material state, float3 k1)
 // direction then counts only on the same side of that normal and of the
 // interpolated or the triangle's (gpu_mdl_side_allowed). A pdf call first
 // records the normal through mdl_adapt_normal. For BSDFs with several normals
-// the state takes the surface nearer to the first. Where the interpolated one
-// faces away from the viewer, that is the triangle's, and they all adapt to it.
+// the state takes the triangle's surface if one of them is nearer to it. It does
+// so too where the interpolated one faces away from the viewer, and they then
+// all adapt to it.
 struct GpuShadingGeometry {
     bool overrides;    // the state changed: gpu_mdl_restore_geometry
     bool flat;         // the BSDFs take one normal, `mapped`
@@ -268,7 +269,7 @@ GpuShadingGeometry gpu_mdl_shading_geometry(SurfaceHit hit, GpuMaterial material
     pd.flags = 0;
     g_prism_capture_normals = true;
     g_prism_captured_normals = 0u;
-    g_prism_captured_several = false;
+    g_prism_captured_several = g_prism_captured_triangle = false;
     prism_mdl_bsdf_pdf(material.info.y, backface, pd, state);
     g_prism_capture_normals = false;
     if (g_prism_captured_normals == 0u) return g;
@@ -276,7 +277,7 @@ GpuShadingGeometry gpu_mdl_shading_geometry(SurfaceHit hit, GpuMaterial material
     g_prism_shading_normal = g.shading;
     if (g_prism_captured_several) {
         const bool between = dot(g.shading, k1) * dot(geometric, k1) < 0.0f;
-        g.overrides = between || dot(n, geometric) > dot(n, g.shading);
+        g.overrides = between || g_prism_captured_triangle;
         if (g.overrides) state.geom_normal = geometric;
         if (between) g_prism_shading_normal = g_prism_captured_normal = g_prism_captured_input = geometric;
     } else if (dot(abs(n - g.shading), (float3)1.0f) > 1e-5f) {

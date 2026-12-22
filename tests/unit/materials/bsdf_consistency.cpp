@@ -10,7 +10,8 @@
 //   NEE uses, both give that albedo;
 // - a state built for another hit in between changes nothing;
 // - two mapped normals at a smoothed corner (-m), where the interpolated
-//   normal faces away from the viewer, scatter as on the flat triangle.
+//   normal faces away from the viewer or the light, scatter as on the flat
+//   triangle.
 // Integrals over the sphere use a defensive mixture of cones about the
 // mirror direction, a cosine and a uniform density (exact densities).
 // The pdf function need not integrate to one: libbsdf's multiple-scattering
@@ -613,13 +614,14 @@ int main(int argc, char** argv)
                 }
             }
         }
-        // Two maps at a smoothed corner, with the ray between the interpolated and the triangle's surface.
+        // Two maps at a smoothed corner, with the ray or the light between the interpolated and the triangle's surface.
         for (int tilted = 0; gMapped != 0.0 && !only && tilted < 2; ++tilted) {
             const auto path = scratch.path() / ("two_maps_" + std::to_string(tilted) + ".mtlx");
             { std::ofstream out(path); out << Document(TwoMaps(tilted == 1)); }
             MDLMaterial material(path.string(), context, libraries, mdlPath, Settings(repairs));
             require(material.is_valid(), "compile failed: two maps");
-            if (MatchesFlat(material, 80.0, Float3(0.5f, 0.2f, 0.8f).normalize())) continue;
+            if (MatchesFlat(material, 80.0, Float3(0.5f, 0.2f, 0.8f).normalize()) &&
+                MatchesFlat(material, 0.0, Float3(-0.95f, 0.1f, 0.25f).normalize())) continue;
             std::printf("  FAIL: two maps, the %s's near the interpolated normal, lose light at a smoothed corner\n",
                         tilted ? "coat" : "base");
             ++failures;

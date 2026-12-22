@@ -93,8 +93,9 @@ inline BRDFSample MDLMaterial::samplePrepared(const RayHit& hit,unsigned int& se
 // Either will do: a flat map then loses no more light than no map, and a map
 // that restores the faces of a smoothed mesh is not cut at the interpolated
 // surface. Where the lobes take several normals, libbsdf checks them against
-// the surface nearer to the first. Where the interpolated one faces away from
-// the viewer, that is the triangle's, and they all adapt to it. The GPU
+// the triangle's surface if one of them is nearer to it, else against the
+// interpolated one. Where that faces away from the viewer, they are checked
+// against the triangle's in any case, and they all adapt to it. The GPU
 // programs do the same (gpu_mdl_shading_geometry in
 // shaders/gpu/gpu_mdl_shading.hlsl).
 class ShadingGeometry {
@@ -114,7 +115,7 @@ public:
         thread.geometryNormal[2] = geometric.z;
         thread.captureNormals = true;
         thread.capturedNormals = 0;
-        thread.capturedSeveral = false;
+        thread.capturedSeveral = thread.capturedTriangle = false;
         record();
         thread.captureNormals = false;
         if (thread.capturedNormals == 0) return;
@@ -122,7 +123,7 @@ public:
         const mi::Float32_3 n(c[0], c[1], c[2]);
         if (thread.capturedSeveral) {
             const bool between = Dot(m_shading, k1) * Dot(m_geometric, k1) < 0.0f;
-            if (between || Dot(n, m_geometric) > Dot(n, m_shading)) setGeometry(m_geometric);
+            if (between || thread.capturedTriangle) setGeometry(m_geometric);
             for (int i = 0; between && i < 3; ++i)
                 thread.shadingNormal[i] = thread.capturedNormal[i] = thread.capturedInput[i] = geometric[i];
             return;

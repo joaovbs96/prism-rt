@@ -134,6 +134,14 @@ void CheckTwoMaps()
         check(state.geom_normal.z == 1.0f, "two maps seen between the surfaces do not take the triangle's");
         check(facing(0) > 0.0f && facing(1) > 0.0f, "a lobe faces away from the viewer beside another map");
     }
+    // Seen from the front of both surfaces: the triangle's counts for the map near it, first or not.
+    const mi::Float32_3 front(0.0f, 0.0f, 1.0f);
+    for (int i = 0; i < 3; ++i) thread.viewOrigin[i] = front[i];
+    for (int first = 0; first < 2; ++first) {
+        const ShadingGeometry geometry(true, reinterpret_cast<mi::neuraylib::Shading_state_material&>(state), geometric,
+                                       front, [&] { facing(first); facing(1 - first); });
+        check(state.geom_normal.z == 1.0f, "a map near the triangle's normal does not take its surface beside another");
+    }
     check(state.geom_normal.x == interpolated.x, "the CPU state kept the triangle's normal");
 }
 
