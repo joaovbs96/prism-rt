@@ -296,6 +296,37 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
                 "${_prism_kf}/dispatch_denoise_rows.exr" --exact --layer denoised)
         set_tests_properties(${_prefix}_denoise_match_denoised PROPERTIES FIXTURES_REQUIRED ${_prefix}_denoise)
     endif()
+    # Images of scattering media are traced in parts of the pixel list: a tiny
+    # target time cuts them into the smallest parts, a huge one into none. The
+    # images are bit-identical, with adaptive lists and with texture streaming.
+    foreach(_case media streaming)
+        set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/sss_glossy_cube.usda")
+        if(_case STREQUAL "streaming")
+            set(_scene "${CMAKE_BINARY_DIR}/hydra/streaming/streaming_media.usda")
+        endif()
+        foreach(_variant parts whole)
+            set(_env "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
+            set(_fail "magenta error material;cannot render the scene on the GPU")
+            if(_variant STREQUAL "parts")
+                list(APPEND _env "PRISM_GPU_BATCH_TARGET_MS=0.001" "PRISM_GPU_VERBOSE=1")
+                list(APPEND _fail " [0-9]?[0-9] dispatches")
+            else()
+                list(APPEND _env "PRISM_GPU_BATCH_TARGET_MS=10000")
+            endif()
+            add_test(NAME ${_prefix}_${_case}_${_variant}
+                COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 160 --height 160 --spp 48
+                    --adaptive-threshold 0.05 --adaptive-min-samples 16 --seed 0 --denoise none --device vulkan
+                    --output "${_prism_kf}/dispatch_${_case}_${_variant}.exr")
+            set_tests_properties(${_prefix}_${_case}_${_variant} PROPERTIES ENVIRONMENT "${_env}"
+                FIXTURES_SETUP ${_prefix}_${_case} FAIL_REGULAR_EXPRESSION "${_fail}")
+        endforeach()
+        add_test(NAME ${_prefix}_${_case}_match
+            COMMAND prism_compare_images "${_prism_kf}/dispatch_${_case}_whole.exr"
+                "${_prism_kf}/dispatch_${_case}_parts.exr" --exact)
+        set_tests_properties(${_prefix}_${_case}_match PROPERTIES FIXTURES_REQUIRED ${_prefix}_${_case})
+    endforeach()
+    set_tests_properties(${_prefix}_streaming_parts ${_prefix}_streaming_whole PROPERTIES
+        FIXTURES_REQUIRED prism_streaming_fixture)
 endif()
 
 # MDL layout parity: one material set in the compute kernel and as callable

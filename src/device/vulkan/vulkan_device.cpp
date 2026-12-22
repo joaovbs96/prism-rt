@@ -1762,6 +1762,11 @@ void VulkanDevice::FullFeedback(bool full)
     // a stop ended before its pass does not freeze it.
     if (full) m_impl->streaming.hold = false;
 }
+void VulkanDevice::KeepFeedback()
+{
+    std::lock_guard lock(m_impl->streaming.mutex);
+    m_impl->streaming.keepFeedback = m_impl->streaming.active;
+}
 void VulkanDevice::HoldResidency(int sample)
 {
     std::lock_guard lock(m_impl->streaming.mutex);

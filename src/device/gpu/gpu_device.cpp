@@ -59,6 +59,16 @@ bool GpuVerbose()
     return prism::logging::Debug("gpu");
 }
 
+// The GPU time one image dispatch aims at. PRISM_GPU_BATCH_TARGET_MS=<ms>
+// moves it (longer dispatches risk the display driver's watchdog; for
+// measurements).
+static double BatchTargetSeconds()
+{
+    const char* value = std::getenv("PRISM_GPU_BATCH_TARGET_MS");
+    const double ms = value && *value ? std::atof(value) : 0.0;
+    return ms > 0.0 ? std::min(ms, 10000.0) / 1000.0 : 0.03;
+}
+
 GpuFrame GpuRenderDevice::BaseFrame(prism::CameraRayParameters const& camera, unsigned width,
                                     unsigned height) const
 {
@@ -333,20 +343,14 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     // of every pixel (kernel.hlsl; the same sums as one dispatch per sample),
     // sized from the last dispatch so that one stays near kBatchTargetSeconds.
     // PRISM_GPU_SAMPLE_BATCH=1 traces one sample per dispatch; =<n> caps it.
-    // PRISM_GPU_BATCH_TARGET_MS=<ms> moves the target (longer dispatches risk
-    // the display driver's watchdog; for measurements).
     const int batchMax = [&] {
         const char* value = std::getenv("PRISM_GPU_SAMPLE_BATCH");
         if (!SampleBatches()) return 1;
         return value && *value ? std::clamp(std::atoi(value), 1, 64) : 16;
     }();
-    const double kBatchTargetSeconds = [] {
-        const char* value = std::getenv("PRISM_GPU_BATCH_TARGET_MS");
-        const double ms = value && *value ? std::atof(value) : 0.0;
-        return ms > 0.0 ? std::min(ms, 10000.0) / 1000.0 : 0.03;
-    }();
+    const double kBatchTargetSeconds = BatchTargetSeconds();
     double secondsPerSample = 0.0; // of the last dispatch (0: none yet)
-    int dispatches = 0;
+    ImageParts parts{PartSeconds()};
     bool listChanged = true;
     for (int sample = 0; sample < request.samples && !list.empty();) {
         // Cancelled (ImageRequest::cancel): stop at this sample boundary.
@@ -381,6 +385,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
         if (listChanged) {
             std::memcpy(RenderBuffer(kSlotPixels, list.size() * 4), list.data(), list.size() * 4);
             listChanged = false;
+            parts.cost = ImageParts::kFirstCost; // its pixels may cost far more than the last one's
         }
         if (replicas > 1) RenderBuffer(kSlotOutput, outputBytes);
         GpuFrame f = frame;
@@ -391,12 +396,56 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
         if (caustic) CausticSettings(f, uint32_t(list.size()));
         if (blurs && sample > 0 && !ApplyMotion(scene, request.camera, sample, request.seed, f, &error))
             throw std::runtime_error(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " + error);
+        // Adds the replicas of `size` list entries from `first`, one part of
+        // the dispatch, to their pixels' sums.
+        auto addReplicas = [&](size_t first, size_t size) {
+            uint32_t const* const part = list.data() + first;
+            const size_t partThreads = size * size_t(replicas);
+            auto const* out = static_cast<const float*>(RenderBuffer(kSlotOutput, outputBytes));
+            auto* sums = static_cast<float*>(RenderBuffer(kSlotAccumulation, accumulationBytes));
+            // The sums of the listed pixels (the list is ascending): the
+            // colour sums, then the light AOV sums (each plane).
+            const size_t lo = part[0], span = size_t(part[size - 1]) - lo + 1;
+            std::vector<ByteRange> listed{{32 * lo, 32 * span}};
+            if (lightAovs && guidesOnly)
+                for (size_t plane = 0; plane < kGuideEntries; ++plane)
+                    listed.push_back({32 * size_t(count) + 16 * size_t(count) * plane + 16 * lo, 16 * span});
+            else if (lightAovs)
+                listed.push_back({32 * size_t(count) + 16 * kAovEntries * lo, 16 * kAovEntries * span});
+            sync(DownloadRenderBuffer(kSlotAccumulation, listed, &error), "read back");
+            // Thread t = r * size + i is replica r of list entry i. Each
+            // pixel is in the list once, so the entries reduce in parallel;
+            // a pixel's replicas still add in order r = 0, 1, ... as in a
+            // serial loop over t, keeping the sums bit-identical.
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, size, 1024), [&](tbb::blocked_range<size_t> const& range) {
+                for (size_t i = range.begin(); i != range.end(); ++i) {
+                    const size_t p = part[i];
+                    for (size_t t = i; t < partThreads; t += size) {
+                        for (int c = 0; c < 3; ++c) {
+                            sums[8 * p + c] += out[8 * t + c];
+                            sums[8 * p + 4 + c] += out[8 * t + 4 + c];
+                        }
+                        sums[8 * p + 3] += out[8 * t + 3];  // coverage
+                        // The light AOVs follow the 2 * partThreads colour entries.
+                        if (lightAovs)
+                            for (size_t k = 0; k < 4 * aovEntries; ++k) {
+                                // Guides: entry k / 4 of the slot in plane k / 4.
+                                const size_t to = guidesOnly ? (k / 4) * 4 * size_t(count) + 4 * p + k % 4
+                                                             : 4 * kAovEntries * p + k;
+                                const size_t from = guidesOnly ? (k / 4) * 4 * partThreads + 4 * t + k % 4
+                                                               : 4 * kAovEntries * t + k;
+                                sums[8 * size_t(count) + to] += out[8 * partThreads + from];
+                            }
+                    }
+                }
+            });
+            sync(UploadRenderBuffer(kSlotAccumulation, listed, &error), "write");
+        };
         const double gpuBefore = gpuSeconds;
         const bool dispatched = sample == failSample
             ? (error = "simulated dispatch failure (PRISM_GPU_FAIL_DISPATCH_AT)", false)
-            : Dispatch(f, threads, &gpuSeconds, &error);
+            : DispatchParts(f, list, replicas, parts, &gpuSeconds, &error, addReplicas);
         if (dispatched && replicas == 1) secondsPerSample = (gpuSeconds - gpuBefore) / double(batch);
-        ++dispatches;
         if (!dispatched)
             ThrowRenderFailure(std::string(LogPrefix()) + std::format(
                 "GPU render failed at sample {} of {} ({}x{}, {} threads, {:.1f} s of GPU time so far): {}.{}",
@@ -412,48 +461,6 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
                     "the caustic pass failed at sample {} of {}: {}.{}", sample + 1, request.samples, error,
                     FailureHint(error)), error);
             causticListChanged = false;
-        }
-        if (replicas > 1) {
-            auto const* out = static_cast<const float*>(RenderBuffer(kSlotOutput, outputBytes));
-            auto* sums = static_cast<float*>(RenderBuffer(kSlotAccumulation, accumulationBytes));
-            // The sums of the listed pixels (the list is ascending): the
-            // colour sums, then the light AOV sums (each plane).
-            const size_t lo = list.front(), span = size_t(list.back()) - lo + 1;
-            std::vector<ByteRange> listed{{32 * lo, 32 * span}};
-            if (lightAovs && guidesOnly)
-                for (size_t plane = 0; plane < kGuideEntries; ++plane)
-                    listed.push_back({32 * size_t(count) + 16 * size_t(count) * plane + 16 * lo, 16 * span});
-            else if (lightAovs)
-                listed.push_back({32 * size_t(count) + 16 * kAovEntries * lo, 16 * kAovEntries * span});
-            sync(DownloadRenderBuffer(kSlotAccumulation, listed, &error), "read back");
-            // Thread t = r * size + i is replica r of list entry i. Each
-            // pixel is in the list once, so the entries reduce in parallel;
-            // a pixel's replicas still add in order r = 0, 1, ... as in a
-            // serial loop over t, keeping the sums bit-identical.
-            const size_t size = list.size();
-            tbb::parallel_for(tbb::blocked_range<size_t>(0, size, 1024), [&](tbb::blocked_range<size_t> const& range) {
-                for (size_t i = range.begin(); i != range.end(); ++i) {
-                    const size_t p = list[i];
-                    for (size_t t = i; t < threads; t += size) {
-                        for (int c = 0; c < 3; ++c) {
-                            sums[8 * p + c] += out[8 * t + c];
-                            sums[8 * p + 4 + c] += out[8 * t + 4 + c];
-                        }
-                        sums[8 * p + 3] += out[8 * t + 3];  // coverage
-                        // The light AOVs follow the 2 * threads colour entries.
-                        if (lightAovs)
-                            for (size_t k = 0; k < 4 * aovEntries; ++k) {
-                                // Guides: entry k / 4 of the slot in plane k / 4.
-                                const size_t to = guidesOnly ? (k / 4) * 4 * size_t(count) + 4 * p + k % 4
-                                                             : 4 * kAovEntries * p + k;
-                                const size_t from = guidesOnly ? (k / 4) * 4 * size_t(threads) + 4 * t + k % 4
-                                                               : 4 * kAovEntries * t + k;
-                                sums[8 * size_t(count) + to] += out[8 * size_t(threads) + from];
-                            }
-                    }
-                }
-            });
-            sync(UploadRenderBuffer(kSlotAccumulation, listed, &error), "write");
         }
         sample += replicas * batch;
         for (uint32_t p : list) samples[p] = sample;
@@ -515,8 +522,41 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     if (request.coverage) *request.coverage = std::move(coverage);
     if (GpuVerbose())
         std::cerr << LogPrefix() << std::format("{} samples, GPU {:.3f} s, {} dispatches\n", request.samples, gpuSeconds,
-                                                dispatches);
+                                                parts.dispatches);
     return pixels;
+}
+
+double GpuRenderDevice::PartSeconds() const
+{
+    return Data().mediumScattering ? 8.0 * BatchTargetSeconds() : 1e9;
+}
+
+bool GpuRenderDevice::DispatchParts(GpuFrame frame, std::vector<uint32_t> const& list, int replicas, ImageParts& parts,
+                                    double* gpuSeconds, std::string* error,
+                                    std::function<void(size_t, size_t)> const& addReplicas)
+{
+    const size_t threads = parts.threads();
+    const size_t count = std::max<size_t>((list.size() * size_t(replicas) + threads - 1) / threads, 1);
+    const size_t size = (list.size() + count - 1) / count;
+    double cost = 0.0;
+    for (size_t first = 0; first < list.size(); first += size) {
+        const size_t part = std::min(size, list.size() - first);
+        if (count > 1) std::memcpy(RenderBuffer(kSlotPixels, list.size() * 4), list.data() + first, part * 4);
+        frame.work.x = uint32_t(part * size_t(replicas));
+        if (replicas > 1) frame.work.y = uint32_t(part);
+        // Every part of a settle round sees the same texture levels.
+        if (first + part < list.size()) KeepFeedback();
+        double seconds = 0.0;
+        if (!Dispatch(frame, frame.work.x, &seconds, error)) return false;
+        if (gpuSeconds) *gpuSeconds += seconds;
+        cost = std::max(cost, seconds / double(frame.work.x));
+        ++parts.dispatches;
+        if (replicas > 1) addReplicas(first, part);
+    }
+    // The caustic pass and the next dispatch read the whole list.
+    if (count > 1) std::memcpy(RenderBuffer(kSlotPixels, list.size() * 4), list.data(), list.size() * 4);
+    if (cost > 0.0) parts.cost = cost;
+    return true;
 }
 
 void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request)
@@ -618,8 +658,9 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
 
     // Tiles are dispatched in chunks so callers see progress and can stop.
     // Up to ChunksInFlight() chunks are submitted ahead: the device traces
-    // the next chunk while the host reads this one back.
-    constexpr size_t chunkPixels = 1u << 18;
+    // the next chunk while the host reads this one back. Walks in scattering
+    // media are long: smaller chunks keep them clear of the driver's limit.
+    const size_t chunkPixels = traceColor && Data().mediumScattering ? 1u << 16 : 1u << 18;
     const bool gpuWork = traceColor;
     const size_t depth = size_t(std::max(1, gpuWork ? ChunksInFlight() : 1));
     if (gpuWork && !BeginChunks(pixels, &error)) {
@@ -972,6 +1013,7 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
     if (mode == kModePass) RenderBuffer(kSlotOutput, size_t(pixels) * 16);
     FullFeedback(true);
     BeginWork(mode, 0);
+    ImageParts parts{PartSeconds()};
     std::string error;
     const auto start = std::chrono::steady_clock::now();
     int rounds = 0;
@@ -995,7 +1037,7 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
         f.work = {pixels, 0, mode, 0};
         f.counts.z = uint32_t(rounds);
         if (rounds == 0) f.settings.z |= kFrameSeedRng;
-        if (!Dispatch(f, pixels, nullptr, &error)) {
+        if (!DispatchParts(f, list, 1, parts, nullptr, &error)) {
             std::cerr << LogPrefix() << error << '\n';
             break;
         }

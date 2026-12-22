@@ -9,6 +9,8 @@
 #include "buffer_limits.h"
 #include "gpu_scene.h"
 
+#include <algorithm>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -46,6 +48,9 @@ protected:
     virtual bool SettleResidency() { return false; }
     // Feedback from every pixel (settling) or the usual subset.
     virtual void FullFeedback(bool full) { (void)full; }
+    // The next dispatch's feedback stays on the device, to be processed with
+    // that of the dispatch after it.
+    virtual void KeepFeedback() {}
     // The accumulation's next pass keeps residency unchanged from there on,
     // if it has sample index `sample` (its first sample, or the sample a CPU
     // preview handed over at); a pass of another index starts a new one.
@@ -208,6 +213,23 @@ private:
     // rounds and holds nothing.
     void SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint32_t pixels, int holdSample = 0,
                          std::function<bool()> const& abandoned = {});
+    // The sizes of image dispatches. One sample of a large image of dense
+    // scattering media could outlast the display driver's time limit: such
+    // scenes are traced in parts (PartSeconds).
+    struct ImageParts {
+        static constexpr double kFirstCost = 4e-6;
+        double seconds;           // one dispatch should take about this long
+        double cost = kFirstCost; // GPU seconds per thread, of the slowest part
+        int dispatches = 0;
+        size_t threads() const { return size_t(std::clamp(seconds / cost, 4096.0, 1e9)); }
+    };
+    double PartSeconds() const; // no limit without scattering media
+    // Runs `frame` over the pixels of `list` (in kSlotPixels), `replicas`
+    // threads each, in parts; the image is that of one dispatch. `addReplicas`
+    // takes the first entry and the size of each part of a replicated one.
+    bool DispatchParts(GpuFrame frame, std::vector<uint32_t> const& list, int replicas, ImageParts& parts,
+                       double* gpuSeconds, std::string* error,
+                       std::function<void(size_t first, size_t size)> const& addReplicas = {});
 };
 
 bool GpuVerbose();

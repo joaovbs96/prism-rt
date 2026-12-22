@@ -186,6 +186,8 @@ struct GpuSceneData {
     // The scene has motion data (SceneManager::hasMotion): its kernel reads
     // the pass's animation time (kFeatureMotion).
     bool motion = false;
+    // Host only: some material's medium scatters (ApplyMdlShaderCode).
+    bool mediumScattering = false;
 
     std::vector<std::string> warnings;
     size_t triangleCount() const { return indices.size() / 3; }
