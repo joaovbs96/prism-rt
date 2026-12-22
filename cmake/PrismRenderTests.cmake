@@ -4282,6 +4282,9 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
             "${_prism_volume_fixture}/volume_oracle_${_scene}.usda" COPYONLY)
     endforeach()
     set(_prism_volume_oracle_devices cpu)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_volume_oracle_devices vulkan)
+    endif()
     set(_prism_volume_oracle_dir "${CMAKE_BINARY_DIR}/volume_oracle")
     # <case>:<volume scene>:<reference scene>:<samples>:<noise floor fraction>:<mean tolerance>. The
     # floor is the reference's own noise; inside the absorbing medium the volume has no next-event
@@ -4320,6 +4323,9 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
                 ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_device}"
                 FIXTURES_REQUIRED prism_volume_fixture FIXTURES_SETUP prism_volume_oracle_${_name}_${_label}
                 FAIL_REGULAR_EXPRESSION "magenta error material;is not rendered;cannot render the scene on the GPU")
+            if(NOT _device STREQUAL "cpu")
+                set_tests_properties(prism_volume_oracle_${_name}_${_label} PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
+            endif()
         endforeach()
         foreach(_device IN LISTS _prism_volume_oracle_devices)
             add_test(NAME prism_volume_oracle_${_name}_${_device}

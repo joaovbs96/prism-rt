@@ -120,7 +120,7 @@ void BindDescriptions(nb::module_& m)
                        "A heterogeneous volume in its own space (add_instance places it), rendered as the default "
                        "volume of its density field: extinction "
                        "= density * `extinction` per scene unit, single-scattering `albedo`, Henyey-Greenstein "
-                       "`anisotropy`. CPU device only.")
+                       "`anisotropy`. Rendered by the CPU and Vulkan devices.")
         .rw("fields", &VolumeDesc::fields)
         .rw("extinction", &VolumeDesc::extinction)
         .rw("albedo", &VolumeDesc::albedo)

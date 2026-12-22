@@ -1,5 +1,5 @@
 """Volumes through the package: a UsdVol volume loaded from a stage, and
-Scene.add_volume (an OpenVDB file, a dense grid). CPU device only."""
+Scene.add_volume (an OpenVDB file, a dense grid)."""
 
 from __future__ import annotations
 
