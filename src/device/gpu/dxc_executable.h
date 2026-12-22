@@ -2,6 +2,8 @@
 
 // Which DXC the GPU devices run to compile their kernels.
 
+#include "core/utf8_path.h"
+
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -30,11 +32,11 @@ inline std::string FindOnPath(std::string_view name, char const* path)
 #ifdef _WIN32
         if (entry.size() >= 2 && entry.front() == '"' && entry.back() == '"') entry = entry.substr(1, entry.size() - 2);
 #endif
-        const std::filesystem::path directory{std::string(entry)};
+        const std::filesystem::path directory = Utf8Path(entry);
         if (!entry.empty() && directory.is_absolute()) {
             std::error_code error;
             const std::filesystem::path candidate = directory / file;
-            if (std::filesystem::is_regular_file(candidate, error)) return candidate.string();
+            if (std::filesystem::is_regular_file(candidate, error)) return Utf8(candidate);
         }
         if (end == std::string_view::npos) return {};
         rest.remove_prefix(end + 1);
@@ -51,7 +53,7 @@ inline std::string ResolveDxcExecutable(char const* override, char const* config
     if (override && *override) return override;
     if (configured && *configured) {
         std::error_code error;
-        if (std::filesystem::is_regular_file(configured, error)) return configured;
+        if (std::filesystem::is_regular_file(Utf8Path(configured), error)) return configured;
     }
     return FindOnPath("dxc", path);
 }

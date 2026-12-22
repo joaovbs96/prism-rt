@@ -3,6 +3,7 @@
 #include "vulkan_device_impl.h"
 
 #include "core/load_profile.h"
+#include "core/utf8_path.h"
 
 #include <OpenImageIO/imageio.h>
 #include <tbb/parallel_for.h>
@@ -102,7 +103,7 @@ bool ReadPreparedImage(prism::TextureResource const& resource, int channels, flo
 {
     auto const& path = resource.preparedPath();
     if (path.empty()) return false;
-    auto input = OIIO::ImageInput::open(path.string());
+    auto input = OIIO::ImageInput::open(Utf8(path));
     if (!input) {
         OIIO::geterror(); // clear it
         return false;
@@ -205,7 +206,7 @@ void ConvertLevels(gpu_texture::Header const& h, Storage storage, uint32_t first
 
 void VulkanDevice::Impl::earlyPrepared(std::shared_ptr<const prism::TextureResource> const& resource)
 {
-    std::string path = resource->gpuCopyPath().string();
+    std::string path = Utf8(resource->gpuCopyPath());
     {
         std::lock_guard lock(earlyMutex);
         if (earlyStop || earlyPaused || residentPaths.contains(path) || !earlySeen.insert(path).second) return;
@@ -288,7 +289,7 @@ bool VulkanDevice::Impl::earlyUpload(prism::TextureResource const& resource)
             earlyBytes -= estimate;
             return false;
         }
-        earlyImages[copy.path.string()] = {images[0], copy.storage};
+        earlyImages[Utf8(copy.path)] = {images[0], copy.storage};
         return true;
     }
     PreparedImage prepared;
@@ -340,9 +341,9 @@ bool VulkanDevice::Impl::earlyUpload(prism::TextureResource const& resource)
     if (prism::load_profile::Enabled())
         prism::load_profile::Mark("vulkan.image_early",
             std::format("name={} size={}x{} format={} read_ms={:.1f} convert_ms={:.1f}",
-                        resource.sourcePath().filename().string(), prepared.width, prepared.height,
+                        Utf8(resource.sourcePath().filename()), prepared.width, prepared.height,
                         int(prepared.format), readTime / 1e6, convertTime / 1e6));
-    earlyImages[copy.path.string()] = {image, copy.storage};
+    earlyImages[Utf8(copy.path)] = {image, copy.storage};
     return true;
 }
 
@@ -397,7 +398,7 @@ bool VulkanDevice::Impl::prepareImageFromCopy(GpuCopy const& copy, int shift, Pr
     std::string reason;
     if (!gpu_texture::ReadLevels(copy.path, h, 0, 1, payload.data.get(), &reason)) {
         std::cerr << std::format("PrismRT Vulkan: cannot read {}: {}; decoding its prepared file\n",
-                                 copy.path.filename().string(), reason);
+                                 Utf8(copy.path.filename()), reason);
         return false;
     }
     *readNanoseconds = nanosecondsSince(readStart);
@@ -583,7 +584,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
                 copy.storage = ChooseStorage(h, isEnvironment[i], unorm16Filterable, sceneTexturePrecision == 16);
             else if (gpu::GpuVerbose())
                 std::cerr << std::format("PrismRT Vulkan: no GPU copy of {} ({}); decoding its prepared file\n",
-                                         resource.sourcePath().filename().string(), reason);
+                                         Utf8(resource.sourcePath().filename()), reason);
         });
     }
     const double copiesSeconds = SecondsSince(copiesStart);
@@ -659,7 +660,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
             impl.earlyBytes = 0;
             impl.residentPaths.clear();
             for (auto const& copy : copies)
-                if (copy.valid) impl.residentPaths.insert(copy.path.string());
+                if (copy.valid) impl.residentPaths.insert(Utf8(copy.path));
         }
     } earlyEnd{*this, copies};
     {
@@ -718,7 +719,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
         }
         if (shift[i] == 0 && copies[i].valid && !isEnvironment[i]) {
             std::lock_guard lock(earlyMutex);
-            auto early = earlyImages.find(copies[i].path.string());
+            auto early = earlyImages.find(Utf8(copies[i].path));
             if (early != earlyImages.end() && early->second.storage == copies[i].storage) {
                 imageCache[resource.get()] = {resource, early->second.image, false, 0};
                 imageCache[resource.get()].precision = sceneTexturePrecision;
@@ -759,7 +760,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
             prism::load_profile::Mark("vulkan.image",
                 std::format("name={} size={}x{} channels={} shift={} format={} bytes={} read_ms={:.1f} "
                             "convert_ms={:.1f} source={}",
-                            resource.sourcePath().filename().string(), out.width, out.height, channels, s,
+                            Utf8(resource.sourcePath().filename()), out.width, out.height, channels, s,
                             int(out.format), out.staging.size, readTime / 1e6, convertTime / 1e6,
                             out.fromCopy ? "gpu" : "tx"));
     };

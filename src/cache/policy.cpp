@@ -1,5 +1,6 @@
 #include "policy.h"
 
+#include "core/utf8_path.h"
 #include "prism/options.h"
 
 #include <cctype>
@@ -40,7 +41,7 @@ const char* PoolName(Pool pool)
 EntryInfo Classify(std::filesystem::path const& relative)
 {
     EntryInfo info;
-    const std::string generic = relative.generic_string();
+    const std::string generic = Utf8Generic(relative);
     if (generic.empty()) return info;
     const size_t slash = generic.find('/');
     const std::string_view top = std::string_view(generic).substr(0, slash);

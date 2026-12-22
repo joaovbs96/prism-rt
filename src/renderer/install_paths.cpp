@@ -1,5 +1,7 @@
 #include "install_paths.h"
 
+#include "core/utf8_path.h"
+
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
@@ -62,7 +64,7 @@ bool ParseInstallPaths(std::string const& text, std::filesystem::path const& mar
     if (!haveRequired) return false;
     if (paths.all < paths.required) paths.all = paths.required;
     // Lexical, so the result is the path the user sees (no symlink or 8.3 rewriting).
-    paths.root = (markerDirectory / std::filesystem::path(relativeRoot)).lexically_normal();
+    paths.root = (markerDirectory / Utf8Path(relativeRoot)).lexically_normal();
     while (!paths.root.empty() && !paths.root.has_filename() && paths.root != paths.root.root_path())
         paths.root = paths.root.parent_path();
     out = paths;
@@ -79,7 +81,7 @@ std::string InstallPathProblem(std::filesystem::path const& root, std::size_t re
 
     std::ostringstream message;
     message << "PrismRT is installed in a folder whose path is too long for Windows: "
-            << root.string() << "\n"
+            << Utf8(root) << "\n"
             << "The longest file of the installation would have " << total
             << " characters (the limit is " << kWindowsPathLimit + 1
             << "), and PrismRT would fail to open its MaterialX libraries and other resources.\n"

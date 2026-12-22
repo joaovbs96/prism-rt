@@ -4,6 +4,7 @@
 
 #include "vulkan_dispatch_grid.h"
 #include "vulkan_material_calls.h"
+#include "core/utf8_path.h"
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/shader_sources.h"
@@ -265,7 +266,7 @@ constexpr const char* kPrefilterModels[] = {"rt_alb", "rt_alb_large", "rt_nrm", 
 
 std::filesystem::path PrefilterWeightsDirectory()
 {
-    if (const char* dir = std::getenv("PRISM_VK_OIDN_WEIGHTS"); dir && *dir) return std::filesystem::path(dir);
+    if (const char* dir = Utf8Getenv("PRISM_VK_OIDN_WEIGHTS"); dir && *dir) return Utf8Path(dir);
 #ifdef _WIN32
     HMODULE self = nullptr;
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -296,7 +297,7 @@ std::string MissingPrefilterWeights()
     std::error_code ignored;
     for (const char* model : kPrefilterModels)
         if (!std::filesystem::is_regular_file(PrefilterWeightsFile(model), ignored))
-            return "vk_oidn's prefilter weights are missing (" + PrefilterWeightsFile(model).string() +
+            return "vk_oidn's prefilter weights are missing (" + Utf8(PrefilterWeightsFile(model)) +
                    "; PRISM_VK_OIDN_WEIGHTS names their directory)";
     return {};
 }
@@ -585,7 +586,7 @@ void VulkanDenoiser::Impl::ensureFilters(Key const& wanted)
                 // Valid until Denoiser::create returns, which uploads them.
                 const std::vector<uint64_t> weights = ReadPrefilterWeights(model, &guide.weightsByteSize);
                 if (weights.empty())
-                    throw std::runtime_error("vk_oidn: cannot read " + PrefilterWeightsFile(model).string());
+                    throw std::runtime_error("vk_oidn: cannot read " + Utf8(PrefilterWeightsFile(model)));
                 guide.weights = weights.data();
                 Check(vkoidn::Denoiser::create(*context, commands, guide, *filter),
                       ("creating the " + model + " prefilter").c_str());

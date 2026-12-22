@@ -6,6 +6,7 @@
 
 #include "cache/cache.h"
 #include "cache/disk_guard.h"
+#include "core/utf8_path.h"
 
 #include <atomic>
 #include <cstdio>
@@ -145,7 +146,7 @@ void WriteCacheFile(std::filesystem::path const& path, void const* data, size_t 
     if (!ticket.write()) return;
     std::error_code error;
     std::filesystem::create_directories(path.parent_path(), error);
-    const auto temporary = std::filesystem::path(path.string() + std::format(".{}.{}.tmp",
+    const auto temporary = Utf8Path(Utf8(path) + std::format(".{}.{}.tmp",
         std::hash<std::thread::id>{}(std::this_thread::get_id()), ++serial));
     if (!WriteDurably(temporary, bytes)) {
         std::filesystem::remove(temporary, error);

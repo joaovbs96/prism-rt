@@ -7,6 +7,7 @@
 #include "curve_conversion.h"
 
 #include "core/load_profile.h"
+#include "core/utf8_path.h"
 #include "device/light_table.h"
 
 #include <tbb/parallel_for.h>
@@ -266,9 +267,9 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
             environment = std::make_unique<ConstantColorBackground>(texture.get());
             storage->textures.push_back(std::move(texture));
         } else if (desc.kind == EnvironmentDesc::Kind::LatLong) {
-            if (!std::filesystem::exists(desc.texture))
+            if (!std::filesystem::exists(Utf8Path(desc.texture)))
                 Throw(ErrorCode::NotFound, "Environment does not exist: " + desc.texture);
-            auto texture = std::make_unique<ImageTexture<Color3>>(desc.texture, desc.textureColorSpace, colorManagement);
+            auto texture = std::make_unique<ImageTexture<Color3>>(Utf8Path(desc.texture), desc.textureColorSpace, colorManagement);
             texture->adjustExposure(desc.exposure);
             environment = std::make_unique<EnvironmentMap>(texture.get(), toWorking(desc.color, desc.colorSpace) *
                                                            desc.intensity, *colorManagement);
@@ -277,7 +278,7 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
             // As the delegate's domes: over the cache's importance tables.
             std::shared_ptr<Texture<Color3>> texture = whiteEnvironment;
             if (!desc.texture.empty())
-                texture = std::make_shared<ImageTexture<Color3>>(desc.texture, desc.textureColorSpace, colorManagement);
+                texture = std::make_shared<ImageTexture<Color3>>(Utf8Path(desc.texture), desc.textureColorSpace, colorManagement);
             const Color3 multiplier = toWorking(desc.color, desc.colorSpace) * (desc.intensity * std::exp2(desc.exposure));
             const Matrix4d inverse = Nearest(desc.transform).inverse();
             std::array<float, 9> linear;
@@ -354,14 +355,15 @@ std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement co
         params.shaping.iesAngleScale = desc.shaping.iesAngleScale;
         params.shaping.iesNormalize = desc.shaping.iesNormalize;
         if (desc.shaping.active && !desc.shaping.iesFile.empty()) {
-            if (std::filesystem::exists(desc.shaping.iesFile)) params.shaping.ies = LoadIesProfile(desc.shaping.iesFile);
+            const auto file = Utf8Path(desc.shaping.iesFile);
+            if (std::filesystem::exists(file)) params.shaping.ies = LoadIesProfile(file);
             else WarnUnresolvedIesProfile(desc.shaping.iesFile);
         }
         SceneLight light = MakeSceneLight(params, Flat(Nearest(desc.transform)), colorManagement);
         light.lightLinkBit = bit(storage->lightCategories, desc.lightLinkCategory);
         light.shadowLinkBit = bit(storage->shadowCategories, desc.shadowLinkCategory);
         if (desc.shape == LightDesc::Shape::Rect && !desc.texture.empty())
-            light.texture = std::make_shared<ImageTexture<Color3>>(desc.texture, desc.textureColorSpace, textures);
+            light.texture = std::make_shared<ImageTexture<Color3>>(Utf8Path(desc.texture), desc.textureColorSpace, textures);
         storage->lights.push_back(std::move(light));
         storage->motion.push_back(motion::Animated(desc.transform) ? Sorted(desc.transform) : Sampled<Matrix4d>{});
         storage->placed.push_back(Nearest(desc.transform));

@@ -14,8 +14,8 @@
 
 inline std::filesystem::path getExecutablePath() {
 #if defined(_WIN32)
-    char buffer[MAX_PATH];
-    GetModuleFileNameA(nullptr, buffer, MAX_PATH);
+    wchar_t buffer[MAX_PATH];
+    GetModuleFileNameW(nullptr, buffer, MAX_PATH);
     return std::filesystem::path(buffer);
 
 #elif defined(__APPLE__)

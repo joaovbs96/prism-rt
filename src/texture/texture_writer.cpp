@@ -1,4 +1,5 @@
 #include "texture_writer.h"
+#include "core/utf8_path.h"
 
 #include <OpenImageIO/filesystem.h>
 #include <tbb/blocked_range.h>
@@ -29,7 +30,7 @@ namespace {
 class SafeOutputFile final : public OIIO::Filesystem::IOProxy {
 public:
     explicit SafeOutputFile(std::filesystem::path const &path)
-        : IOProxy(path.string(), Write)
+        : IOProxy(Utf8(path), Write)
     {
         // Tests inject a write failure after this many bytes.
         if (const char *limit = std::getenv("PRISM_TEST_TEXTURE_WRITE_FAIL_AFTER"); limit && *limit)
@@ -319,7 +320,7 @@ bool WriteMipmappedExr(std::filesystem::path const &path, OIIO::ImageSpec const 
             if (why) *why = file.failure();
             return false;
         };
-        return WriteChain(path.string(), file, failed, finish, spec, levels, error);
+        return WriteChain(Utf8(path), file, failed, finish, spec, levels, error);
     } catch (std::exception const &failure) {
         if (error) *error = failure.what();
         return false;
@@ -339,9 +340,9 @@ bool WriteImageSafely(std::filesystem::path const &path, OIIO::ImageSpec const &
                       OIIO::TypeDesc format, std::string *error)
 {
     try {
-        auto out = OIIO::ImageOutput::create(path.string());
+        auto out = OIIO::ImageOutput::create(Utf8(path));
         if (!out) {
-            if (error) *error = "no image writer for " + path.string() + ": " + OIIO::geterror();
+            if (error) *error = "no image writer for " + Utf8(path) + ": " + OIIO::geterror();
             return false;
         }
         SafeOutputFile file(path);
@@ -350,10 +351,10 @@ bool WriteImageSafely(std::filesystem::path const &path, OIIO::ImageSpec const &
             return false;
         }
         if (!out->set_ioproxy(&file)) {
-            if (error) *error = "image writer for " + path.string() + " cannot write through a stream";
+            if (error) *error = "image writer for " + Utf8(path) + " cannot write through a stream";
             return false;
         }
-        bool ok = out->open(path.string(), spec);
+        bool ok = out->open(Utf8(path), spec);
         const OIIO::stride_t xstride = static_cast<OIIO::stride_t>(spec.nchannels * format.size());
         const OIIO::stride_t ystride = xstride * spec.width;
         if (ok) {

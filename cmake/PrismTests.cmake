@@ -1847,3 +1847,8 @@ add_test(NAME prism_exit_status_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/core/exit_status.py"
         $<TARGET_FILE:prism_exit_status_test>)
 set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
+# Paths and text as UTF-8, in a process with the code page of the system.
+add_executable(prism_utf8_path_test tests/unit/core/utf8_path.cpp)
+target_include_directories(prism_utf8_path_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+add_test(NAME prism_utf8_path_test COMMAND prism_utf8_path_test)
