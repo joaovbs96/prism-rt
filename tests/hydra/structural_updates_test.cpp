@@ -1,3 +1,4 @@
+#include <pxr/imaging/hd/categoriesSchema.h>
 #include <pxr/imaging/hd/geomSubsetSchema.h>
 #include <pxr/imaging/hd/material.h>
 #include <pxr/imaging/hd/materialBindingSchema.h>
@@ -11,7 +12,9 @@
 #include <pxr/imaging/hd/overlayContainerDataSource.h>
 #include <pxr/imaging/hd/visibilitySchema.h>
 #include <pxr/imaging/hd/sphereSchema.h>
+#include <algorithm>
 #include <iostream>
+#include <limits>
 #include <map>
 
 namespace {
@@ -49,11 +52,8 @@ HdContainerDataSourceHandle EmptyInstancedMesh(SdfPath instancer=SdfPath("/Insta
     return HdOverlayContainerDataSource::New(HdRetainedContainerDataSource::New(
         HdInstancedBySchemaTokens->instancedBy,by),Plane());
 }
-HdContainerDataSourceHandle StructuralInstances(int count, SdfPath prototype=SdfPath("/Proto"), bool duplicates=false) {
-    VtIntArray indices; VtVec3fArray positions;
-    for (int i=0; i<count; ++i) {
-        indices.push_back(duplicates ? i/2 : i); positions.push_back(GfVec3f(i ? 10.f+i : 0.f,0,0));
-    }
+HdContainerDataSourceHandle InstancesAt(VtVec3fArray const &positions, VtIntArray const &indices,
+                                        SdfPath prototype=SdfPath("/Proto")) {
     HdDataSourceBaseHandle arrays[]={HdRetainedTypedSampledDataSource<VtIntArray>::New(indices)};
     auto topology=HdInstancerTopologySchema::Builder()
         .SetPrototypes(HdRetainedTypedSampledDataSource<VtArray<SdfPath>>::New({prototype}))
@@ -64,6 +64,13 @@ HdContainerDataSourceHandle StructuralInstances(int count, SdfPath prototype=Sdf
     return HdRetainedContainerDataSource::New(HdInstancerTopologySchemaTokens->instancerTopology,topology,
         HdPrimvarsSchemaTokens->primvars,HdRetainedContainerDataSource::New(
             HdInstancerTokens->instanceTranslations,translations));
+}
+HdContainerDataSourceHandle StructuralInstances(int count, SdfPath prototype=SdfPath("/Proto"), bool duplicates=false) {
+    VtIntArray indices; VtVec3fArray positions;
+    for (int i=0; i<count; ++i) {
+        indices.push_back(duplicates ? i/2 : i); positions.push_back(GfVec3f(i ? 10.f+i : 0.f,0,0));
+    }
+    return InstancesAt(positions,indices,prototype);
 }
 HdContainerDataSourceHandle SphereData() {
     return HdRetainedContainerDataSource::New(HdSphereSchemaTokens->sphere,
@@ -115,10 +122,96 @@ HdContainerDataSourceHandle LargeMesh() {
         HdMeshSchemaTokens->mesh,HdMeshSchema::Builder().SetTopology(topology).Build(),
         HdPrimvarsSchemaTokens->primvars,HdRetainedContainerDataSource::New(TfToken("points"),pv)),Plane());
 }
+// Up to four instances side by side, all in view.
+HdContainerDataSourceHandle Row(int count,float y=0) {
+    VtIntArray indices; VtVec3fArray positions;
+    for (int i=0;i<count;++i) { indices.push_back(i); positions.push_back(GfVec3f(-.75f+.5f*i,y,0)); }
+    return InstancesAt(positions,indices);
+}
+HdContainerDataSourceHandle Placed(GfVec3d position,double size,HdContainerDataSourceHandle prim) {
+    GfMatrix4d matrix(1); matrix.SetScale(size); matrix.SetTranslateOnly(position);
+    return HdOverlayContainerDataSource::New(HdRetainedContainerDataSource::New(HdXformSchemaTokens->xform,
+        HdXformSchema::Builder().SetMatrix(HdRetainedTypedSampledDataSource<GfMatrix4d>::New(matrix)).Build()),prim);
+}
+HdContainerDataSourceHandle Linked(HdContainerDataSourceHandle prim) {
+    const TfToken category("linked");
+    return HdOverlayContainerDataSource::New(HdRetainedContainerDataSource::New(HdCategoriesSchemaTokens->categories,
+        HdCategoriesSchema::BuildRetained(1,&category,0,nullptr)),prim);
+}
+// A light that lights, and casts shadows of, the linked prims only.
+HdContainerDataSourceHandle LinkedLight() {
+    auto category=HdRetainedTypedSampledDataSource<TfToken>::New(TfToken("linked"));
+    auto light=HdRetainedContainerDataSource::New(HdLightTokens->intensity,
+        HdRetainedTypedSampledDataSource<float>::New(20),HdTokens->lightLink,category,HdTokens->shadowLink,category);
+    return Placed({3,0,4},1,HdRetainedContainerDataSource::New(HdLightSchemaTokens->light,light));
+}
+// A scene edited through notices. Check compares its image with a new bridge's image of the same prims.
+struct EditedScene {
+    Fixture fixture;
+    std::map<SdfPath,HdRetainedSceneIndex::AddedPrimEntry> prims;
+    void Set(SdfPath path,TfToken type,HdContainerDataSourceHandle data) {
+        prims[path]={path,type,data}; fixture.scene->AddPrims({prims[path]});
+    }
+    void Add(SdfPath path,HdContainerDataSourceHandle mesh) {
+        Set(path,HdPrimTypeTokens->mesh,mesh);
+        Notice(fixture,StructuralChange::Operation::Add,path,{},HdPrimTypeTokens->mesh);
+    }
+    void Remove(SdfPath path) {
+        prims.erase(path); fixture.scene->RemovePrims({path});
+        Notice(fixture,StructuralChange::Operation::Remove,path,HdPrimTypeTokens->mesh);
+    }
+    void Place(SdfPath path,HdContainerDataSourceHandle data) {
+        Set(path,prims.at(path).primType,data);
+        fixture.bridge->MarkSceneDirty(SceneDirtyKind::Placement,path);
+    }
+    void Check(const char *reason) {
+        fixture.Render(); Fixture fresh;
+        for (auto const &[path,prim] : prims) fresh.scene->AddPrims({prim});
+        fresh.Render();
+        Require(Read<float>(fixture.color)==Read<float>(fresh.color),reason);
+    }
+    // The darkest pixel of a prim: above 0 only when it is lit, whatever its border pixels average.
+    float Darkest(SdfPath path) {
+        const int id=Ids(fixture).at(path); float darkest=std::numeric_limits<float>::max();
+        const auto ids=Read<int>(fixture.prim); const auto color=Read<float>(fixture.color);
+        for (size_t i=0;i<ids.size();++i) if (ids[i]==id) darkest=std::min(darkest,color[4*i]);
+        return darkest;
+    }
+};
+// Every placement that an edit attaches takes its prim's light and shadow links. The edits alternate
+// between two snapshots: made twice, each edit changes both.
+void CheckLinkedEdits() {
+    const SdfPath mesh("/Mesh"),added("/Added"),plain("/Plain"),instancer("/Instancer");
+    auto light=[](EditedScene &scene) {
+        scene.Set(SdfPath("/Light"),HdPrimTypeTokens->sphereLight,LinkedLight());
+        scene.Set(SdfPath("/Floor"),HdPrimTypeTokens->mesh,Linked(Placed({0,0,-.5},4,Plane())));
+    };
+    {
+        EditedScene scene; light(scene);
+        scene.Set(mesh,HdPrimTypeTokens->mesh,Linked(Placed({-.5,0,0},.4,Plane()))); scene.fixture.Render();
+        Require(scene.Darkest(mesh)>0,"The linked light does not reach its mesh");
+        for (int i=0;i<2;++i) {
+            scene.Add(added,Linked(Placed({.5,0,0},.4,Plane()))); scene.Check("An added mesh lost its light and shadow links");
+            scene.Remove(added); scene.Check("Removing a linked mesh changed the other links");
+        }
+        scene.Remove(mesh); scene.Add(plain,Placed({-.5,0,0},.4,Plane()));
+        scene.Check("An unlinked mesh kept the links of the mesh it replaced");
+        Require(scene.Darkest(plain)==0,"The linked light reaches an unlinked mesh");
+    }
+    {
+        EditedScene scene; light(scene);
+        scene.Set(SdfPath("/Proto"),HdPrimTypeTokens->mesh,Linked(Placed({0,0,0},.3,EmptyInstancedMesh(instancer))));
+        scene.Set(instancer,HdPrimTypeTokens->instancer,Row(3)); scene.fixture.Render();
+        for (int count : {1,1,3,3,4,4}) {
+            scene.Place(instancer,Row(count)); scene.Check("Added instances lost their light and shadow links");
+        }
+    }
+}
 }
 
 int RunStructuralUpdateTests() {
     try {
+        CheckLinkedEdits();
         for (int count : {16,128,1024,16384}) {
             Fixture fixture;
             auto addGroup=[&](Fixture &target,SdfPath const &root) {

@@ -1184,6 +1184,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     retained, SdfPath::AbsoluteRootPath(), bank.get());
                                 _ApplyDefaultDome(retained, bank.get());
                                 _ApplyLinkMasks(retained, bank.get());
+                            } else if (leafStructure || restoredPrototypes || placementTopologyChanged) {
+                                // Placements this job attached have no link masks yet; an edit that
+                                // only moves placements keeps the bank's.
+                                _ApplyLinkMasks(retained, bank.get());
                             }
                             _ApplyInstancePrimvars(retained, bank.get());
                             result.residencyUnchanged =
