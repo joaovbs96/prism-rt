@@ -5,9 +5,9 @@
     upAxis = "Y"
 )
 
-# A floor with a leaning mapped normal, lit by two lights through a canopy whose
-# cutout opacity (a primvar) is 0: the image is that of the scene without the
-# canopy (cutout_two_lights_open.usda).
+# A floor with a leaning mapped normal and a primvar's colour, lit by two
+# lights through a canopy whose cutout opacity (a primvar) is 0: the image is
+# that of the scene without the canopy (cutout_two_lights_open.usda).
 def Xform "World"
 {
     def Mesh "Floor" (
@@ -17,6 +17,9 @@ def Xform "World"
         int[] faceVertexCounts = [4]
         int[] faceVertexIndices = [0, 1, 2, 3]
         point3f[] points = [(-3, 0, 3), (3, 0, 3), (3, 0, -3), (-3, 0, -3)]
+        color3f[] primvars:tint = [(0.8, 0.2, 0.1), (0.1, 0.7, 0.2), (0.2, 0.3, 0.9), (0.8, 0.8, 0.1)] (
+            interpolation = "vertex"
+        )
         uniform token subdivisionScheme = "none"
         rel material:binding = </World/Looks/Floor>
     }
@@ -68,10 +71,17 @@ def Xform "World"
         {
             token outputs:mtlx:surface.connect = </World/Looks/Floor/Surface.outputs:out>
 
+            def Shader "Tint"
+            {
+                uniform token info:id = "ND_geompropvalue_color3"
+                string inputs:geomprop = "tint"
+                color3f outputs:out
+            }
+
             def Shader "Surface"
             {
                 uniform token info:id = "ND_open_pbr_surface_surfaceshader"
-                color3f inputs:base_color = (0.6, 0.35, 0.2)
+                color3f inputs:base_color.connect = </World/Looks/Floor/Tint.outputs:out>
                 vector3f inputs:geometry_normal = (0, 0.8191520, -0.5735764)
                 float inputs:specular_roughness = 0.4
                 token outputs:out

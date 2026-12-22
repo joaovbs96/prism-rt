@@ -109,6 +109,19 @@ std::string Bsdf(std::string const& category, std::string const& inputs)
 double gTilt = 0.0;
 bool gEvaluateFirst = false; // evaluate towards the shading normal before each sample
 
+// A triangle with the constant primvar `tint`, which the diffuse case reads.
+Mesh const& TintedTriangle()
+{
+    static Mesh mesh;
+    if (mesh.primvars.empty()) {
+        mesh.indices = {0, 1, 2};
+        mesh.primvars.push_back({"tint", 3, 0});
+        mesh.primvarStride = 3;
+        for (int k = 0; k < 3; ++k) mesh.primvarValues.insert(mesh.primvarValues.end(), {0.8f, 0.5f, 0.2f});
+    }
+    return mesh;
+}
+
 // A hit on the plane z = 0 (normal +z) along d.
 RayHit Hit(Float3 d)
 {
@@ -126,6 +139,7 @@ RayHit Hit(Float3 d)
     hit.n_s = hit.n;
     hit.tangent = Float3(1.0f, 0.0f, 0.0f);
     hit.u = hit.v = 0.5f;
+    hit.primvarMesh = &TintedTriangle();
     return hit;
 }
 
@@ -398,7 +412,8 @@ bool KeepsHit(MDLMaterial& material, double degrees)
 {
     const double theta = degrees * kPi / 180.0;
     const RayHit hit = Hit(Float3(float(std::sin(theta)), 0.0f, float(-std::cos(theta))).normalize());
-    const RayHit other = Hit(Float3(0.0f, 0.0f, -1.0f));
+    RayHit other = Hit(Float3(0.0f, 0.0f, -1.0f));
+    other.primvarMesh = nullptr;
     const Float3 w = Float3(-0.3f, 0.2f, 0.9f).normalize();
     Material::PreparedShadingContext context, otherContext;
     require(material.prepare(hit, context), "prepare failed");
@@ -491,7 +506,10 @@ int main(int argc, char** argv)
         };
         const std::string metal = Input("base_color", "color3", "0.95, 0.55, 0.3") + Input("metalness", "float", "1");
         const Case cases[] = {
-            {"diffuse", Bsdf("oren_nayar_diffuse_bsdf", Input("color", "color3", "0.8, 0.5, 0.2"))},
+            {"diffuse", "  <geompropvalue name=\"Tint\" type=\"color3\">\n" + Input("geomprop", "string", "tint") +
+                            "  </geompropvalue>\n" +
+                            Bsdf("oren_nayar_diffuse_bsdf",
+                                 "    <input name=\"color\" type=\"color3\" nodename=\"Tint\" />\n")},
             {"conductor_ggx",
              Bsdf("conductor_bsdf", Input("ior", "color3", "0.18, 0.42, 1.37") +
                                         Input("extinction", "color3", "3.42, 2.35, 1.77") +

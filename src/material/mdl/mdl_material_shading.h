@@ -7,8 +7,8 @@
 #include "material/mdl/mdl_material.h"
 
 // The hit shaded next on this thread, as BSDF calls read it besides the state,
-// into the thread's shading (`shading`): the ray's origin and the outgoing
-// direction k1 (scene data prism::kOutgoingDirectionName).
+// into the thread's shading (`shading`): the ray's origin, the outgoing
+// direction k1 (scene data prism::kOutgoingDirectionName) and the primvars.
 inline void SetHit(mdl::NativeTextureRuntime::ThreadShading& shading, const RayHit& hit, const Float3& k1)
 {
     shading.viewOrigin[0] = hit.o.x();
@@ -19,6 +19,27 @@ inline void SetHit(mdl::NativeTextureRuntime::ThreadShading& shading, const RayH
     out[0] = finite ? k1.x() : 0.0f;
     out[1] = finite ? k1.y() : 0.0f;
     out[2] = finite ? k1.z() : 0.0f;
+    const bool filtered = hit.texture_footprint.filtering ==
+        prism::TextureFiltering::Filtered;
+    auto& primvars = shading.primvarContext;
+    primvars.mesh = hit.primvarMesh;
+    primvars.primitive = unsigned(hit.primid);
+    primvars.u = hit.bary_u;
+    primvars.v = hit.bary_v;
+    primvars.lookup = [](const void* mesh, const char* name, unsigned primitive, float u, float v, float* out,
+                         int count) {
+        return static_cast<Mesh const*>(mesh)->interpolatePrimvar(name, primitive, u, v, out, count);
+    };
+    for (int i = 0; i < 4; ++i) primvars.derivatives[i] = filtered ? hit.bary_derivatives[i] : 0.0f;
+    primvars.lookupDerivatives = [](const void* mesh, const char* name, unsigned primitive, float u, float v,
+                                    float const derivatives[4], float* out, float* dx, float* dy, int count) {
+        return static_cast<Mesh const*>(mesh)->interpolatePrimvar(name, primitive, u, v, out, count,
+                                                                  derivatives, dx, dy);
+    };
+    primvars.instance = hit.instancePrimvars;
+    primvars.instanceLookup = [](const void* instance, const char* name, float* out, int count) {
+        return static_cast<InstancePrimvars const*>(instance)->lookup(name, out, count);
+    };
 }
 inline void SetHit(const RayHit& hit, const Float3& k1)
 {
@@ -629,25 +650,6 @@ inline void MDLMaterial::BuildShadingState(const RayHit& hit, ShadingStateData& 
     SetHit(shading, hit, -hit.d.normalize());
     const bool filtered = hit.texture_footprint.filtering ==
         prism::TextureFiltering::Filtered;
-    auto& primvars = shading.primvarContext;
-    primvars.mesh = hit.primvarMesh;
-    primvars.primitive = unsigned(hit.primid);
-    primvars.u = hit.bary_u;
-    primvars.v = hit.bary_v;
-    primvars.lookup = [](const void* mesh, const char* name, unsigned primitive, float u, float v, float* out,
-                         int count) {
-        return static_cast<Mesh const*>(mesh)->interpolatePrimvar(name, primitive, u, v, out, count);
-    };
-    for (int i = 0; i < 4; ++i) primvars.derivatives[i] = filtered ? hit.bary_derivatives[i] : 0.0f;
-    primvars.lookupDerivatives = [](const void* mesh, const char* name, unsigned primitive, float u, float v,
-                                    float const derivatives[4], float* out, float* dx, float* dy, int count) {
-        return static_cast<Mesh const*>(mesh)->interpolatePrimvar(name, primitive, u, v, out, count,
-                                                                  derivatives, dx, dy);
-    };
-    primvars.instance = hit.instancePrimvars;
-    primvars.instanceLookup = [](const void* instance, const char* name, float* out, int count) {
-        return static_cast<InstancePrimvars const*>(instance)->lookup(name, out, count);
-    };
 
     // UV
     ss.tex_coord[0].val = mi::Float32_3(hit.u, hit.v, 0.0f);
@@ -719,7 +721,7 @@ inline void MDLMaterial::BuildShadingState(const RayHit& hit, ShadingStateData& 
             if (primvar.texcoordSet < 1 || primvar.texcoordSet >= textureSpaces) continue;
             float uv[2], dx[2], dy[2];
             if (!mesh.interpolatePrimvar(primvar.name.c_str(), unsigned(hit.primid), hit.bary_u, hit.bary_v, uv, 2,
-                                         primvars.derivatives, dx, dy))
+                                         shading.primvarContext.derivatives, dx, dy))
                 continue;
             auto& coordinate = ss.tex_coord[primvar.texcoordSet];
             coordinate.val = mi::Float32_3(uv[0], uv[1], 0.0f);

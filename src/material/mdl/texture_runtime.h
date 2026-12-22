@@ -111,8 +111,8 @@ public:
     // prism::kOutgoingDirectionName, the layer-split repair's); 0: none.
     static unsigned OutgoingDirectionId(const mi::neuraylib::ITarget_code* code);
     // The point being shaded on this thread (MDLMaterial sets it with the
-    // shading state): the ray's origin (scene data CAMERA_POSITION) and the
-    // surface point, for named primvar lookups.
+    // shading state and before each BSDF call): the ray's origin (scene data
+    // CAMERA_POSITION) and the surface point, for named primvar lookups.
     struct ThreadShading {
         float viewOrigin[3] = {0.0f, 0.0f, 0.0f};
         PrimvarContext primvarContext{};
