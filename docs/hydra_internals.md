@@ -145,7 +145,7 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | Key | Meaning |
 | --- | --- |
 | `percentDone` | Progress; 100 only when converged |
-| `passScratchBytes` | Bytes of render storage held between runs for `prism:hydra:keepPassScratch`; 0 when the setting is off or nothing is held. See [Memory held between renders](#memory-held-between-renders) |
+| `passScratchBytes` | Bytes of render storage held between runs for `prism:hydra:keepPassScratch`; 0 when nothing is held. Turning the setting off frees the storage at the start of the next render. See [Memory held between renders](#memory-held-between-renders) |
 | `colorPassScratchBytes` | Bytes of the colour pass storage of the latest run (colours, coverage and light AOVs, without the random states), whether it is kept or not. A diagnostic: hosts read `passScratchBytes` |
 | `activePixelFraction` | Share of pixels that are still sampled |
 | `elapsedSeconds` | Render time since the last restart |
@@ -176,7 +176,7 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 
 ### Memory held between renders
 
-With `prism:hydra:keepPassScratch` on, which is the default in interactive hosts, a renderer keeps the storage of its passes between camera moves and edits, so a new render starts sooner. `passScratchBytes` is what it holds, in bytes, and is 0 when the setting is off or nothing is held.
+With `prism:hydra:keepPassScratch` on, which is the default in interactive hosts, a renderer keeps the storage of its passes between camera moves and edits, so a new render starts sooner. `passScratchBytes` is what it holds, in bytes, and is 0 when nothing is held. Turning the setting off frees the storage at the start of the next render, so on a finished view the statistic keeps its value until then.
 
 The storage is per pixel of the render, one copy per renderer:
 
