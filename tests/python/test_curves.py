@@ -134,6 +134,26 @@ def test_curves_in_dictionaries(renderer):
         prism.Scene.from_dict(renderer, {"curves": {"bad": {"points": [[0, 0, 0], [1, 0, 0]], "counts": [3]}}})
 
 
+def test_absent_curve_arrays(renderer):
+    # None is an absent array, as for meshes: points in order, the default width.
+    scene = prism.Scene.from_dict(renderer, {
+        "options": {"default_dome": False, "default_curve_width": 0.4},
+        "curves": {"line": {"points": [[-1, 0, 0], [1, 0, 0]], "counts": [2], "indices": None, "type": "linear",
+                            "normals": None, "widths": None, "widths_interpolation": "constant"}},
+        "instances": {"tube": {"prototype": "line"}}})
+
+    def default_width():
+        scene.commit()
+        return any("without widths" in d.message for d in scene.diagnostics())
+
+    assert default_width()
+    assert not {"curve_indices", "normals", "widths"} & set(scene.to_dict()["curves"]["line"])
+    scene.update_curves("line", widths=[0.1])
+    assert not default_width()
+    scene.update_curves("line", widths=None)
+    assert default_width()
+
+
 def test_loaded_curves_match_added_curves(renderer, output_dir):
     usd = pytest.importorskip("prismrt.usd")
     path = Path(output_dir) / "curves_sdk_parity.usda"
