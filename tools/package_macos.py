@@ -77,7 +77,7 @@ DISTRIBUTIONS = ("PySide6", "PySide6_Essentials", "shiboken6", "PyOpenGL", "nump
 # and the rest), the other modules, translations and build metadata stay out.
 QT_MODULES = ("QtCore", "QtGui", "QtWidgets", "QtOpenGL", "QtOpenGLWidgets")
 QT_PLUGINS = ("platforms", "styles", "iconengines", "imageformats")
-SKIP_FILES = re.compile(r"(\.a|\.pyc|\.pdb|\.cmake)$")
+SKIP_FILES = re.compile(r"(\.a|\.o|\.pyc|\.pdb|\.cmake)$")
 # In data trees a directory name says nothing: MaterialX's libraries keep shader
 # sources in stdlib/genosl/include.
 SKIP_DIRS = {"__pycache__", "cmake", "pkgconfig"}
