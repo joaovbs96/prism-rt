@@ -76,7 +76,7 @@ class SceneParameters:
 
     def __getitem__(self, key: str):
         entry, field = self._split(key)
-        if field in entry.arrays:
+        if entry.arrays.get(field) is not None:
             return np.array(entry.arrays[field], copy=True)
         value = getattr(entry.desc, field)
         if field in ("transform", "camera_to_world") and len(value) == 1:
@@ -263,10 +263,6 @@ class Scene:
 
     @staticmethod
     def _curves_desc(d, fields, arrays):
-        def keep(key, value):
-            if value is not None:
-                arrays[key] = value
-
         for key, value in fields.items():
             if key == "points":
                 if not _is_samples(value):
@@ -274,13 +270,13 @@ class Scene:
                 d.points = _samples(value, lambda a: buffer(a, np.float32, components=3, name="points",
                                                             accept=(np.float32, np.float64)))
             elif key in ("counts", "curve_vertex_counts"):
-                keep("curve_vertex_counts", value)
+                arrays["curve_vertex_counts"] = value
                 d.curve_vertex_counts = _buffer_or_empty(value, np.int32, 1, "counts")
             elif key in ("indices", "curve_indices"):
-                keep("curve_indices", value)
+                arrays["curve_indices"] = value
                 d.curve_indices = _buffer_or_empty(value, np.int32, 1, "indices")
             elif key in ("widths", "normals"):
-                keep(key, value)
+                arrays[key] = value
                 setattr(d, key, _buffer_or_empty(value, np.float32, 1 if key == "widths" else 3, key))
             elif key == "primvars":
                 d.primvars = [p if isinstance(p, _prism.Primvar) else _primvar(*p) for p in (value or [])]

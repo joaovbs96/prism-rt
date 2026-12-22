@@ -152,6 +152,7 @@ def test_absent_curve_arrays(renderer):
     assert not default_width()
     scene.update_curves("line", widths=None)
     assert default_width()
+    assert "widths" not in scene.to_dict()["curves"]["line"]
 
 
 def test_loaded_curves_match_added_curves(renderer, output_dir):

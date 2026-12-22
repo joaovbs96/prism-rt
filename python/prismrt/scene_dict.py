@@ -207,7 +207,7 @@ def to_dict(scene: Scene) -> dict:
         default = _default(type(entry.desc))
         spec: dict[str, Any] = {}
         for field in type(entry.desc)._fields:
-            if field in entry.arrays:
+            if entry.arrays.get(field) is not None:
                 spec[field] = entry.arrays[field]
                 continue
             value = getattr(entry.desc, field)
