@@ -738,6 +738,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/structural_updates_test.cpp
         tests/hydra/hash_order_test.cpp
         tests/hydra/shared_tangents_edit_test.cpp
+        tests/hydra/subset_displacement_edit_test.cpp
         tests/hydra/shared_tangents_eviction_test.cpp
         tests/hydra/gpu_buffer_limit_test.cpp
         tests/hydra/stale_buffers_test.cpp
@@ -851,6 +852,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     add_test(NAME prism_hydra_shared_tangents_edits
         COMMAND prism_hydra_scene_bridge_test shared-tangents-edits)
     set_tests_properties(prism_hydra_shared_tangents_edits PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+    # Displacement by a geometry subset's material: an edited subset or mesh converts as a fresh load
+    # of the edited scene does, on the CPU.
+    add_test(NAME prism_hydra_subset_displacement_edits
+        COMMAND prism_hydra_scene_bridge_test subset-displacement-edits)
+    set_tests_properties(prism_hydra_subset_displacement_edits PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
     # prism:geometry:sharedTangents auto: a mesh evicted by the hidden-geometry budget comes back
     # converted as a fresh load of the scene converts it, on the CPU.

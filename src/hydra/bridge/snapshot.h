@@ -144,8 +144,8 @@ struct PrototypePool {
         std::weak_ptr<PrototypeStorage> storage;
         MeshConversionInfo info;
         uint64_t lastBuild = 0;
-        // The material that displaced the geometry (null: none).
-        Material const *displacer = nullptr;
+        // The materials that displaced the geometry.
+        prism::mesh::Displacers displacers;
         // prism:geometry:sharedTangents auto: every bound material was free of the tangent frame.
         bool tangentIndependent = false;
     };
@@ -500,7 +500,15 @@ std::shared_ptr<Material> _ResolveMaterial(
     MaterialService *materials, Snapshot *snapshot, bool backFaces = false);
 // Whether a mesh prim's data source says doubleSided.
 bool _ShadesBackFaces(HdContainerDataSourceHandle const &mesh);
-Material const *_DisplacingMaterial(HdSceneIndexBaseRefPtr const &sceneIndex,
+// The face sets of a mesh that bind a material (geomSubset children), in their
+// order: a later one wins the faces both have.
+struct MaterialFaceSet {
+    SdfPath material;
+    VtIntArray faces;
+};
+std::vector<MaterialFaceSet> _MaterialFaceSets(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &mesh,
+                                               TfTokenVector const &purposes);
+prism::mesh::Displacers _Displacers(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
                                     HdContainerDataSourceHandle const &ds,
                                     MaterialService *materials, Snapshot *snapshot);
 unsigned int _AttachPrototype(Snapshot *snapshot, SdfPath const &path,
@@ -539,7 +547,7 @@ std::optional<MeshSource> _MeshSource(HdContainerDataSourceHandle const &dataSou
                                       float pointsTime = 0.0f);
 MeshConversion _ConvertMesh(HdContainerDataSourceHandle const &dataSource,
                             _SubdivisionSettings const &subdivision,
-                            Material const *displacer = nullptr, int levelCap = -1,
+                            prism::mesh::Displacers const &displacers = {}, int levelCap = -1,
                             float pointsTime = 0.0f, bool tangentIndependent = false);
 bool _PlacementEligible(HdSceneIndexBaseRefPtr const &index,
     SdfPath const &path, HdContainerDataSourceHandle const &data,

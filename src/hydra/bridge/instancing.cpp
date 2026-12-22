@@ -393,7 +393,7 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
         if (!value || !value->GetContributingSampleTimesForInterval(float(shutter.open), float(shutter.close),
                                                                    &sampleTimes) || sampleTimes.size() < 2)
             return nullptr;
-        Material const *displacer = nullptr;
+        prism::mesh::Displacers displacers;
         bool tangentFree = false;
         int level = -1;
         std::shared_ptr<const prism::mesh::Reevaluation> reevaluation;
@@ -404,7 +404,7 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
             std::lock_guard lock(snapshot->prototypePool->mutex);
             auto entry = snapshot->prototypePool->conversions.find(dataSource.get());
             if (entry != snapshot->prototypePool->conversions.end()) {
-                displacer = entry->second.displacer;
+                displacers = entry->second.displacers;
                 tangentFree = entry->second.tangentIndependent;
                 level = entry->second.info.subdivisionLevel;
                 reevaluation = entry->second.info.reevaluation;
@@ -414,7 +414,7 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
         deformer->geometry = geometry;
         for (HdSampledDataSource::Time t : sampleTimes) deformer->times.push_back(double(t));
         auto const *converted = dynamic_cast<Mesh const *>(geometry);
-        deformer->evaluate = [dataSource, subdivision = snapshot->subdivision, displacer, level, tangentFree, reevaluation,
+        deformer->evaluate = [dataSource, subdivision = snapshot->subdivision, displacers, level, tangentFree, reevaluation,
                               converted](double time, prism::motion::GeometryAt &out) {
             // A refined surface: its kept refinement at the step's points
             // (OpenSubdiv stencils), not a new refinement.
@@ -431,7 +431,7 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
                 return prism::mesh::Reevaluate(*reevaluation, *converted, points, out.vertices, out.normals,
                                                out.tangents);
             }
-            MeshConversion conversion = _ConvertMesh(dataSource, subdivision, displacer, level, float(time), tangentFree);
+            MeshConversion conversion = _ConvertMesh(dataSource, subdivision, displacers, level, float(time), tangentFree);
             if (!conversion.mesh) return false;
             conversion.mesh->ensureTangents();
             out.vertices = std::move(conversion.mesh->vertices);

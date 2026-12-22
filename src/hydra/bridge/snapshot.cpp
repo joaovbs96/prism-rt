@@ -3,6 +3,7 @@
 #include "hydra/bridge/snapshot.h"
 #include "usd/gf_convert.h"
 
+#include "pxr/imaging/hd/geomSubsetSchema.h"
 #include "pxr/imaging/hd/meshSchema.h"
 #include "pxr/imaging/hd/primvarSchema.h"
 
@@ -227,16 +228,48 @@ std::shared_ptr<Material> _ResolveMaterial(
     return resolved;
 }
 
-// The material bound to a mesh when it displaces it (the geometry then
-// depends on it). Serial: resolution fills the snapshot's material table.
-Material const *_DisplacingMaterial(HdSceneIndexBaseRefPtr const &sceneIndex,
+std::vector<MaterialFaceSet> _MaterialFaceSets(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &mesh,
+                                               TfTokenVector const &purposes)
+{
+    std::vector<MaterialFaceSet> result;
+    for (SdfPath const &childPath : sceneIndex->GetChildPrimPaths(mesh)) {
+        HdSceneIndexPrim const child = sceneIndex->GetPrim(childPath);
+        HdGeomSubsetSchema const subset = HdGeomSubsetSchema::GetFromParent(child.dataSource);
+        if (!subset) continue;
+        if (auto type = subset.GetType())
+            if (type->GetTypedValue(0.0f) != HdGeomSubsetSchemaTokens->typeFaceSet) continue;
+        MaterialFaceSet set{_MaterialPath(child.dataSource, purposes), {}};
+        if (!set.material.IsEmpty() && _ReadArray(subset.GetIndices(), &set.faces)) result.push_back(std::move(set));
+    }
+    return result;
+}
+
+// The materials that displace a mesh (the geometry then depends on them): the
+// one bound to it and, on their faces, its subsets'. Serial: resolution fills
+// the snapshot's material table.
+prism::mesh::Displacers _Displacers(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
                                     HdContainerDataSourceHandle const &ds,
                                     MaterialService *materials, Snapshot *snapshot)
 {
-    const SdfPath materialPath = _MaterialPath(ds, snapshot->bindingPurposes);
-    if (materialPath.IsEmpty()) return nullptr;
-    std::shared_ptr<Material> material = _ResolveMaterial(sceneIndex, materialPath, materials, snapshot);
-    return material && material->hasDisplacement() ? material.get() : nullptr;
+    std::shared_ptr<Material> const own =
+        _ResolveMaterial(sceneIndex, _MaterialPath(ds, snapshot->bindingPurposes), materials, snapshot);
+    const bool ownDisplaces = own && own->hasDisplacement();
+    std::vector<Material const *> faceMaterials;  // per face, once a subset matters
+    for (auto const &[materialPath, faces] : _MaterialFaceSets(sceneIndex, path, snapshot->bindingPurposes)) {
+        if (!ownDisplaces && faceMaterials.empty() &&
+            !MaterialService::MayDisplace(sceneIndex->GetPrim(materialPath).dataSource)) continue;
+        std::shared_ptr<Material> const material = _ResolveMaterial(sceneIndex, materialPath, materials, snapshot);
+        if (!material) continue;
+        if (faceMaterials.empty()) {
+            VtIntArray counts;
+            if (auto topology = HdMeshSchema::GetFromParent(ds).GetTopology())
+                _ReadArray(topology.GetFaceVertexCounts(), &counts);
+            faceMaterials.assign(counts.size(), own.get());
+        }
+        for (int const face : std::as_const(faces))
+            if (face >= 0 && static_cast<size_t>(face) < faceMaterials.size()) faceMaterials[face] = material.get();
+    }
+    return faceMaterials.empty() ? prism::mesh::Displacers(own.get()) : prism::mesh::Displacers(faceMaterials);
 }
 
 Float3 _ToFloat3(GfVec3f const &v) { return {v[0], v[1], v[2]}; }
