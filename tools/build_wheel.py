@@ -142,7 +142,7 @@ SPLIT_LICENSES = {
     "prismrt_denoiser": ("OpenImageDenoise", "vk_oidn", "oidn-weights"),
 }
 SPLIT_LICENSES_NOT_CORE = ("MDL-SDK", "OpenImageDenoise", "vk_oidn", "oidn-weights", "nanobind", "tinygltf",
-                           "nlohmann", "tinyobjloader", "OpenSubdiv")
+                           "nlohmann", "tinyobjloader")
 # Licences of code compiled into the prism library (src/core/rng.h, the OBJ
 # face loop): in whichever wheel holds that library on the platform
 # (add_prism_library_licenses; tools/ci/check_dists.py checks the wheels).

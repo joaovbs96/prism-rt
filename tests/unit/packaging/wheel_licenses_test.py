@@ -2,7 +2,8 @@
 """Tests tools/build_wheel.py's licences of the bundled dependencies on
 made-up prefixes: each prefix holds its licence files where its own install
 puts them (OWN_FOLDER, else its top level), or in share/licenses/<name>/ as
-prism-rt-deps installs them; both must be found.
+prism-rt-deps installs them; both must be found. A component that two of the
+split wheels hold must have its licence in both (SPLIT).
 
 usage: wheel_licenses_test.py
 """
@@ -30,6 +31,8 @@ FILES = [
     ("OpenVDB", "vdb", "openvdb", "THIRD-PARTY.md", "OpenVDB-THIRD-PARTY.md"),
 ]
 OWN_FOLDER = {"vdb": "share/doc/OpenVDB"}
+# Compiled into the prism library, and in the core wheel: OpenVDB's library, OpenUSD's OpenSubdiv.
+SPLIT = ("OpenVDB-LICENSE", "OpenVDB-THIRD-PARTY.md", "OpenSubdiv-LICENSE.txt")
 
 
 def check(layout: str) -> list[str]:
@@ -58,6 +61,10 @@ def main() -> int:
     # No scene plugins in the made-up prefixes.
     build_wheel.scene_plugins = lambda cache, extension: []
     problems = check("own install") + check("share/licenses")
+    for name in SPLIT:
+        wheels = build_wheel.split_destination(Path("licenses") / name)
+        if wheels != ["prismrt", "prismrt_core"]:
+            problems.append(f"{name} goes to {wheels}")
     for problem in problems:
         print(problem)
     if problems:
