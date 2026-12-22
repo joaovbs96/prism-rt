@@ -91,11 +91,11 @@ USD_PLUGINS = ("usdShaders", "sdrGlslfx", "hioOpenEXR")
 USD_UNUSED = {
     "usd_boost", "usd_ef", "usd_esf", "usd_esfUsd", "usd_exec", "usd_execGeom", "usd_execIr", "usd_execUsd",
     "usd_garch", "usd_glf", "usd_hdGp", "usd_hdSt", "usd_hdx", "usd_hgi", "usd_hgiGL", "usd_hgiInterop",
-    "usd_pegtl", "usd_usdAppUtils", "usd_usdBakeMtlx", "usd_usdExecImaging", "usd_usdHydra", "usd_usdImagingGL",
+    "usd_pegtl", "usd_usdAppUtils", "usd_usdBakeMtlx", "usd_usdExecImaging", "usd_usdImagingGL",
     "usd_usdIrImaging", "usd_usdProcImaging", "usd_usdSkelImaging", "usd_usdviewq", "usd_usdVolImaging", "usd_vdf",
 }
 USD_UNUSED_RESOURCES = {
-    "esf", "esfUsd", "exec", "execGeom", "execIr", "execUsd", "glf", "hdGp", "hdSt", "hdx", "hgiGL", "usdHydra",
+    "esf", "esfUsd", "exec", "execGeom", "execIr", "execUsd", "glf", "hdGp", "hdSt", "hdx", "hgiGL",
     "usdExecImaging", "usdImagingGL", "usdIrImaging", "usdProcImaging", "usdSkelImaging", "usdVolImaging",
 }
 # vk_oidn's prefilter networks, read at run time from vk_oidn/ beside prism.dll
