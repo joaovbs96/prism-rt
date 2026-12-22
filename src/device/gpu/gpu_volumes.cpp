@@ -45,25 +45,46 @@ VolumeLayout PlanVolumes(prism::volume::VolumeSet const& set)
         layout.words = grid.majorants + Aligned(placed.grid->majorant.size());
         layout.grids.push_back(std::move(grid));
     }
+    for (auto const& placed : set.volumes) {
+        const bool known = std::any_of(layout.tables.begin(), layout.tables.end(),
+                                       [&](auto const& t) { return t.table == placed.table; });
+        if (!placed.table || known) continue;
+        VolumeLayout::PlacedTable table{placed.table, layout.words, 0};
+        table.majorants = table.values + Aligned(placed.table->values.size());
+        layout.words = table.majorants + Aligned(placed.table->majorant.size());
+        layout.tables.push_back(std::move(table));
+    }
     return layout;
+}
+
+bool HasVolumeMaterials(prism::volume::VolumeSet const& set)
+{
+    return std::any_of(set.volumes.begin(), set.volumes.end(),
+                       [](auto const& placed) { return placed.table || placed.emission; });
 }
 
 bool SameVolumeGrids(VolumeLayout const& held, VolumeLayout const& wanted)
 {
     return held.recordCapacity == wanted.recordCapacity && held.words == wanted.words &&
         std::equal(held.grids.begin(), held.grids.end(), wanted.grids.begin(), wanted.grids.end(),
-                   [](auto const& a, auto const& b) { return a.grid == b.grid; });
+                   [](auto const& a, auto const& b) { return a.grid == b.grid; }) &&
+        std::equal(held.tables.begin(), held.tables.end(), wanted.tables.begin(), wanted.tables.end(),
+                   [](auto const& a, auto const& b) { return a.table == b.table; });
 }
 
 std::vector<uint32_t> VolumeHeader(prism::volume::VolumeSet const& set, VolumeLayout const& layout, int maxVolumeDepth)
 {
     std::vector<uint32_t> words(kVolumeHeaderWords + size_t(layout.recordCapacity) * kVolumeRecordWords, 0u);
-    words[kVolumeWordCount] = uint32_t(set.volumes.size());
+    const auto emissions = uint32_t(std::count_if(set.volumes.begin(), set.volumes.end(),
+                                                  [](auto const& placed) { return placed.emission; }));
+    words[kVolumeWordCount] = uint32_t(set.volumes.size()) - emissions;
+    words[kVolumeWordEmissionCount] = emissions;
     words[kVolumeWordMaxDepth] = uint32_t(std::max(0, maxVolumeDepth));
     words[kVolumeWordStepLimit] = StepLimit();
     words[kVolumeWordSubmissionLimit] = kSubmissionLimit;
-    uint32_t* out = words.data() + kVolumeHeaderWords;
+    uint32_t next[] = {0u, words[kVolumeWordCount]}; // records of volumes and of emission
     for (auto const& placed : set.volumes) {
+        uint32_t* out = words.data() + kVolumeHeaderWords + size_t(next[placed.emission]++) * kVolumeRecordWords;
         const VolumeRecord r = MakeVolumeRecord(placed);
         // The order gpu_volume_record (shaders/gpu/gpu_volumes.hlsl) reads.
         const float floats[] = {r.toIndex0.x, r.toIndex0.y, r.toIndex0.z, r.toIndex0.w, r.toIndex1.x, r.toIndex1.y,
@@ -82,7 +103,13 @@ std::vector<uint32_t> VolumeHeader(prism::volume::VolumeSet const& set, VolumeLa
                 out[kVolumeRecordGrid] = uint32_t(grid.words * 4);
                 out[kVolumeRecordMajorant] = uint32_t(grid.majorants);
             }
-        out += kVolumeRecordWords;
+        out[kVolumeRecordTableSize] = r.tableSize;
+        std::memcpy(out + kVolumeRecordTableScale, &r.tableScale, sizeof(float));
+        for (auto const& table : layout.tables)
+            if (table.table == placed.table) {
+                out[kVolumeRecordTable] = uint32_t(table.values);
+                out[kVolumeRecordMajorant] = uint32_t(table.majorants);
+            }
     }
     return words;
 }

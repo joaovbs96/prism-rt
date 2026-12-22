@@ -76,11 +76,17 @@ bool VulkanDevice::Impl::uploadVolumes(uint64_t others, std::string* error)
     }
     const std::vector<uint32_t> header = gpu::VolumeHeader(*data->volumes, layout, data->maxVolumeDepth);
     bool ok = copyToVolumes(0, header.data(), header.size(), error);
-    if (!kept)
+    auto copyFloats = [&](uint64_t offset, std::vector<float> const& values) {
+        return copyToVolumes(offset, reinterpret_cast<const uint32_t*>(values.data()), values.size(), error);
+    };
+    if (!kept) {
         for (auto const& placed : layout.grids)
             ok = ok && copyToVolumes(placed.words, placed.grid->words.data(), placed.grid->words.size(), error) &&
-                copyToVolumes(placed.majorants, reinterpret_cast<const uint32_t*>(placed.grid->majorant.data()),
-                              placed.grid->majorant.size(), error);
+                copyFloats(placed.majorants, placed.grid->majorant);
+        for (auto const& placed : layout.tables)
+            ok = ok && copyFloats(placed.values, placed.table->values) &&
+                copyFloats(placed.majorants, placed.table->majorant);
+    }
     if (!ok) {
         if (!hung.load()) releaseVolumes();
         return false;

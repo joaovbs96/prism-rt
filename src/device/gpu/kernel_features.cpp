@@ -1,6 +1,7 @@
 #include "kernel_features.h"
 
 #include "gpu_scene.h"
+#include "gpu_volumes.h"
 #include "integrator/sample_types.h"
 #include "scene/volume_grid.h"
 
@@ -53,7 +54,7 @@ constexpr FeatureName kKernelFeatures[] = {
 // (KernelFeatureDefines), so these checks cover it.
 namespace feature_bits {
 constexpr uint32_t kBits[] = {
-    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes,
+    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes, kFeatureVolumeMaterials,
 };
 constexpr bool Disjoint(uint32_t const* bits, size_t count, uint32_t mask)
 {
@@ -157,6 +158,7 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
     // The most texture coordinate sets a program reads: one for most scenes.
     features = WithKernelTextureSpaces(features, code.textureSpaces);
     if (data.volumes) features |= kFeatureVolumes;
+    if (data.volumes && HasVolumeMaterials(*data.volumes)) features |= kFeatureVolumeMaterials;
     return features;
 }
 
@@ -261,6 +263,7 @@ std::string KernelFeatureDefines(uint32_t features)
     for (auto const& feature : kKernelFeatures)
         if ((features & feature.bit) == 0u) defines += std::string("#define ") + feature.define + " 0\n";
     if ((features & kFeatureVolumes) != 0u) defines += "#define PRISM_FEATURE_VOLUMES 1\n";
+    if ((features & kFeatureVolumeMaterials) != 0u) defines += "#define PRISM_FEATURE_VOLUME_MATERIALS 1\n";
     if (const uint32_t spaces = KernelTextureSpaces(features); spaces < 4u)
         defines += "#define PRISM_FEATURE_TEXTURE_SPACES " + std::to_string(spaces) + "\n";
     return defines;

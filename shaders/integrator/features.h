@@ -96,6 +96,10 @@
 #ifndef PRISM_FEATURE_VOLUMES
 #define PRISM_FEATURE_VOLUMES 0
 #endif
+// Volume materials: coefficient tables and emission. Off unless the host defines it 1.
+#ifndef PRISM_FEATURE_VOLUME_MATERIALS
+#define PRISM_FEATURE_VOLUME_MATERIALS 0
+#endif
 // Each needs the one before it.
 #if !PRISM_FEATURE_MEDIA
 #undef PRISM_FEATURE_MEDIUM_SCATTERING

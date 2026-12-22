@@ -38,7 +38,20 @@ VolumeRecord gpu_volume_record(uint volume)
     v.cellsY = gpu_volume_word(i + 27u);
     v.cellsZ = gpu_volume_word(i + 28u);
     v.cellSize = gpu_volume_float3(i + 29u);
+#if PRISM_FEATURE_VOLUME_MATERIALS
+    v.tableSize = gpu_volume_word(i + kVolumeRecordTableSize);
+    v.tableScale = gpu_volume_float(i + kVolumeRecordTableScale);
+#else
+    v.tableSize = 0u;
+    v.tableScale = 0.0f;
+#endif
     return v;
+}
+
+float3 gpu_volume_table(uint volume, uint node, uint column)
+{
+    const uint table = gpu_volume_word(gpu_volume_record_at(volume) + kVolumeRecordTable);
+    return gpu_volume_float3(table + node * 6u + column * 3u);
 }
 
 float gpu_volume_density(uint volume, float3 index)

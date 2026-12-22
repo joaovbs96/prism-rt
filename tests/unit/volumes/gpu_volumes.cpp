@@ -62,6 +62,48 @@ void Layout()
     Check(SameVolumeGrids(layout, PlanVolumes(edited)), "an edit of a coefficient keeps the grids");
     edited.volumes.erase(edited.volumes.begin() + 1);
     Check(!SameVolumeGrids(layout, PlanVolumes(edited)), "a removed grid changes the layout");
+    Check(!HasVolumeMaterials(set), "volumes in proportion to their field need no material code");
+}
+
+void Materials()
+{
+    const std::vector<float> values(4 * 4 * 4, 2.0f);
+    const auto grid = prism::volume::DenseGrid({4, 4, 4}, values.data(), prism::Matrix4d());
+    auto table = std::make_shared<prism::volume::CoefficientTable>();
+    table->intervals = 4;
+    table->scale = 2.0f;
+    table->values.assign(5 * 6, 1.0f);
+    table->majorant.assign(grid->majorant.size(), 2.0f);
+    // An emission, two volumes of one table, a volume without.
+    prism::volume::VolumeSet set;
+    for (int i = 0; i < 4; ++i)
+        set.volumes.push_back(prism::volume::PlaceDefault(grid, prism::Matrix4d(), {1.0f, 1.0f, 1.0f},
+                                                          {0.0f, 0.0f, 0.0f}, 0.25f * float(i), 1.0f));
+    set.volumes[0].emission = true;
+    set.volumes[1].table = set.volumes[2].table = table;
+    Check(HasVolumeMaterials(set), "tables and emission need the material code");
+    const VolumeLayout layout = PlanVolumes(set);
+    Check(layout.grids.size() == 1 && layout.tables.size() == 1, "volumes of one table share it");
+    auto const& placed = layout.tables[0];
+    Check(placed.values >= layout.grids[0].majorants + grid->majorant.size() &&
+              placed.majorants >= placed.values + table->values.size() &&
+              layout.words >= placed.majorants + table->majorant.size(),
+          "the tables follow the grids");
+    const std::vector<uint32_t> words = VolumeHeader(set, layout, 12);
+    Check(words[kVolumeWordCount] == 3 && words[kVolumeWordEmissionCount] == 1, "the header's counts");
+    auto record = [&](int v, int word) { return words[kVolumeHeaderWords + size_t(v) * kVolumeRecordWords + word]; };
+    Check(std::bit_cast<float>(record(0, 24)) == 0.25f && std::bit_cast<float>(record(3, 24)) == 0.0f,
+          "the emission follows the volumes");
+    Check(record(0, kVolumeRecordTableSize) == 4 && record(1, kVolumeRecordTable) == placed.values &&
+              std::bit_cast<float>(record(0, kVolumeRecordTableScale)) == 2.0f &&
+              record(0, kVolumeRecordMajorant) == placed.majorants && std::bit_cast<float>(record(0, 25)) == 1.0f,
+          "a record with a table");
+    Check(record(2, kVolumeRecordTableSize) == 0 && record(2, kVolumeRecordMajorant) == layout.grids[0].majorants,
+          "a record without a table");
+    prism::volume::VolumeSet edited;
+    edited.volumes = set.volumes;
+    edited.volumes[1].table = std::make_shared<prism::volume::CoefficientTable>(*table);
+    Check(!SameVolumeGrids(layout, PlanVolumes(edited)), "another table changes the layout");
 }
 
 void Memory()
@@ -121,6 +163,7 @@ void Feature()
     Check((kAllKernelFeatures & kFeatureVolumes) == 0u, "the full kernel has no volumes");
     Check(KernelFeatureDefines(kAllKernelFeatures | kFeatureVolumes) == "#define PRISM_FEATURE_VOLUMES 1\n",
           "the volume define");
+    Check((kAllKernelFeatures & kFeatureVolumeMaterials) == 0u, "the full kernel has no volume materials");
     Check(AbsentKernelFeatures(kAllKernelFeatures) == "none", "volumes are not an absent feature");
     std::string plain, volumes, error;
     Check(AssembleShader("gpu/kernel.hlsl", {"gpu/vulkan"}, "", &plain, &error), error);
@@ -133,6 +176,7 @@ void Feature()
 int main()
 {
     Layout();
+    Materials();
     Memory();
     Ranges();
     Feature();

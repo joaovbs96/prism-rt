@@ -139,7 +139,7 @@ struct MdlShaderCode {
     // The kernel features (kernel_features.h) the device compiles the
     // kernel or raygen shader with: a device's variant of the scene's code,
     // as lightAovs. kAllKernelFeatures leaves the source as it was.
-    static constexpr uint32_t kAllFeatures = ~(1u << 26); // kAllKernelFeatures: all but volumes
+    static constexpr uint32_t kAllFeatures = ~(3u << 26); // kAllKernelFeatures: all but volumes
     uint32_t kernelFeatures = kAllFeatures;
     // The kernel or raygen shader also gathers the light AOVs
     // (PRISM_LIGHT_AOVS, defined before the integrator): a device's variant

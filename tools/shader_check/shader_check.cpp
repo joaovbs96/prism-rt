@@ -105,7 +105,11 @@ std::vector<std::pair<std::string, uint32_t>> FeatureSets(bool eachOff)
 std::vector<std::pair<std::string, uint32_t>> VolumeFeatureSets()
 {
     if (!prism::volume::Supported()) return {};
-    return {{"volumes", kAllKernelFeatures | kFeatureVolumes}, {"volumes-only", kFeatureVolumes}};
+    constexpr uint32_t materials = kFeatureVolumes | kFeatureVolumeMaterials;
+    return {{"volumes", kAllKernelFeatures | kFeatureVolumes},
+            {"volumes-only", kFeatureVolumes},
+            {"volume-materials", kAllKernelFeatures | materials},
+            {"volume-materials-only", materials}};
 }
 
 // Removes every line `line` from `source` (a define the assembly added).

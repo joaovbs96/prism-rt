@@ -527,10 +527,15 @@ float3 volumeEmission(PRISM_IN(Backend) backend, float3 origin, float3 direction
         VolumeRng rng = volumeRng(seed, i);
         float3 transmittance = (float3)1.0f;
         float from = tmin;
+        uint steps = 0u;
         VolumeDda dda = volumeDda(v, s, tmax);
         while (!dda.done) {
             const float length = volumeDdaCellEnd(dda) - dda.t;
             if (length > 0.0f && backend.volumeMajorant(i, volumeDdaCell(v, dda)) > 0.0f) {
+                if (!backend.volumeStepsLeft(++steps)) {
+                    capped = true;
+                    return sum;
+                }
                 const float t = dda.t + rng.next() * length;
                 transmittance *= volumeTransmittance(backend, origin, direction, from, t,
                                                      hashUint(rng.state ^ 0x2545f491u), capped);

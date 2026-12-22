@@ -827,6 +827,12 @@ struct GpuBackend {
     VolumeRecord volume(uint i) { return gpu_volume_record(i); }
     float volumeDensity(uint i, float3 index) { return gpu_volume_density(i, index); }
     float volumeMajorant(uint i, uint cell) { return gpu_volume_majorant(i, cell); }
+    float3 volumeTable(uint i, uint node, uint column) { return gpu_volume_table(i, node, column); }
+#if PRISM_FEATURE_VOLUME_MATERIALS
+    uint volumeEmissionCount() { return gpu_volume_word(kVolumeWordEmissionCount); }
+#else
+    uint volumeEmissionCount() { return 0u; }
+#endif
     bool volumeStepsLeft(uint steps) { return gpu_volume_steps_left(); }
     void volumeStepCap() { gpu_volume_count(kVolumeWordStepCaps); }
     void volumeMajorantMiss() { gpu_volume_count(kVolumeWordMajorantMisses); }

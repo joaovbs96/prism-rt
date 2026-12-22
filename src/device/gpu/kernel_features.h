@@ -53,6 +53,7 @@ enum KernelFeature : uint32_t {
     kFeatureReferenceTextures = 1u << 24, // PRISM_FEATURE_REFERENCE_TEXTURES: the reference texture filter (gpuTextureFilter)
     kFeatureCurves = 1u << 25,          // PRISM_FEATURE_CURVES: round linear curves
     kFeatureVolumes = 1u << 26,         // PRISM_FEATURE_VOLUMES: density grids; not in kAllKernelFeatures
+    kFeatureVolumeMaterials = 1u << 27, // PRISM_FEATURE_VOLUME_MATERIALS: coefficient tables, emission; as volumes
     // PRISM_FEATURE_TEXTURE_SPACES, a count rather than a switch: the texture
     // coordinate sets the material state fills, minus one, in these two bits
     // (all set: every set, as the full kernel fills them).
@@ -74,7 +75,7 @@ constexpr uint32_t WithKernelTextureSpaces(uint32_t features, uint32_t spaces)
 // Every feature but volumes: the full kernel. The volume code is only in the
 // kernels of scenes with volumes: it needs the device's volume buffer and
 // NanoVDB's headers (PRISM_ENABLE_OPENVDB).
-constexpr uint32_t kAllKernelFeatures = ~uint32_t(kFeatureVolumes);
+constexpr uint32_t kAllKernelFeatures = ~uint32_t(kFeatureVolumes | kFeatureVolumeMaterials);
 
 // The features a scene may use, from its GPU data after ApplyMdlShaderCode
 // and its material code; textureFeedback: its textures may stream (the

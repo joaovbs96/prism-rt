@@ -13,6 +13,7 @@
 #include <vector>
 
 namespace prism::volume {
+struct CoefficientTable;
 struct Grid;
 struct VolumeSet;
 }
@@ -20,14 +21,20 @@ struct VolumeSet;
 namespace prism::device::gpu {
 
 // Where the parts of the volume buffer go (word offsets). Volumes that share
-// a grid share its words.
+// a grid or a coefficient table share its words.
 struct VolumeLayout {
     struct PlacedGrid {
         std::shared_ptr<const prism::volume::Grid> grid;
         uint64_t words = 0;
         uint64_t majorants = 0;
     };
+    struct PlacedTable {
+        std::shared_ptr<const prism::volume::CoefficientTable> table;
+        uint64_t values = 0;
+        uint64_t majorants = 0;
+    };
     std::vector<PlacedGrid> grids;
+    std::vector<PlacedTable> tables;
     uint32_t recordCapacity = 0; // records there is room for
     uint64_t words = 0;          // the whole buffer
     uint64_t bytes() const { return words * 4; }
@@ -37,10 +44,14 @@ struct VolumeLayout {
 // grids keep the buffer.
 PRISM_INTERNAL_API VolumeLayout PlanVolumes(prism::volume::VolumeSet const& set);
 
-// Whether a buffer of layout `held` can hold `wanted`, its grids unchanged.
+// Whether some volume needs PRISM_FEATURE_VOLUME_MATERIALS: a table or an emission.
+PRISM_INTERNAL_API bool HasVolumeMaterials(prism::volume::VolumeSet const& set);
+
+// Whether a buffer of layout `held` can hold `wanted`, its grids and tables unchanged.
 PRISM_INTERNAL_API bool SameVolumeGrids(VolumeLayout const& held, VolumeLayout const& wanted);
 
-// The header and records of `set` (recordCapacity records, zero past the volumes).
+// The header and records of `set` (recordCapacity records, zero past the volumes): the
+// volumes that attenuate, then the emission.
 PRISM_INTERNAL_API std::vector<uint32_t> VolumeHeader(prism::volume::VolumeSet const& set, VolumeLayout const& layout,
                                                       int maxVolumeDepth);
 
