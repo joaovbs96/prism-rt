@@ -30,6 +30,16 @@ bool _ArrayValue(VtValue const &value, int index, T *result)
     return true;
 }
 
+// The transform of a prototype, a prim or a nested instancer, up to its root's parent. UsdImaging gives a
+// native instancer no xform: its instance transforms already include the enclosing prototype root's.
+GfMatrix4d _PrototypeTransform(HdSceneIndexBaseRefPtr const &scene, SdfPath const &prototype,
+    HdContainerDataSourceHandle const &source, SdfPath const &root, float time = 0.0f)
+{
+    HdInstancerTopologySchema const topology = HdInstancerTopologySchema::GetFromParent(source);
+    if (topology && topology.GetInstanceLocations()) return GfMatrix4d(1.0);
+    return _RelativeTransform(scene, prototype, root.GetParentPath(), time);
+}
+
 std::vector<InstancePlacement> _InstancePlacements(
     HdSceneIndexBaseRefPtr const &scene, SdfPath const &prototypePath,
     HdContainerDataSourceHandle const &prototypeDataSource, int depth)
@@ -58,8 +68,8 @@ std::vector<InstancePlacement> _InstancePlacements(
         // Keep prototype hierarchy transforms local to this instancing level.
         // The current instancer's world placement is supplied below, either
         // directly or by its recursively computed parent placement.
-        GfMatrix4d const prototypeToRoot = _RelativeTransform(
-            scene, prototypePath, topologyPrototype.GetParentPath());
+        GfMatrix4d const prototypeToRoot = _PrototypeTransform(
+            scene, prototypePath, prototypeDataSource, topologyPrototype);
         HdPrimvarsSchema primvars =
             HdPrimvarsSchema::GetFromParent(instancerPrim.dataSource);
         const VtValue translations = _Primvar(
@@ -346,7 +356,8 @@ bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
     *result = GfMatrix4d(1.0);
     if (chain.empty()) { *result = _WorldTransform(index, prototype, time); return true; }
     for (auto level = chain.rbegin(); level != chain.rend(); ++level) {
-        auto by = HdInstancedBySchema::GetFromParent(index->GetPrim(prototype).dataSource);
+        auto const source = index->GetPrim(prototype).dataSource;
+        auto by = HdInstancedBySchema::GetFromParent(source);
         if (!by || !by.GetPaths()) return false;
         auto const paths = by.GetPaths()->GetTypedValue(0.0f);
         auto const roots = by.GetPrototypeRoots() ? by.GetPrototypeRoots()->GetTypedValue(0.0f) : VtArray<SdfPath>();
@@ -354,7 +365,7 @@ bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
         if (found == paths.end()) return false;
         size_t const slot = static_cast<size_t>(found - paths.begin());
         SdfPath const root = slot < roots.size() && !roots[slot].IsEmpty() ? roots[slot] : prototype;
-        *result *= _RelativeTransform(index, prototype, root.GetParentPath(), time) *
+        *result *= _PrototypeTransform(index, prototype, source, root, time) *
             _InstanceSourceTransform(index->GetPrim(level->instancerPath).dataSource, level->sourceIndex, time);
         prototype = level->instancerPath;
     }

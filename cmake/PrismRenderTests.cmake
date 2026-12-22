@@ -2113,6 +2113,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # uninstanced meshes in world space), so they differ at those pixels only.
     prism_add_parity_fixture(NAME native_instance_bindings SCENE tests/hydra/fixtures/native_instance_bindings.usda
         TOLERANCE 0.03 MEAN_TOLERANCE 0.002)
+    # Native instances in the prototypes of a PointInstancer that moves over the shutter.
+    prism_add_parity_fixture(NAME pointinstancer_native_prototypes
+        SCENE tests/hydra/fixtures/pointinstancer_native_prototypes.usda ARGS --time 1 NO_DOME)
     if(TARGET prism_scene_features_test)
         foreach(_frontend cli hydra)
             add_test(NAME prism_scene_features_instance_primvars_${_frontend}
