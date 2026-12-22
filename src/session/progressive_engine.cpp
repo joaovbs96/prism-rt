@@ -113,15 +113,19 @@ void ProgressiveEngine::NoteScene(device::RenderDevice &device, SceneManager &sc
     const auto deviceSettings = std::make_tuple(scene.max_depth, scene.rr_min_depth, scene.environmentSampling,
         int(scene.textureFiltering), scene.textureStreaming, scene.gpuTextureBudgetMiB, scene.gpuTexturePrecision, int(scene.gpuTextureFilter), scene.samplingOptions(),
         int(scene.mneeMode), int(scene.causticPassMode));
-    std::lock_guard lock(m_mutex);
-    if (m_deviceScene != &scene || m_deviceGeneration != generation || m_deviceSettings != deviceSettings) {
-        device.SceneChanged(scene);
-        m_renderer->progress().End(Phase::Rendering);
-        m_deviceScene = &scene;
-        m_deviceGeneration = generation;
-        m_deviceSettings = deviceSettings;
-        ++m_deviceSceneEpoch;
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_deviceScene == &scene && m_deviceGeneration == generation && m_deviceSettings == deviceSettings) return;
     }
+    // Outside the mutex, which Stats() takes: the device may wait for a
+    // superseded preparation.
+    device.SceneChanged(scene);
+    m_renderer->progress().End(Phase::Rendering);
+    std::lock_guard lock(m_mutex);
+    m_deviceScene = &scene;
+    m_deviceGeneration = generation;
+    m_deviceSettings = deviceSettings;
+    ++m_deviceSceneEpoch;
 }
 
 ProgressiveStats ProgressiveEngine::Stats() const

@@ -183,10 +183,6 @@ void SceneBridge::Render()
         bindings = _impl->bindings; settings = _impl->settings;
         output = _impl->output;
         timeCodesPerSecond = _impl->timeCodesPerSecond;
-        // Published edits replace the snapshot or advance its generation;
-        // camera changes do neither.
-        if (snapshot && snapshot->scene)
-            SessionAccess::noteScene(_impl->session, *snapshot->scene, _impl->activeGeneration);
         width = _impl->width; height = _impl->height;
         generation = _impl->activeGeneration;
         cameraRevision = _impl->cameraRevision;
@@ -194,6 +190,11 @@ void SceneBridge::Render()
         preparing = _impl->sceneDirty || _impl->captureActive ||
             (_impl->buildFuture.valid() && !_impl->buildIsSpare);
     }
+    // Published edits replace the snapshot or advance its generation; camera
+    // changes do neither. Outside the bridge mutex, as the device may wait
+    // for a superseded preparation.
+    if (snapshot && snapshot->scene)
+        SessionAccess::noteScene(_impl->session, *snapshot->scene, generation);
     // A host can bind one destination more than once. Each physical output
     // must be accumulated and published once: a second Publish would swap in
     // recycled old pixels. Distinct destinations still share AOV staging.
