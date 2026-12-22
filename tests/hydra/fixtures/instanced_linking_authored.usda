@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+    subLayers = [
+        @instanced_linking.usda@
+    ]
+)
+
+# instanced_linking.usda with its lamps placed one by one.
+over "World" (
+    variants = {
+        string lamps = "authored"
+    }
+)
+{
+}

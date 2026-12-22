@@ -1,0 +1,177 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Lights in PointInstancer prototypes: each visible instance lights where it
+# is placed (id 13 is invisible; Torch is listed and also draws where it is
+# authored). The variant "authored" places the same lamps one by one.
+class "Library"
+{
+    def Xform "Bulb"
+    {
+        def Mesh "Shade"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.25, 0, 0), (0.25, 0, 0), (0.25, 0.5, 0), (-0.25, 0.5, 0)]
+            color3f[] primvars:displayColor = [(0.6, 0.6, 0.6)]
+            uniform token subdivisionScheme = "none"
+        }
+
+        def SphereLight "Light"
+        {
+            float inputs:radius = 0.1
+            float inputs:intensity = 30
+            color3f inputs:color = (1, 0.8, 0.5)
+            double3 xformOp:translate = (0, 0.25, 0.25)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+    }
+
+    def Xform "Spot"
+    {
+        def DiskLight "Light" (
+            prepend apiSchemas = ["ShapingAPI"]
+        )
+        {
+            float inputs:radius = 0.15
+            float inputs:intensity = 150
+            color3f inputs:color = (0.4, 0.7, 1)
+            float inputs:shaping:cone:angle = 30
+            float inputs:shaping:cone:softness = 0.2
+            float3 xformOp:rotateXYZ = (-60, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+    }
+}
+
+def Xform "World" (
+    variants = {
+        string lamps = "instanced"
+    }
+    prepend variantSets = "lamps"
+)
+{
+    def Camera "Camera"
+    {
+        float focalLength = 24
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 3.5, 6)
+        float3 xformOp:rotateXYZ = (-25, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Mesh "Floor"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-5, 0, 4), (5, 0, 4), (5, 0, -3), (-5, 0, -3)]
+        color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Xform "Torch"
+    {
+        double3 xformOp:translate = (-3.5, 1, 1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def RectLight "Light"
+        {
+            float inputs:width = 0.5
+            float inputs:height = 0.25
+            float inputs:intensity = 25
+            color3f inputs:color = (1, 0.3, 0.2)
+            float3 xformOp:rotateXYZ = (-90, 0, 0)
+            uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        }
+    }
+    variantSet "lamps" = {
+        "instanced" {
+            def PointInstancer "Lamps"
+            {
+                int64[] ids = [10, 11, 12, 13, 14, 15]
+                int64[] invisibleIds = [13]
+                int[] protoIndices = [0, 1, 0, 0, 1, 2]
+                point3f[] positions = [(-2.5, 0, 0), (0, 0.5, 0.5), (2.5, 0, 0), (0, 0, 2), (1.5, 0.25, 1), (6.5, 0, 0)]
+                quath[] orientations = [(1, 0, 0, 0), (1, 0, 0, 0), (0, 0, 1, 0), (1, 0, 0, 0), (0, 0, 1, 0), (1, 0, 0, 0)]
+                float3[] scales = [(1, 1, 1), (1, 1, 1), (1.5, 1.5, 1.5), (1, 1, 1), (1, 1, 1), (1, 1, 1)]
+                rel prototypes = [</World/Lamps/Bulb>, </World/Lamps/Spot>, </World/Torch>]
+                double3 xformOp:translate = (0, 0.75, 0)
+                float3 xformOp:rotateXYZ = (0, 15, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+                def "Bulb" (
+                    prepend references = </Library/Bulb>
+                )
+                {
+                }
+
+                def "Spot" (
+                    prepend references = </Library/Spot>
+                )
+                {
+                }
+            }
+        }
+        "authored" {
+            def Xform "Lamps"
+            {
+                double3 xformOp:translate = (0, 0.75, 0)
+                float3 xformOp:rotateXYZ = (0, 15, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+                def Xform "Lamp10" (
+                    prepend references = </Library/Bulb>
+                )
+                {
+                    double3 xformOp:translate = (-2.5, 0, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+
+                def Xform "Lamp11" (
+                    prepend references = </Library/Spot>
+                )
+                {
+                    double3 xformOp:translate = (0, 0.5, 0.5)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+
+                def Xform "Lamp12" (
+                    prepend references = </Library/Bulb>
+                )
+                {
+                    double3 xformOp:translate = (2.5, 0, 0)
+                    float3 xformOp:rotateXYZ = (0, 180, 0)
+                    float3 xformOp:scale = (1.5, 1.5, 1.5)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
+                }
+
+                def Xform "Lamp14" (
+                    prepend references = </Library/Spot>
+                )
+                {
+                    double3 xformOp:translate = (1.5, 0.25, 1)
+                    float3 xformOp:rotateXYZ = (0, 180, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+                }
+
+                def Xform "Lamp15"
+                {
+                    double3 xformOp:translate = (6.5, 0, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    def "Torch" (
+                        prepend references = </World/Torch>
+                    )
+                    {
+                    }
+                }
+            }
+        }
+    }
+}
