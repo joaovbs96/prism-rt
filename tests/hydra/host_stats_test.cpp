@@ -43,18 +43,18 @@ bool BoolStat(VtDictionary const &stats, const char *name)
 bool Contains(std::string const &text, const char *part) { return text.find(part) != std::string::npos; }
 
 // The rule displayedFrameCurrent stands for.
-bool ThreeChecks(VtDictionary const &stats)
+bool CombinedChecks(VtDictionary const &stats)
 {
     const int64_t displayed = Stat(stats, "displayedCameraRevision");
     return !BoolStat(stats, "displayedScenePredatesEdits") && displayed == Stat(stats, "requestedCameraRevision") &&
-        displayed != 0;
+        displayed != 0 && StringStat(stats, "renderError").empty();
 }
 
 bool Current(Fixture &fixture)
 {
     const auto stats = fixture.bridge->GetStats();
     const bool current = BoolStat(stats, "displayedFrameCurrent");
-    Require(current == ThreeChecks(stats), "displayedFrameCurrent disagrees with the three checks it combines");
+    Require(current == CombinedChecks(stats), "displayedFrameCurrent disagrees with the checks it combines");
     return current;
 }
 
@@ -264,6 +264,30 @@ void CurrentFrameChecks(Fixture &fixture)
     Require(Current(fixture), "the frame of the new camera is not current");
 }
 
+// A failed render of the view on show empties the buffers: nothing is current
+// until a later run's first image.
+void FailedRerenderChecks(Fixture &fixture)
+{
+    RenderAt(fixture);
+    Require(Current(fixture), "the render before the failure is not current");
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", "0");
+    fixture.bridge->RestartAccumulation();
+    RenderAt(fixture);
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
+    Require(!Current(fixture), "the buffers a failed render emptied count as current");
+    // Without a preview, the held run has no image yet.
+    auto settings = fixture.bridge->GetSettings();
+    settings.previewEnabled = false;
+    fixture.bridge->SetSettings(settings);
+    StartHeldRun(fixture);
+    Require(!Current(fixture), "the emptied buffers count as current before the next run's first image");
+    fixture.thread.ResumeRender();
+    RenderAt(fixture);
+    Require(Current(fixture), "the render after the failure is not current");
+    settings.previewEnabled = true;
+    fixture.bridge->SetSettings(settings);
+}
+
 // Restart() prepares a scene again whose preparation failed, and does nothing
 // to a scene that is fine.
 void RestartRetryChecks(Fixture &fixture)
@@ -455,6 +479,7 @@ int RunHostStatsTests()
         RenderErrorChecks(fixture);
         ConversionErrorChecks(fixture);
         CurrentFrameChecks(fixture);
+        FailedRerenderChecks(fixture);
         RestartRetryChecks(fixture);
         FailureWhileRenderingChecks(fixture);
         PassScratchChecks(fixture);

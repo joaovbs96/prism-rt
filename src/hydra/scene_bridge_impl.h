@@ -504,8 +504,8 @@ public:
     std::string renderFailure;
     uint64_t renderFailureGeneration = 0;
     uint64_t renderFailureCameraRevision = 0;
-    // The last run ended without an image of its own: it failed, or there
-    // was no scene or no pixel to render.
+    // A run ended without an image of its own (it failed, or there was no
+    // scene or no pixel to render) and none has been published since.
     bool lastRunWithoutImage = false;
     // The last scene conversion failure, until a conversion succeeds.
     std::string conversionFailure;

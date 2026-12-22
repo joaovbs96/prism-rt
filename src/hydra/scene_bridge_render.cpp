@@ -190,7 +190,6 @@ void SceneBridge::Render()
         width = _impl->width; height = _impl->height;
         generation = _impl->activeGeneration;
         cameraRevision = _impl->cameraRevision;
-        _impl->lastRunWithoutImage = false;
         // A spare bank job never changes what is displayed.
         preparing = _impl->sceneDirty || _impl->captureActive ||
             (_impl->buildFuture.valid() && !_impl->buildIsSpare);
@@ -315,6 +314,7 @@ void SceneBridge::Render()
             {
                 std::lock_guard lock(impl.mutex);
                 impl.lastPublishedFrame = Published(frame);
+                impl.lastRunWithoutImage = false;
                 // A run that publishes succeeds: an earlier run's failure
                 // no longer describes what is shown.
                 impl.ClearRenderFailureLocked();
@@ -1026,9 +1026,10 @@ VtDictionary SceneBridge::GetStats() const
         _impl->cameraRevision));
     result["displayedCameraRevision"] = VtValue(static_cast<int64_t>(
         displayedCameraRevision));
-    // The last published frame is of the current scene and camera: the
-    // three checks above in one statistic.
+    // The image on show is of the current scene and camera: the checks
+    // above, and no failed run has emptied the buffers since.
     result["displayedFrameCurrent"] = VtValue(
+        !_impl->lastRunWithoutImage &&
         !displayedScenePredatesEdits && displayedCameraRevision != 0 &&
         displayedCameraRevision == _impl->cameraRevision);
     result["buildingGeneration"] = VtValue(static_cast<int64_t>(
