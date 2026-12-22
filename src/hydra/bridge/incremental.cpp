@@ -927,6 +927,8 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
         if (!materialPath.IsEmpty())
             _RecordMaterialUser(snapshot, materialPath, path);
         const bool backFaces = _ShadesBackFaces(prim.dataSource);
+        // Mesh conversions of the second snapshot look for the material at its own path (displacement).
+        if (backFaces) _ResolveMaterial(index, materialPath, materials, snapshot);
         if (auto resolved = _ResolveMaterial(
                 index, materialPath, materials, snapshot, backFaces))
             base = resolved.get();

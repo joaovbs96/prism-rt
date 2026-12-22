@@ -130,6 +130,21 @@ UsdStageRefPtr BuildStage()
     light.CreateRadiusAttr(VtValue(0.3f));
     UsdLuxLightAPI(light.GetPrim()).CreateIntensityAttr(VtValue(45.0f));
     UsdGeomXformable(light.GetPrim()).AddTranslateOp().Set(GfVec3d(0.5, 3.0, 2.5));
+    // A double-sided mesh whose material has a back-surface variant (an emissive gltf_pbr).
+    UsdGeomMesh sign = UsdGeomMesh::Define(stage, World("Sign"));
+    sign.CreatePointsAttr(VtValue(VtVec3fArray{{-0.3f, 0, 0}, {0.3f, 0, 0}, {0.3f, 0.4f, 0}, {-0.3f, 0.4f, 0}}));
+    sign.CreateFaceVertexCountsAttr(VtValue(VtIntArray{4}));
+    sign.CreateFaceVertexIndicesAttr(VtValue(VtIntArray{0, 1, 2, 3}));
+    sign.CreateSubdivisionSchemeAttr(VtValue(UsdGeomTokens->none));
+    sign.CreateDoubleSidedAttr(VtValue(true));
+    sign.AddTranslateOp().Set(GfVec3d(0, 1.4, -0.5));
+    UsdShadeMaterial glow = UsdShadeMaterial::Define(stage, World("Looks/Glow"));
+    UsdShadeShader surface = UsdShadeShader::Define(stage, World("Looks/Glow/Surface"));
+    surface.CreateIdAttr(VtValue(TfToken("ND_gltf_pbr_surfaceshader")));
+    surface.CreateInput(TfToken("emissive"), SdfValueTypeNames->Color3f).Set(GfVec3f(0.1f, 0.3f, 0.2f));
+    glow.CreateSurfaceOutput(TfToken("mtlx"))
+        .ConnectToSource(surface.CreateOutput(TfToken("out"), SdfValueTypeNames->Token));
+    UsdShadeMaterialBindingAPI::Apply(sign.GetPrim()).Bind(glow);
     // Bound strands, and strands with a colour each under their binding.
     UsdShadeMaterial red = DefineMaterial(stage, "Red", GfVec3f(0.8f, 0.2f, 0.15f));
     UsdShadeMaterialBindingAPI(DefineCurves(stage, "Strands", -1.6, 5, 4).GetPrim()).Bind(red);
@@ -253,6 +268,7 @@ int main(int argc, char** argv)
         };
         UsdGeomBasisCurves strands(stage->GetPrimAtPath(World("Strands"))), tuft(stage->GetPrimAtPath(World("Tuft"))),
             broken(stage->GetPrimAtPath(World("Broken"))), empty(stage->GetPrimAtPath(World("Empty")));
+        UsdGeomMesh sign(stage->GetPrimAtPath(World("Sign")));
         UsdShadeMaterial grey(stage->GetPrimAtPath(World("Looks/Grey")));
         step("points", [&] { strands.GetPointsAttr().Set(Strands(5, 4, 0.4f)); });
         step("widths", [&] { strands.GetWidthsAttr().Set(VtFloatArray{0.06f}); });
@@ -303,7 +319,13 @@ int main(int argc, char** argv)
             empty.GetCurveVertexCountsAttr().Set(VtIntArray{1});
             empty.GetPointsAttr().Set(VtVec3fArray{GfVec3f(0.0f)});
         }, Update::Unseen);
-        step("curves that become valid", [&] { broken.GetCurveVertexCountsAttr().Set(VtIntArray{4, 4}); });
+        // The rebuild's second bank must resolve the edited material as well: the next edit finds it.
+        step("curves that become valid, and the material of a double-sided mesh", [&] {
+            broken.GetCurveVertexCountsAttr().Set(VtIntArray{4, 4});
+            UsdShadeShader(stage->GetPrimAtPath(World("Looks/Glow/Surface"))).GetInput(TfToken("emissive"))
+                .Set(GfVec3f(0.3f, 0.1f, 0.2f));
+        });
+        step("a transform after it", [&] { sign.GetTranslateOp().Set(GfVec3d(0.2, 1.4, -0.5)); }, Update::InPlace);
         step("curves that get points", [&] {
             empty.GetPointsAttr().Set(Strands(2, 4, 0.0f));
             empty.GetCurveVertexCountsAttr().Set(VtIntArray{4, 4});
