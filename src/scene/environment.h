@@ -640,8 +640,11 @@ private:
                     const float py = std::hypot(lookup.dsdy * float(width), lookup.dtdy * float(height));
                     const float major = std::max(px, py), minor = std::min(px, py);
                     if (major > 1.0f && isFinite(major)) {
-                        probes = int(std::min(16.0f, std::ceil(major / std::max(minor, major / 16.0f))));
+                        const float stretch = major / std::max(minor, major / 16.0f);
+                        probes = int(std::clamp(std::ceil(stretch), 2.0f, 16.0f));
                         lod = std::max(0.0f, std::log2(major / float(probes)));
+                        // A nearly round footprint: one probe at the level of two (gpu_latlong_filtered).
+                        if (stretch < 1.5f) probes = 1;
                         majorS = px >= py ? lookup.dsdx : lookup.dsdy;
                         majorT = px >= py ? lookup.dtdx : lookup.dtdy;
                     }
