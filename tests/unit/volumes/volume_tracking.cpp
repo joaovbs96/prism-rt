@@ -36,7 +36,13 @@ using prism::device::CpuVolumes;
 struct TestBackend {
     std::shared_ptr<const CpuVolumes> volumes;
     mutable uint64_t caps = 0, misses = 0;
-    uint volumeCount() const { return uint(volumes->records.size()); }
+    uint volumeCount() const { return volumes->volumeCount; }
+    uint volumeEmissionCount() const { return uint(volumes->records.size()) - volumes->volumeCount; }
+    float3 volumeTable(uint i, uint node, uint column) const
+    {
+        float const* entry = volumes->tables[i] + size_t(node) * 6u + size_t(column) * 3u;
+        return float3(entry[0], entry[1], entry[2]);
+    }
     VolumeRecord volume(uint i) const { return volumes->records[i]; }
     float volumeDensity(uint i, float3 index) const
     {
