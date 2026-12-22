@@ -1,7 +1,8 @@
 #pragma once
 
-// glTF and OBJ files as USD stages, through OpenUSD's file format plugins for
-// them (docs/gltf.md, docs/obj.md), and the front ends' options on those stages.
+// glTF and OBJ files through OpenUSD's file format plugins for them
+// (docs/gltf.md, docs/obj.md): the choice between a plugin and the built-in
+// loader, and the built-in loaders' options, errors and results on the stage.
 
 #include "core/internal_export.h"
 
@@ -10,38 +11,40 @@
 
 #include <pxr/usd/sdf/path.h>
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
 namespace prism::usd {
 
-struct PluginSceneStage {
-    pxr::UsdStageRefPtr stage; // null: the plugin could not read the file
-    // The plugin's errors, and its warnings about data of the file that it
-    // dropped or replaced: what strict mode counts.
-    std::vector<std::string> problems;
-};
+// Whether a .gltf, .glb or .obj file opens through OpenUSD's file format plugin
+// for it or through the built-in loader, for every front end that has both: the
+// plugin when there is one, or what PRISM_SCENE_LOADER (native, usd) names.
+// Throws Error(InvalidArgument) for another value, and for usd without a plugin.
+PRISM_USD_INTERNAL_API bool UsesSceneFilePlugin(std::string const& extension);
 
-// Opens the file, and writes the plugin's messages to standard error. Selects a
-// glTF `variant` (its name in the file) in the session layer, and throws
-// Error(InvalidArgument) listing the file's variants for an unknown one.
-PRISM_USD_INTERNAL_API PluginSceneStage OpenPluginScene(std::string const& path, std::string const& variant = {});
-
-// Whether the stage has a mesh with faces, points or curves: a plugin writes an
-// empty mesh for a primitive that it cannot read.
-PRISM_USD_INTERNAL_API bool HasGeometry(pxr::UsdStageRefPtr const& stage);
+// Opens the file, with a glTF `variant` (its name in the file) selected in the
+// session layer. Throws the errors of prism::gltf::Load and prism::obj::Load;
+// with `strict`, also Error(InvalidArgument) listing the plugin's errors and what
+// it dropped or replaced of the file.
+PRISM_USD_INTERNAL_API pxr::UsdStageRefPtr OpenSceneFile(std::filesystem::path const& path,
+                                                         std::string const& variant, bool strict);
 
 // Multiplies the intensity of the stage's lights that a glTF file defines, in
 // the session layer.
 PRISM_USD_INTERNAL_API void ScaleGltfLights(pxr::UsdStageRefPtr const& stage, float scale);
 
 struct GltfStageCamera {
-    gltf::CameraInfo info; // the name and the index in the glTF file
-    std::string node;      // the name of the camera's node
+    gltf::CameraInfo info; // as prism::gltf::Load lists it
     pxr::SdfPath path;
 };
 
 // The cameras of a stage opened from a glTF file, in stage order.
 PRISM_USD_INTERNAL_API std::vector<GltfStageCamera> GltfStageCameras(pxr::UsdStageRefPtr const& stage);
+
+// Adds a glTF or OBJ file to the scene, with the result prism::gltf::Load has:
+// with `merge`, its meshes placed once are one mesh in world space.
+PRISM_USD_INTERNAL_API gltf::LoadResult LoadSceneFile(Scene& scene, std::filesystem::path const& path,
+                                                      gltf::LoadOptions const& options, bool merge);
 
 } // namespace prism::usd

@@ -158,13 +158,12 @@ def fallback():
     if "no file format plugin" not in run(options, view, expect=None, loader="usd").stderr:
         print("OpenUSD has a glTF plugin in this environment")
         sys.exit(77)
-    # Without a plugin: the built-in loader and one line that says so, unless it was asked for.
-    line = "OpenUSD has no file format plugin for .gltf; using the built-in loader"
+    # Without a plugin: the built-in loader, and nothing on standard error.
     automatic, native = output / "fallback.exr", output / "fallback_native.exr"
-    if run(options, [*view, "--output", str(automatic)], loader="").stderr.count(line) != 1:
-        raise SystemExit("the built-in loader was used without a line that says so")
-    if line in run(options, [*view, "--output", str(native)], loader="native").stderr:
-        raise SystemExit("the line is printed although PRISM_SCENE_LOADER=native asks for the built-in loader")
+    errors = [run(options, [*view, "--output", str(image)], loader=by).stderr
+              for image, by in ((automatic, ""), (native, "native"))]
+    if errors[0] != errors[1]:
+        raise SystemExit(f"without a plugin the errors are other ones:\n{errors[0]}\nnot\n{errors[1]}")
     assert same(automatic, native, "--exact"), "the fallback renders another image than the built-in loader"
     for value, message in (("usd", "OpenUSD has no file format plugin for .gltf"),
                            ("other", "PRISM_SCENE_LOADER must be native or usd")):

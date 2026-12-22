@@ -78,36 +78,16 @@ const char* DeviceName(prism::DeviceKind kind)
     return "unknown";
 }
 
-// Whether a .gltf, .glb or .obj scene opens through OpenUSD's file format plugin
-// for it (true) or the built-in loader: the plugin when there is one, or what
-// PRISM_SCENE_LOADER names.
-bool UsesSceneFilePlugin(std::string const& extension)
-{
-    const char* value = std::getenv("PRISM_SCENE_LOADER");
-    const std::string_view loader = value ? value : "";
-    if (!loader.empty() && loader != "native" && loader != "usd")
-        throw std::runtime_error("PRISM_SCENE_LOADER must be native or usd");
-    if (loader == "native") return false;
-    if (SdfFileFormat::FindByExtension(extension.substr(1))) return true;
-    if (loader == "usd")
-        throw std::runtime_error("PRISM_SCENE_LOADER is usd, but OpenUSD has no file format plugin for " + extension);
-    std::cerr << "PrismRT: OpenUSD has no file format plugin for " << extension << "; using the built-in loader\n";
-    return false;
-}
-
-// A glTF scene's --camera on the plugin's stage: a prim path, else the name of
-// a camera or of its node, else its index in the file.
+// A glTF scene's --camera on the plugin's stage: a prim path, else a name or an
+// index as prism::gltf::FindCamera takes them.
 SdfPath FindGltfStageCamera(UsdStageRefPtr const& stage, std::string const& name)
 {
     const std::vector<prism::usd::GltfStageCamera> cameras = prism::usd::GltfStageCameras(stage);
-    for (auto const& camera : cameras)
-        if (camera.path.GetString() == name) return camera.path;
     std::vector<prism::gltf::CameraInfo> infos;
-    for (auto const& camera : cameras) infos.push_back(camera.info);
-    for (auto const& camera : cameras)
-        if (camera.info.name == name) return camera.path;
-    for (auto const& camera : cameras)
-        if (camera.node == name) return camera.path;
+    for (auto const& camera : cameras) {
+        if (camera.path.GetString() == name) return camera.path;
+        infos.push_back(camera.info);
+    }
     return cameras[size_t(&prism::gltf::FindCamera(infos, name) - infos.data())].path;
 }
 
@@ -202,7 +182,7 @@ int runStandaloneCli(int argc, char** argv) {
         const bool isGltf = extension == ".gltf" || extension == ".glb";
         const bool isObj = extension == ".obj";
         // Their plugins write USD: such a scene then loads as a USD one.
-        const bool pluginFile = !preview && (isGltf || isObj) && UsesSceneFilePlugin(extension);
+        const bool pluginFile = !preview && (isGltf || isObj) && prism::usd::UsesSceneFilePlugin(extension);
         const bool nativeGltf = isGltf && !pluginFile;
         // Every other extension goes to the USD loader when OpenUSD has a file format registered for it
         // (built in or from a plugin on PXR_PLUGINPATH_NAME).
@@ -229,22 +209,7 @@ int runStandaloneCli(int argc, char** argv) {
                 if (!o.renderSettings.empty()) throw std::runtime_error("--render-settings requires a USD scene");
                 if (isObj && !o.camera.empty())
                     throw std::runtime_error("--camera prim paths require a USD scene");
-                if (!std::filesystem::exists(o.scene))
-                    throw std::runtime_error((isGltf ? "glTF file not found: " : "OBJ file not found: ") + o.scene);
-                prism::usd::PluginSceneStage opened =
-                    prism::usd::OpenPluginScene(o.scene, isGltf ? o.gltfVariant : std::string());
-                stage = opened.stage;
-                if (!stage)
-                    throw std::runtime_error(isGltf ? "Failed to parse glTF file: " + o.scene
-                                                    : "Scene contains no renderable geometry");
-                if (const size_t count = opened.problems.size(); o.strict && count) {
-                    std::string message = "strict mode: " + std::to_string(count) + " problem" +
-                        (count == 1 ? "" : "s") + " in the file";
-                    for (auto const& problem : opened.problems) message += "\n  " + problem;
-                    throw std::runtime_error(message);
-                }
-                if (!prism::usd::HasGeometry(stage))
-                    throw std::runtime_error("Scene contains no renderable geometry");
+                stage = prism::usd::OpenSceneFile(o.scene, o.gltfVariant, o.strict);
                 if (isGltf && !o.camera.empty()) o.camera = FindGltfStageCamera(stage, o.camera).GetString();
             } else {
                 stage = UsdStage::Open(o.scene);
