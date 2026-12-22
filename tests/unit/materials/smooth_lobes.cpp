@@ -2,16 +2,22 @@
 // through the full MaterialX -> MDL -> native pipeline: smooth glass, smooth
 // metal, a smooth coat and smooth thin glass have smooth lobes; only closed
 // glass refracts smoothly, with its IOR. Rough metal, the default OpenPBR
-// surface, glass with a medium and dispersive glass have none.
+// surface, glass with a medium and dispersive glass have none. Samples of the
+// smooth glass weigh at most 1 at the largest random number too (bsdfPoint).
 #include "material/mdl/context.h"
 #include "material/mdl/mdl_material.h"
 #include "renderer/renderer_options.h"
 
+#include "integrator/cpp/hlsl_math.h"
+#include "integrator/types.h"
+
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 #include <string>
 
@@ -42,6 +48,41 @@ std::string Document(std::string const& inputs)
 std::string Input(std::string const& name, std::string const& type, std::string const& value)
 {
     return "    <input name=\"" + name + "\" type=\"" + type + "\" value=\"" + value + "\" />\n";
+}
+
+// The largest weight of the samples whose fourth random number is the largest
+// one, on the plane z = 0 seen `degrees` from its normal.
+float LargestWeight(MDLMaterial& material, float degrees)
+{
+    const float angle = degrees * 3.14159265f / 180.0f;
+    RTCRayHit raw{};
+    raw.ray.dir_x = std::sin(angle);
+    raw.ray.dir_z = -std::cos(angle);
+    raw.ray.org_x = -raw.ray.dir_x;
+    raw.ray.org_z = -raw.ray.dir_z;
+    raw.ray.tfar = 1.0f;
+    raw.hit.Ng_z = 1.0f;
+    raw.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
+    RayHit hit(raw, nullptr, RTC_GEOMETRY_TYPE_USER);
+    hit.tangent = Float3(1.0f, 0.0f, 0.0f);
+    Material::PreparedShadingContext context;
+    require(material.prepare(hit, context), "prepare failed");
+    context.hasXi = true;
+    std::mt19937 generator(5);
+    std::uniform_real_distribution<float> uniform(0.0f, 1.0f);
+    unsigned seed = 3;
+    float largest = 0.0f;
+    for (int i = 0; i < 20000; ++i) {
+        const float x = uniform(generator), y = uniform(generator), z = uniform(generator);
+        const float4 xi = bsdfPoint(float4(x, y, z, uintToUnit(0xffffffffu)));
+        context.xi[0] = xi.x;
+        context.xi[1] = xi.y;
+        context.xi[2] = xi.z;
+        context.xi[3] = xi.w;
+        const BRDFSample s = material.samplePrepared(hit, seed, context);
+        if (s.scattered) largest = std::max({largest, s.color.x(), s.color.y(), s.color.z()});
+    }
+    return largest;
 }
 } // namespace
 
@@ -87,6 +128,13 @@ int main()
             require(std::abs(material.smoothRefractionIor() - test.ior) <= 1e-4 * std::max(1.0, test.ior),
                     std::string(test.name) + ": wrong smoothRefractionIor");
             require(material.noCutout(), std::string(test.name) + ": has a cutout");
+            if (test.ior > 0.0) {
+                for (float degrees : {20.0f, 36.0f, 60.0f}) {
+                    const float weight = LargestWeight(material, degrees);
+                    require(weight > 0.0f && weight <= 1.001f,
+                            std::string(test.name) + ": a sample weighs " + std::to_string(weight));
+                }
+            }
         }
         std::filesystem::remove_all(dir);
     } catch (std::exception const& e) {

@@ -196,7 +196,8 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
     for (const UsdPrim& geometry : UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies())) {
         if (!geometry.IsA<UsdGeomMesh>() && !geometry.IsA<UsdGeomSphere>() && !geometry.IsA<UsdGeomCube>() &&
             !geometry.IsA<UsdGeomCylinder>() && !geometry.IsA<UsdGeomCone>() && !geometry.IsA<UsdGeomCapsule>() &&
-            !geometry.IsA<UsdGeomPlane>() && !geometry.IsA<UsdGeomSubset>()) continue;
+            !geometry.IsA<UsdGeomPlane>() && !geometry.IsA<UsdGeomSubset>() && !geometry.IsA<UsdGeomBasisCurves>())
+            continue;
         if (auto material = ComputeBoundMaterialFor(geometry, bindingPurposes, bindingCaches)) {
             required.insert(material.GetPath());
             if (ShadesBackFaces(geometry, time)) doubleSided.insert(material.GetPath());

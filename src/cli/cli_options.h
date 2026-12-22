@@ -113,6 +113,9 @@ struct Options {
     int subdivisionBudgetFaces = prism::defaults::FromEnvironment().subdivisionBudgetFaces;
     int displacementLevel = prism::defaults::FromEnvironment().displacementLevel;
     int displacementMaxFaces = prism::defaults::FromEnvironment().displacementMaxFaces;
+    // The diameter of curves without widths (--default-curve-width,
+    // prism:geometry:defaultCurveWidth, PRISM_DEFAULT_CURVE_WIDTH).
+    double defaultCurveWidth = prism::defaults::FromEnvironment().defaultCurveWidth;
     // The USD time code scenes load at (--time; default: the default time).
     std::optional<double> time;
     // Motion blur (docs/motion_blur.md): --shutter OPEN,CLOSE overrides the

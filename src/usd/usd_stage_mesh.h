@@ -39,6 +39,8 @@
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/usd/usdGeom/sphere.h>
+#include <pxr/usd/usdGeom/basisCurves.h>
+#include <pxr/usd/usdGeom/nurbsCurves.h>
 #include <pxr/usd/usdGeom/cube.h>
 #include <pxr/usd/usdGeom/cylinder.h>
 #include <pxr/usd/usdGeom/cone.h>
@@ -251,6 +253,7 @@ public:
 
     size_t sphereCount() const { return m_spherePlacements.size(); }
     size_t meshPlacementCount() const { return m_meshPlacements.size(); }
+    size_t curvePlacementCount() const { return m_curvePlacements.size(); }
     // Placements that render (visible, of an included purpose).
     size_t renderablePlacementCount() const;
 
@@ -505,6 +508,23 @@ private:
 
     void captureSphere(const pxr::UsdGeomSphere& sphere, const pxr::GfMatrix4d& transform, Material* material,
                        bool enabled, PlacementIds ids, std::shared_ptr<const InstancePrimvars> primvars);
+
+    // BasisCurves: a description per prim (shared by its instances) and
+    // their placements, as spheres.
+    std::vector<std::shared_ptr<const prism::CurvesDesc>> m_curves;
+    std::map<pxr::SdfPath, size_t> m_curvesOfPrim;  // index into m_curves, or SIZE_MAX: skipped
+    struct CurvePlacement {
+        size_t curves;
+        pxr::GfMatrix4d world;
+        Material* material;
+        PlacementIds ids;
+        std::shared_ptr<const InstancePrimvars> instancePrimvars;
+        std::vector<pxr::GfMatrix4d> worldSamples;  // moving: at each motion time
+        pxr::SdfPath gprim;
+    };
+    std::vector<CurvePlacement> m_curvePlacements;
+    // The prim's description (read once); SIZE_MAX when it cannot render.
+    size_t curvesFor(pxr::UsdPrim const& prim);
 
     std::vector<std::shared_ptr<Material>> m_owned_materials;
     // Every material this loader made (compiled and fallback), for the scene.

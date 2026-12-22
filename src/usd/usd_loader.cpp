@@ -348,10 +348,12 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     mdl::Context* context = nullptr;
     if (materials::CheckMaterialEnvironment(libraries, mdlPath).empty()) context = &materials::SharedMdlContext();
     auto reader = std::make_shared<USDMesh>(stage, context, libraries, mdlPath, std::move(load));
-    result.meshPlacements = reader->meshPlacementCount();
+    // Curve placements count with the meshes: LoadResult keeps its layout.
+    result.meshPlacements = reader->meshPlacementCount() + reader->curvePlacementCount();
     result.spheres = reader->sphereCount();
     result.materials = reader->materials.size();
     outlook.spheres = result.spheres > 0;
+    outlook.curves = reader->curvePlacementCount() > 0;
     if (auto const& signal = renderer.varyingEmitters()) signal->NoteScene(outlook);
     reader->emit(scene, links.active() ? USDMesh::LinkCategories(
         [&](SdfPath const& path, std::vector<std::string>* light, std::vector<std::string>* shadow) {

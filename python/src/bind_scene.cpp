@@ -47,7 +47,19 @@ void BindDescriptions(nb::module_& m)
         .transform("centers", &SpheresDesc::centers)
         .rw("radii", &SpheresDesc::radii)
         .finish();
-    Struct<InstanceDesc>(m, "InstanceDesc", "A placement of a mesh or of spheres.")
+    Struct<CurvesDesc>(m, "CurvesDesc", "BasisCurves in their own space, rendered as round tubes.")
+        .en("type", &CurvesDesc::type)
+        .en("basis", &CurvesDesc::basis)
+        .en("wrap", &CurvesDesc::wrap)
+        .rw("curve_vertex_counts", &CurvesDesc::curveVertexCounts)
+        .rw("curve_indices", &CurvesDesc::curveIndices)
+        .transform("points", &CurvesDesc::points)
+        .rw("widths", &CurvesDesc::widths)
+        .en("widths_interpolation", &CurvesDesc::widthsInterpolation)
+        .rw("normals", &CurvesDesc::normals)
+        .rw("primvars", &CurvesDesc::primvars)
+        .finish();
+    Struct<InstanceDesc>(m, "InstanceDesc", "A placement of a mesh, spheres or curves.")
         .rw("prototype", &InstanceDesc::prototype)
         .transform("transform", &InstanceDesc::transform, "Local to world (row vectors, translation in row 3).")
         .rw("materials", &InstanceDesc::materials)
@@ -160,6 +172,7 @@ void BindDescriptions(nb::module_& m)
         .rw("subdivision_budget_faces", &SceneOptions::subdivisionBudgetFaces)
         .rw("displacement_level", &SceneOptions::displacementLevel)
         .rw("displacement_max_faces", &SceneOptions::displacementMaxFaces)
+        .rw("default_curve_width", &SceneOptions::defaultCurveWidth)
         .rw("shared_tangents", &SceneOptions::sharedTangents)
         .rw("bvh_quality", &SceneOptions::bvhQuality)
         .rw("default_dome", &SceneOptions::defaultDome)
@@ -232,6 +245,10 @@ void BindScene(nb::module_& m)
              nb::call_guard<nb::gil_scoped_release>())
         .def("update_spheres", [](PyScene& s, SpheresId id, SpheresDesc const& d) { s.get().updateSpheres(id, d); },
              "id"_a, "desc"_a, nb::call_guard<nb::gil_scoped_release>())
+        .def("add_curves", [](PyScene& s, CurvesDesc const& d) { return s.get().addCurves(d); }, "desc"_a,
+             nb::call_guard<nb::gil_scoped_release>())
+        .def("update_curves", [](PyScene& s, CurvesId id, CurvesDesc const& d) { s.get().updateCurves(id, d); },
+             "id"_a, "desc"_a, nb::call_guard<nb::gil_scoped_release>())
         .def("add_instance", [](PyScene& s, InstanceDesc const& d) { return s.get().addInstance(d); }, "desc"_a,
              nb::call_guard<nb::gil_scoped_release>())
         .def("update_instance",
@@ -302,6 +319,8 @@ void BindScene(nb::module_& m)
         .def("remove", [](PyScene& s, MeshId id) { s.get().remove(id); }, "id"_a,
              nb::call_guard<nb::gil_scoped_release>())
         .def("remove", [](PyScene& s, SpheresId id) { s.get().remove(id); }, "id"_a,
+             nb::call_guard<nb::gil_scoped_release>())
+        .def("remove", [](PyScene& s, CurvesId id) { s.get().remove(id); }, "id"_a,
              nb::call_guard<nb::gil_scoped_release>())
         .def("remove", [](PyScene& s, InstanceId id) { s.get().remove(id); }, "id"_a,
              nb::call_guard<nb::gil_scoped_release>())

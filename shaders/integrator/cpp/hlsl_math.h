@@ -19,6 +19,8 @@ using uint = uint32_t;
 #else
 #define PRISM_FORCEINLINE inline __attribute__((always_inline))
 #endif
+// shaders/integrator: a loop the compiler must not unroll (HLSL: [loop]).
+#define PRISM_LOOP
 
 struct float2 {
     float x = 0, y = 0;

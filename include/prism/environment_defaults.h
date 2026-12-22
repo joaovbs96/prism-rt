@@ -36,6 +36,7 @@ struct EnvironmentDefaultValues {
     CpuWorkerPriority cpuWorkerPriority = CpuWorkerPriority::Normal;  // PRISM_CPU_WORKER_PRIORITY
     int cpuReservedThreads = 2;            // PRISM_CPU_RESERVED_THREADS
     bool keepPassScratch = false;          // PRISM_KEEP_PASS_SCRATCH
+    double defaultCurveWidth = 1.0;        // PRISM_DEFAULT_CURVE_WIDTH
 };
 
 PRISM_API EnvironmentDefaultValues const& EnvironmentDefaults();

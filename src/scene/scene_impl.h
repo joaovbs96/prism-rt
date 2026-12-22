@@ -139,6 +139,7 @@ Sampled<T> Sorted(Sampled<T> samples)
 // Descriptions and their conversions (mesh_desc.cpp).
 MeshDesc RetainMesh(MeshDesc desc);
 SpheresDesc RetainSpheres(SpheresDesc desc);
+CurvesDesc RetainCurves(CurvesDesc desc);
 InstanceDesc RetainInstance(InstanceDesc desc);
 float FloatAt(BufferView const& v, size_t i);
 int IntAt(BufferView const& v, size_t i);
@@ -283,7 +284,7 @@ struct DefaultDomeStorage {
 struct Placed {
     uint64_t instance = 0;
     std::shared_ptr<ShapeStorage> shape;     // mesh placements
-    std::shared_ptr<SphereStorage> spheres;  // sphere placements
+    std::shared_ptr<SphereStorage> spheres;  // sphere and curve placements
     Matrix4d world;
     bool visible = true;
     // Slots (slot 0 resolved); placements with the same ones share the list.
@@ -333,8 +334,15 @@ struct Scene::Impl {
         SpheresDesc desc;
         uint64_t version = 0;
     };
+    struct CurvesEntry {
+        CurvesDesc desc;
+        uint64_t version = 0;
+    };
     scene_detail::Slots<MeshEntry> meshes;
     scene_detail::Slots<SpheresEntry> spheres;
+    scene_detail::Slots<CurvesEntry> curves;
+    // The prototype's description exists (Error(InvalidArgument) otherwise).
+    void checkPrototype(PrototypeId prototype);
     scene_detail::Slots<InstanceDesc> instances;
     struct MaterialEntry {
         MaterialDesc desc;
@@ -431,6 +439,7 @@ struct Scene::Impl {
     std::function<void()> commitBarrier;
     std::map<ShapeKey, std::weak_ptr<ShapeStorage>> shapePool;
     std::map<std::pair<uint64_t, uint64_t>, std::weak_ptr<SphereStorage>> spherePool;
+    std::map<std::pair<uint64_t, uint64_t>, std::weak_ptr<SphereStorage>> curvePool;
     std::shared_ptr<DefaultDomeStorage> defaultDome;
     std::map<std::tuple<uint64_t, uint64_t, bool>, std::vector<size_t>> refinementFaces;
     // Domes' importance tables, shared by revisions (and by a dome's moves).

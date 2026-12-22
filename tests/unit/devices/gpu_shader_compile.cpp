@@ -141,6 +141,17 @@ int main(int argc, char** argv)
                                    &why) &&
                   why.find("prism_mdl_unknown") != std::string::npos,
               "unknown generated functions refuse");
+        // Hair BSDF dispatch (curve hits): only the programs with one answer it.
+        const std::string hair = "bool prism_mdl_has_hair(uint program)\n{\n    return true;\n}\n";
+        const bool assembled = ProgramKernelSource({hair, ""}, {}, &source, &why);
+        const size_t hairAt = source.find("bool prism_mdl_has_hair(uint program)\n{\n    switch");
+        const std::string hairBody = hairAt == std::string::npos ? "" : source.substr(hairAt, source.find("\n}\n", hairAt) - hairAt);
+        check(assembled &&
+                  hairBody.find("case 0u: g_prism_scene_program = 0u; return prism_program0::prism_mdl_has_hair(program);") !=
+                      std::string::npos &&
+                  hairBody.find("case 1u:") == std::string::npos &&
+                  hairBody.find("default: return false;") != std::string::npos,
+              "hair dispatch: " + why + "\n" + source);
     }
     {
         const prism::Renderer renderer(prism::test::TestRendererOptions());

@@ -43,11 +43,66 @@ struct Handle {
 };
 using MeshId = Handle<struct MeshTag>;
 using SpheresId = Handle<struct SpheresTag>;
+using CurvesId = Handle<struct CurvesTag>;
 using InstanceId = Handle<struct InstanceTag>;
 using MaterialId = Handle<struct MaterialTag>;
 using LightId = Handle<struct LightTag>;
 using EnvironmentId = Handle<struct EnvironmentTag>;
 using CameraId = Handle<struct CameraTag>;
+
+// The prototype of an instance (mesh, spheres or curves), built from their
+// handles. Laid out like std::variant<MeshId, SpheresId> (handle, then kind
+// index), so code built against 1.0 keeps passing InstanceDesc.
+class PrototypeId {
+public:
+    enum class Kind : uint8_t { Mesh = 0, Spheres = 1, Curves = 2 };
+    constexpr PrototypeId() = default;  // no mesh
+    constexpr PrototypeId(MeshId id) : m_value(id.v), m_kind(Kind::Mesh) {}
+    constexpr PrototypeId(SpheresId id) : m_value(id.v), m_kind(Kind::Spheres) {}
+    constexpr PrototypeId(CurvesId id) : m_value(id.v), m_kind(Kind::Curves) {}
+    [[deprecated("use PrototypeId(MeshId) or PrototypeId(SpheresId); removed in 2.0")]]
+    PrototypeId(std::variant<MeshId, SpheresId> const& id)
+        : m_value(id.index() == 0 ? std::get<0>(id).v : std::get<1>(id).v),
+          m_kind(id.index() == 0 ? Kind::Mesh : Kind::Spheres) {}
+
+    constexpr Kind kind() const { return m_kind; }
+    constexpr uint64_t value() const { return m_value; }
+    explicit constexpr operator bool() const { return m_value != 0; }
+    // The handle of the expected kind; Error(InvalidArgument) naming both
+    // kinds for another.
+    MeshId mesh() const { return MeshId{expect(Kind::Mesh)}; }
+    SpheresId spheres() const { return SpheresId{expect(Kind::Spheres)}; }
+    CurvesId curves() const { return CurvesId{expect(Kind::Curves)}; }
+    static constexpr char const* KindName(Kind kind)
+    {
+        return kind == Kind::Mesh ? "mesh" : kind == Kind::Spheres ? "spheres" : "curves";
+    }
+
+    [[deprecated("use kind() and mesh(), spheres() or curves(); removed in 2.0")]]
+    operator std::variant<MeshId, SpheresId>() const
+    {
+        if (m_kind == Kind::Spheres) return SpheresId{m_value};
+        return MeshId{expect(Kind::Mesh)};
+    }
+
+    constexpr bool operator==(PrototypeId const& other) const
+    {
+        return m_value == other.m_value && m_kind == other.m_kind;
+    }
+
+private:
+    uint64_t expect(Kind wanted) const
+    {
+        if (m_kind != wanted)
+            throw Error(ErrorCode::InvalidArgument, std::string("the prototype is ") + KindName(m_kind) +
+                                                        ", expected " + KindName(wanted));
+        return m_value;
+    }
+    uint64_t m_value = 0;
+    Kind m_kind = Kind::Mesh;
+    uint8_t m_padding[7] = {};  // zero: the variant index of any standard library reads the kind
+};
+static_assert(sizeof(PrototypeId) == 16 && alignof(PrototypeId) == 8);
 
 // USD's primvar interpolations.
 enum class Interpolation { Constant, Uniform, Varying, Vertex, FaceVarying, Instance };
@@ -123,8 +178,31 @@ struct SpheresDesc {
     BufferView radii;             // 1 Float32 per sphere
 };
 
+// UsdGeomBasisCurves in their own (prototype) space, rendered as round tubes.
+// Cubic curves are refined into linear rounded cones at commit.
+struct CurvesDesc {
+    enum class Type { Linear, Cubic };
+    enum class Basis { Bezier, Bspline, CatmullRom };
+    enum class Wrap { Nonperiodic, Periodic, Pinned };
+    Type type = Type::Cubic;            // USD's fallbacks
+    Basis basis = Basis::Bezier;
+    Wrap wrap = Wrap::Nonperiodic;
+    BufferView curveVertexCounts;       // Int32 per curve
+    BufferView curveIndices;            // Int32 or UInt32 into points; empty: points in order
+    // 3 Float32 or Float64 per point; the sample nearest to time 0 renders.
+    Sampled<BufferView> points;
+    // Diameters (Float32). Empty: SceneOptions::defaultCurveWidth.
+    BufferView widths;
+    Interpolation widthsInterpolation = Interpolation::Vertex;
+    // Ribbon orientation: not supported yet (the curves render as tubes, with
+    // a Warning diagnostic).
+    BufferView normals;
+    // Constant, uniform (per curve), varying (per segment end) or vertex.
+    std::vector<Primvar> primvars;
+};
+
 struct InstanceDesc {
-    std::variant<MeshId, SpheresId> prototype;
+    PrototypeId prototype;
     Sampled<Matrix4d> transform = Constant(Matrix4d());  // local to world
     // Material slots; slot 0 is the default (and the fallback of empty slots).
     // Spheres use slot 0. No material: a grey Diffuse.
@@ -255,6 +333,9 @@ struct SceneOptions {
     // caches do not change. Failures as for MaterialDesc::outputs; a source
     // no material has is a Warning.
     std::vector<MaterialOutputDesc> materialOutputs;
+    // The width of curves without widths, in scene units
+    // (prism:geometry:defaultCurveWidth, PRISM_DEFAULT_CURVE_WIDTH).
+    double defaultCurveWidth = EnvironmentDefaults().defaultCurveWidth;
 
     // The mesh conversion fields start from the environment variables every
     // front end reads (PRISM_SUBDIVISION_LEVEL, PRISM_SUBDIVISION_MAX_FACES,
@@ -348,6 +429,8 @@ public:
     void updateMeshPoints(MeshId, Sampled<BufferView> const&);
     SpheresId addSpheres(SpheresDesc const&);
     void updateSpheres(SpheresId, SpheresDesc const&);
+    CurvesId addCurves(CurvesDesc const&);
+    void updateCurves(CurvesId, CurvesDesc const&);
     InstanceId addInstance(InstanceDesc const&);
     void updateInstance(InstanceId, InstanceDesc const&);
     void setTransform(InstanceId, Sampled<Matrix4d> const&);
@@ -378,6 +461,7 @@ public:
 
     void remove(MeshId);
     void remove(SpheresId);
+    void remove(CurvesId);
     void remove(InstanceId);
     void remove(MaterialId);
     void remove(LightId);

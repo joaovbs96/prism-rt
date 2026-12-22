@@ -1,0 +1,140 @@
+"""BasisCurves through prismrt (docs/python.md): add_curves renders, the
+prototype field keeps the id classes of earlier releases, curves loaded from
+USD and the same curves added by hand render bit-identically, and the example
+scripts that place instances run unchanged."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import prismrt as prism
+from conftest import cpu_session
+
+USD_CURVES = """#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 36
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def BasisCurves "Bezier"
+    {
+        uniform token type = "cubic"
+        uniform token basis = "bezier"
+        int[] curveVertexCounts = [4]
+        point3f[] points = [(-2, 0, 0), (-1, 2, 0), (1, -2, 0), (2, 0, 0)]
+        float[] widths = [0.2, 0.5] (interpolation = "varying")
+    }
+    def BasisCurves "Loop"
+    {
+        uniform token type = "cubic"
+        uniform token basis = "bspline"
+        uniform token wrap = "periodic"
+        int[] curveVertexCounts = [4]
+        point3f[] points = [(-1, 1, 0), (1, 1, 0), (1, 2, 0), (-1, 2, 0)]
+        float[] widths = [0.15] (interpolation = "constant")
+    }
+}
+"""
+
+
+def test_prototype_ids():
+    # The field takes and returns the id classes; equality and hashes are the
+    # ids' own.
+    desc = prism.InstanceDesc()
+    assert isinstance(desc.prototype, prism.MeshId) and desc.prototype == prism.MeshId()
+    desc.prototype = prism.SpheresId(3)
+    assert isinstance(desc.prototype, prism.SpheresId) and desc.prototype == prism.SpheresId(3)
+    assert hash(desc.prototype) == hash(prism.SpheresId(3))
+    desc.prototype = prism.CurvesId(5)
+    assert isinstance(desc.prototype, prism.CurvesId) and desc.prototype.value == 5
+    assert prism.CurvesId(5) != prism.MeshId(5)
+    with pytest.raises(TypeError):
+        desc.prototype = 5
+
+
+def test_add_curves(renderer):
+    scene = renderer.create_scene(default_dome=False, default_curve_width=0.4)
+    points = np.array([[-1, 0, 0], [1, 0, 0]], np.float32)
+    curves = scene.add_curves(points, np.array([2], np.int32), type="linear", name="line")
+    assert isinstance(curves, prism.CurvesId) and scene["line"] == curves
+    scene.add_material(diffuse=(0.8, 0.8, 0.8), name="white")
+    scene.add_instance("line", materials=["white"], name="tube")
+    scene.add_environment(color=(1, 1, 1), name="sky")
+    scene.add_camera(camera_to_world=prism.translate(0, 0, 4), focal_length=20, near_clip=0.1, far_clip=100,
+                     name="camera")
+    scene.commit()
+    image = np.asarray(cpu_session(renderer, scene).render().aovs["color"])
+    centre, corner = image[12, 16, :3], image[0, 0, :3]
+    assert centre.mean() < 0.95 * corner.mean(), "the tube is in front of the white environment"
+    assert any("without widths" in d.message for d in scene.diagnostics())
+    scene.update_curves("line", widths=np.array([0.1], np.float32), widths_interpolation="constant")
+    scene.commit()
+    scene.remove("tube")
+    scene.remove(curves)
+    with pytest.raises(prism.InvalidArgumentError):
+        scene.add_curves(points, np.array([3], np.int32))
+
+
+def test_loaded_curves_match_added_curves(renderer, output_dir):
+    usd = pytest.importorskip("prismrt.usd")
+    path = Path(output_dir) / "curves_sdk_parity.usda"
+    path.write_text(USD_CURVES)
+
+    loaded = renderer.create_scene(default_dome=False)
+    usd.load(loaded, path)
+    loaded.add_environment(color=(0.6, 0.7, 0.8), name="sky")
+
+    added = renderer.create_scene(default_dome=False)
+    added.add_camera(loaded.camera("/World/Camera"), name="/World/Camera")
+    bezier = added.add_curves(np.array([[-2, 0, 0], [-1, 2, 0], [1, -2, 0], [2, 0, 0]], np.float32),
+                              np.array([4], np.int32), widths=np.array([0.2, 0.5], np.float32),
+                              widths_interpolation="varying")
+    loop = added.add_curves(np.array([[-1, 1, 0], [1, 1, 0], [1, 2, 0], [-1, 2, 0]], np.float32),
+                            np.array([4], np.int32), basis="bspline", wrap="periodic",
+                            widths=np.array([0.15], np.float32), widths_interpolation="constant")
+    added.add_instance(bezier)
+    added.add_instance(loop)
+    added.add_environment(color=(0.6, 0.7, 0.8), name="sky")
+    loaded.commit()
+    added.commit()
+
+    images = [np.asarray(cpu_session(renderer, scene, camera="/World/Camera", width=48, height=48, samples=4,
+                                     seed=3).render().aovs["color"]) for scene in (loaded, added)]
+    assert np.array_equal(images[0], images[1])
+
+
+# Example scripts of earlier releases that place meshes and spheres, run as they
+# are (small renders where they take sizes).
+EXAMPLES = [
+    ("02_scene_from_numpy/scene_from_numpy.py", ["--width", "32", "--height", "18", "--spp", "1",
+                                                 "--output", "numpy.png"]),
+    ("04_parameter_sweep/parameter_sweep.py", ["--size", "24", "--spp", "1", "--output", "sweep.png"]),
+    ("07_scene_from_dict/scene_from_dict.py", []),
+]
+
+
+@pytest.mark.parametrize("script,arguments", EXAMPLES, ids=[e[0].split("/")[0] for e in EXAMPLES])
+def test_examples_run_unchanged(script, arguments, source_dir, output_dir):
+    folder = Path(output_dir) / ("example_" + script.split("/")[0])
+    folder.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(p for p in sys.path if p))
+    completed = subprocess.run([sys.executable, str(source_dir / "examples" / "python" / script), *arguments],
+                               cwd=folder, env=env, capture_output=True, text=True, timeout=600)
+    assert completed.returncode == 0, completed.stdout + completed.stderr

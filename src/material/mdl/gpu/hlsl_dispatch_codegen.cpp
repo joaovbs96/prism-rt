@@ -258,6 +258,21 @@ std::string GenerateDispatch(std::vector<std::array<bool, kEntryPointCount>> con
     // The density MIS weighs light samples with (gpu_mdl_evaluate): the generated pdf functions'.
     dfDispatch("prism_mdl_bsdf_pdf", "Bsdf_pdf_data", E_BSDF, E_BACK_BSDF, "_pdf");
     dfDispatch("prism_mdl_edf_evaluate", "Edf_evaluate_data", E_EDF, E_BACK_EDF, "_evaluate");
+    // Hair BSDFs (curve hits, gpu_mdl_hair_*): only code with one gets them.
+    bool anyHair = false;
+    for (size_t p = 0; p < present.size(); ++p) anyHair = anyHair || present[p][E_HAIR];
+    if (anyHair) {
+        s += "#define PRISM_HAIR_PROGRAMS 1\n";
+        s += "bool prism_mdl_has_hair(uint program)\n{\n";
+        s += cases(E_HAIR, "return true;", "return false;");
+        s += "}\n\n";
+        for (const char* df : {"sample", "evaluate"}) {
+            const std::string call = std::string("{}_") + df + "(data, state); return true;";
+            s += std::format("bool prism_mdl_hair_{}(uint program, inout Bsdf_{}_data data, {} {} state)\n{{\n", df,
+                             df, inoutState, state);
+            s += cases(E_HAIR, call.c_str(), "break;") + "    return false;\n}\n\n";
+        }
+    }
     // Light samples on triangles of varying emission.
     emitterOnly = true;
     init("prism_mdl_init_emitter");

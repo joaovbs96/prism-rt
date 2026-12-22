@@ -57,12 +57,33 @@ void Scene::updateSpheres(SpheresId id, SpheresDesc const& desc)
     spheres.version = ++m_impl->versions;
     m_impl->edited(DirtyKind::Prototype);
 }
+CurvesId Scene::addCurves(CurvesDesc const& desc)
+{
+    const CurvesId id{m_impl->curves.add({RetainCurves(desc), ++m_impl->versions})};
+    m_impl->edited(DirtyKind::Structure);
+    return id;
+}
+void Scene::updateCurves(CurvesId id, CurvesDesc const& desc)
+{
+    auto& curves = m_impl->curves.get(id.v, "curves");
+    curves.desc = RetainCurves(desc);
+    curves.version = ++m_impl->versions;
+    m_impl->edited(DirtyKind::Prototype);
+}
+void Scene::Impl::checkPrototype(PrototypeId prototype)
+{
+    switch (prototype.kind()) {
+    case PrototypeId::Kind::Mesh: meshes.get(prototype.value(), "mesh"); break;
+    case PrototypeId::Kind::Spheres: spheres.get(prototype.value(), "spheres"); break;
+    case PrototypeId::Kind::Curves: curves.get(prototype.value(), "curves"); break;
+    default: Throw(ErrorCode::InvalidArgument, "the prototype has an unknown kind");
+    }
+}
 
 InstanceId Scene::addInstance(InstanceDesc const& desc)
 {
     InstanceDesc retained = RetainInstance(desc);
-    if (auto const* mesh = std::get_if<MeshId>(&retained.prototype)) m_impl->meshes.get(mesh->v, "mesh");
-    else m_impl->spheres.get(std::get<SpheresId>(retained.prototype).v, "spheres");
+    m_impl->checkPrototype(retained.prototype);
     for (MaterialId material : retained.materials)
         if (material) m_impl->materials.get(material.v, "material");
     const InstanceId id{m_impl->instances.add(std::move(retained))};
@@ -73,8 +94,7 @@ void Scene::updateInstance(InstanceId id, InstanceDesc const& desc)
 {
     m_impl->instances.get(id.v, "instance");
     InstanceDesc retained = RetainInstance(desc);
-    if (auto const* mesh = std::get_if<MeshId>(&retained.prototype)) m_impl->meshes.get(mesh->v, "mesh");
-    else m_impl->spheres.get(std::get<SpheresId>(retained.prototype).v, "spheres");
+    m_impl->checkPrototype(retained.prototype);
     for (MaterialId material : retained.materials)
         if (material) m_impl->materials.get(material.v, "material");
     m_impl->instances.get(id.v, "instance") = std::move(retained);
@@ -204,6 +224,11 @@ void Scene::remove(MeshId id)
 void Scene::remove(SpheresId id)
 {
     m_impl->spheres.remove(id.v, "spheres");
+    m_impl->edited(DirtyKind::Structure);
+}
+void Scene::remove(CurvesId id)
+{
+    m_impl->curves.remove(id.v, "curves");
     m_impl->edited(DirtyKind::Structure);
 }
 void Scene::remove(InstanceId id)

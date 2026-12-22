@@ -1,0 +1,66 @@
+#pragma once
+
+// Curves as linear rounded cones, shared by every front end: de-indexed,
+// wrapped, and cubic segments refined into linear pieces within a tolerance
+// of the cubic; widths and primvars are evaluated at the pieces' ends.
+
+#include "core/internal_export.h"
+#include <prism/scene.h>
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace prism::curves {
+
+// The four weights of a cubic segment's control points at t in [0, 1], and
+// their derivatives (USD's basis matrices; bezier, bspline, catmullRom).
+PRISM_INTERNAL_API void CubicWeights(CurvesDesc::Basis basis, double t, double weights[4], double derivatives[4]);
+
+// One curve's segments after its wrap: segment s reads points[s * step + j],
+// j < 4 (2 if linear). Pinned bspline/catmullRom ends add USD's phantom point
+// 2 P[0] - P[1], listed as kPhantomFirst and kPhantomLast.
+struct CurveLayout {
+    static constexpr int64_t kPhantomFirst = -1, kPhantomLast = -2;
+    std::vector<int64_t> points;
+    uint32_t segments = 0;
+    uint32_t step = 1;           // control points between segment starts
+    uint32_t pointsPerSegment = 4;
+    uint32_t varyingCount = 0;   // varying values of the curve (USD's table)
+};
+// False: `count` control points are not a valid curve of this kind.
+PRISM_INTERNAL_API bool LayoutCurve(CurvesDesc::Type type, CurvesDesc::Basis basis, CurvesDesc::Wrap wrap,
+                                    uint32_t count, CurveLayout* layout);
+
+// The refined curves in prototype space: vertices with a radius, and pieces
+// between consecutive vertices of one curve.
+struct RefinedCurves {
+    std::vector<float> vertices;      // x, y, z, radius per vertex
+    std::vector<uint32_t> pieces;     // the first vertex of each piece (the second follows it)
+    std::vector<uint32_t> pieceCurve; // the curve of each piece
+    std::vector<float> tangents;      // per vertex: the unit direction along the curve
+    std::vector<float> frames;        // per vertex: a unit vector normal to it (rotation minimising)
+    std::vector<float> curveU;        // per vertex: the curve parameter, 0 to 1
+    std::vector<float> curveLengths;  // per curve
+    // Primvars per vertex: `stride` floats per vertex, each primvar at its offset.
+    struct Primvar {
+        std::string name;
+        int components = 0;
+        int offset = 0;
+    };
+    std::vector<Primvar> primvars;
+    int primvarStride = 0;
+    std::vector<float> primvarValues;
+    size_t curves = 0;          // curves converted
+    size_t droppedCurves = 0;   // with an invalid vertex count, index or point
+    bool defaultWidths = false; // no widths: every curve is the default width
+    bool normalsIgnored = false;
+    std::vector<std::string> warnings;  // dropped curves and primvars
+};
+
+// Throws prism::Error(InvalidArgument) for a description that is not
+// consistent (counts and points of different sizes, widths of the wrong size).
+// `checkOnly`: only these checks, nothing converted.
+PRISM_INTERNAL_API RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly = false);
+
+} // namespace prism::curves

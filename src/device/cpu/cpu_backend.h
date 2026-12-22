@@ -38,11 +38,14 @@ struct CpuHit {
     prism::ObjectSpace objectSpace;  // RayHit::objectSpace
     // RayHit::bary_derivatives
     float baryDerivatives[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // A curve: thin, it bounds no medium.
+    bool curve = false;
 };
 
 struct CpuShading {
-    std::optional<RayHit> hit;   // after Material::perturbNormal
+    std::optional<RayHit> hit;
     ::Material* material = nullptr;
+    bool thin = false;           // CpuHit::curve
     // prepare() results are only read through the shading context.
     mutable ::Material::PreparedShadingContext prepared;
 };
@@ -79,6 +82,14 @@ struct CpuBackend {
         auto geometry = scene->geometry.find(id);
         return geometry != scene->geometry.end() && geometry->second &&
                geometry->second->type == RTC_GEOMETRY_TYPE_SPHERE_POINT;
+    }
+    // Whether a placement is a curve geometry.
+    bool curveGeometry(int id) const
+    {
+        if (CpuPlacement const* p = placement(unsigned(id))) return p->curve;
+        auto geometry = scene->geometry.find(id);
+        return geometry != scene->geometry.end() && geometry->second &&
+               geometry->second->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE;
     }
     // The primitives that always block shadow rays (CpuSceneState::occluders;
     // null: none known, every shadow ray takes the per-hit path).
@@ -208,6 +219,14 @@ struct CpuBackend {
         hit.objectSpace = rh.objectSpace;
         for (int i = 0; i < 4; ++i) hit.baryDerivatives[i] = rh.bary_derivatives[i];
         if (hit.surface.valid) hit.material = material ? material : materialOf(rh);
+        if (hit.surface.valid && curveGeometry(rh.geomid)) {
+            // The curve's radius scales its intersection error.
+            CpuPlacement const* known = placement(unsigned(rh.geomid));
+            auto const* curve = static_cast<CurveGeometry const*>(known ? known->geometry : scene->geometry.at(rh.geomid));
+            hit.curve = true;
+            hit.surface.offsetError = hitOffsetError(hit.surface.o, hit.surface.t,
+                                                     curve->radiusAt(unsigned(rh.primid), rh.bary_u));
+        }
         if (hit.surface.valid && sphereGeometry(rh.geomid)) {
             // An analytic sphere's radius scales its intersection error.
             CpuPlacement const* known = placement(unsigned(rh.geomid));
@@ -230,7 +249,8 @@ struct CpuBackend {
         for (int i = 0; i < 4; ++i) shading.hit->bary_derivatives[i] = hit.baryDerivatives[i];
         shading.hit->animation_time = animationTime;
         shading.material = hit.material;
-        hit.material->perturbNormal(*shading.hit);
+        shading.thin = hit.curve;
+        shading.hit->curve = hit.curve;
         hit.material->prepare(*shading.hit, shading.prepared);
         return shading;
     }
@@ -302,7 +322,7 @@ struct CpuBackend {
         result.medium = noMedium();
         result.interior = false;
         result.ior = 1.0f;
-        if (entersMedium(result.sample, shading.hit->front_face)) {
+        if (!shading.thin && entersMedium(result.sample, shading.hit->front_face)) {
             result.medium = medium(shading);
             profiling::Scope timer(profiling::MaterialMedium);
             if (const auto ior = shading.material->interiorIor(*shading.hit, shading.prepared)) {
@@ -503,7 +523,7 @@ struct CpuBackend {
         if (causticFilm) causticFilm->add(pixel, value, rng.next());
     }
     // The wall's BSDF sampled towards -hit.surface.d at xi, as a path's vertex
-    // samples it (perturbNormal, prepare).
+    // samples it (prepare).
     BsdfSample thinSample(CpuHit const& hit, float4 xi)
     {
         const CpuShading shading = prepare(hit);
@@ -518,6 +538,7 @@ struct CpuBackend {
         rh.objectSpace = hit.objectSpace;
         for (int i = 0; i < 4; ++i) rh.bary_derivatives[i] = hit.baryDerivatives[i];
         rh.animation_time = animationTime;
+        rh.curve = hit.curve;
         return hit.material->cutoutOpacity(rh);
     }
 

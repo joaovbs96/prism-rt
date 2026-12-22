@@ -127,6 +127,38 @@ struct type_caster<prism::Matrix4d> {
     }
 };
 
+// InstanceDesc::prototype: the handle of its kind (MeshId, SpheresId or
+// CurvesId), as the id classes themselves; any of them converts.
+template <>
+struct type_caster<prism::PrototypeId> {
+    NB_TYPE_CASTER(prism::PrototypeId, make_caster<prism::MeshId>::Name + const_name(" | ") +
+                                           make_caster<prism::SpheresId>::Name + const_name(" | ") +
+                                           make_caster<prism::CurvesId>::Name)
+    bool from_python(handle src, uint8_t, cleanup_list*) noexcept
+    {
+        prism::MeshId mesh;
+        prism::SpheresId spheres;
+        prism::CurvesId curves;
+        if (nb::try_cast(src, mesh)) value = mesh;
+        else if (nb::try_cast(src, spheres)) value = spheres;
+        else if (nb::try_cast(src, curves)) value = curves;
+        else return false;
+        return true;
+    }
+    static handle from_cpp(prism::PrototypeId const& id, rv_policy, cleanup_list*) noexcept
+    {
+        try {
+            switch (id.kind()) {
+            case prism::PrototypeId::Kind::Spheres: return nb::cast(prism::SpheresId{id.value()}).release();
+            case prism::PrototypeId::Kind::Curves: return nb::cast(prism::CurvesId{id.value()}).release();
+            default: return nb::cast(prism::MeshId{id.value()}).release();
+            }
+        } catch (...) {
+            return handle();
+        }
+    }
+};
+
 } // namespace nanobind::detail
 
 namespace prism::python {

@@ -38,6 +38,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Subdivision faces per scene | `--subdivision-budget-faces` | `prism:geometry:subdivisionBudgetFaces` | `SceneOptions::subdivisionBudgetFaces` | `SceneOptions.subdivision_budget_faces` |  |
 | Displacement subdivision level | `--displacement-level` | `prism:geometry:displacementLevel` | `SceneOptions::displacementLevel` | `SceneOptions.displacement_level` |  |
 | Displacement faces per mesh | `--displacement-max-faces` | `prism:geometry:displacementMaxFaces` | `SceneOptions::displacementMaxFaces` | `SceneOptions.displacement_max_faces` |  |
+| Default curve width | `--default-curve-width` | `prism:geometry:defaultCurveWidth` | `SceneOptions::defaultCurveWidth` | `SceneOptions.default_curve_width` |  |
 | Shared tangents | `--shared-tangents` | `prism:geometry:sharedTangents` | `SceneOptions::sharedTangents` | `SceneOptions.shared_tangents` |  |
 | BVH build quality | `--bvh-quality` | `prism:geometry:bvhQuality` | `SceneOptions::bvhQuality` | `SceneOptions.bvh_quality` |  |
 | Honor doubleSided | `--honor-double-sided` | `prism:geometry:honorDoubleSided` | `RenderSettings::honorDoubleSided` | `RenderSettings.honor_double_sided` |  |
