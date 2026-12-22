@@ -622,8 +622,8 @@ jobs:
 
       - name: Smoke-test usdview startup
         if: inputs.full-tests
-        # Qt needs an OpenGL implementation; hosted runners may not have one.
-        continue-on-error: true
+        # Qt needs an OpenGL implementation; the hosted runner has one.
+        timeout-minutes: 10
         run: |
           $pkg = "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER"
           $env:PRISM_DEVICE = "cpu"
