@@ -1350,7 +1350,9 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
 bool VulkanDevice::Impl::moveInstances(SceneManager& scene)
 {
     // The geometry, materials, images and bottom levels stay: the moved
-    // instances' records and the top level change.
+    // instances' records and the top level change. Interim callables that are no
+    // longer allowed need the full preparation, which builds the kernel.
+    if (interim && !interimAllowed) return false;
     auto const moves = scene.moves;
     if (!moves || !boundState || moves->from != boundState || !data || !pipeline || !descriptorSet ||
         !geometryCurrent || motion.bound || !buffersMirrored || !topLevelMirrored)
