@@ -1,7 +1,9 @@
 // PlacementTable against std::map, with copies that share chunks, and the
 // object space made from a placement's transform against its world's.
 // SharedValues: equal values share an entry until its last user goes.
+// InstanceTable: records hold every field of an InstanceDesc.
 #include "core/object_space.h"
+#include "scene/instance_table.h"
 #include "scene/placement_table.h"
 #include "scene/shared_values.h"
 
@@ -126,11 +128,75 @@ void sharedValues()
     check(held.use_count() == 1, "the last release drops the value");
 }
 
+bool holds(prism::scene_detail::InstanceTable const& table, uint64_t handle, prism::InstanceDesc const& desc)
+{
+    auto const instance = table.get(handle);
+    const prism::Matrix4d world = instance.world(), expected = desc.transform[prism::motion::NearestIndex(desc.transform)].value;
+    return instance.prototype() == desc.prototype && instance.materials() == desc.materials &&
+        std::memcmp(world.m, expected.m, sizeof(world.m)) == 0 && instance.visible() == desc.visible &&
+        instance.motion().size() == (prism::motion::Animated(desc.transform) ? desc.transform.size() : 0) &&
+        instance.primvars().size() == desc.primvars.size() &&
+        instance.lightLinkCategories() == desc.lightLinkCategories &&
+        instance.shadowLinkCategories() == desc.shadowLinkCategories && instance.primId() == desc.primId &&
+        instance.instanceId() == desc.instanceId && instance.userData() == desc.userData;
+}
+
+void instanceTable()
+{
+    using prism::scene_detail::InstanceTable;
+    prism::Matrix4d moved, projective, negativeZero;
+    moved[3][0] = 0.1, moved[1][2] = -3.0;
+    projective[0][3] = 0.25;
+    negativeZero[1][3] = -0.0;
+    prism::InstanceDesc plain;
+    plain.prototype = prism::MeshId{7};
+    plain.transform = prism::Constant(moved);
+    plain.materials = {prism::MaterialId{1}, prism::MaterialId{}, prism::MaterialId{2}};
+    plain.primId = 3, plain.instanceId = -5, plain.userData = ~0ull;
+    prism::InstanceDesc full = plain;
+    full.prototype = prism::SpheresId{7};
+    full.transform = {{-0.5, prism::Matrix4d()}, {0.25, moved}};
+    full.visible = false;
+    full.primvars.resize(2);
+    full.lightLinkCategories = {"a", "b"};
+    full.shadowLinkCategories = {"c"};
+
+    InstanceTable table;
+    const uint64_t a = table.add(plain), b = table.add(full);
+    check(holds(table, a, plain) && holds(table, b, full), "added instances");
+    const InstanceTable copy = table;
+    for (prism::Matrix4d const& matrix : {projective, negativeZero, moved}) {
+        plain.transform = full.transform = prism::Constant(matrix);
+        table.setTransform(a, plain.transform);
+        table.setTransform(b, full.transform);
+        check(holds(table, a, plain) && holds(table, b, full), "a set transform keeps its bits and the other fields");
+    }
+    plain.visible = false, plain.materials = {};
+    table.setVisible(a, false);
+    table.setMaterials(a, {});
+    check(holds(table, a, plain) && copy.get(a).visible() && copy.get(a).materials().size() == 3 &&
+              copy.get(b).motion().size() == 2, "edits do not reach a copy");
+    table.set(b, plain);
+    check(holds(table, b, plain), "a replaced instance");
+    table.remove(b);
+    check(!table.contains(b) && table.size() == 1 && copy.contains(b), "a removed instance");
+    const uint64_t again = table.add(full);
+    check(uint32_t(again) == uint32_t(b) && again != b && !table.contains(b) && holds(table, again, full),
+          "a reused slot has another generation");
+    size_t visited = 0;
+    table.forEach([&](uint64_t handle, InstanceTable::Instance const&) { visited += handle == a || handle == again; });
+    check(visited == 2 && !table.contains(0), "iteration visits the instances in use");
+    bool threw = false;
+    try { (void)table.get(b); } catch (prism::Error const& error) { threw = error.code() == prism::ErrorCode::InvalidHandle; }
+    check(threw, "a stale handle throws");
+}
+
 } // namespace
 
 int main()
 {
     sharedValues();
+    instanceTable();
     sharing();
     againstMap();
     objectSpaces();

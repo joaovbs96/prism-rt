@@ -61,12 +61,19 @@ private:
         uint32_t users = 0;
     };
     struct KeyHash {
+        template <class P>
+        static size_t Hash(P const& part) { return std::hash<P>()(part); }
+        template <class P>
+        static size_t Hash(std::vector<P> const& parts)
+        {
+            size_t hash = parts.size();
+            for (P const& part : parts) hash = hash * 1099511628211ull ^ Hash(part);
+            return hash;
+        }
         size_t operator()(Key const& key) const
         {
             size_t hash = 0;
-            std::apply([&](auto const&... part) {
-                ((hash = hash * 1099511628211ull ^ std::hash<std::decay_t<decltype(part)>>()(part)), ...);
-            }, key);
+            std::apply([&](auto const&... part) { ((hash = hash * 1099511628211ull ^ Hash(part)), ...); }, key);
             return hash;
         }
     };

@@ -79,10 +79,10 @@ Bounds SceneBounds(Scene const& scene)
     Scene::Impl& impl = detail::SceneAccess::impl(scene);
     Bounds bounds;
     const uint64_t backdrop = impl.backdrop ? impl.backdrop->instance : 0;
-    impl.instances.forEach([&](uint64_t handle, InstanceDesc& instance) {
-        if (!instance.visible || handle == backdrop || instance.transform.empty()) return;
-        const Matrix4d& transform = Nearest(instance.transform);
-        if (auto const* mesh = std::get_if<MeshId>(&instance.prototype)) {
+    impl.instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
+        if (!instance.visible() || handle == backdrop) return;
+        const Matrix4d transform = instance.world();
+        if (auto const* mesh = std::get_if<MeshId>(&instance.prototype())) {
             MeshDesc const& desc = impl.meshes.get(mesh->v, "mesh").desc;
             if (desc.points.empty()) return;
             BufferView const& points = Nearest(desc.points);
@@ -103,7 +103,7 @@ Bounds SceneBounds(Scene const& scene)
                                                              (k & 2) ? local.max[1] : local.min[1],
                                                              (k & 4) ? local.max[2] : local.min[2])));
         } else {
-            SpheresDesc const& desc = impl.spheres.get(std::get<SpheresId>(instance.prototype).v, "spheres").desc;
+            SpheresDesc const& desc = impl.spheres.get(std::get<SpheresId>(instance.prototype()).v, "spheres").desc;
             if (desc.centers.empty()) return;
             BufferView const& centers = Nearest(desc.centers);
             for (size_t i = 0; i < centers.count; ++i) {

@@ -71,32 +71,32 @@ InstanceId Scene::addInstance(InstanceDesc const& desc)
 }
 void Scene::updateInstance(InstanceId id, InstanceDesc const& desc)
 {
-    m_impl->instances.get(id.v, "instance");
+    (void)m_impl->instances.get(id.v);
     InstanceDesc retained = RetainInstance(desc);
     if (auto const* mesh = std::get_if<MeshId>(&retained.prototype)) m_impl->meshes.get(mesh->v, "mesh");
     else m_impl->spheres.get(std::get<SpheresId>(retained.prototype).v, "spheres");
     for (MaterialId material : retained.materials)
         if (material) m_impl->materials.get(material.v, "material");
-    m_impl->instances.get(id.v, "instance") = std::move(retained);
+    m_impl->instances.set(id.v, std::move(retained));
     m_impl->edited(DirtyKind::Structure | DirtyKind::Placement | DirtyKind::Material);
 }
 void Scene::setTransform(InstanceId id, Sampled<Matrix4d> const& transform)
 {
     Check(!transform.empty(), "an instance needs a transform");
-    m_impl->instances.get(id.v, "instance").transform = transform;
+    m_impl->instances.setTransform(id.v, transform);
     if (!m_impl->editedBesidesMoves) m_impl->movedInstances.push_back(id.v);
     m_impl->dirty |= uint32_t(DirtyKind::Placement);
 }
 void Scene::setVisible(InstanceId id, bool visible)
 {
-    m_impl->instances.get(id.v, "instance").visible = visible;
+    m_impl->instances.setVisible(id.v, visible);
     m_impl->edited(DirtyKind::Placement);
 }
 void Scene::setMaterials(InstanceId id, std::vector<MaterialId> const& materials)
 {
     for (MaterialId material : materials)
         if (material) m_impl->materials.get(material.v, "material");
-    m_impl->instances.get(id.v, "instance").materials = materials;
+    m_impl->instances.setMaterials(id.v, materials);
     m_impl->edited(DirtyKind::Material);
 }
 
@@ -208,7 +208,7 @@ void Scene::remove(SpheresId id)
 }
 void Scene::remove(InstanceId id)
 {
-    m_impl->instances.remove(id.v, "instance");
+    m_impl->instances.remove(id.v);
     m_impl->edited(DirtyKind::Structure);
 }
 void Scene::remove(MaterialId id)

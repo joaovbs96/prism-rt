@@ -8,6 +8,7 @@
 
 #include "environment_cache.h"
 #include "image_source.h"
+#include "instance_table.h"
 #include "revision_parts.h"
 #include "scene_internal.h"
 #include "scene_outlook.h"
@@ -335,7 +336,7 @@ struct Scene::Impl {
     };
     scene_detail::Slots<MeshEntry> meshes;
     scene_detail::Slots<SpheresEntry> spheres;
-    scene_detail::Slots<InstanceDesc> instances;
+    scene_detail::InstanceTable instances;
     struct MaterialEntry {
         MaterialDesc desc;
         std::shared_ptr<Material> compiled;  // null: not compiled yet
