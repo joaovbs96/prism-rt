@@ -281,6 +281,18 @@ bool sameRender(prism::RenderResult const& a, prism::RenderResult const& b)
     return same;
 }
 
+// The colours' mean absolute difference, relative to b's mean.
+float meanDifference(prism::RenderResult const& a, prism::RenderResult const& b)
+{
+    prism::Image const &x = a.aov(prism::Aov::Color), &y = b.aov(prism::Aov::Color);
+    double difference = 0, sum = 0;
+    for (size_t i = 0; i < y.valueCount(); ++i) {
+        difference += std::abs(x.floats()[i] - y.floats()[i]);
+        sum += std::abs(y.floats()[i]);
+    }
+    return float(difference / sum);
+}
+
 prism::RenderResult render(prism::Renderer const& renderer, Built const& b)
 {
     prism::Session session = renderer.createSession(b.scene, batchOptions(b.camera));
@@ -473,9 +485,12 @@ void copiedRevision(prism::Renderer const& renderer)
 }
 
 // Moving an instance of a curves prototype: the moves update in place, and the
-// renders match a scene built with the curves where they ended.
-void curveMoves(prism::Renderer const& renderer)
+// renders match a scene built with the curves where they ended. A GPU device
+// also updates its scene in place and matches the CPU within the spread of two
+// seeds, which the move itself exceeds.
+void curveMoves(prism::Renderer const& renderer, prism::DevicePreference preference)
 {
+    const bool gpu = preference != prism::DevicePreference::Cpu;
     static const std::vector<float> points{0, -1, 0, 0, 1, 0};
     static const std::vector<int32_t> counts{2};
     static const std::vector<float> widths{0.4f, 0.4f};
@@ -512,12 +527,19 @@ void curveMoves(prism::Renderer const& renderer)
         p.camera = p.scene.addCamera(camera);
         return p;
     };
-    auto image = [&](Placed const& p) {
-        prism::Session session = renderer.createSession(p.scene, batchOptions(p.camera));
-        return session.render();
+    auto open = [&](Placed const& p, prism::DevicePreference device, unsigned seed = 0) {
+        prism::SessionOptions options = batchOptions(p.camera);
+        options.device = device;
+        options.settings.seed = seed;
+        return renderer.createSession(p.scene, options);
     };
     Placed edited = make(translate(-2, 0, 0));
     edited.scene.commit();
+    prism::Session session = open(edited, preference);
+    session.render();
+    const prism::RenderResult unmoved = open(edited, prism::DevicePreference::Cpu).render();
+    const float spread = meanDifference(open(edited, prism::DevicePreference::Cpu, 1).render(), unmoved);
+    auto stats = [&] { return prism::detail::SessionAccess::device(session)->Acceleration(); };
     int step = 0;
     for (prism::Matrix4d const& to : {translate(-1.5, 0.5, 0), translate(-1, 0.2, 0), translate(-2.5, -0.4, 0)}) {
         edited.scene.setTransform(edited.moved, prism::Constant(to));
@@ -526,8 +548,24 @@ void curveMoves(prism::Renderer const& renderer)
               "move a curve instance " + std::to_string(++step) + " (" + describe(r) + ")");
         Placed fresh = make(to);
         fresh.scene.commit();
-        check(sameRender(image(edited), image(fresh)), "the moved curve instance renders as a fresh scene");
+        const prism::device::AccelerationStats before = stats();
+        const prism::RenderResult moved = session.render();
+        check(sameRender(moved, open(fresh, preference).render()), "the moved curve instance renders as a fresh scene");
+        if (!gpu) continue;
+        const prism::device::AccelerationStats after = stats();
+        check(after.instanceMoves - before.instanceMoves == 1 && after.scenePreparations == before.scenePreparations,
+              "the device moves the curve instance in place");
+        const prism::RenderResult cpu = open(fresh, prism::DevicePreference::Cpu).render();
+        const float difference = meanDifference(moved, cpu), move = meanDifference(unmoved, cpu);
+        note("  curve against the CPU " + std::to_string(difference) + ", two seeds " + std::to_string(spread) +
+             ", the move " + std::to_string(move));
+        check(difference < spread && spread < move, "the moved curve instance matches the CPU");
     }
+}
+
+void cpuCurveMoves(prism::Renderer const& renderer)
+{
+    curveMoves(renderer, prism::DevicePreference::Cpu);
 }
 
 // One GPU session across commits: instance moves alone update its scene in
@@ -601,6 +639,7 @@ void deviceMoves(prism::Renderer const& renderer, prism::DevicePreference prefer
                   " scene preparations");
         check(sameRender(result, freshRender(state)), step.name + ": the render differs from a fresh scene's");
     }
+    curveMoves(renderer, preference);
 }
 
 void vulkanMoves(prism::Renderer const& renderer)
@@ -798,7 +837,7 @@ int main(int argc, char** argv)
         run("dirty-kinds", dirtyKinds);
         run("pinned-spare", pinnedSpare);
         run("copied-revision", copiedRevision);
-        run("curve-moves", curveMoves);
+        run("curve-moves", cpuCurveMoves);
         run("vulkan-moves", vulkanMoves, true);
         run("metal-moves", metalMoves, true);
         run("consistent-revision", consistentRevision);
