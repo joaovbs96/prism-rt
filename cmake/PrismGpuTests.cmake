@@ -298,11 +298,15 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
     endif()
     # Images of scattering media are traced in parts of the pixel list: a tiny
     # target time cuts them into the smallest parts, a huge one into none. The
-    # images are bit-identical, with adaptive lists and with texture streaming.
-    foreach(_case media streaming)
+    # images are bit-identical, with adaptive lists, with texture streaming and
+    # with the denoiser's guides.
+    foreach(_case media streaming guides)
         set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/sss_glossy_cube.usda")
+        set(_denoise none)
         if(_case STREQUAL "streaming")
             set(_scene "${CMAKE_BINARY_DIR}/hydra/streaming/streaming_media.usda")
+        elseif(_case STREQUAL "guides")
+            set(_denoise aov)
         endif()
         foreach(_variant parts whole)
             set(_env "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
@@ -315,7 +319,7 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
             endif()
             add_test(NAME ${_prefix}_${_case}_${_variant}
                 COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 160 --height 160 --spp 48
-                    --adaptive-threshold 0.05 --adaptive-min-samples 16 --seed 0 --denoise none --device vulkan
+                    --adaptive-threshold 0.05 --adaptive-min-samples 16 --seed 0 --denoise ${_denoise} --device vulkan
                     --output "${_prism_kf}/dispatch_${_case}_${_variant}.exr")
             set_tests_properties(${_prefix}_${_case}_${_variant} PROPERTIES ENVIRONMENT "${_env}"
                 FIXTURES_SETUP ${_prefix}_${_case} FAIL_REGULAR_EXPRESSION "${_fail}")
@@ -327,6 +331,12 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
     endforeach()
     set_tests_properties(${_prefix}_streaming_parts ${_prefix}_streaming_whole PROPERTIES
         FIXTURES_REQUIRED prism_streaming_fixture)
+    if(PRISM_ENABLE_VK_OIDN)
+        add_test(NAME ${_prefix}_guides_match_denoised
+            COMMAND prism_compare_images "${_prism_kf}/dispatch_guides_whole.exr"
+                "${_prism_kf}/dispatch_guides_parts.exr" --exact --layer denoised)
+        set_tests_properties(${_prefix}_guides_match_denoised PROPERTIES FIXTURES_REQUIRED ${_prefix}_guides)
+    endif()
 endif()
 
 # MDL layout parity: one material set in the compute kernel and as callable
