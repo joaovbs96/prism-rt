@@ -278,7 +278,7 @@ struct VolumeFieldDesc {
 // read): extinction density * `extinction` (per unit density, per scene unit;
 // per metre with auto media units, as media coefficients), single-scattering
 // `albedo` and Henyey-Greenstein `anisotropy`. Negative densities read as 0.
-// Rendered by the CPU and Vulkan devices; builds without volume support (or a field that
+// Rendered by every device; builds without volume support (or a field that
 // cannot be read) report an Error diagnostic at commit and skip the volume.
 struct VolumeDesc {
     std::vector<VolumeFieldDesc> fields;
