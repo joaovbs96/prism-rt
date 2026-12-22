@@ -144,25 +144,13 @@ static void ResolveNetworkColorSpaces(UsdStagePtr const& stage, HdMaterialNetwor
     }
 }
 
-// The material prim data source of a composed UsdShade network: the network
-// as UsdImaging builds it (surface and displacement terminals), under the
-// mtlx render context, which the material service reads first.
-inline HdContainerDataSourceHandle
-UsdMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time)
+// The data source of a material prim with `networkMap` under the mtlx render
+// context (null: no node on its terminal `name`).
+static HdContainerDataSourceHandle
+MaterialDataSource(const UsdShadeMaterial& material, TfToken const& name, HdMaterialNetworkMap& networkMap)
 {
     const TfToken mtlxContext("mtlx");
-    const TfTokenVector contexts{mtlxContext};
-    const UsdShadeShader surface = material.ComputeSurfaceSource(contexts);
-    if (!surface) return nullptr;
-    HdMaterialNetworkMap networkMap;
-    UsdImagingBuildHdMaterialNetworkFromTerminal(surface.GetPrim(),
-        HdMaterialTerminalTokens->surface, contexts, contexts, &networkMap, time);
-    // Displacement, which the material service merges into the material
-    // (AddDisplacementShader) and geometry is displaced by at load time.
-    if (const UsdShadeShader displacement = material.ComputeDisplacementSource(contexts))
-        UsdImagingBuildHdMaterialNetworkFromTerminal(displacement.GetPrim(),
-            HdMaterialTerminalTokens->displacement, contexts, contexts, &networkMap, time);
-    const auto terminal = networkMap.map.find(HdMaterialTerminalTokens->surface);
+    const auto terminal = networkMap.map.find(name);
     if (terminal == networkMap.map.end() || terminal->second.nodes.empty()) return nullptr;
     ResolveNetworkColorSpaces(material.GetPrim().GetStage(), &networkMap);
     const HdDataSourceBaseHandle network =
@@ -177,6 +165,37 @@ UsdMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time)
         return HdRetainedContainerDataSource::New(2, names, values);
     }
     return HdRetainedContainerDataSource::New(HdMaterialSchemaTokens->material, schema);
+}
+
+// The material prim data source of a composed UsdShade network: the network
+// as UsdImaging builds it (surface and displacement terminals), under the
+// mtlx render context, which the material service reads first.
+inline HdContainerDataSourceHandle
+UsdMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time)
+{
+    const TfTokenVector contexts{TfToken("mtlx")};
+    const UsdShadeShader surface = material.ComputeSurfaceSource(contexts);
+    if (!surface) return nullptr;
+    HdMaterialNetworkMap networkMap;
+    UsdImagingBuildHdMaterialNetworkFromTerminal(surface.GetPrim(),
+        HdMaterialTerminalTokens->surface, contexts, contexts, &networkMap, time);
+    // Displacement, which the material service merges into the material
+    // (AddDisplacementShader) and geometry is displaced by at load time.
+    if (const UsdShadeShader displacement = material.ComputeDisplacementSource(contexts))
+        UsdImagingBuildHdMaterialNetworkFromTerminal(displacement.GetPrim(),
+            HdMaterialTerminalTokens->displacement, contexts, contexts, &networkMap, time);
+    return MaterialDataSource(material, HdMaterialTerminalTokens->surface, networkMap);
+}
+
+HdContainerDataSourceHandle UsdVolumeMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time)
+{
+    const TfTokenVector contexts{TfToken("mtlx")};
+    const UsdShadeShader volume = material.ComputeVolumeSource(contexts);
+    if (!volume) return nullptr;
+    HdMaterialNetworkMap networkMap;
+    UsdImagingBuildHdMaterialNetworkFromTerminal(volume.GetPrim(),
+        HdMaterialTerminalTokens->volume, contexts, contexts, &networkMap, time);
+    return MaterialDataSource(material, HdMaterialTerminalTokens->volume, networkMap);
 }
 
 std::map<SdfPath, UsdMaterialSource>

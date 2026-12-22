@@ -1146,9 +1146,12 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     result.prototypeUpdateFallback = true;
                                     result.updateFallbackReason = "tangent decision change requires full rebuild";
                                 }
+                                char const *const rebuildReason =
+                                    _VolumesReadMaterials(*bank, jobMaterialPaths) ? "a volume's material changed"
+                                    : _BatchedSphereReadsObjectSpace(*bank)
+                                        ? "a batched sphere's material reads object space" : nullptr;
                                 if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
-                                    !cancel->load(std::memory_order_relaxed) &&
-                                    _BatchedSphereReadsObjectSpace(*bank)) {
+                                    !cancel->load(std::memory_order_relaxed) && rebuildReason) {
                                     bank = _BuildSnapshot(retained, result.materialService.get(),
                                         jobSettings, jobMaterials, tags, device, prototypePool, [cancel] {
                                             return cancel->load(std::memory_order_relaxed);
@@ -1158,7 +1161,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     placementRebuiltAll = true;
                                     tangentsReconverted = false;
                                     result.prototypeUpdateFallback = true;
-                                    result.updateFallbackReason = "a batched sphere's material reads object space";
+                                    result.updateFallbackReason = rebuildReason;
                                 }
                             }
                             if (cancel->load(std::memory_order_relaxed))

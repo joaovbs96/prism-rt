@@ -6,6 +6,7 @@
 #include <pxr/usd/ar/resolver.h>
 #include <pxr/usd/ar/resolverContextBinder.h>
 
+#include <algorithm>
 #include <filesystem>
 
 namespace prism::usd::volumes {
@@ -24,50 +25,65 @@ std::string ResolveFile(pxr::SdfAssetPath const& asset, pxr::ArResolverContext c
 } // namespace
 
 std::optional<VolumeDesc> MakeVolumeDesc(std::string const& volumePath, std::vector<VolumeFieldSource> const& fields,
-                                         pxr::ArResolverContext const& context)
+                                         pxr::ArResolverContext const& context,
+                                         std::vector<std::string> const& materialFields)
 {
     auto const& log = prism::logging::Current();
-    auto skip = [&](std::string const& key, std::string const& why) {
-        log.warnOnce("volume", volumePath + "|" + key, "volume " + volumePath + ": " + why + "; the volume is not rendered");
-        return std::nullopt;
+    auto warn = [&](std::string const& key, std::string const& why) {
+        log.warnOnce("volume", volumePath + "|" + key, "volume " + volumePath + ": " + why);
     };
-    VolumeFieldSource const* density = nullptr;
-    for (VolumeFieldSource const& field : fields) {
-        if (field.name == "density") {
-            density = &field;
-        } else {
-            log.warnOnce("volume", volumePath + "|field|" + field.name,
-                         "volume " + volumePath + ": field '" + field.name +
-                             "' is ignored (only the density field renders)");
-        }
-    }
-    if (!density) return skip("nodensity", "it has no density field");
-    if (!density->openVdb)
-        return skip("type", "its density field " + density->path + " is not an OpenVDBAsset (the only field type read)");
-    static char const* const scalarTypes[] = {"", "float", "half", "double"};
-    bool scalar = false;
-    for (char const* type : scalarTypes) scalar = scalar || density->dataType == type;
-    if (!scalar)
-        return skip("datatype", "its density field " + density->path + " holds " + density->dataType +
-                                    " values (a scalar grid is needed)");
-    if (!volume::Supported())
-        return skip("openvdb", "this build reads no OpenVDB files (PRISM_ENABLE_OPENVDB)");
-    if (density->file.GetAssetPath().empty()) return skip("nofile", "its density field " + density->path + " has no filePath");
-    const std::string file = ResolveFile(density->file, context);
-    std::error_code error;
-    if (file.empty() || !std::filesystem::is_regular_file(file, error))
-        return skip("missing", "the file '" + density->file.GetAssetPath() +
-                                   (file.empty() ? "' does not resolve" : "' is not a file on disk"));
-    if (density->fieldIndex > 0)
-        log.warnOnce("volume", volumePath + "|index",
-                     "volume " + volumePath + ": fieldIndex " + std::to_string(density->fieldIndex) +
-                         " is ignored (the first grid of that name is read)");
+    // The field as the scene loads it; `problem` says why it cannot be.
+    auto describe = [&](VolumeFieldSource const& source, std::string& problem) -> std::optional<VolumeFieldDesc> {
+        const std::string what = "its " + source.name + " field " + source.path;
+        auto fail = [&](std::string const& why) {
+            problem = why;
+            return std::nullopt;
+        };
+        if (!source.openVdb) return fail(what + " is not an OpenVDBAsset (the only field type read)");
+        static char const* const scalarTypes[] = {"", "float", "half", "double"};
+        bool scalar = false;
+        for (char const* type : scalarTypes) scalar = scalar || source.dataType == type;
+        if (!scalar) return fail(what + " holds " + source.dataType + " values (a scalar grid is needed)");
+        if (!volume::Supported()) return fail("this build reads no OpenVDB files (PRISM_ENABLE_OPENVDB)");
+        if (source.file.GetAssetPath().empty()) return fail(what + " has no filePath");
+        const std::string file = ResolveFile(source.file, context);
+        std::error_code error;
+        if (file.empty() || !std::filesystem::is_regular_file(file, error))
+            return fail("the file '" + source.file.GetAssetPath() +
+                        (file.empty() ? "' does not resolve" : "' is not a file on disk"));
+        if (source.fieldIndex > 0)
+            warn("index|" + source.name, "fieldIndex " + std::to_string(source.fieldIndex) +
+                                             " is ignored (the first grid of that name is read)");
+        VolumeFieldDesc field;
+        field.name = source.name;
+        field.file = file;
+        field.gridName = source.fieldName;
+        return field;
+    };
     VolumeDesc desc;
-    VolumeFieldDesc field;
-    field.name = "density";
-    field.file = file;
-    field.gridName = density->fieldName;
-    desc.fields.push_back(std::move(field));
+    std::string problem = "it has no density field";
+    for (VolumeFieldSource const& source : fields) {
+        const bool density = source.name == "density";
+        const bool read = std::find(materialFields.begin(), materialFields.end(), source.name) != materialFields.end();
+        if (!density && !read) {
+            warn("field|" + source.name, "field '" + source.name + "' is ignored (" +
+                     (materialFields.empty() ? "only the density field renders)" : "its material does not read it)"));
+            continue;
+        }
+        std::string why;
+        if (auto field = describe(source, why)) desc.fields.push_back(std::move(*field));
+        else if (density) problem = why;
+        else warn("unread|" + source.name, why + "; the field is ignored");
+    }
+    const bool hasDensity = std::any_of(desc.fields.begin(), desc.fields.end(),
+                                        [](VolumeFieldDesc const& field) { return field.name == "density"; });
+    const bool densityUnread = std::any_of(fields.begin(), fields.end(),
+                                           [](VolumeFieldSource const& field) { return field.name == "density"; }) &&
+                               !hasDensity;
+    if (desc.fields.empty() || densityUnread) {
+        warn("skipped", problem + "; the volume is not rendered");
+        return std::nullopt;
+    }
     return desc;
 }
 

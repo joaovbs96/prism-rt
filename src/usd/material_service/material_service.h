@@ -24,6 +24,8 @@ namespace prism { class MaterialOutputs; }
 
 namespace prism::materials {
 
+struct VolumeMaterial;
+
 // SharedMdlContext(), the process-lifetime MDL runtime, is the core's
 // (shared_mdl_context.h).
 
@@ -109,6 +111,13 @@ public:
     // guarded by size and modification time across service recreation.
     // Data-source pointer identity is not a reliable change notification.
     std::shared_ptr<Material> Resolve(
+        const pxr::HdContainerDataSourceHandle& materialPrimDataSource,
+        const pxr::SdfPath& materialPath);
+
+    // The volume material of a material prim (volume_material.h), compiled
+    // once per document. Null when it has no volume output; one that cannot
+    // be used has a problem and no shader.
+    std::shared_ptr<const VolumeMaterial> ResolveVolume(
         const pxr::HdContainerDataSourceHandle& materialPrimDataSource,
         const pxr::SdfPath& materialPath);
 

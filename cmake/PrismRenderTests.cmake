@@ -4230,6 +4230,41 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
         endforeach()
     endforeach()
 
+    # The same volume under a MaterialX volume material (a chromatic density
+    # multiplier, an anisotropy, an emission curve of another field), and the
+    # warnings for materials that render otherwise.
+    foreach(_scene IN ITEMS volume_material volume_material_warnings)
+        configure_file(tests/hydra/fixtures/${_scene}.usda.in "${_prism_volume_fixture}/${_scene}.usda" COPYONLY)
+    endforeach()
+    prism_add_parity_fixture(NAME volume_material SCENE "${_prism_volume_fixture}/volume_material.usda" SPP 32)
+    set_tests_properties(prism_parity_volume_material_cli prism_parity_volume_material_hydra PROPERTIES
+        FIXTURES_REQUIRED prism_volume_fixture)
+    add_test(NAME prism_volume_material_differs
+        COMMAND prism_compare_images "${prism_parity_volume_material_dir}/cli/image.exr"
+            "${prism_parity_volume_usd_dir}/cli/image.exr" --tolerance 0.005 --mean-tolerance 0.005)
+    set_tests_properties(prism_volume_material_differs PROPERTIES WILL_FAIL TRUE
+        FIXTURES_REQUIRED "prism_parity_volume_material;prism_parity_volume_usd")
+    foreach(_case "context:its volume output is for the render context 'kma' only"
+                  "node:kma_pyroshader. is not in the MaterialX libraries"
+                  "two_fields:more than one field"
+                  "missing_field:reads field 'flame', which the volume does not have")
+        string(REPLACE ":" ";" _parts "${_case}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _message)
+        add_test(NAME prism_volume_material_${_name}_cli
+            COMMAND PrismRT --scene "${_prism_volume_fixture}/volume_material_warnings.usda" --camera /World/Camera
+                --width 8 --height 8 --spp 1 --device cpu ${_prism_fixed_sampling}
+                --output "${_prism_volume_fixture}/material_${_name}_cli.exr")
+        add_test(NAME prism_volume_material_${_name}_hydra
+            COMMAND prism_hydra_render "${_prism_volume_fixture}/volume_material_warnings.usda" /World/Camera
+                "${_prism_volume_fixture}/material_${_name}_hydra.exr" 8 8 1 ${_prism_fixed_sampling})
+        foreach(_frontend cli hydra)
+            set_tests_properties(prism_volume_material_${_name}_${_frontend} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
+                PASS_REGULAR_EXPRESSION "${_message}" FIXTURES_REQUIRED prism_volume_fixture)
+        endforeach()
+    endforeach()
+
     # Units (docs/site/media_units.md): with auto media units the density is
     # an extinction per metre. The same volume in a metre stage and, scaled
     # by 100, in a centimetre stage renders the same image on both loaders

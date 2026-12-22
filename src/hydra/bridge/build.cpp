@@ -145,7 +145,7 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
         }
     }
     if (prim.primType == HdPrimTypeTokens->volume)
-        _AppendVolume(scene, path, prim, snapshot, _WorldTransform(scene, path), renderTags);
+        _AppendVolume(scene, path, prim, materials, snapshot, _WorldTransform(scene, path), renderTags);
     if (prim.primType == HdPrimTypeTokens->domeLight && _IsEngineLightPath(path))
         snapshot->defaultDomePath = path;
     else if (prim.primType == HdPrimTypeTokens->domeLight)
