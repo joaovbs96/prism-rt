@@ -1,10 +1,8 @@
 #pragma once
 
-// The sizes of the parts a dispatch is traced in. The display driver resets
-// a device whose dispatch runs too long (two seconds on Windows), which one
-// sample of a large image of dense scattering media could. Each part is
-// sized from the times of those before it, never beyond what the slowest
-// allows.
+// The sizes of the parts of a dispatch that could outlast the display driver's
+// time limit (two seconds on Windows), such as one sample of a large image of
+// dense scattering media. Each is sized from the slowest part before it.
 
 #include <algorithm>
 #include <cmath>
@@ -15,9 +13,8 @@ namespace prism::device::gpu {
 
 class PartSizes {
 public:
-    // GPU seconds a path is assumed to take in the first part of pixels not
-    // traced yet, and at least in the later ones until all of them were:
-    // those before may not have shown the pixels that cost most.
+    // The GPU seconds assumed per path of the first part, and the fewest of
+    // the later ones until every pixel was traced: costly ones may follow.
     static constexpr double kFirstCost = 1.5e-5, kUnmeasuredCost = 4e-6;
     static constexpr double kFewestPaths = 1024.0;
 
@@ -30,8 +27,8 @@ public:
         if (!(m_seconds > 0.0)) return rest;
         double cost = std::max(m_expected, m_slowest);
         if (!m_measured) cost = std::max(cost, m_slowest > 0.0 ? kUnmeasuredCost : kFirstCost);
-        // A part never takes less than its longest walk: parts smaller than
-        // the first one save little, so they may take twice the time.
+        // A part takes at least its longest walk's time: smaller parts than
+        // the first save little, so they may take twice as long.
         if (cost > kFirstCost) cost = std::max(kFirstCost, 0.5 * cost);
         const double size = std::max(m_seconds / cost, kFewestPaths) / double(paths);
         // The rest in equal parts of whole thread groups.

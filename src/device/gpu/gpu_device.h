@@ -216,11 +216,10 @@ private:
     // The time one part of a dispatch should take; 0 (one part) without
     // scattering media.
     double PartSeconds() const;
-    // Runs `frame` over `pixels` pixels, `replicas` threads each, in parts
-    // (dispatch_parts.h); the image is that of one dispatch. The pixels are
-    // those of `list` (in kSlotPixels), or with none a preview's.
-    // `addReplicas` takes the first entry and the size of each part of a
-    // replicated one.
+    // Runs `frame` in parts (dispatch_parts.h) over the `pixels` pixels of
+    // `list` (in kSlotPixels), or a preview's without one, `replicas` threads
+    // each: the image is that of one dispatch. `addReplicas` takes the first
+    // entry and the size of each replicated part.
     bool DispatchParts(GpuFrame frame, uint32_t const* list, size_t pixels, int replicas, PartSizes& sizes,
                        double* gpuSeconds, std::string* error,
                        std::function<void(size_t first, size_t size)> const& addReplicas = {});
