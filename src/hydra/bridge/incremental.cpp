@@ -215,10 +215,14 @@ bool _UpdatePlacements(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot,
         _CachePlacementInputs(index, snapshot, &prototypes);
     } else {
         // Topology and dependency membership are unchanged. Retain the bank's
-        // metadata and refresh only captured inputs named by this notice.
-        for (auto const &path : dirtyPaths)
-            if (snapshot->instancerInputs.contains(path))
+        // metadata and refresh only the captured inputs of the updated instancers.
+        auto refresh = [&](SdfPath const &path) {
+            if (snapshot->instancerPrototypeUsers.contains(path))
                 snapshot->instancerInputs[path] = index->GetPrim(path).dataSource;
+        };
+        for (auto const &path : dirtyPaths) refresh(path);
+        if (dirtyPaths.empty())
+            for (auto const &[path, users] : snapshot->instancerPrototypeUsers) refresh(path);
     }
     return commit();
 }

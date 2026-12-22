@@ -1091,6 +1091,11 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                             if (!batchNeedsFullSnapshot &&
                                 jobDirtyKinds & static_cast<unsigned int>(
                                     SceneDirtyKind::Placement)) {
+                                // These steps stored every instancer's newest inputs: without earlier
+                                // ones to compare with, an edited instancer updates all its placements.
+                                if (leafStructure || restoredPrototypes)
+                                    for (SdfPath const &path : jobPlacementPaths)
+                                        bank->instancerInputs.erase(path);
                                 bool const placementUpdated = _UpdatePlacements(retained, bank.get(),
                                   tags, jobPlacementPaths, [cancel] {
                                     return cancel->load(

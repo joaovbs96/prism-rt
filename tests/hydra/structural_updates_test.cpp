@@ -33,11 +33,11 @@ std::map<SdfPath,int> Ids(Fixture &fixture) {
         if(!frame->picking->primPaths[i].IsEmpty()) ids[frame->picking->primPaths[i]]=static_cast<int>(i);
     return ids;
 }
-HdContainerDataSourceHandle Hidden() {
+HdContainerDataSourceHandle Hidden(HdContainerDataSourceHandle prim=Plane()) {
     auto visibility=HdVisibilitySchema::Builder().SetVisibility(
         HdRetainedTypedSampledDataSource<bool>::New(false)).Build();
     return HdOverlayContainerDataSource::New(HdRetainedContainerDataSource::New(
-        HdVisibilitySchemaTokens->visibility,visibility),Plane());
+        HdVisibilitySchemaTokens->visibility,visibility),prim);
 }
 HdContainerDataSourceHandle InvalidMesh() {
     auto topology=HdMeshTopologySchema::Builder()
@@ -46,11 +46,12 @@ HdContainerDataSourceHandle InvalidMesh() {
     return HdOverlayContainerDataSource::New(HdRetainedContainerDataSource::New(
         HdMeshSchemaTokens->mesh,HdMeshSchema::Builder().SetTopology(topology).Build()),Plane());
 }
-HdContainerDataSourceHandle EmptyInstancedMesh(SdfPath instancer=SdfPath("/Instancer")) {
+HdContainerDataSourceHandle EmptyInstancedMesh(SdfPath instancer=SdfPath("/Instancer"),
+                                               HdContainerDataSourceHandle prim=Plane()) {
     auto by=HdInstancedBySchema::Builder().SetPaths(
         HdRetainedTypedSampledDataSource<VtArray<SdfPath>>::New({instancer})).Build();
     return HdOverlayContainerDataSource::New(HdRetainedContainerDataSource::New(
-        HdInstancedBySchemaTokens->instancedBy,by),Plane());
+        HdInstancedBySchemaTokens->instancedBy,by),prim);
 }
 HdContainerDataSourceHandle InstancesAt(VtVec3fArray const &positions, VtIntArray const &indices,
                                         SdfPath prototype=SdfPath("/Proto")) {
@@ -122,11 +123,11 @@ HdContainerDataSourceHandle LargeMesh() {
         HdMeshSchemaTokens->mesh,HdMeshSchema::Builder().SetTopology(topology).Build(),
         HdPrimvarsSchemaTokens->primvars,HdRetainedContainerDataSource::New(TfToken("points"),pv)),Plane());
 }
-// Up to four instances side by side, all in view.
-HdContainerDataSourceHandle Row(int count,float y=0) {
+// Up to four instances side by side, all in view; the first one `raised` above the others.
+HdContainerDataSourceHandle Row(int count,float y=0,float raised=0,SdfPath prototype=SdfPath("/Proto")) {
     VtIntArray indices; VtVec3fArray positions;
-    for (int i=0;i<count;++i) { indices.push_back(i); positions.push_back(GfVec3f(-.75f+.5f*i,y,0)); }
-    return InstancesAt(positions,indices);
+    for (int i=0;i<count;++i) { indices.push_back(i); positions.push_back(GfVec3f(-.75f+.5f*i,i ? y : y+raised,0)); }
+    return InstancesAt(positions,indices,prototype);
 }
 HdContainerDataSourceHandle Placed(GfVec3d position,double size,HdContainerDataSourceHandle prim) {
     GfMatrix4d matrix(1); matrix.SetScale(size); matrix.SetTranslateOnly(position);
@@ -178,28 +179,36 @@ struct EditedScene {
         return darkest;
     }
 };
+void AddLinkedLight(EditedScene &scene) {
+    scene.Set(SdfPath("/Light"),HdPrimTypeTokens->sphereLight,LinkedLight());
+    scene.Set(SdfPath("/Floor"),HdPrimTypeTokens->mesh,Linked(Placed({0,0,-.5},4,Plane())));
+}
 // Every placement that an edit attaches takes its prim's light and shadow links. The edits alternate
 // between two snapshots: made twice, each edit changes both.
 void CheckLinkedEdits() {
-    const SdfPath mesh("/Mesh"),added("/Added"),plain("/Plain"),instancer("/Instancer");
-    auto light=[](EditedScene &scene) {
-        scene.Set(SdfPath("/Light"),HdPrimTypeTokens->sphereLight,LinkedLight());
-        scene.Set(SdfPath("/Floor"),HdPrimTypeTokens->mesh,Linked(Placed({0,0,-.5},4,Plane())));
-    };
+    const SdfPath mesh("/Mesh"),plain("/Plain"),instancer("/Instancer");
+    const SdfPath added[]={SdfPath("/Added1"),SdfPath("/Added2"),SdfPath("/Added3")};
     {
-        EditedScene scene; light(scene);
+        EditedScene scene; AddLinkedLight(scene);
         scene.Set(mesh,HdPrimTypeTokens->mesh,Linked(Placed({-.5,0,0},.4,Plane()))); scene.fixture.Render();
         Require(scene.Darkest(mesh)>0,"The linked light does not reach its mesh");
+        auto add=[&](int i) { scene.Add(added[i],Linked(Placed({.5,.6*i-.6,0},.3,Plane()))); };
+        // Another mesh moves in the same updates, which alone keeps the links as they are. A mesh that is
+        // added again can take over its old links, so each update adds a new one.
+        for (int i=0;i<3;++i) {
+            scene.Place(mesh,Linked(Placed({-.5,.1+.1*i,0},.4,Plane())));
+            add(i); scene.Check("An added mesh lost its light and shadow links");
+        }
         for (int i=0;i<2;++i) {
-            scene.Add(added,Linked(Placed({.5,0,0},.4,Plane()))); scene.Check("An added mesh lost its light and shadow links");
-            scene.Remove(added); scene.Check("Removing a linked mesh changed the other links");
+            scene.Remove(added[0]); scene.Check("Removing a linked mesh changed the other links");
+            add(0); scene.Check("A mesh lost its light and shadow links when it was added again");
         }
         scene.Remove(mesh); scene.Add(plain,Placed({-.5,0,0},.4,Plane()));
         scene.Check("An unlinked mesh kept the links of the mesh it replaced");
         Require(scene.Darkest(plain)==0,"The linked light reaches an unlinked mesh");
     }
     {
-        EditedScene scene; light(scene);
+        EditedScene scene; AddLinkedLight(scene);
         scene.Set(SdfPath("/Proto"),HdPrimTypeTokens->mesh,Linked(Placed({0,0,0},.3,EmptyInstancedMesh(instancer))));
         scene.Set(instancer,HdPrimTypeTokens->instancer,Row(3)); scene.fixture.Render();
         for (int count : {1,1,3,3,4,4}) {
@@ -207,11 +216,69 @@ void CheckLinkedEdits() {
         }
     }
 }
+// An instancer edit that is replayed with a structural edit, of the same update or of the one before,
+// reaches every placement in both snapshots.
+void CheckInstancerEdits() {
+    const SdfPath instancer("/Instancer"),box("/Box");
+    auto boxAt=[](double x) { return Linked(Placed({x,.6,0},.3,Plane())); };
+    for (bool together : {false,true}) {
+        EditedScene scene; AddLinkedLight(scene);
+        scene.Set(SdfPath("/Proto"),HdPrimTypeTokens->mesh,Linked(Placed({0,0,0},.3,EmptyInstancedMesh(instancer))));
+        scene.Set(instancer,HdPrimTypeTokens->instancer,Row(4)); scene.Set(box,HdPrimTypeTokens->mesh,boxAt(0));
+        scene.fixture.Render();
+        auto edit=[&](HdContainerDataSourceHandle data,const char *reason) {
+            scene.Remove(box); if (!together) scene.fixture.Render();
+            scene.Add(box,boxAt(0)); if (!together) scene.fixture.Render();
+            scene.Place(instancer,data); scene.Check(reason);
+            for (double x : {.3,0.}) { scene.Place(box,boxAt(x)); scene.Check(reason); }
+        };
+        edit(Row(2),"An instancer kept its old instances after a structural edit");
+        edit(Hidden(Row(2)),"An instancer kept its old visibility after a structural edit");
+        edit(Row(2,-.4f),"An instancer kept its old transforms after a structural edit");
+        // Later edits compare with the inputs of this one again: only the moved instance updates, in both
+        // snapshots. The first of these edits is replayed with the last move of the box.
+        for (int i=1;i<=3;++i) {
+            scene.Place(instancer,Row(2,-.4f,.1f*i)); scene.fixture.Render();
+            Require(i==1 || Stat(scene.fixture.bridge->GetStats(),"lastPlacementRecordsVisited")==1,
+                "Moving one instance after a structural edit updated all of them");
+        }
+    }
+    // Changed render tags update every placement, and the next edit compares with the inputs they used.
+    // The first change visits all placements for the first time, which stores the inputs in any case.
+    EditedScene scene; AddLinkedLight(scene);
+    scene.Set(SdfPath("/Proto"),HdPrimTypeTokens->mesh,Linked(Placed({0,0,0},.3,EmptyInstancedMesh(instancer))));
+    scene.Set(instancer,HdPrimTypeTokens->instancer,Row(4)); scene.fixture.Render();
+    for (TfToken const &tag : {HdRenderTagTokens->proxy,HdRenderTagTokens->render}) {
+        scene.fixture.tags.push_back(tag);
+        for (auto const &row : {Row(2),Row(2,-.4f),Row(2,-.4f,.1f)}) {
+            scene.Place(instancer,row); scene.Check("An instancer edit was lost after a change of the render tags");
+        }
+    }
+}
+// A prototype evicted by the hidden geometry budget returns with its light and shadow links, and an
+// instancer edit of the same update is kept.
+void CheckRestoredPrototype() {
+    const SdfPath instancer("/Instancer"),others("/Others"),large("/Large");
+    EditedScene scene; auto settings=scene.fixture.bridge->GetSettings();
+    settings.hiddenGeometryBudgetMiB=1; scene.fixture.bridge->SetSettings(settings);
+    AddLinkedLight(scene);
+    scene.Set(SdfPath("/Proto"),HdPrimTypeTokens->mesh,Linked(Placed({0,0,0},.3,EmptyInstancedMesh(instancer))));
+    scene.Set(instancer,HdPrimTypeTokens->instancer,Row(4));
+    scene.Set(large,HdPrimTypeTokens->mesh,Linked(Placed({0,0,0},.3,EmptyInstancedMesh(others,LargeMesh()))));
+    scene.Set(others,HdPrimTypeTokens->instancer,Row(0,0,0,large)); scene.fixture.Render();
+    Require(Stat(scene.fixture.bridge->GetStats(),"evictedPrototypeCount")==1,"The unused prototype was not evicted");
+    scene.Place(others,Row(1,.6f,0,large)); scene.Check("A restored prototype lost its light and shadow links");
+    Require(scene.Darkest(large)>0,"The linked light does not reach the restored prototype");
+    // The other snapshot restores the prototype in the update that applies this edit.
+    scene.Place(instancer,Row(2)); scene.Check("An instancer kept its old instances when a prototype was restored");
+}
 }
 
 int RunStructuralUpdateTests() {
     try {
         CheckLinkedEdits();
+        CheckInstancerEdits();
+        CheckRestoredPrototype();
         for (int count : {16,128,1024,16384}) {
             Fixture fixture;
             auto addGroup=[&](Fixture &target,SdfPath const &root) {
