@@ -932,9 +932,7 @@ void Bench(prism::Renderer const& renderer)
     // Rasterisation alone (resolve), 1M triangles.
     prism::detail::RenderLock lock(scene);
     auto revision = prism::detail::SceneAccess::committedRevision(scene);
-    int placement = -1;
-    for (auto const& [id, info] : *revision.placements)
-        if (info.instance == gridInstance) placement = int(id);
+    const int placement = revision.placementOf(gridInstance);
     for (unsigned size : {1024u, 4096u}) {
         prism::bake::MeshUvLayout layout(*revision.manager, placement, {}, "", Float2(0, 0), Float2(1, 1), size, size);
         std::vector<prism::bake::SurfacePoint> points(size_t(size) * size);

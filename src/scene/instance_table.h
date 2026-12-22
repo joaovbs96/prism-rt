@@ -33,6 +33,7 @@ struct InstanceRecord {
     uint32_t state = 0;
     int32_t primId = -1, instanceId = -1;
     uint64_t userData = 0;
+    bool visible() const { return (state & kVisible) != 0u; }
 };
 static_assert(sizeof(InstanceRecord) == 128 && std::is_trivially_copyable_v<InstanceRecord>);
 
@@ -45,6 +46,36 @@ struct InstanceExtras {
     {
         return transform.empty() && primvars.empty() && lightLinkCategories.empty() && shadowLinkCategories.empty();
     }
+};
+
+// The records by slot, with the extras they index: what a revision keeps of
+// the descriptions it was made from.
+struct InstanceRecords {
+    PlacementTable<InstanceRecord> bySlot;  // free slots keep their generation
+    PlacementTable<std::shared_ptr<const InstanceExtras>> extras;
+
+    static InstanceExtras const& None()
+    {
+        static const InstanceExtras none;
+        return none;
+    }
+    InstanceExtras const& extrasOf(InstanceRecord const& record) const
+    {
+        const uint32_t index = record.state & InstanceRecord::kExtras;
+        return index ? *extras.at(int(index - 1u)) : None();
+    }
+    // At the frame time.
+    Matrix4d world(InstanceRecord const& record) const
+    {
+        Sampled<Matrix4d> const& samples = extrasOf(record).transform;
+        if (!samples.empty()) return samples[motion::NearestIndex(samples)].value;
+        Matrix4d world;
+        for (int r = 0; r < 4; ++r) std::memcpy(world.m[r], record.world[r], sizeof(record.world[r]));
+        return world;
+    }
+    Matrix4d world(uint32_t slot) const { return world(bySlot.at(int(slot))); }
+    bool visible(uint32_t slot) const { return bySlot.at(int(slot)).visible(); }
+    uint64_t handle(uint32_t slot) const { return (uint64_t(bySlot.at(int(slot)).generation) << 32) | slot; }
 };
 
 class InstanceTable {
@@ -71,7 +102,7 @@ public:
     public:
         InstancePrototype const& prototype() const { return m_table->m_prototypes[m_record->prototype].value; }
         std::vector<MaterialId> const& materials() const { return m_table->m_materials[m_record->materials].ids; }
-        bool visible() const { return (m_record->state & InstanceRecord::kVisible) != 0u; }
+        bool visible() const { return m_record->visible(); }
         int32_t primId() const { return m_record->primId; }
         int32_t instanceId() const { return m_record->instanceId; }
         uint64_t userData() const { return m_record->userData; }
@@ -79,14 +110,7 @@ public:
         std::vector<std::string> const& lightLinkCategories() const { return extras().lightLinkCategories; }
         std::vector<std::string> const& shadowLinkCategories() const { return extras().shadowLinkCategories; }
         // At the frame time.
-        Matrix4d world() const
-        {
-            Sampled<Matrix4d> const& samples = extras().transform;
-            if (!samples.empty()) return samples[motion::NearestIndex(samples)].value;
-            Matrix4d world;
-            for (int r = 0; r < 4; ++r) std::memcpy(world.m[r], m_record->world[r], sizeof(m_record->world[r]));
-            return world;
-        }
+        Matrix4d world() const { return m_table->m_records.world(*m_record); }
         // Its samples (empty: it does not move).
         Sampled<Matrix4d> motion() const
         {
@@ -97,24 +121,19 @@ public:
     private:
         friend class InstanceTable;
         Instance(InstanceTable const* table, InstanceRecord const* record) : m_table(table), m_record(record) {}
-        InstanceExtras const& extras() const
-        {
-            static const InstanceExtras none;
-            const uint32_t index = m_record->state & InstanceRecord::kExtras;
-            return index ? *m_table->m_extras.at(int(index - 1u)) : none;
-        }
+        InstanceExtras const& extras() const { return m_table->m_records.extrasOf(*m_record); }
         InstanceTable const* m_table;
         InstanceRecord const* m_record;
     };
 
     uint64_t add(InstanceDesc desc)
     {
-        uint32_t slot = uint32_t(m_records.size());
+        uint32_t slot = uint32_t(m_records.bySlot.size());
         if (!m_free.empty()) {
             slot = m_free.back();
             m_free.pop_back();
         }
-        InstanceRecord& record = m_records[int(slot)];
+        InstanceRecord& record = m_records.bySlot[int(slot)];
         ++record.generation;
         record.state = InstanceRecord::kLive;
         write(record, std::move(desc));
@@ -131,7 +150,7 @@ public:
     void setTransform(uint64_t handle, Sampled<Matrix4d> const& transform)
     {
         InstanceRecord& record = writable(handle);
-        InstanceExtras extras = Instance(this, &record).extras();
+        InstanceExtras extras = m_records.extrasOf(record);
         writeTransform(record, extras, transform);
         writeExtras(record, std::move(extras));
     }
@@ -167,23 +186,24 @@ public:
     template <class F>
     void forEach(F const& f) const
     {
-        for (auto const& [slot, record] : m_records)
+        for (auto const& [slot, record] : m_records.bySlot)
             if (record.state & InstanceRecord::kLive)
                 f((uint64_t(record.generation) << 32) | uint32_t(slot), Instance(this, &record));
     }
-    size_t size() const { return m_records.size() - m_free.size(); }
+    size_t size() const { return m_records.bySlot.size() - m_free.size(); }
+    InstanceRecords const& records() const { return m_records; }
 
 private:
     InstanceRecord const* find(uint64_t handle) const
     {
-        InstanceRecord const* record = m_records.get(int(uint32_t(handle)));
+        InstanceRecord const* record = m_records.bySlot.get(int(uint32_t(handle)));
         return record && (record->state & InstanceRecord::kLive) && record->generation == uint32_t(handle >> 32)
             ? record : nullptr;
     }
     InstanceRecord& writable(uint64_t handle)
     {
         (void)get(handle);
-        return m_records[int(uint32_t(handle))];
+        return m_records.bySlot[int(uint32_t(handle))];
     }
     // The former prototype and material list stay acquired.
     void write(InstanceRecord& record, InstanceDesc desc)
@@ -217,7 +237,7 @@ private:
         uint32_t index = record.state & InstanceRecord::kExtras;
         if (extras.empty()) {
             if (index) {
-                m_extras.erase(int(index - 1u));
+                m_records.extras.erase(int(index - 1u));
                 m_freeExtras.push_back(index - 1u);
             }
             record.state &= ~InstanceRecord::kExtras;
@@ -228,19 +248,18 @@ private:
                 index = m_freeExtras.back() + 1u;
                 m_freeExtras.pop_back();
             } else {
-                index = uint32_t(m_extras.size()) + 1u;
+                index = uint32_t(m_records.extras.size()) + 1u;
             }
             if (index > InstanceRecord::kExtras) throw Error(ErrorCode::InvalidArgument, "too many instances");
             record.state |= index;
         }
-        m_extras[int(index - 1u)] = std::make_shared<const InstanceExtras>(std::move(extras));
+        m_records.extras[int(index - 1u)] = std::make_shared<const InstanceExtras>(std::move(extras));
     }
 
-    PlacementTable<InstanceRecord> m_records;  // by slot; free ones keep their generation
+    InstanceRecords m_records;
     std::vector<uint32_t> m_free;
     SharedValues<PrototypeValue> m_prototypes;
     SharedValues<MaterialsValue> m_materials;
-    PlacementTable<std::shared_ptr<const InstanceExtras>> m_extras;
     std::vector<uint32_t> m_freeExtras;
 };
 

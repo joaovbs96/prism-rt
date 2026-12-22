@@ -39,6 +39,12 @@ public:
         m_entries[int(index)] = {std::move(value), 1u};
         return index;
     }
+    // One user more of the entry at `index`.
+    uint32_t share(uint32_t index)
+    {
+        ++m_entries[int(index)].users;
+        return index;
+    }
     void release(uint32_t index)
     {
         Entry& entry = m_entries[int(index)];

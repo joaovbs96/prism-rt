@@ -132,7 +132,7 @@ void buildAndRender(prism::Renderer const& renderer)
     const RayHit hit = cast(manager, Float3(0.5f, 0.25f, 2), Float3(0, 0, -1));
     check(hit.geomid != int(RTC_INVALID_GEOMETRY_ID) && std::abs(hit.p.z()) < 1e-5f, "a ray hits the quad");
     check(manager.getMaterial(hit) != nullptr && manager.lights.size() == 1, "the hit has the material; one light");
-    auto const* info = prism::detail::SceneAccess::placement(scene, unsigned(hit.geomid));
+    auto const info = prism::detail::SceneAccess::placement(scene, unsigned(hit.geomid));
     check(info && info->primId == 7 && info->instance == placed, "the placement reports the instance's prim id");
 
     // A 16x16 CPU render looking down -Z from z = 4.

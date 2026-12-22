@@ -9,6 +9,7 @@
 #include "environment_cache.h"
 #include "image_source.h"
 #include "instance_table.h"
+#include "placed_table.h"
 #include "revision_parts.h"
 #include "scene_internal.h"
 #include "scene_outlook.h"
@@ -279,23 +280,11 @@ struct DefaultDomeStorage {
     std::unique_ptr<Environment> dome;
 };
 
-// An attachable placement; its Embree geometry id is its index in
-// Revision::placed (hidden ones keep their id, unattached).
-struct Placed {
-    uint64_t instance = 0;
-    std::shared_ptr<ShapeStorage> shape;     // mesh placements
-    std::shared_ptr<SphereStorage> spheres;  // sphere placements
-    Matrix4d world;
-    bool visible = true;
-    // Slots (slot 0 resolved); placements with the same ones share the list.
-    std::shared_ptr<const std::vector<Material*>> materials;
-    std::shared_ptr<const InstancePrimvars> primvars;
-};
-
 struct Revision {
     std::unique_ptr<SceneManager> manager;
     std::shared_ptr<TopLevel> top;           // owns manager->scene
-    PlacementTable<Placed> placed;           // by id, from 0 without gaps
+    PlacedTable placed;                      // by Embree geometry id; hidden ones are not attached
+    scene_detail::InstanceRecords instances; // as this revision places them
     std::vector<std::shared_ptr<Material>> materials;
     std::vector<uint64_t> materialHandles;   // the MaterialId of each of `materials`
     // The materials that declare outputs, with them (material AOVs).
@@ -303,7 +292,8 @@ struct Revision {
     std::shared_ptr<EnvironmentStorage> environment;
     std::shared_ptr<LightStorage> lights;
     std::shared_ptr<DefaultDomeStorage> defaultDome;
-    PlacementTable<detail::PlacementInfo> placements;
+    // What placement `id` reports (none: there is none, or it is hidden).
+    std::optional<detail::PlacementInfo> placement(int id) const;
 };
 
 struct Scene::Impl {
