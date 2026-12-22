@@ -9,6 +9,7 @@
 # stock pick and selection tasks. A plain mesh, two native instances that each
 # hold two nested native instances, and a PointInstancer of three cards (the
 # middle one hidden by invisibleIds, so ordinals and authored indices differ).
+# Between them, curves: a prim of two strands and a PointInstancer of a strand.
 def Xform "World"
 {
     def Camera "Camera"
@@ -67,6 +68,35 @@ def Xform "World"
                 int[] faceVertexIndices = [0, 1, 2, 3]
                 point3f[] points = [(-0.4, -0.4, 0), (0.4, -0.4, 0), (0.4, 0.4, 0), (-0.4, 0.4, 0)]
                 color3f[] primvars:displayColor = [(0.2, 0.3, 0.8)]
+            }
+        }
+    }
+
+    def BasisCurves "Strands"
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2, 2]
+        point3f[] points = [(-3.8, 0.3, 0), (-2.2, 0.3, 0), (-3.8, -0.3, 0), (-2.2, -0.3, 0)]
+        float[] widths = [0.4] (interpolation = "constant")
+        color3f[] primvars:displayColor = [(0.7, 0.6, 0.2)]
+    }
+
+    def PointInstancer "Tufts"
+    {
+        point3f[] positions = [(-0.6, 0, 0), (0.6, 0, 0), (1.8, 0, 0)]
+        int[] protoIndices = [0, 0, 0]
+        int64[] invisibleIds = [1]
+        rel prototypes = </World/Tufts/Prototypes/Strand>
+
+        def Scope "Prototypes"
+        {
+            def BasisCurves "Strand"
+            {
+                uniform token type = "linear"
+                int[] curveVertexCounts = [2]
+                point3f[] points = [(-0.4, 0, 0), (0.4, 0, 0)]
+                float[] widths = [0.5] (interpolation = "constant")
+                color3f[] primvars:displayColor = [(0.7, 0.2, 0.6)]
             }
         }
     }

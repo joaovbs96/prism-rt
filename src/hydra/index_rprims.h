@@ -29,7 +29,8 @@ class PrismRprimIds final
 {
 public:
     // The rprim types the delegate declares: the geometry PrismRT renders
-    // (meshes, including converted implicit surfaces, and analytic spheres).
+    // (meshes, including converted implicit surfaces, analytic spheres and
+    // curves).
     static TfTokenVector const &SupportedTypes();
 
     void Add(HdRprim const *rprim);

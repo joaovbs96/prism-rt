@@ -422,7 +422,9 @@ void PrismTaskDelegate::PrimsAdded(HdSceneIndexBase const &sender,
         const bool previousWasRenderSettings = previousType == HdPrimTypeTokens->renderSettings;
         renderSettingsChanged = renderSettingsChanged ||
             entry.primType == HdPrimTypeTokens->renderSettings || previousWasRenderSettings;
-        const bool previousWasGeometry = previousType == HdPrimTypeTokens->mesh || previousType == HdPrimTypeTokens->sphere;
+        auto const &geometryTypes = PrismRprimIds::SupportedTypes();
+        const bool previousWasGeometry =
+            std::find(geometryTypes.begin(), geometryTypes.end(), previousType) != geometryTypes.end();
         if (HdPrimTypeIsLight(entry.primType) && !previousWasGeometry && !hadChildren &&
             (previousType.IsEmpty() || HdPrimTypeIsLight(previousType))) {
             // Lights are rebuilt on their own, without the geometry.

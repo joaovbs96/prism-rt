@@ -10,7 +10,7 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 TfTokenVector const &PrismRprimIds::SupportedTypes()
 {
-    static const TfTokenVector types{HdPrimTypeTokens->mesh, HdPrimTypeTokens->sphere};
+    static const TfTokenVector types{HdPrimTypeTokens->mesh, HdPrimTypeTokens->sphere, HdPrimTypeTokens->basisCurves};
     return types;
 }
 
