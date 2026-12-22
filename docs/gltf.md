@@ -18,7 +18,7 @@ prism.gltf.load(scene, "model.glb")
 | `--gltf-light-scale F` | Multiply the light intensities |
 | `--honor-double-sided true` | Hide the back faces of single-sided materials |
 
-When OpenUSD has a file format plugin for glTF (on `PXR_PLUGINPATH_NAME`), the command line opens the file through it, as usdview does; otherwise it uses PrismRT's built-in loader and says so. `--camera`, `--gltf-variant` and `--gltf-light-scale` work with both. The sections below describe the built-in loader.
+When OpenUSD has a file format plugin for glTF (on `PXR_PLUGINPATH_NAME`), the command line opens the file through it, as usdview does; otherwise it uses PrismRT's built-in loader and says so. `--camera`, `--gltf-variant` and `--gltf-light-scale` work with both. Through the plugin, node animations play as in any USD file: `--time` chooses the time code, and without it the nodes are at rest. The built-in loader ignores animations. `TANGENT` is not used through the plugin: tangents come from the UVs. [`--strict`](hydra_settings.md#strict-mode) also fails when the plugin drops or replaces data of the file. The sections below describe the built-in loader.
 
 ## Geometry
 

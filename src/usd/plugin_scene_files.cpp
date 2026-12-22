@@ -1,6 +1,7 @@
 #include "usd/plugin_scene_files.h"
 
 #include <pxr/base/tf/diagnosticMgr.h>
+#include <pxr/base/tf/stringUtils.h>
 #include <pxr/base/tf/unicodeUtils.h>
 #include <pxr/usd/sdf/fileFormat.h>
 #include <pxr/usd/sdf/layer.h>
@@ -10,10 +11,13 @@
 #include <pxr/usd/usd/editContext.h>
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdGeom/camera.h>
+#include <pxr/usd/usdGeom/mesh.h>
+#include <pxr/usd/usdGeom/pointBased.h>
 #include <pxr/usd/usdLux/lightAPI.h>
 
 #include <algorithm>
 #include <iostream>
+#include <iterator>
 #include <mutex>
 
 PXR_NAMESPACE_USING_DIRECTIVE
@@ -27,9 +31,37 @@ namespace {
 constexpr char kVariantSet[] = "materialVariant";
 constexpr char kDefaultVariant[] = "__default__";
 
+// What the plugins' warnings about dropped or replaced data have in their text.
+// The others are notes, or about material networks that are not rendered.
+constexpr const char* kLostData[] = {
+    // Textures.
+    "could not be loaded and is ignored", "is missing and ignored", "Failed to load image file", "Skipping unsafe",
+    "Rejected unsafe", "Invalid texture", "Invalid image index",
+    // Accessors and buffers.
+    "does not fit its buffer view", "invalid buffer", "exceeds destination capacity", "accessor index",
+    "has invalid type", "has invalid component type", "has invalid count", "sparse data outside", "does not match",
+    "COLOR_0", "converting to float arrays", "had invalid values",
+    // Primitives.
+    "Skipping the primitive", "Creating empty mesh", "out-of-range", "primitive has", "with unsupported mode",
+    "invalid UV coordinates", "Mismatch number of joint", "no vertices exist in the file",
+    // Indices between the file's objects.
+    "out of bounds (", "out of bounds material index", "out of bounds variant index", "variant mapping",
+    "references invalid", "has invalid translation", "has invalid rotation", "has invalid scale",
+    "has invalid matrix", "is already traversed",
+    // Materials.
+    "MTL parsing error", "Failed to open material file", "skipping its gltf_pbr network",
+};
+
+bool LosesData(std::string const& warning)
+{
+    // An option that MTL does not have is not the file's data.
+    if (warning.find("unrecognized map option") != std::string::npos) return false;
+    return std::any_of(std::begin(kLostData), std::end(kLostData),
+                       [&](const char* text) { return warning.find(text) != std::string::npos; });
+}
+
 // Writes the messages of its scope to standard error without the source
-// location Tf adds, and keeps the warnings about missing textures. The texts
-// are the plugins' (prism_cli_plugin_strict_* fail when they change).
+// location Tf adds, and keeps the errors and the warnings about lost data.
 class PluginMessages final : public TfDiagnosticMgr::Delegate {
 public:
     PluginMessages() { TfDiagnosticMgr::GetInstance().AddDelegate(this); }
@@ -37,17 +69,14 @@ public:
 
     void IssueWarning(TfWarning const& warning) override
     {
-        const std::string& text = warning.GetCommentary();
-        write(text);
-        for (const char* problem : {"could not be loaded and is ignored", "is missing and ignored",
-                                    "Invalid texture index", "Invalid image index"})
-            if (text.find(problem) != std::string::npos) {
-                const std::lock_guard lock(m_mutex);
-                m_textureProblems.push_back(text);
-                return;
-            }
+        write(warning.GetCommentary());
+        if (LosesData(warning.GetCommentary())) keep(warning.GetCommentary());
     }
-    void IssueError(TfError const& error) override { write(error.GetCommentary()); }
+    void IssueError(TfError const& error) override
+    {
+        write(error.GetCommentary());
+        keep(error.GetCommentary());
+    }
     void IssueStatus(TfStatus const& status) override { write(status.GetCommentary()); }
     void IssueFatalError(TfCallContext const&, std::string const& message) override
     {
@@ -55,10 +84,10 @@ public:
         _UnhandledAbort();
     }
 
-    std::vector<std::string> takeTextureProblems()
+    std::vector<std::string> takeProblems()
     {
         const std::lock_guard lock(m_mutex);
-        return std::move(m_textureProblems);
+        return std::move(m_problems);
     }
 
 private:
@@ -68,8 +97,14 @@ private:
         std::cerr << "PrismRT: " << text << (text.empty() || text.back() != '\n' ? "\n" : "");
     }
 
+    void keep(std::string const& text)
+    {
+        const std::lock_guard lock(m_mutex);
+        m_problems.push_back(TfStringTrimRight(text));
+    }
+
     std::mutex m_mutex;
-    std::vector<std::string> m_textureProblems;
+    std::vector<std::string> m_problems;
 };
 
 // The identifier the plugin names a variant with: characters an identifier
@@ -131,8 +166,23 @@ PluginSceneStage OpenPluginScene(std::string const& path, std::string const& var
         if (!variant.empty()) SelectVariant(layer, session, path, variant);
         result.stage = UsdStage::Open(layer, session);
     }
-    result.textureProblems = messages.takeTextureProblems();
+    result.problems = messages.takeProblems();
     return result;
+}
+
+bool HasGeometry(UsdStageRefPtr const& stage)
+{
+    for (UsdPrim const& prim : stage->Traverse(UsdTraverseInstanceProxies())) {
+        VtVec3fArray points;
+        const UsdGeomPointBased geometry(prim);
+        if (!geometry || !geometry.GetPointsAttr().Get(&points, UsdTimeCode::EarliestTime()) || points.empty())
+            continue;
+        VtIntArray faces;
+        const UsdGeomMesh mesh(prim);
+        if (!mesh || (mesh.GetFaceVertexCountsAttr().Get(&faces, UsdTimeCode::EarliestTime()) && !faces.empty()))
+            return true;
+    }
+    return false;
 }
 
 void ScaleGltfLights(UsdStageRefPtr const& stage, float scale)

@@ -326,6 +326,7 @@ PrismRT: strict mode: 1 material problem
 | A material texture is missing or unreadable | Image written, exit status 0 | No image, exit status 1 |
 | A dome or rect light texture is missing | Image written, exit status 0 | No image, exit status 1 |
 | A UDIM texture has no tiles | Image written, exit status 0, no message | No image, exit status 1 |
+| An OpenUSD plugin drops or replaces data of a glTF or OBJ file (command line) | Image written, exit status 0 | No image, exit status 1 |
 
 Strict mode does not cover IES files or a fallback to the CPU. Hydra hosts have no strict mode.
 

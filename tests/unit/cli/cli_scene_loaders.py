@@ -3,10 +3,12 @@ through OpenUSD's file format plugins (PRISM_SCENE_LOADER=native|usd; docs/gltf.
 
     cli_scene_loaders.py <PrismRT> <prism_compare_images> <tests dir> <output dir> <native|usd> <check>
 
-With usd the plugins must be on PXR_PLUGINPATH_NAME. The check `fallback` runs without them.
+With usd the plugins must be on PXR_PLUGINPATH_NAME. The check `fallback` runs without them, and
+is skipped (exit status 77) where OpenUSD finds them anyway.
 """
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 
@@ -25,7 +27,7 @@ def run(scene, args, expect=0, loader=loader):
                "--adaptive-threshold", "0", "--device", "cpu", "--denoise", "none", "--no-progress", "--no-banner",
                "--working-space", "lin_rec709", "--max-sample-radiance", "0", "--max-indirect-radiance", "0", *args]
     result = subprocess.run(command, env=env, text=True, capture_output=True, encoding="utf-8", errors="replace")
-    if result.returncode != expect:
+    if expect is not None and result.returncode != expect:
         raise SystemExit(f"exit {result.returncode}, expected {expect}: {args}\n{result.stdout}\n{result.stderr}")
     return result
 
@@ -105,7 +107,57 @@ def errors():
     fails(tests / "obj" / "pbr.obj", ["--camera", "camera"], "--camera prim paths require a USD scene")
 
 
+def images():
+    # The built-in loader's image, within a fraction of the noise between two seeds. A quad is
+    # refined as one face here and as two triangles there: the displaced one is two triangles.
+    shutil.copy(tests / "obj" / "height.png", output)
+    (output / "ridged.mtl").write_text("newmtl ridged\nKd 0.8 0.8 0.8\nKs 0 0 0\nillum 1\n"
+                                       "disp -mm 0 0.3 height.png\n", encoding="ascii")
+    (output / "ridged.obj").write_text(
+        "mtllib ridged.mtl\nusemtl ridged\nv -2 -1.5 0\nv 2 -1.5 0\nv 2 1.5 0\nv -2 1.5 0\n"
+        "vt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1\nf 1/1/1 3/3/1 4/4/1\n", encoding="ascii")
+    white = ["--env-color", "1,1,1"]
+    studio = ["--env", str(tests / "gltf" / "studio_env.hdr")]
+    near = ["--camera-position", "0,0,2.6", "--camera-target", "0,0,0"]
+    obj = ["--camera-position", "0,0,6", "--camera-target", "0,0,0", "--vfov", "45"]
+    wide = ["--camera-position", "2,1,10", "--camera-target", "2,1,0", "--vfov", "45"]
+    for scene, args, tolerance in (("gltf/ktx2_only.gltf", [*near, *studio], 0.01),
+                                   ("gltf/ktx2_basisu.gltf", [*near, *studio], 0.01),
+                                   ("gltf/loader_malformed_index_range.gltf", [*wide, *white], 0.01),
+                                   ("obj/emissive.obj", [*obj, "--env-color", "0,0,0"], 0.01),
+                                   ("obj/pbr.obj", [*obj, *studio], 0.01),
+                                   # The plugin bakes bump and Ns maps into 8-bit images.
+                                   ("obj/textured.obj", [*obj, *studio], 0.02),
+                                   (output / "ridged.obj", [*obj, *studio], 0.01)):
+        name = pathlib.Path(scene).stem
+        pair = [output / f"images_{name}_{by}.exr" for by in ("native", "usd")]
+        for image, by in zip(pair, ("native", "usd")):
+            run(tests / scene, [*args, "--output", str(image)], loader=by)
+        result = subprocess.run([str(compare), str(pair[0]), str(pair[1]), "--tolerance", str(tolerance)],
+                                capture_output=True, text=True)
+        if result.returncode:
+            raise SystemExit(f"{scene} differs from the built-in loader's image:\n{result.stdout}{result.stderr}")
+
+
+def malformed():
+    # What the plugin drops or replaces fails --strict; without it the rest of the file renders.
+    for scene in ("gltf/loader_malformed_index_range.gltf", "gltf/loader_malformed_truncated.gltf",
+                  "gltf/loader_malformed_accessor.gltf", "gltf/loader_malformed_count.gltf",
+                  "obj/malformed_indices.obj"):
+        image = output / f"malformed_{pathlib.Path(scene).stem}.exr"
+        run(tests / scene, [*view, "--output", str(image)])
+        fails(tests / scene, [*view, "--strict"], "strict mode: ")
+    empty = tests / "gltf" / "loader_malformed_all.gltf"
+    fails(empty, view, "Scene contains no renderable geometry")
+    fails(empty, [*view, "--strict"], "strict mode: ")
+    for scene in ("gltf/textured.gltf", "gltf/emission_unlit.gltf", "gltf/loader_tangents.gltf", "obj/pbr.obj"):
+        run(tests / scene, [*view, "--strict", "--output", str(output / "malformed_none.exr")])
+
+
 def fallback():
+    if "no file format plugin" not in run(options, view, expect=None, loader="usd").stderr:
+        print("OpenUSD has a glTF plugin in this environment")
+        sys.exit(77)
     # Without a plugin: the built-in loader and one line that says so, unless it was asked for.
     line = "OpenUSD has no file format plugin for .gltf; using the built-in loader"
     automatic, native = output / "fallback.exr", output / "fallback_native.exr"
@@ -120,4 +172,5 @@ def fallback():
             raise SystemExit(f"PRISM_SCENE_LOADER={value} does not say: {message}")
 
 
-{"camera": camera, "variant": variant, "light_scale": light_scale, "errors": errors, "fallback": fallback}[check]()
+{"camera": camera, "variant": variant, "light_scale": light_scale, "errors": errors, "images": images,
+ "malformed": malformed, "fallback": fallback}[check]()

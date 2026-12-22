@@ -1,9 +1,6 @@
-# glTF and OBJ scenes in the CLI through the built-in loaders and through OpenUSD's
-# file format plugins for them (docs/gltf.md, docs/obj.md): the options and errors
-# that both keep (tests/unit/cli/cli_scene_loaders.py), and --strict.
-#
-# PRISM_USD_FILEFORMATS_ROOT (a cache or environment variable) names the plugins'
-# install prefix. Without it only the built-in loaders' tests are registered.
+# glTF and OBJ scenes in the CLI through the built-in loaders and through OpenUSD's file format
+# plugins, whose install prefix is PRISM_USD_FILEFORMATS_ROOT (a cache or environment variable).
+# Without it only the built-in loaders' tests are registered.
 if(NOT PRISM_BUILD_HYDRA OR NOT TARGET prism_compare_images OR NOT Python3_EXECUTABLE)
     return()
 endif()
@@ -24,6 +21,16 @@ foreach(_check IN ITEMS camera variant light_scale errors)
     prism_add_scene_loader_test(${_check} native)
 endforeach()
 prism_add_scene_loader_test(fallback native)
+set_tests_properties(prism_cli_scene_loader_fallback_native PROPERTIES SKIP_RETURN_CODE 77)
+# Tests of the built-in loaders' own messages and programs, also with the plugins in the environment.
+foreach(_test IN ITEMS gltf_ktx2_png_cpu_render gltf_ktx2_basisu_cpu_render gltf_ktx2_only_cpu_render
+        gltf_ktx2_only_unsupported_render gltf_error_material_render obj_displaced_render
+        obj_malformed_indices_render cli_strict_gltf_texture_missing cli_strict_obj_texture_missing
+        shared_programs_obj_pbr shared_programs_gltf_spheres)
+    if(TEST prism_${_test})
+        set_property(TEST prism_${_test} APPEND PROPERTY ENVIRONMENT PRISM_SCENE_LOADER=native)
+    endif()
+endforeach()
 
 set(_plugins "${PRISM_USD_FILEFORMATS_ROOT}/plugin/usd")
 if(NOT PRISM_USD_FILEFORMATS_ROOT OR NOT EXISTS "${_plugins}/usdGltf/resources/plugInfo.json"
@@ -38,10 +45,24 @@ endif()
 message(STATUS "PrismRT: glTF and OBJ plugin tests with ${_plugins}")
 
 set(_tests)
-foreach(_check IN ITEMS camera variant light_scale errors)
+foreach(_check IN ITEMS camera variant light_scale errors images malformed)
     prism_add_scene_loader_test(${_check} usd)
     list(APPEND _tests prism_cli_scene_loader_${_check}_usd)
 endforeach()
+# A material that fails to compile, as prism_gltf_error_material_render.
+add_test(NAME prism_cli_plugin_error_material_render
+    COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+        "-DARGS=--scene ${CMAKE_CURRENT_SOURCE_DIR}/tests/gltf/metal_rough_spheres.gltf --camera-position 0,0,12 --camera-target 0,0,0 --vfov 30 --width 48 --height 24 --spp 4 --adaptive-threshold 0 --device cpu --working-space lin_rec709 --env-color 0,0,0"
+        "-DOUTPUT=${_prism_scene_loaders}/error_material.exr" "-DEXPECT=magenta"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_expect_failed_materials.cmake")
+set_tests_properties(prism_cli_plugin_error_material_render PROPERTIES
+    ENVIRONMENT "${_prism_scene_loader_env};PRISM_SCENE_LOADER=usd;PRISM_MATERIALX_LIBRARY_PATH="
+    FIXTURES_SETUP prism_cli_plugin_error_material TIMEOUT 300)
+list(APPEND _tests prism_cli_plugin_error_material_render)
+add_test(NAME prism_cli_plugin_error_material_test
+    COMMAND prism_gltf_material_test --check-error-material "${_prism_scene_loaders}/error_material.exr")
+set_tests_properties(prism_cli_plugin_error_material_test PROPERTIES
+    FIXTURES_REQUIRED prism_cli_plugin_error_material)
 # --strict through the plugins, as prism_cli_strict_*: <name>:<scene>:<texts the message has>.
 foreach(_case "gltf_texture_missing:strict_gltf_texture_missing.gltf:panel:Image 0"
               "obj_texture_missing:strict_obj_texture_missing.obj:textures/missing.png:is missing and ignored"
@@ -54,7 +75,8 @@ foreach(_case "gltf_texture_missing:strict_gltf_texture_missing.gltf:panel:Image
     if(_first STREQUAL "")
         set(_expect -DEXPECT_OK=1 -DCOMPARE=$<TARGET_FILE:prism_compare_images>)
     else()
-        set(_expect "-DEXPECT_MATERIAL=${_first}" "-DEXPECT_FILE=${_second}")
+        set(_expect "-DEXPECT_MATERIAL=${_first}" "-DEXPECT_FILE=${_second}"
+            "-DEXPECT_PROBLEMS=problems? in the file")
     endif()
     add_test(NAME prism_cli_plugin_strict_${_name}
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>

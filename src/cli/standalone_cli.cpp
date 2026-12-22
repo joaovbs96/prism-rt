@@ -237,12 +237,14 @@ int runStandaloneCli(int argc, char** argv) {
                 if (!stage)
                     throw std::runtime_error(isGltf ? "Failed to parse glTF file: " + o.scene
                                                     : "Scene contains no renderable geometry");
-                if (const size_t count = opened.textureProblems.size(); o.strict && count) {
-                    std::string message = "strict mode: " + std::to_string(count) + " material problem" +
-                        (count == 1 ? "" : "s");
-                    for (auto const& problem : opened.textureProblems) message += "\n  " + problem;
+                if (const size_t count = opened.problems.size(); o.strict && count) {
+                    std::string message = "strict mode: " + std::to_string(count) + " problem" +
+                        (count == 1 ? "" : "s") + " in the file";
+                    for (auto const& problem : opened.problems) message += "\n  " + problem;
                     throw std::runtime_error(message);
                 }
+                if (!prism::usd::HasGeometry(stage))
+                    throw std::runtime_error("Scene contains no renderable geometry");
                 if (isGltf && !o.camera.empty()) o.camera = FindGltfStageCamera(stage, o.camera).GetString();
             } else {
                 stage = UsdStage::Open(o.scene);
