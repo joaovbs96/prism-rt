@@ -67,6 +67,7 @@
         "PRISM_ENABLE_OIDN": "ON",
         "PRISM_ENABLE_OPENVDB": "ON",
         "PRISM_EMBED_BUILD_PATHS": "OFF",
+        "PRISM_SHADER_PACK": "ON",
         "PRISM_PYTHON_WHEEL_SPLIT": "ON"
       }
     },
@@ -94,6 +95,7 @@
         "PRISM_ENABLE_OIDN": "ON",
         "PRISM_ENABLE_OPENVDB": "ON",
         "PRISM_EMBED_BUILD_PATHS": "OFF",
+        "PRISM_SHADER_PACK": "ON",
         "CMAKE_EXE_LINKER_FLAGS": "-Wl,--as-needed",
         "CMAKE_SHARED_LINKER_FLAGS": "-Wl,--as-needed",
         "CMAKE_MODULE_LINKER_FLAGS": "-Wl,--as-needed"

@@ -73,7 +73,7 @@ The single wheel is larger than PyPI's 100 MiB file limit. `--split`, or the CMa
 
 | Wheel | Contents |
 | --- | --- |
-| `prismrt` | The package, the extension modules, `prism`, `prism_usd` and the material preview scene |
+| `prismrt` | The package, the extension modules, `prism`, `prism_usd`, the material preview scene and, from a build with `-DPRISM_SHADER_PACK=ON`, the compiled Vulkan shaders |
 | `prismrt-core` | The other libraries, DXC, OpenUSD and the MaterialX libraries |
 | `prismrt-mdl` | The MDL SDK |
 | `prismrt-denoiser` | Open Image Denoise and the Vulkan denoiser's weights |

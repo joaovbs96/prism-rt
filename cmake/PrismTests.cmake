@@ -1850,6 +1850,10 @@ set_tests_properties(prism_package_licences_test PROPERTIES PASS_REGULAR_EXPRESS
 add_test(NAME prism_package_usd_lib_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_usd_lib_test.py")
 set_tests_properties(prism_package_usd_lib_test PROPERTIES PASS_REGULAR_EXPRESSION "package usd lib: ok")
+# The packages' launchers and the wheels name the compiled Vulkan shaders they carry.
+add_test(NAME prism_package_shader_pack_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_shader_pack_test.py")
+set_tests_properties(prism_package_shader_pack_test PROPERTIES PASS_REGULAR_EXPRESSION "package shader pack: ok")
 # The release's assets (tools/ci/release_assets.py): the version first, the
 # wheels of each platform in one zip, the checksums of every asset.
 add_test(NAME prism_release_assets_test

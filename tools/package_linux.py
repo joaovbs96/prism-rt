@@ -55,7 +55,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_wheel import (SCENE_PLUGIN_FIXTURES, check_no_embedded_build_paths, check_no_local_paths,  # noqa: E402
+from build_wheel import (SCENE_PLUGIN_FIXTURES, SHADER_PACK, check_no_embedded_build_paths, check_no_local_paths,  # noqa: E402
                          check_scene_plugins, installed_license, license_name, openvdb_licenses, remove_bytecode,
                          scene_plugin_licenses, scene_plugins, usdview_licenses)
 import wheel_linux  # noqa: E402
@@ -531,6 +531,9 @@ def main() -> int:
     for optional in ("vk_oidn",):
         if (stage_lib / optional).is_dir():
             copy_tree(stage_lib / optional, package / "lib" / optional, copied)
+    shader_pack = stage_lib / SHADER_PACK
+    if shader_pack.is_file():
+        copy_file(shader_pack, package / "lib" / SHADER_PACK, copied)
 
     # 1b. The Python package prismrt: its modules and extension modules in
     #     lib/python/prismrt, found beside the libraries they load.
@@ -550,6 +553,7 @@ def main() -> int:
         "    'PRISM_MATERIALX_MDL': '../../../materialx/libraries/mdl',\n"
         "    'MDL_SDK_ROOT': '../../../mdl',\n"
         "    'PRISM_DXC': '../../../dxc/dxc',\n"
+        + (f"    'PRISM_SHADER_PACK': '../../../lib/{SHADER_PACK}',\n" if shader_pack.is_file() else "") +
         "}\n"
         "PRELOAD = []\n"
         "USD_DLL_DIRECTORIES = []\n"
