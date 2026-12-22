@@ -543,7 +543,7 @@ int RunAuthoredSettingsTests()
                 prism::settings::key::cacheBudgetGB, prism::settings::key::shaderCacheBudgetGB,
                 prism::settings::key::sessionCacheGB, prism::settings::key::cacheMinFreeGB,
                 prism::settings::key::cacheMaxAgeDays, prism::settings::key::shaderCacheMaxAgeDays,
-                prism::settings::key::cacheRecentUseHours};
+                prism::settings::key::cacheRecentUseHours, prism::settings::key::cpuReservedThreads};
             WarningCatcher refusals;
             for (prism::settings::Range const &range : prism::settings::kRanges) {
                 const std::string name = range.key;
