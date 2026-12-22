@@ -182,6 +182,13 @@ add_executable(prism_gpu_scene_reuse_test tests/unit/devices/gpu_scene_reuse_tes
 target_link_libraries(prism_gpu_scene_reuse_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_scene_reuse_test COMMAND prism_gpu_scene_reuse_test)
 set_tests_properties(prism_gpu_scene_reuse_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# A hair material on geometry other than curves: one warning per renderer from
+# the CPU's and the GPU devices' scene preparation (no GPU device).
+add_executable(prism_hair_surfaces_test tests/unit/devices/hair_surfaces_test.cpp)
+target_link_libraries(prism_hair_surfaces_test PRIVATE PrismRT::core)
+add_test(NAME prism_hair_surfaces_test COMMAND prism_hair_surfaces_test)
+set_tests_properties(prism_hair_surfaces_test PROPERTIES
+    ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
 # The approximate preview's filter on the Vulkan device against the host's,
 # bit for bit (exit code 77: no Vulkan device).
 if(PRISM_ENABLE_VULKAN)

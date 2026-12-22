@@ -469,6 +469,16 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # its white furnace: every pixel renders the dome's radiance.
     prism_add_parity_fixture(NAME curves_hair SCENE tests/hydra/fixtures/curves_hair.usda
         WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.03)
+    # The hair material on the sphere gives a warning on every device.
+    foreach(_device IN ITEMS cpu ${_prism_curves_gpu_devices})
+        add_test(NAME prism_curves_hair_on_surface_warning_${_device}
+            COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/curves_hair.usda"
+                --camera /World/Camera --width 16 --height 16 --spp 1 ${_prism_fixed_sampling} --seed 0
+                --device ${_device} --output "${CMAKE_BINARY_DIR}/parity/curves_hair_warning/${_device}.exr")
+        set_tests_properties(prism_curves_hair_on_surface_warning_${_device} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_device}"
+            PASS_REGULAR_EXPRESSION "hair BSDF is bound to geometry other than curves")
+    endforeach()
     prism_add_parity_fixture(NAME curves_hair_furnace SCENE tests/hydra/fixtures/curves_hair_furnace.usda
         WIDTH 64 HEIGHT 64 SPP 32)
     foreach(_frontend IN ITEMS cli hydra)

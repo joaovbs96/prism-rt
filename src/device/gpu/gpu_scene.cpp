@@ -3,6 +3,7 @@
 
 #include "device/light_table.h"
 #include "device/caustic_scene.h"
+#include "device/hair_surfaces.h"
 #include "device/mnee_scene.h"
 
 #include "scene/batched_spheres.h"
@@ -735,6 +736,9 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         data.instances.push_back(instance);
         data.instanceTransforms.push_back(transform);
     }
+    if (std::any_of(data.mdlMaterials.begin(), data.mdlMaterials.end(),
+                    [](Material const* material) { return material->hairBsdf(); }))
+        WarnHairOnSurfaces(scene);
 
     BuildEnvironment(scene.environment, builder, data);
     data.lightLinking = scene.lightLinking;
