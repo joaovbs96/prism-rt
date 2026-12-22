@@ -180,6 +180,8 @@ A `UsdVolVolume` renders on the CPU (a build with OpenVDB; the GPU devices leave
 
 The extinction can be any function of one float field, and the emission any function of one float field, the same or another. Coefficients without a field fill the box of the volume's active voxels. `blackbody` also returns light at 0 kelvin, so multiply it by a field or the whole box glows. Emission lights the scene only where paths meet the volume; it is not sampled as a light.
 
+Where the camera sees nothing behind a volume (no dome, or a hidden one), alpha is the share of light the volume stops: 0 for a glow without extinction. The glow itself is in the premultiplied colour, so an EXR keeps it and a viewer adds it to its background. An 8-bit file with alpha stores straight colour, which cannot hold it: write an EXR, or the colour without alpha.
+
 These give a warning and the default volume: materials with only another render context's volume output (such as Karma's), nodes that are not in the MaterialX libraries, an extinction that reads more than one field, a vector field, the position or a texture, and an anisotropy that varies. An emission like that is left out and the rest of the material renders. A field the volume does not have reads as its `geompropvalue` `default`, with a warning.
 
 Fields the material does not read, instanced volumes, `fieldIndex` above 0 and time-sampled animation within the shutter are not read; each is a warning, as is a file that does not exist.

@@ -18,8 +18,9 @@
 //   - an unreadable field is an Error diagnostic and the volume is left out;
 //   - MaterialX volume materials: a chromatic density multiplier and a squared
 //     density against Beer-Lambert, the white furnace of albedo 1 under both,
-//     a glowing slab with and without absorption, instances of one volume
-//     under different materials, edits, and the warnings and errors.
+//     a glowing slab with and without absorption, over black and over nothing
+//     (alpha), instances of one volume under different materials, edits, and
+//     the warnings and errors.
 //   prism_volume_render_test [--write <prefix>]
 #include <prism/io.h>
 #include <prism/renderer.h>
@@ -118,7 +119,7 @@ prism::InstanceId Place(prism::Scene& scene, prism::VolumeDesc const& volume,
 }
 
 struct Render {
-    std::vector<float> rgb;
+    std::vector<float> rgb, alpha, emission;
     unsigned width = 0, height = 0;
     double mean(int c) const
     {
@@ -126,11 +127,17 @@ struct Render {
         for (size_t p = 0; p < rgb.size() / 3; ++p) sum += rgb[p * 3 + size_t(c)];
         return sum / double(rgb.size() / 3);
     }
+    double coverage() const
+    {
+        double sum = 0;
+        for (float a : alpha) sum += a;
+        return sum / double(alpha.size());
+    }
 };
 
 Render RenderScene(prism::Renderer const& renderer, prism::Scene& scene, prism::CameraId camera, unsigned size,
                    int samples, bool nee, std::string const& name, bool centers = false,
-                   std::function<void(prism::RenderSettings&)> const& adjust = {})
+                   std::function<void(prism::RenderSettings&)> const& adjust = {}, bool emission = false)
 {
     prism::SessionOptions session;
     session.device = prism::DevicePreference::Cpu;
@@ -138,6 +145,7 @@ Render RenderScene(prism::Renderer const& renderer, prism::Scene& scene, prism::
     session.width = session.height = size;
     session.camera = camera;
     session.aovs = {prism::Aov::Color};
+    if (emission) session.aovs.push_back(prism::Aov::Emission);
     session.settings.samples = samples;
     session.settings.adaptiveThreshold = 0.0f;
     session.settings.environmentMis = nee;
@@ -150,8 +158,14 @@ Render RenderScene(prism::Renderer const& renderer, prism::Scene& scene, prism::
     prism::Image const& color = result.aov(prism::Aov::Color);
     Render out;
     out.width = out.height = size;
-    for (size_t p = 0; p < size_t(size) * size; ++p)
+    for (size_t p = 0; p < size_t(size) * size; ++p) {
         out.rgb.insert(out.rgb.end(), color.floats() + p * color.channels(), color.floats() + p * color.channels() + 3);
+        out.alpha.push_back(color.channels() > 3 ? color.floats()[p * color.channels() + 3] : 1.0f);
+        if (!emission) continue;
+        prism::Image const& light = result.aov(prism::Aov::Emission);
+        out.emission.insert(out.emission.end(), light.floats() + p * light.channels(),
+                            light.floats() + p * light.channels() + 3);
+    }
     return out;
 }
 
@@ -546,6 +560,26 @@ void MaterialSlabs(prism::Renderer const& renderer)
                       4.0 * (1 - std::exp(-0.4)) + std::exp(-0.4)});
 }
 
+// A glow with nothing behind it (the dome hidden from the camera): the colour over black, all of it emission,
+// with the alpha of the light the volume stops.
+void GlowOverNothing(prism::Renderer const& renderer)
+{
+    struct Case { char const* name; char const* absorption; double alpha; };
+    for (Case const& c : {Case{"glow", "0, 0, 0", 0.0}, Case{"absorbing glow", "1, 1, 1", 1.0 - std::exp(-0.8)}}) {
+        const std::string name = c.name;
+        Slab slab(renderer, 1.0f,
+                  VolumeMaterial("Glow", Field("D", "density"), "D", c.absorption, "0, 0, 0", "0", "1, 0.5, 2"), 0.0f);
+        const Render black = RenderScene(renderer, slab.scene, slab.camera, 8, 1024, true, name + "_black", true);
+        const Render nothing = RenderScene(renderer, slab.scene, slab.camera, 8, 1024, true, name + "_nothing", true,
+                                           [](prism::RenderSettings& s) { s.domeCameraVisibility = false; }, true);
+        std::printf("%s over black %.5f, over nothing %.5f, alpha %.5f, expected %.5f\n", c.name, black.mean(0),
+                    nothing.mean(0), nothing.coverage(), c.alpha);
+        Check(black.mean(0) > 0.5 && nothing.rgb == black.rgb, name + " over nothing is the one over black");
+        Check(nothing.emission == nothing.rgb, name + " over nothing is in the emission AOV");
+        Check(std::abs(nothing.coverage() - c.alpha) < 0.012 && black.coverage() == 1.0, name + ": the alpha");
+    }
+}
+
 // The furnace of a material of albedo 1, its density as it is and squared (a table).
 void MaterialFurnace(prism::Renderer const& renderer, std::string const& name, std::string const& scattering,
                      std::array<double, 3> const& tolerance)
@@ -683,6 +717,7 @@ int main(int argc, char** argv)
     Unreadable(renderer);
     if (std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) {
         MaterialSlabs(renderer);
+        GlowOverNothing(renderer);
         // Tolerances of at least six standard deviations of a render's mean over seeds.
         MaterialFurnace(renderer, "furnace_grey", "5, 5, 5", {0.003, 0.003, 0.003});
         MaterialFurnace(renderer, "furnace_chromatic", "1, 1.5, 2", {0.006, 0.001, 0.0075});

@@ -11,7 +11,7 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 ### Settings and alpha
 
 - Set [render settings](hydra_settings.md) with `SetRenderSetting`. Settings made before the render index exists are kept.
-- The colour AOV is premultiplied and linear, in the output space (`prism:color:aovColorSpace` names it). With `domeLightCameraVisibility` false, background pixels are exactly (0, 0, 0, 0), so the host's background shows.
+- The colour AOV is premultiplied and linear, in the output space (`prism:color:aovColorSpace` names it). With `domeLightCameraVisibility` false, background pixels are exactly (0, 0, 0, 0), so the host's background shows. A glowing volume in front adds its light.
 - With `prism:denoise:enabled` (on by default) the colour AOV is the denoised colour; see [Denoising](denoising.md#in-a-viewport). Turn it off for the raw colour, and bind the `denoised` AOV as well for both.
 - AOV buffers can have float32, float16, 8-bit normalised, or 16-bit and 32-bit integer components. The packed depth-stencil format `HdFormatFloat32UInt8` is rejected with a warning.
 - Hydra does not carry the stage's `metersPerUnit`. Set `prism:materials:metersPerUnit` yourself if you use `auto` media units.
