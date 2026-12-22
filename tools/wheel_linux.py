@@ -25,9 +25,11 @@ Every bundled ELF file is rewritten with patchelf: each bundled dependency is
 named by the file name it is placed under, and its DT_RUNPATH becomes the
 ``$ORIGIN``-relative directories of the wheel that hold its dependencies
 (DT_RUNPATH applies to a file's own dependencies only, so every file gets
-its own). A check then walks the staged files again: every dependency
-resolves inside the wheel or is a SYSTEM library, and no run path names a
-directory outside it.
+its own). The dependencies in bin have names of their own
+(``libpng16-prism.so.16``, private_name): the wheel never binds to another
+copy already loaded in the process, nor lends its own to one. A check then
+walks the staged files again: every dependency resolves inside the wheel or
+is a SYSTEM library, and no run path names a directory outside it.
 
 Not bundled, by design: the C and C++ runtimes and the Vulkan loader
 (SYSTEM: the renderer loads libvulkan.so.1 at run time and falls back to the
@@ -69,6 +71,8 @@ SYSTEM = re.compile(
 MDL_LIBRARIES = ("libmdl_sdk.so", "nv_openimageio.so")
 OIDN_LIBRARY = re.compile(r"^libOpenImageDenoise.*\.so(\.\d+)*$")
 DEFAULT_DIRECTORIES = ("/lib64", "/usr/lib64", "/lib", "/usr/lib")
+# In bin, the libraries that keep their names: PrismRT's own.
+OWN_LIBRARY = re.compile(r"^libprism(_usd)?\.so$")
 # Of build_wheel.USD_UNUSED, the libraries USD's core needs on Linux (sdf and
 # the Python bindings library link them as shared libraries).
 USD_NEEDED_HERE = {"usd_boost", "usd_pegtl"}
@@ -228,6 +232,20 @@ def file_name(walker: Walker, real: Path) -> str:
     return next(iter(names)) if names else real.name
 
 
+def private_name(name: str) -> str:
+    """The name of a bundled library no other software uses:
+    lib<name>-prism.so.<version> for lib<name>.so.<version>. The dynamic loader
+    reuses a library already loaded under the same name. Under its usual name,
+    a library that needs a function of the bundled copy would bind to an older
+    copy without it (a system libpng loaded by Qt or Tk, another package's
+    oneTBB) and fail to load, and a later module of the process would bind to
+    the bundled copy instead of its own."""
+    stem, suffix, version = name.partition(".so")
+    if not suffix or not (version == "" or version.startswith(".")):
+        raise ValueError(f"{name}: not a shared library name")
+    return f"{stem}-prism{suffix}{version}"
+
+
 def dxc_library(dxc: Path, walker: Walker) -> Path | None:
     """The libdxcompiler.so DXC loads at run time (dlopen by that name, not a
     DT_NEEDED entry): searched as the dynamic loader does for the executable."""
@@ -257,11 +275,16 @@ def relink(file: Path, source: Path, final: dict[Path, Path], walker: Walker, pa
            loaded: tuple[Path, ...] = ()) -> None:
     """Rewrites one staged ELF file (`source`: where it came from; `final`:
     each bundled source's staged path): bundled dependencies named by their
-    staged file names, the run path the $ORIGIN-relative directories that
-    hold them and the bundled files in `loaded` (sources the file loads by
-    name at run time, such as DXC's libdxcompiler.so)."""
+    staged file names, a library placed under another name than its dependents
+    use (private_name) with that name as its soname, the run path the
+    $ORIGIN-relative directories that hold the dependencies and the bundled
+    files in `loaded` (sources the file loads by name at run time, such as
+    DXC's libdxcompiler.so)."""
     directories: list[Path] = [final[real].parent for real in loaded]
     arguments: list[str] = []
+    names = walker.names.get(source)
+    if names and file.name not in names:
+        arguments += ["--set-soname", file.name]
     for name, target in walker.dependencies(source):
         if target not in final:
             raise SystemExit(f"{source}: {name} is not bundled")
@@ -495,13 +518,15 @@ def main(args, build_wheel) -> int:
             relative = Path("bin/libdxcompiler.so")   # loaded by this name
         elif oidn and real.parent == oidn and real.name.startswith("libOpenImageDenoise_device_"):
             relative = Path("bin") / real.name   # loaded by this name
+        elif OWN_LIBRARY.match(real.name):
+            relative = Path("bin") / real.name
         else:
-            relative = Path("bin") / file_name(walker, real)
+            relative = Path("bin") / private_name(file_name(walker, real))
         clash = next((other for other, r in placed.items() if r == relative), None)
         if clash:
             raise SystemExit(f"two libraries placed as {relative}: {clash} and {real}")
         placed[real] = relative
-    tbb = [r.name for r in placed.values() if r.name.startswith("libtbb.")]
+    tbb = [real for real in placed if file_name(walker, real).startswith("libtbb.")]
     if len(tbb) != 1:
         raise SystemExit(f"expected one oneTBB library, found {tbb}")
     prism_library = next((real for real in walker.found if real.name == "libprism.so"), None)

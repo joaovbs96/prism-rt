@@ -60,7 +60,7 @@ from build_wheel import (SCENE_PLUGIN_FIXTURES, check_no_embedded_build_paths, c
                          scene_plugin_licenses, scene_plugins, usdview_licenses)
 import wheel_linux  # noqa: E402
 from wheel_linux import (MDL_LIBRARIES, SYSTEM_LICENSES, Dynamic, Walker, check, dxc_library, file_name,  # noqa: E402
-                         is_elf, relink, run, strip_symbols)
+                         is_elf, private_name, relink, run, strip_symbols)
 
 # Licences of the system libraries the package bundles besides the wheel's.
 SYSTEM_LICENSES = SYSTEM_LICENSES + (
@@ -144,9 +144,10 @@ PYTHON_UNUSED_MODULES = ("readline", "_gdbm", "_dbm", "_curses", "_curses_panel"
 # links the system's libb2.
 PYTHON_LIBB2_MODULE = "_blake2"
 OIDN_MODULE = "libOpenImageDenoise_device_*.so*"
-# The bundled image libraries a system may also load into usdview's process
-# (through Qt's freetype, fontconfig and image plug-ins): renamed in the
-# package with usdview (lib<name>-prism.so.<version>, their soname too).
+# The bundled image libraries the process may also load from the system
+# (through the freetype, fontconfig and image plug-ins of Qt or Tk): they get
+# names of their own (wheel_linux.private_name). The others keep theirs, which
+# programs built with the SDK's components and run with the package link.
 PRIVATE_LIBRARY = re.compile(r"^(libpng16|libz|libexpat|libjpeg|libturbojpeg|libtiff|libwebp|libwebpmux|libwebpdemux"
                              r"|libsharpyuv|libzstd|libdeflate|libfreetype|libharfbuzz)\.so")
 SKIP_FILES = re.compile(r"(\.a|\.o|\.pyc|\.pdb|\.cmake)$")
@@ -676,26 +677,16 @@ def main() -> int:
     for real in walker.found:
         if real in final:
             continue
-        target = package / "lib" / file_name(walker, real)
+        name = file_name(walker, real)
+        if PRIVATE_LIBRARY.match(name):
+            name = private_name(name)
+        target = package / "lib" / name
         clash = next((other for other, t in {**final, **placed}.items() if t == target), None)
         if clash:
             raise SystemExit(f"two libraries named {target.name}: {real} and {clash}")
         placed[real] = target
-    # In usdview's process Qt has loaded the system's copies of some image
-    # libraries first (its freetype links libpng and zlib); a library loaded
-    # by the same name binds to those (an older libpng lacks symbols
-    # OpenImageIO needs). The package's copies get names of their own.
-    private = {}
-    if usdview:
-        for real, target in placed.items():
-            if PRIVATE_LIBRARY.match(target.name) and not (real.is_relative_to("/usr") or real.is_relative_to("/lib")):
-                private[real] = target.with_name(PRIVATE_LIBRARY.sub(r"\1-prism.so", target.name, count=1))
-        placed.update(private)
     for real, target in placed.items():
         shutil.copy2(real, target)
-        if real in private:
-            target.chmod(target.stat().st_mode | 0o200)
-            run(patchelf, "--set-soname", target.name, str(target))
     final.update(placed)
     if not usdview:
         python_libraries = sorted(target.name for target in final.values() if target.name.startswith("libpython"))

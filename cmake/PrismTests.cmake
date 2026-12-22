@@ -1839,6 +1839,15 @@ set_tests_properties(prism_package_usd_lib_test PROPERTIES PASS_REGULAR_EXPRESSI
 add_test(NAME prism_release_assets_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/release_assets_test.py")
 set_tests_properties(prism_release_assets_test PROPERTIES PASS_REGULAR_EXPRESSION "release assets: ok")
+# The libraries a Linux wheel or package bundles have names of their own: another copy in the process,
+# such as a system's libpng, neither replaces them nor is replaced by them.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_program(PRISM_PATCHELF patchelf HINTS ENV PATH)
+    add_test(NAME prism_private_libraries_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/private_libraries_test.py"
+            "${CMAKE_CXX_COMPILER}" "${PRISM_PATCHELF}")
+    set_tests_properties(prism_private_libraries_test PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 
 # A process exiting with guarded background work pending keeps its exit status.
 add_executable(prism_exit_status_test tests/unit/core/exit_status.cpp)
