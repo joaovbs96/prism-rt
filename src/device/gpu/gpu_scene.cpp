@@ -782,13 +782,6 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
     return data;
 }
 
-void LeaveOutVolumes(GpuSceneData& data)
-{
-    if (!data.volumes) return;
-    data.volumes.reset();
-    data.warnings.push_back("this device does not render volumes yet; they are left out (--device cpu renders them)");
-}
-
 std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data, std::vector<int> const& placements)
 {
     // Light records of emitters and MNEE's glass boxes are in world space; a
