@@ -40,6 +40,11 @@
 [[vk::binding(kSlotAccel, 0)]] RaytracingAccelerationStructure g_scene;
 [[vk::binding(kSlotImageBase, 0)]] SamplerState g_samplers[kSamplerCount];
 [[vk::binding(kSlotImageBase + kSamplerCount, 0)]] Texture2D<float4> g_textures[];
+// PRISM_VOLUME_GRID (kernels with volumes only): the volume buffer, twice, at Vulkan's binding (SpirvVolumeSlot() in the argument buffer).
+[[vk::binding(kSlotImageBase + 1, 0)]] StructuredBuffer<uint> g_volumes; // PRISM_VOLUME_GRID
+[[vk::binding(kSlotImageBase + 1, 0)]] RWStructuredBuffer<uint> g_volumeCounters; // PRISM_VOLUME_GRID
+StructuredBuffer<uint> volumesBuffer() { return g_volumes; } // PRISM_VOLUME_GRID
+RWStructuredBuffer<uint> volumeCountersBuffer() { return g_volumeCounters; } // PRISM_VOLUME_GRID
 
 StructuredBuffer<GpuFrame> frameBuffer() { return g_frame; }
 StructuredBuffer<float> positionsBuffer() { return g_positions; }

@@ -56,7 +56,14 @@ if(PRISM_ENABLE_METAL AND PRISM_METAL_SPIRV_CROSS)
     # host's entries (DXC and SPIRV-Cross only: the shader compile parts' label).
     add_executable(prism_metal_spirv_cross_layout_test tests/unit/devices/metal_spirv_cross_layout.cpp)
     target_link_libraries(prism_metal_spirv_cross_layout_test PRIVATE PrismRT::core)
-    foreach(_case "spheres|assets/scenes/InOneWeekend.usda|spheres" "textures|tests/hydra/fixtures/texture_filtering.usda|"
+    # The kernels of scenes with volumes include NanoVDB's header.
+    set(_prism_msl_volume_cases)
+    if(PRISM_ENABLE_OPENVDB)
+        set(_prism_msl_volume_cases "volumes|assets/scenes/InOneWeekend.usda|volumes"
+            "volumes_callables|tests/hydra/fixtures/texture_filtering.usda|volumes_callables")
+    endif()
+    foreach(_case ${_prism_msl_volume_cases}
+                  "spheres|assets/scenes/InOneWeekend.usda|spheres" "textures|tests/hydra/fixtures/texture_filtering.usda|"
                   "callables|tests/hydra/fixtures/texture_filtering.usda|callables"
                   "callables_layering|tests/hydra/fixtures/specular_layering_combined.usda|callables"
                   "hair|tests/hydra/fixtures/curves_hair.usda|hair" "hair_callables|tests/hydra/fixtures/curves_hair.usda|callables")
