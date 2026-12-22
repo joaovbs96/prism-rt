@@ -264,6 +264,8 @@ int main(int argc, char** argv)
             strands.GetCurveVertexCountsAttr().Set(VtIntArray{5, 5, 5, 5});
             strands.GetBasisAttr().Set(UsdGeomTokens->catmullRom);
         });
+        if (const double captured = Stat(engine->GetRenderStats(), "capturedPrims"); captured != 1.0)
+            Fail("topology captured " + std::to_string(int(captured)) + " prims instead of the edited one");
         step("transform", [&] { strands.GetTranslateOp().Set(GfVec3d(-1.8, 0.2, 0.3)); }, Update::InPlace);
         step("hide", [&] { strands.MakeInvisible(); }, Update::InPlace);
         step("show", [&] { strands.MakeVisible(); }, Update::InPlace);

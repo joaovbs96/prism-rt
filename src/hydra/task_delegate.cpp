@@ -582,7 +582,7 @@ void PrismTaskDelegate::PrimsDirtied(HdSceneIndexBase const &sender,
                         (prim.primType == HdPrimTypeTokens->instancer && text.rfind("primvars", 0) == 0))
                         kind = prism::hydra::SceneDirtyKind::Placement;
                     else if (text.rfind("mesh", 0) == 0 || text.rfind("sphere", 0) == 0 ||
-                             text.rfind("primvars", 0) == 0)
+                             text.rfind("basisCurves", 0) == 0 || text.rfind("primvars", 0) == 0)
                         kind = prism::hydra::SceneDirtyKind::Prototype;
                     else if (text.rfind("materialBindings", 0) == 0)
                         kind = prism::hydra::SceneDirtyKind::Material;
