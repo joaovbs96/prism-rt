@@ -360,7 +360,7 @@ public:
     HitPlacement hitPlacement(unsigned int placementId) const
     {
         HitPlacement facts;
-        PlacementRecord const& record = m_records.at(int(placementId));
+        PlacementRecord const& record = m_records.known(int(placementId));
         facts.geometry = m_prototypes[record.prototype].geometry;
         facts.interpolation = facts.geometry->geom;
         if (record.flags & PlacementRecord::kTransform) facts.transform = &record.transform;
@@ -751,13 +751,22 @@ public:
         }
     }
 
+    // The placement a ray hit, read once for what a hit asks of it.
+    PlacementRecord const &hitRecord(int id) const { return m_records.known(id); }
+    Geometry *geometryOf(PlacementRecord const &record) const { return m_prototypes[record.prototype].geometry; }
+    Material *materialOf(PlacementRecord const &record, unsigned int primitive, unsigned int instance) const
+    {
+        if (record.binding != PlacementRecord::kNone) {
+            PlacementMaterialBinding const &bound = m_bindings[record.binding];
+            if (Material *own = bound.triangles.at(size_t(primitive))) return own;
+            if (bound.fallback) return bound.fallback;
+        }
+        return geometryOf(record)->getMaterial(primitive, instance);
+    }
+
     Material *getMaterial(RayHit const &hit)
     {
-        if (auto const *bound = binding(hit.geomid)) {
-            if (Material *triangle = bound->triangles.at(hit.primid)) return triangle;
-            if (bound->fallback) return bound->fallback;
-        }
-        return geometryAt(hit.geomid)->getMaterial(hit.primid, hit.instid);
+        return materialOf(hitRecord(hit.geomid), unsigned(hit.primid), unsigned(hit.instid));
     }
 
     Material *getMaterial(RTCRayHit const &hit)
@@ -765,16 +774,7 @@ public:
         const unsigned int placementId =
             hit.hit.instID[0] != RTC_INVALID_GEOMETRY_ID
                 ? hit.hit.instID[0] : hit.hit.geomID;
-        if (auto const *bound = binding(int(placementId))) {
-            if (Material *primitive = bound->triangles.at(size_t(hit.hit.primID)))
-                return primitive;
-            if (bound->fallback) return bound->fallback;
-        }
-        const unsigned int instanceId =
-            hit.hit.instID[0] != RTC_INVALID_GEOMETRY_ID
-                ? hit.hit.instID[0] : RTC_INVALID_GEOMETRY_ID;
-        return geometryAt(int(placementId))->getMaterial(
-            hit.hit.primID, instanceId);
+        return materialOf(hitRecord(int(placementId)), hit.hit.primID, hit.hit.instID[0]);
     }
 
     void commitScene()
@@ -978,8 +978,6 @@ private:
         record.transform = transform;
         record.flags = (record.flags & ~(PlacementRecord::kTransform | PlacementRecord::kFlattened)) | kind;
     }
-    // Throws when there is no such placement.
-    Geometry *geometryAt(int id) const { return m_prototypes[m_records.at(id).prototype].geometry; }
 
     prism::PlacementTable<PlacementRecord> m_records;
     prism::SharedValues<Prototype> m_prototypes;

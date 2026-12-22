@@ -53,7 +53,7 @@ public:
         m_entries.erase(int(index));
         m_free.push_back(index);
     }
-    T const& operator[](uint32_t index) const { return m_entries.at(int(index)).value; }
+    T const& operator[](uint32_t index) const { return m_entries.known(int(index)).value; }
     size_t size() const { return m_entries.size(); }
     template <class F>
     void forEach(F const& visit) const

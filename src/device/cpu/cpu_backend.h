@@ -173,19 +173,20 @@ struct CpuBackend {
         hit.instancePrimvars = rh.instancePrimvars;
         hit.objectSpace = rh.objectSpace;
         for (int i = 0; i < 4; ++i) hit.baryDerivatives[i] = rh.bary_derivatives[i];
-        if (hit.surface.valid) hit.material = material ? material : scene->getMaterial(rh);
-        if (hit.surface.valid && scene->curves(rh.geomid)) {
+        if (!hit.surface.valid) return hit;
+        PlacementRecord const& placed = scene->hitRecord(rh.geomid);
+        hit.material = material ? material : scene->materialOf(placed, unsigned(rh.primid), unsigned(rh.instid));
+        if (placed.flags & PlacementRecord::kCurves) {
             // The curve's radius scales its intersection error.
-            auto const* curve = static_cast<CurveGeometry const*>(scene->placedGeometry(rh.geomid));
+            auto const* curve = static_cast<CurveGeometry const*>(scene->geometryOf(placed));
             hit.curve = true;
             hit.surface.offsetError = hitOffsetError(hit.surface.o, hit.surface.t,
                                                      curve->radiusAt(unsigned(rh.primid), rh.bary_u));
         }
-        if (hit.surface.valid && scene->spheres(rh.geomid)) {
+        if (placed.flags & PlacementRecord::kSpheres) {
             // An analytic sphere's radius scales its intersection error.
-            Geometry* geometry = scene->placedGeometry(rh.geomid);
             float radius = 0.0f;
-            if (geometry->analyticSphere(unsigned(rh.primid), nullptr, &radius))
+            if (scene->geometryOf(placed)->analyticSphere(unsigned(rh.primid), nullptr, &radius))
                 hit.surface.offsetError = hitOffsetError(hit.surface.o, hit.surface.t, radius);
         }
         return hit;
