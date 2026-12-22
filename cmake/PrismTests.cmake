@@ -1876,6 +1876,13 @@ if(PRISM_ENABLE_OPENVDB)
         COMMAND prism_volume_grid_load_test "${CMAKE_BINARY_DIR}/volume_grid_load")
     set_tests_properties(prism_volume_grid_load_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 
+    # MaterialX volume materials as functions of a volume field.
+    add_executable(prism_volume_shader_test tests/unit/volumes/volume_shader.cpp)
+    target_link_libraries(prism_volume_shader_test PRIVATE prism)
+    add_test(NAME prism_volume_shader_test COMMAND prism_volume_shader_test)
+    set_tests_properties(prism_volume_shader_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        SKIP_RETURN_CODE 77)
+
     # Volumes rendered by the CPU device: an absorbing slab, a white furnace, NEE against phase sampling.
     add_executable(prism_volume_render_test tests/unit/volumes/volume_render.cpp)
     target_link_libraries(prism_volume_render_test PRIVATE PrismRT::core prism)
