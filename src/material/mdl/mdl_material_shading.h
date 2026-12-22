@@ -53,7 +53,8 @@ inline BRDFSample MDLMaterial::samplePrepared(const RayHit& hit,unsigned int& se
 // albedo and drop it below the geometric surface. Where a lobe's normal leans
 // away from the geometric one (a normal map: MaterialX passes it to each
 // BSDF through a layer's normal, which the adapt_normal hook sees; the
-// state's own normal is the geometric one), the sampled BSDF reflects more
+// state's own normal, the interpolated one, is also its geometric one, so a
+// smooth mesh without a map loses no light), the sampled BSDF reflects more
 // than the evaluated one, and BSDF samples and light samples, combined by
 // multiple importance sampling, describe two different BSDFs.
 //
@@ -62,68 +63,100 @@ inline BRDFSample MDLMaterial::samplePrepared(const RayHit& hit,unsigned int& se
 // first by a pdf call that records the normals the hook returns. libbsdf then
 // sees a flat surface, where its sample, evaluate and pdf functions agree;
 // the real surface is enforced here, alike for all three: a direction counts
-// only on the same side of both normals (a reflection above both, a
-// transmission below both). The state is left as it is where the outgoing
-// direction lies between the two surfaces, or where the lobes take several
-// normals. The GPU programs do the same (gpu_mdl_shading_geometry in
+// only on the same side of the lobes' normal and of a surface that has the
+// outgoing direction on that side too, the interpolated or the triangle's.
+// Either will do: a flat map then loses no more light than no map, and a map
+// that restores the faces of a smoothed mesh is not cut at the interpolated
+// surface. Where the lobes take several normals, libbsdf checks them against
+// the surface nearer to the first. The GPU programs do the same
+// (gpu_mdl_shading_geometry in
 // shaders/gpu/gpu_mdl_shading.hlsl).
 class ShadingGeometry {
 public:
     // `record`: a BSDF call (pdf) that runs the material's adapt_normal hook.
     template <class Record>
-    ShadingGeometry(bool setsNormals, mi::neuraylib::Shading_state_material& state, const mi::Float32_3& k1,
-                    Record&& record)
-        : m_state(state), m_geometric(state.geom_normal), m_k1(k1)
+    // `geometric`: the triangle's normal.
+    ShadingGeometry(bool setsNormals, mi::neuraylib::Shading_state_material& state, const mi::Float32_3& geometric,
+                    const mi::Float32_3& k1, Record&& record)
+        : m_state(state), m_shading(state.geom_normal), m_geometric(geometric), m_k1(k1)
     {
         if (!setsNormals) return;
         auto& thread = mdl::NativeTextureRuntime::Thread();
+        // Another state built since prepare may have set another point's.
+        thread.geometryNormal[0] = geometric.x;
+        thread.geometryNormal[1] = geometric.y;
+        thread.geometryNormal[2] = geometric.z;
         thread.captureNormals = true;
         thread.capturedNormals = 0;
         thread.capturedSeveral = false;
         record();
         thread.captureNormals = false;
-        if (thread.capturedNormals == 0 || thread.capturedSeveral) return;
+        if (thread.capturedNormals == 0) return;
         const float* c = thread.capturedNormal;
         const mi::Float32_3 n(c[0], c[1], c[2]);
-        if (std::abs(n.x - m_geometric.x) + std::abs(n.y - m_geometric.y) + std::abs(n.z - m_geometric.z) <= 1e-5f)
+        if (thread.capturedSeveral) {
+            if (Dot(n, m_geometric) > Dot(n, m_shading)) setGeometry(m_geometric);
             return;
-        if (!(Dot(m_geometric, k1) * Dot(n, k1) > 0.0f)) return;
+        }
+        if (std::abs(n.x - m_shading.x) + std::abs(n.y - m_shading.y) + std::abs(n.z - m_shading.z) <= 1e-5f) return;
+        m_onShading = Dot(m_shading, k1) * Dot(n, k1) > 0.0f;
+        m_onGeometric = Dot(m_geometric, k1) * Dot(n, k1) > 0.0f;
+        if (!m_onShading && !m_onGeometric) return;
         m_normal = n;
-        // The hook keeps adapting against the real surface.
-        thread.trueGeometryNormal = true;
-        thread.geometryNormal[0] = m_geometric.x;
-        thread.geometryNormal[1] = m_geometric.y;
-        thread.geometryNormal[2] = m_geometric.z;
-        m_state.geom_normal = n;
-        m_active = true;
+        setGeometry(n);
+        m_flat = true;
     }
     ~ShadingGeometry()
     {
-        if (!m_active) return;
-        m_state.geom_normal = m_geometric;
-        mdl::NativeTextureRuntime::Thread().trueGeometryNormal = false;
+        if (!m_overrides) return;
+        m_state.geom_normal = m_shading;
+        mdl::NativeTextureRuntime::Thread().overridesGeometry = false;
     }
     ShadingGeometry(const ShadingGeometry&) = delete;
     ShadingGeometry& operator=(const ShadingGeometry&) = delete;
-    // k2 on the same side of the lobes' and the geometric surface.
+    // k2 on the same side of the lobes' surface and of the interpolated or the triangle's.
     bool allows(const mi::Float32_3& k2) const
     {
-        return !m_active || Dot(m_normal, k2) * Dot(m_geometric, k2) > 0.0f;
+        const float side = Dot(m_normal, k2);
+        return !m_flat || (m_onShading && side * Dot(m_shading, k2) > 0.0f) ||
+            (m_onGeometric && side * Dot(m_geometric, k2) > 0.0f);
     }
-    // A sampled event: also on the side of the geometric surface its kind needs.
+    // A sampled event: also on the side its kind needs.
     bool allows(const mi::Float32_3& k2, bool transmission) const
     {
-        return !m_active || (allows(k2) && (Dot(m_geometric, m_k1) * Dot(m_geometric, k2) < 0.0f) == transmission);
+        return !m_flat || (allows(k2) && (Dot(m_normal, m_k1) * Dot(m_normal, k2) < 0.0f) == transmission);
     }
 
 private:
+    // The hook keeps adapting against the real surfaces.
+    void setGeometry(const mi::Float32_3& normal)
+    {
+        auto& thread = mdl::NativeTextureRuntime::Thread();
+        thread.overridesGeometry = true;
+        thread.shadingNormal[0] = m_shading.x;
+        thread.shadingNormal[1] = m_shading.y;
+        thread.shadingNormal[2] = m_shading.z;
+        m_state.geom_normal = normal;
+        m_overrides = true;
+    }
     static float Dot(const mi::Float32_3& a, const mi::Float32_3& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
     mi::neuraylib::Shading_state_material& m_state;
+    mi::Float32_3 m_shading;
     mi::Float32_3 m_geometric;
     mi::Float32_3 m_k1;
     mi::Float32_3 m_normal{0.0f, 0.0f, 0.0f};
-    bool m_active = false;
+    bool m_onShading = false;
+    bool m_onGeometric = false;
+    bool m_flat = false;
+    bool m_overrides = false;
 };
+
+// The triangle's normal; the interpolated one for hand-built hits that never set it.
+inline mi::Float32_3 GeometricNormal(const RayHit& hit)
+{
+    const Float3& n = hit.n_g.is_zero() ? hit.n : hit.n_g;
+    return mi::Float32_3(n.x(), n.y(), n.z());
+}
 
 inline BRDFSample MDLMaterial::sampleWithState(const RayHit& ray_hit, unsigned int& seed,
                                                ShadingStateData* prepared, const float* xi,
@@ -254,7 +287,7 @@ inline BRDFSample MDLMaterial::sampleWithState(const RayHit& ray_hit, unsigned i
     bool sideAllowed = true;
     {
         const bool setsNormals = m_target.program->sets_normals && bsdf_index != ~mi::Size(0);
-        const ShadingGeometry geometry(setsNormals, ss.base(), wo, [&] {
+        const ShadingGeometry geometry(setsNormals, ss.base(), GeometricNormal(ray_hit), wo, [&] {
             mi::neuraylib::Bsdf_pdf_data<> pd;
             memset(&pd, 0, sizeof(pd));
             pd.ior1 = sd.ior1; pd.ior2 = sd.ior2; pd.k1 = wo; pd.k2 = ss.base().normal;
@@ -356,7 +389,7 @@ inline BRDFEvaluation MDLMaterial::evaluateWithState(const RayHit& ray_hit,const
         ed.ior1 = mi::Float32_3(MI_NEURAYLIB_BSDF_USE_MATERIAL_IOR); ed.ior2 = mi::Float32_3(outsideIor);
     }
     SetOutgoingDirection(wo);
-    const ShadingGeometry geometry(m_target.program->sets_normals, ss.base(), ed.k1, [&] {
+    const ShadingGeometry geometry(m_target.program->sets_normals, ss.base(), GeometricNormal(ray_hit), ed.k1, [&] {
         mi::neuraylib::Bsdf_pdf_data<> pd;
         memset(&pd, 0, sizeof(pd));
         pd.ior1 = ed.ior1; pd.ior2 = ed.ior2; pd.k1 = ed.k1; pd.k2 = ed.k2;
@@ -627,13 +660,14 @@ inline void MDLMaterial::BuildShadingState(const RayHit& hit, ShadingStateData& 
         hit.texture_footprint.dudy, hit.texture_footprint.dvdy, 0.0f)
         : mi::Float32_3(0.0f);
 
-    // Ray-facing normals straight from the hit. n_g is populated by
-    // RayHit before shading-normal interpolation; the is_zero()
-    // guard only covers hand-built RayHits that never set it.
-    Float3 n_g = hit.n_g.is_zero() ? hit.n : hit.n_g;
-    Float3 n = hit.n;
-    if (dot(n, n_g) < 0.0f)
-        n = -n;
+    // Ray-facing normals straight from the hit. The interpolated normal is the
+    // state's geometric one too (ShadingGeometry); the thread keeps the triangle's.
+    const Float3 n = hit.n;
+    const Float3 n_g = hit.n.normalize();
+    const mi::Float32_3 geometric = GeometricNormal(hit);
+    shading.geometryNormal[0] = geometric.x;
+    shading.geometryNormal[1] = geometric.y;
+    shading.geometryNormal[2] = geometric.z;
 
     // --- Tangent frame ---
     Float3 t;
