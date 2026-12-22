@@ -1048,6 +1048,184 @@
     "ExpandAperture": 0
    }
   },
+  "prismrt.CurveBasis": {
+   "bases": [
+    "Enum"
+   ],
+   "kind": "enum",
+   "members": {
+    "Bezier": 0,
+    "Bspline": 1,
+    "CatmullRom": 2
+   }
+  },
+  "prismrt.CurveType": {
+   "bases": [
+    "Enum"
+   ],
+   "kind": "enum",
+   "members": {
+    "Cubic": 1,
+    "Linear": 0
+   }
+  },
+  "prismrt.CurveWrap": {
+   "bases": [
+    "Enum"
+   ],
+   "kind": "enum",
+   "members": {
+    "Nonperiodic": 0,
+    "Periodic": 1,
+    "Pinned": 2
+   }
+  },
+  "prismrt.CurvesDesc": {
+   "bases": [],
+   "kind": "class"
+  },
+  "prismrt.CurvesDesc.__init__": {
+   "kind": "method",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "var_keyword",
+       "name": "kwargs"
+      }
+     ],
+     "returns": "None"
+    }
+   ]
+  },
+  "prismrt.CurvesDesc.basis": {
+   "default": "CurveBasis.Bezier",
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.CurveBasis"
+  },
+  "prismrt.CurvesDesc.curve_indices": {
+   "default": {
+    "__type__": "BufferView",
+    "address": 0,
+    "components": 1,
+    "count": 0,
+    "nbytes": 0,
+    "owned": false,
+    "stride_bytes": 0,
+    "type": "DataType.Float32"
+   },
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.BufferView"
+  },
+  "prismrt.CurvesDesc.curve_vertex_counts": {
+   "default": {
+    "__type__": "BufferView",
+    "address": 0,
+    "components": 1,
+    "count": 0,
+    "nbytes": 0,
+    "owned": false,
+    "stride_bytes": 0,
+    "type": "DataType.Float32"
+   },
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.BufferView"
+  },
+  "prismrt.CurvesDesc.normals": {
+   "default": {
+    "__type__": "BufferView",
+    "address": 0,
+    "components": 1,
+    "count": 0,
+    "nbytes": 0,
+    "owned": false,
+    "stride_bytes": 0,
+    "type": "DataType.Float32"
+   },
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.BufferView"
+  },
+  "prismrt.CurvesDesc.points": {
+   "default": [],
+   "kind": "property",
+   "readonly": false,
+   "type": "list"
+  },
+  "prismrt.CurvesDesc.primvars": {
+   "default": [],
+   "kind": "property",
+   "readonly": false,
+   "type": "list[prismrt._prism.Primvar]"
+  },
+  "prismrt.CurvesDesc.type": {
+   "default": "CurveType.Cubic",
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.CurveType"
+  },
+  "prismrt.CurvesDesc.widths": {
+   "default": {
+    "__type__": "BufferView",
+    "address": 0,
+    "components": 1,
+    "count": 0,
+    "nbytes": 0,
+    "owned": false,
+    "stride_bytes": 0,
+    "type": "DataType.Float32"
+   },
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.BufferView"
+  },
+  "prismrt.CurvesDesc.widths_interpolation": {
+   "default": "Interpolation.Vertex",
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.Interpolation"
+  },
+  "prismrt.CurvesDesc.wrap": {
+   "default": "CurveWrap.Nonperiodic",
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.CurveWrap"
+  },
+  "prismrt.CurvesId": {
+   "bases": [],
+   "kind": "class"
+  },
+  "prismrt.CurvesId.__init__": {
+   "kind": "method",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "None"
+    },
+    {
+     "params": [
+      {
+       "annotation": "int",
+       "default": null,
+       "kind": "positional_or_keyword",
+       "name": "value"
+      }
+     ],
+     "returns": "None"
+    }
+   ]
+  },
+  "prismrt.CurvesId.value": {
+   "default": 0,
+   "kind": "property",
+   "readonly": true,
+   "type": "int"
+  },
   "prismrt.DataType": {
    "bases": [
     "Enum"
@@ -1811,7 +1989,7 @@
    },
    "kind": "property",
    "readonly": false,
-   "type": "prismrt._prism.MeshId | prismrt._prism.SpheresId"
+   "type": "prismrt._prism.MeshId | prismrt._prism.SpheresId | prismrt._prism.CurvesId"
   },
   "prismrt.InstanceDesc.shadow_link_categories": {
    "default": [],
@@ -4686,6 +4864,54 @@
     }
    ]
   },
+  "prismrt.Scene.add_curves": {
+   "kind": "method",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": null,
+       "default": {
+        "value": null
+       },
+       "kind": "positional_or_keyword",
+       "name": "points"
+      },
+      {
+       "annotation": null,
+       "default": {
+        "value": null
+       },
+       "kind": "positional_or_keyword",
+       "name": "counts"
+      },
+      {
+       "annotation": "_prism.CurvesDesc | None",
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "desc"
+      },
+      {
+       "annotation": "str | None",
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "name"
+      },
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "var_keyword",
+       "name": "fields"
+      }
+     ],
+     "returns": "_prism.CurvesId"
+    }
+   ]
+  },
   "prismrt.Scene.add_environment": {
    "kind": "method",
    "overloads": [
@@ -5322,6 +5548,28 @@
     }
    ]
   },
+  "prismrt.Scene.update_curves": {
+   "kind": "method",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "positional_or_keyword",
+       "name": "curves"
+      },
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "var_keyword",
+       "name": "fields"
+      }
+     ],
+     "returns": "None"
+    }
+   ]
+  },
   "prismrt.Scene.update_environment": {
    "kind": "method",
    "overloads": [
@@ -5510,6 +5758,12 @@
    "kind": "property",
    "readonly": false,
    "type": "prismrt._prism.BvhQuality"
+  },
+  "prismrt.SceneOptions.default_curve_width": {
+   "default": 1.0,
+   "kind": "property",
+   "readonly": false,
+   "type": "float"
   },
   "prismrt.SceneOptions.default_dome": {
    "default": true,
@@ -8955,6 +9209,11 @@
    "kind": "property",
    "readonly": true,
    "type": "prismrt._prism.CpuWorkerPriority | None"
+  },
+  "prismrt.usd.ResolvedRenderSettings.default_curve_width": {
+   "kind": "property",
+   "readonly": true,
+   "type": "float | None"
   },
   "prismrt.usd.ResolvedRenderSettings.denoise": {
    "kind": "property",

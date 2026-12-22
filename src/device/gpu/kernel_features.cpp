@@ -42,6 +42,7 @@ constexpr FeatureName kKernelFeatures[] = {
     {kFeatureMnee, "mnee", "PRISM_FEATURE_MNEE"},
     {kFeatureCausticPass, "caustic_pass", "PRISM_FEATURE_CAUSTIC_PASS"},
     {kFeatureReferenceTextures, "reference_textures", "PRISM_FEATURE_REFERENCE_TEXTURES"},
+    {kFeatureCurves, "curves", "PRISM_FEATURE_CURVES"},
 };
 
 // Every feature bit is its own: a shared bit makes two features switch
@@ -51,7 +52,7 @@ constexpr FeatureName kKernelFeatures[] = {
 // (KernelFeatureDefines), so these checks cover it.
 namespace feature_bits {
 constexpr uint32_t kBits[] = {
-    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures,
+    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves,
 };
 constexpr bool Disjoint(uint32_t const* bits, size_t count, uint32_t mask)
 {
@@ -93,9 +94,14 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
     auto absent = [&](uint32_t bit, bool used) {
         if (!used) features &= ~bit;
     };
-    bool spheres = !data.spheres.empty();
-    for (auto const& prototype : data.prototypes) spheres = spheres || prototype.info.x == kProtoSpheres;
+    // Curve prototypes keep their records in the spheres' array too.
+    bool spheres = false, curves = false;
+    for (auto const& prototype : data.prototypes) {
+        spheres = spheres || prototype.info.x == kProtoSpheres;
+        curves = curves || prototype.info.x == kProtoCurves;
+    }
     absent(kFeatureSpheres, spheres);
+    absent(kFeatureCurves, curves);
     bool culling = false;
     for (auto const& instance : data.instances) culling = culling || (instance.info.y & kInstanceCullBackFaces) != 0u;
     absent(kFeatureCulling, culling);
@@ -161,6 +167,7 @@ uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene
         if (!used) features &= ~bit;
     };
     absent(kFeatureSpheres, outlook.spheres);
+    absent(kFeatureCurves, outlook.curves);
     absent(kFeatureCulling, outlook.culling);
     absent(kFeatureCutouts, materialCutouts || outlook.shadowLinks);
     absent(kFeatureLightLinking, outlook.lightLinking);

@@ -24,6 +24,7 @@
 #include "core/sampling.h"
 #include "material/builtin_materials.h"
 #include "geometry.h"
+#include "curve_geometry.h"
 #include "environment.h"
 #include "scene_lights.h"
 #include "core/render_profile.h"
@@ -254,6 +255,9 @@ public:
         }
         Float3 localAnalyticNormal;
         Float3 const *analyticNormal = nullptr;
+        CurveGeometry const *curve = geom->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE
+            ? static_cast<CurveGeometry const *>(geom) : nullptr;
+        Float3 curveNormal(e_rayhit.hit.Ng_x, e_rayhit.hit.Ng_y, e_rayhit.hit.Ng_z);
         // Only Mesh (and its loaders' subclasses) makes triangle geometry, so the
         // type check stands in for a per-hit dynamic_cast.
         Mesh const *mesh = geom->type == RTC_GEOMETRY_TYPE_TRIANGLE ? static_cast<Mesh const *>(geom) : nullptr;
@@ -281,6 +285,9 @@ public:
         if (moving && moving->deformed && mesh)
             deformedShading(hit, *moving->deformed, geom, pathRay.ray.time);
         if (mesh) hit.primvarMesh = mesh;
+        CurveGeometry::Axes curveAxes;
+        if (curve) curve->prepareHit(hit, curveNormal.normalize(), &curveAxes);
+        hit.curve = curve != nullptr;
         if (facts.primvars) hit.instancePrimvars = facts.primvars;
         hit.objectSpace.fixed = facts.object;
         if (moving && !moving->transform.empty()) {
@@ -310,7 +317,7 @@ public:
             if (placement->mirrored)
                 hit.bitangent_sign *= -1.0f;
         }
-        prepareFootprint(hit, geom, placement, mesh ? &triangle : nullptr);
+        prepareFootprint(hit, geom, placement, mesh ? &triangle : nullptr, curve ? &curveAxes : nullptr);
         return hit;
     }
 
@@ -465,10 +472,12 @@ public:
         prepareFootprint(hit, geom, placement, &triangle);
     }
 
-    // `triangle`: a triangle hit's fetched vertices (null: not a triangle).
+    // `triangle`: a triangle hit's fetched vertices (null: not a triangle);
+    // `curve`: a curve hit's surface derivatives in prototype space.
     void prepareFootprint(RayHit &hit, Geometry *geom,
                           PlacementTransform const *placement,
-                          TriangleFetch const *triangle)
+                          TriangleFetch const *triangle,
+                          CurveGeometry::Axes const *curve = nullptr)
     {
         auto rayOrigin = hit.o;
         auto rayDirection = hit.d;
@@ -524,6 +533,9 @@ public:
                     dpdv=inverse*(-du2*e1+du1*e2);
                 }
             }
+        } else if (curve) {
+            dpdu = curve->dpdu;
+            dpdv = curve->dpdv;
         } else if (geom->type == RTC_GEOMETRY_TYPE_SPHERE_POINT) {
             Float3 sphereCenter;
             float radius = 0.0f;
@@ -703,6 +715,16 @@ public:
     std::unordered_set<int> single_sided_placements;
     // Instance-rate primvars by placement (InstancePrimvars).
     std::unordered_map<int, std::shared_ptr<const InstancePrimvars>> placement_primvars;
+
+    // `state` names this content with these settings (0: unnamed). `moves`, when
+    // set, lists the visible instances whose transforms are all that differs
+    // from state `moves->from`, so a device can update its copy.
+    struct InstanceMoves {
+        uint64_t from = 0;
+        std::vector<int> placements;
+    };
+    uint64_t state = 0;
+    std::shared_ptr<const InstanceMoves> moves;
 
     // Whether some geometry is single-sided while doubleSided is honoured.
     bool cullsBackFaces() const

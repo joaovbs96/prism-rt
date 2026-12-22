@@ -104,15 +104,32 @@ void ProgressiveEngine::DeviceReplaced()
     ++m_deviceSceneEpoch;
 }
 
+// The integrator settings GPU devices copy into their scene data; every
+// device also keeps what it built for manifold NEE and the caustic pass.
+static auto DeviceSettings(SceneManager const &scene)
+{
+    return std::make_tuple(scene.max_depth, scene.rr_min_depth, scene.environmentSampling,
+        int(scene.textureFiltering), scene.textureStreaming, scene.gpuTextureBudgetMiB, scene.gpuTexturePrecision, int(scene.gpuTextureFilter), scene.samplingOptions(),
+        int(scene.mneeMode), int(scene.causticPassMode));
+}
+
+void ProgressiveEngine::NotedScene(SceneManager &scene, uint64_t generation)
+{
+    const auto deviceSettings = DeviceSettings(scene);
+    std::lock_guard lock(m_mutex);
+    if (m_deviceScene == &scene && m_deviceGeneration == generation && m_deviceSettings == deviceSettings) return;
+    m_deviceScene = &scene;
+    m_deviceGeneration = generation;
+    m_deviceSettings = deviceSettings;
+    ++m_deviceSceneEpoch;
+}
+
 void ProgressiveEngine::NoteScene(device::RenderDevice &device, SceneManager &scene, uint64_t generation)
 {
     // Published edits replace the scene or advance its generation; camera
-    // changes do neither. GPU devices copy these integrator settings into
-    // their scene data, and every device keeps what it built for manifold
-    // NEE and the caustic pass, so a change must reach them like an edit.
-    const auto deviceSettings = std::make_tuple(scene.max_depth, scene.rr_min_depth, scene.environmentSampling,
-        int(scene.textureFiltering), scene.textureStreaming, scene.gpuTextureBudgetMiB, scene.gpuTexturePrecision, int(scene.gpuTextureFilter), scene.samplingOptions(),
-        int(scene.mneeMode), int(scene.causticPassMode));
+    // changes do neither. A change of the integrator settings devices copy
+    // must reach them like an edit.
+    const auto deviceSettings = DeviceSettings(scene);
     std::lock_guard lock(m_mutex);
     if (m_deviceScene != &scene || m_deviceGeneration != generation || m_deviceSettings != deviceSettings) {
         device.SceneChanged(scene);

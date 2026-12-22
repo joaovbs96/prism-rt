@@ -5,6 +5,7 @@
 #include "scene/scene_manager.h"
 
 #include <algorithm>
+#include <bit>
 #include <cstring>
 #include <format>
 #include <iostream>
@@ -77,7 +78,7 @@ VulkanDevice::Impl::StructureBuild VulkanDevice::Impl::prototypeBuild(GpuSceneDa
     GpuPrototype const& proto = d.prototypes[p];
     StructureBuild build;
     uint32_t primitives = proto.info.w;
-    if (proto.info.x == kProtoSpheres) {
+    if (proto.info.x == kProtoSpheres || proto.info.x == kProtoCurves) {
         build.geometry.geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
         auto& aabbs = build.geometry.geometry.aabbs;
         aabbs.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR;
@@ -249,8 +250,26 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
     std::vector<size_t> boxOffsets(d.prototypes.size(), 0);
     for (size_t p = 0; !keepBottomLevel && p < d.prototypes.size(); ++p) {
         GpuPrototype const& proto = d.prototypes[p];
-        if (proto.info.x != kProtoSpheres || proto.info.w == 0) continue;
+        if ((proto.info.x != kProtoSpheres && proto.info.x != kProtoCurves) || proto.info.w == 0) continue;
         boxOffsets[p] = boxes.size();
+        if (proto.info.x == kProtoCurves) {
+            // Each piece within its end spheres, padded for the rounding of
+            // the intersector's roots.
+            const size_t first = proto.info.z, vertices = first + proto.info.w;
+            for (uint32_t s = 0; s < proto.info.w; ++s) {
+                const uint32_t a = std::bit_cast<uint32_t>(d.spheres[first + s].x);
+                float4 const& v0 = d.spheres[vertices + a];
+                float4 const& v1 = d.spheres[vertices + a + 1];
+                const float r = std::max(std::abs(v0.w), std::abs(v1.w));
+                const float lo[3] = {std::min(v0.x, v1.x), std::min(v0.y, v1.y), std::min(v0.z, v1.z)};
+                const float hi[3] = {std::max(v0.x, v1.x), std::max(v0.y, v1.y), std::max(v0.z, v1.z)};
+                float scale = 0.0f;
+                for (int k = 0; k < 3; ++k) scale = std::max({scale, std::abs(lo[k]), std::abs(hi[k])});
+                const float pad = 1.0001f * r + 1e-6f * scale;
+                boxes.push_back({lo[0] - pad, lo[1] - pad, lo[2] - pad, hi[0] + pad, hi[1] + pad, hi[2] + pad});
+            }
+            continue;
+        }
         for (uint32_t s = 0; s < proto.info.w; ++s) {
             float4 const& sphere = d.spheres[proto.info.z + s];
             const float r = std::abs(sphere.w);

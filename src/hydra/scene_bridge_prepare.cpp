@@ -57,6 +57,10 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
             outlook.spheres = true;
             continue;
         }
+        if (type == HdPrimTypeTokens->basisCurves) {
+            outlook.curves = true;
+            continue;
+        }
         if (!HdPrimTypeIsLight(type)) continue;
         HdContainerDataSourceHandle light = HdLightSchema::GetFromParent(record.dataSource).GetContainer();
         if (!light) continue;

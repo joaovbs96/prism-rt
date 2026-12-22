@@ -6,6 +6,7 @@
 #include "device/mnee_scene.h"
 
 #include "scene/batched_spheres.h"
+#include "scene/curve_geometry.h"
 #include "scene/environment_cache.h"
 #include "hydra/fallback_material.h"
 #include "material/program/program_producers.h"
@@ -26,6 +27,14 @@ namespace prism::device::gpu {
 namespace {
 
 float4 F4(Float3 const& v, float w = 0.0f) { return {v.x(), v.y(), v.z(), w}; }
+
+// The warning for a prototype the GPU devices do not trace (its instances are
+// skipped); one per scene.
+void WarnUnsupported(std::vector<std::string>& warnings)
+{
+    const std::string message = "unsupported geometry type skipped";
+    if (std::find(warnings.begin(), warnings.end(), message) == warnings.end()) warnings.push_back(message);
+}
 float4 F4(float v) { return {v, v, v, v}; }
 float4 F4(Float4 const& v) { return {v.x(), v.y(), v.z(), v.w()}; }
 
@@ -230,8 +239,10 @@ public:
                 count = 1;
             }
             record.info.w = count;
+        } else if (geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE) {
+            curvePrototype(static_cast<CurveGeometry const&>(*geometry), record);
         } else {
-            m_data.warnings.push_back("unsupported geometry type skipped");
+            WarnUnsupported(m_data.warnings);
             record.info.x = kProtoTriangles;
             record.info.w = 0;
         }
@@ -239,6 +250,50 @@ public:
         m_data.prototypes.push_back(record);
         m_prototypes.emplace(geometry, index);
         return index;
+    }
+
+    // A curve prototype's records (kProtoCurves): its pieces with Embree's
+    // neighbour flags, then its vertices, tangents and frames; its primvars
+    // per vertex, read through vertices (a, b, b) of each piece.
+    void curvePrototype(CurveGeometry const& curve, GpuPrototype& record)
+    {
+        auto const& c = curve.data;
+        const size_t pieces = c.pieces.size(), vertices = c.vertices.size() / 4;
+        record.info = {kProtoCurves, 0u, uint32_t(m_data.spheres.size()), uint32_t(pieces)};
+        record.attributes.w = uint32_t(vertices);
+        auto& out = m_data.spheres;
+        out.reserve(out.size() + pieces + 3 * vertices);
+        for (size_t i = 0; i < pieces; ++i) {
+            const uint32_t a = c.pieces[i];
+            uint32_t flags = 0;
+            if (i > 0 && c.pieces[i - 1] + 1 == a) flags |= kCurveLeft;
+            if (i + 1 < pieces && c.pieces[i + 1] == a + 1) flags |= kCurveRight;
+            const float length = i < c.pieceCurve.size() ? c.curveLengths[c.pieceCurve[i]] : 0.0f;
+            out.push_back({std::bit_cast<float>(a), std::bit_cast<float>(flags), length, 0.0f});
+        }
+        for (size_t v = 0; v < vertices; ++v)
+            out.push_back({c.vertices[4 * v], c.vertices[4 * v + 1], c.vertices[4 * v + 2], c.vertices[4 * v + 3]});
+        for (size_t v = 0; v < vertices; ++v)
+            out.push_back({c.tangents[3 * v], c.tangents[3 * v + 1], c.tangents[3 * v + 2], c.curveU[v]});
+        for (size_t v = 0; v < vertices; ++v)
+            out.push_back({c.frames[3 * v], c.frames[3 * v + 1], c.frames[3 * v + 2], 0.0f});
+        for (auto const& primvar : c.primvars)
+            if (primvar.name == "st" && primvar.components >= 2) record.attributes.y = uint32_t(primvar.offset);
+        if (c.primvarStride > 0 && c.primvarValues.size() == vertices * size_t(c.primvarStride)) {
+            record.info2.y = uint32_t(m_data.primvars.size());
+            record.info2.z = uint32_t(c.primvars.size());
+            record.info2.w = uint32_t(m_data.primvarValues.size());
+            m_data.primvarValues.insert(m_data.primvarValues.end(), c.primvarValues.begin(), c.primvarValues.end());
+            for (auto const& primvar : c.primvars) {
+                GpuPrimvar entry;
+                const uint32_t role = primvar.name == "displayColor" ? kPrimvarDisplayColor
+                    : primvar.name == "displayOpacity" ? kPrimvarDisplayOpacity : 0u;
+                entry.info = {0u, uint32_t(primvar.components) | role, uint32_t(primvar.offset),
+                              uint32_t(c.primvarStride)};
+                m_data.primvars.push_back(entry);
+                m_data.primvarNames.push_back(primvar.name);
+            }
+        }
     }
 
     // The prototypes of `geometries`, in order, taken from an earlier build
@@ -424,6 +479,48 @@ void BuildEnvironment(Environment const* environment, Builder& builder, GpuScene
     }
 }
 
+// Fills the transforms and shading frames of placement `id`'s instance. Returns
+// the object space of geometry flattened into world space, for the caller to store.
+ObjectTransform const* PlaceInstance(SceneManager const& scene, int id, bool instanced, GpuInstance& instance,
+                                     std::array<float, 12>& transform)
+{
+    transform = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    if (instanced) {
+        if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
+            rtcGetGeometryTransform(embree, 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, transform.data());
+    }
+    auto placement = scene.placement_transforms.find(id);
+    if (placement != scene.placement_transforms.end()) {
+        auto const& p = placement->second;
+        instance.info.y |= kInstancePlacement;
+        if (p.mirrored) instance.info.y |= kInstanceMirrored;
+        for (int c = 0; c < 3; ++c) {
+            instance.normalColumns[c] = {p.normal[c], p.normal[3 + c], p.normal[6 + c], 0.0f};
+            instance.tangentColumns[c] = {p.tangent[c], p.tangent[3 + c], p.tangent[6 + c], 0.0f};
+        }
+    }
+    auto object = scene.placement_objects.find(id);
+    if (object == scene.placement_objects.end()) return nullptr;
+    if (placement == scene.placement_transforms.end()) return &object->second;
+    for (int c = 0; c < 3; ++c) {
+        instance.tangentColumns[c].w = object->second.toWorld[c][3];
+        instance.normalColumns[c].w = object->second.toObject[c][3];
+    }
+    return nullptr;
+}
+
+// emissiveSphereNee and separateDome only matter with emissive spheres in the
+// table, or a dome beside other lights: other scenes' kernels leave their code
+// out (GpuSceneData::samplingOptions).
+bool SamplingOptions(SceneManager const& scene, LightTable const& lights)
+{
+    const size_t dome = lights.records.size();
+    const bool spheres = scene.emissiveSphereNee && lights.emitterSpheres > 0;
+    const bool separate = scene.separateDome && dome > 0 && lights.alias.size() > dome &&
+        std::bit_cast<uint32_t>(lights.alias[dome].w) != 0u;
+    return scene.rouletteMode != 0 || scene.sobolGroups > 4 || scene.domeFolding || spheres || separate;
+}
+
 } // namespace
 
 bool SameGeometry(GpuSceneData const& a, GpuSceneData const& b)
@@ -492,8 +589,9 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
             data.primvarNames.resize(previous->prototypePrimvars);
             builder.adoptPrototypes(geometries);
             for (Geometry* geometry : geometries)
-                if (geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE && geometry->type != RTC_GEOMETRY_TYPE_SPHERE_POINT)
-                    data.warnings.push_back("unsupported geometry type skipped");
+                if (geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE && geometry->type != RTC_GEOMETRY_TYPE_SPHERE_POINT &&
+                    geometry->type != RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE)
+                    WarnUnsupported(data.warnings);
         } else {
             for (Geometry* geometry : geometries) builder.prototype(geometry);
         }
@@ -565,39 +663,16 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
                     data.primvarNames.push_back(value.name);
                 }
             }
-        std::array<float, 12> transform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        std::array<float, 12> transform;
         const bool instanced = scene.intersection_geometry.contains(id);
-        if (instanced) {
-            if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
-                rtcGetGeometryTransform(embree, 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, transform.data());
-        }
-        auto placement = scene.placement_transforms.find(id);
-        if (placement != scene.placement_transforms.end()) {
-            auto const& p = placement->second;
-            instance.info.y |= kInstancePlacement;
-            if (p.mirrored) instance.info.y |= kInstanceMirrored;
-            for (int c = 0; c < 3; ++c) {
-                instance.normalColumns[c] = {p.normal[c], p.normal[3 + c], p.normal[6 + c], 0.0f};
-                instance.tangentColumns[c] = {p.tangent[c], p.tangent[3 + c], p.tangent[6 + c], 0.0f};
-            }
-        }
-        // Object space (gpu_object_transforms): an instance's is its placement
-        // transform (the translations here); geometry flattened into world
-        // space keeps its own among the primvar values.
-        if (auto object = scene.placement_objects.find(id); object != scene.placement_objects.end()) {
-            ObjectTransform const& o = object->second;
-            if (placement != scene.placement_transforms.end()) {
-                for (int c = 0; c < 3; ++c) {
-                    instance.tangentColumns[c].w = o.toWorld[c][3];
-                    instance.normalColumns[c].w = o.toObject[c][3];
-                }
-            } else {
-                instance.emitters.y = uint32_t(data.primvarValues.size());
-                for (int r = 0; r < 3; ++r)
-                    data.primvarValues.insert(data.primvarValues.end(), o.toWorld[r], o.toWorld[r] + 4);
-                for (int r = 0; r < 3; ++r)
-                    data.primvarValues.insert(data.primvarValues.end(), o.toObject[r], o.toObject[r] + 4);
-            }
+        // Geometry flattened into world space keeps its object space among
+        // the primvar values.
+        if (ObjectTransform const* o = PlaceInstance(scene, id, instanced, instance, transform)) {
+            instance.emitters.y = uint32_t(data.primvarValues.size());
+            for (int r = 0; r < 3; ++r)
+                data.primvarValues.insert(data.primvarValues.end(), o->toWorld[r], o->toWorld[r] + 4);
+            for (int r = 0; r < 3; ++r)
+                data.primvarValues.insert(data.primvarValues.end(), o->toObject[r], o->toObject[r] + 4);
         }
 
         auto binding = scene.placement_materials.find(id);
@@ -666,22 +741,12 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
     for (auto const& light : scene.lights) data.shadowLinks |= scene.lightLinking && light.shadowLinkBit != 0u;
 
     LightTable lights = BuildLightTable(scene);
+    data.lightSceneRadius = LightSceneRadius(scene);
     data.mnee = MneeSceneEnabled(scene, &lights);
     data.causticPass = causticPass && CausticPassSceneEnabled(scene, &lights) && BuildCausticAlias(lights);
     data.analyticLights = lights.analyticCount;
     data.lightLobes = lights.lobes;
-    // emissiveSphereNee and separateDome (on by default) change the sampling
-    // only of scenes with emissive spheres in the table, or with a dome beside
-    // other lights (its own alias table, LightTable::alias): other scenes'
-    // kernels leave the sampling settings' code out, as with them off.
-    {
-        const size_t dome = lights.records.size();
-        const bool spheres = scene.emissiveSphereNee && lights.emitterSpheres > 0;
-        const bool separate = scene.separateDome && dome > 0 && lights.alias.size() > dome &&
-            std::bit_cast<uint32_t>(lights.alias[dome].w) != 0u;
-        data.samplingOptions = scene.rouletteMode != 0 || scene.sobolGroups > 4 || scene.domeFolding || spheres ||
-            separate;
-    }
+    data.samplingOptions = SamplingOptions(scene, lights);
     GpuLights target{data.lights, data.lightAlias, data.materials, data.instances, data.primitiveMaterials};
     ApplyLightTable(lights, target, [&](std::shared_ptr<const prism::TextureResource> const& resource) {
         return builder.image(resource);
@@ -712,6 +777,72 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         if (auto const* material = builder.materialAt(i)) data.materialIndices.emplace(material, i);
     data.mdlTextures.resize(1);
     return data;
+}
+
+std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data, std::vector<int> const& placements)
+{
+    // Light records of emitters and MNEE's glass boxes are in world space; a
+    // blurring render places its instances per pass.
+    if (data.motion || data.mnee || data.causticPass || scene.hasMotion()) return std::nullopt;
+    GpuMoves moves;
+    // Distant lights and domes weigh their power with the scene's bounds: a
+    // move that changes them makes the light table again, when it holds
+    // analytic lights alone.
+    const float radius = LightSceneRadius(scene);
+    std::vector<LightRecord> lightRecords;
+    std::vector<float4> lightAlias;
+    if (radius != data.lightSceneRadius) {
+        LightTable lights = BuildLightTable(scene);
+        if (lights.records.size() != lights.analyticCount || !lights.emitters.empty() ||
+            !lights.varyingEmitters.empty() || !lights.sphereEmitters.empty() ||
+            lights.analyticCount != data.analyticLights || lights.lobes != data.lightLobes ||
+            SamplingOptions(scene, lights) != data.samplingOptions || MneeSceneEnabled(scene, &lights) ||
+            CausticPassSceneEnabled(scene, &lights))
+            return std::nullopt;
+        bool imaged = true;
+        GpuLights target{lightRecords, lightAlias, data.materials, data.instances, data.primitiveMaterials};
+        ApplyLightTable(lights, target, [&](std::shared_ptr<const prism::TextureResource> const& resource) -> uint32_t {
+            for (uint32_t i = 0; i < data.images.size(); ++i)
+                if (data.images[i] == resource) return i;
+            imaged = false;
+            return kImageNone;
+        }, [](Material const*) -> std::optional<uint32_t> { return std::nullopt; });
+        if (!imaged) return std::nullopt;
+        moves.lights = true;
+    }
+    std::vector<uint32_t>& records = moves.records;
+    for (int id : placements) {
+        // The records are in placement order (BuildGpuScene).
+        auto found = std::lower_bound(data.instances.begin(), data.instances.end(), uint32_t(id),
+                                      [](GpuInstance const& i, uint32_t v) { return i.info.w < v; });
+        if (found == data.instances.end() || found->info.w != uint32_t(id) ||
+            !scene.placement_transforms.contains(id) || !scene.intersection_geometry.contains(id))
+            return std::nullopt;
+        GpuInstance& instance = *found;
+        if (instance.emitters.x != kInstanceNoEmitters) return std::nullopt;
+        const uint32_t primitives = data.prototypes[instance.info.x].info.w;
+        for (uint32_t p = 0; p < primitives; ++p)
+            if (data.materials[data.primitiveMaterials[instance.info.z + p] & kPrimitiveMaterialMask].emitter.x != 0.0f)
+                return std::nullopt;
+        records.push_back(uint32_t(found - data.instances.begin()));
+    }
+    for (uint32_t record : records) {
+        GpuInstance& instance = data.instances[record];
+        GpuInstance placed;
+        PlaceInstance(scene, int(instance.info.w), true, placed, data.instanceTransforms[record]);
+        constexpr uint32_t flags = kInstancePlacement | kInstanceMirrored;
+        instance.info.y = (instance.info.y & ~flags) | (placed.info.y & flags);
+        for (int c = 0; c < 3; ++c) {
+            instance.normalColumns[c] = placed.normalColumns[c];
+            instance.tangentColumns[c] = placed.tangentColumns[c];
+        }
+    }
+    if (moves.lights) {
+        data.lights = std::move(lightRecords);
+        data.lightAlias = std::move(lightAlias);
+        data.lightSceneRadius = radius;
+    }
+    return moves;
 }
 
 void ApplyLightTable(LightTable const& lights, GpuLights target,

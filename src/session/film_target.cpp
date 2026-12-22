@@ -322,7 +322,16 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
         }
         return session::ProgressiveEngine::Outcome::Finished;
     }
-    engine->NoteScene(*device, *revision.manager, (revision.revision << 32) ^ generation);
+    // A prepare() (or a batch render) told the device about this revision
+    // and settings already.
+    const uint64_t noted = (revision.revision << 32) ^ generation;
+    if (preparedScene == revision.manager.get() && preparedRevision == revision.revision &&
+        preparedSettings == generation)
+        engine->NotedScene(*revision.manager, noted);
+    engine->NoteScene(*device, *revision.manager, noted);
+    preparedScene = revision.manager.get();
+    preparedRevision = revision.revision;
+    preparedSettings = generation;
 
     session::ProgressiveRun run;
     run.device = device;

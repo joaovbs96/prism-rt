@@ -371,53 +371,7 @@ bool _AppendMesh(HdSceneIndexBaseRefPtr const &sceneIndex,
     // become the material's; others are mesh primvars (_ExtraPrimvars) the
     // material reads at each hit, their first value standing in where the
     // mesh could not keep them (an unexpected size).
-    Material *material = snapshot->fallbackMaterial.get();
-    PrimvarData opacityPv = _Primvar(primvars, TfToken("displayOpacity"));
-    float opacity = 1.0f;
-    bool primvarOpacity = false;
-    if (opacityPv.value.IsHolding<VtFloatArray>()) {
-        auto const &values = opacityPv.value.UncheckedGet<VtFloatArray>();
-        if (!values.empty()) {
-            opacity = values.front();
-            primvarOpacity = opacityPv.interpolation != HdPrimvarSchemaTokens->constant;
-        }
-    }
-    PrimvarData displayColor = _Primvar(primvars, TfToken("displayColor"));
-    if (displayColor.value.IsHolding<VtVec3fArray>()) {
-        VtVec3fArray const &colors =
-            displayColor.value.UncheckedGet<VtVec3fArray>();
-        if (!colors.empty()) {
-            auto const existing = snapshot->displayMaterialsByPath.find(path);
-            if (existing != snapshot->displayMaterialsByPath.end()) {
-                material = existing->second;
-            } else {
-                GfVec3f const &value = colors.front();
-                const prism::hydra::DisplayColorConversion conversion(snapshot->scene->colorManagement.get(),
-                    displayColor.colorSpace.GetString(), snapshot->untaggedColors);
-                const bool varying = displayColor.interpolation != HdPrimvarSchemaTokens->constant;
-                auto texture = std::make_unique<ColorTexture>(conversion(Color3(value[0], value[1], value[2])));
-                auto displayMaterial = std::make_unique<FallbackMaterial>(texture.get(), opacity, varying,
-                    primvarOpacity, varying ? conversion.matrix() : prism::color::kIdentity);
-                material = displayMaterial.get();
-                snapshot->displayColorTextures.push_back(std::move(texture));
-                snapshot->displayColorMaterials.push_back(std::move(displayMaterial));
-                snapshot->displayMaterialsByPath.emplace(path, material);
-            }
-        }
-    }
-    if (material == snapshot->fallbackMaterial.get() &&
-        (primvarOpacity || NormalizeFallbackOpacity(opacity) < 1.0f)) {
-        auto const existing = snapshot->displayMaterialsByPath.find(path);
-        if (existing != snapshot->displayMaterialsByPath.end()) {
-            material = existing->second;
-        } else {
-            auto displayMaterial = std::make_unique<FallbackMaterial>(
-                snapshot->fallbackTexture.get(), opacity, false, primvarOpacity);
-            material = displayMaterial.get();
-            snapshot->displayColorMaterials.push_back(std::move(displayMaterial));
-            snapshot->displayMaterialsByPath.emplace(path, material);
-        }
-    }
+    Material *material = _DisplayMaterial(primvars, path, snapshot);
     const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
     if (!materialPath.IsEmpty())
         _RecordMaterialUser(snapshot, materialPath, path);
@@ -514,6 +468,61 @@ bool _AppendMesh(HdSceneIndexBaseRefPtr const &sceneIndex,
         snapshot->geometries.emplace_back(storage, prototypeMesh);
     }
     return true;
+}
+
+// displayColor / displayOpacity of any interpolation: constant values become
+// the material's; others are primvars the material reads at each hit, their
+// first value standing in where the geometry could not keep them.
+Material *_DisplayMaterial(HdPrimvarsSchema const &primvars, SdfPath const &path, Snapshot *snapshot)
+{
+    Material *material = snapshot->fallbackMaterial.get();
+    PrimvarData opacityPv = _Primvar(primvars, TfToken("displayOpacity"));
+    float opacity = 1.0f;
+    bool primvarOpacity = false;
+    if (opacityPv.value.IsHolding<VtFloatArray>()) {
+        auto const &values = opacityPv.value.UncheckedGet<VtFloatArray>();
+        if (!values.empty()) {
+            opacity = values.front();
+            primvarOpacity = opacityPv.interpolation != HdPrimvarSchemaTokens->constant;
+        }
+    }
+    PrimvarData displayColor = _Primvar(primvars, TfToken("displayColor"));
+    if (displayColor.value.IsHolding<VtVec3fArray>()) {
+        VtVec3fArray const &colors =
+            displayColor.value.UncheckedGet<VtVec3fArray>();
+        if (!colors.empty()) {
+            auto const existing = snapshot->displayMaterialsByPath.find(path);
+            if (existing != snapshot->displayMaterialsByPath.end()) {
+                material = existing->second;
+            } else {
+                GfVec3f const &value = colors.front();
+                const prism::hydra::DisplayColorConversion conversion(snapshot->scene->colorManagement.get(),
+                    displayColor.colorSpace.GetString(), snapshot->untaggedColors);
+                const bool varying = displayColor.interpolation != HdPrimvarSchemaTokens->constant;
+                auto texture = std::make_unique<ColorTexture>(conversion(Color3(value[0], value[1], value[2])));
+                auto displayMaterial = std::make_unique<FallbackMaterial>(texture.get(), opacity, varying,
+                    primvarOpacity, varying ? conversion.matrix() : prism::color::kIdentity);
+                material = displayMaterial.get();
+                snapshot->displayColorTextures.push_back(std::move(texture));
+                snapshot->displayColorMaterials.push_back(std::move(displayMaterial));
+                snapshot->displayMaterialsByPath.emplace(path, material);
+            }
+        }
+    }
+    if (material == snapshot->fallbackMaterial.get() &&
+        (primvarOpacity || NormalizeFallbackOpacity(opacity) < 1.0f)) {
+        auto const existing = snapshot->displayMaterialsByPath.find(path);
+        if (existing != snapshot->displayMaterialsByPath.end()) {
+            material = existing->second;
+        } else {
+            auto displayMaterial = std::make_unique<FallbackMaterial>(
+                snapshot->fallbackTexture.get(), opacity, false, primvarOpacity);
+            material = displayMaterial.get();
+            snapshot->displayColorMaterials.push_back(std::move(displayMaterial));
+            snapshot->displayMaterialsByPath.emplace(path, material);
+        }
+    }
+    return material;
 }
 
 Material *_BaseMaterial(HdSceneIndexBaseRefPtr const &sceneIndex,

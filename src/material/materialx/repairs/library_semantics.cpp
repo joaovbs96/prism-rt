@@ -616,4 +616,89 @@ void SplitTopBottomOnV(const MaterialX::DocumentPtr& doc)
     }
 }
 
+namespace {
+
+// Whether a chiang_hair_bsdf feeds `node`'s BSDF inputs (through mixes and
+// other BSDF nodes).
+bool ReadsHairBsdf(const MaterialX::NodePtr& node, std::set<MaterialX::NodePtr>& seen)
+{
+    if (!node || !seen.insert(node).second) return false;
+    if (node->getCategory() == "chiang_hair_bsdf" || node->getCategory() == "prism_chiang_hair_bsdf")
+        return true;
+    for (auto const& input : node->getInputs())
+        if (input->getType() == "BSDF" && ReadsHairBsdf(input->getConnectedNode(), seen)) return true;
+    return false;
+}
+
+const std::string kHairSurface = "prism_hair_surface";
+
+// ND_surface with pbrlib_1_6's mx_surface as its genmdl source, which keeps
+// the BSDF's hair slot.
+void EnsureHairSurface(const MaterialX::DocumentPtr& doc)
+{
+    const std::string name = "ND_" + kHairSurface;
+    if (doc->getNodeDef(name)) return;
+    auto nodedef = doc->addNodeDef(name, "surfaceshader", kHairSurface);
+    nodedef->setNodeGroup("pbr");
+    nodedef->addInput("bsdf", "BSDF");
+    nodedef->addInput("edf", "EDF");
+    nodedef->setInputValue("opacity", 1.0f);
+    nodedef->setInputValue("thin_walled", false)->setIsUniform(true);
+    auto implementation = doc->addImplementation("IM_" + kHairSurface + "_genmdl");
+    implementation->setNodeDefString(name);
+    implementation->setTarget("genmdl");
+    implementation->setAttribute(
+        "sourcecode", "material(thin_walled: {{thin_walled}}, surface: material_surface(scattering: "
+                      "{{bsdf}}.surface.scattering, emission: {{edf}}.surface.emission), hair: {{bsdf}}.hair, "
+                      "ior: {{bsdf}}.ior, volume: {{bsdf}}.volume, geometry: material_geometry(cutout_opacity: "
+                      "{{opacity}}))");
+}
+
+} // namespace
+
+// MaterialX's MDL library for MDL 1.9+ (pbrlib_1_9 mx_surface) drops the BSDF's
+// hair slot. Surfaces over a hair BSDF become prism_hair_surface (pbrlib_1_6's).
+void KeepHairSlot(const MaterialX::DocumentPtr& doc)
+{
+    for (auto const& node : AllNodes(doc)) {
+        if (node->getCategory() != "surface") continue;
+        std::set<MaterialX::NodePtr> seen;
+        if (!ReadsHairBsdf(node, seen)) continue;
+        EnsureHairSurface(doc);
+        node->setCategory(kHairSurface);
+        node->setNodeDefString("ND_" + kHairSurface);
+        if (VerboseMdl()) std::cout << "[MaterialX] " << node->getNamePath() << ": surface keeps its hair BSDF\n";
+    }
+}
+
+// cuticle_angle in [0, 1] (0.5: no tilt) maps to [-pi/2, pi/2] radians, as in the
+// specification; MaterialX's MDL library passes it unmapped. The node becomes
+// prism_chiang_hair_bsdf: the library's call with the angle remapped.
+void RemapHairCuticleAngle(const MaterialX::DocumentPtr& doc)
+{
+    const std::string category = "prism_chiang_hair_bsdf", name = "ND_" + category;
+    for (auto const& node : AllNodes(doc)) {
+        if (node->getCategory() != "chiang_hair_bsdf") continue;
+        auto def = node->getNodeDef();
+        if (!def) continue;
+        if (!doc->getNodeDef(name)) {
+            auto nodedef = doc->addNodeDef(name, "BSDF", category);
+            nodedef->setNodeGroup("pbr");
+            for (auto const& input : def->getActiveInputs())
+                nodedef->addInput(input->getName(), input->getType())->copyContentFrom(input);
+            auto implementation = doc->addImplementation("IM_" + category + "_genmdl");
+            implementation->setNodeDefString(name);
+            implementation->setTarget("genmdl");
+            implementation->setAttribute(
+                "sourcecode",
+                "material(hair: df::chiang_hair_bsdf(diffuse_reflection_weight: 0.0, diffuse_reflection_tint: "
+                "color(0.0), roughness_R: {{roughness_R}}, roughness_TT: {{roughness_TT}}, roughness_TRT: "
+                "{{roughness_TRT}}, cuticle_angle: ({{cuticle_angle}} - 0.5) * math::PI, absorption_coefficient: "
+                "color({{absorption_coefficient}}), ior: {{ior}}))");
+        }
+        node->setCategory(category);
+        node->setNodeDefString(name);
+        if (VerboseMdl()) std::cout << "[MaterialX] " << node->getNamePath() << ": cuticle angle in radians\n";
+    }
+}
 } // namespace materialx_repairs

@@ -21,6 +21,7 @@ struct CpuPlacement {
     SceneManager::PlacementMaterialBinding const* binding = nullptr;
     bool sphere = false;    // analytic spheres (RTC_GEOMETRY_TYPE_SPHERE_POINT)
     bool triangle = false;  // RTC_GEOMETRY_TYPE_TRIANGLE
+    bool curve = false;     // RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE (CurveGeometry)
     bool instanced = false; // its geometry is in intersection_geometry
     std::pair<uint32_t, uint32_t> linkMasks{0u, 0u};             // placement_link_masks (absent: 0, 0)
     std::vector<float> const* varyingEmitter = nullptr;          // LightTable::varyingEmitters
@@ -51,6 +52,7 @@ public:
             p.geometry = geometry;
             p.sphere = geometry && geometry->type == RTC_GEOMETRY_TYPE_SPHERE_POINT;
             p.triangle = geometry && geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE;
+            p.curve = geometry && geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE;
             p.instanced = scene.intersection_geometry.contains(id);
             if (geometry) p.hit = scene.hitPlacement(unsigned(id));
             if (auto b = scene.placement_materials.find(id); b != scene.placement_materials.end()) p.binding = &b->second;

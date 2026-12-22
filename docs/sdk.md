@@ -175,7 +175,7 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 
 ### Geometry
 
-`MeshDesc` and `SpheresDesc` describe geometry, and `InstanceDesc` places it. Several instances can share one mesh.
+`MeshDesc`, `SpheresDesc` and `CurvesDesc` describe geometry, and `InstanceDesc` places it. Several instances can share one mesh.
 
 - **Triangles:** set `faceVertexIndices` and leave `faceVertexCounts` empty. Normals, UVs, tangents and primvars are per vertex.
 - **Polygons:** also set `faceVertexCounts`. `SubdivisionDesc` adds Catmull-Clark, Loop or bilinear subdivision.
@@ -183,7 +183,11 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 - `Primvar` holds named values for MaterialX `geompropvalue` nodes.
 - `BufferView` accepts `Float32` and `Float64` points, `Int32` and `UInt32` indices, and strided data.
 
+- **Curves:** `CurvesDesc` follows `UsdGeomBasisCurves`: `type`, `basis` (Bezier, B-spline, Catmull-Rom), `wrap`, `curveVertexCounts`, optional `curveIndices`, `widths` (diameters) of any interpolation, and primvars. Curves render as round tubes on every device. Without widths they are `SceneOptions::defaultCurveWidth` wide.
+
 An `InstanceDesc` has a transform, materials (`faceMaterialSlots` selects one per face), visibility, light link categories, and ids for the id AOVs. Geometry without a material is grey ([per format](site/materials/support.md#sources)).
+
+`InstanceDesc::prototype` is a `PrototypeId`: a `MeshId`, `SpheresId` or `CurvesId` converts to it, and `kind()` with `mesh()`, `spheres()` or `curves()` reads it back (the call for another kind throws `InvalidArgument`). Code that read it as a `std::variant<MeshId, SpheresId>` keeps compiling through a deprecated conversion, removed in 2.0; `std::get` and `std::visit` on the field itself no longer compile.
 
 Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or several time samples for [motion blur](motion_blur.md). `velocities` and `accelerations` also move points.
 

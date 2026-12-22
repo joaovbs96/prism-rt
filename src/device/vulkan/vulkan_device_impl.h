@@ -231,6 +231,9 @@ struct VulkanDevice::Impl {
 
     std::atomic<bool> dirty{true};
     SceneManager const* boundScene = nullptr;
+    // The SceneManager::state the device holds (0: none to update): a scene
+    // whose moves are from it moves the instances only (moveInstances).
+    uint64_t boundState = 0;
     // A scene that failed to prepare fails again until it changes.
     SceneManager const* failedScene = nullptr;
     std::string failedError;
@@ -308,7 +311,7 @@ struct VulkanDevice::Impl {
     bool keptTopLevel = false;
     std::atomic<uint64_t> totalTopLevelBuilt{0}, totalTopLevelKept{0}, totalGeometryUploads{0},
         totalBufferUploads{0}, totalLightingUploads{0}, totalBuffersKept{0}, totalEnvironmentTableUploads{0},
-        totalScenePreparations{0};
+        totalScenePreparations{0}, totalInstanceMoves{0};
     VkSampler samplers[kSamplerCount] = {};
     VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
@@ -636,6 +639,10 @@ struct VulkanDevice::Impl {
     // ensureScene's preparation; exceptions from it (out of host memory
     // included) are failures of ensureScene.
     bool prepareScene(SceneManager& scene, std::string* error);
+    // ensureScene's update of the scene it holds when only some instances
+    // moved (SceneManager::moves): their records and the top level. False
+    // when it does not apply or failed; prepareScene then converts the scene.
+    bool moveInstances(SceneManager& scene);
     // Generates the scene's MDL shader code and uploads its data; `compile`
     // tells whether its pipeline still has to be built (compilePipeline).
     // `keep`: the material buffers uploaded last are still bound (an

@@ -139,6 +139,7 @@ Sampled<T> Sorted(Sampled<T> samples)
 // Descriptions and their conversions (mesh_desc.cpp).
 MeshDesc RetainMesh(MeshDesc desc);
 SpheresDesc RetainSpheres(SpheresDesc desc);
+CurvesDesc RetainCurves(CurvesDesc desc);
 InstanceDesc RetainInstance(InstanceDesc desc);
 float FloatAt(BufferView const& v, size_t i);
 int IntAt(BufferView const& v, size_t i);
@@ -173,7 +174,9 @@ struct GeometryDeleter {
 // The scene keeps the published revision and the one before it (the spare
 // bank): when nothing renders the spare any more and its placements are the
 // same instances, a commit updates it in place (transforms, visibility,
-// materials, primvars) instead of building a new revision.
+// materials, primvars) instead of building a new revision. Without such a
+// spare (the first edit, or a spare still held), a copy of the published
+// revision that shares its Embree geometry is updated in place.
 
 // A mesh's conversion for one set of inputs (ShapeKey).
 struct ShapeStorage {
@@ -281,7 +284,7 @@ struct DefaultDomeStorage {
 struct Placed {
     uint64_t instance = 0;
     std::shared_ptr<ShapeStorage> shape;     // mesh placements
-    std::shared_ptr<SphereStorage> spheres;  // sphere placements
+    std::shared_ptr<SphereStorage> spheres;  // sphere and curve placements
     Matrix4d world;
     bool visible = true;
     std::vector<Material*> materials;        // slots (slot 0 resolved)
@@ -330,8 +333,15 @@ struct Scene::Impl {
         SpheresDesc desc;
         uint64_t version = 0;
     };
+    struct CurvesEntry {
+        CurvesDesc desc;
+        uint64_t version = 0;
+    };
     scene_detail::Slots<MeshEntry> meshes;
     scene_detail::Slots<SpheresEntry> spheres;
+    scene_detail::Slots<CurvesEntry> curves;
+    // The prototype's description exists (Error(InvalidArgument) otherwise).
+    void checkPrototype(PrototypeId prototype);
     scene_detail::Slots<InstanceDesc> instances;
     struct MaterialEntry {
         MaterialDesc desc;
@@ -418,6 +428,7 @@ struct Scene::Impl {
     std::function<void()> commitBarrier;
     std::map<ShapeKey, std::weak_ptr<ShapeStorage>> shapePool;
     std::map<std::pair<uint64_t, uint64_t>, std::weak_ptr<SphereStorage>> spherePool;
+    std::map<std::pair<uint64_t, uint64_t>, std::weak_ptr<SphereStorage>> curvePool;
     std::shared_ptr<DefaultDomeStorage> defaultDome;
     std::map<std::tuple<uint64_t, uint64_t, bool>, std::vector<size_t>> refinementFaces;
     // Domes' importance tables, shared by revisions (and by a dome's moves).
@@ -467,6 +478,9 @@ struct Scene::Impl {
     std::shared_ptr<LightStorage> buildLights(color::ColorManagement const& color);
     void attach(Revision& revision, unsigned id, RTCDevice device);
     void detach(Revision& revision, unsigned id);
+    std::shared_ptr<Revision> copyRevision(Revision const& from, RTCDevice& device, BvhQuality quality);
+    // A new SceneManager::state (commits, render settings).
+    static uint64_t NewState();
 };
 
 } // namespace prism

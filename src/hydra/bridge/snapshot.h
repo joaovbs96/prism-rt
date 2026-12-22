@@ -290,6 +290,8 @@ struct Snapshot {
     std::unordered_map<SdfPath, uint64_t, SdfPath::Hash> enabledPrototypePlacements;
     std::unordered_map<unsigned int, GfMatrix4d> placementMatrices;
     bool sphereBatching = false;
+    // The diameter of curves without widths (prism:geometry:defaultCurveWidth).
+    double defaultCurveWidth = prism::defaults::kDefaultCurveWidth;
     // Subdivision and displacement levels its meshes convert with.
     _SubdivisionSettings subdivision;
     std::vector<PendingSphere> pendingSpheres;
@@ -555,6 +557,8 @@ Material *_BaseMaterial(HdSceneIndexBaseRefPtr const &sceneIndex,
                         SdfPath const &path,
                         HdSceneIndexPrim const &prim,
                         MaterialService *materials, Snapshot *snapshot);
+// The material of displayColor / displayOpacity (any interpolation).
+Material *_DisplayMaterial(HdPrimvarsSchema const &primvars, SdfPath const &path, Snapshot *snapshot);
 bool _HasEligiblePlacement(HdSceneIndexBaseRefPtr const &scene,
     SdfPath const &path, HdSceneIndexPrim const &prim, TfTokenVector const &tags);
 bool _MeshTangentFree(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
@@ -598,6 +602,14 @@ bool _RefreshSphereBatches(
 // so): the snapshot is built again, which places such spheres on their own.
 bool _BatchedSphereReadsObjectSpace(Snapshot const &snapshot);
 bool _AppendSphere(HdSceneIndexBaseRefPtr const &sceneIndex,
+                   SdfPath const &path, HdSceneIndexPrim const &prim,
+                   MaterialService *materials, Snapshot *snapshot,
+                   GfMatrix4d const &world, SdfPath const &instancerPath,
+                   int instanceId,
+                   std::vector<InstanceLevel> const &instanceChain,
+                   TfTokenVector const &renderTags, bool attachPlacement = true);
+// BasisCurves (curves.cpp).
+bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
                    SdfPath const &path, HdSceneIndexPrim const &prim,
                    MaterialService *materials, Snapshot *snapshot,
                    GfMatrix4d const &world, SdfPath const &instancerPath,

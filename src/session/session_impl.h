@@ -257,8 +257,9 @@ struct Session::Impl {
     // brief, seconds on a busy GPU) ends on a teardown thread, which then
     // cancels and drops its device; the caller does not wait for it.
     void releaseDeviceCreation(bool cancel);
-    // What the device last saw: the scene revision and the generation of the
-    // scene's render settings (another session may have changed them since).
+    // The scene, revision and render settings generation the device last saw.
+    // Batch renders and progressive runs share it, so a scene is prepared once.
+    SceneManager const* preparedScene = nullptr;
     uint64_t preparedRevision = 0;
     uint64_t preparedSettings = ~uint64_t(0);
     std::mutex renderMutex;  // the batch render, and the progressive thread's runs

@@ -80,6 +80,10 @@ CASES = [
     usd_case("udim_tiles", "tests/gpu/fixtures/udim/udim_tiles.usda"),
     # Instancing.
     usd_case("instances", "instances.usda"),
+    # BasisCurves: bases, wraps, widths, instancing.
+    usd_case("curves_bases", "curves_bases.usda", width=96, height=96),
+    usd_case("curves_wrap", "curves_wrap.usda", width=96, height=96),
+    usd_case("curves_instanced", "curves_instanced.usda", width=96, height=96),
     usd_case("instance_primvars", "instance_primvars.usda"),
     usd_case("native_instance_bindings", "native_instance_bindings.usda"),
     # Subdivision and displacement.

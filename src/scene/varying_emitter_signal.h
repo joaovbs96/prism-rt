@@ -40,6 +40,7 @@ namespace prism {
 // A guess: a wrong one only costs a shader compile.
 struct SceneOutlook {
     bool spheres = false;        // analytic spheres
+    bool curves = false;         // basis curves
     bool culling = false;        // prism:geometry:honorDoubleSided (some geometry may be single-sided)
     bool shadowLinks = false;    // shadow link collections (shadow rays then pass linked geometry)
     bool lightLinking = false;   // light or shadow link collections

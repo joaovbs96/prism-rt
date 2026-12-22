@@ -78,6 +78,9 @@ public:
     // Tells the device about the scene when it, its generation or the
     // integrator settings the device copies changed since it last saw them.
     void NoteScene(device::RenderDevice &device, SceneManager &scene, uint64_t generation);
+    // The front end told the device about the scene itself (a session's
+    // prepare()): a NoteScene of it leaves the device as it is.
+    void NotedScene(SceneManager &scene, uint64_t generation);
 
     enum class Outcome { Stopped, Finished };
     // Renders the accumulation (resuming one stopped before) until it
