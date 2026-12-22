@@ -283,11 +283,14 @@ void FailedRerenderChecks(Fixture &fixture)
 {
     RenderAt(fixture);
     Require(Current(fixture), "the render before the failure is not current");
-    SetEnvironment("PRISM_TEST_RENDER_FAILURE", "0");
-    fixture.bridge->RestartAccumulation();
-    RenderAt(fixture);
+    // It fails before its first image, then after it.
+    for (const char *images : {"0", "1"}) {
+        SetEnvironment("PRISM_TEST_RENDER_FAILURE", images);
+        fixture.bridge->RestartAccumulation();
+        RenderAt(fixture);
+        Require(!Current(fixture), "the buffers a failed render emptied count as current");
+    }
     SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
-    Require(!Current(fixture), "the buffers a failed render emptied count as current");
     // Without a preview, the held run has no image yet.
     auto settings = fixture.bridge->GetSettings();
     settings.previewEnabled = false;
