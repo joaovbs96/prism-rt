@@ -73,9 +73,9 @@ OIDN_LIBRARY = re.compile(r"^libOpenImageDenoise.*\.so(\.\d+)*$")
 DEFAULT_DIRECTORIES = ("/lib64", "/usr/lib64", "/lib", "/usr/lib")
 # In bin, the libraries that keep their names: PrismRT's own.
 OWN_LIBRARY = re.compile(r"^libprism(_usd)?\.so$")
-# Of build_wheel.USD_UNUSED, the libraries USD's core needs on Linux (sdf and
-# the Python bindings library link them as shared libraries).
-USD_NEEDED_HERE = {"usd_boost", "usd_pegtl"}
+# Of build_wheel.USD_UNUSED, the libraries others link as shared libraries on
+# Linux: sdf and the Python bindings library (boost, pegtl), usdImaging (usdHydra).
+USD_NEEDED_HERE = {"usd_boost", "usd_pegtl", "usd_usdHydra"}
 
 
 def run(*command: str) -> str:
