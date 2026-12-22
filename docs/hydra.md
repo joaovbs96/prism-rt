@@ -221,6 +221,8 @@ An application loads hdPrism from its plugin folder through `PXR_PLUGINPATH_NAME
 
 A host that saves images once the render converges should first check the `renderError` and `snapshotError` render statistics: a converged render can be a failed one, whose AOVs are then empty. The `displayedFrameCurrent` statistic says whether the image on show is of the current scene and camera. See [Converged images](hydra_internals.md#converged-images).
 
+A host that wants to draw only when there is something new to show reads the `imageRevision` statistic. See [Skipping an `Execute`](hydra_internals.md#skipping-an-execute).
+
 Hosts other than usdview get whole-prim selection highlights for instances, unless they supply complete selection data.
 
 With denoising on (the default), the `color` AOV that a host reads is the denoised colour, and the statistic `denoisedSamples` says how many passes it stands for ([Denoising](denoising.md#in-a-viewport)). `prism:hydra:nativeTasks` chooses between PrismRT's own tasks for the viewport image, picking and selection, and the host's stock Hydra tasks. A host keeps its stock tasks by default; the usdview launchers turn PrismRT's tasks on (`PRISM_HYDRA_NATIVE_TASKS=1`) because OpenUSD's stock selection highlight cannot show single instances: `HdxSelectionTracker` encodes an instance selection with the code 4 and `HdxColorizeSelectionTask` decodes it as 3 ([Render settings](hydra_settings.md#hydra-prismhydra)).

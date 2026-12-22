@@ -26,6 +26,9 @@
 //                                 the denoisedSamples statistic
 //   tile-progress SCENE           Map() during a pass shows its finished tiles;
 //                                 the converged image is unchanged by mapping
+//   image-revision SCENE          the imageRevision statistic changes with the mapped
+//                                 AOVs, whatever changes them; a host that skips
+//                                 Executes by it ends with the final image
 //   scene-index-tasks SCENE       the scene-index path (HdRendererPlugin::CreateRenderer
 //                                 with HdxTaskControllerSceneIndex, as UsdImagingGLEngine):
 //                                 tasks created with prism:hydra:nativeTasks off stay the
@@ -81,6 +84,7 @@
 #include <pxr/imaging/hdx/taskControllerSceneIndex.h>
 #include <pxr/imaging/hdx/tokens.h>
 #include <pxr/usd/usdGeom/camera.h>
+#include <pxr/usd/usdGeom/sphere.h>
 #include <pxr/imaging/hd/filteringSceneIndex.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/pluginRenderDelegateUniqueHandle.h>
@@ -307,17 +311,8 @@ public:
         color.format = options.colorFormat;
         _controller->SetRenderOutputSettings(HdAovTokens->color, color);
         _controller->SetRenderTags({HdRenderTagTokens->geometry, HdRenderTagTokens->render});
-        _controller->SetRenderBufferSize(GfVec2i(options.width, options.height));
-        _controller->SetRenderViewport(GfVec4d(0, 0, options.width, options.height));
-        if (!options.camera.IsEmpty()) {
-            _controller->SetCameraPath(options.camera);
-        } else {
-            GfMatrix4d view(1.0);
-            view.SetTranslate(GfVec3d(0, 0, -options.cameraZ));
-            GfFrustum frustum;
-            frustum.SetPerspective(45.0, double(options.width) / options.height, 0.1, 100.0);
-            _controller->SetFreeCameraMatrices(view, frustum.ComputeProjectionMatrix());
-        }
+        Resize(options.width, options.height);
+        if (!options.camera.IsEmpty()) _controller->SetCameraPath(options.camera);
         _controller->SetEnablePresentation(false);
     }
     ~Host() { Teardown(); }
@@ -348,6 +343,22 @@ public:
     { _delegate->SetRenderSetting(TfToken(key), value); }
     VtValue Get(char const *key) const
     { return _delegate->GetRenderSetting(TfToken(key)); }
+    void Resize(int width, int height) {
+        _options.width = width;
+        _options.height = height;
+        _controller->SetRenderBufferSize(GfVec2i(width, height));
+        _controller->SetRenderViewport(GfVec4d(0, 0, width, height));
+        if (_options.camera.IsEmpty()) SetCameraZ(_options.cameraZ);
+    }
+    // The free camera, at (0,0,z).
+    void SetCameraZ(double z) {
+        _options.cameraZ = z;
+        GfMatrix4d view(1.0);
+        view.SetTranslate(GfVec3d(0, 0, -z));
+        GfFrustum frustum;
+        frustum.SetPerspective(45.0, double(_options.width) / _options.height, 0.1, 100.0);
+        _controller->SetFreeCameraMatrices(view, frustum.ComputeProjectionMatrix());
+    }
     void Execute() {
         _stageScene->ApplyPendingUpdates();
         auto tasks = _controller->GetRenderingTasks();
@@ -410,6 +421,17 @@ public:
         }
         buffer->Unmap();
         Require(!result.empty(), name.GetString() + " AOV has no pixels");
+        return result;
+    }
+    // The bytes of any AOV; none without an image.
+    std::vector<uint8_t> Bytes(TfToken const &name) const {
+        HdRenderBuffer *buffer = _controller->GetRenderOutput(name);
+        Require(buffer, "No " + name.GetString() + " AOV");
+        std::vector<uint8_t> result;
+        if (auto const *data = static_cast<uint8_t const *>(buffer->Map()))
+            result.assign(data, data + size_t(buffer->GetWidth()) * buffer->GetHeight() *
+                                           HdDataSizeOfFormat(buffer->GetFormat()));
+        buffer->Unmap();
         return result;
     }
     VtDictionary Stats() const { return _delegate->GetRenderStats(); }
@@ -1616,6 +1638,7 @@ void DelegateState()
                 when + ": prismVersionNumber is not major * 10000 + minor * 100 + patch");
     };
     requireVersion("No render index");
+    Require(StatInt(delegate->GetRenderStats(), "imageRevision") == 0, "No render index: imageRevision is not 0");
     std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(delegate.Get(), {}));
     requireVersion("With a render index");
 }
@@ -2110,6 +2133,183 @@ void TileProgress(std::string const &scene)
             "The converged colour differs from a render that was not mapped during its passes");
     std::cout << "tile-progress: " << partialMaps << " maps showed tiles of a pass in flight (fewest "
               << fewestTiles << " of " << allTiles << " tiles changed); converged image identical" << std::endl;
+}
+
+// The mapped AOVs beside the imageRevision statistic. The render goes on while
+// a host looks, so the number is read before and after the maps: when it is
+// the same after a look as before the previous one, both saw the same bytes.
+class ImageWatch {
+public:
+    explicit ImageWatch(Host const &host) : _host(host) {}
+    // Maps every AOV the task controller binds; true if any byte changed.
+    bool Look() {
+        const int64_t before = StatInt(_host.Stats(), "imageRevision");
+        std::vector<std::vector<uint8_t>> aovs;
+        for (TfToken const &name : {HdAovTokens->color, HdAovTokens->depth, HdAovTokens->primId,
+                                    HdAovTokens->elementId, HdAovTokens->instanceId})
+            aovs.push_back(_host.Bytes(name));
+        const auto stats = _host.Stats();
+        const int64_t after = StatInt(stats, "imageRevision");
+        const bool changed = aovs != _aovs;
+        Require(before >= std::max<int64_t>(revision, 0) && after >= before, "imageRevision is missing or fell");
+        Require(!changed || after != revision, "An AOV changed while imageRevision stayed " + std::to_string(after));
+        samples = StatInt(stats, "numCompletedSamples");
+        // The first pass completed at a number may have been published before it.
+        if (before != revision) _firstSamples = samples;
+        else if (after == before) hiddenPasses = std::max(hiddenPasses, samples - _firstSamples - 1);
+        revision = before;
+        _aovs = std::move(aovs);
+        return changed;
+    }
+    int64_t revision = -1;      // before the last look
+    int64_t samples = 0;        // completed, after the last look
+    int64_t hiddenPasses = 0;   // passes completed at one number
+private:
+    Host const &_host;
+    std::vector<std::vector<uint8_t>> _aovs;
+    int64_t _firstSamples = 0;
+};
+
+// The imageRevision statistic (docs/hydra_internals.md, "Skipping an Execute")
+// through what changes the AOVs of a CPU render, then a host that skips
+// Executes by it.
+void ImageRevision(std::string const &scene)
+{
+    // Few threads: a pass takes long enough for tiles and for several looks.
+    tbb::global_control threads(tbb::global_control::max_allowed_parallelism, 2);
+    Options options;
+    options.width = options.height = 1024;
+    options.spp = 4;
+    options.cameraZ = 0.5;   // inside the triangle: every pixel is covered
+    auto stage = Open(scene);
+    stage->SetEditTarget(stage->GetSessionLayer());
+    Host host(stage, options);
+    ImageWatch watch(host);
+    const auto deadline = Clock::now() + std::chrono::seconds(300);
+    auto pause = [&](std::string const &what) {
+        Require(Clock::now() < deadline, "Waited too long for " + what + ":" + host.DescribeStats());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    auto until = [&](std::string const &what, std::function<bool()> const &done) {
+        watch.hiddenPasses = 0;
+        do {
+            pause(what);
+            host.Execute();
+            watch.Look();
+        } while (!done());
+    };
+    auto converge = [&](std::string const &what) {
+        until(what, [&] { return host.PassConverged(); });
+        watch.Look();
+    };
+
+    // The host's Stop takes the tiles of the pass in flight off show. One that
+    // comes as the pass ends finds none: another try.
+    bool dropped = false;
+    for (int attempt = 0; attempt < 50 && !dropped; ++attempt) {
+        host.SetCameraZ(0.5 + 0.001 * attempt);
+        bool tiles = false;
+        do {
+            pause("the tiles of a pass");
+            host.Execute();
+            const int64_t samples = watch.samples;
+            tiles = watch.Look() && samples > 0 && watch.samples == samples;
+        } while (!tiles && !host.PassConverged());
+        host.Delegate()->Stop();
+        const int64_t samples = watch.samples;
+        dropped = watch.Look() && tiles && watch.samples == samples;
+    }
+    Require(dropped, "No stop found tiles on show");
+
+    host.Resize(320, 180);
+    host.Execute();
+    Require(watch.Look(), "The AOVs kept their size");
+    converge("the resized render");
+    const int64_t finished = watch.revision;
+    for (int i = 0; i < 5; ++i) {
+        host.Execute();
+        Require(!watch.Look() && watch.revision == finished, "An Execute without a change moved imageRevision");
+    }
+
+    // Passes behind a held preview, then the first one shown.
+    host.Set("prism:sampling:samples", VtValue(100000));
+    host.Set("prism:preview:holdSamples", VtValue(64));
+    host.Set("prism:preview:holdMs", VtValue(2000));
+    host.SetCameraZ(0.6);
+    until("held passes that leave imageRevision alone", [&] {
+        return StatInt(host.Stats(), "previewHeldPasses") > 0 && watch.hiddenPasses > 0; });
+    const int64_t held = watch.revision;
+    until("the pass after the held ones", [&] { return watch.revision != held; });
+    host.Set("prism:preview:holdSamples", VtValue(0));
+    host.Set("prism:preview:holdMs", VtValue(0));
+
+    // The passes after a denoise stay under it. Without a preview, the next
+    // accumulation starts by taking the denoise off show.
+    host.Set("prism:denoise:enabled", VtValue(true));
+    host.Set("prism:denoise:interval", VtValue(4));
+    until("passes under a denoise that leave imageRevision alone", [&] {
+        return StatInt(host.Stats(), "denoises") > 1 && watch.hiddenPasses > 0; });
+    host.Set("prism:preview:enabled", VtValue(false));
+    host.Set("prism:sampling:samples", VtValue(16));
+    host.SetCameraZ(0.5);
+    converge("the render without a preview");
+    host.Set("prism:preview:enabled", VtValue(true));
+
+    // A render that fails before its first pass empties the AOVs.
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", "0");
+    host.SetCameraZ(0.6);
+    converge("the failing render");
+    Require(!StatString(host.Stats(), "renderError").empty(), "The render did not fail:" + host.DescribeStats());
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", "");
+    host.SetCameraZ(0.5);
+    converge("the render after the failed one");
+
+    // Removing a prim takes its id from the primId AOV at once: the host
+    // stopped, so no image of the edited scene can be there yet. (Another prim
+    // stays, as an index without any has no ids to give.)
+    UsdGeomSphere::Define(stage, SdfPath("/World/Ball")).GetRadiusAttr().Set(0.1);
+    converge("the render with a second prim");
+    host.Delegate()->Stop();
+    stage->GetPrimAtPath(SdfPath("/World/Triangle")).SetActive(false);
+    host.Execute();
+    Require(watch.Look(), "The primId AOV kept the id of a removed prim");
+    converge("the render without the prim");
+    stage->GetPrimAtPath(SdfPath("/World/Triangle")).SetActive(true);
+    converge("the render with the prim again");
+
+    // The documented rule, without its slow call: this host shows the colour
+    // after each Execute.
+    host.SetCameraZ(0.6);
+    std::vector<uint8_t> shown;
+    int64_t last = -1;
+    int executes = 0, skipped = 0;
+    for (bool edited = true, converged = false;; edited = false) {
+        const auto stats = host.Stats();
+        const int64_t revision = StatInt(stats, "imageRevision");
+        const bool finishedNow = StatDouble(stats, "percentDone") >= 100.0;
+        if (edited || revision != last || finishedNow != converged || StatBool(stats, "preparationPending")) {
+            host.Execute();
+            shown = host.Bytes(HdAovTokens->color);
+            last = revision;
+            converged = finishedNow;
+            ++executes;
+        } else if (converged) break;
+        else ++skipped;
+        pause("the host that skips Executes");
+    }
+    Require(host.PassConverged() && shown == host.Bytes(HdAovTokens->color),
+            "A host that skips Executes does not show the final image:" + host.DescribeStats());
+    Require(skipped > 0, "The host skipped no Execute");
+
+    // One number per delegate.
+    const int64_t changes = StatInt(host.Stats(), "imageRevision");
+    {
+        Host other(Open(scene), Options{});
+        other.RenderToConvergence();
+    }
+    Require(StatInt(host.Stats(), "imageRevision") == changes, "Another delegate's render moved imageRevision");
+    std::cout << "image-revision: " << changes << " changes; the last render took " << executes << " Executes and skipped "
+              << skipped << std::endl;
 }
 
 // The scene-index path (Hydra 2.0 hosts: UsdImagingGLEngine, usdview,
@@ -2745,6 +2945,8 @@ int main(int argc, char **argv){
             DenoisedColor(argv[2]);
         } else if (mode == "tile-progress") {
             TileProgress(argv[2]);
+        } else if (mode == "image-revision") {
+            ImageRevision(argv[2]);
         } else if (mode == "delegate-state") {
             DelegateState();
         } else if (mode == "scene-index-tasks") {

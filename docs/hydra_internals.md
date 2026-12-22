@@ -38,6 +38,25 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 | The render pass, or `percentDone` 100 | The render may have ended after the last `Execute` mapped the buffers, so the host may still show an older image: it runs one more `Execute` |
 | The render buffers alone | Not enough after an edit, which clears the render pass's flag at once and the buffers' only when the edited scene is installed: ask the render pass as well |
 
+### Skipping an `Execute`
+
+Each `Execute` costs the host a whole Hydra frame, even when there is nothing new to show. The statistic `imageRevision` is a number that changes whenever the bytes that `Map()` returns for one of the delegate's render buffers may have changed: with a preview, finished tiles of a pass, a pass, a denoise, the removal of a stopped pass's tiles, the empty values of a failed render, a change of prim ids or a reallocation. It can also change when the bytes did not. A pass that ends behind a held preview (`prism:preview:holdSamples`) or under a denoise does not change the colour on show, so it leaves the number alone.
+
+A host can skip an `Execute` when all of these hold:
+
+- The number is still the one it read before its last `Execute`. Read it before, not after: the render goes on, so a number read after an `Execute` can belong to an image that this `Execute` did not show.
+- The host has changed nothing since: scene, camera, settings, outputs, size.
+- `preparationPending` is false.
+- The render pass's converged state, or `percentDone` 100, is still what it was before the last `Execute`.
+
+Even then, call `Execute` two to four times per second while the render is not converged. It does more than show the image: it captures edits, finds changed textures in memory, and updates the converged state that Hydra's tasks report.
+
+Also note:
+
+- Close every `Map()` before the next read. While one is open, another returns the same image, whatever the number says.
+- Do not tell images apart by the pointer that `Map()` returns: storage is used again, and tiles are written in place.
+- The number covers all buffers of one delegate. An AOV that changes with every pass, such as a light AOV, therefore changes it also while a denoise is on show. Another delegate has its own number.
+
 ### Stop, pause and delete
 
 - `Stop` waits for the render thread and stays stopped until `Restart`, which starts a new accumulation. `Pause` and `Resume` keep the accumulation. `Restart` also prepares a scene again whose preparation failed (`snapshotError` set): the delegate retries a failed preparation once by itself, and after that waits for a scene change, so a host that wants to try again, for example after it freed memory, calls `Restart`. `snapshotError` is empty while the retry runs, and `prismActivePhases` shows the preparation; `prismPhase` stays `error`, and `prismError` keeps the old failure, until the scene is prepared. The retry can fail the same way, also after an out-of-memory failure, and then `snapshotError` returns. `Restart` with no failure pending prepares nothing again.
@@ -167,6 +186,7 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `prismGpuShaderFailures`, `prismGpuShaderFailure` | How many GPU shaders or pipelines failed to compile or be created, and the first line of the latest failure. Above 0, part of the scene renders on the CPU or renders wrong on the GPU; `prismDevice` names a fallback to the CPU |
 | `renderError` | Why the render of the current scene and camera failed. Empty while it has not, and as soon as the host sets another camera or edits the scene |
 | `snapshotError` | Why the current version of the scene could not be prepared; empty while it can be |
+| `imageRevision` | Changes whenever what `Map()` returns for one of the delegate's render buffers may have changed (see [Skipping an `Execute`](#skipping-an-execute)) |
 | `displayedFrameCurrent` | True when the image on show is of the current scene and camera (see below) |
 | `displayedScenePredatesEdits` | The image on show is of a scene older than the host's edits: true from an edit until the first image of the edited scene, and after a render that failed before one |
 | `requestedCameraRevision`, `displayedCameraRevision` | The camera the host set last, and the camera of the image on show (0: none yet); each camera change adds one |

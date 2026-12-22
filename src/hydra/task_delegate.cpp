@@ -3,6 +3,7 @@
 
 #include "index_rprims.h"
 #include "render_buffer.h"
+#include "render_drive.h"
 #include "render_pass.h"
 #include "scene_filters.h"
 #include "scene_bridge.h"
@@ -79,7 +80,7 @@ PrismTaskDelegate::PrismTaskDelegate()
       _drive(std::make_shared<prism::hydra::RenderDrive>()),
       _taskContext(std::make_shared<prism::hydra::TaskContext>()),
       _selectionSettings(_taskContext->selectionSettings),
-      _rprimIds(std::make_shared<PrismRprimIds>()),
+      _rprimIds(std::make_shared<PrismRprimIds>(_drive)),
       _resources(std::make_shared<PrismResourceRegistry>())
 {
     static_cast<PrismResourceRegistry &>(*_resources).SetReload([this](std::string const &path) {
@@ -259,6 +260,9 @@ prism::hydra::RenderSettings PrismTaskDelegate::_CurrentSettings() const
 VtDictionary PrismTaskDelegate::GetRenderStats() const
 {
     VtDictionary result = _bridge ? _bridge->GetStats() : VtDictionary{};
+    // After the bridge's converged state: the number of a finished render is
+    // its final image's.
+    result["imageRevision"] = VtValue(static_cast<int64_t>(_drive->ImageRevision()));
     // The build's version, for hosts that gate on it before they build a
     // render index: the string, and major * 10000 + minor * 100 + patch to compare.
     const std::string version = prism::Version();

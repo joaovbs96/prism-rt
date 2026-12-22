@@ -572,6 +572,10 @@ endforeach()
 add_test(NAME prism_hydra_host_tile_progress
     COMMAND prism_hydra_host_contract_test tile-progress "${_prism_host_scene}")
 set_tests_properties(prism_hydra_host_tile_progress PROPERTIES ENVIRONMENT "${_prism_host_env}")
+# The imageRevision statistic changes with every change of the mapped AOVs.
+add_test(NAME prism_hydra_host_image_revision
+    COMMAND prism_hydra_host_contract_test image-revision "${_prism_host_scene}")
+set_tests_properties(prism_hydra_host_image_revision PROPERTIES ENVIRONMENT "${_prism_host_env}")
 # The colour AOV a host maps is the denoised colour with the denoiser on.
 if(PRISM_ENABLE_OIDN)
     add_test(NAME prism_hydra_host_denoised_color
