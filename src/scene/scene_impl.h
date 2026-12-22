@@ -429,7 +429,8 @@ struct Scene::Impl {
     // `spare` has other transforms for than `committed` (none: unknown).
     std::vector<int> placementOfSlot;
     std::optional<std::vector<int>> spareBehind;
-    std::shared_ptr<Revision> moveInstances(RTCDevice& device, std::vector<int>& changed, CommitResult& result);
+    std::shared_ptr<Revision> moveInstances(RTCDevice& device, std::vector<int>& changed, CommitResult& result,
+                                            std::function<void()> const& report);
     void publish(std::shared_ptr<Revision> next, std::optional<std::vector<int>> changed, CommitResult& result);
     // Shared by revisions: the grey of geometry without a material, the
     // prototype pool, sphere prototypes, the default dome and the faces

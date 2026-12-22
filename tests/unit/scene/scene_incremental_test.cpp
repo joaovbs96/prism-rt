@@ -605,6 +605,46 @@ void alternatingMoves(prism::Renderer const& renderer)
     step("move and undo", next, 1);
 }
 
+// A commit that only moves instances keeps what every commit promises: a
+// callback that can cancel it, the diagnostics of its own work and the scene's
+// material count.
+void moveContract(prism::Renderer const& renderer)
+{
+    State state;
+    Built b = build(renderer, state);
+    prism::LightDesc tagged = light(state.lightIntensity);
+    tagged.colorSpace = "no such space";
+    b.scene.updateLight(b.light, tagged);
+    prism::InstanceDesc bare;  // no material: the built-in grey
+    bare.prototype = b.triangles;
+    bare.transform = prism::Constant(translate(0, 3, 0));
+    b.scene.addInstance(bare);
+    const prism::CommitResult loaded = b.scene.commit();
+    check(b.scene.diagnostics().size() == 1, "the light's unknown colour space is diagnosed");
+
+    b.scene.setTransform(b.tri1, prism::Constant(translate(0.3, 1.2, 0)));
+    size_t calls = 0;
+    bool cancelled = false;
+    try {
+        b.scene.commit([&](prism::ProgressInfo const&) { return ++calls == 0; });
+    } catch (prism::Error const& error) {
+        cancelled = error.code() == prism::ErrorCode::Cancelled;
+    }
+    check(cancelled && calls == 1 && b.scene.revision() == loaded.revision && b.scene.pendingEdits() != 0,
+          "a callback that returns false cancels a commit of moves and keeps them pending");
+
+    std::string phase;
+    const prism::CommitResult moved = b.scene.commit([&](prism::ProgressInfo const& info) {
+        phase = info.phase;
+        return true;
+    });
+    check(moved.placementsUpdated == 1 && moved.placementsAttached == 0 && phase == "acceleration",
+          "the cancelled move is committed with its progress (" + describe(moved) + ", phase '" + phase + "')");
+    check(b.scene.diagnostics().empty(), "a commit of moves does not repeat the diagnostics of the one before");
+    check(moved.materials == loaded.materials, "a commit of moves counts the scene's materials alone (" +
+                                                   std::to_string(moved.materials) + ")");
+}
+
 // One GPU session across commits: instance moves alone update its scene in
 // place, other edits and moves of emitters prepare it again; every render
 // equals a fresh scene's, bit for bit.
@@ -876,6 +916,7 @@ int main(int argc, char** argv)
         run("copied-revision", copiedRevision);
         run("curve-moves", cpuCurveMoves);
         run("alternating-moves", alternatingMoves);
+        run("move-contract", moveContract);
         run("vulkan-moves", vulkanMoves, true);
         run("metal-moves", metalMoves, true);
         run("consistent-revision", consistentRevision);

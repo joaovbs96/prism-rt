@@ -551,9 +551,10 @@ private:
 } // namespace
 
 // The next revision when the edits since the last commit only move instances
-// (null: they need the whole plan), and the ids it `changed`.
+// (null: they need the whole plan), and the ids it `changed`. `report` runs
+// before anything is written: it may throw to stop the commit.
 std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vector<int>& changed,
-                                                     CommitResult& result)
+                                                     CommitResult& result, std::function<void()> const& report)
 {
     if (editedBesidesMoves || !committed || !changedImages.empty() || commitBarrier || committed->manager->hasMotion())
         return nullptr;
@@ -579,6 +580,7 @@ std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vec
     // whole plan finds them.
     const bool reuseSpare = revision::Exclusive(spare) && revision::Exclusive(spare->top);
     if (reuseSpare && !spareBehind) return nullptr;
+    report();
     std::shared_ptr<Revision> next;
     if (reuseSpare) {
         ids.insert(ids.end(), spareBehind->begin(), spareBehind->end());
@@ -717,11 +719,13 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         return result;
     }
     result.dirty = edits;
+    diagnostics.clear();
     if (edits == uint32_t(DirtyKind::Placement)) {
         std::vector<int> changed;
-        if (std::shared_ptr<Revision> next = moveInstances(device, changed, result)) {
+        if (std::shared_ptr<Revision> next =
+                moveInstances(device, changed, result, [&] { report("acceleration", 0, 0); })) {
             checkStrict();
-            result.materials = next->materials.size();
+            result.materials = next->materialHandles.size();
             counts(*next);
             result.meshesReused = result.meshes;
             publish(std::move(next), std::move(changed), result);
@@ -729,7 +733,6 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             return result;
         }
     }
-    diagnostics.clear();
 
     // Loading timeline spans of the commit's phases (PRISM_LOAD_PROFILE).
     std::optional<prism::load_profile::Scope> phase;
