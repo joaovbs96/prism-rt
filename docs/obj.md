@@ -13,6 +13,8 @@ prism.obj.load(scene, "model.obj")
 
 The second command shows one MTL material on the [material preview](material_preview.md) scene.
 
+When OpenUSD has a file format plugin for OBJ (on `PXR_PLUGINPATH_NAME`), the command line opens the file through it, as usdview does; otherwise it uses PrismRT's built-in loader and says so. The sections below describe the built-in loader.
+
 <figure markdown="span">
   ![The Sponza atrium with coloured curtains, banners and plants, lit by a sunny sky](images/guides/obj_sponza.jpg){ loading=lazy }
   <figcaption markdown="span">An OBJ with its MTL materials: diffuse, bump and alpha-mask maps.

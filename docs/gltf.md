@@ -18,6 +18,8 @@ prism.gltf.load(scene, "model.glb")
 | `--gltf-light-scale F` | Multiply the light intensities |
 | `--honor-double-sided true` | Hide the back faces of single-sided materials |
 
+When OpenUSD has a file format plugin for glTF (on `PXR_PLUGINPATH_NAME`), the command line opens the file through it, as usdview does; otherwise it uses PrismRT's built-in loader and says so. `--camera`, `--gltf-variant` and `--gltf-light-scale` work with both. The sections below describe the built-in loader.
+
 ## Geometry
 
 - PrismRT renders the nodes of the default scene.
