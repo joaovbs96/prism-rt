@@ -31,6 +31,7 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 | Programs, `prism_env`, `prism-runtime.json` | `bin` |
 | Hydra delegate | `lib/usd/plugins/prism`. Add its `resources` folder to `PXR_PLUGINPATH_NAME` |
 | PrismRT's usdview plugin (`prismUsdview`) | `usdview_plugins`, beside the delegate |
+| Houdini's render setting dialogs | `houdini_plugins`, beside the delegate |
 | C++ headers and CMake package | `include/prism`, `lib/cmake/Prism` ([C++ SDK](sdk.md)) |
 
 - An install does not contain OpenUSD or the other libraries. `prism_env` in its `bin` folder reads `prism-runtime.json`, which records the dependency folders of the build: run it before the programs.
