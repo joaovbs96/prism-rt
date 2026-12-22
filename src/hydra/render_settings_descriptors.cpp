@@ -216,6 +216,25 @@ int _CacheCount(VtValue const &v, int fallback, TfToken const &key)
     return fallback;
 }
 
+// A value `key` cannot take (a curve width that is not positive, reserved
+// threads outside the range); warned once per value.
+bool _IsBadValue(TfToken const &key, VtValue const &value)
+{
+    const double number = _Number(value, std::numeric_limits<double>::quiet_NaN());
+    char const *takes = nullptr;
+    if (key == _defaultCurveWidth && !prism::defaults::ValidCurveWidth(number))
+        takes = "a width above 0; retaining the previous width";
+    else if (key == _cpuReservedThreads && !(number >= 0.0 && number <= prism::defaults::kMaxCpuReservedThreads))
+        takes = "a count of 0 to 1024; retaining the previous count";
+    if (!takes) return false;
+    static std::mutex warnedMutex;
+    static std::set<std::string> warned;
+    std::lock_guard<std::mutex> lock(warnedMutex);
+    if (warned.insert(key.GetString() + TfStringify(value)).second)
+        TF_WARN("PrismRT: %s takes %s", key.GetText(), takes);
+    return true;
+}
+
 // prism:preview:mode: the text approximate, direct or pathTraced; anything
 // else is not a mode.
 using PreviewMode = prism::hydra::RenderSettings::PreviewMode;
@@ -699,7 +718,8 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
     if (value.IsEmpty()) {
         if (_hostSettings.erase(name)) {
             const auto authored = _authoredSettings.find(name);
-            if (authored != _authoredSettings.end()) _SetSetting(key, authored->second);
+            if (authored != _authoredSettings.end() && !_IsBadValue(key, authored->second))
+                _SetSetting(key, authored->second);
             else if (const VtValue fallback = _DefaultSetting(key); !fallback.IsEmpty())
                 _SetSetting(key, fallback);
         }
@@ -718,6 +738,7 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
         TF_WARN("PrismRT: prism:preview:mode takes approximate, direct or pathTraced; retaining the previous value");
         return;
     }
+    if (_IsBadValue(key, value)) return;  // nor is it an explicit value
     if (name.rfind("prism:", 0) == 0 && name.rfind("prism:selection:", 0) != 0 &&
         !_hostSettings.count(name) &&
         (GetRenderSetting(key) != value || key == _denoise || key == _previewMode))
@@ -816,8 +837,7 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
     else if (key == _displacementMaxFaces)
         s.displacementMaxFaces = prism::defaults::ClampFaces(_Number<int64_t>(value, s.displacementMaxFaces));
     else if (key == _defaultCurveWidth) {
-        const double width = _Number(value, s.defaultCurveWidth);
-        if (prism::defaults::ValidCurveWidth(width)) s.defaultCurveWidth = width;
+        if (!_IsBadValue(key, value)) s.defaultCurveWidth = _Number(value, s.defaultCurveWidth);
     }
     else if (key == _gpuTextureBudgetMiB)
         s.gpuTextureBudgetMiB = prism::defaults::ClampGpuTextureBudgetMiB(_Number<int64_t>(value, s.gpuTextureBudgetMiB));
@@ -950,8 +970,9 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
             return;
         }
     }
-    else if (key == _cpuReservedThreads)
-        s.cpuReservedThreads = prism::defaults::ClampCpuReservedThreads(_Number(value, s.cpuReservedThreads));
+    else if (key == _cpuReservedThreads) {
+        if (!_IsBadValue(key, value)) s.cpuReservedThreads = int(_Number(value, double(s.cpuReservedThreads)));
+    }
     else if (key == _hostThreadPriority) {
         std::string text;
         if (value.IsHolding<std::string>()) text = value.UncheckedGet<std::string>();
