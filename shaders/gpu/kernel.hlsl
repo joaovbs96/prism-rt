@@ -337,11 +337,11 @@ void renderThreads(uint thread)
 // Dispatches of scenes with volumes run in ranges of threads, one submission
 // each (frame.dispatch: y the first thread, z the end).
 #if PRISM_FEATURE_VOLUMES
-#define PRISM_THREAD_RANGE(thread) \
-    thread += gpu_frame().dispatch.y; \
-    if (thread >= gpu_frame().dispatch.z) return;
+#define PRISM_RANGE_FIRST + gpu_frame().dispatch.y
+#define PRISM_RANGE_END(thread) if (thread >= gpu_frame().dispatch.z) return;
 #else
-#define PRISM_THREAD_RANGE(thread)
+#define PRISM_RANGE_FIRST
+#define PRISM_RANGE_END(thread)
 #endif
 
 #if defined(PRISM_CALL_MATERIALS) && !defined(PRISM_MATERIAL_FUNCTIONS)
@@ -350,8 +350,8 @@ void raygen()
 {
     // Launches wider than the device allows continue in further rows; the
     // indices past the thread count (work.x) return.
-    uint thread = DispatchRaysIndex().x + DispatchRaysIndex().y * DispatchRaysDimensions().x;
-    PRISM_THREAD_RANGE(thread)
+    const uint thread = DispatchRaysIndex().x + DispatchRaysIndex().y * DispatchRaysDimensions().x PRISM_RANGE_FIRST;
+    PRISM_RANGE_END(thread)
 #ifdef PRISM_PERSISTENT_THREADS
     renderThreads(thread);
 #else
@@ -365,8 +365,8 @@ void main(uint3 id : SV_DispatchThreadID)
     // Dispatches with more groups than the device allows in x continue in
     // further rows of dispatch.x threads; the indices past the thread count
     // (work.x) return.
-    uint thread = id.x + id.y * gpu_frame().dispatch.x;
-    PRISM_THREAD_RANGE(thread)
+    const uint thread = id.x + id.y * gpu_frame().dispatch.x PRISM_RANGE_FIRST;
+    PRISM_RANGE_END(thread)
 #ifdef PRISM_PERSISTENT_THREADS
     renderThreads(thread);
 #else

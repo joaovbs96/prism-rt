@@ -556,7 +556,6 @@ struct PathTracer {
         if (!backend.mayHaveCutouts()) return transmittance;
 #else
         if (!backend.mayHaveCutouts()) return (float3)1.0f;
-        float3 transmittance = (float3)1.0f;
 #endif
         const float3 direction = shadow.ray.direction;
         float remaining = shadow.ray.tfar;
@@ -569,6 +568,9 @@ struct PathTracer {
         // themselves.
         const bool bounded = isfinite(shadow.ray.tfar);
         const float3 end = shadow.ray.origin + direction * (bounded ? shadow.ray.tfar : 0.0f);
+#if !PRISM_FEATURE_VOLUMES
+        float3 transmittance = (float3)1.0f;
+#endif
         for (int crossings = 0; crossings < 64; ++crossings) {
             PRISM_COST_START(costShadow);
             const Hit hit = backend.intersectNonOpaque(shadow);
@@ -918,14 +920,11 @@ struct PathTracer {
 
     // The camera ray's own segment: no surface vertex and, with volumes, no
     // scattering in one before it (volume events do not count as depth).
-    bool cameraSegment()
-    {
 #if PRISM_FEATURE_VOLUMES
-        return path.depth == 0 && path.volumeEvents == 0;
+#define PRISM_CAMERA_SEGMENT (path.depth == 0 && path.volumeEvents == 0)
 #else
-        return path.depth == 0;
+#define PRISM_CAMERA_SEGMENT path.depth == 0
 #endif
-    }
 
     // Emission of the first `count` analytic lights a ray segment passes
     // through, and of distant lights for escaped rays (tmax infinite),
@@ -3139,7 +3138,7 @@ struct PathTracer {
                     } else if (backend.analyticLightCount() > 0u) {
                         crossVolumes = true;
                         const float3 crossed =
-                            crossedLights(path.ray, tEnd, !hit.surface.valid, cameraSegment(), mis && path.previousNee,
+                            crossedLights(path.ray, tEnd, !hit.surface.valid, PRISM_CAMERA_SEGMENT, mis && path.previousNee,
                                           path.previousPdf, path.previousNeeProbability, path.receiver,
                                           path.previousPosition, spatial, backend.analyticLightCount(), hit, false);
                         crossVolumes = false;
@@ -3226,7 +3225,7 @@ struct PathTracer {
             crossVolumes = volumeSegment;
 #endif
             crossed = crossedLights(path.ray, hit.surface.valid ? hit.surface.t : path.ray.ray.tfar,
-                                                 !hit.surface.valid, cameraSegment(), weighted, path.previousPdf,
+                                                 !hit.surface.valid, PRISM_CAMERA_SEGMENT, weighted, path.previousPdf,
                                                  path.previousNeeProbability, path.receiver, path.previousPosition,
                                                  spatial, crossable, hit, hitQuery);
 #if PRISM_FEATURE_VOLUMES
@@ -3239,7 +3238,7 @@ struct PathTracer {
 #else
             PRISM_GATHER(path.weight * crossed * contributionWeight(settings.contributions, path.depth));
 #endif
-            sawLight = cameraSegment() && maxComponent(crossed) > 0.0f;
+            sawLight = PRISM_CAMERA_SEGMENT && maxComponent(crossed) > 0.0f;
         }
 #if PRISM_FEATURE_VOLUMES
         if (volumeSegment && !inMedium) {
@@ -3262,7 +3261,11 @@ struct PathTracer {
             // the light sample sees it (domeFootprint).
             const float angular = weighted ? domeFootprint() : angularRadius(path.ray.footprint);
             float3 li;
-            if (lobes && !cameraSegment()) {
+#if PRISM_FEATURE_VOLUMES
+            if (lobes && !PRISM_CAMERA_SEGMENT) {
+#else
+            if (lobes && path.depth > 0) {
+#endif
                 const EnvironmentLobes l = backend.environmentLobes(direction, angular);
                 li = l.specular + (l.diffuse - l.specular) * path.previousDiffuse;
             } else {
