@@ -34,7 +34,12 @@ float3 gpu_latlong_filtered(uint image, float2 st, float2 dx, float2 dy)
     float lod = 0.0f;
     if (major > 1.0f && isfinite(major)) {
         const float stretch = major / max(min(px, py), major / 16.0f);
-        if (!(stretch < 1.5f)) return gpu_xyz(gpu_image_sample(image, st, dx, dy, 1u, 0u));
+        if (!(stretch < 1.5f)) {
+            // Narrowed to a whole stretch: the sampler then reads the level of the CPU's probes.
+            if (px < py) dx *= stretch / ceil(stretch);
+            else dy *= stretch / ceil(stretch);
+            return gpu_xyz(gpu_image_sample(image, st, dx, dy, 1u, 0u));
+        }
         lod = max(0.0f, log2(0.5f * major));
     }
 #if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
