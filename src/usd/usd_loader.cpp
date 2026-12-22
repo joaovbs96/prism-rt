@@ -61,7 +61,7 @@ std::string ResolvedLightTexture(SdfAssetPath const& asset, ArResolverContext co
     return prism::materialx::ResolveLightTextureFile(asset, context);
 }
 
-// A PointInstancer's subtree draws only through the prototypes it lists, lights included.
+// Whether the prim is under a PointInstancer that lists no prototype with it: such a light is not drawn.
 bool UnlistedUnderInstancer(UsdPrim const& prim)
 {
     for (UsdPrim parent = prim.GetParent(); parent && !parent.IsPseudoRoot(); parent = parent.GetParent()) {
