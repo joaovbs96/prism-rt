@@ -2,7 +2,8 @@
 # Makes the assets of a release and, with --publish, attaches them to the draft
 # GitHub release of the tag. The release workflow's publishing job and its
 # rehearsal (the dists job) both run this script, so the rehearsal exercises
-# the same asset code; only --publish (the gh calls) differs.
+# the same asset code; only --publish (the gh calls) differs. A published
+# release is never changed: it must have these assets already.
 #
 #   attach_release.sh --version <version> --tag <tag> --packages <dir> --wheels <dir> [--publish]
 #
@@ -35,14 +36,29 @@ if [ -z "$publish" ]; then
   exit 0
 fi
 
+sums=prismrt-$version-SHA256SUMS.txt
+attach() {
+  if draft=$(gh release view "$tag" --json isDraft --jq .isDraft 2> "$out.error"); then
+    if [ "$draft" = true ]; then
+      gh release upload "$tag" "$out"/* --clobber
+    else
+      gh release download "$tag" --pattern "$sums" --output - > "$out.sums" || return 1
+      cmp "$out.sums" "$out/$sums" ||
+        { echo "::error::the release of $tag is published with other files; it is not changed" >&2; exit 1; }
+      echo "The release of $tag is published with these files: nothing to attach" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      exit 0
+    fi
+  elif grep -qx 'release not found' "$out.error"; then
+    gh release create "$tag" "$out"/* --draft --verify-tag --title "PrismRT ${tag#v}" --notes ""
+  else
+    cat "$out.error" >&2
+    return 1
+  fi
+}
+
 # Retry the GitHub calls: an upload of a large asset can fail on the network.
 attempt=1
-while :; do
-  if gh release view "$tag" > /dev/null 2>&1; then
-    gh release upload "$tag" "$out"/* --clobber && break
-  else
-    gh release create "$tag" "$out"/* --draft --verify-tag --title "PrismRT ${tag#v}" --notes "" && break
-  fi
+until attach; do
   [ "$attempt" -lt 3 ] || { echo "::error::attaching the assets to the release of $tag failed" >&2; exit 1; }
   echo "::warning::attaching the assets failed (attempt $attempt of 3); retrying" >&2
   sleep $((attempt * 20))
