@@ -39,6 +39,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- **Vulkan: texture lookups and NaN checks no longer rely on the driver.** Texture samples are now marked as varying between neighbouring threads, as Vulkan requires, and the kernels test for NaN and infinity on the bits of a value, which a driver may not optimise away. The Vulkan shaders compile once more after the update.
 - **Fireflies in low-roughness glass.** A path sampled by a nearly smooth lobe no longer picks up the weight of the lobe's multiple-scattering part, which left rare, very bright pixels.
 - **Metal: SPIRV-Cross shaders with API validation.** The texture table the SPIRV-Cross path binds is allocated at the size its shaders declare, so renders no longer stop at a Metal validation assert; the table is bounded at one million textures per stage.
 - **GPU textures: mip levels keep their mean.** The 8-bit and 16-bit mip levels of the GPU texture files, and the levels the Vulkan device converts from float copies to 8 or 16 bits, are now rounded with an ordered dither instead of to the nearest step, so a fine pattern such as 0/255 stripes keeps its mean brightness in the smaller levels, as on the CPU. Textured renders that sample those levels change slightly. The `.gpu` files of the texture cache are written again once (file version 6).
