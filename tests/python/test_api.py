@@ -257,6 +257,15 @@ def test_vectors_matrices_and_enums(renderer):
     settings = prism.RenderSettings(texture_filtering="bilinear", samples=4)
     assert settings.texture_filtering == prism.TextureFiltering.Bilinear and settings.samples == 4
     assert prism.EnvironmentDesc(kind="lat_long").kind == prism.EnvironmentKind.LatLong
+    progressive = prism.ProgressiveOptions(cpu_worker_priority="below")
+    assert progressive.cpu_worker_priority == prism.CpuWorkerPriority.Below
+    scene_options = prism.SceneOptions(bvh_quality="low", shared_tangents="on")
+    assert scene_options.bvh_quality == prism.BvhQuality.Low
+    assert scene_options.shared_tangents == prism.SharedTangents.On
+    scene_options.shared_tangents = prism.SharedTangents.Off
+    assert scene_options.shared_tangents == prism.SharedTangents.Off
+    with pytest.raises(ValueError, match="bvh_quality: unknown value"):
+        scene_options.bvh_quality = "best"
     options = prism.SessionOptions(aovs=["color", "primvars:st", "P"])
     assert options.aovs == [prism.Aov.Color, prism.Aov.St, prism.Aov.Pworld]
     assert prism.aov_name("primId") == "primId" and prism.aov_from_name("nothing") is None

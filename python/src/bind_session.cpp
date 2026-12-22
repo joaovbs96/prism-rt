@@ -88,7 +88,7 @@ void BindSessionSettings(nb::module_& m)
         .rw("gpu_preparation_preview_max_mib", &ProgressiveOptions::gpuPreparationPreviewMaxMiB)
         .rw("preview_enabled", &ProgressiveOptions::previewEnabled)
         .rw("cpu_reserved_threads", &ProgressiveOptions::cpuReservedThreads)
-        .rw("cpu_worker_priority", &ProgressiveOptions::cpuWorkerPriority)
+        .en("cpu_worker_priority", &ProgressiveOptions::cpuWorkerPriority)
         .rw("keep_pass_scratch", &ProgressiveOptions::keepPassScratch)
         .finish();
     Struct<UvLayout>(m, "UvLayout",
