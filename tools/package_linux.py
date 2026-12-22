@@ -64,10 +64,6 @@ from wheel_linux import (MDL_LIBRARIES, SYSTEM_LICENSES, Dynamic, Walker, check,
 
 # Licences of the system libraries the package bundles besides the wheel's.
 SYSTEM_LICENSES = SYSTEM_LICENSES + (
-    # libgomp is GPL-3.0 with the GCC Runtime Library Exception: the
-    # exception's text (above, from the wheel's list) and the GPL it amends.
-    ("libgomp", "GCC-runtime", ("/usr/share/licenses/gcc/COPYING3", "/usr/share/licenses/spdx/GPL-3.0-or-later.txt",
-                                "/usr/share/common-licenses/GPL-3")),
     ("libffi", "libffi", ("/usr/share/licenses/libffi/LICENSE", "/usr/share/doc/libffi8/copyright")),
     # The private Python's _bz2 and _lzma modules link libbz2 and liblzma.
     ("libbz2", "bzip2", ("/usr/share/licenses/bzip2/LICENSE", "/usr/share/licenses/bzip2-libs/LICENSE",
