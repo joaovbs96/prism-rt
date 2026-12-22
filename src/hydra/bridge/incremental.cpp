@@ -634,6 +634,8 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
         }
 
         HdSceneIndexPrim const prim = index->GetPrim(path);
+        // Curves convert in a scene build only, also those that had no geometry before.
+        if (prim.primType == HdPrimTypeTokens->basisCurves) return false;
         if (prim.primType != HdPrimTypeTokens->mesh &&
             prim.primType != HdPrimTypeTokens->sphere) {
             if (oldType != RTC_GEOMETRY_TYPE_INSTANCE || !dependentIds.empty()) return false;
@@ -916,7 +918,10 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
         ++snapshot->materialPrototypesVisited;
         HdSceneIndexPrim const prim = index->GetPrim(path);
         snapshot->displayMaterialsByPath.erase(path);
-        Material *base = _BaseMaterial(index, path, prim, materials, snapshot);
+        // As the prototypes are built: only spheres take the first value of a varying primvar.
+        Material *base = prim.primType == HdPrimTypeTokens->sphere
+            ? _BaseMaterial(index, path, prim, materials, snapshot)
+            : _DisplayMaterial(HdPrimvarsSchema::GetFromParent(prim.dataSource), path, snapshot);
         const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
         if (!materialPath.IsEmpty())
             _RecordMaterialUser(snapshot, materialPath, path);
