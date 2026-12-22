@@ -137,7 +137,7 @@ SPLIT_DENOISER = ("prismrt_denoiser", "prismrt-denoiser",
 # core's; the PrismRT licence and the third-party notices go into every one.
 SPLIT_LICENSES = {
     "prismrt": ("vk_oidn", "oidn-weights", "nanobind", "tinygltf", "nlohmann", "tinyobjloader", "OpenSubdiv",
-                 "MaterialX"),
+                 "MaterialX", "OpenVDB"),
     "prismrt_mdl": ("MDL-SDK",),
     "prismrt_denoiser": ("OpenImageDenoise", "vk_oidn", "oidn-weights"),
 }
@@ -554,6 +554,17 @@ def installed_license(root: Path, name: str, file: str) -> tuple[Path, Path]:
     return root / file, root / "share/licenses" / name / file
 
 
+def openvdb_licenses(runtime: dict) -> list[tuple[Path, Path]]:
+    """Where the build's OpenVDB holds its licence and those of the code it
+    carries (Blosc, FastLZ, LZ4, Imath's half): OpenVDB's own install, or the
+    prism-rt-deps layout. Empty for a build without OpenVDB."""
+    if not runtime.get("openvdbRuntime"):
+        return []
+    root = Path(runtime["openvdbRuntime"]).parent
+    return [(root / "share/doc/OpenVDB" / name, root / "share/licenses/openvdb" / name)
+            for name in ("LICENSE", "THIRD-PARTY.md")]
+
+
 def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd: bool) -> list[str]:
     """Copies the licence files of what the wheel bundles; returns the
     components without one."""
@@ -592,6 +603,8 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd:
         take("vk_oidn", vk / "LICENSE")
         take("vk_oidn-NOTICE", vk / "NOTICE")
         take("oidn-weights", vk / "prefilter/LICENSE-oidn-weights.txt")
+    for candidates in openvdb_licenses(runtime):
+        take("OpenVDB", *candidates)
     mdl = Path(runtime["mdlSdkRoot"])
     for name in ("LICENSE.md", "LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md"):
         take(f"MDL-SDK-{Path(name).stem}", *installed_license(mdl, "mdl-sdk", name))

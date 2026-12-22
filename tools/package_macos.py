@@ -46,7 +46,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_wheel import (check_no_embedded_build_paths, check_no_local_paths, check_scene_plugins,  # noqa: E402
-                         license_name, remove_bytecode, scene_plugin_licenses, scene_plugins, usdview_licenses)
+                         license_name, openvdb_licenses, remove_bytecode, scene_plugin_licenses, scene_plugins,
+                         usdview_licenses)
 from wheel_macos import (CONVERTER, DXC_LIBRARY, MDL_LIBRARIES, LoadCommands, Walker, check, install_name, is_macho,  # noqa: E402
                          relink, strip_and_sign)
 
@@ -418,7 +419,8 @@ def main() -> int:
         f"  OpenUSD {version_of('openusd')}, MaterialX {version_of('materialx')}, "
         f"OpenSubdiv {version_of('opensubdiv')}",
         f"  oneTBB {version_of('onetbb')}, Embree {version_of('embree')}, MDL SDK {version_of('mdl_sdk')}"
-        + (f", Open Image Denoise {version_of('oidn')}" if oidn else ""),
+        + (f", Open Image Denoise {version_of('oidn')}" if oidn else "")
+        + (f", OpenVDB {version_of('openvdb')}" if runtime.get("openvdbRuntime") else ""),
         f"  Python {python_dir[len('python'):]}, PySide6 {distribution_version(venv_python, 'PySide6')}"))
     if "{" in versions or "'" in versions:
         raise SystemExit("the README's dependency versions are not plain versions:\n" + versions)
@@ -500,6 +502,8 @@ MSVC_RUNTIME_MINIMUM = None
         for name in ("third-party-programs.txt", "third-party-programs-oneTBB.txt"):
             if (doc / name).is_file():
                 shutil.copy2(doc / name, licenses / f"OpenImageDenoise-{name}")
+    for candidates in openvdb_licenses(runtime):
+        take("OpenVDB", *candidates)
     take("DXC", ROOT / "tools/licenses/DXC-LICENSE.txt")
     if cache.get("PRISM_METAL_SPIRV_CROSS", "OFF").upper() in ("ON", "1", "TRUE", "YES"):
         take("SPIRV-Cross", ROOT / "tools/licenses/SPIRV-Cross-LICENSE.txt")

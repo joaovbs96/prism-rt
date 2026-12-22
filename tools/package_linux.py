@@ -56,7 +56,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_wheel import (SCENE_PLUGIN_FIXTURES, check_no_embedded_build_paths, check_no_local_paths,  # noqa: E402
-                         check_scene_plugins, installed_license, license_name, remove_bytecode,
+                         check_scene_plugins, installed_license, license_name, openvdb_licenses, remove_bytecode,
                          scene_plugin_licenses, scene_plugins, usdview_licenses)
 import wheel_linux  # noqa: E402
 from wheel_linux import (MDL_LIBRARIES, SYSTEM_LICENSES, Dynamic, Walker, check, dxc_library, file_name,  # noqa: E402
@@ -739,7 +739,8 @@ def main() -> int:
         f"  OpenUSD {version_of('openusd')}, MaterialX {version_of('materialx')}, "
         f"OpenSubdiv {version_of('opensubdiv')}",
         f"  oneTBB {version_of('onetbb')}, Embree {version_of('embree')}, MDL SDK {version_of('mdl_sdk')}"
-        + (f", Open Image Denoise {version_of('oidn')}" if oidn else ""),
+        + (f", Open Image Denoise {version_of('oidn')}" if oidn else "")
+        + (f", OpenVDB {version_of('openvdb')}" if runtime.get("openvdbRuntime") else ""),
         *((f"  Python {python_dir[len('python'):]}, PySide6 {distribution_version(python, 'PySide6')}",)
           if usdview else ())))
     if "{" in versions or "'" in versions:
@@ -812,6 +813,8 @@ def main() -> int:
         take("OpenImageDenoise", doc / "LICENSE.txt")
         for name in ("third-party-programs.txt", "third-party-programs-oneTBB.txt"):
             also("OpenImageDenoise", doc / name, f"OpenImageDenoise-{name}")
+    for candidates in openvdb_licenses(runtime):
+        take("OpenVDB", *candidates)
     # Boost's headers are compiled into the MDL SDK (the Boost licence asks
     # for no notice with object code; it ships all the same).
     also("Boost", mdl_root / "share/licenses/boost/LICENSE_1_0.txt", "Boost-LICENSE_1_0.txt")

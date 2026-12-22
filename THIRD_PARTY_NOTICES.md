@@ -22,6 +22,10 @@ PrismRT is licensed under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](N
 | &nbsp;&nbsp;with [Boost](https://www.boost.org) headers | 1.91.0 | BSL-1.0 | Compiled into the MDL SDK's libraries |
 | [Intel Open Image Denoise](https://github.com/RenderKit/oidn) | 2.5.1 | Apache-2.0 | Denoising on the CPU and Metal; built from source; shared libraries shipped |
 | [vk_oidn](https://github.com/nvpro-samples/vk_oidn) | 0.2.0 | Apache-2.0, with its NOTICE; the Open Image Denoise network weights it packs are Apache-2.0 | Denoising on Vulkan; linked statically |
+| [OpenVDB](https://github.com/AcademySoftwareFoundation/openvdb) | 14.0.0 | Apache-2.0 | Reads `.vdb` volumes; built from source; shared library shipped |
+| &nbsp;&nbsp;with NanoVDB | part of OpenVDB | Apache-2.0 | Volume grids on the CPU and the GPU (headers); compiled into `prism` and the GPU kernels |
+| &nbsp;&nbsp;with [Blosc](https://github.com/Blosc/c-blosc) | bundled by OpenVDB | BSD-3-Clause, with LZ4 (BSD-2-Clause) and FastLZ (MIT) | Compressed `.vdb` files; compiled into OpenVDB |
+| &nbsp;&nbsp;with [Imath](https://github.com/AcademySoftwareFoundation/Imath)'s `half` | bundled by OpenVDB | BSD-3-Clause | 16-bit floats; compiled into OpenVDB |
 | [tinygltf](https://github.com/syoyo/tinygltf) | submodule | MIT | glTF loading; compiled into `prism` |
 | &nbsp;&nbsp;with [nlohmann/json](https://github.com/nlohmann/json) | bundled by tinygltf | MIT | JSON parsing |
 | &nbsp;&nbsp;with [stb_image, stb_image_write](https://github.com/nothings/stb) | bundled by tinygltf | MIT or public domain (Unlicense) | glTF image decoding |
