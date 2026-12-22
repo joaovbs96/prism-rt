@@ -278,6 +278,20 @@ struct Struct {
         names.push_back(name);
         return *this;
     }
+    // An enum field that took numbers before it took names: both.
+    template <class E>
+    Struct& enOrNumber(const char* name, E T::*member, const char* doc = "")
+    {
+        cls.def_prop_rw(
+            name, [member](T const& self) { return self.*member; },
+            [member, name](T& self, nb::handle value) {
+                if (PyIndex_Check(value.ptr()) && nb::try_cast<E>(value, self.*member)) return;
+                self.*member = EnumFrom<E>(value, name);
+            },
+            doc);
+        names.push_back(name);
+        return *this;
+    }
     template <class M>
     Struct& transform(const char* name, Sampled<M> T::*member, const char* doc = "")
     {
