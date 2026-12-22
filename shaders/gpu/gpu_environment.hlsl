@@ -22,8 +22,8 @@ float gpu_latlong_s(float3 d)
     return s < 0.0f ? s + 1.0f : s;
 }
 
-// A nearly round footprint: one probe at the level of two, as EnvironmentMap::lookupRadiance;
-// else the hardware sampler's anisotropic lookup.
+// EnvironmentMap::lookupRadiance's probes and level. The two levels are read whole and blended
+// here: anisotropic samplers differ in their probes and in how they blend levels.
 float3 gpu_latlong_filtered(uint image, float2 st, float2 dx, float2 dy)
 {
     const GpuImage img = gpu_image(image);
@@ -32,21 +32,29 @@ float3 gpu_latlong_filtered(uint image, float2 st, float2 dx, float2 dy)
     const float py = length(dy * size);
     const float major = max(px, py);
     float lod = 0.0f;
+    float2 axis = float2(0.0f, 0.0f);
+    int probes = 1;
     if (major > 1.0f && isfinite(major)) {
         const float stretch = major / max(min(px, py), major / 16.0f);
-        if (!(stretch < 1.5f)) {
-            // Narrowed to a whole stretch: the sampler then reads the level of the CPU's probes.
-            if (px < py) dx *= stretch / ceil(stretch);
-            else dy *= stretch / ceil(stretch);
-            return gpu_xyz(gpu_image_sample(image, st, dx, dy, 1u, 0u));
-        }
-        lod = max(0.0f, log2(0.5f * major));
+        probes = int(clamp(ceil(stretch), 2.0f, 16.0f));
+        lod = max(0.0f, log2(major / float(probes)));
+        if (stretch < 1.5f) probes = 1;
+        else axis = px >= py ? dx : dy;
     }
 #if defined(PRISM_TEXTURE_STREAMING) && PRISM_FEATURE_TEXTURE_FEEDBACK
     if (g_prism_feedback != 0u) gpu_texture_request(image, uint(lod));
 #endif
     lod = max(0.0f, lod - float(img.info.w));
-    return gpu_xyz(imageTexture(image).SampleLevel(imageSampler(3u), st, lod));
+    const float level = floor(lod);
+    float3 sum = float3(0.0f, 0.0f, 0.0f);
+    for (int i = 0; i < probes; ++i) {
+        const float2 at = st + ((float(i) + 0.5f) / float(probes) - 0.5f) * axis;
+        float3 probe = gpu_xyz(imageTexture(image).SampleLevel(imageSampler(3u), at, level));
+        if (lod > level)
+            probe = lerp(probe, gpu_xyz(imageTexture(image).SampleLevel(imageSampler(3u), at, level + 1.0f)), lod - level);
+        sum += probe;
+    }
+    return sum / float(probes);
 }
 
 // EnvironmentMap::lookupRadiance: the radiance at the map's coordinates st
