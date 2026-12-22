@@ -2118,6 +2118,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # data lookups (geompropvalue), ...
     prism_add_parity_fixture(NAME instances SCENE tests/hydra/fixtures/instances.usda)
     prism_add_parity_fixture(NAME instance_primvars SCENE tests/hydra/fixtures/instance_primvars.usda)
+    # Unlisted prims under a PointInstancer draw in neither loader.
+    prism_add_parity_fixture(NAME pointinstancer_unlisted SCENE tests/hydra/fixtures/pointinstancer_unlisted.usda)
     # The prototype panel and its two instances overlap in one plane: which
     # surface wins there depends on each loader's geometry (the CLI keeps
     # uninstanced meshes in world space), so they differ at those pixels only.
@@ -2261,6 +2263,10 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME camera_exposure SCENE tests/hydra/fixtures/camera_exposure.usda)
     prism_add_parity_fixture(NAME id_aovs SCENE tests/hydra/fixtures/id_aovs.usda PRODUCTS id_aovs.exr
         EXACT_LAYERS id_aovs.exr:ElementId id_aovs.exr:InstanceId RELABEL_LAYERS id_aovs.exr:PrimId)
+    # Prototypes outside their instancers, listed by two: every copy, those drawn in place
+    # included, has ids and motion of its own.
+    prism_add_parity_fixture(NAME pointinstancer_in_place SCENE tests/hydra/fixtures/pointinstancer_in_place.usda
+        PRODUCTS ids.exr EXACT_LAYERS ids.exr:InstanceId RELABEL_LAYERS ids.exr:PrimId ARGS --time 1)
     # Light AOVs and world positions (docs/hydra.md, "Light AOVs"): each layer
     # of both loaders (and of the CLI on Vulkan) agrees; prism_scene_features_test
     # checks the sum (diffuse + specular + emission = colour), the lobes, the
