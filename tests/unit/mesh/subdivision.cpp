@@ -191,6 +191,79 @@ int main()
         Check(!ValidTopology(bad, 8) && !Refine(bad).valid, "a hole past the faces is refused");
     }
 
+    // Further face-varying primvars are refined as the uvs are, each with its
+    // own seams: two bilinear quads over x in [0, 2], one primvar continuous
+    // and one stepping by 4 across the shared edge.
+    {
+        const std::vector<float> points = {0, 0, 0, 1, 0, 0, 2, 0, 0, 0, 1, 0, 1, 1, 0, 2, 1, 0};
+        const std::vector<int> counts = {4, 4};
+        const std::vector<int> indices = {0, 1, 4, 3, 1, 2, 5, 4};
+        const std::vector<float> seamed = {0, 1, 1, 0, 5, 6, 6, 5};
+        std::vector<float> smoothed;
+        std::vector<int> ids;
+        for (size_t c = 0; c < indices.size(); ++c) {
+            smoothed.insert(smoothed.end(), points.begin() + 3 * indices[c], points.begin() + 3 * indices[c] + 3);
+            ids.push_back(c < 4 ? 1 : 2);
+        }
+        Input quads;
+        quads.scheme = Scheme::Bilinear;
+        quads.points = points;
+        quads.faceVertexCounts = counts;
+        quads.faceVertexIndices = indices;
+        quads.level = 1;
+        quads.faceVarying = FaceVaryingInterpolation::All;
+        const FaceVaryingData channels[] = {{seamed, 1}, {smoothed, 3}};
+        quads.faceVaryingData = channels;
+        Output refined = Refine(quads);
+        const size_t corners = refined.faceVertexIndices.size();
+        bool values = refined.faceVaryingData.size() == 2 && refined.faceVaryingData[0].size() == corners &&
+            refined.faceVaryingData[1].size() == 3 * corners;
+        for (size_t c = 0; values && c < corners; ++c) {
+            const float* p = &refined.points[3 * refined.faceVertexIndices[c]];
+            const float expected = refined.coarseFaces[c / 4] == 0 ? p[0] : p[0] + 4.0f;
+            values &= std::abs(refined.faceVaryingData[0][c] - expected) < 1e-6f;
+            for (int k = 0; k < 3; ++k) values &= std::abs(refined.faceVaryingData[1][3 * c + k] - p[k]) < 1e-6f;
+        }
+        Check(values, "face-varying primvars are refined, with their seams");
+
+        prism::mesh::MeshSource source;
+        source.faceVertexCounts = counts;
+        source.faceVertexIndices = indices;
+        source.points.type = prism::mesh::PrimvarView::Type::Float;
+        source.points.components = 3;
+        source.points.array = true;
+        source.points.interpolation = prism::mesh::Interpolation::Vertex;
+        source.points.data = points.data();
+        source.points.size = 6;
+        source.subdivisionScheme = "bilinear";
+        source.faceVaryingLinearInterpolation = "all";
+        auto faceVarying = [&](prism::mesh::PrimvarView::Type type, int components, void const* data) {
+            prism::mesh::PrimvarView view = source.points;
+            view.type = type;
+            view.components = components;
+            view.interpolation = prism::mesh::Interpolation::FaceVarying;
+            view.data = data;
+            view.size = 8;
+            return view;
+        };
+        source.primvars = {{"seamed", faceVarying(prism::mesh::PrimvarView::Type::Float, 1, seamed.data())},
+                           {"smoothed", faceVarying(prism::mesh::PrimvarView::Type::Float, 3, smoothed.data())}};
+        prism::mesh::SubdivisionSettings settings;
+        settings.level = 1;
+        const prism::mesh::MeshConversion converted = prism::mesh::ConvertMesh(source, settings);
+        // 15 refined points, the 3 on the shared edge once per side.
+        Check(converted.mesh && converted.mesh->vertices.size() == 18, "only seams split refined vertices");
+
+        source.primvars.push_back({"ids", faceVarying(prism::mesh::PrimvarView::Type::Int, 1, ids.data())});
+        const prism::mesh::MeshConversion withIds = prism::mesh::ConvertMesh(source, settings);
+        bool means = withIds.mesh && withIds.mesh->primvarStride == 5;
+        for (size_t v = 0; means && v < withIds.mesh->vertices.size(); ++v) {
+            const float id = withIds.mesh->primvarValues[5 * v];  // sorted by name
+            means &= id == 1.0f || id == 2.0f;
+        }
+        Check(means, "integer face-varying primvars keep one value per authored face");
+    }
+
     // MalformedFaceCount counts the faces the polygon conversion skips: the
     // loaders that convert later (the CLI's scene) report them up front.
     {

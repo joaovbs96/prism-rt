@@ -59,7 +59,7 @@ set(_prism_lit_parity_fixtures
     overlapping_subsets parity pointinstancer_invisible_ids preview_mtlx primvar_names quad_test
     rect_light_texture render_crop render_overscan render_products rough_diffuse_normal_incidence
     scene_plugin_mitsuba scene_plugin_pbrt skel_instanced skinned_1 skinned_2 spotlight
-    spotlight_area sss_fallback sss_furnace subdivision_default subdivision_hull
+    spotlight_area sss_fallback sss_furnace subdivision_default subdivision_face_varying subdivision_hull
     subdivision_invalid_topology subdivision_option texcoord_sets texcoord_sets_reference
     texture_filtering texture_filtering_primvar triplanar_colorspace untagged_colors_acescg
     untagged_colors_lin_rec709 untagged_colors_working_acescg untagged_tags_lin_rec709
