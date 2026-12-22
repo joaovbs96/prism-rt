@@ -601,7 +601,7 @@ float gpu_mdl_cutout_opacity(SurfaceHit hit, GpuMaterial material)
 // for a thin-walled material, through the dispatch of the thin walls'
 // programs only (prism_mdl_*_thin), so shadow rays do not inline every
 // program's BSDF a second time.
-// Unlike gpu_mdl_sample it sets the material's normal as the geometric one
+// Unlike gpu_mdl_sample it sets the BSDFs' surface (gpu_mdl_shading_geometry)
 // only where the interpolated normal has the ray on its other side: its callers
 // keep only a null event (a cutout) or a straight transmission (k2 = -k1). For
 // those the override changes neither the sample nor its weight elsewhere (k1
@@ -661,21 +661,30 @@ BsdfSample gpu_mdl_thin_sample(SurfaceHit hit, GpuMaterial material, inout Rng r
         // glass uses its surface BSDF on both sides.
         g_prism_captured_normals = 0u;
         g_prism_captured_several = false;
-        for (int pass = 0; pass < 2; ++pass) {
-            g_prism_capture_normals = pass == 0;
+        for (int pass = 0; pass < 3; ++pass) {
+            g_prism_capture_normals = !g_prism_overrides_geometry;
             prism_mdl_bsdf_sample_thin(material.info.y, !hit.front_face && thinWall, data, state);
             g_prism_capture_normals = false;
-            const float side = dot(g_prism_captured_normal, wo);
-            if (pass == 1 || g_prism_captured_normals == 0u || g_prism_captured_several ||
+            const bool several = g_prism_captured_several;
+            const float3 n = g_prism_captured_normal;
+            const float3 surface = several ? g_prism_geometry_normal : n;
+            const float side = dot(surface, wo);
+            if (pass == 2 || g_prism_overrides_geometry || (pass == 0 && g_prism_captured_normals == 0u) ||
                 side * dot(state.geom_normal, wo) > 0.0f || !(side * dot(g_prism_geometry_normal, wo) > 0.0f)) break;
-            g_prism_shading_normal = state.geom_normal;
-            g_prism_overrides_geometry = true;
-            state.geom_normal = g_prism_captured_normal;
             data.xi = xi;  // libbsdf rescales it when it picks a lobe
             data.k2 = (float3)0.0f;
             data.pdf = 0.0f;
             data.bsdf_over_pdf = (float3)0.0f;
             data.event_type = 0;
+            if (several && pass == 0) {
+                // The pdf function's first normal: sampling the first lobe meets it first too.
+                g_prism_captured_normals = 0u;
+                data.xi = (float4)0.0f;
+            } else if (!several || dot(n, surface) > dot(n, state.geom_normal)) {
+                g_prism_shading_normal = state.geom_normal;
+                g_prism_overrides_geometry = true;
+                state.geom_normal = surface;
+            }
         }
         g_prism_overrides_geometry = false;
         const bool libbsdfNonFinite = data.event_type != 0 &&

@@ -725,6 +725,13 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             prism_add_parity_fixture(NAME ${_box}${_suffix} SCENE tests/hydra/fixtures/${_box}.usda SPP 64
                 CLI_DEVICE ${_device} NO_DOME ${_tolerances})
         endforeach()
+        # The thin glass under a coat with a normal of its own: two mapped
+        # normals at shadow rays' thin walls, which the compute kernel samples
+        # apart from the paths' vertices.
+        foreach(_box smoothed_box_thin_wall_coat smoothed_box_thin_wall_fine_maps)
+            prism_add_parity_fixture(NAME ${_box}${_suffix} SCENE tests/hydra/fixtures/${_box}.usda SPP 64
+                CLI_DEVICE ${_device} NO_DOME ${_tolerances} ENV PRISM_VULKAN_CALLABLES=0 PRISM_METAL_CALLABLES=0)
+        endforeach()
     endforeach()
     add_test(NAME prism_smoothed_box_face_normals_render
         COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/smoothed_box_face_normals.usda"
