@@ -615,16 +615,6 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
         // by the session (FilterApproximatePreview).
         overrides.depthLimit = kApproximateDepth;
         overrides.noMnee = true;
-        // PRISM_TMP: comparison switches (PRISM_TMP_PREVIEW_*, an integer).
-        auto tmpSwitch = [](char const *name, int fallback) {
-            char const *value = std::getenv(name);
-            return value && *value ? std::atoi(value) : fallback;
-        };
-        overrides.approximateShadows = uint32_t(std::clamp(tmpSwitch("PRISM_TMP_PREVIEW_SHADOW_SAMPLES", 1), 1, 16));
-        overrides.approximatePastSharp = tmpSwitch("PRISM_TMP_PREVIEW_GUIDES", 0) != 0;
-        // The guide vertex and the light samples' repeats only when they are
-        // read (writeApproximate) or asked for: the radiance is the same.
-        overrides.approximate = bool(request.writeApproximate) || overrides.approximateShadows > 1u;
     }
     tbb::parallel_for(
         tbb::blocked_range2d<unsigned int>(
@@ -674,25 +664,11 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
                 request.writePixel(px, py, color, coverage, nullptr);
             }
             if (request.writeLightAovs) request.writeLightAovs(px, py, ToLightAovs(result.aovs));
-            if (request.approximate && request.writeApproximate) {
-                ApproximatePixel guide;
-                guide.direct = ToFloat3(result.guide.direct);
-                guide.normal = ToFloat3(result.guide.normal);
-                guide.distance = result.guide.distance;
-                guide.instance = result.guide.instance;
-                request.writeApproximate(px, py, guide);
-            }
         }
     }
         });
     // A stop after the last row leaves a complete preview.
     return !cancelled.load(std::memory_order_relaxed);
-}
-
-void CpuDevice::RenderPrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request)
-{
-    const auto state = PreparedScene(scene, &request.camera.motion);
-    TracePrimaryGuides(scene, request, state->culling);
 }
 
 RTCRayHit CpuDevice::Intersect(SceneManager& scene, prism::PathRay const& ray)

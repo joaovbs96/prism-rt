@@ -764,14 +764,6 @@ add_executable(prism_adaptive_preview_test tests/unit/session/adaptive_preview_t
 target_include_directories(prism_adaptive_preview_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(prism_adaptive_preview_test PRIVATE prism)
 add_test(NAME prism_adaptive_preview_test COMMAND prism_adaptive_preview_test)
-add_executable(prism_preview_upsample_test tests/unit/session/preview_upsample_test.cpp)
-target_include_directories(prism_preview_upsample_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(prism_preview_upsample_test PRIVATE prism)
-add_test(NAME prism_preview_upsample_test COMMAND prism_preview_upsample_test)
-add_executable(prism_preview_upscale_test tests/unit/session/preview_upscale_test.cpp)
-target_include_directories(prism_preview_upscale_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(prism_preview_upscale_test PRIVATE prism)
-add_test(NAME prism_preview_upscale_test COMMAND prism_preview_upscale_test)
 # Incremental commits: what each dirty kind rebuilds, the spare revision
 # updated in place, renders against full rebuilds, commits beside
 # progressive renders. The core only.
