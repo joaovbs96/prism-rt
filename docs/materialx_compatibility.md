@@ -68,6 +68,8 @@ A * marks a repair without which the affected documents do not compile.
 | `specular-layering` | Diffuse surfaces under a specular layer no longer lose energy. For `open_pbr_surface` and `standard_surface` |
 | `coat-layering` | The same for coats. For `open_pbr_surface` and `standard_surface` |
 | `coat-darkening` | Coat darkening depends on the roughness of the base, as OpenPBR specifies. For `open_pbr_surface` |
+| `hair-slot` | `chiang_hair_bsdf` reaches the material. MaterialX's MDL library otherwise drops it, and hair renders black |
+| `hair-cuticle-angle` | `chiang_hair_bsdf` `cuticle_angle` is read in [0, 1], 0.5 for no tilt, as the specification defines it |
 
 ### Glass and thin walls
 
@@ -155,6 +157,7 @@ PrismRT removes the lobes that constant inputs turn off in `open_pbr_surface`, `
 - **Connected inputs.** In USD, a connection takes precedence over a value. If a scene overrides an input that is connected to the material interface, the override has no effect.
 - **Coat darkening on glass.** MaterialX also darkens transmitted light under a coat. Coated glass with the default `base_color` is therefore darker.
 - **Rough metals.** MDL adds the energy that single scattering loses. Rough metals are brighter than in renderers without this compensation, mostly at grazing angles.
+- **Hair tints and curve direction.** MDL's hair BSDF has no per-lobe tints, so `chiang_hair_bsdf` ignores `tint_R`, `tint_TT`, `tint_TRT` and `curve_direction`. It applies only on curves; on other geometry a hair material renders black, with a warning.
 
 These cases still lose some energy or differ from the specification:
 

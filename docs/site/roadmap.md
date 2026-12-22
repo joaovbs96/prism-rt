@@ -16,7 +16,7 @@ Vulkan has been tested only on NVIDIA GPUs. AMD and Intel GPUs with `VK_KHR_ray_
 
 ## Limitations
 
-- Curves (hair, fur), points and OpenVDB volumes do not render.
+- Curves render as round tubes, with MaterialX hair BSDFs. Points and OpenVDB volumes do not render.
 - A scene with more images than the Vulkan device can bind fails on Vulkan, and the automatic fallback to the CPU does not always work. Use `--device cpu`.
 - The packaged usdview cannot open glTF and OBJ files: the packages include no OpenUSD file format plugin for them.
 - [glTF](../gltf.md#known-gaps): no animation, skinning, morph targets, Draco or meshopt compression, or diffuse transmission.
@@ -28,7 +28,7 @@ Vulkan has been tested only on NVIDIA GPUs. AMD and Intel GPUs with `VK_KHR_ray_
 
 In no fixed order:
 
-- curves and volumes;
+- ribbons; volumes;
 - a reliable fallback to the CPU for very large scenes on Vulkan;
 - macOS and Linux packages and wheels built in CI, as the Windows package is.
 

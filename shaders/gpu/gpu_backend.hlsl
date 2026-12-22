@@ -237,6 +237,20 @@ struct GpuBackend {
     // evaluations in the other (material_callable.hlsl).
     MaterialResult shade(GpuShading shading, MaterialQuery query)
     {
+        MaterialResult result = shadeMaterial(shading, query);
+#if PRISM_FEATURE_CURVES && !defined(PRISM_MATERIAL_CALLABLE)
+        // Curves are thin: a ray never enters a medium through one (CpuBackend::shade).
+        if (gpu_on_curve(shading.surface) && entersMedium(result.sample, shading.surface.front_face)) {
+            result.medium = noMedium();
+            result.interior = false;
+            result.ior = 1.0f;
+        }
+#endif
+        return result;
+    }
+
+    MaterialResult shadeMaterial(GpuShading shading, MaterialQuery query)
+    {
 #ifdef PRISM_CALL_MATERIALS
         const GpuMaterial callee = gpu_material(shading.material);
         if (callee.info.x == kMaterialMdl) {
@@ -505,6 +519,9 @@ struct GpuBackend {
     MneeFrame surfaceFrame(GpuHit hit)
     {
         if (!hit.surface.valid || hit.sphere) return invalidMneeFrame();
+#if PRISM_FEATURE_CURVES
+        if (hit.curve) return invalidMneeFrame();
+#endif
         const GpuInstance inst = gpu_instance(hit.instanceIndex);
         const uint i0 = hit.surface.vertex0;
         const uint i1 = hit.surface.vertex1;
@@ -664,6 +681,10 @@ struct GpuBackend {
         const GpuMaterial material = gpu_material(hit.material);
         if (!(material.emitter.x > 0.0f)) return 0.0f;
         if (material.emitter.y == 0.0f && !hit.surface.front_face) return 0.0f;
+#if PRISM_FEATURE_CURVES
+        // Curves are not in the light table.
+        if (hit.curve) return 0.0f;
+#endif
         return hit.sphere ? 0.0f : material.emitter.x;
     }
     // Emissive spheres of the light table: sphere instances find the record
@@ -693,6 +714,10 @@ struct GpuBackend {
     float3 emitterRadiance(LightRecord light, float2 barycentrics, PathRay ray, float distance)
     {
         GpuRawHit raw;
+#if PRISM_FEATURE_CURVES
+        raw.curveU = 0.0f;
+        raw.curveNormal = (float3)0.0f;
+#endif
         raw.hit = true;
         raw.instance = asuint(light.p0.w);
         raw.primitive = light.info.z;

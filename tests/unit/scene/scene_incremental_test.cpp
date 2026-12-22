@@ -4,7 +4,7 @@
 // rebuild bit for bit, a progressive render sees one revision at a time while
 // commits run, a stress of rapid edits, and no deadlock between commits,
 // batch renders and progressive sessions of one scene. CPU, the core only;
-// `vulkan-moves`, named alone, checks the Vulkan device's instance moves.
+// `vulkan-moves` and `metal-moves`, named alone, check the device's instance moves.
 //   prism_scene_incremental_test [test]
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -281,6 +281,18 @@ bool sameRender(prism::RenderResult const& a, prism::RenderResult const& b)
     return same;
 }
 
+// The colours' mean absolute difference, relative to b's mean.
+float meanDifference(prism::RenderResult const& a, prism::RenderResult const& b)
+{
+    prism::Image const &x = a.aov(prism::Aov::Color), &y = b.aov(prism::Aov::Color);
+    double difference = 0, sum = 0;
+    for (size_t i = 0; i < y.valueCount(); ++i) {
+        difference += std::abs(x.floats()[i] - y.floats()[i]);
+        sum += std::abs(y.floats()[i]);
+    }
+    return float(difference / sum);
+}
+
 prism::RenderResult render(prism::Renderer const& renderer, Built const& b)
 {
     prism::Session session = renderer.createSession(b.scene, batchOptions(b.camera));
@@ -472,19 +484,104 @@ void copiedRevision(prism::Renderer const& renderer)
     check(sameRender(render(renderer, b), render(renderer, fresh)), "moves of a copy render as a fresh scene");
 }
 
-// One Vulkan session across commits: instance moves alone update its scene in
+// Moving an instance of a curves prototype: the moves update in place, and the
+// renders match a scene built with the curves where they ended. A GPU device
+// also updates its scene in place and matches the CPU within the spread of two
+// seeds, which the move itself exceeds.
+void curveMoves(prism::Renderer const& renderer, prism::DevicePreference preference)
+{
+    const bool gpu = preference != prism::DevicePreference::Cpu;
+    static const std::vector<float> points{0, -1, 0, 0, 1, 0};
+    static const std::vector<int32_t> counts{2};
+    static const std::vector<float> widths{0.4f, 0.4f};
+    struct Placed {
+        prism::Scene scene;
+        prism::InstanceId moved;
+        prism::CameraId camera;
+    };
+    auto make = [&](prism::Matrix4d const& first) {
+        Placed p{renderer.createScene(), {}, {}};
+        prism::CurvesDesc curves;
+        curves.type = prism::CurvesDesc::Type::Linear;
+        curves.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+        curves.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+        curves.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+        const prism::CurvesId prototype = p.scene.addCurves(curves);
+        const prism::MaterialId red = p.scene.addMaterial(diffuse(Color3(0.8f, 0.1f, 0.1f)));
+        prism::InstanceDesc desc;
+        desc.prototype = prototype;
+        desc.materials = {red};
+        desc.transform = prism::Constant(first);
+        desc.primId = 1;
+        p.moved = p.scene.addInstance(desc);
+        desc.transform = prism::Constant(translate(2, 0, 0));
+        desc.primId = 2;
+        p.scene.addInstance(desc);
+        p.scene.addLight(light(10.0f));
+        p.scene.addEnvironment(environment(Color3(0.25f, 0.5f, 0.75f)));
+        prism::CameraDesc camera;
+        camera.cameraToWorld = prism::Constant(translate(0, 0, 8));
+        camera.focalLength = 20;
+        camera.nearClip = 0.1f;
+        camera.farClip = 100.0f;
+        p.camera = p.scene.addCamera(camera);
+        return p;
+    };
+    auto open = [&](Placed const& p, prism::DevicePreference device, unsigned seed = 0) {
+        prism::SessionOptions options = batchOptions(p.camera);
+        options.device = device;
+        options.settings.seed = seed;
+        return renderer.createSession(p.scene, options);
+    };
+    Placed edited = make(translate(-2, 0, 0));
+    edited.scene.commit();
+    prism::Session session = open(edited, preference);
+    session.render();
+    const prism::RenderResult unmoved = open(edited, prism::DevicePreference::Cpu).render();
+    const float spread = meanDifference(open(edited, prism::DevicePreference::Cpu, 1).render(), unmoved);
+    auto stats = [&] { return prism::detail::SessionAccess::device(session)->Acceleration(); };
+    int step = 0;
+    for (prism::Matrix4d const& to : {translate(-1.5, 0.5, 0), translate(-1, 0.2, 0), translate(-2.5, -0.4, 0)}) {
+        edited.scene.setTransform(edited.moved, prism::Constant(to));
+        const prism::CommitResult r = edited.scene.commit();
+        check(r.placementsAttached == 0 && r.placementsUpdated == 1 && r.meshesConverted == 0,
+              "move a curve instance " + std::to_string(++step) + " (" + describe(r) + ")");
+        Placed fresh = make(to);
+        fresh.scene.commit();
+        const prism::device::AccelerationStats before = stats();
+        const prism::RenderResult moved = session.render();
+        check(sameRender(moved, open(fresh, preference).render()), "the moved curve instance renders as a fresh scene");
+        if (!gpu) continue;
+        const prism::device::AccelerationStats after = stats();
+        check(after.instanceMoves - before.instanceMoves == 1 && after.scenePreparations == before.scenePreparations,
+              "the device moves the curve instance in place");
+        const prism::RenderResult cpu = open(fresh, prism::DevicePreference::Cpu).render();
+        const float difference = meanDifference(moved, cpu), move = meanDifference(unmoved, cpu);
+        note("  curve against the CPU " + std::to_string(difference) + ", two seeds " + std::to_string(spread) +
+             ", the move " + std::to_string(move));
+        check(difference < spread && spread < move, "the moved curve instance matches the CPU");
+    }
+}
+
+void cpuCurveMoves(prism::Renderer const& renderer)
+{
+    curveMoves(renderer, prism::DevicePreference::Cpu);
+}
+
+// One GPU session across commits: instance moves alone update its scene in
 // place, other edits and moves of emitters prepare it again; every render
 // equals a fresh scene's, bit for bit.
-void vulkanMoves(prism::Renderer const& renderer)
+void deviceMoves(prism::Renderer const& renderer, prism::DevicePreference preference, prism::DeviceKind kind,
+                 std::string const& name)
 {
     State state;
     Built b = build(renderer, state);
     b.scene.commit();
     prism::SessionOptions options = batchOptions(b.camera);
-    options.device = prism::DevicePreference::Vulkan;
+    options.device = preference;
     prism::Session session = renderer.createSession(b.scene, options);
-    if (session.device().kind != prism::DeviceKind::Vulkan) {
-        note("  no Vulkan device: skipped (" + session.deviceNote() + ")");
+    if (session.device().kind != kind) {
+        note("  no " + name + " device: skipped (" + session.deviceNote() + ")");
         return;
     }
     auto stats = [&] { return prism::detail::SessionAccess::device(session)->Acceleration(); };
@@ -492,7 +589,7 @@ void vulkanMoves(prism::Renderer const& renderer)
         Built fresh = build(renderer, s);
         fresh.scene.commit();
         prism::SessionOptions o = batchOptions(fresh.camera);
-        o.device = prism::DevicePreference::Vulkan;
+        o.device = preference;
         return renderer.createSession(fresh.scene, o).render();
     };
     check(sameRender(session.render(), freshRender(state)), "the first render equals a fresh scene's");
@@ -542,6 +639,17 @@ void vulkanMoves(prism::Renderer const& renderer)
                   " scene preparations");
         check(sameRender(result, freshRender(state)), step.name + ": the render differs from a fresh scene's");
     }
+    curveMoves(renderer, preference);
+}
+
+void vulkanMoves(prism::Renderer const& renderer)
+{
+    deviceMoves(renderer, prism::DevicePreference::Vulkan, prism::DeviceKind::Vulkan, "Vulkan");
+}
+
+void metalMoves(prism::Renderer const& renderer)
+{
+    deviceMoves(renderer, prism::DevicePreference::Metal, prism::DeviceKind::Metal, "Metal");
 }
 
 // A progressive render while another thread commits: every published image
@@ -729,7 +837,9 @@ int main(int argc, char** argv)
         run("dirty-kinds", dirtyKinds);
         run("pinned-spare", pinnedSpare);
         run("copied-revision", copiedRevision);
+        run("curve-moves", cpuCurveMoves);
         run("vulkan-moves", vulkanMoves, true);
+        run("metal-moves", metalMoves, true);
         run("consistent-revision", consistentRevision);
         run("stress", stress);
         run("no-deadlock", noDeadlock);

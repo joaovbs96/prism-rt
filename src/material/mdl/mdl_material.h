@@ -215,8 +215,17 @@ private:
     BRDFEvaluation evaluateWithState(const RayHit& ray_hit,const Float3& wi,
                                      ShadingStateData* prepared, float outsideIor = 1.0f,
                                      bool misDensity = true);
+    // The hair BSDF's base index (mdl::MaterialFunctions::hair_bsdf_function_index).
+    mi::Size hairIndex() const
+    {
+        return m_valid && m_target.program ? m_target.program->functions.hair_bsdf_function_index : ~mi::Size(0);
+    }
+    // A curve hit's state for the hair BSDF: the fibre axis as texture tangent
+    // u, the normal across the fibre.
+    static void HairFrame(const RayHit& hit, ShadingStateData& ss);
 public:
     bool supportsNee(const RayHit&) const override { return m_valid; }
+    bool hairBsdf() const override { return hairIndex() != ~mi::Size(0); }
 
     // A shadow ray's crossing: the cutout's own init and function when the
     // program has them (mdl::MaterialFunctions::cutout_init_function_index),

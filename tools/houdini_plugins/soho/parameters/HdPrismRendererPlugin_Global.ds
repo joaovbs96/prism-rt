@@ -321,6 +321,16 @@
     }
 
     parm {
+	name	"xn__prismgeometrydefaultCurveWidth_wpbi"
+	label	"Diameter of curves without widths"
+	type	float
+	default	{ "1" }
+	help	"Diameter of curves without widths"
+	parmtag	{ "spare_category" "Geometry" }
+	parmtag	{ "usdvaluetype" "float" }
+    }
+
+    parm {
 	name	"xn__prismgeometrysharedTangents_0kbi"
 	label	"Share tangents between mesh corners"
 	type	string

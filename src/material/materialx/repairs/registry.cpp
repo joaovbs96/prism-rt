@@ -79,6 +79,14 @@ constexpr Repair kRegistry[] = {
     {"splittb-axis",
      "splittb splits on v, as the specification and MaterialX's GLSL do (MaterialX's MDL library splits on u)",
      RepairStage::Library, false, [](RepairContext& c) { SplitTopBottomOnV(c.doc); }},
+    {"hair-slot",
+     "surfaces over chiang_hair_bsdf keep the BSDF's hair slot (MaterialX's MDL library drops it from the surface "
+     "material for MDL 1.9 and later)",
+     RepairStage::Library, false, [](RepairContext& c) { KeepHairSlot(c.doc); }},
+    {"hair-cuticle-angle",
+     "chiang_hair_bsdf reads its cuticle_angle in [0, 1] (0.5 for no tilt), remapped to radians, as the specification "
+     "and MaterialX's GLSL do (MaterialX's MDL library passes it to MDL as radians)",
+     RepairStage::Library, false, [](RepairContext& c) { RemapHairCuticleAngle(c.doc); }},
     {"uniform-colors",
      "colour-tagged constants on uniform inputs converted into the working space (MDL rejects their varying "
      "transform)",

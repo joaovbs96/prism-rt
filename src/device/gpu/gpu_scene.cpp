@@ -6,6 +6,7 @@
 #include "device/mnee_scene.h"
 
 #include "scene/batched_spheres.h"
+#include "scene/curve_geometry.h"
 #include "scene/environment_cache.h"
 #include "hydra/fallback_material.h"
 #include "material/program/program_producers.h"
@@ -26,6 +27,14 @@ namespace prism::device::gpu {
 namespace {
 
 float4 F4(Float3 const& v, float w = 0.0f) { return {v.x(), v.y(), v.z(), w}; }
+
+// The warning for a prototype the GPU devices do not trace (its instances are
+// skipped); one per scene.
+void WarnUnsupported(std::vector<std::string>& warnings)
+{
+    const std::string message = "unsupported geometry type skipped";
+    if (std::find(warnings.begin(), warnings.end(), message) == warnings.end()) warnings.push_back(message);
+}
 float4 F4(float v) { return {v, v, v, v}; }
 float4 F4(Float4 const& v) { return {v.x(), v.y(), v.z(), v.w()}; }
 
@@ -230,8 +239,10 @@ public:
                 count = 1;
             }
             record.info.w = count;
+        } else if (geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE) {
+            curvePrototype(static_cast<CurveGeometry const&>(*geometry), record);
         } else {
-            m_data.warnings.push_back("unsupported geometry type skipped");
+            WarnUnsupported(m_data.warnings);
             record.info.x = kProtoTriangles;
             record.info.w = 0;
         }
@@ -239,6 +250,50 @@ public:
         m_data.prototypes.push_back(record);
         m_prototypes.emplace(geometry, index);
         return index;
+    }
+
+    // A curve prototype's records (kProtoCurves): its pieces with Embree's
+    // neighbour flags, then its vertices, tangents and frames; its primvars
+    // per vertex, read through vertices (a, b, b) of each piece.
+    void curvePrototype(CurveGeometry const& curve, GpuPrototype& record)
+    {
+        auto const& c = curve.data;
+        const size_t pieces = c.pieces.size(), vertices = c.vertices.size() / 4;
+        record.info = {kProtoCurves, 0u, uint32_t(m_data.spheres.size()), uint32_t(pieces)};
+        record.attributes.w = uint32_t(vertices);
+        auto& out = m_data.spheres;
+        out.reserve(out.size() + pieces + 3 * vertices);
+        for (size_t i = 0; i < pieces; ++i) {
+            const uint32_t a = c.pieces[i];
+            uint32_t flags = 0;
+            if (i > 0 && c.pieces[i - 1] + 1 == a) flags |= kCurveLeft;
+            if (i + 1 < pieces && c.pieces[i + 1] == a + 1) flags |= kCurveRight;
+            const float length = i < c.pieceCurve.size() ? c.curveLengths[c.pieceCurve[i]] : 0.0f;
+            out.push_back({std::bit_cast<float>(a), std::bit_cast<float>(flags), length, 0.0f});
+        }
+        for (size_t v = 0; v < vertices; ++v)
+            out.push_back({c.vertices[4 * v], c.vertices[4 * v + 1], c.vertices[4 * v + 2], c.vertices[4 * v + 3]});
+        for (size_t v = 0; v < vertices; ++v)
+            out.push_back({c.tangents[3 * v], c.tangents[3 * v + 1], c.tangents[3 * v + 2], c.curveU[v]});
+        for (size_t v = 0; v < vertices; ++v)
+            out.push_back({c.frames[3 * v], c.frames[3 * v + 1], c.frames[3 * v + 2], 0.0f});
+        for (auto const& primvar : c.primvars)
+            if (primvar.name == "st" && primvar.components >= 2) record.attributes.y = uint32_t(primvar.offset);
+        if (c.primvarStride > 0 && c.primvarValues.size() == vertices * size_t(c.primvarStride)) {
+            record.info2.y = uint32_t(m_data.primvars.size());
+            record.info2.z = uint32_t(c.primvars.size());
+            record.info2.w = uint32_t(m_data.primvarValues.size());
+            m_data.primvarValues.insert(m_data.primvarValues.end(), c.primvarValues.begin(), c.primvarValues.end());
+            for (auto const& primvar : c.primvars) {
+                GpuPrimvar entry;
+                const uint32_t role = primvar.name == "displayColor" ? kPrimvarDisplayColor
+                    : primvar.name == "displayOpacity" ? kPrimvarDisplayOpacity : 0u;
+                entry.info = {0u, uint32_t(primvar.components) | role, uint32_t(primvar.offset),
+                              uint32_t(c.primvarStride)};
+                m_data.primvars.push_back(entry);
+                m_data.primvarNames.push_back(primvar.name);
+            }
+        }
     }
 
     // The prototypes of `geometries`, in order, taken from an earlier build
@@ -534,8 +589,9 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
             data.primvarNames.resize(previous->prototypePrimvars);
             builder.adoptPrototypes(geometries);
             for (Geometry* geometry : geometries)
-                if (geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE && geometry->type != RTC_GEOMETRY_TYPE_SPHERE_POINT)
-                    data.warnings.push_back("unsupported geometry type skipped");
+                if (geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE && geometry->type != RTC_GEOMETRY_TYPE_SPHERE_POINT &&
+                    geometry->type != RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE)
+                    WarnUnsupported(data.warnings);
         } else {
             for (Geometry* geometry : geometries) builder.prototype(geometry);
         }

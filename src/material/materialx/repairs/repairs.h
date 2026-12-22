@@ -182,6 +182,8 @@ void RemapColor4InVector4(const MaterialX::DocumentPtr& doc);
 void ThinWalledSubsurfaceColorOnce(const MaterialX::DocumentPtr& doc);
 void SampleHeightGradients(const MaterialX::DocumentPtr& doc);
 void SplitTopBottomOnV(const MaterialX::DocumentPtr& doc);
+void KeepHairSlot(const MaterialX::DocumentPtr& doc);
+void RemapHairCuticleAngle(const MaterialX::DocumentPtr& doc);
 void SplitCurveLayers(const MaterialX::DocumentPtr& doc);
 void CorrectRoughDielectricReflection(const MaterialX::DocumentPtr& doc);
 void LayerCoatsBySpecification(const MaterialX::DocumentPtr& doc);
