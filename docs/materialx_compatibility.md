@@ -130,6 +130,7 @@ PrismRT traces subsurface scattering and volumes as random walks. These limits a
 
 - The medium is homogeneous. Coefficients that vary with the position use their value at the entry point, with a warning.
 - A mix uses the two strongest volume lobes.
+- A path scatters at most 16,384 times in media. Very dense media that absorb nothing lose the light of longer paths.
 - The GPU devices do not support `texture_3d`.
 
 ### SSS-to-diffuse fallback

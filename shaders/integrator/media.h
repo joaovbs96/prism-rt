@@ -8,12 +8,46 @@
 #include "lights.h"
 #include "phase.h"
 
-inline float average(float3 v) { return (v.x + v.y + v.z) / 3.0f; }
-
 inline float component(float3 v, uint i) { return i == 0u ? v.x : (i == 1u ? v.y : v.z); }
 
-// Random walks end after this many scattering events.
-static const int kMaxVolumeEvents = 1024;
+// Random walks end after this many scattering events; past kLongWalkEvents
+// roulette thins them out, so that few get there (walkSurvival).
+static const int kMaxVolumeEvents = 16384;
+static const int kLongWalkEvents = 1024;
+
+// The channels' shares, relative to the largest, in the choice of the one that
+// samples a free flight: the path's weight, so that its sum never grows inside.
+inline float3 channelShares(float3 weight)
+{
+    const float3 w = float3(abs(weight.x), abs(weight.y), abs(weight.z));
+    const float peak = maxComponent(w);
+    return peak > 0.0f ? w / peak : (float3)1.0f;
+}
+
+// The channel at u of [0, 1), never one of share 0.
+inline uint pickChannel(float3 shares, float u)
+{
+    const float x = u * (shares.x + shares.y + shares.z);
+    if (x < shares.x) return 0u;
+    if (x < shares.x + shares.y || !(shares.z > 0.0f)) return shares.y > 0.0f ? 1u : 0u;
+    return 2u;
+}
+
+// The mean of v over that choice; 0 where only a vanishing share is left and
+// a quotient by it could overflow.
+inline float channelMean(float3 v, float3 shares)
+{
+    const float mean = dot(v, shares) / (shares.x + shares.y + shares.z);
+    return mean > 1e-30f ? mean : 0.0f;
+}
+
+// Russian roulette's survival probability at a walk's scattering event `events`:
+// no bound below 1, which would raise long walks' weights without limit.
+inline float walkSurvival(float3 weight, int events)
+{
+    const float survival = clamp(maxComponent(weight), 0.05f, 1.0f);
+    return events > kLongWalkEvents ? survival * (1.0f - 1.0f / float(events)) : survival;
+}
 
 // Next-event estimation of delta lights through an index-matched boundary
 // (PathTracer::matchedBoundaryLights) connects every such light up to this
@@ -76,8 +110,8 @@ inline bool mediumScatters(MediumCoefficients m)
 //                      sharp (a rough one leaves next-event estimation at
 //                      the exit enough)
 //   kProbeScale        a probe is drawn with probability reach x this (at
-//                      most 1), reach the mean transmittance to the boundary
-//                      along the cone's axis: deep events seldom reach it
+//                      most 1), reach the walk's probability of reaching the
+//                      boundary along the cone's axis: deep events seldom do
 //   kGuideMinAngle     the cone's half angle is at least this (radians), and
 //   kGuideAngleScale   the refracted half angle of the light's bounding
 //                      sphere times this (the exit point and the boundary's
@@ -97,7 +131,7 @@ static const uint kProbeDimensions = 1024u;
 struct MediumGuide {
     float3 axis;
     float oneMinusCos; // of the half angle
-    float reach;       // the mean transmittance to the boundary along axis
+    float reach;       // the walk's probability of reaching the boundary along axis
     bool valid;
 };
 #endif
