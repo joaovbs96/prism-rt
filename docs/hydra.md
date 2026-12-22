@@ -44,7 +44,7 @@ To apply a `RenderSettings` prim, right-click it in the prim browser and choose 
 
 usdview's default dome light, which the PrismRT usdview launchers turn on, lights every scene, as it does with every renderer: it adds to the stage's own lights and dome lights, and emissive geometry does not turn it off ([Default dome](site/usd_support.md#default-dome)). **Lights > Enable Default Dome Light** turns it off. `prism_hydra_render` acts as a host that supplies this dome, and applies it to every scene, lit or not; `--default-dome false` turns it off.
 
-**Prism > Environment...** lights the scene with an HDR image of your choice. It writes a dome light to the session layer only, never to your files.
+**Prism > Environment...** lights the scene with an HDR image of your choice. It writes a dome light to the session layer only, never to your files. The default dome is off while that light is on; **Off** in the dialog brings your setting back, and usdview never saves the temporary state.
 
 ### Colour
 

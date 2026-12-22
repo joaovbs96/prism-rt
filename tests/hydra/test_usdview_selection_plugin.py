@@ -785,6 +785,50 @@ class UsdviewEnvironmentTest(unittest.TestCase):
         environment.set_environment(stage, self.hdr, replace_stage_domes=False)
         self.assertTrue(stage.GetPrimAtPath("/World/StageDome").IsActive())
 
+    def test_default_dome_is_off_while_the_environment_is_on(self):
+        stage = self._stage("Y")
+        environment = prismUsdview.environment
+        for dome in (True, False):
+            hold = environment.DefaultDomeHold()
+            settings = type("ViewSettings", (), {"domeLightEnabled": dome})()
+            environment.set_environment(stage, self.hdr)
+            hold.update(settings, stage)
+            self.assertFalse(settings.domeLightEnabled)
+            environment.remove_environment(stage)
+            hold.update(settings, stage)
+            self.assertEqual(settings.domeLightEnabled, dome)
+        # Turned on by hand under an environment: it stays on.
+        environment.set_environment(stage, self.hdr)
+        hold.update(settings, stage)
+        settings.domeLightEnabled = True
+        hold.update(settings, stage)
+        self.assertTrue(settings.domeLightEnabled)
+        environment.remove_environment(stage)
+        hold.update(settings, stage)
+        self.assertTrue(settings.domeLightEnabled)
+
+    def test_held_default_dome_is_not_saved(self):
+        from pxr.Usdviewq.settings import Settings, StateSource
+
+        class ViewSettings(StateSource):
+            def __init__(self, parent):
+                super().__init__(parent, "view")
+                self.domeLightEnabled = self.stateProperty("domeLightEnabled", default=False)
+
+            def onSaveState(self, state):
+                state["domeLightEnabled"] = self.domeLightEnabled
+
+        path = os.path.join(self.dir.name, "state.json")
+        preferences = Settings("1", path)
+        settings = ViewSettings(preferences)
+        settings.domeLightEnabled = True
+        stage = self._stage("Y")
+        prismUsdview.environment.set_environment(stage, self.hdr)
+        prismUsdview.environment.DefaultDomeHold().update(settings, stage)
+        self.assertFalse(settings.domeLightEnabled)
+        preferences.save()
+        self.assertTrue(ViewSettings(Settings("1", path)).domeLightEnabled)
+
     def test_choices_list_usd_default_and_environment_dir_files(self):
         environment = prismUsdview.environment
         env_dir = os.path.join(self.dir.name, "hdris")
