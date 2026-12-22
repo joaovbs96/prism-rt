@@ -204,6 +204,11 @@ add_executable(prism_gpu_scene_material_tables_test tests/unit/devices/gpu_scene
 target_link_libraries(prism_gpu_scene_material_tables_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_scene_material_tables_test COMMAND prism_gpu_scene_material_tables_test)
 set_tests_properties(prism_gpu_scene_material_tables_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+add_executable(prism_shader_pack_test tests/unit/devices/shader_pack_test.cpp)
+target_link_libraries(prism_shader_pack_test PRIVATE PrismRT::core)
+add_test(NAME prism_shader_pack_test COMMAND prism_shader_pack_test
+    "${CMAKE_BINARY_DIR}/shader_pack_test")
+set_tests_properties(prism_shader_pack_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 add_executable(prism_raygen_prewarm_test tests/unit/devices/raygen_prewarm.cpp)
 target_link_libraries(prism_raygen_prewarm_test PRIVATE PrismRT::core)
 add_test(NAME prism_raygen_prewarm_test COMMAND prism_raygen_prewarm_test

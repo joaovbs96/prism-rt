@@ -14,6 +14,7 @@
 #include <string_view>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <thread>
 #include <vector>
 
@@ -415,6 +416,14 @@ std::string HlslCompilerSignature(HlslTarget target, HlslStage const& stage)
     signature += std::format(" memory {}", DxcMemoryLimit());
 #endif
     return signature;
+}
+
+std::string HlslPackKey(std::string const& source, HlslTarget target, HlslStage const& stage)
+{
+    std::string text = StageOptions(stage) + " -HV 2021 " + TargetOptions(target) + "\n" + DfTableDefines();
+    text.reserve(text.size() + source.size());
+    std::copy_if(source.begin(), source.end(), std::back_inserter(text), [](char c) { return c != '\r'; });
+    return SourceDigest(text);
 }
 
 bool HlslTooLarge(std::string const& error) { return error.find(kTooLarge) != std::string::npos; }
