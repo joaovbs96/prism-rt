@@ -322,6 +322,8 @@ struct Scene::Impl {
     double warnedVolumeMetersPerUnit = 1.0;
     // The (volume, material) pairs reported as no volume material.
     std::set<std::pair<uint64_t, uint64_t>> volumeWarnedMaterials;
+    // Instances of volumes warned about their motion.
+    std::set<uint64_t> volumeWarnedMotion;
     // The scale of media: 1 in scene media units (every value in scene
     // units), else the scene's metres per unit.
     double metersPerUnit() const

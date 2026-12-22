@@ -214,12 +214,13 @@ MaterialId BoundVolumeMaterial(Scene& scene, UsdPrim const& prim, LoadOptions co
 // The UsdVolVolume prims (visible, rendered purposes) as volumes of the
 // scene: each one's field prims at the load time, its volume material and transform.
 // Volumes in instances are not rendered (as in the Hydra delegate).
-size_t AddVolumes(Scene& scene, UsdStageRefPtr const& stage, LoadOptions const& options,
+size_t AddVolumes(Scene& scene, UsdStageRefPtr const& stage, LoadOptions const& options, Shutter const& shutter,
                   std::string const& libraries)
 {
     std::map<SdfPath, MaterialId> added;
     const UsdTimeCode time = options.time;
     UsdGeomXformCache transforms(time);
+    std::optional<std::vector<UsdGeomXformCache>> motionTransforms;
     size_t count = 0;
     for (const UsdPrim& prim : UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies())) {
         if (!prim.IsA<UsdVolVolume>()) continue;
@@ -262,10 +263,19 @@ size_t AddVolumes(Scene& scene, UsdStageRefPtr const& stage, LoadOptions const& 
         if (auto desc = volumes::MakeVolumeDesc(path, fields, stage->GetPathResolverContext(), materialFields)) {
             InstanceDesc instance;
             instance.prototype = scene.addVolume(*desc);
-            instance.transform = Constant(ToMatrix4d(transforms.GetLocalToWorldTransform(prim)));
+            const GfMatrix4d world = transforms.GetLocalToWorldTransform(prim);
+            instance.transform = Constant(ToMatrix4d(world));
             if (material) instance.materials = {material};
             scene.addInstance(instance);
             ++count;
+            if (!motionTransforms) {
+                motionTransforms.emplace();
+                for (double offset : MotionSampleTimes(stage, time, shutter))
+                    motionTransforms->emplace_back(UsdTimeCode(time.GetValue() + offset));
+            }
+            if (std::any_of(motionTransforms->begin(), motionTransforms->end(),
+                            [&](UsdGeomXformCache& at) { return at.GetLocalToWorldTransform(prim) != world; }))
+                volumes::WarnMoving(path);
         }
     }
     return count;
@@ -479,7 +489,7 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     if (reader->materialsDeferred())
         detail::SceneAccess::setCommitBarrier(scene, [reader](Scene& committing) { reader->finishMaterials(committing); });
 
-    result.volumes = AddVolumes(scene, stage, options, libraries);
+    result.volumes = AddVolumes(scene, stage, options, shutter, libraries);
     for (auto const& light : lights) scene.addLight(light);
     for (auto const& dome : domes) scene.addEnvironment(dome);
     result.lights = lights.size();

@@ -184,7 +184,7 @@ Where the camera sees nothing behind a volume (no dome, or a hidden one), alpha 
 
 These give a warning and the default volume: materials with only another render context's volume output (such as Karma's), nodes that are not in the MaterialX libraries, an extinction that reads more than one field, a vector field, the position or a texture, and an anisotropy that varies. An emission like that is left out and the rest of the material renders. A field the volume does not have reads as its `geompropvalue` `default`, with a warning.
 
-Fields the material does not read, instanced volumes, `fieldIndex` above 0 and time-sampled animation within the shutter are not read; each is a warning, as is a file that does not exist.
+Fields the material does not read, instanced volumes, `fieldIndex` above 0 and motion while the shutter is open are ignored; each is a warning, as is a file that does not exist.
 
 A volume has no surface: the depth, normal, position and id AOVs hold what is behind it, and a click in a viewport selects that.
 

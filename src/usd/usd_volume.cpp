@@ -24,6 +24,12 @@ std::string ResolveFile(pxr::SdfAssetPath const& asset, pxr::ArResolverContext c
 
 } // namespace
 
+void WarnMoving(std::string const& volumePath)
+{
+    prism::logging::Current().warnOnce("volume", volumePath + "|motion", "volume " + volumePath +
+                                       " moves while the shutter is open; it renders without motion blur");
+}
+
 std::optional<VolumeDesc> MakeVolumeDesc(std::string const& volumePath, std::vector<VolumeFieldSource> const& fields,
                                          pxr::ArResolverContext const& context,
                                          std::vector<std::string> const& materialFields)

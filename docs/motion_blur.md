@@ -126,4 +126,5 @@ Pass a list of time samples where a transform, mesh points or sphere centres are
 - On Vulkan and Metal, all pixels of a pass share one time. With few samples, a fast object shows as separate copies. They merge as samples accumulate.
 - Depth, normal, position, id and material AOVs are not blurred. They show one instant.
 - The denoiser does not know about motion.
+- [Volumes](site/usd_support.md#volumes) are not blurred. One that moves while the shutter is open renders at the frame time, with a warning.
 - [UV layouts](sdk.md#uv-layouts-for-baking) do not support an open shutter.

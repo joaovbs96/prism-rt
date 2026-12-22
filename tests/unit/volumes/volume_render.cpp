@@ -14,7 +14,8 @@
 //   - the volume depth: 0 only attenuates, 1 scatters once, more converge to
 //     the furnace's 1;
 //   - two instances of a volume share its grid; moving, hiding and removing
-//     them are volume edits, which share the acceleration structure;
+//     them are volume edits, which share the acceleration structure; one that
+//     moves over the shutter is a warning;
 //   - an unreadable field is an Error diagnostic and the volume is left out;
 //   - MaterialX volume materials: a chromatic density multiplier and a squared
 //     density against Beer-Lambert, the white furnace of albedo 1 under both,
@@ -433,6 +434,16 @@ void Instances(prism::Renderer const& renderer)
     scene.remove(front);
     edit("removed");
     expect(0, "removed");
+    auto warned = [&] {
+        for (auto const& d : scene.diagnostics())
+            if (d.message.find("without motion blur") != std::string::npos) return true;
+        return false;
+    };
+    Check(!warned(), "a volume that stands still is no warning");
+    scene.setTransform(first, {{0.0, Translated(0.0, 0.0, -3.0)}, {0.5, Translated(0.0, 0.0, -4.0)}});
+    edit("moving");
+    Check(warned(), "a volume that moves is a warning");
+    expect(1, "moving");
 }
 
 void Unreadable(prism::Renderer const& renderer)

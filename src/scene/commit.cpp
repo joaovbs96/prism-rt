@@ -318,8 +318,13 @@ std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
     volumes.forEach([](uint64_t, VolumeEntry& entry) {
         for (VolumeEntry::Applied& applied : entry.applied) applied.used = false;
     });
-    instances.forEach([&](uint64_t, InstanceDesc& instance) {
+    instances.forEach([&](uint64_t instanceHandle, InstanceDesc& instance) {
         if (instance.prototype.kind() != PrototypeId::Kind::Volume || !instance.visible) return;
+        if (std::any_of(instance.transform.begin(), instance.transform.end(), [&](auto const& sample) {
+                return !(sample.value == instance.transform.front().value);
+            }) && volumeWarnedMotion.insert(instanceHandle).second)
+            diagnose(DiagnosticLevel::Warning, "volume", "a volume moves; it renders without motion blur, at its "
+                     "transform nearest the frame time");
         const uint64_t handle = instance.prototype.value();
         VolumeEntry& entry = volumes.get(handle, "volume (of an instance)");
         VolumeDesc const& desc = entry.desc;
