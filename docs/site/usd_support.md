@@ -60,8 +60,17 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | Colour space of `inputs:color` and textures | Yes | `colorSpace` metadata or `UsdColorSpaceAPI` |
 | Visible to the camera | Yes | `bool cameraVisibility` on the light; default false. Domes use [their own setting](../hydra_settings.md#paths-prismpaths) |
 | Light and shadow linking | Yes | Up to 32 light and 32 shadow collections |
+| Lights in instances | Yes | Once per visible instance; a dome once. See [Lights in instances](#lights-in-instances) |
 | Emissive geometry | Yes | Lights the scene and is sampled as a light |
 | Portal lights, `MeshLightAPI`, light filters | No | |
+
+### Lights in instances
+
+A light in a `PointInstancer` prototype or in a native instance lights the scene once per visible instance, from where the instance places it, and moves with it.
+
+- A dome light in a prototype lights the scene once, turned as where it is authored or else as in its first visible instance. With several instances, PrismRT logs a warning.
+- All instances of a light share its link collections. A collection of a light in a prototype that names a prim of that prototype names it in every instance: when a lamp's light excludes the lamp's shade, it lights none of the lamps' shades.
+- Every ray tests every light, so render time grows with their number; above 1,000 lights PrismRT logs a warning. Emissive geometry does not have this cost.
 
 ### Default dome
 
