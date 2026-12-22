@@ -542,7 +542,10 @@ bool GpuRenderDevice::DispatchParts(GpuFrame frame, uint32_t const* list, size_t
         size = sizes.Next(pixels - first, paths);
         const bool last = first + size == pixels;
         split = split || !last;
-        if (split) std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), list + first, size * 4);
+        // An image's part is the start of the list buffer, a preview's the
+        // threads from work.y on.
+        if (split && list) std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), list + first, size * 4);
+        if (!list) frame.work.y = uint32_t(first);
         if (replicas > 1) frame.work.y = uint32_t(size);
         frame.work.x = uint32_t(size * size_t(replicas));
         if (!last) KeepFeedback();
@@ -556,7 +559,7 @@ bool GpuRenderDevice::DispatchParts(GpuFrame frame, uint32_t const* list, size_t
         if (replicas > 1) addReplicas(first, size);
     }
     // The caustic pass and the next dispatch read the whole list.
-    if (split) std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), list, pixels * 4);
+    if (split && list) std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), list, pixels * 4);
     sizes.EndSample();
     return true;
 }
@@ -953,13 +956,14 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     }
     BeginWork(kModePreview, 0);
     double gpuSeconds = 0.0;
-    if (!Dispatch(frame, count, &gpuSeconds, &error)) {
+    PartSizes parts(PartSeconds());
+    if (!DispatchParts(frame, nullptr, count, 1, parts, &gpuSeconds, &error)) {
         std::cerr << LogPrefix() << error << '\n';
         return false;
     }
     if (GpuVerbose())
-        std::cerr << std::format("PrismRT GPU preview: {}x{}, GPU {:.2f} ms\n", request.previewWidth,
-                                 request.previewHeight, gpuSeconds * 1e3);
+        std::cerr << std::format("PrismRT GPU preview: {}x{}, GPU {:.2f} ms, {} dispatches\n", request.previewWidth,
+                                 request.previewHeight, gpuSeconds * 1e3, parts.Dispatches());
     if (request.colorPixels) request.colorPixels->fetch_add(count, std::memory_order_relaxed);
     if (request.tracePrimary && !DownloadRenderBuffer(kSlotAccumulation, {{0, size_t(count) * 48}}, &error)) {
         std::cerr << LogPrefix() << "cannot read the primary hits back: " << error << '\n';

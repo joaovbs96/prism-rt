@@ -529,6 +529,7 @@ struct VulkanDevice::Impl {
         bool hold = false, frozen = false, restartPending = false, upgraded = false, settleChanged = false;
         int holdSample = 0; // the pass a hold applies to (its sample index)
         bool fullFeedback = false, keepFeedback = false, afterPreview = false, resetFeedback = false;
+        bool continues = false; // the next dispatch continues the last one, which kept its feedback
         uint32_t restarts = 0;
         int sample = 0; // of the current pass
         uint64_t roundsSinceFiner = 0;

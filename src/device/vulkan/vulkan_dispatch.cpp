@@ -330,7 +330,7 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         // The descriptors change only with no queued chunk using them.
         if (swaps && chunk && !drainChunks(error)) return false;
     }
-    if (s.active) applyStreaming(false);
+    if (s.active && !s.continues) applyStreaming(false);
     // Feedback is recorded while residency can still change in this
     // accumulation (PRISM_GPU_STREAMING_FEEDBACK=1: always, for measuring
     // its cost; 0: only while settling).
@@ -348,7 +348,7 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
     if (feedback) {
         std::lock_guard lock(s.mutex);
         frame.settings.z |= kFrameTextureFeedback;
-        frame.streaming = {s.feedbackImages, StreamingLodMargin(), uint32_t(s.phase++),
+        frame.streaming = {s.feedbackImages, StreamingLodMargin(), uint32_t(s.continues ? s.phase - 1 : s.phase++),
                            s.fullFeedback ? 1u : StreamingFeedbackStride()};
         for (int k = 0; k < Streaming::kReadbacks && readback < 0 && !keep; ++k)
             if (s.readbackState[k] == 0) {
@@ -357,6 +357,7 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
                 s.readbackAccumulation[k] = s.accumulation;
             }
     }
+    s.continues = keep;
     const VkPipelineStageFlags shaderStages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
         (rayTracing.pipeline ? VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR : 0);
     if (persistent) renderBuffer(kSlotOutput, 16);

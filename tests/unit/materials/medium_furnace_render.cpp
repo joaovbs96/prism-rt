@@ -3,7 +3,8 @@
 // the channels' densities; a coloured medium shows in each channel what the
 // grey medium of that channel's coefficients shows; and no pixel holds the
 // light of many in one rare walk. Index-matched and refracting boundaries,
-// media compiled from MDL.
+// media compiled from MDL. On the GPU devices a preview traced in parts holds
+// the values of one dispatch.
 //   prism_medium_furnace_render_test <cpu|vulkan|metal>
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -17,13 +18,17 @@
 #include "material/mdl/material_compiler.h"
 #include "material/mdl/mdl_material.h"
 #include "scene/scene_internal.h"
+#include "../../hydra/cerr_capture.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -65,13 +70,9 @@ std::shared_ptr<MDLMaterial> Medium(mdl::Context& context, std::string const& md
     return material;
 }
 
-// The image's mean, its standard error (from two seeds) and its largest value, per channel.
-struct Light {
-    double mean[3] = {}, error[3] = {}, largest = 0.0;
-};
-
-Light Render(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const& material,
-             prism::DevicePreference device, int samples)
+// A sphere of `material` under the dome, and the options that render it on `device`.
+prism::Scene Furnace(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const& material,
+                     prism::DevicePreference device, prism::SessionOptions& options)
 {
     prism::Scene scene = renderer.createScene();
     const std::vector<float> centers = {0, 0, 0}, radii = {1};
@@ -93,22 +94,40 @@ Light Render(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const
     camera.cameraToWorld = prism::Constant(cameraToWorld);
     camera.focalLength = 100;
     camera.horizontalAperture = camera.verticalAperture = 20;
-    prism::SessionOptions options;
     options.device = device;
-    options.width = options.height = 64;
     options.camera = scene.addCamera(camera);
-    options.aovs = {prism::Aov::Color};
-    options.settings.samples = samples;
     options.settings.adaptiveThreshold = 0.0f;
     scene.commit();
+    return scene;
+}
+
+prism::Session OpenSession(prism::Renderer const& renderer, prism::Scene const& scene, prism::SessionOptions const& options)
+{
+    prism::Session session = renderer.createSession(scene, options);
+    const prism::DeviceKind expected = options.device == prism::DevicePreference::Cpu   ? prism::DeviceKind::Cpu
+                                     : options.device == prism::DevicePreference::Metal ? prism::DeviceKind::Metal
+                                                                                        : prism::DeviceKind::Vulkan;
+    if (session.device().kind != expected) throw std::runtime_error("no such device: " + session.deviceNote());
+    return session;
+}
+
+// The image's mean, its standard error (from two seeds) and its largest value, per channel.
+struct Light {
+    double mean[3] = {}, error[3] = {}, largest = 0.0;
+};
+
+Light Render(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const& material,
+             prism::DevicePreference device, int samples)
+{
+    prism::SessionOptions options;
+    const prism::Scene scene = Furnace(renderer, material, device, options);
+    options.width = options.height = 64;
+    options.aovs = {prism::Aov::Color};
+    options.settings.samples = samples;
     std::vector<float> images[2];
     for (int seed = 0; seed < 2; ++seed) {
         options.settings.seed = seed + 1;
-        prism::Session session = renderer.createSession(scene, options);
-        const prism::DeviceKind expected = device == prism::DevicePreference::Cpu   ? prism::DeviceKind::Cpu
-                                         : device == prism::DevicePreference::Metal ? prism::DeviceKind::Metal
-                                                                                    : prism::DeviceKind::Vulkan;
-        if (session.device().kind != expected) throw std::runtime_error("no such device: " + session.deviceNote());
+        prism::Session session = OpenSession(renderer, scene, options);
         const prism::RenderResult result = session.render();
         prism::Image const& image = result.aov(prism::Aov::Color);
         images[seed].assign(image.floats(), image.floats() + size_t(image.width()) * image.height() * image.channels());
@@ -128,6 +147,51 @@ Light Render(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const
     return light;
 }
 
+// A session's preview at full size, its colour, normals and albedo, with the
+// GPU time that dispatches aim at (PRISM_GPU_BATCH_TARGET_MS); `dispatches`
+// is their number.
+std::vector<float> Preview(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const& material,
+                           prism::DevicePreference device, const char* targetMs, int& dispatches)
+{
+#ifdef _WIN32
+    _putenv_s("PRISM_GPU_BATCH_TARGET_MS", targetMs);
+#else
+    setenv("PRISM_GPU_BATCH_TARGET_MS", targetMs, 1);
+#endif
+    prism::SessionOptions options;
+    const prism::Scene scene = Furnace(renderer, material, device, options);
+    options.width = options.height = 128;
+    options.aovs = {prism::Aov::Color, prism::Aov::Normal, prism::Aov::Albedo};
+    options.progressive.adaptivePreview = false;
+    options.progressive.gpuPreparationPreview = false;
+    options.progressive.refinementDelayMs = 2000; // the preview stays that long
+    prism::Session session = OpenSession(renderer, scene, options);
+    session.prepare();
+    prism_test::ScopedCerrCapture capture;
+    session.start();
+    std::vector<prism::Image> images(options.aovs.size());
+    const auto published = [&] {
+        for (size_t i = 0; i < images.size(); ++i)
+            if ((images[i] = session.aov(options.aovs[i])).empty()) return false;
+        return true;
+    };
+    using Clock = std::chrono::steady_clock;
+    const auto end = Clock::now() + std::chrono::seconds(120);
+    while (!published() && Clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    Check(session.status().samples == 0, "the preview was replaced before it was read");
+    session.cancel();
+    session.wait();
+    std::vector<float> values;
+    for (prism::Image const& image : images)
+        if (!image.empty())
+            values.insert(values.end(), image.floats(),
+                          image.floats() + size_t(image.width()) * image.height() * image.channels());
+    const std::string log = capture.End();
+    const size_t line = log.find("GPU preview:"), count = log.find(" ms, ", line);
+    dispatches = line != std::string::npos && count != std::string::npos ? std::atoi(log.c_str() + count + 5) : 0;
+    return values;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -142,6 +206,7 @@ int main(int argc, char** argv)
     try {
         prism::RendererOptions options = prism::RendererOptions::FromEnvironment();
         options.color = {};
+        options.debugCategories.push_back("gpu"); // the dispatches of a preview (Preview)
         const prism::Renderer renderer(options);
         mdl::Context& context = prism::materials::SharedMdlContext();
         if (!context.is_valid()) throw std::runtime_error("no MDL");
@@ -182,6 +247,17 @@ int main(int argc, char** argv)
                       channel + ": wrong mean");
             }
             Check(light.largest < 8.0, std::string(c.name) + ": a pixel holds a rare bright walk");
+        }
+        if (device != prism::DevicePreference::Cpu) {
+            const auto medium = Medium(context, mdlPath, true, {9.906f, 26.45f, 40}, {0.094f, 2.55f, 10});
+            int parts = 0, one = 0;
+            const std::vector<float> inParts = Preview(renderer, medium, device, "0.001", parts);
+            const std::vector<float> whole = Preview(renderer, medium, device, "10000", one);
+            std::printf("preview: %zu values, %d dispatches and %d\n", whole.size(), parts, one);
+            Check(parts >= 8 && one == 1, "the preview is not traced in parts");
+            Check(whole.size() == size_t(128) * 128 * 10 && inParts.size() == whole.size() &&
+                      std::memcmp(inParts.data(), whole.data(), whole.size() * sizeof(float)) == 0,
+                  "a preview traced in parts differs");
         }
     } catch (std::exception const& e) {
         std::fprintf(stderr, "FAILED: %s\n", e.what());

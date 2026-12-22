@@ -48,8 +48,8 @@ protected:
     virtual bool SettleResidency() { return false; }
     // Feedback from every pixel (settling) or the usual subset.
     virtual void FullFeedback(bool full) { (void)full; }
-    // The next dispatch's feedback stays on the device, to be processed with
-    // that of the dispatch after it.
+    // The dispatch after the next one continues it: it keeps its texture
+    // levels, and the feedback of both is processed together.
     virtual void KeepFeedback() {}
     // The accumulation's next pass keeps residency unchanged from there on,
     // if it has sample index `sample` (its first sample, or the sample a CPU
@@ -216,10 +216,11 @@ private:
     // The time one part of a dispatch should take; 0 (one part) without
     // scattering media.
     double PartSeconds() const;
-    // Runs `frame` over the `pixels` pixels of `list` (in kSlotPixels),
-    // `replicas` threads each, in parts (dispatch_parts.h); the image is that
-    // of one dispatch. `addReplicas` takes the first entry and the size of
-    // each part of a replicated one.
+    // Runs `frame` over `pixels` pixels, `replicas` threads each, in parts
+    // (dispatch_parts.h); the image is that of one dispatch. The pixels are
+    // those of `list` (in kSlotPixels), or with none a preview's.
+    // `addReplicas` takes the first entry and the size of each part of a
+    // replicated one.
     bool DispatchParts(GpuFrame frame, uint32_t const* list, size_t pixels, int replicas, PartSizes& sizes,
                        double* gpuSeconds, std::string* error,
                        std::function<void(size_t first, size_t size)> const& addReplicas = {});

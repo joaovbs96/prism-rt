@@ -150,6 +150,9 @@ void renderThread(uint thread)
     bool replicated = false;
     uint sampleIndex = 0u;
     if (preview) {
+#if PRISM_FEATURE_MEDIUM_SCATTERING
+        thread += frame.work.y; // the first thread of the preview's part
+#endif
         const uint previewWidth = frame.size.z;
         const uint previewHeight = frame.size.w;
         const uint px = thread % previewWidth;
