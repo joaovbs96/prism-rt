@@ -4205,6 +4205,24 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     set_tests_properties(prism_volume_usd_differs PROPERTIES WILL_FAIL TRUE
         FIXTURES_REQUIRED "prism_parity_volume_usd;prism_parity_volume_missing_file")
 
+    # Volume edits through the delegate against a new delegate of the edited stage.
+    add_executable(prism_hydra_volume_edit tests/hydra/volume_edit_test.cpp)
+    target_include_directories(prism_hydra_volume_edit PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_volume_edit PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    set_target_properties(prism_hydra_volume_edit PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    set(_devices cpu)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _devices vulkan)
+    endif()
+    foreach(_device IN LISTS _devices)
+        add_test(NAME prism_hydra_volume_edit_${_device} COMMAND prism_hydra_volume_edit ${_device}
+            "${_prism_volume_fixture}/volume_cloud.usda" "${_prism_volume_fixture}/volume_oracle_box.vdb")
+        set_tests_properties(prism_hydra_volume_edit_${_device} PROPERTIES TIMEOUT 900
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_device};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/volume_edit/cache_${_device}"
+            FIXTURES_REQUIRED prism_volume_fixture)
+    endforeach()
+
     # Warnings of both front ends: a missing file, an ignored field.
     foreach(_case "missing_file:volume_missing_file.usda:does not resolve"
                   "ignored_field:volume_cloud.usda:field 'temperature' is ignored")

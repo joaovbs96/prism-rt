@@ -1,6 +1,6 @@
 // Writes the OpenVDB file of the volume scene fixtures: "density" (a smooth
-// blob with a denser core, voxel size 0.1) and "temperature" (a field the
-// renderer ignores); with --box, "density" alone: 128 voxels per axis of
+// blob with a denser core, voxel size 0.1), "density_thin" (0.3 times it) and
+// "temperature" (a field the renderer ignores); with --box, "density" alone: 128 voxels per axis of
 // density 1.5, 1/64 apart and centred on the origin, so that the trilinear
 // ramps at its faces centre on the box [-1, 1]^3; with --box-inside, 255
 // voxels per axis, 1/128 apart, whose ramps end on that box, so that no
@@ -50,7 +50,11 @@ int main(int argc, char** argv)
     auto temperature = openvdb::FloatGrid::create(0.0f);
     temperature->setName("temperature");
     temperature->setTransform(transform);
+    auto thin = openvdb::FloatGrid::create(0.0f);
+    thin->setName("density_thin");
+    thin->setTransform(transform);
     auto densityAccessor = density->getAccessor();
+    auto thinAccessor = thin->getAccessor();
     auto temperatureAccessor = temperature->getAccessor();
     for (int k = -12; k <= 12; ++k)
         for (int j = -12; j <= 12; ++j)
@@ -58,12 +62,14 @@ int main(int argc, char** argv)
                 const float r = 0.1f * std::sqrt(float(i * i + j * j + k * k));
                 if (r >= 1.1f) continue;
                 const float falloff = std::exp(-3.0f * r * r);
-                densityAccessor.setValue(openvdb::Coord(i, j, k), 3.0f * falloff + (i > 0 ? 0.5f : 0.0f) * falloff);
+                const float value = 3.0f * falloff + (i > 0 ? 0.5f : 0.0f) * falloff;
+                densityAccessor.setValue(openvdb::Coord(i, j, k), value);
+                thinAccessor.setValue(openvdb::Coord(i, j, k), 0.3f * value);
                 temperatureAccessor.setValue(openvdb::Coord(i, j, k), 300.0f * falloff);
             }
     try {
         openvdb::io::File file(argv[1]);
-        file.write(openvdb::GridCPtrVec{temperature, density});
+        file.write(openvdb::GridCPtrVec{temperature, density, thin});
         file.close();
     } catch (openvdb::Exception const& e) {
         std::cerr << e.what() << "\n";
