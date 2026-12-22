@@ -1898,12 +1898,18 @@ if(PRISM_ENABLE_OPENVDB)
         COMMAND prism_volume_grid_load_test "${CMAKE_BINARY_DIR}/volume_grid_load")
     set_tests_properties(prism_volume_grid_load_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 
-    # Volumes rendered by the CPU device: an absorbing slab, a white furnace, NEE against phase sampling.
+    # Volumes rendered by the CPU device and by Metal: an absorbing slab, a white furnace, NEE against
+    # phase sampling.
     add_executable(prism_volume_render_test tests/unit/volumes/volume_render.cpp)
     target_link_libraries(prism_volume_render_test PRIVATE PrismRT::core prism)
     add_test(NAME prism_volume_render_test COMMAND prism_volume_render_test)
     set_tests_properties(prism_volume_render_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
         SKIP_RETURN_CODE 77 TIMEOUT 900)
+    if(PRISM_ENABLE_METAL)
+        add_test(NAME prism_volume_render_metal_test COMMAND prism_volume_render_test --device metal)
+        set_tests_properties(prism_volume_render_metal_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900)
+    endif()
     add_executable(prism_volume_oracle_test tests/unit/volumes/volume_oracle.cpp)
     target_link_libraries(prism_volume_oracle_test PRIVATE PrismRT::core prism)
 
@@ -1912,6 +1918,9 @@ if(PRISM_ENABLE_OPENVDB)
     set(_prism_volume_oracle_devices cpu)
     if(PRISM_ENABLE_VULKAN)
         list(APPEND _prism_volume_oracle_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_volume_oracle_devices metal)
     endif()
     foreach(_device IN LISTS _prism_volume_oracle_devices)
         add_test(NAME prism_volume_oracle_${_device}_test COMMAND prism_volume_oracle_test --device ${_device})

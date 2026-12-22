@@ -1,4 +1,4 @@
-// Volumes rendered through the public scene on the CPU device (dense grids
+// Volumes rendered through the public scene on a chosen device (dense grids
 // made here, so no files):
 //   - an absorbing slab of chromatic extinction in front of a constant
 //     environment: every pixel is exp(-sigma_t L);
@@ -15,7 +15,7 @@
 //   - two instances of a volume share its grid; moving, hiding and removing
 //     them are volume edits, which share the acceleration structure;
 //   - an unreadable field is an Error diagnostic and the volume is left out.
-//   prism_volume_render_test [--write <prefix>]
+//   prism_volume_render_test [--device cpu|vulkan|metal] [--write <prefix>]
 #include <prism/io.h>
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -39,6 +39,7 @@ namespace {
 
 int failures = 0;
 std::string writePrefix;
+prism::DevicePreference device = prism::DevicePreference::Cpu;
 
 void Check(bool ok, std::string const& what)
 {
@@ -126,8 +127,8 @@ Render RenderScene(prism::Renderer const& renderer, prism::Scene& scene, prism::
                    std::function<void(prism::RenderSettings&)> const& adjust = {})
 {
     prism::SessionOptions session;
-    session.device = prism::DevicePreference::Cpu;
-    session.allowFallback = true;
+    session.device = device;
+    session.allowFallback = false;
     session.width = session.height = size;
     session.camera = camera;
     session.aovs = {prism::Aov::Color};
@@ -405,7 +406,17 @@ void Unreadable(prism::Renderer const& renderer)
 int main(int argc, char** argv)
 {
     ScopedCacheDir cache("volume-render");
-    if (argc == 3 && std::string(argv[1]) == "--write") writePrefix = argv[2];
+    for (int i = 1; i + 1 < argc; i += 2) {
+        const std::string option = argv[i], value = argv[i + 1];
+        if (option == "--write") writePrefix = value;
+        else if (option == "--device" && value == "cpu") device = prism::DevicePreference::Cpu;
+        else if (option == "--device" && value == "vulkan") device = prism::DevicePreference::Vulkan;
+        else if (option == "--device" && value == "metal") device = prism::DevicePreference::Metal;
+        else {
+            std::fprintf(stderr, "usage: prism_volume_render_test [--device cpu|vulkan|metal] [--write <prefix>]\n");
+            return 2;
+        }
+    }
     if (!prism::volume::Supported()) {
         std::printf("this build has no volume grids\n");
         return 77;

@@ -243,8 +243,11 @@ int main(int argc, char** argv)
     check(prism::device::metal::SpirvVolumeSlot() == kSlotImageBase + kSamplerCount &&
               prism::device::metal::SpirvImageBase() == prism::device::metal::SpirvVolumeSlot() + 1,
           "the volume buffer follows the samplers, the images the volume buffer");
-    if (volumes)
+    if (volumes) {
         check(msl.find("atomic_fetch_add_explicit(") != std::string::npos, "the kernel counts its volume lookups");
+        check(msl.find("const device type_StructuredBuffer_uint* g_volumes") == std::string::npos,
+              "the volume buffer's pointer is writable, for the counters");
+    }
     static const std::regex member(R"(\b(g_\w+)\s*\[\[id\((\d+)\)\]\])");
     std::map<std::string, uint32_t> found;
     for (auto it = std::sregex_iterator(msl.begin(), msl.end(), member); it != std::sregex_iterator(); ++it)
