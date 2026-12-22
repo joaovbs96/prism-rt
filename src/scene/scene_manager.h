@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -96,6 +97,24 @@ inline std::string MetersPerUnitNote(double metersPerUnit)
                        metersPerUnit, metersPerUnit);
 }
 
+// What a hit needs of its placement, in two cache lines. Indices are into
+// SceneManager's shared values.
+struct alignas(64) PlacementRecord {
+    static constexpr uint32_t kNone = ~0u;
+    enum Flags : uint32_t {
+        kInstanced = 1u,   // an Embree instance, not geometry of the top level
+        kTransform = 2u,   // `transform` is its shading transform
+        kFlattened = 4u,   // `transform` is the object space of geometry in world space
+    };
+    prism::PlacementTransform transform;
+    uint32_t flags = 0;
+    uint32_t prototype = kNone;
+    uint32_t binding = kNone;
+    uint32_t lightLinks = 0, shadowLinks = 0;
+    uint32_t reserved[2] = {0, 0};
+};
+static_assert(sizeof(PlacementRecord) == 128 && std::is_trivially_copyable_v<PlacementRecord>);
+
 class SceneManager
 {
 public:
@@ -157,12 +176,12 @@ public:
             using value_type = std::pair<int, Geometry *>;
             using difference_type = std::ptrdiff_t;
             const_iterator() = default;
-            const_iterator(SceneManager const *manager, prism::PlacementTable<uint32_t>::const_iterator at)
+            const_iterator(SceneManager const *manager, prism::PlacementTable<PlacementRecord>::const_iterator at)
                 : m_manager(manager), m_at(at) {}
             value_type operator*() const
             {
                 auto const placed = *m_at;
-                return {placed.first, m_manager->m_prototypes[placed.second].geometry};
+                return {placed.first, m_manager->m_prototypes[placed.second.prototype].geometry};
             }
             const_iterator& operator++() { ++m_at; return *this; }
             void operator++(int) { ++m_at; }
@@ -170,12 +189,12 @@ public:
 
         private:
             SceneManager const *m_manager = nullptr;
-            prism::PlacementTable<uint32_t>::const_iterator m_at;
+            prism::PlacementTable<PlacementRecord>::const_iterator m_at;
         };
         explicit Placements(SceneManager const *manager) : m_manager(manager) {}
-        const_iterator begin() const { return {m_manager, m_manager->m_placedPrototypes.begin()}; }
-        const_iterator end() const { return {m_manager, m_manager->m_placedPrototypes.end()}; }
-        size_t size() const { return m_manager->m_placedPrototypes.size(); }
+        const_iterator begin() const { return {m_manager, m_manager->m_records.begin()}; }
+        const_iterator end() const { return {m_manager, m_manager->m_records.end()}; }
+        size_t size() const { return m_manager->m_records.size(); }
 
     private:
         SceneManager const *m_manager;
@@ -184,22 +203,28 @@ public:
     // Null: no such placement.
     Geometry *placedGeometry(int id) const
     {
-        uint32_t const *prototype = m_placedPrototypes.get(id);
-        return prototype ? m_prototypes[*prototype].geometry : nullptr;
+        PlacementRecord const *record = m_records.get(id);
+        return record ? m_prototypes[record->prototype].geometry : nullptr;
     }
     // Whether it is an Embree instance rather than geometry of the top level.
-    bool instanced(int id) const { return m_instanced.contains(id); }
+    bool instanced(int id) const { return has(id, PlacementRecord::kInstanced); }
     // Its shading transform (null: its geometry is in world space).
-    PlacementTransform const *placementTransform(int id) const { return m_transforms.get(id); }
+    PlacementTransform const *placementTransform(int id) const
+    {
+        return has(id, PlacementRecord::kTransform) ? &m_records.get(id)->transform : nullptr;
+    }
     // The object space (MDL state::coordinate_object) of geometry flattened
     // into world space whose prim's local space is not world space. Instances
     // have it in placementTransform.
-    PlacementTransform const *flattenedObject(int id) const { return m_flattened.get(id); }
+    PlacementTransform const *flattenedObject(int id) const
+    {
+        return has(id, PlacementRecord::kFlattened) ? &m_records.get(id)->transform : nullptr;
+    }
     // The materials bound to it (null: its geometry's own).
     PlacementMaterialBinding const *binding(int id) const
     {
-        uint32_t const *bound = m_placedBindings.get(id);
-        return bound ? &m_bindings[*bound] : nullptr;
+        PlacementRecord const *record = m_records.get(id);
+        return record && record->binding != PlacementRecord::kNone ? &m_bindings[record->binding] : nullptr;
     }
     // Its instance-rate primvars (null: none).
     InstancePrimvars const *instancePrimvars(int id) const
@@ -210,19 +235,30 @@ public:
     // Its light and shadow link categories (bits, see SceneLight).
     LinkMasks linkMasks(int id) const
     {
-        LinkMasks const *masks = m_linkMasks.get(id);
-        return masks ? *masks : LinkMasks{0u, 0u};
+        PlacementRecord const *record = m_records.get(id);
+        return record ? LinkMasks{record->lightLinks, record->shadowLinks} : LinkMasks{0u, 0u};
     }
 
+    // Places geometry, or replaces a placement's. The setters below ignore ids
+    // that are not placed.
     void place(int id, Geometry *geometry, bool instance)
     {
-        assign(m_prototypes, m_placedPrototypes, id, {geometry});
-        if (instance) m_instanced[id] = true;
-        else m_instanced.erase(id);
+        m_records[id];
+        assign(m_prototypes, &PlacementRecord::prototype, id, {geometry});
+        setFlags(id, PlacementRecord::kInstanced, instance ? PlacementRecord::kInstanced : 0u);
     }
-    void setPlacementTransform(int id, PlacementTransform const& transform) { m_transforms[id] = transform; }
-    void setFlattenedObject(int id, PlacementTransform const& object) { m_flattened[id] = object; }
-    void bind(int id, PlacementMaterialBinding binding) { assign(m_bindings, m_placedBindings, id, std::move(binding)); }
+    void setPlacementTransform(int id, PlacementTransform const& transform)
+    {
+        setTransform(id, transform, PlacementRecord::kTransform);
+    }
+    void setFlattenedObject(int id, PlacementTransform const& object)
+    {
+        setTransform(id, object, PlacementRecord::kFlattened);
+    }
+    void bind(int id, PlacementMaterialBinding binding)
+    {
+        if (m_records.contains(id)) assign(m_bindings, &PlacementRecord::binding, id, std::move(binding));
+    }
     void bindPrimitive(int id, size_t primitive, Material *material)
     {
         PlacementMaterialBinding changed;
@@ -233,48 +269,51 @@ public:
     // Null: none.
     void setInstancePrimvars(int id, std::shared_ptr<const InstancePrimvars> primvars)
     {
-        if (primvars) m_primvars[id] = std::move(primvars);
+        if (primvars && m_records.contains(id)) m_primvars[id] = std::move(primvars);
         else m_primvars.erase(id);
     }
     void clearInstancePrimvars() { m_primvars.clear(); }
-    void setLinkMasks(int id, LinkMasks masks) { m_linkMasks[id] = masks; }
-    void clearLinkMasks() { m_linkMasks.clear(); }
+    void setLinkMasks(int id, LinkMasks masks)
+    {
+        if (!m_records.contains(id) || linkMasks(id) == masks) return;
+        PlacementRecord& record = m_records[id];
+        record.lightLinks = masks.first;
+        record.shadowLinks = masks.second;
+    }
+    void clearLinkMasks()
+    {
+        for (auto const& [id, record] : m_records) setLinkMasks(id, {0u, 0u});
+    }
     void removePlacement(int id)
     {
-        unassign(m_prototypes, m_placedPrototypes, id);
-        m_instanced.erase(id);
-        m_transforms.erase(id);
-        m_flattened.erase(id);
-        unassign(m_bindings, m_placedBindings, id);
+        if (PlacementRecord const *record = m_records.get(id)) {
+            m_prototypes.release(record->prototype);
+            if (record->binding != PlacementRecord::kNone) m_bindings.release(record->binding);
+            m_records.erase(id);
+        }
         m_primvars.erase(id);
-        m_linkMasks.erase(id);
     }
     void clearPlacements()
     {
-        m_placedPrototypes.clear();
+        m_records.clear();
         m_prototypes = {};
-        m_instanced.clear();
-        m_transforms.clear();
-        m_flattened.clear();
-        m_placedBindings.clear();
         m_bindings = {};
         m_primvars.clear();
-        m_linkMasks.clear();
     }
-    // The placements of `other`, sharing its tables, without their link masks.
+    // The placements of `other`, sharing its tables.
     void sharePlacements(SceneManager const& other)
     {
+        m_records = other.m_records;
         m_prototypes = other.m_prototypes;
-        m_placedPrototypes = other.m_placedPrototypes;
-        m_instanced = other.m_instanced;
-        m_transforms = other.m_transforms;
-        m_flattened = other.m_flattened;
         m_bindings = other.m_bindings;
-        m_placedBindings = other.m_placedBindings;
         m_primvars = other.m_primvars;
     }
-    void shareLinkMasks(SceneManager const& other) { m_linkMasks = other.m_linkMasks; }
-    bool sameLinkMasks(SceneManager const& other) const { return m_linkMasks == other.m_linkMasks; }
+    bool sameLinkMasks(SceneManager const& other) const
+    {
+        for (auto const& [id, record] : m_records)
+            if (!m_records.sharesChunk(other.m_records, id) && linkMasks(id) != other.linkMasks(id)) return false;
+        return true;
+    }
 
     RTCRayHit intersectRaw(prism::PathRay const &pathRay)
     {
@@ -894,34 +933,36 @@ private:
         Geometry *geometry = nullptr;
         std::tuple<Geometry *> key() const { return {geometry}; }
     };
-    // Makes `id` a user of `value` in place of the one it has in `values`.
+    // Makes placement `id` a user of `value` in place of the one its field has.
     template <class T>
-    static void assign(prism::SharedValues<T>& values, prism::PlacementTable<uint32_t>& ids, int id, T value)
+    void assign(prism::SharedValues<T>& values, uint32_t PlacementRecord::*field, int id, T value)
     {
+        const uint32_t before = m_records.at(id).*field;
         const uint32_t index = values.acquire(std::move(value));
-        if (uint32_t const *held = ids.get(id)) {
-            const uint32_t before = *held;
-            values.release(before);
-            if (before == index) return;
-        }
-        ids[id] = index;
+        if (before != PlacementRecord::kNone) values.release(before);
+        if (before != index) m_records[id].*field = index;
     }
-    template <class T>
-    static void unassign(prism::SharedValues<T>& values, prism::PlacementTable<uint32_t>& ids, int id)
+    bool has(int id, uint32_t flag) const
     {
-        if (uint32_t const *held = ids.get(id)) values.release(*held);
-        ids.erase(id);
+        PlacementRecord const *record = m_records.get(id);
+        return record && (record->flags & flag) != 0u;
+    }
+    void setFlags(int id, uint32_t mask, uint32_t flags)
+    {
+        if ((m_records.at(id).flags & mask) != flags) m_records[id].flags = (m_records.at(id).flags & ~mask) | flags;
+    }
+    void setTransform(int id, PlacementTransform const& transform, uint32_t kind)
+    {
+        if (!m_records.contains(id)) return;
+        PlacementRecord& record = m_records[id];
+        record.transform = transform;
+        record.flags = (record.flags & ~(PlacementRecord::kTransform | PlacementRecord::kFlattened)) | kind;
     }
     // Throws when there is no such placement.
-    Geometry *geometryAt(int id) const { return m_prototypes[m_placedPrototypes.at(id)].geometry; }
+    Geometry *geometryAt(int id) const { return m_prototypes[m_records.at(id).prototype].geometry; }
 
+    prism::PlacementTable<PlacementRecord> m_records;
     prism::SharedValues<Prototype> m_prototypes;
-    prism::PlacementTable<uint32_t> m_placedPrototypes;
-    prism::PlacementTable<bool> m_instanced;
-    prism::PlacementTable<PlacementTransform> m_transforms;
-    prism::PlacementTable<PlacementTransform> m_flattened;
     prism::SharedValues<PlacementMaterialBinding> m_bindings;
-    prism::PlacementTable<uint32_t> m_placedBindings;
     prism::PlacementTable<std::shared_ptr<const InstancePrimvars>> m_primvars;
-    prism::PlacementTable<LinkMasks> m_linkMasks;
 };

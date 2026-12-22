@@ -402,6 +402,7 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
             }
             shape.embree = true;
         }
+        manager.place(key, mesh, shape.instanced);
         if (!shape.instanced) {
             rtcAttachGeometryByID(top, mesh->geom, id);
             if (!(placed.world == Matrix4d())) manager.setFlattenedObject(key, PlacementTransformOf(placed.world, false));
@@ -409,7 +410,6 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
             AttachInstance(device, top, shape.scene, placed.world, id);
             manager.setPlacementTransform(key, PlacementTransformOf(placed.world, true));
         }
-        manager.place(key, mesh, shape.instanced);
         manager.bind(key, BindingOf(&shape, *placed.materials));
         info.coarseFaces = shape.coarseFaces;
         info.triangleList = shape.verbatim;
@@ -597,7 +597,6 @@ std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vec
     manager.noEnvironment = previous.noEnvironment;
     manager.lights = previous.lights;
     manager.lightLinking = previous.lightLinking;
-    manager.shareLinkMasks(previous);
     auto still = std::make_shared<motion::Inputs>();
     still->timeCodesPerSecond = options.timeCodesPerSecond;
     manager.setMotion(std::move(still));
@@ -1469,7 +1468,6 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     manager.noEnvironment = environment->black;
     manager.lights = lightStorage->lights;
     manager.lightLinking = !lightStorage->lightCategories.empty() || !lightStorage->shadowCategories.empty();
-    manager.clearLinkMasks();
     if (manager.lightLinking) {
         auto mask = [](revision::LinkCategories<std::string> const& categories, std::vector<std::string> const& names) {
             return categories.mask([&](std::string const& category) {
@@ -1482,6 +1480,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             manager.setLinkMasks(id, {mask(lightStorage->lightCategories, instance.lightLinkCategories),
                                       mask(lightStorage->shadowCategories, instance.shadowLinkCategories)});
         }
+    } else {
+        manager.clearLinkMasks();
     }
 
     beginPhase("scene.commit.acceleration");
