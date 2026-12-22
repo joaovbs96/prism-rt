@@ -42,7 +42,8 @@ if (Test-Path -LiteralPath $runtimeConfig) {
         @{ Name = "PRISM_EMBREE_BUILD_RUNTIME"; Value = $runtime.embreeBuildRuntime },
         @{ Name = "PRISM_IMAGE_DEPS_BIN"; Value = $runtime.imageDepsRuntime },
         @{ Name = "PRISM_PYTHON_ROOT"; Value = $runtime.pythonRoot },
-        @{ Name = "PRISM_OIDN_RUNTIME"; Value = $runtime.oidnRuntime }
+        @{ Name = "PRISM_OIDN_RUNTIME"; Value = $runtime.oidnRuntime },
+        @{ Name = "PRISM_OPENVDB_RUNTIME"; Value = $runtime.openvdbRuntime }
     )) {
         if (-not [Environment]::GetEnvironmentVariable($setting.Name) -and $setting.Value) {
             # An installed prism-runtime.json names its roots relative to its own directory.
@@ -79,7 +80,7 @@ $runtimeRoots = @(
     (Join-Path $buildRoot "RelWithDebInfo"),
     (Get-PrismSubPath $mtlxRoot "bin"), (Get-PrismSubPath $mtlxRoot "lib"),
     $env:PRISM_TBB_REDIST, $env:PRISM_EMBREE_BUILD_RUNTIME,
-    $env:PRISM_EMBREE_RUNTIME_DIR, $env:PRISM_OIDN_RUNTIME,
+    $env:PRISM_EMBREE_RUNTIME_DIR, $env:PRISM_OIDN_RUNTIME, $env:PRISM_OPENVDB_RUNTIME,
     (Get-PrismSubPath $mdlRoot "bin"), (Get-PrismSubPath $mdlRoot "nt-x86-64\lib")
 ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
 $env:PATH = (($runtimeRoots + @($env:PATH)) -join ";")

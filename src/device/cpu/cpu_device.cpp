@@ -194,6 +194,9 @@ std::shared_ptr<const CpuSceneState> CpuDevice::PreparedScene(SceneManager& scen
         beginPart("cpu.scene.placements");
         state->placements = std::make_shared<const CpuPlacements>(CpuPlacements::Build(scene, state->lights.get()));
         WarnHairOnSurfaces(scene);
+#if PRISM_FEATURE_VOLUMES
+        if (prism::volume::HasVolumes(scene.volumes)) state->volumes = CpuVolumes::Build(scene.volumes);
+#endif
         beginPart("cpu.scene.mnee");
         state->mnee = MneeSceneEnabled(scene, state->lights.get());
         if (state->mnee) state->mneeGlass = std::make_shared<const MneeGlassBounds>(MneeGlassBoxes(scene));

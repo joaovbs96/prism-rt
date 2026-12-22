@@ -21,6 +21,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Motion blur on or off | `--motion-blur` | `prism:geometry:motionBlur` | none | none | C++ field: motion blur is the open shutter of RenderSettings or the camera; a closed shutter is off; Python: motion blur is the open shutter of RenderSettings or the camera; a closed shutter is off |
 | Maximum depth | `--max-depth` | `prism:paths:maxDepth` | `RenderSettings::maxDepth` | `RenderSettings.max_depth` |  |
 | Roulette depth | `--rr-min-depth` | `prism:paths:rouletteDepth` | `RenderSettings::rouletteDepth` | `RenderSettings.roulette_depth` |  |
+| Maximum volume depth | `--max-volume-depth` | `prism:paths:maxVolumeDepth` | `RenderSettings::maxVolumeDepth` | `RenderSettings.max_volume_depth` |  |
 | Minimum NEE probability | `--nee-probability-min` | `prism:paths:neeMinProbability` | `NeeSettings::probabilityMin` | `NeeSettings.probability_min` |  |
 | Probabilistic NEE from depth | `--nee-from-depth` | `prism:paths:neeFromDepth` | `NeeSettings::fromDepth` | `NeeSettings.from_depth` |  |
 | Light selection | `--light-selection` | `prism:paths:lightSelection` | `NeeSettings::allLights`, `NeeSettings::spatialLights` | `NeeSettings.all_lights`, `NeeSettings.spatial_lights` |  |

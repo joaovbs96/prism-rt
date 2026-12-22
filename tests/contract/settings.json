@@ -471,6 +471,14 @@
     "maxDepth": 3
    }
   },
+  "prism:paths:maxVolumeDepth": {
+   "type": "int",
+   "default": 1024,
+   "probe": "3",
+   "cli_effects": {
+    "maxVolumeDepth": 3
+   }
+  },
   "prism:paths:mediumGuiding": {
    "type": "bool",
    "default": true,

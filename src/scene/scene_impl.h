@@ -34,6 +34,7 @@
 #include "renderer/logger.h"
 #include "renderer/renderer_context.h"
 #include "scene_manager.h"
+#include "volume_grid.h"
 
 #include <algorithm>
 #include <atomic>
@@ -141,6 +142,7 @@ MeshDesc RetainMesh(MeshDesc desc);
 SpheresDesc RetainSpheres(SpheresDesc desc);
 CurvesDesc RetainCurves(CurvesDesc desc);
 InstanceDesc RetainInstance(InstanceDesc desc);
+VolumeDesc RetainVolume(VolumeDesc desc);
 float FloatAt(BufferView const& v, size_t i);
 int IntAt(BufferView const& v, size_t i);
 mesh::MeshSource SourceOf(MeshDesc const& desc, std::vector<int> const& counts);
@@ -302,6 +304,7 @@ struct Revision {
     std::shared_ptr<EnvironmentStorage> environment;
     std::shared_ptr<LightStorage> lights;
     std::shared_ptr<DefaultDomeStorage> defaultDome;
+    std::shared_ptr<const volume::VolumeSet> volumes;
     std::unordered_map<unsigned, detail::PlacementInfo> placements;
 };
 
@@ -314,6 +317,8 @@ struct Scene::Impl {
     std::optional<double> fileMetersPerUnit;
     // The value the metres-per-unit warning was given for (1: none yet).
     double warnedMetersPerUnit = 1.0;
+    // The same for the volumes' warning.
+    double warnedVolumeMetersPerUnit = 1.0;
     // The scale of media: 1 in scene media units (every value in scene
     // units), else the scene's metres per unit.
     double metersPerUnit() const
@@ -392,6 +397,11 @@ struct Scene::Impl {
     bool mentionsImage(MaterialEntry const& entry, std::set<std::string> const& names) const;
     scene_detail::Slots<LightDesc> lights;
     scene_detail::Slots<EnvironmentDesc> environments;
+    struct VolumeEntry {
+        VolumeDesc desc;
+        std::shared_ptr<const volume::Grid> grid;  // null: not loaded yet
+    };
+    scene_detail::Slots<VolumeEntry> volumes;
     // Sessions read cameras when a render starts, on their own threads, while
     // the scene's writer may edit them: the table has its own lock.
     mutable std::mutex camerasMutex;
@@ -476,6 +486,7 @@ struct Scene::Impl {
     CommitResult commit(ProgressCallback const& progress);
     std::shared_ptr<EnvironmentStorage> buildEnvironment(std::shared_ptr<const color::ColorManagement> const& color);
     std::shared_ptr<LightStorage> buildLights(color::ColorManagement const& color);
+    std::shared_ptr<const volume::VolumeSet> buildVolumes();
     void attach(Revision& revision, unsigned id, RTCDevice device);
     void detach(Revision& revision, unsigned id);
     std::shared_ptr<Revision> copyRevision(Revision const& from, RTCDevice& device, BvhQuality quality);

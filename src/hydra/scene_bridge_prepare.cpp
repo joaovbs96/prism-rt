@@ -1296,6 +1296,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 jobSettings.maxDepth;
                             result.snapshot->scene->rr_min_depth =
                                 jobSettings.rouletteDepth;
+                            result.snapshot->scene->max_volume_depth = jobSettings.maxVolumeDepth;
                             result.snapshot->scene->emissiveSphereNee =
                                 jobSettings.emissiveSphereNee;
                             result.snapshot->scene->separateDome = jobSettings.separateDome;
@@ -1365,6 +1366,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         _impl->snapshot->scene) {
         _impl->snapshot->scene->max_depth = _impl->settings.maxDepth;
         _impl->snapshot->scene->rr_min_depth = _impl->settings.rouletteDepth;
+        _impl->snapshot->scene->max_volume_depth = _impl->settings.maxVolumeDepth;
         _impl->snapshot->scene->emissiveSphereNee = _impl->settings.emissiveSphereNee;
         _impl->snapshot->scene->separateDome = _impl->settings.separateDome;
         _impl->snapshot->scene->rouletteMode = _impl->settings.rouletteMode;

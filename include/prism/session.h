@@ -85,6 +85,10 @@ struct RenderSettings {
     // preparation (0: none). Every pixel gets at least one sample.
     double timeLimitSeconds = defaults::kTimeLimitSeconds;
     int maxDepth = defaults::kMaxDepth, rouletteDepth = defaults::kRouletteDepth;
+    // Scattering events in volumes (density grids) per path, besides
+    // maxDepth (0: volumes only attenuate; 1: single scattering); at most
+    // 1024, the cap of every path's events in media.
+    int maxVolumeDepth = defaults::kMaxVolumeDepth;
     uint32_t seed = defaults::kSeed;
     // Radiance clamps (0: off). Each light contribution reaching the camera
     // after two or more scattering events (indirect: through a bounce) or at

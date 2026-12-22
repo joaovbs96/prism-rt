@@ -10,7 +10,7 @@ import numpy as np
 from . import _prism
 from ._buffers import (
     _FLOATS, _INDICES, buffer, _buffer_or_empty, _is_samples, _samples, _matrix, _output_descs, _set_fields, _copy)
-from .errors import InvalidArgumentError, NotFoundError
+from .errors import InvalidArgumentError, NotFoundError, UnsupportedError
 
 if TYPE_CHECKING:
     from ._renderer import Renderer
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 _KINDS = {
     _prism.MeshId: "mesh", _prism.SpheresId: "spheres", _prism.CurvesId: "curves", _prism.InstanceId: "instance",
     _prism.MaterialId: "material", _prism.LightId: "light", _prism.EnvironmentId: "environment",
+    _prism.VolumeId: "volume",
     _prism.CameraId: "camera",
 }
 
@@ -34,7 +35,7 @@ class _Entry:
 
 
 _KIND_SUFFIX = {"material": "mat", "mesh": "mesh", "instance": "inst", "spheres": "spheres", "light": "light",
-                "environment": "env", "camera": "cam"}
+                "environment": "env", "camera": "cam", "volume": "vol"}
 
 
 class SceneParameters:
@@ -390,6 +391,41 @@ class Scene:
         self._register("light", handle, d, name)
         return handle
 
+    def add_volume(self, file: str | None = None, *, grid_name: str = "density", values=None, dims=None,
+                   index_to_object=None, desc: _prism.VolumeDesc | None = None, transform=None,
+                   name: str | None = None, **fields) -> _prism.VolumeId:
+        """A heterogeneous volume rendered by the CPU device as the default
+        volume of its density field: an OpenVDB ``file`` (``grid_name``), or a
+        dense float32 grid ``values`` of shape (z, y, x) placed by
+        ``index_to_object`` (4x4, voxel (i, j, k) at the point (i, j, k)).
+        ``transform`` places the volume; ``extinction`` (per unit density per
+        scene unit), ``albedo`` and ``anisotropy`` are keywords."""
+        if not self.renderer.capabilities().volumes:
+            raise UnsupportedError("add_volume: this build reads no volume grids (built without PRISM_ENABLE_OPENVDB)")
+        d = _copy(desc) if desc is not None else _prism.VolumeDesc()
+        arrays = {}
+        if file is not None or values is not None:
+            field = _prism.VolumeFieldDesc()
+            if values is not None:
+                a = np.ascontiguousarray(values, dtype=np.float32)
+                if a.ndim != 3:
+                    raise InvalidArgumentError(f"add_volume: values must be a 3D array, got shape {a.shape}")
+                arrays["values"] = a
+                field.dims = [a.shape[2], a.shape[1], a.shape[0]]
+                field.values = buffer(a, np.float32, components=1, name="values")
+                field.index_to_object = _matrix(index_to_object)
+            else:
+                field.file = str(file)
+                field.grid_name = grid_name
+            d.fields = [field]
+        if transform is not None:
+            d.transform = _matrix(transform)
+        _set_fields(d, fields, "add_volume")
+        self._check_name(name)
+        handle = self._native.add_volume(d)
+        self._register("volume", handle, d, name, arrays)
+        return handle
+
     def add_environment(self, kind=None, *, desc: _prism.EnvironmentDesc | None = None, transform=None,
                         name: str | None = None, **fields) -> _prism.EnvironmentId:
         """An environment: ``kind`` "dome" (a lat-long ``texture`` placed by
@@ -519,6 +555,10 @@ class Scene:
 
     def update_material(self, material, **fields) -> None:
         self._update(self._entry(material, "material"), fields)
+
+    def update_volume(self, volume, **fields) -> None:
+        """Changes fields of a volume (``transform``, ``extinction``, ``albedo``, ``anisotropy``)."""
+        self._update(self._entry(volume, "volume"), fields)
 
     def update_light(self, light, **fields) -> None:
         self._update(self._entry(light, "light"), fields)

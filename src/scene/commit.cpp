@@ -110,7 +110,8 @@ std::shared_ptr<const InstancePrimvars> ConstantDisplayPrimvars(MeshDesc const& 
 }
 
 constexpr uint32_t kAllKinds = DirtyKind::Placement | DirtyKind::Prototype | DirtyKind::Material |
-                               DirtyKind::Light | DirtyKind::Environment | DirtyKind::Structure;
+                               DirtyKind::Light | DirtyKind::Environment | DirtyKind::Structure |
+                               DirtyKind::Volume;
 
 } // namespace
 
@@ -304,6 +305,44 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
         storage->environments.push_back(std::move(composite));
     }
     return storage;
+}
+
+// The volumes: each one's density field, loaded once per description, placed
+// with the default volume's coefficients in scene units. A field that cannot
+// be read is an Error diagnostic and its volume is left out.
+std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
+{
+    auto set = std::make_shared<volume::VolumeSet>();
+    const float unit = float(metersPerUnit());
+    volumes.forEach([&](uint64_t, VolumeEntry& entry) {
+        VolumeDesc const& desc = entry.desc;
+        VolumeFieldDesc const* density = nullptr;
+        for (VolumeFieldDesc const& field : desc.fields)
+            if (field.name == "density") density = &field;
+        if (!density && desc.fields.size() == 1) density = &desc.fields.front();
+        if (!density) {
+            diagnose(DiagnosticLevel::Error, "volume", "a volume has no density field; it is not rendered");
+            return;
+        }
+        if (!entry.grid) {
+            try {
+                entry.grid = density->file.empty()
+                                 ? volume::DenseGrid(density->dims, static_cast<float const*>(density->values.data),
+                                                     density->indexToObject)
+                                 : volume::LoadGrid(density->file, density->gridName, density->gridIndex);
+            } catch (std::exception const& e) {
+                diagnose(DiagnosticLevel::Error, "volume", std::string(e.what()) + "; the volume is not rendered");
+                return;
+            }
+            if (entry.grid->nonFiniteValues > 0)
+                diagnose(DiagnosticLevel::Warning, "volume", volume::NonFiniteNote(*entry.grid, density->file));
+        }
+        if (entry.grid->activeVoxels == 0) return;
+        set->volumes.push_back(volume::PlaceDefault(
+            entry.grid, Nearest(desc.transform), {desc.extinction[0], desc.extinction[1], desc.extinction[2]},
+            {desc.albedo[0], desc.albedo[1], desc.albedo[2]}, desc.anisotropy, unit));
+    });
+    return set;
 }
 
 // Lights, and the light and shadow link categories: a category bit per
@@ -783,7 +822,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         // Last: destroyed first, it waits for its tasks (a cancelled commit unwinds past the wait).
         tbb::task_group group;
     } ahead;
-    const bool lightingOnly = committed && (edits & ~(DirtyKind::Light | DirtyKind::Environment)) == 0;
+    // Volumes are no geometry of the acceleration structure (volume boxes are clipped by the integrator).
+    const bool lightingOnly =
+        committed && (edits & ~(DirtyKind::Light | DirtyKind::Environment | DirtyKind::Volume)) == 0;
     auto convertAhead = [&] {
         if (ahead.plan) return;
         try {
@@ -1400,6 +1441,13 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     manager.environment = environment->environment;
     manager.noEnvironment = environment->black;
     manager.lights = lightStorage->lights;
+    next->volumes = buildVolumes();
+    manager.volumes = next->volumes;
+    if (manager.metersPerUnit != 1.0f && warnedVolumeMetersPerUnit != metersPerUnit() &&
+        volume::HasVolumes(next->volumes)) {
+        warnedVolumeMetersPerUnit = metersPerUnit();
+        diagnose(DiagnosticLevel::Warning, "volume", VolumeMetersPerUnitNote(metersPerUnit()));
+    }
     manager.lightLinking = !lightStorage->lightCategories.empty() || !lightStorage->shadowCategories.empty();
     manager.placement_link_masks.clear();
     if (manager.lightLinking) {
@@ -1543,6 +1591,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         }
         manager.max_depth = renderSettings.maxDepth;
         manager.rr_min_depth = renderSettings.rouletteDepth;
+        manager.max_volume_depth = renderSettings.maxVolumeDepth;
         manager.environmentSampling = renderSettings.environmentSampling;
         manager.emissiveSphereNee = renderSettings.emissiveSphereNee;
         manager.separateDome = renderSettings.separateDome;

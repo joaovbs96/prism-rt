@@ -42,6 +42,10 @@ namespace prism::session {
 
 Color3 const &LightAovValue(device::LightAovPixel const &pixel, AovKind kind);
 
+// Warns once per kind about volume walks the last render cut short or found
+// above their majorant (the scene's counters, CPU device).
+void WarnVolumeLimits(SceneManager const &scene);
+
 struct ProgressiveRun {
     // The device rendering the accumulation (once prepared).
     std::shared_ptr<device::RenderDevice> device;

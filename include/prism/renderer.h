@@ -34,6 +34,9 @@ struct Capabilities {
     // Some device of this renderer renders motion blur (the CPU device;
     // DeviceInfo::motionBlur says which).
     bool motionBlur = false;
+    // The build reads volume grids (OpenVDB files, dense grids); otherwise
+    // a volume is an Error diagnostic at commit and is not rendered.
+    bool volumes = false;
 };
 
 // Texture counters of the renderer's texture service.

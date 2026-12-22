@@ -4,6 +4,7 @@
 
 #include "hydra/scene_bridge.h"
 #include "hydra/render_buffer.h"
+#include "scene/volume_grid.h"
 #include "camera/camera_rays.h"
 #include "core/ray.h"
 #include "output/aov.h"
@@ -326,6 +327,8 @@ struct Snapshot {
     // The prim of each of scene->lights (moving lights: _ComputeMotion).
     std::vector<SdfPath> lightPaths;
     std::unordered_set<std::string> warnedFeatures;
+    // The volumes of the walk, set on the scene before its commit.
+    std::vector<prism::volume::Placed> volumes;
     std::unordered_set<SdfPath, SdfPath::Hash> warnedMotionPaths;
     std::unordered_map<SdfPath, Prototype, SdfPath::Hash> prototypes;
     // Canonical prim identities survive eviction; resident Prototype records
@@ -601,6 +604,10 @@ bool _RefreshSphereBatches(
 // A batched sphere's material reads object space (a material edit made it
 // so): the snapshot is built again, which places such spheres on their own.
 bool _BatchedSphereReadsObjectSpace(Snapshot const &snapshot);
+// A volume prim: its density field placed with the default volume
+// (snapshot->volumes).
+void _AppendVolume(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path, HdSceneIndexPrim const &prim,
+                   Snapshot *snapshot, GfMatrix4d const &world, TfTokenVector const &renderTags);
 bool _AppendSphere(HdSceneIndexBaseRefPtr const &sceneIndex,
                    SdfPath const &path, HdSceneIndexPrim const &prim,
                    MaterialService *materials, Snapshot *snapshot,

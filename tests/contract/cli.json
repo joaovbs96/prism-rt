@@ -85,6 +85,7 @@
     "materialName": "",
     "materialxRepairs": "all",
     "maxDepth": 32,
+    "maxVolumeDepth": 1024,
     "mediaUnits": "scene",
     "mediumGuiding": true,
     "metersPerUnit": 0,
@@ -206,6 +207,7 @@
     "materialName": "",
     "materialxRepairs": "all",
     "maxDepth": 32,
+    "maxVolumeDepth": 1024,
     "mediaUnits": "scene",
     "mediumGuiding": true,
     "metersPerUnit": 0,
@@ -329,6 +331,7 @@
     "materialName": "",
     "materialxRepairs": "all",
     "maxDepth": 32,
+    "maxVolumeDepth": 1024,
     "mediaUnits": "scene",
     "mediumGuiding": true,
     "metersPerUnit": 0,
@@ -1797,6 +1800,21 @@
    ],
    "effects": {
     "sampleClamp": 3
+   }
+  },
+  "--max-volume-depth 3": {
+   "flag": "--max-volume-depth",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--max-volume-depth",
+    "3"
+   ],
+   "effects": {
+    "maxVolumeDepth": 3
    }
   },
   "--media-units auto": {

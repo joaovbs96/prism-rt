@@ -39,6 +39,8 @@ bool _UpdatePlacements(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot,
         return false;
     };
     if (forceRebuild) return fail("placement topology requires coherent rebuild");
+    // A volume is placed once, at the build: an ancestor's edit rebuilds.
+    if (prism::volume::HasVolumes(snapshot->scene->volumes)) return fail("a volume follows its ancestors");
     auto commit = [&] {
         if (cancelled && cancelled()) return false;
         if (!deferCommit) {

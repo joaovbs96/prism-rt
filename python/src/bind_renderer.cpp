@@ -178,6 +178,7 @@ void BindRendererOptions(nb::module_& m)
         .ro("denoising", &Capabilities::denoising)
         .ro("denoising_note", &Capabilities::denoisingNote)
         .ro("motion_blur", &Capabilities::motionBlur)
+        .ro("volumes", &Capabilities::volumes)
         .finish(false);
     Struct<RendererStats>(m, "RendererStats")
         .ro("texture_prepare_calls", &RendererStats::texturePrepareCalls)

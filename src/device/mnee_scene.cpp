@@ -3,6 +3,7 @@
 #include "device/emitter_triangles.h"
 #include "device/light_table.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 
 #include <algorithm>
 #include <cmath>
@@ -36,6 +37,8 @@ bool MneeSceneHasGlass(SceneManager const& scene)
 bool MneeSceneEnabled(SceneManager const& scene, LightTable const* lights)
 {
     if (scene.mneeMode == prism::MneeMode::Off || scene.lightLinking || !lights) return false;
+    // Its glass chains are solved without the volumes' transmittance.
+    if (prism::volume::HasVolumes(scene.volumes)) return false;
     return MneeLightsEligible(*lights) && MneeSceneHasGlass(scene);
 }
 

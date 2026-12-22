@@ -90,6 +90,12 @@
 #ifndef PRISM_FEATURE_MEDIUM_GUIDING
 #define PRISM_FEATURE_MEDIUM_GUIDING 1
 #endif
+// Heterogeneous volumes (volumes.h): delta and ratio tracking through density
+// grids. Off unless the host defines it 1: only the CPU backend has the
+// volume buffers so far (and the grids' NanoVDB headers on its include path).
+#ifndef PRISM_FEATURE_VOLUMES
+#define PRISM_FEATURE_VOLUMES 0
+#endif
 // Each needs the one before it.
 #if !PRISM_FEATURE_MEDIA
 #undef PRISM_FEATURE_MEDIUM_SCATTERING
