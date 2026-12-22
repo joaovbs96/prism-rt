@@ -1,16 +1,19 @@
-"""tools/run_ci_tests.py's selection, digest, configuration check and report
-parsing, and tools/check_test_isolation.py's rules, without CTest or a build
-(CPU, standard library only).
+"""tools/run_ci_tests.py's selection, digest, configuration check, report
+parsing and runs of a small stand-in build tree, and
+tools/check_test_isolation.py's rules (CPU, standard library and CTest only).
 
-    python3 tests/unit/tools/run_ci_tests_test.py
+    python3 tests/unit/tools/run_ci_tests_test.py [<ctest>]
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -195,6 +198,56 @@ with tempfile.TemporaryDirectory() as folder:
     Path(folder, "CMakeCache.txt").write_text("PRISM_ENABLE_VULKAN:BOOL=OFF\n", encoding="utf-8")
     check(run_ci_tests.main(["--build-dir", folder, "--list-only", "--platform", "linux"]) == 2,
           "a build not configured as CI's is refused")
+
+# A stand-in build tree, configured as CI's, whose tests exit with the given
+# codes: the first in their first run, the next in the next one.
+CODES = """
+import sys
+from pathlib import Path
+runs = Path(sys.argv[1])
+done = len(runs.read_text()) if runs.exists() else 0
+runs.write_text("x" * (done + 1))
+sys.exit(int(sys.argv[2:][min(done, len(sys.argv) - 3)]))
+"""
+
+
+def run_tree(build: Path, tests: dict[str, tuple[int, ...]], *arguments: str, minimum: int = 1) -> tuple[int, str]:
+    """The script's exit status and output for a tree with these tests."""
+    build.mkdir()
+    (build / "codes.py").write_text(CODES, encoding="utf-8")
+    (build / "CMakeCache.txt").write_text(
+        "".join(f"{name}:STRING={value}\n" for name, value in ci_cache("windows").items()), encoding="utf-8")
+    (build / "CTestTestfile.cmake").write_text("".join(
+        f'add_test({name} "{Path(sys.executable).as_posix()}" "-I" "{(build / "codes.py").as_posix()}" '
+        f'"{(build / (name + ".runs")).as_posix()}" {" ".join(map(str, codes))})\n'
+        f"set_tests_properties({name} PROPERTIES SKIP_RETURN_CODE 77)\n" for name, codes in tests.items()), encoding="utf-8")
+    run_ci_tests.MINIMUM_TESTS = {"windows": minimum}
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+        status = run_ci_tests.main(["--build-dir", str(build), "--platform", "windows", *arguments])
+    return status, output.getvalue()
+
+
+ctest = sys.argv[1] if len(sys.argv) > 1 else shutil.which("ctest")
+if ctest:
+    os.environ["PATH"] = os.path.dirname(ctest) + os.pathsep + os.environ["PATH"]
+    # The stand-in tests are not the CI job's.
+    for name in ("GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"):
+        os.environ.pop(name, None)
+    with tempfile.TemporaryDirectory() as folder:
+        trees = Path(folder)
+        # A test list that lost tests stops the run before any test.
+        two = {"prism_a": (0,), "prism_b": (0,)}
+        status, text = run_tree(trees / "few", two, minimum=3)
+        check(status == 2 and "2 tests" in text and "at least 3" in text and not list(trees.glob("few/*.runs")),
+              f"fewer tests than the minimum are an error ({status}: {text})")
+        status, text = run_tree(trees / "enough", two, minimum=2)
+        check(status == 0 and len(list(trees.glob("enough/*.runs"))) == 2, f"the minimum itself passes ({status}: {text})")
+        status, text = run_tree(trees / "drift", two, "--allow-config-drift", minimum=3)
+        check(status == 0 and "warning: CI runs at least 3" in text and len(list(trees.glob("drift/*.runs"))) == 2,
+              f"with --allow-config-drift they are a warning ({status}: {text})")
+else:
+    print("skipped the runs of a build tree: no ctest on the PATH")
 
 if failures:
     print(f"{failures} check(s) failed")

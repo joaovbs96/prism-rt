@@ -16,10 +16,11 @@ given; CI never passes it.
 
 The script prints the number of selected tests and the SHA-256 of their
 sorted names (one per line, each ending in a newline, UTF-8), so two runs can
-be compared by one line. After the run, the per-test durations and results
-go to a JSON file (--durations; default ci-test-durations.json in the build
-tree). The exit status is CTest's (or 2 for a usage or configuration error).
-A skipped test does not fail CTest, so the tests in REQUIRED_TESTS, which skip
+be compared by one line. Fewer tests than MINIMUM_TESTS are an error, like a
+changed option. After the run, the per-test durations and results go to a
+JSON file (--durations; default ci-test-durations.json in the build tree).
+The exit status is CTest's (or 2 for a usage or configuration error). A
+skipped test does not fail CTest, so the tests in REQUIRED_TESTS, which skip
 where something they need is missing, fail the run here when they did not run
 (only a warning with --allow-config-drift).
 
@@ -90,6 +91,11 @@ REQUIRED_TESTS: dict[str, tuple[str, ...]] = {
     "macos": ("prism_python_wheel_install",),
     "linux": ("prism_python_wheel_install",),
 }
+
+# The fewest tests each system may select: CTest does not report a test whose
+# source file or CMake line is gone. As tests are added, raise a number to just
+# under the system's count (--list-only); lower it only when tests are removed.
+MINIMUM_TESTS: dict[str, int] = {"windows": 1835, "macos": 1820, "linux": 1820}
 
 TIMEOUT_SECONDS = 1800
 TRUE_VALUES = {"1", "ON", "YES", "TRUE", "Y"}
@@ -244,10 +250,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {cache_path} not found (configure the build first)", file=sys.stderr)
         return 2
     cache = read_cache(cache_path)
+    stream = sys.stdout if args.allow_config_drift else sys.stderr
+    word = "warning" if args.allow_config_drift else "error"
     problems = config_drift(cache, args.platform)
     if problems:
-        stream = sys.stdout if args.allow_config_drift else sys.stderr
-        word = "warning" if args.allow_config_drift else "error"
         print(f"{word}: the build tree is not configured as CI's ({args.platform}):", file=stream)
         for problem in problems:
             print(f"  {problem}", file=stream)
@@ -270,6 +276,12 @@ def main(argv: list[str] | None = None) -> int:
     names = test_names(listed.stdout)
     count, digest = names_digest(names)
     print(f"ci tests: tier {args.tier}, {count} tests, sha256 {digest}", flush=True)
+    if count < MINIMUM_TESTS[args.platform]:
+        print(f"{word}: CI runs at least {MINIMUM_TESTS[args.platform]} tests ({args.platform}). A source file or a CMake "
+              "line of the missing ones may be gone; if they were removed on purpose, lower MINIMUM_TESTS.",
+              file=stream, flush=True)
+        if not args.allow_config_drift:
+            return 2
     if args.list_only:
         return 0
 
@@ -314,7 +326,6 @@ def main(argv: list[str] | None = None) -> int:
     output.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print(f"ci tests: durations in {output}", flush=True)
     if not_run:
-        word = "warning" if args.allow_config_drift else "error"
         print(f"{word}: tests that CI must run did not run ({args.platform}): {', '.join(not_run)}", flush=True)
     return status
 

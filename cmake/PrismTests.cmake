@@ -42,7 +42,8 @@ set_tests_properties(prism_generated_mdl_concurrent_process_test PROPERTIES
     ENVIRONMENT "${_prism_test_environment}")
 # tools/run_ci_tests.py: the tier selection, the digest of the test list and the CI configuration check.
 add_test(NAME prism_run_ci_tests_test
-    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/tools/run_ci_tests_test.py")
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/tools/run_ci_tests_test.py"
+        "${CMAKE_CTEST_COMMAND}")
 set_tests_properties(prism_run_ci_tests_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 # No two tests that may run at the same time write the same output or cache
 # folder (tools/check_test_isolation.py), so a parallel run is safe.
