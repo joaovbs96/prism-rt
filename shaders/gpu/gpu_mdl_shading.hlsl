@@ -555,6 +555,7 @@ BsdfSample gpu_mdl_thin_sample(SurfaceHit hit, GpuMaterial material, inout Rng r
             g_prism_shading_normal = state.geom_normal;
             g_prism_overrides_geometry = true;
             state.geom_normal = g_prism_captured_normal;
+            data.xi = xi;  // libbsdf rescales it when it picks a lobe
             data.k2 = (float3)0.0f;
             data.pdf = 0.0f;
             data.bsdf_over_pdf = (float3)0.0f;
