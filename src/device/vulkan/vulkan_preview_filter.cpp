@@ -18,18 +18,13 @@ namespace {
 
 // The push constants of shaders/gpu/vulkan/preview_filter.hlsl.
 struct FilterParams {
-    uint64_t colour = 0, guides = 0, prepared = 0, direct = 0, indirect = 0, source = 0, target = 0, scale = 0,
-             output = 0;
-    uint32_t width = 0, height = 0, mode = 0, flags = 0;
+    uint64_t colour = 0, guides = 0, prepared = 0, direct = 0, source = 0, target = 0, scale = 0, output = 0;
+    uint32_t width = 0, height = 0, mode = 0;
     int32_t step = 0;
     uint32_t rowThreads = 0; // set by dispatch(): the threads per row of its dispatch
 };
-static_assert(sizeof(FilterParams) == 96);
+static_assert(sizeof(FilterParams) == 88);
 enum FilterMode : uint32_t { kPrepare = 0, kFireflyScale = 1, kFireflyApply = 2, kVariance = 3, kPass = 4, kCombine = 5 };
-// The shader's kFilter* switches (shaders/gpu/approximate_filter.hlsl).
-enum FilterFlag : uint32_t {
-    kSplit = 1, kFirefly = 2, kVertexGuides = 4, kPlane = 8, kPlacement = 16, kStops = 32
-};
 
 struct Buffer {
     VkBuffer buffer = VK_NULL_HANDLE;
@@ -276,27 +271,22 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
     if (hung) throw std::runtime_error("preview filter: " + FenceTimeoutError());
     const uint32_t count = request.width * request.height;
     const VkDeviceSize image = VkDeviceSize(count) * 16;
-    reserve(input, image + VkDeviceSize(count) * 64, Memory::Upload);
-    reserve(work, image * 4 + VkDeviceSize(count) * 64 + VkDeviceSize(count) * 4, Memory::Device);
+    reserve(input, image + VkDeviceSize(count) * 16, Memory::Upload);
+    reserve(work, image * 2 + VkDeviceSize(count) * 32 + VkDeviceSize(count) * 4, Memory::Device);
     reserve(output, image, Memory::Readback);
     std::memcpy(input.mapped, request.colour, size_t(image));
-    std::memcpy(static_cast<char*>(input.mapped) + image, request.guides, size_t(count) * 64);
+    std::memcpy(static_cast<char*>(input.mapped) + image, request.guides, size_t(count) * 16);
 
     FilterParams base;
     base.colour = input.address;
     base.guides = input.address + image;
-    const VkDeviceAddress direct = work.address, rest = work.address + image, directOther = work.address + 2 * image,
-                          restOther = work.address + 3 * image;
-    base.prepared = work.address + 4 * image;
-    base.scale = base.prepared + VkDeviceSize(count) * 64;
+    const VkDeviceAddress direct = work.address, directOther = work.address + image;
+    base.prepared = work.address + 2 * image;
+    base.scale = base.prepared + VkDeviceSize(count) * 32;
     base.direct = direct;
-    base.indirect = rest;
     base.output = output.address;
     base.width = request.width;
     base.height = request.height;
-    base.flags = (request.split ? kSplit : 0u) | (request.firefly ? kFirefly : 0u) |
-                 (request.vertexGuides ? kVertexGuides : 0u) | (request.plane ? kPlane : 0u) |
-                 (request.placement ? kPlacement : 0u);
 
     VkCommandBufferAllocateInfo info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     info.commandPool = pool;
@@ -318,30 +308,20 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
         dispatch(commands, params, count);
     };
     run(kPrepare, [](FilterParams&) {});
-    if (request.firefly) {
-        run(kFireflyScale, [](FilterParams&) {});
-        run(kFireflyApply, [](FilterParams&) {});
+    run(kFireflyScale, [](FilterParams&) {});
+    run(kFireflyApply, [](FilterParams&) {});
+    // The variance into the other image, then the passes back and forth.
+    run(kVariance, [&](FilterParams& p) { p.source = direct; p.target = directOther; });
+    VkDeviceAddress from = directOther, to = direct;
+    for (int pass = 0; pass < request.passes; ++pass) {
+        run(kPass, [&](FilterParams& p) {
+            p.source = from;
+            p.target = to;
+            p.step = 1 << pass;
+        });
+        std::swap(from, to);
     }
-    // One component: the variance into the other image, then the passes
-    // back and forth; returns where the result is.
-    auto component = [&](VkDeviceAddress value, VkDeviceAddress other, int passes, bool stops) {
-        run(kVariance, [&](FilterParams& p) { p.source = value; p.target = other; });
-        VkDeviceAddress from = other, to = value;
-        for (int pass = 0; pass < passes; ++pass) {
-            run(kPass, [&](FilterParams& p) {
-                p.source = from;
-                p.target = to;
-                p.step = 1 << pass;
-                if (stops) p.flags |= kStops;
-            });
-            std::swap(from, to);
-        }
-        return from;
-    };
-    const VkDeviceAddress directResult = component(direct, directOther, request.directPasses, true);
-    const VkDeviceAddress restResult =
-        request.split ? component(rest, restOther, request.indirectPasses, request.indirectStops) : rest;
-    run(kCombine, [&](FilterParams& p) { p.direct = directResult; p.indirect = restResult; });
+    run(kCombine, [&](FilterParams& p) { p.direct = from; });
     vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, 1);
     // The host reads the output.
     VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};

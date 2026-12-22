@@ -118,7 +118,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
     # dome against the path-traced render of the same run: a rough metal
     # sphere, a diffuse one, and a coloured diffuse one on a black ground
     # (shadows from below); the RMSE allows the filter's residual noise. The
-    # preview is traced at the view's size (no upsample: tested on its own).
+    # preview is traced at the view's size.
     # The rough metal's first filtered frame keeps a low-frequency residual
     # where the normal guide stops the filter across the sphere's quickly
     # turning normals, hence its looser RMSE; its mean must stay within 2%.

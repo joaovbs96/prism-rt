@@ -643,11 +643,6 @@ struct GpuBackend {
 #endif
     LightRecord light(uint i) { return gpu_light(i); }
     float4 lightAlias(uint i) { return gpu_light_alias(i); }
-    // The approximate preview (PathTracer::approx).
-    bool approximatePreview() { return (gpu_frame().settings.z & kFrameApproximate) != 0u; }
-    // PRISM_TMP: the CPU device's comparison switches, at their defaults.
-    uint approximateShadowSamples() { return 1u; }
-    bool approximateGuidePastSharp() { return false; }
     float3 lightTexture(uint image, float2 st)
     {
         if (image == kImageNone) return (float3)1.0f;

@@ -861,12 +861,7 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     }
     auto const traceStart = std::chrono::steady_clock::now();
     const uint32_t count = request.previewWidth * request.previewHeight;
-    // The kernel stores the approximate preview's guides whenever the frame
-    // is approximate (kFrameApproximate), read back or not: the buffer always
-    // holds them.
-    const bool approximateGuides = request.approximate;
-    const size_t guideBase = size_t(count) * (1 + (lightAovs ? kAovEntries : 0));
-    const size_t outputBytes = 16 * guideBase + (approximateGuides ? size_t(count) * 32 : 0);
+    const size_t outputBytes = size_t(count) * (16 + (lightAovs ? 16 * kAovEntries : 0));
     RequireImageBuffers(request.previewWidth, request.previewHeight,
                         {{"output", outputBytes}, {"primary hits", request.tracePrimary ? uint64_t(count) * 48 : 0}});
     RenderBuffer(kSlotOutput, outputBytes);
@@ -898,7 +893,6 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
         frame.settings.z &= ~uint32_t(kFrameMnee);
     } else if (request.approximate) {
         frame.settings.x = std::min(frame.settings.x, uint32_t(kApproximateDepth));
-        frame.settings.z |= uint32_t(kFrameApproximate);
         frame.settings.z &= ~uint32_t(kFrameMnee);
     }
     frame.settings.w = request.seed;
@@ -938,16 +932,6 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
             }
             if (lightAovs)
                 request.writeLightAovs(px, py, ReadLightAovs(values + 4 * size_t(count) + 4 * kAovEntries * i, 1.0f));
-            if (approximateGuides && request.writeApproximate) {
-                float const* a = values + 4 * (guideBase + i);
-                float const* b = values + 4 * (guideBase + count + i);
-                ApproximatePixel guide;
-                guide.direct = Color3(a[0], a[1], a[2]);
-                std::memcpy(&guide.instance, &a[3], 4);
-                guide.normal = Float3(b[0], b[1], b[2]);
-                guide.distance = b[3];
-                request.writeApproximate(px, py, guide);
-            }
         }
     });
     if (request.traceMilliseconds)
