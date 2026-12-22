@@ -1404,6 +1404,7 @@ add_test(NAME prism_version_planted_mdl_sdk_test COMMAND prism_version_test
 set_tests_properties(prism_version_planted_mdl_sdk_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 add_test(NAME prism_cli_version_test
     COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DVERSION=${PRISM_VERSION_STRING}
+        -DCITATION=${CMAKE_CURRENT_SOURCE_DIR}/CITATION.cff
         -DOUTPUT=${CMAKE_BINARY_DIR}/cli_version "-DMDL_SDK_DIR=${MDL_SDK_DIR}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_version.cmake)
 set_tests_properties(prism_cli_version_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
