@@ -24,6 +24,7 @@ void _AppendVolume(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path, HdS
                    MaterialService *materials, Snapshot *snapshot, GfMatrix4d const &world, TfTokenVector const &renderTags)
 {
     auto const &log = prism::logging::Current();
+    snapshot->volumePaths.push_back(path);
     if (!_PlacementEligible(scene, path, prim.dataSource, {}, renderTags)) return;
     if (HdInstancedBySchema::GetFromParent(prim.dataSource)) {
         log.warnOnce("volume", path.GetString() + "|instanced",

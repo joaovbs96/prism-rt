@@ -4205,6 +4205,12 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     set_tests_properties(prism_volume_usd_differs PROPERTIES WILL_FAIL TRUE
         FIXTURES_REQUIRED "prism_parity_volume_usd;prism_parity_volume_missing_file")
 
+    # Edits of a scene with a volume: which ones build it again, and their images.
+    add_test(NAME prism_hydra_volume_updates
+        COMMAND prism_hydra_scene_bridge_test volume-updates "${_prism_volume_fixture}/volume_cloud.vdb")
+    set_tests_properties(prism_hydra_volume_updates PROPERTIES FIXTURES_REQUIRED prism_volume_fixture
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+
     # Warnings of both front ends: a missing file, an ignored field.
     foreach(_case "missing_file:volume_missing_file.usda:does not resolve"
                   "ignored_field:volume_cloud.usda:field 'temperature' is ignored")

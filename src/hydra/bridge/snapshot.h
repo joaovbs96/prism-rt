@@ -331,6 +331,8 @@ struct Snapshot {
     std::unordered_set<std::string> warnedFeatures;
     // The volumes of the walk, set on the scene before its commit.
     std::vector<prism::volume::Placed> volumes;
+    // Every volume prim of the walk, rendered or not.
+    std::vector<SdfPath> volumePaths;
     // The materials bound to volume prims.
     std::unordered_set<SdfPath, SdfPath::Hash> volumeMaterials;
     std::unordered_set<SdfPath, SdfPath::Hash> warnedMotionPaths;
