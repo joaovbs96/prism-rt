@@ -241,6 +241,24 @@ void TestData()
     const auto b = prism::curves::Refine(indexed.build(), 1.0);
     check(a.vertices == b.vertices, "indices: the same curve");
 
+    // Of several time samples, the one nearest to time 0.
+    using Times = std::vector<double>;
+    for (Times const& times : {Times{-0.5, -0.25, 0.0, 0.25, 0.5}, Times{-1.0, 0.0, 0.5}}) {
+        Curves line;
+        line.points = {0, 0, 0, 0, 0, 1};
+        line.counts = {2};
+        line.desc.type = Type::Linear;
+        CurvesDesc desc = line.build();
+        std::vector<std::vector<float>> positions;
+        for (double time : times) positions.push_back({float(time), 0, 0, float(time), 0, 1});
+        desc.points.clear();
+        for (size_t i = 0; i < times.size(); ++i)
+            desc.points.push_back({times[i], View(positions[i], 3, prism::DataType::Float32)});
+        const auto nearest = prism::curves::Refine(desc, 1.0);
+        check(nearest.vertices.size() == 8 && nearest.vertices[0] == 0.0f,
+              std::to_string(times.size()) + " time samples: the one nearest to time 0");
+    }
+
     // Vertex widths and a vertex primvar follow the curve; a constant primvar
     // is everywhere.
     Curves varying;

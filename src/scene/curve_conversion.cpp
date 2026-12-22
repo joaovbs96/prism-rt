@@ -1,5 +1,6 @@
 // Curves refined into linear rounded cones (curve_conversion.h).
 #include "scene/curve_conversion.h"
+#include "motion/motion.h"
 
 #include <algorithm>
 #include <array>
@@ -141,11 +142,7 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
 {
     RefinedCurves out;
     if (desc.points.empty()) Invalid("curves need points");
-    // The sample nearest to time 0 renders.
-    BufferView const* pointsView = &desc.points.front().value;
-    for (auto const& sample : desc.points)
-        if (std::abs(sample.time) < std::abs(desc.points.front().time)) pointsView = &sample.value;
-    BufferView const& points = *pointsView;
+    BufferView const& points = desc.points[motion::NearestIndex(desc.points)].value;
     if (!points.empty() && (points.components != 3 || (points.type != DataType::Float32 &&
                                                          points.type != DataType::Float64)))
         Invalid("curve points need 3 Float32 or Float64 components");
