@@ -80,11 +80,11 @@ prism::MaterialDesc Material(int kind)
     return desc;
 }
 
-prism::LightDesc Light()
+prism::LightDesc Light(float intensity = 20.0f)
 {
     prism::LightDesc light;
     light.transform = prism::Constant(Translate(0, 3, 4));
-    light.intensity = 20.0f;
+    light.intensity = intensity;
     return light;
 }
 
@@ -303,11 +303,18 @@ void TestEditsAndBatch(prism::Renderer const& renderer)
     Finish(session, "before the edits");
     check(Layout(session) == "callables", "a new material rendered with " + Layout(session));
     // A light while the kernel compiles, then another material: its kernel is another one.
-    t.scene.addLight(Light());
+    const prism::LightId light = t.scene.addLight(Light());
     t.scene.commit();
     session.restart();
     const std::vector<float> lit = Finish(session, "light edit");
     check(Layout(session) == "callables", "the light edit waited for the kernel");
+    // A value alone keeps the callables, and the plan says so.
+    t.scene.updateLight(light, Light(25.0f));
+    t.scene.commit();
+    session.restart();
+    check(!Same(Finish(session, "intensity edit"), lit), "the intensity edit changed nothing");
+    check(Layout(session) == "callables", "an intensity edit reports the " + Layout(session) + " over callables");
+    t.scene.updateLight(light, Light());
     t.scene.updateMaterial(t.material, Material(2));
     t.scene.commit();
     session.restart();

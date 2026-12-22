@@ -255,6 +255,7 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
     }
     const size_t estimate = facts.kernelEstimateBytes;
     layoutShape = prism::material::ShapeOf(caps, facts.programs, facts.imagePrograms);
+    const std::string previousReason = programPlan.layoutReason;
     programPlan = prism::material::PlanProgramSet(materialCount, caps, policy, facts);
     // The MDL compute kernel: from the programs translated alone (the layout
     // rule's estimate translated them on the worker pool) instead of
@@ -325,11 +326,14 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
         if (code.programs.empty() && code.success) keyedPrograms.push_back(prism::material::ProgramKeyOf(code.code));
     }
     prism::material::SealProgramSet(programPlan, keyedPrograms, features);
-    publishPlanCounts(true);
     // The same generated code and features (an edit that kept the materials
     // and the features) keep their pipeline.
     *compile = !(shared == pipelineBase && pipelineCode && pipelineCode->kernelFeatures == features &&
                  pipeline != VK_NULL_HANDLE && (!interim || interimAllowed));
+    // Callables kept in place of the planned kernel stay the layout.
+    if (!*compile && callables && programPlan.layout == Layout::Kernel)
+        prism::material::MoveToCallables(programPlan, previousReason);
+    publishPlanCounts(true);
     if (*compile) {
         pipeline = VK_NULL_HANDLE;
         pipelineCode = nullptr;
