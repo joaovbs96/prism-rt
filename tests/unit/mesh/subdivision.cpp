@@ -203,7 +203,7 @@ int main()
         std::vector<int> ids;
         for (size_t c = 0; c < indices.size(); ++c) {
             smoothed.insert(smoothed.end(), points.begin() + 3 * indices[c], points.begin() + 3 * indices[c] + 3);
-            ids.push_back(c < 4 ? 1 : 2);
+            ids.push_back(int(c));
         }
         Input quads;
         quads.scheme = Scheme::Bilinear;
@@ -256,12 +256,13 @@ int main()
 
         source.primvars.push_back({"ids", faceVarying(prism::mesh::PrimvarView::Type::Int, 1, ids.data())});
         const prism::mesh::MeshConversion withIds = prism::mesh::ConvertMesh(source, settings);
-        bool means = withIds.mesh && withIds.mesh->primvarStride == 5;
-        for (size_t v = 0; means && v < withIds.mesh->vertices.size(); ++v) {
+        bool firsts = withIds.mesh && withIds.mesh->primvarStride == 5;
+        for (size_t v = 0; firsts && v < withIds.mesh->vertices.size(); ++v) {
             const float id = withIds.mesh->primvarValues[5 * v];  // sorted by name
-            means &= id == 1.0f || id == 2.0f;
+            const float x = withIds.mesh->vertices[v].x();
+            firsts &= (id == 0.0f && x <= 1.0f) || (id == 4.0f && x >= 1.0f);
         }
-        Check(means, "integer face-varying primvars keep one value per authored face");
+        Check(firsts, "integer face-varying primvars keep the first corner's value on each authored face");
     }
 
     // MalformedFaceCount counts the faces the polygon conversion skips: the

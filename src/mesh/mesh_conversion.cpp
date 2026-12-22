@@ -385,22 +385,14 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
     auto coarseFace = [&](size_t face) {
         return refined.valid ? size_t(refined.coarseFaces[face]) : face;
     };
-    // Face-varying integers of refined meshes have no interpolation rule: the
-    // mean of each authored face.
-    std::vector<std::vector<float>> faceMeans(extras.size());
+    // Face-varying integers of refined meshes are not blended: each authored
+    // face keeps the value of its first corner.
+    std::vector<size_t> firstCorners;
     if (refined.valid) {
-        for (size_t e = 0; e < extras.size(); ++e) {
-            if (extras[e].interpolation != Interpolation::FaceVarying || extras[e].interpolable) continue;
-            const int n = extras[e].components;
-            faceMeans[e].assign(coarseCounts.size() * size_t(n), 0.0f);
-            size_t corner = 0;
-            for (size_t f = 0; f < coarseCounts.size(); ++f) {
-                const int count = std::max(0, coarseCounts[f]);
-                for (int k = 0; k < count && corner + k < coarseIndices.size(); ++k)
-                    for (int c = 0; c < n; ++c)
-                        faceMeans[e][f * n + c] += extras[e].values[(corner + k) * n + c] / float(std::max(1, count));
-                corner += size_t(count);
-            }
+        size_t corner = 0;
+        for (int count : coarseCounts) {
+            firstCorners.push_back(corner);
+            corner += size_t(count);
         }
     }
     // Values of every extra primvar at one corner of a (refined) face.
@@ -418,7 +410,7 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
                 if (!refined.valid) values = extra.values.data() + cornerIndex * n;
                 else if (channel == kAsUvs) values = refined.uvs.data() + cornerIndex * n;
                 else if (channel >= 0) values = refined.faceVaryingData[channel].data() + cornerIndex * n;
-                else values = faceMeans[e].data() + coarseFace(face) * n;
+                else values = extra.values.data() + firstCorners[coarseFace(face)] * n;
             } else if (extra.interpolation == Interpolation::Uniform) {
                 values = extra.values.data() + coarseFace(face) * n;
             } else {
