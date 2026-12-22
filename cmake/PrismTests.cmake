@@ -486,6 +486,13 @@ add_executable(prism_texture_writer_test tests/unit/textures/texture_writer.cpp)
 target_link_libraries(prism_texture_writer_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_writer_test COMMAND prism_texture_writer_test)
 set_tests_properties(prism_texture_writer_test PROPERTIES TIMEOUT 300)
+# DWA-compressed EXR round trips; runs only against OpenEXR older than 3.2
+# (otherwise exits with the skip code).
+add_executable(prism_exr_dwa_older_openexr_test tests/unit/textures/exr_dwa_older_openexr.cpp)
+target_link_libraries(prism_exr_dwa_older_openexr_test PRIVATE OpenImageIO::OpenImageIO OpenEXR::OpenEXRCore)
+add_test(NAME prism_exr_dwa_older_openexr_test COMMAND prism_exr_dwa_older_openexr_test)
+set_tests_properties(prism_exr_dwa_older_openexr_test PROPERTIES SKIP_RETURN_CODE 77
+    ENVIRONMENT "${_prism_test_environment}")
 add_executable(prism_texture_mip_rounding_test tests/unit/textures/texture_mip_rounding.cpp)
 target_link_libraries(prism_texture_mip_rounding_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_mip_rounding_test COMMAND prism_texture_mip_rounding_test)

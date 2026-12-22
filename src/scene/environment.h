@@ -752,8 +752,8 @@ class CylindricalEnvironmentMap : public Environment {
     Color3 sample(const RayHit& ray_hit) override {
         // Y is up, swap x for y and z for x
         Float3 d = ray_hit.d.normalize();
-        float lon = std::atan2f(d.z(), d.x());
-        float lat = std::acosf(d.y());
+        float lon = std::atan2(d.z(), d.x());
+        float lat = std::acos(d.y());
 
         // wrap around full circle if negative
         lon = lon < 0.f ? lon + (2.f * PI) : lon;
