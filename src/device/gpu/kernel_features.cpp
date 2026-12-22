@@ -205,6 +205,7 @@ uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene
     absent(kFeatureReferenceTextures, false);
     // Texture coordinate sets beyond the first are rare too.
     features = WithKernelTextureSpaces(features, 1u);
+    // Whether a volume's material has a table or an emission is known once it has compiled.
     if (outlook.volumes && prism::volume::Supported()) features |= kFeatureVolumes;
     return features;
 }
