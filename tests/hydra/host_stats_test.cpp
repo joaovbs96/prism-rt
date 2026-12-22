@@ -311,6 +311,9 @@ void PreviewChecks(Fixture &fixture)
     settings.refinementDelayMs = 2000;
     settings.previewEnabled = true;
     fixture.bridge->SetSettings(settings);
+    // Only a new camera previews: leave the one an earlier check ended on.
+    MoveCamera(fixture, -3.0);
+    PrepareSettled(fixture);
     MoveCamera(fixture, -3.1);
     PrepareSettled(fixture);
     int64_t previews = Stat(fixture.bridge->GetStats(), "previewPublishes");
@@ -390,9 +393,9 @@ int RunHostStatsTests()
         RenderErrorChecks(fixture);
         ConversionErrorChecks(fixture);
         CurrentFrameChecks(fixture);
-        PreviewChecks(fixture);
         RestartRetryChecks(fixture);
         PassScratchChecks(fixture);
+        PreviewChecks(fixture);
     } catch (std::exception const &error) {
         SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
         SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", nullptr);
