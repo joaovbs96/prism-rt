@@ -58,17 +58,23 @@ auto Held(Signal& entered, Signal& release, Make make)
     };
 }
 
+// Returns once a second caller waits for the held compile.
+void WaitForWaiter(SharedCompiles<Result> const& compiles)
+{
+    const auto limit = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+    while (compiles.waiting() == 0 && std::chrono::steady_clock::now() < limit)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    check(compiles.waiting() == 1, "the second caller waits for the first one's compile");
+}
+
 void Sharing()
 {
     auto usable = [](Result const& r) { return r.ok || !r.cancelled; };
-    // Two callers, one key: one compile, both get its result. A is released once B
-    // has entered run(); a B that looks the key up only after A finished compiles
-    // itself, and the case is repeated.
-    for (int attempt = 1;; ++attempt) {
+    // Two callers, one key: one compile, both get its result.
+    {
         SharedCompiles<Result> compiles;
         std::atomic<int> compiled{0};
         Signal entered, release;
-        std::atomic<bool> bEntered{false};
         auto compileA = Held(entered, release, [&] {
             ++compiled;
             return Result{true, false, 42};
@@ -80,22 +86,17 @@ void Sharing()
         bool sharedA = false, sharedB = false;
         auto a = std::async(std::launch::async, [&] { return compiles.run("k", compileA, usable, nullptr, &sharedA); });
         check(entered.wait(), "the first caller compiles");
-        auto b = std::async(std::launch::async, [&] {
-            bEntered = true;
-            return compiles.run("k", compileB, usable, nullptr, &sharedB);
-        });
-        while (!bEntered) std::this_thread::yield();
+        auto b = std::async(std::launch::async, [&] { return compiles.run("k", compileB, usable, nullptr, &sharedB); });
+        WaitForWaiter(compiles);
         release.set();
         const auto ra = a.get(), rb = b.get();
-        if (compiled == 2 && !sharedB && attempt < 100) continue; // B looked up late
         check(compiled == 1, "one compile for two callers of a key (" + std::to_string(compiled.load()) + ")");
         check(ra && rb && ra->value == 42 && rb->value == 42, "both callers get the result");
         check(!sharedA && sharedB, "the second caller got the first one's result");
-        check(compiles.running() == 0, "no key left running");
+        check(compiles.running() == 0 && compiles.waiting() == 0, "no key left running");
         // Later: compiled again (the SPIR-V cache serves later callers, not this).
         (void)compiles.run("k", compileB, usable);
         check(compiled == 2, "a finished key compiles again when asked again");
-        break;
     }
     // A cancelled compile is not reused: the waiter compiles itself.
     {
@@ -116,6 +117,7 @@ void Sharing()
                 return Result{true, false, 7};
             }, usable, nullptr, &shared);
         });
+        WaitForWaiter(compiles);
         release.set();
         const auto rb = b.get();
         (void)a.get();
@@ -139,6 +141,7 @@ void Sharing()
         auto b = std::async(std::launch::async, [&] {
             return compiles.run("k", [] { return Result{true, false, 9}; }, usable);
         });
+        WaitForWaiter(compiles);
         release.set();
         const auto rb = b.get();
         check(a.get(), "a throwing compile throws to its caller");
