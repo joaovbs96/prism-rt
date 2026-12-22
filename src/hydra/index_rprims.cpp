@@ -10,7 +10,8 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 TfTokenVector const &PrismRprimIds::SupportedTypes()
 {
-    static const TfTokenVector types{HdPrimTypeTokens->mesh, HdPrimTypeTokens->sphere};
+    // A volume has no surface: no pixel of the primId AOV holds its id.
+    static const TfTokenVector types{HdPrimTypeTokens->mesh, HdPrimTypeTokens->sphere, HdPrimTypeTokens->volume};
     return types;
 }
 

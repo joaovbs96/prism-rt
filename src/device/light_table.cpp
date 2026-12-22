@@ -5,6 +5,8 @@
 
 #include "light_table.h"
 
+#include "scene/volume_grid.h"
+
 #include <array>
 #include <tuple>
 
@@ -25,6 +27,9 @@ size_t MaxVaryingEmitterTriangles()
 bool SceneHasEmitters(SceneManager& scene)
 {
     using namespace light_table_detail;
+    if (scene.volumes)
+        for (volume::Placed const& placed : scene.volumes->volumes)
+            if (placed.emission) return true;
     bool varying = false;
     for (auto const& [id, geometry] : scene.geometry) {
         if (!geometry || scene.disabled_placements.contains(id)) continue;

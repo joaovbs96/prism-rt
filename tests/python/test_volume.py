@@ -72,6 +72,40 @@ def test_add_volume_dense(renderer):
         scene.add_volume(values=np.zeros((4, 4), np.float32))
 
 
+def test_volume_dictionary(renderer):
+    if not renderer.capabilities().volumes:
+        pytest.skip("this build reads no volume grids")
+    values = np.linspace(0.0, 4.0, 60, dtype=np.float32).reshape(3, 4, 5)
+    scene = prism.Scene.from_dict(renderer, {
+        # Instances first: references resolve whatever the order.
+        "instances": {"placed": {"prototype": "smoke", "transform": prism.translate(-1, -1, 0)}},
+        "volumes": {"smoke": {"values": values, "index_to_object": prism.scale(0.5), "albedo": (0.2, 0.5, 0.8)}},
+        "environments": {"sky": {"color": (0.5, 0.5, 0.5)}},
+    })
+    camera = prism.Camera.look_at((0, 0, 5), (0, 0, 0), vertical_fov=40, aspect=1.0)
+    image = render(renderer, scene, camera)
+    assert image.min() < 0.45  # the volume absorbs
+    description = scene.to_dict()
+    smoke = description["volumes"]["smoke"]
+    assert set(smoke) == {"values", "index_to_object", "albedo"}
+    assert np.array_equal(smoke["values"], values)
+    assert np.array_equal(image, render(renderer, prism.Scene.from_dict(renderer, description), camera))
+
+    # A file, by its grid's name; several fields, and fields set later, stay descriptions.
+    fields = [prism.VolumeFieldDesc(name=name, file="smoke.vdb", grid_name=name) for name in ("density", "heat")]
+    scene.add_volume("smoke.vdb", name="file")
+    scene.add_volume("smoke.vdb", grid_name="soot", extinction=(2, 2, 2), name="grid")
+    scene.add_volume(fields=fields, name="fields")
+    scene.update_volume("smoke", fields=fields[:1])
+    volumes = prism.Scene.from_dict(renderer, scene.to_dict()).to_dict()["volumes"]
+    assert volumes["file"] == {"file": "smoke.vdb"}
+    assert volumes["grid"] == {"file": "smoke.vdb", "grid_name": "soot", "extinction": (2, 2, 2)}
+    assert [field.name for field in volumes["fields"]["fields"]] == ["density", "heat"]
+    assert volumes["smoke"] == {"file": "smoke.vdb", "albedo": pytest.approx((0.2, 0.5, 0.8))}
+    with pytest.raises(prism.InvalidArgumentError, match=r"scene\.volumes\['bad'\]: .*3D array"):
+        prism.Scene.from_dict(renderer, {"volumes": {"bad": {"values": np.zeros((4, 4), np.float32)}}})
+
+
 def test_volume_material(renderer):
     if not renderer.capabilities().volumes:
         pytest.skip("this build reads no volume grids")

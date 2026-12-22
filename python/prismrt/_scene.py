@@ -523,6 +523,8 @@ class Scene:
                     fields["prototype"] = self._prototype(fields["prototype"])
                 if "materials" in fields:
                     fields["materials"] = self._materials(fields["materials"])
+            if entry.kind == "volume" and "fields" in fields:
+                entry.arrays = {}  # the grid given to add_volume is replaced
             _set_fields(desc, fields, f"update {entry.kind}")
         getattr(native, f"update_{entry.kind}")(handle, desc)
         entry.desc = desc

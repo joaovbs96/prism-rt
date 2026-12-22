@@ -16,7 +16,7 @@ _OBJ = (".obj",)
 
 
 def scene_bounds(scene):
-    """The world bounds of the scene's visible geometry as
+    """The world bounds of the scene's visible geometry, volumes left out, as
     ``((x0, y0, z0), (x1, y1, z1))``, or None for a scene without any."""
     return _prism.scene_bounds(scene._native)
 

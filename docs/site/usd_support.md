@@ -65,13 +65,13 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 
 ### Default dome
 
-A scene with no lights, no dome light and no emissive geometry gets a default dome:
+A scene with no lights, no dome light and no emissive geometry or volume gets a default dome:
 
 - on the command line, in C++ and in Python, a dome with USD's default dome texture. `--default-dome false` (C++ `SceneOptions::defaultDome`, Python `default_dome=False`) leaves the scene black;
 - standalone tools (the command line, the SDK and Python) add the default dome to unlit scenes; inside a host application (and in `prism_hydra_render`, which acts as one), the host's default-light setting decides, and the dome is applied to every scene;
 - in usdview, usdview's own default dome light, which PrismRT's usdview plugin (`prismUsdview`) turns on. **Lights > Enable Default Dome Light** turns it off. As with every Hydra renderer, the light is applied to every scene: it adds to the scene's lights and dome lights, and emissive geometry does not turn it off, because you asked for the light.
 
-The command line, the SDK and Python add their dome on their own, so they skip it when the scene has emissive geometry, and log a warning that names the emissive materials. Pass `--env`, `--env-color` or a dome light to light such a scene.
+The command line, the SDK and Python add their dome on their own, so they skip it when the scene has emissive geometry or an emissive volume, and log a warning that names the emissive materials. Pass `--env`, `--env-color` or a dome light to light such a scene.
 
 <figure class="pr-compare" markdown="span">
   ![The tea set under a small sphere light: sharp shadows](../images/guides/usd_light_sphere.jpg){ loading=lazy data-label="SphereLight" }
@@ -180,9 +180,13 @@ A `UsdVolVolume` renders on the CPU and Vulkan (a build with OpenVDB; Metal leav
 
 The extinction can be any function of one float field, and the emission any function of one float field, the same or another. Coefficients without a field fill the box of the volume's active voxels. `blackbody` also returns light at 0 kelvin, so multiply it by a field or the whole box glows. Emission lights the scene only where paths meet the volume; it is not sampled as a light.
 
+Where the camera sees nothing behind a volume (no dome, or a hidden one), alpha is the share of light the volume stops: 0 for a glow without extinction. The glow itself is in the premultiplied colour, so an EXR keeps it and a viewer adds it to its background. An 8-bit file with alpha stores straight colour, which cannot hold it: write an EXR, or the colour without alpha.
+
 These give a warning and the default volume: materials with only another render context's volume output (such as Karma's), nodes that are not in the MaterialX libraries, an extinction that reads more than one field, a vector field, the position or a texture, and an anisotropy that varies. An emission like that is left out and the rest of the material renders. A field the volume does not have reads as its `geompropvalue` `default`, with a warning.
 
-Fields the material does not read, instanced volumes, `fieldIndex` above 0 and time-sampled animation within the shutter are not read; each is a warning, as is a file that does not exist. On Vulkan the volumes' grids stay in the GPU's memory, at most 4 GB together; a scene whose grids do not fit renders on the CPU with a message, or stops with it when the Vulkan device was asked for.
+Fields the material does not read, instanced volumes, `fieldIndex` above 0 and motion while the shutter is open are ignored; each is a warning, as is a file that does not exist. On Vulkan the volumes' grids stay in the GPU's memory, at most 4 GB together; a scene whose grids do not fit renders on the CPU with a message, or stops with it when the Vulkan device was asked for.
+
+A volume has no surface: the depth, normal, position and id AOVs hold what is behind it, and a click in a viewport selects that.
 
 ## Motion
 

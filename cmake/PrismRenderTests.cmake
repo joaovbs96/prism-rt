@@ -4223,24 +4223,36 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
             FIXTURES_REQUIRED prism_volume_fixture)
     endforeach()
 
-    # Warnings of both front ends: a missing file, an ignored field.
+    # Edits of a scene with a volume: which ones build it again, and their images.
+    add_test(NAME prism_hydra_volume_updates
+        COMMAND prism_hydra_scene_bridge_test volume-updates "${_prism_volume_fixture}/volume_cloud.vdb")
+    set_tests_properties(prism_hydra_volume_updates PROPERTIES FIXTURES_REQUIRED prism_volume_fixture
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+
+    # Warnings of both front ends: a missing file, an ignored field, motion while the shutter is open.
+    configure_file(tests/hydra/fixtures/volume_moving.usda.in "${_prism_volume_fixture}/volume_moving.usda" COPYONLY)
     foreach(_case "missing_file:volume_missing_file.usda:does not resolve"
-                  "ignored_field:volume_cloud.usda:field 'temperature' is ignored")
+                  "ignored_field:volume_cloud.usda:field 'temperature' is ignored"
+                  "moving:volume_moving.usda:volume /World/Parent/Cloud moves while the shutter is open")
         string(REPLACE ":" ";" _parts "${_case}")
         list(GET _parts 0 _name)
         list(GET _parts 1 _file)
         list(GET _parts 2 _message)
-        if(_name STREQUAL "ignored_field")
-            set(_scene "${_prism_volume_fixture}/${_file}")
-        else()
+        if(_name STREQUAL "missing_file")
             set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_file}")
+        else()
+            set(_scene "${_prism_volume_fixture}/${_file}")
+        endif()
+        set(_time)
+        if(_name STREQUAL "moving")
+            set(_time --time 1)
         endif()
         add_test(NAME prism_volume_usd_${_name}_cli
-            COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 8 --height 8 --spp 1
+            COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 8 --height 8 --spp 1 ${_time}
                 --device cpu ${_prism_fixed_sampling} --output "${_prism_volume_fixture}/${_name}_cli.exr")
         add_test(NAME prism_volume_usd_${_name}_hydra
             COMMAND prism_hydra_render "${_scene}" /World/Camera "${_prism_volume_fixture}/${_name}_hydra.exr"
-                8 8 1 ${_prism_fixed_sampling})
+                8 8 1 ${_time} ${_prism_fixed_sampling})
         foreach(_frontend cli hydra)
             set_tests_properties(prism_volume_usd_${_name}_${_frontend} PROPERTIES
                 ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"

@@ -40,6 +40,9 @@ PRISM_USD_INTERNAL_API std::optional<VolumeDesc> MakeVolumeDesc(std::string cons
                                                                 pxr::ArResolverContext const& context,
                                                                 std::vector<std::string> const& materialFields = {});
 
+// Warns once that a volume moves while the shutter is open: it renders where it is at the frame time.
+PRISM_USD_INTERNAL_API void WarnMoving(std::string const& volumePath);
+
 // The volume prim types a scene index may carry for a field (Hydra bprims).
 inline bool IsOpenVdbFieldType(std::string const& primType) { return primType == "openvdbAsset"; }
 

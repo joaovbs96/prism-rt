@@ -283,6 +283,7 @@ struct PathState {
     int volumeEvents;          // scattering events inside media
 #if PRISM_FEATURE_VOLUMES
     int volumeScatters;        // of which in heterogeneous volumes (maxVolumeDepth)
+    float3 volumeGlow;         // the volumes' emission while `tracking` (renderSample)
 #endif
     // The medium the path travels in (entered through a front face), traced
     // as a random walk with spectral (hero channel) MIS: the innermost
@@ -1997,6 +1998,7 @@ struct PathTracer {
         path.volumeEvents = 0;
 #if PRISM_FEATURE_VOLUMES
         path.volumeScatters = 0;
+        path.volumeGlow = (float3)0.0f;
         crossVolumes = false;
 #endif
 #if PRISM_FEATURE_MATCHED_BOUNDARY
@@ -2564,6 +2566,9 @@ struct PathTracer {
                 PathRay shadow = spawnShadowRay(hit.surface, light.wi, light.distance - travel, true);
                 if (shadow.ray.tfar > shadow.ray.tnear) visibleLight = visible(shadow, shadowLinkBit(record));
             }
+#if PRISM_FEATURE_VOLUMES
+            visibleLight *= volumeLightTransmittance(ray, travel);
+#endif
             if (!(maxComponent(visibleLight) > 0.0f)) continue;
             const float phase = mediumPhasePdf(path.medium, dot(forward, light.wi));
             const float3 contribution = path.weight * light.radiance * visibleLight * exp(-sigmaT * travel) *
@@ -2673,6 +2678,9 @@ struct PathTracer {
         PathRay shadow = spawnShadowRay(hit.surface, wi, distance - hit.surface.t, true);
         float3 visibleLight = (float3)1.0f;
         if (shadow.ray.tfar > shadow.ray.tnear) visibleLight = visible(shadow, shadowBit);
+#if PRISM_FEATURE_VOLUMES
+        visibleLight *= volumeLightTransmittance(ray, hit.surface.t);
+#endif
         if (!(maxComponent(visibleLight) > 0.0f)) return;
         gatherDirect(contribution * visibleLight * contributionWeight(settings.contributions, path.depth + 1),
                      contribution * visibleLight);
@@ -2843,8 +2851,9 @@ struct PathTracer {
     }
 
     // The volumes' emission on the path's segment up to the hit (or the ray's
-    // end), whatever the free flight does there. No light sample reaches it.
-    void gatherVolumeEmission(PRISM_IN(Hit) hit, bool inMedium, float lightMis)
+    // end), whatever the free flight does there. No light sample or boundary
+    // probe reaches it, so it has no MIS weight.
+    void gatherVolumeEmission(PRISM_IN(Hit) hit, bool inMedium)
     {
         const float tEnd = hit.surface.valid ? hit.surface.t : path.ray.ray.tfar;
         const float3 origin = path.ray.ray.origin;
@@ -2862,7 +2871,9 @@ struct PathTracer {
         const float3 radiance = volumeEmission(backend, origin, direction, path.ray.ray.tnear, tEnd, volumeSeed(),
                                                mediumSigmaT, mediumScatters, capped);
         if (capped) backend.volumeStepCap();
-        PRISM_GATHER(path.weight * radiance * (lightMis * contributionWeight(settings.contributions, path.depth)));
+        const float3 light = path.weight * radiance * contributionWeight(settings.contributions, path.depth);
+        if (path.tracking) path.volumeGlow += light * clampContribution(light, lightEvents(false));
+        PRISM_GATHER(light);
     }
 
     // One light sample at a scattering event in a volume: the light `pick`
@@ -3108,8 +3119,11 @@ struct PathTracer {
                 PRISM_COST_EXTEND_END(costExtend, inMedium);
                 return hit;
             }
-            const float3 transmittance = exp(-(path.medium.sigmaA + path.medium.sigmaS) * hit.surface.t);
+            float3 transmittance = exp(-(path.medium.sigmaA + path.medium.sigmaS) * hit.surface.t);
             const float factor = path.probePhase / (path.probePhase * average(transmittance) + path.probeDensity);
+#if PRISM_FEATURE_VOLUMES
+            transmittance *= volumeLightTransmittance(path.ray, hit.surface.t);
+#endif
             path.weight *= transmittance * factor;
             path.throughput *= transmittance * factor;
             PRISM_COST_EXTEND_END(costExtend, inMedium);
@@ -3122,13 +3136,7 @@ struct PathTracer {
         // there; otherwise the path goes on with the tracking's weight, which
         // multiplies in after the lights the segment crosses (those see the
         // volumes through their own estimate, volumeLightTransmittance).
-        if (!probe && backend.volumeEmissionCount() > 0u) {
-#if PRISM_FEATURE_MEDIUM_GUIDING
-            gatherVolumeEmission(hit, inMedium, lightMis);
-#else
-            gatherVolumeEmission(hit, inMedium, 1.0f);
-#endif
-        }
+        if (!probe && backend.volumeEmissionCount() > 0u) gatherVolumeEmission(hit, inMedium);
         bool volumeSegment = false;
         float3 volumeWeight = (float3)1.0f;
         if (!probe && backend.volumeCount() > 0u) {
@@ -3254,7 +3262,7 @@ struct PathTracer {
         float3 crossed = (float3)0.0f;
         if (crossable > 0u || hitQuery) {
 #if PRISM_FEATURE_VOLUMES
-            crossVolumes = volumeSegment;
+            crossVolumes = volumeSegment || probe; // a probe has no free flight
 #endif
             crossed = crossedLights(path.ray, hit.surface.valid ? hit.surface.t : path.ray.ray.tfar,
                                                  !hit.surface.valid, PRISM_CAMERA_SEGMENT, weighted, path.previousPdf,
@@ -4205,7 +4213,13 @@ struct PathTracer {
                                          sampleSettings);
         SampleResult result;
         result.coverage = sampleSettings.transparentEscapes && traced.outcome == kPrimaryEscaped ? 0.0f : 1.0f;
-        float3 color = result.coverage == 0.0f ? (float3)0.0f : traced.radiance;
+#if PRISM_FEATURE_VOLUMES
+        // A camera ray that leaves the scene still shows the emission of the volumes it crossed.
+        const float3 radiance = result.coverage == 0.0f ? path.volumeGlow : traced.radiance;
+#else
+        const float3 radiance = result.coverage == 0.0f ? (float3)0.0f : traced.radiance;
+#endif
+        float3 color = radiance;
         if (sampleSettings.sampleClamp > 0.0f) {
             const float peak = maxComponent(color);
             if (peak > sampleSettings.sampleClamp) color *= sampleSettings.sampleClamp / peak;
@@ -4214,8 +4228,9 @@ struct PathTracer {
         result.guide = path.guide;
         if (approx) {
             // Scaled as the colour.
-            float scale = result.coverage == 0.0f ? 0.0f : sampleSettings.exposureScale;
-            const float peak = maxComponent(traced.radiance);
+            float scale = sampleSettings.exposureScale;
+            if (result.coverage == 0.0f) result.guide.direct = radiance;
+            const float peak = maxComponent(radiance);
             if (sampleSettings.sampleClamp > 0.0f && peak > sampleSettings.sampleClamp)
                 scale *= sampleSettings.sampleClamp / peak;
             result.guide.direct *= scale;
@@ -4226,19 +4241,23 @@ struct PathTracer {
         result.aovs.specular = (float3)0.0f;
         result.aovs.emission = (float3)0.0f;
         result.aovs.normal = (float3)0.0f;
-        if (aovs && result.coverage != 0.0f) {
+        if (aovs) {
             // The colour's scale: sample clamp and exposure (the contributions
             // were clamped as they were gathered).
             float scale = sampleSettings.exposureScale;
             if (sampleSettings.sampleClamp > 0.0f) {
-                const float peak = maxComponent(traced.radiance);
+                const float peak = maxComponent(radiance);
                 if (peak > sampleSettings.sampleClamp) scale *= sampleSettings.sampleClamp / peak;
             }
-            result.aovs.albedo = path.aov.albedo;
-            result.aovs.normal = path.aov.normal;
-            result.aovs.diffuse = path.aov.diffuse * scale;
-            result.aovs.specular = path.aov.specular * scale;
-            result.aovs.emission = path.aov.emission * scale;
+            if (result.coverage == 0.0f) {
+                result.aovs.emission = radiance * scale;
+            } else {
+                result.aovs.albedo = path.aov.albedo;
+                result.aovs.normal = path.aov.normal;
+                result.aovs.diffuse = path.aov.diffuse * scale;
+                result.aovs.specular = path.aov.specular * scale;
+                result.aovs.emission = path.aov.emission * scale;
+            }
         }
 #endif
         return result;

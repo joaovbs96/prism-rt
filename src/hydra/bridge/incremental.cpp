@@ -39,8 +39,15 @@ bool _UpdatePlacements(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot,
         return false;
     };
     if (forceRebuild) return fail("placement topology requires coherent rebuild");
-    // A volume is placed once, at the build: an ancestor's edit rebuilds.
-    if (prism::volume::HasVolumes(snapshot->scene->volumes)) return fail("a volume follows its ancestors");
+    // A volume is placed once, at the build: its edit or an ancestor's rebuilds.
+    auto edited = [&](SdfPath path) {
+        if (dirtyPaths.empty()) return true; // any prim
+        for (; !path.IsEmpty(); path = path.GetParentPath())
+            if (dirtyPaths.contains(path)) return true;
+        return false;
+    };
+    if (std::any_of(snapshot->volumePaths.begin(), snapshot->volumePaths.end(), edited))
+        return fail("a volume follows its ancestors");
     auto commit = [&] {
         if (cancelled && cancelled()) return false;
         if (!deferCommit) {

@@ -14,14 +14,22 @@
 //   - the volume depth: 0 only attenuates, 1 scatters once, more converge to
 //     the furnace's 1;
 //   - two instances of a volume share its grid; moving, hiding and removing
-//     them are volume edits, which share the acceleration structure;
+//     them are volume edits, which share the acceleration structure; one that
+//     moves over the shutter is a warning;
 //   - an unreadable field is an Error diagnostic and the volume is left out;
 //   - MaterialX volume materials: a chromatic density multiplier and a squared
 //     density against Beer-Lambert, the white furnace of albedo 1 under both,
-//     a glowing slab with and without absorption, instances of one volume
-//     under different materials, edits, and the warnings and errors.
+//     a glowing slab with and without absorption, over black and over nothing
+//     (alpha), alone in the scene (no default dome), instances of one volume
+//     under different materials, edits, and the warnings and errors;
+//   - smoke between a light and cloudy glass: the light the boundary probes of
+//     medium guiding find is attenuated as any other;
+//   - a volume inside an index-matched medium is the medium of both extinctions,
+//     lit by a sphere and by a distant light;
+//   - a glow above cloudy glass: medium guiding, whose probes find the lights
+//     alone, does not change it.
 //   prism_volume_render_test [--write <prefix> | --device cpu|vulkan|metal]
-// --device renders the analytic volume materials alone on that device.
+// --device renders the volume materials and the scenes with media alone on that device.
 #include <prism/io.h>
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -120,7 +128,7 @@ prism::InstanceId Place(prism::Scene& scene, prism::VolumeDesc const& volume,
 }
 
 struct Render {
-    std::vector<float> rgb;
+    std::vector<float> rgb, alpha, emission;
     unsigned width = 0, height = 0;
     double mean(int c) const
     {
@@ -128,11 +136,17 @@ struct Render {
         for (size_t p = 0; p < rgb.size() / 3; ++p) sum += rgb[p * 3 + size_t(c)];
         return sum / double(rgb.size() / 3);
     }
+    double coverage() const
+    {
+        double sum = 0;
+        for (float a : alpha) sum += a;
+        return sum / double(alpha.size());
+    }
 };
 
 Render RenderScene(prism::Renderer const& renderer, prism::Scene& scene, prism::CameraId camera, unsigned size,
                    int samples, bool nee, std::string const& name, bool centers = false,
-                   std::function<void(prism::RenderSettings&)> const& adjust = {})
+                   std::function<void(prism::RenderSettings&)> const& adjust = {}, bool emission = false)
 {
     prism::SessionOptions session;
     session.device = device;
@@ -140,6 +154,7 @@ Render RenderScene(prism::Renderer const& renderer, prism::Scene& scene, prism::
     session.width = session.height = size;
     session.camera = camera;
     session.aovs = {prism::Aov::Color};
+    if (emission) session.aovs.push_back(prism::Aov::Emission);
     session.settings.samples = samples;
     session.settings.adaptiveThreshold = 0.0f;
     session.settings.environmentMis = nee;
@@ -152,8 +167,14 @@ Render RenderScene(prism::Renderer const& renderer, prism::Scene& scene, prism::
     prism::Image const& color = result.aov(prism::Aov::Color);
     Render out;
     out.width = out.height = size;
-    for (size_t p = 0; p < size_t(size) * size; ++p)
+    for (size_t p = 0; p < size_t(size) * size; ++p) {
         out.rgb.insert(out.rgb.end(), color.floats() + p * color.channels(), color.floats() + p * color.channels() + 3);
+        out.alpha.push_back(color.channels() > 3 ? color.floats()[p * color.channels() + 3] : 1.0f);
+        if (!emission) continue;
+        prism::Image const& light = result.aov(prism::Aov::Emission);
+        out.emission.insert(out.emission.end(), light.floats() + p * light.channels(),
+                            light.floats() + p * light.channels() + 3);
+    }
     return out;
 }
 
@@ -415,6 +436,16 @@ void Instances(prism::Renderer const& renderer)
     scene.remove(front);
     edit("removed");
     expect(0, "removed");
+    auto warned = [&] {
+        for (auto const& d : scene.diagnostics())
+            if (d.message.find("without motion blur") != std::string::npos) return true;
+        return false;
+    };
+    Check(!warned(), "a volume that stands still is no warning");
+    scene.setTransform(first, {{0.0, Translated(0.0, 0.0, -3.0)}, {0.5, Translated(0.0, 0.0, -4.0)}});
+    edit("moving");
+    Check(warned(), "a volume that moves is a warning");
+    expect(1, "moving");
 }
 
 void Unreadable(prism::Renderer const& renderer)
@@ -482,7 +513,7 @@ prism::MaterialDesc VolumeMaterial(std::string const& name, std::string const& n
 const std::string kSquaredDensity =
     Field("D", "density") + Node("multiply", "D2", "float", Input("in1", "float", "D") + Input("in2", "float", "D"));
 
-// AbsorbingSlab's slab, `density` everywhere, and its camera.
+// AbsorbingSlab's slab, `density` everywhere, and its camera; a negative background: no environment.
 struct Slab {
     prism::Scene scene;
     prism::InstanceId instance;
@@ -498,7 +529,7 @@ struct Slab {
         instance = scene.addInstance(desc);
         prism::EnvironmentDesc environment = WhiteEnvironment();
         environment.color = Color3(background);
-        scene.addEnvironment(environment);
+        if (background >= 0.0f) scene.addEnvironment(environment);
         prism::CameraDesc c;
         c.projection = prism::CameraDesc::Projection::Orthographic;
         c.horizontalAperture = c.verticalAperture = 8;
@@ -546,6 +577,180 @@ void MaterialSlabs(prism::Renderer const& renderer)
     absorbing.expect(renderer, "material emission through absorption",
                      {1.0 * (1 - std::exp(-0.8)) + std::exp(-0.8), 0.25 * (1 - std::exp(-1.6)) + std::exp(-1.6),
                       4.0 * (1 - std::exp(-0.4)) + std::exp(-0.4)});
+}
+
+// A glow with nothing behind it (the dome hidden from the camera, or none: the glow is the scene's light): the
+// colour over black, all of it emission, with the alpha of the light the volume stops.
+void GlowOverNothing(prism::Renderer const& renderer)
+{
+    struct Case { char const* name; char const* absorption; double alpha; };
+    for (Case const& c : {Case{"glow", "0, 0, 0", 0.0}, Case{"absorbing glow", "1, 1, 1", 1.0 - std::exp(-0.8)}}) {
+        const std::string name = c.name;
+        const prism::MaterialDesc material =
+            VolumeMaterial("Glow", Field("D", "density"), "D", c.absorption, "0, 0, 0", "0", "1, 0.5, 2");
+        Slab slab(renderer, 1.0f, material, 0.0f), alone(renderer, 1.0f, material, -1.0f);
+        const Render black = RenderScene(renderer, slab.scene, slab.camera, 8, 1024, true, name + "_black", true);
+        const Render nothing = RenderScene(renderer, slab.scene, slab.camera, 8, 1024, true, name + "_nothing", true,
+                                           [](prism::RenderSettings& s) { s.domeCameraVisibility = false; }, true);
+        std::printf("%s over black %.5f, over nothing %.5f, alpha %.5f, expected %.5f\n", c.name, black.mean(0),
+                    nothing.mean(0), nothing.coverage(), c.alpha);
+        Check(black.mean(0) > 0.5 && nothing.rgb == black.rgb, name + " over nothing is the one over black");
+        Check(nothing.emission == nothing.rgb, name + " over nothing is in the emission AOV");
+        Check(std::abs(nothing.coverage() - c.alpha) < 0.012 && black.coverage() == 1.0, name + ": the alpha");
+        const Render lit = RenderScene(renderer, alone.scene, alone.camera, 8, 1024, true, name + "_alone", true);
+        Check(prism::detail::SceneAccess::committed(alone.scene).noEnvironment && lit.rgb == black.rgb,
+              name + " alone gets no default dome");
+    }
+}
+
+// A cube of 2 units about the origin.
+prism::MeshDesc Cube()
+{
+    static const std::vector<float> points = {-1, -1, -1, -1, -1, 1, -1, 1, -1, -1, 1, 1,
+                                              1,  -1, -1, 1,  -1, 1, 1,  1, -1, 1,  1, 1};
+    static const std::vector<int32_t> counts(6, 4);
+    static const std::vector<int32_t> indices = {0, 1, 3, 2, 4, 6, 7, 5, 0, 4, 5, 1, 2, 3, 7, 6, 0, 2, 6, 4, 1, 5, 7, 3};
+    prism::MeshDesc desc;
+    desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+    desc.faceVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+    desc.faceVertexIndices = prism::BufferView::Of(indices, 1, prism::DataType::Int32);
+    return desc;
+}
+
+// Smooth glass that holds a grey medium: its transmittance over one unit and its scattering coefficient.
+prism::MaterialDesc CloudyGlass(std::string const& ior, std::string const& specular, double transmittance, double scattering)
+{
+    auto grey = [](double value) {
+        const std::string text = std::to_string(value);
+        return text + ", " + text + ", " + text;
+    };
+    prism::MaterialDesc desc;
+    desc.kind = prism::MaterialDesc::Kind::MaterialXString;
+    desc.name = "Glass";
+    desc.document =
+        "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n" +
+        Node("open_pbr_surface", "Surface", "surfaceshader",
+             Input("base_weight", "float", "0") + Input("transmission_weight", "float", "1") +
+                 Input("transmission_color", "color3", grey(transmittance)) + Input("transmission_depth", "float", "1") +
+                 Input("transmission_scatter", "color3", grey(scattering)) + Input("specular_roughness", "float", "0") +
+                 Input("specular_weight", "float", specular) + Input("specular_ior", "float", ior)) +
+        Node("surfacematerial", "Glass", "material", Input("surfaceshader", "surfaceshader", "Surface")) + "</materialx>\n";
+    return desc;
+}
+
+// The cube under `material`, seen from the front, with nothing else in the scene.
+struct GlassCube {
+    prism::Scene scene;
+    prism::CameraId camera;
+    GlassCube(prism::Renderer const& renderer, prism::MaterialDesc const& material, double distance, float focalLength)
+        : scene(renderer.createScene({}))
+    {
+        prism::InstanceDesc cube;
+        cube.prototype = scene.addMesh(Cube());
+        cube.materials = {scene.addMaterial(material)};
+        scene.addInstance(cube);
+        prism::CameraDesc desc;
+        desc.horizontalAperture = desc.verticalAperture = 24;
+        desc.focalLength = focalLength;
+        desc.cameraToWorld = prism::Constant(Translated(0.0, 0.0, distance));
+        camera = scene.addCamera(desc);
+    }
+    // An absorbing box of `extinction`: dims voxels of `spacing` from `origin`.
+    void smoke(std::array<int, 3> dims, std::array<double, 3> spacing, std::array<double, 3> origin, float extinction)
+    {
+        prism::VolumeDesc volume;
+        volume.fields = {Field(dims, 1.0, std::make_shared<std::vector<float>>(size_t(dims[0] * dims[1] * dims[2]), 1.0f))};
+        prism::Matrix4d m = Translated(origin[0], origin[1], origin[2]);
+        for (int axis = 0; axis < 3; ++axis) m[axis][axis] = spacing[size_t(axis)];
+        volume.fields[0].indexToObject = m;
+        volume.extinction = Color3(extinction);
+        volume.albedo = Color3(0.0f);
+        Place(scene, volume);
+    }
+};
+
+// Smoke of depth 2 between a far light and a cube of cloudy glass that only the light's rays cross: it dims the
+// cube to exp(-2). Boundary probes find most of that light.
+void SmokeBeforeGlass(prism::Renderer const& renderer)
+{
+    double lit[2];
+    for (bool smoke : {false, true}) {
+        GlassCube cube(renderer, CloudyGlass("1.5", "1", 0.9, 2.0), 4.9, 62);
+        prism::LightDesc light;
+        light.shape = prism::LightDesc::Shape::Sphere;
+        light.radius = 5.0f;
+        light.intensity = 50.0f;
+        light.transform = prism::Constant(Translated(0.0, 40.0, 0.0));
+        cube.scene.addLight(light);
+        if (smoke) cube.smoke({12, 15, 12}, {0.5, 0.1, 0.5}, {-2.75, 1.55, -2.75}, 2.0f / 1.5f);
+        cube.scene.commit();
+        lit[smoke] = RenderScene(renderer, cube.scene, cube.camera, 24, 512, true, smoke ? "glass_smoke" : "glass_clear").mean(0);
+    }
+    std::printf("cloudy glass behind smoke: %.5f of %.5f, expected %.5f\n", lit[1], lit[0], std::exp(-2.0) * lit[0]);
+    Check(std::abs(lit[1] / lit[0] - std::exp(-2.0)) < 0.1 * std::exp(-2.0), "smoke dims the glass behind it");
+}
+
+// An absorbing volume that fills a scattering medium of IOR 1 is the medium with both extinctions: the light
+// samples of the medium's events see the volume.
+void VolumeInMedium(prism::Renderer const& renderer)
+{
+    const double scattering = 0.2, absorption = 0.05, extinction = 1.0;
+    for (bool distant : {false, true}) {
+        double mean[2];
+        for (bool volume : {false, true}) {
+            const double depth = scattering + absorption + (volume ? 0.0 : extinction);
+            GlassCube cube(renderer, CloudyGlass("1", "0", std::exp(-depth), scattering), 20.0, 240);
+            prism::LightDesc light;
+            prism::Matrix4d down;  // -Z to -Y
+            down[1][1] = down[2][2] = 0.0;
+            down[1][2] = -1.0;
+            down[2][1] = 1.0;
+            down[3][1] = 4.0;
+            light.transform = prism::Constant(down);
+            light.shape = distant ? prism::LightDesc::Shape::Distant : prism::LightDesc::Shape::Sphere;
+            light.angle = 0.0f;
+            light.radius = 1.0f;
+            light.intensity = distant ? 10.0f : 20.0f;
+            cube.scene.addLight(light);
+            if (volume) cube.smoke({50, 50, 50}, {0.04, 0.04, 0.04}, {-0.98, -0.98, -0.98}, float(extinction));
+            cube.scene.commit();
+            const std::string name = std::string(volume ? "medium_volume" : "medium") + (distant ? "_distant" : "_sphere");
+            mean[volume] = RenderScene(renderer, cube.scene, cube.camera, 16, 256, true, name).mean(0);
+        }
+        std::printf("an index-matched medium with a volume, %s light: %.5f, one medium %.5f\n",
+                    distant ? "distant" : "sphere", mean[1], mean[0]);
+        Check(mean[0] > 0.01 && std::abs(mean[1] - mean[0]) < 0.05 * mean[0],
+              "a volume inside a medium attenuates its light samples");
+    }
+}
+
+// Cloudy glass under a glow that encloses a dim light: the boundary probes go to the light and find no emission.
+void GlowOverGlass(prism::Renderer const& renderer)
+{
+    double lit[2];
+    for (bool guiding : {false, true}) {
+        GlassCube cube(renderer, CloudyGlass("1.5", "1", 0.9, 2.0), 4.9, 62);
+        prism::LightDesc light;
+        light.shape = prism::LightDesc::Shape::Sphere;
+        light.radius = 1.5f;
+        light.intensity = 1e-4f;
+        light.transform = prism::Constant(Translated(0.0, 4.0, 0.0));
+        cube.scene.addLight(light);
+        prism::VolumeDesc volume;
+        volume.fields = {Field({20, 20, 20}, 0.2, std::make_shared<std::vector<float>>(size_t(8000), 1.0f))};
+        prism::InstanceDesc glow;
+        glow.prototype = cube.scene.addVolume(volume);
+        glow.transform = prism::Constant(Translated(-1.9, 2.0, -1.9));
+        glow.materials = {cube.scene.addMaterial(
+            VolumeMaterial("Glow", Field("D", "density"), "D", "0, 0, 0", "0, 0, 0", "0", "1, 1, 1"))};
+        cube.scene.addInstance(glow);
+        cube.scene.commit();
+        lit[guiding] = RenderScene(renderer, cube.scene, cube.camera, 24, 512, true,
+                                   guiding ? "glow_glass_guided" : "glow_glass", false,
+                                   [&](prism::RenderSettings& s) { s.nee.mediumGuiding = guiding; }).mean(0);
+    }
+    std::printf("cloudy glass under a glow: %.5f with medium guiding, %.5f without\n", lit[1], lit[0]);
+    Check(lit[0] > 0.1 && std::abs(lit[1] - lit[0]) < 0.03 * lit[0], "medium guiding keeps the emission of volumes");
 }
 
 // The furnace of a material of albedo 1, its density as it is and squared (a table).
@@ -631,6 +836,20 @@ void MaterialBindings(prism::Renderer const& renderer)
     slab.expect(renderer, "no volume material", {std::exp(-1.8), std::exp(-1.8), std::exp(-1.8)});
 }
 
+// The volume materials and the scenes with media, on every device.
+void Materials(prism::Renderer const& renderer)
+{
+    MaterialSlabs(renderer);
+    GlowOverNothing(renderer);
+    SmokeBeforeGlass(renderer);
+    VolumeInMedium(renderer);
+    GlowOverGlass(renderer);
+    // Tolerances of at least six standard deviations of a render's mean over seeds.
+    MaterialFurnace(renderer, "furnace_grey", "5, 5, 5", {0.003, 0.003, 0.003});
+    MaterialFurnace(renderer, "furnace_chromatic", "1, 1.5, 2", {0.006, 0.001, 0.0075});
+    MaterialBindings(renderer);
+}
+
 void MaterialWarnings(prism::Renderer const& renderer)
 {
     auto warns = [&](char const* what, prism::MaterialDesc const& material, std::string const& text, size_t placed,
@@ -689,9 +908,7 @@ int main(int argc, char** argv)
     prism::Renderer renderer(Options());
     if (materials) {
         if (!std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) return 77;
-        MaterialSlabs(renderer);
-        MaterialFurnace(renderer);
-        MaterialBindings(renderer);
+        Materials(renderer);
         return failures ? 1 : 0;
     }
     AbsorbingSlab(renderer);
@@ -702,11 +919,7 @@ int main(int argc, char** argv)
     Instances(renderer);
     Unreadable(renderer);
     if (std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) {
-        MaterialSlabs(renderer);
-        // Tolerances of at least six standard deviations of a render's mean over seeds.
-        MaterialFurnace(renderer, "furnace_grey", "5, 5, 5", {0.003, 0.003, 0.003});
-        MaterialFurnace(renderer, "furnace_chromatic", "1, 1.5, 2", {0.006, 0.001, 0.0075});
-        MaterialBindings(renderer);
+        Materials(renderer);
         MaterialWarnings(renderer);
     }
     if (failures) return 1;
