@@ -1,3 +1,4 @@
+#include "material/materialx/cached_document.h"
 #include "material/materialx/resolved_resource.h"
 
 #include "cache/store.h"
@@ -248,6 +249,8 @@ int main(int argc, char **argv)
         {
             const auto documents = root / "documents";
             const std::string xml = "<materialx version=\"1.39\"/>\n";
+            require(!publishersOverlap([&] { return prism::materialx::PublishMaterialXDocument(xml, documents); }),
+                    "a converted document was published twice at the same time");
             require(!publishersOverlap([&] {
                         std::filesystem::path path;
                         require(prism::materials::service_detail::PublishImmutableText(documents, "usd", xml, &path),
