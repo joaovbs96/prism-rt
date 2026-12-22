@@ -307,14 +307,19 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
     return storage;
 }
 
-// The volumes: each one's density field, loaded once per description, placed
-// with the default volume's coefficients in scene units. A field that cannot
-// be read is an Error diagnostic and its volume is left out.
+// The visible volume instances: each description's density field, loaded once,
+// placed with the default volume's coefficients in scene units. A field that
+// cannot be read is an Error diagnostic and its volume is left out.
 std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
 {
     auto set = std::make_shared<volume::VolumeSet>();
     const float unit = float(metersPerUnit());
-    volumes.forEach([&](uint64_t, VolumeEntry& entry) {
+    std::set<uint64_t> skipped;  // reported this commit
+    instances.forEach([&](uint64_t, InstanceDesc& instance) {
+        if (instance.prototype.kind() != PrototypeId::Kind::Volume || !instance.visible) return;
+        const uint64_t handle = instance.prototype.value();
+        if (skipped.count(handle)) return;
+        VolumeEntry& entry = volumes.get(handle, "volume (of an instance)");
         VolumeDesc const& desc = entry.desc;
         VolumeFieldDesc const* density = nullptr;
         for (VolumeFieldDesc const& field : desc.fields)
@@ -322,6 +327,7 @@ std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
         if (!density && desc.fields.size() == 1) density = &desc.fields.front();
         if (!density) {
             diagnose(DiagnosticLevel::Error, "volume", "a volume has no density field; it is not rendered");
+            skipped.insert(handle);
             return;
         }
         if (!entry.grid) {
@@ -332,6 +338,7 @@ std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
                                  : volume::LoadGrid(density->file, density->gridName, density->gridIndex);
             } catch (std::exception const& e) {
                 diagnose(DiagnosticLevel::Error, "volume", std::string(e.what()) + "; the volume is not rendered");
+                skipped.insert(handle);
                 return;
             }
             if (entry.grid->nonFiniteValues > 0)
@@ -339,7 +346,7 @@ std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
         }
         if (entry.grid->activeVoxels == 0) return;
         set->volumes.push_back(volume::PlaceDefault(
-            entry.grid, Nearest(desc.transform), {desc.extinction[0], desc.extinction[1], desc.extinction[2]},
+            entry.grid, Nearest(instance.transform), {desc.extinction[0], desc.extinction[1], desc.extinction[2]},
             {desc.albedo[0], desc.albedo[1], desc.albedo[2]}, desc.anisotropy, unit));
     });
     return set;

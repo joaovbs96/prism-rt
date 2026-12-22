@@ -58,8 +58,7 @@ void _AppendVolume(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path, HdS
             fields.push_back(std::move(source));
         }
     }
-    auto desc = prism::usd::volumes::MakeVolumeDesc(path.GetString(), fields, ArGetResolver().GetCurrentContext(),
-                                                   prism::usd::ToMatrix4d(world));
+    auto desc = prism::usd::volumes::MakeVolumeDesc(path.GetString(), fields, ArGetResolver().GetCurrentContext());
     if (!desc) return;
     const VolumeDesc &volume = *desc;
     std::shared_ptr<const prism::volume::Grid> grid;

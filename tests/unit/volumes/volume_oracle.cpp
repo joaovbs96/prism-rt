@@ -91,6 +91,16 @@ std::vector<float> Blob(std::array<int, 3> dims)
     return values;
 }
 
+// The volume with one instance at `transform`.
+prism::InstanceId Place(prism::Scene& scene, prism::VolumeDesc const& volume,
+                        prism::Matrix4d const& transform = prism::Matrix4d())
+{
+    prism::InstanceDesc instance;
+    instance.prototype = scene.addVolume(volume);
+    instance.transform = prism::Constant(transform);
+    return scene.addInstance(instance);
+}
+
 struct Render {
     std::vector<float> rgb;
     unsigned width = 0, height = 0;
@@ -146,7 +156,7 @@ void GradientSlab(prism::Renderer const& renderer)
     const float extinction[3] = {1.0f, 2.0f, 0.5f};
     volume.extinction = prism::Color3(extinction[0], extinction[1], extinction[2]);
     volume.albedo = prism::Color3(0.0f);
-    scene.addVolume(volume);
+    Place(scene, volume);
     scene.addEnvironment(WhiteEnvironment());
     // An orthographic camera along -z whose 14 x 2 pixel centres sit on the
     // voxel columns i = 1..14, j = 1..2.
@@ -187,15 +197,13 @@ void OverlapFurnace(prism::Renderer const& renderer)
     first.extinction = prism::Color3(1.0f, 1.5f, 2.0f);
     first.albedo = prism::Color3(1.0f);
     first.anisotropy = 0.5f;
-    first.transform = prism::Constant(Translated(-1.0, 0.5, 2.0, 1.5));
-    scene.addVolume(first);
+    Place(scene, first, Translated(-1.0, 0.5, 2.0, 1.5));
     prism::VolumeDesc second;
     second.fields = {Field(dims, 0.1, Blob(dims))};
     second.extinction = prism::Color3(2.0f, 1.2f, 0.8f);
     second.albedo = prism::Color3(1.0f);
     second.anisotropy = -0.3f;
-    second.transform = prism::Constant(Translated(-0.4, 0.9, 2.3, 1.3));
-    scene.addVolume(second);
+    Place(scene, second, Translated(-0.4, 0.9, 2.3, 1.3));
     scene.addEnvironment(WhiteEnvironment());
     // Inside both blobs.
     prism::CameraDesc camera;

@@ -24,7 +24,7 @@ std::string ResolveFile(pxr::SdfAssetPath const& asset, pxr::ArResolverContext c
 } // namespace
 
 std::optional<VolumeDesc> MakeVolumeDesc(std::string const& volumePath, std::vector<VolumeFieldSource> const& fields,
-                                         pxr::ArResolverContext const& context, Matrix4d const& transform)
+                                         pxr::ArResolverContext const& context)
 {
     auto const& log = prism::logging::Current();
     auto skip = [&](std::string const& key, std::string const& why) {
@@ -68,7 +68,6 @@ std::optional<VolumeDesc> MakeVolumeDesc(std::string const& volumePath, std::vec
     field.file = file;
     field.gridName = density->fieldName;
     desc.fields.push_back(std::move(field));
-    desc.transform = Constant(transform);
     return desc;
 }
 

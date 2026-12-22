@@ -128,21 +128,24 @@ struct type_caster<prism::Matrix4d> {
     }
 };
 
-// InstanceDesc::prototype: the handle of its kind (MeshId, SpheresId or
-// CurvesId), as the id classes themselves; any of them converts.
+// InstanceDesc::prototype: the handle of its kind (MeshId, SpheresId,
+// CurvesId or VolumeId), as the id classes themselves; any of them converts.
 template <>
 struct type_caster<prism::PrototypeId> {
     NB_TYPE_CASTER(prism::PrototypeId, make_caster<prism::MeshId>::Name + const_name(" | ") +
                                            make_caster<prism::SpheresId>::Name + const_name(" | ") +
-                                           make_caster<prism::CurvesId>::Name)
+                                           make_caster<prism::CurvesId>::Name + const_name(" | ") +
+                                           make_caster<prism::VolumeId>::Name)
     bool from_python(handle src, uint8_t, cleanup_list*) noexcept
     {
         prism::MeshId mesh;
         prism::SpheresId spheres;
         prism::CurvesId curves;
+        prism::VolumeId volume;
         if (nb::try_cast(src, mesh)) value = mesh;
         else if (nb::try_cast(src, spheres)) value = spheres;
         else if (nb::try_cast(src, curves)) value = curves;
+        else if (nb::try_cast(src, volume)) value = volume;
         else return false;
         return true;
     }
@@ -152,6 +155,7 @@ struct type_caster<prism::PrototypeId> {
             switch (id.kind()) {
             case prism::PrototypeId::Kind::Spheres: return nb::cast(prism::SpheresId{id.value()}).release();
             case prism::PrototypeId::Kind::Curves: return nb::cast(prism::CurvesId{id.value()}).release();
+            case prism::PrototypeId::Kind::Volume: return nb::cast(prism::VolumeId{id.value()}).release();
             default: return nb::cast(prism::MeshId{id.value()}).release();
             }
         } catch (...) {

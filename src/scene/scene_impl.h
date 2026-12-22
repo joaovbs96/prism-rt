@@ -347,6 +347,12 @@ struct Scene::Impl {
     scene_detail::Slots<CurvesEntry> curves;
     // The prototype's description exists (Error(InvalidArgument) otherwise).
     void checkPrototype(PrototypeId prototype);
+    // The kinds an edit of an instance dirties: `kinds`, or Volume alone for a
+    // volume's (it is no geometry of the acceleration structure).
+    static uint32_t instanceEdit(InstanceDesc const& instance, uint32_t kinds)
+    {
+        return instance.prototype.kind() == PrototypeId::Kind::Volume ? uint32_t(DirtyKind::Volume) : kinds;
+    }
     scene_detail::Slots<InstanceDesc> instances;
     struct MaterialEntry {
         MaterialDesc desc;
@@ -399,7 +405,7 @@ struct Scene::Impl {
     scene_detail::Slots<EnvironmentDesc> environments;
     struct VolumeEntry {
         VolumeDesc desc;
-        std::shared_ptr<const volume::Grid> grid;  // null: not loaded yet
+        std::shared_ptr<const volume::Grid> grid;  // null: not loaded yet; its instances share it
     };
     scene_detail::Slots<VolumeEntry> volumes;
     // Sessions read cameras when a render starts, on their own threads, while

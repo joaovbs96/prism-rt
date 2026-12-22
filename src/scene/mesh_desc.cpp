@@ -139,7 +139,6 @@ CurvesDesc RetainCurves(CurvesDesc desc)
 
 VolumeDesc RetainVolume(VolumeDesc desc)
 {
-    Check(!desc.transform.empty(), "a volume needs a transform");
     for (VolumeFieldDesc& field : desc.fields) {
         if (!field.file.empty()) continue;
         field.values = Retain(std::move(field.values), "volume field values");

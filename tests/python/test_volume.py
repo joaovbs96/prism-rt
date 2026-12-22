@@ -45,11 +45,16 @@ def test_add_volume_from_file(renderer):
     scene.add_environment(color=(0.2, 0.2, 0.2))
     scene.add_light("sphere", transform=prism.translate(2, 3, 4), intensity=300)
     volume = scene.add_volume(str(FIXTURE / "volume_cloud.vdb"), grid_name="density", extinction=(1, 1, 1), name="cloud")
+    placed = scene.add_instance("cloud")
     camera = prism.Camera.look_at((0, 0, 5), (0, 0, 0), vertical_fov=40, aspect=1.0)
     with_volume = render(renderer, scene, camera)
     scene.update_volume("cloud", extinction=(0, 0, 0))
     without = render(renderer, scene, camera)
     assert not np.allclose(with_volume, without)
+    scene.update_volume("cloud", extinction=(1, 1, 1))
+    scene.set_visible(placed, False)
+    assert not np.allclose(with_volume, render(renderer, scene, camera))
+    scene.remove(placed)
     scene.remove(volume)
 
 
@@ -59,7 +64,7 @@ def test_add_volume_dense(renderer):
     scene = renderer.create_scene()
     scene.add_environment(color=(0.5, 0.5, 0.5))
     values = np.full((4, 4, 4), 2.0, np.float32)
-    scene.add_volume(values=values, index_to_object=prism.scale(0.5), albedo=(0, 0, 0))
+    scene.add_instance(scene.add_volume(values=values, index_to_object=prism.scale(0.5), albedo=(0, 0, 0)))
     camera = prism.Camera.look_at((0, 0, 5), (1, 1, 1), vertical_fov=30, aspect=1.0)
     image = render(renderer, scene, camera)
     assert image.min() < 0.5  # the slab absorbs the environment behind it

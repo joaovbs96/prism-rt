@@ -211,9 +211,11 @@ size_t AddVolumes(Scene& scene, UsdStageRefPtr const& stage, LoadOptions const& 
             }
             fields.push_back(std::move(source));
         }
-        if (auto desc = volumes::MakeVolumeDesc(path, fields, stage->GetPathResolverContext(),
-                                               ToMatrix4d(transforms.GetLocalToWorldTransform(prim)))) {
-            scene.addVolume(*desc);
+        if (auto desc = volumes::MakeVolumeDesc(path, fields, stage->GetPathResolverContext())) {
+            InstanceDesc instance;
+            instance.prototype = scene.addVolume(*desc);
+            instance.transform = Constant(ToMatrix4d(transforms.GetLocalToWorldTransform(prim)));
+            scene.addInstance(instance);
             ++count;
         }
     }

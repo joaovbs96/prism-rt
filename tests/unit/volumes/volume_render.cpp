@@ -12,6 +12,8 @@
 //     paths by roulette, not at the event cap;
 //   - the volume depth: 0 only attenuates, 1 scatters once, more converge to
 //     the furnace's 1;
+//   - two instances of a volume share its grid; moving, hiding and removing
+//     them are volume edits, which share the acceleration structure;
 //   - an unreadable field is an Error diagnostic and the volume is left out.
 //   prism_volume_render_test [--write <prefix>]
 #include <prism/io.h>
@@ -98,6 +100,16 @@ std::shared_ptr<std::vector<float>> Blob(std::array<int, 3> dims)
     return values;
 }
 
+// The volume with one instance at `transform`.
+prism::InstanceId Place(prism::Scene& scene, prism::VolumeDesc const& volume,
+                        prism::Matrix4d const& transform = prism::Matrix4d())
+{
+    prism::InstanceDesc instance;
+    instance.prototype = scene.addVolume(volume);
+    instance.transform = prism::Constant(transform);
+    return scene.addInstance(instance);
+}
+
 struct Render {
     std::vector<float> rgb;
     unsigned width = 0, height = 0;
@@ -166,7 +178,7 @@ void AbsorbingSlab(prism::Renderer const& renderer)
     volume.fields = {Field(dims, 0.1, values)};
     volume.extinction = Color3(1.0f, 2.0f, 0.5f);
     volume.albedo = Color3(0.0f);
-    scene.addVolume(volume);
+    Place(scene, volume);
     scene.addEnvironment(WhiteEnvironment());
     prism::CameraDesc camera;
     camera.projection = prism::CameraDesc::Projection::Orthographic;
@@ -195,8 +207,7 @@ void Furnace(prism::Renderer const& renderer)
     volume.albedo = Color3(1.0f);
     volume.anisotropy = 0.5f;
     // Placed off the origin and scaled, the camera at its centre.
-    volume.transform = prism::Constant(Translated(-1.0, 0.5, 2.0, 1.5));
-    scene.addVolume(volume);
+    Place(scene, volume, Translated(-1.0, 0.5, 2.0, 1.5));
     scene.addEnvironment(WhiteEnvironment());
     prism::CameraDesc camera;
     camera.cameraToWorld = prism::Constant(Translated(-1.0 + 1.15 * 1.5, 0.5 + 1.15 * 1.5, 2.0 + 1.15 * 1.5));
@@ -263,8 +274,7 @@ void NeeAgainstPhaseSampling(prism::Renderer const& renderer)
     volume.extinction = Color3(1.5f, 3.0f, 4.5f);
     volume.albedo = Color3(0.8f, 0.9f, 0.7f);
     volume.anisotropy = 0.3f;
-    volume.transform = prism::Constant(Translated(-1.0, 0.05, -1.0));
-    scene.addVolume(volume);
+    Place(scene, volume, Translated(-1.0, 0.05, -1.0));
     scene.commit();
     CompareNee(renderer, scene, id, "lit volume");
     Check(StepCaps(scene) == 0, "no walk reached the step limit (lit volume)");
@@ -281,7 +291,7 @@ void DenseAlbedoOne(prism::Renderer const& renderer)
     thick.fields = {Field(box, 0.2, std::make_shared<std::vector<float>>(size_t(12 * 12 * 12), 1.0f))};
     thick.extinction = Color3(40.0f);
     thick.albedo = Color3(1.0f);
-    dense.addVolume(thick);
+    Place(dense, thick);
     dense.addEnvironment(WhiteEnvironment());
     prism::CameraDesc inside;
     inside.cameraToWorld = prism::Constant(Translated(1.1, 1.1, 1.1));
@@ -304,8 +314,7 @@ void VolumeDepth(prism::Renderer const& renderer)
     volume.fields = {Field(dims, 0.1, Blob(dims))};
     volume.extinction = Color3(3.0f);
     volume.albedo = Color3(1.0f);
-    volume.transform = prism::Constant(Translated(0.0, 0.0, 0.0, 1.5));
-    scene.addVolume(volume);
+    Place(scene, volume, Translated(0.0, 0.0, 0.0, 1.5));
     scene.addEnvironment(WhiteEnvironment());
     prism::CameraDesc camera;
     camera.cameraToWorld = prism::Constant(Translated(1.15 * 1.5, 1.15 * 1.5, 1.15 * 1.5));
@@ -323,6 +332,57 @@ void VolumeDepth(prism::Renderer const& renderer)
     Check(std::abs(previous - 1.0) < 0.01, "the full volume depth is the furnace's 1");
 }
 
+void Instances(prism::Renderer const& renderer)
+{
+    // Two absorbing slabs (AbsorbingSlab's) behind each other.
+    prism::Scene scene = renderer.createScene({});
+    prism::VolumeDesc volume;
+    volume.fields = {Field({16, 16, 8}, 0.1, std::make_shared<std::vector<float>>(size_t(16 * 16 * 8), 1.0f))};
+    volume.albedo = Color3(0.0f);
+    const prism::InstanceId front = Place(scene, volume);
+    prism::InstanceDesc behind;
+    behind.prototype = prism::VolumeId{};
+    Check(behind.prototype.kind() == prism::PrototypeId::Kind::Volume, "a volume handle is a volume prototype");
+    const prism::VolumeId shared = scene.addVolume(volume);
+    behind.prototype = shared;
+    behind.transform = prism::Constant(Translated(0.0, 0.0, -3.0));
+    const prism::InstanceId first = scene.addInstance(behind);
+    behind.transform = prism::Constant(Translated(0.0, 0.0, -6.0));
+    const prism::InstanceId second = scene.addInstance(behind);
+    scene.addEnvironment(WhiteEnvironment());
+    prism::CameraDesc camera;
+    camera.projection = prism::CameraDesc::Projection::Orthographic;
+    camera.horizontalAperture = camera.verticalAperture = 8;
+    camera.cameraToWorld = prism::Constant(Translated(0.75, 0.75, 5.0));
+    const prism::CameraId id = scene.addCamera(camera);
+    scene.commit();
+    auto placed = [&]() -> std::vector<prism::volume::Placed> const& {
+        return prism::detail::SceneAccess::committed(scene).volumes->volumes;
+    };
+    Check(placed().size() == 3 && placed()[1].grid == placed()[2].grid && placed()[0].grid != placed()[1].grid,
+          "instances of a volume share its grid");
+    auto expect = [&](int slabs, char const* what) {
+        const double mean = RenderScene(renderer, scene, id, 8, 1024, true, std::string("instances_") + what, true).mean(0);
+        std::printf("volume instances (%s): %.5f, expected %.5f\n", what, mean, std::exp(-0.8 * slabs));
+        Check(std::abs(mean - std::exp(-0.8 * slabs)) < 0.006, std::string("volume instances: ") + what);
+    };
+    auto edit = [&](char const* what) {
+        const prism::CommitResult result = scene.commit();
+        Check(result.dirty == uint32_t(prism::DirtyKind::Volume) && result.accelerationShared,
+              std::string("a volume edit alone: ") + what);
+    };
+    expect(3, "three");
+    scene.setTransform(first, prism::Constant(Translated(50.0, 0.0, 0.0)));
+    edit("moved");
+    expect(2, "moved");
+    scene.setVisible(second, false);
+    edit("hidden");
+    expect(1, "hidden");
+    scene.remove(front);
+    edit("removed");
+    expect(0, "removed");
+}
+
 void Unreadable(prism::Renderer const& renderer)
 {
     prism::Scene scene = renderer.createScene({});
@@ -330,7 +390,7 @@ void Unreadable(prism::Renderer const& renderer)
     prism::VolumeFieldDesc field;
     field.file = "no_such_volume_file.vdb";
     volume.fields = {field};
-    scene.addVolume(volume);
+    Place(scene, volume);
     scene.commit();
     bool reported = false;
     for (auto const& d : scene.diagnostics())
@@ -356,6 +416,7 @@ int main(int argc, char** argv)
     NeeAgainstPhaseSampling(renderer);
     DenseAlbedoOne(renderer);
     VolumeDepth(renderer);
+    Instances(renderer);
     Unreadable(renderer);
     if (failures) return 1;
     std::printf("volume renders: ok\n");

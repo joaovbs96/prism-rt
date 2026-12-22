@@ -148,12 +148,12 @@ class Scene:
         raise InvalidArgumentError(f"expected a {cls.__name__} or a name, got {type(value).__name__}")
 
     def _prototype(self, value):
-        kinds = (_prism.MeshId, _prism.SpheresId, _prism.CurvesId)
+        kinds = (_prism.MeshId, _prism.SpheresId, _prism.CurvesId, _prism.VolumeId)
         if isinstance(value, kinds):
             return value
         if isinstance(value, str) and value in self._entries and isinstance(self._entries[value].handle, kinds):
             return self._entries[value].handle
-        raise NotFoundError(f"no mesh, spheres or curves named '{value}' in this scene")
+        raise NotFoundError(f"no mesh, spheres, curves or volume named '{value}' in this scene")
 
     def _materials(self, values):
         if values is None:
@@ -307,7 +307,7 @@ class Scene:
 
     def add_instance(self, prototype, transform=None, materials=None, *, desc: _prism.InstanceDesc | None = None,
                      name: str | None = None, **fields) -> _prism.InstanceId:
-        """A placement of a mesh, spheres or curves (handle or name): ``transform``
+        """A placement of a mesh, spheres, curves or a volume (handle or name): ``transform``
         (4x4 local-to-world, or (time, matrix) pairs), ``materials`` (handles
         or names; slot 0 is the default). Other InstanceDesc fields as
         keywords (``visible``, ``prim_id``, ``light_link_categories``, ...)."""
@@ -392,13 +392,13 @@ class Scene:
         return handle
 
     def add_volume(self, file: str | None = None, *, grid_name: str = "density", values=None, dims=None,
-                   index_to_object=None, desc: _prism.VolumeDesc | None = None, transform=None,
+                   index_to_object=None, desc: _prism.VolumeDesc | None = None,
                    name: str | None = None, **fields) -> _prism.VolumeId:
         """A heterogeneous volume rendered by the CPU device as the default
         volume of its density field: an OpenVDB ``file`` (``grid_name``), or a
         dense float32 grid ``values`` of shape (z, y, x) placed by
         ``index_to_object`` (4x4, voxel (i, j, k) at the point (i, j, k)).
-        ``transform`` places the volume; ``extinction`` (per unit density per
+        ``add_instance`` places the volume; ``extinction`` (per unit density per
         scene unit), ``albedo`` and ``anisotropy`` are keywords."""
         if not self.renderer.capabilities().volumes:
             raise UnsupportedError("add_volume: this build reads no volume grids (built without PRISM_ENABLE_OPENVDB)")
@@ -418,8 +418,6 @@ class Scene:
                 field.file = str(file)
                 field.grid_name = grid_name
             d.fields = [field]
-        if transform is not None:
-            d.transform = _matrix(transform)
         _set_fields(d, fields, "add_volume")
         self._check_name(name)
         handle = self._native.add_volume(d)
@@ -557,7 +555,7 @@ class Scene:
         self._update(self._entry(material, "material"), fields)
 
     def update_volume(self, volume, **fields) -> None:
-        """Changes fields of a volume (``transform``, ``extinction``, ``albedo``, ``anisotropy``)."""
+        """Changes fields of a volume (``extinction``, ``albedo``, ``anisotropy``)."""
         self._update(self._entry(volume, "volume"), fields)
 
     def update_light(self, light, **fields) -> None:

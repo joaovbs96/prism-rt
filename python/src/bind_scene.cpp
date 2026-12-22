@@ -59,7 +59,7 @@ void BindDescriptions(nb::module_& m)
         .rw("normals", &CurvesDesc::normals)
         .rw("primvars", &CurvesDesc::primvars)
         .finish();
-    Struct<InstanceDesc>(m, "InstanceDesc", "A placement of a mesh, spheres or curves.")
+    Struct<InstanceDesc>(m, "InstanceDesc", "A placement of a mesh, spheres, curves or a volume.")
         .rw("prototype", &InstanceDesc::prototype)
         .transform("transform", &InstanceDesc::transform, "Local to world (row vectors, translation in row 3).")
         .rw("materials", &InstanceDesc::materials)
@@ -117,11 +117,11 @@ void BindDescriptions(nb::module_& m)
         .rw("index_to_object", &VolumeFieldDesc::indexToObject)
         .finish();
     Struct<VolumeDesc>(m, "VolumeDesc",
-                       "A heterogeneous volume rendered as the default volume of its density field: extinction "
+                       "A heterogeneous volume in its own space (add_instance places it), rendered as the default "
+                       "volume of its density field: extinction "
                        "= density * `extinction` per scene unit, single-scattering `albedo`, Henyey-Greenstein "
                        "`anisotropy`. CPU device only.")
         .rw("fields", &VolumeDesc::fields)
-        .transform("transform", &VolumeDesc::transform, "The volume's space to world (row vectors).")
         .rw("extinction", &VolumeDesc::extinction)
         .rw("albedo", &VolumeDesc::albedo)
         .rw("anisotropy", &VolumeDesc::anisotropy)
