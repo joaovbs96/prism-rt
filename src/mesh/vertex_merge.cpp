@@ -66,7 +66,7 @@ void SplitMirroredVertices(Mesh &mesh)
 }
 
 void MergeVertices(Mesh &mesh, std::vector<unsigned> *points, size_t uniqueEstimate,
-                   std::span<const uint8_t> leftHanded)
+                   std::span<const uint8_t> leftHanded, std::span<const uint64_t> identities)
 {
     const size_t count = mesh.vertices.size();
     // Named primvars take part in the merge through a 64-bit digest, checked
@@ -113,6 +113,11 @@ void MergeVertices(Mesh &mesh, std::vector<unsigned> *points, size_t uniqueEstim
                                   shared ? 0.0f : mesh.tangents[4 * i + 2], shared ? 0.0f : mesh.tangents[4 * i + 3]};
         for (size_t c = 0; c < 12; ++c) key.word[c] = std::bit_cast<uint32_t>(values[c]);
         if (shared) key.word[8] = leftHanded[i];
+        if (!identities.empty()) {
+            key.word[0] = uint32_t(identities[i]);
+            key.word[1] = uint32_t(identities[i] >> 32);
+            key.word[2] = 0;
+        }
         key.word[12] = key.word[13] = 0;
         if (extraCount) {
             float const *extra = mesh.primvarValues.data() + i * extraCount;

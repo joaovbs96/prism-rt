@@ -127,7 +127,8 @@ static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage:
     view.type = DataType::Float32;
     desc.points = Constant(view);
     if (verbatim) return TriangleMesh(desc);
-    const mesh::MeshSource source = SourceOf(desc, conversion.counts);
+    mesh::MeshSource source = SourceOf(desc, conversion.counts);
+    source.deforms = true;
     if (conversion.level > 0 || conversion.displacer)
         return mesh::ConvertMesh(source, conversion.subdivision, conversion.displacer.get(), conversion.level,
                                  conversion.tangentFree).mesh;

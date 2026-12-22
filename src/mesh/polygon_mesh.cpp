@@ -205,6 +205,9 @@ bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out
     std::vector<unsigned int> corners, local, triangles;
     size_t corner = 0;
     if (expand) {
+        // As ConvertMesh's: the corners of a deforming mesh merge by point, except where
+        // the normal is their triangle's.
+        std::vector<uint64_t> identities;
         // The arrays' final sizes, reserved: grown corner by corner they would hold up to twice
         // their size until merged, for every mesh converting at the same time.
         size_t expandedVertices = 0, expandedTriangles = 0;
@@ -240,6 +243,9 @@ bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out
                         const size_t k = triangles[t + size_t(v)];
                         const size_t point = size_t(indices[corner + k]);
                         out.indices.push_back(static_cast<unsigned int>(out.vertices.size()));
+                        if (source.deforms)
+                            identities.push_back(authoredAt(point, corner + k, face) ? uint64_t(point)
+                                                                                     : ~uint64_t(out.vertices.size()));
                         out.vertices.push_back(position(point));
                         out.texcoords.push_back(uvAt(point, corner + k, face));
                         if (authoredAt(point, corner + k, face) || !(length > 0.0) || !std::isfinite(length))
@@ -257,6 +263,7 @@ bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out
                 for (int k = 0; k < count; ++k) {
                     const size_t point = size_t(indices[corner + k]);
                     corners.push_back(static_cast<unsigned int>(out.vertices.size()));
+                    if (source.deforms) identities.push_back(uint64_t(point));
                     out.vertices.push_back(position(point));
                     out.texcoords.push_back(uvAt(point, corner + k, face));
                     out.normals.push_back(normalAt(point, corner + k, face));
@@ -270,7 +277,8 @@ bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out
         }
         // One vertex per distinct corner; the tangents are derived over them later.
         if (mergeCorners && !out.indices.empty())
-            MergeVertices(out, nullptr, std::min(out.vertices.size(), pointCount), CornerHandedness(out));
+            MergeVertices(out, nullptr, std::min(out.vertices.size(), pointCount), CornerHandedness(out),
+                          identities);
     } else {
         out.vertices.reserve(pointCount);
         for (size_t point = 0; point < pointCount; ++point) {

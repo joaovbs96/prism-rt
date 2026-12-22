@@ -1063,6 +1063,14 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             --output "${_prism_motion_off_dir}/steps_velocity.exr")
     set_tests_properties(prism_motion_steps_velocity_positions_only PROPERTIES ENVIRONMENT "${_prism_motion_off_env}"
         PASS_REGULAR_EXPRESSION "\\(1 with 2 steps, 1 with 8 steps\\), 2 deformed prototype\\(s\\), 0 moving light\\(s\\); steps hold transforms 0 B, vertices 480 B, normals 0 B, tangents 0 B")
+    # A sheet that is flat at the frame's time and bends over the shutter deforms, as the refined cube
+    # beside it does.
+    add_test(NAME prism_motion_steps_flat_sheet
+        COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_deform.usda" --camera /World/Camera
+            --width 16 --height 16 --spp 1 --device cpu --seed 0 --time 1 ${_prism_fixed_sampling}
+            --output "${_prism_motion_off_dir}/steps_flat_sheet.exr")
+    set_tests_properties(prism_motion_steps_flat_sheet PROPERTIES ENVIRONMENT "${_prism_motion_off_env}"
+        PASS_REGULAR_EXPRESSION "2 deformed prototype\\(s\\)")
 
     # The material preview (docs/material_preview.md). The shipped stage with
     # a .mtlx bound in USD renders alike in both loaders, and the CLI's

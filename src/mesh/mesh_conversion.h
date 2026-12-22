@@ -177,7 +177,8 @@ struct MeshSource {
     std::string_view interpolateBoundary, faceVaryingLinearInterpolation, triangleSubdivisionRule;
     bool motionBlur = false;
     // The points vary over time (motion blur): a refined surface keeps its
-    // refinement (MeshConversionInfo::reevaluation).
+    // refinement (MeshConversionInfo::reevaluation), and a polygon mesh converts
+    // to the same vertices at any points.
     bool deforms = false;
 };
 
@@ -302,8 +303,11 @@ PRISM_INTERNAL_API std::vector<uint8_t> CornerHandedness(Mesh const &mesh);
 // with the values of the kept vertices. `uniqueEstimate` sizes the storage.
 // With `leftHanded` (one flag per vertex: shared tangents) the mesh has no
 // tangents yet, the flag takes their place in the key and none are kept.
+// `identities` (one per vertex, of a mesh whose points move) take the position's
+// place, so that the same vertices merge wherever the points are.
 PRISM_INTERNAL_API void MergeVertices(Mesh &mesh, std::vector<unsigned> *points = nullptr, size_t uniqueEstimate = 0,
-                                      std::span<const uint8_t> leftHanded = {});
+                                      std::span<const uint8_t> leftHanded = {},
+                                      std::span<const uint64_t> identities = {});
 
 // Splits the vertices of an indexed mesh that triangles of both UV handednesses
 // share, so that their tangents do not cancel; the split vertices come last.
