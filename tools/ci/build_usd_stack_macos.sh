@@ -109,9 +109,20 @@ echo "OpenUSD $usd_tag -> $usd_prefix (no source patches)"
 echo "oneTBB $tbb_root, Python $found_python $python, OpenColorIO $found_ocio $ocio_root"
 
 clone() { # url tag dest
-    rm -rf "$3"
-    # core.autocrlf=false: the checkout matches the repository byte for byte.
-    git clone --quiet --depth 1 --config core.autocrlf=false --branch "$2" "$1" "$3"
+    local attempt
+    # An unchanged checkout of the tag stays, with its build tree: a repeated run continues there.
+    if [ -d "$3/.git" ] && grep -qxF "$2" <<<"$(git -C "$3" tag --points-at HEAD)" &&
+        [ -z "$(git -C "$3" status --porcelain --untracked-files=no)" ]; then
+        echo "reusing $3 at $2"
+        return 0
+    fi
+    for attempt in 1 2 3 4; do # the network fails now and then
+        rm -rf "$3"
+        # core.autocrlf=false: the checkout matches the repository byte for byte.
+        git clone --quiet --depth 1 --config core.autocrlf=false --branch "$2" "$1" "$3" && return 0
+        [ "$attempt" = 4 ] || sleep $((attempt * 10))
+    done
+    fail "git clone of $1 failed"
 }
 
 # usdview is only built when its Python modules import; pyside6-uic generates

@@ -69,10 +69,21 @@ function Run([string] $what, [scriptblock] $block) {
     Write-Host "::endgroup::"
 }
 function Clone([string] $url, [string] $tag, [string] $dest) {
-    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+    # An unchanged checkout of the tag stays, with its build tree: a repeated run continues there.
+    if ((Test-Path -LiteralPath (Join-Path $dest ".git")) -and (git -C $dest tag --points-at HEAD) -contains $tag -and
+        -not (git -C $dest status --porcelain --untracked-files=no)) {
+        Write-Host "reusing $dest at $tag"
+        return
+    }
     # core.autocrlf=false: the checkout matches the repository byte for byte, so
     # sources match upstream on any Git configuration.
-    Run "clone $url $tag" { git clone --quiet --depth 1 --config core.autocrlf=false --branch $tag $url $dest }
+    Run "clone $url $tag" {
+        Invoke-PrismRetry "git clone of $url" {
+            if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+            git clone --quiet --depth 1 --config core.autocrlf=false --branch $tag $url $dest
+            if ($LASTEXITCODE) { throw "git exited with $LASTEXITCODE" }
+        }
+    }
 }
 function Fwd([string] $path) { return $path.Replace('\', '/') }
 
@@ -144,7 +155,10 @@ $usdview = -not ($NoGpu -or $NoPython)
 if ($usdview -and -not $SkipPipInstall) {
     $requirements = Get-PrismPipRequirements
     Run "pip modules for the usdview build" {
-        python -m pip install --disable-pip-version-check @requirements
+        Invoke-PrismRetry "pip install" {
+            python -m pip install --disable-pip-version-check @requirements
+            if ($LASTEXITCODE) { throw "pip exited with $LASTEXITCODE" }
+        }
     }
 }
 if ($usdview) {

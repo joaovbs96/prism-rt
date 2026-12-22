@@ -25,11 +25,7 @@ New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 function Get-Zip([string] $url, [string] $name, [string] $sha512 = "") {
     $file = Join-Path $tmp $name
     Write-Host "Downloading $url"
-    if ($PSVersionTable.PSVersion.Major -ge 7) {
-        Invoke-WebRequest -Uri $url -OutFile $file -MaximumRetryCount 3 -RetryIntervalSec 5
-    } else {
-        Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing # Windows PowerShell
-    }
+    Save-PrismDownload $url $file
     if ($sha512) {
         $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA512).Hash.ToLowerInvariant()
         if ($hash -ne $sha512) { throw "$file has SHA-512 $hash, tools/deps.json says $sha512" }

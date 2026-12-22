@@ -60,7 +60,7 @@ source_of() {
     if [ ! -f "$archive" ]; then
         url="https://github.com/$repository/archive/$ref.tar.gz"
         [ "$host" = gitlab.com ] && url="https://gitlab.com/$repository/-/archive/$ref/${repository##*/}-$ref.tar.gz"
-        curl -fsSL --retry 2 -o "$archive.part" "$url"
+        curl -fsSL --retry 5 -o "$archive.part" "$url"
         mv "$archive.part" "$archive"
     fi
     if ! echo "$sha512  $archive" | sha512sum -c --status; then

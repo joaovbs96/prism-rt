@@ -37,7 +37,7 @@ prefix="$root/python-$version"
 archive="$work/downloads/$archive_name"
 mkdir -p "$work/downloads"
 if [ ! -f "$archive" ]; then
-    curl -fsSL --retry 2 -o "$archive.part" \
+    curl -fsSL --retry 5 -o "$archive.part" \
         "https://github.com/astral-sh/python-build-standalone/releases/download/$release/${archive_name//+/%2B}"
     mv "$archive.part" "$archive"
 fi

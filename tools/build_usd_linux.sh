@@ -67,9 +67,13 @@ usdview=OFF
 [ $gpu = ON ] && [ $with_python = ON ] && usdview=ON
 
 src="$work/openusd-$usd_version"
-rm -rf "${src:?}"
-git clone --quiet --depth 1 --config core.autocrlf=false --branch "$usd_tag" \
-    "${OPENUSD_SOURCE:-https://github.com/PixarAnimationStudios/OpenUSD}" "$src"
+for attempt in 1 2 3 4; do # the network fails now and then
+    rm -rf "${src:?}"
+    git clone --quiet --depth 1 --config core.autocrlf=false --branch "$usd_tag" \
+        "${OPENUSD_SOURCE:-https://github.com/PixarAnimationStudios/OpenUSD}" "$src" && break
+    [ "$attempt" -lt 4 ] || { echo "error: git clone of OpenUSD failed" >&2; exit 1; }
+    sleep $((attempt * 10))
+done
 
 start=$(date +%s)
 # The work tree's and the prefixes' paths in the binaries (__FILE__, debug information) as "src"

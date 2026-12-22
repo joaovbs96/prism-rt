@@ -62,7 +62,7 @@ export CXXFLAGS="-ffile-prefix-map=$work=src -ffile-prefix-map=$root=deps${CXXFL
 archive="$work/downloads/openvdb-$tag.tar.gz"
 mkdir -p "$work/downloads"
 if [ ! -f "$archive" ]; then
-    curl -fsSL --retry 2 -o "$archive.part" "https://github.com/$repository/archive/$tag.tar.gz"
+    curl -fsSL --retry 5 -o "$archive.part" "https://github.com/$repository/archive/$tag.tar.gz"
     mv "$archive.part" "$archive"
 fi
 echo "$sha512  $archive" | shasum -a 512 -c --status ||
