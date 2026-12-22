@@ -29,6 +29,14 @@ hdPrism reads geometry, materials and lights from Hydra's scene index. OpenUSD's
 
 - Once the render runs, the host can poll `IsConverged()`. The statistic `preparationWaitsForExecute` is true when only another `Execute` can make progress.
 - Calling `Execute` again without changes is cheap and does not restart the render.
+- A render ends in a fixed order: its last pass is published, then its final denoise, then the render buffers report `IsConverged()`, then the render pass does. After a failure, or with nothing to render, the buffers get their [empty values](#converged-images) before they report converged. A render that ends while an edit is still being prepared does not report converged.
+- So when the render pass is converged, the buffers hold the final image, and the next `Map()` returns it unless an earlier `Map()` is still open. Whether the host has shown it yet depends on where it reads convergence:
+
+| The host reads | When it turns true |
+| --- | --- |
+| `HdxTaskController::IsConverged()` right after each `Execute`, with an AOV input task showing the image | That `Execute` showed the final image: the task reads the buffers' flags before it maps them |
+| The render pass, or `percentDone` 100 | The render may have ended after the last `Execute` mapped the buffers, so the host may still show an older image: it runs one more `Execute` |
+| The render buffers alone | Not enough after an edit, which clears the render pass's flag at once and the buffers' only when the edited scene is installed: ask the render pass as well |
 
 ### Stop, pause and delete
 
@@ -132,7 +140,7 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 
 ## Statistics
 
-`GetRenderStats()` returns these keys, among others. They are for display and diagnosis; only the names below are meant for hosts.
+`GetRenderStats()` returns these keys, among others. They are for display and diagnosis; only the names below are meant for hosts. When a call returns `percentDone` 100, its sample and denoise counts are those of the finished render.
 
 | Key | Meaning |
 | --- | --- |
@@ -192,6 +200,8 @@ That is 20 bytes per pixel, and 80 with denoising: 1920 x 1080 holds about 40 MB
 - `displayedCameraRevision` is not 0: an image has been shown.
 
 It turns false when the host edits the scene or sets another camera, and true again when the first image of the new scene and camera is published (a preview counts; `completedSamples` and `percentDone` say how far it has refined). A render that fails before its first image leaves it false, so a host waits for `IsConverged()`, not for this statistic, and then reads `renderError`.
+
+It can also turn false without an edit by the host: some time after the last edit of a material, the delegate prepares the edited materials again in their optimised form (`prism:materials:refoldDelay`), and the statistic is false until the first image with them. It covers the scene and the camera only: after a change of a setting that prepares nothing again, such as the exposure, or of the bound AOVs, it stays true while the earlier image is on show. `IsConverged()` turns false in each of these cases, at the latest with the next `Execute`.
 
 A converged render does not always hold an image of the current scene. Before a host saves or uses a converged image, it should read `renderError` and `snapshotError`:
 

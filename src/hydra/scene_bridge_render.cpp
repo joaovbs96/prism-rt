@@ -765,15 +765,17 @@ VtDictionary SceneBridge::GetStats() const
         result["prismVersion"] = VtValue(version);
         result["prismVersionNumber"] = VtValue(parts[0] * 10000 + parts[1] * 100 + parts[2]);
     }
+    std::lock_guard lock(_impl->mutex);
+    // The flag first, under the mutex that a restart holds: once it is true,
+    // every value read after it is the finished render's.
+    const bool converged = _converged.load();
     const prism::detail::HostedCounters counters = SessionAccess::counters(_impl->session);
     const int64_t completed = static_cast<int64_t>(counters.samples);
-    const bool converged = _converged.load();
     result["completedSamples"] = VtValue(completed);
     result["converged"] = VtValue(converged);
     // The progressive loop's statistics (under its own mutex, which may be
     // taken inside the bridge mutex but never around it).
     const prism::session::ProgressiveStats engineStats = SessionAccess::stats(_impl->session);
-    std::lock_guard lock(_impl->mutex);
     // Standard Hydra progress keys that hosts such as usdview read:
     // numCompletedSamples (int) and percentDone (double, 0-100). A converged
     // pass reports 100 even below the target (adaptive early-out, time

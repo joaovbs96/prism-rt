@@ -60,14 +60,18 @@ bool Current(Fixture &fixture)
 }
 
 // A converged render shows the current scene and camera, or it ended for good
-// without one: a failure (renderError, snapshotError) or no image.
+// without one: a failure (renderError, snapshotError) or no image. Statistics
+// that call a render converged count all of its samples.
 void RequireConvergedCurrent(Fixture &fixture, const char *when)
 {
     const bool converged = fixture.bridge->IsConverged();
     const auto stats = fixture.bridge->GetStats();
+    const bool failed = !StringStat(stats, "renderError").empty() || !StringStat(stats, "snapshotError").empty();
+    Require(failed || !BoolStat(stats, "converged") ||
+                Stat(stats, "completedSamples") == fixture.bridge->GetSettings().samples,
+            (std::string(when) + ": converged beside an earlier sample count").c_str());
     if (!converged || BoolStat(stats, "displayedFrameCurrent")) return;
-    Require(!StringStat(stats, "renderError").empty() || !StringStat(stats, "snapshotError").empty(),
-            (std::string(when) + ": converged on a frame that is not current, with no failure").c_str());
+    Require(failed, (std::string(when) + ": converged on a frame that is not current, with no failure").c_str());
 }
 
 const TfTokenVector &Tags()
