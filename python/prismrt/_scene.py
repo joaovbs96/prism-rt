@@ -270,10 +270,10 @@ class Scene:
                 d.points = _samples(value, lambda a: buffer(a, np.float32, components=3, name="points",
                                                             accept=(np.float32, np.float64)))
             elif key in ("counts", "curve_vertex_counts"):
-                arrays[key] = value
+                arrays["curve_vertex_counts"] = value
                 d.curve_vertex_counts = buffer(value, np.int32, components=1, name="counts")
             elif key in ("indices", "curve_indices"):
-                arrays[key] = value
+                arrays["curve_indices"] = value
                 d.curve_indices = buffer(value, np.int32, components=1, name="indices")
             elif key in ("widths", "normals"):
                 arrays[key] = value
