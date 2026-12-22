@@ -520,8 +520,9 @@ void MaterialSlabs(prism::Renderer const& renderer)
                       4.0 * (1 - std::exp(-0.4)) + std::exp(-0.4)});
 }
 
-// One extinction for the three channels: the weights of a chromatic one are noisier than the tolerance.
-void MaterialFurnace(prism::Renderer const& renderer)
+// The furnace of a material of albedo 1, its density as it is and squared (a table).
+void MaterialFurnace(prism::Renderer const& renderer, std::string const& name, std::string const& scattering,
+                     std::array<double, 3> const& tolerance)
 {
     for (bool squared : {false, true}) {
         prism::Scene scene = renderer.createScene({});
@@ -532,7 +533,7 @@ void MaterialFurnace(prism::Renderer const& renderer)
         instance.prototype = scene.addVolume(volume);
         instance.transform = prism::Constant(Translated(-1.0, 0.5, 2.0, 1.5));
         instance.materials = {scene.addMaterial(VolumeMaterial("Furnace", kSquaredDensity, squared ? "D2" : "D", "0, 0, 0",
-                                                               "5, 5, 5", "0.5"))};
+                                                               scattering, "0.5"))};
         scene.addInstance(instance);
         scene.addEnvironment(WhiteEnvironment());
         prism::CameraDesc camera;
@@ -543,10 +544,11 @@ void MaterialFurnace(prism::Renderer const& renderer)
         auto const& placed = prism::detail::SceneAccess::committed(scene).volumes->volumes;
         Check(placed.size() == 1 && std::abs(placed[0].g - 0.5f) < 1e-5f && bool(placed[0].table) == squared,
               "the material's anisotropy");
-        const Render r = RenderScene(renderer, scene, id, 16, 1024, false, squared ? "furnace_squared" : "furnace_material");
+        const Render r = RenderScene(renderer, scene, id, 16, 1024, false, name + (squared ? "_squared" : ""));
         for (int c = 0; c < 3; ++c) {
-            std::printf("material furnace%s channel %d: %.5f\n", squared ? " (squared)" : "", c, r.mean(c));
-            Check(std::abs(r.mean(c) - 1.0) < 0.003, "the white furnace of a volume material is 1");
+            std::printf("%s%s channel %d: %.5f\n", name.c_str(), squared ? " (squared)" : "", c, r.mean(c));
+            Check(std::abs(r.mean(c) - 1.0) < tolerance[size_t(c)],
+                  "the white furnace of a volume material is 1 (" + name + "), channel " + std::to_string(c));
         }
         Check(MajorantMisses(scene) == 0, "no lookup above the majorant (material furnace)");
     }
@@ -655,7 +657,10 @@ int main(int argc, char** argv)
     Unreadable(renderer);
     if (std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) {
         MaterialSlabs(renderer);
-        MaterialFurnace(renderer);
+        // Tolerances of at least six standard deviations of a render's mean over seeds. The densest
+        // channel's weights grow with the contrast, so (1, 2.5, 5) has no usable one.
+        MaterialFurnace(renderer, "furnace_grey", "5, 5, 5", {0.003, 0.003, 0.003});
+        MaterialFurnace(renderer, "furnace_chromatic", "1, 1.5, 2", {0.006, 0.001, 0.0075});
         MaterialBindings(renderer);
         MaterialWarnings(renderer);
     }
