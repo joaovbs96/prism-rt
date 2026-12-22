@@ -30,12 +30,13 @@ root=$(mkdir -p "$2" && cd "$2" && pwd)
 tbb=$(cd "$3" && pwd)
 image=$(cd "$4" && pwd)
 case "$(uname)" in
-Darwin) cpus=$(sysctl -n hw.ncpu); ignore="/usr/local;/opt/homebrew;/opt/local"
+Darwin) cpus=$(sysctl -n hw.ncpu); ignore="/usr;/usr/local;/opt/homebrew;/opt/local"
         # PrismRT's deployment target (CMAKE_OSX_DEPLOYMENT_TARGET in
         # CMakeLists.txt), which the wheel's platform tag names; CMake reads it
         # from the environment.
         export MACOSX_DEPLOYMENT_TARGET=14.0
-        platform=(-DCMAKE_OSX_ARCHITECTURES=arm64) ;;
+        platform=(-DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_FIND_FRAMEWORK=LAST
+                  -DCMAKE_MACOSX_RPATH=ON "-DCMAKE_INSTALL_RPATH=@loader_path") ;;
 *) cpus=$(nproc); ignore="/usr;/usr/local"
         # The run path names these prefixes, so the wheel and the packages collect their
         # zlib and Zstd, not the system's.
@@ -76,10 +77,12 @@ mv "$src.part" "$src"
 echo "== OpenVDB $version -> $prefix"
 build="$work/build/openvdb"
 rm -rf "$build"
-# OPENVDB_ENABLE_RPATH would add the install prefix itself to the run path.
+# OPENVDB_ENABLE_RPATH would add the install prefix itself to the run path. Config files are
+# not preferred: OpenVDB links the target that its own find module of Zstd defines.
 cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_INSTALL_PREFIX=$prefix" \
     -DCMAKE_INSTALL_LIBDIR=lib "${platform[@]}" \
-    "-DCMAKE_PREFIX_PATH=$tbb;$image" "-DTBB_ROOT=$tbb" "-DCMAKE_IGNORE_PREFIX_PATH=$ignore" \
+    "-DCMAKE_PREFIX_PATH=$tbb;$image" "-DTBB_DIR=$tbb/lib/cmake/TBB" "-DCMAKE_IGNORE_PREFIX_PATH=$ignore" \
+    -DCMAKE_FIND_PACKAGE_PREFER_CONFIG=OFF -DCMAKE_FIND_PACKAGE_NO_PACKAGE_REGISTRY=ON \
     -DOPENVDB_BUILD_CORE=ON -DOPENVDB_CORE_SHARED=ON -DOPENVDB_CORE_STATIC=OFF \
     -DOPENVDB_BUILD_BINARIES=OFF -DOPENVDB_BUILD_PYTHON_MODULE=OFF -DOPENVDB_BUILD_UNITTESTS=OFF \
     -DOPENVDB_BUILD_DOCS=OFF -DOPENVDB_BUILD_AX=OFF -DOPENVDB_ENABLE_RPATH=OFF -DOPENVDB_ENABLE_UNINSTALL=OFF \
@@ -99,4 +102,18 @@ fi
 for file in include/nanovdb/PNanoVDB.h share/doc/OpenVDB/LICENSE share/doc/OpenVDB/THIRD-PARTY.md; do
     [ -f "$prefix/$file" ] || { echo "error: $prefix has no $file" >&2; exit 1; }
 done
+if [ "$(uname)" = Darwin ]; then
+    library="$prefix/lib/libopenvdb.dylib"
+    minos=$(vtool -show-build "$library" | awk '$1 == "minos" { print $2; exit }')
+    [ "$minos" = "$MACOSX_DEPLOYMENT_TARGET" ] ||
+        { echo "error: libopenvdb.dylib is built for macOS $minos, not $MACOSX_DEPLOYMENT_TARGET" >&2; exit 1; }
+    # otool also prints the library's own name.
+    links=$(otool -L "$library" | awk 'NR > 1 && $1 !~ /libopenvdb/ { print $1 }' | LC_ALL=C sort | xargs)
+    expected="/usr/lib/libSystem.B.dylib /usr/lib/libc++.1.dylib @rpath/libtbb.12.dylib @rpath/libz.1.dylib @rpath/libzstd.1.dylib"
+    [ "$links" = "$expected" ] || { echo "error: libopenvdb.dylib links $links, not $expected" >&2; exit 1; }
+    if grep -rlF -e "$work" -e "$root" -e "$tbb" -e "$image" "$prefix" >&2; then
+        echo "error: these files name folders of the build machine" >&2
+        exit 1
+    fi
+fi
 echo "built $prefix"
