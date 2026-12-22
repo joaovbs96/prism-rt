@@ -126,7 +126,7 @@ Small rounding differences send some paths elsewhere, so a large scene is not id
 - **Incremental.** Adding or removing a subtree whose prims are all untyped, `scope`, `xform`, `instancer`, `geomSubset`, `mesh` or `sphere` updates the scene in place: the new meshes convert at once, and the delegate does not prepare the scene again.
 - **Rebuilds the scene.** A subtree with any other prim type, such as a `Material` and its shaders, a light, a camera or curves, is not applied in place. The delegate then builds the whole scene again (the traversal, the top-level acceleration structure, the light table and the upload). The build reuses what it can: materials come from the material caches, and the acceleration structures of meshes whose data did not change are shared, so it costs far less than a first load, but it is not an edit.
 - **Re-creating a prim.** Removing a mesh and adding it again with the same data converts it again once the removal has reached the scene; for a small mesh that is cheap. A full build converts the meshes of re-created prims again, but reuses their acceleration structures while another copy of the scene still holds them.
-- **Statistics.** `structuralLeafUpdates` counts the structural edits applied in place and `structuralFallbacks` the ones that fell back to a full build. `lastRebuildReason` says why the latest full build ran. If a host's edit makes the scene prepare again, these tell which case it was.
+- **Statistics.** `structuralLeafUpdates` counts the structural edits applied in place and `structuralFallbacks` the ones that fell back to a full build. If `structuralFallbacks` grows with a host's edit, that edit made the delegate build the scene again. `lastRebuildReason` does not tell this: it is the reason of the latest scene change, also of one applied in place, or of the latest full build.
 - **Workarounds.** To hide a prim for a while, change its visibility or move it instead of removing and re-creating it. When a subtree must be re-created, keep its material outside that subtree, so that the subtree holds only the prim types above.
 
 ### CPU preview while the GPU prepares
@@ -171,7 +171,7 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `displayedScenePredatesEdits` | The image on show is of a scene older than the host's edits: true from an edit until the first image of the edited scene, and after a render that failed before one |
 | `requestedCameraRevision`, `displayedCameraRevision` | The camera the host set last, and the camera of the image on show (0: none yet); each camera change adds one |
 | `structuralLeafUpdates`, `structuralFallbacks` | Prim additions and removals applied in place, and the ones that fell back to a full build (see [Adding and removing prims](#adding-and-removing-prims)) |
-| `lastRebuildReason` | Why the latest full build of the scene ran |
+| `lastRebuildReason` | The reason of the latest scene change, also of one applied in place, or of the latest full build. `structuralFallbacks` tells whether an addition or removal built the scene again |
 | `materialResolutionCounts` | How often each material was prepared |
 
 ### Memory held between renders
