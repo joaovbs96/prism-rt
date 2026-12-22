@@ -832,6 +832,17 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_cli_media_units_settings_env COMMAND prism_cli_media_units_settings_test)
     set_tests_properties(prism_cli_media_units_settings_env PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_MEDIA_UNITS=auto;PRISM_GPU_TEXTURE_STREAMING=0")
+    # The self-test's report (its content, no personal data), and a CPU run of
+    # the whole self-test.
+    add_executable(prism_self_test_report_test tests/unit/core/self_test_report.cpp)
+    target_link_libraries(prism_self_test_report_test PRIVATE PrismRT::core)
+    add_test(NAME prism_self_test_report COMMAND prism_self_test_report_test)
+    set_tests_properties(prism_self_test_report PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+    add_test(NAME prism_cli_self_test
+        COMMAND PrismRT --self-test "${CMAKE_BINARY_DIR}/cli_self_test_$<CONFIG>.txt")
+    set_tests_properties(prism_cli_self_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1"
+        PASS_REGULAR_EXPRESSION "Result: passed" TIMEOUT 900)
     # Every PRISM_* name in the sources is classified (docs/environment.md).
     add_executable(prism_environment_classes_test tests/unit/core/environment_classes.cpp)
     target_include_directories(prism_environment_classes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")

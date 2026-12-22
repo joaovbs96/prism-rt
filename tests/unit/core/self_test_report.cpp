@@ -1,0 +1,124 @@
+// The self-test's report: its content, and that no planted user name, host
+// name, folder or address gets into it.
+#include "selftest/report.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+using namespace prism::selftest;
+
+namespace {
+
+int failures = 0;
+
+void check(bool ok, std::string const& what)
+{
+    if (ok) return;
+    ++failures;
+    std::printf("FAILED: %s\n", what.c_str());
+}
+
+bool contains(std::string const& text, char const* what) { return text.find(what) != std::string::npos; }
+
+// The paths here are invented; "{X}" stands for the drive X, so that the
+// source holds no absolute Windows path.
+std::string drives(std::string text)
+{
+    for (size_t at = text.find('{'); at != std::string::npos; at = text.find('{', at + 1))
+        if (at + 2 < text.size() && text[at + 2] == '}') text.replace(at, 3, std::string{text[at + 1], ':'});
+    return text;
+}
+
+void redaction()
+{
+    const Redactor redact({"jdoe", "WORKBOX-7", "Zed Quill"}, {drives("{C}\\Profiles\\Zed Quill"), "/srv/people/jdoe"});
+    // Nothing of a planted name or folder is left.
+    char const* const personal[] = {
+        "cannot open {C}\\Profiles\\Zed Quill\\Documents\\Acme Corp\\shot.mtlx: denied",
+        "cannot open {c}/profiles/zed quill/AppData/Local/x",
+        "{C}\\Profiles\\Zed Quill",
+        "{D}\\work\\Acme Corp\\Zed Quill notes",
+        "{C}\\Program Files (x86)\\Acme Corp\\bin\\tool.exe failed",
+        "{D}\\O'Brien files\\Acme\\a.usda",
+        "\\\\WORKBOX-7\\share\\Acme\\a.exr",
+        "open \"/srv/people/jdoe/Acme Corp/a.usda\" failed",
+        "in /mnt/projects/Acme/a.usda line 3",
+        "host workbox-7 refused user JDOE",
+        "jdoe_cache is full",
+        "mail zed.quill@acme.example for help",
+    };
+    for (char const* text : personal) {
+        const std::string out = redact(drives(text));
+        for (char const* secret : {"Zed", "zed", "Quill", "quill", "jdoe", "JDOE", "WORKBOX", "workbox", "Acme",
+                                   "acme", "Brien"})
+            check(!contains(out, secret), std::string(text) + " -> " + out);
+    }
+    // What a maintainer needs stays.
+    check(redact(drives("{C}\\Profiles\\x\\AppData\\gpu_backend.hlsl:12:3: error: no")) ==
+              "<path>/gpu_backend.hlsl:12:3: error: no", "a shader's file name and line stay");
+    check(redact("in /usr/lib/x86_64/libvulkan.so: missing") == "in <path>: missing" ||
+              contains(redact("in /usr/lib/x86_64/libvulkan.so: missing"), "<path>"), "unix library path");
+    for (char const* text : {"and/or 1/2", "see https://example.org/a/b", "driver 32.0.15.7283", "jdoes is a word",
+                             "NVIDIA GeForce RTX 3080 Ti", "maxPerStageResources 4294967295"})
+        check(redact(text) == text, std::string("unchanged: ") + text + " -> " + redact(text));
+}
+
+void content()
+{
+    const Redactor redact({"jdoe", "WORKBOX-7"}, {});
+    Report report;
+    report.sections = {{"System", {{"cpu", "Example CPU"}, {"note", "on WORKBOX-7"}}}};
+    report.tests.push_back({"diffuse", "cpu", Status::Passed, 1.5, {{"nrmse", 0.25}}, "", {}});
+    report.tests.push_back({"glass", "vulkan", Status::Running, 0, {}, "", {}});
+    std::string text = Format(report, redact);
+    check(contains(text, "Result: incomplete"), "an unfinished run says so");
+    check(contains(text, "[did not finish] vulkan glass"), "the step in progress is named");
+    check(contains(text, "[passed] cpu diffuse (1.5 s) nrmse=0.25"), "a result with its numbers");
+    check(contains(text, "\n== JSON ==\n{"), "the JSON follows");
+    check(contains(text, "\"nrmse\": 0.25"), "numbers in the JSON");
+
+    report.complete = true;
+    report.tests[1].status = Status::Failed;
+    report.tests[1].message = drives("{C}\\Profiles\\jdoe\\a \"quoted\"\nsecond line of jdoe");
+    report.tests[1].log = {"gpu: jdoe on WORKBOX-7"};
+    text = Format(report, redact);
+    check(contains(text, "Result: failed (1 passed, 0 warnings, 1 failed, 0 skipped)"), "the summary");
+    check(!contains(text, "jdoe") && !contains(text, "WORKBOX"), "no planted name anywhere:\n" + text);
+    check(contains(text, "second line"), "a message keeps its lines");
+
+    const std::filesystem::path file = "self_test_report_test.txt";
+    check(Write(file, "old") && Write(file, text), "the report is written and rewritten");
+    std::ifstream in(file, std::ios::binary);
+    const std::string read((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    check(read == text, "the file holds the report");
+    in.close();
+    std::filesystem::remove(file);
+}
+
+// The names of the machine the test runs on, planted through the environment.
+void thisMachine()
+{
+#ifdef _WIN32
+    _putenv_s("USERNAME", "plantedperson");
+    _putenv_s("USERPROFILE", drives("{Q}\\Homes\\plantedhome").c_str());
+#else
+    setenv("USER", "plantedperson", 1);
+    setenv("HOME", "/homes/plantedhome", 1);
+#endif
+    const std::string out = Redactor::ForThisMachine()(drives("plantedperson plantedhome {Q}\\Homes\\plantedhome\\a"));
+    check(!contains(out, "planted"), "the environment's names: " + out);
+}
+
+} // namespace
+
+int main()
+{
+    redaction();
+    content();
+    thisMachine();
+    std::printf(failures ? "%d checks failed\n" : "self-test report: ok\n", failures);
+    return failures ? 1 : 0;
+}
