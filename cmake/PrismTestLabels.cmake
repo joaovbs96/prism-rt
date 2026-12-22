@@ -23,7 +23,7 @@ set(_prism_gpu_test_patterns
     "^prism_mdl_layout_parity_(vulkan|metal)_[a-z_0-9]+$"
     "^prism_metal_callables_(edit(_clear)?|light_aovs_[A-Za-z_]+)$"
     "^prism_metal_device_limits_test$"
-    "^prism_background_kernel_vulkan(_clear|_cold|_raygen)?$"
+    "^prism_(hydra_)?background_kernel_vulkan(_clear|_cold|_raygen|_callables)?$"
     "^prism_(coat|specular|rough_reflection)_shared_program(_weight|_openpbr|_standard_surface)?_(render_shared_vulkan|vulkan_parity)$"
     "^prism_coat_parity_[a-z_]+_(vulkan|metal)(_render_(cpu_[12]|vulkan|metal))?$"
     "^prism_large_triangle_parity_(vulkan|metal)(_render_(cpu_[12]|vulkan|metal))?$"
