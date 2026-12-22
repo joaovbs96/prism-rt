@@ -126,9 +126,10 @@ static std::vector<InstancePlacement> _LightPlacements(HdSceneIndexBaseRefPtr co
     if (!HdInstancedBySchema::GetFromParent(prim.dataSource)) return {{_WorldTransform(scene, path), {}, -1, {}}};
     std::vector<InstancePlacement> placements = _InstancePlacements(scene, path, prim.dataSource);
     std::erase_if(placements, [&](InstancePlacement const &placement) {
-        return std::any_of(placement.chain.begin(), placement.chain.end(), [&](InstanceLevel const &level) {
-            return !_WorldVisible(scene, level.instancerPath);
-        });
+        return prism::usd::HiddenByScale(placement.transform) ||
+            std::any_of(placement.chain.begin(), placement.chain.end(), [&](InstanceLevel const &level) {
+                return !_WorldVisible(scene, level.instancerPath);
+            });
     });
     return placements;
 }

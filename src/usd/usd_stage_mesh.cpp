@@ -7,6 +7,7 @@
 #include "core/progress.h"
 #include "mesh/mesh_conversion.h"
 #include "mesh/subdivision.h"
+#include "usd/light_instances.h"
 
 #include <pxr/usd/usdLux/lightAPI.h>
 
@@ -1061,6 +1062,7 @@ std::vector<USDMesh::PlacedLight> USDMesh::placeLights(pxr::UsdStageRefPtr const
                     : stage->GetPrimAtPath(instance.proxyOf(prim.GetPath()));
                 if (!proxy) proxy = prim;
                 if (!frame.visible(proxy, instance.chain)) continue;
+                if (!instance.chain.empty() && prism::usd::HiddenByScale(instance.toWorld)) continue;
                 // The authored place goes first: a dome, which lights once, uses it.
                 const bool first = instance.chain.empty() || used.empty();
                 if (first) light.path = proxy.GetPath();

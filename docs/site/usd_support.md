@@ -66,7 +66,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 
 ### Lights in instances
 
-A light in a `PointInstancer` prototype or in a native instance lights the scene once per visible instance, from where the instance places it, and moves with it.
+A light in a `PointInstancer` prototype or in a native instance lights the scene once per visible instance, from where the instance places it, and moves with it. An instance with scale 0 counts as hidden.
 
 - A dome light in a prototype lights the scene once, turned as where it is authored or else as in its first visible instance. With several instances, PrismRT logs a warning.
 - All instances of a light share its link collections. A collection of a light in a prototype that names a prim of that prototype names it in every instance: when a lamp's light excludes the lamp's shade, it lights none of the lamps' shades.

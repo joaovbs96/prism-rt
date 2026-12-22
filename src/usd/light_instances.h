@@ -6,6 +6,8 @@
 
 #include "renderer/logger.h"
 
+#include <pxr/base/gf/matrix3d.h>
+#include <pxr/base/gf/matrix4d.h>
 #include <pxr/usd/sdf/path.h>
 #include <pxr/usd/usd/prim.h>
 
@@ -20,6 +22,13 @@ inline void WarnInstancedDome(PXR_NS::SdfPath const& path)
     const std::string name = path.GetString();
     prism::logging::Current().warnOnce("lights", "instancedDome|" + name,
         "dome light <" + name + "> lies in a prototype with several instances; it lights the scene once, as placed here");
+}
+
+// Whether an instance has scale 0, a common way to hide it: a normalized light would keep its
+// power there.
+inline bool HiddenByScale(PXR_NS::GfMatrix4d const& world)
+{
+    return world.ExtractRotationMatrix() == PXR_NS::GfMatrix3d(0.0);
 }
 
 // The native prototype (/__Prototype_<n>) a prim lies in; empty: none.

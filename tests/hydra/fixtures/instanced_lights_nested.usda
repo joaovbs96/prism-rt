@@ -7,8 +7,9 @@
 
 # Lights in native instances (one invisible) that hold a PointInstancer, and in
 # nested PointInstancers whose prototype holds a native instance. The dome of
-# the native instances lights once, turned as the first visible one. The variant
-# "authored" places the same models without those instances.
+# the native instances lights once, turned as the first visible one, and an
+# instance of scale 0 doesn't light. The variant "authored" places the same
+# models without those instances.
 class "Library"
 {
     def Xform "Bulb"
@@ -16,7 +17,8 @@ class "Library"
         def SphereLight "Light"
         {
             float inputs:radius = 0.1
-            float inputs:intensity = 25
+            float inputs:intensity = 3
+            bool inputs:normalize = 1
             color3f inputs:color = (1, 0.8, 0.5)
         }
     }
@@ -150,8 +152,9 @@ def Xform "World" (
                 {
                     def PointInstancer "Pair"
                     {
-                        int[] protoIndices = [0, 0]
-                        point3f[] positions = [(-0.5, 0, 0), (0.5, 0.25, 0)]
+                        int[] protoIndices = [0, 0, 0]
+                        point3f[] positions = [(-0.5, 0, 0), (0.5, 0.25, 0), (0, 0.25, 1)]
+                        float3[] scales = [(1, 1, 1), (1, 1, 1), (0, 0, 0)]
                         rel prototypes = </World/Field/Group/Pair/Bulb>
 
                         def "Bulb" (
