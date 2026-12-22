@@ -169,9 +169,9 @@ public:
     // applies the view.
     void InitialColor()
     {
-        renderer->setColorOrFallback(ColorOptions(settings), false, [](std::string const &message) {
-            TF_WARN("PrismRT: %s", message.c_str());
-        });
+        renderer->setColorOrFallback(ColorOptions(settings), false,
+            [](std::string const &message) { TF_WARN("PrismRT: %s", message.c_str()); },
+            [](std::string const &message) { TF_STATUS("PrismRT: %s", message.c_str()); });
         if (auto color = renderer->colorManagement()) output = _ResolveOutput(settings, *color, true);
     }
 

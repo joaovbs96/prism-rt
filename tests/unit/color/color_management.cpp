@@ -53,6 +53,7 @@
 #include "color/color_management.h"
 #include "scene/scene_lights.h"
 #include "renderer/material_settings.h"
+#include "renderer/renderer_context.h"
 #include "material/materialx/mdl_generator.h"
 #include "material/materialx/standard_color_spaces.h"
 #include "texture/texture.h"
@@ -336,6 +337,13 @@ void TestDefaultConfigFallback(std::filesystem::path const& directory)
               !fallback->view().empty() && !fallback->display().empty() && warnings.empty() && infos.size() == 1,
           "an unavailable default config loads the newest built-in studio config, with an info line and no warning: " +
               fallback->config() + (infos.empty() ? "" : " / " + infos[0]));
+    // A renderer reports it through its caller's callback as well.
+    infos.clear();
+    prism::RendererContext renderer{prism::RendererOptions::FromEnvironment()};
+    prism::color::SetDefaultConfigUnavailableForTesting(true);
+    renderer.setColorOrFallback({}, false, warn, info);
+    prism::color::SetDefaultConfigUnavailableForTesting(false);
+    Check(infos.size() == 1 && warnings.empty(), "a renderer's config fallback reaches the caller's info callback");
 
     // A view (or display) the config lacks: the config's default, noted.
     std::filesystem::create_directories(directory);
