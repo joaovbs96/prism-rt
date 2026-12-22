@@ -133,6 +133,19 @@ void StartHeldRun(Fixture &fixture)
          "the held run did not start");
 }
 
+// A renderer over a filled scene reports no converged render before its first
+// host frame.
+void FirstStatsChecks()
+{
+    HdRenderThread thread;
+    auto scene = HdRetainedSceneIndex::New();
+    scene->AddPrims({{SdfPath("/Plane"), HdPrimTypeTokens->mesh, Plane()}});
+    SceneBridge bridge(scene, &thread);
+    const auto stats = bridge.GetStats();
+    Require(!BoolStat(stats, "converged") && VtDictionaryGet<double>(stats, "percentDone") == 0.0,
+            "the statistics report a converged render before anything rendered");
+}
+
 void RenderErrorChecks(Fixture &fixture)
 {
     // 1. A failure is reported for its own camera, and no longer once the
@@ -487,6 +500,7 @@ void PreviewChecks(Fixture &fixture)
 int RunHostStatsTests()
 {
     try {
+        FirstStatsChecks();
         Fixture fixture;
         auto settings = fixture.bridge->GetSettings();
         settings.device = prism::device::DevicePreference::Cpu;
