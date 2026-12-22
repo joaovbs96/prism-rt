@@ -599,6 +599,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/phase_functions.cpp
     target_link_libraries(prism_phase_functions_test PRIVATE PrismRT::core)
     add_test(NAME prism_phase_functions_test COMMAND prism_phase_functions_test)
 endif()
+# The channel choice and the roulette of random walks in media (shaders/integrator/media.h).
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/medium_walks.cpp")
+    add_executable(prism_medium_walks_test tests/unit/integrator/medium_walks.cpp)
+    target_link_libraries(prism_medium_walks_test PRIVATE PrismRT::core)
+    add_test(NAME prism_medium_walks_test COMMAND prism_medium_walks_test)
+endif()
 # The specular constraints of manifold next-event estimation (shaders/integrator/mnee.h).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/mnee_constraints.cpp")
     add_executable(prism_mnee_constraints_test tests/unit/integrator/mnee_constraints.cpp)
@@ -980,6 +986,19 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
             SKIP_RETURN_CODE 77 TIMEOUT 900)
         if(NOT _device STREQUAL "cpu")
             set_tests_properties(prism_phase_media_render_${_device} PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
+        endif()
+    endforeach()
+    # Scattering media under a constant dome: white ones show the dome, coloured ones what
+    # the grey media of their channels show.
+    add_executable(prism_medium_furnace_render_test tests/unit/materials/medium_furnace_render.cpp)
+    target_link_libraries(prism_medium_furnace_render_test PRIVATE PrismRT::core prism)
+    foreach(_device IN LISTS _prism_phase_devices)
+        add_test(NAME prism_medium_furnace_render_${_device} COMMAND prism_medium_furnace_render_test ${_device})
+        set_tests_properties(prism_medium_furnace_render_${_device} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/medium_furnace/${_device}"
+            SKIP_RETURN_CODE 77 TIMEOUT 900)
+        if(NOT _device STREQUAL "cpu")
+            set_tests_properties(prism_medium_furnace_render_${_device} PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
         endif()
     endforeach()
     # Materials differing only in a texcoord index are separate classes.
