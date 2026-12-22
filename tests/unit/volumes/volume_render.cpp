@@ -8,8 +8,9 @@
 //   - a scattering volume over a diffuse ground under a sphere light: next-event
 //     estimation with MIS and phase/BSDF sampling alone agree (shadow rays
 //     through the volume, from the volume and from the ground);
-//   - a dense volume of albedo 1 under unclamped Russian roulette ends its
-//     paths by roulette, not at the event cap;
+//   - thick volumes of albedo 1, forward scattering and isotropic, under the
+//     default settings: the furnace's 1 less the paths ended at the event cap,
+//     and the light behind the volume against a separate random walk;
 //   - the volume depth: 0 only attenuates, 1 scatters once, more converge to
 //     the furnace's 1;
 //   - two instances of a volume share its grid; moving, hiding and removing
@@ -223,10 +224,11 @@ void Furnace(prism::Renderer const& renderer)
     const prism::CameraId id = scene.addCamera(camera);
     scene.commit();
     for (bool nee : {true, false}) {
-        const Render r = RenderScene(renderer, scene, id, 16, 256, nee, nee ? "furnace_nee" : "furnace_phase");
+        // Six standard deviations of the mean over 512 seeds: 0.0082, in the densest channel with next-event estimation.
+        const Render r = RenderScene(renderer, scene, id, 16, 4096, nee, nee ? "furnace_nee" : "furnace_phase");
         for (int c = 0; c < 3; ++c) {
             std::printf("furnace (%s) channel %d: %.5f\n", nee ? "nee" : "phase sampling", c, r.mean(c));
-            Check(std::abs(r.mean(c) - 1.0) < 0.01, std::string("the white furnace is 1 (") +
+            Check(std::abs(r.mean(c) - 1.0) < 0.009, std::string("the white furnace is 1 (") +
                                                         (nee ? "nee" : "phase sampling") + "), channel " +
                                                         std::to_string(c));
         }
@@ -289,28 +291,52 @@ void NeeAgainstPhaseSampling(prism::Renderer const& renderer)
     Check(MajorantMisses(scene) == 0, "no lookup above the majorant (lit volume)");
 }
 
-void DenseAlbedoOne(prism::Renderer const& renderer)
+void ThickAlbedoOne(prism::Renderer const& renderer)
 {
-    // A dense volume of albedo 1 (an optical radius near 40): its paths would
-    // pass the 1024 event cap if roulette never ended them.
-    prism::Scene dense = renderer.createScene({});
-    const std::array<int, 3> box{12, 12, 12};
-    prism::VolumeDesc thick;
-    thick.fields = {Field(box, 0.2, std::make_shared<std::vector<float>>(size_t(12 * 12 * 12), 1.0f))};
-    thick.extinction = Color3(40.0f);
-    thick.albedo = Color3(1.0f);
-    Place(dense, thick);
-    dense.addEnvironment(WhiteEnvironment());
-    prism::CameraDesc inside;
-    inside.cameraToWorld = prism::Constant(Translated(1.1, 1.1, 1.1));
-    const prism::CameraId denseCamera = dense.addCamera(inside);
-    dense.commit();
-    const Render r = RenderScene(renderer, dense, denseCamera, 8, 16, true, "dense_unclamped", false,
-                                 [](prism::RenderSettings& s) { s.nee.rouletteMode = 1; });
-    std::printf("dense volume, unclamped roulette: %.5f, %llu paths at the event cap\n", r.mean(0),
-                (unsigned long long)EventCaps(dense));
-    Check(EventCaps(dense) == 0, "unclamped roulette ends albedo 1 volume paths before the event cap");
-    Check(StepCaps(dense) == 0 && MajorantMisses(dense) == 0, "no step limit or majorant miss (dense volume)");
+    // Every path keeps its weight 1, so the furnace is the share of paths that leave before the event cap.
+    // The light behind: the share of the walks of a separate program (exponential steps in the same
+    // density, exact Henyey-Greenstein) that leave towards it before the cap; the tolerance is at
+    // least six standard deviations of the render's mean over seeds.
+    struct Case { float extinction, g; double behind, tolerance; };
+    for (Case const& c : {Case{40.0f, 0.877f, 0.1607, 0.011}, Case{80.0f, 0.877f, 0.0678, 0.0075},
+                          Case{40.0f, 0.0f, 0.0108, 0.003}}) {
+        for (bool behind : {false, true}) {
+            prism::Scene scene = renderer.createScene({});
+            prism::VolumeDesc thick;
+            thick.fields = {Field({12, 12, 12}, 0.2, std::make_shared<std::vector<float>>(size_t(12 * 12 * 12), 1.0f))};
+            thick.extinction = Color3(c.extinction);
+            thick.albedo = Color3(1.0f);
+            thick.anisotropy = c.g;
+            Place(scene, thick, Translated(-1.1, -1.1, -1.1));
+            if (behind) {
+                prism::LightDesc light;
+                light.shape = prism::LightDesc::Shape::Rect;
+                light.width = light.height = 40.0f;
+                light.intensity = 1.0f;
+                prism::Matrix4d facing = Translated(0.0, 0.0, -1.5);
+                facing[0][0] = facing[2][2] = -1.0;
+                light.transform = prism::Constant(facing);
+                scene.addLight(light);
+            } else {
+                scene.addEnvironment(WhiteEnvironment());
+            }
+            prism::CameraDesc camera;
+            camera.cameraToWorld = prism::Constant(Translated(0.0, 0.0, 4.0));
+            camera.horizontalAperture = camera.verticalAperture = 24;
+            camera.focalLength = 60;
+            const prism::CameraId id = scene.addCamera(camera);
+            scene.commit();
+            const int size = 8, samples = behind ? 1024 : 64;
+            const Render r = RenderScene(renderer, scene, id, size, samples, false, behind ? "thick_behind" : "thick");
+            const double capped = double(EventCaps(scene)) / (size * size * samples);
+            const double expected = behind ? c.behind : 1.0 - capped;
+            std::printf("thick volume of extinction %g, g %g, %s: %.5f, expected %.5f, %.2f%% of the paths at the event cap\n",
+                        c.extinction, c.g, behind ? "light behind" : "furnace", r.mean(0), expected, 100.0 * capped);
+            Check(std::abs(r.mean(0) - expected) < (behind ? c.tolerance : 1e-4), "a thick volume of albedo 1");
+            Check(capped < 0.08 && StepCaps(scene) == 0 && MajorantMisses(scene) == 0,
+                  "few paths at the event cap, no step limit or majorant miss (thick volume)");
+        }
+    }
 }
 
 void VolumeDepth(prism::Renderer const& renderer)
@@ -522,8 +548,9 @@ void MaterialSlabs(prism::Renderer const& renderer)
                       4.0 * (1 - std::exp(-0.4)) + std::exp(-0.4)});
 }
 
-// One extinction for the three channels: the weights of a chromatic one are noisier than the tolerance.
-void MaterialFurnace(prism::Renderer const& renderer)
+// The furnace of a material of albedo 1, its density as it is and squared (a table).
+void MaterialFurnace(prism::Renderer const& renderer, std::string const& name, std::string const& scattering,
+                     std::array<double, 3> const& tolerance)
 {
     for (bool squared : {false, true}) {
         prism::Scene scene = renderer.createScene({});
@@ -534,7 +561,7 @@ void MaterialFurnace(prism::Renderer const& renderer)
         instance.prototype = scene.addVolume(volume);
         instance.transform = prism::Constant(Translated(-1.0, 0.5, 2.0, 1.5));
         instance.materials = {scene.addMaterial(VolumeMaterial("Furnace", kSquaredDensity, squared ? "D2" : "D", "0, 0, 0",
-                                                               "5, 5, 5", "0.5"))};
+                                                               scattering, "0.5"))};
         scene.addInstance(instance);
         scene.addEnvironment(WhiteEnvironment());
         prism::CameraDesc camera;
@@ -545,10 +572,11 @@ void MaterialFurnace(prism::Renderer const& renderer)
         auto const& placed = prism::detail::SceneAccess::committed(scene).volumes->volumes;
         Check(placed.size() == 1 && std::abs(placed[0].g - 0.5f) < 1e-5f && bool(placed[0].table) == squared,
               "the material's anisotropy");
-        const Render r = RenderScene(renderer, scene, id, 16, 1024, false, squared ? "furnace_squared" : "furnace_material");
+        const Render r = RenderScene(renderer, scene, id, 16, 1024, false, name + (squared ? "_squared" : ""));
         for (int c = 0; c < 3; ++c) {
-            std::printf("material furnace%s channel %d: %.5f\n", squared ? " (squared)" : "", c, r.mean(c));
-            Check(std::abs(r.mean(c) - 1.0) < 0.003, "the white furnace of a volume material is 1");
+            std::printf("%s%s channel %d: %.5f\n", name.c_str(), squared ? " (squared)" : "", c, r.mean(c));
+            Check(std::abs(r.mean(c) - 1.0) < tolerance[size_t(c)],
+                  "the white furnace of a volume material is 1 (" + name + "), channel " + std::to_string(c));
         }
         Check(MajorantMisses(scene) == 0, "no lookup above the majorant (material furnace)");
     }
@@ -669,13 +697,15 @@ int main(int argc, char** argv)
     AbsorbingSlab(renderer);
     Furnace(renderer);
     NeeAgainstPhaseSampling(renderer);
-    DenseAlbedoOne(renderer);
+    ThickAlbedoOne(renderer);
     VolumeDepth(renderer);
     Instances(renderer);
     Unreadable(renderer);
     if (std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) {
         MaterialSlabs(renderer);
-        MaterialFurnace(renderer);
+        // Tolerances of at least six standard deviations of a render's mean over seeds.
+        MaterialFurnace(renderer, "furnace_grey", "5, 5, 5", {0.003, 0.003, 0.003});
+        MaterialFurnace(renderer, "furnace_chromatic", "1, 1.5, 2", {0.006, 0.001, 0.0075});
         MaterialBindings(renderer);
         MaterialWarnings(renderer);
     }

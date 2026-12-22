@@ -2938,8 +2938,9 @@ struct PathTracer {
     // (the weight already holds the tracking's): the path ends past the
     // volume depth (backend.maxVolumeDepth(), scattering events in volumes)
     // or the media's event cap (counted: volumeEventCap); Russian roulette
-    // as in media, its survival at most 0.95 (an albedo 1 path keeps its
-    // weight, so an unclamped survival would never end it); next-event
+    // on the path's weight, in either rouletteMode without an upper bound (0.95
+    // per event raises the weights of a white volume's long paths without
+    // limit, and few of them then carry the light); next-event
     // estimation (one light chosen as at a surface; outside
     // interiors only, as no shadow ray leaves them), then a Henyey-Greenstein
     // direction whose MIS state the next segment's lights are weighted with.
@@ -2984,7 +2985,8 @@ struct PathTracer {
             return;
         }
         if (path.volumeEvents > 8) {
-            const float q = clamp(maxComponent(path.throughput), 0.05f, 0.95f);
+            // Drawn for a survival of 1 too: rounding of a weight near 1 must not shift the random numbers.
+            const float q = clamp(maxComponent(path.weight), 0.05f, 1.0f);
             if (path.sampler.next1() >= q) {
                 path.active = false;
                 return;
@@ -3134,7 +3136,7 @@ struct PathTracer {
             if (volumesOverlap(backend, path.ray.ray.origin, path.ray.ray.direction, path.ray.ray.tnear, tEnd)) {
                 volumeSegment = true;
                 const VolumeFlight flight = volumeFlight(backend, path.ray.ray.origin, path.ray.ray.direction,
-                                                         path.ray.ray.tnear, tEnd, volumeSeed());
+                                                         path.ray.ray.tnear, tEnd, volumeSeed(), path.weight);
                 if (flight.capped) {
                     backend.volumeStepCap();
                     path.active = false;

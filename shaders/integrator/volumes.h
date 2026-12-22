@@ -16,13 +16,16 @@
 // density times the largest channel of sigmaA + sigmaS), so null collisions
 // are placed independently of the channel and 1 - sigma_t / majorant lies in
 // [0, 1] for every channel. Free flight decides real or null collisions with
-// one hero channel per tracker; the weight is the one-sample balance
-// heuristic over the three channels (spectral MIS), which reduces to the
-// product N of the null factors (1 - sigma_t,c / majorant):
-//   no collision before the end     N_c / avg(N)
-//   a real collision                N_c sigmaS_c / avg(N_k sigmaT_k)
-// Overlapping volumes are independent trackers; the nearest real collision
-// wins (superposed collision processes).
+// one hero channel per flight, drawn with the probabilities p_k proportional
+// to the path's weight w_k before the flight; the weight is the one-sample
+// balance heuristic over the three channels (spectral MIS), which reduces to
+// the product N of the null factors (1 - sigma_t,c / majorant):
+//   no collision before the end     N_c / sum(p_k N_k)
+//   a real collision                N_c sigmaS_c / sum(p_k N_k sigmaT_k)
+// So sum(w) never grows along a path (sigmaS <= sigmaT). A uniform choice per
+// flight bounds each flight's weight only, not their product.
+// Overlapping volumes are independent trackers of the same hero; the nearest
+// real collision wins (superposed collision processes).
 //
 // A volume whose coefficients are not proportional to its field (a material's
 // curve) has a table of them over the field's values, interpolated linearly;
@@ -292,6 +295,32 @@ inline float3 volumePositive(float3 c) { return float3(max(c.x, 0.0f), max(c.y, 
 
 inline float volumeAverage(float3 c) { return (c.x + c.y + c.z) * (1.0f / 3.0f); }
 
+// The channels' share of the hero choice, relative to the largest: the path's
+// weight, or all 1 when it is 0. Equal weights give the uniform choice.
+inline float3 volumeSelection(float3 weight)
+{
+    const float3 w = float3(abs(weight.x), abs(weight.y), abs(weight.z));
+    const float peak = maxComponent(w);
+    return peak > 0.0f ? float3(w.x / peak, w.y / peak, w.z / peak) : (float3)1.0f;
+}
+
+// The channel at u of [0, 1), never one of share 0.
+inline uint volumeHero(float3 selection, float u)
+{
+    const float x = u * (selection.x + selection.y + selection.z);
+    if (x < selection.x) return 0u;
+    if (x < selection.x + selection.y || !(selection.z > 0.0f)) return selection.y > 0.0f ? 1u : 0u;
+    return 2u;
+}
+
+// `f` over its mean under the hero choice.
+inline float3 volumeBalanced(float3 f, float3 density, float3 selection)
+{
+    const float mean = (density.x * selection.x + density.y * selection.y + density.z * selection.z) *
+                       (1.0f / (selection.x + selection.y + selection.z));
+    return mean > 0.0f ? f / mean : (float3)0.0f;
+}
+
 // Rescales a product of null factors whose largest channel became small:
 // every weight is a ratio of such products, so the scale is free.
 inline float3 volumeRenormalized(float3 n)
@@ -312,7 +341,7 @@ struct VolumeTrack {
 
 template <typename Backend>
 VolumeTrack volumeDeltaTrack(PRISM_IN(Backend) backend, uint index, VolumeRecord v, VolumeSegment s, float tEnd,
-                             uint seed)
+                             uint seed, uint hero)
 {
     VolumeTrack track;
     track.t = tEnd;
@@ -321,7 +350,7 @@ VolumeTrack volumeDeltaTrack(PRISM_IN(Backend) backend, uint index, VolumeRecord
     track.collided = false;
     track.capped = false;
     VolumeRng rng = volumeRng(seed, index);
-    const uint hero = min(uint(rng.next() * 3.0f), 2u);
+    rng.next(); // volumeFlight's hero, of the first stream
     VolumeDda dda = volumeDda(v, s, tEnd);
     uint steps = 0u;
     while (!dda.done) {
@@ -421,9 +450,11 @@ bool volumesOverlap(PRISM_IN(Backend) backend, float3 origin, float3 direction, 
 // stream from `seed`. A tracker that collides first becomes the winner and
 // the later ones track only up to it; the trackers before it ran past it, so
 // they are replayed (the same stream, the same decisions) up to the winner's
-// collision for their null factors there.
+// collision for their null factors there. pathWeight is the path's weight
+// before the flight, for the hero choice.
 template <typename Backend>
-VolumeFlight volumeFlight(PRISM_IN(Backend) backend, float3 origin, float3 direction, float tmin, float tmax, uint seed)
+VolumeFlight volumeFlight(PRISM_IN(Backend) backend, float3 origin, float3 direction, float tmin, float tmax, uint seed,
+                          float3 pathWeight)
 {
     VolumeFlight flight;
     flight.overlaps = false;
@@ -433,7 +464,10 @@ VolumeFlight volumeFlight(PRISM_IN(Backend) backend, float3 origin, float3 direc
     flight.volume = 0u;
     flight.value = 0.0f;
     flight.weight = (float3)1.0f;
-    float3 survived = (float3)1.0f;  // the survival weights since the winner (or all)
+    const float3 selection = volumeSelection(pathWeight);
+    VolumeRng heroRng = volumeRng(seed, 0u);
+    const uint hero = volumeHero(selection, heroRng.next());
+    float3 survived = (float3)1.0f;  // the null factors since the winner (or all)
     float3 winnerNulls = (float3)1.0f;
     const uint count = backend.volumeCount();
     for (uint i = 0u; i < count; ++i) {
@@ -441,7 +475,7 @@ VolumeFlight volumeFlight(PRISM_IN(Backend) backend, float3 origin, float3 direc
         const VolumeSegment s = volumeSegment(v, origin, direction, tmin, flight.t);
         if (!s.overlaps) continue;
         flight.overlaps = true;
-        const VolumeTrack track = volumeDeltaTrack(backend, i, v, s, flight.t, seed);
+        const VolumeTrack track = volumeDeltaTrack(backend, i, v, s, flight.t, seed, hero);
         if (track.capped) {
             flight.capped = true;
             return flight;
@@ -454,26 +488,27 @@ VolumeFlight volumeFlight(PRISM_IN(Backend) backend, float3 origin, float3 direc
             winnerNulls = track.nulls;
             survived = (float3)1.0f;
         } else {
-            survived *= track.nulls / volumeAverage(track.nulls);
+            survived = volumeRenormalized(survived * track.nulls);
         }
     }
     if (!flight.collided) {
-        flight.weight = survived;
+        flight.weight = volumeBalanced(survived, survived, selection);
         return flight;
     }
     for (uint j = 0u; j < flight.volume; ++j) {
         const VolumeRecord v = backend.volume(j);
         const VolumeSegment s = volumeSegment(v, origin, direction, tmin, flight.t);
         if (!s.overlaps) continue;
-        const VolumeTrack track = volumeDeltaTrack(backend, j, v, s, flight.t, seed);
+        const VolumeTrack track = volumeDeltaTrack(backend, j, v, s, flight.t, seed, hero);
         if (track.capped) {
             flight.capped = true;
             return flight;
         }
-        survived *= track.nulls / volumeAverage(track.nulls);
+        survived = volumeRenormalized(survived * track.nulls);
     }
     const VolumeRecord winner = volumeAt(backend, flight.volume, flight.value);
-    flight.weight = survived * winnerNulls * winner.sigmaS / volumeAverage(winnerNulls * volumeExtinction(winner));
+    const float3 nulls = survived * winnerNulls;
+    flight.weight = volumeBalanced(nulls * winner.sigmaS, nulls * volumeExtinction(winner), selection);
     return flight;
 }
 

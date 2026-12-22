@@ -113,7 +113,7 @@ uint64_t TrackAcross(TestBackend const& backend)
 {
     for (int i = 0; i < 2000; ++i) {
         const float3 origin(-4.0f, 0.37f + 0.0071f * float(i % 97), 1.505f + 0.0009f * float(i % 100));
-        volumeFlight(backend, origin, float3(1.0f, 0.03f, 0.0f), 0.0f, 40.0f, hashUint(uint(i) + 5u));
+        volumeFlight(backend, origin, float3(1.0f, 0.03f, 0.0f), 0.0f, 40.0f, hashUint(uint(i) + 5u), float3(1.0f));
     }
     return backend.misses;
 }
