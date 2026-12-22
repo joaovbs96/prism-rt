@@ -221,10 +221,11 @@ void Furnace(prism::Renderer const& renderer)
     const prism::CameraId id = scene.addCamera(camera);
     scene.commit();
     for (bool nee : {true, false}) {
-        const Render r = RenderScene(renderer, scene, id, 16, 256, nee, nee ? "furnace_nee" : "furnace_phase");
+        // Six standard deviations of the mean over 512 seeds: 0.0082, in the densest channel with next-event estimation.
+        const Render r = RenderScene(renderer, scene, id, 16, 4096, nee, nee ? "furnace_nee" : "furnace_phase");
         for (int c = 0; c < 3; ++c) {
             std::printf("furnace (%s) channel %d: %.5f\n", nee ? "nee" : "phase sampling", c, r.mean(c));
-            Check(std::abs(r.mean(c) - 1.0) < 0.01, std::string("the white furnace is 1 (") +
+            Check(std::abs(r.mean(c) - 1.0) < 0.009, std::string("the white furnace is 1 (") +
                                                         (nee ? "nee" : "phase sampling") + "), channel " +
                                                         std::to_string(c));
         }
@@ -657,8 +658,7 @@ int main(int argc, char** argv)
     Unreadable(renderer);
     if (std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) {
         MaterialSlabs(renderer);
-        // Tolerances of at least six standard deviations of a render's mean over seeds. The densest
-        // channel's weights grow with the contrast, so (1, 2.5, 5) has no usable one.
+        // Tolerances of at least six standard deviations of a render's mean over seeds.
         MaterialFurnace(renderer, "furnace_grey", "5, 5, 5", {0.003, 0.003, 0.003});
         MaterialFurnace(renderer, "furnace_chromatic", "1, 1.5, 2", {0.006, 0.001, 0.0075});
         MaterialBindings(renderer);

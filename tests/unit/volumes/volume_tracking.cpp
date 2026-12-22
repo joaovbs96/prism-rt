@@ -6,6 +6,9 @@
 //   - a constant-density box with chromatic coefficients: ratio tracking's mean
 //     and delta tracking's survival weight against exp(-sigma_t L), and the
 //     scattering weight per distance bin against sigma_s exp(-sigma_t t) dt;
+//   - the same under unequal path weights, one of them 0 (the hero choice);
+//   - the hero choice of equal weights is the uniform one, and the summed weight
+//     of a path through white volumes stays what it was at every scattering;
 //   - two overlapping volumes of half the density each track as the full one;
 //   - coefficients read from a table of the field: the same box, and a squared
 //     ramp's transmittance;
@@ -13,6 +16,7 @@
 //     inside an absorbing or a scattering medium, against its integral.
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/types.h"
+#include "integrator/media.h"
 #include "integrator/volume_grid.h"
 #include "integrator/volumes.h"
 #include "device/cpu/cpu_volumes.h"
@@ -177,7 +181,7 @@ struct Moments {
     double mean(int i, int n) const { return sum[i] / n; }
 };
 
-void Homogeneous(TestBackend const& backend, const char* name)
+void Homogeneous(TestBackend const& backend, const char* name, float3 pathWeight = float3(1.0f))
 {
     const float3 sigmaA(0.2f, 0.1f, 0.05f), sigmaS(0.3f, 0.6f, 1.2f);
     const float3 sigmaT = sigmaA + sigmaS;
@@ -192,7 +196,8 @@ void Homogeneous(TestBackend const& backend, const char* name)
         const uint seed = hashUint(uint(i) * 2654435761u + 17u);
         bool capped = false;
         ratio.add(volumeTransmittance(backend, origin, direction, tmin, tmax, seed, capped));
-        const VolumeFlight flight = volumeFlight(backend, origin, direction, tmin, tmax, hashUint(seed ^ 0xabcdefu));
+        const VolumeFlight flight = volumeFlight(backend, origin, direction, tmin, tmax, hashUint(seed ^ 0xabcdefu),
+                                                 pathWeight);
         survival.add(flight.collided ? float3(0.0f) : flight.weight);
         for (int b = 0; b < bins; ++b) {
             const float a = tmax * float(b) / bins, e = tmax * float(b + 1) / bins;
@@ -201,6 +206,7 @@ void Homogeneous(TestBackend const& backend, const char* name)
     }
     bool ratioOk = true, survivalOk = true, scatterOk = true;
     for (int c = 0; c < 3; ++c) {
+        if (!(volumeChannel(pathWeight, uint(c)) > 0.0f)) continue; // carries nothing
         const double st = volumeChannel(sigmaT, uint(c)), ss = volumeChannel(sigmaS, uint(c));
         const double expected = std::exp(-st * length);
         std::printf("%s channel %d: T %.5f ratio %.5f delta %.5f\n", name, c, expected, ratio.mean(c, n),
@@ -267,7 +273,8 @@ void SquaredRamp()
         bool capped = false;
         const float3 origin(0.5f, 0.0f, 0.0f), direction(1.0f, 0.0f, 0.0f);
         ratio.add(volumeTransmittance(backend, origin, direction, 0.0f, 2.5f, seed, capped));
-        const VolumeFlight flight = volumeFlight(backend, origin, direction, 0.0f, 2.5f, hashUint(seed ^ 0xabcdefu));
+        const VolumeFlight flight = volumeFlight(backend, origin, direction, 0.0f, 2.5f, hashUint(seed ^ 0xabcdefu),
+                                                 float3(1.0f));
         survival.add(flight.collided ? float3(0.0f) : flight.weight);
     }
     const double depth = (27.0 - 0.125) / (3.0 * 3.15 * 3.15);
@@ -333,16 +340,88 @@ void Emission()
     check("emission in a scattering medium", both, sigmaA, Medium::Scattering);
 }
 
+void HeroChoice()
+{
+    std::mt19937 random(5);
+    std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+    bool uniform = true, supported = true;
+    for (int i = 0; i < 100000; ++i) {
+        const float u = unit(random) * 0.99999994f;
+        const float3 f(unit(random), unit(random), unit(random)), density(unit(random), unit(random), unit(random));
+        const float3 equal = volumeSelection(float3(unit(random) + 0.01f));
+        const float3 a = volumeBalanced(f, density, equal), b = f / volumeAverage(density);
+        uniform = uniform && volumeHero(equal, u) == min(uint(u * 3.0f), 2u) && a.x == b.x && a.y == b.y && a.z == b.z;
+        const float3 weight(i & 1 ? unit(random) : 0.0f, i & 2 ? unit(random) : 0.0f, i & 4 ? unit(random) : 0.0f);
+        if (maxComponent(weight) > 0.0f)
+            supported = supported && volumeChannel(weight, volumeHero(volumeSelection(weight), u)) > 0.0f;
+    }
+    Check(uniform, "equal path weights give the uniform hero choice, exactly");
+    Check(supported, "no hero channel of path weight 0");
+}
+
+// Paths scattering through white volumes from random weights: volumes neither
+// raise nor lower the summed weight, over all their scatterings.
+void SummedWeight()
+{
+    const std::array<int, 3> dims{24, 24, 24};
+    std::vector<float> values;
+    for (int i = 0; i < dims[0] * dims[1] * dims[2]; ++i) values.push_back(0.3f + 0.7f * float((i * 7919) % 101) / 100.0f);
+    prism::volume::Placed dense, thin;
+    dense.grid = prism::volume::DenseGrid(dims, values.data(), Scaled(0.1, 0.0, 0.0, 0.0));
+    dense.sigmaS = {1.0f, 2.5f, 5.0f};
+    thin.grid = dense.grid;
+    thin.sigmaS = {4.0f, 1.0f, 0.2f};
+    prism::volume::Placed curve;
+    curve.grid = dense.grid;
+    curve.table = SquareTable(*curve.grid, float3(0.0f), float3(1.0f, 2.5f, 5.0f));
+    auto walk = [](char const* name, TestBackend const& backend) {
+        std::mt19937 random(3);
+        std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+        double worst = 0.0, largest = 0.0;
+        int scatterings = 0, longest = 0;
+        for (int i = 0; i < 50000; ++i) {
+            float3 weight(1.0f);
+            if (i % 2) weight = float3(unit(random), i % 4 == 1 ? 0.0f : unit(random), unit(random));
+            const double start = double(weight.x) + weight.y + weight.z;
+            if (!(start > 0.01)) continue;
+            float3 position(1.15f), direction(0.0f, 0.0f, -1.0f);
+            for (int n = 0; n < 1024; ++n) {
+                const VolumeFlight flight = volumeFlight(backend, position, direction, 0.0f, 100.0f, uint(random()), weight);
+                weight *= flight.weight;
+                const double sum = double(weight.x) + weight.y + weight.z;
+                worst = std::max(worst, std::abs(sum / start - 1.0));
+                largest = std::max(largest, double(maxComponent(weight)) / start);
+                if (!flight.collided) break;
+                ++scatterings;
+                longest = std::max(longest, n + 1);
+                position = position + direction * flight.t;
+                direction = sampleHenyeyGreenstein(direction, 0.5f, float2(unit(random), unit(random)));
+            }
+        }
+        std::printf("summed weight, %s: %d scatterings, at most %d on a path, off by %.2g, largest channel %.4f of it\n",
+                    name, scatterings, longest, worst, largest);
+        Check(worst < 1e-4 && largest < 1.0001 && longest > 20, "the summed path weight through white volumes is constant");
+        Check(backend.caps == 0 && backend.misses == 0, "no step limit or majorant miss (summed weight)");
+    };
+    walk("one volume", PlacedVolumes({dense}));
+    walk("a table", PlacedVolumes({curve}));
+    walk("two overlapping volumes", PlacedVolumes({dense, thin}));
+}
+
 } // namespace
 
 int main()
 {
     MajorantBounds();
+    HeroChoice();
+    SummedWeight();
     SquaredRamp();
     Emission();
     const float3 sigmaA(0.2f, 0.1f, 0.05f), sigmaS(0.3f, 0.6f, 1.2f);
     const TestBackend single{Volumes({ConstantBox(1.0f)}, {prism::Matrix4d()}, sigmaA, sigmaS)};
     Homogeneous(single, "one volume");
+    Homogeneous(single, "one volume, unequal path weights", float3(0.05f, 1.0f, 0.3f));
+    Homogeneous(single, "one volume, a path weight of 0", float3(1.0f, 0.0f, 0.2f));
     {
         prism::volume::Placed placed;
         placed.grid = ConstantBox(1.0f);
@@ -354,6 +433,7 @@ int main()
     const TestBackend overlapping{Volumes({ConstantBox(0.5f), ConstantBox(0.5f)},
                                           {prism::Matrix4d(), prism::Matrix4d()}, sigmaA, sigmaS)};
     Homogeneous(overlapping, "two half volumes");
+    Homogeneous(overlapping, "two half volumes, unequal path weights", float3(1.0f, 0.3f, 0.05f));
     // A grid twice as fine (dx 0.025), scaled by 2 into the same place.
     {
         const std::array<int, 3> dims{64, 9, 9};

@@ -3135,7 +3135,7 @@ struct PathTracer {
             if (volumesOverlap(backend, path.ray.ray.origin, path.ray.ray.direction, path.ray.ray.tnear, tEnd)) {
                 volumeSegment = true;
                 const VolumeFlight flight = volumeFlight(backend, path.ray.ray.origin, path.ray.ray.direction,
-                                                         path.ray.ray.tnear, tEnd, volumeSeed());
+                                                         path.ray.ray.tnear, tEnd, volumeSeed(), path.weight);
                 if (flight.capped) {
                     backend.volumeStepCap();
                     path.active = false;
