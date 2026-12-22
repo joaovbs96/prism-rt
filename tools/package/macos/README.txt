@@ -85,7 +85,7 @@ Known limits
 ------------
   - The first render of a new scene can pause while shaders compile.
   - The programs are signed ad hoc, not notarized (see Quick start).
-  - This is the first public release; please report issues on GitHub:
+  - Please report issues on GitHub:
     https://github.com/joaovbs96/prism-rt/issues
 
 Third-party software

@@ -109,7 +109,7 @@ Known limits
   - On minimal installs without a graphics stack, usdview needs the system's
     OpenGL and X libraries (see Requirements); the command line and
     prism_python.sh are unaffected.
-  - This is the first public release; please report issues on GitHub:
+  - Please report issues on GitHub:
     https://github.com/joaovbs96/prism-rt/issues
 
 Third-party software
