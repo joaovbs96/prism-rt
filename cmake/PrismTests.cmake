@@ -933,7 +933,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
         dispersion thin-walled-subsurface-color layer-split height-gradients rough-dielectric-reflection
         color-space-names matrix-primvar-readers declared-input-types connection-types
         standard-surface-conductor-clamp openpbr-length-units old-mdl-layers-over-mixes old-mdl-unit-ior-reflections
-        coat-layering coat-darkening specular-layering)
+        coat-layering coat-darkening specular-layering volume-shader volume-vdf-multiply)
     add_executable(prism_repair_probe_test tests/unit/materials/repair_probes.cpp)
     target_link_libraries(prism_repair_probe_test PRIVATE prism)
     foreach(_prism_probe IN LISTS _prism_repair_probes)

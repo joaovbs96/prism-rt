@@ -6,7 +6,11 @@
 //   - a constant-density box with chromatic coefficients: ratio tracking's mean
 //     and delta tracking's survival weight against exp(-sigma_t L), and the
 //     scattering weight per distance bin against sigma_s exp(-sigma_t t) dt;
-//   - two overlapping volumes of half the density each track as the full one.
+//   - two overlapping volumes of half the density each track as the full one;
+//   - coefficients read from a table of the field: the same box, and a squared
+//     ramp's transmittance;
+//   - emission along the box: alone, through the box's own extinction and
+//     inside an absorbing or a scattering medium, against its integral.
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/types.h"
 #include "integrator/volume_grid.h"
@@ -218,14 +222,133 @@ void Homogeneous(TestBackend const& backend, const char* name)
     Check(backend.misses == 0, "no lookup above the majorant");
 }
 
+// The volumes of `placed`, each at its grid's own place.
+TestBackend PlacedVolumes(std::vector<prism::volume::Placed> placed)
+{
+    auto set = std::make_shared<prism::volume::VolumeSet>();
+    for (prism::volume::Placed& volume : placed) {
+        volume.worldToIndex = prism::volume::WorldToIndex(*volume.grid, prism::Matrix4d());
+        set->volumes.push_back(std::move(volume));
+    }
+    return TestBackend{CpuVolumes::Build(set)};
+}
+
+// sigma(value) = (sigmaA, sigmaS) * value^2 over [0, 1], one bound for all cells.
+std::shared_ptr<const prism::volume::CoefficientTable> SquareTable(prism::volume::Grid const& grid, float3 sigmaA,
+                                                                   float3 sigmaS)
+{
+    auto table = std::make_shared<prism::volume::CoefficientTable>();
+    table->intervals = 1024;
+    table->scale = 1024.0f;
+    for (uint32_t i = 0; i <= table->intervals; ++i) {
+        const float w = float(i) / table->scale * (float(i) / table->scale);
+        for (float3 const& s : {sigmaA, sigmaS}) table->values.insert(table->values.end(), {s.x * w, s.y * w, s.z * w});
+    }
+    table->majorant.assign(grid.majorant.size(), maxComponent(sigmaA + sigmaS) * 1.000001f);
+    return table;
+}
+
+void SquaredRamp()
+{
+    // Density x / 3.15 across the box: the squared field integrates to
+    // (3^3 - 0.5^3) / (3 * 3.15^2) from x = 0.5 to 3.
+    const std::array<int, 3> dims{64, 9, 9};
+    std::vector<float> values;
+    for (int i = 0; i < dims[0] * dims[1] * dims[2]; ++i) values.push_back(float(i % dims[0]) / 63.0f);
+    prism::volume::Placed placed;
+    placed.grid = prism::volume::DenseGrid(dims, values.data(), Scaled(0.05, 0.0, -0.2, -0.2));
+    const float3 sigmaT(0.5f, 1.0f, 2.0f);
+    placed.table = SquareTable(*placed.grid, sigmaT * 0.25f, sigmaT * 0.75f);
+    const TestBackend backend = PlacedVolumes({placed});
+    const int n = 200000;
+    Moments ratio, survival;
+    for (int i = 0; i < n; ++i) {
+        const uint seed = hashUint(uint(i) * 2654435761u + 5u);
+        bool capped = false;
+        const float3 origin(0.5f, 0.0f, 0.0f), direction(1.0f, 0.0f, 0.0f);
+        ratio.add(volumeTransmittance(backend, origin, direction, 0.0f, 2.5f, seed, capped));
+        const VolumeFlight flight = volumeFlight(backend, origin, direction, 0.0f, 2.5f, hashUint(seed ^ 0xabcdefu));
+        survival.add(flight.collided ? float3(0.0f) : flight.weight);
+    }
+    const double depth = (27.0 - 0.125) / (3.0 * 3.15 * 3.15);
+    bool ok = true;
+    for (int c = 0; c < 3; ++c) {
+        const double expected = std::exp(-double(volumeChannel(sigmaT, uint(c))) * depth);
+        std::printf("squared ramp channel %d: T %.5f ratio %.5f delta %.5f\n", c, expected, ratio.mean(c, n),
+                    survival.mean(c, n));
+        ok = ok && ratio.near(c, expected, n) && survival.near(c, expected, n);
+    }
+    Check(ok, "the transmittance of a tabulated curve");
+    Check(backend.misses == 0, "no lookup above the majorant (table)");
+}
+
+void Emission()
+{
+    const float3 radiance(0.5f, 1.0f, 2.0f), sigmaA(0.4f, 0.8f, 1.6f), medium(1.2f, 0.6f, 0.3f);
+    const float3 origin(0.5f, 0.0f, 0.0f), direction(1.0f, 0.0f, 0.0f);
+    const float length = 2.5f;
+    prism::volume::Placed emitter;
+    emitter.grid = ConstantBox(1.0f);
+    emitter.sigmaA = {radiance.x, radiance.y, radiance.z};
+    emitter.emission = true;
+    prism::volume::Placed curve = emitter;
+    curve.sigmaA = {};
+    curve.table = SquareTable(*curve.grid, radiance, float3(0.0f));
+    prism::volume::Placed absorber;
+    absorber.grid = emitter.grid;
+    absorber.sigmaA = {sigmaA.x, sigmaA.y, sigmaA.z};
+    enum class Medium { None, Absorbing, Scattering };
+    auto check = [&](char const* name, TestBackend const& backend, float3 sigma, Medium kind) {
+        const int n = 200000;
+        std::mt19937 random(11);
+        std::uniform_real_distribution<float> unit(0.0f, 1.0f);
+        const float3 around = kind == Medium::None ? float3(0.0f) : medium;
+        Moments emitted;
+        for (int i = 0; i < n; ++i) {
+            float end = length;
+            if (kind == Medium::Scattering)
+                end = min(end, -std::log(1.0f - unit(random)) / volumeChannel(medium, min(uint(unit(random) * 3.0f), 2u)));
+            bool capped = false;
+            emitted.add(volumeEmission(backend, origin, direction, 0.0f, end, hashUint(uint(i) * 2654435761u + 3u), around,
+                                       kind == Medium::Scattering, capped));
+        }
+        bool ok = true;
+        for (int c = 0; c < 3; ++c) {
+            const double s = double(volumeChannel(sigma, uint(c))) + volumeChannel(around, uint(c));
+            const double expected =
+                volumeChannel(radiance, uint(c)) * (s > 0.0 ? (1.0 - std::exp(-s * length)) / s : double(length));
+            std::printf("%s channel %d: %.5f, expected %.5f\n", name, c, emitted.mean(c, n), expected);
+            ok = ok && emitted.near(c, expected, n);
+        }
+        Check(ok, name);
+        Check(backend.misses == 0, "no lookup above the majorant (emission)");
+    };
+    const TestBackend alone = PlacedVolumes({emitter}), both = PlacedVolumes({emitter, absorber});
+    Check(alone.volumeCount() == 0u && alone.volumeEmissionCount() == 1u && both.volumeCount() == 1u,
+          "emission records follow the volumes'");
+    check("emission alone", alone, float3(0.0f), Medium::None);
+    check("emission of a table", PlacedVolumes({curve}), float3(0.0f), Medium::None);
+    check("emission through absorption", both, sigmaA, Medium::None);
+    check("emission in an absorbing medium", both, sigmaA, Medium::Absorbing);
+    check("emission in a scattering medium", both, sigmaA, Medium::Scattering);
+}
+
 } // namespace
 
 int main()
 {
     MajorantBounds();
+    SquaredRamp();
+    Emission();
     const float3 sigmaA(0.2f, 0.1f, 0.05f), sigmaS(0.3f, 0.6f, 1.2f);
     const TestBackend single{Volumes({ConstantBox(1.0f)}, {prism::Matrix4d()}, sigmaA, sigmaS)};
     Homogeneous(single, "one volume");
+    {
+        prism::volume::Placed placed;
+        placed.grid = ConstantBox(1.0f);
+        placed.table = SquareTable(*placed.grid, sigmaA, sigmaS);
+        Homogeneous(PlacedVolumes({placed}), "one volume with a table");
+    }
     // Two volumes of half the density over the same box, the second through
     // a placement that moves its grid onto the first (another index space).
     const TestBackend overlapping{Volumes({ConstantBox(0.5f), ConstantBox(0.5f)},
