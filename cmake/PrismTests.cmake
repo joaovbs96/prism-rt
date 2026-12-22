@@ -686,6 +686,10 @@ add_test(NAME prism_vertex_merge_test COMMAND prism_vertex_merge_test)
 add_executable(prism_prepare_displace_test tests/unit/mesh/prepare_displace_test.cpp)
 target_link_libraries(prism_prepare_displace_test PRIVATE PrismRT::core)
 add_test(NAME prism_prepare_displace_test COMMAND prism_prepare_displace_test)
+# Materials that displace some faces of a mesh: the others stay as they are, the borders closed.
+add_executable(prism_displaced_subsets_test tests/unit/mesh/displaced_subsets_test.cpp)
+target_link_libraries(prism_displaced_subsets_test PRIVATE PrismRT::core)
+add_test(NAME prism_displaced_subsets_test COMMAND prism_displaced_subsets_test)
 # The public scene API: scenes from arrays, commit, a CPU render, handles
 # and errors. It links the core alone (no USD, glTF or OBJ module).
 # One copy of the core per process: the CLI, hdPrism and prism_usd import
