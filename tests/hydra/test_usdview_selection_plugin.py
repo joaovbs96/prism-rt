@@ -408,6 +408,11 @@ class _HudView(_FakeStageView):
         return self.converged
 
 
+def _hud_x(view, label):
+    # usdview's top-right group, further left for text too wide for it (the fonts differ).
+    return min(view.width() - 160, view.width() - label.width() - 2)
+
+
 class UsdviewSampleHudTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -628,7 +633,7 @@ class UsdviewSampleHudTest(unittest.TestCase):
         self.assertEqual([text for text, _ in label.lines()],
                          ["Samples: 512 / 2048", "  State: refining"])
         # Below usdview's Hydra line, aligned with its top-right group.
-        self.assertEqual(label.geometry().x(), view.width() - 160)
+        self.assertEqual(label.geometry().x(), _hud_x(view, label))
         self.assertGreater(label.geometry().y(), 14 + 15)
         self.assertTrue(label.testAttribute(
             prismUsdview._enum(prismUsdview.QtCore.Qt, "WidgetAttribute",
@@ -677,7 +682,7 @@ class UsdviewSampleHudTest(unittest.TestCase):
         label = hud._labels[view]
         view.resize(640, 300)
         hud.eventFilter(view, QtCore_event("Resize"))
-        self.assertEqual(label.geometry().x(), 640 - 160)
+        self.assertEqual(label.geometry().x(), _hud_x(view, label))
         window.close()
 
 
