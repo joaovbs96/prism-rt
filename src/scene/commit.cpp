@@ -326,6 +326,9 @@ std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement co
         [this](char const* category, std::string const& message) {
             diagnose(DiagnosticLevel::Warning, category, message, false);
         });
+    // Lights that name the same file (the instances of one light) share it.
+    std::map<std::string, std::shared_ptr<const IesProfile>> profiles;
+    std::map<std::pair<std::string, std::string>, std::shared_ptr<ImageTexture<Color3>>> images;
     lights.forEach([&](uint64_t handle, LightDesc& desc) {
         // A backdrop lights the scene alone.
         if (backdrop && !backdrop->lights.count(handle)) return;
@@ -354,14 +357,19 @@ std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement co
         params.shaping.iesAngleScale = desc.shaping.iesAngleScale;
         params.shaping.iesNormalize = desc.shaping.iesNormalize;
         if (desc.shaping.active && !desc.shaping.iesFile.empty()) {
-            if (std::filesystem::exists(desc.shaping.iesFile)) params.shaping.ies = LoadIesProfile(desc.shaping.iesFile);
-            else WarnUnresolvedIesProfile(desc.shaping.iesFile);
+            auto [profile, added] = profiles.try_emplace(desc.shaping.iesFile);
+            if (added && std::filesystem::exists(desc.shaping.iesFile)) profile->second = LoadIesProfile(desc.shaping.iesFile);
+            else if (added) WarnUnresolvedIesProfile(desc.shaping.iesFile);
+            params.shaping.ies = profile->second;
         }
         SceneLight light = MakeSceneLight(params, Flat(Nearest(desc.transform)), colorManagement);
         light.lightLinkBit = bit(storage->lightCategories, desc.lightLinkCategory);
         light.shadowLinkBit = bit(storage->shadowCategories, desc.shadowLinkCategory);
-        if (desc.shape == LightDesc::Shape::Rect && !desc.texture.empty())
-            light.texture = std::make_shared<ImageTexture<Color3>>(desc.texture, desc.textureColorSpace, textures);
+        if (desc.shape == LightDesc::Shape::Rect && !desc.texture.empty()) {
+            auto& image = images[{desc.texture, desc.textureColorSpace}];
+            if (!image) image = std::make_shared<ImageTexture<Color3>>(desc.texture, desc.textureColorSpace, textures);
+            light.texture = image;
+        }
         storage->lights.push_back(std::move(light));
         storage->motion.push_back(motion::Animated(desc.transform) ? Sorted(desc.transform) : Sampled<Matrix4d>{});
         storage->placed.push_back(Nearest(desc.transform));
