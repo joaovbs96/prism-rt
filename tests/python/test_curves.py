@@ -69,6 +69,12 @@ def test_prototype_ids():
         desc.prototype = 5
 
 
+def test_default_curve_width_must_be_positive(renderer):
+    for width in (0.0, -0.5, float("nan"), float("inf")):
+        with pytest.raises(prism.InvalidArgumentError, match="defaultCurveWidth"):
+            renderer.create_scene(default_curve_width=width)
+
+
 def test_add_curves(renderer):
     scene = renderer.create_scene(default_dome=False, default_curve_width=0.4)
     points = np.array([[-1, 0, 0], [1, 0, 0]], np.float32)

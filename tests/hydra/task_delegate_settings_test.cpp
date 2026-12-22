@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -601,7 +602,8 @@ int RunAuthoredSettingsTests()
                     if (range.max < prism::settings::kIntMax) {
                         delegate.SetRenderSetting(token, before);
                         delegate.SetRenderSetting(token, make(range.max + 1));
-                        const bool refused = name == prism::settings::key::gpuTexturePrecision;
+                        const bool refused = name == prism::settings::key::gpuTexturePrecision ||
+                                             name == prism::settings::key::cpuReservedThreads;
                         Require(read() == (refused ? value : held(range.max)),
                                 name + ": a value above max is not clamped (or refused) as the range says");
                     }
@@ -890,6 +892,10 @@ int RunMediaUnitsSettingTests()
             Require(host.GetRenderSetting(width).UncheckedGet<float>() == 2.0f, "A zero curve width was applied");
             Require(host.GetRenderSetting(threads).UncheckedGet<int>() == 3, "Negative reserved threads were applied");
             Require(warnings.messages.size() == 2, "An invalid value was not warned exactly once");
+            host.SetRenderSetting(threads, VtValue(int64_t(3000000000)));
+            host.SetRenderSetting(threads, VtValue(std::numeric_limits<double>::infinity()));
+            Require(host.GetRenderSetting(threads).UncheckedGet<int>() == 3, "Reserved threads above the range applied");
+            Require(warnings.messages.size() == 4, "Reserved threads above the range were not warned");
 
             // A bad value is not explicit: a RenderSettings prim still applies.
             auto prims = TfCreateRefPtr(new CountingSceneIndex());

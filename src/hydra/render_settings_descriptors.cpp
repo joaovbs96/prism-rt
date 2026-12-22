@@ -216,16 +216,16 @@ int _CacheCount(VtValue const &v, int fallback, TfToken const &key)
     return fallback;
 }
 
-// A value `key` cannot take (a curve width that is not positive, negative
-// reserved threads); warned once per value.
+// A value `key` cannot take (a curve width that is not positive, reserved
+// threads outside the range); warned once per value.
 bool _IsBadValue(TfToken const &key, VtValue const &value)
 {
     const double number = _Number(value, std::numeric_limits<double>::quiet_NaN());
     char const *takes = nullptr;
     if (key == _defaultCurveWidth && !prism::defaults::ValidCurveWidth(number))
         takes = "a width above 0; retaining the previous width";
-    else if (key == _cpuReservedThreads && !(number >= 0.0))
-        takes = "a count of 0 or more; retaining the previous count";
+    else if (key == _cpuReservedThreads && !(number >= 0.0 && number <= prism::defaults::kMaxCpuReservedThreads))
+        takes = "a count of 0 to 1024; retaining the previous count";
     if (!takes) return false;
     static std::mutex warnedMutex;
     static std::set<std::string> warned;
@@ -971,8 +971,7 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         }
     }
     else if (key == _cpuReservedThreads) {
-        if (!_IsBadValue(key, value))
-            s.cpuReservedThreads = prism::defaults::ClampCpuReservedThreads(_Number(value, s.cpuReservedThreads));
+        if (!_IsBadValue(key, value)) s.cpuReservedThreads = int(_Number(value, double(s.cpuReservedThreads)));
     }
     else if (key == _hostThreadPriority) {
         std::string text;
