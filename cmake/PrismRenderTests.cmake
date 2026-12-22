@@ -1974,6 +1974,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # data lookups (geompropvalue), ...
     prism_add_parity_fixture(NAME instances SCENE tests/hydra/fixtures/instances.usda)
     prism_add_parity_fixture(NAME instance_primvars SCENE tests/hydra/fixtures/instance_primvars.usda)
+    # Unlisted prims under a PointInstancer draw in neither loader.
+    prism_add_parity_fixture(NAME pointinstancer_unlisted SCENE tests/hydra/fixtures/pointinstancer_unlisted.usda)
     # The prototype panel and its two instances overlap in one plane: which
     # surface wins there depends on each loader's geometry (the CLI keeps
     # uninstanced meshes in world space), so they differ at those pixels only.
