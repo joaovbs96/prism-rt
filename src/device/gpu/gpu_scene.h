@@ -29,6 +29,7 @@ class Material;
 namespace prism::device {
 struct LightTable;
 }
+namespace prism::volume { struct VolumeSet; }
 
 namespace prism::device::gpu {
 
@@ -187,6 +188,11 @@ struct GpuSceneData {
     // the pass's animation time (kFeatureMotion).
     bool motion = false;
 
+    // Heterogeneous volumes (null: none), and the scattering events in them
+    // per path (kFeatureVolumes; gpu_volumes.h).
+    std::shared_ptr<const prism::volume::VolumeSet> volumes;
+    int maxVolumeDepth = 0;
+
     std::vector<std::string> warnings;
     size_t triangleCount() const { return indices.size() / 3; }
 };
@@ -198,6 +204,9 @@ struct GpuSceneData {
 // either way.
 PRISM_INTERNAL_API GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass = false,
                                               GpuSceneData* previous = nullptr);
+
+// For a device without the volume buffer: `data` without its volumes, and a warning.
+PRISM_INTERNAL_API void LeaveOutVolumes(GpuSceneData& data);
 
 // Updates `data` to what BuildGpuScene would make after only `placements` moved
 // (SceneManager::moves). Returns nothing, with `data` unchanged, for emitters,

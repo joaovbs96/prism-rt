@@ -395,7 +395,9 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     }
     // The renderer's devices learn the scene's lights before its materials
     // compile below (the Vulkan device predicts its raygen shader variant).
+    result.volumes = AddVolumes(scene, stage, options);
     SceneOutlook outlook = LightOutlook(lights, domes, motion);
+    outlook.volumes = result.volumes > 0;
     if (auto const& signal = renderer.varyingEmitters()) signal->NoteScene(outlook);
 
     // ── Materials and gprims.
@@ -430,7 +432,6 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     if (reader->materialsDeferred())
         detail::SceneAccess::setCommitBarrier(scene, [reader](Scene& committing) { reader->finishMaterials(committing); });
 
-    result.volumes = AddVolumes(scene, stage, options);
     for (auto const& light : lights) scene.addLight(light);
     for (auto const& dome : domes) scene.addEnvironment(dome);
     result.lights = lights.size();

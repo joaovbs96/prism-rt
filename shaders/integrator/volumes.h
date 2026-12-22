@@ -31,6 +31,7 @@
 //   float        volumeMajorant(uint i, uint cell)            largest density a trilinear
 //                                                             lookup in the cell can return
 //   void         volumeMajorantMiss()                         counts a lookup above it
+//   bool         volumeStepsLeft(uint steps)                  a walk may do its `steps`th collision
 // and, for the path tracer's scattering events in volumes (path_tracer.h):
 //   int          maxVolumeDepth()                             scattering events in volumes per path
 //   void         volumeEventCap()                             counts a path ended at kMaxVolumeEvents
@@ -46,7 +47,7 @@
 #endif
 #endif
 
-// One volume (VolumeRecord in src/scene/volume_set.h builds it).
+// One volume (MakeVolumeRecord in src/device/volume_record.h builds it).
 struct VolumeRecord {
     // World to index space, rows of a 3x4 affine map: index = (dot(row.xyz, p) + row.w).
     float4 toIndex0;
@@ -67,9 +68,9 @@ struct VolumeRecord {
     float3 cellSize;
 };
 
-// Free-flight and transmittance walks stop after this many collisions on
-// one segment of one volume (a bound for GPU kernels; the path ends there,
-// counted by the backend's volumeStepCap).
+// Free-flight and transmittance walks of the CPU stop after this many
+// collisions on one segment of one volume (the GPU devices bound a path's
+// lookups: gpu_volumes.hlsl). The path ends there, counted by volumeStepCap.
 static const uint kVolumeMaxSteps = 1u << 20u;
 
 // Ratio tracking plays Russian roulette once the transmittance estimate
@@ -259,7 +260,7 @@ struct VolumeTrack {
     float t;
     float3 nulls;
     bool collided;
-    bool capped;   // kVolumeMaxSteps reached
+    bool capped;   // no steps left (volumeStepsLeft)
 };
 
 template <typename Backend>
@@ -285,7 +286,7 @@ VolumeTrack volumeDeltaTrack(PRISM_IN(Backend) backend, uint index, VolumeRecord
             for (;;) {
                 t -= log(rng.next()) / (majorant * s.scale);
                 if (!(t < cellEnd)) break;
-                if (++steps > kVolumeMaxSteps) {
+                if (!backend.volumeStepsLeft(++steps)) {
                     track.capped = true;
                     return track;
                 }
@@ -325,7 +326,7 @@ float3 volumeRatioTrack(PRISM_IN(Backend) backend, uint index, VolumeRecord v, V
             for (;;) {
                 t -= log(rng.next()) / (majorant * s.scale);
                 if (!(t < cellEnd)) break;
-                if (++steps > kVolumeMaxSteps) {
+                if (!backend.volumeStepsLeft(++steps)) {
                     capped = true;
                     return (float3)0.0f;
                 }
@@ -349,7 +350,7 @@ float3 volumeRatioTrack(PRISM_IN(Backend) backend, uint index, VolumeRecord v, V
 struct VolumeFlight {
     bool overlaps;   // some volume box overlaps the segment
     bool collided;   // a real collision before tmax
-    bool capped;     // a walk reached kVolumeMaxSteps (the path ends)
+    bool capped;     // a walk had no steps left (the path ends)
     float t;
     uint volume;
     float3 weight;   // the path's weight factor (see the top of this file)
@@ -412,6 +413,10 @@ VolumeFlight volumeFlight(PRISM_IN(Backend) backend, float3 origin, float3 direc
         const VolumeSegment s = volumeSegment(v, origin, direction, tmin, flight.t);
         if (!s.overlaps) continue;
         const VolumeTrack track = volumeDeltaTrack(backend, j, v, s, flight.t, seed);
+        if (track.capped) {
+            flight.capped = true;
+            return flight;
+        }
         survived *= track.nulls / volumeAverage(track.nulls);
     }
     const VolumeRecord winner = backend.volume(flight.volume);

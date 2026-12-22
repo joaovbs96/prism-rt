@@ -196,7 +196,7 @@ bool RaygenSource(ReorderMode reorder, uint32_t programs, bool varyingEmitters, 
     // The cost profile (vulkan_cost_profile.h) is the raygen shader's: the callables
     // never contain it, and their time is seen from here.
     if (!gpu::AssembleShader("gpu/kernel.hlsl", {"gpu/vulkan"}, std::string(), source, error,
-                             CostProfileActive()))
+                             CostProfileActive(), (kernelFeatures & gpu::kFeatureVolumes) != 0u))
         return false;
     *source = defines + *source;
     return true;

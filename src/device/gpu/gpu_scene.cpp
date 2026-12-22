@@ -543,8 +543,8 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
 {
     GpuSceneData data;
     Builder builder(data);
-    if (prism::volume::HasVolumes(scene.volumes))
-        data.warnings.push_back("volumes render on the CPU device only; the GPU device leaves them out");
+    if (prism::volume::HasVolumes(scene.volumes)) data.volumes = scene.volumes;
+    data.maxVolumeDepth = scene.max_volume_depth;
     data.maxDepth = scene.max_depth;
     data.rouletteDepth = scene.rr_min_depth;
     data.environmentMis = scene.environmentSampling;
@@ -780,6 +780,13 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         if (auto const* material = builder.materialAt(i)) data.materialIndices.emplace(material, i);
     data.mdlTextures.resize(1);
     return data;
+}
+
+void LeaveOutVolumes(GpuSceneData& data)
+{
+    if (!data.volumes) return;
+    data.volumes.reset();
+    data.warnings.push_back("this device does not render volumes yet; they are left out (--device cpu renders them)");
 }
 
 std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data, std::vector<int> const& placements)

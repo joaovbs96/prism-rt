@@ -2620,6 +2620,7 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     // traced as procedural pieces.
     data = std::make_unique<GpuSceneData>(
         gpu::BuildGpuScene(scene, /*causticPass=*/true, previous.get()));
+    gpu::LeaveOutVolumes(*data);
     // Edits that keep the geometry (placements, materials) keep the geometry
     // buffers and the per-prototype acceleration structures, unless a
     // blurring render moved them (motion blur places the new scene again).
@@ -2971,6 +2972,7 @@ void MetalDevice::PrepareAhead(SceneManager& scene)
     // is touched here but the pipelines by digest.
     if (m_onCpu.load()) return;
     auto data = gpu::BuildGpuScene(scene, /*causticPass=*/true, nullptr);
+    gpu::LeaveOutVolumes(data);
     const auto code = m_impl->layoutCode(data.mdlMaterials, /*track=*/false, nullptr);
     if (!code->success) return;
     gpu::ApplyMdlShaderCode(data, *code);

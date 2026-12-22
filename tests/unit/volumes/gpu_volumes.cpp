@@ -1,0 +1,142 @@
+// The GPU kernels' volume buffer (src/device/gpu/gpu_volumes.h): its layout
+// and records, the memory check, the thread ranges of a dispatch, and the
+// volume kernel feature. No GPU device is opened.
+#include "device/gpu/gpu_volumes.h"
+#include "device/gpu/kernel_features.h"
+#include "device/gpu/shader_sources.h"
+#include "scene/volume_grid.h"
+#include "integrator/cpp/hlsl_math.h"
+#include "shared/gpu_volumes.h"
+
+#include <algorithm>
+#include <bit>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+using namespace prism::device::gpu;
+
+namespace {
+int failures = 0;
+void Check(bool ok, std::string const& what)
+{
+    if (!ok) {
+        std::fprintf(stderr, "FAILED: %s\n", what.c_str());
+        ++failures;
+    }
+}
+
+void Layout()
+{
+    const std::vector<float> values(4 * 4 * 4, 2.0f);
+    const auto a = prism::volume::DenseGrid({4, 4, 4}, values.data(), prism::Matrix4d());
+    const auto b = prism::volume::DenseGrid({2, 4, 4}, values.data(), prism::Matrix4d());
+    prism::volume::VolumeSet set;
+    for (auto const& grid : {a, b, a})
+        set.volumes.push_back(prism::volume::PlaceDefault(grid, prism::Matrix4d(), {1.0f, 2.0f, 3.0f},
+                                                          {0.5f, 0.5f, 0.5f}, 0.25f, 1.0f));
+    const VolumeLayout layout = PlanVolumes(set);
+    Check(layout.grids.size() == 2, "volumes of one grid share its words");
+    uint64_t end = kVolumeHeaderWords + uint64_t(layout.recordCapacity) * kVolumeRecordWords;
+    for (auto const& grid : layout.grids) {
+        Check(grid.words >= end && grid.words % 8 == 0, "grids are apart and aligned to 32 bytes");
+        Check(grid.majorants >= grid.words + grid.grid->words.size(), "the majorants follow their grid");
+        end = grid.majorants + grid.grid->majorant.size();
+    }
+    Check(layout.words >= end, "the buffer holds every grid");
+
+    const std::vector<uint32_t> words = VolumeHeader(set, layout, 12);
+    Check(words[kVolumeWordCount] == 3 && words[kVolumeWordMaxDepth] == 12, "the header's count and depth");
+    auto record = [&](int v, int word) { return words[kVolumeHeaderWords + size_t(v) * kVolumeRecordWords + word]; };
+    Check(record(0, kVolumeRecordGrid) == layout.grids[0].words * 4 &&
+              record(1, kVolumeRecordGrid) == layout.grids[1].words * 4 &&
+              record(2, kVolumeRecordGrid) == record(0, kVolumeRecordGrid),
+          "the records' grid byte offsets");
+    Check(record(1, kVolumeRecordMajorant) == layout.grids[1].majorants, "the records' majorant offsets");
+    Check(std::bit_cast<float>(record(0, 24)) == 0.25f && std::bit_cast<float>(record(0, 25)) == 3.0f,
+          "the records' anisotropy and majorant scale");
+
+    prism::volume::VolumeSet edited;
+    edited.volumes = set.volumes;
+    edited.volumes[0].g = 0.0f;
+    Check(SameVolumeGrids(layout, PlanVolumes(edited)), "an edit of a coefficient keeps the grids");
+    edited.volumes.erase(edited.volumes.begin() + 1);
+    Check(!SameVolumeGrids(layout, PlanVolumes(edited)), "a removed grid changes the layout");
+}
+
+void Memory()
+{
+    constexpr uint64_t mib = uint64_t(1) << 20, gib = mib << 10;
+    Check(VolumeMemoryError(64 * mib, 0, gib, 128 * mib).empty(), "a small grid fits");
+    Check(!VolumeMemoryError(900 * mib, 0, gib, 200 * mib).empty(), "grids and the scene beside them");
+    Check(!VolumeMemoryError(2 * gib, 0, gib, 0).empty(), "more than the free memory");
+    Check(!VolumeMemoryError(4 * gib, 0, 64 * gib, 0).empty(), "more than 32-bit byte offsets reach");
+    Check(!VolumeMemoryError(3 * gib, 2 * gib, 64 * gib, 0).empty(), "more than the device's largest buffer");
+}
+
+// Dispatches of `threads` threads at `cost` seconds each: the longest range.
+double Dispatch(VolumeRanges& ranges, uint32_t threads, double cost, uint32_t* count = nullptr)
+{
+    double longest = 0.0;
+    for (uint32_t first = 0; first < threads;) {
+        const uint32_t n = std::min(ranges.next(), threads - first);
+        Check(n > 0, "a range has threads");
+        longest = std::max(longest, n * cost);
+        ranges.note(n * cost);
+        first += n;
+        if (count) ++*count;
+    }
+    ranges.endDispatch();
+    return longest;
+}
+
+void Ranges()
+{
+    VolumeRanges cheap;
+    Check(cheap.next() == VolumeRanges::kMinThreads, "the first range is the smallest");
+    Dispatch(cheap, 1u << 20, 1e-9);
+    Dispatch(cheap, 1u << 20, 1e-9);
+    Check(cheap.next() == VolumeRanges::kMaxThreads, "cheap threads reach the largest range");
+
+    VolumeRanges costly;
+    double longest = 0.0;
+    for (int i = 0; i < 4; ++i) longest = std::max(longest, Dispatch(costly, 1u << 18, 1e-5));
+    Check(longest <= 1.01 * VolumeRanges::kTargetSeconds, "costly threads stay within the target");
+    Check(costly.next() % 64 == 0, "ranges are whole workgroups");
+
+    // A costly region: the range shrinks at once and stays small in the next dispatch.
+    VolumeRanges mixed;
+    Dispatch(mixed, 1u << 20, 1e-7);
+    Dispatch(mixed, 1u << 20, 1e-7);
+    mixed.note(mixed.next() * 2e-5);
+    Check(mixed.next() * 2e-5 <= 1.01 * VolumeRanges::kTargetSeconds, "a costly range shrinks the next one");
+    mixed.endDispatch();
+    Check(mixed.next() * 2e-5 <= 1.01 * VolumeRanges::kTargetSeconds, "the next dispatch remembers it");
+    mixed.reset();
+    Check(mixed.next() == VolumeRanges::kMinThreads, "a reset starts small again");
+}
+
+void Feature()
+{
+    Check((kAllKernelFeatures & kFeatureVolumes) == 0u, "the full kernel has no volumes");
+    Check(KernelFeatureDefines(kAllKernelFeatures | kFeatureVolumes) == "#define PRISM_FEATURE_VOLUMES 1\n",
+          "the volume define");
+    Check(AbsentKernelFeatures(kAllKernelFeatures) == "none", "volumes are not an absent feature");
+    std::string plain, volumes, error;
+    Check(AssembleShader("gpu/kernel.hlsl", {"gpu/vulkan"}, "", &plain, &error), error);
+    Check(AssembleShader("gpu/kernel.hlsl", {"gpu/vulkan"}, "", &volumes, &error, false, true), error);
+    Check(plain.find("pnanovdb_") == std::string::npos, "a kernel without volumes holds no grid code");
+    Check(volumes.find("pnanovdb_") != std::string::npos, "a kernel with volumes holds the grid code");
+}
+} // namespace
+
+int main()
+{
+    Layout();
+    Memory();
+    Ranges();
+    Feature();
+    if (failures) return 1;
+    std::printf("gpu volumes: ok\n");
+    return 0;
+}

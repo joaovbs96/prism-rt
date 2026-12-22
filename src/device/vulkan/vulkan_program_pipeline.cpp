@@ -52,7 +52,9 @@ namespace prism::device {
 bool AssembleVulkanKernel(std::string const& mdlCode, std::string* source, std::string* error, bool lightAovs,
                           uint32_t kernelFeatures, bool costProfile, prism::material::ProgramForm form)
 {
-    if (!gpu::AssembleShader("gpu/kernel.hlsl", {"gpu/vulkan"}, mdlCode, source, error, costProfile)) return false;
+    if (!gpu::AssembleShader("gpu/kernel.hlsl", {"gpu/vulkan"}, mdlCode, source, error, costProfile,
+                             (kernelFeatures & gpu::kFeatureVolumes) != 0u))
+        return false;
     // Programs translated alone keep their own resource tables in the kernel
     // (per-program layout).
     const bool tables = form != prism::material::ProgramForm::HlslSource;

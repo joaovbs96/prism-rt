@@ -33,6 +33,7 @@
 #include "device/gpu/shader_sources.h"
 #include "material/program/gpu_program_code.h"
 #include "material/program/program_producers.h"
+#include "scene/volume_grid.h"
 #ifdef PRISM_HAS_VULKAN
 #include "device/vulkan/vulkan_device.h"
 #include "device/vulkan/vulkan_material_calls.h"
@@ -98,6 +99,13 @@ std::vector<std::pair<std::string, uint32_t>> FeatureSets(bool eachOff)
     for (uint32_t spaces = 1; spaces < 4; ++spaces)
         sets.push_back({std::format("texture-spaces-{}", spaces), WithKernelTextureSpaces(kAllKernelFeatures, spaces)});
     return sets;
+}
+
+// The feature sets of scenes with volumes (none in a build without NanoVDB's headers).
+std::vector<std::pair<std::string, uint32_t>> VolumeFeatureSets()
+{
+    if (!prism::volume::Supported()) return {};
+    return {{"volumes", kAllKernelFeatures | kFeatureVolumes}, {"volumes-only", kFeatureVolumes}};
 }
 
 // Removes every line `line` from `source` (a define the assembly added).
@@ -201,6 +209,15 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
                                   aovs ? "-aovs" : ""),
                       ok, source, error, HlslTarget::Spirv, library);
             }
+    // Scenes with volumes, in both layouts.
+    for (auto const& [name, features] : VolumeFeatureSets())
+        for (bool aovs : {false, true}) {
+            bool ok = AssembleVulkanKernel(empty.code, &source, &error, aovs, features);
+            v.add(std::format("vulkan-kernel-{}{}", name, aovs ? "-aovs" : ""), ok, source, error, HlslTarget::Spirv);
+            ok = vk::RaygenSource(vk::ReorderMode::Program, 8, false, &source, &error, aovs, true, features);
+            v.add(std::format("vulkan-raygen-{}{}", name, aovs ? "-aovs" : ""), ok, source, error, HlslTarget::Spirv,
+                  library);
+        }
     for (bool nested : {false, true})
         for (bool emitters : {false, true}) {
             const bool ok = vk::RaygenSource(vk::ReorderMode::Off, 1, emitters, &source, &error, false, nested);

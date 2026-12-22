@@ -1866,6 +1866,14 @@ if(PRISM_ENABLE_OPENVDB)
     set_tests_properties(prism_volume_tracking_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
         TIMEOUT 600)
 
+    # The GPU kernels' volume buffer, its memory check, and the thread ranges of a dispatch.
+    add_executable(prism_gpu_volumes_test tests/unit/volumes/gpu_volumes.cpp)
+    target_include_directories(prism_gpu_volumes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(prism_gpu_volumes_test PRIVATE prism prism_openvdb)
+    add_test(NAME prism_gpu_volumes_test COMMAND prism_gpu_volumes_test)
+    set_tests_properties(prism_gpu_volumes_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
     # OpenVDB files as the scene reads them: inactive and non-finite values, the majorant's bound,
     # grid value types and level sets.
     add_executable(prism_volume_grid_load_test tests/unit/volumes/volume_grid_load.cpp)
@@ -1888,23 +1896,21 @@ if(PRISM_ENABLE_OPENVDB)
     # Analytic volume renders for every device that renders volumes: a slab of linearly varying
     # density, two overlapping chromatic volumes in a white furnace.
     set(_prism_volume_oracle_devices cpu)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_volume_oracle_devices vulkan)
+    endif()
     foreach(_device IN LISTS _prism_volume_oracle_devices)
         add_test(NAME prism_volume_oracle_${_device}_test COMMAND prism_volume_oracle_test --device ${_device})
         set_tests_properties(prism_volume_oracle_${_device}_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900)
+        if(NOT _device STREQUAL "cpu")
+            set_tests_properties(prism_volume_oracle_${_device}_test PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
+        endif()
     endforeach()
 
     # The same lookup as HLSL: DXC to SPIR-V with the Vulkan device's options (unoptimized) and
-    # with the Metal SPIRV-Cross path's (-O3). PNanoVDB.h sizes its grid-type tables for 32 types
-    # and initializes 28; C zero-fills the rest, HLSL rejects it, so the kernels include a copy
-    # whose tables are sized by their initializers.
+    # with the Metal SPIRV-Cross path's (-O3), and PRISM_PNANOVDB_HLSL (PrismCore.cmake).
     if(PRISM_ENABLE_VULKAN AND PRISM_DXC_EXECUTABLE)
-        find_file(PRISM_PNANOVDB_HEADER nanovdb/PNanoVDB.h PATHS "${OpenVDB_DIR}/../../../include" NO_DEFAULT_PATH
-            REQUIRED)
-        file(READ "${PRISM_PNANOVDB_HEADER}" _prism_pnanovdb)
-        string(REPLACE "[PNANOVDB_GRID_TYPE_CAP]" "[PNANOVDB_GRID_TYPE_END + 1]" _prism_pnanovdb "${_prism_pnanovdb}")
-        set(_prism_pnanovdb_hlsl "${CMAKE_BINARY_DIR}/pnanovdb_hlsl")
-        file(CONFIGURE OUTPUT "${_prism_pnanovdb_hlsl}/nanovdb/PNanoVDB.h" CONTENT "${_prism_pnanovdb}" @ONLY)
         set(_prism_volume_kernel "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/volumes/volume_grid_kernel.hlsl")
         set(_prism_volume_spirv)
         foreach(_opt O0 O3)
@@ -1912,9 +1918,9 @@ if(PRISM_ENABLE_OPENVDB)
             add_custom_command(OUTPUT "${_spv}"
                 COMMAND "${PRISM_DXC_EXECUTABLE}" -T cs_6_6 -E main -HV 2021 -spirv -fspv-target-env=vulkan1.3
                     -${_opt} -fspv-max-id 268435455 -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
-                    -I "${_prism_pnanovdb_hlsl}" -Fo "${_spv}" "${_prism_volume_kernel}"
+                    -I "${PRISM_PNANOVDB_HLSL}" -Fo "${_spv}" "${_prism_volume_kernel}"
                 DEPENDS "${_prism_volume_kernel}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/integrator/volume_grid.h"
-                    "${_prism_pnanovdb_hlsl}/nanovdb/PNanoVDB.h"
+                    "${PRISM_PNANOVDB_HLSL}/nanovdb/PNanoVDB.h"
                 COMMENT "Compiling the volume grid test kernel (-${_opt})" VERBATIM)
             list(APPEND _prism_volume_spirv "${_spv}")
         endforeach()

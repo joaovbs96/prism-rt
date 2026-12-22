@@ -55,6 +55,7 @@ struct TestBackend {
         return max(0.0f, volumeGridSampleIndex(volumes->buffers[i], 0u, index));
     }
     float volumeMajorant(uint i, uint cell) const { return volumes->majorants[i][cell] * majorantScale; }
+    bool volumeStepsLeft(uint steps) const { return steps <= kVolumeMaxSteps; }
     void volumeStepCap() const { ++caps; }
     void volumeMajorantMiss() const { ++misses; }
 };

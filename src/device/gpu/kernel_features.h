@@ -52,6 +52,7 @@ enum KernelFeature : uint32_t {
     kFeatureCausticPass = 1u << 23,     // PRISM_FEATURE_CAUSTIC_PASS: light paths of the caustic pass (kModeCaustic)
     kFeatureReferenceTextures = 1u << 24, // PRISM_FEATURE_REFERENCE_TEXTURES: the reference texture filter (gpuTextureFilter)
     kFeatureCurves = 1u << 25,          // PRISM_FEATURE_CURVES: round linear curves
+    kFeatureVolumes = 1u << 26,         // PRISM_FEATURE_VOLUMES: density grids; not in kAllKernelFeatures
     // PRISM_FEATURE_TEXTURE_SPACES, a count rather than a switch: the texture
     // coordinate sets the material state fills, minus one, in these two bits
     // (all set: every set, as the full kernel fills them).
@@ -70,8 +71,10 @@ constexpr uint32_t WithKernelTextureSpaces(uint32_t features, uint32_t spaces)
     const uint32_t count = spaces < 1u ? 1u : spaces > 4u ? 4u : spaces;
     return (features & ~kFeatureTextureSpaces) | ((count - 1u) << kFeatureTextureSpacesShift);
 }
-// Every feature: the full kernel.
-constexpr uint32_t kAllKernelFeatures = 0xffffffffu;
+// Every feature but volumes: the full kernel. The volume code is only in the
+// kernels of scenes with volumes: it needs the device's volume buffer and
+// NanoVDB's headers (PRISM_ENABLE_OPENVDB).
+constexpr uint32_t kAllKernelFeatures = ~uint32_t(kFeatureVolumes);
 
 // The features a scene may use, from its GPU data after ApplyMdlShaderCode
 // and its material code; textureFeedback: its textures may stream (the
@@ -123,8 +126,9 @@ PRISM_INTERNAL_API bool GpuMediumGuiding(bool requested);
 // layout, so images can differ in the last bits.
 PRISM_INTERNAL_API bool KeepMediumGuiding();
 
-// The defines that compile the features absent from `features` out, for
-// the head of a kernel or raygen source; empty for kAllKernelFeatures.
+// The defines that compile the features absent from `features` out (and
+// volumes in), for the head of a kernel or raygen source; empty for
+// kAllKernelFeatures.
 PRISM_INTERNAL_API std::string KernelFeatureDefines(uint32_t features);
 
 // The absent features' names ("spheres,cutouts"), or "none".

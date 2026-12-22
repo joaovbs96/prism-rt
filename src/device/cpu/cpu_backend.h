@@ -715,6 +715,7 @@ struct CpuBackend {
         return max(0.0f, volumeGridSampleIndex(volumes->buffers[i], 0u, index));
     }
     float volumeMajorant(uint i, uint cell) const { return volumes->majorants[i][cell]; }
+    bool volumeStepsLeft(uint steps) const { return steps <= kVolumeMaxSteps; }
     void volumeStepCap() const { volumes->set->stepCaps.fetch_add(1u, std::memory_order_relaxed); }
     void volumeMajorantMiss() const { volumes->set->majorantMisses.fetch_add(1u, std::memory_order_relaxed); }
     void volumeEventCap() const { volumes->set->eventCaps.fetch_add(1u, std::memory_order_relaxed); }
