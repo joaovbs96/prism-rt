@@ -61,10 +61,10 @@ struct LightTable {
     // Triangles of varying emission, by placement: the selection density per
     // unit area of each primitive, negative when only its front face emits,
     // 0 for primitives next-event estimation does not sample.
-    std::unordered_map<int, std::vector<float>> varyingEmitters;
+    PlacementTable<std::vector<float>> varyingEmitters;
     // Emissive analytic spheres (kLightGeometric records), by placement: the
     // record of each primitive (kNoEmitterSphere: none).
-    std::unordered_map<int, std::vector<uint32_t>> sphereEmitters;
+    PlacementTable<std::vector<uint32_t>> sphereEmitters;
     size_t emitterSpheres = 0;
     bool emitterSpheresOverBudget = false;
     size_t varyingEmitterTriangles = 0;   // their records (part of emitterTriangles)

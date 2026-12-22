@@ -15,7 +15,6 @@
 #include "device/light_table.h"
 #include "device/mnee_scene.h"
 #include "device/opaque_occluders.h"
-#include "device/cpu/cpu_placements.h"
 #include "device/cpu/caustic_film.h"
 #include "camera/camera_rays.h"
 #include "scene/scene_manager.h"
@@ -53,32 +52,8 @@ inline float3 FromFloat3(Float3 const& v) { return float3(v.x(), v.y(), v.z()); 
 struct CpuBackend {
     SceneManager* scene = nullptr;
     LightTable const* lights = nullptr;
-    // CpuSceneState::placements (null: every question goes to the scene's maps).
-    CpuPlacements const* placements = nullptr;
     Rng rng = {0u};
 
-    CpuPlacement const* placement(unsigned id) const { return placements ? placements->find(id) : nullptr; }
-    // SceneManager::getMaterial through the placement table.
-    ::Material* materialOf(RTCRayHit const& raw) const
-    {
-        const unsigned id = raw.hit.instID[0] != RTC_INVALID_GEOMETRY_ID ? raw.hit.instID[0] : raw.hit.geomID;
-        if (CpuPlacement const* p = placement(id))
-            return CpuPlacements::MaterialOf(*p, raw.hit.primID, raw.hit.instID[0]);
-        return scene->getMaterial(raw);
-    }
-    ::Material* materialOf(RayHit const& rh) const
-    {
-        if (CpuPlacement const* p = placement(unsigned(rh.geomid)))
-            return CpuPlacements::MaterialOf(*p, rh.primid, rh.instid);
-        return scene->getMaterial(rh);
-    }
-    // Whether a placement is an analytic-sphere geometry.
-    bool sphereGeometry(int id) const
-    {
-        if (CpuPlacement const* p = placement(unsigned(id))) return p->sphere;
-        Geometry const* geometry = scene->placedGeometry(id);
-        return geometry && geometry->type == RTC_GEOMETRY_TYPE_SPHERE_POINT;
-    }
     // The primitives that always block shadow rays (CpuSceneState::occluders;
     // null: none known, every shadow ray takes the per-hit path).
     OpaqueOccluders const* occluders = nullptr;
@@ -154,9 +129,9 @@ struct CpuBackend {
         const prism::PathRay query = ToQuery(ray);
         const RTCRayHit raw = cached ? pendingHit : scene->intersectRaw(query);
         if (raw.hit.geomID == RTC_INVALID_GEOMETRY_ID || scene->lightLinking)
-            return Prepared(prepareHit(raw, query));
-        ::Material* material = materialOf(raw);
-        if (!material || !material->provenOpaque()) return Prepared(prepareHit(raw, query), material);
+            return Prepared(scene->prepareHit(raw, query));
+        ::Material* material = scene->getMaterial(raw);
+        if (!material || !material->provenOpaque()) return Prepared(scene->prepareHit(raw, query), material);
         CpuHit hit;
         hit.surface.valid = true;
         hit.surface.t = raw.ray.tfar;
@@ -178,23 +153,12 @@ struct CpuBackend {
             a.tnear == b.tnear && a.tfar == b.tfar;
     }
 
-    // SceneManager::prepareHit with the placement's facts from the table.
-    RayHit prepareHit(RTCRayHit const& raw, prism::PathRay const& query) const
-    {
-        if (raw.hit.geomID != RTC_INVALID_GEOMETRY_ID) {
-            const unsigned id = raw.hit.instID[0] != RTC_INVALID_GEOMETRY_ID ? raw.hit.instID[0] : raw.hit.geomID;
-            if (CpuPlacement const* p = placement(id)) return scene->prepareHit(raw, query, &p->hit);
-        }
-        return scene->prepareHit(raw, query);
-    }
-
-    // SceneManager::castRayCulled; without culling, one query prepared
-    // through the placement table.
+    // SceneManager::castRayCulled; without culling, one query.
     CpuHit intersect(::PathRay const& ray)
     {
         if (culling) return Prepared(scene->castRayCulled(ToQuery(ray), culling));
         const prism::PathRay query = ToQuery(ray);
-        return Prepared(prepareHit(scene->intersectRaw(query), query));
+        return Prepared(scene->prepareHit(scene->intersectRaw(query), query));
     }
 
     // `material`: the hit's material when already looked up.
@@ -206,11 +170,10 @@ struct CpuBackend {
         hit.instancePrimvars = rh.instancePrimvars;
         hit.objectSpace = rh.objectSpace;
         for (int i = 0; i < 4; ++i) hit.baryDerivatives[i] = rh.bary_derivatives[i];
-        if (hit.surface.valid) hit.material = material ? material : materialOf(rh);
-        if (hit.surface.valid && sphereGeometry(rh.geomid)) {
+        if (hit.surface.valid) hit.material = material ? material : scene->getMaterial(rh);
+        if (hit.surface.valid && scene->spheres(rh.geomid)) {
             // An analytic sphere's radius scales its intersection error.
-            CpuPlacement const* known = placement(unsigned(rh.geomid));
-            Geometry* geometry = known ? known->geometry : scene->placedGeometry(rh.geomid);
+            Geometry* geometry = scene->placedGeometry(rh.geomid);
             float radius = 0.0f;
             if (geometry->analyticSphere(unsigned(rh.primid), nullptr, &radius))
                 hit.surface.offsetError = hitOffsetError(hit.surface.o, hit.surface.t, radius);
@@ -321,7 +284,7 @@ struct CpuBackend {
     // sphere too.
     uint mediumObject(CpuHit const& hit)
     {
-        return mediumObjectId(hit.surface.instance, hit.surface.primitive, sphereGeometry(int(hit.surface.instance)));
+        return mediumObjectId(hit.surface.instance, hit.surface.primitive, scene->spheres(int(hit.surface.instance)));
     }
 
     bool supportsNee(CpuShading const& shading) { return shading.material->supportsNee(*shading.hit); }
@@ -373,9 +336,8 @@ struct CpuBackend {
     // a GPU pass, which places the scene at its instant).
     MneeFrame surfaceFrame(CpuHit const& hit) const
     {
-        if (!hit.surface.valid || sphereGeometry(int(hit.surface.instance))) return invalidMneeFrame();
-        CpuPlacement const* known = placement(hit.surface.instance);
-        const SceneManager::HitPlacement facts = known ? known->hit : scene->hitPlacement(hit.surface.instance);
+        if (!hit.surface.valid || scene->spheres(int(hit.surface.instance))) return invalidMneeFrame();
+        const SceneManager::HitPlacement facts = scene->hitPlacement(hit.surface.instance);
         if (!facts.geometry || facts.geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE || !facts.interpolation)
             return invalidMneeFrame();
         prism::motion::MovingPlacement const* moving = motion ? motion->find(int(hit.surface.instance)) : nullptr;
@@ -579,7 +541,6 @@ struct CpuBackend {
     std::pair<uint32_t, uint32_t> linkMasks(CpuHit const& hit) const
     {
         if (!scene->lightLinking) return {~0u, ~0u};
-        if (CpuPlacement const* p = placement(hit.surface.instance)) return p->linkMasks;
         return scene->linkMasks(int(hit.surface.instance));
     }
 
@@ -589,12 +550,7 @@ struct CpuBackend {
         // PRISM_MOTION_LIGHTS=bsdf: moving emitters are not in the table.
         if (motion && motion->movingIds.contains(int(hit.surface.instance))) return 0.0f;
         if (!lights->varyingEmitters.empty()) {
-            CpuPlacement const* p = placement(hit.surface.instance);
-            std::vector<float> const* densities = nullptr;
-            if (p) densities = p->varyingEmitter;
-            else if (auto found = lights->varyingEmitters.find(int(hit.surface.instance));
-                     found != lights->varyingEmitters.end())
-                densities = &found->second;
+            std::vector<float> const* densities = lights->varyingEmitters.get(int(hit.surface.instance));
             if (densities && hit.surface.primitive < densities->size()) {
                 const float density = (*densities)[hit.surface.primitive];
                 if (density != 0.0f) return density < 0.0f && !hit.surface.front_face ? 0.0f : std::abs(density);
@@ -604,21 +560,14 @@ struct CpuBackend {
         auto found = lights->emitters.find(hit.material);
         if (found == lights->emitters.end()) return 0.0f;
         if (!found->second.twoSided && !hit.surface.front_face) return 0.0f;
-        if (CpuPlacement const* p = placement(hit.surface.instance)) return p->triangle ? found->second.pdfArea : 0.0f;
-        Geometry const* geometry = scene->placedGeometry(int(hit.surface.instance));
-        if (!geometry || geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE) return 0.0f;
-        return found->second.pdfArea;
+        return scene->triangles(int(hit.surface.instance)) ? found->second.pdfArea : 0.0f;
     }
     bool varyingEmitters() const { return lights && !lights->varyingEmitters.empty(); }
 
     uint emitterSphere(CpuHit const& hit)
     {
         if (!lights || lights->sphereEmitters.empty()) return kNoEmitterSphere;
-        std::vector<uint32_t> const* spheres = nullptr;
-        if (CpuPlacement const* p = placement(hit.surface.instance)) spheres = p->sphereEmitters;
-        else if (auto found = lights->sphereEmitters.find(int(hit.surface.instance));
-                 found != lights->sphereEmitters.end())
-            spheres = &found->second;
+        std::vector<uint32_t> const* spheres = lights->sphereEmitters.get(int(hit.surface.instance));
         if (!spheres || hit.surface.primitive >= spheres->size()) return kNoEmitterSphere;
         return (*spheres)[hit.surface.primitive];
     }

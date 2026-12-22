@@ -105,6 +105,8 @@ struct alignas(64) PlacementRecord {
         kInstanced = 1u,   // an Embree instance, not geometry of the top level
         kTransform = 2u,   // `transform` is its shading transform
         kFlattened = 4u,   // `transform` is the object space of geometry in world space
+        kTriangles = 8u,   // RTC_GEOMETRY_TYPE_TRIANGLE
+        kSpheres = 16u,    // RTC_GEOMETRY_TYPE_SPHERE_POINT
     };
     prism::PlacementTransform transform;
     uint32_t flags = 0;
@@ -208,6 +210,9 @@ public:
     }
     // Whether it is an Embree instance rather than geometry of the top level.
     bool instanced(int id) const { return has(id, PlacementRecord::kInstanced); }
+    // Whether its geometry is triangles, or analytic spheres.
+    bool triangles(int id) const { return has(id, PlacementRecord::kTriangles); }
+    bool spheres(int id) const { return has(id, PlacementRecord::kSpheres); }
     // Its shading transform (null: its geometry is in world space).
     PlacementTransform const *placementTransform(int id) const
     {
@@ -245,7 +250,10 @@ public:
     {
         m_records[id];
         assign(m_prototypes, &PlacementRecord::prototype, id, {geometry});
-        setFlags(id, PlacementRecord::kInstanced, instance ? PlacementRecord::kInstanced : 0u);
+        uint32_t flags = instance ? PlacementRecord::kInstanced : 0u;
+        if (geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE) flags |= PlacementRecord::kTriangles;
+        if (geometry->type == RTC_GEOMETRY_TYPE_SPHERE_POINT) flags |= PlacementRecord::kSpheres;
+        setFlags(id, PlacementRecord::kInstanced | PlacementRecord::kTriangles | PlacementRecord::kSpheres, flags);
     }
     void setPlacementTransform(int id, PlacementTransform const& transform)
     {
@@ -347,21 +355,18 @@ public:
     HitPlacement hitPlacement(unsigned int placementId) const
     {
         HitPlacement facts;
-        const int id = int(placementId);
-        facts.geometry = geometryAt(id);
+        PlacementRecord const& record = m_records.at(int(placementId));
+        facts.geometry = m_prototypes[record.prototype].geometry;
         facts.interpolation = facts.geometry->geom;
-        facts.transform = placementTransform(id);
-        facts.primvars = instancePrimvars(id);
-        facts.object = facts.transform ? (facts.transform->object ? facts.transform : nullptr)
-                                       : flattenedObject(id);
+        if (record.flags & PlacementRecord::kTransform) facts.transform = &record.transform;
+        facts.primvars = instancePrimvars(int(placementId));
+        if ((record.flags & PlacementRecord::kFlattened) || (facts.transform && facts.transform->object))
+            facts.object = &record.transform;
         return facts;
     }
 
-    // `known`: the hit placement's hitPlacement, when the caller keeps them
-    // (the CPU device's placement table), instead of the maps' lookups.
     RayHit prepareHit(RTCRayHit const &e_rayhit,
-                      prism::PathRay const &pathRay,
-                      HitPlacement const *known = nullptr)
+                      prism::PathRay const &pathRay)
     {
         prism::profiling::Scope hitTimer(prism::profiling::HitPreparation,
                                          prism::profiling::ShadowHitPreparation);
@@ -369,7 +374,7 @@ public:
         // two named results in one function, each hit was copied on return.
         if (e_rayhit.hit.geomID == RTC_INVALID_GEOMETRY_ID)
             return MissHit(e_rayhit, pathRay.footprint);
-        return prepareSurfaceHit(e_rayhit, pathRay, known);
+        return prepareSurfaceHit(e_rayhit, pathRay);
     }
 
     static RayHit MissHit(RTCRayHit const &e_rayhit, prism::RayFootprint const &footprint)
@@ -381,13 +386,12 @@ public:
 
     // prepareHit of a ray that hit a surface.
     RayHit prepareSurfaceHit(RTCRayHit e_rayhit,
-                             prism::PathRay const &pathRay,
-                             HitPlacement const *known)
+                             prism::PathRay const &pathRay)
     {
         const unsigned int placementId =
             e_rayhit.hit.instID[0] != RTC_INVALID_GEOMETRY_ID
                 ? e_rayhit.hit.instID[0] : e_rayhit.hit.geomID;
-        const HitPlacement facts = known ? *known : hitPlacement(placementId);
+        const HitPlacement facts = hitPlacement(placementId);
         Geometry *geom = facts.geometry;
         RTCGeometry interpolation = facts.interpolation;
         PlacementTransform const *placement = facts.transform;

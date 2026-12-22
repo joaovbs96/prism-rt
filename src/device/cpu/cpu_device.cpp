@@ -2,7 +2,6 @@
 // shared integrator (shaders/integrator) per sample on the CPU backend.
 
 #include "cpu_device.h"
-#include "cpu_placements.h"
 #include "cpu_backend.h"
 #include "cpu_trace.h"
 #include "worker_priority.h"
@@ -166,8 +165,6 @@ std::shared_ptr<const CpuSceneState> CpuDevice::PreparedScene(SceneManager& scen
         auto lights = std::make_shared<LightTable>(BuildCpuLightTable(scene));
         state->caustic = CausticPassSceneEnabled(scene, lights.get()) && BuildCausticAlias(*lights);
         state->lights = std::move(lights);
-        beginPart("cpu.scene.placements");
-        state->placements = std::make_shared<const CpuPlacements>(CpuPlacements::Build(scene, state->lights.get()));
         beginPart("cpu.scene.mnee");
         state->mnee = MneeSceneEnabled(scene, state->lights.get());
         if (state->mnee) state->mneeGlass = std::make_shared<const MneeGlassBounds>(MneeGlassBoxes(scene));
@@ -185,11 +182,8 @@ std::shared_ptr<const CpuSceneState> CpuDevice::PreparedScene(SceneManager& scen
         state->motion = layer;
         // Moving emitters and lights are sampled where they are at each
         // path's time (LightTable::moving).
-        if (!layer->movingIds.empty() || !layer->lights.empty()) {
+        if (!layer->movingIds.empty() || !layer->lights.empty())
             state->lights = std::make_shared<LightTable>(BuildCpuLightTable(scene, layer));
-            state->placements =
-                std::make_shared<const CpuPlacements>(CpuPlacements::Build(scene, state->lights.get()));
-        }
         m_motionState = std::move(state);
     }
     return m_motionState;
