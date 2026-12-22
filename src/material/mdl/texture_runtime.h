@@ -124,15 +124,20 @@ public:
         float outgoingDirection[3] = {0.0f, 0.0f, 0.0f};
         // The layer normals the adapt_normal hook returned while `capture` is
         // set (MDLMaterial's ShadingGeometry): the first one other than the
-        // state's own, and whether another one differed from it.
+        // state's own, what the material set there, and whether another one
+        // differed from it.
         bool captureNormals = false;
         int capturedNormals = 0;
         bool capturedSeveral = false;
         float capturedNormal[3] = {0.0f, 0.0f, 0.0f};
-        // While set, the hook adapts against this geometric normal instead of
-        // the state's (whose geometric normal ShadingGeometry overrides).
-        bool trueGeometryNormal = false;
+        float capturedInput[3] = {0.0f, 0.0f, 0.0f};
+        // The triangle's normal at the shaded point; the state's geometric
+        // normal is the interpolated one.
         float geometryNormal[3] = {0.0f, 0.0f, 0.0f};
+        // While set, ShadingGeometry overrides the state's geometric normal,
+        // and the interpolated one is here.
+        bool overridesGeometry = false;
+        float shadingNormal[3] = {0.0f, 0.0f, 0.0f};
     };
     // The calling thread's: one thread-local in the core library, which
     // every module of the process sets and the compiled materials read.

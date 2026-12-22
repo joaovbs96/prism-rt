@@ -703,6 +703,46 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             "${prism_parity_faceted_mesh_dir}/cli/image.exr" --tolerance 0.001 --mean-tolerance 0.0005)
     set_tests_properties(prism_faceted_mesh_matches_face_normals PROPERTIES
         FIXTURES_REQUIRED "prism_parity_faceted_mesh;prism_faceted_mesh_normals")
+    # A box with averaged vertex normals and a material normal that restores
+    # its faces renders as the box with its faces' normals; variants without a
+    # map, with a flat one, under an unmapped coat and as thin glass.
+    set(_prism_smoothed_box_devices cpu)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_smoothed_box_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_smoothed_box_devices metal)
+    endif()
+    foreach(_device IN LISTS _prism_smoothed_box_devices)
+        set(_suffix "")
+        set(_tolerances "")
+        if(NOT _device STREQUAL "cpu")
+            set(_suffix _${_device})
+            set(_tolerances TOLERANCE 0.05 MEAN_TOLERANCE 0.01)
+        endif()
+        foreach(_box smoothed_box smoothed_box_unmapped smoothed_box_flat_map smoothed_box_coat
+            smoothed_box_thin_wall)
+            prism_add_parity_fixture(NAME ${_box}${_suffix} SCENE tests/hydra/fixtures/${_box}.usda SPP 64
+                CLI_DEVICE ${_device} NO_DOME ${_tolerances})
+        endforeach()
+    endforeach()
+    add_test(NAME prism_smoothed_box_face_normals_render
+        COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/smoothed_box_face_normals.usda"
+            --camera /World/Camera --width 64 --height 64 --spp 64 --device cpu ${_prism_fixed_sampling} --seed 0
+            --output "${prism_parity_smoothed_box_dir}/face_normals.exr")
+    set_tests_properties(prism_smoothed_box_face_normals_render PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu" FIXTURES_SETUP prism_smoothed_box_face_normals)
+    add_test(NAME prism_smoothed_box_matches_face_normals
+        COMMAND prism_compare_images "${prism_parity_smoothed_box_dir}/face_normals.exr"
+            "${prism_parity_smoothed_box_dir}/cli/image.exr" --tolerance 0.01 --mean-tolerance 0.002)
+    set_tests_properties(prism_smoothed_box_matches_face_normals PROPERTIES
+        FIXTURES_REQUIRED "prism_parity_smoothed_box;prism_smoothed_box_face_normals")
+    # A flat normal map loses no light on the averaged normals.
+    add_test(NAME prism_smoothed_box_flat_map_matches_unmapped
+        COMMAND prism_compare_images "${prism_parity_smoothed_box_unmapped_dir}/cli/image.exr"
+            "${prism_parity_smoothed_box_flat_map_dir}/cli/image.exr" --tolerance 0.02 --mean-tolerance 0.002)
+    set_tests_properties(prism_smoothed_box_flat_map_matches_unmapped PROPERTIES
+        FIXTURES_REQUIRED "prism_parity_smoothed_box_unmapped;prism_parity_smoothed_box_flat_map")
     # gltf_pbr transmission with thickness 0 is thin-walled in both loaders;
     # the CLI's image shows the stripes behind the thin walls in place.
     prism_add_parity_fixture(NAME gltf_thin_walled SCENE tests/hydra/fixtures/gltf_thin_walled.usda
