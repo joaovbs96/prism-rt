@@ -749,6 +749,11 @@ add_executable(prism_session_test tests/unit/session/session_test.cpp)
 target_link_libraries(prism_session_test PRIVATE prism prism_io)
 add_test(NAME prism_session_test COMMAND prism_session_test "${CMAKE_BINARY_DIR}/session_test")
 set_tests_properties(prism_session_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+# Renderer::prepareDevice: taken once, by the session of the same device.
+add_executable(prism_prepared_device_test tests/unit/session/prepared_device_test.cpp)
+target_link_libraries(prism_prepared_device_test PRIVATE PrismRT::core)
+add_test(NAME prism_prepared_device_test COMMAND prism_prepared_device_test)
+set_tests_properties(prism_prepared_device_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 # The clipping range repair and the strict default, through the public headers.
 add_executable(prism_session_camera_errors_test tests/unit/session/session_camera_errors_test.cpp)
 target_link_libraries(prism_session_camera_errors_test PRIVATE prism)

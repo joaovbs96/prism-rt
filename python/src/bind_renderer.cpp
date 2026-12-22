@@ -243,6 +243,11 @@ void BindRenderer(nb::module_& m)
                 return scene.release();
             },
             "options"_a = SceneOptions(), nb::rv_policy::take_ownership)
+        .def("prepare_device",
+             [](PyRenderer& r, DevicePreference device, RenderSettings const& settings) {
+                 r.get().prepareDevice(device, settings);
+             },
+             "device"_a, "settings"_a = RenderSettings(), nb::call_guard<nb::gil_scoped_release>())
         .def(
             "create_session",
             [](PyRenderer& r, PyScene& scene, SessionOptions const& options) {

@@ -30,7 +30,6 @@
 #include "usd/usd_load_deferred.h"
 #include "session/session_internal.h"
 #include "core/load_profile.h"
-#include "material/program/program_events.h"
 #include "usd/material_service/material_service.h"
 #include "material/material_environment.h"
 #include <pxr/usd/usdGeom/metrics.h>
@@ -56,7 +55,6 @@
 #include <tuple>
 #include <type_traits>
 #include <condition_variable>
-#include <future>
 #include <mutex>
 #include <thread>
 #include "core/progress.h"
@@ -400,53 +398,19 @@ int runStandaloneCli(int argc, char** argv) {
                 cameras[i] = prism::usd::LoadCamera(stage, views[i].camera, time, shutters[i]);
             cameras[i].shutter = shutters[i];
         }
-        // A GPU device is created while the scene loads: it then translates and compiles material shaders as the
-        // materials compile, and its raygen shader, instead of after the load.
-        // The session takes it below; its fallback (the CPU device and the
-        // note why) and errors are those createSession has. --device cpu, the
-        // GPU program report and PRISM_CLI_EARLY_DEVICE=0 create none here.
-        struct EarlyDevice {
-            std::unique_ptr<prism::device::RenderDevice> device;
-            std::string note;
-        };
-        struct EarlyDeviceJob {
-            std::future<EarlyDevice> job;
-            // Not taken (the load failed): its background compiles stop before it goes.
-            ~EarlyDeviceJob()
-            {
-                if (!job.valid()) return;
-                try {
-                    if (EarlyDevice created = job.get(); created.device) created.device->CancelPreparation();
-                } catch (...) {
-                }
-            }
-        } earlyDevice;
         // Before the scene loads its textures (GPU texture copies).
         prism::device::RequestTextureCopiesFor(o.device);
-        // The render settings that select GPU kernel features, known before
-        // the scene loads: a GPU device compiles the matching raygen shader
-        // while the materials still compile.
-        if (auto const& signal = context.varyingEmitters())
-            signal->NoteSettings({o.honorDoubleSided, o.textureStreaming, o.nee.mnee != prism::MneeMode::Off});
         const char* programReport = std::getenv("PRISM_GPU_PROGRAM_REPORT");
         const char* earlySetting = std::getenv("PRISM_CLI_EARLY_DEVICE");
-        if (o.device != prism::device::DevicePreference::Cpu && !(programReport && *programReport == '1') &&
-            !(earlySetting && std::string_view(earlySetting) == "0")) {
-            // Classes the materials compile while the device is created are
-            // translated early and kept for it (ProgramEvents::Hold): the
-            // device subscribes only at the end of its creation.
-            auto programHold = prism::material::ProgramEvents::Hold(renderer.context()->programEvents());
-            earlyDevice.job = std::async(std::launch::async, [preference = o.device, context = renderer.context(),
-                                                              programHold = std::move(programHold)]() mutable {
-                prism::logging::Bind logBinding(&context->logger());
-                prism::progress::Bind progressBinding(&context->progress());
-                prism::load_profile::Scope profile("device.create");
-                EarlyDevice created;
-                created.device = prism::device::CreateDevice(preference, context->deviceOptions(), &created.note);
-                programHold.reset();
-                return created;
-            });
-        }
+        // A GPU device is created while the scene loads: it then compiles
+        // shaders as the materials compile. PRISM_CLI_EARLY_DEVICE=0 and the
+        // GPU program report create none here.
+        prism::RenderSettings earlySettings;
+        earlySettings.honorDoubleSided = o.honorDoubleSided;
+        earlySettings.textureStreaming = o.textureStreaming;
+        earlySettings.nee = o.nee;
+        if (!(programReport && *programReport == '1') && !(earlySetting && std::string_view(earlySetting) == "0"))
+            renderer.prepareDevice(o.device, earlySettings);
         progress.Stage("Loading scene");
         // The scene, through the public API: the loaders add to it and its
         // commit converts meshes, compiles materials and builds the
@@ -657,14 +621,7 @@ int runStandaloneCli(int argc, char** argv) {
         for (auto const& output : o.materialAovs) materialAovNames.push_back(output.name);
         sessionOptions.materialAovs = materialAovNames;
         progress.Stage("Creating the render device");
-        prism::Session session = earlyDevice.job.valid()
-            ? prism::detail::SessionAccess::createWithDevice(renderer.context(), scene, sessionOptions,
-                  [&](std::string* note) {
-                      EarlyDevice created = earlyDevice.job.get();
-                      *note = std::move(created.note);
-                      return std::move(created.device);
-                  })
-            : renderer.createSession(scene, sessionOptions);
+        prism::Session session = renderer.createSession(scene, sessionOptions);
         progress.Stage("");
         const prism::DeviceInfo deviceInfo = session.device();
         std::cout << "Rendering on " << DeviceName(deviceInfo.kind) << " device: " << deviceInfo.name << '\n';

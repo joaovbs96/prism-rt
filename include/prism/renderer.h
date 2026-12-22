@@ -18,6 +18,8 @@ namespace prism {
 
 class RendererContext;
 
+namespace detail { class PreparedDevice; }
+
 // The colour management everything this renderer loads converts into.
 struct ColorInfo {
     std::string config;        // the OCIO config loaded (path or URI)
@@ -72,11 +74,21 @@ public:
     // A session rendering `scene` (of this renderer); it creates the device
     // and keeps the scene and the renderer alive.
     Session createSession(Scene const& scene, SessionOptions const& options = {}) const;
+    // Starts creating the device of a later session, and returns at once.
+    // Called before the scene loads, it lets a GPU device compile shaders
+    // while the materials load; images are unchanged. The next createSession
+    // with the same device preference takes it (errors and fallbacks are
+    // reported there), once; another preference replaces it. `settings`: the
+    // session's, a hint of the shaders it needs. The CPU device needs no
+    // preparation: the call then only drops an unused device.
+    void prepareDevice(DevicePreference device, RenderSettings const& settings = {}) const;
 
     std::shared_ptr<RendererContext> const& context() const noexcept { return m_context; }
 
 private:
     std::shared_ptr<RendererContext> m_context;
+    // Shared by the copies of the renderer.
+    std::shared_ptr<detail::PreparedDevice> m_prepared;
 };
 
 // GPU devices finish their destruction on a thread of their own, so dropping

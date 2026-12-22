@@ -865,6 +865,8 @@ PRISM_CONTRACT_SAME(decltype(std::declval<Renderer const&>().createSession(std::
 PRISM_CONTRACT_SAME(decltype(std::declval<Renderer const&>().createSession(std::declval<Scene const&>())), Session);
 PRISM_CONTRACT_SAME(decltype(std::declval<Renderer const&>().devices()), std::vector<DeviceInfo>);
 PRISM_CONTRACT_SAME(decltype(std::declval<Renderer const&>().options()), RendererOptions const&);
+PRISM_CONTRACT_SAME(decltype(std::declval<Renderer const&>().prepareDevice(std::declval<DevicePreference>(), std::declval<RenderSettings const&>())), void);
+PRISM_CONTRACT_SAME(decltype(std::declval<Renderer const&>().prepareDevice(std::declval<DevicePreference>())), void);
 PRISM_CONTRACT_SAME(decltype(std::declval<Renderer const&>().stats()), RendererStats);
 static_assert(sizeof(RendererOptions) > 0);
 static_assert(sizeof(decltype(RendererOptions{.color = std::declval<ColorOptions>(), .materials = std::declval<MaterialOptions>(), .limits = std::declval<Limits>(), .textures = std::declval<TextureOptions>(), .devices = std::declval<DeviceOptions>(), .log = std::declval<LogSink>(), .logLevel = std::declval<LogLevel>(), .debugCategories = std::declval<std::vector<std::string>>(), .cacheDirectory = std::declval<std::filesystem::path>(), .cacheEnabled = std::declval<bool>()})) > 0);

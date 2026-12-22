@@ -5,9 +5,7 @@
 #include "session_impl.h"
 
 #include "camera/clipping_range.h"
-#include "core/exit_guard.h"
 #include "device/gpu/shader_failure.h"
-#include "material/program/program_events.h"
 
 namespace prism {
 namespace session_detail {
@@ -215,40 +213,8 @@ Session::Impl::~Impl()
     controlChanged.notify_all();
     if (thread.joinable()) thread.join();
     // The creation job owns what it uses (the renderer context).
-    releaseDeviceCreation(true);
+    detail::ReleaseDeviceCreation(std::move(deviceCreation), true);
     engine.reset();
-}
-
-void Session::Impl::releaseDeviceCreation(bool cancel)
-{
-    if (!deviceCreation.valid()) return;
-    auto finish = [cancel](std::future<CreatedDevice>& job) {
-        try {
-            // Dropping the device destroys it: its own background compiles
-            // (raygen prediction, callables) end first when cancelled.
-            auto created = job.get();
-            if (created.device && cancel) created.device->CancelPreparation();
-        } catch (...) {}
-    };
-    if (deviceCreation.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        finish(deviceCreation);
-        return;
-    }
-    // A teardown (device_teardown.h): the exit of a front end waits for it,
-    // and the device it drops hands its own destruction to another one.
-    auto job = std::make_shared<std::future<CreatedDevice>>(std::move(deviceCreation));
-    // A process that exits meanwhile waits for it before any exit handler
-    // runs (exit_guard.h): the creation runs in the Vulkan loader and driver,
-    // which use libraries (EGL) whose exit handlers free what they use.
-    exit_guard::Arm();
-    auto work = std::make_shared<exit_guard::Work>();
-    device::RunTeardown([job, finish, work](std::function<void()> const& memoryReleased) mutable {
-        // It holds no device memory yet, and the creation itself waits until
-        // running teardowns released theirs: never wait for this one.
-        memoryReleased();
-        finish(*job);
-        work.reset();
-    }, "device.create.abandoned");
 }
 
 void Session::Impl::restartProgressive()
@@ -722,22 +688,7 @@ detail::HostedDevice Session::Impl::acquireDevice(device::DevicePreference prefe
         device::RequestTextureCopiesFor(preference);
         deviceCreationPreference = preference;
         context->progress().Begin(Phase::Device);
-        // Classes compiled while a GPU device is created are translated
-        // early and kept for it (ProgramEvents::Hold).
-        std::shared_ptr<void> programHold;
-        if (preference != device::DevicePreference::Cpu)
-            programHold = material::ProgramEvents::Hold(context->programEvents());
-        deviceCreation = std::async(std::launch::async, [preference, context = context,
-                                                         programHold = std::move(programHold)]() mutable {
-            logging::Bind logBinding(&context->logger());
-            progress::Bind progressBinding(&context->progress());
-            load_profile::Scope profile("device.create");
-            CreatedDevice created;
-            created.device = device::CreateDevice(preference, context->deviceOptions(), &created.note);
-            programHold.reset();
-            context->progress().End(Phase::Device);
-            return created;
-        });
+        deviceCreation = detail::StartDeviceCreation(context, preference, true);
     }
     if (!waitFor(deviceCreation)) {
         ++engine->devicePreparationsInterrupted;
@@ -903,7 +854,7 @@ void SessionAccess::cancelJobs(Session& session)
 void SessionAccess::waitForJobs(Session& session)
 {
     Session::Impl& impl = *session.m_impl;
-    impl.releaseDeviceCreation(impl.jobsCancelled.load());
+    ReleaseDeviceCreation(std::move(impl.deviceCreation), impl.jobsCancelled.load());
     impl.engine->WaitForJobs();
 }
 
