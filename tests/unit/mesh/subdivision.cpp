@@ -253,6 +253,18 @@ int main()
         const prism::mesh::MeshConversion converted = prism::mesh::ConvertMesh(source, settings);
         // 15 refined points, the 3 on the shared edge once per side.
         Check(converted.mesh && converted.mesh->vertices.size() == 18, "only seams split refined vertices");
+        // Each vertex has the primvars of its position, those on the shared edge of their side.
+        bool blended = converted.mesh && converted.mesh->primvarStride == 4;
+        int left = 0;
+        for (size_t v = 0; blended && v < converted.mesh->vertices.size(); ++v) {
+            const float* value = &converted.mesh->primvarValues[4 * v];  // sorted by name
+            const Float3 p = converted.mesh->vertices[v];
+            const bool isLeft = std::abs(value[0] - p.x()) < 1e-6f;
+            blended &= isLeft ? p.x() <= 1.0f : p.x() >= 1.0f && std::abs(value[0] - p.x() - 4.0f) < 1e-6f;
+            for (int k = 0; k < 3; ++k) blended &= std::abs(value[1 + k] - p[k]) < 1e-6f;
+            left += isLeft;
+        }
+        Check(blended && left == 9, "converted vertices have the face-varying primvars of their position and side");
 
         source.primvars.push_back({"ids", faceVarying(prism::mesh::PrimvarView::Type::Int, 1, ids.data())});
         const prism::mesh::MeshConversion withIds = prism::mesh::ConvertMesh(source, settings);
