@@ -119,7 +119,12 @@ void NativeTextureRuntime::AdaptNormal(float out[3],
     // The state's own normal is not one the material sets.
     const bool own = state && n.x == state->normal.x && n.y == state->normal.y && n.z == state->normal.z;
     auto& thread = Thread();
-    if (state && !own) {
+    const float* input = thread.capturedInput;
+    if (state && !own && thread.overridesGeometry && n.x == input[0] && n.y == input[1] && n.z == input[2]) {
+        // The recording call adapted this normal at this point already.
+        const float* c = thread.capturedNormal;
+        result = float3(c[0], c[1], c[2]);
+    } else if (state && !own) {
         // Towards the viewer: the shading thread's ray origin, as the GPU
         // programs take it from their state's view_origin.
         const float* origin = thread.viewOrigin;
@@ -147,6 +152,7 @@ void NativeTextureRuntime::AdaptNormal(float out[3],
         float* c = thread.capturedNormal;
         if (thread.capturedNormals++ == 0) {
             c[0] = result.x; c[1] = result.y; c[2] = result.z;
+            thread.capturedInput[0] = n.x; thread.capturedInput[1] = n.y; thread.capturedInput[2] = n.z;
         } else if (std::abs(c[0] - result.x) + std::abs(c[1] - result.y) + std::abs(c[2] - result.z) > 1e-5f) {
             thread.capturedSeveral = true;
         }

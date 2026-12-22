@@ -365,11 +365,12 @@ float3 prism_adapt_normal(float3 normal, float3 shading, float3 geomNormal, floa
 }
 // The layer normals mdl_adapt_normal returned while g_prism_capture_normals is
 // set (gpu_mdl_shading_geometry): the first one other than the state's own,
-// and whether another one differed from it.
+// what the material set there, and whether another one differed from it.
 static bool g_prism_capture_normals = false;
 static uint g_prism_captured_normals = 0u;
 static bool g_prism_captured_several = false;
 static float3 g_prism_captured_normal = (float3)0.0f;
+static float3 g_prism_captured_input = (float3)0.0f;
 // The triangle's normal at the shaded point; the state's geometric normal is
 // the interpolated one.
 static float3 g_prism_geometry_normal = (float3)0.0f;
@@ -388,12 +389,16 @@ float3 mdl_adapt_normal(Shading_state_material state, float3 normal)
             return g_prism_captured_normal;
         return normal;
     }
+    // The recording call adapted this normal at this point already.
+    if (g_prism_overrides_geometry && all(normal == g_prism_captured_input)) return g_prism_captured_normal;
     const float3 shading = g_prism_overrides_geometry ? g_prism_shading_normal : state.geom_normal;
     const float3 result =
         prism_adapt_normal(normal, shading, g_prism_geometry_normal, state.position.val, state.view_origin);
     if (g_prism_capture_normals) {
-        if (g_prism_captured_normals == 0u) g_prism_captured_normal = result;
-        else if (dot(abs(g_prism_captured_normal - result), (float3)1.0f) > 1e-5f) g_prism_captured_several = true;
+        if (g_prism_captured_normals == 0u) {
+            g_prism_captured_normal = result;
+            g_prism_captured_input = normal;
+        } else if (dot(abs(g_prism_captured_normal - result), (float3)1.0f) > 1e-5f) g_prism_captured_several = true;
         ++g_prism_captured_normals;
     }
     return result;
