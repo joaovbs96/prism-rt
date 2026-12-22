@@ -11,7 +11,8 @@ name: Linux
 # podman build, --cache-from/--cache-to), not in the Actions cache: the
 # dependency jobs below build the chain in parts that each fit in a job, and
 # every later job starts from their layers. Runs on pull requests only read
-# the cache.
+# the cache. A dependency job that fails builds its stages once more, from the
+# finished layers.
 #
 # The package and the wheels are uploaded as artifacts and their build
 # provenance is attested (actions/attest-build-provenance); the artifacts of a
@@ -65,6 +66,7 @@ jobs:
       - uses: ./.github/actions/manylinux
         with:
           args: --until usd
+          retry-once: true
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
@@ -91,6 +93,7 @@ jobs:
       - uses: ./.github/actions/manylinux
         with:
           args: --until mdl
+          retry-once: true
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
@@ -118,6 +121,7 @@ jobs:
       - uses: ./.github/actions/manylinux
         with:
           args: --until plugins
+          retry-once: true
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
@@ -145,6 +149,7 @@ jobs:
       - uses: ./.github/actions/manylinux
         with:
           args: --package --usdview --until plugins-gl
+          retry-once: true
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}

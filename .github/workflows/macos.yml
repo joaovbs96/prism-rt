@@ -14,6 +14,9 @@ name: macOS
 # default branch, which every branch and tag can read; their keys name the
 # runner image and the Xcode version, so a new image or Xcode rebuilds them.
 #
+# Failed downloads are repeated and a failed dependency build runs once more,
+# with a warning (tools/ci/retry.py); the PrismRT build and the tests are not.
+#
 # The packages and wheels contain no code of Apple's Metal shader converter:
 # the build sets PRISM_METAL_SHADER_CONVERTER=OFF (the Metal device uses only
 # the SPIRV-Cross path), checks that no converter headers or library are in
@@ -118,10 +121,16 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
-          tools/build_onetbb_macos.sh "$WORK/tbb" "$BASE" "$JOBS"
-          tools/build_embree_macos.sh "$WORK/embree" "$BASE" "$BASE/onetbb-$tbb_version" "$JOBS"
-          tools/build_image_deps_macos.sh "$WORK/image" "$BASE" "$JOBS"
-          tools/build_spirv_cross_macos.sh "$WORK/spirv-cross" "$BASE" "$JOBS"
+          # A retry starts without the failed run's install prefix.
+          retry() { python3 -I tools/ci/retry.py --attempts 2 --delay 30 "$@"; }
+          retry --summary "macOS oneTBB" --remove "$BASE/onetbb-*" -- \
+            tools/build_onetbb_macos.sh "$WORK/tbb" "$BASE" "$JOBS"
+          retry --summary "macOS Embree" --remove "$BASE/embree-*" -- \
+            tools/build_embree_macos.sh "$WORK/embree" "$BASE" "$BASE/onetbb-$tbb_version" "$JOBS"
+          retry --summary "macOS image libraries" --remove "$BASE/image-deps-*" -- \
+            tools/build_image_deps_macos.sh "$WORK/image" "$BASE" "$JOBS"
+          retry --summary "macOS SPIRV-Cross" --remove "$BASE/spirv-cross-*" -- \
+            tools/build_spirv_cross_macos.sh "$WORK/spirv-cross" "$BASE" "$JOBS"
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -166,16 +175,18 @@ jobs:
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          tools/ci/fetch_python_macos.sh "$WORK/python" "$USD"
+          python3 -I tools/ci/retry.py --remove "$USD/python-*" -- \
+            tools/ci/fetch_python_macos.sh "$WORK/python" "$USD"
           python=$(echo "$USD"/python-*/bin/python3)
           "$python" -m venv "$USD/venv"
           requirements=$(python3 -I -c "import json
           p = json.load(open('tools/deps.json'))['python']['packages']
           print(' '.join(f'{k}=={p[k]}' for k in ('PySide6', 'PyOpenGL', 'numpy', 'opencolorio', 'pytest')))")
           # shellcheck disable=SC2086
-          "$USD/venv/bin/python" -m pip install --disable-pip-version-check $requirements
+          python3 -I tools/ci/retry.py -- "$USD/venv/bin/python" -m pip install --disable-pip-version-check $requirements
           tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
-          tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --prefix "$USD" \
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS OpenUSD stack" -- \
+            tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --prefix "$USD" \
             --tbb-root "$BASE/onetbb-$tbb_version" --ocio-root "$(echo "$BASE"/image-deps-*)" \
             --python "$USD/venv/bin/python" --jobs "$JOBS" --skip-pip-install
       - name: Save cache
@@ -229,7 +240,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
-          tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --osd-prefix "$USD/osd" \
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS OpenUSD without Python" -- \
+            tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --osd-prefix "$USD/osd" \
             --materialx-prefix "$USD/mtlx" --usd-prefix "$USD_WHEEL" \
             --tbb-root "$BASE/onetbb-$tbb_version" --ocio-root "$(echo "$BASE"/image-deps-*)" \
             --jobs "$JOBS" --usd-only --no-python
@@ -276,8 +288,11 @@ jobs:
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          tools/ci/build_clang_macos.sh "$WORK/clang" "$WORK/tools" "$JOBS"
-          tools/build_mdl_sdk.sh "$WORK/mdl" "$MDL" "$(echo "$BASE"/image-deps-*)" \
+          retry() { python3 -I tools/ci/retry.py --attempts 2 --delay 30 "$@"; }
+          retry --summary "macOS clang for the MDL SDK" --remove "$WORK/tools/clang-*" -- \
+            tools/ci/build_clang_macos.sh "$WORK/clang" "$WORK/tools" "$JOBS"
+          retry --summary "macOS MDL SDK" --remove "$MDL/mdl-sdk-*" -- \
+            tools/build_mdl_sdk.sh "$WORK/mdl" "$MDL" "$(echo "$BASE"/image-deps-*)" \
             "$(echo "$WORK"/tools/clang-*/bin/clang)" "$JOBS"
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
@@ -320,7 +335,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           xcrun --sdk macosx metal --version || {
-            xcodebuild -downloadComponent MetalToolchain
+            python3 -I tools/ci/retry.py -- xcodebuild -downloadComponent MetalToolchain
             xcrun --sdk macosx metal --version
           }
       - name: Build
@@ -329,7 +344,8 @@ jobs:
           command -v ninja || brew install ninja
           versions=$(python3 -I -c "import json; d = json.load(open('tools/deps.json')); print(d['onetbb']['version'], d['oidn']['version'])")
           read -r tbb_version oidn_version <<< "$versions"
-          tools/ci/build_oidn_macos.sh --work-dir "$WORK/oidn" --prefix "$OIDN/oidn-$oidn_version" \
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS Open Image Denoise" -- \
+            tools/ci/build_oidn_macos.sh --work-dir "$WORK/oidn" --prefix "$OIDN/oidn-$oidn_version" \
             --tbb-root "$BASE/onetbb-$tbb_version" --jobs "$JOBS"
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
@@ -372,7 +388,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           command -v ninja || brew install ninja
-          tools/build_openvdb.sh "$WORK/openvdb" "$OPENVDB" "$(echo "$BASE"/onetbb-*)" \
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS OpenVDB" --remove "$OPENVDB/openvdb-*" -- \
+            tools/build_openvdb.sh "$WORK/openvdb" "$OPENVDB" "$(echo "$BASE"/onetbb-*)" \
             "$(echo "$BASE"/image-deps-*)" "$JOBS"
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
@@ -451,7 +468,7 @@ jobs:
           read -r version sha256 < <(python3 -I -c "import json
           v = json.load(open('tools/deps.json'))['vulkan_sdk']
           print(v['version'], v['sha256']['macos'])")
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/vulkan-sdk.zip" \
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/vulkan-sdk.zip" \
             "https://sdk.lunarg.com/sdk/download/$version/mac/vulkansdk-macos-$version.zip"
           echo "$sha256  $RUNNER_TEMP/vulkan-sdk.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/vulkan-sdk.zip" -d "$RUNNER_TEMP/vulkan-sdk"
@@ -465,7 +482,8 @@ jobs:
       - name: Dependency roots and nanobind
         run: |
           nanobind=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['nanobind']['version'])")
-          "$USD/venv/bin/python" -m pip install --disable-pip-version-check --no-deps \
+          python3 -I tools/ci/retry.py --remove "$NANOBIND" -- \
+            "$USD/venv/bin/python" -m pip install --disable-pip-version-check --no-deps \
             --target "$NANOBIND" "nanobind==$nanobind"
           {
             echo "PRISM_OPENUSD_ROOT=$USD/usd"
@@ -485,7 +503,8 @@ jobs:
 
       - name: Build the scene plugins
         run: |
-          "$USD/venv/bin/python" tools/build_scene_plugins.py --fetch --root "$PLUGINS" \
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS scene plugins" -- \
+            "$USD/venv/bin/python" tools/build_scene_plugins.py --fetch --root "$PLUGINS" \
             --work-dir "$WORK/plugins" --python "$USD/venv/bin/python" --jobs "$JOBS"
           echo "PRISM_USD_PBRT_ROOT=$(echo "$PLUGINS"/usd-pbrt-*)" >> "$GITHUB_ENV"
           echo "PRISM_USD_MITSUBA_ROOT=$(echo "$PLUGINS"/usd-mitsuba-*)" >> "$GITHUB_ENV"
@@ -493,7 +512,8 @@ jobs:
       # The wheels carry the scene plugins built against their OpenUSD.
       - name: Build the scene plugins for the wheels
         run: |
-          "$USD/venv/bin/python" tools/build_scene_plugins.py --fetch --root "$PLUGINS-wheel" \
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS scene plugins of the wheels" -- \
+            "$USD/venv/bin/python" tools/build_scene_plugins.py --fetch --root "$PLUGINS-wheel" \
             --work-dir "$WORK/plugins-wheel" --usd-root "$USD_WHEEL" --python "$USD/venv/bin/python" \
             --jobs "$JOBS"
 
