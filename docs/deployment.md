@@ -84,7 +84,7 @@ python3 tools/package_linux.py --build-dir build-linux --out <folder>
 - It needs `patchelf`, `readelf` and `strip`.
 - `--python`, `--commit` and `--skip-archive` work as on macOS.
 - The C and C++ runtimes, the Vulkan loader and the graphics libraries that Qt loads come from the system.
-- The image libraries have names of their own (`libpng16-prism.so.16`), so the package never uses, or replaces, a copy that Qt or Tk loads from the system. The other libraries keep their names, because programs built with the SDK link them.
+- The image libraries that Qt or Tk may also load from the system (libpng, zlib, libjpeg, FreeType and others) have names of their own (`libpng16-prism.so.16`), so the package never uses, or replaces, the system's copy. The other libraries keep their names, because programs built with the SDK link them.
 - A package can be moved to another folder. An install (`cmake --install`) cannot: install it again with the new `--prefix`.
 
 Check a package as on macOS.
