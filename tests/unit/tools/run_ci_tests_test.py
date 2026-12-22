@@ -139,6 +139,16 @@ first = {"a": {"status": "fail"}, "b": {"status": "fail"}, "c": {"status": "run"
 retry = {"a": {"status": "run"}, "b": {"status": "fail"}}
 check(run_ci_tests.retried_flaky(first, retry) == ["a"], "only a test that passes on the retry is flaky")
 check(run_ci_tests.retried_flaky(first, {}) == [], "no retry, no flaky test")
+# A failed test counts as cleared only when it ran and passed on the retry.
+retry = {"a": {"status": "run"}, "b": {"status": "fail"}, "c": {"status": "notrun"}, "d": {"status": "run"}}
+check(run_ci_tests.lasting_failures(["a", "b", "c", "e"], retry) ==
+      {"b": "fail on the retry", "c": "notrun on the retry", "e": "missing on the retry"},
+      "a failed, skipped or missing retry leaves the failure")
+with tempfile.TemporaryDirectory() as folder:
+    log = Path(folder) / "LastTestsFailed.log"
+    check(run_ci_tests.failed_tests(log) == [], "no list of failed tests")
+    log.write_text("2:prism_b\n17:prism_a\n", encoding="utf-8")
+    check(run_ci_tests.failed_tests(log) == ["prism_b", "prism_a"], "CTest's list of failed tests")
 
 # The flaky file and the job summary.
 with tempfile.TemporaryDirectory() as folder:
@@ -211,9 +221,14 @@ sys.exit(int(sys.argv[2:][min(done, len(sys.argv) - 3)]))
 """
 
 
-def run_tree(build: Path, tests: dict[str, tuple[int, ...]], *arguments: str, minimum: int = 1) -> tuple[int, str]:
-    """The script's exit status and output for a tree with these tests."""
+def run_tree(build: Path, tests: dict[str, tuple[int, ...]], *arguments: str, minimum: int = 1,
+             old_failures: str = "") -> tuple[int, str]:
+    """The script's exit status and output for a tree with these tests, where
+    an earlier run left the list `old_failures`."""
     build.mkdir()
+    if old_failures:
+        (build / "Testing/Temporary").mkdir(parents=True)
+        (build / "Testing/Temporary/LastTestsFailed.log").write_text(old_failures, encoding="utf-8")
     (build / "codes.py").write_text(CODES, encoding="utf-8")
     (build / "CMakeCache.txt").write_text(
         "".join(f"{name}:STRING={value}\n" for name, value in ci_cache("windows").items()), encoding="utf-8")
@@ -246,6 +261,33 @@ if ctest:
         status, text = run_tree(trees / "drift", two, "--allow-config-drift", minimum=3)
         check(status == 0 and "warning: CI runs at least 3" in text and len(list(trees.glob("drift/*.runs"))) == 2,
               f"with --allow-config-drift they are a warning ({status}: {text})")
+
+        # The retry: a flaky test is only reported; one that is skipped on the
+        # retry still fails the run.
+        status, text = run_tree(trees / "flaky", {"prism_a": (0,), "prism_b": (1, 0)}, "--retry-failed")
+        check(status == 0 and (trees / "flaky/flaky.txt").read_text(encoding="utf-8") == "prism_b\n",
+              f"a test that passes on the retry does not fail the run ({status}: {text})")
+        check(len((trees / "flaky/prism_a.runs").read_text()) == 1, "only the failed test runs again")
+        status, text = run_tree(trees / "skipped", {"prism_a": (0,), "prism_b": (1, 77)}, "--retry-failed")
+        check(status == 1 and "prism_b (notrun on the retry)" in text,
+              f"a test that is skipped on the retry fails the run ({status}: {text})")
+
+        # CTest ends before it writes its list of failed tests: an older list
+        # is not used, and nothing is run again.
+        real_run, runs = run_ci_tests.subprocess.run, []
+
+        def crash(command, **options):
+            if "--show-only=json-v1" in command:
+                return real_run(command, **options)
+            runs.append(command)
+            return run_ci_tests.subprocess.CompletedProcess(command, 3)
+
+        run_ci_tests.subprocess.run = crash
+        try:
+            status, text = run_tree(trees / "crash", two, "--retry-failed", old_failures="1:prism_a\n")
+        finally:
+            run_ci_tests.subprocess.run = real_run
+        check(status == 3 and len(runs) == 1, f"a crash of CTest is not retried ({status}, {len(runs)} runs: {text})")
 else:
     print("skipped the runs of a build tree: no ctest on the PATH")
 

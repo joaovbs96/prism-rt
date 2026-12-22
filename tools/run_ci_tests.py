@@ -29,7 +29,8 @@ are run once more (ctest --rerun-failed). A test that passes on that retry
 does not fail the run, but it is flaky: its name goes to the flaky file
 (--flaky; default flaky.txt in the build tree), and it is printed as a
 warning, as a GitHub annotation and in the job summary when the script runs
-in GitHub Actions. The exit status is then the retry's.
+in GitHub Actions. The exit status is then the retry's, but a failed test that
+did not run and pass on the retry (it was skipped, say) still fails the run.
 
 The environment the tests need (PATH, PYTHONPATH, PRISM_DISABLE_VULKAN, ...)
 is the caller's: the workflows set it.
@@ -197,6 +198,20 @@ def retried_flaky(first: dict[str, dict[str, object]], retry: dict[str, dict[str
                   if result.get("status") == "run" and first.get(name, {}).get("status") == "fail")
 
 
+def failed_tests(log: Path) -> list[str]:
+    """The names in CTest's list of failed tests (LastTestsFailed.log, lines
+    <number>:<name>), which also has those that could not run; none without the file."""
+    if not log.is_file():
+        return []
+    return [line.split(":", 1)[1] for line in log.read_text(encoding="utf-8", errors="replace").splitlines() if ":" in line]
+
+
+def lasting_failures(failed: list[str], retry: dict[str, dict[str, object]]) -> dict[str, str]:
+    """The failed tests that the retry does not clear, with the reason."""
+    statuses = {name: retry.get(name, {}).get("status", "missing") for name in sorted(set(failed))}
+    return {name: f"{status} on the retry" for name, status in statuses.items() if status != "run"}
+
+
 def report_flaky(flaky: list[str], path: Path) -> None:
     """Writes the flaky tests (one per line) and warns about them, in GitHub
     Actions also as annotations and in the job summary."""
@@ -288,6 +303,11 @@ def main(argv: list[str] | None = None) -> int:
     output = (args.durations or build_dir / "ci-test-durations.json").resolve()
     flaky_path = (args.flaky or build_dir / "flaky.txt").resolve()
     flaky_path.unlink(missing_ok=True)
+    # What --rerun-failed reads. CTest leaves an earlier run's list in place
+    # when no test fails or when it crashes.
+    failed_log = build_dir / "Testing" / "Temporary" / "LastTestsFailed.log"
+    failed_log.unlink(missing_ok=True)
+    lasting: dict[str, str] = {}
     with tempfile.TemporaryDirectory() as scratch:
         def run(junit: Path, extra: list[str]) -> tuple[int, dict[str, dict[str, object]]]:
             command = base + ["--output-on-failure", "--timeout", str(TIMEOUT_SECONDS), "-j", str(args.jobs),
@@ -309,13 +329,20 @@ def main(argv: list[str] | None = None) -> int:
         }
         if args.retry_failed:
             flaky: list[str] = []
-            if status != 0:
+            failed = failed_tests(failed_log)
+            if status != 0 and failed:
                 print("ci tests: running the failed tests once more", flush=True)
                 status, retry = run(Path(scratch) / "ctest-junit-retry.xml", ["--rerun-failed"])
                 flaky = retried_flaky(tests, retry)
+                lasting = lasting_failures(failed, retry)
+                if lasting:
+                    status = status or 1
                 for name, result in retry.items():
                     if name in tests:
                         tests[name]["retry"] = result
+            elif status != 0:
+                # --rerun-failed would run every test, the GPU tests too.
+                print("ci tests: CTest failed and left no list of failed tests; nothing is run again", flush=True)
             report["flaky"] = flaky
             report_flaky(flaky, flaky_path)
         not_run = required_not_run(tests, args.platform)
@@ -325,6 +352,9 @@ def main(argv: list[str] | None = None) -> int:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print(f"ci tests: durations in {output}", flush=True)
+    if lasting:
+        print("error: failed tests that the retry does not clear: " +
+              ", ".join(f"{name} ({reason})" for name, reason in lasting.items()), flush=True)
     if not_run:
         print(f"{word}: tests that CI must run did not run ({args.platform}): {', '.join(not_run)}", flush=True)
     return status
