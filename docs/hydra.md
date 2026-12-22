@@ -227,7 +227,7 @@ With denoising on (the default), the `color` AOV that a host reads is the denois
 
 ## Known limitations
 
-- `BasisCurves` render as round tubes on every device. `NurbsCurves` and points are not rendered. Volume prims (UsdVol, OpenVDB) render from their `density` field with the default volume; an edit of a volume or its field rebuilds the scene. Media inside closed meshes do render. See [USD support](site/usd_support.md).
+- `BasisCurves` render as round tubes on every device. `NurbsCurves` and points are not rendered. Volume prims (UsdVol, OpenVDB) render under their MaterialX volume material, or from their `density` field with the default volume; an edit of a volume, its field or its material rebuilds the scene. Media inside closed meshes do render. See [USD support](site/usd_support.md).
 - The packaged usdview cannot open glTF or OBJ files (no file format plugin for them is included).
 - If the GPU fails during a render, the render stops with the warning `PrismRT: the render failed: <reason>`.
 - The extra clip planes of a camera are ignored.

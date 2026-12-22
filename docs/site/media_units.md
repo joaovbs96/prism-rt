@@ -40,7 +40,7 @@ PrismRT's usdview plugin (`prismUsdview`) and `prism_hydra_render` set the stage
 | --- | --- |
 | OpenPBR `subsurface_radius`, `transmission_depth` | Centimetres |
 | MaterialX inputs with a `unit` attribute | That unit |
-| MaterialX and MDL volume coefficients | Per metre |
+| MaterialX and MDL volume coefficients, and a volume's emission | Per metre |
 | Standard Surface `subsurface_radius`, `subsurface_scale`, `transmission_depth` | Metres |
 | glTF `attenuationDistance` | Metres |
 | Volume `density` (OpenVDB grids, the default volume's extinction) | Per metre |

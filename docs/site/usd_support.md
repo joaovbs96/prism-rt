@@ -17,7 +17,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | Tangents | Partial | Computed from the UVs; authored tangents are not read |
 | Curves | Partial | `BasisCurves`: linear and cubic (Bezier, B-spline, Catmull-Rom), every wrap, widths of every interpolation, primvars. They render as round tubes on every device, with MaterialX hair BSDFs (`chiang_hair_bsdf`). Ribbons (authored normals) render as tubes; Hermite and `NurbsCurves` are skipped. Without widths a curve is 1 scene unit wide (`prism:geometry:defaultCurveWidth`) |
 | Points | No | |
-| Volumes (`UsdVol`, OpenVDB) | Partial | A `Volume` with an `OpenVDBAsset` `density` field renders on the CPU with a default material (below); other fields are ignored. Fog and smoke inside a closed mesh work as a [material](#media) |
+| Volumes (`UsdVol`, OpenVDB) | Partial | A `Volume` of `OpenVDBAsset` fields renders on the CPU, with a MaterialX volume material or as a default volume ([below](#volumes)). Fog and smoke inside a closed mesh work as a [material](#media) |
 
 ## Instancing
 
@@ -150,8 +150,6 @@ Applying `ShapingAPI` without values also applies USD's default cone of 90 degre
 
 Subsurface scattering, coloured glass and fog in a closed mesh come from the material. Their lengths follow [Units of media](media_units.md). Scene-wide atmosphere is not supported.
 
-A `UsdVolVolume` renders on the CPU (a build with OpenVDB; the GPU devices leave it out with a warning) from its `density` field, an `OpenVDBAsset`: `filePath` (resolved relative to its layer, at the render time; a file on disk), `fieldName` (the grid: float, double or half, not a level set; the file's first such grid when empty) and the volume's transform. The extinction is the density per scene unit (per metre with auto media units), the albedo 1 and the phase isotropic. Other fields, a bound volume material, instanced volumes, `fieldIndex` above 0 and time-sampled animation within the shutter are not read; each is a warning, as is a file that does not exist.
-
 <figure class="pr-compare" markdown="span">
   ![A statue of a horse filled with white fog](../images/guides/media_horse_fog.jpg){ loading=lazy width="1280" height="800" data-label="fog" }
   ![The statue in amber glass](../images/guides/media_horse_glass.jpg){ loading=lazy width="1280" height="800" data-label="coloured glass" }
@@ -164,6 +162,27 @@ A `UsdVolVolume` renders on the CPU (a build with OpenVDB; the GPU devices leave
     <span data-k="About">On a generated backdrop</span>
   </figcaption>
 </figure>
+
+### Volumes
+
+A `UsdVolVolume` renders on the CPU (a build with OpenVDB; the GPU devices leave it out with a warning). Its fields are `OpenVDBAsset` prims: `filePath` (resolved relative to its layer, at the render time; a file on disk), `fieldName` (the grid: float, double or half, not a level set; the file's first such grid when empty) and the volume's transform.
+
+**Without a material** the `density` field renders as the default volume: the extinction is the density per scene unit (per metre with auto media units), the albedo 1 and the phase isotropic.
+
+**With a volume material** (the `outputs:mtlx:volume` terminal, or a `.mtlx` `volumematerial`) the MaterialX `volume` shader gives the look:
+
+| Input | Meaning |
+|---|---|
+| `geompropvalue` (float) | Reads the field whose relationship is `field:<geomprop>`, for example `density` or `temperature`. Outside the field's voxels the value is 0 |
+| `anisotropic_vdf` `absorption`, `scattering` | Coefficients per channel, usually a colour times the density. Their sum is the extinction, their ratio the albedo |
+| `anisotropic_vdf` `anisotropy` | Henyey-Greenstein anisotropy, constant. Two VDFs added or mixed scatter with their mean cosine |
+| `volume` `edf` (`uniform_edf`) | Emitted radiance per unit distance. It is not multiplied by the density; multiply its colour by a field to shape it |
+
+The extinction can be any function of one float field, and the emission any function of one float field, the same or another. Coefficients without a field fill the box of the volume's active voxels. `blackbody` also returns light at 0 kelvin, so multiply it by a field or the whole box glows. Emission lights the scene only where paths meet the volume; it is not sampled as a light.
+
+These give a warning and the default volume: materials with only another render context's volume output (such as Karma's), nodes that are not in the MaterialX libraries, an extinction that reads more than one field, a vector field, the position or a texture, and an anisotropy that varies. An emission like that is left out and the rest of the material renders. A field the volume does not have reads as its `geompropvalue` `default`, with a warning.
+
+Fields the material does not read, instanced volumes, `fieldIndex` above 0 and time-sampled animation within the shutter are not read; each is a warning, as is a file that does not exist.
 
 ## Motion
 
