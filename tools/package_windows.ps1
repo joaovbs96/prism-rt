@@ -236,6 +236,13 @@ Copy-Tree (Join-Path $stage "bin\assets") (Join-Path $pkg "bin\assets")
 Copy-Tree (Join-Path $stage "bin\resources") (Join-Path $pkg "bin\resources")
 Copy-Tree (Join-Path $stage "lib\usd\plugins") (Join-Path $pkg "lib\usd\plugins") @("*.pdb", "*.lib", "*.exp")
 Remove-Item -LiteralPath $stage -Recurse -Force
+# The C++ SDK (docs/sdk.md): the public headers, the import libraries of prism.dll and prism_usd.dll and
+# their CMake package (find_package(Prism CONFIG)), which name the DLLs in bin.
+& cmake --install $BuildDir --config $Configuration --component prism_sdk --prefix $pkg | Out-Null
+if ($LASTEXITCODE) { throw "cmake --install of the SDK failed: $LASTEXITCODE" }
+foreach ($sdkFile in @("include\prism\renderer.h", "lib\prism.lib", "lib\prism_usd.lib", "lib\cmake\Prism\PrismConfig.cmake", "lib\cmake\Prism\PrismTargets.cmake")) {
+    if (-not (Test-Path -LiteralPath (Join-Path $pkg $sdkFile))) { throw "The SDK install has no $sdkFile" }
+}
 
 # 2. Runtime dependencies. Every plain DLL goes beside PrismRT.exe (bin), which
 #    is also on PATH for hdPrism.dll.

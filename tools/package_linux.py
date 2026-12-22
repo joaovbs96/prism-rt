@@ -532,6 +532,20 @@ def main() -> int:
         if (stage_lib / optional).is_dir():
             copy_tree(stage_lib / optional, package / "lib" / optional, copied)
 
+    # 1a. The C++ SDK (docs/sdk.md): the public headers and the CMake package (find_package(Prism
+    #     CONFIG)) of libprism and libprism_usd, which name the libraries in lib. A distribution that
+    #     installs to lib64 has the package's files there, and its targets name lib64: both move to lib.
+    run("cmake", "--install", str(build), "--component", "prism_sdk", "--prefix", str(package))
+    if (package / "lib64").is_dir():
+        shutil.copytree(package / "lib64", package / "lib", dirs_exist_ok=True)
+        shutil.rmtree(package / "lib64")
+        for cmake_file in (package / "lib/cmake/Prism").glob("*.cmake"):
+            text = cmake_file.read_text(encoding="utf-8")
+            cmake_file.write_text(text.replace("/lib64", "/lib"), encoding="utf-8")
+    for sdk_file in ("include/prism/renderer.h", "lib/cmake/Prism/PrismConfig.cmake", "lib/cmake/Prism/PrismTargets.cmake"):
+        if not (package / sdk_file).is_file():
+            raise SystemExit(f"the SDK install has no {sdk_file}")
+
     # 1b. The Python package prismrt: its modules and extension modules in
     #     lib/python/prismrt, found beside the libraries they load.
     module = package / "lib/python/prismrt"

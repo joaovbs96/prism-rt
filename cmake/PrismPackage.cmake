@@ -108,12 +108,19 @@ foreach(_prism_prefix IN LISTS _prism_prefixes)
     string(APPEND PRISM_PINNED_PREFIXES "list(APPEND _prism_pinned_prefixes \"${_prism_prefix}\")\n")
 endforeach()
 
+# A release package carries the core and the usd component (the prism_sdk component, with the headers and
+# import libraries, cmake/PrismInstall.cmake); PrismConfig.cmake reports the components it lacks as not found.
 foreach(_prism_export IN ITEMS PrismTargets PrismUsdTargets PrismIoTargets PrismGltfTargets PrismObjTargets)
-    install(EXPORT ${_prism_export} NAMESPACE Prism:: DESTINATION "${PRISM_INSTALL_CMAKEDIR}")
+    set(_prism_export_component "")
+    if(_prism_export MATCHES "^Prism(Usd)?Targets$")
+        set(_prism_export_component COMPONENT prism_sdk)
+    endif()
+    install(EXPORT ${_prism_export} NAMESPACE Prism:: DESTINATION "${PRISM_INSTALL_CMAKEDIR}"
+        ${_prism_export_component})
 endforeach()
 configure_package_config_file(cmake/PrismConfig.cmake.in "${CMAKE_BINARY_DIR}/package/PrismConfig.cmake"
     INSTALL_DESTINATION "${PRISM_INSTALL_CMAKEDIR}")
 write_basic_package_version_file("${CMAKE_BINARY_DIR}/package/PrismConfigVersion.cmake"
     VERSION "${PROJECT_VERSION}" COMPATIBILITY SameMajorVersion)
 install(FILES "${CMAKE_BINARY_DIR}/package/PrismConfig.cmake" "${CMAKE_BINARY_DIR}/package/PrismConfigVersion.cmake"
-    DESTINATION "${PRISM_INSTALL_CMAKEDIR}")
+    DESTINATION "${PRISM_INSTALL_CMAKEDIR}" COMPONENT prism_sdk)

@@ -561,6 +561,15 @@ jobs:
           printf '%s\nversion %s\n' "$(git -C "$GITHUB_WORKSPACE" rev-parse --short=7 HEAD)" \
             "$(python3 -I "$GITHUB_WORKSPACE/tools/ci/package_version.py" --version-only)" | cmp - "$dir/$top/VERSION.txt"
 
+      # The package's SDK: a C++ program that finds it with find_package(Prism CONFIG) on the extracted
+      # folder alone and renders on the CPU.
+      - name: Build a program against the package's SDK
+        run: |
+          PRISM_DEVICE=cpu PRISM_CACHE_DIR="$RUNNER_TEMP/package test cache" \
+            cmake -DPACKAGE_DIR="$RUNNER_TEMP/package test/$PACKAGE_FOLDER" -DCONFIG=RelWithDebInfo \
+            -DSOURCE="$PWD/tests/sdk_release" -DWORK="$RUNNER_TEMP/sdk release" -DGENERATOR=Ninja \
+            -P tests/sdk_release/run_release_test.cmake
+
       - name: Scan the package and the wheels for the Metal shader converter
         run: sh tools/ci/check_no_metal_converter.sh "$PACKAGE" "$OUT"/wheels/*.whl
 
