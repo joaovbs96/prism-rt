@@ -1045,6 +1045,17 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             set_tests_properties(${_prefix}_${_frontend}_exact PROPERTIES FIXTURES_REQUIRED ${_prefix})
         endforeach()
     endforeach()
+    # The same curves hidden, by purpose and by visibility: no warning.
+    set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_curves_hidden.usda")
+    add_test(NAME prism_motion_curves_hidden_cli
+        COMMAND PrismRT --scene "${_scene}" --camera /World/Camera ${_prism_motion_off_args} --motion-blur true
+            --output "${CMAKE_BINARY_DIR}/motion_curves/hidden_cli.exr")
+    add_test(NAME prism_motion_curves_hidden_hydra
+        COMMAND prism_hydra_render "${_scene}" /World/Camera "${CMAKE_BINARY_DIR}/motion_curves/hidden_hydra.exr"
+            32 32 4 --seed 0 --time 1 ${_prism_fixed_sampling} --motion-blur true)
+    set_tests_properties(prism_motion_curves_hidden_cli prism_motion_curves_hidden_hydra PROPERTIES
+        ENVIRONMENT "${_prism_motion_off_env}"
+        FAIL_REGULAR_EXPRESSION "the deformation of curves is not motion-blurred")
     # GPU motion blur (docs/motion_blur.md): each fixture on each GPU device against the CPU device with
     # PRISM_MOTION_TIME=pass (the same estimator: every pixel of a sample index
     # at one instant) at the noise floor, against the CPU's per-sample times at

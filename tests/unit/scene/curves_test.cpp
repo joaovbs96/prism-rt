@@ -403,8 +403,9 @@ void TestScene()
           "inconsistent curves throw when added");
 }
 
-// Time-sampled points render the sample nearest to time 0: a diagnostic, and
-// one warning in the renderer's log. Time-sampled transforms give neither.
+// Time-sampled points render the sample nearest to time 0: a diagnostic once
+// the curves show, and one warning in the renderer's log. Time-sampled
+// transforms and hidden curves give neither.
 void TestDeformingCurves()
 {
     int logged = 0;
@@ -438,13 +439,20 @@ void TestDeformingCurves()
         prism::CurvesDesc desc = line.build();
         desc.points.push_back({double(i), prism::BufferView::Of(later, 3, prism::DataType::Float32)});
         instance.prototype = scene.addCurves(desc);
-        scene.addInstance(instance);
+        instance.visible = false;
+        const prism::InstanceId id = scene.addInstance(instance);
         scene.commit();
-        check(reported() >= 1, "time-sampled points: a diagnostic");
+        check(reported() == 0 && logged == i - 1, "hidden time-sampled points: no warning");
+        scene.setVisible(id, true);
+        scene.commit();
+        check(reported() == 1, "time-sampled points: a diagnostic (" + std::to_string(reported()) + ")");
         check(logged == 1, "time-sampled points: one warning (" + std::to_string(logged) + ")");
+        scene.setTransform(id, prism::Constant(moved));
+        scene.commit();
+        check(reported() == 0, "time-sampled points: one diagnostic");
     }
     SceneManager& manager = prism::detail::SceneAccess::committed(scene);
-    const RayHit hit = manager.cast_ray(initialize_ray(Float3(0.0f, -5.0f, 0.0f), Float3(0, 1, 0)));
+    const RayHit hit = manager.cast_ray(initialize_ray(Float3(1.0f, -5.0f, 0.0f), Float3(0, 1, 0)));
     check(hit.geomid != int(RTC_INVALID_GEOMETRY_ID) && std::abs(hit.t - 4.5f) < 1e-3f,
           "the points nearest to time 0 render (t " + std::to_string(hit.t) + ")");
 }

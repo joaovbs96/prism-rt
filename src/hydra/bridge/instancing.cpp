@@ -382,10 +382,12 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
     for (unsigned k = 0; k < steps; ++k) times[k] = float(prism::motion::StepTime(shutter, k, steps));
     auto inputs = std::make_shared<prism::motion::Inputs>();
     std::unordered_map<SdfPath, std::shared_ptr<const prism::motion::Deformer>, SdfPath::Hash> deformers;
-    auto deformerOf = [&](SdfPath const &path, Geometry *geometry) -> std::shared_ptr<const prism::motion::Deformer> {
+    auto deformerOf = [&](SdfPath const &path, Geometry *geometry,
+                          bool hidden) -> std::shared_ptr<const prism::motion::Deformer> {
+        const bool curves = geometry && geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE;
+        if (curves && hidden) return nullptr;  // no warning for curves that do not show
         auto [found, added] = deformers.try_emplace(path);
         if (!added) return found->second;
-        const bool curves = geometry && geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE;
         if (!geometry || (geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE && !curves)) return nullptr;
         HdContainerDataSourceHandle const dataSource = index->GetPrim(path).dataSource;
         HdPrimvarSchema const points =
@@ -476,7 +478,8 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
         }
         if (!moves) transform.clear();
         Geometry *geometry = prototype->second.geometry;
-        std::shared_ptr<const prism::motion::Deformer> deformer = deformerOf(path, geometry);
+        std::shared_ptr<const prism::motion::Deformer> deformer =
+            deformerOf(path, geometry, snapshot->scene->disabled_placements.contains(int(id)));
         if (!moves && !deformer) continue;
         prism::motion::PlacementMotion placement;
         placement.transform = std::move(transform);

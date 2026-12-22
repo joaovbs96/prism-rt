@@ -1221,7 +1221,6 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                              "curves: " + std::to_string(refined.droppedCurves) + " curves skipped in all");
                 defaultWidthCurves += refined.defaultWidths ? 1 : 0;
                 curvesWithNormals += refined.normalsIgnored ? 1 : 0;
-                deformingCurves = deformingCurves || motion::Animated(entry.desc.points);
                 prototype = std::make_shared<SphereStorage>();
                 prototype->geometry.reset(new CurveGeometry(std::move(refined)));
                 prototype->scene = rtcNewScene(device);
@@ -1230,6 +1229,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 rtcCommitScene(prototype->scene);
                 curvePool[key] = prototype;
             }
+            // When the curves first show.
+            if (instance.visible && !prototype->deformationReported && motion::Animated(entry.desc.points))
+                deformingCurves = prototype->deformationReported = true;
             Placed placement;
             placement.instance = handle;
             placement.spheres = std::move(prototype);
