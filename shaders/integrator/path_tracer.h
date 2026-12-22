@@ -2852,8 +2852,9 @@ struct PathTracer {
     }
 
     // The volumes' emission on the path's segment up to the hit (or the ray's
-    // end), whatever the free flight does there. No light sample reaches it.
-    void gatherVolumeEmission(PRISM_IN(Hit) hit, bool inMedium, float lightMis)
+    // end), whatever the free flight does there. No light sample or boundary
+    // probe reaches it, so it has no MIS weight.
+    void gatherVolumeEmission(PRISM_IN(Hit) hit, bool inMedium)
     {
         const float tEnd = hit.surface.valid ? hit.surface.t : path.ray.ray.tfar;
         const float3 origin = path.ray.ray.origin;
@@ -2871,7 +2872,7 @@ struct PathTracer {
         const float3 radiance = volumeEmission(backend, origin, direction, path.ray.ray.tnear, tEnd, volumeSeed(),
                                                mediumSigmaT, mediumScatters, capped);
         if (capped) backend.volumeStepCap();
-        const float3 light = path.weight * radiance * (lightMis * contributionWeight(settings.contributions, path.depth));
+        const float3 light = path.weight * radiance * contributionWeight(settings.contributions, path.depth);
         if (path.tracking) path.volumeGlow += light * clampContribution(light, lightEvents(false));
         PRISM_GATHER(light);
     }
@@ -3136,13 +3137,7 @@ struct PathTracer {
         // there; otherwise the path goes on with the tracking's weight, which
         // multiplies in after the lights the segment crosses (those see the
         // volumes through their own estimate, volumeLightTransmittance).
-        if (!probe && backend.volumeEmissionCount() > 0u) {
-#if PRISM_FEATURE_MEDIUM_GUIDING
-            gatherVolumeEmission(hit, inMedium, lightMis);
-#else
-            gatherVolumeEmission(hit, inMedium, 1.0f);
-#endif
-        }
+        if (!probe && backend.volumeEmissionCount() > 0u) gatherVolumeEmission(hit, inMedium);
         bool volumeSegment = false;
         float3 volumeWeight = (float3)1.0f;
         if (!probe && backend.volumeCount() > 0u) {

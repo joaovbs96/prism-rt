@@ -24,7 +24,9 @@
 //   - smoke between a light and cloudy glass: the light the boundary probes of
 //     medium guiding find is attenuated as any other;
 //   - a volume inside an index-matched medium is the medium of both extinctions,
-//     lit by a sphere and by a distant light.
+//     lit by a sphere and by a distant light;
+//   - a glow above cloudy glass: medium guiding, whose probes find the lights
+//     alone, does not change it.
 //   prism_volume_render_test [--write <prefix>]
 #include <prism/io.h>
 #include <prism/renderer.h>
@@ -705,6 +707,35 @@ void VolumeInMedium(prism::Renderer const& renderer)
     }
 }
 
+// Cloudy glass under a glow that encloses a dim light: the boundary probes go to the light and find no emission.
+void GlowOverGlass(prism::Renderer const& renderer)
+{
+    double lit[2];
+    for (bool guiding : {false, true}) {
+        GlassCube cube(renderer, CloudyGlass("1.5", "1", 0.9, 2.0), 4.9, 62);
+        prism::LightDesc light;
+        light.shape = prism::LightDesc::Shape::Sphere;
+        light.radius = 1.5f;
+        light.intensity = 1e-4f;
+        light.transform = prism::Constant(Translated(0.0, 4.0, 0.0));
+        cube.scene.addLight(light);
+        prism::VolumeDesc volume;
+        volume.fields = {Field({20, 20, 20}, 0.2, std::make_shared<std::vector<float>>(size_t(8000), 1.0f))};
+        prism::InstanceDesc glow;
+        glow.prototype = cube.scene.addVolume(volume);
+        glow.transform = prism::Constant(Translated(-1.9, 2.0, -1.9));
+        glow.materials = {cube.scene.addMaterial(
+            VolumeMaterial("Glow", Field("D", "density"), "D", "0, 0, 0", "0, 0, 0", "0", "1, 1, 1"))};
+        cube.scene.addInstance(glow);
+        cube.scene.commit();
+        lit[guiding] = RenderScene(renderer, cube.scene, cube.camera, 24, 512, true,
+                                   guiding ? "glow_glass_guided" : "glow_glass", false,
+                                   [&](prism::RenderSettings& s) { s.nee.mediumGuiding = guiding; }).mean(0);
+    }
+    std::printf("cloudy glass under a glow: %.5f with medium guiding, %.5f without\n", lit[1], lit[0]);
+    Check(lit[0] > 0.1 && std::abs(lit[1] - lit[0]) < 0.03 * lit[0], "medium guiding keeps the emission of volumes");
+}
+
 // The furnace of a material of albedo 1, its density as it is and squared (a table).
 void MaterialFurnace(prism::Renderer const& renderer, std::string const& name, std::string const& scattering,
                      std::array<double, 3> const& tolerance)
@@ -845,6 +876,7 @@ int main(int argc, char** argv)
         GlowOverNothing(renderer);
         SmokeBeforeGlass(renderer);
         VolumeInMedium(renderer);
+        GlowOverGlass(renderer);
         // Tolerances of at least six standard deviations of a render's mean over seeds.
         MaterialFurnace(renderer, "furnace_grey", "5, 5, 5", {0.003, 0.003, 0.003});
         MaterialFurnace(renderer, "furnace_chromatic", "1, 1.5, 2", {0.006, 0.001, 0.0075});
