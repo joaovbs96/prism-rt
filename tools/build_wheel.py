@@ -461,13 +461,14 @@ def copy(source: Path, destination: Path) -> None:
 
 
 def copy_tree(source: Path, destination: Path, skip=(".pdb", ".lib", ".exp", ".ilk"), skip_dirs=()) -> None:
-    """Copies the files of a tree, except those with a `skip` suffix and
-    those under a top-level directory named in `skip_dirs`."""
+    """Copies the files of a tree, except those whose name ends with an entry
+    of `skip` (a suffix or a whole name, such as .gitattributes) and those
+    under a top-level directory named in `skip_dirs`."""
     for path in sorted(source.rglob("*")):
         relative = path.relative_to(source)
         if relative.parts[0] in skip_dirs:
             continue
-        if path.is_file() and path.suffix.lower() not in skip and "__pycache__" not in path.parts:
+        if path.is_file() and not path.name.lower().endswith(tuple(skip)) and "__pycache__" not in path.parts:
             copy(path, destination / relative)
 
 
