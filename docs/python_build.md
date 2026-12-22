@@ -125,6 +125,7 @@ The stages of `tools/ci/manylinux/Containerfile`, in order:
 | `mdl` | Builds the MDL SDK | `tools/fetch_clang_linux.sh`, `tools/build_mdl_sdk.sh` |
 | `dxc` | Builds DXC; the Vulkan SDK's needs a newer glibc | `tools/build_dxc_linux.sh` |
 | `python` | Installs nanobind, NumPy and the Vulkan and OpenGL headers | |
+| `openvdb` | Builds OpenVDB, from the `cpu` stage: a new OpenVDB rebuilds no other dependency | `tools/build_openvdb.sh` |
 | `plugins` | Builds the pbrt-v4 and Mitsuba 3 scene plugins | `tools/build_scene_plugins.py` |
 | `prism` | Builds PrismRT and the wheels | |
 | `wheels` | Checks the wheels with `auditwheel` and `abi3audit` | `tools/ci/manylinux/repair_wheels.py` |

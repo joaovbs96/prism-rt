@@ -11,8 +11,9 @@
 #
 # One stage per dependency group, in a chain: a change rebuilds its stage and
 # the stages after it, and every earlier layer comes from the cache. Each
-# stage builds into /deps and removes its work tree. The build logs of each
-# stage go to /logs/<stage> (a volume the driver mounts).
+# stage builds into /deps and removes its work tree; openvdb stands beside the
+# chain and is copied into it. The build logs of each stage go to
+# /logs/<stage> (a volume the driver mounts).
 
 # By digest: a new image under the tag would rebuild every stage. Moving to a
 # newer one is a change of its own (the digest quay.io lists for the tag).
@@ -115,11 +116,20 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
         || { tail -n 60 /work/plugins/build.log; exit 1; }' "$JOBS" \
     && rm -rf /src/plugins
 
+# 8b. OpenVDB with the NanoVDB headers, beside the chain in a root of its own
+#     (/openvdb), so a new version rebuilds none of the stages above.
+FROM cpu AS openvdb
+ARG JOBS=10
+COPY deps/openvdb.json /src/tools/deps.json
+COPY tools/build_openvdb.sh /src/tools/
+RUN keep openvdb sh -c '/src/tools/build_openvdb.sh /work/openvdb /openvdb /deps/onetbb-* /deps/image-deps-* "$0"' "$JOBS"
+
 # 9. PrismRT and the four split wheels (linux_x86_64, from tools/build_wheel.py).
 #    With Make (CMAKE_GENERATOR above): C++20 targets need Ninja 1.11 for module scanning.
 FROM plugins AS prism
 ARG JOBS=10
 ARG SOURCE_DATE_EPOCH
+COPY --from=openvdb /openvdb/ /deps/
 COPY source/ /src/prismrt/
 RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmake/PrismLocalDependencies.cmake \
     && export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(echo /deps/onetbb-*) \
@@ -128,10 +138,12 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_OPENUSD_ROOT=$(echo /deps/openusd-*) PRISM_MDL_SDK_ROOT=$(echo /deps/mdl-sdk-*) \
         PRISM_NANOBIND_ROOT=$(echo /deps/nanobind-*) PRISM_DXC=$(echo /deps/dxc-*/bin/dxc) \
         PRISM_USD_PBRT_ROOT=$(echo /deps/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usd-mitsuba-*) \
+        PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
     && mkdir -p /logs/prism \
     && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
         -DPython3_EXECUTABLE=/opt/python/cp312-cp312/bin/python3 -DPRISM_PYTHON_WHEEL_SPLIT=ON \
-        -DPRISM_ENABLE_VULKAN=ON -DPRISM_ENABLE_OIDN=ON -DPRISM_EMBED_BUILD_PATHS=OFF > /logs/prism/configure.log 2>&1 \
+        -DPRISM_ENABLE_VULKAN=ON -DPRISM_ENABLE_OIDN=ON -DPRISM_ENABLE_OPENVDB=ON -DPRISM_EMBED_BUILD_PATHS=OFF \
+        > /logs/prism/configure.log 2>&1 \
     && cmake --build /build --target prismrt_wheel -j "$JOBS" > /logs/prism/build.log 2>&1 \
     || { tail -n 60 /logs/prism/configure.log /logs/prism/build.log; exit 1; }
 
@@ -302,6 +314,7 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
 FROM plugins-gl AS prism-usdview
 ARG JOBS=10
 ARG SOURCE_DATE_EPOCH
+COPY --from=openvdb /openvdb/ /deps/
 COPY source/ /src/prismrt/
 RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmake/PrismLocalDependencies.cmake \
     && export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(echo /deps/onetbb-*) \
@@ -310,11 +323,12 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_OPENUSD_ROOT=$(echo /deps/usdview/openusd-*) PRISM_MDL_SDK_ROOT=$(echo /deps/mdl-sdk-*) \
         PRISM_NANOBIND_ROOT=$(echo /deps/nanobind-*) PRISM_DXC=$(echo /deps/dxc-*/bin/dxc) \
         PRISM_USD_PBRT_ROOT=$(echo /deps/usdview/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usdview/usd-mitsuba-*) \
+        PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
     && mkdir -p /logs/prism-usdview \
     && export PATH=$(echo /deps/usdview/python-*/bin):$PATH \
     && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
         -DPython3_EXECUTABLE=$(echo /deps/usdview/python-*/bin/python3) -DPRISM_BUILD_HYDRA=ON \
-        -DPRISM_ENABLE_VULKAN=ON -DPRISM_ENABLE_OIDN=ON -DPRISM_EMBED_BUILD_PATHS=OFF \
+        -DPRISM_ENABLE_VULKAN=ON -DPRISM_ENABLE_OIDN=ON -DPRISM_ENABLE_OPENVDB=ON -DPRISM_EMBED_BUILD_PATHS=OFF \
         "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--as-needed" "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--as-needed" \
         "-DCMAKE_MODULE_LINKER_FLAGS=-Wl,--as-needed" \
         > /logs/prism-usdview/configure.log 2>&1 \

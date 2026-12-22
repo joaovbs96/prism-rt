@@ -5,12 +5,12 @@ name: macOS
 # both from a clean environment (docs/building.md, docs/deployment.md). The
 # GPU tests run on machines with a GPU.
 #
-# Every dependency is built from the sources tools/deps.json pins, in five
+# Every dependency is built from the sources tools/deps.json pins, in six
 # cached stacks (keys from tools/ci/cache_key.py): base (oneTBB, Embree, the
 # image libraries, SPIRV-Cross), usd (the private Python, OpenSubdiv,
 # MaterialX, OpenUSD with usdview), usd_wheel (OpenUSD without Python, for
-# the wheels), mdl (the MDL SDK) and oidn (Open Image Denoise with its Metal
-# device). The caches are written by runs on the
+# the wheels), mdl (the MDL SDK), oidn (Open Image Denoise with its Metal
+# device) and openvdb (OpenVDB). The caches are written by runs on the
 # default branch, which every branch and tag can read; their keys name the
 # runner image and the Xcode version, so a new image or Xcode rebuilds them.
 #
@@ -61,6 +61,7 @@ env:
   USD_WHEEL: ${{ github.workspace }}-deps/usd-wheel
   MDL: ${{ github.workspace }}-deps/mdl
   OIDN: ${{ github.workspace }}-deps/oidn
+  OPENVDB: ${{ github.workspace }}-deps/openvdb
   PLUGINS: ${{ github.workspace }}-deps/plugins
   NANOBIND: ${{ github.workspace }}-deps/nanobind
   WORK: ${{ github.workspace }}-work
@@ -81,6 +82,7 @@ jobs:
       usd_wheel: ${{ steps.keys.outputs.usd_wheel_key }}
       mdl: ${{ steps.keys.outputs.mdl_key }}
       oidn: ${{ steps.keys.outputs.oidn_key }}
+      openvdb: ${{ steps.keys.outputs.openvdb_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -336,9 +338,52 @@ jobs:
           path: ${{ env.OIDN }}
           key: ${{ needs.keys.outputs.oidn }}
 
+  # OpenVDB with the NanoVDB headers (volumes), against the base stack's
+  # oneTBB, zlib and Zstd.
+  openvdb:
+    name: OpenVDB
+    needs: [keys, base]
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look up cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.OPENVDB }}
+          key: ${{ needs.keys.outputs.openvdb }}
+          lookup-only: true
+      - name: Restore the base stack
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BASE }}
+          key: ${{ needs.keys.outputs.base }}
+          fail-on-cache-miss: true
+      - name: Xcode
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo xcode-select --switch "/Applications/Xcode_$XCODE_VERSION.app/Contents/Developer"
+          xcodebuild -version
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          command -v ninja || brew install ninja
+          tools/build_openvdb.sh "$WORK/openvdb" "$OPENVDB" "$(echo "$BASE"/onetbb-*)" \
+            "$(echo "$BASE"/image-deps-*)" "$JOBS"
+      - name: Save cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.OPENVDB }}
+          key: ${{ needs.keys.outputs.openvdb }}
+
   build:
     name: Build, test and package
-    needs: [keys, base, usd, usd-wheel, mdl, oidn]
+    needs: [keys, base, usd, usd-wheel, mdl, oidn, openvdb]
     runs-on: macos-26
     timeout-minutes: 350
     permissions:
@@ -380,6 +425,12 @@ jobs:
         with:
           path: ${{ env.OIDN }}
           key: ${{ needs.keys.outputs.oidn }}
+          fail-on-cache-miss: true
+      - name: Restore OpenVDB
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.OPENVDB }}
+          key: ${{ needs.keys.outputs.openvdb }}
           fail-on-cache-miss: true
 
       - name: Xcode
@@ -424,6 +475,7 @@ jobs:
             echo "PRISM_SPIRV_CROSS_ROOT=$(echo "$BASE"/spirv-cross-*)"
             echo "PRISM_MDL_SDK_ROOT=$(echo "$MDL"/mdl-sdk-*)"
             echo "PRISM_OIDN_ROOT=$(echo "$OIDN"/oidn-*)"
+            echo "PRISM_OPENVDB_ROOT=$(echo "$OPENVDB"/openvdb-*)"
             echo "PRISM_NANOBIND_ROOT=$NANOBIND"
             echo "PRISM_PYTHON_PREFIX=$(echo "$USD"/python-*)"
           } >> "$GITHUB_ENV"
@@ -466,7 +518,7 @@ jobs:
         run: |
           cp cmake/PrismLocalDependencies.cmake.example cmake/PrismLocalDependencies.cmake
           cmake --preset prism-hydra-mac -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON \
-            -DPRISM_METAL_SHADER_CONVERTER=OFF \
+            -DPRISM_METAL_SHADER_CONVERTER=OFF -DPRISM_ENABLE_OPENVDB=ON \
             "-DPRISM_SPIRV_CROSS_ROOT=$PRISM_SPIRV_CROSS_ROOT" "-DPython3_EXECUTABLE=$USD/venv/bin/python" \
             "-DPython3_ROOT_DIR=$PRISM_PYTHON_PREFIX"
 
@@ -496,7 +548,7 @@ jobs:
           PRISM_USD_MITSUBA_ROOT=$(echo "$PLUGINS-wheel"/usd-mitsuba-*) \
             cmake -S . -B build-wheel -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DPRISM_BUILD_HYDRA=OFF -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON \
-            -DPRISM_METAL_SHADER_CONVERTER=OFF \
+            -DPRISM_METAL_SHADER_CONVERTER=OFF -DPRISM_ENABLE_OPENVDB=ON \
             "-DPRISM_SPIRV_CROSS_ROOT=$PRISM_SPIRV_CROSS_ROOT" "-DPython3_EXECUTABLE=$USD/venv/bin/python" \
             "-DPython3_ROOT_DIR=$PRISM_PYTHON_PREFIX"
           cmake --build build-wheel --target prismrt_wheel --parallel "$JOBS"

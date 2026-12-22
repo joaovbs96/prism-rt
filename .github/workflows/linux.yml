@@ -103,8 +103,8 @@ jobs:
           path: ${{ env.OUT }}/logs
           retention-days: 7
 
-  # DXC (built from source: the SDK's binaries need a newer glibc), nanobind
-  # and the scene plugins.
+  # DXC (built from source: the SDK's binaries need a newer glibc), nanobind,
+  # OpenVDB and the scene plugins.
   deps-plugins:
     name: Dependencies to the scene plugins
     needs: [deps-mdl]

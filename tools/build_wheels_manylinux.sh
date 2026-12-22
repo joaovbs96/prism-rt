@@ -130,6 +130,7 @@ stages = {
             "mdl_sdk.boost.sha512"] + image_versions,
     "dxc": ["vulkan_sdk.version", "dxc.repository", "dxc.commit"],
     "python": ["nanobind.version", "python.packages.numpy"],
+    "openvdb": ["openvdb.version", "openvdb.tag", "openvdb.repository", "openvdb.sha512"],
     "cpython": ["python.version", "python.linux_package.cpython.version", "python.linux_package.cpython.archive",
                 "python.linux_package.cpython.sha256", "python.linux_package.wheels[].name",
                 "python.linux_package.wheels[].version", "python.linux_package.wheels[].file",
@@ -171,7 +172,7 @@ for stage, fields in stages.items():
 EOF
 for script in build_image_deps_linux.sh build_tbb_embree_oidn_linux.sh build_osd_materialx_linux.sh \
               build_usd_linux.sh fetch_clang_linux.sh build_mdl_sdk.sh build_dxc_linux.sh build_scene_plugins.py \
-              build_python_linux.sh; do
+              build_python_linux.sh build_openvdb.sh; do
     cmp -s "$repo/tools/$script" "$context/tools/$script" || cp "$repo/tools/$script" "$context/tools/"
 done
 commit=$(git -C "$repo" rev-parse HEAD)
@@ -237,16 +238,16 @@ build_paths="$repo:$out"
 [ -z "${HOME:-}" ] || build_paths="$build_paths:$HOME"
 
 # A failed build leaves no wheelhouse or package, not even an earlier run's.
-stages="image cpu osd-materialx usd mdl dxc python plugins prism wheels test"
+stages="image cpu osd-materialx usd mdl dxc python openvdb plugins prism wheels test"
 package_dir="$out/package" package_target=package-archive archive_name="prismrt-$package_version-linux-x86_64-cli"
 if [ $usdview = 1 ]; then
-    stages="image cpu osd-materialx usd mdl dxc python plugins cpython usd-gl plugins-gl prism-usdview package-usdview"
-    stages="$stages package-usdview-test"
+    stages="image cpu osd-materialx usd mdl dxc python openvdb plugins cpython usd-gl plugins-gl prism-usdview"
+    stages="$stages package-usdview package-usdview-test"
     package_dir="$out/package-usdview" package_target=package-usdview-archive
     archive_name="prismrt-$package_version-linux-x86_64"
     rm -rf "$package_dir"
 elif [ $package = 1 ]; then
-    stages="image cpu osd-materialx usd mdl dxc python plugins prism package package-test"
+    stages="image cpu osd-materialx usd mdl dxc python openvdb plugins prism package package-test"
     rm -rf "$package_dir"
 else
     rm -rf "$out/wheelhouse"

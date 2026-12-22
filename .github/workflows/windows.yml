@@ -303,9 +303,59 @@ jobs:
           path: ${{ runner.temp }}\deps\oidn
           key: ${{ steps.deps.outputs.oidn_key }}
 
+  # OpenVDB with the NanoVDB headers (volumes): shared, against deps.json's
+  # oneTBB and the image libraries' zlib and Zstd.
+  openvdb:
+    name: OpenVDB
+    needs: [images]
+    runs-on: windows-2022
+    timeout-minutes: 120
+    outputs:
+      key: ${{ steps.deps.outputs.openvdb_key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Work paths
+        run: ./tools/ci/set_windows_paths.ps1
+      # Logs Microsoft Defender's state; excludes the build folders only when
+      # real-time protection is on.
+      - name: Microsoft Defender
+        run: ./tools/ci/defender_exclusions.ps1
+      - name: Versions and cache keys from tools/deps.json
+        id: deps
+        run: ./tools/ci/export_deps.ps1
+      - name: Look up cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\deps\openvdb
+          key: ${{ steps.deps.outputs.openvdb_key }}
+          lookup-only: true
+      - name: Fetch oneTBB
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./tools/ci/fetch_prebuilt.ps1 -Prefix $env:DEPS -Components tbb
+      - name: Restore the image libraries
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\deps\image
+          key: ${{ needs.images.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Build OpenVDB
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          ./tools/build_openvdb_windows.ps1 -WorkDir "$env:WORK\openvdb" -Root "$env:DEPS\openvdb" `
+            -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" -Jobs 4 `
+            -ImageDepsPrefix "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO"
+      - name: Save cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\deps\openvdb
+          key: ${{ steps.deps.outputs.openvdb_key }}
+
   build:
     name: Build, test and package
-    needs: [images, usd, usd-wheel, mdl, oidn]
+    needs: [images, usd, usd-wheel, mdl, oidn, openvdb]
     runs-on: windows-2022
     timeout-minutes: 350
     permissions:
@@ -367,6 +417,13 @@ jobs:
         with:
           path: ${{ runner.temp }}\deps\oidn
           key: ${{ needs.oidn.outputs.key }}
+          fail-on-cache-miss: true
+
+      - name: Restore OpenVDB
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\deps\openvdb
+          key: ${{ needs.openvdb.outputs.key }}
           fail-on-cache-miss: true
 
       - name: Restore the image libraries
@@ -437,6 +494,7 @@ jobs:
             "PRISM_MDL_SDK_ROOT=$deps/mdl"
             "PRISM_OIDN_ROOT=$deps/oidn"
             "PRISM_VK_OIDN_ROOT=$deps/vk_oidn"
+            "PRISM_OPENVDB_ROOT=$deps/openvdb/openvdb-$env:PRISM_DEP_OPENVDB"
             "PRISM_NANOBIND_ROOT=$deps/nanobind"
             "PRISM_IMAGE_DEPS_PREFIX=$($images.Replace('\', '/'))"
             "PRISM_IMAGE_DEPS_BIN=$images\bin"
@@ -462,7 +520,7 @@ jobs:
         run: |
           Copy-Item cmake\PrismLocalDependencies.cmake.example cmake\PrismLocalDependencies.cmake
           cmake --preset prism-hydra -DPRISM_ENABLE_VULKAN=ON -DPRISM_EMBED_BUILD_PATHS=OFF `
-            -DPRISM_PYTHON_WHEEL_SPLIT=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" `
+            -DPRISM_PYTHON_WHEEL_SPLIT=ON -DPRISM_ENABLE_OPENVDB=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" `
             "-DPython3_ROOT_DIR=$($env:pythonLocation.Replace('\', '/'))"
           if ($LASTEXITCODE) { throw "configure failed" }
 
@@ -496,7 +554,7 @@ jobs:
           $env:PRISM_USD_MITSUBA_ROOT = (Get-ChildItem "$env:DEPS\wheel-plugins" -Directory -Filter "usd-mitsuba-*").FullName.Replace('\', '/')
           cmake -S . -B build-wheel -G "Visual Studio 17 2022" -A x64 -DPRISM_BUILD_HYDRA=OFF `
             -DPRISM_ENABLE_VULKAN=ON -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON `
-            "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" "-DPython3_ROOT_DIR=$($env:pythonLocation.Replace('\', '/'))"
+            -DPRISM_ENABLE_OPENVDB=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" "-DPython3_ROOT_DIR=$($env:pythonLocation.Replace('\', '/'))"
           if ($LASTEXITCODE) { throw "configure (wheels) failed" }
           cmake --build build-wheel --config RelWithDebInfo --target prismrt_wheel --parallel
           if ($LASTEXITCODE) { throw "wheel build failed" }

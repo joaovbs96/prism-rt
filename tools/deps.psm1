@@ -9,6 +9,7 @@
   Get-PrismCacheKey -Stack usd         # usd-26.08-osd-3.6.1-...-ocio-2.6.0-...-<script hash>
   Get-PrismCacheKey -Stack mdl         # mdl-2026.0.2-nocuda-clang-...-<script hash>
   Get-PrismCacheKey -Stack oidn        # oidn-2.5.1-ispc-1.30.0-tbb-2022.2.0-...-<script hash>
+  Get-PrismCacheKey -Stack openvdb     # openvdb-14.0.0-tbb-2022.2.0-...-<script hash>
   Get-PrismImageDepVersion opencolorio # 2.6.0
 #>
 $script:DepsJson = Join-Path $PSScriptRoot "deps.json"
@@ -80,7 +81,7 @@ function Get-PrismFilesHash {
 #>
 function Get-PrismCacheKey {
     param(
-        [Parameter(Mandatory)] [ValidateSet("images", "usd", "usd-wheel", "mdl", "oidn")] [string] $Stack,
+        [Parameter(Mandatory)] [ValidateSet("images", "usd", "usd-wheel", "mdl", "oidn", "openvdb")] [string] $Stack,
         [string] $Platform = $(if ($env:ImageOS) { $env:ImageOS } else { "local" })
     )
     $d = Get-PrismDeps
@@ -111,6 +112,12 @@ function Get-PrismCacheKey {
         "oidn" {
             $files = @("tools/ci/build_oidn.ps1")
             $parts = @("oidn-$($d.oidn.version)", "ispc-$($d.oidn.ispc)", "tbb-$($d.onetbb.version)")
+        }
+        "openvdb" {
+            # OpenVDB links the image libraries' zlib and Zstd.
+            $files = @("tools/build_openvdb_windows.ps1")
+            $parts = @("openvdb-$($d.openvdb.version)", "tbb-$($d.onetbb.version)",
+                "zlib-$(Get-PrismImageDepVersion zlib)", "zstd-$(Get-PrismImageDepVersion zstd)")
         }
         "mdl" {
             # The image plugin links the image libraries' OpenImageIO.

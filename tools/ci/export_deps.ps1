@@ -11,6 +11,7 @@
     USD_WHEEL_KEY / usd_wheel_key  the wheels' OpenUSD (no GPU, no Python) cache key
     MDL_SDK_KEY   / mdl_key   MDL SDK cache key
     OIDN_KEY      / oidn_key  Open Image Denoise cache key
+    OPENVDB_KEY   / openvdb_key  OpenVDB cache key
     PRISM_DEP_<NAME>          one per version (ONETBB, EMBREE, PYTHON, NANOBIND, ...)
     python                    for actions/setup-python
   Outside Actions (no GITHUB_ENV) it prints them, as a dry run.
@@ -24,6 +25,7 @@ $values = [ordered]@{
     USD_WHEEL_KEY             = Get-PrismCacheKey -Stack usd-wheel
     MDL_SDK_KEY               = Get-PrismCacheKey -Stack mdl
     OIDN_KEY                  = Get-PrismCacheKey -Stack oidn
+    OPENVDB_KEY               = Get-PrismCacheKey -Stack openvdb
     PRISM_DEP_OPENIMAGEIO     = Get-PrismImageDepVersion openimageio
     PRISM_DEP_OPENCOLORIO     = Get-PrismImageDepVersion opencolorio
     PRISM_DEP_OPENUSD         = $d.openusd.version
@@ -32,6 +34,7 @@ $values = [ordered]@{
     PRISM_DEP_ONETBB          = $d.onetbb.version
     PRISM_DEP_EMBREE          = $d.embree.version
     PRISM_DEP_OIDN            = $d.oidn.version
+    PRISM_DEP_OPENVDB         = $d.openvdb.version
     PRISM_DEP_MDL_SDK         = $d.mdl_sdk.version
     PRISM_DEP_PYTHON          = $d.python.version
     PRISM_DEP_VULKAN_SDK      = $d.vulkan_sdk.version
@@ -43,6 +46,7 @@ $outputs = [ordered]@{
     usd_wheel_key = $values.USD_WHEEL_KEY
     mdl_key = $values.MDL_SDK_KEY
     oidn_key = $values.OIDN_KEY
+    openvdb_key = $values.OPENVDB_KEY
     python  = $d.python.version
 }
 if ($env:GITHUB_ENV) {
