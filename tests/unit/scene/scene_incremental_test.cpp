@@ -645,6 +645,45 @@ void moveContract(prism::Renderer const& renderer)
                                                    std::to_string(moved.materials) + ")");
 }
 
+// A triangle list's only instance is placed in world space at the identity and
+// through an Embree instance elsewhere: a move to the identity renders as a
+// scene built there.
+void moveToIdentity(prism::Renderer const& renderer)
+{
+    // A fan of slanted triangles: its normals do not survive a second
+    // normalization unchanged.
+    static const std::vector<float> points{0, 0, 1, 2, 0.3f, 0, 1.1f, 1.7f, 0.2f, -0.9f, 1.5f, -0.1f,
+                                           -1.9f, -0.2f, 0.3f, -0.7f, -1.4f, 0.1f, 1.3f, -1.6f, -0.2f};
+    static const std::vector<int32_t> triangles{0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 1};
+    auto make = [&](prism::Matrix4d const& world) {
+        Built b{renderer.createScene()};
+        prism::MeshDesc mesh;
+        mesh.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+        mesh.faceVertexIndices = prism::BufferView::Of(triangles, 1, prism::DataType::Int32);
+        b.triangles = b.scene.addMesh(mesh);
+        b.red = b.scene.addMaterial(diffuse(Color3(0.8f, 0.1f, 0.1f)));
+        b.tri1 = b.scene.addInstance(instance(b.triangles, world, b.red, 1));
+        b.scene.addLight(light(10.0f));
+        b.scene.addEnvironment(environment(Color3(0.25f, 0.5f, 0.75f)));
+        prism::CameraDesc camera;
+        camera.cameraToWorld = prism::Constant(translate(0, 0, 8));
+        camera.focalLength = 20;
+        camera.nearClip = 0.1f;
+        camera.farClip = 100.0f;
+        b.camera = b.scene.addCamera(camera);
+        b.scene.commit();
+        return b;
+    };
+    Built b = make(translate(0.4, 0.2, 0));
+    for (prism::Matrix4d const& world : {translate(0.6, 0.1, 0), prism::Matrix4d(), translate(-0.3, 0.2, 0)}) {
+        b.scene.setTransform(b.tri1, prism::Constant(world));
+        const prism::CommitResult r = b.scene.commit();
+        check(sameRender(render(renderer, b), render(renderer, make(world))),
+              "a lone triangle list moved to x = " + std::to_string(world[3][0]) + " renders as a fresh scene (" +
+                  describe(r) + ")");
+    }
+}
+
 // One GPU session across commits: instance moves alone update its scene in
 // place, other edits and moves of emitters prepare it again; every render
 // equals a fresh scene's, bit for bit.
@@ -917,6 +956,7 @@ int main(int argc, char** argv)
         run("curve-moves", cpuCurveMoves);
         run("alternating-moves", alternatingMoves);
         run("move-contract", moveContract);
+        run("move-to-identity", moveToIdentity);
         run("vulkan-moves", vulkanMoves, true);
         run("metal-moves", metalMoves, true);
         run("consistent-revision", consistentRevision);

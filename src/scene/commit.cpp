@@ -562,9 +562,15 @@ std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vec
     for (uint64_t handle : movedInstances) {
         const size_t slot = size_t(handle & 0xffffffffu);
         const int id = slot < placementOfSlot.size() ? placementOfSlot[slot] : -1;
-        if (id < 0 || motion::Animated(instances.get(handle, "instance").transform)) return nullptr;
+        InstanceDesc const& desc = instances.get(handle, "instance");
+        if (id < 0 || motion::Animated(desc.transform)) return nullptr;
         Placed const& placed = committed->placed.at(id);
         if (placed.instance != handle || !placed.visible || !(placed.spheres || (placed.shape && placed.shape->instanced)))
+            return nullptr;
+        // A triangle list's only instance is placed in world space at the
+        // identity, as another shape: the whole plan finds out.
+        if (placed.shape && placed.shape->verbatim && Nearest(desc.transform) == Matrix4d() &&
+            !meshes.get(desc.prototype.value(), "mesh").desc.instanced)
             return nullptr;
         ids.push_back(id);
     }
