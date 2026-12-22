@@ -2,7 +2,7 @@
 (prism_python_wheel_install, tests/python/wheel_install_test.py).
 
     python -I wheel_render.py --source <repo> --out <dir> --cache <dir> [--package <dir>] [--usd] [--denoise]
-        [--scene-plugins]
+        [--scene-plugins] [--preload <library>]...
 
 On the CPU with a fixed seed, sample count and no adaptive sampling: a scene
 from NumPy arrays plus a textured glTF file (MaterialX through MDL, image
@@ -10,6 +10,8 @@ textures), with --denoise the same scene denoised (<name>.npy only), a
 textured OBJ file with its MTL materials (through MDL), and with --usd assets/scenes/CornellBox.usda through prismrt.usd, and with
 --scene-plugins as well a pbrt-v4 and a Mitsuba 3 scene through their USD
 plugins.
+--preload loads a library before prismrt, as other software in the process
+would (Linux).
 Writes <name>.exr and <name>.npy per render and prints one JSON line: the
 DLLs the process loaded (after `import prismrt`, after the renders), the
 default cache directory and the files written.
@@ -83,12 +85,25 @@ def main() -> int:
     parser.add_argument("--denoise", action="store_true", help="also a denoised render (OIDN's CPU device)")
     parser.add_argument("--scene-plugins", action="store_true",
                         help="with --usd, also a pbrt-v4 and a Mitsuba 3 scene through their USD plugins")
+    parser.add_argument("--preload", action="append", default=[],
+                        help="a library to load before prismrt (repeatable)")
     args = parser.parse_args()
     for directory in reversed(args.package):
         sys.path.insert(0, directory)
     os.makedirs(args.out, exist_ok=True)
 
     import numpy as np
+    if args.preload:
+        import ctypes
+        import importlib
+        # Python's own modules first: they may link libz, libexpat or libzstd.
+        for module in ("zlib", "pyexpat", "bz2", "lzma", "_zstd"):
+            try:
+                importlib.import_module(module)
+            except ImportError:
+                pass
+        for library in args.preload:
+            ctypes.CDLL(library)
     import prismrt as prism
     summary = {"prismrt": os.path.dirname(prism.__file__), "version": prism.__version__,
                "default_cache_directory": str(prism.default_cache_directory()),

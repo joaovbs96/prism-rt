@@ -32,6 +32,8 @@
 #    its run_release_test.cmake on the unpacked package (-DPACKAGE_DIR): a
 #    project that finds the package's CMake package alone, links Prism::prism
 #    and renders on the CPU, and the missing component's message.
+# 9. Moves the package to another folder, whose name has a space: the Cornell
+#    box again, the same pixels, and with --sdk-release step 8 again.
 #
 # The logs of each step stay in <work dir>/logs.
 set -euo pipefail
@@ -56,7 +58,7 @@ archive=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 mkdir -p "$2"
 work=$(cd "$2" && pwd)
 logs=$work/logs
-rm -rf "$work/package" "$work/renders" "$work/sdk" "$work/sdk-release" "$logs"
+rm -rf "$work/package" "$work/moved package" "$work/renders" "$work/sdk" "$work/sdk-release" "$logs"
 mkdir -p "$work/package" "$work/renders" "$work/cache" "$work/home" "$logs"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -203,15 +205,35 @@ fi
 # 8. The package's CMake package: a project that finds it alone and renders
 #    on the CPU. The program finds libprism through its run path, without the
 #    launchers' environment. Unix Makefiles: the image has no Ninja.
+check_sdk_release() {  # check_sdk_release <log> <what>
+    local log=$1
+    ( export PRISM_CACHE_DIR="$work/cache" XDG_CACHE_HOME="$work/cache" HOME="$work/home"
+      cmake -DPACKAGE_DIR="$package" -DCONFIG=RelWithDebInfo -DSOURCE="$sdk_release" -DWORK="$work/sdk-release" \
+          -DGENERATOR="Unix Makefiles" -P "$sdk_release/run_release_test.cmake" ) > "$log" 2>&1 ||
+        { tail -n 40 "$log" >&2; fail "the program built with find_package(Prism) on $2 failed"; }
+    grep -q "sdk release: ok" "$log" ||
+        { tail -n 40 "$log" >&2; fail "$(basename "$log") does not end with its ok line"; }
+    pass "find_package(Prism) on $2: $(grep '^centre' "$log")"
+}
 if [ -n "$sdk_release" ]; then
     sdk_release=$(cd "$sdk_release" && pwd)
     [ -f "$sdk_release/run_release_test.cmake" ] || fail "$sdk_release has no run_release_test.cmake"
-    ( export PRISM_CACHE_DIR="$work/cache" XDG_CACHE_HOME="$work/cache" HOME="$work/home"
-      cmake -DPACKAGE_DIR="$package" -DCONFIG=RelWithDebInfo -DSOURCE="$sdk_release" -DWORK="$work/sdk-release" \
-          -DGENERATOR="Unix Makefiles" -P "$sdk_release/run_release_test.cmake" ) > "$logs/sdk_release.log" 2>&1 ||
-        { tail -n 40 "$logs/sdk_release.log" >&2; fail "the program built with find_package(Prism) failed"; }
-    grep -q "sdk release: ok" "$logs/sdk_release.log" ||
-        { tail -n 40 "$logs/sdk_release.log" >&2; fail "sdk_release.log does not end with its ok line"; }
-    pass "find_package(Prism) on the package: $(grep '^centre' "$logs/sdk_release.log")"
+    check_sdk_release "$logs/sdk_release.log" "the package"
 fi
+
+# 9. The package moved: nothing in it names the folder it was in.
+moved="$work/moved package/tools/$top"
+rm -rf "$work/moved package"
+mkdir -p "$(dirname "$moved")"
+mv "$package" "$moved"
+package=$moved
+scene=$package/bin/assets/scenes/CornellBox.usda
+render_args[1]=$scene
+run_package "$logs/render_moved.log" "$package/bin/PrismRT" "${render_args[@]}" --device auto \
+        --output "$work/renders/moved.exr" ||
+    { tail -n 40 "$logs/render_moved.log" >&2; fail "the render of the moved package failed"; }
+"$compare" "$work/renders/a.exr" "$work/renders/moved.exr" --exact > "$logs/compare_moved.log" 2>&1 ||
+    { cat "$logs/compare_moved.log" >&2; fail "the moved package renders another image (prism_compare_images --exact)"; }
+pass "the moved package renders the same image"
+[ -z "$sdk_release" ] || check_sdk_release "$logs/sdk_release_moved.log" "the moved package"
 echo "package test passed: $(basename "$archive")"
