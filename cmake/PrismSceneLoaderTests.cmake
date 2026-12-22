@@ -44,6 +44,16 @@ if(CMAKE_VERSION VERSION_LESS 3.22)
 endif()
 message(STATUS "PrismRT: glTF and OBJ plugin tests with ${_plugins}")
 
+# Adds the plugins to the environment the tests already set (also PrismPython.cmake's); bin has
+# the library they share on Windows.
+function(prism_add_scene_plugins_to_tests)
+    foreach(_test IN LISTS ARGN)
+        set_property(TEST ${_test} APPEND PROPERTY ENVIRONMENT_MODIFICATION
+            "PXR_PLUGINPATH_NAME=path_list_append:${PRISM_USD_FILEFORMATS_ROOT}/plugin/usd"
+            "PATH=path_list_prepend:${PRISM_USD_FILEFORMATS_ROOT}/bin")
+    endforeach()
+endfunction()
+
 set(_tests)
 foreach(_check IN ITEMS camera variant light_scale errors images malformed)
     prism_add_scene_loader_test(${_check} usd)
@@ -88,8 +98,4 @@ foreach(_case "gltf_texture_missing:strict_gltf_texture_missing.gltf:panel:Image
         ENVIRONMENT "${_prism_scene_loader_env};PRISM_SCENE_LOADER=usd" TIMEOUT 300)
     list(APPEND _tests prism_cli_plugin_strict_${_name})
 endforeach()
-# The plugins join the list the tests already set; bin has the library they share on Windows.
-foreach(_test IN LISTS _tests)
-    set_property(TEST ${_test} APPEND PROPERTY ENVIRONMENT_MODIFICATION
-        "PXR_PLUGINPATH_NAME=path_list_append:${_plugins}" "PATH=path_list_prepend:${PRISM_USD_FILEFORMATS_ROOT}/bin")
-endforeach()
+prism_add_scene_plugins_to_tests(${_tests})

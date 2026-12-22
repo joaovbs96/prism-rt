@@ -221,7 +221,7 @@ if(PRISM_BUILD_HYDRA)
         "PRISM_TEST_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
         "PRISM_TEST_VERSION=${PRISM_VERSION_STRING}"
         "PRISM_TEST_OUTPUT=${CMAKE_BINARY_DIR}/python_tests")
-    foreach(_prism_python_test IN ITEMS api defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout caustic caustic_settings exr_metadata cache_policy render_settings cli_equivalents curves vulkan)
+    foreach(_prism_python_test IN ITEMS api defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout caustic caustic_settings exr_metadata cache_policy render_settings cli_equivalents scene_files curves vulkan)
         set(_name prism_python_${_prism_python_test})
         if(_prism_python_test STREQUAL "vulkan")
             if(NOT PRISM_ENABLE_VULKAN)
@@ -239,9 +239,24 @@ if(PRISM_BUILD_HYDRA)
         set_tests_properties(${_name} PROPERTIES ENVIRONMENT "${_env}" LABELS python
             TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
     endforeach()
+    # Again with OpenUSD's glTF and OBJ plugins (cmake/PrismSceneLoaderTests.cmake).
+    set(_prism_python_plugin_tests "")
+    string(REPLACE "/python_tests" "/python_plugin_tests" _prism_python_plugin_env "${_prism_python_test_env}")
+    if(COMMAND prism_add_scene_plugins_to_tests)
+        foreach(_prism_python_test IN ITEMS backdrop cli_equivalents scene_files)
+            set(_name prism_python_plugin_${_prism_python_test})
+            add_test(NAME ${_name}
+                COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_${_prism_python_test}.py")
+            set_tests_properties(${_name} PROPERTIES
+                ENVIRONMENT "${_prism_python_plugin_env};PRISM_DISABLE_VULKAN=1" LABELS python TIMEOUT 600)
+            list(APPEND _prism_python_plugin_tests ${_name})
+        endforeach()
+    endif()
     # CLI-vs-Python parity: one test per case of test_parity_python.py (the
     # case names are read from its usd_case/gltf_case/obj_case entries), each
-    # rendered bit-identically by the command line and through the package.
+    # rendered bit-identically by the command line and through the package. The
+    # glTF and OBJ cases have a second one through the plugins.
     set(_prism_parity_python "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_parity_python.py")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_prism_parity_python}")
     file(STRINGS "${_prism_parity_python}" _prism_parity_lines REGEX "^    (usd|gltf|obj)_case\\(\"")
@@ -254,7 +269,19 @@ if(PRISM_BUILD_HYDRA)
             ENVIRONMENT "${_prism_python_test_env};PRISM_DISABLE_VULKAN=1;PRISM_PARITY_CASE=${_case}"
             LABELS python TIMEOUT 900
             SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+        if(COMMAND prism_add_scene_plugins_to_tests AND _line MATCHES "^    (gltf|obj)_case")
+            set(_name prism_python_plugin_parity_${_case})
+            add_test(NAME ${_name}
+                COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs "${_prism_parity_python}")
+            set_tests_properties(${_name} PROPERTIES
+                ENVIRONMENT "${_prism_python_plugin_env};PRISM_DISABLE_VULKAN=1;PRISM_PARITY_CASE=${_case}"
+                LABELS python TIMEOUT 900)
+            list(APPEND _prism_python_plugin_tests ${_name})
+        endif()
     endforeach()
+    if(_prism_python_plugin_tests)
+        prism_add_scene_plugins_to_tests(${_prism_python_plugin_tests})
+    endif()
     # The caches start on first use: importing the package, loading the Hydra
     # plugin, PrismRT --version/--help/--list-devices and constructing a
     # Renderer leave the platform's default cache folder (here a scratch one
