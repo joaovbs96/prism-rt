@@ -72,6 +72,52 @@ def test_add_volume_dense(renderer):
         scene.add_volume(values=np.zeros((4, 4), np.float32))
 
 
+def test_volume_material(renderer):
+    if not renderer.capabilities().volumes:
+        pytest.skip("this build reads no volume grids")
+    def absorbing(density):
+        return f"""<?xml version="1.0"?>
+<materialx version="1.39">
+  <geompropvalue name="Density" type="float">
+    <input name="geomprop" type="string" value="density" />
+  </geompropvalue>
+  <multiply name="Scaled" type="vector3">
+    <input name="in1" type="vector3" value="{density}, {density}, {density}" />
+    <input name="in2" type="float" nodename="Density" />
+  </multiply>
+  <absorption_vdf name="Vdf" type="VDF">
+    <input name="absorption" type="vector3" nodename="Scaled" />
+  </absorption_vdf>
+  <volume name="Shader" type="volumeshader">
+    <input name="vdf" type="VDF" nodename="Vdf" />
+  </volume>
+  <volumematerial name="Smoke" type="material">
+    <input name="volumeshader" type="volumeshader" nodename="Shader" />
+  </volumematerial>
+</materialx>"""
+
+    scene = renderer.create_scene()
+    scene.add_environment(color=(1, 1, 1))
+    values = np.ones((8, 8, 8), np.float32)
+    scene.add_material(mtlx_string=absorbing(1.0), name="smoke")
+    volume = scene.add_volume(values=values, index_to_object=prism.scale(0.25))
+    placed = scene.add_instance(volume, materials=["smoke"])
+    # Through the middle of the box: 8 voxels of density along the ray.
+    camera = prism.Camera.look_at((0.875, 0.875, 50), (0.875, 0.875, 0), vertical_fov=0.2, aspect=1.0)
+
+    def middle():
+        scene.commit()
+        session = renderer.create_session(scene, device="cpu", allow_fallback=False, width=8, height=8, camera=camera,
+                                          samples=1024, adaptive_threshold=0.0)
+        return session.render().aov("color").numpy()[..., :3].mean()
+
+    assert middle() == pytest.approx(np.exp(-2.0), abs=0.01)
+    scene.update_material("smoke", document=absorbing(0.25))
+    assert middle() == pytest.approx(np.exp(-0.5), abs=0.01)
+    scene.set_materials(placed, [])
+    assert middle() > np.exp(-0.5)  # the default volume scatters the white environment
+
+
 def test_add_volume_without_openvdb(renderer):
     # A build without PRISM_ENABLE_OPENVDB says so up front.
     if renderer.capabilities().volumes:
