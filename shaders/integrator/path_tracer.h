@@ -2567,6 +2567,9 @@ struct PathTracer {
                 PathRay shadow = spawnShadowRay(hit.surface, light.wi, light.distance - travel, true);
                 if (shadow.ray.tfar > shadow.ray.tnear) visibleLight = visible(shadow, shadowLinkBit(record));
             }
+#if PRISM_FEATURE_VOLUMES
+            visibleLight *= volumeLightTransmittance(ray, travel);
+#endif
             if (!(maxComponent(visibleLight) > 0.0f)) continue;
             const float phase = mediumPhasePdf(path.medium, dot(forward, light.wi));
             const float3 contribution = path.weight * light.radiance * visibleLight * exp(-sigmaT * travel) *
@@ -2676,6 +2679,9 @@ struct PathTracer {
         PathRay shadow = spawnShadowRay(hit.surface, wi, distance - hit.surface.t, true);
         float3 visibleLight = (float3)1.0f;
         if (shadow.ray.tfar > shadow.ray.tnear) visibleLight = visible(shadow, shadowBit);
+#if PRISM_FEATURE_VOLUMES
+        visibleLight *= volumeLightTransmittance(ray, hit.surface.t);
+#endif
         if (!(maxComponent(visibleLight) > 0.0f)) return;
         gatherDirect(contribution * visibleLight * contributionWeight(settings.contributions, path.depth + 1),
                      contribution * visibleLight);

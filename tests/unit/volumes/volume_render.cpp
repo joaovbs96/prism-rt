@@ -22,7 +22,9 @@
 //     (alpha), instances of one volume under different materials, edits, and
 //     the warnings and errors;
 //   - smoke between a light and cloudy glass: the light the boundary probes of
-//     medium guiding find is attenuated as any other.
+//     medium guiding find is attenuated as any other;
+//   - a volume inside an index-matched medium is the medium of both extinctions,
+//     lit by a sphere and by a distant light.
 //   prism_volume_render_test [--write <prefix>]
 #include <prism/io.h>
 #include <prism/renderer.h>
@@ -669,6 +671,40 @@ void SmokeBeforeGlass(prism::Renderer const& renderer)
     Check(std::abs(lit[1] / lit[0] - std::exp(-2.0)) < 0.1 * std::exp(-2.0), "smoke dims the glass behind it");
 }
 
+// An absorbing volume that fills a scattering medium of IOR 1 is the medium with both extinctions: the light
+// samples of the medium's events see the volume.
+void VolumeInMedium(prism::Renderer const& renderer)
+{
+    const double scattering = 0.2, absorption = 0.05, extinction = 1.0;
+    for (bool distant : {false, true}) {
+        double mean[2];
+        for (bool volume : {false, true}) {
+            const double depth = scattering + absorption + (volume ? 0.0 : extinction);
+            GlassCube cube(renderer, CloudyGlass("1", "0", std::exp(-depth), scattering), 20.0, 240);
+            prism::LightDesc light;
+            prism::Matrix4d down;  // -Z to -Y
+            down[1][1] = down[2][2] = 0.0;
+            down[1][2] = -1.0;
+            down[2][1] = 1.0;
+            down[3][1] = 4.0;
+            light.transform = prism::Constant(down);
+            light.shape = distant ? prism::LightDesc::Shape::Distant : prism::LightDesc::Shape::Sphere;
+            light.angle = 0.0f;
+            light.radius = 1.0f;
+            light.intensity = distant ? 10.0f : 20.0f;
+            cube.scene.addLight(light);
+            if (volume) cube.smoke({50, 50, 50}, {0.04, 0.04, 0.04}, {-0.98, -0.98, -0.98}, float(extinction));
+            cube.scene.commit();
+            const std::string name = std::string(volume ? "medium_volume" : "medium") + (distant ? "_distant" : "_sphere");
+            mean[volume] = RenderScene(renderer, cube.scene, cube.camera, 16, 256, true, name).mean(0);
+        }
+        std::printf("an index-matched medium with a volume, %s light: %.5f, one medium %.5f\n",
+                    distant ? "distant" : "sphere", mean[1], mean[0]);
+        Check(mean[0] > 0.01 && std::abs(mean[1] - mean[0]) < 0.05 * mean[0],
+              "a volume inside a medium attenuates its light samples");
+    }
+}
+
 // The furnace of a material of albedo 1, its density as it is and squared (a table).
 void MaterialFurnace(prism::Renderer const& renderer, std::string const& name, std::string const& scattering,
                      std::array<double, 3> const& tolerance)
@@ -808,6 +844,7 @@ int main(int argc, char** argv)
         MaterialSlabs(renderer);
         GlowOverNothing(renderer);
         SmokeBeforeGlass(renderer);
+        VolumeInMedium(renderer);
         // Tolerances of at least six standard deviations of a render's mean over seeds.
         MaterialFurnace(renderer, "furnace_grey", "5, 5, 5", {0.003, 0.003, 0.003});
         MaterialFurnace(renderer, "furnace_chromatic", "1, 1.5, 2", {0.006, 0.001, 0.0075});
