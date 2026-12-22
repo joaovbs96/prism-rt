@@ -176,7 +176,7 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 
 ### Memory held between renders
 
-With `prism:hydra:keepPassScratch` on, which is the default in interactive hosts, a renderer keeps the storage of its passes between camera moves and edits, so a new render starts sooner. `passScratchBytes` is what it holds, in bytes, and is 0 when the setting is off or nothing is held. It is read without taking the render's locks.
+With `prism:hydra:keepPassScratch` on, which is the default in interactive hosts, a renderer keeps the storage of its passes between camera moves and edits, so a new render starts sooner. `passScratchBytes` is what it holds, in bytes, and is 0 when the setting is off or nothing is held.
 
 The storage is per pixel of the render, one copy per renderer:
 
