@@ -1541,7 +1541,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
 
     // A scene with no lights, emissive geometry or environment would render
     // black: usdview's default dome. Here, where it is added unasked, emissive
-    // geometry stands in for the lights; the Hydra delegate applies the host's
+    // geometry (or a volume) stands in for the lights; the Hydra delegate applies the host's
     // dome whatever the scene emits (scene_bridge.cpp _ApplyDefaultDome).
     next->defaultDome.reset();
     const bool domeCandidate = options.defaultDome && environment->black && manager.lights.empty();

@@ -19,8 +19,8 @@
 //   - MaterialX volume materials: a chromatic density multiplier and a squared
 //     density against Beer-Lambert, the white furnace of albedo 1 under both,
 //     a glowing slab with and without absorption, over black and over nothing
-//     (alpha), instances of one volume under different materials, edits, and
-//     the warnings and errors;
+//     (alpha), alone in the scene (no default dome), instances of one volume
+//     under different materials, edits, and the warnings and errors;
 //   - smoke between a light and cloudy glass: the light the boundary probes of
 //     medium guiding find is attenuated as any other;
 //   - a volume inside an index-matched medium is the medium of both extinctions,
@@ -500,7 +500,7 @@ prism::MaterialDesc VolumeMaterial(std::string const& name, std::string const& n
 const std::string kSquaredDensity =
     Field("D", "density") + Node("multiply", "D2", "float", Input("in1", "float", "D") + Input("in2", "float", "D"));
 
-// AbsorbingSlab's slab, `density` everywhere, and its camera.
+// AbsorbingSlab's slab, `density` everywhere, and its camera; a negative background: no environment.
 struct Slab {
     prism::Scene scene;
     prism::InstanceId instance;
@@ -516,7 +516,7 @@ struct Slab {
         instance = scene.addInstance(desc);
         prism::EnvironmentDesc environment = WhiteEnvironment();
         environment.color = Color3(background);
-        scene.addEnvironment(environment);
+        if (background >= 0.0f) scene.addEnvironment(environment);
         prism::CameraDesc c;
         c.projection = prism::CameraDesc::Projection::Orthographic;
         c.horizontalAperture = c.verticalAperture = 8;
@@ -566,15 +566,16 @@ void MaterialSlabs(prism::Renderer const& renderer)
                       4.0 * (1 - std::exp(-0.4)) + std::exp(-0.4)});
 }
 
-// A glow with nothing behind it (the dome hidden from the camera): the colour over black, all of it emission,
-// with the alpha of the light the volume stops.
+// A glow with nothing behind it (the dome hidden from the camera, or none: the glow is the scene's light): the
+// colour over black, all of it emission, with the alpha of the light the volume stops.
 void GlowOverNothing(prism::Renderer const& renderer)
 {
     struct Case { char const* name; char const* absorption; double alpha; };
     for (Case const& c : {Case{"glow", "0, 0, 0", 0.0}, Case{"absorbing glow", "1, 1, 1", 1.0 - std::exp(-0.8)}}) {
         const std::string name = c.name;
-        Slab slab(renderer, 1.0f,
-                  VolumeMaterial("Glow", Field("D", "density"), "D", c.absorption, "0, 0, 0", "0", "1, 0.5, 2"), 0.0f);
+        const prism::MaterialDesc material =
+            VolumeMaterial("Glow", Field("D", "density"), "D", c.absorption, "0, 0, 0", "0", "1, 0.5, 2");
+        Slab slab(renderer, 1.0f, material, 0.0f), alone(renderer, 1.0f, material, -1.0f);
         const Render black = RenderScene(renderer, slab.scene, slab.camera, 8, 1024, true, name + "_black", true);
         const Render nothing = RenderScene(renderer, slab.scene, slab.camera, 8, 1024, true, name + "_nothing", true,
                                            [](prism::RenderSettings& s) { s.domeCameraVisibility = false; }, true);
@@ -583,6 +584,9 @@ void GlowOverNothing(prism::Renderer const& renderer)
         Check(black.mean(0) > 0.5 && nothing.rgb == black.rgb, name + " over nothing is the one over black");
         Check(nothing.emission == nothing.rgb, name + " over nothing is in the emission AOV");
         Check(std::abs(nothing.coverage() - c.alpha) < 0.012 && black.coverage() == 1.0, name + ": the alpha");
+        const Render lit = RenderScene(renderer, alone.scene, alone.camera, 8, 1024, true, name + "_alone", true);
+        Check(prism::detail::SceneAccess::committed(alone.scene).noEnvironment && lit.rgb == black.rgb,
+              name + " alone gets no default dome");
     }
 }
 
