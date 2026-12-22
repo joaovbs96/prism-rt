@@ -148,6 +148,8 @@ bool VerbatimTriangles(MeshDesc const& desc);
 std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> TriangleMesh(MeshDesc const& desc);
 size_t DisplaceTriangleSlots(Mesh& mesh, std::vector<int>& slots, std::vector<Material*> const& materials,
                              mesh::SubdivisionSettings const& subdivision, size_t* displacedSlots);
+mesh::Displacers SlotDisplacers(MeshDesc const& desc, size_t faces,
+                                std::vector<std::shared_ptr<Material>> const& slotMaterials);
 bool Deforms(MeshDesc const& desc);
 bool PointsAt(MeshDesc const& desc, double time, double timeCodesPerSecond, std::vector<float>& out);
 
@@ -200,7 +202,7 @@ struct ShapeStorage {
     struct Conversion {
         MeshDesc desc;
         std::vector<int> counts;
-        std::shared_ptr<Material> displacer;
+        std::vector<std::shared_ptr<Material>> slotMaterials;  // of a mesh they displace (SlotDisplacers)
         int level = 0;
         bool flatten = false;
         Matrix4d world;
@@ -227,8 +229,7 @@ struct ShapeStorage {
 // materials (ShapeStorage keeps them alive); worlds compare bit for bit.
 struct ShapeKey {
     uint64_t mesh = 0, version = 0;
-    Material const* displacer = nullptr;
-    std::vector<Material const*> slotMaterials;
+    std::vector<Material const*> slotMaterials;  // of a mesh they displace
     int level = 0;
     bool instanced = false;
     bool baked = false;  // world-space conversion: `world` is part of the key
@@ -422,7 +423,7 @@ struct Scene::Impl {
     uint64_t versions = 0;
     // Shared by revisions: the grey of geometry without a material, the
     // prototype pool, sphere prototypes, the default dome and the faces
-    // meshes refine to (by mesh, version and displacement).
+    // meshes refine to (by mesh, version and the slots that displace it).
     std::shared_ptr<Material> grey;
     // Run by the next commit before its materials (SceneAccess::setCommitBarrier).
     std::function<void()> commitBarrier;
@@ -430,7 +431,7 @@ struct Scene::Impl {
     std::map<std::pair<uint64_t, uint64_t>, std::weak_ptr<SphereStorage>> spherePool;
     std::map<std::pair<uint64_t, uint64_t>, std::weak_ptr<SphereStorage>> curvePool;
     std::shared_ptr<DefaultDomeStorage> defaultDome;
-    std::map<std::tuple<uint64_t, uint64_t, bool>, std::vector<size_t>> refinementFaces;
+    std::map<std::tuple<uint64_t, uint64_t, std::vector<bool>>, std::vector<size_t>> refinementFaces;
     // Domes' importance tables, shared by revisions (and by a dome's moves).
     revision::EnvironmentCache environmentCache;
     std::shared_ptr<ColorTexture> whiteEnvironment = std::make_shared<ColorTexture>(Color3(1));
