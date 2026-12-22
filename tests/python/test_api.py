@@ -275,6 +275,8 @@ def test_vectors_matrices_and_enums(renderer):
     for value, kind in ((prism.NeeSettings().mnee, prism.MneeMode), (prism.NeeSettings().caustic_pass, prism.CausticPassMode),
                         (prism.RenderSettings().gpu_texture_filter, prism.GpuTextureFilter)):
         assert isinstance(value, kind)
+    with pytest.raises(ValueError, match="bvh_quality: .*one of its names .*Auto, Low, Medium, High"):
+        scene_options.bvh_quality = 9
     with pytest.raises(ValueError, match="bvh_quality: unknown value"):
         scene_options.bvh_quality = "best"
     options = prism.SessionOptions(aovs=["color", "primvars:st", "P"])
