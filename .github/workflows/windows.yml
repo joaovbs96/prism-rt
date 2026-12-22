@@ -30,6 +30,17 @@ on:
         description: Run the full test suite (the release checks only the wheels and packages it ships)
         type: boolean
         default: true
+    # PrismRT Viewer's sources are not public: the names of the two repositories
+    # and their read-only deploy keys. Without them the package has no viewer.
+    secrets:
+      VIEWER_REPOSITORY:
+        required: false
+      VIEWER_HOST_REPOSITORY:
+        required: false
+      VIEWER_KEY:
+        required: false
+      VIEWER_HOST_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       test-jobs:
@@ -312,6 +323,8 @@ jobs:
       contents: read
       id-token: write # the build provenance of the packages and wheels
       attestations: write
+    env:
+      WITH_VIEWER: ${{ secrets.VIEWER_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -337,6 +350,18 @@ jobs:
         run: |
           python tools/check_deps.py
           if ($LASTEXITCODE) { throw "the repository disagrees with tools/deps.json" }
+
+      # Early, so that a wrong key or commit fails the job at once.
+      - name: Get PrismRT Viewer's sources
+        if: env.WITH_VIEWER == 'true'
+        env:
+          VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
+          VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+          VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
+        run: |
+          python tools/ci/fetch_viewer.py viewer-src
+          if ($LASTEXITCODE) { throw "PrismRT Viewer's sources are missing" }
 
       - name: Restore the OpenUSD stack
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -455,6 +480,16 @@ jobs:
           "PRISM_USD_PBRT_ROOT=$($pbrt.FullName.Replace('\', '/'))" >> $env:GITHUB_ENV
           "PRISM_USD_MITSUBA_ROOT=$($mitsuba.FullName.Replace('\', '/'))" >> $env:GITHUB_ENV
 
+      # The glTF and OBJ file format plugins at the commit tools/deps.json pins,
+      # against this OpenUSD; the package carries them.
+      - name: Build the glTF and OBJ plugins
+        run: |
+          python tools/build_usd_fileformats.py --root $env:DEPS --work-dir "$env:OUT\file-formats-work" --jobs 4
+          if ($LASTEXITCODE) { throw "glTF and OBJ plugin build failed" }
+          $plugins = Get-ChildItem $env:DEPS -Directory -Filter "usd-fileformats-*" | Select-Object -First 1
+          if (-not $plugins) { throw "glTF and OBJ plugin prefix missing" }
+          "PRISM_USD_FILEFORMATS_ROOT=$($plugins.FullName.Replace('\', '/'))" >> $env:GITHUB_ENV
+
       # PRISM_EMBED_BUILD_PATHS=OFF: the configuration of the release packages
       # and wheels (no build path in the binaries); the tests find DXC through
       # PRISM_DXC.
@@ -518,6 +553,20 @@ jobs:
             --compare build\hydra\plugin\prism_compare_images.exe --work-dir "$env:OUT\wheel-test"
           if ($LASTEXITCODE) { throw "wheel install test failed" }
 
+      # PrismRT Viewer and its Hydra host, against this build and its OpenUSD.
+      - name: Build PrismRT Viewer
+        if: env.WITH_VIEWER == 'true'
+        run: |
+          Import-Module ./tools/deps.psm1
+          rustup toolchain install (Get-PrismDeps).viewer.rust --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw "Rust install failed" }
+          python tools/build_viewer.py --viewer-source viewer-src/viewer --host-source viewer-src/host `
+            --prism-build build --root $env:DEPS --work-dir "$env:OUT\viewer-work" --jobs 4
+          if ($LASTEXITCODE) { throw "viewer build failed" }
+          $viewer = Get-ChildItem $env:DEPS -Directory -Filter "prism-viewer-*" | Select-Object -First 1
+          if (-not $viewer) { throw "viewer prefix missing" }
+          "PRISM_VIEWER_ROOT=$($viewer.FullName.Replace('\', '/'))" >> $env:GITHUB_ENV
+
       # The version in the package's name comes from the ref: the version for
       # main and the release tag, <version>-dev-g<commit> elsewhere
       # (tools/ci/package_version.py).
@@ -527,8 +576,9 @@ jobs:
         run: |
           $version = python -I tools/ci/package_version.py --ref $env:REF
           if ($LASTEXITCODE -or -not $version) { throw "no package version" }
+          if (-not $env:PRISM_VIEWER_ROOT) { "::warning::This run cannot read PrismRT Viewer's sources: the package has no viewer" }
           # The package script reads the dependency roots from build\prism-runtime.json.
-          ./tools/package_windows.ps1 -OutputDir "$env:OUT\package" -PackageVersion $version
+          ./tools/package_windows.ps1 -OutputDir "$env:OUT\package" -PackageVersion $version -SkipViewer:(-not $env:PRISM_VIEWER_ROOT)
           if ($LASTEXITCODE) { throw "packaging failed" }
           $zip = Join-Path "$env:OUT\package" "prismrt-$version-windows-x86_64.zip"
           if (-not (Test-Path -LiteralPath $zip)) { throw "no $zip" }
@@ -553,6 +603,10 @@ jobs:
           cd /d "$dir"
           call "$pkg\list_devices.bat" || exit /b 1
           call "$pkg\prism_render.bat" --scene "$pkg\bin\assets\scenes\CornellBox.usda" --camera /World/Camera --spp 4 --adaptive-threshold 0 --width 128 --height 128 --output smoke.png || exit /b 1
+          if not exist "$pkg\prism_viewer.bat" exit /b 0
+          "$pkg\bin\prismrt-viewer.exe" --version | findstr /c:"(preview)" || exit /b 1
+          call "$pkg\env_setup.bat" || exit /b 1
+          "$pkg\bin\hydra_viewport_host.exe" --list-renderers | findstr PrismRT || exit /b 1
           "@ | Set-Content $smoke -Encoding ascii
           cmd /c $smoke
           if ($LASTEXITCODE) { throw "package smoke test failed" }

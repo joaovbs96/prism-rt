@@ -4,6 +4,8 @@
 - The image libraries (image_deps.packages) each name a version, a source
   and its SHA-512, once; the MDL SDK's Boost archive (mdl_sdk.boost) names
   its release and SHA-512.
+- The viewer and the glTF and OBJ plugins name whole commits, and each library
+  that the plugins add (usd_fileformats.cpm) its SHA-512.
 - The Linux package's CPython and wheels (python.linux_package) name a
   SHA-256 each, and the wheels the versions of python.packages.
 - The current docs mention no other version of a dependency than deps.json's.
@@ -85,6 +87,17 @@ def check_image_deps(deps, errors):
     for key in ("sha512", "sha512_zip"):
         if not re.fullmatch(r"[0-9a-f]{128}", boost.get(key, "")):
             errors.append(f"tools/deps.json: mdl_sdk.boost: {key} is not 128 hex digits")
+
+
+def check_viewer_and_plugins(deps, errors):
+    viewer, plugins = deps["viewer"], deps["usd_fileformats"]
+    for name, commit in (("viewer.commit", viewer["commit"]), ("viewer.host_commit", viewer["host_commit"]),
+                         ("usd_fileformats.commit", plugins["commit"])):
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            errors.append(f"tools/deps.json: {name} is not 40 hex digits")
+    for package in ({"name": "cpm_cmake", **plugins["cpm"]["cpm_cmake"]}, *plugins["cpm"]["packages"]):
+        if not re.fullmatch(r"[0-9a-f]{128}", package["sha512"]):
+            errors.append(f"tools/deps.json: usd_fileformats.cpm {package['name']}: sha512 is not 128 hex digits")
 
 
 def check_linux_package(deps, errors):
@@ -178,6 +191,7 @@ def main():
     deps = json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))
     errors = []
     check_image_deps(deps, errors)
+    check_viewer_and_plugins(deps, errors)
     check_docs(expected_versions(deps), errors)
     check_minimums(deps, errors)
     check_linux_package(deps, errors)

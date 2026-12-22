@@ -134,6 +134,31 @@
     "repository": "microsoft/DirectXShaderCompiler",
     "commit": "8f5595872e158796195d1b5526761b5a4216bf40"
   },
+  "usd_fileformats": {
+    "_comment": "OpenUSD file format plugins that open glTF (.gltf, .glb) and OBJ (.obj) files, from a fork of adobe/USD-Fileformat-plugins, shipped in the Windows package. tools/build_usd_fileformats.py builds them from the repository at commit; version is its version.json's. cpm: what their CMake adds, each the GitHub archive of commit or the release file of tag, checked against sha512. Nothing in PrismRT links them.",
+    "repository": "joaovbs96/USD-Fileformat-plugins", "version": "2026.12",
+    "commit": "a5705b1202d401f161e073bde1e9dc9734bc5386", "licences": ["LICENSE-2.0.txt"],
+    "cpm": {
+      "cpm_cmake": { "version": "0.40.2", "repository": "cpm-cmake/CPM.cmake", "tag": "v0.40.2", "file": "CPM.cmake",
+        "sha512": "5cb650049473690466c9678ac5f1c42185429c0c12f95e2bab0577c34640fa80c1331b0f46af18ecae258a9eb3c6ed980df4f1cca07650f5ca2a084a88415ffc" },
+      "packages": [
+        { "name": "fmt", "version": "10.1.1", "repository": "fmtlib/fmt", "commit": "f5e54359df4c26b6230fc61d38aa294581393084", "licences": ["LICENSE.rst"],
+          "sha512": "0810d7d96d96aea0d02648eb5d201f8bed22d0b0ddc0ed22e7d4f4dd11ea05bf90fc23e067c274f16e1ff566d0326942ccd55696cdab1a4a9ba01e6553280999" },
+        { "name": "FastFloat", "version": "1.1.2", "repository": "lemire/fast_float", "commit": "8159e8bcf63c1b92f5a51fb550f966e56624b209", "licences": ["LICENSE-APACHE", "LICENSE-MIT"],
+          "sha512": "a925a47bf124ee6ca4a5f7f36fe765e1a56f6195bb6368b582b52c7fb46ec92149b0b882e37c8d1b48ef6863df16b069579d06cb27612c0b44112308478a7a66" },
+        { "name": "nlohmann_json", "version": "3.11.3", "repository": "nlohmann/json", "tag": "v3.11.3", "file": "include.zip", "licences": ["LICENSE.MIT"],
+          "sha512": "8d923e2586acf736fc1886bf1839ca0126444ec60ce93a4bd18c21eef4475dff6f608203e42bf4968878dc50727a8c20c517dd8c1ac5c6b0bb6a95f2dce5546e" },
+        { "name": "TinyGLTF", "version": "2.8.21", "repository": "syoyo/tinygltf", "commit": "d9c2bbe90c6af6fca5e2d3f8f8e0091e0a913e48", "licences": ["LICENSE"],
+          "sha512": "2abc33e86ef28bb58f09690e955b0ccc208af513202ace80c995e063b4b61a346f697df1cd33ad99a781a57a8e50c208dbe500bec2ace0b8841c1f897304e5ce" }
+      ]
+    }
+  },
+  "viewer": {
+    "_comment": "PrismRT Viewer (preview) and its Hydra host, shipped in the release packages with PrismRT's version. tools/build_viewer.py builds both from checkouts at these commits, the viewer with this Rust version and the packages its Cargo.lock pins.",
+    "commit": "2cba55e7589799d52244c7af92d95c2b7fa31214",
+    "host_commit": "fdd4bf94af28c55fd7d50b0e91cfdd9ade05629a",
+    "rust": "1.99.1"
+  },
   "spirv_cross": {
     "_comment": "Stock KhronosGroup SPIRV-Cross at the vulkan_sdk tag: the Metal device's SPIR-V to MSL translation, linked statically (core, glsl, msl). macOS builds the source archive of tag (tools/build_spirv_cross_macos.sh), whose SHA-512 is source_sha512; without that prefix CMake falls back to the Vulkan SDK's static libraries.",
     "version": "1.4.321.0",
