@@ -6,8 +6,8 @@
 )
 
 # Lights in PointInstancer prototypes: each visible instance lights where it
-# is placed (id 13 is invisible; Torch is listed and also draws where it is
-# authored). The variant "authored" places the same lamps one by one.
+# is placed (id 13 is invisible, id 14 mirrored; Torch is listed and also draws
+# where it is authored). The variant "authored" places the same lamps one by one.
 class "Library"
 {
     def Xform "Bulb"
@@ -99,7 +99,7 @@ def Xform "World" (
                 int[] protoIndices = [0, 1, 0, 0, 1, 2]
                 point3f[] positions = [(-2.5, 0, 0), (0, 0.5, 0.5), (2.5, 0, 0), (0, 0, 2), (1.5, 0.25, 1), (6.5, 0, 0)]
                 quath[] orientations = [(1, 0, 0, 0), (1, 0, 0, 0), (0, 0, 1, 0), (1, 0, 0, 0), (0, 0, 1, 0), (1, 0, 0, 0)]
-                float3[] scales = [(1, 1, 1), (1, 1, 1), (1.5, 1.5, 1.5), (1, 1, 1), (1, 1, 1), (1, 1, 1)]
+                float3[] scales = [(1, 1, 1), (1, 1, 1), (1.5, 1.5, 1.5), (1, 1, 1), (1, 1, -1), (1, 1, 1)]
                 rel prototypes = [</World/Lamps/Bulb>, </World/Lamps/Spot>, </World/Torch>]
                 double3 xformOp:translate = (0, 0.75, 0)
                 float3 xformOp:rotateXYZ = (0, 15, 0)
@@ -157,7 +157,8 @@ def Xform "World" (
                 {
                     double3 xformOp:translate = (1.5, 0.25, 1)
                     float3 xformOp:rotateXYZ = (0, 180, 0)
-                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+                    float3 xformOp:scale = (1, 1, -1)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:scale"]
                 }
 
                 def Xform "Lamp15"
