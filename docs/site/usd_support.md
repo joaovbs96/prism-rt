@@ -59,7 +59,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | `diffuse` and `specular` multipliers | Yes | |
 | Colour space of `inputs:color` and textures | Yes | `colorSpace` metadata or `UsdColorSpaceAPI` |
 | Visible to the camera | Yes | `bool cameraVisibility` on the light; default false. Domes use [their own setting](../hydra_settings.md#paths-prismpaths) |
-| Light and shadow linking | Yes | Up to 32 light and 32 shadow collections |
+| Light and shadow linking | Yes | Up to 32 light and 32 shadow collections. [Volumes](#volumes) are outside them: every light lights them and is dimmed by them |
 | Emissive geometry | Yes | Lights the scene and is sampled as a light |
 | Portal lights, `MeshLightAPI`, light filters | No | |
 
@@ -187,6 +187,12 @@ These give a warning and the default volume: materials with only another render 
 Fields the material does not read, instanced volumes, `fieldIndex` above 0 and motion while the shutter is open are ignored; each is a warning, as is a file that does not exist.
 
 A volume has no surface: the depth, normal, position and id AOVs hold what is behind it, and a click in a viewport selects that.
+
+A path ends after 1024 scattering events in volumes and media. Thick volumes that absorb almost nothing, such as dense white clouds, come out too dark; a warning gives the number of paths that ended. A lower [`maxVolumeDepth`](../hydra_settings.md#paths-prismpaths) takes away more light.
+
+A scene with volumes renders without [manifold next-event estimation and the caustic pass](../hydra_settings.md#paths-prismpaths): light through smooth glass is noisier there.
+
+Open only volume files that you trust. The sizes in a file are not checked, so a damaged one can ask for any amount of memory.
 
 ## Motion
 
