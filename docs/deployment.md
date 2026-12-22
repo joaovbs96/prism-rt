@@ -84,6 +84,8 @@ python3 tools/package_linux.py --build-dir build-linux --out <folder>
 - It needs `patchelf`, `readelf` and `strip`.
 - `--python`, `--commit` and `--skip-archive` work as on macOS.
 - The C and C++ runtimes, the Vulkan loader and the graphics libraries that Qt loads come from the system.
+- The image libraries have names of their own (`libpng16-prism.so.16`), so the package never uses, or replaces, a copy that Qt or Tk loads from the system. The other libraries keep their names, because programs built with the SDK link them.
+- A package can be moved to another folder. An install (`cmake --install`) cannot: install it again with the new `--prefix`.
 
 Check a package as on macOS.
 
@@ -96,7 +98,7 @@ tools/build_wheels_manylinux.sh --package --pbrt-source <usd-pbrt> --mitsuba-sou
 
 This builds the package without usdview in a container, for glibc 2.28 and later. It calls `package_linux.py --no-usdview`. The package has no private Python: `prism_python.sh` uses Python 3.12 or later of the system.
 
-The build then tests the package in a clean image without OpenGL, X11 or a Vulkan loader (`tools/ci/package_no_gpu_test.sh`): every library resolves, the Cornell box renders the same pixels twice on the CPU fallback, `--device vulkan` fails with the loader's message, and a program built against the public headers and `lib/` renders through the API. The script also runs outside the container, on a package archive.
+The build then tests the package in a clean image without OpenGL, X11 or a Vulkan loader (`tools/ci/package_no_gpu_test.sh`): every library resolves, the Cornell box renders the same pixels twice on the CPU fallback, `--device vulkan` fails with the loader's message, a program built against the public headers and `lib/` renders through the API, a program built with `find_package(Prism)` renders, and the package still works after it is moved to another folder. The script also runs outside the container, on a package archive.
 
 ### Package with usdview (manylinux)
 
