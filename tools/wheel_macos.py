@@ -13,9 +13,9 @@ writer). The layout follows the Windows wheel:
 - ``prismrt/mdl/lib/``: the MDL SDK (libmdl_sdk.so, nv_openimageio.so), in
   the MDL_SDK_ROOT layout the renderer searches;
 - ``prismrt/usd/``: the USD build prism_usd links (lib, lib/usd plug-in
-  resources, plugin/usd), without the libraries build_wheel.USD_UNUSED lists
-  unless something bundled imports them; plugin/usd also holds the pbrt-v4
-  and Mitsuba 3 scene plugins (build_wheel.SCENE_PLUGINS);
+  resources, plugin/usd), without the libraries build_wheel.USD_UNUSED lists;
+  plugin/usd also holds the pbrt-v4 and Mitsuba 3 scene plugins
+  (build_wheel.SCENE_PLUGINS);
 - ``prismrt/materialx/libraries``, ``prismrt/resources``, ``prismrt/licenses``.
 
 Every bundled Mach-O file is rewritten as delocate does: its install name
@@ -55,6 +55,9 @@ MDL_LIBRARIES = ("libmdl_sdk.so", "nv_openimageio.so")
 OIDN_LIBRARY = re.compile(r"^libOpenImageDenoise.*\.dylib$")
 DXC_LIBRARY = "libdxcompiler.dylib"
 CONVERTER = "libmetalirconverter.dylib"
+# Of build_wheel.USD_UNUSED, the libraries USD's core needs on macOS (sdf and
+# the Python bindings library link them as shared libraries).
+USD_NEEDED_HERE = {"usd_boost", "usd_pegtl"}
 
 
 def run(*command: str) -> str:
@@ -406,10 +409,10 @@ def main(args, build_wheel) -> int:
     dxc = dxc.resolve() if dxc.is_file() else None
     if dxc:
         walker.walk(dxc, executable=True)
+    unused = {name.lower() for name in build_wheel.USD_UNUSED} - {name.lower() for name in USD_NEEDED_HERE}
     if with_usd:
         # USD loads plug-in libraries (file formats, schemas) by name; of
         # plugin/usd only build_wheel.USD_PLUGINS.
-        unused = {name.lower() for name in build_wheel.USD_UNUSED}
         for library in sorted(usd_lib.glob("libusd_*.dylib")):
             if library.stem[len("lib"):].lower() not in unused and not library.is_symlink():
                 walker.walk(library)
@@ -428,6 +431,10 @@ def main(args, build_wheel) -> int:
     if walker.missing:
         details = ", ".join(f"{name} (loaded by {loader})" for name, loader in sorted(walker.missing.items()))
         raise SystemExit(f"unresolved dependencies: {details}")
+    reached = sorted(f"{real.name} (loaded by {walker.found[real]})" for real in walker.found
+                     if real.parent == usd_lib and real.stem[len("lib"):].lower() in unused)
+    if reached:
+        raise SystemExit("libraries left out as unused are needed: " + ", ".join(reached))
 
     # 3. Placement (relative to prismrt/): the extensions in the package,
     #    the MDL SDK in mdl/lib, USD's libraries in usd/lib and its plug-ins
