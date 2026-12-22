@@ -365,11 +365,11 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                     (completed.outOfMemory || _impl->failedBuildAttempts >= 2)) {
                     // Rebuilding would fail the same way and, when out of
                     // memory, keep the process at its peak indefinitely.
-                    // Report the failure and wait for the scene to change.
+                    // Report the failure and wait for a scene change or Restart.
                     _impl->generationFailure = completed.error;
                     _impl->lastRebuildReason = "background generation failed";
                     TF_RUNTIME_ERROR("PrismRT: scene preparation failed (%s); "
-                        "the scene is not rebuilt until it changes", completed.error.c_str());
+                        "the scene is not rebuilt until it changes or the host calls Restart", completed.error.c_str());
                 } else {
                     _impl->sceneDirty = true;
                     _impl->lastRebuildReason = "background generation failed";

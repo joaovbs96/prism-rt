@@ -489,8 +489,9 @@ public:
     uint64_t buildingGeneration = 0;
     uint64_t discardedBuilds = 0;
     // Failed builds of requestedGeneration. After an out-of-memory failure, or
-    // a second failure, the scene is not rebuilt until it changes again;
-    // generationFailure (the snapshotError statistic) then says why.
+    // a second failure, the scene is not rebuilt until it changes again or the
+    // host calls Restart; generationFailure (the snapshotError statistic) then
+    // says why.
     uint64_t failedGeneration = 0;
     unsigned failedBuildAttempts = 0;
     std::string generationFailure;
