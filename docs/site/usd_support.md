@@ -186,6 +186,8 @@ These give a warning and the default volume: materials with only another render 
 
 Fields the material does not read, instanced volumes, `fieldIndex` above 0 and time-sampled animation within the shutter are not read; each is a warning, as is a file that does not exist.
 
+A volume has no surface: the depth, normal, position and id AOVs hold what is behind it, and a click in a viewport selects that.
+
 ## Motion
 
 | Feature | Support | Notes |

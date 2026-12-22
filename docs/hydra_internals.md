@@ -69,6 +69,8 @@ A host that creates the renderer from a scene index (`HdRendererPlugin::CreateRe
 
 The render index holds an rprim for each mesh and sphere and an instancer for each instancer of the scene, without their data: PrismRT renders from the scene index, and these prims are there for Hydra's own tools. The stock pick task resolves the `primId` AOV with `HdRenderIndex::GetRprimPathFromPrimId`, and the stock selection tracker encodes the selection with the rprims' ids, so the `primId` AOV a host maps (`Map()`) holds the render index's prim ids. `instanceId` holds Hydra's instance index (the nested index into each prototype's instances, as the stock pick task decodes it) and `elementId` the authored face. On the scene-index path the transport filter gives the render index these prims with only their selection, instancing, prim origin and purpose data; their other edits never reach it. PrismRT's own tasks read the renderer's own prim ids, which number its published path table.
 
+Volumes have an rprim too. They have no surface, so no pixel of the id AOVs names one: a pick over a volume finds what is behind it.
+
 ## CLI and Hydra parity
 
 PrismRT has two USD loaders: the CLI's (`src/usd/usd_stage_mesh.h`) and the delegate's (`src/hydra/scene_bridge.cpp`). Both use the same [material service](hydra_materials.md). A scene feature must be added to both, with a parity fixture in `cmake/PrismRenderTests.cmake`:
@@ -111,7 +113,7 @@ Small rounding differences send some paths elsewhere, so a large scene is not id
 - Edits of lights alone wait while the camera moves.
 - During a pass, the colour AOV shows the pass's finished 32x32 tiles, in the viewport and to a host that reads it with `Map()`: each `Map()` gets the last completed pass with the tiles finished so far (one image the delegate keeps, into which only the newly finished tiles are copied, at most every 100 ms; `PRISM_HYDRA_INCREMENTAL_PRESENTATION=0` copies the whole image each time). The colour AOV is published before the other AOVs (`PRISM_HYDRA_COLOR_FIRST=0` keeps the binding order). Once a denoise of the accumulation is published, the colour shows the denoises instead ([Denoising](denoising.md#in-a-viewport)). Other AOVs, and a colour AOV in another format than `HdFormatFloat32Vec4` (the default), change only at the end of a pass. Converged images are the same either way.
 - If only geometric AOVs are bound, the delegate renders one pass through the pixel centres, without jitter, and no colour AOV.
-- Edits are applied to a second copy of the scene, which replaces the first when it is ready. Transform, visibility and material edits do not rebuild the geometry.
+- Edits are applied to a second copy of the scene, which replaces the first when it is ready. Transform, visibility and material edits do not rebuild the geometry. A volume is placed when the scene is built, so an edit of it, of a prim above it, of its fields or of its material builds the scene again.
 
 ### CPU preview while the GPU prepares
 
