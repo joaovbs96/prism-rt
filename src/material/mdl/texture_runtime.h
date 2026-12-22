@@ -135,7 +135,7 @@ public:
         // normal is the interpolated one.
         float geometryNormal[3] = {0.0f, 0.0f, 0.0f};
         // While set, ShadingGeometry overrides the state's geometric normal,
-        // and the interpolated one is here.
+        // and the one that mapped normals adapt to beside the triangle's is here.
         bool overridesGeometry = false;
         float shadingNormal[3] = {0.0f, 0.0f, 0.0f};
     };

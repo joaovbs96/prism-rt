@@ -375,7 +375,7 @@ static float3 g_prism_captured_input = (float3)0.0f;
 // the interpolated one.
 static float3 g_prism_geometry_normal = (float3)0.0f;
 // While set, gpu_mdl_shading_geometry overrides the state's geometric normal,
-// and the interpolated one is here.
+// and the one that mapped normals adapt to beside the triangle's is here.
 static bool g_prism_overrides_geometry = false;
 static float3 g_prism_shading_normal = (float3)0.0f;
 

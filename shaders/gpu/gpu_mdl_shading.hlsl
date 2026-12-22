@@ -238,7 +238,8 @@ bool gpu_bsdf_inputs_finite(Shading_state_material state, float3 k1)
 // direction then counts only on the same side of that normal and of the
 // interpolated or the triangle's (gpu_mdl_side_allowed). A pdf call first
 // records the normal through mdl_adapt_normal. For BSDFs with several normals
-// the state takes the surface nearer to the first.
+// the state takes the surface nearer to the first. Where the interpolated one
+// faces away from the viewer, that is the triangle's, and they all adapt to it.
 struct GpuShadingGeometry {
     bool overrides;    // the state changed: gpu_mdl_restore_geometry
     bool flat;         // the BSDFs take one normal, `mapped`
@@ -272,9 +273,12 @@ GpuShadingGeometry gpu_mdl_shading_geometry(SurfaceHit hit, GpuMaterial material
     g_prism_capture_normals = false;
     if (g_prism_captured_normals == 0u) return g;
     const float3 n = g_prism_captured_normal;
+    g_prism_shading_normal = g.shading;
     if (g_prism_captured_several) {
-        g.overrides = dot(n, geometric) > dot(n, g.shading);
+        const bool between = dot(g.shading, k1) * dot(geometric, k1) < 0.0f;
+        g.overrides = between || dot(n, geometric) > dot(n, g.shading);
         if (g.overrides) state.geom_normal = geometric;
+        if (between) g_prism_shading_normal = g_prism_captured_normal = g_prism_captured_input = geometric;
     } else if (dot(abs(n - g.shading), (float3)1.0f) > 1e-5f) {
         g.onShading = dot(g.shading, k1) * dot(n, k1) > 0.0f;
         g.onGeometric = dot(geometric, k1) * dot(n, k1) > 0.0f;
@@ -283,7 +287,6 @@ GpuShadingGeometry gpu_mdl_shading_geometry(SurfaceHit hit, GpuMaterial material
         if (g.flat) state.geom_normal = n;
     }
     g_prism_overrides_geometry = g.overrides;
-    g_prism_shading_normal = g.shading;
     return g;
 }
 
@@ -661,30 +664,23 @@ BsdfSample gpu_mdl_thin_sample(SurfaceHit hit, GpuMaterial material, inout Rng r
         // glass uses its surface BSDF on both sides.
         g_prism_captured_normals = 0u;
         g_prism_captured_several = false;
-        for (int pass = 0; pass < 3; ++pass) {
-            g_prism_capture_normals = !g_prism_overrides_geometry;
+        for (int pass = 0; pass < 2; ++pass) {
+            g_prism_capture_normals = pass == 0;
             prism_mdl_bsdf_sample_thin(material.info.y, !hit.front_face && thinWall, data, state);
             g_prism_capture_normals = false;
             const bool several = g_prism_captured_several;
-            const float3 n = g_prism_captured_normal;
-            const float3 surface = several ? g_prism_geometry_normal : n;
-            const float side = dot(surface, wo);
-            if (pass == 2 || g_prism_overrides_geometry || (pass == 0 && g_prism_captured_normals == 0u) ||
-                side * dot(state.geom_normal, wo) > 0.0f || !(side * dot(g_prism_geometry_normal, wo) > 0.0f)) break;
+            if (several) g_prism_captured_normal = g_prism_captured_input = g_prism_geometry_normal;
+            const float side = dot(g_prism_captured_normal, wo);
+            if (pass == 1 || g_prism_captured_normals == 0u || side * dot(state.geom_normal, wo) > 0.0f ||
+                !(side * dot(g_prism_geometry_normal, wo) > 0.0f)) break;
+            g_prism_shading_normal = several ? g_prism_geometry_normal : state.geom_normal;
+            g_prism_overrides_geometry = true;
+            state.geom_normal = g_prism_captured_normal;
             data.xi = xi;  // libbsdf rescales it when it picks a lobe
             data.k2 = (float3)0.0f;
             data.pdf = 0.0f;
             data.bsdf_over_pdf = (float3)0.0f;
             data.event_type = 0;
-            if (several && pass == 0) {
-                // The pdf function's first normal: sampling the first lobe meets it first too.
-                g_prism_captured_normals = 0u;
-                data.xi = (float4)0.0f;
-            } else if (!several || dot(n, surface) > dot(n, state.geom_normal)) {
-                g_prism_shading_normal = state.geom_normal;
-                g_prism_overrides_geometry = true;
-                state.geom_normal = surface;
-            }
         }
         g_prism_overrides_geometry = false;
         const bool libbsdfNonFinite = data.event_type != 0 &&
