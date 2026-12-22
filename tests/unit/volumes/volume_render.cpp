@@ -19,7 +19,8 @@
 //     density against Beer-Lambert, the white furnace of albedo 1 under both,
 //     a glowing slab with and without absorption, instances of one volume
 //     under different materials, edits, and the warnings and errors.
-//   prism_volume_render_test [--write <prefix>]
+//   prism_volume_render_test [--write <prefix> | --device cpu|vulkan|metal]
+// --device renders the analytic volume materials alone on that device.
 #include <prism/io.h>
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -45,6 +46,7 @@ namespace {
 
 int failures = 0;
 std::string writePrefix;
+prism::DevicePreference device = prism::DevicePreference::Cpu;
 
 void Check(bool ok, std::string const& what)
 {
@@ -132,8 +134,8 @@ Render RenderScene(prism::Renderer const& renderer, prism::Scene& scene, prism::
                    std::function<void(prism::RenderSettings&)> const& adjust = {})
 {
     prism::SessionOptions session;
-    session.device = prism::DevicePreference::Cpu;
-    session.allowFallback = true;
+    session.device = device;
+    session.allowFallback = device == prism::DevicePreference::Cpu;
     session.width = session.height = size;
     session.camera = camera;
     session.aovs = {prism::Aov::Color};
@@ -589,6 +591,11 @@ void MaterialBindings(prism::Renderer const& renderer)
     slab.scene.updateMaterial(second, grey);
     slab.scene.commit();
     slab.expect(renderer, "an edited volume material", {std::exp(-2.4), std::exp(-2.4), std::exp(-2.4)});
+    // A device's kernels gain the coefficient tables with this edit.
+    slab.scene.updateMaterial(second, VolumeMaterial("Squared", kSquaredDensity, "D2", "1, 1, 1", "0, 0, 0", "0"));
+    slab.scene.commit();
+    const double squared = std::exp(-1.6 - 0.1 * (7.0 + 2.0 / 3.0));
+    slab.expect(renderer, "a volume material with a table", {squared, squared, squared});
     slab.scene.setMaterials(last, {});
     volume.extinction = Color3(0.25f);
     slab.scene.updateVolume(shared, volume);
@@ -641,11 +648,24 @@ int main(int argc, char** argv)
 {
     ScopedCacheDir cache("volume-render");
     if (argc == 3 && std::string(argv[1]) == "--write") writePrefix = argv[2];
+    const bool materials = argc == 3 && std::string(argv[1]) == "--device";
+    if (materials) {
+        const std::string name = argv[2];
+        device = name == "vulkan" ? prism::DevicePreference::Vulkan
+            : name == "metal" ? prism::DevicePreference::Metal : prism::DevicePreference::Cpu;
+    }
     if (!prism::volume::Supported()) {
         std::printf("this build has no volume grids\n");
         return 77;
     }
     prism::Renderer renderer(Options());
+    if (materials) {
+        if (!std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) return 77;
+        MaterialSlabs(renderer);
+        MaterialFurnace(renderer);
+        MaterialBindings(renderer);
+        return failures ? 1 : 0;
+    }
     AbsorbingSlab(renderer);
     Furnace(renderer);
     NeeAgainstPhaseSampling(renderer);

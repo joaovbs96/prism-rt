@@ -1904,6 +1904,11 @@ if(PRISM_ENABLE_OPENVDB)
     add_test(NAME prism_volume_render_test COMMAND prism_volume_render_test)
     set_tests_properties(prism_volume_render_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
         SKIP_RETURN_CODE 77 TIMEOUT 900)
+    if(PRISM_ENABLE_VULKAN)
+        add_test(NAME prism_volume_render_materials_vulkan_test COMMAND prism_volume_render_test --device vulkan)
+        set_tests_properties(prism_volume_render_materials_vulkan_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
     add_executable(prism_volume_oracle_test tests/unit/volumes/volume_oracle.cpp)
     target_link_libraries(prism_volume_oracle_test PRIVATE PrismRT::core prism)
 
