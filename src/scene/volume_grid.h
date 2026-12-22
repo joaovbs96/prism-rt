@@ -48,8 +48,8 @@ PRISM_INTERNAL_API std::string NonFiniteNote(Grid const& grid, std::string const
 
 // The density grid of an OpenVDB file as a float grid: by name, else the
 // `index`th grid (-1: the first float, double or half grid that is not a
-// level set). Level sets and other value types throw std::runtime_error
-// naming the file and grid.
+// level set). Files that cannot be read, level sets and other value types
+// throw std::runtime_error naming the file and grid.
 PRISM_INTERNAL_API std::shared_ptr<const Grid> LoadGrid(std::string const& path, std::string const& name, int index);
 
 // A dense grid: dims[0] * dims[1] * dims[2] values, x fastest; voxel (i, j, k)

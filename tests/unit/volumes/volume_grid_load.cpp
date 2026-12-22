@@ -6,7 +6,8 @@
 //   - a majorant below the density is counted (volumeMajorantMiss);
 //   - double and half grids load as float grids with the same values, and an
 //     unnamed field takes the first fog grid;
-//   - a level set is rejected, by name or as the only grid.
+//   - a level set is rejected, by name or as the only grid;
+//   - a file that is cut short is an error that names it.
 //   prism_volume_grid_load_test <directory for the files>
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/types.h"
@@ -236,6 +237,23 @@ void GridTypes()
     }
 }
 
+void CutShort()
+{
+    const std::string path = Write("cut.vdb", {Blob<openvdb::FloatGrid>("density")});
+    const auto size = std::filesystem::file_size(path);
+    for (int eighths = 7; eighths > 0; --eighths) {
+        std::filesystem::resize_file(path, size * uintmax_t(eighths) / 8);
+        std::string message;
+        try {
+            prism::volume::LoadGrid(path, "density", -1);
+        } catch (std::exception const& e) {
+            message = e.what();
+        }
+        std::printf("%d/8 of a file: %s\n", eighths, message.c_str());
+        Check(message.find("cut.vdb") != std::string::npos, "a file that is cut short is an error that names it");
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -250,6 +268,7 @@ int main(int argc, char** argv)
     InactiveValues();
     NonFinite();
     GridTypes();
+    CutShort();
     if (failures) return 1;
     std::printf("volume grid loading: ok\n");
     return 0;

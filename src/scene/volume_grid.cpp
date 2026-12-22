@@ -106,10 +106,10 @@ struct MajorantBuilder {
     }
 };
 
-std::shared_ptr<const Grid> FromOpenVdb(openvdb::FloatGrid::Ptr source, std::string const& what)
+std::shared_ptr<const Grid> FromOpenVdb(openvdb::FloatGrid::Ptr source)
 {
     if (!source->transform().isLinear())
-        throw std::runtime_error(what + ": the grid's transform is not linear (frustum grids are not supported)");
+        throw std::runtime_error("the grid's transform is not linear (frustum grids are not supported)");
     // A fog volume is 0 outside its active voxels: its inactive voxels hold
     // the background, 0 (OpenVDB's convention). PNanoVDB reads a leaf's
     // values whatever their active state and the majorant and the box cover
@@ -175,7 +175,7 @@ std::shared_ptr<const Grid> FromOpenVdb(openvdb::FloatGrid::Ptr source, std::str
     }
 
     auto handle = nanovdb::tools::createNanoGrid(*source);
-    if (!handle.grid<float>()) throw std::runtime_error(what + ": the NanoVDB conversion failed");
+    if (!handle.grid<float>()) throw std::runtime_error("the NanoVDB conversion failed");
     grid->words.resize((handle.gridSize() + 3) / 4, 0u);
     std::memcpy(grid->words.data(), handle.data(), handle.gridSize());
     return grid;
@@ -207,42 +207,47 @@ bool DensityCandidate(openvdb::GridBase const& grid)
            grid.getGridClass() != openvdb::GRID_LEVEL_SET;
 }
 
+// LoadGrid's reading and conversion; its errors don't name the file.
+std::shared_ptr<const Grid> ReadGrid(std::string const& path, std::string const& name, int index)
+{
+    openvdb::GridBase::Ptr base;
+    openvdb::io::File file(path);
+    file.open();
+    if (!name.empty()) {
+        if (!file.hasGrid(name)) throw std::runtime_error("no such grid");
+        base = file.readGrid(name);
+    } else {
+        int position = 0;
+        for (auto it = file.beginName(); it != file.endName(); ++it, ++position) {
+            openvdb::GridBase::Ptr candidate = file.readGrid(it.gridName());
+            if (index >= 0 ? position == index : DensityCandidate(*candidate)) {
+                base = candidate;
+                break;
+            }
+        }
+        if (!base)
+            throw std::runtime_error(index >= 0 ? "no grid at that index"
+                                                : "no density grid (float, double or half, not a level set)");
+    }
+    file.close();
+    if (base->getGridClass() == openvdb::GRID_LEVEL_SET)
+        throw std::runtime_error("the grid is a level set (a signed distance), not a density");
+    openvdb::FloatGrid::Ptr grid = AsFloatGrid(base);
+    if (!grid) throw std::runtime_error("the grid is of type " + base->valueType() + ", not float, double or half");
+    return FromOpenVdb(grid);
+}
+
 } // namespace
 
 std::shared_ptr<const Grid> LoadGrid(std::string const& path, std::string const& name, int index)
 {
     InitializeOpenVdb();
-    const std::string what = "volume file '" + path + "'" + (name.empty() ? std::string() : ", grid '" + name + "'");
-    openvdb::GridBase::Ptr base;
     try {
-        openvdb::io::File file(path);
-        file.open();
-        if (!name.empty()) {
-            if (!file.hasGrid(name)) throw std::runtime_error(what + ": no such grid");
-            base = file.readGrid(name);
-        } else {
-            int position = 0;
-            for (auto it = file.beginName(); it != file.endName(); ++it, ++position) {
-                openvdb::GridBase::Ptr candidate = file.readGrid(it.gridName());
-                if (index >= 0 ? position == index : DensityCandidate(*candidate)) {
-                    base = candidate;
-                    break;
-                }
-            }
-            if (!base)
-                throw std::runtime_error(what + (index >= 0 ? ": no grid at that index" : ": no density grid (float, double "
-                                                                                          "or half, not a level set)"));
-        }
-        file.close();
-    } catch (openvdb::Exception const& e) {
-        throw std::runtime_error(what + ": " + e.what());
+        return ReadGrid(path, name, index);
+    } catch (std::exception const& e) {
+        throw std::runtime_error("volume file '" + path + "'" + (name.empty() ? "" : ", grid '" + name + "'") + ": " +
+                                 e.what());
     }
-    if (base->getGridClass() == openvdb::GRID_LEVEL_SET)
-        throw std::runtime_error(what + ": the grid is a level set (a signed distance), not a density");
-    openvdb::FloatGrid::Ptr grid = AsFloatGrid(base);
-    if (!grid)
-        throw std::runtime_error(what + ": the grid is of type " + base->valueType() + ", not float, double or half");
-    return FromOpenVdb(grid, what);
 }
 
 std::shared_ptr<const Grid> DenseGrid(std::array<int, 3> const& dims, float const* values,
@@ -262,7 +267,7 @@ std::shared_ptr<const Grid> DenseGrid(std::array<int, 3> const& dims, float cons
         for (int y = 0; y < dims[1]; ++y)
             for (int x = 0; x < dims[0]; ++x, ++i)
                 if (values[i] != 0.0f) accessor.setValue(openvdb::Coord(x, y, z), values[i]);
-    return FromOpenVdb(grid, "dense volume grid");
+    return FromOpenVdb(grid);
 }
 
 #else
