@@ -8,6 +8,7 @@
 #include "device/gpu/program_set_code.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/kernel_features.h"
+#include "device/gpu/shader_pack.h"
 #include "device/gpu/shader_sources.h"
 #include "device/gpu/shader_failure.h"
 #include "material/program/program_producers.h"
@@ -837,7 +838,10 @@ std::shared_ptr<ShaderBuild> MaterialCallShaders::compile(std::string const& sou
     (void)form; // every program form compiles as HLSL
     const auto cached = directory /
         (gpu::SourceDigest(source + gpu::HlslCompilerSignature(gpu::HlslTarget::Spirv, kLibraryStage)) + ".spv");
-    std::vector<char> bytes = ReadCacheFile(cached);
+    std::vector<char> bytes;
+    // The pack first: it needs no compile and no cache file.
+    if (!raygen || !gpu::PackedShader(source, gpu::HlslTarget::Spirv, kLibraryStage, &bytes) || !PlausibleSpirv(bytes))
+        bytes = ReadCacheFile(cached);
     if (!PlausibleSpirv(bytes)) {
         if (cancel->load()) {
             built->error = "cancelled";

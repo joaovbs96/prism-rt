@@ -6,6 +6,7 @@
 #include "vulkan_material_calls.h"
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/hlsl_compiler.h"
+#include "device/gpu/shader_pack.h"
 #include "device/gpu/shader_sources.h"
 #include "device/gpu/shader_failure.h"
 
@@ -322,6 +323,7 @@ bool PassSpirv(std::vector<char>* bytes, std::string* error)
 {
     std::string source;
     if (!DenoiserPassSource(&source, error)) return false;
+    if (gpu::PackedShader(source, gpu::HlslTarget::Spirv, {}, bytes) && PlausibleSpirv(*bytes)) return true;
     const auto directory = gpu::ShaderCacheDirectory("vulkan");
     const auto cached = directory /
         (gpu::SourceDigest(source + gpu::HlslCompilerSignature(gpu::HlslTarget::Spirv)) + ".spv");

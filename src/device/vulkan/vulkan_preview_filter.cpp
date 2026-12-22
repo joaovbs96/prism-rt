@@ -3,6 +3,7 @@
 #include "vulkan_dispatch_grid.h"
 #include "vulkan_material_calls.h"
 #include "device/gpu/hlsl_compiler.h"
+#include "device/gpu/shader_pack.h"
 #include "device/gpu/shader_sources.h"
 
 #include <algorithm>
@@ -54,6 +55,7 @@ bool FilterSpirv(std::vector<char>* bytes, std::string* error)
 {
     std::string source;
     if (!PreviewFilterSource(&source, error)) return false;
+    if (gpu::PackedShader(source, gpu::HlslTarget::Spirv, {}, bytes) && PlausibleSpirv(*bytes)) return true;
     const auto directory = gpu::ShaderCacheDirectory("vulkan");
     const auto cached = directory /
         (gpu::SourceDigest(source + gpu::HlslCompilerSignature(gpu::HlslTarget::Spirv)) + ".spv");
