@@ -298,6 +298,7 @@ jobs:
       # without a GPU. A test that passes only on the retry is flaky: a
       # warning and a line in the job summary, not a failure.
       - name: Test (CPU only)
+        id: tests
         if: inputs.full-tests
         env:
           TEST_JOBS: ${{ inputs.test-jobs }}
@@ -307,6 +308,7 @@ jobs:
           podman run --rm -v "$OUT/test-logs:/test-logs" prismrt-manylinux:prism-usdview \
             sh /src/prismrt/tools/ci/manylinux/test_build.sh /test-logs "$TEST_JOBS" || status=$?
           if [ -s "$OUT/test-logs/flaky.txt" ]; then
+            echo "flaky=true" >> "$GITHUB_OUTPUT"
             printf '### Flaky tests\n\nThese tests failed and then passed on the retry:\n\n' >> "$GITHUB_STEP_SUMMARY"
             while read -r name; do
               echo "::warning title=Flaky test::$name failed and then passed on the retry"
@@ -314,8 +316,9 @@ jobs:
             done < "$OUT/test-logs/flaky.txt"
           fi
           exit "$status"
+      # Only the logs have the output of a flaky test's failure.
       - name: Logs
-        if: failure()
+        if: failure() || steps.tests.outputs.flaky == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: logs-linux-package-usdview
