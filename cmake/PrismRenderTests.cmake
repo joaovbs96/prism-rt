@@ -1236,6 +1236,16 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         prism_add_parity_fixture(NAME backdrop_vulkan SCENE tests/hydra/fixtures/backdrop.usda
             SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 ARGS --backdrop light CLI_DEVICE vulkan)
     endif()
+    # Curves that set the bounds: with widths, without (the default curve
+    # width) and instanced.
+    prism_add_parity_fixture(NAME backdrop_curves SCENE tests/hydra/fixtures/backdrop_curves.usda
+        SPP 64 TOLERANCE 0.01 MEAN_TOLERANCE 0.001 ARGS --backdrop light)
+    prism_add_parity_fixture(NAME backdrop_curves_default_width SCENE tests/hydra/fixtures/backdrop_curves.usda
+        SPP 64 TOLERANCE 0.01 MEAN_TOLERANCE 0.001 ARGS --backdrop dark --default-curve-width 0.2)
+    foreach(_device IN LISTS _prism_curves_gpu_devices)
+        prism_add_parity_fixture(NAME backdrop_curves_${_device} SCENE tests/hydra/fixtures/backdrop_curves.usda
+            SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 ARGS --backdrop light CLI_DEVICE ${_device})
+    endforeach()
     # Each loader with its own framing camera: a stored reference per format
     # and style (USD's Z-up stage, glTF and OBJ Y up). Tolerances: twice the
     # difference between two seeds (normalized RMSE and mean luminance: USD

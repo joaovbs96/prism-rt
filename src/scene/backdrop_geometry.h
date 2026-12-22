@@ -72,5 +72,10 @@ PRISM_INTERNAL_API CameraDesc Camera(Bounds const& bounds, UpAxis upAxis, double
 // above or below the centre, keep the lower turn (0 first). Throws
 // Error(InvalidArgument) for a viewpoint that is not finite.
 PRISM_INTERNAL_API double FacingTurn(Bounds const& bounds, UpAxis upAxis, std::array<double, 3> const& viewpoint);
+// Adds curves placed by `transform`: a box around each control point (at the
+// sample nearest to time 0), as wide as the widest curve or, without widths,
+// `defaultWidth`.
+PRISM_INTERNAL_API void ExtendByCurves(Bounds& bounds, CurvesDesc const& desc, double defaultWidth,
+                                       Matrix4d const& transform);
 
 } // namespace prism::backdrop

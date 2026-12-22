@@ -1179,7 +1179,7 @@ void PrismTaskDelegate::_SyncBackdrop(prism::hydra::RenderSettings const &s)
     // The delegate does not see the stage: hosts pass its upAxis (the usdview
     // plugin does, from the stage). No warning while it is unset: hosts set
     // it after the style, and Y, the default, is right for most stages.
-    filter->SetBackdrop(s.backdrop, s.backdropUpAxis, s.backdropAzimuth, s.backdropShape);
+    filter->SetBackdrop(s.backdrop, s.backdropUpAxis, s.backdropAzimuth, s.backdropShape, s.defaultCurveWidth);
 }
 
 void PrismTaskDelegate::_SyncAuthoredSettings()
