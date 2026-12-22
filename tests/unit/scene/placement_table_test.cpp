@@ -1,7 +1,9 @@
 // PlacementTable against std::map, with copies that share chunks, and the
 // object space made from a placement's transform against its world's.
+// SharedValues: equal values share an entry until its last user goes.
 #include "core/object_space.h"
 #include "scene/placement_table.h"
+#include "scene/shared_values.h"
 
 #include <cstring>
 #include <iostream>
@@ -100,10 +102,35 @@ void objectSpaces()
     check(!prism::PlacementTransformOf(prism::Matrix4d(), true).object, "the identity is world space");
 }
 
+struct Named {
+    int name = 0;
+    std::shared_ptr<int> held;
+    std::tuple<int> key() const { return {name}; }
+};
+
+void sharedValues()
+{
+    prism::SharedValues<Named> a;
+    auto held = std::make_shared<int>(1);
+    const uint32_t first = a.acquire({7, held});
+    const uint32_t second = a.acquire({8, nullptr});
+    check(a.acquire({7, nullptr}) == first && second != first && a.size() == 2, "equal keys share an entry");
+    prism::SharedValues<Named> b = a;
+    b.release(first);
+    check(b[first].name == 7, "an entry stays while it has a user");
+    b.release(first);
+    check(b.size() == 1 && a.size() == 2 && a[first].held == held, "a release leaves the other copy as it was");
+    check(b.acquire({9, nullptr}) == first && a[first].name == 7 && b[first].name == 9, "a freed index is used again");
+    check(b.acquire({7, nullptr}) == 2 && a.acquire({7, nullptr}) == first, "a released value is new again");
+    for (int i = 0; i < 3; ++i) a.release(first);
+    check(held.use_count() == 1, "the last release drops the value");
+}
+
 } // namespace
 
 int main()
 {
+    sharedValues();
     sharing();
     againstMap();
     objectSpaces();
