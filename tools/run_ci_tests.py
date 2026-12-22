@@ -30,7 +30,8 @@ does not fail the run, but it is flaky: its name goes to the flaky file
 (--flaky; default flaky.txt in the build tree), and it is printed as a
 warning, as a GitHub annotation and in the job summary when the script runs
 in GitHub Actions. The exit status is then the retry's, but a failed test that
-did not run and pass on the retry (it was skipped, say) still fails the run.
+did not run and pass on the retry (it was skipped, say) still fails the run,
+and so does any failure of the CONCURRENCY_TESTS.
 
 The environment the tests need (PATH, PYTHONPATH, PRISM_DISABLE_VULKAN, ...)
 is the caller's: the workflows set it.
@@ -92,6 +93,18 @@ REQUIRED_TESTS: dict[str, tuple[str, ...]] = {
     "macos": ("prism_python_wheel_install",),
     "linux": ("prism_python_wheel_install",),
 }
+
+# Tests about threads or processes at work at the same time: a failure that
+# comes and goes is the bug they look for, so a retry does not clear it.
+CONCURRENCY_TESTS: tuple[str, ...] = (
+    "prism_cache_concurrency_test",
+    "prism_cache_first_use_test",
+    "prism_generated_mdl_concurrent_process_test",
+    "prism_keyed_workers_test",
+    "prism_material_compile_order_test",
+    "prism_shared_compiles_test",
+    "prism_threads_test",
+)
 
 # The fewest tests each system may select: CTest does not report a test whose
 # source file or CMake line is gone. As tests are added, raise a number to just
@@ -208,8 +221,14 @@ def failed_tests(log: Path) -> list[str]:
 
 def lasting_failures(failed: list[str], retry: dict[str, dict[str, object]]) -> dict[str, str]:
     """The failed tests that the retry does not clear, with the reason."""
-    statuses = {name: retry.get(name, {}).get("status", "missing") for name in sorted(set(failed))}
-    return {name: f"{status} on the retry" for name, status in statuses.items() if status != "run"}
+    reasons = {}
+    for name in sorted(set(failed)):
+        status = retry.get(name, {}).get("status", "missing")
+        if status != "run":
+            reasons[name] = f"{status} on the retry"
+        elif name in CONCURRENCY_TESTS:
+            reasons[name] = "passed on the retry, but it tests concurrent use"
+    return reasons
 
 
 def report_flaky(flaky: list[str], path: Path) -> None:

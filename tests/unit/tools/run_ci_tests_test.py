@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -144,6 +145,12 @@ retry = {"a": {"status": "run"}, "b": {"status": "fail"}, "c": {"status": "notru
 check(run_ci_tests.lasting_failures(["a", "b", "c", "e"], retry) ==
       {"b": "fail on the retry", "c": "notrun on the retry", "e": "missing on the retry"},
       "a failed, skipped or missing retry leaves the failure")
+check(list(run_ci_tests.lasting_failures(["prism_keyed_workers_test"], {"prism_keyed_workers_test": {"status": "run"}})) ==
+      ["prism_keyed_workers_test"], "a retry does not clear a test of concurrent use")
+# The tests the script names are registered under these names.
+cmake = "".join(path.read_text(encoding="utf-8") for path in (SOURCE / "cmake").glob("*.cmake"))
+for name in {*run_ci_tests.CONCURRENCY_TESTS, *sum(run_ci_tests.REQUIRED_TESTS.values(), ())}:
+    check(re.search(rf"NAME {name}\s", cmake) is not None, f"{name} is a test")
 with tempfile.TemporaryDirectory() as folder:
     log = Path(folder) / "LastTestsFailed.log"
     check(run_ci_tests.failed_tests(log) == [], "no list of failed tests")
@@ -271,6 +278,9 @@ if ctest:
         status, text = run_tree(trees / "skipped", {"prism_a": (0,), "prism_b": (1, 77)}, "--retry-failed")
         check(status == 1 and "prism_b (notrun on the retry)" in text,
               f"a test that is skipped on the retry fails the run ({status}: {text})")
+        status, text = run_tree(trees / "threads", {"prism_a": (0,), "prism_threads_test": (1, 0)}, "--retry-failed")
+        check(status == 1 and "prism_threads_test (passed on the retry" in text,
+              f"a test of concurrent use that passes on the retry fails the run ({status}: {text})")
 
         # CTest ends before it writes its list of failed tests: an older list
         # is not used, and nothing is run again.
