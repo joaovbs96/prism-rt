@@ -3847,7 +3847,7 @@ struct PathTracer {
 #endif
         const Shading shading = backend.prepare(hit);
         MaterialQuery query;
-        query.xi = path.sampler.next4();
+        query.xi = bsdfPoint(path.sampler.next4());
         // At the depth boundary the competing continuation is truncated too.
         bool canNee = mis && path.depth + 1 < maxDepth && backend.supportsNee(shading);
 #if PRISM_FEATURE_MATCHED_BOUNDARY
@@ -4396,7 +4396,7 @@ struct PathTracer {
             const Shading shading = backend.prepare(target);
             MaterialQuery query;
             query.xi = (float4)0.0f;
-            if (!evaluate) query.xi = path.sampler.next4();
+            if (!evaluate) query.xi = bsdfPoint(path.sampler.next4());
             query.lightWi = toLight;
             query.evaluateLight = evaluate;
             query.lightPdf = evaluate;

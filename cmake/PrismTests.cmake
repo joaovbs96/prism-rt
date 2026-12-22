@@ -786,6 +786,13 @@ if(PRISM_ENABLE_VULKAN)
         ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/scene_incremental_vulkan_cache"
         TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
 endif()
+# The same on Metal.
+if(PRISM_ENABLE_METAL)
+    add_test(NAME prism_scene_incremental_metal_test COMMAND prism_scene_incremental_test metal-moves)
+    set_tests_properties(prism_scene_incremental_metal_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/scene_incremental_metal_cache"
+        TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
+endif()
 # Camera rays from the public CameraDesc match Gf and CameraUtil bit for bit.
 add_executable(prism_camera_projection_test tests/unit/camera/camera_projection_test.cpp)
 target_link_libraries(prism_camera_projection_test PRIVATE PrismRT::core ${PXR_LIBRARIES})
