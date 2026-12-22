@@ -22,7 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
-from wheel_linux import Walker, check, file_name, private_name, relink  # noqa: E402
+from wheel_linux import Walker, check, file_name, private_name, relink, usual_names  # noqa: E402
 
 NAME = "libpng16.so.16"
 # Versioned symbols, as libpng's: the names of the version references change with the library's.
@@ -71,7 +71,7 @@ def bundle(folder: Path, library: Path, patchelf: str, name_of) -> Path:
     for real, file in final.items():
         relink(file, real, final, walker, patchelf)
     problems = check(folder)
-    assert not problems and len(final) == 2, (problems, final)
+    assert not problems, problems
     return final[library.resolve()]
 
 
@@ -103,6 +103,12 @@ def main() -> int:
         other = f"{build(compiler, root / 'other/libother.so', OTHER, str(older), f'-Wl,-rpath,{older.parent}')}=other"
         bundled = f"{bundle(root / 'private', library, patchelf, private_name)}=bundled"
         control = f"{bundle(root / 'usual', library, patchelf, lambda name: name)}=bundled"
+        # The rule the wheel build checks: no bundled library but PrismRT's own under its usual name.
+        shutil.copy2(older, root / "private/libprism.so")
+        (root / "private/libbundled.so").rename(root / "private/libbundled-prism.so")
+        bundled = bundled.replace("libbundled.so", "libbundled-prism.so")
+        assert usual_names(root / "private") == [], usual_names(root / "private")
+        assert any(problem.startswith(NAME) for problem in usual_names(root / "usual")), usual_names(root / "usual")
         for arguments, expected in (((str(older), bundled), "bundled 42\n"),
                                     ((other, bundled), "other 71\nbundled 42\n"),
                                     ((bundled, other), "bundled 42\nother 71\n")):

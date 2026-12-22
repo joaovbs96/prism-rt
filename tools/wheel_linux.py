@@ -246,6 +246,15 @@ def private_name(name: str) -> str:
     return f"{stem}-prism{suffix}{version}"
 
 
+def usual_names(folder: Path) -> list[str]:
+    """The third-party shared libraries of a bin folder that kept their usual
+    names (private_name): all but PrismRT's own, and DXC's and OIDN's, which
+    are loaded by name."""
+    return [f"{file.name}: bundled under its usual name" for file in sorted(folder.glob("*.so*"))
+            if is_elf(file) and "-prism.so" not in file.name and not OWN_LIBRARY.match(file.name)
+            and file.name != "libdxcompiler.so" and not file.name.startswith("libOpenImageDenoise_device_")]
+
+
 def dxc_library(dxc: Path, walker: Walker) -> Path | None:
     """The libdxcompiler.so DXC loads at run time (dlopen by that name, not a
     DT_NEEDED entry): searched as the dynamic loader does for the executable."""
@@ -698,7 +707,7 @@ def main(args, build_wheel) -> int:
         relink(file, real, final, walker, patchelf, (dxc_compiler,) if real == dxc else ())
     if args.split:
         build_wheel.add_prism_library_licenses([site / name for name in names], package / "licenses")
-    problems = check(site)
+    problems = check(site) + [problem for name in names for problem in usual_names(site / name / "bin")]
     if problems:
         raise SystemExit("bundle check failed:\n  " + "\n  ".join(problems))
     for name in names:
