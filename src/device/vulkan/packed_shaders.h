@@ -16,7 +16,7 @@ namespace prism::device::vulkan {
 // A raygen shader's variant (RaygenSource).
 struct RaygenVariant {
     ReorderMode reorder = ReorderMode::Off;
-    bool varyingEmitters = false, nestedDielectrics = false;
+    bool varyingEmitters = false, nestedDielectrics = false, lightAovs = false;
     uint32_t kernelFeatures = 0;
 };
 // The raygen shaders of the pack (kSceneSets in packed_shaders.cpp).

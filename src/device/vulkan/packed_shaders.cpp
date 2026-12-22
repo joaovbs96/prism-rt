@@ -28,7 +28,13 @@ enum Lights : uint32_t {
     kSpotsAndDome = 64,  // kLightsAndDome, some shaped
     kAnyLights = 127
 };
-enum Extras : uint32_t { kTextured = 1, kTexturedEmission = 2, kSmoothGlass = 4 }; // smooth glass: manifold estimation
+enum Extras : uint32_t {
+    kTextured = 1,
+    kTexturedEmission = 2,
+    kSmoothGlass = 4, // manifold estimation
+    kSpheres = 8,     // analytic spheres
+    kLightAovs = 16,  // direct and indirect light apart, for the denoiser
+};
 
 struct SceneSet {
     uint32_t modes, surfaces, cutouts, lights, extras;
@@ -41,6 +47,11 @@ constexpr SceneSet kSceneSets[] = {
     {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, 0},
     {kReorder, kOpaque | kGlass, kNoCutouts | kCutouts, kDomeOnly, kTextured | kTexturedEmission},
     {kReorder, kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kSmoothGlass},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kSpheres},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kTextured | kSpheres},
+    {kReorder, kOpaque | kGlass | kSubsurface, kNoCutouts | kCutouts, kDomeOnly | kFewLights | kLightsAndDome,
+     kTextured | kLightAovs},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kLightAovs},
     {kNoReorder, kOpaque | kGlass | kSubsurface, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured},
 };
 
@@ -56,6 +67,7 @@ uint32_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t 
     if (lights == kFewLights || lights == kFewSpots) features |= kFeatureFusedLights;
     if (lights == kFewSpots || lights == kSpotsAndDome) features |= kFeatureShapedLights;
     if ((extras & kSmoothGlass) != 0u) features |= kFeatureMnee;
+    if ((extras & kSpheres) != 0u) features |= kFeatureSpheres;
     return features;
 }
 
@@ -81,6 +93,7 @@ std::vector<RaygenVariant> PackedRaygens()
                                                            : ReorderMode::Off;
                         variant.varyingEmitters = (set.extras & kTexturedEmission) != 0u;
                         variant.nestedDielectrics = surface != kOpaque;
+                        variant.lightAovs = (set.extras & kLightAovs) != 0u;
                         variant.kernelFeatures = Features(surface, cutouts, lights, set.extras);
                     });
                 });
@@ -98,11 +111,11 @@ bool PackedSources(std::vector<PackedSource>* sources, std::string* error)
     };
     std::string source;
     for (RaygenVariant const& v : PackedRaygens()) {
-        if (!RaygenSource(v.reorder, kReorderByProgramMinPrograms, v.varyingEmitters, &source, error, false,
+        if (!RaygenSource(v.reorder, kReorderByProgramMinPrograms, v.varyingEmitters, &source, error, v.lightAovs,
                           v.nestedDielectrics, v.kernelFeatures))
             return false;
-        add(std::format("raygen {}{}{} {:x}", ReorderModeName(v.reorder), v.nestedDielectrics ? " nested" : "",
-                        v.varyingEmitters ? " emitters" : "", v.kernelFeatures),
+        add(std::format("raygen {}{}{}{} {:x}", ReorderModeName(v.reorder), v.nestedDielectrics ? " nested" : "",
+                        v.varyingEmitters ? " emitters" : "", v.lightAovs ? " light AOVs" : "", v.kernelFeatures),
             source, gpu::HlslStage{kMaterialCallProfile, ""});
     }
 #if PRISM_HAS_VK_OIDN

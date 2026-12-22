@@ -130,16 +130,16 @@ void CheckChoice(fs::path const& scratch)
 }
 
 #ifdef PRISM_HAS_VULKAN
-// The raygen source a device predicts for a scene (PredictRaygen).
+// The raygen source a device predicts for a scene (PredictRaygen), or its light AOV variant.
 std::string PredictedSource(prism::SceneOutlook const& scene, prism::MaterialTraits const& material, uint32_t programs,
-                            bool reorders)
+                            bool reorders, bool lightAovs)
 {
     prism::VaryingEmitterSignal notes;
     notes.NoteScene(scene);
     notes.NoteMaterial(material);
     const auto p = prism::device::PredictRaygen(notes.Current(), programs, false, false, true, reorders);
     std::string source, error;
-    check(prism::device::vulkan::RaygenSource(p.reorder, p.programs, p.varyingEmitters, &source, &error, false,
+    check(prism::device::vulkan::RaygenSource(p.reorder, p.programs, p.varyingEmitters, &source, &error, lightAovs,
                                               p.nestedDielectrics, p.kernelFeatures),
           "a predicted raygen shader is assembled: " + error);
     return source;
@@ -162,9 +162,10 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
 
     // Common scenes' predictions are in the list.
     const HlslStage library{vk::kMaterialCallProfile, ""};
-    prism::SceneOutlook dome, lights, both;
-    dome.domes = both.domes = 1;
-    dome.textures = both.textures = true;
+    prism::SceneOutlook dome, lights, both, spheres;
+    dome.domes = both.domes = spheres.domes = 1;
+    dome.textures = both.textures = spheres.textures = true;
+    spheres.spheres = true;
     lights.analyticLights = both.analyticLights = true;
     lights.litLights = both.litLights = 2;
     prism::MaterialTraits opaque, glass;
@@ -173,11 +174,22 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
         for (uint32_t programs : {2u, 20u})
             for (auto const* scene : {&dome, &lights, &both})
                 for (auto const* material : {&opaque, &glass})
-                    check(keys.contains(HlslPackKey(PredictedSource(*scene, *material, programs, reorders),
+                    check(keys.contains(HlslPackKey(PredictedSource(*scene, *material, programs, reorders, false),
                                                     HlslTarget::Spirv, library)),
                           std::format("the list has the shader of a scene of {} programs, {} domes, {} lights, "
                                       "interiors {}, reordering {}",
                                       programs, scene->domes, scene->litLights, material->interior, reorders));
+    for (uint32_t programs : {2u, 20u})
+        for (auto const* material : {&opaque, &glass}) {
+            check(keys.contains(HlslPackKey(PredictedSource(spheres, *material, programs, true, false),
+                                            HlslTarget::Spirv, library)),
+                  std::format("the list has the shader of a scene of spheres of {} programs", programs));
+            for (auto const* scene : {&dome, &lights, &both})
+                check(keys.contains(HlslPackKey(PredictedSource(*scene, *material, programs, true, true),
+                                                HlslTarget::Spirv, library)),
+                      std::format("the list has the light AOV shader of a scene of {} programs, {} domes, {} lights",
+                                  programs, scene->domes, scene->litLights));
+        }
 
     // The process's lookup finds every one, with a DXC that cannot run.
     const fs::path file = scratch / "sources.pack";
