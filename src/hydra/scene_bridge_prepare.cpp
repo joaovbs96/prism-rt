@@ -1005,6 +1005,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     path = jobPrototypePaths.erase(path);
                                 } else ++path;
                             }
+                            const bool lightsMoved = (jobDirtyKinds & static_cast<unsigned int>(
+                                SceneDirtyKind::Placement)) != 0 && _MovesLights(*bank, jobPlacementPaths);
                             bool placementRebuiltAll = false;
                             bool placementNeedsFullSnapshot = false;
                             bool batchNeedsFullSnapshot = false;
@@ -1163,8 +1165,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                             }
                             if (cancel->load(std::memory_order_relaxed))
                                 return result;
-                            if (jobDirtyKinds & static_cast<unsigned int>(
-                                    SceneDirtyKind::Environment)) {
+                            if (lightsMoved || (jobDirtyKinds & static_cast<unsigned int>(
+                                    SceneDirtyKind::Environment)) != 0) {
                                 bank->domeCount = 0;
                                 auto black = std::make_unique<ColorTexture>(
                                     Color3(0.0f));
@@ -1177,7 +1179,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 bank->lightTextureFiles.clear();
                                 bank->lightMemoryTextures.clear();
                                 bank->scene->lights.clear();
-                                bank->lightPaths.clear();
+                                bank->lightPlacements.clear();
+                                bank->lightInstancers.clear();
+                                bank->instancedDomes.clear();
                                 bank->lightLinkBits.clear();
                                 bank->shadowLinkBits.clear();
                                 _RefreshEnvironment(

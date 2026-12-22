@@ -323,8 +323,17 @@ struct Snapshot {
     // The application's default dome light (usdview's "Enable Default Dome
     // Light"), held back until the scene's own domes are known.
     SdfPath defaultDomePath;
-    // The prim of each of scene->lights (moving lights: _ComputeMotion).
-    std::vector<SdfPath> lightPaths;
+    // The prim and the instancing chain of each of scene->lights (moving
+    // lights: _ComputeMotion).
+    struct LightPlacement {
+        SdfPath path;
+        std::vector<InstanceLevel> chain;
+    };
+    std::vector<LightPlacement> lightPlacements;
+    // The instancers that place light prims, at every level (_MovesLights).
+    std::unordered_set<SdfPath, SdfPath::Hash> lightInstancers;
+    // The USD prims of the environment's domes that lie in instanced prototypes.
+    std::unordered_set<SdfPath, SdfPath::Hash> instancedDomes;
     std::unordered_set<std::string> warnedFeatures;
     std::unordered_set<SdfPath, SdfPath::Hash> warnedMotionPaths;
     std::unordered_map<SdfPath, Prototype, SdfPath::Hash> prototypes;
@@ -583,6 +592,12 @@ bool _ChangedInstanceInputs(HdContainerDataSourceHandle const &oldSource,
     uint64_t *scanned);
 bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
     SdfPath prototype, std::vector<InstanceLevel> const &chain, GfMatrix4d *result, float time = 0.0f);
+// The USD path of a prim as `chain` instances it: an instance proxy for native
+// instances, the prototype's prim for a PointInstancer.
+SdfPath _InstancePath(HdSceneIndexBaseRefPtr const &index, SdfPath path, std::vector<InstanceLevel> const &chain);
+// The USD prim a prim of an instanced prototype copies (/__Prototype_<n>/...
+// for native instances).
+SdfPath _PrototypePrimPath(SdfPath const &path);
 void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, RenderSettings const &settings);
 
 // Spheres (spheres.cpp).
@@ -641,6 +656,8 @@ bool _IsEngineLightPath(SdfPath const &path);
 void _ApplyDefaultDome(HdSceneIndexBaseRefPtr const &scene, Snapshot *snapshot);
 void _AddLight(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
                HdSceneIndexPrim const &prim, Snapshot *snapshot);
+// Whether a placement edit of `paths` (empty: of every prim) moves instanced lights.
+bool _MovesLights(Snapshot const &snapshot, std::unordered_set<SdfPath, SdfPath::Hash> const &paths);
 
 // Snapshot builds (build.cpp).
 void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,

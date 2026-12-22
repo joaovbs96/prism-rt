@@ -262,6 +262,21 @@ public:
     using LinkCategories = std::function<void(pxr::SdfPath const&, std::vector<std::string>*,
                                               std::vector<std::string>*)>;
 
+    // A place a UsdLux light shines from.
+    struct LightPlacement {
+        pxr::GfMatrix4d world{1.0};
+        std::vector<pxr::GfMatrix4d> worldSamples;  // at each motion time
+    };
+    struct PlacedLight {
+        pxr::UsdPrim prim;                          // for a native instance: the prototype's
+        pxr::SdfPath path;                          // the prim of the first placement (an instance proxy)
+        std::vector<LightPlacement> placements;
+    };
+    // The stage's lights with a visible placement, placed as the gprims are: where they are
+    // authored, or once per visible instance of the prototypes they lie in.
+    static std::vector<PlacedLight> placeLights(pxr::UsdStageRefPtr const& stage, pxr::UsdTimeCode time,
+                                                std::vector<double> const& motionTimes);
+
     // Adds the loaded prims to `scene` (src/usd/usd_loader.cpp): the
     // materials, a mesh per shape (one per prim; instanced prims share it), an
     // instance per placement in traversal order, and the analytic spheres (a
@@ -324,6 +339,12 @@ public:
     }
 
 private:
+    // Placements alone (placeLights): no stage is loaded.
+    explicit USDMesh(pxr::UsdTimeCode time)
+        : m_options{.time = time, .renderer = prism::RendererOptions{}},
+          m_xformCache(std::make_unique<pxr::UsdGeomXformCache>(time))
+    {}
+
     PRISM_USD_INTERNAL_API void load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
               const std::string& mx_libraries_path, const std::string& mx_mdl_path);
 
@@ -432,8 +453,10 @@ private:
     // primvars UsdImaging gives native instancers).
     std::shared_ptr<const InstancePrimvars> instancePrimvars(std::vector<InstanceLevel> const& chain);
 
-    // Whether a placement renders: visible (with every PointInstancer of its
-    // chain) and of an included purpose.
+    // Whether a placement is visible, with every PointInstancer of its chain.
+    bool visible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain) const;
+
+    // Whether a placement renders: visible and of an included purpose.
     bool eligible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain) const;
 
     // The prim id of a (prim, instancer) pair: as the Hydra delegate numbers
@@ -474,6 +497,10 @@ private:
                       std::unordered_map<pxr::SdfPath, pxr::VtVec3fArray, pxr::SdfPath::Hash>* skinned);
 
     void addGprim(pxr::UsdPrim const& prim);
+
+    // Finds the PointInstancers' prototypes; returns the roots to traverse: the stage's and
+    // its native prototypes.
+    std::vector<pxr::UsdPrim> collectPrototypeRoots(pxr::UsdStageRefPtr const& stage);
 
     void collectGeometry(pxr::UsdStageRefPtr const& stage);
 

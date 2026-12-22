@@ -10,15 +10,18 @@
 #include "scene/scene_lights.h"
 #include "usd/gf_convert.h"
 #include "usd/light_color_space.h"
+#include "usd/light_instances.h"
 
 #include "pxr/usd/ar/resolver.h"
 #include "pxr/usd/ar/resolverContextBinder.h"
 #include "pxr/usd/sdf/assetPath.h"
 #include "pxr/usd/usdLux/blackbody.h"
+#include "pxr/imaging/hd/instancedBySchema.h"
 #include "pxr/imaging/hd/light.h"
 #include "pxr/imaging/hd/lightSchema.h"
 #include "pxr/imaging/hd/tokens.h"
 
+#include <algorithm>
 #include <array>
 #include <exception>
 #include <filesystem>
@@ -106,11 +109,56 @@ void _PrepareDomes(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path, Sna
         _PrepareDomes(scene, child, snapshot, cancelled, prepared);
 }
 
+// Where a light prim shines from: its own place, or each visible instance of
+// the prototype it lies in. Notes the instancers of every level (_MovesLights).
+static std::vector<InstancePlacement> _LightPlacements(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
+                                                       HdSceneIndexPrim const &prim, Snapshot *snapshot)
+{
+    std::function<void(HdContainerDataSourceHandle const &)> note = [&](HdContainerDataSourceHandle const &data) {
+        auto const by = HdInstancedBySchema::GetFromParent(data);
+        if (!by || !by.GetPaths()) return;
+        for (SdfPath const &instancer : by.GetPaths()->GetTypedValue(0.0f))
+            if (snapshot->lightInstancers.insert(instancer).second) note(scene->GetPrim(instancer).dataSource);
+    };
+    note(prim.dataSource);
+    if (!_WorldVisible(scene, path)) return {};
+    if (!HdInstancedBySchema::GetFromParent(prim.dataSource)) return {{_WorldTransform(scene, path), {}, -1, {}}};
+    std::vector<InstancePlacement> placements = _InstancePlacements(scene, path, prim.dataSource);
+    std::erase_if(placements, [&](InstancePlacement const &placement) {
+        return std::any_of(placement.chain.begin(), placement.chain.end(), [&](InstanceLevel const &level) {
+            return !_WorldVisible(scene, level.instancerPath);
+        });
+    });
+    return placements;
+}
+
+bool _MovesLights(Snapshot const &snapshot, std::unordered_set<SdfPath, SdfPath::Hash> const &paths)
+{
+    return std::any_of(snapshot.lightInstancers.begin(), snapshot.lightInstancers.end(), [&](SdfPath path) {
+        if (paths.empty()) return true;
+        for (; !path.IsEmpty() && path != SdfPath::AbsoluteRootPath(); path = path.GetParentPath())
+            if (paths.contains(path)) return true;
+        return false;
+    });
+}
+
 void _SetDomeEnvironment(HdSceneIndexBaseRefPtr const &scene,
                          SdfPath const &path, HdSceneIndexPrim const &prim,
                          Snapshot *snapshot)
 {
-    if (_BackdropSkips(snapshot, path) || !_WorldVisible(scene, path)) return;
+    if (_BackdropSkips(snapshot, path)) return;
+    std::vector<InstancePlacement> const placements = _LightPlacements(scene, path, prim, snapshot);
+    if (placements.empty()) return;
+    if (!placements.front().chain.empty()) {
+        // One dome per USD prim: the authored one when it is drawn too, else
+        // the first visible instance's.
+        SdfPath const authored = _PrototypePrimPath(path);
+        const bool drawn = scene->GetPrim(authored).primType == HdPrimTypeTokens->domeLight ||
+            !snapshot->instancedDomes.insert(authored).second;
+        if (drawn || placements.size() > 1)
+            prism::usd::WarnInstancedDome(_InstancePath(scene, path, placements.front().chain));
+        if (drawn) return;
+    }
     HdLightSchema schema = HdLightSchema::GetFromParent(prim.dataSource);
     HdContainerDataSourceHandle light = schema.GetContainer();
     if (!light) return;
@@ -154,7 +202,7 @@ void _SetDomeEnvironment(HdSceneIndexBaseRefPtr const &scene,
     if (!snapshot->environmentTexture)
         snapshot->environmentTexture = std::make_unique<ColorTexture>(Color3(1.0f));
     try {
-        const GfMatrix4d worldToDome = _WorldTransform(scene, path).GetInverse();
+        const GfMatrix4d worldToDome = placements.front().transform.GetInverse();
         std::array<float, 9> linear{};
         for (int row = 0; row < 3; ++row)
             for (int column = 0; column < 3; ++column)
@@ -264,7 +312,8 @@ void _AddAnalyticLight(HdSceneIndexBaseRefPtr const &scene,
             TF_WARN("PrismRT: light type '%s' is not supported and will be skipped", type.GetText());
         return;
     }
-    if (!_WorldVisible(scene, path)) return;
+    std::vector<InstancePlacement> const placements = _LightPlacements(scene, path, prim, snapshot);
+    if (placements.empty()) return;
     HdContainerDataSourceHandle light =
         HdLightSchema::GetFromParent(prim.dataSource).GetContainer();
     if (!light) return;
@@ -293,11 +342,6 @@ void _AddAnalyticLight(HdSceneIndexBaseRefPtr const &scene,
     params.shaping = _ShapingParameters(light);
     params.shaping.focusTintColorSpace =
         _LightColorSpace(snapshot, tags.focusTint, prism::color::UntaggedColorInput::LightColor);
-    const GfMatrix4d world = _WorldTransform(scene, path);
-    std::array<double, 16> matrix{};
-    for (int row = 0; row < 4; ++row)
-        for (int column = 0; column < 4; ++column) matrix[row * 4 + column] = world[row][column];
-    prism::SceneLight result = prism::MakeSceneLight(params, matrix, snapshot->scene->color());
     // Light linking (HdsiLightLinkingSceneIndex): a category per non-trivial
     // collection, at most 32 of each kind.
     auto categoryBit = [&](TfToken const &category, auto &bits) -> uint32_t {
@@ -306,10 +350,11 @@ void _AddAnalyticLight(HdSceneIndexBaseRefPtr const &scene,
             TF_WARN("PrismRT: more than 32 light or shadow link collections; further ones are ignored");
         return bit;
     };
-    result.lightLinkBit = categoryBit(_ContainerValue(light, HdTokens->lightLink, TfToken()),
-                                      snapshot->lightLinkBits);
-    result.shadowLinkBit = categoryBit(_ContainerValue(light, HdTokens->shadowLink, TfToken()),
-                                       snapshot->shadowLinkBits);
+    const uint32_t lightLinkBit = categoryBit(_ContainerValue(light, HdTokens->lightLink, TfToken()),
+                                              snapshot->lightLinkBits);
+    const uint32_t shadowLinkBit = categoryBit(_ContainerValue(light, HdTokens->shadowLink, TfToken()),
+                                               snapshot->shadowLinkBits);
+    std::shared_ptr<Texture<Color3>> texture;
     if (params.shape == prism::LightShape::Rect) {
         const SdfAssetPath asset = _ContainerValue(light, HdLightTokens->textureFile, SdfAssetPath());
         std::string source;
@@ -320,7 +365,7 @@ void _AddAnalyticLight(HdSceneIndexBaseRefPtr const &scene,
                 .push_back(path);
             if (prism::materialx::ServedFromMemory(source)) snapshot->lightMemoryTextures.insert(source);
             try {
-                result.texture = std::make_shared<ImageTexture<Color3>>(
+                texture = std::make_shared<ImageTexture<Color3>>(
                     resolved, _LightColorSpace(snapshot, tags.texture, prism::color::UntaggedColorInput::LightTexture),
                     snapshot->scene->colorManagement);
             } catch (std::exception const &e) {
@@ -330,9 +375,18 @@ void _AddAnalyticLight(HdSceneIndexBaseRefPtr const &scene,
             TF_WARN("PrismRT: could not resolve light texture '%s'", asset.GetAssetPath().c_str());
         }
     }
-    snapshot->scene->lights.push_back(std::move(result));
-    snapshot->lightPaths.resize(snapshot->scene->lights.size() - 1);
-    snapshot->lightPaths.push_back(path);
+    for (InstancePlacement const &placement : placements) {
+        std::array<double, 16> matrix{};
+        for (int row = 0; row < 4; ++row)
+            for (int column = 0; column < 4; ++column) matrix[row * 4 + column] = placement.transform[row][column];
+        prism::SceneLight result = prism::MakeSceneLight(params, matrix, snapshot->scene->color());
+        result.lightLinkBit = lightLinkBit;
+        result.shadowLinkBit = shadowLinkBit;
+        result.texture = texture;
+        snapshot->scene->lights.push_back(std::move(result));
+        snapshot->lightPlacements.resize(snapshot->scene->lights.size() - 1);
+        snapshot->lightPlacements.push_back({path, placement.chain});
+    }
 }
 
 // A light prim: the application's own (usdview's camera light) lights the
