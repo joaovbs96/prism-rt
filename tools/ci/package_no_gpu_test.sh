@@ -85,8 +85,8 @@ check_no_gpu_libraries() {  # check_no_gpu_libraries <when>
     pass "$1: no libvulkan.so.1 or libGL.so.1 on the system"
 }
 
-# 1. Unpack.
-tar -xzf "$archive" -C "$work/package"
+# 1. Unpack. A root without the archive's user ids (a user namespace) cannot restore its owners.
+tar --no-same-owner -xzf "$archive" -C "$work/package"
 # The top-level folder is prismrt-<version>, the archive holds nothing else.
 top=$(ls "$work/package")
 [ "$(printf '%s\n' "$top" | wc -l)" -eq 1 ] && case $top in prismrt-*) true ;; *) false ;; esac ||

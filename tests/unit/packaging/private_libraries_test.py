@@ -13,6 +13,7 @@ name, which other software in the process needs.
 usage: private_libraries_test.py <C or C++ compiler> <patchelf>
 Exits with 77 (skipped) when there is no patchelf.
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -81,6 +82,8 @@ def load(*arguments: str) -> tuple[int, str]:
 
 def main() -> int:
     compiler, patchelf = sys.argv[1:]
+    # The search path of the test environment may hold a real libpng16.so.16, found before the run paths here.
+    os.environ.pop("LD_LIBRARY_PATH", None)
     if not Path(patchelf).is_file():
         print("patchelf not found: install it (pip install patchelf) or put it on PATH; skipping")
         return 77
