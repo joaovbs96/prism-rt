@@ -19,6 +19,9 @@ sorted names (one per line, each ending in a newline, UTF-8), so two runs can
 be compared by one line. After the run, the per-test durations and results
 go to a JSON file (--durations; default ci-test-durations.json in the build
 tree). The exit status is CTest's (or 2 for a usage or configuration error).
+A skipped test does not fail CTest, so the tests in REQUIRED_TESTS, which skip
+where something they need is missing, fail the run here when they did not run
+(only a warning with --allow-config-drift).
 
 With --retry-failed (CI passes it; off by default), the tests that failed
 are run once more (ctest --rerun-failed). A test that passes on that retry
@@ -77,6 +80,15 @@ REQUIRED_PLATFORM: dict[str, dict[str, str]] = {
     # The Linux tests run in the usdview build, which builds no wheels;
     # readelf registers the relocatable-install test.
     "linux": {"PRISM_READELF": FOUND},
+}
+
+# Tests that skip without the scene plugins or patchelf, and must run in CI.
+# On Windows the build's OpenUSD has Python, which a wheel cannot carry: CI
+# runs the same script on the wheels it ships.
+REQUIRED_TESTS: dict[str, tuple[str, ...]] = {
+    "windows": (),
+    "macos": ("prism_python_wheel_install",),
+    "linux": ("prism_python_wheel_install",),
 }
 
 TIMEOUT_SECONDS = 1800
@@ -165,6 +177,12 @@ def durations(junit_xml: str) -> dict[str, dict[str, object]]:
                 "skipped" if case.find("skipped") is not None else "run")
         result[case.get("name", "")] = {"seconds": float(case.get("time") or 0.0), "status": status}
     return result
+
+
+def required_not_run(tests: dict[str, dict[str, object]], platform: str) -> list[str]:
+    """The platform's REQUIRED_TESTS that were skipped, disabled or not registered."""
+    return [name for name in REQUIRED_TESTS[platform]
+            if tests.get(name, {}).get("status") not in ("run", "fail", "failed")]
 
 
 def retried_flaky(first: dict[str, dict[str, object]], retry: dict[str, dict[str, object]]) -> list[str]:
@@ -288,10 +306,16 @@ def main(argv: list[str] | None = None) -> int:
                         tests[name]["retry"] = result
             report["flaky"] = flaky
             report_flaky(flaky, flaky_path)
+        not_run = required_not_run(tests, args.platform)
+        if not_run and not args.allow_config_drift:
+            status = status or 1
         report["exit_status"] = status
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     print(f"ci tests: durations in {output}", flush=True)
+    if not_run:
+        word = "warning" if args.allow_config_drift else "error"
+        print(f"{word}: tests that CI must run did not run ({args.platform}): {', '.join(not_run)}", flush=True)
     return status
 
 
