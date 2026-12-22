@@ -37,16 +37,32 @@ inline PXR_NS::SdfPath NativePrototype(PXR_NS::SdfPath const& path)
     return PXR_NS::UsdPrim::IsPathInPrototype(path) ? path.GetPrefixes().front() : PXR_NS::SdfPath();
 }
 
-// The path to match a prim with a light's link collection: a light in a native prototype
-// names the prims there (of every instance), other lights the scene's. `paths`: the prim in
-// the native prototypes it lies in, innermost first, then in the scene.
-inline PXR_NS::SdfPath const& LinkPath(std::vector<PXR_NS::SdfPath> const& paths,
-                                       PXR_NS::SdfPath const& lightPrototype)
+// A drawn prim in one namespace (a native prototype or the scene): its path, then the
+// PointInstancers that draw it from a prototype elsewhere, innermost first.
+using LinkPaths = std::vector<PXR_NS::SdfPath>;
+
+// The namespace to match a prim with a light's link collection in: a light in a native
+// prototype names the prims there (of every instance), other lights the scene's. `scopes`: the
+// prim in the native prototypes it lies in, innermost first, then in the scene.
+inline LinkPaths const& LinkScope(std::vector<LinkPaths> const& scopes, PXR_NS::SdfPath const& lightPrototype)
 {
     if (!lightPrototype.IsEmpty())
-        for (PXR_NS::SdfPath const& path : paths)
-            if (path.HasPrefix(lightPrototype)) return path;
-    return paths.back();
+        for (LinkPaths const& paths : scopes)
+            if (paths.back().HasPrefix(lightPrototype)) return paths;
+    return scopes.back();
+}
+
+// Whether a link collection, which `match` evaluates on a path, includes a prim. A collection
+// that names a PointInstancer (its answer there isn't that of the parent it shares with the
+// prototype) names its instances.
+template <class Match>
+bool LinkIncludes(Match const& match, LinkPaths const& paths)
+{
+    bool included = match(paths.front());
+    for (size_t i = 1; i < paths.size(); ++i)
+        if (match(paths[i]) != included && match(paths[i - 1].GetCommonPrefix(paths[i])) == included)
+            included = !included;
+    return included;
 }
 
 } // namespace prism::usd

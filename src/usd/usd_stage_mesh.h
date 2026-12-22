@@ -249,6 +249,8 @@ public:
         int primId = -1;
         int instanceId = -1;
         pxr::SdfPath path;                        // the prim (an instance proxy for native instances)
+        // The PointInstancers that draw it from a prototype elsewhere, innermost first.
+        std::vector<pxr::SdfPath> instancers;
     };
 
     size_t sphereCount() const { return m_spherePlacements.size(); }
@@ -259,7 +261,7 @@ public:
 
     // Light and shadow link categories of a placement's prim (its light and
     // shadow categories).
-    using LinkCategories = std::function<void(pxr::SdfPath const&, std::vector<std::string>*,
+    using LinkCategories = std::function<void(PlacementIds const&, std::vector<std::string>*,
                                               std::vector<std::string>*)>;
 
     // A place a UsdLux light shines from.
@@ -402,6 +404,7 @@ private:
         pxr::UsdPrim instancer;
         int sourceIndex = -1;
         bool native = false;
+        pxr::SdfPath path;  // in the scene (an instance proxy's inside native instances)
     };
     // A placement of a prim's local space in the world.
     struct Instance {

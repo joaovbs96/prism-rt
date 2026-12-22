@@ -7,8 +7,9 @@
 
 # Light and shadow linking with instances: collections of lights inside
 # prototypes (they name the prims of every instance) and collections that name
-# an instancer, a native instance or a prim in one, by targets and by
-# expressions. The variant "authored" holds the same models without instances.
+# an instancer (of prototypes below it or elsewhere), a native instance or a
+# prim in one, by targets and by expressions. The variant "authored" holds the
+# same models without instances.
 class "Library"
 {
     def Xform "Lamp"
@@ -84,6 +85,18 @@ class "Library"
     }
 }
 
+def Scope "Parts"
+{
+    def Mesh "Crate"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.4, 0.1, 1.8), (0.4, 0.1, 1.8), (0.4, 0.1, 1), (-0.4, 0.1, 1)]
+        color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
+        uniform token subdivisionScheme = "none"
+    }
+}
+
 def Xform "World" (
     variants = {
         string lamps = "instanced"
@@ -120,7 +133,7 @@ def Xform "World" (
         bool inputs:normalize = 1
         float3 xformOp:rotateXYZ = (-40, -30, 0)
         uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
-        rel collection:lightLink:excludes = [</World/Lamps>, </World/PostB>]
+        rel collection:lightLink:excludes = [</World/Lamps>, </World/PostB>, </World/Crates>]
         rel collection:shadowLink:excludes = </World/PostA>
     }
 
@@ -134,7 +147,7 @@ def Xform "World" (
         double3 xformOp:translate = (1.9, 1.2, 1)
         uniform token[] xformOpOrder = ["xformOp:translate"]
         uniform bool collection:lightLink:includeRoot = 0
-        rel collection:lightLink:includes = </World/PostB/Sign>
+        rel collection:lightLink:includes = [</World/PostB/Sign>, </World/Crates>]
     }
 
     def SphereLight "Key" (
@@ -180,6 +193,13 @@ def Xform "World" (
                 }
             }
 
+            def PointInstancer "Crates"
+            {
+                int[] protoIndices = [0, 0]
+                point3f[] positions = [(1.6, 0, 1), (-1.3, 0, 0.8)]
+                rel prototypes = </Parts/Crate>
+            }
+
             over "PostA" (
                 instanceable = true
             )
@@ -221,6 +241,25 @@ def Xform "World" (
                         rel collection:lightLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp1/Shade>]
                         rel collection:shadowLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp1/Shade>]
                     }
+                }
+            }
+
+            def Xform "Crates"
+            {
+                def "Crate0" (
+                    prepend references = </Parts/Crate>
+                )
+                {
+                    double3 xformOp:translate = (1.6, 0, 1)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+
+                def "Crate1" (
+                    prepend references = </Parts/Crate>
+                )
+                {
+                    double3 xformOp:translate = (-1.3, 0, 0.8)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
                 }
             }
 

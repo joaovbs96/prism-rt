@@ -743,11 +743,12 @@ void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
                     return categories.IsIncludedInCategory(category.first);
                 });
             } else if (chain != snapshot->geomToInstanceChain.end() && !chain->second.empty()) {
-                const std::vector<SdfPath> paths = _InstancePaths(index, path, chain->second, &masks.perInstance);
+                auto const scopes = _InstancePaths(index, path, chain->second, &masks.perInstance);
                 apply([&](Snapshot::LinkCategory const &category) {
                     auto const collection = collections.find(category);
-                    return collection != collections.end() &&
-                        bool(collection->second.Match(prism::usd::LinkPath(paths, category.second)));
+                    return collection != collections.end() && prism::usd::LinkIncludes(
+                        [&](SdfPath const &p) { return bool(collection->second.Match(p)); },
+                        prism::usd::LinkScope(scopes, category.second));
                 });
             }
             cached = byPath.insert_or_assign(path, masks).first;

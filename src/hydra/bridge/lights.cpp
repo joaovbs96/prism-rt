@@ -158,7 +158,7 @@ void _SetDomeEnvironment(HdSceneIndexBaseRefPtr const &scene,
         const bool drawn = scene->GetPrim(authored).primType == HdPrimTypeTokens->domeLight ||
             !snapshot->instancedDomes.insert(authored).second;
         if (drawn || placements.size() > 1)
-            prism::usd::WarnInstancedDome(_InstancePaths(scene, path, placements.front().chain).back());
+            prism::usd::WarnInstancedDome(_InstancePaths(scene, path, placements.front().chain).back().front());
         if (drawn) return;
     }
     HdLightSchema schema = HdLightSchema::GetFromParent(prim.dataSource);

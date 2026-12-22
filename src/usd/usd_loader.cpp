@@ -127,21 +127,34 @@ public:
         return key;
     }
     bool active() const { return !m_light.empty() || !m_shadow.empty(); }
-    // The light and shadow categories of a prim (in a native instance: its instance proxy).
-    void categories(UsdStageRefPtr const& stage, SdfPath const& path, std::vector<std::string>* light,
+    // The light and shadow categories of a prim. `paths`: in the scene (instance proxies for
+    // native instances).
+    void categories(UsdStageRefPtr const& stage, LinkPaths const& paths, std::vector<std::string>* light,
                     std::vector<std::string>* shadow) const
     {
-        SdfPathVector paths{path};
-        for (UsdPrim prim = m_inPrototypes ? stage->GetPrimAtPath(path) : UsdPrim(); prim && prim.IsInstanceProxy();
-             prim = stage->GetPrimAtPath(paths.front())) {
-            UsdPrim instance = prim;
+        std::vector<LinkPaths> scopes{paths};
+        for (size_t count = m_inPrototypes ? paths.size() : 0; count > 0;) {
+            // The outermost native instance that holds one of the first `count` paths.
+            UsdPrim instance = stage->GetPrimAtPath(scopes.front()[count - 1]);
+            if (!instance || !instance.IsInstanceProxy()) {
+                --count;
+                continue;
+            }
             while (instance.IsInstanceProxy()) instance = instance.GetParent();
-            paths.insert(paths.begin(), prim.GetPath().ReplacePrefix(instance.GetPath(),
-                                                                     instance.GetPrototype().GetPath()));
+            LinkPaths inner(scopes.front().begin(), scopes.front().begin() + count);
+            for (SdfPath& path : inner)
+                path = path.ReplacePrefix(instance.GetPath(), instance.GetPrototype().GetPath());
+            scopes.insert(scopes.begin(), std::move(inner));
         }
         auto add = [&](std::vector<Category> const& kind, std::vector<std::string>* keys) {
-            for (auto const& category : kind)
-                if (category.query.IsPathIncluded(LinkPath(paths, category.prototype))) keys->push_back(category.key);
+            for (auto const& category : kind) {
+                // A rule map answers for prims only: the root's answer is that of an unnamed prim.
+                auto match = [&](SdfPath const& path) {
+                    const bool root = path.IsAbsoluteRootPath() && category.query.UsesPathExpansionRuleMap();
+                    return category.query.IsPathIncluded(root ? SdfPath("/_") : path);
+                };
+                if (LinkIncludes(match, LinkScope(scopes, category.prototype))) keys->push_back(category.key);
+            }
         };
         add(m_light, light);
         add(m_shadow, shadow);
@@ -371,8 +384,10 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     outlook.curves = reader->curvePlacementCount() > 0;
     if (auto const& signal = renderer.varyingEmitters()) signal->NoteScene(outlook);
     reader->emit(scene, links.active() ? USDMesh::LinkCategories(
-        [&](SdfPath const& path, std::vector<std::string>* light, std::vector<std::string>* shadow) {
-            links.categories(stage, path, light, shadow);
+        [&](USDMesh::PlacementIds const& ids, std::vector<std::string>* light, std::vector<std::string>* shadow) {
+            LinkPaths paths{ids.path};
+            paths.insert(paths.end(), ids.instancers.begin(), ids.instancers.end());
+            links.categories(stage, paths, light, shadow);
         }) : USDMesh::LinkCategories(), options.materialOverrides);
     if (reader->materialsDeferred())
         detail::SceneAccess::setCommitBarrier(scene, [reader](Scene& committing) { reader->finishMaterials(committing); });

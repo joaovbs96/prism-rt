@@ -188,7 +188,7 @@ void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
                                                      uint32_t(value.components), prism::DataType::Float32);
                 instance.primvars.push_back(std::move(primvar));
             }
-        if (categories) categories(ids.path, &instance.lightLinkCategories, &instance.shadowLinkCategories);
+        if (categories) categories(ids, &instance.lightLinkCategories, &instance.shadowLinkCategories);
         return instance;
     };
     for (size_t p = 0; p < m_meshPlacements.size(); ++p) {
@@ -627,7 +627,8 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
                             ? parent.instanceId * int(sources.size()) + int(ordinal) : int(ordinal);
                         placement.instancerPath = instancerPrim.GetPath();
                         placement.chain = parent.chain;
-                        placement.chain.push_back({instancerPrim, sources[ordinal], false});
+                        placement.chain.push_back({instancerPrim, sources[ordinal], false,
+                                                   parent.proxyOf(instancerPrim.GetPath())});
                         placement.prototypeRoot = parent.prototypeRoot;
                         placement.proxyRoot = parent.proxyRoot;
                         result.push_back(std::move(placement));
@@ -665,7 +666,8 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
                     placement.prototypeRoot = root.GetPath();
                     placement.proxyRoot = parent.proxyOf(instance.GetPath());
                     // The native level's primvars are read from the proxy.
-                    placement.chain.push_back({instance.GetStage()->GetPrimAtPath(placement.proxyRoot), -1, true});
+                    placement.chain.push_back({instance.GetStage()->GetPrimAtPath(placement.proxyRoot), -1, true,
+                                               placement.proxyRoot});
                     result.push_back(std::move(placement));
                 }
             }
@@ -936,6 +938,9 @@ void USDMesh::addGprim(pxr::UsdPrim const& prim)
         ids.primId = primId(prim.GetPath(), placement.instancerPath);
         ids.instanceId = placement.instanceId;
         ids.path = proxy.GetPath();
+        for (auto level = placement.chain.rbegin(); level != placement.chain.rend(); ++level)
+            if (!level->native && !(ids.instancers.empty() ? ids.path : ids.instancers.back()).HasPrefix(level->path))
+                ids.instancers.push_back(level->path);
         // Hidden placements keep their prim id (the delegate numbers them
         // too) but are not converted.
         if (!eligible(proxy, placement.chain)) continue;

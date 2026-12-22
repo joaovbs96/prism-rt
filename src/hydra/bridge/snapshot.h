@@ -280,7 +280,7 @@ struct Snapshot {
     std::vector<std::unique_ptr<Environment>> domeEnvironments;
     // Light/shadow-link categories of the lights, as bits (SceneLight), and
     // their collections, which instanced prims are matched with. A category is
-    // told apart by the native prototype its light lies in (prism::usd::LinkPath).
+    // told apart by the native prototype its light lies in (prism::usd::LinkScope).
     using LinkCategory = std::pair<TfToken, SdfPath>;
     prism::revision::LinkCategories<LinkCategory, TfHash> lightLinkBits, shadowLinkBits;
     std::unordered_map<LinkCategory, SdfPathExpression, TfHash> linkCollections;
@@ -596,10 +596,10 @@ bool _ChangedInstanceInputs(HdContainerDataSourceHandle const &oldSource,
     uint64_t *scanned);
 bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
     SdfPath prototype, std::vector<InstanceLevel> const &chain, GfMatrix4d *result, float time = 0.0f);
-// The USD paths of a prim that `chain` instances: in the native prototypes it
-// lies in, innermost first, then in the scene (an instance proxy for native
-// instances, which set `perInstance`; the prototype's prim for a PointInstancer).
-std::vector<SdfPath> _InstancePaths(HdSceneIndexBaseRefPtr const &index, SdfPath path,
+// The USD paths of a prim that `chain` instances (prism::usd::LinkPaths): in the
+// native prototypes it lies in, innermost first, then in the scene (an instance
+// proxy for native instances, which set `perInstance`).
+std::vector<SdfPathVector> _InstancePaths(HdSceneIndexBaseRefPtr const &index, SdfPath path,
     std::vector<InstanceLevel> const &chain, bool *perInstance = nullptr);
 // The USD prim a prim of an instanced prototype copies (/__Prototype_<n>/...
 // for native instances).
