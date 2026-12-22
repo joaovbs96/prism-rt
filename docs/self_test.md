@@ -11,23 +11,30 @@ PrismRT --self-test [report file]
 python -m prismrt.self_test [report file]
 ```
 
-In a package, use `prism_render.bat --self-test` or `./prism_render.sh --self-test`. Without a file name the report is `prismrt-self-test.txt` in the current folder (in the temporary folder if the current one cannot be written).
+In a package, use `prism_render.bat --self-test` or `./prism_render.sh --self-test`. Without a file name the report is `prismrt-self-test-<date>-<time>.txt` in the current folder (in the temporary folder if the current one cannot be written). A file that is not a self-test report is never replaced.
 
-The exit code is 0 when no test failed, 1 when a test failed or did not come back, and 2 when no report could be written.
+The exit code is 0 when no test failed, and 1 when a test failed or did not come back, or no report could be written.
 
 ## What it does
 
 Small scenes made in code, 128 x 96 at 48 samples: diffuse, a textured MaterialX material, glass, curves, 400 instances, motion blur, a dome light and one edit of a rendered scene, plus one denoised render where the build has a denoiser.
 
 - The CPU renders every scene twice, with two random seeds. The difference between the two is that scene's noise floor.
-- Each GPU device (`vulkan`, `metal`) renders every scene with the first seed. A test passes when the GPU image is within a quarter of the noise floor of the CPU image and their mean brightness agrees within 1%. It is a warning when the difference stays within the noise floor and 2%, and a failure beyond that.
-- A scene the GPU device hands to the CPU, or a shader that does not compile, is a failure.
+- Each GPU device (`vulkan`, `metal`) renders every scene with the first seed. A test passes when the GPU image is within a quarter of the noise floor of the CPU image and their mean brightness agrees within 1%. It is a warning when the difference stays within the noise floor and 2%, and a failure beyond that. Motion blur is compared with a CPU render that takes one shutter instant per pass, as the GPU does.
+- A scene the GPU device hands to the CPU, or a shader that does not compile, is a failure. A denoiser that runs on the CPU for a GPU device is a warning.
+- The run uses a temporary cache folder, so every shader is compiled again, and the report says whether the normal cache folder is writable.
 
-A failed test does not stop the others. If the GPU device is lost or hangs, its remaining tests are skipped. The report is written before and after every test, so a crash still leaves a report, with the test in progress marked "did not finish".
+A failed test does not stop the others. If a GPU is lost or hangs, nothing more is sent to a GPU. The report is written before and after every test, so a crash still leaves a report, with the test in progress marked "did not finish".
 
-PrismRT renders on one GPU, the first discrete one. To test another one, select its driver with the Vulkan loader's `VK_LOADER_DRIVERS_SELECT` variable, for example `*igvk*` (Intel on Windows) or `*amd*`. The report lists every GPU either way.
+The graphics cards the system lists decide what the result means. When no card is listed, or none has what the device needs, the GPU tests do not run and the result line says so ("no graphics card tested", with the reason). When a listed card has what is needed and the device cannot be created, the test fails. A driver that the Vulkan loader does not find looks like a missing card: check the result line.
 
-`PRISM_DISABLE_VULKAN=1` or `PRISM_DISABLE_METAL=1` leave a GPU device out.
+PrismRT renders on one GPU, the first discrete one. To test another one, select its driver with the Vulkan loader's `VK_LOADER_DRIVERS_SELECT` variable, for example `*igvk*` (Intel on Windows), `*amd*` (AMD on Windows), `*radeon*` or `*intel*` (Linux, Mesa). The report lists every GPU either way.
+
+`PRISM_DEVICE=cpu` runs the CPU tests only, for example when the GPU freezes the machine. Outside the packages, `PRISM_DISABLE_VULKAN=1` or `PRISM_DISABLE_METAL=1` leave one GPU device out.
+
+## What it does not cover
+
+Loading scene files, the Hydra delegate and usdview, writing images, scenes with many materials (which use the callable and ray tracing pipeline paths of the GPU devices), and more than one GPU at a time. A program or a Python module that cannot start, for example because a library is missing, writes no report: attach the console output instead.
 
 ## What the report holds
 

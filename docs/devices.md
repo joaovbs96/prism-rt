@@ -172,7 +172,7 @@ Before it builds the acceleration structures, the Vulkan and Metal devices check
 
 ### Reporting a GPU problem
 
-Run a small render with the Khronos validation layer, which comes with the Vulkan SDK, and attach the output:
+Run the [self-test](self_test.md) (`PrismRT --self-test`) and attach its report. If it stops or crashes, also run a small render with the Khronos validation layer, which comes with the Vulkan SDK, and attach the output:
 
 ```powershell
 $env:VK_INSTANCE_LAYERS = "VK_LAYER_KHRONOS_validation"

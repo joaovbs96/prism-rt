@@ -8,8 +8,18 @@ namespace prism::selftest {
 // Operating system, processor and memory.
 Section SystemSection();
 
-// One section per Vulkan physical device (driver, limits and features PrismRT
-// uses), or one with a note when there is none.
-std::vector<Section> VulkanSections(bool disabled);
+// The graphics cards a GPU device could use, as the system lists them.
+struct GpuList {
+    std::vector<Section> sections;  // one per device, or a note
+    int cards = 0;                  // hardware GPUs listed
+    int usable = 0;                 // of those, with what the device needs
+    std::string why;                // why no card is listed or usable
+};
+
+// Every Vulkan physical device with the driver, limits and features PrismRT uses.
+GpuList VulkanDevices(bool disabled);
+#ifdef PRISM_HAS_METAL
+GpuList MetalDevices(bool disabled);
+#endif
 
 } // namespace prism::selftest

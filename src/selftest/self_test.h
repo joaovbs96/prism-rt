@@ -9,15 +9,14 @@
 
 namespace prism::selftest {
 
-inline constexpr char const* kDefaultReportName = "prismrt-self-test.txt";
-
 struct Result {
-    // 0: no test failed; 1: a test failed; 2: the report could not be written.
-    int exitCode = 2;
+    // 0: no test failed; 1: a test failed, or no report could be written.
+    int exitCode = 1;
     std::filesystem::path report;  // where it was written
 };
 
-// `report` empty: kDefaultReportName in the current folder, or the temporary one.
+// `report` empty: a dated name in the current folder, or the temporary one. A
+// file that is not a self-test report is not replaced.
 // Progress and the closing instructions go to `out`.
 PRISM_INTERNAL_API Result RunSelfTest(std::filesystem::path const& report, std::ostream& out);
 

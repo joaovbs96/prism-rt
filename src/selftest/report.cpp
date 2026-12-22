@@ -20,6 +20,8 @@ namespace prism::selftest {
 
 namespace {
 
+constexpr char kHeading[] = "PrismRT self-test report";
+
 bool isAlnum(char c)
 {
     const auto u = static_cast<unsigned char>(c);
@@ -74,6 +76,16 @@ size_t pathRoot(std::string const& text, size_t i)
     auto at = [&](size_t k) { return i + k < text.size() ? text[i + k] : '\0'; };
     if (at(1) == ':' && isSeparator(at(2)) && isAlnum(at(0)) && !isAlnum(before)) return 3;  // a drive letter
     if (at(0) == '\\' && at(1) == '\\' && isAlnum(at(2))) return 2;                        // a network share
+    // The long forms: a "?" or "." device prefix before a share or a drive.
+    if (isSeparator(at(0)) && isSeparator(at(1)) && (at(2) == '?' || at(2) == '.') && isSeparator(at(3)))
+        return at(5) == ':' && isSeparator(at(6)) ? 7 : 4;
+    // //server/share, also after "file:"; not a URL's "//".
+    if (at(0) == '/' && at(1) == '/') {
+        if (i >= 5 && text.compare(i - 5, 5, "file:") == 0) return 2;
+        size_t k = 2;
+        while (i + k < text.size() && (isAlnum(at(k)) || std::strchr("._-$", at(k)))) ++k;
+        if (before != ':' && before != '/' && !isAlnum(before) && k > 2 && at(k) == '/') return 2;
+    }
     // /a/b: not the "//" of a URL, nor the '/' inside a word ("and/or").
     if (at(0) == '/' && !isAlnum(before) && before != '/' && before != '.' && before != '>') {
         size_t k = 1;
@@ -300,12 +312,19 @@ std::string Verdict(Report const& report)
     return report.complete ? "passed" : "incomplete";
 }
 
+std::string ResultLine(Report const& report)
+{
+    const std::string verdict = Verdict(report);
+    if (report.gpuTested || report.noGpu.empty()) return verdict;
+    return verdict + (verdict == "passed" ? " on the CPU; " : "; ") + "no graphics card tested: " + report.noGpu;
+}
+
 std::string Format(Report const& report, Redactor const& redact)
 {
     int counts[5] = {};
     for (auto const& test : report.tests) ++counts[int(test.status)];
     std::ostringstream text;
-    text << "PrismRT self-test report\n\nResult: " << Verdict(report) << " (" << counts[int(Status::Passed)]
+    text << kHeading << "\n\nResult: " << redact(ResultLine(report)) << " (" << counts[int(Status::Passed)]
          << " passed, " << counts[int(Status::Warning)] << " warnings, " << counts[int(Status::Failed)]
          << " failed, " << counts[int(Status::Skipped)] << " skipped)\n";
     if (!report.complete)
@@ -326,7 +345,9 @@ std::string Format(Report const& report, Redactor const& redact)
         for (auto const& line : test.log) text << "      log: " << indented(redact(line)) << '\n';
     }
 
-    text << "\n== JSON ==\n{\n  \"format\": 1,\n  \"result\": " << json(Verdict(report)) << ",\n";
+    text << "\n== JSON ==\n{\n  \"format\": 1,\n  \"result\": " << json(Verdict(report))
+         << ",\n  \"gpu_tested\": " << (report.gpuTested ? "true" : "false")
+         << ",\n  \"gpu_note\": " << json(redact(report.noGpu)) << ",\n";
     for (auto const& section : report.sections) {
         text << "  " << json(redact(section.title)) << ": {";
         for (size_t i = 0; i < section.entries.size(); ++i)
@@ -350,24 +371,60 @@ std::string Format(Report const& report, Redactor const& redact)
     return text.str();
 }
 
+bool MayReplace(std::filesystem::path const& file)
+{
+    std::error_code error;
+    const auto status = std::filesystem::status(file, error);
+    if (status.type() == std::filesystem::file_type::not_found) return true;
+    if (!std::filesystem::is_regular_file(status)) return false;
+    std::ifstream stream(file, std::ios::binary);
+    char head[sizeof kHeading - 1] = {};
+    stream.read(head, sizeof head);
+    if (stream.gcount() == 0) return stream.eof();
+    return stream.gcount() == sizeof head && std::memcmp(head, kHeading, sizeof head) == 0;
+}
+
+namespace {
+
+// Writes and flushes to disk, so that a freeze after the rename leaves the text.
+bool put(std::filesystem::path const& file, std::string const& text)
+{
+#ifdef _WIN32
+    const HANDLE handle = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                                      FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    bool ok = WriteFile(handle, text.data(), DWORD(text.size()), &written, nullptr) && written == text.size();
+    FlushFileBuffers(handle);
+    return CloseHandle(handle) && ok;
+#else
+    const int handle = open(file.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (handle < 0) return false;
+    size_t done = 0;
+    while (done < text.size()) {
+        const auto written = write(handle, text.data() + done, text.size() - done);
+        if (written <= 0) break;
+        done += size_t(written);
+    }
+    fsync(handle);
+    return close(handle) == 0 && done == text.size();
+#endif
+}
+
+} // namespace
+
 bool Write(std::filesystem::path const& file, std::string const& text)
 {
-    auto put = [&](std::filesystem::path const& target) {
-        std::ofstream stream(target, std::ios::binary | std::ios::trunc);
-        stream << text;
-        stream.flush();
-        return bool(stream);
-    };
     // Through a second file, so that a crash while writing keeps the last one.
     std::filesystem::path next = file;
     next += ".tmp";
     std::error_code error;
-    if (put(next)) {
+    if (put(next, text)) {
         std::filesystem::rename(next, file, error);
         if (!error) return true;
     }
     std::filesystem::remove(next, error);
-    return put(file);
+    return put(file, text);
 }
 
 } // namespace prism::selftest

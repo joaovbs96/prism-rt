@@ -12,7 +12,13 @@ namespace prism::selftest {
 
 namespace {
 
-Section note(std::string text) { return {"Vulkan", {{"note", std::move(text)}}}; }
+GpuList none(std::string text)
+{
+    GpuList list;
+    list.why = text;
+    list.sections = {{"Vulkan", {{"note", std::move(text)}}}};
+    return list;
+}
 
 #ifdef PRISM_HAS_VULKAN
 
@@ -41,6 +47,25 @@ std::string vendorName(uint32_t id)
     case 0x10005: return "Mesa (software)";
     }
     return "unknown";
+}
+
+// What VulkanDevice::Impl::initialize requires of a physical device.
+bool usable(VkPhysicalDevice device)
+{
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(device, &properties);
+    uint32_t count = 0;
+    vkEnumerateDeviceExtensionProperties(device, nullptr, &count, nullptr);
+    std::vector<VkExtensionProperties> extensions(count);
+    vkEnumerateDeviceExtensionProperties(device, nullptr, &count, extensions.data());
+    bool complete = properties.apiVersion >= VK_API_VERSION_1_3;
+    for (char const* name : {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                             VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME}) {
+        bool found = false;
+        for (auto const& extension : extensions) found = found || std::strcmp(extension.extensionName, name) == 0;
+        complete = complete && found;
+    }
+    return complete;
 }
 
 void describe(VkPhysicalDevice device, Section& section)
@@ -134,9 +159,15 @@ void describe(VkPhysicalDevice device, Section& section)
         count("maxGeometryCount", acceleration.maxGeometryCount);
     }
 
+    VkPhysicalDeviceVulkan13Features features13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     VkPhysicalDeviceVulkan12Features features12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+    VkPhysicalDeviceVulkan11Features features11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
-    features.pNext = &features12;
+    if (p.apiVersion >= VK_API_VERSION_1_2) {
+        features.pNext = &features11;
+        features11.pNext = &features12;
+    }
+    if (p.apiVersion >= VK_API_VERSION_1_3) features12.pNext = &features13;
     vkGetPhysicalDeviceFeatures2(device, &features);
     auto feature = [&](char const* key, VkBool32 value) { add(key, value ? "yes" : "no"); };
     feature("samplerAnisotropy", features.features.samplerAnisotropy);
@@ -149,21 +180,30 @@ void describe(VkPhysicalDevice device, Section& section)
     feature("descriptorBindingVariableDescriptorCount", features12.descriptorBindingVariableDescriptorCount);
     feature("descriptorBindingSampledImageUpdateAfterBind", features12.descriptorBindingSampledImageUpdateAfterBind);
     feature("shaderSampledImageArrayNonUniformIndexing", features12.shaderSampledImageArrayNonUniformIndexing);
+    // What the GPU denoiser needs besides.
+    feature("shaderInt16", features.features.shaderInt16);
+    feature("storageBuffer16BitAccess", features11.storageBuffer16BitAccess);
+    feature("shaderFloat16", features12.shaderFloat16);
+    feature("vulkanMemoryModel", features12.vulkanMemoryModel);
+    feature("vulkanMemoryModelDeviceScope", features12.vulkanMemoryModelDeviceScope);
+    feature("maintenance4", features13.maintenance4);
+    feature("subgroupSizeControl", features13.subgroupSizeControl);
+    feature("computeFullSubgroups", features13.computeFullSubgroups);
 }
 
 #endif
 
 } // namespace
 
-std::vector<Section> VulkanSections(bool disabled)
+GpuList VulkanDevices(bool disabled)
 {
 #ifdef PRISM_HAS_VULKAN
-    if (disabled) return {note("disabled by PRISM_DISABLE_VULKAN")};
+    if (disabled) return none("disabled by the environment");
 #ifdef PRISM_DELAY_LOAD
-    if (!delay_load::Load("vulkan-1.dll")) return {note("no Vulkan loader (vulkan-1.dll) on this system")};
+    if (!delay_load::Load("vulkan-1.dll")) return none("no Vulkan loader (vulkan-1.dll) on this system");
 #endif
 #ifdef PRISM_VULKAN_RUNTIME_LOADER
-    if (std::string reason; !prism::vulkan::LoadVulkanLoader(&reason)) return {note(reason)};
+    if (std::string reason; !prism::vulkan::LoadVulkanLoader(&reason)) return none(reason);
 #endif
     VkApplicationInfo application{VK_STRUCTURE_TYPE_APPLICATION_INFO};
     application.pApplicationName = "PrismRT self-test";
@@ -182,23 +222,32 @@ std::vector<Section> VulkanSections(bool disabled)
         info.flags = 0;
         result = vkCreateInstance(&info, nullptr, &instance);
     }
-    if (result != VK_SUCCESS) return {note("no Vulkan instance (VkResult " + std::to_string(result) + ")")};
+    if (result != VK_SUCCESS)
+        return none("no Vulkan driver (vkCreateInstance returned VkResult " + std::to_string(result) + ")");
     uint32_t count = 0;
     vkEnumeratePhysicalDevices(instance, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);
     vkEnumeratePhysicalDevices(instance, &count, devices.data());
-    std::vector<Section> sections;
+    GpuList list;
     for (uint32_t i = 0; i < count; ++i) {
         Section section{"Vulkan device " + std::to_string(i), {}};
         describe(devices[i], section);
-        sections.push_back(std::move(section));
+        list.sections.push_back(std::move(section));
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(devices[i], &properties);
+        // A software implementation is not a graphics card.
+        if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU) continue;
+        ++list.cards;
+        if (usable(devices[i])) ++list.usable;
     }
     vkDestroyInstance(instance, nullptr);
-    if (sections.empty()) sections.push_back(note("no Vulkan device"));
-    return sections;
+    if (list.sections.empty()) return none("the Vulkan loader lists no device");
+    if (!list.cards) list.why = "the Vulkan loader lists no graphics card, only a software device";
+    else if (!list.usable) list.why = "no listed graphics card has Vulkan 1.3 with ray queries";
+    return list;
 #else
     (void)disabled;
-    return {note("the Vulkan device is not part of this build")};
+    return none("the Vulkan device is not part of this build");
 #endif
 }
 

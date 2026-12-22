@@ -49,6 +49,11 @@ void redaction()
         "host workbox-7 refused user JDOE",
         "jdoe_cache is full",
         "mail zed.quill@acme.example for help",
+        "cannot open //workbox-9/share/Acme/a.exr",
+        "cannot open \\\\?\\UNC\\fileserver\\Acme\\a.exr",
+        "cannot open //?/UNC/fileserver/Acme/a.exr",
+        "cannot open \\\\?\\{C}\\Acme\\a.exr",
+        "open file://fileserver/Acme/a.usda failed",
     };
     for (char const* text : personal) {
         const std::string out = redact(drives(text));
@@ -61,9 +66,32 @@ void redaction()
               "<path>/gpu_backend.hlsl:12:3: error: no", "a shader's file name and line stay");
     check(redact("in /usr/lib/x86_64/libvulkan.so: missing") == "in <path>: missing" ||
               contains(redact("in /usr/lib/x86_64/libvulkan.so: missing"), "<path>"), "unix library path");
-    for (char const* text : {"and/or 1/2", "see https://example.org/a/b", "driver 32.0.15.7283", "jdoes is a word",
+    for (char const* text : {"// a comment", "and/or 1/2", "see https://example.org/a/b", "driver 32.0.15.7283", "jdoes is a word",
                              "NVIDIA GeForce RTX 3080 Ti", "maxPerStageResources 4294967295"})
         check(redact(text) == text, std::string("unchanged: ") + text + " -> " + redact(text));
+}
+
+void replacing()
+{
+    const std::filesystem::path file = "self_test_replace_test.txt";
+    std::filesystem::remove(file);
+    check(MayReplace(file), "a new file may be written");
+    check(Write(file, "") && MayReplace(file), "an empty file may be replaced");
+    check(Write(file, "#usda 1.0\n") && !MayReplace(file), "another file is kept");
+    check(Write(file, Format(Report{}, Redactor({}, {}))) && MayReplace(file), "a report may be replaced");
+    check(!MayReplace("."), "a folder is kept");
+    std::filesystem::remove(file);
+}
+
+void resultLine()
+{
+    Report report;
+    report.complete = true;
+    report.noGpu = "vulkan: no Vulkan device";
+    check(ResultLine(report) == "passed on the CPU; no graphics card tested: vulkan: no Vulkan device",
+          "no card tested: " + ResultLine(report));
+    report.gpuTested = true;
+    check(ResultLine(report) == "passed", "a card tested");
 }
 
 void content()
@@ -118,6 +146,8 @@ int main()
 {
     redaction();
     content();
+    replacing();
+    resultLine();
     thisMachine();
     std::printf(failures ? "%d checks failed\n" : "self-test report: ok\n", failures);
     return failures ? 1 : 0;

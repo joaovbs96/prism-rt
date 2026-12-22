@@ -16,6 +16,14 @@ struct MneeGlassBounds;
 struct LightTable;
 class OpaqueOccluders;
 
+// While one lives, blurring CPU renders take one instant per pass, as the GPU
+// devices do (PRISM_MOTION_TIME=pass).
+struct MotionTimePerPass {
+    MotionTimePerPass();
+    ~MotionTimePerPass();
+    MotionTimePerPass(MotionTimePerPass const&) = delete;
+};
+
 // Per-scene state of the CPU device, rebuilt when the scene changes.
 struct CpuSceneState {
     // The primitives that always block shadow rays.

@@ -1,5 +1,7 @@
 #include "selftest/self_test.h"
 
+#include "device/cpu/cpu_device.h"
+#include "material/material_environment.h"
 #include "selftest/report.h"
 #include "selftest/system_info.h"
 
@@ -7,6 +9,7 @@
 #include <prism/version.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -14,8 +17,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <functional>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -395,19 +400,35 @@ std::vector<Case> cases(std::filesystem::path const& sky)
 
 // ── The run ────────────────────────────────────────────────────────────
 
+// Whether a message says that the GPU was lost or hung (as the GPU devices word it).
+bool deviceGone(std::string_view message)
+{
+    for (char const* said : {"device lost", "device was lost", "did not finish a submission"})
+        if (message.find(said) != std::string_view::npos) return true;
+    return false;
+}
+
 // The renderer's warnings and errors of the running step. Shared with the log
 // sink: a device that is destroyed on its own thread may log after the run.
 struct Log {
     std::mutex mutex;
     std::vector<std::string> lines;
     bool error = false;
+    bool gone = false;  // a GPU was lost or hung; stays set
 
     void add(LogLevel level, std::string_view category, std::string_view message)
     {
         if (level < LogLevel::Warning) return;
         std::lock_guard lock(mutex);
         error = error || level == LogLevel::Error;
-        if (lines.size() < 20) lines.push_back(std::string(category) + ": " + std::string(message.substr(0, 2000)));
+        keep(std::string(category) + ": " + std::string(message));
+    }
+    // A line of std::cerr, where most device messages go.
+    void addPrinted(std::string_view line)
+    {
+        if (line.empty()) return;
+        std::lock_guard lock(mutex);
+        keep(std::string(line));
     }
     void clear()
     {
@@ -415,6 +436,59 @@ struct Log {
         lines.clear();
         error = false;
     }
+
+private:
+    void keep(std::string const& line)
+    {
+        gone = gone || deviceGone(line);
+        if (lines.size() < 30) lines.push_back(line.substr(0, 2000));
+    }
+};
+
+// Copies std::cerr into the log while installed. The buffer is never freed, as
+// another thread may still be writing through it.
+class CerrCopy : public std::streambuf {
+public:
+    explicit CerrCopy(std::shared_ptr<Log> log) : m_log(std::move(log)), m_target(std::cerr.rdbuf()) {}
+    void install() { std::cerr.rdbuf(this); }
+    void remove()
+    {
+        std::cerr.rdbuf(m_target);
+        std::lock_guard lock(m_mutex);
+        if (m_log) m_log->addPrinted(m_line);
+        m_log.reset();
+    }
+
+protected:
+    int overflow(int c) override
+    {
+        if (c == traits_type::eof()) return traits_type::not_eof(c);
+        std::lock_guard lock(m_mutex);
+        take(char(c));
+        return m_target->sputc(char(c));
+    }
+    std::streamsize xsputn(char const* text, std::streamsize size) override
+    {
+        std::lock_guard lock(m_mutex);
+        for (std::streamsize i = 0; i < size; ++i) take(text[i]);
+        return m_target->sputn(text, size);
+    }
+    int sync() override { return m_target->pubsync(); }
+
+private:
+    void take(char c)
+    {
+        if (c != '\n') {
+            if (m_line.size() < 2000) m_line += c;
+            return;
+        }
+        if (m_log) m_log->addPrinted(m_line);
+        m_line.clear();
+    }
+    std::mutex m_mutex;
+    std::shared_ptr<Log> m_log;
+    std::streambuf* m_target;
+    std::string m_line;
 };
 
 struct Run {
@@ -499,9 +573,17 @@ struct Run {
                      std::chrono::steady_clock::now() >= deadline) {
                 report.tests.back().status = Status::Failed;
                 report.tests.back().message = "no result within the time limit: the process was ended";
+                {
+                    std::lock_guard logged(log->mutex);
+                    report.tests.back().log = log->lines;
+                }
                 save();
                 out << "hung\nThe step did not come back; the process ends. Please attach the report to a GitHub issue."
                     << std::endl;
+#ifdef _WIN32
+                // ExitProcess can wait for the stuck threads.
+                TerminateProcess(GetCurrentProcess(), 1);
+#endif
                 std::_Exit(1);
             }
         }
@@ -565,13 +647,7 @@ Pixels renderCase(Renderer const& renderer, Case const& test, DevicePreference d
     return pixels;
 }
 
-bool deviceGone(std::string const& message, ErrorCode code)
-{
-    return code == ErrorCode::DeviceLost || message.find("device lost") != std::string::npos ||
-           message.find("timed out") != std::string::npos;
-}
-
-void denoise(Renderer const& renderer, Case const& test, DevicePreference device, TestResult& result)
+void denoise(Renderer const& renderer, Case const& test, DevicePreference device, Log& log, TestResult& result)
 {
     if (!renderer.capabilities().denoising) {
         result.status = Status::Skipped;
@@ -592,6 +668,16 @@ void denoise(Renderer const& renderer, Case const& test, DevicePreference device
     result.numbers = {{"mean_difference", d.mean}};
     result.message = image.denoiser;
     if (d.mean > 0.1) throw std::runtime_error("the denoised image's mean differs from the render's");
+    // A GPU denoiser that fails hands the image to the CPU's.
+    if (device == DevicePreference::Cpu || !image.denoiser.ends_with(" CPU")) return;
+    result.status = Status::Warning;
+    result.message = "the denoiser ran on the CPU, not on the GPU";
+    std::lock_guard lock(log.mutex);
+    for (auto const& line : log.lines)
+        if (line.find("denois") != std::string::npos) {
+            result.message += ": " + line;
+            break;
+        }
 }
 
 void compare(Pixels const& reference, Pixels const& other, Pixels const& image, TestResult& result)
@@ -628,6 +714,27 @@ std::string environmentNames()
     return out.empty() ? "none" : out;
 }
 
+// Whether the renderer can write its caches, tried in the nearest folder that exists.
+std::string cacheFolder(std::filesystem::path root)
+{
+    std::error_code error;
+    while (!std::filesystem::exists(root, error) && root.has_relative_path()) root = root.parent_path();
+    if (!std::filesystem::is_directory(root, error)) return "not writable (not a folder)";
+    const std::filesystem::path probe =
+        root / ("prismrt-probe-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    bool written = false;
+    {
+        std::ofstream stream(probe, std::ios::binary);
+        stream << "probe";
+        stream.flush();
+        written = bool(stream);
+    }
+    std::filesystem::remove(probe, error);
+    const auto space = std::filesystem::space(root, error);
+    return std::string(written ? "writable" : "not writable") +
+           (error ? std::string() : ", " + std::to_string(space.available >> 20) + " MiB free");
+}
+
 Section prismSection()
 {
     const BuildDescription info = BuildInfo();
@@ -640,6 +747,12 @@ Section prismSection()
     section.entries.push_back({"devices in this build", devices});
     section.entries.push_back({"dependencies", DependencyLine()});
     section.entries.push_back({"environment variables set (names)", environmentNames()});
+    const MdlSdkDescription sdk = MdlSdk();
+    section.entries.push_back({"mdl sdk", !sdk.found          ? "not loaded (" + sdk.error + ")"
+                                          : sdk.version.empty() ? "unknown version"
+                                                                : sdk.version});
+    for (auto const& warning : sdk.warnings) section.entries.push_back({"mdl sdk warning", warning});
+    section.entries.push_back({"cache folder", cacheFolder(RendererOptions::FromEnvironment().CacheRoot())});
     return section;
 }
 
@@ -656,6 +769,14 @@ void runTests(Run& run, std::filesystem::path const& sky)
         log->add(level, category, message);
     };
     options.logLevel = LogLevel::Warning;
+    // A temporary cache folder, so that a cached shader cannot hide a broken compiler.
+    options.cacheEnabled = false;
+    // The launchers of the packages keep PRISM_DEVICE and clear PRISM_DISABLE_*.
+    std::string requested = std::getenv("PRISM_DEVICE") ? std::getenv("PRISM_DEVICE") : "";
+    for (char& c : requested) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (requested == "cpu") options.devices.disableVulkan = options.devices.disableMetal = true;
+    // The GPU devices take one shutter instant per pass; the CPU reference must too.
+    const device::MotionTimePerPass motionTime;
 
     std::unique_ptr<Renderer> renderer;
     if (run.step("start", "cpu", [&](TestResult&) {
@@ -664,11 +785,10 @@ void runTests(Run& run, std::filesystem::path const& sky)
         }) == Status::Failed)
         return;
 
-    // The GPUs as the driver describes them, before PrismRT creates a device.
-    run.step("describe GPUs", "vulkan", [&](TestResult&) {
-        auto sections = VulkanSections(options.devices.disableVulkan);
-        std::lock_guard lock(run.mutex);
-        for (auto& section : sections) run.report.sections.push_back(std::move(section));
+    run.step("materials", "cpu", [&](TestResult&) {
+        const std::string problem = materials::MaterialEnvironmentProblem(options.materials.materialxLibraries,
+                                                                          options.materials.materialxMdlPath);
+        if (!problem.empty()) throw std::runtime_error("materials cannot be compiled: " + problem);
     });
 
     const auto tests = cases(sky);
@@ -681,84 +801,142 @@ void runTests(Run& run, std::filesystem::path const& sky)
             cpu[test.name] = {std::move(first), std::move(second)};
         });
     run.step("denoise", "cpu", [&](TestResult& result) {
-        denoise(*renderer, tests.front(), DevicePreference::Cpu, result);
+        denoise(*renderer, tests.front(), DevicePreference::Cpu, *run.log, result);
     });
 
+    constexpr char const* kGone = "the GPU was lost or hung in an earlier test; restart before using it again";
     struct Gpu {
         char const* name;
         DevicePreference preference;
+        DeviceKind kind;
         bool disabled;
     };
-    for (Gpu const gpu : {Gpu{"vulkan", DevicePreference::Vulkan, options.devices.disableVulkan},
-                          Gpu{"metal", DevicePreference::Metal, options.devices.disableMetal}}) {
+    std::string gone;                    // set once a GPU is lost or hung: no more GPU work
+    std::vector<std::string> untested;  // why a device did not render
+    bool compiled = false;
+    for (Gpu const gpu :
+         {Gpu{"vulkan", DevicePreference::Vulkan, DeviceKind::Vulkan, options.devices.disableVulkan},
+          Gpu{"metal", DevicePreference::Metal, DeviceKind::Metal, options.devices.disableMetal}}) {
         if (!compiledIn(gpu.name)) continue;
-        std::string gone;  // why the rest of this device's tests do not run
-        ErrorCode code = ErrorCode::Internal;
-        std::string error;
+        compiled = true;
+        if (!gone.empty()) {
+            run.step("device", gpu.name, [&](TestResult& result) {
+                result.status = Status::Skipped;
+                result.message = gone;
+            });
+            continue;
+        }
+        // The graphics cards as the system describes them, before PrismRT creates a device.
+        GpuList list;
+        bool listed = false;
+        run.step("list GPUs", gpu.name, [&](TestResult&) {
+#ifdef PRISM_HAS_METAL
+            list = gpu.kind == DeviceKind::Metal ? MetalDevices(gpu.disabled) : VulkanDevices(gpu.disabled);
+#else
+            list = VulkanDevices(gpu.disabled);
+#endif
+            std::lock_guard lock(run.mutex);
+            for (auto const& section : list.sections) run.report.sections.push_back(section);
+            listed = true;
+        });
+        std::string why;  // why this device's tests do not run
         run.step("device", gpu.name, [&](TestResult& result) {
             if (gpu.disabled) {
                 result.status = Status::Skipped;
-                result.message = "disabled by the environment";
-                gone = result.message;
+                result.message = why = "disabled by the environment";
                 return;
             }
-            View view = build(*renderer, tests.front());
-            try {
-                Session session = renderer->createSession(view.scene, sessionOptions(gpu.preference, 0, {}));
-                const DeviceInfo info = session.device();
-                result.message = info.name + (info.hardwareRayTracing ? " (hardware ray tracing)" : "");
-            } catch (Error const& e) {
-                // A machine without a GPU that can run the device is a result,
-                // not a failure; a device that exists and cannot be created is.
-                const std::string message = e.what();
-                const bool absent = message.find("no Vulkan") != std::string::npos ||
-                                    message.find("no Metal device") != std::string::npos;
-                result.status = absent ? Status::Skipped : Status::Failed;
-                result.message = message;
-                gone = "no usable device";
+            // The list decides: without a card that has what the device needs,
+            // that is the machine; with one, the device has to work.
+            if (listed && !list.usable) {
+#ifdef __APPLE__
+                const bool warn = list.cards > 0 && gpu.kind == DeviceKind::Metal;
+#else
+                const bool warn = list.cards > 0;
+#endif
+                result.status = warn ? Status::Warning : Status::Skipped;
+                result.message = why = list.why;
+                return;
             }
+            why = "the device could not be created";
+            View view = build(*renderer, tests.front());
+            Session session = renderer->createSession(view.scene, sessionOptions(gpu.preference, 0, {}));
+            const DeviceInfo info = session.device();
+            if (const std::string note = session.deviceNote(); !note.empty()) throw std::runtime_error(note);
+            if (info.kind != gpu.kind) throw std::runtime_error("another device was created: " + info.name);
+            result.message = info.name + (info.hardwareRayTracing ? " (hardware ray tracing)" : "");
+            why.clear();
         });
-        if (!gone.empty()) continue;
+        {
+            std::lock_guard lock(run.log->mutex);
+            if (run.log->gone) gone = why = kGone;
+        }
+        if (!why.empty()) {
+            untested.push_back(std::string(gpu.name) + ": " + why);
+            continue;
+        }
         std::vector<Case const*> todo;
         for (auto const& test : tests) todo.push_back(&test);
         todo.push_back(nullptr);  // the denoiser
         for (Case const* test : todo) {
             const std::string name = test ? test->name : "denoise";
-            code = ErrorCode::Internal;
-            error.clear();
+            ErrorCode code = ErrorCode::Internal;
+            std::string error;
             run.step(name, gpu.name, [&](TestResult& result) {
                 if (!gone.empty()) {
                     result.status = Status::Skipped;
                     result.message = gone;
                     return;
                 }
+                const auto reference = cpu.find(test ? test->name : tests.front().name);
+                if (reference == cpu.end()) {
+                    result.status = Status::Skipped;
+                    result.message = "no CPU image to compare with";
+                    return;
+                }
+                {
+                    std::lock_guard lock(run.mutex);
+                    run.report.gpuTested = true;
+                }
                 if (!test) {
-                    denoise(*renderer, tests.front(), gpu.preference, result);
+                    denoise(*renderer, tests.front(), gpu.preference, *run.log, result);
                 } else {
-                    const auto reference = cpu.find(test->name);
-                    if (reference == cpu.end()) {
-                        result.status = Status::Skipped;
-                        result.message = "no CPU image to compare with";
-                        return;
-                    }
                     const Pixels image = renderCase(*renderer, *test, gpu.preference, 0);
                     compare(reference->second.first, reference->second.second, image, result);
                 }
-                bool logged;
-                {
-                    std::lock_guard lock(run.log->mutex);
-                    logged = run.log->error;
-                }
-                if (logged && result.status != Status::Failed) {
+                std::lock_guard lock(run.log->mutex);
+                if (run.log->gone) {
+                    result.status = Status::Failed;
+                    result.message = "the GPU device was lost or hung (see the log)";
+                } else if (run.log->error && result.status != Status::Failed) {
                     result.status = Status::Failed;
                     result.message = "the renderer reported an error (see the log)";
                 }
             }, &error, &code);
             // A lost or hung device takes no more work.
-            if (gone.empty() && deviceGone(error, code))
-                gone = "the GPU device was lost or hung in an earlier test; restart before using it again";
+            std::lock_guard lock(run.log->mutex);
+            if (gone.empty() && (run.log->gone || code == ErrorCode::DeviceLost || deviceGone(error))) gone = kGone;
         }
     }
+    std::lock_guard lock(run.mutex);
+    if (run.report.gpuTested) return;
+    if (!compiled) untested.push_back("this build has no GPU device");
+    for (auto const& reason : untested) run.report.noGpu += (run.report.noGpu.empty() ? "" : "; ") + reason;
+}
+
+// Dated, so that a second run keeps the first report.
+std::string DefaultReportName()
+{
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &now);
+#else
+    localtime_r(&now, &local);
+#endif
+    char name[64];
+    std::strftime(name, sizeof name, "prismrt-self-test-%Y%m%d-%H%M%S.txt", &local);
+    return name;
 }
 
 struct TemporaryFolder {
@@ -784,16 +962,19 @@ Result RunSelfTest(std::filesystem::path const& report, std::ostream& out)
     Run run{out};
     run.report.sections = {prismSection(), SystemSection()};
     std::error_code error;
-    run.file = std::filesystem::absolute(report.empty() ? std::filesystem::path(kDefaultReportName) : report, error);
+    const std::filesystem::path named = report.empty() ? std::filesystem::path(DefaultReportName()) : report;
+    run.file = std::filesystem::absolute(named, error);
+    if (!MayReplace(run.file)) {
+        const auto file = run.file.u8string();
+        out << "PrismRT self-test: " << std::string(file.begin(), file.end())
+            << " exists and is not a self-test report; it is left as it is\n";
+        return {1, run.file};
+    }
     if (!Write(run.file, Format(run.report, run.redact))) {
-        if (!report.empty()) {
-            out << "PrismRT self-test: cannot write " << report.string() << '\n';
-            return {2, run.file};
-        }
-        run.file = std::filesystem::temp_directory_path(error) / kDefaultReportName;
-        if (!Write(run.file, Format(run.report, run.redact))) {
-            out << "PrismRT self-test: cannot write a report in this folder or the temporary one\n";
-            return {2, run.file};
+        if (report.empty()) run.file = std::filesystem::temp_directory_path(error) / named;
+        if (!report.empty() || !Write(run.file, Format(run.report, run.redact))) {
+            out << "PrismRT self-test: cannot write the report\n";
+            return {1, run.file};
         }
     }
 
@@ -802,6 +983,8 @@ Result RunSelfTest(std::filesystem::path const& report, std::ostream& out)
     out << "PrismRT self-test. It takes a few minutes at most and sends nothing anywhere.\nReport: " << shown << "\n\n";
     {
         CrashMessage crash;
+        auto* printed = new CerrCopy(run.log);
+        printed->install();
         std::thread watchdog([&run] { run.watch(); });
         try {
             const TemporaryFolder folder;
@@ -818,20 +1001,19 @@ Result RunSelfTest(std::filesystem::path const& report, std::ostream& out)
         }
         run.wake.notify_all();
         watchdog.join();
+        printed->remove();
     }
     run.report.complete = true;
     run.save();
 
-    const std::string verdict = Verdict(run.report);
-    out << "\nResult: " << verdict << "\nThe report is in " << shown
+    out << "\nResult: " << run.redact(ResultLine(run.report)) << "\nThe report is in " << shown
         << "\nIt holds the PrismRT version, the operating system, the CPU, the memory size, the GPUs with their "
            "drivers and limits,\nand each test's result, numbers and error messages. User and host names and folder "
            "paths are removed; read it before you share it.\nNothing has been sent. To share it, open "
            "https://github.com/joaovbs96/prism-rt/issues/new?template=bug_report.yml\nand drag the file into the "
            "\"Self-test report\" field. Results from AMD and Intel GPUs are welcome, also when everything passes.\n"
         << std::flush;
-    if (run.writeFailed) return {2, run.file};
-    return {verdict == "passed" ? 0 : 1, run.file};
+    return {!run.writeFailed && Verdict(run.report) == "passed" ? 0 : 1, run.file};
 }
 
 } // namespace prism::selftest

@@ -44,6 +44,8 @@ struct TestResult {
 
 struct Report {
     bool complete = false;
+    bool gpuTested = false;
+    std::string noGpu;  // why no graphics card was tested
     std::vector<Section> sections;
     std::vector<TestResult> tests;
 };
@@ -51,9 +53,13 @@ struct Report {
 PRISM_INTERNAL_API char const* StatusName(Status status);
 // "passed", "failed" or "incomplete".
 PRISM_INTERNAL_API std::string Verdict(Report const& report);
+// The verdict, and whether a graphics card was tested.
+PRISM_INTERNAL_API std::string ResultLine(Report const& report);
 // The file's text. Every string of the report passes through `redact`.
 PRISM_INTERNAL_API std::string Format(Report const& report, Redactor const& redact);
-// Replaces the file's content; false when it cannot be written.
+// Whether `file` may be replaced: it does not exist, is empty or is a report.
+PRISM_INTERNAL_API bool MayReplace(std::filesystem::path const& file);
+// Replaces the file's content, on disk when it returns; false when it cannot be written.
 PRISM_INTERNAL_API bool Write(std::filesystem::path const& file, std::string const& text);
 
 } // namespace prism::selftest

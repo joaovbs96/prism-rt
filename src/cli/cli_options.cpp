@@ -285,7 +285,7 @@ void help() {
         "                 A scene's RenderSettings never set the cache settings.\n"
         "  PrismRT --list-devices\n"
         "  PrismRT --self-test [FILE] (renders small test scenes on the CPU and the GPU and writes a report\n"
-        "                 to FILE, default prismrt-self-test.txt, to attach to an issue; docs/self_test.md)\n"
+        "                 to FILE, default a dated name, to attach to an issue; docs/self_test.md)\n"
         "  PrismRT --cache-info (the caches' pools, budgets, free space and running users)\n"
         "  PrismRT --cache-trim (trims the caches now, as the automatic clean-ups do)\n"
         "  PrismRT --clear-cache [textures|materials|shaders|all] (removes cached files that no\n"
