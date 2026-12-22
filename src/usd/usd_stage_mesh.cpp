@@ -583,7 +583,15 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
         return entry.second;
     }
     std::vector<Instance> result;
+    // Whether the prim also draws where it is authored (below a prototype outside its instancer).
+    bool inPlace = true;
     for (pxr::UsdPrim root = prim; root && !root.IsPseudoRoot(); root = root.GetParent()) {
+        // A PointInstancer's subtree draws only through the prototypes it lists.
+        if (root != prim && root.IsA<pxr::UsdGeomPointInstancer>()) {
+            entry.first = true;
+            inPlace = false;
+            break;
+        }
         auto roots = m_prototypeRoots.find(root.GetPath());
         if (roots != m_prototypeRoots.end()) {
             entry.first = true;
@@ -623,7 +631,6 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
                     }
                 }
             }
-            break;
         }
         if (root.IsPrototype()) {
             entry.first = true;
@@ -659,8 +666,14 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
                     result.push_back(std::move(placement));
                 }
             }
+            inPlace = false;
             break;
         }
+    }
+    if (entry.first && inPlace) {
+        Instance world;
+        world.toWorld = m_xformCache->GetLocalToWorldTransform(prim);
+        result.push_back(std::move(world));
     }
     entry.second = std::move(result);
     *instanced = entry.first;
