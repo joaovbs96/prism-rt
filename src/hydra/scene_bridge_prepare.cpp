@@ -1184,6 +1184,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 bank->instancedDomes.clear();
                                 bank->lightLinkBits.clear();
                                 bank->shadowLinkBits.clear();
+                                bank->linkCollections.clear();
                                 _RefreshEnvironment(
                                     retained, SdfPath::AbsoluteRootPath(), bank.get());
                                 _ApplyDefaultDome(retained, bank.get());

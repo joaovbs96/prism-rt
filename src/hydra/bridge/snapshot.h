@@ -278,8 +278,10 @@ struct Snapshot {
     std::unique_ptr<Environment> environment;
     // With several domes: each of them; `environment` is then their composite.
     std::vector<std::unique_ptr<Environment>> domeEnvironments;
-    // Light/shadow-link categories of the lights, as bits (SceneLight).
+    // Light/shadow-link categories of the lights, as bits (SceneLight), and
+    // their collections, which instanced prims are matched with.
     prism::revision::LinkCategories<TfToken, TfToken::HashFunctor> lightLinkBits, shadowLinkBits;
+    std::unordered_map<TfToken, SdfPathExpression, TfToken::HashFunctor> linkCollections;
     std::unordered_map<unsigned int, int> geomToPrimId;
     std::unordered_map<unsigned int, SharedFaceTable> geomToCoarseFaces;
     std::unordered_map<unsigned int, int> geomToInstanceId;
@@ -592,9 +594,11 @@ bool _ChangedInstanceInputs(HdContainerDataSourceHandle const &oldSource,
     uint64_t *scanned);
 bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
     SdfPath prototype, std::vector<InstanceLevel> const &chain, GfMatrix4d *result, float time = 0.0f);
-// The USD path of a prim as `chain` instances it: an instance proxy for native
-// instances, the prototype's prim for a PointInstancer.
-SdfPath _InstancePath(HdSceneIndexBaseRefPtr const &index, SdfPath path, std::vector<InstanceLevel> const &chain);
+// The USD paths of a prim that `chain` instances: in the native prototypes it
+// lies in, innermost first, then in the scene (an instance proxy for native
+// instances, which set `perInstance`; the prototype's prim for a PointInstancer).
+std::vector<SdfPath> _InstancePaths(HdSceneIndexBaseRefPtr const &index, SdfPath path,
+    std::vector<InstanceLevel> const &chain, bool *perInstance = nullptr);
 // The USD prim a prim of an instanced prototype copies (/__Prototype_<n>/...
 // for native instances).
 SdfPath _PrototypePrimPath(SdfPath const &path);

@@ -16,6 +16,7 @@
 #include "pxr/usd/ar/resolverContextBinder.h"
 #include "pxr/usd/sdf/assetPath.h"
 #include "pxr/usd/usdLux/blackbody.h"
+#include "pxr/imaging/hd/collectionsSchema.h"
 #include "pxr/imaging/hd/instancedBySchema.h"
 #include "pxr/imaging/hd/light.h"
 #include "pxr/imaging/hd/lightSchema.h"
@@ -156,7 +157,7 @@ void _SetDomeEnvironment(HdSceneIndexBaseRefPtr const &scene,
         const bool drawn = scene->GetPrim(authored).primType == HdPrimTypeTokens->domeLight ||
             !snapshot->instancedDomes.insert(authored).second;
         if (drawn || placements.size() > 1)
-            prism::usd::WarnInstancedDome(_InstancePath(scene, path, placements.front().chain));
+            prism::usd::WarnInstancedDome(_InstancePaths(scene, path, placements.front().chain).back());
         if (drawn) return;
     }
     HdLightSchema schema = HdLightSchema::GetFromParent(prim.dataSource);
@@ -344,16 +345,17 @@ void _AddAnalyticLight(HdSceneIndexBaseRefPtr const &scene,
         _LightColorSpace(snapshot, tags.focusTint, prism::color::UntaggedColorInput::LightColor);
     // Light linking (HdsiLightLinkingSceneIndex): a category per non-trivial
     // collection, at most 32 of each kind.
-    auto categoryBit = [&](TfToken const &category, auto &bits) -> uint32_t {
+    auto categoryBit = [&](TfToken const &link, auto &bits) -> uint32_t {
+        TfToken const category = _ContainerValue(light, link, TfToken());
         const uint32_t bit = bits.bit(category, !category.IsEmpty());
         if (bits.overflowed && snapshot->warnedFeatures.insert("linkCategories").second)
             TF_WARN("PrismRT: more than 32 light or shadow link collections; further ones are ignored");
+        auto const collection = HdCollectionsSchema::GetFromParent(prim.dataSource).GetCollection(link).GetMembershipExpression();
+        if (bit != 0 && collection) snapshot->linkCollections.try_emplace(category, collection->GetTypedValue(0.0f));
         return bit;
     };
-    const uint32_t lightLinkBit = categoryBit(_ContainerValue(light, HdTokens->lightLink, TfToken()),
-                                              snapshot->lightLinkBits);
-    const uint32_t shadowLinkBit = categoryBit(_ContainerValue(light, HdTokens->shadowLink, TfToken()),
-                                               snapshot->shadowLinkBits);
+    const uint32_t lightLinkBit = categoryBit(HdTokens->lightLink, snapshot->lightLinkBits);
+    const uint32_t shadowLinkBit = categoryBit(HdTokens->shadowLink, snapshot->shadowLinkBits);
     std::shared_ptr<Texture<Color3>> texture;
     if (params.shape == prism::LightShape::Rect) {
         const SdfAssetPath asset = _ContainerValue(light, HdLightTokens->textureFile, SdfAssetPath());

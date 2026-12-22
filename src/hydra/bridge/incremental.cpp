@@ -3,8 +3,10 @@
 #include "hydra/bridge/snapshot.h"
 #include "scene/bvh_build_memory.h"
 #include "usd/gf_convert.h"
+#include "usd/light_instances.h"
 
 #include "pxr/imaging/hd/categoriesSchema.h"
+#include "pxr/imaging/hd/collectionExpressionEvaluator.h"
 #include "pxr/imaging/hd/geomSubsetSchema.h"
 #include "pxr/imaging/hd/instancedBySchema.h"
 #include "pxr/imaging/hd/light.h"
@@ -707,30 +709,48 @@ bool _ReconcileTangentsAfterMaterials(HdSceneIndexBaseRefPtr const &index, Mater
                                 displacedStorage);
 }
 
-// The light/shadow-link categories of every placement, from the categories
-// HdsiLightLinkingSceneIndex gives geometry.
+// The light/shadow-link categories of every placement: the categories
+// HdsiLightLinkingSceneIndex gives geometry, which leaves out instanced prims;
+// those are matched with the lights' collections.
 void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
 {
     SceneManager &scene = *snapshot->scene;
     scene.placement_link_masks.clear();
     scene.lightLinking = !snapshot->lightLinkBits.empty() || !snapshot->shadowLinkBits.empty();
     if (!scene.lightLinking) return;
-    std::unordered_map<SdfPath, std::pair<uint32_t, uint32_t>, SdfPath::Hash> byPath;
+    std::unordered_map<TfToken, HdCollectionExpressionEvaluator, TfToken::HashFunctor> collections;
+    for (auto const &[category, expression] : snapshot->linkCollections)
+        collections.try_emplace(category, index, expression);
+    struct Masks {
+        uint32_t light = 0, shadow = 0;
+        bool perInstance = false;  // native instances: a collection can name one of them
+    };
+    std::unordered_map<SdfPath, Masks, SdfPath::Hash> byPath;
     for (auto const &[id, primId] : snapshot->geomToPrimId) {
         if (primId < 0 || size_t(primId) >= snapshot->primPaths.size()) continue;
         SdfPath const &path = snapshot->primPaths[primId];
         auto cached = byPath.find(path);
-        if (cached == byPath.end()) {
-            std::pair<uint32_t, uint32_t> masks{0u, 0u};
+        if (cached == byPath.end() || cached->second.perInstance) {
+            Masks masks;
+            auto apply = [&](auto const &included) {
+                masks.light = snapshot->lightLinkBits.mask(included);
+                masks.shadow = snapshot->shadowLinkBits.mask(included);
+            };
             HdCategoriesSchema categories = HdCategoriesSchema::GetFromParent(index->GetPrim(path).dataSource);
+            auto const chain = snapshot->geomToInstanceChain.find(id);
             if (categories) {
-                auto included = [&](TfToken const &category) { return categories.IsIncludedInCategory(category); };
-                masks.first = snapshot->lightLinkBits.mask(included);
-                masks.second = snapshot->shadowLinkBits.mask(included);
+                apply([&](TfToken const &category) { return categories.IsIncludedInCategory(category); });
+            } else if (chain != snapshot->geomToInstanceChain.end() && !chain->second.empty()) {
+                const std::vector<SdfPath> paths = _InstancePaths(index, path, chain->second, &masks.perInstance);
+                apply([&](TfToken const &category) {
+                    auto const collection = collections.find(category);
+                    return collection != collections.end() && prism::usd::LinkIncludes(
+                        [&](SdfPath const &p) { return bool(collection->second.Match(p)); }, paths);
+                });
             }
-            cached = byPath.emplace(path, masks).first;
+            cached = byPath.insert_or_assign(path, masks).first;
         }
-        scene.placement_link_masks[int(id)] = cached->second;
+        scene.placement_link_masks[int(id)] = {cached->second.light, cached->second.shadow};
     }
 }
 

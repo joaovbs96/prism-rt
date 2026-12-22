@@ -363,15 +363,17 @@ bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
     return true;
 }
 
-SdfPath _InstancePath(HdSceneIndexBaseRefPtr const &index, SdfPath path, std::vector<InstanceLevel> const &chain)
+std::vector<SdfPath> _InstancePaths(HdSceneIndexBaseRefPtr const &index, SdfPath path,
+                                    std::vector<InstanceLevel> const &chain, bool *perInstance)
 {
+    std::vector<SdfPath> paths{_PrototypePrimPath(path)};
     SdfPath prim = path;
     for (auto level = chain.rbegin(); level != chain.rend(); ++level) {
         auto const by = HdInstancedBySchema::GetFromParent(index->GetPrim(prim).dataSource);
         if (!by || !by.GetPaths() || !by.GetPrototypeRoots()) break;
-        auto const paths = by.GetPaths()->GetTypedValue(0.0f);
+        auto const instancers = by.GetPaths()->GetTypedValue(0.0f);
         auto const roots = by.GetPrototypeRoots()->GetTypedValue(0.0f);
-        size_t const slot = size_t(std::find(paths.begin(), paths.end(), level->instancerPath) - paths.begin());
+        size_t const slot = size_t(std::find(instancers.begin(), instancers.end(), level->instancerPath) - instancers.begin());
         if (slot >= roots.size()) break;
         // UsdImaging copies a PointInstancer's prototype below the prim it lists.
         SdfPath instance = roots[slot].GetParentPath();
@@ -379,11 +381,13 @@ SdfPath _InstancePath(HdSceneIndexBaseRefPtr const &index, SdfPath path, std::ve
                 index->GetPrim(level->instancerPath).dataSource).GetInstanceLocations()) {
             auto const native = locations->GetTypedValue(0.0f);
             if (level->sourceIndex >= 0 && size_t(level->sourceIndex) < native.size()) instance = native[level->sourceIndex];
+            if (perInstance) *perInstance = true;
         }
         path = path.ReplacePrefix(roots[slot], instance);
+        if (SdfPath usd = _PrototypePrimPath(path); usd != paths.back()) paths.push_back(std::move(usd));
         prim = level->instancerPath;
     }
-    return path;
+    return paths;
 }
 
 SdfPath _PrototypePrimPath(SdfPath const &path)

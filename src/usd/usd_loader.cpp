@@ -124,11 +124,25 @@ public:
         return key;
     }
     bool active() const { return !m_light.empty() || !m_shadow.empty(); }
-    // The light and shadow categories of a prim.
-    void categories(SdfPath const& path, std::vector<std::string>* light, std::vector<std::string>* shadow) const
+    // The light and shadow categories of a prim (in a native instance: its instance proxy).
+    void categories(UsdStageRefPtr const& stage, SdfPath const& path, std::vector<std::string>* light,
+                    std::vector<std::string>* shadow) const
     {
-        for (auto const& category : m_light) if (category.query.IsPathIncluded(path)) light->push_back(category.key);
-        for (auto const& category : m_shadow) if (category.query.IsPathIncluded(path)) shadow->push_back(category.key);
+        SdfPathVector paths{path};
+        for (UsdPrim prim = stage->GetPrimAtPath(path); prim && prim.IsInstanceProxy();
+             prim = stage->GetPrimAtPath(paths.front())) {
+            UsdPrim instance = prim;
+            while (instance.IsInstanceProxy()) instance = instance.GetParent();
+            paths.insert(paths.begin(), prim.GetPath().ReplacePrefix(instance.GetPath(),
+                                                                     instance.GetPrototype().GetPath()));
+        }
+        auto add = [&](std::vector<Category> const& kind, std::vector<std::string>* keys) {
+            for (auto const& category : kind)
+                if (LinkIncludes([&](SdfPath const& p) { return category.query.IsPathIncluded(p); }, paths))
+                    keys->push_back(category.key);
+        };
+        add(m_light, light);
+        add(m_shadow, shadow);
     }
 
 private:
@@ -354,7 +368,7 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     if (auto const& signal = renderer.varyingEmitters()) signal->NoteScene(outlook);
     reader->emit(scene, links.active() ? USDMesh::LinkCategories(
         [&](SdfPath const& path, std::vector<std::string>* light, std::vector<std::string>* shadow) {
-            links.categories(path, light, shadow);
+            links.categories(stage, path, light, shadow);
         }) : USDMesh::LinkCategories(), options.materialOverrides);
     if (reader->materialsDeferred())
         detail::SceneAccess::setCommitBarrier(scene, [reader](Scene& committing) { reader->finishMaterials(committing); });
