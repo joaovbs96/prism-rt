@@ -834,6 +834,27 @@ class UsdviewEnvironmentTest(unittest.TestCase):
         preferences.save()
         self.assertTrue(ViewSettings(Settings("1", path)).domeLightEnabled)
 
+    def test_bridge_and_dialog_hold_the_default_dome(self):
+        environment = prismUsdview.environment
+        window = QtWidgets.QWidget()
+        self.addCleanup(window.close)
+        api = _Api(window, {})
+        settings = api.dataModel.viewSettings = type("ViewSettings", (), {"domeLightEnabled": True})()
+        api.stage = self._stage("Y")
+        with mock.patch.object(environment, "default_dome", environment.DefaultDomeHold()):
+            environment.set_environment(api.stage, self.hdr)
+            bridge = prismUsdview._SelectionBridge(api)  # syncs once
+            bridge._timer.stop()
+            self.assertFalse(settings.domeLightEnabled)
+            api.stage = self._stage("Z")  # another stage, without an environment
+            bridge.sync()
+            self.assertTrue(settings.domeLightEnabled)
+            dialog = environment.dialog_class()(api)
+            dialog._select(self.hdr)
+            self.assertFalse(settings.domeLightEnabled)
+            dialog.source.setCurrentIndex(0)  # Off
+            self.assertTrue(settings.domeLightEnabled)
+
     def test_choices_list_usd_default_and_environment_dir_files(self):
         environment = prismUsdview.environment
         env_dir = os.path.join(self.dir.name, "hdris")
