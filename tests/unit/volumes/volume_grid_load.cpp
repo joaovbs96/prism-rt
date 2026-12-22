@@ -7,6 +7,7 @@
 //   - double and half grids load as float grids with the same values, and an
 //     unnamed field takes the first fog grid;
 //   - a level set is rejected, by name or as the only grid;
+//   - a grid in use is shared until its file changes;
 //   - a file that is cut short is an error that names it.
 //   prism_volume_grid_load_test <directory for the files>
 #include "integrator/cpp/hlsl_math.h"
@@ -237,6 +238,30 @@ void GridTypes()
     }
 }
 
+void Sharing()
+{
+    auto write = [](std::vector<float> const& values) {
+        openvdb::GridPtrVec grids;
+        for (char const* name : {"density", "other"}) {
+            auto grid = openvdb::FloatGrid::create(0.0f);
+            grid->setName(name);
+            auto accessor = grid->getAccessor();
+            for (size_t i = 0; i < values.size(); ++i)
+                accessor.setValue(openvdb::Coord(int(i) * 20, 0, 0), values[i]);
+            grids.push_back(grid);
+        }
+        return Write("shared.vdb", grids);
+    };
+    const std::string path = write({1.0f});
+    const auto first = prism::volume::LoadGrid(path, "density", -1);
+    Check(prism::volume::LoadGrid(path, "density", -1) == first, "a grid in use is shared");
+    Check(prism::volume::LoadGrid(path, "other", -1) != first, "another grid of the file is its own");
+    write({2.0f, 2.0f});
+    const auto changed = prism::volume::LoadGrid(path, "density", -1);
+    Check(changed != first && changed->activeVoxels == 2, "a file that changed is read again");
+    Check(first->activeVoxels == 1, "a grid in use keeps its values");
+}
+
 void CutShort()
 {
     const std::string path = Write("cut.vdb", {Blob<openvdb::FloatGrid>("density")});
@@ -268,6 +293,7 @@ int main(int argc, char** argv)
     InactiveValues();
     NonFinite();
     GridTypes();
+    Sharing();
     CutShort();
     if (failures) return 1;
     std::printf("volume grid loading: ok\n");

@@ -13,10 +13,14 @@
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
 
+#include "core/fingerprint_records.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <mutex>
+#include <tuple>
 #endif
 
 namespace prism::volume {
@@ -243,7 +247,23 @@ std::shared_ptr<const Grid> LoadGrid(std::string const& path, std::string const&
 {
     InitializeOpenVdb();
     try {
-        return ReadGrid(path, name, index);
+        // The grids in use, by file, grid and the file's stamp.
+        using Key = std::tuple<std::string, std::string, int, std::string>;
+        static std::mutex mutex;
+        static std::map<Key, std::weak_ptr<const Grid>> grids;
+        const Key key{path, name, index, fingerprint_records::FileStamp(path)};
+        {
+            std::lock_guard lock(mutex);
+            std::erase_if(grids, [](auto const& entry) { return entry.second.expired(); });
+            if (auto const found = grids.find(key); found != grids.end())
+                if (auto grid = found->second.lock()) return grid;
+        }
+        std::shared_ptr<const Grid> grid = ReadGrid(path, name, index);
+        if (!std::get<3>(key).empty()) {
+            std::lock_guard lock(mutex);
+            grids[key] = grid;
+        }
+        return grid;
     } catch (std::exception const& e) {
         throw std::runtime_error("volume file '" + path + "'" + (name.empty() ? "" : ", grid '" + name + "'") + ": " +
                                  e.what());
