@@ -92,7 +92,7 @@ USD and MaterialX define untagged colours as linear Rec.709. Use `working` with 
 
 ### Light colours
 
-`inputs:color`, the focus tint and the texture files of UsdLux lights use their `colorSpace` metadata, then `UsdColorSpaceAPI`, then linear Rec.709. An unknown tag counts as untagged. An untagged 8-bit dome texture is not decoded from sRGB: tag it `srgb_rec709_scene` if it needs that.
+`inputs:color`, the focus tint and the texture files of UsdLux lights use their `colorSpace` metadata, then `UsdColorSpaceAPI`, then linear Rec.709. An unknown tag counts as untagged, and a warning names it. An untagged 8-bit dome texture is not decoded from sRGB: tag it `srgb_rec709_scene` if it needs that.
 
 <figure class="pr-compare" markdown="span">
   ![The tea set lit by a 2700 K light](images/guides/usd_temp_2700.jpg){ loading=lazy data-label="2700 K" }
