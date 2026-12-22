@@ -1,6 +1,7 @@
 // Vulkan device textures: texel storage, the early uploads of prepared GPU
 // copies, and the scene's images (uploadImages).
 #include "vulkan_device_impl.h"
+#include "vulkan_memory_heaps.h"
 
 #include "core/load_profile.h"
 
@@ -545,10 +546,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
     // Images beyond the memory budget are uploaded at lower resolutions.
     VkPhysicalDeviceMemoryProperties memory;
     vkGetPhysicalDeviceMemoryProperties(physical, &memory);
-    uint64_t deviceLocal = 0;
-    for (uint32_t h = 0; h < memory.memoryHeapCount; ++h)
-        if (memory.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
-            deviceLocal = std::max<uint64_t>(deviceLocal, memory.memoryHeaps[h].size);
+    const uint64_t deviceLocal = memory.memoryHeaps[vulkan::LargestDeviceLocalHeap(memory)].size;
     std::vector<bool> isEnvironment(d.images.size(), false);
     for (auto const& environment : d.environments)
         if (environment.info.y < d.images.size()) isEnvironment[environment.info.y] = true;
