@@ -1091,6 +1091,11 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                             if (!batchNeedsFullSnapshot &&
                                 jobDirtyKinds & static_cast<unsigned int>(
                                     SceneDirtyKind::Placement)) {
+                                // These steps stored every instancer's newest inputs: without earlier
+                                // ones to compare with, an edited instancer updates all its placements.
+                                if (leafStructure || restoredPrototypes)
+                                    for (SdfPath const &path : jobPlacementPaths)
+                                        bank->instancerInputs.erase(path);
                                 bool const placementUpdated = _UpdatePlacements(retained, bank.get(),
                                   tags, jobPlacementPaths, [cancel] {
                                     return cancel->load(
@@ -1183,6 +1188,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 _RefreshEnvironment(
                                     retained, SdfPath::AbsoluteRootPath(), bank.get());
                                 _ApplyDefaultDome(retained, bank.get());
+                                _ApplyLinkMasks(retained, bank.get());
+                            } else if (leafStructure || restoredPrototypes || placementTopologyChanged) {
+                                // Placements this job attached have no link masks yet; an edit that
+                                // only moves placements keeps the bank's.
                                 _ApplyLinkMasks(retained, bank.get());
                             }
                             _ApplyInstancePrimvars(retained, bank.get());

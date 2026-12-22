@@ -828,6 +828,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         COMMAND prism_hydra_scene_bridge_test type-change 3)
     set_tests_properties(prism_hydra_type_change PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+    # Added, removed and renamed prims, and the edits replayed with them, against
+    # a new build of the same scene, on the CPU.
+    add_test(NAME prism_hydra_structural_updates
+        COMMAND prism_hydra_scene_bridge_test structural-updates)
+    set_tests_properties(prism_hydra_structural_updates PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
     # prism:materials:mediaUnits: PRISM_MEDIA_UNITS > scene, settings over it (the variable unset and set).
     add_test(NAME prism_hydra_media_units_setting COMMAND prism_hydra_scene_bridge_test media-units-setting)
     set_tests_properties(prism_hydra_media_units_setting PROPERTIES
