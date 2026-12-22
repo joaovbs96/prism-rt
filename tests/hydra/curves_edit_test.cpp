@@ -5,7 +5,8 @@
 // that loses its material shows its display colours as the curves do. Each
 // edit must change the image, and the image must equal, bit for bit, a new
 // delegate's image of the same stage. Transform, visibility and material
-// edits must also update a scene bank instead of rebuilding the scene.
+// edits must also update a scene bank instead of rebuilding the scene, and so
+// must edits of curves that stay without geometry, which change no pixel.
 //   prism_hydra_curves_edit <cpu|vulkan|metal>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/vt/dictionary.h>
@@ -232,7 +233,7 @@ int main(int argc, char** argv)
         UsdStageRefPtr stage = BuildStage();
         auto engine = MakeEngine();
         std::vector<float> shown = Render(*engine, stage);
-        enum class Update { Any, InPlace };
+        enum class Update { Any, InPlace, Unseen };
         auto step = [&](std::string const& name, std::function<void()> const& edit, Update update = Update::Any) {
             const VtDictionary before = engine->GetRenderStats();
             edit();
@@ -242,9 +243,10 @@ int main(int argc, char** argv)
             // is then rebuilt on purpose.
             const bool pinned = Stat(after, "pinnedSnapshotFallbacks") != Stat(before, "pinnedSnapshotFallbacks");
             const bool rebuilt = Stat(after, "snapshotBuilds") != Stat(before, "snapshotBuilds");
-            if (update == Update::InPlace && rebuilt && !pinned)
+            if (update != Update::Any && rebuilt && !pinned)
                 Fail(name + " rebuilt the whole scene instead of updating a bank");
-            if (updated == shown) Fail(name + " did not change the image");
+            if (update == Update::Unseen && !rebuilt && updated != shown) Fail(name + " changed the image");
+            if (update != Update::Unseen && updated == shown) Fail(name + " did not change the image");
             auto fresh = MakeEngine();
             Compare(name, updated, Render(*fresh, stage), rebuilt);
             shown = std::move(updated);
@@ -296,6 +298,11 @@ int main(int argc, char** argv)
         step("no material on the mesh: the colours of its points", [&] {
             UsdShadeMaterialBindingAPI(stage->GetPrimAtPath(World("Ground"))).UnbindDirectBinding();
         }, Update::InPlace);
+        step("curves that stay without geometry", [&] {
+            broken.GetPointsAttr().Set(Strands(2, 4, 0.2f));
+            empty.GetCurveVertexCountsAttr().Set(VtIntArray{1});
+            empty.GetPointsAttr().Set(VtVec3fArray{GfVec3f(0.0f)});
+        }, Update::Unseen);
         step("curves that become valid", [&] { broken.GetCurveVertexCountsAttr().Set(VtIntArray{4, 4}); });
         step("curves that get points", [&] {
             empty.GetPointsAttr().Set(Strands(2, 4, 0.0f));

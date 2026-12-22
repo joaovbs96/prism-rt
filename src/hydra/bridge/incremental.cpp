@@ -634,11 +634,12 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
         }
 
         HdSceneIndexPrim const prim = index->GetPrim(path);
-        // Curves convert in a scene build only, also those that had no geometry before.
-        if (prim.primType == HdPrimTypeTokens->basisCurves) return false;
         if (prim.primType != HdPrimTypeTokens->mesh &&
             prim.primType != HdPrimTypeTokens->sphere) {
             if (oldType != RTC_GEOMETRY_TYPE_INSTANCE || !dependentIds.empty()) return false;
+            // Curves convert in a scene build only, also those that had no geometry before.
+            if (prim.primType == HdPrimTypeTokens->basisCurves &&
+                !_RefineCurves(prim, path, snapshot->defaultCurveWidth).pieces.empty()) return false;
             continue;
         }
         if (prim.primType == HdPrimTypeTokens->mesh)

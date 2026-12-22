@@ -62,6 +62,25 @@ bool _CurvesDescOf(HdSceneIndexPrim const &prim, SdfPath const &path, prism::Cur
     return _ReadCurves(prim, &source) && prism::usd::CurvesDescOf(source, path.GetString(), desc, warnings);
 }
 
+prism::curves::RefinedCurves _RefineCurves(HdSceneIndexPrim const &prim, SdfPath const &path, double defaultWidth)
+{
+    prism::CurvesDesc desc;
+    std::vector<std::string> warnings;
+    const bool ok = _CurvesDescOf(prim, path, &desc, &warnings);
+    for (std::string const &warning : warnings) _WarnOnce(warning);
+    if (!ok) return {};
+    prism::curves::RefinedCurves refined;
+    try {
+        refined = prism::curves::Refine(desc, defaultWidth);
+    } catch (std::exception const &error) {
+        _WarnOnce("curves <" + path.GetString() + "> are skipped: " + error.what());
+        return {};
+    }
+    for (std::string const &warning : refined.warnings)
+        _WarnOnce("curves <" + path.GetString() + ">: " + warning);
+    return refined;
+}
+
 bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
                    SdfPath const &path, HdSceneIndexPrim const &prim,
                    MaterialService *materials, Snapshot *snapshot,
@@ -91,20 +110,7 @@ bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
         }
     }
 
-    prism::CurvesDesc desc;
-    std::vector<std::string> warnings;
-    const bool ok = _CurvesDescOf(prim, path, &desc, &warnings);
-    for (std::string const &warning : warnings) _WarnOnce(warning);
-    if (!ok) return false;
-    prism::curves::RefinedCurves refined;
-    try {
-        refined = prism::curves::Refine(desc, snapshot->defaultCurveWidth);
-    } catch (std::exception const &error) {
-        _WarnOnce("curves <" + path.GetString() + "> are skipped: " + error.what());
-        return false;
-    }
-    for (std::string const &warning : refined.warnings)
-        _WarnOnce("curves <" + path.GetString() + ">: " + warning);
+    prism::curves::RefinedCurves refined = _RefineCurves(prim, path, snapshot->defaultCurveWidth);
     if (refined.pieces.empty()) return false;
 
     const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
