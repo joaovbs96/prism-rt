@@ -5,7 +5,7 @@ Download a package for usdview and the command line, or install the Python wheel
 | You want | Get |
 | --- | --- |
 | usdview and the command line | A package from [Releases](https://github.com/joaovbs96/prism-rt/releases) |
-| `import prismrt` in your own Python | `pip install prismrt` |
+| `import prismrt` in your own Python, or the `prismrt` command | `pip install prismrt` |
 | The C++ SDK, or your own changes | [A build from source](../../building.md) |
 
 The packages install nothing and need no environment variables. They contain the dependency versions listed in [Supported versions](../supported-versions.md). Each package is named `prismrt-<version>-<os>-<arch>`, and it extracts to the folder `prismrt-<version>`. `prismrt-<version>-SHA256SUMS.txt` on the release page lists the checksum of every file (`sha256sum -c` on Linux, `shasum -a 256 -c` on macOS).

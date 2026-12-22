@@ -805,6 +805,9 @@ def write_wheel(stage: Path, out: Path, version: str, tag: str, epoch: int, name
         "Wheel-Version: 1.0\nGenerator: prismrt tools/build_wheel.py\nRoot-Is-Purelib: false\n"
         f"Tag: {tag}\n").encode()))
     files.append((f"{dist_info}/top_level.txt", f"{name}\n".encode()))
+    # The `prismrt` command (prismrt/_cli.py, packaged with the USD module).
+    if name == "prismrt" and (stage / "prismrt/_cli.py").is_file():
+        files.append((f"{dist_info}/entry_points.txt", b"[console_scripts]\nprismrt = prismrt._cli:main\n"))
     timestamp = time.gmtime(max(epoch, 315532800))[:6]
     out.mkdir(parents=True, exist_ok=True)
     target = out / wheel_name
@@ -1022,7 +1025,7 @@ def main() -> int:
         if path.name in ("_build_config.py", "__pycache__") or \
                 path.suffix.lower() in (".pdb", ".lib", ".exp", ".dll"):
             continue
-        if not with_usd and path.name.startswith(("_prism_usd", "usd.py")):
+        if not with_usd and path.name.startswith(("_prism_usd", "usd.py", "_cli.py")):
             continue
         if path.is_file():
             copy(path, package / path.name)
