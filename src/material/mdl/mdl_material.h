@@ -225,6 +225,9 @@ public:
     float cutoutOpacity(const RayHit& ray_hit) override;
     bool reflectionOnly() const override { return m_valid && m_target.program && m_target.program->reflection_only; }
     bool dispersive() const override { return m_valid && m_target.program && m_target.program->dispersive; }
+    // What selects raygen variants (VaryingEmitterSignal::NoteMaterial).
+    prism::MaterialTraits traits() const;
+    PRISM_INTERNAL_API void noteTraits(prism::VaryingEmitterSignal& signal) const;
 
     bool provenOpaque() const override {
         const auto constant = constant_cutout();

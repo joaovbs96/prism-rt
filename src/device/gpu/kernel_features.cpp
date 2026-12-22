@@ -152,7 +152,8 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
 }
 
 uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene, bool media, bool materialCutouts,
-                                 bool images, bool streaming, bool scattering, bool thinWalls, bool emitters)
+                                 bool images, bool streaming, bool scattering, bool thinWalls, bool emitters,
+                                 bool dispersive, bool mnee)
 {
     const prism::SceneOutlook outlook = scene.value_or(prism::SceneOutlook{});
     uint32_t features = kAllKernelFeatures;
@@ -178,15 +179,15 @@ uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene
     // emissive spheres beside a dome are only known once the scene is built.
     const bool besideDome = outlook.domes > outlook.blackDomes && (outlook.analyticLights || emitters);
     absent(kFeatureSamplingOptions, besideDome);
-    absent(kFeatureFusedLights, besideDome);
-    // Dispersive materials are rare: a scene with one compiles its kernel again.
-    absent(kFeatureDispersion, false);
-    // So are scattering media behind index-matched boundaries.
+    // A few analytic lights alone are all sampled at a vertex (SceneKernelFeatures, everyLight).
+    const bool everyLight = !emitters && outlook.litLights >= 2 && outlook.litLights <= kMaxAllLights;
+    absent(kFeatureFusedLights, besideDome || everyLight);
+    absent(kFeatureDispersion, dispersive);
+    // Scattering media behind index-matched boundaries are rare: a scene with one compiles its kernel again.
     absent(kFeatureMatchedBoundary, false);
     // So are media of two phase lobes.
     absent(kFeaturePhaseLobes, false);
-    // And smooth solid glass beside small lights (manifold next-event estimation).
-    absent(kFeatureMnee, false);
+    absent(kFeatureMnee, mnee);
     // And the caustic pass (off by default).
     absent(kFeatureCausticPass, false);
     // And the reference texture filter, a setting for tests and comparisons.
@@ -208,8 +209,11 @@ uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& not
         scene->culling = true;
     }
     if (notes.settings && !notes.settings->textureStreaming) streaming = false;
+    // As MneeSceneEnabled decides it for the built scene.
+    const bool mnee = notes.smoothGlass && !(notes.settings && !notes.settings->mnee) &&
+        !(scene && scene->lightLinking) && (notes.connectedEmission || (scene && scene->areaLights));
     return PredictedKernelFeatures(scene, media, notes.cutouts, images, streaming, scattering, notes.thinWalls,
-                                   notes.emitters || notes.varyingEmitters > 0);
+                                   notes.emitters || notes.varyingEmitters > 0, notes.dispersive, mnee);
 }
 
 uint32_t MediaKernelFeatures(bool media, bool scattering, bool guiding)

@@ -153,6 +153,26 @@ bool MDLMaterial::readsObjectSpace() const
                        (m_outputs && m_outputs->readsObjectSpace()));
 }
 
+prism::MaterialTraits MDLMaterial::traits() const
+{
+    prism::MaterialTraits traits;
+    traits.interior = mayEnterInterior();
+    traits.cutout = !provenOpaque();
+    traits.thinWall = thinTransmissive();
+    traits.emits = m_varyingEmission || m_uniformEmission.has_value();
+    traits.connectedEmission = m_uniformEmission.has_value() || (m_varyingEmission && diffuseEmission());
+    traits.dispersive = dispersive();
+    traits.smoothGlass = smoothGlassIor() > 0.0f;
+    return traits;
+}
+
+void MDLMaterial::noteTraits(prism::VaryingEmitterSignal& signal) const
+{
+    if (!m_valid) return;
+    if (m_varyingEmission) signal.Note();
+    signal.NoteMaterial(traits());
+}
+
 MDLMaterial::MDLMaterial(mdl::TargetCode boundTarget, prism::VaryingEmitterSignal* varyingEmitters)
     : m_target(std::move(boundTarget)), m_valid(m_target.success)
 {
@@ -167,9 +187,7 @@ MDLMaterial::MDLMaterial(mdl::TargetCode boundTarget, prism::VaryingEmitterSigna
     evaluateSmoothGlass();
     evaluateSmoothLobes();
     evaluateDiffuseEmission();
-    if (varyingEmitters && m_valid)
-        varyingEmitters->NoteMaterial(mayEnterInterior(), !provenOpaque(), thinTransmissive(),
-                                      m_varyingEmission || m_uniformEmission.has_value());
+    if (varyingEmitters && m_valid) varyingEmitters->NoteMaterial(traits());
 }
 
 MDLMaterial::MDLMaterial(const std::string& mtlx_path,
@@ -324,9 +342,7 @@ MDLMaterial::MDLMaterial(const std::string& mtlx_path,
     evaluateSmoothGlass();
     evaluateSmoothLobes();
     evaluateDiffuseEmission();
-    if (settings.varyingEmitters)
-        settings.varyingEmitters->NoteMaterial(mayEnterInterior(), !provenOpaque(), thinTransmissive(),
-                                               m_varyingEmission || m_uniformEmission.has_value());
+    if (settings.varyingEmitters) settings.varyingEmitters->NoteMaterial(traits());
     if (baseAlbedo && gen.texture_paths.empty())
         checkBaseAlbedo(*baseAlbedo, log_label.empty() ? mtlx_path : log_label);
     // Declared outputs: on the document as repaired and rendered, after

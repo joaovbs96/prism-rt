@@ -218,6 +218,11 @@ add_test(NAME prism_raygen_prewarm_test COMMAND prism_raygen_prewarm_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/env_dome.usda"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/gltf/loader_light_spot.gltf"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/gltf/textured.gltf"
+    --sampling "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/dispersion.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/mnee_ball.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/mnee_textured_bulb.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/two_lights.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/thin_walled_glass.usda"
     --dome-emitters "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/mis_rough_metal.usda")
 set_tests_properties(prism_raygen_prewarm_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 

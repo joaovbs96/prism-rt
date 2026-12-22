@@ -427,7 +427,7 @@ int runStandaloneCli(int argc, char** argv) {
         // the scene loads: a GPU device compiles the matching raygen shader
         // while the materials still compile.
         if (auto const& signal = context.varyingEmitters())
-            signal->NoteSettings({o.honorDoubleSided, o.textureStreaming});
+            signal->NoteSettings({o.honorDoubleSided, o.textureStreaming, o.nee.mnee != prism::MneeMode::Off});
         const char* programReport = std::getenv("PRISM_GPU_PROGRAM_REPORT");
         const char* earlySetting = std::getenv("PRISM_CLI_EARLY_DEVICE");
         if (o.device != prism::device::DevicePreference::Cpu && !(programReport && *programReport == '1') &&

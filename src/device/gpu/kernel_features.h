@@ -84,17 +84,20 @@ PRISM_INTERNAL_API uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlSha
 // some program seen so far has a volume coefficient, `materialCutouts` some
 // material may let shadow rays through, `images` the scene will have images
 // (material, dome or light textures), `streaming` its textures stream,
-// `thinWalls` some material is thin transmissive (Material::thinTransmissive)
-// and `emitters` some material may emit (its triangles join the light table).
+// `thinWalls` some material is thin transmissive (Material::thinTransmissive),
+// `emitters` some material may emit (its triangles join the light table),
+// `dispersive` some material refracts with dispersion and `mnee` manifold
+// next-event estimation will run.
 PRISM_INTERNAL_API uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene, bool media,
                                                     bool materialCutouts, bool images, bool streaming,
                                                     bool scattering = true, bool thinWalls = false,
-                                                    bool emitters = false);
+                                                    bool emitters = false, bool dispersive = false,
+                                                    bool mnee = false);
 
 // The same from all of a renderer's notes: the scene outlook, the render
 // settings (culled back faces; texture streaming, which `streaming`, the
-// device's own switch, also needs) and the material notes (cutouts, thin
-// walls, emitters).
+// device's own switch, also needs; manifold estimation) and the material notes
+// (cutouts, thin walls, emitters, dispersion, smooth glass).
 PRISM_INTERNAL_API uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& notes, bool media,
                                                     bool images, bool streaming, bool scattering);
 
