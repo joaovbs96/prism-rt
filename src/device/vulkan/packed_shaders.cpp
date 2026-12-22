@@ -52,6 +52,8 @@ constexpr SceneSet kSceneSets[] = {
     {kReorder, kOpaque | kGlass | kSubsurface, kNoCutouts | kCutouts, kDomeOnly | kFewLights | kLightsAndDome,
      kTextured | kLightAovs},
     {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kLightAovs},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kSpheres | kLightAovs},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kTextured | kSpheres | kLightAovs},
     {kNoReorder, kOpaque | kGlass | kSubsurface, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured},
 };
 

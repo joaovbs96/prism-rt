@@ -181,9 +181,11 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
                                       programs, scene->domes, scene->litLights, material->interior, reorders));
     for (uint32_t programs : {2u, 20u})
         for (auto const* material : {&opaque, &glass}) {
-            check(keys.contains(HlslPackKey(PredictedSource(spheres, *material, programs, true, false),
-                                            HlslTarget::Spirv, library)),
-                  std::format("the list has the shader of a scene of spheres of {} programs", programs));
+            for (bool lightAovs : {false, true})
+                check(keys.contains(HlslPackKey(PredictedSource(spheres, *material, programs, true, lightAovs),
+                                                HlslTarget::Spirv, library)),
+                      std::format("the list has the shader of a scene of spheres of {} programs, light AOVs {}",
+                                  programs, lightAovs));
             for (auto const* scene : {&dome, &lights, &both})
                 check(keys.contains(HlslPackKey(PredictedSource(*scene, *material, programs, true, true),
                                                 HlslTarget::Spirv, library)),
