@@ -146,6 +146,8 @@ ProgressiveStats ProgressiveEngine::Stats() const
     std::lock_guard lock(m_mutex);
     ProgressiveStats stats = m_stats;
     stats.devicePreparing = m_devicePreparedEpoch != m_deviceSceneEpoch;
+    if (!stats.devicePreparing && m_lightAovs)
+        if (auto const device = m_preparingDevice.lock()) stats.devicePreparing = device->LightAovsPending();
     // Render progress timing. A front end that restarted the accumulation
     // (samples 0) before the next run sees it as not started.
     Timing const &t = m_timing;
@@ -297,7 +299,12 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // (activeDevice) and the loop below hands over once the GPU is ready.
     // The light AOVs (and denoising's guides) are asked for from the first
     // pass: the device may build their kernel alongside the scene's.
-    if (renderDevice && hasLight) renderDevice->ExpectLightAovs();
+    {
+        const bool prepared = !renderDevice || !hasLight || renderDevice->ExpectLightAovs();
+        std::lock_guard lock(m_mutex);
+        m_lightAovs = hasLight;
+        if (!prepared) m_devicePreparedEpoch = 0;
+    }
     // Where a CPU preview may cover the preparation, the images already
     // depend on its timing: the GPU may then start before its kernel is built.
     if (renderDevice &&
@@ -337,10 +344,22 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // load): a frame that reads them would wait for it inside its render
     // call, where a stop cannot end the wait. Wait here instead.
     auto lightAovsReady = [&] {
+        if (!activeDevice->LightAovsPending()) return true;
+        // Preparation, not rendering time.
+        auto setPreparing = [&](bool preparing) {
+            std::lock_guard lock(m_mutex);
+            auto const now = std::chrono::steady_clock::now();
+            if (preparing) m_timing.seconds += std::chrono::duration<double>(now - m_timing.since).count();
+            m_timing.since = now;
+            m_timing.preparing = preparing;
+            m_timing.rendering = !preparing;
+        };
+        setPreparing(true);
         while (activeDevice->LightAovsPending()) {
             if (target.StopRequested()) return false;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
+        setPreparing(false);
         return true;
     };
     const bool previewLightAovs = std::any_of(outputs.begin(), outputs.end(), [](ProgressiveOutput const &output) {

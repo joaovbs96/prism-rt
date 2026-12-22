@@ -6697,6 +6697,11 @@
    "readonly": true,
    "type": "prismrt._prism.MaterialPlanStatus"
   },
+  "prismrt.SessionStatus.preparing": {
+   "kind": "property",
+   "readonly": true,
+   "type": "bool"
+  },
   "prismrt.SessionStatus.revision": {
    "kind": "property",
    "readonly": true,

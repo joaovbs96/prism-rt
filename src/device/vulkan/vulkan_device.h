@@ -75,7 +75,7 @@ protected:
     bool ClearRenderBuffer(int slot, size_t bytes, std::string* error) override;
     uint64_t MaxBufferBytes() const override;
     bool PrepareLightAovs(std::string* error) override;
-    void ExpectLightAovs() override;
+    bool ExpectLightAovs() override;
     bool LightAovsPending() const override;
     bool GuidesOnlyAovs() const override;
     void BeginCostProfile(uint32_t pixels) override;

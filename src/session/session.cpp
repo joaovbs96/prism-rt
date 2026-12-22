@@ -262,6 +262,7 @@ SessionStatus Session::Impl::statusLocked() const
     status.elapsedSeconds = stats.elapsedSeconds;
     status.samplesPerSecond = stats.samplesPerSecond;
     status.estimatedSecondsRemaining = stats.estimatedSecondsRemaining;
+    status.preparing = state == SessionState::Running && stats.devicePreparing;
     status.samples = engine->samples.load();
     status.activeFraction = status.samples ? engine->activePixelFraction.load() : 1.0;
     status.timeLimitReached = engine->timeLimitReached.load();
@@ -474,6 +475,10 @@ void Session::prepare()
     progress::Bind progressBinding(&m_impl->context->progress());
     logging::Bind logBinding(&m_impl->context->logger());
     m_impl->device->AllowInterimLayout(false);
+    if (options.denoise || std::any_of(options.aovs.begin(), options.aovs.end(), [](Aov aov) {
+            return aov == Aov::Denoised || output::LightAov(KindOf(aov));
+        }))
+        (void)m_impl->device->ExpectLightAovs();
     m_impl->device->Prepare(m_impl->sceneForDevice(options));
 }
 

@@ -703,7 +703,8 @@ void MaterialCallShaders::prefetch(std::string source, ProgramForm form)
     m_queueReady.notify_one();
 }
 
-std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warmRaygen(std::string source)
+std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warmRaygen(std::string source,
+                                                                                       bool lightAovs)
 {
     if (!m_libraries) return {};
     std::lock_guard lock(m_requestMutex);
@@ -712,10 +713,13 @@ std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warm
         return request.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     });
     // No progress binding: the compile runs while the device renders, and
-    // its line stays on the render. The destructor waits for it.
-    auto result = std::async(std::launch::async, [this, source = std::move(source),
+    // its line stays on the render, unless passes wait for it (the light
+    // AOVs). The destructor waits for it.
+    auto result = std::async(std::launch::async, [this, source = std::move(source), lightAovs,
                                                   log = &prism::logging::Current()] {
         prism::logging::Bind logBinding(log);
+        prism::progress::Scope phase(lightAovs ? m_progress : nullptr, Phase::Kernel);
+        if (lightAovs && m_progress) m_progress->SetDetail(Phase::Kernel, "light AOV shader");
         return request(source, true, ProgramForm::HlslSource, &m_cancel);
     }).share();
     m_requests.push_back(result);

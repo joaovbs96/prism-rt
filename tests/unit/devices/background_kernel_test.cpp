@@ -236,6 +236,13 @@ void TestSwap(prism::Renderer const& renderer)
     // Light AOVs, asked for once the kernel is in use.
     session.setAovs({prism::Aov::Color, prism::Aov::Albedo});
     session.restart();
+    bool preparing = false;
+    for (prism::SessionStatus status = session.status(); status.state == prism::SessionState::Running;
+         status = session.status()) {
+        preparing |= status.preparing;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    check(preparing, "the kernel of the light AOVs was not reported as preparation");
     Finish(session, "light AOVs");
     const std::vector<float> albedo = Pixels(session.aov(prism::Aov::Albedo));
     check(std::any_of(albedo.begin(), albedo.end(), [](float v) { return v > 0.0f; }), "the albedo is black");

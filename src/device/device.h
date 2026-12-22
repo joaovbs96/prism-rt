@@ -91,6 +91,8 @@ struct ImageProgress {
     // Fraction of pixels adaptive sampling still traces (1 without it).
     std::atomic<double> activeFraction{1.0};
     std::atomic<int> target{1};
+    // The scene and its shaders are prepared: samples follow.
+    std::atomic<bool> started{false};
 
     // Overall progress in [0, 1]: pixels adaptive sampling stopped count as
     // done, the others by their samples out of the target (the same measure
@@ -396,8 +398,10 @@ public:
     virtual void PrepareAhead(SceneManager& scene) { (void)scene; }
     // Frames will ask for the light AOVs (or denoise, which reads their
     // guides): a device may build what they need alongside the scene's
-    // kernel when it prepares a scene. Any thread; optional.
-    virtual void ExpectLightAovs() {}
+    // kernel, and Prepare includes it (or leaves it pending, below).
+    // False when a scene prepared before lacks it: prepare it again. Any
+    // thread; optional.
+    virtual bool ExpectLightAovs() { return true; }
     // Whether what frames with the light AOVs need is still being built in
     // the background (ExpectLightAovs): such a frame would wait for it
     // inside its render call. A caller that must stay responsive (a viewport)

@@ -404,6 +404,10 @@ struct SessionStatus {
     uint64_t revision = 0;
     MaterialPlanStatus materialPlan;
     std::string error;
+    // Running, but the device still prepares the scene or compiles a shader
+    // its passes need. The CPU may render samples meanwhile
+    // (ProgressiveOptions::gpuPreparationPreview).
+    bool preparing = false;
 };
 
 namespace detail { struct SessionAccess; }

@@ -161,6 +161,7 @@ private:
     std::future<void> m_devicePreparation;
     // The device m_devicePreparation prepares (under m_mutex).
     std::weak_ptr<device::RenderDevice> m_preparingDevice;
+    bool m_lightAovs = false; // the last run's passes write the light AOVs
     uint64_t m_devicePreparationEpoch = 0;
     std::chrono::steady_clock::time_point m_devicePreparationStart;
     std::shared_ptr<device::RenderDevice> m_previewDevice;

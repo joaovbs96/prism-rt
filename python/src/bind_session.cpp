@@ -168,6 +168,7 @@ void BindSessionResults(nb::module_& m)
         .ro("revision", &SessionStatus::revision)
         .ro("material_plan", &SessionStatus::materialPlan)
         .ro("error", &SessionStatus::error)
+        .ro("preparing", &SessionStatus::preparing)
         .finish(false);
 
 }

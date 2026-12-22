@@ -1468,7 +1468,7 @@ VulkanDevice::Impl::warmRaygen(gpu::MdlShaderCode const& code, bool lightAovs)
     if (!vulkan::RaygenSource(reorder, programs, code.varyingEmitters, &source, &error, lightAovs,
                               code.nestedDielectrics, code.kernelFeatures))
         return {}; // the pipeline's build reports it
-    return callableShaders->warmRaygen(std::move(source));
+    return callableShaders->warmRaygen(std::move(source), lightAovs);
 }
 
 void VulkanDevice::Impl::warmLightAovs(std::shared_ptr<const gpu::MdlShaderCode> const& base)
@@ -1719,7 +1719,15 @@ bool VulkanDevice::RenderPreview(SceneManager& scene, PreviewRequest const& requ
 
 void VulkanDevice::Prepare(SceneManager& scene)
 {
-    if (RendersOnCpu(scene) && !m_impl->cancelled.load()) m_cpu.Prepare(scene);
+    if (RendersOnCpu(scene)) {
+        if (!m_impl->cancelled.load()) m_cpu.Prepare(scene);
+        return;
+    }
+    // Compiling in the background, it stays pending: the front end waits where it can stop.
+    if (!m_impl->expectLightAovs.load() || (m_impl->interimAllowed.load() && m_impl->lightAovsPending())) return;
+    std::lock_guard lock(m_renderMutex);
+    std::string ignored; // reported by the frame that needs the variant
+    (void)m_impl->prepareLightAovs(&ignored);
 }
 
 bool VulkanDevice::AllowInterimLayout(bool allow)
@@ -1819,9 +1827,9 @@ bool VulkanDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::
     return false;
 }
 bool VulkanDevice::PrepareLightAovs(std::string* error) { return m_impl->prepareLightAovs(error); }
-void VulkanDevice::ExpectLightAovs()
+bool VulkanDevice::ExpectLightAovs()
 {
-    if (m_impl->expectLightAovs.exchange(true) || m_impl->cancelled.load()) return;
+    if (m_impl->expectLightAovs.exchange(true) || m_impl->cancelled.load()) return true;
     std::shared_ptr<const gpu::MdlShaderCode> compiling;
     {
         std::lock_guard lock(m_impl->kernelCompilingMutex);
@@ -1835,6 +1843,7 @@ void VulkanDevice::ExpectLightAovs()
         callable = m_impl->callableBase;
     }
     if (callable) m_impl->warmLightAovs(callable);
+    return false;
 }
 bool VulkanDevice::LightAovsPending() const { return m_impl->lightAovsPending(); }
 void VulkanDevice::BeginCostProfile(uint32_t pixels)
