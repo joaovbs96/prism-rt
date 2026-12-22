@@ -6,19 +6,23 @@
 
 #include "material/mdl/mdl_material.h"
 
-// The scene data prism::kOutgoingDirectionName of the vertex shaded next on
-// this thread (k1), into the thread's shading (`shading`).
-inline void SetOutgoingDirection(mdl::NativeTextureRuntime::ThreadShading& shading, const Float3& k1)
+// The hit shaded next on this thread, as BSDF calls read it besides the state,
+// into the thread's shading (`shading`): the ray's origin and the outgoing
+// direction k1 (scene data prism::kOutgoingDirectionName).
+inline void SetHit(mdl::NativeTextureRuntime::ThreadShading& shading, const RayHit& hit, const Float3& k1)
 {
+    shading.viewOrigin[0] = hit.o.x();
+    shading.viewOrigin[1] = hit.o.y();
+    shading.viewOrigin[2] = hit.o.z();
     float* out = shading.outgoingDirection;
     const bool finite = std::isfinite(k1.x()) && std::isfinite(k1.y()) && std::isfinite(k1.z());
     out[0] = finite ? k1.x() : 0.0f;
     out[1] = finite ? k1.y() : 0.0f;
     out[2] = finite ? k1.z() : 0.0f;
 }
-inline void SetOutgoingDirection(const Float3& k1)
+inline void SetHit(const RayHit& hit, const Float3& k1)
 {
-    SetOutgoingDirection(mdl::NativeTextureRuntime::Thread(), k1);
+    SetHit(mdl::NativeTextureRuntime::Thread(), hit, k1);
 }
 
 inline bool MDLMaterial::prepare(const RayHit& hit, PreparedShadingContext& context) const
@@ -198,6 +202,9 @@ inline BRDFSample MDLMaterial::sampleWithState(const RayHit& ray_hit, unsigned i
     // evaluation.
     Float3 d_normalized = ray_hit.d.normalize();
     mi::Float32_3 wo(-d_normalized.x(), -d_normalized.y(), -d_normalized.z());
+    // Another state built since prepare (a light sample's emission, a
+    // shadow ray's cutout) may have set another hit.
+    SetHit(ray_hit, Float3(wo.x, wo.y, wo.z));
 
     // Stochastic coverage: a hole transmits the ray unchanged and emits nothing.
     const float opacity = get_opacity(ss.base());
@@ -256,7 +263,6 @@ inline BRDFSample MDLMaterial::sampleWithState(const RayHit& ray_hit, unsigned i
     if (const mi::Size hair = ray_hit.curve ? hairIndex() : ~mi::Size(0); hair != ~mi::Size(0)) {
         sd.ior1 = mi::Float32_3(1.0f, 1.0f, 1.0f);
         sd.ior2 = mi::Float32_3(MI_NEURAYLIB_BSDF_USE_MATERIAL_IOR);
-        SetOutgoingDirection(Float3(wo.x, wo.y, wo.z));
         if (m_target.program->target_code->execute_bsdf_sample(hair + mdl::MaterialFunctions::DF_SAMPLE, &sd,
                 ss.base(), m_target.texture_handler(), m_target.argument_data()) != 0)
             return error_sample();
@@ -281,9 +287,6 @@ inline BRDFSample MDLMaterial::sampleWithState(const RayHit& ray_hit, unsigned i
     const mi::Size bsdf_index = backface && thinWalled
         ? m_target.program->functions.backface_bsdf_function_index
         : m_target.program->functions.surface_bsdf_function_index;
-    // Another state built since prepare (a light sample's emission, a
-    // shadow ray's cutout) may have set another vertex's direction.
-    SetOutgoingDirection(Float3(wo.x, wo.y, wo.z));
     bool sideAllowed = true;
     {
         const bool setsNormals = m_target.program->sets_normals && bsdf_index != ~mi::Size(0);
@@ -350,15 +353,15 @@ inline BRDFEvaluation MDLMaterial::evaluateWithState(const RayHit& ray_hit,const
     if(!prepared) build_shading_state(ray_hit,ss);
     if (!prepared && m_target.program->target_code->execute_init(m_target.program->functions.init_function_index,
         ss.base(), m_target.texture_handler(), m_target.argument_data()) != 0) return result;
+    const Float3 wo = -ray_hit.d.normalize(), in = wi.normalize();
+    SetHit(ray_hit, wo);
     if (const mi::Size hair = ray_hit.curve ? hairIndex() : ~mi::Size(0); hair != ~mi::Size(0)) {
         mi::neuraylib::Bsdf_evaluate_data<mi::neuraylib::DF_HSM_NONE> ed;
         memset(&ed, 0, sizeof(ed));
-        const Float3 wo = -ray_hit.d.normalize(), in = wi.normalize();
         ed.k1 = mi::Float32_3(wo.x(), wo.y(), wo.z());
         ed.k2 = mi::Float32_3(in.x(), in.y(), in.z());
         ed.ior1 = mi::Float32_3(1.0f);
         ed.ior2 = mi::Float32_3(MI_NEURAYLIB_BSDF_USE_MATERIAL_IOR);
-        SetOutgoingDirection(wo);
         if (m_target.program->target_code->execute_bsdf_evaluate(hair + mdl::MaterialFunctions::DF_EVALUATE, &ed,
                 ss.base(), m_target.texture_handler(), m_target.argument_data()) != 0 ||
             !(finite3(ed.bsdf_diffuse) && finite3(ed.bsdf_glossy) && isFinite(ed.pdf)))
@@ -378,7 +381,6 @@ inline BRDFEvaluation MDLMaterial::evaluateWithState(const RayHit& ray_hit,const
     if (index == ~mi::Size(0)) return result;
     mi::neuraylib::Bsdf_evaluate_data<mi::neuraylib::DF_HSM_NONE> ed;
     memset(&ed, 0, sizeof(ed));
-    Float3 wo = -ray_hit.d.normalize(), in = wi.normalize();
     ed.k1 = mi::Float32_3(wo.x(), wo.y(), wo.z());
     ed.k2 = mi::Float32_3(in.x(), in.y(), in.z());
     if (thinWalled) {
@@ -388,7 +390,6 @@ inline BRDFEvaluation MDLMaterial::evaluateWithState(const RayHit& ray_hit,const
     } else {
         ed.ior1 = mi::Float32_3(MI_NEURAYLIB_BSDF_USE_MATERIAL_IOR); ed.ior2 = mi::Float32_3(outsideIor);
     }
-    SetOutgoingDirection(wo);
     const ShadingGeometry geometry(m_target.program->sets_normals, ss.base(), GeometricNormal(ray_hit), ed.k1, [&] {
         mi::neuraylib::Bsdf_pdf_data<> pd;
         memset(&pd, 0, sizeof(pd));
@@ -625,10 +626,7 @@ inline void MDLMaterial::BuildShadingState(const RayHit& hit, ShadingStateData& 
     // writes every result the material's functions read.
     memset(&ss, 0, size_t(reinterpret_cast<char const*>(ss.text_results) - reinterpret_cast<char const*>(&ss)));
     auto& shading = mdl::NativeTextureRuntime::Thread();
-    shading.viewOrigin[0] = hit.o.x();
-    shading.viewOrigin[1] = hit.o.y();
-    shading.viewOrigin[2] = hit.o.z();
-    SetOutgoingDirection(shading, -hit.d.normalize());
+    SetHit(shading, hit, -hit.d.normalize());
     const bool filtered = hit.texture_footprint.filtering ==
         prism::TextureFiltering::Filtered;
     auto& primvars = shading.primvarContext;

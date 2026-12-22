@@ -7,7 +7,8 @@
 //   is the integral of the evaluated value (BSDF times cosine);
 // - a one-sample mixture of the BSDF sampler and a cosine sampler, weighted
 //   with the pdf function, and the two-sample power-heuristic combination
-//   NEE uses, both give that albedo.
+//   NEE uses, both give that albedo;
+// - a state built for another hit in between changes nothing.
 // Integrals over the sphere use a defensive mixture of cones about the
 // mirror direction, a cosine and a uniform density (exact densities).
 // The pdf function need not integrate to one: libbsdf's multiple-scattering
@@ -391,6 +392,29 @@ Result Measure(MDLMaterial& material, double degrees, int samples, int integrati
     return r;
 }
 
+// Whether the BSDF stays the same after a state built for another hit on this
+// thread, as a shadow ray's cutout builds one between two light samples.
+bool KeepsHit(MDLMaterial& material, double degrees)
+{
+    const double theta = degrees * kPi / 180.0;
+    const RayHit hit = Hit(Float3(float(std::sin(theta)), 0.0f, float(-std::cos(theta))).normalize());
+    const RayHit other = Hit(Float3(0.0f, 0.0f, -1.0f));
+    const Float3 w = Float3(-0.3f, 0.2f, 0.9f).normalize();
+    Material::PreparedShadingContext context, otherContext;
+    require(material.prepare(hit, context), "prepare failed");
+    BRDFEvaluation evaluated[2];
+    BRDFSample sampled[2];
+    for (int k = 0; k < 2; ++k) {
+        unsigned seed = 3;
+        require(k == 0 || material.prepare(other, otherContext), "prepare failed");
+        evaluated[k] = material.evaluatePrepared(hit, w, context);
+        require(k == 0 || material.prepare(other, otherContext), "prepare failed");
+        sampled[k] = material.samplePrepared(hit, seed, context);
+    }
+    return evaluated[0].pdf == evaluated[1].pdf && Mean(evaluated[0].value) == Mean(evaluated[1].value) &&
+           sampled[0].pdf == sampled[1].pdf && Mean(sampled[0].color) == Mean(sampled[1].color);
+}
+
 // |a - b| in joint standard errors.
 double Sigmas(Stat const& a, Stat const& b)
 {
@@ -524,6 +548,7 @@ int main(int argc, char** argv)
                 if (differs(r.albedo, r.integral)) why += " sample weights' mean differs from the evaluated integral;";
                 if (differs(r.oneSample, r.albedo)) why += " one-sample MIS differs from the sample mean;";
                 if (differs(r.twoSample, r.albedo)) why += " two-sample MIS differs from the sample mean;";
+                if (!KeepsHit(material, degrees)) why += " another hit's state changed the BSDF;";
                 // With a tilted shading normal the checks only print: libbsdf's
                 // multiple-scattering sampler moves the single-scattering samples
                 // it loses below the geometric surface into its diffuse part,

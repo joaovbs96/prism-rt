@@ -2890,6 +2890,37 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 FIXTURES_REQUIRED "prism_cutout_grazing_emitter_cpu_clear;${_prefix}_clear")
         endif()
     endforeach()
+    # A floor lit by two lights through a canopy of cutout opacity 0 matches the
+    # same scene without the canopy, and the devices agree: the first light's
+    # shadow ray must not change the floor's BSDF.
+    set(_prism_two_lights_dir "${CMAKE_BINARY_DIR}/cutout_two_lights")
+    foreach(_device IN LISTS _prism_thin_shadow_devices)
+        foreach(_case "clear;cutout_two_lights" "open;cutout_two_lights_open")
+            list(GET _case 0 _name)
+            list(GET _case 1 _scene)
+            set(_test prism_cutout_two_lights_${_device}_${_name})
+            add_test(NAME ${_test}_render
+                COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda"
+                    ${_prism_grazing_args} --device ${_device}
+                    --output "${_prism_two_lights_dir}/${_device}_${_name}.exr")
+            set_tests_properties(${_test}_render PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_two_lights_dir}/cache_${_device}"
+                FIXTURES_SETUP ${_test}
+                FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
+        endforeach()
+        set(_prefix prism_cutout_two_lights_${_device})
+        add_test(NAME ${_prefix}_match
+            COMMAND prism_compare_images "${_prism_two_lights_dir}/${_device}_open.exr"
+                "${_prism_two_lights_dir}/${_device}_clear.exr" --tolerance 0.001 --mean-tolerance 0.0001)
+        set_tests_properties(${_prefix}_match PROPERTIES FIXTURES_REQUIRED "${_prefix}_open;${_prefix}_clear")
+        if(NOT _device STREQUAL "cpu")
+            add_test(NAME ${_prefix}_parity
+                COMMAND prism_compare_images "${_prism_two_lights_dir}/cpu_clear.exr"
+                    "${_prism_two_lights_dir}/${_device}_clear.exr" --tolerance 0.001 --mean-tolerance 0.0001)
+            set_tests_properties(${_prefix}_parity PROPERTIES
+                FIXTURES_REQUIRED "prism_cutout_two_lights_cpu_clear;${_prefix}_clear")
+        endif()
+    endforeach()
     # Manifold next-event estimation (shaders/integrator/mnee.h): a sphere
     # light inside a glass globe (two refractions) and inside a solid glass
     # ball (one), and a textured emissive sphere (varying emission through a
