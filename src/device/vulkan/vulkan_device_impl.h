@@ -409,6 +409,7 @@ struct VulkanDevice::Impl {
         std::atomic<bool> cancel{false};  // CancelPreparation, or an edit made the kernel useless
         std::atomic<bool> done{false};    // the fields below are written
         bool ok = false;
+        std::atomic<bool> tooLarge{false}; // for the driver's compile budget: not a failure
         bool reported = false;            // its failure (render thread)
         std::string error;
         VkPipeline kernel = VK_NULL_HANDLE, aovKernel = VK_NULL_HANDLE; // owned by `pipelines`

@@ -708,7 +708,10 @@ void VulkanDevice::Impl::startKernelJob(std::shared_ptr<const gpu::MdlShaderCode
                                          kernel.kernelFeatures, kernel.form))
                     return false;
                 const std::string limit = vulkan::DriverSpirvLimitError(words->size() * 4, "compute kernel");
-                if (!limit.empty()) *error = limit;
+                if (!limit.empty()) {
+                    *error = limit;
+                    job->tooLarge.store(true);
+                }
                 return limit.empty();
             };
             // DXC runs on one core per compile: the light AOV variant's beside the kernel's.
@@ -776,8 +779,9 @@ void VulkanDevice::Impl::takeBackgroundKernel()
     if (!job->ok) {
         // The callables stay, for as long as the front end allows them.
         if (std::exchange(job->reported, true)) return;
-        prism::material::MoveToCallables(programPlan, "the compute kernel failed to compile");
-        if (gpu::HlslTooLarge(job->error))
+        const bool tooLarge = job->tooLarge.load() || gpu::HlslTooLarge(job->error);
+        prism::material::MoveToCallables(programPlan, tooLarge ? job->error : "the compute kernel failed to compile");
+        if (tooLarge)
             std::cerr << "PrismRT Vulkan: " << job->error << "; the scene keeps its callable shaders\n";
         else
             gpu::ReportShaderFailure("PrismRT Vulkan: " + job->error + "; the scene keeps its callable shaders",
