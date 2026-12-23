@@ -289,7 +289,7 @@ if [ $package = 1 ]; then
     IFS=: read -ra paths <<< "$build_paths:/src/prismrt:/src/plugins"
     for path in "${paths[@]}"; do
         [ "${#path}" -gt 1 ] || continue   # never "/" or ""
-        if found=$(grep -rlaP "(?<![\w.-])\Q$path\E(?![\w.-])" "$check/prismrt-$package_version"); then
+        if found=$(LC_ALL=C.UTF-8 grep -rlaP "(?<![\w.-])\Q$path\E(?![\w.-])" "$check/prismrt-$package_version"); then
             echo "error: files of the package name $path:" >&2
             echo "$found" | sed "s|^$check/||" >&2
             bad=1
