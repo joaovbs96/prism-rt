@@ -39,7 +39,8 @@ To keep a process off the GPU, set `PRISM_DISABLE_VULKAN=1` or `PRISM_DISABLE_ME
 | --- | --- | --- |
 | `auto`, and no GPU device can be created or its kernel does not compile | CPU, with a warning | CPU, with a warning |
 | A named device cannot be created, or its kernel does not compile | Error | CPU, with a warning |
-| The GPU fails during the render | Error, no image | The render stops, with a warning |
+| `auto`, and the GPU device is lost during the render | The render starts again on the CPU, with a warning | The render starts again on the CPU, with a warning |
+| Another GPU failure during the render | Error, no image | The render stops, with a warning |
 
 In C++ and Python, `allowFallback` (`allow_fallback=True`) selects the CPU instead of the error. The session's device note gives the reason.
 
@@ -110,7 +111,7 @@ A source build compiles every built-in GPU shader variant with DXC (the `prism_s
 
 ## Time limits
 
-A display driver stops GPU work that runs too long, on Windows after about two seconds, and the render then fails with "device lost". PrismRT divides its work to stay below that limit:
+A display driver stops GPU work that runs too long, on Windows after about two seconds, and the render then fails with "device lost" or, with `auto`, [starts again on the CPU](#fallback-to-the-cpu). PrismRT divides its work to stay below that limit:
 
 - **Images, passes and previews** are traced in parts, each a submission of its own. A part's size follows from the GPU time of the parts before it. A new view, image size or scene starts with a small part, whatever the last one cost; the next samples of the same view are whole on a fast GPU, and in several parts on a slow one or in a scene with long paths. The image does not depend on the parts. A cancelled image or an abandoned pass ends after the part that runs, on Vulkan after up to two parts of a pass. A path-traced preview that has begun is finished when the camera moves, or ends in the same way after a tenth of a second.
 - **Denoising** on Vulkan runs each of its networks in a submission of its own.
