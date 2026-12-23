@@ -818,6 +818,17 @@
    "readonly": true,
    "type": "bool"
   },
+  "prismrt.CausticPassMode": {
+   "bases": [
+    "Enum"
+   ],
+   "kind": "enum",
+   "members": {
+    "Auto": 0,
+    "Off": 2,
+    "On": 1
+   }
+  },
   "prismrt.ColorInfo": {
    "bases": [],
    "kind": "class"
@@ -1784,6 +1795,16 @@
    "kind": "property",
    "readonly": true,
    "type": "int"
+  },
+  "prismrt.GpuTextureFilter": {
+   "bases": [
+    "Enum"
+   ],
+   "kind": "enum",
+   "members": {
+    "Hardware": 0,
+    "Reference": 1
+   }
   },
   "prismrt.Image": {
    "bases": [],
@@ -3264,6 +3285,17 @@
    "kind": "property",
    "readonly": true,
    "type": "int"
+  },
+  "prismrt.MneeMode": {
+   "bases": [
+    "Enum"
+   ],
+   "kind": "enum",
+   "members": {
+    "Auto": 0,
+    "Off": 2,
+    "On": 1
+   }
   },
   "prismrt.MtlMaterial": {
    "bases": [],
