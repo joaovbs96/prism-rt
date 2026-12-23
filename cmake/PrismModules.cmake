@@ -114,9 +114,14 @@ add_library(prism_frontend INTERFACE)
 target_link_libraries(prism_frontend INTERFACE prism_gltf prism_obj prism prism_io prism_usd)
 add_library(PrismRT::core ALIAS prism_frontend)
 
-add_executable(PrismRT src/cli/main.cpp src/cli/standalone_cli.cpp src/cli/cli_options.cpp src/cli/progress_printer.cpp
-    src/cli/clear_cache.cpp src/cli/cache_commands.cpp src/cli/startup_banner.cpp)
-target_link_libraries(PrismRT PRIVATE prism_gltf prism_obj prism prism_io prism_usd)
+# The command-line program (src/cli/cli_program.h), a static library: the
+# PrismRT executable and the Python package's `prismrt` command run it.
+add_library(prism_cli STATIC src/cli/cli_program.cpp src/cli/standalone_cli.cpp src/cli/cli_options.cpp
+    src/cli/progress_printer.cpp src/cli/clear_cache.cpp src/cli/cache_commands.cpp src/cli/startup_banner.cpp)
+target_link_libraries(prism_cli PUBLIC prism_gltf prism_obj prism prism_io prism_usd)
+set_target_properties(prism_cli PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_executable(PrismRT src/cli/main.cpp)
+target_link_libraries(PrismRT PRIVATE prism_cli)
 # longPathAware manifest (docs/deployment.md, "Path length").
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismLongPaths.cmake")
 prism_enable_long_paths(PrismRT)

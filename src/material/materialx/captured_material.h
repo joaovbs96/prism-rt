@@ -212,7 +212,7 @@ inline bool CaptureFileDependencies(const CapturedMaterialGraph& graph,
             for (const auto& tile : tiles) {
                 std::error_code error;
                 CapturedFileDependency dependency;
-                dependency.path = std::filesystem::path(tile.resolved.GetPathString());
+                dependency.path = Utf8Path(tile.resolved.GetPathString());
                 dependency.size = std::filesystem::file_size(dependency.path, error);
                 if (error) return false;
                 dependency.writeTime = std::filesystem::last_write_time(dependency.path, error);
@@ -231,7 +231,7 @@ inline bool CaptureFileDependencies(const CapturedMaterialGraph& graph,
         if (path.empty()) return false;
         std::error_code error;
         CapturedFileDependency dependency;
-        dependency.path = std::filesystem::path(path.GetPathString());
+        dependency.path = Utf8Path(path.GetPathString());
         dependency.size = std::filesystem::file_size(dependency.path, error);
         if (error) return false;
         dependency.writeTime = std::filesystem::last_write_time(dependency.path, error);

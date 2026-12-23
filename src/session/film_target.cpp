@@ -154,13 +154,11 @@ public:
         if (output::IntegerAov(kind)) {
             *id = -1;
             if (hit.geomid == int(RTC_INVALID_GEOMETRY_ID)) return;
-            auto const* ids = film().revision.placement(unsigned(hit.geomid));
+            auto const ids = film().revision.placement(unsigned(hit.geomid));
             if (!ids) return;
             if (kind == output::AovKind::PrimId) *id = ids->primId;
             else if (kind == output::AovKind::InstanceId) *id = ids->instanceId;
-            else if (ids->triangleList && ids->coarseFaces.size() == 0) *id = hit.primid;
-            else if (hit.primid >= 0 && size_t(hit.primid) < ids->coarseFaces.size())
-                *id = int32_t(ids->coarseFaces[size_t(hit.primid)]);
+            else *id = ids->element(hit.primid);
             return;
         }
         output::ResolveGeometricAov(kind, hit, film().worldToView, film().projection, values);
@@ -380,7 +378,8 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
             std::lock_guard controlLock(control);
             status = statusLocked();
         }
-        info.phase = "rendering";
+        info.phase = status.preparing ? "device" : "rendering";
+        if (status.preparing) info.detail = context->progress().Read().detail;
         info.samples = double(status.samples);
         info.targetSamples = status.targetSamples;
         info.activeFraction = status.activeFraction;

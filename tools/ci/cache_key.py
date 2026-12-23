@@ -45,6 +45,7 @@ STACKS = {
             lambda d: [d['mdl_sdk']['version'], f"clang-{d['mdl_sdk']['clang']}"]),
     "oidn": (["oidn"], ["tools/ci/build_oidn_macos.sh"], ["base"],
              lambda d: [d['oidn']['version'], f"ispc-{d['oidn']['ispc']}"]),
+    "openvdb": (["openvdb"], ["tools/build_openvdb.sh"], ["base"], lambda d: [d['openvdb']['version']]),
 }
 
 

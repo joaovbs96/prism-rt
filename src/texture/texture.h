@@ -4,6 +4,7 @@
 #include <filesystem>
 
 #include "core/math_types.h"
+#include "core/utf8_path.h"
 #include "texture_service.h"
 #include "color/color_management.h"
 #include "core/ray.h"
@@ -170,7 +171,7 @@ class ImageTexture : public Texture<T> {
             float pixel[4]{};
             if (resource) {
                 if (!service->lookup(*resource, options, channel_n, pixel))
-                    throw std::runtime_error("Texture lookup failed: " + source.string());
+                    throw std::runtime_error("Texture lookup failed: " + prism::Utf8(source));
             } else {
                 // Procedural/embedded mutable buffers are published explicitly.
                 buffer.interppixel(options.s * width, options.t * height, pixel);
@@ -208,8 +209,8 @@ class ImageTexture : public Texture<T> {
         }
 
         T sample(float u, float v, const Float3& p) const override {
-            auto i = int(std::fabsf(std::fmodf(u, 1.0)) * (width - 1));
-            auto j = int(std::fabsf(std::fmodf(v, 1.0)) * (height - 1));
+            auto i = int(std::fabs(std::fmod(u, 1.0f)) * (width - 1));
+            auto j = int(std::fabs(std::fmod(v, 1.0f)) * (height - 1));
             float pixel[4] = {0.0f, 0.0f, 0.0f, 0.0f};
             if (resource) {
                 prism::TextureLookup options{};
@@ -223,8 +224,8 @@ class ImageTexture : public Texture<T> {
         }
 
         T sampleInterp(float u, float v, const Float3& p) const override {
-            auto i = std::fabsf(std::fmodf(u, 1.0)) * (width - 1);
-            auto j = std::fabsf(std::fmodf(v, 1.0)) * (height - 1);
+            auto i = std::fabs(std::fmod(u, 1.0f)) * (width - 1);
+            auto j = std::fabs(std::fmod(v, 1.0f)) * (height - 1);
             float pixel[4] = {0.0f, 0.0f, 0.0f, 0.0f};
             if (resource) {
                 prism::TextureLookup options{};
@@ -251,7 +252,7 @@ class ImageTexture : public Texture<T> {
             width = resource->width(); height = resource->height();
             file_channel_n = resource->channels();
             // Lazy access for preparation/legacy fixtures; no duplicate pixel array.
-            buffer = OIIO::ImageBuf(resource->preparedPath().string());
+            buffer = OIIO::ImageBuf(prism::Utf8(resource->preparedPath()));
         }
         void publishResource() {
             resource = service->prepare(source, prepareOptions);
@@ -263,7 +264,7 @@ class ImageTexture : public Texture<T> {
             if constexpr (std::same_as<T, float>) return false;
             if (!color->NeedsConversion(colorSpace)) {
                 if (!colorSpace.empty() && color->Resolve(colorSpace).empty())
-                    throw std::runtime_error("Unknown texture colour space '" + colorSpace + "': " + source.string());
+                    throw std::runtime_error("Unknown texture colour space '" + colorSpace + "': " + prism::Utf8(source));
                 return false;
             }
             prepareOptions.colorSpace = colorSpace;

@@ -4,10 +4,12 @@
 #include "vulkan_cost_profile.h"
 #include "shared_compiles.h"
 
+#include "device/gpu/acceleration_budget.h"
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/program_set_code.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/kernel_features.h"
+#include "device/gpu/shader_pack.h"
 #include "device/gpu/shader_sources.h"
 #include "device/gpu/shader_failure.h"
 #include "material/program/program_producers.h"
@@ -15,6 +17,7 @@
 #include "core/load_profile.h"
 #include "core/progress.h"
 #include "core/numeric_locale.h"
+#include "core/utf8_path.h"
 
 #include <tbb/parallel_for.h>
 #include <tbb/task_arena.h>
@@ -250,8 +253,8 @@ bool ProgramCallableSource(gpu::MdlProgramCode const& program, MaterialCallPart 
         ShaderSaltDefine() + "#define PRISM_MDL_PROGRAM_TABLES 1\n" + PartDefine(part) +
         FusedLightsDefine(fusedLights) + ReferenceTexturesDefine(referenceTextures) +
         TextureSpacesDefine(program.textureSpaces) + *source;
-    if (const char* dir = std::getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
-        std::ofstream(std::filesystem::path(dir) /
+    if (const char* dir = Utf8Getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
+        std::ofstream(Utf8Path(dir) /
                           std::format("program_{}_{}.hlsl", program.digest.substr(0, 12), PartName(part)),
                       std::ios::binary)
             << *source;
@@ -319,8 +322,8 @@ bool MaterialCallSources(gpu::MdlShaderCode const& code, ReorderMode reorder, st
                                assembled);
             if (forms) forms->push_back(ProgramForm::HlslSource);
             if (programOf) programOf->push_back(p);
-            if (const char* dir = std::getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
-                std::ofstream(std::filesystem::path(dir) / std::format("callable{}_{}.hlsl", p, PartName(part)),
+            if (const char* dir = Utf8Getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
+                std::ofstream(Utf8Path(dir) / std::format("callable{}_{}.hlsl", p, PartName(part)),
                               std::ios::binary)
                     << sources->back();
         }
@@ -702,7 +705,8 @@ void MaterialCallShaders::prefetch(std::string source, ProgramForm form)
     m_queueReady.notify_one();
 }
 
-std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warmRaygen(std::string source)
+std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warmRaygen(std::string source,
+                                                                                       bool lightAovs)
 {
     if (!m_libraries) return {};
     std::lock_guard lock(m_requestMutex);
@@ -711,10 +715,13 @@ std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warm
         return request.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     });
     // No progress binding: the compile runs while the device renders, and
-    // its line stays on the render. The destructor waits for it.
-    auto result = std::async(std::launch::async, [this, source = std::move(source),
+    // its line stays on the render, unless passes wait for it (the light
+    // AOVs). The destructor waits for it.
+    auto result = std::async(std::launch::async, [this, source = std::move(source), lightAovs,
                                                   log = &prism::logging::Current()] {
         prism::logging::Bind logBinding(log);
+        prism::progress::Scope phase(lightAovs ? m_progress : nullptr, Phase::Kernel);
+        if (lightAovs && m_progress) m_progress->SetDetail(Phase::Kernel, "light AOV shader");
         return request(source, true, ProgramForm::HlslSource, &m_cancel);
     }).share();
     m_requests.push_back(result);
@@ -837,7 +844,10 @@ std::shared_ptr<ShaderBuild> MaterialCallShaders::compile(std::string const& sou
     (void)form; // every program form compiles as HLSL
     const auto cached = directory /
         (gpu::SourceDigest(source + gpu::HlslCompilerSignature(gpu::HlslTarget::Spirv, kLibraryStage)) + ".spv");
-    std::vector<char> bytes = ReadCacheFile(cached);
+    std::vector<char> bytes;
+    // The pack first: it needs no compile and no cache file.
+    if (!raygen || !gpu::PackedShader(source, gpu::HlslTarget::Spirv, kLibraryStage, &bytes) || !PlausibleSpirv(bytes))
+        bytes = ReadCacheFile(cached);
     if (!PlausibleSpirv(bytes)) {
         if (cancel->load()) {
             built->error = "cancelled";
@@ -856,7 +866,7 @@ std::shared_ptr<ShaderBuild> MaterialCallShaders::compile(std::string const& sou
         bool shared = false;
         const auto waitStart = Clock::now();
         std::optional<Spirv> spirv = spirvCompiles.run(
-            cached.string(),
+            Utf8(cached),
             [&] {
                 Spirv result;
                 {
@@ -1332,10 +1342,11 @@ bool MaterialCallPipeline::createBindingTable(uint32_t groups, std::string* erro
         if (error) *error = m_allocations->limitError();
         return false;
     }
-    if (type == ~0u || vkAllocateMemory(m_device, &allocation, nullptr, &m_tableMemory) != VK_SUCCESS) {
+    if (type == ~0u || gpu::SimulateAllocationFailure() ||
+        vkAllocateMemory(m_device, &allocation, nullptr, &m_tableMemory) != VK_SUCCESS) {
         m_tableMemory = VK_NULL_HANDLE;
         if (m_allocations) m_allocations->release();
-        if (error) *error = "cannot allocate the shader binding table";
+        if (error) *error = gpu::AllocationError("cannot allocate the shader binding table", allocation.allocationSize);
         return false;
     }
     vkBindBufferMemory(m_device, m_table, m_tableMemory, 0);

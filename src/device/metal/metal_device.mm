@@ -727,6 +727,11 @@ struct MetalDevice::Impl {
     double lastBuildSeconds = 0.0;
 
     bool ensureScene(SceneManager& scene, std::string* error);
+    // ensureScene's whole preparation; like moveInstances it may throw.
+    bool prepareScene(SceneManager& scene, std::string* error);
+    // Marks the scene as failed until an edit, which prepares it again in full
+    // (the failed step may have replaced its buffers and structures). False.
+    bool failScene(SceneManager& scene, std::string const& reason, std::string* error);
     // ensureScene's update of the scene it holds when only some instances
     // moved (SceneManager::moves): their records and the instance structure.
     // False when it does not apply or failed: the scene is then prepared whole.
@@ -780,7 +785,7 @@ struct MetalDevice::Impl {
                     std::string* error);
     void releaseMotion();
     void writeHeap();
-    id<MTLBuffer> buffer(const void* bytes, size_t size);
+    id<MTLBuffer> buffer(const void* bytes, size_t size, const char* step = "cannot allocate the scene's buffers");
     void setBuffer(int slot, id<MTLBuffer> buffer);
     // Resizes a per-render buffer slot to at least `size` bytes.
     id<MTLBuffer> renderBuffer(int slot, size_t size);
@@ -830,6 +835,7 @@ std::string FallbackSummary(std::string const& error)
     if (error.find("device lost") != std::string::npos) return "GPU device lost";
     if (error.find("out of device memory") != std::string::npos) return "out of GPU memory";
     if (error.starts_with("DXC failed") || error.starts_with("cannot run")) return "kernel compile failed";
+    if (error.starts_with("too many lights")) return "too many lights for the GPU";
     std::string summary = error.substr(0, error.find_first_of("\r\n"));
     if (summary.size() > 60) summary = summary.substr(0, 57) + "...";
     return summary;
@@ -892,11 +898,50 @@ MetalDevice::Impl::~Impl()
 #endif
 }
 
-id<MTLBuffer> MetalDevice::Impl::buffer(const void* bytes, size_t size)
+// Metal returns nil for an allocation it cannot make: these throw OutOfMemory
+// instead. A buffer over the device's largest length is not asked for (the
+// API validation ends the process).
+static id<MTLBuffer> NewBuffer(id<MTLDevice> device, NSUInteger length, MTLResourceOptions options, const char* step)
+{
+    id<MTLBuffer> result = nil;
+    if (length <= device.maxBufferLength && !gpu::SimulateAllocationFailure())
+        result = [device newBufferWithLength:length options:options];
+    if (!result) throw prism::Error(prism::ErrorCode::OutOfMemory, gpu::AllocationError(step, length));
+    return result;
+}
+
+static id<MTLAccelerationStructure> NewStructure(id<MTLDevice> device, NSUInteger size)
+{
+    id<MTLAccelerationStructure> result = nil;
+    if (!gpu::SimulateAllocationFailure()) result = [device newAccelerationStructureWithSize:size];
+    if (!result)
+        throw prism::Error(prism::ErrorCode::OutOfMemory,
+                           gpu::AllocationError("cannot allocate acceleration structure memory", size));
+    return result;
+}
+
+static id<MTLVisibleFunctionTable> NewFunctionTable(id<MTLComputePipelineState> state, size_t functions)
+{
+    MTLVisibleFunctionTableDescriptor* descriptor = [MTLVisibleFunctionTableDescriptor visibleFunctionTableDescriptor];
+    descriptor.functionCount = std::max<NSUInteger>(1, functions);
+    id<MTLVisibleFunctionTable> result = nil;
+    if (!gpu::SimulateAllocationFailure()) result = [state newVisibleFunctionTableWithDescriptor:descriptor];
+    if (!result)
+        throw prism::Error(prism::ErrorCode::OutOfMemory,
+                           gpu::AllocationError("cannot allocate the visible function table", 0));
+    return result;
+}
+
+id<MTLBuffer> MetalDevice::Impl::buffer(const void* bytes, size_t size, const char* step)
 {
     const size_t length = std::max<size_t>(16, (size + 15) & ~size_t(15));
-    id<MTLBuffer> result = [device newBufferWithLength:length options:MTLResourceStorageModeShared];
-    if (bytes && size) std::memcpy(result.contents, bytes, size);
+    const bool copies = bytes && size;
+    // Past the recommended working set Metal pages instead of failing: data
+    // over the free memory is refused before it is copied.
+    if (copies && length > freeDeviceMemory())
+        throw prism::Error(prism::ErrorCode::OutOfMemory, gpu::AllocationError(step, length));
+    id<MTLBuffer> result = NewBuffer(device, length, MTLResourceStorageModeShared, step);
+    if (copies) std::memcpy(result.contents, bytes, size);
     return result;
 }
 
@@ -905,13 +950,8 @@ void MetalDevice::Impl::setBuffer(int slot, id<MTLBuffer> value) { buffers[slot]
 id<MTLBuffer> MetalDevice::Impl::renderBuffer(int slot, size_t size)
 {
     if (!buffers[slot] || buffers[slot].length < size) {
-        // Below maxBufferLength an allocation can still fail for memory; the
-        // slot keeps its buffer.
-        id<MTLBuffer> allocated = buffer(nullptr, size);
-        if (!allocated)
-            throw std::runtime_error(std::format(
-                "PrismRT Metal: out of device memory: a render buffer of {} bytes could not be allocated", size));
-        buffers[slot] = allocated;
+        // When the allocation throws, the slot keeps its buffer.
+        setBuffer(slot, buffer(nullptr, size, "cannot allocate a render buffer"));
         writeHeap();
     }
     return buffers[slot];
@@ -1032,6 +1072,7 @@ static id<MTLTexture> NewTexture(id<MTLDevice> device, gpu_texture::Component co
     descriptor.mipmapLevelCount = NSUInteger(levels);
     descriptor.usage = MTLTextureUsageShaderRead;
     descriptor.storageMode = MTLStorageModeShared;
+    if (gpu::SimulateAllocationFailure()) return nil;
     return [device newTextureWithDescriptor:descriptor];
 }
 
@@ -1303,7 +1344,7 @@ void MetalDevice::Impl::uploadImages()
     for (auto it = imageCache.begin(); it != imageCache.end();)
         it = it->second.resource.expired() ? imageCache.erase(it) : std::next(it);
     for (size_t i : missing)
-        imageCache[d.images[i].get()] = {d.images[i], images[i], floatPrecision[i], shift[i], sixteen};
+        if (images[i]) imageCache[d.images[i].get()] = {d.images[i], images[i], floatPrecision[i], shift[i], sixteen};
     setBuffer(kSlotImages, buffer(info.data(), Bytes(info)));
     if (Verbose()) {
         size_t bytes = 0;
@@ -1320,9 +1361,10 @@ static id<MTLAccelerationStructure> BuildStructure(MetalDevice::Impl& impl,
     id<MTLDevice> device = impl.device;
     id<MTLCommandQueue> queue = impl.queue;
     MTLAccelerationStructureSizes sizes = [device accelerationStructureSizesWithDescriptor:descriptor];
-    id<MTLAccelerationStructure> structure = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
-    id<MTLBuffer> scratch = [device newBufferWithLength:std::max<NSUInteger>(sizes.buildScratchBufferSize, 16)
-                                                options:MTLResourceStorageModePrivate];
+    id<MTLAccelerationStructure> structure = NewStructure(device, sizes.accelerationStructureSize);
+    id<MTLBuffer> scratch = NewBuffer(device, std::max<NSUInteger>(sizes.buildScratchBufferSize, 16),
+                                      MTLResourceStorageModePrivate,
+                                      "cannot allocate acceleration structure scratch memory");
     id<MTLCommandBuffer> commands = [queue commandBuffer];
     id<MTLAccelerationStructureCommandEncoder> encoder = [commands accelerationStructureCommandEncoder];
     [encoder buildAccelerationStructure:structure descriptor:descriptor scratchBuffer:scratch scratchBufferOffset:0];
@@ -1482,7 +1524,7 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
     }
     for (size_t i = 0; i < descriptors.size(); ++i) {
         MTLAccelerationStructureSizes const& sizes = structureSizes[i];
-        primitiveStructures[builtStructure[i]] = [device newAccelerationStructureWithSize:sizes.accelerationStructureSize];
+        primitiveStructures[builtStructure[i]] = NewStructure(device, sizes.accelerationStructureSize);
         scratchOffsets[i] = scratchSize;
         scratchSize += (sizes.buildScratchBufferSize + 255) & ~NSUInteger(255);
         refitScratch[builtStructure[i]] = sizes.refitScratchBufferSize;
@@ -1494,8 +1536,8 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
         refitScratchSize += (refitScratch[refit.structure] + 255) & ~NSUInteger(255);
     }
     if (!descriptors.empty()) {
-        id<MTLBuffer> scratch = [device newBufferWithLength:std::max<NSUInteger>(scratchSize, 256)
-                                                    options:MTLResourceStorageModePrivate];
+        id<MTLBuffer> scratch = NewBuffer(device, std::max<NSUInteger>(scratchSize, 256), MTLResourceStorageModePrivate,
+                                          "cannot allocate acceleration structure scratch memory");
         id<MTLCommandBuffer> commands = [queue commandBuffer];
         id<MTLAccelerationStructureCommandEncoder> encoder = [commands accelerationStructureCommandEncoder];
         for (size_t i = 0; i < descriptors.size(); ++i)
@@ -1553,8 +1595,9 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
         motion.top = descriptor;
         motion.topScratchOffset = refitScratchSize;
         const NSUInteger topScratch = std::max(sizes.refitScratchBufferSize, sizes.buildScratchBufferSize);
-        motion.scratch = [device newBufferWithLength:std::max<NSUInteger>(refitScratchSize + topScratch, 256)
-                                             options:MTLResourceStorageModePrivate];
+        motion.scratch = NewBuffer(device, std::max<NSUInteger>(refitScratchSize + topScratch, 256),
+                                   MTLResourceStorageModePrivate,
+                                   "cannot allocate the acceleration structure update scratch memory");
     }
     // The instance structure, against what is free once the primitive
     // structures are allocated.
@@ -2116,13 +2159,19 @@ bool MetalDevice::Impl::compileLayout(gpu::MdlShaderCode const& code, uint32_t f
     if (calls) calls->reset();
     if (!code.perProgram) return compileKernel(code, features, lightAovs, state, error);
     std::shared_ptr<const CallablePipeline> built;
+    try {
 #if PRISM_HAS_METAL_IRCONVERTER
-    if (!(SpirvCrossPath() ? compileSpirvCrossCallables(code, features, lightAovs, &built, error)
-                           : compileCallables(code, features, lightAovs, &built, error)))
-        return false;
+        if (!(SpirvCrossPath() ? compileSpirvCrossCallables(code, features, lightAovs, &built, error)
+                               : compileCallables(code, features, lightAovs, &built, error)))
+            return false;
 #else
-    if (!compileSpirvCrossCallables(code, features, lightAovs, &built, error)) return false;
+        if (!compileSpirvCrossCallables(code, features, lightAovs, &built, error)) return false;
 #endif
+    } catch (prism::Error const& failure) {
+        // A table's allocation. startAovCompile's thread has no handler.
+        if (error) *error = failure.what();
+        return false;
+    }
     *state = built->state;
     if (calls) *calls = std::move(built);
     return true;
@@ -2307,9 +2356,7 @@ bool MetalDevice::Impl::compileCallables(gpu::MdlShaderCode const& code, uint32_
         if (error) *error = std::string("Metal raygen pipeline: ") + nsError.localizedDescription.UTF8String;
         return remember(false);
     }
-    MTLVisibleFunctionTableDescriptor* tableDescriptor = [MTLVisibleFunctionTableDescriptor visibleFunctionTableDescriptor];
-    tableDescriptor.functionCount = std::max<NSUInteger>(1, programs);
-    id<MTLVisibleFunctionTable> table = [state newVisibleFunctionTableWithDescriptor:tableDescriptor];
+    id<MTLVisibleFunctionTable> table = NewFunctionTable(state, programs);
     for (size_t p = 0; p < programs; ++p)
         [table setFunction:[state functionHandleWithFunction:functions[p]] atIndex:p];
     std::vector<IRShaderIdentifier> identifiers(std::max<size_t>(2, 2 * programs));
@@ -2533,9 +2580,7 @@ bool MetalDevice::Impl::compileSpirvCrossCallables(gpu::MdlShaderCode const& cod
             (nsError ? nsError.localizedDescription.UTF8String : "not created");
         return remember(false);
     }
-    MTLVisibleFunctionTableDescriptor* tableDescriptor = [MTLVisibleFunctionTableDescriptor visibleFunctionTableDescriptor];
-    tableDescriptor.functionCount = std::max<NSUInteger>(1, programs);
-    id<MTLVisibleFunctionTable> table = [state newVisibleFunctionTableWithDescriptor:tableDescriptor];
+    id<MTLVisibleFunctionTable> table = NewFunctionTable(state, programs);
     for (size_t p = 0; p < programs; ++p)
         [table setFunction:[state functionHandleWithFunction:functions[p]] atIndex:p];
     auto built = std::make_shared<CallablePipeline>();
@@ -2600,19 +2645,33 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     }
     failedScene = nullptr;
     failedShaders = false;
-    if (moveInstances(scene)) return true;
-    auto fail = [&] {
-        pipeline = nil;
-        callables = nullptr;
-        boundScene = nullptr;
-        // `data` was not uploaded: the next scene uploads its geometry.
-        primitiveStructures.clear();
-        primitiveKeys.clear();
-        primitiveRefits.clear();
-        failedScene = &scene;
-        failedError = error && !error->empty() ? *error : std::string("the scene could not be prepared");
-        return false;
-    };
+    std::string reason;
+    try {
+        if (moveInstances(scene) || prepareScene(scene, &reason)) return true;
+    } catch (std::exception const& failure) {
+        reason = failure.what();
+    }
+    return failScene(scene, reason, error);
+}
+
+bool MetalDevice::Impl::failScene(SceneManager& scene, std::string const& reason, std::string* error)
+{
+    pipeline = nil;
+    callables = nullptr;
+    boundScene = nullptr;
+    // `data` was not uploaded: the next scene uploads its geometry and tables.
+    primitiveStructures.clear();
+    primitiveKeys.clear();
+    primitiveRefits.clear();
+    uploadedEnvironmentTables.reset();
+    failedScene = &scene;
+    failedError = reason.empty() ? std::string("the scene could not be prepared") : reason;
+    if (error) *error = failedError;
+    return false;
+}
+
+bool MetalDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
+{
     auto const start = Clock::now();
     dirty = false;
     boundScene = &scene;
@@ -2638,11 +2697,15 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     previous.reset();
     auto const t1 = Clock::now();
     for (auto const& warning : data->warnings) std::cerr << "PrismRT Metal: " << warning << '\n';
+    if (std::string limit = gpu::LightLimitError(data->analyticLights, data->maxDepth); !limit.empty()) {
+        if (error) *error = std::move(limit);
+        return false;
+    }
     // The MDL link step patches materials and adds MDL textures and images,
     // so it runs before the upload.
     if (!buildPipeline(error, mirrored)) {
         failedShaders = true;
-        return fail();
+        return false;
     }
     auto const t2 = Clock::now();
     uploadBuffers(sameGeometry, mirrored);
@@ -2655,14 +2718,14 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     uploadImages();
     for (size_t i = 0; i < images.size(); ++i)
         if (!images[i]) {
-            // Out of memory, or a size Metal does not take: the CPU renders the scene.
+            // Out of memory (uploadImages caps the size): the CPU renders the scene.
             if (error)
-                *error = std::format("texture {} ({}x{}) could not be created", i, data->images[i]->width(),
-                                     data->images[i]->height());
-            return fail();
+                *error = gpu::AllocationError(std::format("texture {} ({}x{}) could not be created", i,
+                                                          data->images[i]->width(), data->images[i]->height()), 0);
+            return false;
         }
     auto const t4 = Clock::now();
-    if (!buildAccelerationStructures(sameGeometry, error)) return fail();
+    if (!buildAccelerationStructures(sameGeometry, error)) return false;
     totalKeptStructures += keptStructures;
     totalBuiltStructures += builtStructures;
     auto const t5 = Clock::now();
@@ -2745,14 +2808,22 @@ bool MetalDevice::Impl::dispatch(GpuFrame const& frame, uint32_t threads, double
         if (error) *error = DeviceLostError();
         return false;
     }
+    if (gpu::SimulateSubmissionFailure(error)) return false;
     std::memcpy(buffers[kSlotFrame].contents, &frame, sizeof(frame));
     @autoreleasepool {
-        id<MTLCommandBuffer> commands = [queue commandBuffer];
-        id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
         // The light AOV variant (prepareLightAovs) for frames that ask for it.
         const bool aovs = (frame.settings.z & kFrameLightAovs) != 0u && aovPipeline && aovBase == pipelineCode &&
                           aovFeatures == pipelineFeatures;
         CallablePipeline const* calls = (aovs ? aovCallables : callables).get();
+#if PRISM_HAS_METAL_IRCONVERTER
+        // Before the encoder: Metal aborts when a throw leaves one open.
+        if (calls && !SpirvCrossPath()) {
+            if (!dispatchArguments) dispatchArguments = buffer(nullptr, sizeof(IRDispatchRaysArgument));
+            if (!globalRoot) globalRoot = buffer(nullptr, 256);
+        }
+#endif
+        id<MTLCommandBuffer> commands = [queue commandBuffer];
+        id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
         [encoder setComputePipelineState:aovs ? aovPipeline : pipeline];
         if (SpirvCrossPath()) {
             // The argument buffer; with callables, its table entry names this
@@ -2777,8 +2848,6 @@ bool MetalDevice::Impl::dispatch(GpuFrame const& frame, uint32_t threads, double
         else if (calls) {
             // The raygen kernel takes the heaps, the callable shader table and
             // the visible function table through its dispatch arguments.
-            if (!dispatchArguments) dispatchArguments = buffer(nullptr, sizeof(IRDispatchRaysArgument));
-            if (!globalRoot) globalRoot = buffer(nullptr, 256);
             auto* arguments = static_cast<IRDispatchRaysArgument*>(dispatchArguments.contents);
             std::memset(arguments, 0, sizeof(*arguments));
             arguments->DispatchRaysDesc.CallableShaderTable.StartAddress = calls->shaderTable.gpuAddress;
@@ -2862,7 +2931,13 @@ std::unique_ptr<MetalDevice> MetalDevice::Create(std::unique_ptr<RenderDevice> c
     const MTLSamplerAddressMode modes[3] = {MTLSamplerAddressModeClampToEdge, MTLSamplerAddressModeRepeat,
                                             MTLSamplerAddressModeMirrorRepeat};
 #if PRISM_HAS_METAL_IRCONVERTER
-    impl->samplerHeap = impl->buffer(nullptr, kSamplerCount * sizeof(IRDescriptorTableEntry));
+    try {
+        impl->samplerHeap = impl->buffer(nullptr, kSamplerCount * sizeof(IRDescriptorTableEntry),
+                                         "cannot allocate the sampler heap");
+    } catch (prism::Error const& failure) {
+        if (reason) *reason = failure.what();
+        return nullptr;
+    }
     auto* samplerTable = static_cast<IRDescriptorTableEntry*>(impl->samplerHeap.contents);
 #endif
     for (int s = 0; s < 3; ++s) for (int t = 0; t < 3; ++t) {
@@ -2938,12 +3013,8 @@ bool MetalDevice::RendersOnCpu(SceneManager& scene)
     if (m_impl->lost.load()) error = DeviceLostError();
     const std::string summary = FallbackSummary(error);
     if (m_required) {
-        const std::string message =
-            "the metal device was requested and cannot render the scene (" + summary + "): " + error;
-        if (error.find("device lost") != std::string::npos) throw prism::Error(prism::ErrorCode::DeviceLost, message);
-        if (error.find("out of device memory") != std::string::npos)
-            throw prism::Error(prism::ErrorCode::OutOfMemory, message);
-        throw std::runtime_error(message);
+        gpu::ThrowRenderFailure("the metal device was requested and cannot render the scene (" + summary + "): " +
+                                    error, error);
     }
     if (error != m_cpuReason) {
         progress::Device("cpu (Metal fallback: " + summary + ")");
@@ -2998,7 +3069,9 @@ void MetalDevice::RenderPass(SceneManager& scene, PassRequest const& request)
     }
     // A failed pass returns early with part of its output: the frontend
     // starts the accumulation again (TakeAccumulationRestart), on the CPU.
-    if (traces && LostDuringWork(scene, lostBefore)) m_restartAccumulation.store(true);
+    // A device that was asked for then throws.
+    if (traces && (LostDuringWork(scene, lostBefore) || m_impl->lost.load()))
+        m_restartAccumulation.store(true);
 }
 
 bool MetalDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)
@@ -3018,7 +3091,14 @@ bool MetalDevice::RenderPreview(SceneManager& scene, PreviewRequest const& reque
 
 void MetalDevice::Prepare(SceneManager& scene)
 {
-    if (RendersOnCpu(scene)) m_cpu->Prepare(scene);
+    if (RendersOnCpu(scene)) {
+        m_cpu->Prepare(scene);
+        return;
+    }
+    if (!m_impl->expectAovs.load()) return;
+    std::lock_guard lock(m_renderMutex);
+    std::string ignored; // reported by the frame that needs the variant
+    (void)m_impl->prepareLightAovs(&ignored);
 }
 
 void MetalDevice::PrepareAhead(SceneManager& scene)
@@ -3065,6 +3145,8 @@ AccelerationStats MetalDevice::Acceleration() const
     return stats;
 }
 
+bool MetalDevice::Unusable() const { return m_impl->lost.load(); }
+
 bool MetalDevice::PrepareScene(SceneManager& scene, std::string* error)
 {
     return m_impl->ensureScene(scene, error);
@@ -3073,13 +3155,27 @@ bool MetalDevice::PrepareScene(SceneManager& scene, std::string* error)
 bool MetalDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer,
                              double time, std::string* error)
 {
-    return m_impl->setInstant(scene, layer, time, error);
+    std::string reason;
+    try {
+        if (m_impl->setInstant(scene, layer, time, &reason)) return true;
+    } catch (std::exception const& failure) {
+        reason = failure.what();
+    }
+    // The scene is prepared again only after an edit, and renders on the CPU
+    // until then. A pass only logs the failure: a device that was asked for
+    // throws it.
+    m_impl->releaseMotion();
+    m_impl->failScene(scene, reason, error);
+    if (m_required)
+        gpu::ThrowRenderFailure(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " +
+                                    m_impl->failedError, m_impl->failedError);
+    return false;
 }
 
 bool MetalDevice::PrepareLightAovs(std::string* error) { return m_impl->prepareLightAovs(error); }
-void MetalDevice::ExpectLightAovs()
+bool MetalDevice::ExpectLightAovs()
 {
-    if (m_impl->expectAovs.exchange(true)) return;
+    if (m_impl->expectAovs.exchange(true)) return true;
     std::shared_ptr<const gpu::MdlShaderCode> compiling;
     uint32_t features = 0;
     {
@@ -3088,6 +3184,7 @@ void MetalDevice::ExpectLightAovs()
         features = m_impl->kernelCompilingFeatures;
     }
     if (compiling) m_impl->startAovCompile(compiling, features);
+    return false;
 }
 
 GpuSceneData const& MetalDevice::Data() const { return *m_impl->data; }

@@ -36,7 +36,7 @@ inline std::string ResolveLightTextureFile(const PXR_NS::SdfAssetPath& asset,
     if (source) *source = resolved;
     if (resolved.empty()) return resolved;
     std::error_code error;
-    if (std::filesystem::exists(resolved, error)) return resolved;
+    if (std::filesystem::exists(Utf8Path(resolved), error)) return resolved;
 
     const PXR_NS::ArResolvedPath path(resolved);
     try {
@@ -47,7 +47,7 @@ inline std::string ResolveLightTextureFile(const PXR_NS::SdfAssetPath& asset,
         const std::string version = stamp.IsValid() ? TimestampKey(stamp.GetTime()) : std::string();
         const auto result = PrepareMaterialResource(path, resolverContext, version,
                                                     prism::cache::Root() / "materials", extension);
-        if (result.resource) return result.resource->path.string();
+        if (result.resource) return Utf8(result.resource->path);
     } catch (const std::exception& e) {
         PXR_NAMESPACE_USING_DIRECTIVE
         TF_WARN("PrismRT: cannot read light texture '%s': %s", resolved.c_str(), e.what());

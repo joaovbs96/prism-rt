@@ -25,7 +25,7 @@ build-linux/PrismRT --list-devices
 | Platform | Tools |
 | --- | --- |
 | Windows x64 | Visual Studio 2022, PowerShell 7, git |
-| Linux x86_64 | GCC or Clang with C++20, Ninja |
+| Linux x86_64 | GCC 14 or newer, or Clang with C++20; Ninja |
 | macOS 14, Apple silicon | Command Line Tools, Ninja. Xcode for Open Image Denoise |
 | All | CMake 3.24, Python 3.12 |
 
@@ -50,6 +50,7 @@ CMake looks for DXC in `PRISM_DXC`, `PRISM_DXC_EXECUTABLE`, the Vulkan SDK and t
 | NVIDIA MDL SDK | yes | `tools/ci/build_mdl_sdk.ps1` | `tools/build_mdl_sdk.sh` | `tools/build_mdl_sdk.sh` |
 | Open Image Denoise | no | `tools/ci/build_oidn.ps1` | with oneTBB and Embree | `tools/ci/build_oidn_macos.sh` |
 | vk_oidn, the Vulkan denoiser | no | `tools/ci/fetch_vk_oidn.ps1` | none | none |
+| OpenVDB with the NanoVDB headers, for volumes | no | `tools/build_openvdb_windows.ps1` | `tools/build_openvdb.sh` | `tools/build_openvdb.sh` |
 | SPIRV-Cross | on macOS, for the Metal device | none | none | `tools/build_spirv_cross_macos.sh` |
 | nanobind, for Python | no | `pip` | `pip` | `pip` |
 
@@ -83,6 +84,8 @@ To build them yourself, run the commands in this order. `<deps>` is the folder f
 # Optional, the denoisers:
 .\tools\ci\build_oidn.ps1 -TbbRoot <deps>\<oneTBB> -WorkDir <work> -Prefix <deps>\oidn
 .\tools\ci\fetch_vk_oidn.ps1 -WorkDir <work> -Prefix <deps>\vk_oidn
+# Optional, for volumes:
+.\tools\build_openvdb_windows.ps1 -WorkDir <work>\openvdb -Root <deps> -TbbRoot <deps>\<oneTBB> -ImageDepsPrefix <deps>\<image libraries>
 ```
 
 Use short folder names, such as a `deps` folder at the top of a drive.
@@ -96,6 +99,8 @@ tools/ci/build_usd_stack_linux.sh --prefix <deps> --tbb <oneTBB> --ocio <image l
     --source <work>/usd --python <python3.12>
 tools/fetch_clang_linux.sh <work> <deps>    # clang 12.0.1 for the MDL SDK
 tools/build_mdl_sdk.sh <work> <deps> <image libraries> <clang 12.0.x>
+# Optional, for volumes:
+tools/build_openvdb.sh <work> <deps> <oneTBB> <image libraries>
 ```
 
 The manylinux container of the wheels builds the same stack with separate scripts (see [Building the Python package](python_build.md)); `tools/ci/build_usd_stack_linux.sh` is the one for a local build.
@@ -113,6 +118,7 @@ tools/build_mdl_sdk.sh <work> <deps> <image libraries> <clang 12.0.x>
 tools/build_spirv_cross_macos.sh <work> <deps>   # for the Metal device: <deps>/spirv-cross-<version>
 # Optional:
 tools/ci/build_oidn_macos.sh --work-dir <work> --prefix <deps>/oidn --tbb-root <oneTBB>
+tools/build_openvdb.sh <work> <deps> <oneTBB> <image libraries>   # for volumes
 ```
 
 `tools/ci/build_usd_stack_macos.sh --prefix <deps>` installs OpenSubdiv, MaterialX and OpenUSD into `<deps>/osd`, `<deps>/mtlx` and `<deps>/usd` (the Linux script does the same).
@@ -139,9 +145,12 @@ Copy `cmake/PrismLocalDependencies.cmake.example` to `cmake/PrismLocalDependenci
 | `PRISM_TBB_ROOT`, `PRISM_EMBREE_ROOT`, `PRISM_MDL_SDK_ROOT` | oneTBB, Embree, the MDL SDK |
 | `PRISM_IMAGE_DEPS_PREFIX` | The image libraries |
 | `PRISM_OIDN_ROOT`, `PRISM_VK_OIDN_ROOT` | The denoisers |
+| `PRISM_OPENVDB_ROOT` | OpenVDB |
 | `PRISM_SPIRV_CROSS_ROOT` | SPIRV-Cross, for the Metal device on macOS |
 | `PRISM_NANOBIND_ROOT` | nanobind |
 | `PRISM_USD_PBRT_ROOT`, `PRISM_USD_MITSUBA_ROOT` | The [scene plugins](scene_plugins.md) |
+| `PRISM_USD_FILEFORMATS_ROOT` | The [glTF and OBJ plugins](deployment.md#gltf-and-obj-plugins), for the package script |
+| `PRISM_VIEWER_ROOT` | [PrismRT Viewer](deployment.md#prismrt-viewer), for the package script |
 
 On Windows, also copy `prism_local_env.ps1.example` to `prism_local_env.ps1`. It sets the folders that programs need at run time. Git ignores both copies.
 
@@ -175,12 +184,19 @@ CMake uses the first Python 3.12 it finds, and needs its development files (head
 | `PRISM_CPU_AVX2` | Windows (MSVC) only: compile PrismRT for AVX2 (`/arch:AVX2`). Off by default. Other compilers ignore it |
 | `PRISM_STRICT_DEPENDENCY_VERSIONS` | Fail if a version differs from `tools/deps.json`. On by default on Windows |
 | `PRISM_CHECK_SHADERS` | Compile every GPU shader variant with DXC during the build (below). On by default |
+| `PRISM_SHADER_PACK` | Compile the common Vulkan shaders into `prism_shaders.pack` (below). Off by default |
 
 ### GPU shader check
 
 The GPU devices compile their shaders with DXC at run time. So that a shader error fails the build and not a render, the build compiles every built-in shader variant with the configured DXC: the kernels for each set of kernel features, with and without light AOVs, the callable and raygen variants, the per-material callables and the denoiser, for Vulkan (SPIR-V) and for both Metal paths (DXIL and SPIR-V). The check (`prism_shader_check`, target `prism_shader_check_run`) runs again only when a shader or the core library changed, and then compiles only the variants whose source changed. It checks DXC's front end (`-fcgl`); `prism_shader_check --full` compiles with the devices' own options, which takes much longer. The steps after DXC on macOS (Apple's converter, SPIRV-Cross, Metal's compiler) and each scene's material code are not part of it.
 
 The sources of the variants that failed are in `<build folder>/shader_check/<config>`. `prism_shader_check --list` lists the variants, `--only <text>` compiles some of them and `--dump` writes their sources.
+
+### Shader pack
+
+The packages and wheels of Windows and Linux carry a shader pack; other builds leave it out by default, because every change to a shader compiles it again. With `PRISM_SHADER_PACK=ON` the build compiles the Vulkan shaders that hold no material code and that common scenes use into `prism_shaders.pack`, beside the core library. The Vulkan device then takes these shaders from the file and does not run DXC for them. The list is the table in `src/device/vulkan/packed_shaders.cpp`; `prism_shader_pack --list` prints it. A shader that is not in the file, or whose source or DXC options changed, is compiled at run time as before. A file that another version of DXC wrote is not used.
+
+The environment variable `PRISM_SHADER_PACK` names another file, and `PRISM_SHADER_PACK=0` turns the pack off. A `PRISM_DXC` other than the build's DXC, or than the DXC of the wheel (`PRISM_DXC_DEFAULT`), also turns it off. The launchers of the packages clear an inherited `PRISM_DXC` and always use the package's DXC.
 
 ### Several Python versions
 
@@ -195,13 +211,13 @@ The sources of the variants that failed are in `<build folder>/shader_check/<con
 ctest --test-dir <build folder> -C RelWithDebInfo -j 1
 ```
 
-`<build folder>` is the preset's folder from step 4: `build` on Windows, `build-linux` on Linux, `build-mac` on macOS. Use `-j 1`: some tests share temporary files. `-LE gpu` runs only the CPU tests. See [Contribute and test](site/development.md#tests).
+`<build folder>` is the preset's folder from step 4: `build` on Windows, `build-linux` on Linux, `build-mac` on macOS. Use `-j 1`: some tests share temporary files. `-LE gpu` runs only the CPU tests. For the exact tests CI runs, use `tools/run_ci_tests.py` with a build configured by a `ci-*` preset. See [Contribute and test](site/development.md#tests).
 
 If CMake reports an old compiler after a Visual Studio update, delete `build\CMakeCache.txt` and `build\CMakeFiles`.
 
 ## Minimum versions
 
-Configure fails below the hard minimum, and warns below the tested minimum. These are minimums: the scripts build, and the packages use, the versions pinned in `tools/deps.json` ([supported versions](site/supported-versions.md)), such as MaterialX 1.39.6, the MDL SDK 2026.0.2, nanobind 3.1.0 and the Vulkan SDK 1.4.321.0.
+Configure fails below the hard minimum, and warns below the tested minimum. With `-DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF`, the default on Linux and macOS, OpenEXR 3.1 and classic TBB 2020.3 are accepted below their hard minimums, with a warning (`relaxed` in `tools/deps.json`). These are minimums: the scripts build, and the packages use, the versions pinned in `tools/deps.json` ([supported versions](site/supported-versions.md)), such as MaterialX 1.39.6, the MDL SDK 2026.0.2, nanobind 3.1.0 and the Vulkan SDK 1.4.321.0.
 
 | Dependency | Hard | Tested | Reason for the hard minimum |
 | --- | --- | --- | --- |
@@ -210,11 +226,11 @@ Configure fails below the hard minimum, and warns below the tested minimum. Thes
 | MaterialX | 1.39.3 | 1.39.5 | First MDL 1.10 generator |
 | NVIDIA MDL SDK | 2026.0.0 | 2026.0.0 | BSDF data structures |
 | OpenSubdiv | 3.5.1 | 3.5.1 | CMake package |
-| oneTBB | 2021.3 | 2021.9 | Task API that OpenUSD uses |
+| oneTBB | 2021.3 | 2021.9 | Task API that OpenUSD uses. Classic TBB 2020.3 is accepted with `PRISM_STRICT_DEPENDENCY_VERSIONS=OFF` |
 | Embree | 4.0 | 4.0 | Embree 4 ray queries |
 | Open Image Denoise | none | 2.3.0 | |
 | OpenImageIO | 2.5 | 2.5 | Texture system API |
-| OpenEXR | 3.2 | 3.5.2 | Core API read of tiled texture files (`exr_get_tile_counts`, not in 3.1) |
+| OpenEXR | 3.2 | 3.5.2 | Core API read of tiled texture files. 3.1 has no `exr_get_tile_counts`; the code computes the counts there, and 3.1 is accepted with `PRISM_STRICT_DEPENDENCY_VERSIONS=OFF` |
 | OpenColorIO | 2.2 | 2.5 | Built-in configs. Before 2.5 there are no ACES 2.0 views |
 | nanobind | 2.4.0 | 2.4.0 | `nb::isinstance` |
 | Vulkan SDK | none | 1.3.261 | |
@@ -236,7 +252,7 @@ A source file includes only files of its own layer or of a lower one. `prism_lay
 | Material pipeline | `src/material/` |
 | Scene | `src/scene/` |
 | Devices | `src/device/`, `shaders/gpu/` |
-| Session and renderer | `src/session/`, `src/renderer/` |
+| Session and renderer | `src/session/`, `src/renderer/`, `src/selftest/` |
 | Loaders | `src/usd/`, `src/gltf/`, `src/obj/`, `src/io/` |
 | Front ends | `src/cli/`, `src/hydra/`, `python/src/` |
 

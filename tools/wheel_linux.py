@@ -11,13 +11,14 @@ writer). The layout follows the Windows and macOS wheels:
   DT_RUNPATH, the ld.so cache, the default directories) from the extension
   modules and from what the renderer loads at run time (OIDN's device
   modules, DXC and libdxcompiler); the libraries every Linux system provides
-  (SYSTEM) stay out; ``vk_oidn/`` (the Vulkan denoiser's weights) beside
+  (SYSTEM) stay out; ``vk_oidn/`` (the Vulkan denoiser's weights) and, when
+  the build has it, prism_shaders.pack (the compiled Vulkan shaders) beside
   libprism.so, where the renderer looks for them;
 - ``prismrt/mdl/lib/``: the MDL SDK (libmdl_sdk.so, nv_openimageio.so), in
   the MDL_SDK_ROOT layout the renderer searches;
 - ``prismrt/usd/``: the USD build prism_usd links (lib, lib/usd plug-in
   resources, plugin/usd), without the libraries build_wheel.USD_UNUSED lists;
-  plugin/usd also holds the pbrt-v4 and Mitsuba 3 scene plugins
+  plugin/usd also holds the pbrt-v4, Mitsuba 3, glTF and OBJ plugins
   (build_wheel.SCENE_PLUGINS);
 - ``prismrt/materialx/libraries``, ``prismrt/resources``, ``prismrt/licenses``.
 
@@ -322,7 +323,7 @@ def packaged_config(usd: bool, usd_version, split: bool, weights: bool, version:
         "PXR_MTLX_STDLIB_SEARCH_PATHS": core + "materialx/libraries",
         "PRISM_MATERIALX_MDL": core + "materialx/libraries/mdl",
         "MDL_SDK_ROOT": mdl + "mdl",
-        "PRISM_DXC": core + "bin/dxc",
+        "PRISM_DXC_DEFAULT": core + "bin/dxc",
     }
     if split and weights:
         # Beside libprism.so in the single wheel; elsewhere it needs the variable.
@@ -359,7 +360,7 @@ def split_package(relative: Path, build_wheel) -> str:
     """The split distribution a file of the single wheel's prismrt/ goes to."""
     parts = relative.parts
     if parts[0] == "bin":
-        if parts[1] in ("libprism.so", "libprism_usd.so"):
+        if parts[1] in ("libprism.so", "libprism_usd.so", build_wheel.SHADER_PACK):
             return "prismrt"
         if parts[1] == "vk_oidn" or OIDN_LIBRARY.match(parts[1]):
             return build_wheel.SPLIT_DENOISER[0]
@@ -458,12 +459,13 @@ def main(args, build_wheel) -> int:
         for name in build_wheel.USD_PLUGINS:
             if (plugins / f"{name}.so").is_file():
                 walker.walk(plugins / f"{name}.so")
-    # The pbrt-v4 and Mitsuba 3 scene plugins: installed without run paths,
-    # they resolve against the USD libraries walked above.
+    # The scene plugins: without a run path to USD, they resolve against the
+    # USD libraries walked above.
     scene = build_wheel.scene_plugins(cache, ".so") if with_usd else []
-    scene_dirs = {(prefix / "plugin/usd").resolve() for _, prefix in scene}
-    for name, prefix in scene:
-        walker.walk(prefix / "plugin/usd" / f"{name}.so")
+    scene_dirs = {library.parent for _, library in scene}
+    walker.library_path += [str(folder) for folder in build_wheel.scene_plugin_library_folders(scene)]
+    for _, library in scene:
+        walker.walk(library)
     if walker.missing:
         details = ", ".join(f"{name} (needed by {loader})" for name, loader in sorted(walker.missing.items()))
         raise SystemExit(f"unresolved dependencies: {details}")
@@ -508,8 +510,8 @@ def main(args, build_wheel) -> int:
     if prism_library is None:
         raise SystemExit("libprism.so is not reached from the extension modules")
 
-    # 4. Beside libprism.so: vk_oidn's prefilter weights, which the renderer
-    #    looks for there.
+    # 4. Beside libprism.so: vk_oidn's prefilter weights and the compiled
+    #    Vulkan shaders, which the renderer looks for there.
     weights = prism_library.parent / "vk_oidn"
     if weights.is_dir():
         for model in build_wheel.VK_OIDN_WEIGHTS:
@@ -518,6 +520,9 @@ def main(args, build_wheel) -> int:
             build_wheel.copy(weights / f"{model}.vkoidnw", package / "bin/vk_oidn" / f"{model}.vkoidnw")
     elif runtime.get("vkOidnRoot"):
         raise SystemExit(f"no vk_oidn weights beside {prism_library}: rebuild the prism target")
+    shader_pack = prism_library.parent / build_wheel.SHADER_PACK
+    if shader_pack.is_file():
+        build_wheel.copy(shader_pack, package / "bin" / build_wheel.SHADER_PACK)
 
     # 5. USD's plug-in resources and plug-ins, beside its libraries (USD
     #    finds lib/usd and plugin/usd relative to libusd_plug.so).

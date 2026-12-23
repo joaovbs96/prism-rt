@@ -63,6 +63,7 @@ HdDataSourceBaseHandle _RetainSampled(
     PRISM_RETAIN_VALUE(std::string);
     PRISM_RETAIN_VALUE(TfToken);
     PRISM_RETAIN_VALUE(SdfPath);
+    PRISM_RETAIN_VALUE(SdfPathExpression);
     PRISM_RETAIN_VALUE(SdfAssetPath);
     PRISM_RETAIN_VALUE(ArResolverContext);
     PRISM_RETAIN_VALUE(GfMatrix4d);

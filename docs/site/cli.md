@@ -66,6 +66,8 @@ Example results of the commands above, on Metal with `--spp 1024 --adaptive-thre
 
 </div>
 
+`PrismRT --self-test [report file]` checks a machine and writes a report to attach to an issue ([Self-test](../self_test.md)).
+
 An option overrides the scene's RenderSettings, which override `PRISM_*` environment variables. The most used render options are:
 
 | Option | Default | Effect |
@@ -217,8 +219,8 @@ These options do not render.
 
 | Status | Meaning |
 | --- | --- |
-| 0 | The image was written and every material loaded, or a command that runs alone finished (`--help`, `--version`, `--list-devices`, the cache commands) |
-| 1 | The run failed (a bad option or value, a scene that does not load, no camera), or a material did not load. With `--strict`, also if a texture is missing |
+| 0 | The image was written and every material loaded, or a command that runs alone finished (`--help`, `--version`, `--list-devices`, the cache commands), or no test of `--self-test` failed |
+| 1 | A test of `--self-test` failed or no report could be written; the run failed (a bad option or value, a scene that does not load, no camera), or a material did not load. With `--strict`, also if a texture is missing |
 
 No other status is used. Without `--strict`, a run with a failed material still writes the image, with that material in magenta, and exits with status 1. With `--strict` it exits with status 1 before writing an image. The same status applies on every device.
 

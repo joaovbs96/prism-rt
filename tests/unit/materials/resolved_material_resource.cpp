@@ -1,6 +1,8 @@
+#include "material/materialx/cached_document.h"
 #include "material/materialx/resolved_resource.h"
 
 #include "cache/store.h"
+#include "core/internal_export.h"
 
 #include <chrono>
 #include <atomic>
@@ -8,10 +10,20 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+// Declared in usd/material_service/material_service_impl.h.
+namespace prism::materials::service_detail {
+PRISM_USD_INTERNAL_API bool PublishImmutableText(std::filesystem::path const &cacheDir, std::string const &key,
+                                                 std::string const &text, std::filesystem::path *published);
+}
+#endif
 
 namespace {
 void require(bool condition, char const *message)
@@ -53,6 +65,28 @@ std::filesystem::path uniqueRoot(char const *stem)
     return std::filesystem::temp_directory_path() /
         (stem + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
 }
+
+#ifdef _WIN32
+// Whether a second publisher of a document gets through while the first is
+// between its look at the cache and its rename.
+bool publishersOverlap(std::function<std::filesystem::path()> const &publish)
+{
+    std::atomic<int> uses{0};
+    std::future<std::filesystem::path> second;
+    bool overlap = false;
+    prism::cache::testing::SetUseHook([&](std::filesystem::path const &) {
+        // A publisher lists the document before that look and before it writes.
+        if (++uses != 2) return;
+        second = std::async(std::launch::async, publish);
+        overlap = second.wait_for(std::chrono::milliseconds(200)) == std::future_status::ready;
+    });
+    const auto first = publish();
+    prism::cache::testing::SetUseHook({});
+    require(second.valid() && second.get() == first && std::filesystem::exists(first),
+            "two publishers of one document returned different files");
+    return overlap;
+}
+#endif
 
 // Threads that read the resolver timestamps of their own files at the same
 // moment, as the first time stamps are read in the process (texture prefetch
@@ -185,6 +219,49 @@ int main(int argc, char **argv)
         } catch (std::exception const &) { missingThrew = true; }
         require(missingThrew, "a missing plain file did not fail");
 
+        // A file inside a package: its extension comes without the bracket, so
+        // that image readers find it, also in nested packages.
+        {
+            using prism::materialx::ImageExtensionFor;
+            const std::string webp("RIFF\0\0\0\0WEBP", 12);
+            require(ImageExtensionFor(".webp]", webp.data(), webp.size()) == ".webp" &&
+                        ImageExtensionFor(".TGA]]", webp.data(), webp.size()) == ".TGA" &&
+                        ImageExtensionFor(".bmp", webp.data(), webp.size()) == ".bmp" &&
+                        ImageExtensionFor("]", webp.data(), webp.size()).empty(),
+                    "a packaged image kept the package's bracket in its extension");
+            const auto packaged = prism::materialx::PublishMaterialResourceBytes(
+                webp.data(), webp.size(), ".webp]", cache);
+            require(packaged->path.extension() == ".webp", "a packaged image was published under another extension");
+        }
+
+        // The bytes of an asset keep it alive: a resolver's buffer may point
+        // into the asset without owning it.
+        {
+            struct Asset final : PXR_NS::ArAsset {
+                std::string data;
+                bool readable = true;
+                size_t GetSize() const override { return data.size(); }
+                std::shared_ptr<const char> GetBuffer() const override
+                {
+                    return readable ? std::shared_ptr<const char>(data.data(), [](const char*) {}) : nullptr;
+                }
+                size_t Read(void*, size_t, size_t) const override { return 0; }
+                std::pair<FILE*, size_t> GetFileUnsafe() const override { return {nullptr, 0}; }
+            };
+            auto asset = std::make_shared<Asset>();
+            asset->data = "pixels";
+            const std::weak_ptr<Asset> watch = asset;
+            auto bytes = prism::materialx::AssetBytes(asset);
+            asset.reset();
+            require(!watch.expired() && bytes.first && std::string(bytes.first.get(), bytes.second) == "pixels",
+                    "the asset was freed while its bytes were in use");
+            bytes = {};
+            require(watch.expired(), "the asset outlived its bytes");
+            asset = std::make_shared<Asset>();
+            asset->readable = false;
+            require(!prism::materialx::AssetBytes(asset).first, "an asset without a buffer gave one");
+        }
+
         // A published resource the cache already holds is listed before it is
         // looked at: a trim between the look and the listing could otherwise
         // remove it. The hook removes it as it is listed (as such a trim
@@ -208,6 +285,24 @@ int main(int argc, char **argv)
             require(removed && std::filesystem::exists(again->path),
                     "a cached resource removed before its listing was returned missing");
         }
+
+#ifdef _WIN32
+        // Publishers of one document take turns, in one process as in several:
+        // plain opens of its name fail while a rename creates or replaces it.
+        {
+            const auto documents = root / "documents";
+            const std::string xml = "<materialx version=\"1.39\"/>\n";
+            require(!publishersOverlap([&] { return prism::materialx::PublishMaterialXDocument(xml, documents); }),
+                    "a converted document was published twice at the same time");
+            require(!publishersOverlap([&] {
+                        std::filesystem::path path;
+                        require(prism::materials::service_detail::PublishImmutableText(documents, "usd", xml, &path),
+                                "cannot publish a converted USD document");
+                        return path;
+                    }),
+                    "a converted USD document was published twice at the same time");
+        }
+#endif
 
         const auto concurrentSource = root / "concurrent.mtlx";
         writeBytes(concurrentSource, "<materialx name=\"shared\">concurrent</materialx>");

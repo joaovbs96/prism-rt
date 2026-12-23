@@ -8196,6 +8196,34 @@
    ],
    "header": "prism/renderer.h"
   },
+  "prism::Renderer::prepareDevice": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "DevicePreference",
+       "name": "device",
+       "default": null
+      },
+      {
+       "type": "RenderSettings const&",
+       "name": "settings",
+       "default": "{}"
+      }
+     ],
+     "returns": "void",
+     "qualifiers": [
+      "const"
+     ],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/renderer.h"
+  },
   "prism::Renderer::stats": {
    "kind": "function",
    "overloads": [
@@ -10216,6 +10244,20 @@
    "type": "MaterialPlanStatus",
    "default": null,
    "index": 11,
+   "header": "prism/session.h"
+  },
+  "prism::SessionStatus::passScratchBytes": {
+   "kind": "field",
+   "type": "uint64_t",
+   "default": "0",
+   "index": 13,
+   "header": "prism/session.h"
+  },
+  "prism::SessionStatus::preparing": {
+   "kind": "field",
+   "type": "bool",
+   "default": "false",
+   "index": 14,
    "header": "prism/session.h"
   },
   "prism::SessionStatus::revision": {

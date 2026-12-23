@@ -163,6 +163,23 @@ class Renderer:
             _load_default_dome_lookup()
         return Scene(self, self._native.create_scene(options))
 
+    def prepare_device(self, device=None, *, settings=None, **render_settings) -> None:
+        """Starts creating the device of a later session and returns at once.
+        Called before the scene loads, it lets a GPU device compile shaders
+        while the materials load; images are unchanged. The next
+        ``create_session`` with the same ``device`` takes it, once, and
+        reports its errors and fallbacks. ``device``: as for
+        ``create_session`` (default ``PRISM_DEVICE``, else "auto"); "cpu"
+        needs no preparation. ``settings`` and keywords: the session's
+        RenderSettings, a hint of the shaders it needs."""
+        o = _prism.SessionOptions.from_environment() if self._env else _prism.SessionOptions.built_in()
+        if device is not None:
+            o.device = device
+        if settings is not None or render_settings:
+            o.settings = _set_fields(_copy(settings if settings is not None else o.settings), render_settings,
+                                     "prepare_device")
+        self._native.prepare_device(o.device, o.settings)
+
     def create_session(self, scene: "Scene", options: _prism.SessionOptions | None = None, *,
                        device=None, allow_fallback: bool | None = None, width: int | None = None,
                        height: int | None = None, camera=None, aovs=None, settings=None, denoise=None,

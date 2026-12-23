@@ -8,6 +8,7 @@
 #include <pxr/imaging/hd/materialBindingsSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/utils.h>
+#include "integration_fixture.h"
 #include "hydra/scene_bridge.h"
 #include "hydra/render_buffer.h"
 #include "hydra/native_tasks.h"
@@ -19,6 +20,7 @@
 
 #include <pxr/base/gf/frustum.h>
 #include <pxr/base/gf/rotation.h>
+#include <pxr/base/tf/diagnosticMgr.h>
 #include <pxr/imaging/hd/meshSchema.h>
 #include <pxr/imaging/hd/meshTopologySchema.h>
 #include <pxr/imaging/hd/sphereSchema.h>
@@ -42,10 +44,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <memory>
+#include <mutex>
 #include <thread>
+#include <utility>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -75,6 +81,7 @@ int RunHashOrderTests(std::string const &exe);
 int RunHashOrderMaterialChild(std::string const &prefix, std::string const &file);
 int RunTypeChangeTests(int rounds);
 int RunSharedTangentsEditTests();
+int RunSubsetDisplacementEditTests();
 int RunSharedTangentsEvictionTests();
 int RunGpuBufferLimitTests();
 int RunStaleBufferTests();
@@ -117,6 +124,52 @@ private:
     VtVec3fArray _values;
     std::thread::id _owner;
     std::atomic<bool> *_wrongThread;
+};
+
+// Holds the spare job of a scene with a nurbsCurves and a later tetMesh prim:
+// each conversion warns once about either type, on its own thread, so the
+// second nurbsCurves warning is the spare job's.
+class SpareJobHold final : public TfDiagnosticMgr::Delegate
+{
+public:
+    SpareJobHold() { TfDiagnosticMgr::GetInstance().AddDelegate(this); }
+    ~SpareJobHold() override { TfDiagnosticMgr::GetInstance().RemoveDelegate(this); }
+    void IssueError(TfError const &) override {}
+    void IssueFatalError(TfCallContext const &, std::string const &) override {}
+    void IssueStatus(TfStatus const &) override {}
+    void IssueWarning(TfWarning const &warning) override
+    {
+        std::string const &text = warning.GetCommentary();
+        std::unique_lock lock(_mutex);
+        if (text.find("'tetMesh'") != std::string::npos) ++_laterWarnings;
+        if (text.find("'nurbsCurves'") == std::string::npos || ++_firstWarnings != 2) return;
+        _holding = true;
+        // Ends by itself only for a teardown that waits for the job.
+        _released.wait_for(lock, std::chrono::seconds(60), [&] { return !_holding; });
+        _holding = false;
+    }
+    bool Holding() const
+    {
+        std::lock_guard lock(_mutex);
+        return _holding;
+    }
+    // False when the job was not held any more.
+    bool Release()
+    {
+        std::lock_guard lock(_mutex);
+        _released.notify_all();
+        return std::exchange(_holding, false);
+    }
+    int LaterWarnings() const
+    {
+        std::lock_guard lock(_mutex);
+        return _laterWarnings;
+    }
+private:
+    mutable std::mutex _mutex;
+    std::condition_variable _released;
+    int _firstWarnings = 0, _laterWarnings = 0;
+    bool _holding = false;
 };
 
 HdContainerDataSourceHandle FixtureMeshData(
@@ -416,7 +469,10 @@ bool PumpPrepare(prism::hydra::SceneBridge &bridge,
         changed |= bridge.Prepare(camera, bindings, renderTags, width, height);
     }
     VtDictionary const stats = bridge.GetStats();
-    return changed && !BoolStat(stats, "preparationPending") &&
+    const size_t misplaced = prism::hydra::test::PlacementCheck::Misplaced(bridge);
+    if (misplaced)
+        std::cerr << misplaced << " placements do not have their prototype's geometry\n";
+    return changed && !misplaced && !BoolStat(stats, "preparationPending") &&
         Stat(stats, "displayedGeneration") >= targetGeneration;
 }
 
@@ -471,7 +527,7 @@ Color3 TraceTriangle(bool instanced, bool mirrored, bool *zeroTangent)
     mesh->material_override = &material;
     if (!instanced) {
         const unsigned id = mesh->setupEmbree(device, scene.scene);
-        scene.geometry.emplace(id, mesh.get());
+        scene.place(int(id), mesh.get(), false);
     } else {
         RTCScene prototype = rtcNewScene(device);
         mesh->setupEmbree(device, prototype);
@@ -485,13 +541,12 @@ Color3 TraceTriangle(bool instanced, bool mirrored, bool *zeroTangent)
         rtcCommitGeometry(instance);
         const unsigned id = rtcAttachGeometry(scene.scene, instance);
         rtcReleaseGeometry(instance);
-        scene.geometry.emplace(id, mesh.get());
-        scene.intersection_geometry.emplace(id, mesh->geom);
+        scene.place(int(id), mesh.get(), true);
         SceneManager::PlacementTransform placement;
         placement.normal = {x,0,0, 0,1,0, 0,0,1};
         placement.tangent = placement.normal;
         placement.mirrored = mirrored;
-        scene.placement_transforms.emplace(id, placement);
+        scene.setPlacementTransform(int(id), placement);
         rtcReleaseScene(prototype);
     }
     rtcCommitScene(scene.scene);
@@ -515,9 +570,7 @@ Color3 TraceTriangle(bool instanced, bool mirrored, bool *zeroTangent)
     request.seed = 17;
     const std::vector<float> pixels = cpu.RenderImage(scene, request);
     const Color3 result(pixels[0], pixels[1], pixels[2]);
-    scene.geometry.clear();
-    scene.intersection_geometry.clear();
-    scene.placement_transforms.clear();
+    scene.clearPlacements();
     if (mesh->geom) rtcReleaseGeometry(mesh->geom);
     delete mesh->transform;
     mesh->transform = nullptr;
@@ -559,7 +612,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
     RTCScene prototype = nullptr;
     if (!instanced) {
         const unsigned id = mesh->setupEmbree(device, scene.scene);
-        scene.geometry.emplace(id, mesh.get());
+        scene.place(int(id), mesh.get(), false);
     } else {
         prototype = rtcNewScene(device);
         mesh->setupEmbree(device, prototype);
@@ -575,8 +628,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
         rtcCommitGeometry(instance);
         const unsigned id = rtcAttachGeometry(scene.scene, instance);
         rtcReleaseGeometry(instance);
-        scene.geometry.emplace(id, mesh.get());
-        scene.intersection_geometry.emplace(id, mesh->geom);
+        scene.place(int(id), mesh.get(), true);
         SceneManager::PlacementTransform placement;
         for (int row = 0; row < 3; ++row)
             for (int column = 0; column < 3; ++column) {
@@ -585,7 +637,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
                 placement.tangent[row * 3 + column] = float(world[row][column]);
             }
         placement.mirrored = mirrored;
-        scene.placement_transforms.emplace(id, placement);
+        scene.setPlacementTransform(int(id), placement);
     }
     rtcCommitScene(scene.scene);
     const GfVec3d a = world.Transform(local[0]);
@@ -601,9 +653,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
         Float3(float(-geometric[0]), float(-geometric[1]),
                float(-geometric[2]))));
     HitSignature result{hit.p, hit.n, hit.tangent, hit.front_face};
-    scene.geometry.clear();
-    scene.intersection_geometry.clear();
-    scene.placement_transforms.clear();
+    scene.clearPlacements();
     if (mesh->geom) rtcReleaseGeometry(mesh->geom);
     delete mesh->transform;
     mesh->transform = nullptr;
@@ -640,8 +690,7 @@ RayHit HitTransformedSphere(bool mirrored)
     rtcCommitGeometry(instance);
     const unsigned id = rtcAttachGeometry(scene.scene, instance);
     rtcReleaseGeometry(instance);
-    scene.geometry.emplace(id, &sphere);
-    scene.intersection_geometry.emplace(id, sphere.geom);
+    scene.place(int(id), &sphere, true);
     SceneManager::PlacementTransform placement;
     for (int row = 0; row < 3; ++row)
         for (int column = 0; column < 3; ++column) {
@@ -651,7 +700,7 @@ RayHit HitTransformedSphere(bool mirrored)
         }
     placement.mirrored = mirrored;
     placement.flipOrientation = false;
-    scene.placement_transforms.emplace(id, placement);
+    scene.setPlacementTransform(int(id), placement);
     rtcCommitScene(scene.scene);
 
     const GfVec3d surface = world.Transform(GfVec3d(1, 0, 0));
@@ -663,9 +712,7 @@ RayHit HitTransformedSphere(bool mirrored)
                float(surface[2] + 2 * outward[2])),
         Float3(float(-outward[0]), float(-outward[1]),
                float(-outward[2]))));
-    scene.geometry.clear();
-    scene.intersection_geometry.clear();
-    scene.placement_transforms.clear();
+    scene.clearPlacements();
     rtcReleaseGeometry(sphere.geom);
     sphere.geom = nullptr;
     delete sphere.transform;
@@ -675,6 +722,16 @@ RayHit HitTransformedSphere(bool mirrored)
     scene.scene = nullptr;
     rtcReleaseDevice(device);
     return result;
+}
+
+// Leaves all preparation to the test's Prepare calls. When a test pauses, the
+// background worker publishes and renders a snapshot, and the frame that keeps
+// it changes what later edits rebuild.
+void DisableBackgroundPreparation(prism::hydra::SceneBridge &bridge)
+{
+    auto settings = bridge.GetSettings();
+    settings.backgroundPreparation = prism::hydra::RenderSettings::BackgroundPreparation::Off;
+    bridge.SetSettings(settings);
 }
 
 // The spare-bank checks, cases A to H, on device. `only` names one case to
@@ -703,6 +760,9 @@ bool RunSpareBankChecks(HdRenderThread &thread,
         settings.maxDepth = 2;
         settings.refinementDelayMs = 0;
         settings.device = device;
+        // Only Prepare installs a finished spare: the background worker would
+        // too, as soon as the test pauses.
+        settings.backgroundPreparation = prism::hydra::RenderSettings::BackgroundPreparation::Off;
         PrismRenderBuffer colorBuffer(SdfPath("/SpareColor"), &thread);
         PrismRenderBuffer primBuffer(SdfPath("/SparePrims"), &thread);
         colorBuffer.Allocate(GfVec3i(resolution, resolution, 1),
@@ -819,34 +879,40 @@ bool RunSpareBankChecks(HdRenderThread &thread,
                         "installing the spare bank counted as a snapshot build");
         }
 
-        // C: a transform edit right after publication, while the spare job
-        // may still run; the edit is displayed and a following edit reuses a
-        // bank. The cancel races the small spare job, so either ordering is
-        // legal:
-        // - the cancel lands first: the spare is discarded, the edit takes
-        //   the missing-bank path (a full build) and installs its own spare;
-        // - the spare finishes first: it is installed although the edit came
+        // C: a transform edit right after publication, while the test holds
+        // the spare job or after the job finished; the edit is displayed and
+        // a following edit reuses a bank:
+        // - the edit cancels the held job: the spare is discarded, the edit
+        //   takes the missing-bank path (a full build) and installs its own
+        //   spare;
+        // - the spare finished first: it is installed although the edit came
         //   after it (it matches the displayed generation), and the edit is
         //   replayed on it.
-        // The second pass waits for the spare to finish, forcing the second
-        // ordering; case H forces the first one on a larger scene.
         if (runs('C'))
         for (bool const spareFinished : {false, true}) {
+            SpareJobHold hold;
             HdRetainedSceneIndexRefPtr scene = HdRetainedSceneIndex::New();
             AddConversionScene(scene);
+            scene->AddPrims({
+                {SdfPath("/Curves"), TfToken("nurbsCurves"), HdRetainedContainerDataSource::New()},
+                {SdfPath("/Tets"), TfToken("tetMesh"), HdRetainedContainerDataSource::New()}});
             prism::hydra::SceneBridge bridge(scene, &thread);
             bridge.SetSettings(settings);
             ok &= Check(prepareUntilDisplayed(bridge, aovs) &&
+                            WaitFor([&] { return hold.Holding(); }) &&
                             BoolStat(bridge.GetStats(), "preparationPending"),
                         "spare job was not pending after publication");
-            if (spareFinished)
+            if (spareFinished) {
+                hold.Release();
                 ok &= Check(WaitFor([&] {
                     return BoolStat(bridge.GetStats(), "spareSnapshotReady");
                 }), "spare job did not finish before the forced edit");
+            }
             scene->AddPrims({{SdfPath("/Grid"), TfToken("xform"),
                               FixtureXformData(GfVec3d(100.0, 0.0, 0.0))}});
             bridge.MarkSceneDirty(prism::hydra::SceneDirtyKind::Placement,
                                   SdfPath("/Grid"));
+            if (!spareFinished) hold.Release();
             ok &= Check(PumpPrepare(bridge, camera, aovs, geometryTags,
                                     resolution, resolution),
                         "transform edit during the spare job did not prepare");
@@ -859,8 +925,7 @@ bool RunSpareBankChecks(HdRenderThread &thread,
                 builds == 2 && reused == 0;
             const bool finishedFirst = installed == 1 && discarded == 0 &&
                 builds == 1 && reused == 1;
-            ok &= Check((spareFinished ? finishedFirst
-                                       : interrupted || finishedFirst) &&
+            ok &= Check((spareFinished ? finishedFirst : interrupted) &&
                             Stat(moved, "retainedSnapshotCount") == 2 &&
                             Stat(moved, "primCount") == 69 &&
                             Stat(moved, "triangleCount") == 64 * 3 + 3 + 2 + 3,
@@ -1110,12 +1175,13 @@ bool RunSpareBankChecks(HdRenderThread &thread,
 
         // H: an edit while the spare job is still running cancels it before
         // it completes; that spare is discarded and the edit is displayed.
-        // Enough meshes keep the spare job running well past the edit.
+        // The test holds the job of a large scene until the edit is marked.
         if (runs('H')) {
             constexpr int meshCount = 10000;
+            SpareJobHold hold;
             HdRetainedSceneIndexRefPtr scene = HdRetainedSceneIndex::New();
             HdRetainedSceneIndex::AddedPrimEntries prims;
-            prims.reserve(meshCount + 1);
+            prims.reserve(meshCount + 3);
             prims.push_back({SdfPath("/Grid"), TfToken("xform"),
                              FixtureXformData(GfVec3d(0.0))});
             for (int i = 0; i < meshCount; ++i)
@@ -1124,17 +1190,20 @@ bool RunSpareBankChecks(HdRenderThread &thread,
                     FixtureMeshData(false, HdRenderTagTokens->geometry,
                                     GfVec3f(0.7f),
                                     0.00005f * static_cast<float>(i + 1))});
+            prims.push_back({SdfPath("/Curves"), TfToken("nurbsCurves"), HdRetainedContainerDataSource::New()});
+            prims.push_back({SdfPath("/Tets"), TfToken("tetMesh"), HdRetainedContainerDataSource::New()});
             scene->AddPrims(prims);
             prism::hydra::SceneBridge bridge(scene, &thread);
             bridge.SetSettings(settings);
             ok &= Check(prepareUntilDisplayed(bridge, aovs),
                         "large spare scene did not publish");
-            ok &= Check(!BoolStat(bridge.GetStats(), "spareSnapshotReady"),
+            ok &= Check(WaitFor([&] { return hold.Holding(); }),
                         "spare job finished before the edit could interrupt it");
             scene->AddPrims({{SdfPath("/Grid"), TfToken("xform"),
                               FixtureXformData(GfVec3d(100.0, 0.0, 0.0))}});
             bridge.MarkSceneDirty(prism::hydra::SceneDirtyKind::Placement,
                                   SdfPath("/Grid"));
+            hold.Release();
             ok &= Check(PumpPrepare(bridge, camera, aovs, geometryTags,
                                     resolution, resolution),
                         "edit during a running spare job did not prepare");
@@ -1152,15 +1221,34 @@ bool RunSpareBankChecks(HdRenderThread &thread,
         }
 
         // E: tearing a bridge down while its spare job is pending must cancel
-        // and join it like any other build.
+        // it like any other build, and join it only if it ends soon. The test
+        // holds the job, through the teardown or until Shutdown cancelled it.
         if (runs('E'))
-        for (int repetition = 0; repetition < 5; ++repetition) {
+        for (bool const endsSoon : {false, true}) {
+            SpareJobHold hold;
             HdRetainedSceneIndexRefPtr scene = HdRetainedSceneIndex::New();
             AddConversionScene(scene);
-            prism::hydra::SceneBridge bridge(scene, &thread);
-            ok &= Check(prepareUntilDisplayed(bridge, {}) &&
-                            BoolStat(bridge.GetStats(), "preparationPending"),
+            scene->AddPrims({
+                {SdfPath("/Curves"), TfToken("nurbsCurves"), HdRetainedContainerDataSource::New()},
+                {SdfPath("/Tets"), TfToken("tetMesh"), HdRetainedContainerDataSource::New()}});
+            auto bridge = std::make_unique<prism::hydra::SceneBridge>(scene, &thread);
+            ok &= Check(prepareUntilDisplayed(*bridge, {}) &&
+                            WaitFor([&] { return hold.Holding(); }) &&
+                            BoolStat(bridge->GetStats(), "preparationPending"),
                         "spare job was not pending before teardown");
+            if (endsSoon) {
+                bridge->Shutdown();
+                hold.Release();
+            }
+            bridge.reset();
+            if (!endsSoon) ok &= Check(hold.Release(), "teardown waited for a spare job that does not end");
+            // A job the teardown did not wait for ends on its own thread.
+            prism::hydra::SceneBridge probe(HdRetainedSceneIndex::New(), &thread);
+            ok &= Check(WaitFor([&] {
+                return Stat(probe.GetStats(), "detachedBuildJobsRunning") == 0;
+            }), "spare job did not end after teardown");
+            ok &= Check(hold.LaterWarnings() == 1,
+                        "teardown did not cancel the spare job");
         }
     }
     return ok;
@@ -1224,6 +1312,9 @@ int main(int argc, char **argv)
     // `shared-tangents-edits` runs only the prism:geometry:sharedTangents auto edit checks (CPU device).
     if (argc == 2 && std::string(argv[1]) == "shared-tangents-edits")
         return RunSharedTangentsEditTests();
+    // `subset-displacement-edits` runs only the checks of edited meshes with displaced subsets (CPU device).
+    if (argc == 2 && std::string(argv[1]) == "subset-displacement-edits")
+        return RunSubsetDisplacementEditTests();
     // `shared-tangents-eviction` runs only the evicted-mesh decision checks (CPU device).
     if (argc == 2 && std::string(argv[1]) == "shared-tangents-eviction")
         return RunSharedTangentsEvictionTests();
@@ -1251,6 +1342,8 @@ int main(int argc, char **argv)
     // `type-change [rounds]` runs only the prim type change checks (CPU device).
     if ((argc == 2 || argc == 3) && std::string(argv[1]) == "type-change")
         return RunTypeChangeTests(argc == 3 ? std::max(1, std::atoi(argv[2])) : 3);
+    // `structural-updates` runs only the added, removed and renamed prim checks (CPU device).
+    if (argc == 2 && std::string(argv[1]) == "structural-updates") return RunStructuralUpdateTests();
     // `spare-bank-edit auto|cpu|vulkan|metal` runs only the edit-during-spare-job
     // check (case C) on that device.
     prism::device::DevicePreference spareDevice{};
@@ -1366,6 +1459,7 @@ int main(int argc, char **argv)
             {SdfPath("/Move"), HdPrimTypeTokens->sphere, FixtureSphereData(0.5)},
             {SdfPath("/Paint"), HdPrimTypeTokens->mesh, FixtureMeshData(true)}});
         prism::hydra::SceneBridge bridge(mixedScene, &thread);
+        DisableBackgroundPreparation(bridge);
         activeBridge = &bridge;
         prism::hydra::CameraState camera;
         const TfTokenVector tags{HdRenderTagTokens->geometry};
@@ -1553,6 +1647,7 @@ int main(int argc, char **argv)
     }
     {
         prism::hydra::SceneBridge bridge(scene, &thread);
+        DisableBackgroundPreparation(bridge);
         activeBridge = &bridge;
         prism::hydra::CameraState camera;
         const TfTokenVector geometryTags{HdRenderTagTokens->geometry};
@@ -1838,6 +1933,7 @@ int main(int argc, char **argv)
         renderSettings.maxDepth = 1;
         renderSettings.previewMaxDimension = 16;
         renderSettings.refinementDelayMs = 0;
+        renderSettings.backgroundPreparation = prism::hydra::RenderSettings::BackgroundPreparation::Off;
         bridge.SetSettings(renderSettings);
         const int64_t previewsBeforeInitial = Stat(
             bridge.GetStats(), "previewPublishes");
@@ -2269,6 +2365,23 @@ int main(int argc, char **argv)
                         Stat(batchStats, "sphereBatchEntriesUpdated") ==
                             materialUpdates + 1,
                     "sphere material edit rebuilt geometry or touched siblings");
+        // An edit of one entry writes its batch's material table once, not
+        // once per entry.
+        for (const bool moved : {true, false}) {
+            const int64_t materialBytes = Stat(bridge.GetStats(), "sphereBatchMaterialBytes");
+            scene->AddPrims({{SdfPath("/Batch/S5"), HdPrimTypeTokens->sphere,
+                FixtureSphereData(0.05, GfVec3d(5.0, 0.0, 0.5),
+                                  moved ? GfVec3f(0.5f) : GfVec3f(0.8f, 0.1f, 0.2f))}});
+            bridge.MarkSceneDirty(moved ? prism::hydra::SceneDirtyKind::Prototype
+                                        : prism::hydra::SceneDirtyKind::Material,
+                                  SdfPath("/Batch/S5"));
+            ok &= Check(PumpPrepare(bridge, camera, aovs, geometryTags,
+                                    resolution, resolution),
+                        "edit of a full sphere batch did not prepare");
+            ok &= Check(Stat(bridge.GetStats(), "sphereBatchMaterialBytes") ==
+                            materialBytes + int64_t(1024 * sizeof(void *)),
+                        "an edit of one sphere copied its batch's materials more than once");
+        }
         ok &= Check(Stat(batchStats, "embreeLiveBytes") > 0 &&
                         Stat(batchStats, "embreePeakBytes") >=
                             Stat(batchStats, "embreeLiveBytes"),

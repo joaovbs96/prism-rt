@@ -134,11 +134,12 @@ struct SubdivisionDesc {
 //   normals, uvs, tangents and primvars are per vertex (or constant) and are
 //   used as given. Without normals the mesh is faceted (each triangle
 //   gets its own vertices carrying its geometric normal); uvs default to zero.
-// - Polygon mesh (faceVertexCounts given): faces are fan-triangulated as
-//   USD's; where no normals are authored a polygon mesh without subdivision is
-//   faceted (geometric normals) and a subdivision surface gets area-weighted
-//   ones; authored normals are normalised. Subdivision surfaces refine and
-//   displacing materials displace it at commit (SceneOptions limits).
+// - Polygon mesh (faceVertexCounts given): faces are triangulated as the
+//   Hydra delegate's (concave faces stay inside their outline); where no
+//   normals are authored a polygon mesh without subdivision is faceted
+//   (geometric normals) and a subdivision surface gets area-weighted ones;
+//   authored normals are normalised. Subdivision surfaces refine and
+//   displacing materials displace their faces at commit (SceneOptions limits).
 // A triangle list with face-varying or uniform attributes is converted as a
 // polygon mesh of triangles.
 struct MeshDesc {
@@ -189,9 +190,12 @@ struct CurvesDesc {
     Wrap wrap = Wrap::Nonperiodic;
     BufferView curveVertexCounts;       // Int32 per curve
     BufferView curveIndices;            // Int32 or UInt32 into points; empty: points in order
-    // 3 Float32 or Float64 per point; the sample nearest to time 0 renders.
+    // 3 Float32 or Float64 per point; the sample nearest to time 0 renders
+    // (motion blur follows the instances' transforms only, with a Warning
+    // diagnostic when there are several samples).
     Sampled<BufferView> points;
-    // Diameters (Float32). Empty: SceneOptions::defaultCurveWidth.
+    // Diameters (Float32). Empty: SceneOptions::defaultCurveWidth. Negative
+    // and non-finite ones count as 0, with a Warning diagnostic.
     BufferView widths;
     Interpolation widthsInterpolation = Interpolation::Vertex;
     // Ribbon orientation: not supported yet (the curves render as tubes, with
@@ -233,7 +237,7 @@ struct LightDesc {
         Color3 focusTint{0.0f};
         std::string focusTintColorSpace = "lin_rec709";
         float coneAngle = 90.0f, coneSoftness = 0.0f;
-        std::string iesFile;      // empty: none
+        std::string iesFile;      // UTF-8; empty: none
         float iesAngleScale = 0.0f;
         bool iesNormalize = false;
     };
@@ -292,7 +296,7 @@ struct SceneOptions {
     // Mesh conversion merges corners by position, normal, UV and primvars
     // first, then derives one tangent per merged vertex (prism:geometry:sharedTangents;
     // docs/hydra_settings.md). Off: each corner keeps its own triangle's tangent; Auto (the
-    // default): only meshes whose materials are free of the tangent frame merge.
+    // default) merges every mesh, as On does.
     SharedTangents sharedTangents = EnvironmentDefaults().sharedTangents;
     // Build quality of the CPU device's BVHs (prism:geometry:bvhQuality,
     // PRISM_BVH_QUALITY; bvh_quality.h). It never changes the image.
@@ -333,7 +337,7 @@ struct SceneOptions {
     // caches do not change. Failures as for MaterialDesc::outputs; a source
     // no material has is a Warning.
     std::vector<MaterialOutputDesc> materialOutputs;
-    // The width of curves without widths, in scene units
+    // The width of curves without widths, in scene units: positive and finite
     // (prism:geometry:defaultCurveWidth, PRISM_DEFAULT_CURVE_WIDTH).
     double defaultCurveWidth = EnvironmentDefaults().defaultCurveWidth;
 
@@ -359,7 +363,7 @@ PRISM_API std::string DefaultDomeTexture();
 // UsdLux dome textures are, times 2^exposure; the multiplier in the working
 // space). Throws Error(NotFound) when the file does not exist. The command
 // line adds it in place of the scene's domes (usd::LoadOptions::domes and
-// BackdropOptions::dome false).
+// BackdropOptions::dome false). `path` is UTF-8.
 PRISM_API EnvironmentDesc EnvironmentFromFile(std::string const& path, float exposure = 0);
 // The command line's --env-color r,g,b: a constant dome of that radiance
 // (linear Rec.709) times 2^exposure.

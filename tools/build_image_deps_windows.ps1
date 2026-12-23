@@ -94,8 +94,10 @@ function Get-Source($package) {
             $leaf = $package.repository.Split('/')[-1]
             $url = "https://gitlab.com/$($package.repository)/-/archive/$ref/$leaf-$ref.tar.gz"
         }
-        & curl.exe -fsSL --retry 3 -o "$archive.part" $url
-        if ($LASTEXITCODE) { throw "download of $url failed ($LASTEXITCODE)" }
+        Invoke-PrismRetry "download of $url" {
+            & curl.exe -fsSL --retry 3 -o "$archive.part" $url
+            if ($LASTEXITCODE) { throw "curl exited with $LASTEXITCODE" }
+        }
         Move-Item -LiteralPath "$archive.part" -Destination $archive
     }
     $digest = (Get-FileHash -LiteralPath $archive -Algorithm SHA512).Hash.ToLowerInvariant()

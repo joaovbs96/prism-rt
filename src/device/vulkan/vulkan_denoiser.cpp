@@ -4,8 +4,10 @@
 
 #include "vulkan_dispatch_grid.h"
 #include "vulkan_material_calls.h"
+#include "core/utf8_path.h"
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/hlsl_compiler.h"
+#include "device/gpu/shader_pack.h"
 #include "device/gpu/shader_sources.h"
 #include "device/gpu/shader_failure.h"
 
@@ -26,6 +28,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -200,9 +203,8 @@ struct VulkanDenoiser::Impl {
     // Records the denoise of the images in `images` (filled by `fill`, which
     // records into the command buffer) and reads the output back.
     // cancel (DenoiseRequest::cancel, may be null) is read before the work
-    // and, with the prefilter, between the guides' networks and the
-    // colour's, which then go in two submissions: a set flag throws
-    // DenoiseCancelled there.
+    // and between the networks, each a submission of its own: a set flag
+    // throws DenoiseCancelled there.
     template <typename Fill> void run(Key const& wanted, Fill&& fill, std::atomic<bool> const* cancel = nullptr);
     vkoidn::BufferImage image(ImageSlot slot) const
     {
@@ -265,7 +267,7 @@ constexpr const char* kPrefilterModels[] = {"rt_alb", "rt_alb_large", "rt_nrm", 
 
 std::filesystem::path PrefilterWeightsDirectory()
 {
-    if (const char* dir = std::getenv("PRISM_VK_OIDN_WEIGHTS"); dir && *dir) return std::filesystem::path(dir);
+    if (const char* dir = Utf8Getenv("PRISM_VK_OIDN_WEIGHTS"); dir && *dir) return Utf8Path(dir);
 #ifdef _WIN32
     HMODULE self = nullptr;
     if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
@@ -296,7 +298,7 @@ std::string MissingPrefilterWeights()
     std::error_code ignored;
     for (const char* model : kPrefilterModels)
         if (!std::filesystem::is_regular_file(PrefilterWeightsFile(model), ignored))
-            return "vk_oidn's prefilter weights are missing (" + PrefilterWeightsFile(model).string() +
+            return "vk_oidn's prefilter weights are missing (" + Utf8(PrefilterWeightsFile(model)) +
                    "; PRISM_VK_OIDN_WEIGHTS names their directory)";
     return {};
 }
@@ -321,10 +323,8 @@ std::vector<uint64_t> ReadPrefilterWeights(std::string const& model, size_t* byt
 bool PassSpirv(std::vector<char>* bytes, std::string* error)
 {
     std::string source;
-    if (!gpu::LoadShaderSource("gpu/vulkan/denoise.hlsl", &source)) {
-        *error = "the denoiser's shader source is missing";
-        return false;
-    }
+    if (!DenoiserPassSource(&source, error)) return false;
+    if (gpu::PackedShader(source, gpu::HlslTarget::Spirv, {}, bytes) && PlausibleSpirv(*bytes)) return true;
     const auto directory = gpu::ShaderCacheDirectory("vulkan");
     const auto cached = directory /
         (gpu::SourceDigest(source + gpu::HlslCompilerSignature(gpu::HlslTarget::Spirv)) + ".spv");
@@ -340,6 +340,13 @@ bool PassSpirv(std::vector<char>* bytes, std::string* error)
 }
 
 } // namespace
+
+bool DenoiserPassSource(std::string* source, std::string* error)
+{
+    if (gpu::LoadShaderSource("gpu/vulkan/denoise.hlsl", source)) return true;
+    *error = "the denoiser's shader source is missing";
+    return false;
+}
 
 uint32_t VulkanDenoiser::Impl::memoryType(uint32_t bits, VkMemoryPropertyFlags flags) const
 {
@@ -585,7 +592,7 @@ void VulkanDenoiser::Impl::ensureFilters(Key const& wanted)
                 // Valid until Denoiser::create returns, which uploads them.
                 const std::vector<uint64_t> weights = ReadPrefilterWeights(model, &guide.weightsByteSize);
                 if (weights.empty())
-                    throw std::runtime_error("vk_oidn: cannot read " + PrefilterWeightsFile(model).string());
+                    throw std::runtime_error("vk_oidn: cannot read " + Utf8(PrefilterWeightsFile(model)));
                 guide.weights = weights.data();
                 Check(vkoidn::Denoiser::create(*context, commands, guide, *filter),
                       ("creating the " + model + " prefilter").c_str());
@@ -663,6 +670,14 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
             VK_PIPELINE_STAGE_TRANSFER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT |
                 VK_ACCESS_SHADER_WRITE_BIT);
+    // Submits what is recorded: a submission per network stays clear of the
+    // display driver's time limit, and a cancel skips the networks after it.
+    auto nextSubmission = [&] {
+        submit(std::exchange(commands, VK_NULL_HANDLE));
+        if (cancelled()) throw DenoiseCancelled();
+        commands = begin();
+        ComputeBarrier(commands);
+    };
     // fill() leaves the colour and the guides in `images`, written by
     // transfers or compute shaders.
     try {
@@ -675,6 +690,7 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
             albedo.color = image(kAlbedo);
             albedo.output = image(kCleanAlbedo);
             Check(albedoFilter->cmdDenoise(commands, albedo), "the albedo prefilter");
+            nextSubmission();
             if (normalFilter) {
                 const uint32_t pixels = uint32_t(count);
                 pass(commands, {image(kNormal).address, 0, image(kNormal).address, 0, 0, pixels, kNormalToUnit});
@@ -686,23 +702,9 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
                 ComputeBarrier(commands);
                 pass(commands, {image(kCleanNormal).address, 0, image(kCleanNormal).address, 0, 0, pixels,
                                 kNormalFromUnit});
+                nextSubmission();
             }
-            ComputeBarrier(commands);
         }
-    } catch (...) {
-        vkEndCommandBuffer(commands);
-        vkFreeCommandBuffers(d.device, pool, 1, &commands);
-        throw;
-    }
-    if (prefilter && cancel && !resolveOnly) {
-        // A cancel that came while the guides were denoised skips the
-        // colour's network (the same commands, in two submissions).
-        submit(commands);
-        if (cancelled()) throw DenoiseCancelled();
-        commands = begin();
-        ComputeBarrier(commands);
-    }
-    try {
         vkoidn::DenoiseInputs inputs;
         inputs.color = image(kColor);
         inputs.output = image(kOutput);
@@ -710,8 +712,10 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
         if (wanted.normal) inputs.normal = image(prefilter ? kCleanNormal : kNormal);
         if (!resolveOnly) Check(color->cmdDenoise(commands, inputs), "the colour filter");
     } catch (...) {
-        vkEndCommandBuffer(commands);
-        vkFreeCommandBuffers(d.device, pool, 1, &commands);
+        if (commands) {
+            vkEndCommandBuffer(commands);
+            vkFreeCommandBuffers(d.device, pool, 1, &commands);
+        }
         throw;
     }
     Barrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,

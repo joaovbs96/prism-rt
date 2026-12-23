@@ -8,11 +8,11 @@
     "materialx": { "hard": "1.39.3", "tested": "1.39.5" },
     "mdl_sdk": { "hard": "2026.0.0", "tested": "2026.0.0" },
     "opensubdiv": { "hard": "3.5.1", "tested": "3.5.1" },
-    "onetbb": { "hard": "2021.3", "tested": "2021.9" },
+    "onetbb": { "hard": "2021.3", "relaxed": "2020.3", "tested": "2021.9" },
     "embree": { "hard": "4.0", "tested": "4.0" },
     "oidn": { "tested": "2.3.0" },
     "openimageio": { "hard": "2.5", "tested": "2.5" },
-    "openexr": { "hard": "3.2", "tested": "3.5.2" },
+    "openexr": { "hard": "3.2", "relaxed": "3.1", "tested": "3.5.2" },
     "opencolorio": { "hard": "2.2", "tested": "2.5" },
     "nanobind": { "hard": "2.4.0", "tested": "2.4.0" },
     "vulkan_sdk": { "tested": "1.3.261" }
@@ -124,16 +124,55 @@
     "_comment": "Python bindings (python/, docs/python.md): pip install --no-deps --target <prefix> nanobind==<version>, then nanobind_DIR=<prefix>/nanobind/cmake. The wheel carries robin_map.",
     "version": "3.1.0"
   },
+  "openvdb": {
+    "_comment": "OpenVDB core with the NanoVDB headers, from the stock source archive of tag on GitHub (checked against sha512), shared, against onetbb and the image prefix's zstd and zlib (tools/build_openvdb_windows.ps1). Since 13.2 OpenVDB needs no Boost and since 14.0 no external Blosc (a reduced copy is part of the library). Used only when PRISM_ENABLE_OPENVDB is ON.",
+    "version": "14.0.0", "tag": "v14.0.0",
+    "repository": "AcademySoftwareFoundation/openvdb",
+    "sha512": "d237d36f5dd361c2a8e8ce8c12bde9876e7519b1fada87a3c0424a52a1845a4ef0e0175f84e6c51eb8349ac2dc9b42cf870fa430e809572f8811134717ea6829"
+  },
   "scene_plugins": {
     "_comment": "OpenUSD file format plugins that open pbrt-v4 (.pbrt) and Mitsuba 3 (.xml) scenes, shipped in the wheel and the release packages. tools/build_scene_plugins.py (tools/build_scene_plugins.ps1 on Windows) builds them from the repository at the commit given here; the core commit is the one recorded by each plugin's own submodule. Nothing in PrismRT links them: USD finds them as plug-ins.",
     "usd_pbrt": { "repository": "joaovbs96/usd-pbrt", "version": "1.0.0", "commit": "8eef39f9d72cffb8a9173cb8e9486691005efd09" },
     "usd_mitsuba": { "repository": "joaovbs96/usd-mitsuba", "version": "1.0.0", "commit": "8cc4f63e7046be2a08bf1f4580ed71b14efc4705" },
     "core_commit": "5328a1c9ca6c9dc5485f3a28e562d596241ab959"
-  },  "vulkan_sdk": { "version": "1.4.321.0" },
+  },  "vulkan_sdk": {
+    "_comment": "sha256: the files CI downloads from https://sdk.lunarg.com/sdk/download/<version>/<platform>/, checked before use; LunarG publishes the values at https://sdk.lunarg.com/sdk/sha/<version>/<platform>/<file>.json. windows: vulkansdk-windows-X64-<version>.exe; windows_runtime: VulkanRT-X64-<version>-Components.zip; macos: vulkansdk-macos-<version>.zip (platform mac).",
+    "version": "1.4.321.0",
+    "sha256": {
+      "windows": "14ebc56ef981e03a292adadd2559fbbfcd0289ec157bfd0f0d5f9fdcb40042a9",
+      "windows_runtime": "f8ba79303face4b72a2f302f1a46e8c918995b54fbf24c0c9fc6c3d3ef525dca",
+      "macos": "d873c43acacec1e3330fb530dafd541aa5d8a5726575a98a3f70ca505fc203db"
+    }
+  },
   "dxc": {
     "_comment": "The DirectXShaderCompiler commit vulkan_sdk's DXC is built from (LunarG's vulkansdk script), for builds from source where the SDK's binaries do not run (tools/build_dxc_linux.sh, the manylinux image).",
     "repository": "microsoft/DirectXShaderCompiler",
     "commit": "8f5595872e158796195d1b5526761b5a4216bf40"
+  },
+  "usd_fileformats": {
+    "_comment": "OpenUSD file format plugins that open glTF (.gltf, .glb) and OBJ (.obj) files, from a fork of adobe/USD-Fileformat-plugins, shipped in the packages and the wheels. tools/build_usd_fileformats.py builds them from the repository at commit; version is its version.json's. cpm: what their CMake adds, each the GitHub archive of commit or the release file of tag, checked against sha512. Nothing in PrismRT links them.",
+    "repository": "joaovbs96/USD-Fileformat-plugins", "version": "2026.12",
+    "commit": "22ae77de7b572d9f66eae66b6b20f79628d328d1", "licences": ["LICENSE-2.0.txt"],
+    "cpm": {
+      "cpm_cmake": { "version": "0.40.2", "repository": "cpm-cmake/CPM.cmake", "tag": "v0.40.2", "file": "CPM.cmake",
+        "sha512": "5cb650049473690466c9678ac5f1c42185429c0c12f95e2bab0577c34640fa80c1331b0f46af18ecae258a9eb3c6ed980df4f1cca07650f5ca2a084a88415ffc" },
+      "packages": [
+        { "name": "fmt", "version": "10.1.1", "repository": "fmtlib/fmt", "commit": "f5e54359df4c26b6230fc61d38aa294581393084", "licences": ["LICENSE.rst"],
+          "sha512": "0810d7d96d96aea0d02648eb5d201f8bed22d0b0ddc0ed22e7d4f4dd11ea05bf90fc23e067c274f16e1ff566d0326942ccd55696cdab1a4a9ba01e6553280999" },
+        { "name": "FastFloat", "version": "1.1.2", "repository": "lemire/fast_float", "commit": "8159e8bcf63c1b92f5a51fb550f966e56624b209", "licences": ["LICENSE-APACHE", "LICENSE-MIT"],
+          "sha512": "a925a47bf124ee6ca4a5f7f36fe765e1a56f6195bb6368b582b52c7fb46ec92149b0b882e37c8d1b48ef6863df16b069579d06cb27612c0b44112308478a7a66" },
+        { "name": "nlohmann_json", "version": "3.11.3", "repository": "nlohmann/json", "tag": "v3.11.3", "file": "include.zip", "licences": ["LICENSE.MIT"],
+          "sha512": "8d923e2586acf736fc1886bf1839ca0126444ec60ce93a4bd18c21eef4475dff6f608203e42bf4968878dc50727a8c20c517dd8c1ac5c6b0bb6a95f2dce5546e" },
+        { "name": "TinyGLTF", "version": "2.8.21", "repository": "syoyo/tinygltf", "commit": "d9c2bbe90c6af6fca5e2d3f8f8e0091e0a913e48", "licences": ["LICENSE"],
+          "sha512": "2abc33e86ef28bb58f09690e955b0ccc208af513202ace80c995e063b4b61a346f697df1cd33ad99a781a57a8e50c208dbe500bec2ace0b8841c1f897304e5ce" }
+      ]
+    }
+  },
+  "viewer": {
+    "_comment": "PrismRT Viewer (preview) and its Hydra host, shipped in the release packages with PrismRT's version. tools/build_viewer.py builds both from checkouts at these commits, the viewer with this Rust version and the packages its Cargo.lock pins.",
+    "commit": "2cba55e7589799d52244c7af92d95c2b7fa31214",
+    "host_commit": "fdd4bf94af28c55fd7d50b0e91cfdd9ade05629a",
+    "rust": "1.99.1"
   },
   "spirv_cross": {
     "_comment": "Stock KhronosGroup SPIRV-Cross at the vulkan_sdk tag: the Metal device's SPIR-V to MSL translation, linked statically (core, glsl, msl). macOS builds the source archive of tag (tools/build_spirv_cross_macos.sh), whose SHA-512 is source_sha512; without that prefix CMake falls back to the Vulkan SDK's static libraries.",

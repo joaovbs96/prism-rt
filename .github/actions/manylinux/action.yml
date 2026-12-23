@@ -18,6 +18,9 @@ inputs:
   push-cache:
     description: "'true' writes the layers to the cache repository, otherwise it is only read"
     default: "false"
+  retry-once:
+    description: "'true' runs a failed build once more, from its finished layers: for the dependency stages, never the PrismRT build or the tests"
+    default: "false"
   token:
     description: A token that can read (and, to push, write) the cache repository's packages
     required: true
@@ -79,14 +82,18 @@ runs:
         OUT: ${{ inputs.out }}
         REPO: ${{ inputs.cache-repo }}
         PUSH: ${{ inputs.push-cache }}
+        RETRY_ONCE: ${{ inputs.retry-once }}
       run: |
         podman --version
         cache=(--cache-from "$REPO")
         [ "$PUSH" != true ] || cache+=(--cache-to "$REPO")
+        retry=()
+        [ "$RETRY_ONCE" != true ] ||
+          retry=(python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "manylinux dependencies ($ARGS)" --)
         # JOBS is a build argument of every stage: the same value on every
         # runner keeps the cached layers valid.
         # shellcheck disable=SC2086
-        tools/build_wheels_manylinux.sh --engine podman --jobs 4 "${cache[@]}" $ARGS \
+        "${retry[@]}" tools/build_wheels_manylinux.sh --engine podman --jobs 4 "${cache[@]}" $ARGS \
           --pbrt-source scene-plugins/usd-pbrt --mitsuba-source scene-plugins/usd-mitsuba \
           --core-source scene-plugins/usd-pbrt/external/core "$OUT"
         df -h /

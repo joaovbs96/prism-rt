@@ -64,7 +64,8 @@
   "--list-devices": "command",
   "--cache-info": "command",
   "--cache-trim": "command",
-  "--clear-cache": "command"
+  "--clear-cache": "command",
+  "--self-test": "command"
  },
  "settings": [
   {"setting": "Samples per pixel", "cli": "--spp", "key": "prism:sampling:samples", "sdk": "RenderSettings::samples"},

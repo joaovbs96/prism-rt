@@ -88,13 +88,13 @@ prism::Matrix4d Translation(double x, double y, double z)
 std::vector<Mesh const*> PrototypeMeshes(SceneManager const& scene)
 {
     std::vector<int> placements;
-    for (auto const& [id, geometry] : scene.geometry)
+    for (auto const& [id, geometry] : scene.placements())
         if (!scene.disabled_placements.contains(id)) placements.push_back(id);
     std::sort(placements.begin(), placements.end());
     std::vector<Mesh const*> meshes;
     std::unordered_set<Geometry const*> seen;
     for (int id : placements) {
-        Geometry const* geometry = scene.geometry.at(id);
+        Geometry const* geometry = scene.placedGeometry(id);
         if (geometry && seen.insert(geometry).second) meshes.push_back(dynamic_cast<Mesh const*>(geometry));
     }
     return meshes;

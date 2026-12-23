@@ -120,6 +120,20 @@ SceneRenderSettings const& SceneAccess::renderSettings(Scene const& scene) { ret
 uint64_t SceneAccess::renderSettingsGeneration(Scene const& scene) { return scene.m_impl->renderSettingsGeneration; }
 std::mutex& SceneAccess::renderMutex(Scene const& scene) { return scene.m_impl->renderMutex; }
 
+std::vector<InstanceId> SceneAccess::instances(Scene const& scene)
+{
+    std::vector<InstanceId> ids;
+    scene.m_impl->instances.forEach([&](uint64_t id, InstanceTable::Instance const&) { ids.push_back(InstanceId{id}); });
+    return ids;
+}
+
+std::vector<LightId> SceneAccess::lights(Scene const& scene)
+{
+    std::vector<LightId> ids;
+    scene.m_impl->lights.forEach([&](uint64_t id, LightDesc&) { ids.push_back(LightId{id}); });
+    return ids;
+}
+
 SceneManager& SceneAccess::committed(Scene& scene)
 {
     if (!scene.m_impl->committed) Throw(ErrorCode::InvalidArgument, "the scene has not been committed");
@@ -134,16 +148,31 @@ CommittedRevision SceneAccess::committedRevision(Scene const& scene)
     if (!revision) Throw(ErrorCode::InvalidArgument, "the scene has not been committed");
     CommittedRevision result;
     result.manager = std::shared_ptr<SceneManager>(revision, revision->manager.get());
-    result.placements = std::shared_ptr<const std::unordered_map<unsigned, PlacementInfo>>(revision, &revision->placements);
+    result.scene = revision;
     result.revision = scene.m_impl->revision.load();
     return result;
 }
 
-PlacementInfo const* CommittedRevision::placement(unsigned geometryId) const
+std::optional<PlacementInfo> CommittedRevision::placement(unsigned geometryId) const
 {
-    if (!placements) return nullptr;
-    auto found = placements->find(geometryId);
-    return found == placements->end() ? nullptr : &found->second;
+    return scene ? scene->placement(int(geometryId)) : std::nullopt;
+}
+
+int CommittedRevision::placementOf(InstanceId instance) const
+{
+    for (int id = 0; scene && id < scene->placed.size(); ++id) {
+        const uint32_t slot = scene->placed[id].instance;
+        if (scene->instances.handle(slot) == instance.v) return scene->instances.visible(slot) ? id : -1;
+    }
+    return -1;
+}
+
+Geometry const* CommittedRevision::prototypeGeometry(unsigned geometryId) const
+{
+    if (!scene || int(geometryId) >= scene->placed.size()) return nullptr;
+    const PlacedTable::Placed placed = scene->placed[int(geometryId)];
+    if (placed.shape) return placed.shape->mesh.get();
+    return placed.spheres ? placed.spheres->geometry.get() : nullptr;
 }
 
 RenderLock::RenderLock(Scene const& scene)
@@ -204,12 +233,10 @@ Material* SceneAccess::committedMaterial(Scene const& scene, MaterialId material
     Throw(ErrorCode::InvalidArgument, "the material is not committed (commit the scene after adding or editing it)");
 }
 
-PlacementInfo const* SceneAccess::placement(Scene const& scene, unsigned geometryId)
+std::optional<PlacementInfo> SceneAccess::placement(Scene const& scene, unsigned geometryId)
 {
     auto const& revision = scene.m_impl->committed;
-    if (!revision) return nullptr;
-    auto found = revision->placements.find(geometryId);
-    return found == revision->placements.end() ? nullptr : &found->second;
+    return revision ? revision->placement(int(geometryId)) : std::nullopt;
 }
 
 } // namespace detail

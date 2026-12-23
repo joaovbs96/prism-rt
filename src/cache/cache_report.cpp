@@ -6,6 +6,7 @@
 #include "store.h"
 #include "usage_index.h"
 
+#include "core/utf8_path.h"
 #include "prism/options.h"
 #include "renderer/runtime.h"
 
@@ -55,7 +56,7 @@ void ScanStore(std::filesystem::path const& store, CacheInfo* info)
         const uint64_t bytes = it->file_size(entryError);
         ++pool.files;
         pool.bytes += bytes;
-        const std::string generic = relative.generic_string();
+        const std::string generic = Utf8Generic(relative);
         if (locked.contains(generic)) pool.lockedBytes += bytes;
         int64_t use = UnixSeconds(it->last_write_time(entryError));
         if (const auto stamp = index.lastUse.find(generic); stamp != index.lastUse.end() && !entry.fingerprint)

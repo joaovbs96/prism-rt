@@ -10,10 +10,12 @@
 #include "cache/cache.h"
 #include "cache/disk_guard.h"
 #include "core/module_state.h"
+#include "core/utf8_path.h"
 
 #include <atomic>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #ifdef _WIN32
@@ -24,6 +26,12 @@
 
 namespace prism::materialx {
 
+namespace resource_detail {
+// Holds the PublicationLock of `path` (material_resource.h, whose system headers
+// stay out of this one) until the result is destroyed; null when it is refused.
+PRISM_INTERNAL_API std::shared_ptr<void> LockPublication(const std::filesystem::path& path);
+} // namespace resource_detail
+
 // cacheDir / "<prefix><sha1 of xml>.mtlx", written once (temporary file and
 // rename). Throws when it cannot be written.
 inline std::filesystem::path PublishMaterialXDocument(const std::string& xml, const std::filesystem::path& cacheDir,
@@ -32,6 +40,11 @@ inline std::filesystem::path PublishMaterialXDocument(const std::string& xml, co
     const std::filesystem::path path = cacheDir / (prefix + OIIO::SHA1::digest(xml.data(), xml.size()) + ".mtlx");
     std::filesystem::create_directories(cacheDir);
     prism::cache::MarkUsed(path);
+#ifdef _WIN32
+    // One publisher at a time: Windows refuses plain opens of a name while a
+    // rename creates or replaces it, and MaterialX opens the document by name.
+    const auto publication = resource_detail::LockPublication(path);
+#endif
     if (std::filesystem::exists(path)) return path;
 #ifdef _WIN32
     const auto process = _getpid();
@@ -41,8 +54,8 @@ inline std::filesystem::path PublishMaterialXDocument(const std::string& xml, co
     auto ticket = prism::cache::BeginListedWrite(path, xml.size(), prism::cache::WriteClass::Required);
     if (!ticket.write())
         throw std::runtime_error("Cannot write recovered MaterialX document: the disk is below the cache's free-space floor");
-    const auto staging = std::filesystem::path(path.string() + ".tmp-" + std::to_string(process) + "-" +
-                                               std::to_string(prism::NextTemporaryFileSerial()));
+    const auto staging = Utf8Path(Utf8(path) + ".tmp-" + std::to_string(process) + "-" +
+                                  std::to_string(prism::NextTemporaryFileSerial()));
     struct Cleanup {
         std::filesystem::path path;
         ~Cleanup() { std::error_code ec; std::filesystem::remove(path, ec); }

@@ -27,6 +27,16 @@ if(PRISM_VK_OIDN_PREFILTER_WEIGHTS)
     endif()
     install(FILES ${PRISM_VK_OIDN_PREFILTER_WEIGHTS} DESTINATION "${_prism_vk_oidn_install_dir}")
 endif()
+# The compiled Vulkan shaders (PRISM_SHADER_PACK) beside the installed prism
+# module, where the Vulkan device reads them.
+if(TARGET prism_shader_pack_run)
+    if(WIN32)
+        set(_prism_shader_pack_install_dir "${CMAKE_INSTALL_BINDIR}")
+    else()
+        set(_prism_shader_pack_install_dir "${CMAKE_INSTALL_LIBDIR}")
+    endif()
+    install(FILES "$<TARGET_FILE_DIR:prism>/prism_shaders.pack" DESTINATION "${_prism_shader_pack_install_dir}")
+endif()
 # The SDK headers (std-only except prism/usd.h); prism_sdk_consumer_test builds
 # against this component alone.
 install(DIRECTORY include/prism DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" COMPONENT prism_headers)
@@ -83,6 +93,9 @@ if(PRISM_BUILD_HYDRA)
             PATTERN "__pycache__" EXCLUDE
             PATTERN "*.pyc" EXCLUDE)
     endif()
+    # Houdini's render setting dialogs; HOUDINI_PATH names this folder.
+    install(DIRECTORY tools/houdini_plugins/
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/usd/plugins/prism/houdini_plugins")
 endif()
 
 # $ORIGIN-relative RUNPATHs of the installed binaries (Linux).

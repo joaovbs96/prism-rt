@@ -8,6 +8,8 @@ external/prism-rt-deps/pins.json (the library pins, from the deps repository the
   equal it.
 - tools/deps.lock.json names the stack of pins.json and the commit the submodule is at.
 - materialx.library_digest was taken for the MaterialX version of pins.json.
+- The viewer and the glTF and OBJ plugins name whole commits, and each library that the plugins add
+  (usd_fileformats.cpm) its SHA-512.
 - The Linux package's wheels (python.linux_package) name a SHA-256 each, at the versions python.packages names.
 - The current docs mention no other version of a dependency than the pins. A mention is
   "<Name> <version>", also across a table cell ("| OpenUSD | 26.08 |"). Versions match when one is a
@@ -60,6 +62,7 @@ def expected_versions(deps):
         "OpenImageIO": image_version(deps, "openimageio"),
         "OpenColorIO": image_version(deps, "opencolorio"),
         "zstd": image_version(deps, "zstd"),
+        "OpenVDB": deps["openvdb"]["version"],
         "KTX-Software": image_version(deps, "ktx"),
         "libktx": image_version(deps, "ktx"),
     }
@@ -153,6 +156,17 @@ def check_library_digest(deps, pins, errors):
                       f"pins.json has MaterialX {expected}: take the digest again (prism_repair_probe_library_pin)")
 
 
+def check_viewer_and_plugins(deps, errors):
+    viewer, plugins = deps["viewer"], deps["usd_fileformats"]
+    for name, commit in (("viewer.commit", viewer["commit"]), ("viewer.host_commit", viewer["host_commit"]),
+                         ("usd_fileformats.commit", plugins["commit"])):
+        if not re.fullmatch(r"[0-9a-f]{40}", commit):
+            errors.append(f"tools/deps.json: {name} is not 40 hex digits")
+    for package in ({"name": "cpm_cmake", **plugins["cpm"]["cpm_cmake"]}, *plugins["cpm"]["packages"]):
+        if not re.fullmatch(r"[0-9a-f]{128}", package["sha512"]):
+            errors.append(f"tools/deps.json: usd_fileformats.cpm {package['name']}: sha512 is not 128 hex digits")
+
+
 def check_linux_package(deps, errors):
     """The Linux package's private Python (python.linux_package): a CPython
     release of python.version with a SHA-256, and wheels of the versions
@@ -217,11 +231,13 @@ def check_minimums(deps, errors):
             errors.append(f"tools/deps.json: minimums.{key} has no tested version")
             continue
         for field in entry:
-            if field not in ("hard", "tested"):
-                errors.append(f"tools/deps.json: minimums.{key}.{field} is not hard or tested")
+            if field not in ("hard", "relaxed", "tested"):
+                errors.append(f"tools/deps.json: minimums.{key}.{field} is not hard, relaxed or tested")
         tested = entry["tested"]
         if "hard" in entry and version_tuple(entry["hard"]) > version_tuple(tested):
             errors.append(f"tools/deps.json: minimums.{key}.hard {entry['hard']} is above tested {tested}")
+        if "relaxed" in entry and ("hard" not in entry or version_tuple(entry["relaxed"]) >= version_tuple(entry["hard"])):
+            errors.append(f"tools/deps.json: minimums.{key}.relaxed {entry['relaxed']} is not below hard")
         if pinned[name] is not None and version_tuple(tested) > version_tuple(pinned[name]):
             errors.append(f"tools/deps.json: minimums.{key}.tested {tested} is above the pinned {pinned[name]}")
     for key in minimums:
@@ -250,6 +266,7 @@ def main():
     check_mirror(raw, pins, errors)
     check_lock(pins, errors)
     check_library_digest(raw, pins, errors)
+    check_viewer_and_plugins(raw, errors)
     deps = deps_reader.load()
     check_docs(expected_versions(deps), errors)
     check_minimums(deps, errors)

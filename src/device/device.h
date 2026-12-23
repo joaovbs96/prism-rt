@@ -91,6 +91,8 @@ struct ImageProgress {
     // Fraction of pixels adaptive sampling still traces (1 without it).
     std::atomic<double> activeFraction{1.0};
     std::atomic<int> target{1};
+    // The scene and its shaders are prepared: samples follow.
+    std::atomic<bool> started{false};
 
     // Overall progress in [0, 1]: pixels adaptive sampling stopped count as
     // done, the others by their samples out of the target (the same measure
@@ -214,18 +216,6 @@ struct PassRequest {
 };
 
 // A reduced-resolution single-sample preview of a width x height raster.
-// The approximate preview's filter guides of one pixel (ApproximateGuide in
-// shaders/integrator/sample_types.h): the light that reached the guide vertex
-// directly, scaled as the colour, and the guide vertex (the first one whose
-// material is not purely sharp): its shading normal (zero: none), the path's
-// length to it and its placement (~0u: none).
-struct ApproximatePixel {
-    Color3 direct;
-    Float3 normal;
-    float distance = 0.0f;
-    uint32_t instance = ~0u;
-};
-
 struct PreviewRequest {
     prism::CameraRayParameters camera;
     unsigned width = 0, height = 0;
@@ -238,12 +228,9 @@ struct PreviewRequest {
     // strategies of that vertex are kept with their MIS weights; manifold
     // NEE and the caustic pass are off.
     bool directOnly = false;
-    // The approximate preview (PathTracer::approx): a short path trace that
-    // the session filters (FilterApproximatePreview).
+    // The approximate preview: a short path trace that the session filters
+    // (FilterApproximatePreview).
     bool approximate = false;
-    // With approximate: its filter's guides per preview pixel (after
-    // writePixel).
-    std::function<void(unsigned px, unsigned py, ApproximatePixel const& guide)> writeApproximate;
     bool tracePrimary = false;
     // False: no path is traced (a view of geometric outputs only); writePixel
     // gets black with no coverage and, with tracePrimary, the primary hit.
@@ -260,48 +247,16 @@ struct PreviewRequest {
     double* traceMilliseconds = nullptr;
 };
 
-// The pixel-centre primary hit of one pixel, reduced to what an edge-aware
-// upsample needs (PrimaryGuidesRequest): the hit's world position, its
-// shading normal packed in octahedral form (signed 16-bit), and its
-// placement (the instance, else the geometry; ~0u: no hit).
-struct PrimaryGuide {
-    float position[3] = {0.0f, 0.0f, 0.0f};
-    int16_t normal[2] = {0, 0};
-    uint32_t id = ~0u;
-};
-
-// The pixel-centre primary hits (PixelCenterHit) of every pixel of a
-// width x height raster: the full-resolution guides of a preview traced at a
-// lower resolution. No shading: one camera ray per pixel.
-struct PrimaryGuidesRequest {
-    prism::CameraRayParameters camera;
-    unsigned width = 0, height = 0;
-    // width*height guides, top row first.
-    PrimaryGuide* guides = nullptr;
-};
-
-// RenderPrimaryGuides on the host's scene, with the device's back-face culling.
-void TracePrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request, bool culling);
-
 // The approximate preview's filter (session FilterApproximatePreview) on a
 // device: the same values bit for bit. `colour` (RGBA float, rows top-down)
 // is filtered in place, its coverage kept; `guides` holds the session's
-// ApproximateGuidePixel per pixel (16 four-byte words: the direct light, the
-// guide distance, normal, placement, the primary hit's position, normal,
-// distance and placement), already sanitised. The pass counts are the ones
-// the session chose (its footprint cap applied).
+// ApproximateGuidePixel per pixel (4 four-byte words: the normal and the
+// distance), already sanitised.
 struct PreviewFilterRequest {
     float* colour = nullptr;
     void const* guides = nullptr;
     unsigned width = 0, height = 0;
-    bool split = false;          // direct and indirect apart
-    bool firefly = true;         // the firefly clamp first
-    bool vertexGuides = false;
-    bool plane = false;
-    bool placement = false;
-    bool indirectStops = false;  // luminance stops on the indirect light (the direct light always has them)
-    int directPasses = 0;        // the whole radiance's, without split
-    int indirectPasses = 0;
+    int passes = 0;              // a-trous passes
 };
 
 // Texture streaming state of a device that streams textures (Vulkan; see
@@ -359,10 +314,12 @@ public:
     // the residency its feedback asked for is in place.
     virtual bool AccumulationOutdated(SceneManager& scene) { (void)scene; return false; }
     // After a RenderPass: true (once) when the device stopped using its GPU
-    // during that pass (a lost device) and renders on the CPU device from
-    // now on. The pass's output is incomplete and the samples before it come
-    // from the GPU, so the frontend discards them and starts the
-    // accumulation again at sample 0.
+    // during that pass (a lost device, a timeout, a scene or shutter instant it
+    // could not prepare) and renders on the CPU device from now on, or throws
+    // in the next pass when it was asked for. The pass's output is incomplete
+    // and the samples before it come from the GPU, so the frontend discards
+    // them and starts the accumulation again at sample 0. A pass that fails on
+    // a GPU still in use throws instead.
     virtual bool TakeAccumulationRestart() { return false; }
     // Renders a few passes of `request` (camera, size, seed and shading; no
     // outputs) that only collect texture feedback, loads what they ask for,
@@ -396,13 +353,19 @@ public:
     virtual void PrepareAhead(SceneManager& scene) { (void)scene; }
     // Frames will ask for the light AOVs (or denoise, which reads their
     // guides): a device may build what they need alongside the scene's
-    // kernel when it prepares a scene. Any thread; optional.
-    virtual void ExpectLightAovs() {}
+    // kernel, and Prepare includes it (or leaves it pending, below).
+    // False when a scene prepared before lacks it: prepare it again. Any
+    // thread; optional.
+    virtual bool ExpectLightAovs() { return true; }
     // Whether what frames with the light AOVs need is still being built in
     // the background (ExpectLightAovs): such a frame would wait for it
     // inside its render call. A caller that must stay responsive (a viewport)
     // waits here first, where it can stop. Any thread; optional.
     virtual bool LightAovsPending() const { return false; }
+    // Whether other shaders may stand in for a kernel that compiles in the background, until
+    // it is ready. The last bits then depend on timing: off by default.
+    // False when the scene must be prepared again. Any thread.
+    virtual bool AllowInterimLayout(bool allow) { (void)allow; return true; }
     // Before the device is destroyed (a front end's teardown): ends running
     // preparation work early (shader compiles, uploads; a single driver call
     // already running finishes) and makes later preparation fail at once, so
@@ -424,10 +387,6 @@ public:
     virtual void RenderPass(SceneManager& scene, PassRequest const& request) = 0;
     // Returns false if stopped before every pixel was written.
     virtual bool RenderPreview(SceneManager& scene, PreviewRequest const& request) = 0;
-    // Fills request.guides. Every device takes primary hits from the host's
-    // scene (PixelCenterHit), so the default traces them there; the CPU
-    // device prepares its scene state first.
-    virtual void RenderPrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request);
     // Closest hit of a single ray (picking).
     virtual RTCRayHit Intersect(SceneManager& scene, prism::PathRay const& ray) = 0;
 

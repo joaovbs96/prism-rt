@@ -10,11 +10,18 @@ namespace prism::motion { struct Layer; }
 
 namespace prism::device {
 
-class CpuPlacements;
 struct MneeGlassBounds;
 
 struct LightTable;
 class OpaqueOccluders;
+
+// While one lives, blurring CPU renders take one instant per pass, as the GPU
+// devices do (PRISM_MOTION_TIME=pass).
+struct MotionTimePerPass {
+    MotionTimePerPass();
+    ~MotionTimePerPass();
+    MotionTimePerPass(MotionTimePerPass const&) = delete;
+};
 
 // Per-scene state of the CPU device, rebuilt when the scene changes.
 struct CpuSceneState {
@@ -30,9 +37,6 @@ struct CpuSceneState {
     // The caustic pass runs (CausticPassSceneEnabled; `lights` holds its
     // alias table).
     bool caustic = false;
-    // Per-placement facts the integrator reads per hit (cpu_placements.h);
-    // they point into the scene and `lights`.
-    std::shared_ptr<const CpuPlacements> placements;
     // A blurring render's motion layer (its light table leaves the moving
     // emitters out); null: the static scene.
     std::shared_ptr<const prism::motion::Layer> motion;
@@ -49,7 +53,6 @@ public:
     std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) override;
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
     bool RenderPreview(SceneManager& scene, PreviewRequest const& request) override;
-    void RenderPrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request) override;
     RTCRayHit Intersect(SceneManager& scene, prism::PathRay const& ray) override;
     void SceneChanged(SceneManager& scene) override;
     void Prepare(SceneManager& scene) override { (void)PreparedScene(scene); }

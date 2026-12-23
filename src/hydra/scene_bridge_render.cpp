@@ -65,13 +65,10 @@ public:
         if(raw.hit.geomID==RTC_INVALID_GEOMETRY_ID) return false;
         const unsigned int placementId=raw.hit.instID[0]!=RTC_INVALID_GEOMETRY_ID
             ? raw.hit.instID[0] : raw.hit.geomID;
-        auto geometry=snapshot->scene->geometry.find(placementId);
-        if(geometry==snapshot->scene->geometry.end()) return false;
-        Geometry* geom=geometry->second;
+        Geometry* geom=snapshot->scene->placedGeometry(int(placementId));
+        if(!geom) return false;
         RTCGeometry interpolation=geom->geom;
-        if(auto leaf=snapshot->scene->intersection_geometry.find(placementId);
-           leaf!=snapshot->scene->intersection_geometry.end()) interpolation=leaf->second;
-        const auto placement=snapshot->scene->placement_transforms.find(placementId);
+        auto const* placement=snapshot->scene->placementTransform(int(placementId));
         Float3 localAnalyticNormal;
         Float3 const* analyticNormal=nullptr;
         const auto transform=[](Float3 const& v,std::array<float,9> const& m) {
@@ -79,19 +76,19 @@ public:
                           v.x()*m[1]+v.y()*m[4]+v.z()*m[7],
                           v.x()*m[2]+v.y()*m[5]+v.z()*m[8]);
         };
-        if(placement!=snapshot->scene->placement_transforms.end()) {
+        if(placement) {
             Float3 normal(raw.hit.Ng_x,raw.hit.Ng_y,raw.hit.Ng_z);
             if(geom->type==RTC_GEOMETRY_TYPE_SPHERE_POINT) {
                 localAnalyticNormal=normal; analyticNormal=&localAnalyticNormal;
             }
-            normal=transform(normal,placement->second.normal);
+            normal=transform(normal,placement->normal);
             raw.hit.Ng_x=normal.x(); raw.hit.Ng_y=normal.y(); raw.hit.Ng_z=normal.z();
         }
         RayHit hit(raw,&interpolation,geom->type,analyticNormal);
         hit.geomid=static_cast<int>(placementId);
-        if(placement!=snapshot->scene->placement_transforms.end()) {
+        if(placement) {
             if(geom->type==RTC_GEOMETRY_TYPE_TRIANGLE)
-                hit.n=transform(hit.n,placement->second.normal).normalize();
+                hit.n=transform(hit.n,placement->normal).normalize();
         }
         result->primId=_PrimIdForHit(snapshot.get(),hit);
         result->instanceId=-1; result->elementId=-1;
@@ -183,18 +180,18 @@ void SceneBridge::Render()
         bindings = _impl->bindings; settings = _impl->settings;
         output = _impl->output;
         timeCodesPerSecond = _impl->timeCodesPerSecond;
-        // Published edits replace the snapshot or advance its generation;
-        // camera changes do neither.
-        if (snapshot && snapshot->scene)
-            SessionAccess::noteScene(_impl->session, *snapshot->scene, _impl->activeGeneration);
         width = _impl->width; height = _impl->height;
         generation = _impl->activeGeneration;
         cameraRevision = _impl->cameraRevision;
-        _impl->lastRunWithoutImage = false;
         // A spare bank job never changes what is displayed.
         preparing = _impl->sceneDirty || _impl->captureActive ||
             (_impl->buildFuture.valid() && !_impl->buildIsSpare);
     }
+    // Published edits replace the snapshot or advance its generation; camera
+    // changes do neither. Outside the bridge mutex, as the device may wait
+    // for a superseded preparation.
+    if (snapshot && snapshot->scene)
+        SessionAccess::noteScene(_impl->session, *snapshot->scene, generation);
     // A host can bind one destination more than once. Each physical output
     // must be accumulated and published once: a second Publish would swap in
     // recycled old pixels. Distinct destinations still share AOV staging.
@@ -291,6 +288,9 @@ void SceneBridge::Render()
             if (resumed) {
                 std::lock_guard lock(impl.mutex);
                 frame = impl.lastPublishedFrame;
+                // A run stopped before it published left an older frame.
+                if (frame && (frame->generation != generation || frame->cameraRevision != cameraRevision))
+                    frame.reset();
             }
             if (!frame) {
                 auto initialFrame = std::make_shared<PublishedFrame>();
@@ -312,6 +312,7 @@ void SceneBridge::Render()
             {
                 std::lock_guard lock(impl.mutex);
                 impl.lastPublishedFrame = Published(frame);
+                impl.lastRunWithoutImage = false;
                 // A run that publishes succeeds: an earlier run's failure
                 // no longer describes what is shown.
                 impl.ClearRenderFailureLocked();
@@ -609,10 +610,8 @@ void SceneBridge::Render()
     }
     if (!failure.empty()) {
         TF_WARN("PrismRT: the render failed: %s", failure.c_str());
-        _PublishNoImage(bindings);
-        // The cleared buffers hold no accumulation (nor the geometric AOVs
-        // that only the first sample writes): the next run starts over.
-        SessionAccess::restartAccumulation(_impl->session);
+        // The statistics report the failure before the buffers are cleared: a
+        // host that maps them empty reads why.
         {
             std::lock_guard lock(_impl->mutex);
             _impl->renderFailure = failure;
@@ -623,6 +622,10 @@ void SceneBridge::Render()
             _impl->renderSeconds = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - _impl->startTime).count();
         }
+        _PublishNoImage(bindings);
+        // The cleared buffers hold no accumulation (nor the geometric AOVs
+        // that only the first sample writes): the next run starts over.
+        SessionAccess::restartAccumulation(_impl->session);
         for (HdRenderPassAovBinding const &binding : bindings)
             if (auto *buffer = dynamic_cast<PrismRenderBuffer *>(binding.renderBuffer))
                 buffer->SetConverged(!preparing);
@@ -649,9 +652,7 @@ bool SceneBridge::IsConverged() const
     if (_impl->failedGeneration == _impl->requestedGeneration && !_impl->generationFailure.empty()) return true;
     const uint64_t displayedCameraRevision = _impl->lastPublishedFrame
         ? _impl->lastPublishedFrame->cameraRevision : 0;
-    const bool displayedScenePredatesEdits = bool(_impl->snapshot) &&
-        _impl->activeGeneration < _impl->requestedGeneration;
-    return !displayedScenePredatesEdits && displayedCameraRevision != 0 &&
+    return !_impl->DisplayedScenePredatesEditsLocked() && displayedCameraRevision != 0 &&
         displayedCameraRevision == _impl->cameraRevision;
 }
 
@@ -753,15 +754,17 @@ VtDictionary SceneBridge::GetStats() const
     // Progress first and lock-free: it must stay current while the bridge
     // mutex below is busy.
     VtDictionary result = GetProgressStats();
+    std::lock_guard lock(_impl->mutex);
+    // The flag first, under the mutex that a restart holds: once it is true,
+    // every value read after it is the finished render's.
+    const bool converged = _converged.load();
     const prism::detail::HostedCounters counters = SessionAccess::counters(_impl->session);
     const int64_t completed = static_cast<int64_t>(counters.samples);
-    const bool converged = _converged.load();
     result["completedSamples"] = VtValue(completed);
     result["converged"] = VtValue(converged);
     // The progressive loop's statistics (under its own mutex, which may be
     // taken inside the bridge mutex but never around it).
     const prism::session::ProgressiveStats engineStats = SessionAccess::stats(_impl->session);
-    std::lock_guard lock(_impl->mutex);
     // Standard Hydra progress keys that hosts such as usdview read:
     // numCompletedSamples (int) and percentDone (double, 0-100). A converged
     // pass reports 100 even below the target (adaptive early-out, time
@@ -855,6 +858,7 @@ VtDictionary SceneBridge::GetStats() const
     result["firstPassPrimaryScratchBytes"] = VtValue(static_cast<int64_t>(engineStats.firstPassPrimaryScratchBytes));
     result["colorTracedPixels"] = VtValue(static_cast<int64_t>(counters.colorTracedPixels));
     result["geometricOnlyPixels"] = VtValue(static_cast<int64_t>(counters.geometricOnlyPixels));
+    result["passScratchBytes"] = VtValue(static_cast<int64_t>(engineStats.passScratchBytes));
     result["colorPassScratchBytes"] = VtValue(static_cast<int64_t>(engineStats.colorPassScratchBytes));
     result["colorRngStorageBytes"] = VtValue(static_cast<int64_t>(engineStats.colorRngStorageBytes));
     result["lastPassTraceMilliseconds"] = VtValue(engineStats.lastPassTraceMilliseconds);
@@ -1014,8 +1018,7 @@ VtDictionary SceneBridge::GetStats() const
         _impl->requestedGeneration));
     result["displayedGeneration"] = VtValue(static_cast<int64_t>(
         _impl->activeGeneration));
-    const bool displayedScenePredatesEdits = bool(_impl->snapshot) &&
-        _impl->activeGeneration < _impl->requestedGeneration;
+    const bool displayedScenePredatesEdits = _impl->DisplayedScenePredatesEditsLocked();
     const uint64_t displayedCameraRevision = _impl->lastPublishedFrame
         ? _impl->lastPublishedFrame->cameraRevision : 0;
     result["displayedScenePredatesEdits"] = VtValue(displayedScenePredatesEdits);
@@ -1023,9 +1026,10 @@ VtDictionary SceneBridge::GetStats() const
         _impl->cameraRevision));
     result["displayedCameraRevision"] = VtValue(static_cast<int64_t>(
         displayedCameraRevision));
-    // The last published frame is of the current scene and camera: the
-    // three checks above in one statistic.
+    // The image on show is of the current scene and camera: the checks
+    // above, and no failed run has emptied the buffers since.
     result["displayedFrameCurrent"] = VtValue(
+        !_impl->lastRunWithoutImage &&
         !displayedScenePredatesEdits && displayedCameraRevision != 0 &&
         displayedCameraRevision == _impl->cameraRevision);
     result["buildingGeneration"] = VtValue(static_cast<int64_t>(
@@ -1101,6 +1105,8 @@ VtDictionary SceneBridge::GetStats() const
         _impl->snapshot ? _impl->snapshot->sphereBatchRebuilds : 0));
     result["sphereBatchEntriesUpdated"] = VtValue(static_cast<int64_t>(
         _impl->snapshot ? _impl->snapshot->sphereBatchEntriesUpdated : 0));
+    result["sphereBatchMaterialBytes"] = VtValue(static_cast<int64_t>(
+        _impl->snapshot ? _impl->snapshot->sphereBatchMaterialBytes : 0));
     result["sphereBatchConservativeFallbacks"] = VtValue(
         static_cast<int64_t>(_impl->sphereBatchFallbacks));
     result["materialPrototypesVisited"] = VtValue(static_cast<int64_t>(

@@ -9,6 +9,7 @@
 #include "material/materialx/media_units.h"
 #include "renderer/render_defaults.h"
 #include "renderer/render_setting_table.h"
+#include "usd/open_stage.h"
 
 #include <prism/types.h>
 
@@ -319,7 +320,7 @@ ResolvedRenderSettings ResolveRenderSettings(UsdStageRefPtr const& stage, Resolv
 
 ResolvedRenderSettings ResolveRenderSettings(std::string const& path, ResolveRenderSettingsOptions const& options)
 {
-    const UsdStageRefPtr stage = UsdStage::Open(path);
+    const UsdStageRefPtr stage = OpenStage(path);
     if (!stage) throw prism::Error(ErrorCode::NotFound, "cannot open USD stage: " + path);
     return ResolveRenderSettings(stage, options);
 }

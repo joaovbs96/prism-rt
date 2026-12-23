@@ -17,6 +17,7 @@
 #include "device/gpu/shader_failure.h"
 #include "core/progress.h"
 #include "core/load_profile.h"
+#include "core/utf8_path.h"
 #include "material/program/program_producers.h"
 #include "material/program/planner.h"
 
@@ -31,6 +32,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
@@ -40,6 +42,7 @@
 #include <thread>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace prism::device {
@@ -70,6 +73,22 @@ static std::filesystem::path TooLargeMarker(std::string const& source)
         (gpu::SourceDigest(source + gpu::HlslCompilerSignature(gpu::HlslTarget::Spirv)) + ".too-large");
 }
 
+// The cached SPIR-V of a compute kernel's source.
+static std::filesystem::path KernelSpirvFile(std::string const& source)
+{
+    return gpu::ShaderCacheDirectory("vulkan") / (gpu::SourceDigest(source) + ".spv");
+}
+
+// PRISM_VULKAN_BACKGROUND_KERNEL=0 (diagnostics): every scene waits for its kernel.
+static bool BackgroundKernelSetting()
+{
+    static const bool enabled = [] {
+        const char* value = std::getenv("PRISM_VULKAN_BACKGROUND_KERNEL");
+        return !(value && std::string_view(value) == "0");
+    }();
+    return enabled;
+}
+
 bool CompileVulkanKernel(std::string const& mdlCode, std::vector<uint32_t>* spirv, std::string* error,
                          uint32_t programCount, bool lightAovs, std::atomic<bool> const* cancel,
                          uint32_t kernelFeatures, prism::material::ProgramForm form)
@@ -78,13 +97,13 @@ bool CompileVulkanKernel(std::string const& mdlCode, std::vector<uint32_t>* spir
     if (!AssembleVulkanKernel(mdlCode, &source, error, lightAovs, kernelFeatures, vulkan::CostProfileActive(), form))
         return false;
     const auto cacheDirectory = gpu::ShaderCacheDirectory("vulkan");
-    const auto cached = cacheDirectory / (gpu::SourceDigest(source) + ".spv");
+    const auto cached = KernelSpirvFile(source);
     std::vector<char> bytes = vulkan::ReadCacheFile(cached);
     if (!vulkan::PlausibleSpirv(bytes)) {
         // A kernel that failed to compile fails again: do not retry it every frame.
         static std::mutex failedMutex;
         static std::unordered_map<std::string, std::string> failed;
-        const std::string key = cached.string();
+        const std::string key = Utf8(cached);
         {
             std::lock_guard lock(failedMutex);
             if (auto found = failed.find(key); found != failed.end()) {
@@ -237,6 +256,7 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
     }
     const size_t estimate = facts.kernelEstimateBytes;
     layoutShape = prism::material::ShapeOf(caps, facts.programs, facts.imagePrograms);
+    const std::string previousReason = programPlan.layoutReason;
     programPlan = prism::material::PlanProgramSet(materialCount, caps, policy, facts);
     // The MDL compute kernel: from the programs translated alone (the layout
     // rule's estimate translated them on the worker pool) instead of
@@ -280,8 +300,7 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
         uploadedMaterialCode.reset();
         if (!upload(kSlotArgumentBlocks, code.argumentBlocks.data(), code.argumentBlocks.size()) ||
             !upload(kSlotRoData, code.roData.data(), code.roData.size())) {
-            if (error)
-                *error = "cannot allocate the materials' buffers: the device is out of memory or the allocation failed";
+            if (error) *error = "cannot allocate the materials' buffers";
             return false;
         }
         uploadedMaterialCode = shared;
@@ -307,15 +326,19 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
         if (code.programs.empty() && code.success) keyedPrograms.push_back(prism::material::ProgramKeyOf(code.code));
     }
     prism::material::SealProgramSet(programPlan, keyedPrograms, features);
-    publishPlanCounts(true);
     // The same generated code and features (an edit that kept the materials
     // and the features) keep their pipeline.
     *compile = !(shared == pipelineBase && pipelineCode && pipelineCode->kernelFeatures == features &&
-                 pipeline != VK_NULL_HANDLE);
+                 pipeline != VK_NULL_HANDLE && (!interim || interimAllowed));
+    // Callables kept in place of the planned kernel stay the layout.
+    if (!*compile && callables && programPlan.layout == Layout::Kernel)
+        prism::material::MoveToCallables(programPlan, previousReason);
+    publishPlanCounts(true);
     if (*compile) {
         pipeline = VK_NULL_HANDLE;
         pipelineCode = nullptr;
         callables = nullptr;
+        interim = false;
         pipelineBase = shared;
         if (gpu::GpuVerbose())
             std::cerr << "PrismRT Vulkan: kernel features: without " << gpu::AbsentKernelFeatures(features) << '\n';
@@ -343,6 +366,8 @@ void VulkanDevice::Impl::publishPlanCounts(bool newSet)
 
 void VulkanDevice::Impl::notePlanOutcome()
 {
+    // Interim callables are not the planned layout: there is nothing to compare.
+    if (interim) return;
     const std::string miss = prism::material::SpeculationMiss(speculated, programPlan);
     if (!miss.empty()) ++speculationMisses;
     publishPlanCounts(false);
@@ -372,7 +397,10 @@ bool VulkanDevice::Impl::compilePipeline(std::shared_ptr<const gpu::MdlShaderCod
         std::lock_guard lock(kernelCompilingMutex);
         callableBase.reset();
     }
-    if (code.perProgram) return buildCallablePipeline(shared, programPlan.layoutReason, error);
+    if (code.perProgram) {
+        if (!code.lightAovs) cancelKernelJob();
+        return buildCallablePipeline(shared, programPlan.layoutReason, error);
+    }
     // Callables a kernel of programs translated alone falls back to: its
     // per-program layout, with the kernel's features (CallableFallbackCode).
     const std::shared_ptr<const gpu::MdlShaderCode> callableCode = gpu::CallableFallbackCode(shared);
@@ -403,9 +431,35 @@ bool VulkanDevice::Impl::compilePipeline(std::shared_ptr<const gpu::MdlShaderCod
                                                                            kernelBytes >> 10, kept));
             }
         if (!reason.empty()) {
+            if (!code.lightAovs) cancelKernelJob();
             prism::material::MoveToCallables(programPlan, reason);
             publishPlanCounts(false);
             return buildCallablePipeline(callableCode, reason, error);
+        }
+    }
+    if (!code.lightAovs) {
+        const bool aovs = expectLightAovs.load();
+        if (interimAllowed && BackgroundKernelSetting() && callableMode == vulkan::CallableMode::Auto &&
+            code.programCount > 0 && !(kernelCached(code, false) && (!aovs || kernelCached(code, true)))) {
+            startKernelJob(shared);
+            constexpr const char* why = "the compute kernel compiles in the background";
+            std::string failure;
+            const bool callablesFirst = raygenBeforeKernel(*callableCode);
+            if (callablesFirst && buildCallablePipeline(callableCode, why, &failure)) {
+                kernelCode = shared;
+                interim = true;
+                prism::material::MoveToCallables(programPlan, why);
+                publishPlanCounts(false);
+                return true;
+            }
+            if (callablesFirst && !cancelled.load())
+                gpu::ReportShaderFailure("PrismRT Vulkan: " + failure + "; waiting for the compute kernel",
+                                         gpu::ShaderFailureEffect::Recovered, logger, progressModel);
+        }
+        // A kernel already compiling in the background is not compiled twice.
+        if (!waitKernelJob(code)) {
+            if (error) *error = "preparation cancelled";
+            return false;
         }
     }
     // The compute kernel: raygen predictions are not needed and would only
@@ -446,15 +500,45 @@ bool VulkanDevice::Impl::compilePipeline(std::shared_ptr<const gpu::MdlShaderCod
         return false;
     }
     auto const compiled = Clock::now();
+    if (!createKernelPipeline(std::move(spirv), nullptr, &pipeline, error)) {
+        pipeline = VK_NULL_HANDLE;
+        return false;
+    }
+    pipelineCode = shared;
+    noteKernelBuilt(kernelSetMarker);
+    prism::load_profile::Mark("vulkan.pipeline",
+        std::format("callables=0 spirv_s={:.3f} pipeline_s={:.3f} programs={}",
+                    std::chrono::duration<double>(compiled - generated).count(), SecondsSince(compiled),
+                    code.programCount));
+    if (gpu::GpuVerbose())
+        std::cerr << std::format("PrismRT Vulkan: shader setup {:.1f} s (SPIR-V {:.1f} s, pipeline {:.1f} s)\n",
+                                 SecondsSince(start), std::chrono::duration<double>(compiled - generated).count(),
+                                 SecondsSince(compiled));
+    return true;
+}
+
+std::filesystem::path VulkanDevice::Impl::kernelPipelineCacheFile(std::string const& key) const
+{
+    // A pipeline created with statistics keeps its own cache file: a driver
+    // may report no statistics for a pipeline it takes from a cache made without them.
+    const bool statistics = rayTracing.executableStatistics && vulkan::PipelineStatisticsSetting();
+    return gpu::ShaderCacheDirectory("vulkan") / (key + "-" + pipelineCacheTag + (statistics ? "-stats" : "") + ".vkpc");
+}
+
+bool VulkanDevice::Impl::createKernelPipeline(std::vector<uint32_t> spirv, std::atomic<bool> const* cancel,
+                                              VkPipeline* out, std::string* error)
+{
+    auto stopped = [&] { return cancelled.load() || (cancel && cancel->load()); };
     const std::string key = gpu::SourceDigest(std::string(reinterpret_cast<const char*>(spirv.data()), spirv.size() * 4));
-    if (auto found = pipelines.find(key); found != pipelines.end()) {
-        pipeline = found->second;
-        pipelineCode = shared;
-        noteKernelBuilt();
-        return true;
+    {
+        std::lock_guard lock(pipelinesMutex);
+        if (auto found = pipelines.find(key); found != pipelines.end()) {
+            *out = found->second;
+            return true;
+        }
     }
     // The driver's compile below cannot be interrupted: not started once cancelled.
-    if (cancelled.load()) {
+    if (stopped()) {
         if (error) *error = "preparation cancelled";
         return false;
     }
@@ -462,10 +546,7 @@ bool VulkanDevice::Impl::compilePipeline(std::shared_ptr<const gpu::MdlShaderCod
     const bool statistics = rayTracing.executableStatistics && vulkan::PipelineStatisticsSetting();
     // The driver compiles the SPIR-V to GPU code, which takes seconds for a
     // large kernel: its result is kept next to the SPIR-V for later runs.
-    // A pipeline created with statistics keeps its own cache file: a driver
-    // may report no statistics for a pipeline it takes from a cache made without them.
-    const auto pipelineCacheFile = gpu::ShaderCacheDirectory("vulkan") /
-        (key + "-" + pipelineCacheTag + (statistics ? "-stats" : "") + ".vkpc");
+    const auto pipelineCacheFile = kernelPipelineCacheFile(key);
     // Every driver call of the compile runs on its own thread (DriverCompile;
     // a driver may also hold the shader module or pipeline cache creation
     // while it compiles another pipeline, such as a raygen prediction): a cancel
@@ -548,10 +629,11 @@ bool VulkanDevice::Impl::compilePipeline(std::shared_ptr<const gpu::MdlShaderCod
         }));
     }
     VkResult result;
+    VkPipeline pipeline = VK_NULL_HANDLE;
     {
         std::unique_lock lock(job->mutex);
         while (!job->done) {
-            if (cancelled.load()) {
+            if (stopped()) {
                 job->abandoned = true;
                 prism::load_profile::Mark("vulkan.kernel_abandoned");
                 if (error) *error = "preparation cancelled";
@@ -563,28 +645,171 @@ bool VulkanDevice::Impl::compilePipeline(std::shared_ptr<const gpu::MdlShaderCod
         pipeline = job->pipeline;
         if (job->moduleFailed) {
             if (error) *error = "cannot create the shader module";
-            pipeline = VK_NULL_HANDLE;
             return false;
         }
     }
     if (result != VK_SUCCESS) {
         if (error) *error = std::string("cannot create the compute pipeline: ") + ResultText(result);
-        pipeline = VK_NULL_HANDLE;
         return false;
     }
-    pipelines[key] = pipeline;
-    pipelineCode = shared;
-    noteKernelBuilt();
     if (statistics) vulkan::PrintPipelineStatistics(device, pipeline, "compute kernel");
-    prism::load_profile::Mark("vulkan.pipeline",
-        std::format("callables=0 spirv_s={:.3f} pipeline_s={:.3f} programs={}",
-                    std::chrono::duration<double>(compiled - generated).count(), SecondsSince(compiled),
-                    code.programCount));
-    if (gpu::GpuVerbose())
-        std::cerr << std::format("PrismRT Vulkan: shader setup {:.1f} s (SPIR-V {:.1f} s, pipeline {:.1f} s)\n",
-                                 SecondsSince(start), std::chrono::duration<double>(compiled - generated).count(),
-                                 SecondsSince(compiled));
+    std::lock_guard lock(pipelinesMutex);
+    pipelines[key] = pipeline;
+    *out = pipeline;
     return true;
+}
+
+bool VulkanDevice::Impl::kernelCached(gpu::MdlShaderCode const& code, bool lightAovs)
+{
+    std::string source;
+    if (!AssembleVulkanKernel(code.code, &source, nullptr, lightAovs, code.kernelFeatures, vulkan::CostProfileActive(),
+                              code.form))
+        return false;
+    const std::vector<char> spirv = vulkan::ReadCacheFile(KernelSpirvFile(source));
+    if (!vulkan::PlausibleSpirv(spirv)) return false;
+    const std::string key = gpu::SourceDigest(std::string(spirv.data(), spirv.size()));
+    {
+        std::lock_guard lock(pipelinesMutex);
+        if (pipelines.contains(key)) return true;
+    }
+    return vulkan::PipelineCacheDataMatches(vulkan::ReadCacheFile(kernelPipelineCacheFile(key)), deviceProperties);
+}
+
+// The same kernel: value edits make new code objects with the same source.
+static bool SameKernel(gpu::MdlShaderCode const& a, gpu::MdlShaderCode const& b)
+{
+    return &a == &b || (a.kernelFeatures == b.kernelFeatures && a.form == b.form && a.code == b.code);
+}
+
+void VulkanDevice::Impl::startKernelJob(std::shared_ptr<const gpu::MdlShaderCode> const& code)
+{
+    const bool aovs = expectLightAovs.load();
+    // Finished jobs too: a kernel that failed is not compiled again for the same materials.
+    if (kernelJob && !kernelJob->cancel.load() && SameKernel(*kernelJob->code, *code) &&
+        (kernelJob->lightAovs || !aovs || !kernelJob->done.load() || !kernelJob->ok))
+        return;
+    cancelKernelJob();
+    auto job = std::make_shared<KernelJob>();
+    job->code = code;
+    job->lightAovs = aovs;
+    {
+        std::lock_guard lock(kernelJobMutex);
+        kernelJob = job;
+        if (cancelled.load()) job->cancel.store(true);
+    }
+    // No progress binding: the device renders meanwhile, and its line stays on the render.
+    kernelWorkers.Start(job, [this, job, marker = kernelSetMarker, log = &prism::logging::Current()] {
+        prism::logging::Bind logBinding(log);
+        prism::load_profile::Scope profile("vulkan.background_kernel");
+        try {
+            gpu::MdlShaderCode const& kernel = *job->code;
+            auto spirv = [&](bool variant, std::vector<uint32_t>* words, std::string* error) {
+                if (!CompileVulkanKernel(kernel.code, words, error, kernel.programCount, variant, &job->cancel,
+                                         kernel.kernelFeatures, kernel.form))
+                    return false;
+                const std::string limit = vulkan::DriverSpirvLimitError(words->size() * 4, "compute kernel");
+                if (!limit.empty()) {
+                    *error = limit;
+                    job->tooLarge.store(true);
+                }
+                return limit.empty();
+            };
+            // DXC runs on one core per compile: the light AOV variant's beside the kernel's.
+            std::vector<uint32_t> words, aovWords;
+            std::string aovError;
+            std::future<bool> variant;
+            if (job->lightAovs)
+                variant = std::async(std::launch::async, [&] {
+                    prism::logging::Bind bind(log);
+                    return spirv(true, &aovWords, &aovError);
+                });
+            job->ok = spirv(false, &words, &job->error) &&
+                createKernelPipeline(std::move(words), &job->cancel, &job->kernel, &job->error);
+            if (variant.valid() && !variant.get() && job->ok) {
+                job->ok = false;
+                job->error = aovError;
+            }
+            if (job->ok && job->lightAovs)
+                job->ok = createKernelPipeline(std::move(aovWords), &job->cancel, &job->aovKernel, &job->error);
+            if (job->ok) noteKernelBuilt(marker);
+        } catch (std::exception const& e) {
+            job->ok = false;
+            job->error = e.what();
+        }
+        profile.detail(job->cancel.load() ? "cancelled" : job->ok ? "ready" : "failed");
+        job->done.store(true);
+    });
+}
+
+void VulkanDevice::Impl::cancelKernelJob()
+{
+    std::lock_guard lock(kernelJobMutex);
+    if (kernelJob) kernelJob->cancel.store(true);
+    kernelJob.reset();
+}
+
+bool VulkanDevice::Impl::waitKernelJob(gpu::MdlShaderCode const& code)
+{
+    if (kernelJob && !SameKernel(*kernelJob->code, code)) cancelKernelJob();
+    // Its pipeline, or its failure, is then found as after any earlier compile.
+    while (kernelJob && !kernelJob->done.load()) {
+        if (cancelled.load()) return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    return !cancelled.load();
+}
+
+bool VulkanDevice::Impl::raygenBeforeKernel(gpu::MdlShaderCode const& code)
+{
+    // Cached for most scenes; otherwise it takes about as long as the kernel, and still
+    // finishes for later scenes.
+    const auto raygen = warmRaygen(code, false);
+    while (raygen.valid() && raygen.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready) {
+        if (cancelled.load()) break;
+        if (kernelJob->done.load() && kernelJob->ok) return false;
+    }
+    return true;
+}
+
+void VulkanDevice::Impl::takeBackgroundKernel()
+{
+    if (!interim || !kernelJob || !kernelJob->done.load() || dirty.load() || unusable(nullptr)) return;
+    auto const job = kernelJob;
+    if (job->cancel.load()) return;
+    if (!job->ok) {
+        // The callables stay, for as long as the front end allows them.
+        if (std::exchange(job->reported, true)) return;
+        const bool tooLarge = job->tooLarge.load() || gpu::HlslTooLarge(job->error);
+        prism::material::MoveToCallables(programPlan, tooLarge ? job->error : "the compute kernel failed to compile");
+        if (tooLarge)
+            std::cerr << "PrismRT Vulkan: " << job->error << "; the scene keeps its callable shaders\n";
+        else
+            gpu::ReportShaderFailure("PrismRT Vulkan: " + job->error + "; the scene keeps its callable shaders",
+                                     gpu::ShaderFailureEffect::Recovered, logger, progressModel);
+        return;
+    }
+    if (expectLightAovs.load() && !job->aovKernel) {
+        // Asked for since the job started: the kernel waits for its variant.
+        startKernelJob(kernelCode);
+        return;
+    }
+    interim = false;
+    pipeline = job->kernel;
+    callables = nullptr;
+    pipelineCode = kernelCode;
+    aovPipeline = job->aovKernel;
+    aovCallables = nullptr;
+    aovBase = job->aovKernel ? pipelineCode : nullptr;
+    {
+        std::lock_guard lock(kernelCompilingMutex);
+        callableBase.reset();
+    }
+    programPlan.layout = prism::material::Layout::Kernel;
+    programPlan.layoutReason.clear();
+    prism::material::SealProgramSet(programPlan, programPlan.programs, pipelineCode->kernelFeatures);
+    publishPlanCounts(false);
+    prism::load_profile::Mark("vulkan.kernel_swap");
+    if (gpu::GpuVerbose()) std::cerr << "PrismRT Vulkan: the compute kernel replaces the interim callable shaders\n";
 }
 
 bool VulkanDevice::Impl::buildCallablePipeline(std::shared_ptr<const gpu::MdlShaderCode> const& shared,

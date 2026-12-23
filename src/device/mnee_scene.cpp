@@ -24,11 +24,12 @@ bool MneeLightsEligible(LightTable const& lights)
 bool MneeSceneHasGlass(SceneManager const& scene)
 {
     auto glass = [](Material const* material) { return material && material->smoothGlassIor() > 0.0f; };
-    for (auto const& [id, binding] : scene.placement_materials) {
-        if (scene.disabled_placements.contains(id)) continue;
-        if (glass(binding.fallback)) return true;
-        for (size_t i = 0; i < binding.triangles.size(); ++i)
-            if (glass(binding.triangles.at(i))) return true;
+    for (auto const& [id, geometry] : scene.placements()) {
+        auto const* binding = scene.binding(id);
+        if (!binding || scene.disabled_placements.contains(id)) continue;
+        if (glass(binding->fallback)) return true;
+        for (size_t i = 0; i < binding->triangles.size(); ++i)
+            if (glass(binding->triangles.at(i))) return true;
     }
     return false;
 }
@@ -43,7 +44,7 @@ MneeGlassBounds MneeGlassBoxes(SceneManager& scene)
 {
     using light_table_detail::ForEachPlacementMaterial;
     MneeGlassBounds bounds;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || scene.disabled_placements.contains(id)) continue;
         bool glass = false;
         ForEachPlacementMaterial(scene, id, geometry, [&](Material* material) {
@@ -56,7 +57,7 @@ MneeGlassBounds MneeGlassBoxes(SceneManager& scene)
         auto* mesh = dynamic_cast<Mesh*>(geometry);
         if (!mesh || bounds.boxes.size() >= MneeGlassBounds::kMaxBoxes) return {};
         std::array<float, 12> transform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-        if (scene.intersection_geometry.contains(id) && scene.scene)
+        if (scene.instanced(id) && scene.scene)
             if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
                 rtcGetGeometryTransform(embree, 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, transform.data());
         float const* vertices = geometry->geom ? static_cast<float const*>(

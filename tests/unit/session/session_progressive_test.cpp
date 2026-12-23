@@ -499,6 +499,8 @@ void keptScratch(prism::Renderer const& renderer)
         kept.start();
         within(120, "wait (kept scratch)", [&] { kept.wait(); });
         check(sameFloats(reference, kept.aov(prism::Aov::Color)), "kept scratch renders the same image" + what);
+        check(fresh.status().passScratchBytes == 0, "storage is held with keepPassScratch off" + what);
+        check(kept.status().passScratchBytes > 0, "no storage is held with keepPassScratch on" + what);
         prism::RenderSettings settings = kept.options().settings;
         const int depth = settings.maxDepth;
         settings.maxDepth = 1;

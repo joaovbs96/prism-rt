@@ -296,14 +296,13 @@ struct VulkanDevice::Impl {
     AccelerationStructure topLevel;
     // An edit that changes only lights (a dome rotation or intensity) keeps
     // the buffers and the top level whose content it does not change. Each
-    // scene buffer's bytes as uploaded (the slots compared by content), the
-    // environment tables and material code uploaded (immutable, compared by
-    // identity), and the top level's instances. Valid while no other writer
-    // (a blurring render's instants) changed the buffers or the top level.
+    // scene buffer's bytes as uploaded (the slots compared by content, except
+    // the instances), and the environment tables and material code uploaded
+    // (immutable, compared by identity). Valid while no other writer (a
+    // blurring render's instants) changed the buffers or the top level.
     std::array<std::vector<uint8_t>, kSlotCount> uploadedBytes;
     std::shared_ptr<const GpuSceneData::EnvironmentTables> uploadedEnvironmentTables;
     std::shared_ptr<const gpu::MdlShaderCode> uploadedMaterialCode;
-    std::vector<VkAccelerationStructureInstanceKHR> topLevelInstances;
     bool buffersMirrored = false, topLevelMirrored = false;
     // The last build kept its top level; the scene buffers it uploaded and
     // kept (lighting: the lights, the domes and their tables), and whether it
@@ -336,6 +335,9 @@ struct VulkanDevice::Impl {
     gpu::AllocationCount allocations;
     VkResult allocateMemory(VkMemoryAllocateInfo const& info, VkDeviceMemory* memory);
     void freeMemory(VkDeviceMemory memory);
+    // `reason`, a scene's failure, with the allocation that failed since
+    // allocations.setFailed(0), if one did (gpu::AllocationError).
+    std::string allocationFailure(std::string const& reason) const;
     // Fails, with the counts, when the scene alone needs more allocations
     // than the device allows (before anything of it is uploaded).
     bool checkSceneAllocations(GpuSceneData const& d, std::string* error) const;
@@ -345,6 +347,9 @@ struct VulkanDevice::Impl {
     // pipelines and render buffers stay.
     void releaseScene();
     VkPipeline pipeline = VK_NULL_HANDLE;
+    // The compute pipelines by the digest of their SPIR-V (pipelinesMutex: a
+    // kernel compiling in the background adds its own).
+    std::mutex pipelinesMutex;
     std::unordered_map<std::string, VkPipeline> pipelines;
     // Identifies this driver's pipeline-cache data (see PipelineCacheTag).
     std::string pipelineCacheTag;
@@ -391,9 +396,46 @@ struct VulkanDevice::Impl {
     // shader: prepareLightAovs then links it at once.
     std::shared_ptr<const gpu::MdlShaderCode> callableBase, aovWarmBase;
     std::shared_future<std::shared_ptr<const vulkan::ShaderBuild>> aovWarm;
+    // Starts compiling the raygen shader of `code`'s callables, as MaterialCallShaders::warmRaygen.
+    std::shared_future<std::shared_ptr<const vulkan::ShaderBuild>> warmRaygen(gpu::MdlShaderCode const& code,
+                                                                              bool lightAovs);
     void warmLightAovs(std::shared_ptr<const gpu::MdlShaderCode> const& base);
     bool lightAovsPending();
     void joinAovSpirv(std::shared_ptr<const gpu::MdlShaderCode> const* base);
+    // Interim callables (interimAllowed, AllowInterimLayout): they render a scene whose kernel is not
+    // cached while a worker compiles it. The kernel replaces them before the next pass
+    // (takeBackgroundKernel), which continues the accumulation: both trace the same paths.
+    struct KernelJob {
+        std::shared_ptr<const gpu::MdlShaderCode> code;
+        bool lightAovs = false;           // the light AOV variant too
+        std::atomic<bool> cancel{false};  // CancelPreparation, or an edit made the kernel useless
+        std::atomic<bool> done{false};    // the fields below are written
+        bool ok = false;
+        std::atomic<bool> tooLarge{false}; // for the driver's compile budget: not a failure
+        bool reported = false;            // its failure (render thread)
+        std::string error;
+        VkPipeline kernel = VK_NULL_HANDLE, aovKernel = VK_NULL_HANDLE; // owned by `pipelines`
+    };
+    std::atomic<bool> interimAllowed{false};
+    std::atomic<bool> interim{false};     // `callables` stand in for kernelCode's kernel
+    std::shared_ptr<const gpu::MdlShaderCode> kernelCode;
+    std::mutex kernelJobMutex;            // guards kernelJob for CancelPreparation
+    std::shared_ptr<KernelJob> kernelJob;
+    KeyedWorkers<std::shared_ptr<KernelJob>> kernelWorkers;
+    void startKernelJob(std::shared_ptr<const gpu::MdlShaderCode> const& code);
+    void cancelKernelJob();
+    // Waits for the running job when it compiles `code`; false once cancelled.
+    bool waitKernelJob(gpu::MdlShaderCode const& code);
+    // Compiles the raygen shader of `code`'s callables beside the job; false when the kernel is ready first.
+    bool raygenBeforeKernel(gpu::MdlShaderCode const& code);
+    void takeBackgroundKernel();
+    // The kernel's SPIR-V and driver pipeline are in the caches.
+    bool kernelCached(gpu::MdlShaderCode const& code, bool lightAovs);
+    // The compute pipeline of `spirv`, from `pipelines` or the driver.
+    // `cancel`: ends the wait, as `cancelled` does.
+    bool createKernelPipeline(std::vector<uint32_t> spirv, std::atomic<bool> const* cancel, VkPipeline* result,
+                              std::string* error);
+    std::filesystem::path kernelPipelineCacheFile(std::string const& key) const;
     // The material set's plan (prepareMaterials); its layout reason is why the
     // scene's materials use the per-program layout (callables), for the log.
     prism::material::ProgramSetPlan programPlan;
@@ -528,7 +570,8 @@ struct VulkanDevice::Impl {
         bool replan = false, busy = false, paused = true, stop = false;
         bool hold = false, frozen = false, restartPending = false, upgraded = false, settleChanged = false;
         int holdSample = 0; // the pass a hold applies to (its sample index)
-        bool fullFeedback = false, afterPreview = false, resetFeedback = false;
+        bool fullFeedback = false, keepFeedback = false, afterPreview = false, resetFeedback = false;
+        bool continues = false; // the next dispatch continues the last one, which kept its feedback
         uint32_t restarts = 0;
         int sample = 0; // of the current pass
         uint64_t roundsSinceFiner = 0;
@@ -619,13 +662,13 @@ struct VulkanDevice::Impl {
     // The material set's KernelSetMarker (empty: none), set by prepareMaterials.
     std::filesystem::path kernelSetMarker;
     // Writes it once the set's compute kernel is ready.
-    void noteKernelBuilt()
+    static void noteKernelBuilt(std::filesystem::path const& marker)
     {
-        if (kernelSetMarker.empty()) return;
+        if (marker.empty()) return;
         std::error_code ignored;
-        if (!std::filesystem::exists(kernelSetMarker, ignored)) {
-            std::filesystem::create_directories(kernelSetMarker.parent_path(), ignored);
-            std::ofstream(kernelSetMarker) << "compute kernel built\n";
+        if (!std::filesystem::exists(marker, ignored)) {
+            std::filesystem::create_directories(marker.parent_path(), ignored);
+            std::ofstream(marker) << "compute kernel built\n";
         }
     }
     bool prepareLightAovs(std::string* error);
@@ -644,7 +687,9 @@ struct VulkanDevice::Impl {
     // `motionMode` (a blurring render, motion.overlay set) the deforming
     // prototypes' structures and the top level allow updates (refits per
     // pass) and keep what their updates need (motion).
-    bool buildAccelerationStructures(bool keepBottomLevel, std::string* error, bool motionMode = false);
+    // `sameInstances`: the top level's instances are those it was built from.
+    bool buildAccelerationStructures(bool keepBottomLevel, std::string* error, bool motionMode = false,
+                                     bool sameInstances = false);
     // One structure build: its geometry, build inputs and sizes.
     struct StructureBuild {
         VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};

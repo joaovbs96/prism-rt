@@ -73,7 +73,7 @@ The single wheel is larger than PyPI's 100 MiB file limit. `--split`, or the CMa
 
 | Wheel | Contents |
 | --- | --- |
-| `prismrt` | The package, the extension modules, `prism`, `prism_usd` and the material preview scene |
+| `prismrt` | The package, the extension modules, `prism`, `prism_usd`, the material preview scene and, from a build with `-DPRISM_SHADER_PACK=ON`, the compiled Vulkan shaders |
 | `prismrt-core` | The other libraries, DXC, OpenUSD and the MaterialX libraries |
 | `prismrt-mdl` | The MDL SDK |
 | `prismrt-denoiser` | Open Image Denoise and the Vulkan denoiser's weights |
@@ -125,12 +125,13 @@ The stages of `tools/ci/manylinux/Containerfile`, in order:
 | `mdl` | Builds the MDL SDK | `tools/fetch_clang_linux.sh`, `tools/build_mdl_sdk.sh` |
 | `dxc` | Builds DXC; the Vulkan SDK's needs a newer glibc | `tools/build_dxc_linux.sh` |
 | `python` | Installs nanobind, NumPy and the Vulkan and OpenGL headers | |
+| `openvdb` | Builds OpenVDB, from the `cpu` stage: a new OpenVDB rebuilds no other dependency | `tools/build_openvdb.sh` |
 | `plugins` | Builds the pbrt-v4 and Mitsuba 3 scene plugins | `tools/build_scene_plugins.py` |
 | `prism` | Builds PrismRT and the wheels | |
 | `wheels` | Checks the wheels with `auditwheel` and `abi3audit` | `tools/ci/manylinux/repair_wheels.py` |
 | `test` | Installs the wheels in a clean image and tests them with every CPython from 3.12 on | `tools/ci/manylinux/test_wheels.sh` |
-| `package` | With `--package`: builds the [command-line package](deployment.md#command-line-package-manylinux) | `tools/package_linux.py --no-usdview` |
-| `package-test` | With `--package`: tests the package in a clean image without OpenGL, X11 or a Vulkan loader | `tools/ci/package_no_gpu_test.sh` |
+
+With `--package`, the stages after `plugins` build and test the [package with usdview](deployment.md#manylinux-container) instead.
 
 Only x86_64 is supported.
 
@@ -156,6 +157,7 @@ ctest --test-dir <build> -C RelWithDebInfo -L python -LE gpu --output-on-failure
 | `prism_python_progress` | Callbacks, cancellation, progressive sessions |
 | `prism_python_exit` | Exit with running sessions |
 | `prism_python_usd` | USD files and stages; skipped without `pxr` |
+| `prism_python_non_ascii_folder` | Scenes, images and caches in a folder with characters outside ASCII |
 | `prism_python_preview` | The material preview against `PrismRT --material` |
 | `prism_python_wheel_install`, `prism_python_wheel_install_split` | The wheels, installed in a clean environment |
 

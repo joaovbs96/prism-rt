@@ -26,10 +26,12 @@
 typedef PathTracer<GpuBackend, GpuHit, GpuShading> GpuPathTracer;
 
 // Tests of shader failures (PRISM_TEST_BROKEN_SHADER, AssembleShader):
-// a name that is not defined, in every kernel (1) or in the light AOV
-// variants only (2). Never defined otherwise.
+// a name that is not defined, in every kernel (1), in the light AOV
+// variants only (2) or in the kernels that hold their materials (3). Never
+// defined otherwise.
 #if defined(PRISM_TEST_BROKEN_SHADER)
-#if PRISM_TEST_BROKEN_SHADER == 1 || (PRISM_TEST_BROKEN_SHADER == 2 && PRISM_LIGHT_AOVS)
+#if PRISM_TEST_BROKEN_SHADER == 1 || (PRISM_TEST_BROKEN_SHADER == 2 && PRISM_LIGHT_AOVS) || \
+    (PRISM_TEST_BROKEN_SHADER == 3 && !defined(PRISM_CALL_MATERIALS))
 static const uint prismTestBrokenShader = kPrismTestUndefinedName;
 #endif
 #endif
@@ -121,7 +123,7 @@ void renderThread(uint thread)
 #endif
 
 #if PRISM_FEATURE_CAUSTIC_PASS
-    // The caustic pass: thread t traces light path t of sample index
+    // The caustic pass: thread t traces light path work.y + t of sample index
     // counts.z (caustic.h's seeds), splatting into the film.
     if (mode == kModeCausticResolve) {
         gpu_caustic_resolve(asuint(frame.motion.w), gpu_pixel(thread), (frame.counts.z & 1u) == 0u,
@@ -129,7 +131,7 @@ void renderThread(uint thread)
         return;
     }
     if (mode == kModeCaustic) {
-        const uint pathSeed = causticPathSeed(thread, frame.settings.w);
+        const uint pathSeed = causticPathSeed(frame.work.y + thread, frame.settings.w);
 #if PRISM_FEATURE_SAMPLING_OPTIONS
         const Sampler lightSampler = {frame.counts.z, pathSeed, 0u, settings.sobolGroups};
 #else
@@ -150,6 +152,7 @@ void renderThread(uint thread)
     bool replicated = false;
     uint sampleIndex = 0u;
     if (preview) {
+        if (frame.work.y != 0u) thread = gpu_pixel(thread); // a part of the preview
         const uint previewWidth = frame.size.z;
         const uint previewHeight = frame.size.w;
         const uint px = thread % previewWidth;
@@ -225,7 +228,6 @@ void renderThread(uint thread)
     if (!preview && frame.counts.y != 0u) {
         result.color = debugView(tracer, camera, x, y, width, height, frame.counts.y);
         result.coverage = 1.0f;
-        result.guide = noApproximateGuide();
 #if PRISM_LIGHT_AOVS
         result.aovs.albedo = (float3)0.0f;
         result.aovs.diffuse = (float3)0.0f;
@@ -259,18 +261,6 @@ void renderThread(uint thread)
     if ((preview || mode == kModePass) && (flags & kFramePrimaryHits) != 0u)
         gpu_store_primary_hit(preview ? thread : pixel, preview ? frame.size.z * frame.size.w : width * height,
                               tracer.backend.intersect(pixelCenterRay(camera, x, y, width, height)).surface);
-    // The approximate preview's guides: after the colour and the light AOVs.
-    if (preview && (flags & kFrameApproximate) != 0u) {
-        const uint count = frame.size.z * frame.size.w;
-        // The light AOV variant (the host's kFrameLightAovs) holds four AOV
-        // entries per pixel after the colour, as gpu_device.cpp sizes them.
-#if PRISM_LIGHT_AOVS
-        const uint planes = 5u;
-#else
-        const uint planes = 1u;
-#endif
-        gpu_store_approximate_guide(count * planes, thread, count, result.guide);
-    }
     if (preview) return;
 #ifdef PRISM_SAMPLE_BATCHES
     if (batchSample + 1u == batch) gpu_store_rng(pixel, tracer.backend.rng.state);

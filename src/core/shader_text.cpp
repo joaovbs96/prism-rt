@@ -1,7 +1,7 @@
 #include "core/shader_text.h"
 
-#include <cstdlib>
-#include <filesystem>
+#include "core/utf8_path.h"
+
 #include <fstream>
 #include <sstream>
 
@@ -9,8 +9,8 @@ namespace prism::shaders {
 
 bool LoadShaderSource(std::string_view path, std::string* source)
 {
-    if (const char* dir = std::getenv("PRISM_SHADER_DIR"); dir && *dir) {
-        std::ifstream file(std::filesystem::path(dir) / std::string(path), std::ios::binary);
+    if (const char* dir = Utf8Getenv("PRISM_SHADER_DIR"); dir && *dir) {
+        std::ifstream file(Utf8Path(dir) / path, std::ios::binary);
         if (file) {
             std::ostringstream text;
             text << file.rdbuf();

@@ -167,9 +167,15 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 | `NotFound` | A missing file, or an AOV that was not rendered |
 | `Unsupported` | The build or the machine does not have the device or the denoiser |
 | `DeviceLost` | The GPU device that was asked for was lost during `render()` (with the automatic device, the render starts again on the CPU instead, and `deviceNote()` says so) |
-| `OutOfMemory` | The GPU device had no memory left for `render()` |
+| `OutOfMemory` | The GPU device had no memory left for `render()`, or for the scene (with the automatic device, the scene renders on the CPU instead, and `deviceNote()` says so) |
 | `Cancelled` | A callback or `cancel()` stopped the work |
 | `Internal` | Any other error PrismRT detects |
+
+### File names
+
+- File names in a `std::string` are UTF-8 on every platform: `MaterialDesc::path`, `EnvironmentDesc::texture`, `ColorOptions::config`, `prism::io::Write` and the others. So are the names in the strings and messages that PrismRT returns.
+- Some functions take a `std::filesystem::path`. On Windows, the C++ library converts a narrow string to a path with the code page of your process: make the path from a wide string or, for UTF-8 text, a `std::u8string`.
+- On Windows, OpenUSD and MaterialX read `.mtlx` files through the code page of the process. PrismRT handles this for the files that it opens itself. A stage that your program opens finds the `.mtlx` files it references in a folder with non-ASCII characters only if the manifest of the program sets `activeCodePage` to `UTF-8`.
 
 ## Build a scene
 
@@ -298,6 +304,8 @@ for (prism::usd::RenderProductSpec const& product : file.products) {
 - `device` is `Auto`, `Cpu`, `Vulkan` or `Metal`. `Auto` uses the GPU if it can, else the CPU.
 - A device that is not available throws `Unsupported`. With `allowFallback`, the CPU replaces it and `deviceNote()` gives the reason. `deviceNote()` also says when a GPU device renders the current scene on the CPU because its shaders failed; the failure itself goes to the log sink (category `gpu`, see [GPU shader failures](devices.md#gpu-shader-failures)).
 - `Renderer::devices()` lists the devices. See [Render devices](devices.md).
+- `Renderer::prepareDevice(device)` starts creating the device and returns at once. Call it before you load the scene: a GPU device then compiles shaders while the materials load, as the command line does. The next `createSession` with the same `device` takes it. Images are unchanged.
+- `SessionStatus::preparing` is true while a progressive render's device prepares the scene or compiles a shader the passes need, the one of the light AOVs and the denoiser's guides included. The progress phase is then `device`, not `rendering`. The CPU may show samples meanwhile.
 - `setSettings`, `setCamera`, `resize`, `setAovs`, `setMaterialAovs`, `setUvLayout` and `setDenoise` apply to the next render.
 - For repeatable images, set `adaptiveThreshold` to 0 and fix `samples`.
 

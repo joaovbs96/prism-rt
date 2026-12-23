@@ -1,5 +1,6 @@
 #include "obj/mtl_library.h"
 
+#include "core/utf8_path.h"
 #include "material/materialx/cached_document.h"
 #include "material/materialx/material_resource.h"
 
@@ -20,11 +21,11 @@ namespace prism::obj {
 bool MaterialFiles::operator()(const std::string& name, std::vector<tinyobj::material_t>* materials,
                                std::map<std::string, int>* matMap, std::string* warn, std::string* err)
 {
-    std::filesystem::path path = std::filesystem::path(name);
+    std::filesystem::path path = Utf8Path(name);
     if (path.is_relative()) path = m_base / path;
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        if (warn) *warn += "Material file [ " + name + " ] not found in " + m_base.string() + "\n";
+        if (warn) *warn += "Material file [ " + name + " ] not found in " + Utf8(m_base) + "\n";
         return false;
     }
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -47,7 +48,7 @@ std::filesystem::path LocateMap(std::string const& map, std::vector<std::filesys
 {
     std::string name = map;
     std::replace(name.begin(), name.end(), '\\', '/');
-    std::filesystem::path path(name);
+    std::filesystem::path path = Utf8Path(name);
     if (path.is_absolute()) return std::filesystem::exists(path) ? path : std::filesystem::path();
     for (auto const& base : directories)
         if (std::filesystem::exists(base / path)) return base / path;
@@ -82,11 +83,11 @@ MaterialDesc MtlConverter::publish(MaterialConversion const& conversion, std::st
 {
     MaterialDesc desc;
     desc.kind = MaterialDesc::Kind::MaterialXFile;
-    desc.path = prism::materialx::PublishMaterialXDocument(MaterialX::writeToXmlString(conversion.document), m_cache,
-                                                           "obj_").string();
+    desc.path = Utf8(prism::materialx::PublishMaterialXDocument(MaterialX::writeToXmlString(conversion.document),
+                                                                m_cache, "obj_"));
     desc.materialName = kMaterialName;
     // Maps resolve beside the cached documents (as for USD and glTF).
-    desc.searchPath = m_cache.string();
+    desc.searchPath = Utf8(m_cache);
     desc.name = "'" + name + "'";
     return desc;
 }
@@ -94,10 +95,10 @@ MaterialDesc MtlConverter::publish(MaterialConversion const& conversion, std::st
 // A map's header: alpha channel and size.
 MtlConverter::ImageHeader MtlConverter::header(std::filesystem::path const& path)
 {
-    const std::string key = path.lexically_normal().generic_string();
+    const std::string key = Utf8Generic(path.lexically_normal());
     if (auto found = m_headers.find(key); found != m_headers.end()) return found->second;
     ImageHeader result;
-    if (auto input = OIIO::ImageInput::open(path.string())) {
+    if (auto input = OIIO::ImageInput::open(Utf8(path))) {
         result.alpha = input->spec().alpha_channel >= 0 || input->spec().nchannels == 4;
         result.size = {input->spec().width, input->spec().height};
         input->close();
@@ -112,34 +113,34 @@ MtlConverter::ImageHeader MtlConverter::header(std::filesystem::path const& path
 // PNG first; the file itself is never touched.
 std::string MtlConverter::publishMap(std::filesystem::path const& path)
 {
-    const std::string key = path.lexically_normal().generic_string();
+    const std::string key = Utf8Generic(path.lexically_normal());
     if (auto found = m_published.find(key); found != m_published.end()) return found->second;
     auto publish = [&]() -> std::string {
-        std::string extension = path.extension().string();
+        std::string extension = Utf8(path.extension());
         for (char& c : extension) c = char(std::tolower(static_cast<unsigned char>(c)));
         static const std::set<std::string> readable = {".png", ".jpg", ".jpeg", ".exr", ".tif", ".tiff", ".hdr"};
         if (readable.contains(extension)) {
             auto resource = prism::materialx::PrepareMaterialResource(
                 prism::materialx::FileResourceReader(std::filesystem::absolute(path)), "",
                 m_cache, extension).resource;
-            return resource ? resource->path.filename().generic_string() : "";
+            return resource ? Utf8Generic(resource->path.filename()) : "";
         }
-        OIIO::ImageBuf image(path.string());
+        OIIO::ImageBuf image(Utf8(path));
         if (!image.read(0, 0, true, OIIO::TypeDesc::UINT8))
-            throw std::runtime_error("cannot read map " + path.string() + ": " + image.geterror());
+            throw std::runtime_error("cannot read map " + Utf8(path) + ": " + image.geterror());
         std::filesystem::create_directories(m_cache);
         const std::filesystem::path staging = m_cache /
-            (path.filename().string() + ".transcode-" + std::to_string(std::hash<std::string>{}(path.string())) + "-" +
+            Utf8Path(Utf8(path.filename()) + ".transcode-" + std::to_string(std::hash<std::string>{}(Utf8(path))) + "-" +
              std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".png");
-        if (!image.write(staging.string(), OIIO::TypeDesc::UINT8, "png"))
-            throw std::runtime_error("cannot transcode map " + path.string() + ": " + image.geterror());
+        if (!image.write(Utf8(staging), OIIO::TypeDesc::UINT8, "png"))
+            throw std::runtime_error("cannot transcode map " + Utf8(path) + ": " + image.geterror());
         std::ifstream in(staging, std::ios::binary);
         const std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         in.close();
         std::error_code ignored;
         std::filesystem::remove(staging, ignored);
-        return prism::materialx::PublishMaterialResourceBytes(bytes.data(), bytes.size(), ".png", m_cache)
-            ->path.filename().generic_string();
+        return Utf8Generic(prism::materialx::PublishMaterialResourceBytes(bytes.data(), bytes.size(), ".png", m_cache)
+                               ->path.filename());
     };
     const std::string name = publish();
     m_published.emplace(key, name);

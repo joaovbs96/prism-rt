@@ -40,8 +40,16 @@ inline std::string TimestampKey(double time)
 inline bool ServedFromMemory(const std::string& resolved)
 {
     std::error_code error;
-    return !resolved.empty() && !std::filesystem::is_regular_file(resolved, error) &&
+    return !resolved.empty() && !std::filesystem::is_regular_file(Utf8Path(resolved), error) &&
         !PXR_NS::ArIsPackageRelativePath(resolved);
+}
+
+// The bytes of an asset, together with the asset: a resolver may free the
+// memory of an asset nobody holds, also while its buffer is in use.
+inline MaterialResourceReader::Bytes AssetBytes(const std::shared_ptr<PXR_NS::ArAsset>& asset)
+{
+    const std::shared_ptr<const char> buffer = asset->GetBuffer();
+    return {std::shared_ptr<const char>(buffer.get(), [asset, buffer](const char*) {}), asset->GetSize()};
 }
 
 // A reader of an Ar-resolved asset in its resolver context.
@@ -63,7 +71,7 @@ inline MaterialResourceReader ArResourceReader(const PXR_NS::ArResolvedPath& res
         PXR_NS::ArResolverContextBinder binder(resolverContext);
         auto asset = PXR_NS::ArGetResolver().OpenAsset(resolved);
         if (!asset) return std::nullopt;
-        return MaterialResourceReader::Bytes{asset->GetBuffer(), asset->GetSize()};
+        return AssetBytes(asset);
     };
     // Raw pixels without a file format: read through OpenUSD's HioImage,
     // whose plugins (found at run time) Storm reads such assets through.

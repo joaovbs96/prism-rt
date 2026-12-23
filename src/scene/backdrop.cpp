@@ -32,6 +32,22 @@ void Extend(Bounds& bounds, Vec3d const& p)
 
 } // namespace
 
+void backdrop::ExtendByCurves(Bounds& bounds, CurvesDesc const& desc, double defaultWidth, Matrix4d const& transform)
+{
+    if (desc.points.empty()) return;
+    BufferView const& points = Nearest(desc.points);
+    double r = desc.widths.empty() ? 0.5 * defaultWidth : 0.0;
+    // As they render: negative and non-finite widths count as 0.
+    for (size_t i = 0; i < desc.widths.count; ++i)
+        if (const double width = FloatAt(desc.widths, i); std::isfinite(width)) r = std::max(r, 0.5 * width);
+    for (size_t i = 0; i < points.count; ++i) {
+        const Vec3d c(FloatAt(points, 3 * i), FloatAt(points, 3 * i + 1), FloatAt(points, 3 * i + 2));
+        for (int k = 0; k < 8; ++k)
+            Extend(bounds, transform.transform(Vec3d(c[0] + ((k & 1) ? r : -r), c[1] + ((k & 2) ? r : -r),
+                                                     c[2] + ((k & 4) ? r : -r))));
+    }
+}
+
 const char* BackdropStyleName(BackdropStyle style)
 {
     switch (style) {
@@ -79,11 +95,12 @@ Bounds SceneBounds(Scene const& scene)
     Scene::Impl& impl = detail::SceneAccess::impl(scene);
     Bounds bounds;
     const uint64_t backdrop = impl.backdrop ? impl.backdrop->instance : 0;
-    impl.instances.forEach([&](uint64_t handle, InstanceDesc& instance) {
-        if (!instance.visible || handle == backdrop || instance.transform.empty()) return;
-        const Matrix4d& transform = Nearest(instance.transform);
-        if (instance.prototype.kind() == PrototypeId::Kind::Mesh) {
-            MeshDesc const& desc = impl.meshes.get(instance.prototype.value(), "mesh").desc;
+    impl.instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
+        if (!instance.visible() || handle == backdrop) return;
+        const Matrix4d transform = instance.world();
+        const PrototypeId prototype = instance.prototype();
+        if (prototype.kind() == PrototypeId::Kind::Mesh) {
+            MeshDesc const& desc = impl.meshes.get(prototype.value(), "mesh").desc;
             if (desc.points.empty()) return;
             BufferView const& points = Nearest(desc.points);
             if (points.components < 3) return;
@@ -102,21 +119,11 @@ Bounds SceneBounds(Scene const& scene)
                     Extend(bounds, transform.transform(Vec3d((k & 1) ? local.max[0] : local.min[0],
                                                              (k & 2) ? local.max[1] : local.min[1],
                                                              (k & 4) ? local.max[2] : local.min[2])));
-        } else if (instance.prototype.kind() == PrototypeId::Kind::Curves) {
-            // The control points, widened by the widest radius.
-            CurvesDesc const& desc = impl.curves.get(instance.prototype.value(), "curves").desc;
-            if (desc.points.empty()) return;
-            BufferView const& points = Nearest(desc.points);
-            double r = desc.widths.empty() ? 0.5 * impl.options.defaultCurveWidth : 0.0;
-            for (size_t i = 0; i < desc.widths.count; ++i) r = std::max(r, 0.5 * std::abs(FloatAt(desc.widths, i)));
-            for (size_t i = 0; i < points.count; ++i) {
-                const Vec3d c(FloatAt(points, 3 * i), FloatAt(points, 3 * i + 1), FloatAt(points, 3 * i + 2));
-                for (int k = 0; k < 8; ++k)
-                    Extend(bounds, transform.transform(Vec3d(c[0] + ((k & 1) ? r : -r), c[1] + ((k & 2) ? r : -r),
-                                                             c[2] + ((k & 4) ? r : -r))));
-            }
+        } else if (prototype.kind() == PrototypeId::Kind::Curves) {
+            backdrop::ExtendByCurves(bounds, impl.curves.get(prototype.value(), "curves").desc,
+                                     impl.options.defaultCurveWidth, transform);
         } else {
-            SpheresDesc const& desc = impl.spheres.get(instance.prototype.value(), "spheres").desc;
+            SpheresDesc const& desc = impl.spheres.get(prototype.value(), "spheres").desc;
             if (desc.centers.empty()) return;
             BufferView const& centers = Nearest(desc.centers);
             for (size_t i = 0; i < centers.count; ++i) {

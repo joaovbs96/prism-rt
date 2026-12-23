@@ -16,16 +16,19 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 class Material;
+class Geometry;
 class SceneManager;
 
 namespace prism {
 class RendererContext;
 class MaterialOutputs;
+struct Revision;
 }
 
 namespace prism::detail {
@@ -36,10 +39,17 @@ struct PlacementInfo {
     int primId = -1;
     int instanceId = -1;
     uint64_t userData = 0;
-    // The mesh's coarse face per triangle (elementId); empty: the triangle
-    // for triangle lists, none (-1) otherwise.
-    prism::mesh::SharedFaceTable coarseFaces;
+    // The mesh's coarse face per triangle (elementId), its revision's; empty:
+    // the triangle for triangle lists, none (-1) otherwise.
+    prism::mesh::SharedFaceTable const* coarseFaces = nullptr;
     bool triangleList = false;  // a mesh taken as given (glTF, OBJ)
+    // The elementId of a hit's primitive.
+    int32_t element(int primitive) const
+    {
+        const size_t faces = coarseFaces ? coarseFaces->size() : 0;
+        if (triangleList && faces == 0) return primitive;
+        return primitive >= 0 && size_t(primitive) < faces ? int32_t((*coarseFaces)[size_t(primitive)]) : -1;
+    }
 };
 
 // SceneManager's render settings, applied to
@@ -69,10 +79,14 @@ struct SceneRenderSettings {
 // renders it while the scene commits the next one.
 struct CommittedRevision {
     std::shared_ptr<SceneManager> manager;
-    std::shared_ptr<const std::unordered_map<unsigned, PlacementInfo>> placements;
+    std::shared_ptr<const Revision> scene;
     uint64_t revision = 0;
-    // The placement of an Embree geometry id, or null.
-    PlacementInfo const* placement(unsigned geometryId) const;
+    // What an Embree geometry id places (none: nothing).
+    PRISM_INTERNAL_API std::optional<PlacementInfo> placement(unsigned geometryId) const;
+    // The geometry id `instance` is placed as (-1: it is not).
+    PRISM_INTERNAL_API int placementOf(InstanceId instance) const;
+    // The geometry a placement's prototype owns (null: no such placement).
+    PRISM_INTERNAL_API Geometry const* prototypeGeometry(unsigned geometryId) const;
 };
 
 // The render lock of a scene (its sessions render one at a time, and a
@@ -138,6 +152,10 @@ struct PRISM_INTERNAL_API SceneAccess {
     // setRenderSettings), so sessions see another session's change.
     static SceneRenderSettings const& renderSettings(Scene const& scene);
     static uint64_t renderSettingsGeneration(Scene const& scene);
+    // The scene's instances and lights: what a loader added is the difference
+    // of the lists before and after it.
+    static std::vector<InstanceId> instances(Scene const& scene);
+    static std::vector<LightId> lights(Scene const& scene);
     // Held by the scene's sessions while they render: one at a time per
     // scene (the render settings above live on the committed revision).
     static std::mutex& renderMutex(Scene const& scene);
@@ -147,8 +165,8 @@ struct PRISM_INTERNAL_API SceneAccess {
     static CommittedRevision committedRevision(Scene const& scene);
     // The last committed revision's scene; throws when nothing is committed.
     static SceneManager& committed(Scene& scene);
-    // The placement of an Embree geometry id of the committed scene, or null.
-    static PlacementInfo const* placement(Scene const& scene, unsigned geometryId);
+    // What an Embree geometry id of the committed scene places (none: nothing).
+    static std::optional<PlacementInfo> placement(Scene const& scene, unsigned geometryId);
     // The materials of the committed revision that declare outputs, with
     // them (empty: none, or nothing committed); call with the render lock held.
     using MaterialOutputTable = std::vector<std::pair<Material const*, std::shared_ptr<const MaterialOutputs>>>;

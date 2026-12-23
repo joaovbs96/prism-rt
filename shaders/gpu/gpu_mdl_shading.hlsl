@@ -53,7 +53,7 @@ void gpu_fill_texture_spaces(inout Shading_state_material state)
 }
 #endif
 
-// The object space of the hit's instance (SceneManager::placement_objects;
+// The object space of the hit's instance (SceneManager::placementTransform;
 // ~0u: none, world space): MDL's state::transform_*() matrices, rows for
 // column vectors. An instance's object space is its placement transform
 // (GpuInstance's columns, translations in w), after the object space of
@@ -238,7 +238,8 @@ bool gpu_bsdf_inputs_finite(Shading_state_material state, float3 k1)
 // direction then counts only on the same side of that normal and of the
 // interpolated or the triangle's (gpu_mdl_side_allowed). A pdf call first
 // records the normal through mdl_adapt_normal. For BSDFs with several normals
-// the state takes the surface nearer to the first.
+// the state takes the triangle's surface if one of them is nearer to it or the
+// interpolated one faces away from the viewer, and they then all adapt to it.
 struct GpuShadingGeometry {
     bool overrides;    // the state changed: gpu_mdl_restore_geometry
     bool flat;         // the BSDFs take one normal, `mapped`
@@ -267,14 +268,16 @@ GpuShadingGeometry gpu_mdl_shading_geometry(SurfaceHit hit, GpuMaterial material
     pd.flags = 0;
     g_prism_capture_normals = true;
     g_prism_captured_normals = 0u;
-    g_prism_captured_several = false;
+    g_prism_captured_several = g_prism_captured_triangle = false;
     prism_mdl_bsdf_pdf(material.info.y, backface, pd, state);
     g_prism_capture_normals = false;
     if (g_prism_captured_normals == 0u) return g;
     const float3 n = g_prism_captured_normal;
+    g_prism_shading_normal = g.shading;
     if (g_prism_captured_several) {
-        g.overrides = dot(n, geometric) > dot(n, g.shading);
-        if (g.overrides) state.geom_normal = geometric;
+        g.overrides = g_prism_captured_triangle || dot(g.shading, k1) * dot(geometric, k1) < 0.0f;
+        if (g.overrides)
+            state.geom_normal = g_prism_shading_normal = g_prism_captured_normal = g_prism_captured_input = geometric;
     } else if (dot(abs(n - g.shading), (float3)1.0f) > 1e-5f) {
         g.onShading = dot(g.shading, k1) * dot(n, k1) > 0.0f;
         g.onGeometric = dot(geometric, k1) * dot(n, k1) > 0.0f;
@@ -283,7 +286,6 @@ GpuShadingGeometry gpu_mdl_shading_geometry(SurfaceHit hit, GpuMaterial material
         if (g.flat) state.geom_normal = n;
     }
     g_prism_overrides_geometry = g.overrides;
-    g_prism_shading_normal = g.shading;
     return g;
 }
 
@@ -601,10 +603,11 @@ float gpu_mdl_cutout_opacity(SurfaceHit hit, GpuMaterial material)
 // for a thin-walled material, through the dispatch of the thin walls'
 // programs only (prism_mdl_*_thin), so shadow rays do not inline every
 // program's BSDF a second time.
-// Unlike gpu_mdl_sample it sets the material's normal as the geometric one
-// only where the interpolated normal has the ray on its other side: its callers
-// keep only a null event (a cutout) or a straight transmission (k2 = -k1). For
-// those the override changes neither the sample nor its weight elsewhere (k1
+// Unlike gpu_mdl_sample it sets the BSDFs' surface (gpu_mdl_shading_geometry)
+// only where the interpolated normal has the ray on its other side or several
+// normals adapt to the triangle's: its callers keep only a null event (a
+// cutout) or a straight transmission (k2 = -k1). For those the override
+// changes neither the sample nor its weight elsewhere (k1
 // lies on one side of both normals, so -k1 lies beyond both, and the
 // thin-walled transmission flips about the shading normal either way), and an
 // MNEE vertex with a leaning normal already fails the chain's refraction test
@@ -660,15 +663,18 @@ BsdfSample gpu_mdl_thin_sample(SurfaceHit hit, GpuMaterial material, inout Rng r
         // MDL's back-face BSDF belongs to thin-walled materials only; solid
         // glass uses its surface BSDF on both sides.
         g_prism_captured_normals = 0u;
-        g_prism_captured_several = false;
+        g_prism_captured_several = g_prism_captured_triangle = false;
         for (int pass = 0; pass < 2; ++pass) {
             g_prism_capture_normals = pass == 0;
             prism_mdl_bsdf_sample_thin(material.info.y, !hit.front_face && thinWall, data, state);
             g_prism_capture_normals = false;
+            const bool several = g_prism_captured_several;
+            if (several) g_prism_captured_normal = g_prism_captured_input = g_prism_geometry_normal;
             const float side = dot(g_prism_captured_normal, wo);
-            if (pass == 1 || g_prism_captured_normals == 0u || g_prism_captured_several ||
-                side * dot(state.geom_normal, wo) > 0.0f || !(side * dot(g_prism_geometry_normal, wo) > 0.0f)) break;
-            g_prism_shading_normal = state.geom_normal;
+            const bool nearTriangle = several && g_prism_captured_triangle;
+            if (pass == 1 || g_prism_captured_normals == 0u || !(side * dot(g_prism_geometry_normal, wo) > 0.0f) ||
+                (!nearTriangle && side * dot(state.geom_normal, wo) > 0.0f)) break;
+            g_prism_shading_normal = several ? g_prism_geometry_normal : state.geom_normal;
             g_prism_overrides_geometry = true;
             state.geom_normal = g_prism_captured_normal;
             data.xi = xi;  // libbsdf rescales it when it picks a lobe

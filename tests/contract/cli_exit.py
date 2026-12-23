@@ -79,6 +79,7 @@ def main() -> int:
         ("--backdrop-shape with an unknown shape", ["--scene", str(scene), *RENDER, "--backdrop-shape", "dome"], 1),
         ("--material-name without --material", ["--scene", str(scene), *RENDER, "--material-name", "x"], 1),
         ("a cache command with a render option", ["--cache-info", "--spp", "4"], 1),
+        ("--self-test with a render option", ["--self-test", "report.txt", "--spp"], 1),
         ("a material that failed to load", [*broken, "--output", str(work / "broken.exr")], 1),
         ("--strict with a material that failed", [*broken, "--strict",
                                                   "--output", str(strict_out)], 1),

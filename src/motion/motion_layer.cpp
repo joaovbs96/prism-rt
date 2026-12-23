@@ -268,7 +268,7 @@ std::shared_ptr<const Layer> BuildLayer(SceneManager& scene, Inputs const& input
         ++layer->placementsBySteps[steps];
         layer->steps = std::max(layer->steps, steps);
     };
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         RTCGeometry attached = scene.scene ? rtcGetGeometry(scene.scene, unsigned(id)) : nullptr;
         if (!attached) continue;
         auto input = inputs.placements.find(id);

@@ -1,0 +1,46 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./smoothed_box_coat.usda@
+    ]
+    upAxis = "Y"
+)
+
+# smoothed_box_coat.usda with a normal map on the coat as well: it leans a few
+# degrees off the averaged normals and must not hide the base's faces.
+over "World"
+{
+    over "Box"
+    {
+        vector3f[] primvars:coatNormal = [(0.7226359, -1, 1.1667893), (1.240274, -1, -0.7650623), (0.7226359, 1, 1.1667893), (1.240274, 1, -0.7650623), (-1.2092157, -1, 0.6491512), (-0.6915776, -1, -1.2827004), (-1.2092157, 1, 0.6491512), (-0.6915776, 1, -1.2827004)] (
+            interpolation = "vertex"
+        )
+    }
+
+    over "Looks"
+    {
+        over "Coated"
+        {
+            def Shader "CoatNormal"
+            {
+                uniform token info:id = "ND_geompropvalue_vector3"
+                string inputs:geomprop = "coatNormal"
+                vector3f outputs:out
+            }
+
+            def Shader "UnitCoatNormal"
+            {
+                uniform token info:id = "ND_normalize_vector3"
+                vector3f inputs:in.connect = </World/Looks/Coated/CoatNormal.outputs:out>
+                vector3f outputs:out
+            }
+
+            over "S"
+            {
+                vector3f inputs:geometry_coat_normal.connect = </World/Looks/Coated/UnitCoatNormal.outputs:out>
+            }
+        }
+    }
+}

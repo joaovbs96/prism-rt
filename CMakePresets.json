@@ -86,6 +86,50 @@
         "PRISM_BUILD_HYDRA": "ON",
         "PRISM_COPY_ASSETS": "ON"
       }
+    },
+    {
+      "name": "ci-windows",
+      "displayName": "PrismRT as CI configures it (Windows; tools/run_ci_tests.py checks these)",
+      "inherits": "prism-hydra",
+      "cacheVariables": {
+        "PRISM_BUILD_PYTHON": "ON",
+        "PRISM_ENABLE_VULKAN": "ON",
+        "PRISM_ENABLE_OIDN": "ON",
+        "PRISM_ENABLE_OPENVDB": "ON",
+        "PRISM_EMBED_BUILD_PATHS": "OFF",
+        "PRISM_SHADER_PACK": "ON",
+        "PRISM_PYTHON_WHEEL_SPLIT": "ON"
+      }
+    },
+    {
+      "name": "ci-macos",
+      "displayName": "PrismRT as CI configures it (macOS; tools/run_ci_tests.py checks these)",
+      "inherits": "prism-hydra-mac",
+      "cacheVariables": {
+        "PRISM_BUILD_PYTHON": "ON",
+        "PRISM_ENABLE_VULKAN": "ON",
+        "PRISM_ENABLE_OIDN": "ON",
+        "PRISM_ENABLE_OPENVDB": "ON",
+        "PRISM_EMBED_BUILD_PATHS": "OFF",
+        "PRISM_PYTHON_WHEEL_SPLIT": "ON",
+        "PRISM_METAL_SHADER_CONVERTER": "OFF"
+      }
+    },
+    {
+      "name": "ci-linux",
+      "displayName": "PrismRT as CI configures it (Linux, the usdview build; tools/run_ci_tests.py checks these)",
+      "inherits": "prism-hydra-linux",
+      "cacheVariables": {
+        "PRISM_BUILD_PYTHON": "ON",
+        "PRISM_ENABLE_VULKAN": "ON",
+        "PRISM_ENABLE_OIDN": "ON",
+        "PRISM_ENABLE_OPENVDB": "ON",
+        "PRISM_EMBED_BUILD_PATHS": "OFF",
+        "PRISM_SHADER_PACK": "ON",
+        "CMAKE_EXE_LINKER_FLAGS": "-Wl,--as-needed",
+        "CMAKE_SHARED_LINKER_FLAGS": "-Wl,--as-needed",
+        "CMAKE_MODULE_LINKER_FLAGS": "-Wl,--as-needed"
+      }
     }
   ],
   "buildPresets": [

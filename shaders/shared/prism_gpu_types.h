@@ -126,7 +126,6 @@ static const uint kFramePixelCenters = 65536u;  // camera rays through pixel cen
 static const uint kFrameSeparateDome = 131072u; // the dome sampled besides one other light (SampleSettings::separateDome)
 static const uint kFrameRouletteUnclamped = 262144u; // Russian roulette keeps paths of weight 1 or more (SampleSettings::rouletteMode)
 static const uint kFrameDomeFolding = 524288u; // dome samples folded above reflection-only surfaces (SampleSettings::domeFolding)
-static const uint kFrameApproximate = 16777216u; // the approximate preview (PathTracer::approx)
 // Material textures filtered in software as on the CPU (GpuTextureFilter::Reference);
 // only in kernels with the reference filter, so the others are unchanged.
 #if !defined(__HLSL_VERSION) || !defined(PRISM_FEATURE_REFERENCE_TEXTURES) || PRISM_FEATURE_REFERENCE_TEXTURES
@@ -324,8 +323,9 @@ struct GpuFrame {
     uint4 size;                  // x: width, y: height, z: preview width, w: preview height
     uint4 settings;              // x: max depth, y: roulette depth, z: flags, w: seed
     uint4 work;                  // x: thread count, y: image mode: pixels traced in parallel
-                                 // (0: one sample per listed pixel), z: mode, w: image mode: samples
-                                 // of each pixel traced one after the other (0, 1: one)
+                                 // (0: one sample per listed pixel); preview: not 0: its pixels are
+                                 // listed; caustic pass: the first light path, z: mode, w: image mode:
+                                 // samples of each pixel traced one after the other (0, 1: one)
     uint4 counts;                // x: MDL texture count, y: debug view, z: sample number,
                                  // w: light contribution mask (0: all)
     uint4 lights;                // x: light records, y: analytic lights, z: domes, w: Sobol groups (0: kSobolGroups)

@@ -1,5 +1,6 @@
 // Curves refined into linear rounded cones (curve_conversion.h).
 #include "scene/curve_conversion.h"
+#include "motion/motion.h"
 
 #include <algorithm>
 #include <array>
@@ -31,6 +32,18 @@ double Element(BufferView const& view, size_t i, uint32_t c)
 }
 
 int64_t Integer(BufferView const& view, size_t i) { return int64_t(Element(view, i, 0)); }
+
+// The point counts LayoutCurve takes, for messages.
+std::string ValidCounts(Type type, Basis basis, Wrap wrap)
+{
+    const bool periodic = wrap == Wrap::Periodic;
+    const std::string kind = periodic ? "periodic " : "";
+    if (type == Type::Linear) return kind + "linear curves need at least " + (periodic ? "3" : "2");
+    if (basis == Basis::Bezier) return kind + "cubic Bezier curves need " + (periodic ? "3, 6, 9, ..." : "4, 7, 10, ...");
+    return (wrap == Wrap::Pinned ? "pinned " : kind) + "cubic " +
+           (basis == Basis::Bspline ? "B-spline" : "Catmull-Rom") + " curves need at least " +
+           (periodic ? "3" : wrap == Wrap::Pinned ? "2" : "4");
+}
 
 struct Vec {
     double x = 0, y = 0, z = 0;
@@ -141,11 +154,7 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
 {
     RefinedCurves out;
     if (desc.points.empty()) Invalid("curves need points");
-    // The sample nearest to time 0 renders.
-    BufferView const* pointsView = &desc.points.front().value;
-    for (auto const& sample : desc.points)
-        if (std::abs(sample.time) < std::abs(desc.points.front().time)) pointsView = &sample.value;
-    BufferView const& points = *pointsView;
+    BufferView const& points = desc.points[motion::NearestIndex(desc.points)].value;
     if (!points.empty() && (points.components != 3 || (points.type != DataType::Float32 &&
                                                          points.type != DataType::Float64)))
         Invalid("curve points need 3 Float32 or Float64 components");
@@ -197,6 +206,16 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
     out.defaultWidths = !hasWidths;
     out.normalsIgnored = !desc.normals.empty();
     const double defaultRadius = 0.5 * defaultWidth;
+    // The radius of width i: negative and non-finite widths count as 0.
+    auto radius = [&](size_t i) {
+        const double r = 0.5 * Element(widths, i, 0);
+        return std::isfinite(r) && r > 0.0 ? r : 0.0;
+    };
+    for (size_t i = 0; i < widths.count; ++i)
+        if (const double width = Element(widths, i, 0); !std::isfinite(width) || width < 0.0) {
+            out.warnings.push_back("negative or non-finite widths count as 0");
+            break;
+        }
 
     // Primvars of a supported interpolation and size, by name.
     std::vector<Source> sources;
@@ -239,7 +258,8 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
             if (out.warnings.size() < 16) out.warnings.push_back("curve " + std::to_string(c) + " " + why + "; skipped");
         };
         if (!valid[c]) {
-            drop("has an invalid vertex count (" + std::to_string(count) + ")");
+            drop("has an invalid vertex count (" + std::to_string(count) + "): " +
+                 ValidCounts(desc.type, desc.basis, desc.wrap));
             continue;
         }
         CurveLayout const& layout = layouts[c];
@@ -259,7 +279,7 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
                     Element(points, size_t(point), 2)};
             if (!std::isfinite(cp.p.x) || !std::isfinite(cp.p.y) || !std::isfinite(cp.p.z)) ok = false;
             if (!hasWidths) cp.r = defaultRadius;
-            else if (widthsInterpolation == Interpolation::Vertex) cp.r = 0.5 * Element(widths, size_t(point), 0);
+            else if (widthsInterpolation == Interpolation::Vertex) cp.r = radius(size_t(point));
             cp.primvars.assign(size_t(stride), 0.0);
             for (Source const& source : sources)
                 if (source.interpolation == Interpolation::Vertex)
@@ -272,11 +292,18 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
         }
         // Per curve: constant and uniform values; varying ones per segment end.
         double curveRadius = defaultRadius;
-        if (hasWidths && widthsInterpolation == Interpolation::Constant) curveRadius = 0.5 * Element(widths, 0, 0);
-        if (hasWidths && widthsInterpolation == Interpolation::Uniform) curveRadius = 0.5 * Element(widths, c, 0);
+        if (hasWidths && widthsInterpolation == Interpolation::Constant) curveRadius = radius(0);
+        if (hasWidths && widthsInterpolation == Interpolation::Uniform) curveRadius = radius(c);
         const bool varyingWidths = hasWidths && widthsInterpolation == Interpolation::Varying;
+        const bool vertexWidths = hasWidths && widthsInterpolation == Interpolation::Vertex;
         if (hasWidths && (widthsInterpolation == Interpolation::Constant || widthsInterpolation == Interpolation::Uniform))
             for (ControlPoint& cp : control) cp.r = curveRadius;
+        bool wide = std::any_of(control.begin(), control.end(), [](ControlPoint const& cp) { return cp.r > 0.0; });
+        for (uint32_t k = 0; varyingWidths && k < layout.varyingCount; ++k) wide = wide || radius(varyingFirst + k) > 0.0;
+        if (!wide) {
+            drop("has no width above 0");
+            continue;
+        }
 
         // The wrapped control points (phantoms reflect the end points: 2 P[0] - P[1]).
         auto controlAt = [&](int64_t index) -> ControlPoint {
@@ -325,7 +352,7 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
             // Varying values: linear over the segment.
             const size_t v0 = varyingFirst + s;
             const size_t v1 = varyingFirst + (desc.wrap == Wrap::Periodic ? (s + 1) % layout.varyingCount : s + 1);
-            if (varyingWidths) sample.r = 0.5 * (Element(widths, v0, 0) * (1.0 - t) + Element(widths, v1, 0) * t);
+            if (varyingWidths) sample.r = radius(v0) * (1.0 - t) + radius(v1) * t;
             for (Source const& source : sources) {
                 if (source.interpolation == Interpolation::Vertex) continue;
                 for (int k = 0; k < source.components; ++k) {
@@ -359,17 +386,28 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
                 ControlPoint const* cps = &wrapped[size_t(s) * layout.step];
                 for (int j = 0; j < 3; ++j) polygon += Length(cps[j + 1].p - cps[j].p);
                 const double tolerance = std::max(0.05 * thinnest, 1.0e-3 * polygon);
+                // Vertex widths are cubic as well: the pieces' radii stay
+                // within a fraction of the segment's widest radius.
+                double radiusTolerance = 0.0;
+                if (vertexWidths)
+                    for (double t : {0.0, 0.25, 0.5, 0.75, 1.0})
+                        radiusTolerance = std::max(radiusTolerance, 0.05 * evaluate(s, t).r);
                 for (pieces = 1; pieces < 16; ++pieces) {
-                    double deviation = 0.0;
-                    for (uint32_t k = 0; k < pieces && deviation <= tolerance; ++k) {
+                    double deviation = 0.0, radiusDeviation = 0.0;
+                    for (uint32_t k = 0;
+                         k < pieces && deviation <= tolerance && radiusDeviation <= radiusTolerance; ++k) {
                         const double t0 = double(k) / pieces, t1 = double(k + 1) / pieces;
-                        const Vec p0 = evaluate(s, t0).p, p1 = evaluate(s, t1).p;
+                        const Sample p0 = evaluate(s, t0), p1 = evaluate(s, t1);
                         for (double f : {0.25, 0.5, 0.75}) {
-                            const Vec chord = p0 * (1.0 - f) + p1 * f;
-                            deviation = std::max(deviation, Length(evaluate(s, t0 + f * (t1 - t0)).p - chord));
+                            const Sample exact = evaluate(s, t0 + f * (t1 - t0));
+                            const Vec chord = p0.p * (1.0 - f) + p1.p * f;
+                            deviation = std::max(deviation, Length(exact.p - chord));
+                            if (vertexWidths)
+                                radiusDeviation =
+                                    std::max(radiusDeviation, std::abs(exact.r - (p0.r * (1.0 - f) + p1.r * f)));
                         }
                     }
-                    if (deviation <= tolerance) break;
+                    if (deviation <= tolerance && radiusDeviation <= radiusTolerance) break;
                 }
             }
             for (uint32_t k = 0; k < pieces; ++k) {

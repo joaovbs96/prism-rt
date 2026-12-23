@@ -3,6 +3,7 @@
 #include "hydra/bridge/snapshot.h"
 #include "usd/gf_convert.h"
 
+#include "pxr/imaging/hd/geomSubsetSchema.h"
 #include "pxr/imaging/hd/meshSchema.h"
 #include "pxr/imaging/hd/primvarSchema.h"
 
@@ -48,7 +49,7 @@ _SubdivisionSettings _SubdivisionSettingsFrom(RenderSettings const &settings)
     result.displacementLevel = prism::defaults::ClampSubdivisionLevel(settings.displacementLevel);
     result.displacementMaxFaces = size_t(prism::defaults::ClampFaces(settings.displacementMaxFaces));
     result.budgetFaces = size_t(prism::defaults::ClampFaces(settings.subdivisionBudgetFaces));
-    result.sharedTangents = settings.sharedTangents;
+    result.sharedTangents = prism::mesh::ResolveSharedTangents(settings.sharedTangents);
     result.bvhQuality = prism::ResolveBvhQuality(settings.bvhQuality, true, false);
     return result;
 }
@@ -224,30 +225,88 @@ std::shared_ptr<Material> _ResolveMaterial(
         ++snapshot->prototypePool->materialResolutions[materialPath];
     }
     snapshot->resolvedMaterials.emplace(materialPath, resolved);
+    snapshot->displacementDigests[materialPath] =
+        MaterialService::DisplacementDigest(materialPrim.dataSource, materialPath);
     return resolved;
 }
 
-// The material bound to a mesh when it displaces it (the geometry then
-// depends on it). Serial: resolution fills the snapshot's material table.
-Material const *_DisplacingMaterial(HdSceneIndexBaseRefPtr const &sceneIndex,
-                                    HdContainerDataSourceHandle const &ds,
-                                    MaterialService *materials, Snapshot *snapshot)
+std::vector<MaterialFaceSet> _MaterialFaceSets(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &mesh,
+                                               TfTokenVector const &purposes)
 {
-    const SdfPath materialPath = _MaterialPath(ds, snapshot->bindingPurposes);
-    if (materialPath.IsEmpty()) return nullptr;
-    std::shared_ptr<Material> material = _ResolveMaterial(sceneIndex, materialPath, materials, snapshot);
-    return material && material->hasDisplacement() ? material.get() : nullptr;
+    std::vector<MaterialFaceSet> result;
+    for (SdfPath const &childPath : sceneIndex->GetChildPrimPaths(mesh)) {
+        HdSceneIndexPrim const child = sceneIndex->GetPrim(childPath);
+        HdGeomSubsetSchema const subset = HdGeomSubsetSchema::GetFromParent(child.dataSource);
+        if (!subset) continue;
+        if (auto type = subset.GetType())
+            if (type->GetTypedValue(0.0f) != HdGeomSubsetSchemaTokens->typeFaceSet) continue;
+        MaterialFaceSet set{_MaterialPath(child.dataSource, purposes), {}};
+        if (!set.material.IsEmpty() && _ReadArray(subset.GetIndices(), &set.faces)) result.push_back(std::move(set));
+    }
+    return result;
+}
+
+// The materials that displace a mesh (the geometry then depends on them): the
+// one bound to it and, on their faces, its subsets'. Serial: resolution fills
+// the snapshot's material table.
+MeshDisplacers _Displacers(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
+                           HdContainerDataSourceHandle const &ds,
+                           MaterialService *materials, Snapshot *snapshot)
+{
+    MeshDisplacers result;
+    auto add = [&](std::shared_ptr<Material> const &material) {
+        if (material && material->hasDisplacement()) result.owners.push_back(material);
+    };
+    std::shared_ptr<Material> const own =
+        _ResolveMaterial(sceneIndex, _MaterialPath(ds, snapshot->bindingPurposes), materials, snapshot);
+    const bool ownDisplaces = own && own->hasDisplacement();
+    add(own);
+    std::vector<Material const *> faceMaterials;  // per face, once a subset matters
+    for (auto const &[materialPath, faces] : _MaterialFaceSets(sceneIndex, path, snapshot->bindingPurposes)) {
+        if (!ownDisplaces && faceMaterials.empty() &&
+            !MaterialService::MayDisplace(sceneIndex->GetPrim(materialPath).dataSource)) continue;
+        std::shared_ptr<Material> const material = _ResolveMaterial(sceneIndex, materialPath, materials, snapshot);
+        if (!material) continue;
+        add(material);
+        if (faceMaterials.empty()) {
+            VtIntArray counts;
+            if (auto topology = HdMeshSchema::GetFromParent(ds).GetTopology())
+                _ReadArray(topology.GetFaceVertexCounts(), &counts);
+            faceMaterials.assign(counts.size(), own.get());
+        }
+        for (int const face : std::as_const(faces))
+            if (face >= 0 && static_cast<size_t>(face) < faceMaterials.size()) faceMaterials[face] = material.get();
+    }
+    static_cast<prism::mesh::Displacers &>(result) =
+        faceMaterials.empty() ? prism::mesh::Displacers(own.get()) : prism::mesh::Displacers(faceMaterials);
+    return result;
+}
+
+// What displaces a mesh, as a number: the displacement networks of the materials bound to it and
+// to its subsets, and the subsets' faces (0: no such network). Two scenes that agree on it displace the
+// mesh alike. `materials` holds the networks' digests; the missing ones are read from the scene.
+size_t _DisplacementDigest(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
+                           HdContainerDataSourceHandle const &ds, TfTokenVector const &purposes,
+                           _DisplacementDigests *materials)
+{
+    auto network = [&](SdfPath const &material) {
+        if (material.IsEmpty()) return size_t(0);
+        auto const [found, missing] = materials->try_emplace(material);
+        if (missing)
+            found->second = MaterialService::DisplacementDigest(sceneIndex->GetPrim(material).dataSource, material);
+        return found->second;
+    };
+    size_t digest = network(_MaterialPath(ds, purposes));
+    bool displaces = digest != 0;
+    for (auto const &[material, faces] : _MaterialFaceSets(sceneIndex, path, purposes)) {
+        const size_t own = network(material);
+        displaces |= own != 0;
+        digest = TfHash::Combine(digest, own, faces);
+    }
+    return displaces ? digest : 0;
 }
 
 Float3 _ToFloat3(GfVec3f const &v) { return {v[0], v[1], v[2]}; }
-
-// The object space of placement `id` (SceneManager::placement_objects): the
-// prim's world transform.
-void _SetObjectSpace(Snapshot *snapshot, unsigned int id, prism::Matrix4d const &world)
-{
-    if (world == prism::Matrix4d()) snapshot->scene->placement_objects.erase(int(id));
-    else snapshot->scene->placement_objects[int(id)] = prism::ObjectTransformOf(world);
-}
 
 unsigned int _AttachPrototype(Snapshot *snapshot, SdfPath const &path,
                               Snapshot::Prototype const &prototype,
@@ -259,12 +318,10 @@ unsigned int _AttachPrototype(Snapshot *snapshot, SdfPath const &path,
     const prism::Matrix4d matrix = prism::usd::ToMatrix4d(world);
     const unsigned int id = prism::revision::AttachInstance(
         snapshot->device, snapshot->scene->scene, prototype.scene, matrix);
-    snapshot->scene->geometry.emplace(id, prototype.geometry);
-    snapshot->scene->intersection_geometry.emplace(id, prototype.geometry->geom);
-    snapshot->scene->placement_transforms.emplace(id, prism::revision::PlacementTransformOf(
+    snapshot->scene->place(int(id), prototype.geometry, true);
+    snapshot->scene->setPlacementTransform(int(id), prism::revision::PlacementTransformOf(
         matrix, prototype.geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE));
-    snapshot->scene->placement_materials.emplace(id, prototype.binding);
-    _SetObjectSpace(snapshot, id, matrix);
+    snapshot->scene->bind(int(id), prototype.binding);
     snapshot->scene->disabled_placements.erase(id);
     snapshot->placementEnabled[id] = true;
     snapshot->placementMatrices[id] = world;
@@ -285,9 +342,8 @@ void _SetInstanceTransform(Snapshot *snapshot, unsigned int id,
     if (previous != snapshot->placementMatrices.end() && previous->second == world) return;
     const prism::Matrix4d matrix = prism::usd::ToMatrix4d(world);
     if (!prism::revision::MoveInstance(snapshot->scene->scene, id, matrix)) return;
-    snapshot->scene->placement_transforms[id] = prism::revision::PlacementTransformOf(
-        matrix, prototype.geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE);
-    _SetObjectSpace(snapshot, id, matrix);
+    snapshot->scene->setPlacementTransform(int(id), prism::revision::PlacementTransformOf(
+        matrix, prototype.geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE));
     snapshot->placementMatrices[id] = world;
     ++snapshot->lastPlacementTransformsUpdated;
 }
@@ -530,11 +586,7 @@ bool _ApplyHiddenGeometryBudget(Snapshot *snapshot, bool useCurrentEligibility)
             --snapshot->enabledPlacementCount;
             _TrackPrototypeEnabled(snapshot, id, false);
         }
-        snapshot->scene->geometry.erase(id);
-        snapshot->scene->intersection_geometry.erase(id);
-        snapshot->scene->placement_materials.erase(id);
-        snapshot->scene->placement_transforms.erase(id);
-        snapshot->scene->placement_objects.erase(id);
+        snapshot->scene->removePlacement(int(id));
         auto instance = snapshot->geomToInstanceId.find(id);
         if (instance != snapshot->geomToInstanceId.end() && instance->second >= 0)
             --snapshot->instanceCount;

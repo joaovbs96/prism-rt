@@ -178,21 +178,22 @@ E EnumFrom(nb::handle value, const char* what)
             if (auto aov = AovFromName(nb::cast<std::string>(value))) return *aov;
         }
     }
-    if (nb::isinstance<nb::str>(value)) {
-        const std::string wanted = Normalized(nb::cast<std::string>(value));
-        // __members__ is a mappingproxy (enum.Enum), not a dict.
-        nb::object items = type.attr("__members__").attr("items")();
-        std::string names;
-        for (nb::handle item : items) {
-            const std::string text = nb::cast<std::string>(item[0]);
-            if (Normalized(text) == wanted) return nb::cast<E>(item[1]);
-            names += (names.empty() ? "" : ", ") + text;
-        }
+    const bool named = nb::isinstance<nb::str>(value);
+    const std::string wanted = named ? Normalized(nb::cast<std::string>(value)) : std::string();
+    // __members__ is a mappingproxy (enum.Enum), not a dict.
+    nb::object items = type.attr("__members__").attr("items")();
+    std::string names;
+    for (nb::handle item : items) {
+        const std::string text = nb::cast<std::string>(item[0]);
+        if (named && Normalized(text) == wanted) return nb::cast<E>(item[1]);
+        names += (names.empty() ? "" : ", ") + text;
+    }
+    if (named)
         Throw(ErrorCode::InvalidArgument, std::string(what) + ": unknown value '" + nb::cast<std::string>(value) +
                                               "' (expected one of " + names + ")");
-    }
     Throw(ErrorCode::InvalidArgument, std::string(what) + ": expected a " +
-                                          nb::cast<std::string>(type.attr("__name__")) + " or its name");
+                                          nb::cast<std::string>(type.attr("__name__")) + " or one of its names (" +
+                                          names + ")");
 }
 
 // ── Time samples: a value, or a list of (time, value) pairs.
@@ -264,7 +265,10 @@ struct Struct {
     template <class M>
     Struct& ro(const char* name, M T::*member, const char* doc = "")
     {
-        cls.def_ro(name, member, doc);
+        if constexpr (std::is_same_v<M, std::string>)
+            cls.def_prop_ro(name, [member](T const& self) { return Utf8Text(self.*member); }, doc);
+        else
+            cls.def_ro(name, member, doc);
         names.push_back(name);
         return *this;
     }
@@ -275,6 +279,20 @@ struct Struct {
         cls.def_prop_rw(
             name, [member](T const& self) { return self.*member; },
             [member, name](T& self, nb::handle value) { self.*member = EnumFrom<E>(value, name); }, doc);
+        names.push_back(name);
+        return *this;
+    }
+    // An enum field that took numbers before it took names: both.
+    template <class E>
+    Struct& enOrNumber(const char* name, E T::*member, const char* doc = "")
+    {
+        cls.def_prop_rw(
+            name, [member](T const& self) { return self.*member; },
+            [member, name](T& self, nb::handle value) {
+                if (PyIndex_Check(value.ptr()) && nb::try_cast<E>(value, self.*member)) return;
+                self.*member = EnumFrom<E>(value, name);
+            },
+            doc);
         names.push_back(name);
         return *this;
     }

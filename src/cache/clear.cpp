@@ -4,6 +4,7 @@
 
 #include "policy.h"
 #include "store.h"
+#include "core/utf8_path.h"
 #include "prism/types.h"
 
 #include <algorithm>
@@ -137,7 +138,7 @@ bool Remove(std::filesystem::path const& path, uint64_t bytes, ClearOutcome* out
 // not seen live.
 bool Abandoned(std::filesystem::path const& path, std::filesystem::path const& store, Locks const& locks)
 {
-    const std::string name = path.filename().string();
+    const std::string name = Utf8(path.filename());
     const std::string session = TemporarySession(name);
     if (session.empty()) return AbandonedTemporary(name);
     if (locks.liveSessions.contains(session)) return false;
@@ -168,7 +169,7 @@ void ClearStore(Kind kind, std::filesystem::path const& store, Tally* tally)
         if (!it->is_regular_file(entryError)) continue;
         const std::filesystem::path relative = std::filesystem::relative(it->path(), store, entryError);
         if (entryError) continue;
-        const std::string generic = relative.generic_string();
+        const std::string generic = Utf8Generic(relative);
         const EntryInfo info = Classify(relative);
         const uint64_t bytes = it->file_size(entryError);
         if (info.cls == EntryClass::Temporary) {
@@ -270,7 +271,7 @@ void ClearLegacy(Kind kind, std::filesystem::path const& root, ClearOutcome* out
         if (ec) continue;
         const EntryInfo info = Classify(relative);
         if (info.cls == EntryClass::Housekeeping || info.cls == EntryClass::Unknown) continue;
-        if (info.cls == EntryClass::Entry && !KindCovers(kind, relative.generic_string(), info)) continue;
+        if (info.cls == EntryClass::Entry && !KindCovers(kind, Utf8Generic(relative), info)) continue;
         if (info.cls == EntryClass::Temporary && kind != Kind::All && kind != Kind::Textures) continue;
         const uint64_t bytes = std::filesystem::file_size(path, ec);
         if (inUse) {

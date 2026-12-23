@@ -3,6 +3,7 @@
 #include "store.h"
 #include "trim_engine.h"
 
+#include "core/utf8_path.h"
 #include "renderer/runtime.h"
 
 #include <algorithm>
@@ -208,7 +209,7 @@ WriteTicket BeginWrite(std::filesystem::path const& destination, uint64_t bytes,
     }
 
     // The floor: the free space must stay above it after this write.
-    const std::string key = store.generic_string();
+    const std::string key = Utf8Generic(store);
     // std::map nodes stay put: the reference survives unlocking.
     Volume& volume = state.volumes[key];
     if (policy.minFreeBytes > 0) {

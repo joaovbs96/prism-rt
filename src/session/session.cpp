@@ -5,9 +5,7 @@
 #include "session_impl.h"
 
 #include "camera/clipping_range.h"
-#include "core/exit_guard.h"
 #include "device/gpu/shader_failure.h"
-#include "material/program/program_events.h"
 
 namespace prism {
 namespace session_detail {
@@ -215,40 +213,8 @@ Session::Impl::~Impl()
     controlChanged.notify_all();
     if (thread.joinable()) thread.join();
     // The creation job owns what it uses (the renderer context).
-    releaseDeviceCreation(true);
+    detail::ReleaseDeviceCreation(std::move(deviceCreation), true);
     engine.reset();
-}
-
-void Session::Impl::releaseDeviceCreation(bool cancel)
-{
-    if (!deviceCreation.valid()) return;
-    auto finish = [cancel](std::future<CreatedDevice>& job) {
-        try {
-            // Dropping the device destroys it: its own background compiles
-            // (raygen prediction, callables) end first when cancelled.
-            auto created = job.get();
-            if (created.device && cancel) created.device->CancelPreparation();
-        } catch (...) {}
-    };
-    if (deviceCreation.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-        finish(deviceCreation);
-        return;
-    }
-    // A teardown (device_teardown.h): the exit of a front end waits for it,
-    // and the device it drops hands its own destruction to another one.
-    auto job = std::make_shared<std::future<CreatedDevice>>(std::move(deviceCreation));
-    // A process that exits meanwhile waits for it before any exit handler
-    // runs (exit_guard.h): the creation runs in the Vulkan loader and driver,
-    // which use libraries (EGL) whose exit handlers free what they use.
-    exit_guard::Arm();
-    auto work = std::make_shared<exit_guard::Work>();
-    device::RunTeardown([job, finish, work](std::function<void()> const& memoryReleased) mutable {
-        // It holds no device memory yet, and the creation itself waits until
-        // running teardowns released theirs: never wait for this one.
-        memoryReleased();
-        finish(*job);
-        work.reset();
-    }, "device.create.abandoned");
 }
 
 void Session::Impl::restartProgressive()
@@ -296,6 +262,8 @@ SessionStatus Session::Impl::statusLocked() const
     status.elapsedSeconds = stats.elapsedSeconds;
     status.samplesPerSecond = stats.samplesPerSecond;
     status.estimatedSecondsRemaining = stats.estimatedSecondsRemaining;
+    status.passScratchBytes = stats.passScratchBytes;
+    status.preparing = state == SessionState::Running && stats.devicePreparing;
     status.samples = engine->samples.load();
     status.activeFraction = status.samples ? engine->activePixelFraction.load() : 1.0;
     status.timeLimitReached = engine->timeLimitReached.load();
@@ -507,6 +475,11 @@ void Session::prepare()
     Validate(options.settings);
     progress::Bind progressBinding(&m_impl->context->progress());
     logging::Bind logBinding(&m_impl->context->logger());
+    m_impl->device->AllowInterimLayout(false);
+    if (options.denoise || std::any_of(options.aovs.begin(), options.aovs.end(), [](Aov aov) {
+            return aov == Aov::Denoised || output::LightAov(KindOf(aov));
+        }))
+        (void)m_impl->device->ExpectLightAovs();
     m_impl->device->Prepare(m_impl->sceneForDevice(options));
 }
 
@@ -668,14 +641,12 @@ Pick Session::pick(unsigned x, unsigned y) const
     pick.position = hit.p;
     pick.normal = hit.n;
     output::ResolveGeometricAov(output::AovKind::Depth, hit, worldToView, projection, &pick.depth);
-    if (auto const* ids = revision.placement(unsigned(hit.geomid))) {
+    if (auto const ids = revision.placement(unsigned(hit.geomid))) {
         pick.instance = ids->instance;
         pick.primId = ids->primId;
         pick.instanceId = ids->instanceId;
         pick.userData = ids->userData;
-        if (ids->triangleList && ids->coarseFaces.size() == 0) pick.elementId = hit.primid;
-        else if (hit.primid >= 0 && size_t(hit.primid) < ids->coarseFaces.size())
-            pick.elementId = int32_t(ids->coarseFaces[size_t(hit.primid)]);
+        pick.elementId = ids->element(hit.primid);
     }
     return pick;
 }
@@ -721,22 +692,7 @@ detail::HostedDevice Session::Impl::acquireDevice(device::DevicePreference prefe
         device::RequestTextureCopiesFor(preference);
         deviceCreationPreference = preference;
         context->progress().Begin(Phase::Device);
-        // Classes compiled while a GPU device is created are translated
-        // early and kept for it (ProgramEvents::Hold).
-        std::shared_ptr<void> programHold;
-        if (preference != device::DevicePreference::Cpu)
-            programHold = material::ProgramEvents::Hold(context->programEvents());
-        deviceCreation = std::async(std::launch::async, [preference, context = context,
-                                                         programHold = std::move(programHold)]() mutable {
-            logging::Bind logBinding(&context->logger());
-            progress::Bind progressBinding(&context->progress());
-            load_profile::Scope profile("device.create");
-            CreatedDevice created;
-            created.device = device::CreateDevice(preference, context->deviceOptions(), &created.note);
-            programHold.reset();
-            context->progress().End(Phase::Device);
-            return created;
-        });
+        deviceCreation = detail::StartDeviceCreation(context, preference, true);
     }
     if (!waitFor(deviceCreation)) {
         ++engine->devicePreparationsInterrupted;
@@ -902,7 +858,7 @@ void SessionAccess::cancelJobs(Session& session)
 void SessionAccess::waitForJobs(Session& session)
 {
     Session::Impl& impl = *session.m_impl;
-    impl.releaseDeviceCreation(impl.jobsCancelled.load());
+    ReleaseDeviceCreation(std::move(impl.deviceCreation), impl.jobsCancelled.load());
     impl.engine->WaitForJobs();
 }
 

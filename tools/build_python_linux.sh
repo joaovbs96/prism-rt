@@ -61,7 +61,7 @@ fi
 archive=${PYTHON_SOURCE_ARCHIVE:-$work/downloads/$archive_name}
 if [ ! -f "$archive" ]; then
     mkdir -p "$work/downloads"
-    curl -fsSL --retry 2 -o "$archive.part" "https://www.python.org/ftp/python/$version/$archive_name"
+    curl -fsSL --retry 5 -o "$archive.part" "https://www.python.org/ftp/python/$version/$archive_name"
     mv "$archive.part" "$archive"
 fi
 echo "$sha256  $archive" | sha256sum -c --status ||

@@ -351,6 +351,8 @@ struct PublishedFrame {
     unsigned int height = 0;
 };
 
+namespace test { struct PlacementCheck; }
+
 class SceneBridge final
 {
 public:
@@ -419,6 +421,7 @@ public:
     prism::Progress::Snapshot GetProgress() const;
 
 private:
+    friend struct test::PlacementCheck;
     class Impl;
     // Prepare's work. `background`: the preparation worker's step, which
     // takes the frame's state the host gave last (no camera, binding or
@@ -436,7 +439,7 @@ private:
     void _CheckMemoryTextures();
     bool _BackgroundStep();
     std::unique_ptr<Impl> _impl;
-    std::atomic<bool> _converged{true};
+    std::atomic<bool> _converged{false};
 };
 
 } // namespace prism::hydra

@@ -40,6 +40,9 @@ inline int64_t Stat(pxr::VtDictionary const& stats,const char* name) {
     return it!=stats.end() && it->second.IsHolding<int64_t>()
         ? it->second.UncheckedGet<int64_t>() : -1;
 }
+// The placements of the displayed snapshot whose geometry is not the one their
+// prototype or sphere batch owns (placement_check.cpp).
+struct PlacementCheck { static size_t Misplaced(SceneBridge const& bridge); };
 template<class T> std::vector<T> Read(pxr::PrismRenderBuffer const& buffer) {
     auto view=buffer.Capture();
     std::vector<T> values(view.pixels?view.pixels->size()/sizeof(T):0);
@@ -92,6 +95,7 @@ struct Fixture {
     pxr::PrismRenderBuffer prim{pxr::SdfPath("/prim"),&thread};
     CameraState camera;
     pxr::HdRenderPassAovBindingVector bindings;
+    pxr::TfTokenVector tags{pxr::HdRenderTagTokens->geometry};
     Fixture() {
         using namespace pxr;
         bridge=std::make_unique<SceneBridge>(scene,&thread);
@@ -115,7 +119,6 @@ struct Fixture {
     }
     ~Fixture() { thread.StopRender(); bridge.reset(); thread.StopThread(); }
     void Prepare() {
-        const pxr::TfTokenVector tags{pxr::HdRenderTagTokens->geometry};
         Wait([&]{
             bridge->Prepare(camera,bindings,tags,Size,Size);
             auto stats=bridge->GetStats(); auto pending=stats.find("preparationPending");
@@ -123,6 +126,7 @@ struct Fixture {
                 !pending->second.UncheckedGet<bool>() &&
                 Stat(stats,"displayedGeneration")>=Stat(stats,"preparationGeneration");
         },"Integration fixture preparation timed out");
+        Require(PlacementCheck::Misplaced(*bridge)==0,"A placement does not have its prototype's geometry");
     }
     void Render() {
         Prepare(); thread.StartRender();

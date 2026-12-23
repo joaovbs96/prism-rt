@@ -17,6 +17,7 @@
 #include <unistd.h>
 #endif
 #include <filesystem>
+#include <iomanip>
 #include <array>
 #include <map>
 #include <set>
@@ -111,6 +112,7 @@ namespace mx = MaterialX;
 #include "material/materialx/usd_network.h"
 #include "usd/material_service/material_service.h"
 #include "core/load_profile.h"
+#include "core/utf8_path.h"
 #include "material/materialx/prepared_template.h"
 #include "material/materialx/cached_document.h"
 #include "material/materialx/preview_surface.h"
@@ -119,6 +121,7 @@ namespace mx = MaterialX;
 #include "mesh/mesh_conversion.h"
 #include "scene/scene_internal.h"
 #include "usd/gf_convert.h"
+#include "usd/open_stage.h"
 #include "usd/usd_mesh_source.h"
 #include "usd/mtlx_color_space.h"
 
@@ -249,6 +252,8 @@ public:
         int primId = -1;
         int instanceId = -1;
         pxr::SdfPath path;                        // the prim (an instance proxy for native instances)
+        // The PointInstancers that draw it from a prototype elsewhere, innermost first.
+        std::vector<pxr::SdfPath> instancers;
     };
 
     size_t sphereCount() const { return m_spherePlacements.size(); }
@@ -259,8 +264,23 @@ public:
 
     // Light and shadow link categories of a placement's prim (its light and
     // shadow categories).
-    using LinkCategories = std::function<void(pxr::SdfPath const&, std::vector<std::string>*,
+    using LinkCategories = std::function<void(PlacementIds const&, std::vector<std::string>*,
                                               std::vector<std::string>*)>;
+
+    // A place a UsdLux light shines from.
+    struct LightPlacement {
+        pxr::GfMatrix4d world{1.0};
+        std::vector<pxr::GfMatrix4d> worldSamples;  // at each motion time
+    };
+    struct PlacedLight {
+        pxr::UsdPrim prim;                          // for a native instance: the prototype's
+        pxr::SdfPath path;                          // the prim of the first placement (an instance proxy)
+        std::vector<LightPlacement> placements;
+    };
+    // The stage's lights with a visible placement, placed as the gprims are: where they are
+    // authored, or once per visible instance of the prototypes they lie in.
+    static std::vector<PlacedLight> placeLights(pxr::UsdStageRefPtr const& stage, pxr::UsdTimeCode time,
+                                                std::vector<double> const& motionTimes);
 
     // Adds the loaded prims to `scene` (src/usd/usd_loader.cpp): the
     // materials, a mesh per shape (one per prim; instanced prims share it), an
@@ -304,12 +324,12 @@ public:
             LoadOptions options)
         : m_bindingPurposes(options.bindingPurposes), m_options(std::move(options))
     {
-        pxr::UsdStageRefPtr stage = pxr::UsdStage::Open(file_path.string());
+        pxr::UsdStageRefPtr stage = prism::usd::OpenStage(prism::Utf8(file_path));
         if (!stage) {
-            std::cerr << "Failed to open USD file: " << file_path << "\n";
+            std::cerr << "Failed to open USD file: " << std::quoted(prism::Utf8(file_path)) << "\n";
             return;
         }
-        std::cout << "Successfully opened USD stage: " << file_path << "\n";
+        std::cout << "Successfully opened USD stage: " << std::quoted(prism::Utf8(file_path)) << "\n";
         load(stage, mdl_context, mx_libraries_path, mx_mdl_path);
     }
 
@@ -324,6 +344,12 @@ public:
     }
 
 private:
+    // Placements alone (placeLights): no stage is loaded.
+    explicit USDMesh(pxr::UsdTimeCode time)
+        : m_options{.time = time, .renderer = prism::RendererOptions{}},
+          m_xformCache(std::make_unique<pxr::UsdGeomXformCache>(time))
+    {}
+
     PRISM_USD_INTERNAL_API void load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
               const std::string& mx_libraries_path, const std::string& mx_mdl_path);
 
@@ -381,12 +407,13 @@ private:
         pxr::UsdPrim instancer;
         int sourceIndex = -1;
         bool native = false;
+        pxr::SdfPath path;  // in the scene (an instance proxy's inside native instances)
     };
     // A placement of a prim's local space in the world.
     struct Instance {
         pxr::GfMatrix4d toWorld{1.0};
-        int instanceId = -1;
-        pxr::SdfPath instancerPath;
+        int instanceId = -1;                // within its chain of instancers
+        int instancers = -1;                // that chain (instancerChain); -1: none
         std::vector<InstanceLevel> chain;   // outer to inner
         // Native instancing: the prototype root and its instance proxy path.
         pxr::SdfPath prototypeRoot, proxyRoot;
@@ -432,13 +459,20 @@ private:
     // primvars UsdImaging gives native instancers).
     std::shared_ptr<const InstancePrimvars> instancePrimvars(std::vector<InstanceLevel> const& chain);
 
-    // Whether a placement renders: visible (with every PointInstancer of its
-    // chain) and of an included purpose.
+    // Whether a placement is visible, with every PointInstancer of its chain.
+    bool visible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain) const;
+
+    // Whether a placement renders: visible and of an included purpose.
     bool eligible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain) const;
 
-    // The prim id of a (prim, instancer) pair: as the Hydra delegate numbers
-    // the prims it places, in traversal order.
-    int primId(pxr::SdfPath const& path, pxr::SdfPath const& instancer);
+    // The number of a chain of instancers: its outer levels' number (-1: none)
+    // and its innermost instancer, listed prototype or native prototype. Kept
+    // over motion passes.
+    int instancerChain(int outer, pxr::SdfPath const& instancer);
+
+    // The prim id of a (prim, chain of instancers) pair: as the Hydra delegate
+    // numbers the prims it places, in traversal order.
+    int primId(pxr::SdfPath const& path, int instancers);
 
     // The bound MaterialX material of a prim, or null.
     Material* boundMaterial(pxr::UsdPrim const& prim);
@@ -474,6 +508,10 @@ private:
                       std::unordered_map<pxr::SdfPath, pxr::VtVec3fArray, pxr::SdfPath::Hash>* skinned);
 
     void addGprim(pxr::UsdPrim const& prim);
+
+    // Finds the PointInstancers' prototypes; returns the roots to traverse: the stage's and
+    // its native prototypes.
+    std::vector<pxr::UsdPrim> collectPrototypeRoots(pxr::UsdStageRefPtr const& stage);
 
     void collectGeometry(pxr::UsdStageRefPtr const& stage);
 
@@ -545,7 +583,8 @@ private:
     std::map<pxr::SdfPath, std::vector<std::pair<pxr::UsdPrim, int>>> m_prototypeRoots;
     std::unordered_map<pxr::SdfPath, PointInstancerData, pxr::SdfPath::Hash> m_instancerData;
     std::unordered_map<pxr::SdfPath, std::pair<bool, std::vector<Instance>>, pxr::SdfPath::Hash> m_placementCache;
-    std::map<std::pair<pxr::SdfPath, pxr::SdfPath>, int> m_primIds;
+    std::map<std::pair<int, pxr::SdfPath>, int> m_instancerChains;
+    std::map<std::pair<pxr::SdfPath, int>, int> m_primIds;
     std::unordered_map<pxr::SdfPath, pxr::VtVec3fArray, pxr::SdfPath::Hash> m_skinnedPoints;
     // Motion: the sample times (offsets from the load time; empty: none),
     // a transform pass running, and the frame time it samples from.

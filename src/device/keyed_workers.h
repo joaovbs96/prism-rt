@@ -83,6 +83,15 @@ public:
         return m_workers.size();
     }
 
+    // The listed workers whose work has returned (joined by the next Start).
+    size_t Finished() const
+    {
+        std::lock_guard lock(m_mutex);
+        size_t finished = 0;
+        for (Worker const& worker : m_workers) finished += worker.done->load() ? 1 : 0;
+        return finished;
+    }
+
 private:
     struct Worker {
         Key key;

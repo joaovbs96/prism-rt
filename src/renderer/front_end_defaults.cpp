@@ -7,6 +7,7 @@
 #include <prism/session.h>
 
 #include "color/untagged_color.h"
+#include "core/utf8_path.h"
 #include "renderer/render_defaults.h"
 #include "scene/default_dome.h"
 
@@ -139,7 +140,7 @@ std::string BuiltInDomeTexture()
         for (std::filesystem::path const& root : {directory, directory.parent_path()}) {
             const std::filesystem::path candidate = root / "resources" / "default_dome" / "default_dome.hdr";
             std::error_code error;
-            if (std::filesystem::is_regular_file(candidate, error)) return candidate.string();
+            if (std::filesystem::is_regular_file(candidate, error)) return Utf8(candidate);
         }
         return std::string();
     }();
@@ -164,7 +165,7 @@ std::string DefaultDomeTexture()
 EnvironmentDesc EnvironmentFromFile(std::string const& path, float exposure)
 {
     std::error_code error;
-    if (path.empty() || !std::filesystem::exists(path, error))
+    if (path.empty() || !std::filesystem::exists(Utf8Path(path), error))
         throw Error(ErrorCode::NotFound, "Environment does not exist: " + path);
     EnvironmentDesc environment;
     environment.kind = EnvironmentDesc::Kind::LatLong;

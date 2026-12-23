@@ -1,6 +1,6 @@
 # OBJ
 
-PrismRT loads Wavefront OBJ files and their `.mtl` materials in the command line, the C++ SDK and Python. The packaged usdview cannot open OBJ files: the packages include no OpenUSD file format plugin for OBJ. An OpenUSD build with an OBJ file format plugin opens them, and PrismRT's Hydra delegate (hdPrism) renders them.
+PrismRT loads Wavefront OBJ files and their `.mtl` materials in the command line, the C++ SDK and Python. The usdview of the Windows package opens them too: the package includes an OpenUSD file format plugin for OBJ. The macOS and Linux packages do not. Any OpenUSD build with such a plugin opens them, and PrismRT's Hydra delegate (hdPrism) renders them.
 
 ```
 PrismRT --scene model.obj --camera-position 0,1,3 --camera-target 0,0.5,0 --output out.png
@@ -12,6 +12,14 @@ prism.obj.load(scene, "model.obj")
 ```
 
 The second command shows one MTL material on the [material preview](material_preview.md) scene.
+
+OBJ files open through PrismRT's built-in loader or through a file format plugin of OpenUSD. [Loaders](gltf.md#loaders) says which program uses which, and how to choose. The sections below describe the built-in loader. The plugin gives the same images, with these differences:
+
+- Maps and `mtllib` files outside the folder of the `.obj` file (paths with `..`, absolute paths) are dropped with a warning.
+- `-colorspace` is ignored, with a warning.
+- `map_Ks`, `map_Ns` and bump maps are converted to roughness and normal maps when they are first read.
+- All files of an `mtllib` line are read. The built-in loader reads the first one that it finds.
+- A displaced quad is refined as one face. The built-in loader splits it into two triangles first.
 
 <figure markdown="span">
   ![The Sponza atrium with coloured curtains, banners and plants, lit by a sunny sky](images/guides/obj_sponza.jpg){ loading=lazy }

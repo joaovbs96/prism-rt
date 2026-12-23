@@ -1,6 +1,7 @@
 #include "image_writer.h"
 
 #include "color/color_management.h"
+#include "core/utf8_path.h"
 
 #include <OpenImageIO/imagebuf.h>
 #include <OpenImageIO/imageio.h>
@@ -98,7 +99,7 @@ void OmitWriteTime(OIIO::ImageSpec &spec) { spec.attribute("DateTime", ""); }
 void Write(std::string const &path, OIIO::ImageSpec spec, float const *pixels)
 {
     OmitWriteTime(spec);
-    const auto parent = std::filesystem::path(path).parent_path();
+    const auto parent = Utf8Path(path).parent_path();
     if (!parent.empty()) {
         std::error_code ignored;
         std::filesystem::create_directories(parent, ignored);
@@ -145,7 +146,7 @@ void WriteParts(std::string const &path, Image const &image, prism::color::Color
         specs.back().attribute("oiio:subimagename", name); // the part name
         OmitWriteTime(specs.back());
     }
-    const auto parent = std::filesystem::path(path).parent_path();
+    const auto parent = Utf8Path(path).parent_path();
     if (!parent.empty()) {
         std::error_code ignored;
         std::filesystem::create_directories(parent, ignored);
@@ -248,7 +249,7 @@ std::vector<std::string> LayerChannels(std::string const &layer, AovKind kind,
 
 bool IsMultiChannelFormat(std::string const &path)
 {
-    return Lower(std::filesystem::path(path).extension().string()) == ".exr";
+    return Lower(Utf8(Utf8Path(path).extension())) == ".exr";
 }
 
 void WriteImage(std::string const &path, Image const &image,
@@ -310,7 +311,7 @@ void WriteImage(std::string const &path, Image const &image,
                 if (auto const *number = std::get_if<int>(&attribute.value)) bits = *number;
         return bits;
     }();
-    const std::string extension = Lower(std::filesystem::path(path).extension().string());
+    const std::string extension = Lower(Utf8(Utf8Path(path).extension()));
     const bool floatFile = (extension == ".tif" || extension == ".tiff") && (fileBits == 0 || fileBits == 32);
     if (!floatFile) EncodeForDisplay(encoded.data(), pixels, channels, color);
     // 8-bit formats hold no data window: a crop is written as its pixels.

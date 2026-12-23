@@ -23,6 +23,7 @@ set(_prism_gpu_test_patterns
     "^prism_mdl_layout_parity_(vulkan|metal)_[a-z_0-9]+$"
     "^prism_metal_callables_(edit(_clear)?|light_aovs_[A-Za-z_]+)$"
     "^prism_metal_device_limits_test$"
+    "^prism_(hydra_)?background_kernel_vulkan(_clear|_cold|_raygen|_callables)?$"
     "^prism_(coat|specular|rough_reflection)_shared_program(_weight|_openpbr|_standard_surface)?_(render_shared_vulkan|vulkan_parity)$"
     "^prism_coat_parity_[a-z_]+_(vulkan|metal)(_render_(cpu_[12]|vulkan|metal))?$"
     "^prism_large_triangle_parity_(vulkan|metal)(_render_(cpu_[12]|vulkan|metal))?$"
@@ -56,6 +57,7 @@ set(_prism_gpu_test_patterns
     "^prism_varying_glass_culling_(vulkan|metal)_((varying|uniform)_render|match)$"
     "^prism_nested_glass_in_water_varying_(vulkan|metal)_(kernel|callables)_(render|analytic)$"
     "^prism_cutout_grazing_emitter_(vulkan|metal)_((clear|open)_render|match|parity)$"
+    "^prism_cutout_two_lights_(vulkan|metal)_((clear|open)_render|match|parity)$"
     "^prism_mnee_(globe|ball|textured_bulb|textured_bulb_bilinear|textured_bulb_reference)_(vulkan|metal)_(kernel|callables)(_render|_parity|_repeat_render|_repeat)?$"
     "^prism_mnee_tumbling_(vulkan|metal)_(kernel|callables)(_render_(true|false))?$"
     "^prism_thin_glass_medium_(vulkan|metal)_(render|parity|(top|bottom)_(left|right))$"
@@ -64,7 +66,9 @@ set(_prism_gpu_test_patterns
     "^prism_nested_(glass_in_water|liquid_overlap|air_gap)_(vulkan|metal)_(kernel|callables)_(render|analytic)$"
     "^prism_mis_density_.*_(vulkan|metal)_(render|match)$"
     "^prism_hydra_material_edit(_callables)?_(vulkan|metal)$"
-    "^prism_hydra_gpu_edit_equivalence_(vulkan|metal)$"
+    "^prism_hydra_(gpu_edit_equivalence|curves_edit)_(vulkan|metal)$"
+    "^prism_hydra_instanced_light_edits_(vulkan|metal)$"
+    "^prism_hydra_instanced_edit_fuzz_(vulkan|metal)$"
     "^prism_hydra_determinism_(vulkan|metal)_clear_[ab]$"
     "^prism_python_render_vulkan$")
 get_property(_prism_tests DIRECTORY PROPERTY TESTS)
@@ -147,12 +151,23 @@ foreach(_test IN LISTS _prism_tests)
         set_property(TEST ${_test} APPEND PROPERTY LABELS cpu)
     endif()
 endforeach()
+# Tests that share a cache folder of their own hold a lock named after it; the
+# build tree's shared test cache is made for concurrent processes
+# (checked by tools/check_test_isolation.py).
+foreach(_test IN LISTS _prism_tests)
+    get_test_property(${_test} ENVIRONMENT _prism_environment)
+    if(_prism_environment MATCHES "(^|;)PRISM_CACHE_DIR=([^;]+)")
+        set(_prism_cache "${CMAKE_MATCH_2}")
+        if(NOT _prism_cache STREQUAL "${CMAKE_BINARY_DIR}/test-cache")
+            file(RELATIVE_PATH _prism_cache "${CMAKE_BINARY_DIR}" "${_prism_cache}")
+            set_property(TEST ${_test} APPEND PROPERTY RESOURCE_LOCK "cache:${_prism_cache}")
+        endif()
+    endif()
+endforeach()
 
 # Every test that names a GPU device must be labelled gpu: a missing pattern
-# would let `ctest -LE gpu` open the device. Tests that name "metal" as a
-# material, not the device, are the only exceptions.
-set(_prism_gpu_name_exceptions
-    "^prism_mis_density_mis_rough_metal(_dome)?_(reference|cpu_render|cpu_match)$")
+# would let `ctest -LE gpu` open the device. In a test's name "metal" is always
+# the device; a test of a metallic material says "conductor".
 set(_prism_unlabelled_gpu_tests "")
 foreach(_test IN LISTS _prism_tests)
     if(NOT _test MATCHES "_(vulkan|metal)")
@@ -160,16 +175,7 @@ foreach(_test IN LISTS _prism_tests)
     endif()
     # Some tests set the label where they are added.
     get_test_property(${_test} LABELS _prism_labels)
-    if("gpu" IN_LIST _prism_labels)
-        continue()
-    endif()
-    set(_prism_excepted FALSE)
-    foreach(_pattern IN LISTS _prism_gpu_name_exceptions)
-        if(_test MATCHES "${_pattern}")
-            set(_prism_excepted TRUE)
-        endif()
-    endforeach()
-    if(NOT _prism_excepted)
+    if(NOT "gpu" IN_LIST _prism_labels)
         list(APPEND _prism_unlabelled_gpu_tests ${_test})
     endif()
 endforeach()

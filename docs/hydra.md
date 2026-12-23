@@ -11,7 +11,7 @@ PrismRT is a Hydra render delegate (hdPrism). It renders in usdview and usdrecor
 
 Without a scene, the package opens the Cornell box. On Windows you can also drop a file on `usdview.bat`.
 
-The packaged usdview opens USD files, and pbrt-v4 and Mitsuba 3 scenes through the included [scene plugins](scene_plugins.md). The packages include no OpenUSD file format plugin for glTF or OBJ: render those files from the [command line](site/cli.md), C++ or Python.
+The packaged usdview opens USD files, and pbrt-v4 and Mitsuba 3 scenes through the included [scene plugins](scene_plugins.md). On Windows it also opens glTF and OBJ files. The macOS and Linux packages include no OpenUSD file format plugin for them: there, render those files from the [command line](site/cli.md), C++ or Python.
 
 To select PrismRT in a running usdview, use the viewport's **Renderer** menu.
 
@@ -44,7 +44,7 @@ To apply a `RenderSettings` prim, right-click it in the prim browser and choose 
 
 usdview's default dome light, which the PrismRT usdview launchers turn on, lights every scene, as it does with every renderer: it adds to the stage's own lights and dome lights, and emissive geometry does not turn it off ([Default dome](site/usd_support.md#default-dome)). **Lights > Enable Default Dome Light** turns it off. `prism_hydra_render` acts as a host that supplies this dome, and applies it to every scene, lit or not; `--default-dome false` turns it off.
 
-**Prism > Environment...** lights the scene with an HDR image of your choice. It writes a dome light to the session layer only, never to your files.
+**Prism > Environment...** lights the scene with an HDR image of your choice. It writes a dome light to the session layer only, never to your files. The default dome is off while that light is on; **Off** in the dialog brings your setting back, and usdview never saves the temporary state.
 
 ### Colour
 
@@ -93,7 +93,7 @@ The packages do not include usdrecord. Its defaults differ from the `PrismRT` co
   <figcaption markdown="span">The Cornell box of `assets/scenes`, recorded by usdrecord with PrismRT on the CPU, 2048 samples per pixel, not denoised, 1280 x 1280. The camera light flattens the shadows.</figcaption>
 </figure>
 
-In a source build, if `run_usdview` stops with `No module named 'PySide6'`, point it at the Python that OpenUSD was built with: `PRISM_PYTHON` names the interpreter (`run_usdview.sh`), `PRISM_PYTHON_ROOT` its folder (both scripts). The Linux command-line package uses `PRISM_PYTHON` the same way ([Install](site/get-started/install.md#variables)).
+In a source build, if `run_usdview` stops with `No module named 'PySide6'`, point it at the Python that OpenUSD was built with: `PRISM_PYTHON` names the interpreter (`run_usdview.sh`), `PRISM_PYTHON_ROOT` its folder (both scripts).
 
 ## Render settings and products
 
@@ -170,7 +170,7 @@ PNG, JPEG and other 8-bit colour outputs are dithered by default (`oiio:dither=1
 | `primvars:st`, or `st` with `sourceType` `primvar` | Texture coordinates | `<var>.U/V` |
 | `primId`, `instanceId`, `elementId` | Ids of the prim, instance and face | `<var>.id` |
 
-`<var>` is the name of the `RenderVar` prim. Depth, normal, position, texture coordinate and id AOVs are exact values at the pixel centre, without anti-aliasing. Spheres have no faces, so their `elementId` is -1. `primId` holds the Hydra render index's prim ids, which name no USD prim by themselves and depend on the order in which the host adds prims; `instanceId` holds Hydra's instance index.
+`<var>` is the name of the `RenderVar` prim. Depth, normal, position, texture coordinate and id AOVs are exact values at the pixel centre, without anti-aliasing. Spheres and curves have no faces, so their `elementId` is -1. `primId` holds the Hydra render index's prim ids, which name no USD prim by themselves and depend on the order in which the host adds prims; `instanceId` holds Hydra's instance index.
 
 <figure class="pr-compare" markdown="span">
   ![A bathroom, the denoised colour](images/guides/hydra_aov_color.jpg){ loading=lazy data-label="denoised" }
@@ -221,6 +221,8 @@ An application loads hdPrism from its plugin folder through `PXR_PLUGINPATH_NAME
 
 A host that saves images once the render converges should first check the `renderError` and `snapshotError` render statistics: a converged render can be a failed one, whose AOVs are then empty. The `displayedFrameCurrent` statistic says whether the image on show is of the current scene and camera. See [Converged images](hydra_internals.md#converged-images).
 
+A host that wants to draw only when there is something new to show reads the `imageRevision` statistic. See [Skipping an `Execute`](hydra_internals.md#skipping-an-execute).
+
 Hosts other than usdview get whole-prim selection highlights for instances, unless they supply complete selection data.
 
 With denoising on (the default), the `color` AOV that a host reads is the denoised colour, and the statistic `denoisedSamples` says how many passes it stands for ([Denoising](denoising.md#in-a-viewport)). `prism:hydra:nativeTasks` chooses between PrismRT's own tasks for the viewport image, picking and selection, and the host's stock Hydra tasks. A host keeps its stock tasks by default; the usdview launchers turn PrismRT's tasks on (`PRISM_HYDRA_NATIVE_TASKS=1`) because OpenUSD's stock selection highlight cannot show single instances: `HdxSelectionTracker` encodes an instance selection with the code 4 and `HdxColorizeSelectionTask` decodes it as 3 ([Render settings](hydra_settings.md#hydra-prismhydra)).
@@ -228,7 +230,8 @@ With denoising on (the default), the `color` AOV that a host reads is the denois
 ## Known limitations
 
 - `BasisCurves` render as round tubes on every device. `NurbsCurves`, points and volume prims (UsdVol, OpenVDB) are not rendered. Media inside closed meshes do render. See [USD support](site/usd_support.md).
-- The packaged usdview cannot open glTF or OBJ files (no file format plugin for them is included).
+- The usdview of the macOS and Linux packages cannot open glTF or OBJ files (they include no file format plugin for them).
 - If the GPU fails during a render, the render stops with the warning `PrismRT: the render failed: <reason>`.
 - The extra clip planes of a camera are ignored.
 - The Linux package has empty OpenColorIO menus in usdview. Use the [launcher variables](#launcher-variables).
+- On Windows, OpenUSD in a host whose code page is not UTF-8 finds neither plugins in a `PXR_PLUGINPATH_NAME` folder with non-ASCII characters nor `.mtlx` files that a stage references in such a folder. The packaged usdview has no such limit.

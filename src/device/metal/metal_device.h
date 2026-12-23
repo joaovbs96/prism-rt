@@ -28,7 +28,6 @@ public:
     void Prepare(SceneManager& scene) override;
     void PrepareAhead(SceneManager& scene) override;
     bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
-    bool TakeAccumulationRestart() override { return m_restartAccumulation.exchange(false); }
     void CancelPreparation() override;
     AccelerationStats Acceleration() const override;
     void RequireDevice() override { m_required = true; }
@@ -56,10 +55,11 @@ protected:
     void* RenderBuffer(int slot, size_t bytes) override;
     uint64_t MaxBufferBytes() const override;
     bool PrepareLightAovs(std::string* error) override;
-    void ExpectLightAovs() override;
+    bool ExpectLightAovs() override;
     bool Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds,
                   std::string* error) override;
     const char* LogPrefix() const override { return "PrismRT Metal: "; }
+    bool Unusable() const override;
     bool DenoiseAccumulation(ImageRequest const& request, std::vector<int> const& samples) override;
 
 private:
@@ -82,8 +82,6 @@ private:
     // m_renderMutex (PrepareAhead), unlike m_cpuReason.
     std::atomic<bool> m_onCpu{false};
     bool m_required = false; // RequireDevice: such a failure is an error
-    // The last RenderPass lost the device (TakeAccumulationRestart).
-    std::atomic<bool> m_restartAccumulation{false};
 };
 
 } // namespace prism::device

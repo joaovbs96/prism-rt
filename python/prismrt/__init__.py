@@ -22,6 +22,7 @@ from __future__ import annotations
 import os as _os
 import sys as _sys
 
+from . import _platform  # noqa: F401 - before anything imports pxr
 from . import _dll  # noqa: F401 - DLL directories before the extension loads
 
 
@@ -92,14 +93,14 @@ if _path_problem:
 del _path_problem
 
 from ._prism import (  # noqa: E402
-    Aov, BufferView, CameraDesc, CameraId, Capabilities, ColorInfo, ColorOptions, CommitResult, CompileMode,
-    ConformPolicy, CurveBasis, CurvesDesc, CurvesId, CurveType, CurveWrap, DataType, DenoiseQuality, DenoiseSettings, DeviceInfo, DeviceKind, DeviceOptions,
+    Aov, BufferView, BvhQuality, CameraDesc, CameraId, Capabilities, CausticPassMode, ColorInfo, ColorOptions, CommitResult, CompileMode,
+    ConformPolicy, CpuWorkerPriority, CurveBasis, CurvesDesc, CurvesId, CurveType, CurveWrap, DataType, DenoiseQuality, DenoiseSettings, DeviceInfo, DeviceKind, DeviceOptions,
     DevicePreference, Diagnostic, DiagnosticLevel, DirtyKind, EnvironmentDesc, EnvironmentId, EnvironmentKind,
-    Image, InstanceDesc, InstanceId, Interpolation, LightDesc, LightId, LightShape, LightShaping, Limits,
+    GpuTextureFilter, Image, InstanceDesc, InstanceId, Interpolation, LightDesc, LightId, LightShape, LightShaping, Limits,
     LogLevel, MaterialDesc, MaterialId, MaterialKind, MaterialOptions,
-    MaterialPlanStatus, MeshDesc, MeshId, NeeSettings, Pick, PixelSampling, Primvar, ProgressInfo,
+    MaterialPlanStatus, MeshDesc, MeshId, MneeMode, NeeSettings, Pick, PixelSampling, Primvar, ProgressInfo,
     ProgressiveOptions, Projection, RendererOptions, RendererStats, RenderResult,
-    RenderSettings, SceneOptions, SessionOptions, SessionState, SessionStatus, Shutter, SpheresDesc, SpheresId,
+    RenderSettings, SceneOptions, SessionOptions, SessionState, SessionStatus, SharedTangents, Shutter, SpheresDesc, SpheresId,
     SubdivisionDesc, SubdivisionScheme, TextureFiltering, TextureOptions, UvLayout, Window,
     aov_from_name, aov_name, build_info, constant_environment, default_cache_directory, environment_from_file)
 from ._prism import (CacheClearResult, CacheInfo, CachePoolInfo, CacheSessionInfo,  # noqa: E402

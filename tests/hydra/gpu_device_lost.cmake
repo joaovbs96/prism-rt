@@ -54,6 +54,21 @@ foreach(lost 1 3)
     endif()
 endforeach()
 
+# The same after a submission that timed out (Vulkan).
+if(BACKEND STREQUAL Vulkan)
+    set(ENV{PRISM_GPU_SIMULATE_TIMEOUT} 1)
+    render(auto 0 0 "${OUT}/timeout.exr")
+    unset(ENV{PRISM_GPU_SIMULATE_TIMEOUT})
+    if(NOT result EQUAL 0 OR NOT log MATCHES "did not finish a submission")
+        message(FATAL_ERROR "a GPU timeout must fall back to the CPU (${result}):\n${log}")
+    endif()
+    execute_process(COMMAND "${COMPARE}" "${OUT}/cpu.exr" "${OUT}/timeout.exr" --exact
+        RESULT_VARIABLE compared OUTPUT_VARIABLE out ERROR_VARIABLE cerr)
+    if(NOT compared EQUAL 0)
+        message(FATAL_ERROR "the image after a timeout differs from the CPU render:\n${out}\n${cerr}\n${log}")
+    endif()
+endif()
+
 render(auto 1 1 "${OUT}/strict.exr")
 if(NOT result EQUAL 3 OR NOT log MATCHES "PRISM_GPU_STRICT: ending the process")
     message(FATAL_ERROR "strict mode must end the process with exit code 3 (${result}):\n${log}")
