@@ -787,12 +787,6 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
     return data;
 }
 
-std::string VolumeSupportError(SceneManager const& scene, std::string_view device)
-{
-    if (!prism::volume::HasVolumes(scene.volumes)) return {};
-    return "volumes are not supported on " + std::string(device) + " yet";
-}
-
 std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data, std::vector<int> const& placements)
 {
     // Light records of emitters and MNEE's glass boxes are in world space; a

@@ -272,6 +272,17 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
                                   aovs ? "-aovs" : ""),
                       ok, source, error, target, spirvCross ? HlslStage{} : HlslStage{"lib_6_6", ""});
             }
+        // Scenes with volumes, in both layouts.
+        for (auto const& [name, features] : VolumeFeatureSets())
+            for (bool aovs : {false, true}) {
+                bool ok = MetalKernelSource(empty.code, ProgramForm::HlslSource, features, aovs, spirvCross,
+                                            std::string(), &source, &error);
+                v.add(std::format("{}-kernel-{}{}", path, name, aovs ? "-aovs" : ""), ok, source, error, target);
+                ok = MetalCallingKernelSource(spirvCross, true, false, aovs, features, std::string(), &source, &error);
+                v.add(std::format("{}-{}-{}{}", path, spirvCross ? "function-kernel" : "raygen", name,
+                                  aovs ? "-aovs" : ""),
+                      ok, source, error, target, spirvCross ? HlslStage{} : HlslStage{"lib_6_6", ""});
+            }
         for (bool nested : {false, true})
             for (bool emitters : {false, true}) {
                 const bool ok = MetalCallingKernelSource(spirvCross, nested, emitters, false, kAllKernelFeatures,
