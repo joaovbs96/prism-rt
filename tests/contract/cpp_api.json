@@ -1996,6 +1996,13 @@
    "index": 1,
    "header": "prism/settings.h"
   },
+  "prism::DeviceInfo::volumes": {
+   "kind": "field",
+   "type": "bool",
+   "default": "false",
+   "index": 4,
+   "header": "prism/settings.h"
+  },
   "prism::DeviceKind": {
    "kind": "enum",
    "scoped": true,

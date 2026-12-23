@@ -1339,6 +1339,11 @@
    "readonly": true,
    "type": "str"
   },
+  "prismrt.DeviceInfo.volumes": {
+   "kind": "property",
+   "readonly": true,
+   "type": "bool"
+  },
   "prismrt.DeviceKind": {
    "bases": [
     "Enum"
