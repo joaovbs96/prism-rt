@@ -31,6 +31,7 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 | Programs, `prism_env`, `prism-runtime.json` | `bin` |
 | Hydra delegate | `lib/usd/plugins/prism`. Add its `resources` folder to `PXR_PLUGINPATH_NAME` |
 | PrismRT's usdview plugin (`prismUsdview`) | `usdview_plugins`, beside the delegate |
+| Houdini's render setting dialogs | `houdini_plugins`, beside the delegate |
 | C++ headers and CMake package | `include/prism`, `lib/cmake/Prism` ([C++ SDK](sdk.md)) |
 
 - An install does not contain OpenUSD or the other libraries. `prism_env` in its `bin` folder reads `prism-runtime.json`, which records the dependency folders of the build: run it before the programs.
@@ -183,18 +184,24 @@ Two other inputs cover the cases without a usable `main` run. `rebuild` builds e
 
 ## Older dependency stacks (best effort)
 
-A host application can force older libraries on PrismRT. Configure with `-DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF`. CI builds and tests only the versions that `tools/deps.json` pins; the rows below are known results with older versions (see also [Minimum versions](building.md#minimum-versions)).
+A host application can force older libraries on PrismRT. Configure with `-DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF`: versions that differ from `tools/deps.json` then warn instead of failing, and a dependency with a `relaxed` minimum there (OpenEXR 3.1, classic TBB 2020.3) is accepted below its hard one. The other hard minimums stay fatal. This option is ON by default on Windows and OFF elsewhere. CI builds and tests only the versions that `tools/deps.json` pins; the rows below are known results with older versions (see also [Minimum versions](building.md#minimum-versions)).
 
 | Dependency | Version | Checked |
 |---|---|---|
-| OpenImageIO | 2.5.x | Compiles | <!-- deps: historical -->
-| OpenColorIO | 2.2.x | Compiles, and `tests/ocio22` runs | <!-- deps: historical -->
+| OpenImageIO | 2.5.x | Compiles, and the CPU tests pass on Linux except `prism_color_output_space_cli_tag`: its EXR reader reports the colour space of a linear file as `Linear` instead of the name in the file | <!-- deps: historical -->
+| OpenColorIO | 2.2.x | Compiles, `tests/ocio22` runs, and the CPU tests pass on Linux except those that expect the pinned config: its ACES 2.0 view, its `Gamma 2.2 Rec.709 - Display` or its names ([below](#older-opencolorio)) | <!-- deps: historical -->
 | MaterialX | 1.39.3, 1.39.4 | Loader tests and albedo tests pass | <!-- deps: historical -->
 | Open Image Denoise | 2.3.x | Compiles | <!-- deps: historical -->
+| oneTBB | Classic TBB 2020.3 through `cmake/compat/classic-tbb` | Builds on Linux with GCC 14 without the Python bindings, and the CPU tests pass with the exceptions of the other rows and of `prism_repair_probe_library_pin`, which accepts only the pinned MaterialX. `relaxed` in `tools/deps.json` is 2020.3, so it needs the same flag. The installed CMake package records the TBB root. OpenUSD must be built against the same TBB: its API has TBB types in function signatures (`UsdShadeMaterialBindingAPI::ComputeBoundMaterial`), so the executables do not link against an OpenUSD built with oneTBB, whose config also asks for oneTBB | <!-- deps: historical -->
+| OpenEXR | 3.1.x | Compiles, and the CPU tests pass on Linux with GCC 14, OpenEXR 3.1 and an OpenImageIO built against it; the tile counts of prepared textures are computed instead of read with `exr_get_tile_counts` (3.2). `prism_exr_dwa_older_openexr_test` runs only against OpenEXR older than 3.2. OpenImageIO must be built against the same OpenEXR: the OpenEXRCore functions carry no version in their names, so with two OpenEXR versions in one process the calls of one go to the other, and writing EXR files fails | <!-- deps: historical -->
 
-### Older OpenColorIO (Windows)
+Keep system copies of OpenUSD and MaterialX out of the directories that hold the other dependencies, or behind PrismRT's own on the library path. An installed `prism_env.sh` and the CMake package put every dependency directory on the path, so another version in one of them can be loaded or linked instead.
 
-With version 2.2, PrismRT uses the newest built-in studio config, which has no ACES 2.0 view. To run the test:
+### Older OpenColorIO
+
+With version 2.2, PrismRT uses the newest built-in studio config, which has no ACES 2.0 view. USD's colour space names that this config lacks resolve through the older name of the same space: `lin_ap1_scene` through `lin_ap1`, `srgb_rec709_scene` through `srgb_tx`. Four have none there: `lin_adobergb_scene`, `lin_ciexyzd65_scene`, `srgb_p3d65_scene` and `g22_adobergb_scene`. A light or display colour tagged with one is read as untagged, with a warning.
+
+To run the test on Windows:
 
 ```
 cmake -S tests/ocio22 -B build/ocio22 -DOCIO_ROOT=<its install> -DOCIO_EXT_LIB_DIR=<its build>/ext/dist/lib \

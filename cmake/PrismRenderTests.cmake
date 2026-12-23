@@ -440,6 +440,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME curves_bases SCENE tests/hydra/fixtures/curves_bases.usda WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_wrap SCENE tests/hydra/fixtures/curves_wrap.usda WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_widths SCENE tests/hydra/fixtures/curves_widths.usda WIDTH 96 HEIGHT 96)
+    prism_add_parity_fixture(NAME curves_tapers SCENE tests/hydra/fixtures/curves_tapers.usda WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_default_width SCENE tests/hydra/fixtures/curves_widths.usda
         WIDTH 96 HEIGHT 96 ARGS --default-curve-width 0.6)
     prism_add_parity_fixture(NAME curves_instanced SCENE tests/hydra/fixtures/curves_instanced.usda
@@ -456,7 +457,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         list(APPEND _prism_curves_gpu_devices metal)
     endif()
     foreach(_device IN LISTS _prism_curves_gpu_devices)
-        foreach(_curves IN ITEMS bases wrap widths instanced)
+        foreach(_curves IN ITEMS bases wrap widths tapers instanced)
             prism_add_parity_fixture(NAME curves_${_curves}_${_device} SCENE tests/hydra/fixtures/curves_${_curves}.usda
                 WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
         endforeach()
@@ -469,6 +470,16 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # its white furnace: every pixel renders the dome's radiance.
     prism_add_parity_fixture(NAME curves_hair SCENE tests/hydra/fixtures/curves_hair.usda
         WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.03)
+    # The hair material on the sphere gives a warning on every device.
+    foreach(_device IN ITEMS cpu ${_prism_curves_gpu_devices})
+        add_test(NAME prism_curves_hair_on_surface_warning_${_device}
+            COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/curves_hair.usda"
+                --camera /World/Camera --width 16 --height 16 --spp 1 ${_prism_fixed_sampling} --seed 0
+                --device ${_device} --output "${CMAKE_BINARY_DIR}/parity/curves_hair_warning/${_device}.exr")
+        set_tests_properties(prism_curves_hair_on_surface_warning_${_device} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_device}"
+            PASS_REGULAR_EXPRESSION "hair BSDF is bound to geometry other than curves")
+    endforeach()
     prism_add_parity_fixture(NAME curves_hair_furnace SCENE tests/hydra/fixtures/curves_hair_furnace.usda
         WIDTH 64 HEIGHT 64 SPP 32)
     foreach(_frontend IN ITEMS cli hydra)
@@ -692,6 +703,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # A polygon mesh without normals is faceted on both loaders, and renders as
     # the same mesh with its faces' normals.
     prism_add_parity_fixture(NAME faceted_mesh SCENE tests/hydra/fixtures/faceted_mesh.usda SPP 64)
+    # Concave faces (an L, an arrow, a star, concave quads in a material subset) leave their notches
+    # open in both loaders, over a coloured background.
+    prism_add_parity_fixture(NAME concave_polygons SCENE tests/hydra/fixtures/concave_polygons.usda NO_DOME)
     add_test(NAME prism_faceted_mesh_normals_render
         COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/faceted_mesh_normals.usda"
             --camera /World/Camera --width 64 --height 64 --spp 64 --device cpu ${_prism_fixed_sampling} --seed 0
@@ -704,8 +718,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set_tests_properties(prism_faceted_mesh_matches_face_normals PROPERTIES
         FIXTURES_REQUIRED "prism_parity_faceted_mesh;prism_faceted_mesh_normals")
     # A box with averaged vertex normals and a material normal that restores
-    # its faces renders as the box with its faces' normals; variants without a
-    # map, with a flat one, under an unmapped coat and as thin glass.
+    # its faces renders as the box with its faces' normals, also under a coat
+    # with a map of its own; variants without a map, with a flat one, under an
+    # unmapped coat and as thin glass.
     set(_prism_smoothed_box_devices cpu)
     if(PRISM_ENABLE_VULKAN)
         list(APPEND _prism_smoothed_box_devices vulkan)
@@ -721,22 +736,36 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             set(_tolerances TOLERANCE 0.05 MEAN_TOLERANCE 0.01)
         endif()
         foreach(_box smoothed_box smoothed_box_unmapped smoothed_box_flat_map smoothed_box_coat
-            smoothed_box_thin_wall)
+            smoothed_box_coat_map smoothed_box_thin_wall)
             prism_add_parity_fixture(NAME ${_box}${_suffix} SCENE tests/hydra/fixtures/${_box}.usda SPP 64
                 CLI_DEVICE ${_device} NO_DOME ${_tolerances})
         endforeach()
+        # The thin glass under a coat with a normal of its own: two mapped
+        # normals at shadow rays' thin walls, which the compute kernel samples
+        # apart from the paths' vertices.
+        foreach(_box smoothed_box_thin_wall_coat smoothed_box_thin_wall_fine_maps)
+            prism_add_parity_fixture(NAME ${_box}${_suffix} SCENE tests/hydra/fixtures/${_box}.usda SPP 64
+                CLI_DEVICE ${_device} NO_DOME ${_tolerances} ENV PRISM_VULKAN_CALLABLES=0 PRISM_METAL_CALLABLES=0)
+        endforeach()
     endforeach()
-    add_test(NAME prism_smoothed_box_face_normals_render
-        COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/smoothed_box_face_normals.usda"
-            --camera /World/Camera --width 64 --height 64 --spp 64 --device cpu ${_prism_fixed_sampling} --seed 0
-            --output "${prism_parity_smoothed_box_dir}/face_normals.exr")
-    set_tests_properties(prism_smoothed_box_face_normals_render PROPERTIES
-        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu" FIXTURES_SETUP prism_smoothed_box_face_normals)
-    add_test(NAME prism_smoothed_box_matches_face_normals
-        COMMAND prism_compare_images "${prism_parity_smoothed_box_dir}/face_normals.exr"
-            "${prism_parity_smoothed_box_dir}/cli/image.exr" --tolerance 0.01 --mean-tolerance 0.002)
-    set_tests_properties(prism_smoothed_box_matches_face_normals PROPERTIES
-        FIXTURES_REQUIRED "prism_parity_smoothed_box;prism_smoothed_box_face_normals")
+    foreach(_box smoothed_box smoothed_box_coat_map)
+        # The rough coat's samples differ between the two meshes.
+        set(_match_tolerances --tolerance 0.01 --mean-tolerance 0.002)
+        if(_box STREQUAL "smoothed_box_coat_map")
+            set(_match_tolerances --tolerance 0.02 --mean-tolerance 0.002)
+        endif()
+        add_test(NAME prism_${_box}_face_normals_render
+            COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_box}_face_normals.usda"
+                --camera /World/Camera --width 64 --height 64 --spp 64 --device cpu ${_prism_fixed_sampling} --seed 0
+                --output "${prism_parity_${_box}_dir}/face_normals.exr")
+        set_tests_properties(prism_${_box}_face_normals_render PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu" FIXTURES_SETUP prism_${_box}_face_normals)
+        add_test(NAME prism_${_box}_matches_face_normals
+            COMMAND prism_compare_images "${prism_parity_${_box}_dir}/face_normals.exr"
+                "${prism_parity_${_box}_dir}/cli/image.exr" ${_match_tolerances})
+        set_tests_properties(prism_${_box}_matches_face_normals PROPERTIES
+            FIXTURES_REQUIRED "prism_parity_${_box};prism_${_box}_face_normals")
+    endforeach()
     # A flat normal map loses no light on the averaged normals.
     add_test(NAME prism_smoothed_box_flat_map_matches_unmapped
         COMMAND prism_compare_images "${prism_parity_smoothed_box_unmapped_dir}/cli/image.exr"
@@ -932,11 +961,13 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # transforms (translation, rotation, an analytic sphere), the camera,
     # time-sampled points (and a refined subdivision surface), velocities and
     # accelerations, PointInstancer positions, velocities and angular
-    # velocities, and UsdSkel skinning at each step.
-    foreach(_motion transform camera deform velocity instancer skel)
+    # velocities, UsdSkel skinning at each step, and transforms of curves.
+    foreach(_motion transform camera deform velocity instancer skel curves)
         prism_add_parity_fixture(NAME motion_${_motion} SCENE tests/hydra/fixtures/motion_${_motion}.usda
             SPP 32 ARGS --time 1)
     endforeach()
+    set_tests_properties(prism_parity_motion_curves_cli prism_parity_motion_curves_hydra PROPERTIES
+        FAIL_REGULAR_EXPRESSION "the deformation of curves is not motion-blurred")
     # Moving lights sampled at each path's time (docs/motion_blur.md): UsdLux lights moved by their transforms (a parent's too, a
     # shaped light), and emissive meshes that move and deform. The loaders
     # order lights differently, so the parity is within the noise (0.064 and
@@ -995,7 +1026,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 FIXTURES_REQUIRED "prism_motion_off_${name};prism_motion_off_${name}_${_label}")
         endforeach()
     endfunction()
-    foreach(_motion transform camera deform velocity instancer skel light emitter)
+    foreach(_motion transform camera deform velocity instancer skel curves light emitter)
         _prism_motion_off(${_motion} motion_${_motion}
             cli_flag:cli:motion_${_motion}.usda:--motion-blur+false
             cli_closed:cli:motion_${_motion}.usda:--shutter+0,0
@@ -1007,6 +1038,43 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         hydra_no_shutter:hydra:motion_transform_noshutter.usda
         cli_disabled:cli:motion_transform_disabled.usda
         hydra_disabled:hydra:motion_transform_disabled.usda)
+    # Deforming curves (time-sampled points, velocities) stay at the frame
+    # time: the image with motion blur is the one without, with a warning.
+    foreach(_deform IN ITEMS deform velocity)
+        set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_curves_${_deform}.usda")
+        set(_out "${CMAKE_BINARY_DIR}/motion_curves/${_deform}")
+        set(_prefix prism_motion_curves_${_deform})
+        foreach(_blur IN ITEMS true false)
+            add_test(NAME ${_prefix}_cli_${_blur}
+                COMMAND PrismRT --scene "${_scene}" --camera /World/Camera ${_prism_motion_off_args} --motion-blur ${_blur}
+                    --output "${_out}/cli_${_blur}.exr")
+            add_test(NAME ${_prefix}_hydra_${_blur}
+                COMMAND prism_hydra_render "${_scene}" /World/Camera "${_out}/hydra_${_blur}.exr"
+                    32 32 4 --seed 0 --time 1 ${_prism_fixed_sampling} --motion-blur ${_blur})
+        endforeach()
+        set_tests_properties(${_prefix}_cli_true ${_prefix}_hydra_true PROPERTIES
+            PASS_REGULAR_EXPRESSION "the deformation of curves is not motion-blurred")
+        set_tests_properties(${_prefix}_cli_false ${_prefix}_hydra_false PROPERTIES
+            FAIL_REGULAR_EXPRESSION "the deformation of curves is not motion-blurred")
+        set_tests_properties(${_prefix}_cli_true ${_prefix}_cli_false ${_prefix}_hydra_true ${_prefix}_hydra_false
+            PROPERTIES ENVIRONMENT "${_prism_motion_off_env}" FIXTURES_SETUP ${_prefix})
+        foreach(_frontend IN ITEMS cli hydra)
+            add_test(NAME ${_prefix}_${_frontend}_exact
+                COMMAND prism_compare_images "${_out}/${_frontend}_true.exr" "${_out}/${_frontend}_false.exr" --exact)
+            set_tests_properties(${_prefix}_${_frontend}_exact PROPERTIES FIXTURES_REQUIRED ${_prefix})
+        endforeach()
+    endforeach()
+    # The same curves hidden, by purpose and by visibility: no warning.
+    set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_curves_hidden.usda")
+    add_test(NAME prism_motion_curves_hidden_cli
+        COMMAND PrismRT --scene "${_scene}" --camera /World/Camera ${_prism_motion_off_args} --motion-blur true
+            --output "${CMAKE_BINARY_DIR}/motion_curves/hidden_cli.exr")
+    add_test(NAME prism_motion_curves_hidden_hydra
+        COMMAND prism_hydra_render "${_scene}" /World/Camera "${CMAKE_BINARY_DIR}/motion_curves/hidden_hydra.exr"
+            32 32 4 --seed 0 --time 1 ${_prism_fixed_sampling} --motion-blur true)
+    set_tests_properties(prism_motion_curves_hidden_cli prism_motion_curves_hidden_hydra PROPERTIES
+        ENVIRONMENT "${_prism_motion_off_env}"
+        FAIL_REGULAR_EXPRESSION "the deformation of curves is not motion-blurred")
     # GPU motion blur (docs/motion_blur.md): each fixture on each GPU device against the CPU device with
     # PRISM_MOTION_TIME=pass (the same estimator: every pixel of a sample index
     # at one instant) at the noise floor, against the CPU's per-sample times at
@@ -1026,9 +1094,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         # against the pass mode 3e-7, 4e-5, 1e-7, 0.0055, 0.0006 normalized
         # RMSE (two seeds of the pass mode: 0.023, 0.024, 0.076, 0.081,
         # 0.027); at 1024 samples against the per-sample CPU 0.0042, 0.0028,
-        # 0.024, 0.010, 0.0072.
+        # 0.024, 0.010, 0.0072. Curves: 1.2e-5 and 0.0046.
         foreach(_case IN ITEMS "transform|0.01|0.01" "deform|0.01|0.01" "emitter|0.02|0.05" "light|0.02|0.03"
-                               "quad|0.01|0.02")
+                               "quad|0.01|0.02" "curves|0.02|0.02")
             string(REPLACE "|" ";" _fields "${_case}")
             list(GET _fields 0 _name)
             list(GET _fields 1 _pass_tolerance)
@@ -1236,6 +1304,16 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         prism_add_parity_fixture(NAME backdrop_vulkan SCENE tests/hydra/fixtures/backdrop.usda
             SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 ARGS --backdrop light CLI_DEVICE vulkan)
     endif()
+    # Curves that set the bounds: with widths, without (the default curve
+    # width) and instanced.
+    prism_add_parity_fixture(NAME backdrop_curves SCENE tests/hydra/fixtures/backdrop_curves.usda
+        SPP 64 TOLERANCE 0.01 MEAN_TOLERANCE 0.001 ARGS --backdrop light)
+    prism_add_parity_fixture(NAME backdrop_curves_default_width SCENE tests/hydra/fixtures/backdrop_curves.usda
+        SPP 64 TOLERANCE 0.01 MEAN_TOLERANCE 0.001 ARGS --backdrop dark --default-curve-width 0.2)
+    foreach(_device IN LISTS _prism_curves_gpu_devices)
+        prism_add_parity_fixture(NAME backdrop_curves_${_device} SCENE tests/hydra/fixtures/backdrop_curves.usda
+            SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 ARGS --backdrop light CLI_DEVICE ${_device})
+    endforeach()
     # Each loader with its own framing camera: a stored reference per format
     # and style (USD's Z-up stage, glTF and OBJ Y up). Tolerances: twice the
     # difference between two seeds (normalized RMSE and mean luminance: USD
@@ -1902,6 +1980,16 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             WIDTH 96 HEIGHT 96 SPP 32 ARGS --working-space lin_rec709
             CLI_ARGS --max-sample-radiance 0 --max-indirect-radiance 0 HYDRA_ARGS --sample-clamp 0 --indirect-clamp 0 CLI_DEVICE vulkan)
     endif()
+    # The level a dome is looked up at, near the horizon and towards the pole.
+    foreach(_device vulkan metal)
+        string(TOUPPER "${_device}" _upper)
+        if(PRISM_ENABLE_${_upper})
+            foreach(_camera Horizon Up)
+                prism_add_parity_fixture(NAME dome_noise_${_camera}_${_device} SCENE tests/hydra/fixtures/dome_noise.usda
+                    CAMERA /World/${_camera} WIDTH 16 HEIGHT 16 CLI_DEVICE ${_device})
+            endforeach()
+        endif()
+    endforeach()
     # prism:materials:sssFallback (and --sss-fallback) from the render settings, on both
     # loaders; the check shows the setting took effect.
     prism_add_parity_fixture(NAME sss_fallback SCENE tests/hydra/fixtures/sss_fallback.usda
@@ -2121,11 +2209,18 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # data lookups (geompropvalue), ...
     prism_add_parity_fixture(NAME instances SCENE tests/hydra/fixtures/instances.usda)
     prism_add_parity_fixture(NAME instance_primvars SCENE tests/hydra/fixtures/instance_primvars.usda)
+    # Unlisted prims under a PointInstancer draw in neither loader.
+    prism_add_parity_fixture(NAME pointinstancer_unlisted SCENE tests/hydra/fixtures/pointinstancer_unlisted.usda)
+    prism_add_parity_fixture(NAME subdivision_face_varying
+        SCENE tests/hydra/fixtures/subdivision_face_varying.usda)
     # The prototype panel and its two instances overlap in one plane: which
     # surface wins there depends on each loader's geometry (the CLI keeps
     # uninstanced meshes in world space), so they differ at those pixels only.
     prism_add_parity_fixture(NAME native_instance_bindings SCENE tests/hydra/fixtures/native_instance_bindings.usda
         TOLERANCE 0.03 MEAN_TOLERANCE 0.002)
+    # Native instances in the prototypes of a PointInstancer that moves over the shutter.
+    prism_add_parity_fixture(NAME pointinstancer_native_prototypes
+        SCENE tests/hydra/fixtures/pointinstancer_native_prototypes.usda ARGS --time 1 NO_DOME)
     if(TARGET prism_scene_features_test)
         foreach(_frontend cli hydra)
             add_test(NAME prism_scene_features_instance_primvars_${_frontend}
@@ -2264,6 +2359,13 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME camera_exposure SCENE tests/hydra/fixtures/camera_exposure.usda)
     prism_add_parity_fixture(NAME id_aovs SCENE tests/hydra/fixtures/id_aovs.usda PRODUCTS id_aovs.exr
         EXACT_LAYERS id_aovs.exr:ElementId id_aovs.exr:InstanceId RELABEL_LAYERS id_aovs.exr:PrimId)
+    # Prototypes outside their instancers, listed by two: every copy, those drawn in place
+    # included, has ids and motion of its own.
+    prism_add_parity_fixture(NAME pointinstancer_in_place SCENE tests/hydra/fixtures/pointinstancer_in_place.usda
+        PRODUCTS ids.exr EXACT_LAYERS ids.exr:InstanceId RELABEL_LAYERS ids.exr:PrimId ARGS --time 1)
+    # Prototypes below an `over` draw in both, only as copies.
+    prism_add_parity_fixture(NAME pointinstancer_over_prototypes
+        SCENE tests/hydra/fixtures/pointinstancer_over_prototypes.usda ARGS --time 1)
     # Light AOVs and world positions (docs/hydra.md, "Light AOVs"): each layer
     # of both loaders (and of the CLI on Vulkan) agrees; prism_scene_features_test
     # checks the sum (diffuse + specular + emission = colour), the lobes, the
@@ -2901,6 +3003,37 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                     "${_prism_grazing_dir}/${_device}_clear.exr" --tolerance 0.001 --mean-tolerance 0.0001)
             set_tests_properties(${_prefix}_parity PROPERTIES
                 FIXTURES_REQUIRED "prism_cutout_grazing_emitter_cpu_clear;${_prefix}_clear")
+        endif()
+    endforeach()
+    # A floor lit by two lights through a canopy of cutout opacity 0 matches the
+    # same scene without the canopy, and the devices agree: the first light's
+    # shadow ray must not change the floor's BSDF.
+    set(_prism_two_lights_dir "${CMAKE_BINARY_DIR}/cutout_two_lights")
+    foreach(_device IN LISTS _prism_thin_shadow_devices)
+        foreach(_case "clear;cutout_two_lights" "open;cutout_two_lights_open")
+            list(GET _case 0 _name)
+            list(GET _case 1 _scene)
+            set(_test prism_cutout_two_lights_${_device}_${_name})
+            add_test(NAME ${_test}_render
+                COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda"
+                    ${_prism_grazing_args} --device ${_device}
+                    --output "${_prism_two_lights_dir}/${_device}_${_name}.exr")
+            set_tests_properties(${_test}_render PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_two_lights_dir}/cache_${_device}"
+                FIXTURES_SETUP ${_test}
+                FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
+        endforeach()
+        set(_prefix prism_cutout_two_lights_${_device})
+        add_test(NAME ${_prefix}_match
+            COMMAND prism_compare_images "${_prism_two_lights_dir}/${_device}_open.exr"
+                "${_prism_two_lights_dir}/${_device}_clear.exr" --tolerance 0.001 --mean-tolerance 0.0001)
+        set_tests_properties(${_prefix}_match PROPERTIES FIXTURES_REQUIRED "${_prefix}_open;${_prefix}_clear")
+        if(NOT _device STREQUAL "cpu")
+            add_test(NAME ${_prefix}_parity
+                COMMAND prism_compare_images "${_prism_two_lights_dir}/cpu_clear.exr"
+                    "${_prism_two_lights_dir}/${_device}_clear.exr" --tolerance 0.001 --mean-tolerance 0.0001)
+            set_tests_properties(${_prefix}_parity PROPERTIES
+                FIXTURES_REQUIRED "prism_cutout_two_lights_cpu_clear;${_prefix}_clear")
         endif()
     endforeach()
     # Manifold next-event estimation (shaders/integrator/mnee.h): a sphere

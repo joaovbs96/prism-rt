@@ -630,7 +630,10 @@ bool _AppendSphere(HdSceneIndexBaseRefPtr const &sceneIndex,
                    int instanceId,
                    std::vector<InstanceLevel> const &instanceChain,
                    TfTokenVector const &renderTags, bool attachPlacement = true);
-// BasisCurves (curves.cpp).
+// BasisCurves (curves.cpp). _CurvesDescOf: prism::usd::CurvesDescOf of the
+// prim's data sources, false without a topology or primvars too.
+bool _CurvesDescOf(HdSceneIndexPrim const &prim, SdfPath const &path, prism::CurvesDesc *desc,
+                   std::vector<std::string> *warnings);
 bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
                    SdfPath const &path, HdSceneIndexPrim const &prim,
                    MaterialService *materials, Snapshot *snapshot,

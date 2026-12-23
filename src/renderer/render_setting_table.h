@@ -150,6 +150,8 @@ inline constexpr char aovColorSpace[] = "prism:color:aovColorSpace";
 // Read only: every setting of the table as JSON (key, label, group, type,
 // default, choices, everyday), for host UIs that list them all.
 inline constexpr char settingDescriptors[] = "prism:device:settingDescriptors";
+// Read only: the imageRevision statistic, for hosts that poll it.
+inline constexpr char imageRevision[] = "prism:hydra:imageRevision";
 } // namespace key
 
 // Where a setting is listed. Every setting is in the full list (the delegate's
@@ -392,7 +394,8 @@ inline std::string_view SettingOfAttribute(std::string_view name)
 inline std::string UnknownSettingMessage(std::string_view name)
 {
     if (name.substr(0, 6) != "prism:" || Find(SettingOfAttribute(name))) return {};
-    if (name == key::usdviewSelection || name == key::aovColorSpace || name == key::settingDescriptors)
+    if (name == key::usdviewSelection || name == key::aovColorSpace || name == key::settingDescriptors ||
+        name == key::imageRevision)
         return {};
     return "unknown render setting " + std::string(name) +
            "; ignored (settings are named prism:<group>:<name>)";

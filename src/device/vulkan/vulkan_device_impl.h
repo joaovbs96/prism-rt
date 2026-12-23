@@ -296,14 +296,13 @@ struct VulkanDevice::Impl {
     AccelerationStructure topLevel;
     // An edit that changes only lights (a dome rotation or intensity) keeps
     // the buffers and the top level whose content it does not change. Each
-    // scene buffer's bytes as uploaded (the slots compared by content), the
-    // environment tables and material code uploaded (immutable, compared by
-    // identity), and the top level's instances. Valid while no other writer
-    // (a blurring render's instants) changed the buffers or the top level.
+    // scene buffer's bytes as uploaded (the slots compared by content, except
+    // the instances), and the environment tables and material code uploaded
+    // (immutable, compared by identity). Valid while no other writer (a
+    // blurring render's instants) changed the buffers or the top level.
     std::array<std::vector<uint8_t>, kSlotCount> uploadedBytes;
     std::shared_ptr<const GpuSceneData::EnvironmentTables> uploadedEnvironmentTables;
     std::shared_ptr<const gpu::MdlShaderCode> uploadedMaterialCode;
-    std::vector<VkAccelerationStructureInstanceKHR> topLevelInstances;
     bool buffersMirrored = false, topLevelMirrored = false;
     // The last build kept its top level; the scene buffers it uploaded and
     // kept (lighting: the lights, the domes and their tables), and whether it
@@ -644,7 +643,9 @@ struct VulkanDevice::Impl {
     // `motionMode` (a blurring render, motion.overlay set) the deforming
     // prototypes' structures and the top level allow updates (refits per
     // pass) and keep what their updates need (motion).
-    bool buildAccelerationStructures(bool keepBottomLevel, std::string* error, bool motionMode = false);
+    // `sameInstances`: the top level's instances are those it was built from.
+    bool buildAccelerationStructures(bool keepBottomLevel, std::string* error, bool motionMode = false,
+                                     bool sameInstances = false);
     // One structure build: its geometry, build inputs and sizes.
     struct StructureBuild {
         VkAccelerationStructureGeometryKHR geometry{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};

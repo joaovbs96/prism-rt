@@ -2,6 +2,7 @@
 // leaves), prototype refreshes, light-link masks, instance primvars, environment, materials.
 #include "hydra/bridge/snapshot.h"
 #include "scene/bvh_build_memory.h"
+#include "scene/curve_geometry.h"
 #include "usd/gf_convert.h"
 
 #include "pxr/imaging/hd/categoriesSchema.h"
@@ -219,10 +220,14 @@ bool _UpdatePlacements(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot,
         _CachePlacementInputs(index, snapshot, &prototypes);
     } else {
         // Topology and dependency membership are unchanged. Retain the bank's
-        // metadata and refresh only captured inputs named by this notice.
-        for (auto const &path : dirtyPaths)
-            if (snapshot->instancerInputs.contains(path))
+        // metadata and refresh only the captured inputs of the updated instancers.
+        auto refresh = [&](SdfPath const &path) {
+            if (snapshot->instancerPrototypeUsers.contains(path))
                 snapshot->instancerInputs[path] = index->GetPrim(path).dataSource;
+        };
+        for (auto const &path : dirtyPaths) refresh(path);
+        if (dirtyPaths.empty())
+            for (auto const &[path, users] : snapshot->instancerPrototypeUsers) refresh(path);
     }
     return commit();
 }
@@ -661,6 +666,9 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
                         mesh->tangents.size() * sizeof(float);
                 else if (dynamic_cast<Sphere *>((*geometryIt).get()))
                     snapshot->estimatedGeometryBytes -= 4 * sizeof(float);
+                else if (auto const *curves = dynamic_cast<CurveGeometry *>((*geometryIt).get()))
+                    snapshot->estimatedGeometryBytes -= curves->data.vertices.size() * sizeof(float) +
+                        curves->data.pieces.size() * sizeof(unsigned);
                 snapshot->geometries.erase(geometryIt);
             }
             // PrototypeStorage releases Embree resources after both scene
@@ -668,15 +676,19 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
         }
 
         HdSceneIndexPrim const prim = index->GetPrim(path);
+        if (prim.primType == HdPrimTypeTokens->basisCurves)
+            _AppendCurves(index, path, prim, materials, snapshot,
+                _WorldTransform(index, path), {}, -1, {}, renderTags, false);
+        // Other prims and curves without geometry have no prototype.
         if (prim.primType != HdPrimTypeTokens->mesh &&
-            prim.primType != HdPrimTypeTokens->sphere) {
+            prim.primType != HdPrimTypeTokens->sphere && !snapshot->prototypes.contains(path)) {
             if (oldType != RTC_GEOMETRY_TYPE_INSTANCE || !dependentIds.empty()) return false;
             continue;
         }
         if (prim.primType == HdPrimTypeTokens->mesh)
             _AppendMesh(index, path, prim, materials, snapshot,
                 _WorldTransform(index, path), {}, -1, {}, renderTags, nullptr, false);
-        else
+        else if (prim.primType == HdPrimTypeTokens->sphere)
             _AppendSphere(index, path, prim, materials, snapshot,
                 _WorldTransform(index, path), {}, -1, {}, renderTags, false);
         auto replacement = snapshot->prototypes.find(path);
@@ -954,11 +966,16 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
         ++snapshot->materialPrototypesVisited;
         HdSceneIndexPrim const prim = index->GetPrim(path);
         snapshot->displayMaterialsByPath.erase(path);
-        Material *base = _BaseMaterial(index, path, prim, materials, snapshot);
+        // As the prototypes are built: only spheres take the first value of a varying primvar.
+        Material *base = prim.primType == HdPrimTypeTokens->sphere
+            ? _BaseMaterial(index, path, prim, materials, snapshot)
+            : _DisplayMaterial(HdPrimvarsSchema::GetFromParent(prim.dataSource), path, snapshot);
         const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
         if (!materialPath.IsEmpty())
             _RecordMaterialUser(snapshot, materialPath, path);
         const bool backFaces = _ShadesBackFaces(prim.dataSource);
+        // Mesh conversions of the second snapshot look for the material at its own path (displacement).
+        if (backFaces) _ResolveMaterial(index, materialPath, materials, snapshot);
         if (auto resolved = _ResolveMaterial(
                 index, materialPath, materials, snapshot, backFaces))
             base = resolved.get();

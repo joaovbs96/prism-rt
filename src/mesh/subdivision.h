@@ -22,6 +22,12 @@ enum class Scheme { CatmullClark, Loop, Bilinear };
 enum class BoundaryInterpolation { None, EdgeOnly, EdgeAndCorner };
 enum class FaceVaryingInterpolation { None, CornersOnly, CornersPlus1, CornersPlus2, Boundaries, All };
 
+// A face-varying primvar: `components` floats per face-vertex corner.
+struct FaceVaryingData {
+    std::span<const float> values;
+    int components = 0;
+};
+
 struct Input {
     Scheme scheme = Scheme::CatmullClark;
     std::span<const int> faceVertexCounts;
@@ -41,6 +47,8 @@ struct Input {
     // shared in the refinement.
     std::span<const float> uvs;
     bool uvPerPoint = false;
+    // Further face-varying primvars, refined as the uvs are, each with its own seams.
+    std::span<const FaceVaryingData> faceVaryingData;
     // Other per-point data (named primvars), pointDataStride floats per point.
     std::span<const float> pointData;
     int pointDataStride = 0;
@@ -57,6 +65,7 @@ struct Output {
     std::vector<float> points;   // xyz, limit positions
     std::vector<float> normals;  // xyz per point, limit normals (right-handed winding)
     std::vector<float> uvs;      // xy per corner of faceVertexIndices
+    std::vector<std::vector<float>> faceVaryingData; // per Input::faceVaryingData, per corner
     std::vector<float> pointData; // pointDataStride floats per refined point (limit values)
     std::vector<int> coarseFaces; // per refined face
     // Per Input::edges: the refined points along it from its corner, (1 << level) + 1 each.

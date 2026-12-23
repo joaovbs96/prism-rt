@@ -277,6 +277,10 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
     // UsdImaging always provides the scheme (USD's fallback is catmullClark);
     // scene indices that omit it describe polygon meshes.
     prism::subdivision::Output refined;
+    // Per extra: its channel in refined.faceVaryingData, kAsUvs when it repeats the
+    // texture coordinates, kNone when it is not a blendable face-varying primvar.
+    constexpr int kNone = -1, kAsUvs = -2;
+    std::vector<int> faceVaryingChannel(extras.size(), kNone);
     // Displaced surfaces are diced finer; polygon meshes then refine bilinearly.
     const std::string_view scheme = RefinementScheme(source.subdivisionScheme, displaced);
     if (scheme != "none") {
@@ -341,6 +345,18 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
             }
             input.uvs = uvs;
             input.uvPerPoint = vertexUvs;
+            std::vector<prism::subdivision::FaceVaryingData> faceVaryingData;
+            for (size_t e = 0; e < extras.size(); ++e) {
+                NamedPrimvar const &extra = extras[e];
+                if (extra.interpolation != Interpolation::FaceVarying || !extra.interpolable) continue;
+                if (faceVaryingUvs && extra.components == 2 && extra.values == uvs) {
+                    faceVaryingChannel[e] = kAsUvs;
+                } else {
+                    faceVaryingChannel[e] = int(faceVaryingData.size());
+                    faceVaryingData.push_back({extra.values, extra.components});
+                }
+            }
+            input.faceVaryingData = faceVaryingData;
             std::vector<float> pointData;
             if (pointDataStride) {
                 pointData.resize(pointCount * size_t(pointDataStride));
@@ -390,21 +406,14 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
     auto coarseFace = [&](size_t face) {
         return refined.valid ? size_t(refined.coarseFaces[face]) : face;
     };
-    // Face-varying primvars of refined meshes: the mean of each authored face.
-    std::vector<std::vector<float>> faceMeans(extras.size());
+    // Face-varying integers of refined meshes are not blended: each authored
+    // face keeps the value of its first corner.
+    std::vector<size_t> firstCorners;
     if (refined.valid) {
-        for (size_t e = 0; e < extras.size(); ++e) {
-            if (extras[e].interpolation != Interpolation::FaceVarying) continue;
-            const int n = extras[e].components;
-            faceMeans[e].assign(coarseCounts.size() * size_t(n), 0.0f);
-            size_t corner = 0;
-            for (size_t f = 0; f < coarseCounts.size(); ++f) {
-                const int count = std::max(0, coarseCounts[f]);
-                for (int k = 0; k < count && corner + k < coarseIndices.size(); ++k)
-                    for (int c = 0; c < n; ++c)
-                        faceMeans[e][f * n + c] += extras[e].values[(corner + k) * n + c] / float(std::max(1, count));
-                corner += size_t(count);
-            }
+        size_t corner = 0;
+        for (int count : coarseCounts) {
+            firstCorners.push_back(corner);
+            corner += size_t(count);
         }
     }
     // Values of every extra primvar at one corner of a (refined) face.
@@ -418,8 +427,11 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
                     ? refined.pointData.data() + point * pointDataStride + extraPointOffsets[e]
                     : extra.values.data() + point * n;
             } else if (extra.interpolation == Interpolation::FaceVarying) {
-                values = refined.valid ? faceMeans[e].data() + coarseFace(face) * n
-                                       : extra.values.data() + cornerIndex * n;
+                const int channel = faceVaryingChannel[e];
+                if (!refined.valid) values = extra.values.data() + cornerIndex * n;
+                else if (channel == kAsUvs) values = refined.uvs.data() + cornerIndex * n;
+                else if (channel >= 0) values = refined.faceVaryingData[channel].data() + cornerIndex * n;
+                else values = extra.values.data() + firstCorners[coarseFace(face)] * n;
             } else if (extra.interpolation == Interpolation::Uniform) {
                 values = extra.values.data() + coarseFace(face) * n;
             } else {

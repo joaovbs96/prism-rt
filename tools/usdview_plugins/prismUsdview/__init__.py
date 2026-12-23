@@ -37,12 +37,12 @@ Default dome light: usdview saves Lights > "Enable Default Dome Light" in its
 state file, and the extension leaves it alone unless
 PRISM_USDVIEW_DEFAULT_DOME_LIGHT is on or off. The PrismRT launchers set it to
 on, because a stage without lights is otherwise black; the menu entry still
-turns it off for the session. PrismRT uses the default dome light only while
-the stage has no lights of its own.
+turns it off for the session. PrismRT adds the default dome to the stage's own
+lights.
 
 Environment: the Prism menu's "Environment..." entry authors an HDR dome light
-in the session layer (see environment.py); it replaces the default dome and, by
-default, the stage's own dome lights while it is on.
+in the session layer (see environment.py). While it is on, the default dome is
+off and, by default, the stage's own dome lights are deactivated.
 
 Render settings: usdview's Hydra Settings > More... dialog shows the delegate's
 descriptors, which the usdview launchers limit to PrismRT's everyday settings
@@ -251,6 +251,7 @@ class _SelectionBridge(QtCore.QObject):
         self._meters_warned = False
         self._up_axis_synced = {}
         self._up_axis_warned = False
+        self._dome_warned = False
         api.dataModel.selection.signalPrimSelectionChanged.connect(self.sync)
         # Plugins load before the viewport is constructed. This also discovers
         # a replacement viewport without retaining a renderer or patching it.
@@ -259,7 +260,19 @@ class _SelectionBridge(QtCore.QObject):
         self._timer.start(100)
         self.sync()
 
+    def _sync_default_dome(self):
+        # The environment can go without the dialog (Reopen Stage).
+        try:
+            stage = getattr(self._api, "stage", None)
+            if stage:
+                environment.default_dome.update(self._api.dataModel.viewSettings, stage)
+        except Exception as error:  # Never break the selection bridge.
+            if not self._dome_warned:
+                self._dome_warned = True
+                Tf.Warn("prismUsdview default dome light: %s" % error)
+
     def sync(self, *unused):
+        self._sync_default_dome()
         views = set(self._api.qMainWindow.findChildren(StageView))
         for view in views - self._views:
             view.installEventFilter(self)

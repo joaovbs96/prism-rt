@@ -21,7 +21,8 @@ class PrismRenderBuffer final : public HdRenderBuffer
 {
 public:
     // drive: the delegate's (render_drive.h), held while the buffer stops the
-    // render thread and reallocates; may be null.
+    // render thread and reallocates, and told of every change of what Map
+    // returns; may be null.
     PrismRenderBuffer(SdfPath const &id, HdRenderThread *renderThread,
                       std::shared_ptr<prism::hydra::RenderDrive> drive = nullptr);
     ~PrismRenderBuffer() override;
@@ -196,6 +197,9 @@ private:
     void _Encode(uint8_t *dst, const float *value, size_t n, bool convert) const;
     // Replicates one encoded clear pixel over the whole working image.
     void _FillWorking(VtValue const &clearValue);
+    // Notes in the drive that a Map from now on may return other bytes
+    // (RenderDrive::ImageRevision). Called with _mutex held, after the change.
+    void _ImageChanged();
     void _ClearRefinement();
     // The pinned Int32 primId publication in the render index's numbering;
     // cached per publication and translation table.

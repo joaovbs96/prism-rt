@@ -204,6 +204,8 @@ struct NamedPrimvar {
     int components = 0;
     Interpolation interpolation = Interpolation::Unauthored;
     std::vector<float> values;
+    // Authored as floats or doubles: subdivision can blend them.
+    bool interpolable = false;
     // The texture coordinate set it feeds (TexcoordSets), or -1.
     int texcoordSet = -1;
 };
