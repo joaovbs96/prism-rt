@@ -104,7 +104,7 @@ Known limits
     folder makes materials fail to load.
   - Windows may warn about the unsigned programs and .bat files the first
     time they run (SmartScreen); choose More info > Run anyway.
-  - This is the first public release; please report issues on GitHub:
+  - Please report issues on GitHub:
     https://github.com/joaovbs96/prism-rt/issues
 
 Third-party software

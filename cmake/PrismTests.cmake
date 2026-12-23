@@ -2046,6 +2046,10 @@ set_tests_properties(prism_check_dists_licences_test PROPERTIES PASS_REGULAR_EXP
 add_test(NAME prism_wheel_licences_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/wheel_licenses_test.py")
 set_tests_properties(prism_wheel_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "wheel licences: ok")
+# The wheel's data files are the repository's without its .gitattributes.
+add_test(NAME prism_wheel_resources_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/wheel_resources_test.py")
+set_tests_properties(prism_wheel_resources_test PROPERTIES PASS_REGULAR_EXPRESSION "wheel resources: ok")
 # The Linux package finds the prefixes' licences in both places too.
 add_test(NAME prism_package_licences_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_licenses_test.py")
