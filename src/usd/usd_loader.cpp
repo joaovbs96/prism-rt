@@ -7,6 +7,7 @@
 // which defines `interface`.
 #include "usd/usd_stage_mesh.h"
 #include "usd/light_color_space.h"
+#include "usd/light_instances.h"
 #include "usd/usd_load_deferred.h"
 
 #include <prism/usd.h>
@@ -28,10 +29,7 @@
 #include <pxr/usd/usd/collectionAPI.h>
 #include <pxr/usd/usd/collectionMembershipQuery.h>
 #include <pxr/usd/usdGeom/camera.h>
-#include <pxr/usd/usdGeom/imageable.h>
 #include <pxr/usd/usdGeom/metrics.h>
-#include <pxr/usd/usdGeom/pointInstancer.h>
-#include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdLux/blackbody.h>
 #include <pxr/usd/usdLux/cylinderLight.h>
 #include <pxr/usd/usdLux/diskLight.h>
@@ -59,22 +57,6 @@ namespace {
 std::string ResolvedLightTexture(SdfAssetPath const& asset, ArResolverContext const& context)
 {
     return prism::materialx::ResolveLightTextureFile(asset, context);
-}
-
-// Whether the prim is under a PointInstancer that lists no prototype with it: such a light is not drawn.
-bool UnlistedUnderInstancer(UsdPrim const& prim)
-{
-    for (UsdPrim parent = prim.GetParent(); parent && !parent.IsPseudoRoot(); parent = parent.GetParent()) {
-        const UsdGeomPointInstancer instancer(parent);
-        if (!instancer) continue;
-        SdfPathVector targets;
-        instancer.GetPrototypesRel().GetForwardedTargets(&targets);
-        if (std::none_of(targets.begin(), targets.end(), [&](SdfPath const& target) {
-                return target.HasPrefix(parent.GetPath()) && prim.GetPath().HasPrefix(target);
-            }))
-            return true;
-    }
-    return false;
 }
 
 // UsdLuxShapingAPI inputs, as the Hydra delegate reads them
@@ -109,8 +91,9 @@ LightDesc::Shaping ShapingParameters(UsdPrim const& prim, UsdTimeCode time)
 
 // Light and shadow linking as the Hydra delegate gets it from
 // HdsiLightLinkingSceneIndex: a category per distinct collection that does
-// not include everything (at most 32 of each kind), named by its rules, and
-// on each placement the categories of the collections that include its prim.
+// not include everything (at most 32 of each kind), named by its rules (and
+// the native prototype its light lies in), and on each placement the
+// categories of the collections that include its prim.
 class LightLinks {
 public:
     // The category of a light's lightLink or shadowLink collection (empty:
@@ -119,7 +102,8 @@ public:
     {
         if (!collection) return {};
         UsdCollectionMembershipQuery query = collection.ComputeMembershipQuery();
-        std::string key;
+        const SdfPath prototype = NativePrototype(collection.GetPrim().GetPath());
+        std::string key = prototype.IsEmpty() ? std::string() : prototype.GetString() + ":";
         if (query.UsesPathExpansionRuleMap()) {
             auto const& rules = query.GetAsPathExpansionRuleMap();
             if (rules.size() == 1 && rules.begin()->first == SdfPath::AbsoluteRootPath() &&
@@ -128,7 +112,7 @@ public:
         } else {
             const SdfPathExpression expression = collection.ResolveCompleteMembershipExpression();
             if (expression == SdfPathExpression::Everything()) return {};
-            key = "expression:" + expression.GetText();
+            key += "expression:" + expression.GetText();
         }
         auto& kind = shadow ? m_shadow : m_light;
         for (auto const& category : kind)
@@ -138,23 +122,52 @@ public:
             m_warned = true;
             return {};
         }
-        kind.push_back({key, std::move(query)});
+        kind.push_back({key, prototype, std::move(query)});
+        m_inPrototypes = m_inPrototypes || !prototype.IsEmpty();
         return key;
     }
     bool active() const { return !m_light.empty() || !m_shadow.empty(); }
-    // The light and shadow categories of a prim.
-    void categories(SdfPath const& path, std::vector<std::string>* light, std::vector<std::string>* shadow) const
+    // The light and shadow categories of a prim. `paths`: in the scene (instance proxies for
+    // native instances).
+    void categories(UsdStageRefPtr const& stage, LinkPaths const& paths, std::vector<std::string>* light,
+                    std::vector<std::string>* shadow) const
     {
-        for (auto const& category : m_light) if (category.query.IsPathIncluded(path)) light->push_back(category.key);
-        for (auto const& category : m_shadow) if (category.query.IsPathIncluded(path)) shadow->push_back(category.key);
+        std::vector<LinkPaths> scopes{paths};
+        for (size_t count = m_inPrototypes ? paths.size() : 0; count > 0;) {
+            // The outermost native instance that holds one of the first `count` paths.
+            UsdPrim instance = stage->GetPrimAtPath(scopes.front()[count - 1]);
+            if (!instance || !instance.IsInstanceProxy()) {
+                --count;
+                continue;
+            }
+            while (instance.IsInstanceProxy()) instance = instance.GetParent();
+            LinkPaths inner(scopes.front().begin(), scopes.front().begin() + count);
+            for (SdfPath& path : inner)
+                path = path.ReplacePrefix(instance.GetPath(), instance.GetPrototype().GetPath());
+            scopes.insert(scopes.begin(), std::move(inner));
+        }
+        auto add = [&](std::vector<Category> const& kind, std::vector<std::string>* keys) {
+            for (auto const& category : kind) {
+                // A rule map answers for prims only: the root's answer is that of an unnamed prim.
+                auto match = [&](SdfPath const& path) {
+                    const bool root = path.IsAbsoluteRootPath() && category.query.UsesPathExpansionRuleMap();
+                    return category.query.IsPathIncluded(root ? SdfPath("/_") : path);
+                };
+                if (LinkIncludes(match, LinkScope(scopes, category.prototype))) keys->push_back(category.key);
+            }
+        };
+        add(m_light, light);
+        add(m_shadow, shadow);
     }
 
 private:
     struct Category {
         std::string key;
+        SdfPath prototype;
         UsdCollectionMembershipQuery query;
     };
     std::vector<Category> m_light, m_shadow;
+    bool m_inPrototypes = false;  // a category of a light in a native prototype
     bool m_warned = false;
 };
 
@@ -221,16 +234,12 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     std::vector<EnvironmentDesc> domes;
     bool motion = false;
     {
-        UsdGeomXformCache transforms(time);
         // Motion blur: lights move by their transforms at the motion sample
         // times (docs/motion_blur.md); domes do not.
         const std::vector<double> motionTimes = MotionSampleTimes(stage, time, shutter);
         motion = motionTimes.size() > 1;
-        std::vector<UsdGeomXformCache> motionTransforms;
-        for (double offset : motionTimes) motionTransforms.emplace_back(UsdTimeCode(time.GetValue() + offset));
-        for (const auto& prim : stage->Traverse()) {
-            if (!prim.HasAPI<UsdLuxLightAPI>() || UnlistedUnderInstancer(prim)) continue;
-            if (UsdGeomImageable(prim).ComputeVisibility(time) == UsdGeomTokens->invisible) continue;
+        for (USDMesh::PlacedLight const& placed : USDMesh::placeLights(stage, time, motionTimes)) {
+            UsdPrim const& prim = placed.prim;
             UsdLuxLightAPI light(prim);
             // The space of the colour and the texture: the tag when the colour
             // management knows it, else the untagged UsdLux space.
@@ -248,7 +257,6 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
             light.GetEnableColorTemperatureAttr().Get(&enableTemperature, time);
             light.GetColorTemperatureAttr().Get(&temperature, time);
             if (enableTemperature) color = GfCompMult(color, UsdLuxBlackbodyTemperatureAsRgb(temperature));
-            const GfMatrix4d world = transforms.GetLocalToWorldTransform(prim);
             const bool isDome = prim.IsA<UsdLuxDomeLight>() || prim.IsA<UsdLuxDomeLight_1>();
             if (isDome) {
                 if (!options.domes) continue;
@@ -267,12 +275,13 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
                     std::cerr << "PrismRT: could not resolve dome texture '" << asset.GetAssetPath()
                               << "'; the dome is white\n";
                     // Strict mode only: the default has always rendered the white dome.
-                    prism::logging::ProblemScope problemScope(prim.GetPath().GetString());
+                    prism::logging::ProblemScope problemScope(placed.path.GetString());
                     prism::logging::ReportProblem(asset.GetAssetPath(),
                         "texture file not found; the dome is rendered white", true);
                 }
                 dome.textureColorSpace = spaceOf(tags.texture, color::UntaggedColorInput::LightTexture);
-                dome.transform = Constant(ToMatrix4d(world));
+                if (placed.placements.size() > 1) WarnInstancedDome(placed.path);
+                dome.transform = Constant(ToMatrix4d(placed.placements.front().world));
                 light.GetDiffuseAttr().Get(&dome.diffuse, time);
                 light.GetSpecularAttr().Get(&dome.specular, time);
                 domes.push_back(std::move(dome));
@@ -314,16 +323,6 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
             // prim's `cameraVisibility` attribute.
             if (const UsdAttribute visibility = prim.GetAttribute(TfToken("cameraVisibility")))
                 visibility.Get(&params.cameraVisible, time);
-            params.transform = Constant(ToMatrix4d(world));
-            if (!motionTransforms.empty()) {
-                Sampled<Matrix4d> samples;
-                bool moves = false;
-                for (size_t k = 0; k < motionTransforms.size(); ++k) {
-                    samples.push_back({motionTimes[k], ToMatrix4d(motionTransforms[k].GetLocalToWorldTransform(prim))});
-                    moves = moves || samples.back().value != samples.front().value;
-                }
-                if (moves) params.transform = std::move(samples);
-            }
             params.lightLinkCategory = links.category(light.GetLightLinkCollectionAPI(), false);
             params.shadowLinkCategory = links.category(light.GetShadowLinkCollectionAPI(), true);
             if (params.shape == LightDesc::Shape::Rect) {
@@ -334,12 +333,24 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
                 params.textureColorSpace = spaceOf(tags.texture, color::UntaggedColorInput::LightTexture);
                 // Strict mode only: the default has always lit without the texture, silently.
                 if (!asset.GetAssetPath().empty() && params.texture.empty()) {
-                    prism::logging::ProblemScope problemScope(prim.GetPath().GetString());
+                    prism::logging::ProblemScope problemScope(placed.path.GetString());
                     prism::logging::ReportProblem(asset.GetAssetPath(),
                         "texture file not found; the light is rendered without it", true);
                 }
             }
-            lights.push_back(std::move(params));
+            for (USDMesh::LightPlacement const& placement : placed.placements) {
+                params.transform = Constant(ToMatrix4d(placement.world));
+                if (!motionTimes.empty()) {
+                    Sampled<Matrix4d> samples;
+                    bool moves = false;
+                    for (size_t k = 0; k < motionTimes.size(); ++k) {
+                        samples.push_back({motionTimes[k], ToMatrix4d(placement.worldSamples[k])});
+                        moves = moves || samples.back().value != samples.front().value;
+                    }
+                    if (moves) params.transform = std::move(samples);
+                }
+                lights.push_back(params);
+            }
         }
     }
     // The renderer's devices learn the scene's lights before its materials
@@ -373,8 +384,10 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     outlook.curves = reader->curvePlacementCount() > 0;
     if (auto const& signal = renderer.varyingEmitters()) signal->NoteScene(outlook);
     reader->emit(scene, links.active() ? USDMesh::LinkCategories(
-        [&](SdfPath const& path, std::vector<std::string>* light, std::vector<std::string>* shadow) {
-            links.categories(path, light, shadow);
+        [&](USDMesh::PlacementIds const& ids, std::vector<std::string>* light, std::vector<std::string>* shadow) {
+            LinkPaths paths{ids.path};
+            paths.insert(paths.end(), ids.instancers.begin(), ids.instancers.end());
+            links.categories(stage, paths, light, shadow);
         }) : USDMesh::LinkCategories(), options.materialOverrides);
     if (reader->materialsDeferred())
         detail::SceneAccess::setCommitBarrier(scene, [reader](Scene& committing) { reader->finishMaterials(committing); });

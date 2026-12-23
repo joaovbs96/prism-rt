@@ -377,6 +377,9 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
                                finite(light.axisU), finite(light.axisV), CanonicalLightKey::Finite(light.radius), i);
     };
     std::sort(lightOrder.begin(), lightOrder.end(), [&](size_t a, size_t b) { return lightKey(a) < lightKey(b); });
+    std::vector<double> shapingPower(scene.lights.size());
+    tbb::parallel_for(size_t(0), shapingPower.size(),
+                      [&](size_t i) { shapingPower[i] = ShapingPowerFraction(scene.lights[i], scene.color()); });
     for (size_t lightIndex : lightOrder) {
         prism::SceneLight const& light = scene.lights[lightIndex];
         if (!(Luminance(scene.color(), light.radiance) > 0.0f)) continue;
@@ -435,12 +438,17 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
             record.info.y |= kLightShaped;
             record.lobes.z = asfloat(uint32_t(shaped.size()));
             shaped.push_back(&light);
-            weight *= ShapingPowerFraction(light, scene.color());
+            weight *= shapingPower[lightIndex];
         }
         table.records.push_back(record);
         weights.push_back(std::max(1e-12, weight));
     }
     table.analyticCount = uint32_t(table.records.size());
+    // Every ray tests every analytic light (PathTracer::crossedLights).
+    if (table.analyticCount > kManyAnalyticLights)
+        prism::logging::Current().warnOnce("lights", "manyAnalyticLights", std::format(
+            "the scene has {} lights, counting each instance of a light in a prototype; every ray tests all of them, "
+            "so render time grows with their number", table.analyticCount));
     // Emissive spheres count as analytic lights (spatial selection, every
     // light at the first hit) while there are few; beyond, they follow the
     // analytic lights as their own block, selected by power, so the loops

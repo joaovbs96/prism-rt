@@ -9,6 +9,9 @@
 #include "mesh/mesh_conversion.h"
 #include "mesh/subdivision.h"
 #include "motion/motion_render.h"
+#include "usd/light_instances.h"
+
+#include <pxr/usd/usdLux/lightAPI.h>
 
 #include <algorithm>
 #include <atomic>
@@ -187,7 +190,7 @@ void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
                                                      uint32_t(value.components), prism::DataType::Float32);
                 instance.primvars.push_back(std::move(primvar));
             }
-        if (categories) categories(ids.path, &instance.lightLinkCategories, &instance.shadowLinkCategories);
+        if (categories) categories(ids, &instance.lightLinkCategories, &instance.shadowLinkCategories);
         return instance;
     };
     for (size_t p = 0; p < m_meshPlacements.size(); ++p) {
@@ -630,7 +633,8 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
                         placement.instanceId = std::max(parent.instanceId, 0) * int(sources.size()) + int(ordinal);
                         placement.instancers = instancers;
                         placement.chain = parent.chain;
-                        placement.chain.push_back({instancerPrim, sources[ordinal], false});
+                        placement.chain.push_back({instancerPrim, sources[ordinal], false,
+                                                   parent.proxyOf(instancerPrim.GetPath())});
                         placement.prototypeRoot = parent.prototypeRoot;
                         placement.proxyRoot = parent.proxyRoot;
                         result.push_back(std::move(placement));
@@ -667,7 +671,8 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
                     placement.prototypeRoot = root.GetPath();
                     placement.proxyRoot = parent.proxyOf(instance.GetPath());
                     // The native level's primvars are read from the proxy.
-                    placement.chain.push_back({instance.GetStage()->GetPrimAtPath(placement.proxyRoot), -1, true});
+                    placement.chain.push_back({instance.GetStage()->GetPrimAtPath(placement.proxyRoot), -1, true,
+                                               placement.proxyRoot});
                     result.push_back(std::move(placement));
                 }
             }
@@ -685,14 +690,20 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
     return entry.second;
 }
 
+bool USDMesh::visible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain) const
+{
+    if (pxr::UsdGeomImageable(prim).ComputeVisibility(m_options.time) == pxr::UsdGeomTokens->invisible) return false;
+    for (auto const& level : chain)
+        if (!level.native && pxr::UsdGeomImageable(level.instancer).ComputeVisibility(m_options.time) ==
+                pxr::UsdGeomTokens->invisible) return false;
+    return true;
+}
+
 bool USDMesh::eligible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain) const
 {
     pxr::UsdGeomImageable imageable(prim);
     if (!imageable) return true;
-    if (imageable.ComputeVisibility(m_options.time) == pxr::UsdGeomTokens->invisible) return false;
-    for (auto const& level : chain)
-        if (!level.native && pxr::UsdGeomImageable(level.instancer).ComputeVisibility(m_options.time) ==
-                pxr::UsdGeomTokens->invisible) return false;
+    if (!visible(prim, chain)) return false;
     const pxr::TfToken purpose = imageable.ComputePurpose();
     if (purpose == pxr::UsdGeomTokens->default_) return true;
     auto const& included = m_options.includedPurposes;
@@ -938,6 +949,9 @@ void USDMesh::addGprim(pxr::UsdPrim const& prim)
         ids.primId = primId(prim.GetPath(), placement.instancers);
         ids.instanceId = placement.instanceId;
         ids.path = proxy.GetPath();
+        for (auto level = placement.chain.rbegin(); level != placement.chain.rend(); ++level)
+            if (!level->native && !(ids.instancers.empty() ? ids.path : ids.instancers.back()).HasPrefix(level->path))
+                ids.instancers.push_back(level->path);
         // Hidden placements keep their prim id (the delegate numbers them
         // too) but are not converted.
         if (!eligible(proxy, placement.chain)) continue;
@@ -1005,10 +1019,8 @@ std::vector<pxr::UsdPrim> StablePrototypeOrder(pxr::UsdStage const& stage)
 
 } // namespace
 
-void USDMesh::collectGeometry(pxr::UsdStageRefPtr const& stage)
+std::vector<pxr::UsdPrim> USDMesh::collectPrototypeRoots(pxr::UsdStageRefPtr const& stage)
 {
-    m_xformCache = std::make_unique<pxr::UsdGeomXformCache>(m_options.time);
-    skinMeshes(stage);
     // PointInstancer prototype roots and the instancers listing them,
     // including instancers inside native prototypes.
     std::vector<pxr::UsdPrim> roots{stage->GetPseudoRoot()};
@@ -1022,11 +1034,78 @@ void USDMesh::collectGeometry(pxr::UsdStageRefPtr const& stage)
                 m_prototypeRoots[targets[i]].emplace_back(prim, int(i));
         }
     }
+    return roots;
+}
+
+void USDMesh::collectGeometry(pxr::UsdStageRefPtr const& stage)
+{
+    m_xformCache = std::make_unique<pxr::UsdGeomXformCache>(m_options.time);
+    skinMeshes(stage);
+    const std::vector<pxr::UsdPrim> roots = collectPrototypeRoots(stage);
     // Gprims in traversal order (the delegate numbers prims so), then the
     // prims of native prototypes.
     for (pxr::UsdPrim const& root : roots)
         for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root, prism::usd_detail::LoadedPrims())) addGprim(prim);
     if (prism::motion::Open(m_options.shutter) && m_options.time.IsNumeric()) collectMotion(stage, roots);
+}
+
+std::vector<USDMesh::PlacedLight> USDMesh::placeLights(pxr::UsdStageRefPtr const& stage, pxr::UsdTimeCode time,
+                                                       std::vector<double> const& motionTimes)
+{
+    auto instancesOf = [](USDMesh& placer, pxr::UsdPrim const& prim) {
+        bool instanced = false;
+        std::vector<Instance> instances = placer.placementsOf(prim, &instanced);
+        if (!instanced) {
+            Instance world;
+            world.toWorld = placer.m_xformCache->GetLocalToWorldTransform(prim);
+            instances = {world};
+        }
+        return instances;
+    };
+    std::vector<PlacedLight> lights;
+    std::vector<std::vector<size_t>> sources;  // the instance of each placement, by light
+    USDMesh frame(time);
+    for (pxr::UsdPrim const& root : frame.collectPrototypeRoots(stage))
+        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root, prism::usd_detail::LoadedPrims())) {
+            if (!prim.HasAPI<pxr::UsdLuxLightAPI>()) continue;
+            PlacedLight light;
+            light.prim = prim;
+            std::vector<size_t> used;
+            const std::vector<Instance> instances = instancesOf(frame, prim);
+            for (size_t i = 0; i < instances.size(); ++i) {
+                Instance const& instance = instances[i];
+                pxr::UsdPrim proxy = instance.prototypeRoot.IsEmpty() ? prim
+                    : stage->GetPrimAtPath(instance.proxyOf(prim.GetPath()));
+                if (!proxy) proxy = prim;
+                if (!frame.visible(proxy, instance.chain)) continue;
+                if (!instance.chain.empty() && prism::usd::HiddenByScale(instance.toWorld)) continue;
+                // The authored place goes first: a dome, which lights once, uses it.
+                const bool first = instance.chain.empty() || used.empty();
+                if (first) light.path = proxy.GetPath();
+                light.placements.insert(first ? light.placements.begin() : light.placements.end(),
+                                        LightPlacement{instance.toWorld, {}});
+                used.insert(first ? used.begin() : used.end(), i);
+            }
+            if (light.placements.empty()) continue;
+            lights.push_back(std::move(light));
+            sources.push_back(std::move(used));
+        }
+    for (double offset : motionTimes) {
+        // The instances of the frame time in the same order, as in transformPass.
+        USDMesh pass(pxr::UsdTimeCode(time.GetValue() + offset));
+        pass.m_prototypeRoots = frame.m_prototypeRoots;
+        pass.m_motionPass = true;
+        pass.m_motionBase = time;
+        for (size_t l = 0; l < lights.size(); ++l) {
+            const std::vector<Instance> instances = instancesOf(pass, lights[l].prim);
+            for (size_t p = 0; p < lights[l].placements.size(); ++p) {
+                LightPlacement& placement = lights[l].placements[p];
+                placement.worldSamples.push_back(sources[l][p] < instances.size() ? instances[sources[l][p]].toWorld
+                                                                                  : placement.world);
+            }
+        }
+    }
+    return lights;
 }
 
 void USDMesh::transformPass(pxr::UsdTimeCode time, std::vector<pxr::UsdPrim> const& roots,

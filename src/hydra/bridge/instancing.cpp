@@ -10,6 +10,7 @@
 #include "pxr/base/gf/quatd.h"
 #include "pxr/base/gf/quatf.h"
 #include "pxr/base/gf/quath.h"
+#include "pxr/base/tf/stringUtils.h"
 #include "pxr/imaging/hd/instancedBySchema.h"
 #include "pxr/imaging/hd/instancerTopologySchema.h"
 #include "pxr/imaging/hd/primvarSchema.h"
@@ -374,6 +375,58 @@ bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
     return true;
 }
 
+std::vector<SdfPathVector> _InstancePaths(HdSceneIndexBaseRefPtr const &index, SdfPath path,
+                                          std::vector<InstanceLevel> const &chain, bool *perInstance)
+{
+    std::vector<SdfPathVector> scopes;
+    SdfPathVector paths{path};
+    auto addScope = [&] {
+        std::transform(paths.begin(), paths.end(), std::back_inserter(scopes.emplace_back()), _PrototypePrimPath);
+    };
+    for (auto level = chain.rbegin(); level != chain.rend(); path = level->instancerPath, ++level) {
+        auto const locations = HdInstancerTopologySchema::GetFromParent(
+            index->GetPrim(level->instancerPath).dataSource).GetInstanceLocations();
+        if (!locations) {  // a PointInstancer
+            if (!paths.back().HasPrefix(level->instancerPath)) paths.push_back(level->instancerPath);
+            continue;
+        }
+        if (perInstance) *perInstance = true;
+        auto const by = HdInstancedBySchema::GetFromParent(index->GetPrim(path).dataSource);
+        if (!by || !by.GetPaths() || !by.GetPrototypeRoots()) break;
+        auto const instancers = by.GetPaths()->GetTypedValue(0.0f);
+        auto const roots = by.GetPrototypeRoots()->GetTypedValue(0.0f);
+        size_t const slot = size_t(std::find(instancers.begin(), instancers.end(), level->instancerPath) - instancers.begin());
+        auto const instances = locations->GetTypedValue(0.0f);
+        if (slot >= roots.size() || level->sourceIndex < 0 || size_t(level->sourceIndex) >= instances.size()) break;
+        addScope();
+        for (SdfPath &prim : paths) prim = prim.ReplacePrefix(roots[slot], instances[level->sourceIndex]);
+    }
+    addScope();
+    return scopes;
+}
+
+SdfPath _PrototypePrimPath(SdfPath const &path)
+{
+    // UsdImaging's copies: <prototype>/ForInstancer<hash>/... and
+    // .../UsdNiPropagatedPrototypes/<bindings>/__Prototype_<n>/UsdNiInstancer/UsdNiPrototype/...
+    SdfPath result = SdfPath::AbsoluteRootPath();
+    for (SdfPath const &prefix : path.GetPrefixes()) {
+        std::string const &name = prefix.GetName();
+        if (TfStringStartsWith(name, "ForInstancer") || name == "UsdNiInstancer" || name == "UsdNiPrototype") continue;
+        if (TfStringStartsWith(name, "__Prototype_")) result = SdfPath::AbsoluteRootPath();
+        result = result.AppendChild(prefix.GetNameToken());
+    }
+    return result;
+}
+
+SdfPathExpression _PrototypeExpression(SdfPath path, SdfPathExpression expression)
+{
+    for (; !path.IsEmpty() && path != SdfPath::AbsoluteRootPath(); path = path.GetParentPath())
+        if (SdfPath const prim = _PrototypePrimPath(path); prim != path)
+            expression = std::move(expression).ReplacePrefix(path, prim);
+    return expression;
+}
+
 // The snapshot's motion inputs (src/motion/motion_layer.h), from a capture
 // with motion samples (_MotionCapture; settings.motionShutter*): each
 // enabled placement's transform at uniform times over the shutter (kept
@@ -502,18 +555,23 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
     }
     // Analytic lights that move (docs/motion_blur.md): their
     // world transform at the steps, relative to the frame time's.
-    if (snapshot->lightPaths.size() == snapshot->scene->lights.size()) {
-        for (size_t i = 0; i < snapshot->lightPaths.size(); ++i) {
-            SdfPath const &path = snapshot->lightPaths[i];
+    if (snapshot->lightPlacements.size() == snapshot->scene->lights.size()) {
+        for (size_t i = 0; i < snapshot->lightPlacements.size(); ++i) {
+            auto const &[path, chain] = snapshot->lightPlacements[i];
             if (path.IsEmpty()) continue;
             prism::motion::LightMotion light;
+            GfMatrix4d matrix;
             bool moves = false;
             for (unsigned k = 0; k < steps; ++k) {
-                light.transform.push_back({double(times[k]), prism::usd::ToMatrix4d(_WorldTransform(index, path, times[k]))});
+                if (!_PlacementTransformFromChain(index, path, chain, &matrix, times[k])) {
+                    moves = false;
+                    break;
+                }
+                light.transform.push_back({double(times[k]), prism::usd::ToMatrix4d(matrix)});
                 moves = moves || !(light.transform.back().value == light.transform.front().value);
             }
-            if (!moves) continue;
-            light.attached = prism::usd::ToMatrix4d(_WorldTransform(index, path));
+            if (!moves || !_PlacementTransformFromChain(index, path, chain, &matrix)) continue;
+            light.attached = prism::usd::ToMatrix4d(matrix);
             inputs->lights.emplace(i, std::move(light));
         }
     }
