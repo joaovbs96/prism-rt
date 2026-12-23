@@ -598,9 +598,11 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         if (guidesOnly) frame.settings.z |= kFrameGuidesOnly;
         frame.settings.w = request.seed;
         frame.counts.z = uint32_t(std::max(0, request.sample));
-        // Motion blur: the pass at its instant.
+        // Motion blur: the pass at its instant. Without it the scene renders
+        // on the CPU from now on (SetInstant), and this pass is no sample.
         if (!ApplyMotion(scene, request.camera, request.sample, request.seed, frame, &error)) {
             std::cerr << LogPrefix() << error << '\n';
+            m_restartAccumulation.store(true);
             return;
         }
         if (traceColor) BeginWork(kModePass, request.sample);

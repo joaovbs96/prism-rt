@@ -63,15 +63,39 @@ def test_render_buffers(renderer, monkeypatch, progressive):
         render(session, progressive)
 
 
-@pytest.mark.parametrize("progressive", [False, True])
-def test_motion_blur(renderer, monkeypatch, progressive):
+def moving_scene(renderer):
     scene = quad_scene(renderer)
     scene.add_instance("quad", transform=[(0.0, prism.translate(-1, 0, 1)), (1.0, prism.translate(1, 0, 1))],
                        materials=["red"], name="moving")
-    session = gpu_session(renderer, scene)
+    return scene
+
+
+@pytest.mark.parametrize("progressive", [False, True])
+def test_motion_blur(renderer, monkeypatch, progressive):
+    session = gpu_session(renderer, moving_scene(renderer))
     render(session, progressive)
     # The render buffers are there: the blurring render's own scene buffers fail.
     monkeypatch.setenv(FAILURE, "1")
     session.set_settings(shutter=prism.Shutter(open=0, close=1))  # restarts a progressive render
     with pytest.raises(prism.OutOfMemoryError, match="shutter time: out of device memory"):
         session.wait(120) if progressive else session.render()
+
+
+@pytest.mark.parametrize("samples", [2, 4])
+def test_motion_blur_fallback(renderer, monkeypatch, samples):
+    # Without a preview the first pass meets the shortage: it is no sample, the CPU renders them all.
+    progressive = prism.ProgressiveOptions()
+    progressive.preview_enabled = False
+    images = []
+    for device in ("cpu", DEVICE):
+        session = gpu_session(renderer, moving_scene(renderer), device=device, allow_fallback=True, samples=samples,
+                              progressive=progressive)
+        render(session, True)
+        if device != "cpu":
+            monkeypatch.setenv(FAILURE, "1")
+        session.set_settings(shutter=prism.Shutter(open=0, close=1))
+        assert session.wait(120).samples == samples
+        images.append(np.array(session.aov("color"))[..., :3])
+    assert "out of device memory" in session.device_note
+    assert images[1].mean() == pytest.approx(images[0].mean(), rel=1e-4)
+    np.testing.assert_array_equal(images[1], images[0])

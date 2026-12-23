@@ -1158,6 +1158,16 @@ if(PRISM_ENABLE_VULKAN)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
     set_tests_properties(prism_cli_gpu_memory_exhaustion_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+        add_test(NAME prism_hydra_gpu_memory_motion_vulkan
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
+                -DCOMPARE=$<TARGET_FILE:prism_compare_images> -DDEVICE=vulkan
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_deform.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_memory_motion_vulkan
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_memory_motion.cmake)
+        set_tests_properties(prism_hydra_gpu_memory_motion_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    endif()
     add_test(NAME prism_cli_gpu_size_limit_vulkan
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
             -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
@@ -1262,6 +1272,16 @@ if(PRISM_ENABLE_METAL)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
     set_tests_properties(prism_cli_gpu_memory_exhaustion_metal PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+        add_test(NAME prism_hydra_gpu_memory_motion_metal
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
+                -DCOMPARE=$<TARGET_FILE:prism_compare_images> -DDEVICE=metal
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_deform.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_memory_motion_metal
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_memory_motion.cmake)
+        set_tests_properties(prism_hydra_gpu_memory_motion_metal PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    endif()
     # As on Vulkan: a lost device (in the CLI and in Hydra, where the
     # automatic device is Metal), and a failed GPU denoise.
     set(_prism_metal_lost_compare)

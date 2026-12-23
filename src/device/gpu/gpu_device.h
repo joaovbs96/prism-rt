@@ -9,6 +9,7 @@
 #include "buffer_limits.h"
 #include "gpu_scene.h"
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -30,6 +31,7 @@ public:
     std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) override;
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
     bool RenderPreview(SceneManager& scene, PreviewRequest const& request) override;
+    bool TakeAccumulationRestart() override { return m_restartAccumulation.exchange(false); }
     // Picking uses the CPU scene, which is exact and needs no GPU round trip.
     RTCRayHit Intersect(SceneManager& scene, prism::PathRay const& ray) override;
     void Prepare(SceneManager& scene) override;
@@ -170,6 +172,9 @@ protected:
     bool m_accumulationGuidesOnly = false;
     // The default SubmitChunk's GPU time, for WaitChunk.
     double m_chunkSeconds = 0.0;
+    // The last RenderPass lost the device or could not place its shutter
+    // instant (TakeAccumulationRestart); the device's RenderPass clears it.
+    std::atomic<bool> m_restartAccumulation{false};
 
     // Throws when a buffer of a width x height render exceeds the device's
     // limit (MaxBufferBytes, lowered by PRISM_GPU_MAX_BUFFER_BYTES), before

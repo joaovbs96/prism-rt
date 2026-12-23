@@ -40,7 +40,6 @@ public:
     void Prepare(SceneManager& scene) override;
     void CancelPreparation() override;
     bool AccumulationOutdated(SceneManager& scene) override;
-    bool TakeAccumulationRestart() override { return m_restartAccumulation.exchange(false); }
     bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
     TextureStreamingStats TextureStreaming() const override;
     AccelerationStats Acceleration() const override;
@@ -108,8 +107,6 @@ private:
     // Guards m_cpuReason for CpuFallbackReason, which does not wait for a render.
     mutable std::mutex m_cpuReasonMutex;
     bool m_required = false; // RequireDevice: such a failure is an error
-    // The last RenderPass lost the device (TakeAccumulationRestart).
-    std::atomic<bool> m_restartAccumulation{false};
 };
 
 // The compute kernel's HLSL source for the given MDL code (also for the

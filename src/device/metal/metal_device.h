@@ -28,7 +28,6 @@ public:
     void Prepare(SceneManager& scene) override;
     void PrepareAhead(SceneManager& scene) override;
     bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
-    bool TakeAccumulationRestart() override { return m_restartAccumulation.exchange(false); }
     void CancelPreparation() override;
     AccelerationStats Acceleration() const override;
     void RequireDevice() override { m_required = true; }
@@ -82,8 +81,6 @@ private:
     // m_renderMutex (PrepareAhead), unlike m_cpuReason.
     std::atomic<bool> m_onCpu{false};
     bool m_required = false; // RequireDevice: such a failure is an error
-    // The last RenderPass lost the device (TakeAccumulationRestart).
-    std::atomic<bool> m_restartAccumulation{false};
 };
 
 } // namespace prism::device
