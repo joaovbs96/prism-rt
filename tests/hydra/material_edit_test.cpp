@@ -296,10 +296,13 @@ void TestBackgroundKernel()
     });
     check(!restarted, "the accumulation started over when the kernel took over");
     // An accumulation of the kernel alone equals a session's that waited for it.
+    // Fewer samples alone keep the accumulation; the light's edit starts a new one.
     engine->SetRendererSetting(TfToken("prism:sampling:samples"), VtValue(kSamples));
+    UsdLuxLightAPI(stage->GetPrimAtPath(SdfPath("/World/Key"))).GetIntensityAttr().Set(4.0f);
     const Frame frame = Render(*engine, stage);
     check(layout(frame.stats) == "kernel" && Stat(frame.stats, "completedSamples") == kSamples,
-          "the kernel's image has another layout or sample count");
+          "the kernel's image is of " + layout(frame.stats) + " and " +
+              std::to_string(Stat(frame.stats, "completedSamples")) + " samples");
     auto fresh = MakeEngine();
     check(frame.rgba == Render(*fresh, stage).rgba, "the image after the kernel took over differs from a fresh engine's");
 }

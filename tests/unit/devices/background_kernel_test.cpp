@@ -238,9 +238,12 @@ void TestSwap(prism::Renderer const& renderer)
 
     // Light AOVs, asked for once the kernel is in use.
     session.setAovs({prism::Aov::Color, prism::Aov::Albedo});
+    const uint64_t accumulations = session.status().accumulations;
     session.restart();
     bool preparing = false;
-    for (prism::SessionStatus status = session.status(); status.state == prism::SessionState::Running;
+    // The state is the last accumulation's until the render thread takes the restart.
+    for (prism::SessionStatus status = session.status();
+         status.accumulations == accumulations || status.state == prism::SessionState::Running;
          status = session.status()) {
         preparing |= status.preparing;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
