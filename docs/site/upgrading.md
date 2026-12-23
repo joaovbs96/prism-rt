@@ -65,7 +65,7 @@ Do not expect bit-identical images between versions ([Versioning](versioning.md#
 
 ## glTF and OBJ with the OpenUSD plugins
 
-This applies only to a package or build that has the glTF and OBJ file format plugins. There the command line reads `.gltf`, `.glb` and `.obj` through them, as usdview does. Set `PRISM_SCENE_LOADER=native` to keep the built-in loaders of 1.0. You may notice these differences:
+The packages and wheels have the glTF and OBJ file format plugins. There the command line, Python and C++ read `.gltf`, `.glb` and `.obj` through them, as usdview does. Set `PRISM_SCENE_LOADER=native` to keep the built-in loaders of 1.0. You may notice these differences:
 
 - Some OBJ images change: displacement, bump and roughness maps are converted differently.
 - glTF `TANGENT` is not read: tangents come from the UVs.
@@ -74,7 +74,7 @@ This applies only to a package or build that has the glTF and OBJ file format pl
 - `--strict` fails on more files, and fails at load.
 - The first load compiles more material programs.
 
-C++ `gltf::Load` and `obj::Load` keep the built-in loaders.
+In C++, programs that include `prism/usd.h` use the plugins; a program without OpenUSD keeps the built-in loaders.
 
 ## Colour space names
 

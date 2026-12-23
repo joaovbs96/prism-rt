@@ -32,7 +32,7 @@ The changes of 1.1 that you are likely to notice, grouped by what you do. If you
 | **Tiles show as they finish** for hosts that read the colour AOV | Automatic | [Hydra internals](../hydra_internals.md#interactive-rendering) |
 | **A converged render is of the current scene and camera** | Read `IsConverged()`, then the `renderError` statistic | [Converged images](../hydra_internals.md#converged-images) |
 | **Turn the preview off** for still captures | `prism:preview:enabled` false; `preview_enabled` in Python | [Preview settings](../hydra_settings.md#preview-prismpreview) |
-| **glTF and OBJ through OpenUSD plugins.** With the plugins, the command line reads these files through them, and usdview and the PrismRT Viewer open them too | Automatic in a package or build that has the plugins. C++ `gltf::Load` and `obj::Load` keep the built-in loaders | [glTF](../gltf.md), [OBJ](../obj.md) |
+| **glTF and OBJ through OpenUSD plugins.** With the plugins, the command line reads these files through them, and usdview and the PrismRT Viewer open them too | Automatic in the packages and wheels, and in a build that has the plugins. A C++ program without OpenUSD keeps the built-in loaders | [glTF](../gltf.md), [OBJ](../obj.md) |
 | **Houdini render settings** in the Solaris dialogs | Add `lib/usd/plugins/prism/houdini_plugins` of the package to `HOUDINI_PATH` | [Render settings](../hydra_settings.md) |
 | **Slider ranges** for numeric settings | Hosts read them from `prism:device:settingDescriptors` | [Render settings](../hydra_settings.md) |
 
