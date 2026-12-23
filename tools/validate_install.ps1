@@ -60,6 +60,8 @@ $env:PXR_PLUGINPATH_NAME = ""
 . (Join-Path $relocated "bin\prism_env.ps1")
 $pluginRoot = Join-Path $relocated "lib\usd\plugins\prism"
 $pluginResources = Join-Path $pluginRoot "resources"
+$houdiniDialogs = Join-Path $pluginRoot "houdini_plugins\soho\parameters\HdPrismRendererPlugin_Global.ds"
+if (-not (Test-Path -LiteralPath $houdiniDialogs)) { throw "Houdini dialogs missing from the install: $houdiniDialogs" }
 $env:PXR_PLUGINPATH_NAME = $pluginResources
 
 # These are validation helpers, not installed product binaries. Place them

@@ -404,6 +404,9 @@ struct SessionStatus {
     uint64_t revision = 0;
     MaterialPlanStatus materialPlan;
     std::string error;
+    // Bytes of render storage held between runs (ProgressiveOptions::
+    // keepPassScratch); 0 when it is not kept.
+    uint64_t passScratchBytes = 0;
 };
 
 namespace detail { struct SessionAccess; }

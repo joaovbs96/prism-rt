@@ -55,6 +55,13 @@ bool _ReadCurves(HdSceneIndexPrim const &prim, prism::usd::UsdCurvesSource *sour
 
 } // namespace
 
+bool _CurvesDescOf(HdSceneIndexPrim const &prim, SdfPath const &path, prism::CurvesDesc *desc,
+                   std::vector<std::string> *warnings)
+{
+    prism::usd::UsdCurvesSource source;
+    return _ReadCurves(prim, &source) && prism::usd::CurvesDescOf(source, path.GetString(), desc, warnings);
+}
+
 bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
                    SdfPath const &path, HdSceneIndexPrim const &prim,
                    MaterialService *materials, Snapshot *snapshot,
@@ -84,11 +91,9 @@ bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
         }
     }
 
-    prism::usd::UsdCurvesSource source;
-    if (!_ReadCurves(prim, &source)) return false;
     prism::CurvesDesc desc;
     std::vector<std::string> warnings;
-    const bool ok = prism::usd::CurvesDescOf(source, path.GetString(), &desc, &warnings);
+    const bool ok = _CurvesDescOf(prim, path, &desc, &warnings);
     for (std::string const &warning : warnings) _WarnOnce(warning);
     if (!ok) return false;
     prism::curves::RefinedCurves refined;

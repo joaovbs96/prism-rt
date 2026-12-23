@@ -111,8 +111,8 @@ public:
     // prism::kOutgoingDirectionName, the layer-split repair's); 0: none.
     static unsigned OutgoingDirectionId(const mi::neuraylib::ITarget_code* code);
     // The point being shaded on this thread (MDLMaterial sets it with the
-    // shading state): the ray's origin (scene data CAMERA_POSITION) and the
-    // surface point, for named primvar lookups.
+    // shading state and before each BSDF call): the ray's origin (scene data
+    // CAMERA_POSITION) and the surface point, for named primvar lookups.
     struct ThreadShading {
         float viewOrigin[3] = {0.0f, 0.0f, 0.0f};
         PrimvarContext primvarContext{};
@@ -124,15 +124,22 @@ public:
         float outgoingDirection[3] = {0.0f, 0.0f, 0.0f};
         // The layer normals the adapt_normal hook returned while `capture` is
         // set (MDLMaterial's ShadingGeometry): the first one other than the
-        // state's own, and whether another one differed from it.
+        // state's own, what the material set there, whether another one
+        // differed from it, and whether one is nearer to the triangle's normal
+        // than to the interpolated one.
         bool captureNormals = false;
         int capturedNormals = 0;
         bool capturedSeveral = false;
+        bool capturedTriangle = false;
         float capturedNormal[3] = {0.0f, 0.0f, 0.0f};
-        // While set, the hook adapts against this geometric normal instead of
-        // the state's (whose geometric normal ShadingGeometry overrides).
-        bool trueGeometryNormal = false;
+        float capturedInput[3] = {0.0f, 0.0f, 0.0f};
+        // The triangle's normal at the shaded point; the state's geometric
+        // normal is the interpolated one.
         float geometryNormal[3] = {0.0f, 0.0f, 0.0f};
+        // While set, ShadingGeometry overrides the state's geometric normal,
+        // and the one that mapped normals adapt to beside the triangle's is here.
+        bool overridesGeometry = false;
+        float shadingNormal[3] = {0.0f, 0.0f, 0.0f};
     };
     // The calling thread's: one thread-local in the core library, which
     // every module of the process sets and the compiled materials read.

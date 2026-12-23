@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -543,7 +544,7 @@ int RunAuthoredSettingsTests()
                 prism::settings::key::cacheBudgetGB, prism::settings::key::shaderCacheBudgetGB,
                 prism::settings::key::sessionCacheGB, prism::settings::key::cacheMinFreeGB,
                 prism::settings::key::cacheMaxAgeDays, prism::settings::key::shaderCacheMaxAgeDays,
-                prism::settings::key::cacheRecentUseHours};
+                prism::settings::key::cacheRecentUseHours, prism::settings::key::cpuReservedThreads};
             WarningCatcher refusals;
             for (prism::settings::Range const &range : prism::settings::kRanges) {
                 const std::string name = range.key;
@@ -601,7 +602,8 @@ int RunAuthoredSettingsTests()
                     if (range.max < prism::settings::kIntMax) {
                         delegate.SetRenderSetting(token, before);
                         delegate.SetRenderSetting(token, make(range.max + 1));
-                        const bool refused = name == prism::settings::key::gpuTexturePrecision;
+                        const bool refused = name == prism::settings::key::gpuTexturePrecision ||
+                                             name == prism::settings::key::cpuReservedThreads;
                         Require(read() == (refused ? value : held(range.max)),
                                 name + ": a value above max is not clamped (or refused) as the range says");
                     }
@@ -874,6 +876,43 @@ int RunMediaUnitsSettingTests()
         authoredDelegate.Update();
         Require(current(authoredDelegate) == other,
                 "The authored prism:materials:mediaUnits did not take precedence over the environment");
+
+        {
+            // A value a setting cannot take keeps the previous one, warned once.
+            const TfToken width("prism:geometry:defaultCurveWidth");
+            const TfToken threads("prism:device:cpuReservedThreads");
+            PrismTaskDelegate host;
+            host.SetRenderSetting(width, VtValue(2.0f));
+            host.SetRenderSetting(threads, VtValue(3));
+            WarningCatcher warnings;
+            for (int i = 0; i < 2; ++i) {
+                host.SetRenderSetting(width, VtValue(0.0f));
+                host.SetRenderSetting(threads, VtValue(-1));
+            }
+            Require(host.GetRenderSetting(width).UncheckedGet<float>() == 2.0f, "A zero curve width was applied");
+            Require(host.GetRenderSetting(threads).UncheckedGet<int>() == 3, "Negative reserved threads were applied");
+            Require(warnings.messages.size() == 2, "An invalid value was not warned exactly once");
+            host.SetRenderSetting(threads, VtValue(int64_t(3000000000)));
+            host.SetRenderSetting(threads, VtValue(std::numeric_limits<double>::infinity()));
+            Require(host.GetRenderSetting(threads).UncheckedGet<int>() == 3, "Reserved threads above the range applied");
+            Require(warnings.messages.size() == 4, "Reserved threads above the range were not warned");
+
+            // A bad value is not explicit: a RenderSettings prim still applies.
+            auto prims = TfCreateRefPtr(new CountingSceneIndex());
+            prims->Add(SdfPath::AbsoluteRootPath(), TfToken(), HdRetainedContainerDataSource::New());
+            HdRenderSettingsSchema::Builder values;
+            values.SetNamespacedSettings(HdRetainedContainerDataSource::New(
+                      threads, HdRetainedTypedSampledDataSource<int>::New(5)))
+                .SetActive(HdRetainedTypedSampledDataSource<bool>::New(true));
+            prims->Add(SdfPath("/Settings"), HdPrimTypeTokens->renderSettings,
+                       HdRetainedContainerDataSource::New(HdRenderSettingsSchema::GetSchemaToken(), values.Build()));
+            PrismTaskDelegate primDelegate;
+            primDelegate.SetRenderSetting(threads, VtValue(-2));
+            primDelegate.SetTerminalSceneIndex(AsPlugin(prims));
+            primDelegate.Update();
+            Require(primDelegate.GetRenderSetting(threads).UncheckedGet<int>() == 5,
+                    "An invalid host value pinned the setting over the prim");
+        }
     } catch (std::exception const &error) {
         std::cerr << error.what() << '\n';
         return 1;

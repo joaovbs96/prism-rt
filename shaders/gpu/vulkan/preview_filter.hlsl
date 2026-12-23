@@ -4,21 +4,20 @@
 // (rows top-down as the session stores them). Each mode is one step of
 // FilterApproximatePreview:
 //   0 prepare: the input colour (RGBA) and guides (ApproximateGuidePixel,
-//     16 words) into the direct light (and with kFilterSplit the rest) and
-//     the filter's guides (FilterGuide, 16 words)
+//     4 words) into the light to filter and the filter's guides (FilterGuide,
+//     8 words)
 //   1 the firefly clamp's factor of each pixel, from its 8 neighbours
-//   2 the factor applied to the direct light (and the rest)
+//   2 the factor applied to the light
 //   3 the 3x3 luminance variance of `source` into w, rgb kept, to `target`
 //   4 one a-trous pass from `source` to `target` at `step`
-//   5 the filtered light (and the rest) added into the output colour, whose
-//     coverage is the input's
+//   5 the filtered light into the output colour, whose coverage is the
+//     input's
 
 struct Params {
     uint64_t colour;   // the input colour, RGBA float
     uint64_t guides;   // the input guides
     uint64_t prepared; // the filter's guides
-    uint64_t direct;   // the direct light (or all of it)
-    uint64_t indirect; // the rest
+    uint64_t direct;   // the light being filtered
     uint64_t source;
     uint64_t target;
     uint64_t scale;    // the firefly factor, one float per pixel
@@ -26,7 +25,6 @@ struct Params {
     uint width;
     uint height;
     uint mode;
-    uint flags;        // kFilter*
     int step;          // the pass's step (mode 4)
     uint rowThreads;   // threads per row of the dispatch (rows past the device's group count limit)
 };
@@ -38,43 +36,27 @@ void storePixel(uint64_t base, uint i, float4 value) { vk::RawBufferStore<float4
 
 FilterGuide loadGuide(uint i)
 {
-    const uint64_t a = params.prepared + 64ull * i;
+    const uint64_t a = params.prepared + 32ull * i;
     const float4 w0 = vk::RawBufferLoad<float4>(a);
     const float4 w1 = vk::RawBufferLoad<float4>(a + 16ull);
-    const float4 w2 = vk::RawBufferLoad<float4>(a + 32ull);
-    const float4 w3 = vk::RawBufferLoad<float4>(a + 48ull);
     FilterGuide g;
     g.normal = w0.xyz;
     g.distance = w0.w;
-    g.inverseDistance = w1.x;
-    g.instance = asuint(w1.y);
-    g.none = asuint(w1.z);
-    g.position = float3(w1.w, w2.x, w2.y);
-    g.primaryNormal = float3(w2.z, w2.w, w3.x);
-    g.primaryInverseDistance = w3.y;
-    g.primaryInstance = asuint(w3.z);
-    g.primaryNone = asuint(w3.w);
+    g.none = asuint(w1.x);
     return g;
 }
 
 void storeGuide(uint i, FilterGuide g)
 {
-    const uint64_t a = params.prepared + 64ull * i;
+    const uint64_t a = params.prepared + 32ull * i;
     vk::RawBufferStore<float4>(a, float4(g.normal, g.distance));
-    vk::RawBufferStore<float4>(a + 16ull, float4(g.inverseDistance, asfloat(g.instance), asfloat(g.none), g.position.x));
-    vk::RawBufferStore<float4>(a + 32ull, float4(g.position.yz, g.primaryNormal.xy));
-    vk::RawBufferStore<float4>(a + 48ull,
-                               float4(g.primaryNormal.z, g.primaryInverseDistance, asfloat(g.primaryInstance),
-                                      asfloat(g.primaryNone)));
+    vk::RawBufferStore<float4>(a + 16ull, float4(asfloat(g.none), 0.0f, 0.0f, 0.0f));
 }
 
-// The firefly clamp's luminance of a pixel: the direct light and the rest.
+// The firefly clamp's luminance of a pixel.
 float fireflyLuminance(uint i)
 {
-    const bool split = (params.flags & kFilterSplit) != 0u;
-    const float4 d = loadPixel(params.direct, i);
-    const float4 r = split ? loadPixel(params.indirect, i) : (float4)0.0f;
-    precise float3 v = d.xyz + (split ? r.xyz : (float3)0.0f);
+    const float3 v = loadPixel(params.direct, i).xyz;
     precise float l0 = filterFlush(0.0f + filterFlush(kFilterRed * filterFlush(v.x)));
     precise float l1 = filterFlush(l0 + filterFlush(kFilterGreen * filterFlush(v.y)));
     precise float l2 = filterFlush(l1 + filterFlush(kFilterBlue * filterFlush(v.z)));
@@ -83,36 +65,15 @@ float fireflyLuminance(uint i)
 
 void prepare(uint i)
 {
-    const bool split = (params.flags & kFilterSplit) != 0u;
     const float4 colour = loadPixel(params.colour, i);
-    const uint64_t a = params.guides + 64ull * i;
-    const float4 w0 = vk::RawBufferLoad<float4>(a);        // direct, distance
-    const float4 w1 = vk::RawBufferLoad<float4>(a + 16ull); // normal, instance
-    const float4 w2 = vk::RawBufferLoad<float4>(a + 32ull); // position, primary normal x
-    const float4 w3 = vk::RawBufferLoad<float4>(a + 48ull); // primary normal yz, distance, instance
-    float3 direct = (float3)0.0f, rest = (float3)0.0f;
-    [unroll] for (uint c = 0u; c < 3u; ++c) {
-        const float total = isfinite(colour[c]) ? filterMax(filterFlush(colour[c]), 0.0f) : 0.0f;
-        if (!split) {
-            direct[c] = total;
-            continue;
-        }
-        const float d = isfinite(w0[c]) ? filterClamp(filterFlush(w0[c]), 0.0f, total) : total;
-        direct[c] = d;
-        precise float r = filterFlush(total - d);
-        rest[c] = r;
-    }
-    storePixel(params.direct, i, float4(direct, 0.0f));
-    if (split) storePixel(params.indirect, i, float4(rest, 0.0f));
+    const float4 w = vk::RawBufferLoad<float4>(params.guides + 16ull * i); // normal, distance
+    float3 light = (float3)0.0f;
+    [unroll] for (uint c = 0u; c < 3u; ++c)
+        light[c] = isfinite(colour[c]) ? filterMax(filterFlush(colour[c]), 0.0f) : 0.0f;
+    storePixel(params.direct, i, float4(light, 0.0f));
     FilterGuide g;
-    g.none = filterUnit(w1.xyz, g.normal);
-    g.distance = filterFlush(w0.w);
-    g.inverseDistance = filterDivide(1.0f, filterMax(g.distance, kFilterTiny));
-    g.instance = asuint(w1.w);
-    g.position = float3(filterFlush(w2.x), filterFlush(w2.y), filterFlush(w2.z));
-    g.primaryNone = filterUnit(float3(w2.w, w3.x, w3.y), g.primaryNormal);
-    g.primaryInverseDistance = filterDivide(1.0f, filterMax(filterFlush(w3.z), kFilterTiny));
-    g.primaryInstance = asuint(w3.w);
+    g.none = filterUnit(w.xyz, g.normal);
+    g.distance = filterFlush(w.w);
     storeGuide(i, g);
 }
 
@@ -148,11 +109,6 @@ void fireflyApply(uint i)
     const float4 d = loadPixel(params.direct, i);
     precise float3 scaled = d.xyz * s;
     storePixel(params.direct, i, float4(filterFlush(scaled.x), filterFlush(scaled.y), filterFlush(scaled.z), d.w));
-    if ((params.flags & kFilterSplit) != 0u) {
-        const float4 r = loadPixel(params.indirect, i);
-        precise float3 rest = r.xyz * s;
-        storePixel(params.indirect, i, float4(filterFlush(rest.x), filterFlush(rest.y), filterFlush(rest.z), r.w));
-    }
 }
 
 void variance(uint i)
@@ -186,17 +142,13 @@ void atrousPass(uint i)
     const int w = int(params.width), h = int(params.height);
     const int x = int(i % params.width), y = int(i / params.width);
     const int step = params.step;
-    const bool stops = (params.flags & kFilterStops) != 0u;
     const float stepScale = filterDivide(1.0f, kFilterStepScale * float(step));
     const float4 cp = loadPixel(params.source, i);
     const FilterGuide gp = loadGuide(i);
     const float lp = filterLuminance(cp.xyz);
-    float stop = 0.0f;
-    if (stops) {
-        precise float sigma = filterFlush(4.0f * filterSqrt(cp.w));
-        precise float biased = filterFlush(sigma + kFilterStopBias);
-        stop = filterDivide(1.0f, biased);
-    }
+    precise float sigma = filterFlush(4.0f * filterSqrt(cp.w));
+    precise float biased = filterFlush(sigma + kFilterStopBias);
+    const float stop = filterDivide(1.0f, biased);
     precise float3 sum = (float3)0.0f;
     precise float varianceSum = 0.0f;
     precise float total = 0.0f;
@@ -209,12 +161,10 @@ void atrousPass(uint i)
             const uint q = uint(sy * w + sx);
             const float4 cq = loadPixel(params.source, q);
             float exponent = 0.0f;
-            const float g = filterGuideTerm(gp, stepScale, loadGuide(q), exponent, params.flags);
+            const float g = filterGuideTerm(gp, stepScale, loadGuide(q), exponent);
             if (g <= 0.0f) continue;
-            if (stops) {
-                precise float e = filterFlush(exponent + filterFlush(abs(filterFlush(lp - filterLuminance(cq.xyz))) * stop));
-                exponent = e;
-            }
+            precise float e = filterFlush(exponent + filterFlush(abs(filterFlush(lp - filterLuminance(cq.xyz))) * stop));
+            exponent = e;
             precise float kernel = filterFlush(filterKernel(k + 2) * filterKernel(j + 2));
             precise float guided = filterFlush(kernel * g);
             precise float weight = filterFlush(guided * (exponent > 0.0f ? filterNegativeExp(exponent) : 1.0f));
@@ -242,11 +192,8 @@ void atrousPass(uint i)
 
 void combine(uint i)
 {
-    const bool split = (params.flags & kFilterSplit) != 0u;
-    const float4 d = loadPixel(params.direct, i);
-    const float4 r = split ? loadPixel(params.indirect, i) : (float4)0.0f;
+    const float3 c = loadPixel(params.direct, i).xyz;
     const float4 colour = loadPixel(params.colour, i);
-    precise float3 c = d.xyz + (split ? r.xyz : (float3)0.0f);
     storePixel(params.output, i, float4(filterFlush(c.x), filterFlush(c.y), filterFlush(c.z), colour.w));
 }
 

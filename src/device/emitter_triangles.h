@@ -56,8 +56,8 @@ struct EmitterTriangle {
 
 // The hit of a ray from `origin` along `direction` (with `footprint`) that
 // reaches the point of `triangle` with Embree barycentrics (u, v) at
-// distance t: the hit SceneManager::prepareHit makes of that intersection,
-// after Material::perturbNormal. An empty footprint looks textures up at
+// distance t: the hit SceneManager::prepareHit makes of that intersection.
+// An empty footprint looks textures up at
 // their finest level. `layer` and `time`: a blurring render's (its moving
 // placements at that time).
 inline RayHit EmitterHit(SceneManager& scene, EmitterTriangle const& triangle, float u, float v,
@@ -100,9 +100,7 @@ inline RayHit EmitterHit(SceneManager& scene, EmitterTriangle const& triangle, f
             query.hit.instID[0] = unsigned(triangle.placement);
         }
     }
-    RayHit hit = scene.prepareHit(query, ray);
-    triangle.material->perturbNormal(hit);
-    return hit;
+    return scene.prepareHit(query, ray);
 }
 
 inline Color3 NonNegative(Color3 const& c)

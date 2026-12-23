@@ -9,6 +9,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <memory>
 #include <unordered_map>
 
@@ -110,6 +111,36 @@ void LimitOf(Far::TopologyRefiner const& refiner, int level, Value<3> const* las
         const float length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
         for (int k = 0; k < 3; ++k) normals[3 * v + k] = length > 0.0f && std::isfinite(length) ? n[k] / length : 0.0f;
     }
+}
+
+// A face-varying topology channel: corners of one point with equal values
+// (`components` floats per corner) share one.
+struct FaceVaryingValues {
+    std::vector<int> indices; // per corner
+    std::vector<float> values;
+};
+
+FaceVaryingValues ShareValues(std::span<const int> points, std::span<const float> corners, int components)
+{
+    auto at = [&](size_t c) { return corners.data() + c * size_t(components); };
+    auto hash = [&](size_t c) {
+        uint64_t h = uint64_t(points[c]);
+        for (int k = 0; k < components; ++k)
+            h = (h ^ std::bit_cast<uint32_t>(at(c)[k])) * 0x9e3779b97f4a7c15ull;
+        return size_t(h ^ (h >> 32));
+    };
+    auto equal = [&](size_t a, size_t b) {
+        return points[a] == points[b] && std::memcmp(at(a), at(b), size_t(components) * sizeof(float)) == 0;
+    };
+    std::unordered_map<size_t, int, decltype(hash), decltype(equal)> shared(points.size(), hash, equal);
+    FaceVaryingValues result;
+    result.indices.resize(points.size());
+    for (size_t c = 0; c < points.size(); ++c) {
+        auto [found, inserted] = shared.emplace(c, int(result.values.size() / size_t(components)));
+        if (inserted) result.values.insert(result.values.end(), at(c), at(c) + components);
+        result.indices[c] = found->second;
+    }
+    return result;
 }
 
 } // namespace
@@ -217,40 +248,30 @@ Output Refine(Input const& input)
     descriptor.numHoles = int(input.holes.size());
     descriptor.holeIndices = input.holes.data();
 
-    // Face-varying texture coordinates: corners of one point with equal
-    // values share a value.
-    std::vector<int> uvIndices;
-    std::vector<Value<2>> uvValues;
-    Far::TopologyDescriptor::FVarChannel channel;
+    // Face-varying channels: the texture coordinates first, when there are
+    // any, then Input::faceVaryingData.
+    std::vector<FaceVaryingValues> shared;
     const bool hasUvs = input.uvPerPoint ? input.uvs.size() == size_t(pointCount) * 2
                                          : input.uvs.size() == input.faceVertexIndices.size() * 2;
     if (hasUvs) {
         if (input.uvPerPoint) {
-            uvIndices.assign(input.faceVertexIndices.begin(), input.faceVertexIndices.end());
-            for (int p = 0; p < pointCount; ++p) uvValues.push_back({{input.uvs[2 * p], input.uvs[2 * p + 1]}});
+            shared.push_back({{input.faceVertexIndices.begin(), input.faceVertexIndices.end()},
+                              {input.uvs.begin(), input.uvs.end()}});
         } else {
-            struct KeyHash {
-                size_t operator()(std::pair<int, uint64_t> const& k) const
-                {
-                    return std::hash<uint64_t>{}(k.second * 0x9e3779b97f4a7c15ull ^ uint64_t(k.first));
-                }
-            };
-            std::unordered_map<std::pair<int, uint64_t>, int, KeyHash> shared;
-            uvIndices.resize(input.faceVertexIndices.size());
-            for (size_t c = 0; c < input.faceVertexIndices.size(); ++c) {
-                const float u = input.uvs[2 * c], v = input.uvs[2 * c + 1];
-                const uint64_t bits = (uint64_t(std::bit_cast<uint32_t>(u)) << 32) | std::bit_cast<uint32_t>(v);
-                auto [found, inserted] =
-                    shared.emplace(std::make_pair(input.faceVertexIndices[c], bits), int(uvValues.size()));
-                if (inserted) uvValues.push_back({{u, v}});
-                uvIndices[c] = found->second;
-            }
+            shared.push_back(ShareValues(input.faceVertexIndices, input.uvs, 2));
         }
-        channel.numValues = int(uvValues.size());
-        channel.valueIndices = uvIndices.data();
-        descriptor.numFVarChannels = 1;
-        descriptor.fvarChannels = &channel;
     }
+    const size_t firstData = shared.size();
+    for (FaceVaryingData const& data : input.faceVaryingData)
+        shared.push_back(ShareValues(input.faceVertexIndices, data.values, data.components));
+    std::vector<Far::TopologyDescriptor::FVarChannel> channels(shared.size());
+    for (size_t c = 0; c < shared.size(); ++c) {
+        const int components = c < firstData ? 2 : input.faceVaryingData[c - firstData].components;
+        channels[c].numValues = int(shared[c].values.size() / size_t(components));
+        channels[c].valueIndices = shared[c].indices.data();
+    }
+    descriptor.numFVarChannels = int(channels.size());
+    descriptor.fvarChannels = channels.data();
 
     using Factory = Far::TopologyRefinerFactory<Far::TopologyDescriptor>;
     std::unique_ptr<Far::TopologyRefiner> refiner(
@@ -267,7 +288,8 @@ Output Refine(Input const& input)
     std::vector<Value<2>> fvar;
     if (hasUvs) {
         fvar.resize(size_t(refiner->GetNumFVarValuesTotal(0)));
-        std::copy(uvValues.begin(), uvValues.end(), fvar.begin());
+        for (size_t i = 0; i < shared[0].values.size() / 2; ++i)
+            fvar[i] = {{shared[0].values[2 * i], shared[0].values[2 * i + 1]}};
     }
     Far::PrimvarRefiner primvars(*refiner);
     Value<3>* source = vertices.data();
@@ -316,6 +338,28 @@ Output Refine(Input const& input)
         primvars.LimitFaceVarying(fvarSource, limitUvs, 0);
     }
 
+    // The further channels, to their limit values as the uvs are.
+    std::vector<std::vector<float>> limitData(input.faceVaryingData.size());
+    for (size_t d = 0; d < limitData.size(); ++d) {
+        const int channel = int(firstData + d);
+        const int n = input.faceVaryingData[d].components;
+        std::vector<float> values(size_t(refiner->GetNumFVarValuesTotal(channel)) * n);
+        std::copy(shared[channel].values.begin(), shared[channel].values.end(), values.begin());
+        size_t offset = 0;
+        for (int l = 1; l <= level; ++l) {
+            const size_t next = offset + size_t(refiner->GetLevel(l - 1).GetNumFVarValues(channel));
+            StridedBuffer from{values.data() + offset * n, n};
+            StridedBuffer to{values.data() + next * n, n};
+            primvars.InterpolateFaceVarying(l, from, to, channel);
+            offset = next;
+        }
+        limitData[d].resize(size_t(last.GetNumFVarValues(channel)) * n);
+        StridedBuffer from{values.data() + offset * n, n};
+        StridedBuffer to{limitData[d].data(), n};
+        primvars.LimitFaceVarying(from, to, channel);
+    }
+    output.faceVaryingData.resize(limitData.size());
+
     output.points.resize(size_t(vertexCount) * 3);
     output.normals.resize(size_t(vertexCount) * 3);
     for (int v = 0; v < vertexCount; ++v) {
@@ -341,6 +385,13 @@ Output Refine(Input const& input)
             for (int k = 0; k < values.size(); ++k) {
                 output.uvs.push_back(limitUvs[values[k]].v[0]);
                 output.uvs.push_back(limitUvs[values[k]].v[1]);
+            }
+        }
+        for (size_t d = 0; d < limitData.size(); ++d) {
+            const int n = input.faceVaryingData[d].components;
+            for (int value : last.GetFaceFVarValues(f, int(firstData + d))) {
+                const float* from = limitData[d].data() + size_t(value) * n;
+                output.faceVaryingData[d].insert(output.faceVaryingData[d].end(), from, from + n);
             }
         }
         int coarse = f;
