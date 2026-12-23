@@ -190,12 +190,14 @@ bool PublishImmutableText(const std::filesystem::path& cacheDir,
                           const std::string& key, const std::string& text,
                           std::filesystem::path* published);
 
-// A network's textures (texture_assets.cpp).
+// A network's textures (texture_assets.cpp). `dropped` is set when one cannot
+// be found or read: its image node then uses its default.
 std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
                                  const std::filesystem::path& cacheDir,
                                  const ArResolverContext& resolverContext,
                                  const std::string& sourceVersion,
-                                 uint64_t* bytesRead);
+                                 uint64_t* bytesRead,
+                                 bool* dropped);
 void CollectTextureWork(const NetworkSnapshot& network,
                         const ArResolverContext& resolverContext,
                         const std::string& sourceVersion,

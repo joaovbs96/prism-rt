@@ -48,7 +48,8 @@ std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
                                  const std::filesystem::path& cacheDir,
                                  const ArResolverContext& resolverContext,
                                  const std::string& sourceVersion,
-                                 uint64_t* bytesRead)
+                                 uint64_t* bytesRead,
+                                 bool* dropped)
 {
     ArResolver& resolver = ArGetResolver();
     std::string dependencyFingerprint;
@@ -125,6 +126,7 @@ std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
                     // installed); a problem of the material under it.
                     if (!udimFailed)
                         prism::logging::ReportProblem(authored, "no UDIM tiles found; the texture is skipped", true);
+                    *dropped = true;
                     data.value = std::string();
                     data.typeName = TfToken("asset");
                     net.SetNodeParameterData(node, param, data);
@@ -139,6 +141,7 @@ std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
             // image nodes return their default for an invalid texture. Strict mode still fails on
             // the reported problem.
             auto dropTexture = [&] {
+                *dropped = true;
                 data.value = std::string();
                 data.typeName = TfToken("asset");
                 net.SetNodeParameterData(node, param, data);

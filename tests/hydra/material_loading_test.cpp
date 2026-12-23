@@ -829,6 +829,45 @@ int main(int argc, char** argv)
         service.Invalidate(SdfPath("/Looks/PackedA"));
         service.Invalidate(SdfPath("/Looks/PackedB"));
     }
+    // A texture that resolves but cannot be read is dropped, with its colour
+    // transform: the first material of a group then shares nothing with the
+    // others, which keep theirs.
+    {
+        const auto package=(multiRoot/"unreadable.usdz").string();
+        {
+            auto writer=SdfZipFileWriter::CreateNew(package);
+            if (writer.AddFile(colorA,"bad.ppm").empty() || writer.AddFile(colorB,"good.ppm").empty() ||
+                !writer.Save()) { std::cerr << "cannot write " << package << "\n"; return 26; }
+            std::string bytes;
+            { std::ifstream in(package,std::ios::binary); bytes.assign(std::istreambuf_iterator<char>(in),{}); }
+            // The entry's compression method (deflate, which packages don't allow), 22 bytes before its
+            // name in the local header and 36 before it in the central directory.
+            const size_t local=bytes.find("bad.ppm"), central=bytes.rfind("bad.ppm");
+            if (local<22 || central==std::string::npos || central<local+36) return 26;
+            bytes[local-22]=8; bytes[central-36]=8;
+            std::ofstream(package,std::ios::binary|std::ios::trunc).write(bytes.data(),std::streamsize(bytes.size()));
+        }
+        const SdfPath badPath("/Looks/UnreadableFirst"), goodPath("/Looks/ReadableSecond"),
+                      pathR("/Looks/ReadableReference");
+        auto make=[&](const SdfPath& path,const char* color,bool reference) {
+            return MakeTwoImageMaterial(path,TfToken("BaseImage"),TfToken("RoughImage"),
+                ArJoinPackageRelativePath(package,color),roughB,reference,"ND_standard_surface_surfaceshader",
+                "diffuse_roughness","ND_image_color3");
+        };
+        const auto bad=make(badPath,"bad.ppm",false), good=make(goodPath,"good.ppm",false),
+                   reference=make(pathR,"good.ppm",true);
+        service.Prefetch({{bad,badPath},{good,goodPath}});
+        service.Prefetch({{reference,pathR}});
+        auto badMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(bad,badPath));
+        auto goodMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(good,goodPath));
+        auto referenceMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(reference,pathR));
+        std::string detail;
+        if (!badMdl || !goodMdl || !referenceMdl || !SameShading(*goodMdl,*referenceMdl,&detail)) {
+            std::cerr << "an unreadable texture changed another material's colours: " << detail << "\n";
+            return 27;
+        }
+        for (const auto& path : {badPath,goodPath,pathR}) service.Invalidate(path);
+    }
     // A preview surface that only the displacement output reaches is no part
     // of the material: its values don't keep materials apart.
     {

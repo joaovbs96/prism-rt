@@ -561,10 +561,14 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     };
     std::string profileDetail = materialPath.GetString();
     const auto resourceStart = std::chrono::steady_clock::now();
+    bool droppedTexture = false;
     const std::string resourceFingerprint =
         ResolveTextureAssets(netInterface, CacheDir(), result.resolverContext,
             std::to_string(result.resourceRevision),
-            &resolvedTextureBytes);
+            &resolvedTextureBytes, &droppedTexture);
+    // The document then has no colour transform for that texture, which the
+    // captured network doesn't show: no other material may use its program.
+    if (droppedTexture) result.earlyCacheEligible = false;
     resourceNanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now() - resourceStart).count();
     profileDetail += " resources_ms=" + profileLap();
