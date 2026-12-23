@@ -169,8 +169,19 @@ Subsurface scattering, coloured glass and fog in a closed mesh come from the mat
 | --- | --- | --- |
 | Time samples | Yes | `--time` on the command line |
 | Motion blur | Yes | Except the deformation of curves. See [Motion blur](../motion_blur.md) |
-| UsdSkel skinning | Yes | Linear blend skinning |
+| UsdSkel skinning | Yes | Points and authored normals, by OpenUSD's own functions (linear blend or dual quaternion). In Hydra, OpenUSD does not skin normals by default. See [Skinned normals](#skinned-normals) |
 | UsdSkel blend shapes | Hydra only | The command line, C++ and Python skip them; the command line warns |
+
+### Skinned normals
+
+The command line, C++ and Python move the authored normals of a skinned mesh with its points, at every step of the shutter.
+
+- **What UsdSkel can skin.** Normals per point or per face corner, indexed or not. On a mesh bound rigidly (constant joint influences), every interpolation.
+- **What it cannot.** Normals per face or for the whole mesh, when the joint weights are per point. The mesh then renders as if it had none, faceted, and the log says so once.
+- **Subdivided meshes.** Their normals come from the refined surface, as without a skeleton.
+- **Other vector primvars.** UsdSkel moves only points and normals. A primvar that a material reads, `primvars:tangents` for example, keeps its values from the bind pose. The tangents of normal maps come from the UVs and the skinned points.
+
+In Hydra, OpenUSD removes the authored normals of skinned meshes unless `USDSKELIMAGING_ENABLE_NORMAL_COMPUTATIONS=1` is set, so a mesh without subdivision looks faceted there. See [Skinned meshes](../hydra.md#skinned-meshes).
 
 ## Composition, purpose and render settings
 

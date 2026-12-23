@@ -2342,6 +2342,36 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     foreach(_time 1 2)
         prism_add_parity_fixture(NAME skinned_${_time} SCENE tests/hydra/fixtures/skinned.usda ARGS --time ${_time})
     endforeach()
+    # Skinned normals: Hydra gets them only when OpenUSD computes them, which is off by default.
+    prism_add_parity_fixture(NAME skel_normals SCENE tests/hydra/fixtures/skel_normals.usda
+        ENV USDSKELIMAGING_ENABLE_NORMAL_COMPUTATIONS=1)
+    # The same meshes without a skeleton, already posed (or turned by their transform), render alike.
+    set(_prism_skel_normals_dir "${CMAKE_BINARY_DIR}/skel_normals")
+    foreach(_pair skel_normals:posed skel_normals_per_face:posed motion_skel_normals:xform)
+        string(REPLACE ":" ";" _parts "${_pair}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _reference)
+        foreach(_scene ${_name} ${_name}_${_reference})
+            add_test(NAME prism_${_scene}_render
+                COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda"
+                    --camera /World/Camera --width 64 --height 64 --spp 16 ${_prism_fixed_sampling} --seed 0 --time 1
+                    --device cpu --output "${_prism_skel_normals_dir}/${_scene}.exr")
+            set_tests_properties(prism_${_scene}_render PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+                FIXTURES_SETUP prism_${_name}_${_reference})
+        endforeach()
+        add_test(NAME prism_${_name}_${_reference}_match
+            COMMAND prism_compare_images "${_prism_skel_normals_dir}/${_name}.exr"
+                "${_prism_skel_normals_dir}/${_name}_${_reference}.exr" --tolerance 0.01)
+        set_tests_properties(prism_${_name}_${_reference}_match PROPERTIES
+            FIXTURES_REQUIRED prism_${_name}_${_reference})
+    endforeach()
+    # Two meshes of skel_normals_per_face.usda have normals that UsdSkel cannot skin: one warning.
+    add_test(NAME prism_skel_normals_warning
+        COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:PrismRT>
+            "-DARGS=--scene;${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/skel_normals_per_face.usda;--camera;/World/Camera;--width;8;--height;8;--spp;1;--device;cpu;--output;${_prism_skel_normals_dir}/warning.exr"
+            "-DNEEDLE=UsdSkel cannot skin" -DCOUNT=1
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/count_log_text.cmake)
+    set_tests_properties(prism_skel_normals_warning PROPERTIES ENVIRONMENT "${_prism_test_environment}")
     # Camera exposure, and prim, element and instance ids.
     prism_add_parity_fixture(NAME camera_exposure SCENE tests/hydra/fixtures/camera_exposure.usda)
     prism_add_parity_fixture(NAME id_aovs SCENE tests/hydra/fixtures/id_aovs.usda PRODUCTS id_aovs.exr
