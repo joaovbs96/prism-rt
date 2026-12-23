@@ -3,11 +3,12 @@
 against PrismRT's OpenUSD, on macOS, Linux and Windows.
 
     python tools/build_usd_fileformats.py --root <deps root> [--work-dir <dir>]
-        [--source <checkout>]
+        [--source <checkout>] [--for-wheel]
 
 With them OpenUSD opens .gltf, .glb and .obj files as stages, in usdview and in
-PrismRT alike. The package scripts (tools/package_*) copy the prefix that this
-script installs, which PRISM_USD_FILEFORMATS_ROOT names:
+PrismRT alike. The wheel and package scripts (tools/build_wheel.py,
+tools/package_*) copy the prefix that this script installs, which
+PRISM_USD_FILEFORMATS_ROOT names:
 
     <root>/usd-fileformats-<version>-<commit prefix>
         plugin/usd/      usdGltf and usdObj with their resources (USD's plug-in layout)
@@ -18,6 +19,9 @@ tools/deps.json ("usd_fileformats") has the repository, the commit and the
 libraries that the plugins' CMake adds. Those are downloaded, checked and handed
 to CMake, which then downloads nothing. Without --source the repository is cloned
 at its commit. The dependency roots are those of tools/build_scene_plugins.py.
+
+A wheel needs a prefix of its own, built with --for-wheel against the OpenUSD
+without Python that the wheel carries.
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ from pathlib import Path
 
 from build_scene_plugins import (ROOT, add_build_options, cmake_arguments, dependency_folders, fetch, git_head,
                                  mapped_environment, prefix_name, run)
-from build_wheel import check_no_local_paths
+from build_wheel import check_no_local_paths, file_format_components
 
 NAME = "usd-fileformats"
 PLUGINS = ("usdGltf", "usdObj")
@@ -54,6 +58,7 @@ def download(package: dict, folder: Path) -> Path:
             file.write_bytes(response.read())
     digest = hashlib.sha512(file.read_bytes()).hexdigest()
     if digest != package["sha512"]:
+        file.unlink()   # the next run downloads it again
         raise SystemExit(f"{file} has SHA-512 {digest}; tools/deps.json pins {package['sha512']}")
     return file
 
@@ -91,6 +96,13 @@ def build(source: Path, packages: dict[str, Path], cpm: dict, args) -> Path:
         command += ["-DCMAKE_SKIP_INSTALL_RPATH=OFF", f"-DCMAKE_INSTALL_RPATH={origin}/../../lib"]
     environment = mapped_environment([(source, f"src/{NAME}"), (args.work_dir, NAME), *dependency_folders(args)],
                                      args.jobs)
+    if sys.platform == "win32" and args.for_wheel:
+        # OpenUSD loads a plug-in with LoadLibrary, which searches PATH for what the plug-in links. A
+        # Python process has its DLL folders in os.add_dll_directory: LOAD_LIBRARY_SEARCH_DEFAULT_DIRS.
+        environment["LINK"] = "/DEPENDENTLOADFLAG:0x1000 " + environment["LINK"]
+    elif sys.platform == "darwin":
+        # Without the debug map, which names the object files' folder.
+        environment["LDFLAGS"] = ("-Wl,-S " + environment.get("LDFLAGS", "")).strip()
     run(command, env=environment)
     run(["cmake", "--build", str(tree), "--config", args.config, "--parallel", str(args.jobs)], env=environment)
     if installed.exists():
@@ -123,6 +135,8 @@ def main() -> int:
     parser.add_argument("--root", type=Path, required=True, help="where the prefix goes")
     parser.add_argument("--work-dir", type=Path, help=f"downloads and build tree (default <root>/build/{NAME})")
     parser.add_argument("--source", type=Path, help="checkout of the plugins (default: clone the pinned commit)")
+    parser.add_argument("--for-wheel", action="store_true",
+                        help="on Windows, look for fileformatUtils in os.add_dll_directory's folders, not on PATH")
     add_build_options(parser)
     args = parser.parse_args()
     if not args.usd_root:
@@ -134,11 +148,12 @@ def main() -> int:
     head = git_head(source)
     if head != pin["commit"] and not args.allow_other_commit:
         raise SystemExit(f"{source} is at {head}; tools/deps.json pins usd_fileformats at {pin['commit']}")
-    packages, licenses = {}, [(NAME, source, pin["licences"])]
-    for package in pin["cpm"]["packages"]:
+    components = file_format_components()
+    packages, licenses = {}, [(components[0], source, pin["licences"])]
+    for component, package in zip(components[1:], pin["cpm"]["packages"], strict=True):
         name = package["name"]
         packages[name] = unpack(download(package, args.work_dir / "downloads"), args.work_dir / "packages" / name)
-        licenses.append((f"{NAME}-{name.lower().replace('_', '-')}", packages[name], package["licences"]))
+        licenses.append((component, packages[name], package["licences"]))
     prefix = args.root / prefix_name(NAME, pin, head)
     install(build(source, packages, pin["cpm"]["cpm_cmake"], args), licenses, prefix)
     check_no_local_paths(prefix, (source, args.work_dir, *(folder for folder, _ in dependency_folders(args))), NAME)
