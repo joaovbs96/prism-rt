@@ -3,6 +3,7 @@
 #include "material_service_impl.h"
 
 #include "core/exit_guard.h"
+#include "material/materialx/document_file.h"
 
 namespace prism::materials {
 using namespace service_detail;
@@ -23,9 +24,9 @@ PrewarmResult RunPrewarm(mdl::Context* context, const std::string& libraries,
         // loaded by the first hdMtlx conversion; the generator's standard
         // library and digest, with a generator for each worker of the first
         // batch; and the MDL modules generated materials import.
-        auto hdMtlx = std::async(std::launch::async, [] {
+        auto hdMtlx = std::async(std::launch::async, [&] {
             prism::load_profile::Scope part("materials.prewarm.hdmtlx");
-            (void)HdMtlxStdLibraries();
+            (void)StandardLibrary(libraries);
         });
         auto generators = std::async(std::launch::async, [&] {
             prism::load_profile::Scope part("materials.prewarm.generators");
@@ -36,7 +37,7 @@ PrewarmResult RunPrewarm(mdl::Context* context, const std::string& libraries,
             context->add_mdl_path(mdlPath);
             context->add_resource_path(mdlPath);
         }
-        context->add_resource_path(cacheDir.string());
+        context->add_resource_path(Utf8(cacheDir));
         if (!prism::exit_guard::Exiting()) {
             prism::load_profile::Scope part("materials.prewarm.support_modules");
             result.error = LoadSupportModules(*context, libraries, cacheDir, *color);
@@ -71,6 +72,20 @@ std::atomic<uint64_t> gPrewarmJobs{0};
 std::string PrewarmContextPrefix(const mdl::Context* context)
 {
     return std::to_string(reinterpret_cast<std::uintptr_t>(context)) + "\n";
+}
+
+const mx::DocumentPtr& StandardLibrary(const std::string& libraries)
+{
+    const mx::DocumentPtr& library = HdMtlxStdLibraries();
+#ifdef _WIN32
+    static std::once_flag read;
+    if (!libraries.empty())
+        std::call_once(read, [&] {
+            if (library->getNodeDefs().empty())
+                prism::materialx::LoadLibraryDocuments(mx::FileSearchPath(libraries), library);
+        });
+#endif
+    return library;
 }
 
 } // namespace service_detail
@@ -142,9 +157,9 @@ std::thread StartEarlyPrewarm(prism::RendererOptions options)
             mdl::Context& context = SharedMdlContext();
             if (!context.is_valid()) return;
             prism::MaterialSettings settings;
-            // The delegate's own warns about a config it cannot use.
-            settings.color = prism::color::ColorManagement::CreateOrFallback(
-                options.color, false, [](std::string const&) {});
+            // The renderer's own reports a config it cannot use as asked.
+            const auto silent = [](std::string const&) {};
+            settings.color = prism::color::ColorManagement::CreateOrFallback(options.color, false, silent, silent);
             settings.cacheDirectory = prism::cache::Root();
             // On the process-lifetime context the pre-warm owns what it uses
             // and outlives this service.

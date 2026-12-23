@@ -125,6 +125,20 @@
    "probe": null,
    "cli_effects": {}
   },
+  "prism:device:cpuReservedThreads": {
+   "type": "int",
+   "default": 2,
+   "probe": "3",
+   "cli_effects": {
+    "cpuReservedThreads": 3
+   }
+  },
+  "prism:device:cpuWorkerPriority": {
+   "type": "string",
+   "default": "normal",
+   "probe": null,
+   "cli_effects": {}
+  },
   "prism:device:gpuPreparationPreview": {
    "type": "bool",
    "default": true,
@@ -203,6 +217,14 @@
     "bvhQuality": "low"
    }
   },
+  "prism:geometry:defaultCurveWidth": {
+   "type": "float",
+   "default": 1,
+   "probe": "0.5",
+   "cli_effects": {
+    "defaultCurveWidth": 0.5
+   }
+  },
   "prism:geometry:displacementLevel": {
    "type": "int",
    "default": 4,
@@ -276,6 +298,24 @@
    "cli_effects": {
     "subdivisionMaxFaces": 3
    }
+  },
+  "prism:hydra:hostThreadPriority": {
+   "type": "string",
+   "default": "auto",
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:hydra:keepPassScratch": {
+   "type": "bool",
+   "default": true,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:hydra:nativeTasks": {
+   "type": "bool",
+   "default": false,
+   "probe": null,
+   "cli_effects": {}
   },
   "prism:materials:compileMode": {
    "type": "string",
@@ -431,6 +471,14 @@
     "maxDepth": 3
    }
   },
+  "prism:paths:maxVolumeDepth": {
+   "type": "int",
+   "default": 1024,
+   "probe": "3",
+   "cli_effects": {
+    "maxVolumeDepth": 3
+   }
+  },
   "prism:paths:mediumGuiding": {
    "type": "bool",
    "default": true,
@@ -493,15 +541,51 @@
    "probe": null,
    "cli_effects": {}
   },
+  "prism:preview:denoise": {
+   "type": "bool",
+   "default": false,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:preview:enabled": {
+   "type": "bool",
+   "default": true,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:preview:holdMs": {
+   "type": "int",
+   "default": 0,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:preview:holdSamples": {
+   "type": "int",
+   "default": 0,
+   "probe": null,
+   "cli_effects": {}
+  },
   "prism:preview:maxDimension": {
    "type": "int",
    "default": 0,
    "probe": null,
    "cli_effects": {}
   },
+  "prism:preview:minScale": {
+   "type": "float",
+   "default": 0.100000001,
+   "probe": null,
+   "cli_effects": {}
+  },
+  "prism:preview:mode": {
+   "type": "string",
+   "default": "approximate",
+   "probe": null,
+   "cli_effects": {}
+  },
   "prism:preview:refinementDelayMs": {
    "type": "int",
-   "default": 100,
+   "default": 30,
    "probe": null,
    "cli_effects": {}
   },

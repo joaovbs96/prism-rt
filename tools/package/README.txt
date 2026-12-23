@@ -11,8 +11,9 @@ Quick start
    zip holds this folder, prismrt-<version>, so that gives C:\prismrt-<version>
    (spaces are fine; very long paths are not, see Known limits).
 2. Double-click usdview.bat. It opens the bundled Cornell box in usdview
-   rendered by PrismRT. To open your own scene, drag a .usd/.usda/.usdc/.usdz
-   file onto usdview.bat, or run:  usdview.bat path\to\scene.usd
+   rendered by PrismRT. To open your own scene, drag a USD (.usd, .usda, .usdc,
+   .usdz), glTF (.gltf, .glb) or OBJ file onto usdview.bat, or run:
+     usdview.bat path\to\scene.usd
    Other usdview options can follow the scene (usdview.bat --help).
 3. The first render of a scene compiles its materials and (on the GPU) the
    ray-tracing kernel, which can take several seconds. Later runs reuse the
@@ -26,8 +27,18 @@ Other launchers
                        prism_render.bat --scene my.usd --camera /Camera --spp 256 --output out.png
                      Run prism_render.bat --help for all options.
   prism_python.bat   The package's Python with PrismRT's Python module (import
-                     prismrt) and OpenUSD's (import pxr); arguments go to python.exe, e.g.
+                     prismrt) and OpenUSD's (import pxr); arguments go to Python, e.g.
                        prism_python.bat -c "import prismrt; print(prismrt.__version__)"
+  prism_viewer.bat   PrismRT Viewer (preview): a small window that shows USD, glTF and
+                     OBJ scenes and MaterialX materials (.mtlx) rendered by
+                     PrismRT. Open a file with its Open button, drag one onto the
+                     window or this launcher, or start one of the sample scenes.
+                     Drag a file with & in its path onto the window: Windows
+                     cuts such a path when it starts a .bat file.
+                     bin\prismrt-viewer.exe can also be started directly.
+                     It writes its log files, viewer.log and host.log, to a
+                     folder for each run in %TEMP%\prismrt-viewer, and removes
+                     that folder when it closes, unless there was an error.
   list_devices.bat   Lists the render devices PrismRT can use.
 
 Requirements
@@ -37,6 +48,8 @@ Requirements
     (VK_KHR_ray_query), such as NVIDIA RTX, AMD Radeon RX 6000 or newer or
     Intel Arc, with an up-to-date driver. Only NVIDIA GPUs have been tested.
     Without one, PrismRT renders on the CPU.
+  - PrismRT Viewer needs a graphics driver with OpenGL 4.5, also when PrismRT
+    renders on the CPU.
   - The Microsoft Visual C++ runtime DLLs are bundled.
   - About 3 GB of free disk space once extracted.
 
@@ -56,7 +69,7 @@ acescg renders in ACEScg). usdview shows the image through OpenColorIO
 (Display > Color Management > openColorIO) with the Un-tone-mapped view on the
 sRGB display, and the PNG/JPEG images of prism_render.bat use the same view
 (with the built-in config; --view "ACES 2.0 - SDR 100 nits (Rec.709)" selects ACES
-2.0 SDR). usdview shows ACES 2.0 views wrongly: OpenUSD 26.08's colour
+2.0 SDR). usdview shows ACES 2.0 views wrongly: OpenUSD 26.11.1's colour
 correction cannot apply them. The
 OpenColorIO config is the one the OCIO environment variable names,
 ocio://studio-config-latest when it is unset (with your own config, usdview
@@ -66,7 +79,7 @@ mode) to start usdview in another mode, and PRISM_USDVIEW_OCIO_VIEW (and
 PRISM_USDVIEW_OCIO_DISPLAY) for another view; PRISM_USDVIEW_OCIO_VIEW=default
 keeps the config's default view.
 usdview also starts with "Enable Default Dome Light" on, so a scene without lights
-is not black (PrismRT ignores it when the scene has lights of its own). Set
+is not black (it adds to the scene's own lights, as with every renderer). Set
 PRISM_USDVIEW_DEFAULT_DOME_LIGHT=off to start with it off, or saved to keep
 usdview's last setting.
 usdview's Hydra Settings > More... dialog has no scroll bar, so the launcher
@@ -92,7 +105,7 @@ Known limits
     folder makes materials fail to load.
   - Windows may warn about the unsigned programs and .bat files the first
     time they run (SmartScreen); choose More info > Run anyway.
-  - This is the first public release; please report issues on GitHub:
+  - Please report issues on GitHub:
     https://github.com/joaovbs96/prism-rt/issues
 
 Third-party software
@@ -111,17 +124,28 @@ which lists every component.
     (MIT, Apache 2.0 or Boost), stb_image and stb_image_write (MIT or
     public domain), tinyply (public domain) and tinyexr with OpenEXR code
     (BSD 3-clause)
+  - The glTF and OBJ plugins (usdGltf, usdObj), a fork of Adobe's
+    USD-Fileformat-plugins, Apache 2.0, with tinygltf, nlohmann/json and fmt
+    (MIT), fast_float (MIT or Apache 2.0) and stb_image and stb_image_write
+    (MIT or public domain)
+  - PrismRT Viewer and its Hydra host, Apache 2.0, with the Rune UI framework,
+    Rust crates and the Rust standard library (MIT, Apache 2.0, BSD, Zlib and
+    similar) and the Inter and IBM Plex Mono fonts (SIL Open Font License 1.1);
+    see licenses\PrismRT-Viewer-third-party-notices.txt
   - Intel Embree, Apache 2.0
   - Intel Open Image Denoise (CPU device), Apache 2.0
   - NVIDIA vk_oidn (Open Image Denoise's network as Vulkan compute, the GPU
     denoiser; linked statically), Apache 2.0, with the Open Image Denoise
     weights (Intel, Apache 2.0)
   - Intel oneTBB, Apache 2.0
+  - OpenVDB with NanoVDB (Academy Software Foundation), Apache 2.0, with Blosc
+    and Imath's half (BSD 3-clause), LZ4 (BSD 2-clause) and FastLZ (MIT)
   - OpenImageIO, OpenColorIO, OpenEXR/Imath and the image libraries they read
     (BSD / Apache 2.0 / MIT / zlib-style, see licenses\image-libraries).
     libjpeg-turbo: this software is based in part on the work of the
     Independent JPEG Group.
-  - Python, PSF License
+  - Python, PSF License, with OpenSSL (Apache 2.0), libffi (MIT) and the other
+    libraries inside it (see the licenses\Python-* files)
   - PySide6 / Qt 6, LGPL v3. Qt is dynamically linked and its libraries are
     the wheels' unmodified, replaceable files in
     python\Lib\site-packages\PySide6; where to get their source:

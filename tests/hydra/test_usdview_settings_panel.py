@@ -141,6 +141,14 @@ class SettingsPanelTest(unittest.TestCase):
             if expected is None:
                 expected = QtWidgets.QComboBox if item["choices"] else QtWidgets.QLineEdit
             self.assertIsInstance(editor, expected, item["key"])
+            # The optional range keys bound the number editors.
+            if item["type"] in ("int", "float"):
+                if item.get("min") is not None:
+                    self.assertEqual(editor.minimum(), item["min"], item["key"])
+                if item.get("max") is not None:
+                    self.assertEqual(editor.maximum(), item["max"], item["key"])
+                if item.get("min") is not None and item.get("max") is not None:
+                    self.assertTrue(item["min"] <= item["default"] <= item["max"], item["key"])
         # Opening the window writes nothing.
         self.assertEqual(view.writes, [])
         window.deleteLater()

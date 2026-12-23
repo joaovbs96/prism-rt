@@ -1,0 +1,45 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 0.01
+    upAxis = "Y"
+)
+
+# volume_units_m.usda in a centimetre stage: the volume (in metres in its file)
+# is scaled by 100 and the camera moved with it; with auto media units the
+# density is an extinction per metre, so the image is the metre stage's.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double3 xformOp:translate = (0, 0, 500)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        color3f inputs:color = (0.03, 0.06, 0.15)
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 4
+        bool inputs:normalize = true
+        double3 xformOp:rotateXYZ = (-35, 40, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def Volume "Cloud"
+    {
+        float3 xformOp:rotateXYZ = (10, 35, 0)
+        float3 xformOp:scale = (100, 100, 100)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ", "xformOp:scale"]
+        rel field:density = </World/Cloud/density>
+
+        def OpenVDBAsset "density"
+        {
+            asset filePath = @./volume_cloud.vdb@
+            token fieldName = "density"
+        }
+    }
+}

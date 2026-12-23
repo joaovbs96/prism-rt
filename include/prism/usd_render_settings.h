@@ -103,6 +103,7 @@ struct ResolvedRenderSettings {
     std::optional<int> sobolGroups;                      // prism:sampling:sobolGroups (at least 4 applied)
     std::optional<int> maxDepth;                         // prism:paths:maxDepth
     std::optional<int> rouletteDepth;                    // prism:paths:rouletteDepth
+    std::optional<int> maxVolumeDepth;                   // prism:paths:maxVolumeDepth
     std::optional<float> neeMinProbability;              // prism:paths:neeMinProbability
     std::optional<int> neeFromDepth;                     // prism:paths:neeFromDepth
     std::optional<std::string> lightSelection;           // prism:paths:lightSelection: all, spatial, power
@@ -127,6 +128,8 @@ struct ResolvedRenderSettings {
     std::optional<bool> denoise;                         // prism:denoise:enabled: the colour is denoised
     std::optional<DenoiseQuality> denoiseQuality;        // prism:denoise:quality
     std::optional<bool> denoisePrefilter;                // prism:denoise:prefilter
+    std::optional<CpuWorkerPriority> cpuWorkerPriority;  // prism:device:cpuWorkerPriority
+    std::optional<int> cpuReservedThreads;               // prism:device:cpuReservedThreads
 
     // Scene: SceneOptions.
     std::optional<int> subdivisionLevel;                 // prism:geometry:subdivisionLevel
@@ -163,6 +166,9 @@ struct ResolvedRenderSettings {
     // Unsupported products and vars, and attributes no setting uses (old
     // names); with ResolveRenderSettingsOptions::strict the latter throw instead.
     std::vector<std::string> warnings;
+
+    // Scene: SceneOptions (last: the fields above keep their offsets).
+    std::optional<double> defaultCurveWidth;             // prism:geometry:defaultCurveWidth
 
     // Writes the set fields into the options. RendererOptions: colour
     // (renderingColorSpace when authored), materials and cacheEnabled.

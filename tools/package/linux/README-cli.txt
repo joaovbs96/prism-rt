@@ -74,7 +74,7 @@ Known limits
   - The first render of a new scene can pause while shaders compile.
   - The launchers clear LD_LIBRARY_PATH, so the package's libraries are the
     ones loaded.
-  - This is the first public release; please report issues on GitHub:
+  - Please report issues on GitHub:
     https://github.com/joaovbs96/prism-rt/issues
 
 Third-party software
@@ -93,9 +93,15 @@ lists them all.
   - OpenSubdiv (Pixar), Modified Apache 2.0
   - NVIDIA MDL SDK, BSD 3-clause, with the Boost headers (Boost Software
     License 1.0) and the third-party notices in MDL-SDK-LICENSE_THIRDPARTY.md
+  - The glTF and OBJ plugins (usdGltf, usdObj), a fork of Adobe's
+    USD-Fileformat-plugins, Apache 2.0, with tinygltf, nlohmann/json and fmt
+    (MIT), fast_float (MIT or Apache 2.0) and stb_image and stb_image_write
+    (MIT or public domain)
   - Intel Embree, Apache 2.0
   - Intel Open Image Denoise (CPU device), Apache 2.0
   - Intel oneTBB, Apache 2.0
+  - OpenVDB with NanoVDB (Academy Software Foundation), Apache 2.0, with Blosc
+    and Imath's half (BSD 3-clause), LZ4 (BSD 2-clause) and FastLZ (MIT)
   - OpenImageIO, OpenColorIO, OpenEXR/Imath, libktx and the image libraries
     they read (BSD / Apache 2.0 / MIT / zlib-style, see
     licenses/image-libraries). libjpeg-turbo: this software is based in part

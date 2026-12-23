@@ -17,8 +17,8 @@ namespace prism::materialx {
 inline std::vector<std::pair<int, std::filesystem::path>> FindUdimFiles(const std::string& pattern)
 {
     std::vector<std::pair<int, std::filesystem::path>> result;
-    const std::filesystem::path path(pattern);
-    const std::string name = path.filename().string();
+    const std::filesystem::path path = Utf8Path(pattern);
+    const std::string name = Utf8(path.filename());
     const auto token = name.find("<UDIM>");
     std::error_code error;
     if (token == std::string::npos || !std::filesystem::is_directory(path.parent_path(), error)) return result;
@@ -26,7 +26,7 @@ inline std::vector<std::pair<int, std::filesystem::path>> FindUdimFiles(const st
     const std::string suffix = name.substr(token + 6);
     for (const auto& entry : std::filesystem::directory_iterator(path.parent_path(), error)) {
         if (error || !entry.is_regular_file()) continue;
-        const std::string candidate = entry.path().filename().string();
+        const std::string candidate = Utf8(entry.path().filename());
         if (!candidate.starts_with(prefix) || !candidate.ends_with(suffix) ||
             candidate.size() <= prefix.size() + suffix.size()) continue;
         const auto digits = std::string_view(candidate).substr(prefix.size(),
@@ -75,19 +75,19 @@ inline MaterialUdimResult PublishMaterialUdim(
         family += std::to_string(tile) + ":" + resource->fingerprint + "\n";
     const std::string digest = OIIO::SHA1::digest(family.data(), family.size());
     // The tiles' content decides the extension (see ImageExtensionFor).
-    const std::string extension = prepared.front().second->path.extension().string();
+    const std::string extension = Utf8(prepared.front().second->path.extension());
     // Tiles a resolver serves from memory: the family goes beside them, in the
     // process's session folder.
     const bool ephemeral = std::any_of(prepared.begin(), prepared.end(),
         [](auto const& tile) { return prism::cache::InSessionDirectory(tile.second->path); });
     const std::filesystem::path familyDir = ephemeral ? prism::cache::SessionDirectory(cacheDir) : cacheDir;
-    const std::string familyPrefix = ephemeral ? familyDir.filename().generic_string() + "/" : std::string();
+    const std::string familyPrefix = ephemeral ? Utf8Generic(familyDir.filename()) + "/" : std::string();
     const auto textures = prism::TextureService::Acquire();
     std::vector<uint8_t> published(prepared.size(), 0);
     tbb::parallel_for(size_t(0), prepared.size(), [&](size_t i) {
         const auto& [tile, resource] = prepared[i];
         const auto destination = familyDir /
-            (digest + "." + std::to_string(tile) + extension);
+            Utf8Path(digest + "." + std::to_string(tile) + extension);
         resource_detail::PublicationLock lock(destination);
         // Listed before it is looked at, so that no trim removes a tile found
         // here before it is used (src/cache/store.h).
@@ -105,7 +105,7 @@ inline MaterialUdimResult PublishMaterialUdim(
         // A tile an earlier process published and recorded, unchanged since.
         // PRISM_CACHE_FORMAT(materials.udim-record) begin
         const std::string recordIdentity = "udim-tile" + prism::cache::format::Tag(prism::cache::format::kMaterials) +
-            "\n" + destination.generic_string() + "\n" + resource->fingerprint;
+            "\n" + Utf8Generic(destination) + "\n" + resource->fingerprint;
         // PRISM_CACHE_FORMAT(materials.udim-record) end
         if (!verified && std::filesystem::exists(destination, error)) {
             fingerprint_records::Record record;
@@ -120,7 +120,7 @@ inline MaterialUdimResult PublishMaterialUdim(
         } else {
             // The source is already an immutable, verified publication. Copy
             // through a sibling temporary and validate by size/content.
-            const auto temporary = std::filesystem::path(destination.string() + ".tmp");
+            const auto temporary = Utf8Path(Utf8(destination) + ".tmp");
             const auto tileBytes = std::filesystem::file_size(resource->path, error);
             auto ticket = prism::cache::BeginListedWrite(destination, error ? 0 : tileBytes,
                                                          prism::cache::WriteClass::Required);
@@ -137,7 +137,7 @@ inline MaterialUdimResult PublishMaterialUdim(
             {"sha1", "1", resource->fingerprint});
         if (!verified && !ephemeral)
             fingerprint_records::Write(cacheDir, recordIdentity, {resource->fingerprint,
-                destination.filename().string(), fingerprint_records::FileStamp(destination)});
+                Utf8(destination.filename()), fingerprint_records::FileStamp(destination)});
         {
             const auto stamp = textures->sourceIdentity(destination);
             auto& registry = resource_detail::GetRegistry();

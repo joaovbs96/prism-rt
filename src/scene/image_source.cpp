@@ -9,6 +9,7 @@
 #include "image_source.h"
 
 #include "cache/cache.h"
+#include "core/utf8_path.h"
 #include "material/mdl/context.h"
 #include "texture/texture_service.h"
 
@@ -99,7 +100,7 @@ void WriteFile(ImageDesc const& image, std::filesystem::path const& file)
     if (alpha && !image.associatedAlpha && !OIIO::ImageBufAlgo::premult(converted, converted))
         Invalid("cannot premultiply the image: " + converted.geterror());
     converted.set_write_format(type);
-    if (!converted.write(file.string())) throw std::runtime_error("cannot publish an image: " + converted.geterror());
+    if (!converted.write(Utf8(file))) throw std::runtime_error("cannot publish an image: " + converted.geterror());
 }
 
 // The published files of the process, by path, with their users.
@@ -159,7 +160,7 @@ void RemoveStaleFolders(std::filesystem::path const& cacheDirectory)
     const fs::path root = cacheDirectory / "scene_images";
     if (!fs::is_directory(root, ec)) return;
     for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().string();
+        const std::string name = Utf8(it->path().filename());
         if (name.empty() || name.size() > 10 || name.find_first_not_of("0123456789") != std::string::npos) continue;
         std::error_code entryError;
         if (it->is_symlink(entryError) || !it->is_directory(entryError)) continue;
@@ -177,13 +178,13 @@ void Acquire(std::filesystem::path const& cacheDirectory, std::string const& con
     const std::filesystem::path file = folder / (content + ".exr");
     Registry& registry = Published();
     std::lock_guard lock(registry.mutex);
-    int& users = registry.users[file.string()];
+    int& users = registry.users[Utf8(file)];
     if (users == 0) {
         std::filesystem::create_directories(folder);
         try {
             WriteFile(image, file);
         } catch (...) {
-            registry.users.erase(file.string());
+            registry.users.erase(Utf8(file));
             std::error_code ignored;
             std::filesystem::remove(file, ignored);
             throw;
@@ -199,7 +200,7 @@ void Release(std::filesystem::path const& cacheDirectory, std::string const& con
     const std::filesystem::path file = folder / (content + ".exr");
     Registry& registry = Published();
     std::lock_guard lock(registry.mutex);
-    auto found = registry.users.find(file.string());
+    auto found = registry.users.find(Utf8(file));
     if (found == registry.users.end() || --found->second > 0) return;
     registry.users.erase(found);
     std::error_code ignored;
@@ -264,7 +265,7 @@ void ImageSource::bind(MaterialSettings& settings, mdl::Context& context) const
     for (auto const& [name, entry] : m_images) settings.images[name] = {entry.content + ".exr", entry.colorSpace};
     // The generated module names "/<sha1>.exr", an MDL path the SDK finds
     // through its search paths.
-    const std::string folder = FolderOf(m_cacheDirectory).string();
+    const std::string folder = Utf8(FolderOf(m_cacheDirectory));
     context.add_mdl_path(folder);
     context.add_resource_path(folder);
 }

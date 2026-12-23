@@ -1,5 +1,7 @@
 #include "gpu_prepared.h"
+#include "core/utf8_path.h"
 
+#include <OpenEXRConfig.h>
 #include <openexr.h>
 #include <tbb/enumerable_thread_specific.h>
 #include <tbb/parallel_for.h>
@@ -19,6 +21,13 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
+
+// exr_get_tile_counts came with OpenEXR 3.2.
+#if OPENEXR_VERSION_MAJOR > 3 || (OPENEXR_VERSION_MAJOR == 3 && OPENEXR_VERSION_MINOR >= 2)
+#define PRISM_EXR_HAS_TILE_COUNTS 1
+#else
+#define PRISM_EXR_HAS_TILE_COUNTS 0
 #endif
 
 namespace prism::gpu_texture {
@@ -161,12 +170,12 @@ PreparedLevel LevelZeroFromPrepared(std::filesystem::path const &path, Header *h
                                     std::string *error)
 {
     auto unavailable = [&](std::string const &why) {
-        if (error) *error = why + ": " + path.filename().string();
+        if (error) *error = why + ": " + Utf8(path.filename());
         return PreparedLevel::Unavailable;
     };
     MappedFile file(path);
     if (!file.data()) {
-        if (error) *error = "cannot map " + path.string();
+        if (error) *error = "cannot map " + Utf8(path);
         return PreparedLevel::Failed;
     }
     Context exr;
@@ -176,7 +185,7 @@ PreparedLevel LevelZeroFromPrepared(std::filesystem::path const &path, Header *h
     initializer.size_fn = &MappedSize;
     const std::u8string name = path.u8string();
     if (exr_start_read(&exr.context, reinterpret_cast<char const *>(name.c_str()), &initializer) != EXR_ERR_SUCCESS) {
-        if (error) *error = "cannot read " + path.string();
+        if (error) *error = "cannot read " + Utf8(path);
         return PreparedLevel::Failed;
     }
     exr_const_context_t const ctx = exr.context;
@@ -224,10 +233,20 @@ PreparedLevel LevelZeroFromPrepared(std::filesystem::path const &path, Header *h
     const Header h = MakeHeader(uint32_t(width), uint32_t(height), uint32_t(channels), component,
                                 uint32_t(flagsValue), peak, 0);
     int32_t tileWidth = 0, tileHeight = 0, tilesX = 0, tilesY = 0;
+#if PRISM_EXR_HAS_TILE_COUNTS
     if (exr_get_tile_sizes(ctx, 0, 0, 0, &tileWidth, &tileHeight) != EXR_ERR_SUCCESS ||
         exr_get_tile_counts(ctx, 0, 0, 0, &tilesX, &tilesY) != EXR_ERR_SUCCESS || tileWidth <= 0 || tileHeight <= 0 ||
         int64_t(tilesX) * tileWidth < width || int64_t(tilesY) * tileHeight < height)
         return unavailable("prepared texture tiles");
+#else
+    // exr_get_tile_counts is missing from OpenEXR before 3.2. Level 0's counts
+    // are the ceilings of its size over the tile size.
+    if (exr_get_tile_sizes(ctx, 0, 0, 0, &tileWidth, &tileHeight) != EXR_ERR_SUCCESS || tileWidth <= 0 ||
+        tileHeight <= 0)
+        return unavailable("prepared texture tiles");
+    tilesX = int32_t((int64_t(width) + tileWidth - 1) / tileWidth);
+    tilesY = int32_t((int64_t(height) + tileHeight - 1) / tileHeight);
+#endif
 
     level0->resize(size_t(h.levels[0].bytes));
     const uint32_t componentBytes = ComponentBytes(component);
@@ -296,7 +315,7 @@ PreparedLevel LevelZeroFromPrepared(std::filesystem::path const &path, Header *h
     for (Worker &worker : workers)
         if (worker.initialized) exr_decoding_destroy(ctx, &worker.pipeline);
     if (failed) {
-        if (error) *error = failure + " of " + path.string();
+        if (error) *error = failure + " of " + Utf8(path);
         return PreparedLevel::Failed;
     }
     if (nan) return unavailable("half texels with NaNs");

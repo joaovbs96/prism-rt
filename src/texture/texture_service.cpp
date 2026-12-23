@@ -244,7 +244,9 @@ void TextureService::removePreparedObserver(int token)
 std::shared_ptr<const TextureResource> TextureService::prepare(
     std::filesystem::path const &source, TexturePrepareOptions const &options)
 {
-    return published(prepareImpl(source, options, {}));
+    // Isolated, as every call of prepareImpl: it holds the image's lock and its share of the
+    // memory budget while its loops run, and a task taken meanwhile could wait for either.
+    return published(tbb::this_task_arena::isolate([&] { return prepareImpl(source, options, {}); }));
 }
 
 std::shared_ptr<const TextureResource> TextureService::prepareTrusted(
@@ -256,13 +258,13 @@ std::shared_ptr<const TextureResource> TextureService::prepareTrusted(
         throw std::invalid_argument("trusted texture fingerprint requires algorithm, version, and digest");
     registerTrustedSource(source, fingerprint);
     const std::string token = trustedFingerprintToken(fingerprint);
-    return published(prepareImpl(source, options, token));
+    return published(tbb::this_task_arena::isolate([&] { return prepareImpl(source, options, token); }));
 }
 
 std::shared_ptr<const TextureResource> TextureService::prepareAhead(
     std::filesystem::path const &source, TexturePrepareOptions const &options)
 {
-    return published(prepareImpl(source, options, {}, true));
+    return published(tbb::this_task_arena::isolate([&] { return prepareImpl(source, options, {}, true); }));
 }
 
 void TextureService::registerTrustedSource(std::filesystem::path const &source,
@@ -283,7 +285,7 @@ std::string TextureService::sourceIdentity(std::filesystem::path const &source,
     uint64_t generation = 0;
     {
         std::lock_guard lock(m_impl->mutex);
-        generation = m_impl->generations[absolute.generic_string()];
+        generation = m_impl->generations[Utf8Generic(absolute)];
     }
     return sourceStamp(absolute, options, generation);
 }
@@ -314,13 +316,13 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
         }
     } timer{m_impl->preparationNanoseconds, preparationStart};
     prism::load_profile::Scope profile("texture.prepare");
-    profile.detail(source.filename().string() + " memory");
+    profile.detail(Utf8(source.filename()) + " memory");
     if (!(options.gamma > 0.0f) || !std::isfinite(options.gamma) ||
         !std::isfinite(options.exposure) ||
         options.firstChannel < 0 || options.channelCount < 0 || options.alphaChannel < -2)
         throw std::invalid_argument("invalid texture preparation options");
     const auto absolute = std::filesystem::weakly_canonical(std::filesystem::absolute(source));
-    const std::string pathKey = absolute.generic_string();
+    const std::string pathKey = Utf8Generic(absolute);
     std::shared_ptr<std::mutex> sourceGate;
     {
         std::lock_guard lock(m_impl->mutex);
@@ -382,7 +384,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
                 // stat check prevents publishing a digest for a changing file.
                 m_impl->resourceHashCalls.fetch_add(1, std::memory_order_relaxed);
                 std::ifstream input(absolute, std::ios::binary);
-                if (!input) throw std::runtime_error("cannot read texture source: " + absolute.string());
+                if (!input) throw std::runtime_error("cannot read texture source: " + Utf8(absolute));
                 OIIO::SHA1 hash;
                 std::array<char, 64 * 1024> buffer{};
                 uint64_t bytes = 0;
@@ -391,13 +393,13 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
                     const auto count = input.gcount();
                     if (count > 0) { hash.append(buffer.data(), static_cast<size_t>(count)); bytes += static_cast<uint64_t>(count); }
                 }
-                if (!input.eof()) throw std::runtime_error("error reading texture source: " + absolute.string());
+                if (!input.eof()) throw std::runtime_error("error reading texture source: " + Utf8(absolute));
                 if (rawSourceStamp(absolute, options, generation) != rawStamp)
-                    throw std::runtime_error("texture source changed while fingerprinting: " + absolute.string());
+                    throw std::runtime_error("texture source changed while fingerprinting: " + Utf8(absolute));
                 rawFingerprint = "sha1:v1:" + hash.digest();
                 m_impl->sourceBytesHashed.fetch_add(bytes, std::memory_order_relaxed);
                 fingerprint_records::Write(m_impl->preparedRoot(absolute), recordIdentity,
-                    {rawFingerprint, absolute.filename().string(), fingerprint_records::FileStamp(absolute)});
+                    {rawFingerprint, Utf8(absolute.filename()), fingerprint_records::FileStamp(absolute)});
                 std::lock_guard lock(m_impl->mutex);
                 m_impl->sourceFingerprints[rawStamp] = rawFingerprint;
             } else {
@@ -408,7 +410,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
     }
     const std::string key = contentKey(absolute, options, rawFingerprint, generation);
     auto aliasForSource = [&](std::shared_ptr<const TextureResource> const &cached) {
-        const bool embeddedSource = absolute.filename().string().rfind("embedded-", 0) == 0;
+        const bool embeddedSource = Utf8(absolute.filename()).rfind("embedded-", 0) == 0;
         const std::string aliasIdentity = key + "\n" + pathKey + "\n" + stamp;
         {
             std::lock_guard lock(m_impl->mutex);
@@ -417,7 +419,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
                 if (auto alias = found->second.lock()) return alias;
         }
         if (embeddedSource ||
-            (cached->resourceVersion().resolvedIdentifier == absolute.generic_string() &&
+            (cached->resourceVersion().resolvedIdentifier == Utf8Generic(absolute) &&
             cached->resourceVersion().interpretationIdentity == stamp)
             )
             return cached;
@@ -432,7 +434,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
         aliasImpl->system = cached->m_impl->system;
         aliasImpl->serviceOwner = shared_from_this();
         aliasImpl->base = cached;
-        aliasImpl->version = {absolute.generic_string(), stamp, rawFingerprint, generation};
+        aliasImpl->version = {Utf8Generic(absolute), stamp, rawFingerprint, generation};
         // The base resource listed these files already; listing again is a
         // lookup unless the session was released meanwhile.
         const auto listWaitStart = std::chrono::steady_clock::now();
@@ -518,7 +520,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
     auto impl = std::make_shared<TextureResource::Impl>();
     uint64_t publishNanoseconds = 0;
     const bool cacheFilePresent = std::filesystem::exists(tx);
-    profile.detail(source.filename().string() + (cacheFilePresent ? " disk" : " created"));
+    profile.detail(Utf8(source.filename()) + (cacheFilePresent ? " disk" : " created"));
     auto stageStart = std::chrono::steady_clock::now();
     if (cacheFilePresent) m_impl->diskCacheHits.fetch_add(1, std::memory_order_relaxed);
     stageStart = std::chrono::steady_clock::now();
@@ -574,7 +576,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
                 m_impl->gpuFilesWritten.fetch_add(1, std::memory_order_relaxed);
                 gpuBytesWritten = written;
             } else {
-                std::cerr << "PrismRT: cannot write the GPU copy of " << absolute.filename().string() << ": "
+                std::cerr << "PrismRT: cannot write the GPU copy of " << Utf8(absolute.filename()) << ": "
                           << gpuError << '\n';
             }
         }
@@ -622,7 +624,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
         job->pending = std::make_shared<PendingTexture>();
         job->system = m_impl->system;
         if (prism::load_profile::Enabled())
-            job->detail = std::string("name=") + absolute.filename().string() +
+            job->detail = std::string("name=") + Utf8(absolute.filename()) +
                 " format=" + sourceInputFormat + " type=" + spec.format.c_str() +
                 " size=" + std::to_string(spec.width) + "x" + std::to_string(spec.height) +
                 " channels=" + std::to_string(spec.nchannels) + " out_channels=" + std::to_string(decoded.channels) +
@@ -634,7 +636,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
         // Mips, the .tx.exr and its publication. Runs on a background writer
         // unless PRISM_TEXTURE_BACKGROUND_WRITES=0.
         Impl *service = m_impl.get();
-        const std::string usageKey = root.generic_string();
+        const std::string usageKey = Utf8Generic(root);
         auto write = [job, service, usageKey]() {
             const auto start = std::chrono::steady_clock::now();
             std::string error;
@@ -662,7 +664,14 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
                 {
                     CrossProcessCacheLock publication(job->root);
                     std::error_code ec;
+#ifdef _WIN32
+                    // A file another process published meanwhile stays: opens of its
+                    // name, which lookups may repeat, fail while a rename replaces it.
+                    if (!MoveFileExW(job->temp.c_str(), job->tx.c_str(), 0))
+                        ec.assign(static_cast<int>(GetLastError()), std::system_category());
+#else
                     std::filesystem::rename(job->temp, job->tx, ec);
+#endif
                     if (ec) {
                         std::filesystem::remove(job->temp, ec);
                         if (!std::filesystem::exists(job->tx))
@@ -672,7 +681,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
                 // A previous file at this content path may have been evicted
                 // and recreated while this process kept its TextureSystem
                 // alive; nothing samples this one yet.
-                job->system->invalidate(OIIO::ustring(job->tx.string()), true);
+                job->system->invalidate(OIIO::ustring(Utf8(job->tx)), true);
                 service->mipNanoseconds.fetch_add(elapsedNanoseconds(start), std::memory_order_relaxed);
                 {
                     std::lock_guard lock(service->mutex);
@@ -695,7 +704,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
                 if (service->keepInMemory(job->tx, job->root, job->spec, job->levels, error)) {
                     error.clear();
                 } else {
-                    std::cerr << "PrismRT: cannot prepare texture " << job->source.string() << ": " << error << '\n';
+                    std::cerr << "PrismRT: cannot prepare texture " << Utf8(job->source) << ": " << error << '\n';
                     if (error.empty()) error = "texture preparation failed";
                 }
             }
@@ -713,13 +722,13 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
         } else {
             write();
             if (!pendingWrite->error.empty())
-                throw std::runtime_error("cannot prepare texture " + absolute.string() + ": " + pendingWrite->error);
+                throw std::runtime_error("cannot prepare texture " + Utf8(absolute) + ": " + pendingWrite->error);
             pendingWrite.reset();
         }
     }
     stageStart = std::chrono::steady_clock::now();
     if (!pendingWrite) {
-        auto preparedInput = OIIO::ImageInput::open(tx.string());
+        auto preparedInput = OIIO::ImageInput::open(Utf8(tx));
         if (!preparedInput)
             throw std::runtime_error("cannot inspect prepared texture: " + OIIO::geterror());
         const OIIO::ImageSpec preparedSpec = preparedInput->spec();
@@ -728,7 +737,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
         preparedHeight = preparedSpec.height;
         preparedChannels = preparedSpec.nchannels;
     }
-    impl->source = absolute.filename().string().rfind("embedded-", 0) == 0
+    impl->source = Utf8(absolute.filename()).rfind("embedded-", 0) == 0
         ? std::filesystem::path{} : absolute;
     impl->prepared = tx;
     impl->gpu = gpuPath;
@@ -738,7 +747,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
     impl->channels = preparedChannels;
     impl->pending = pendingWrite;
     const bool embeddedSource = impl->source.empty();
-    impl->version.resolvedIdentifier = embeddedSource ? "embedded:" + key : absolute.generic_string();
+    impl->version.resolvedIdentifier = embeddedSource ? "embedded:" + key : Utf8Generic(absolute);
     impl->version.interpretationIdentity = embeddedSource ? key : stamp;
     impl->version.fingerprint = rawFingerprint;
     impl->version.generation = generation;
@@ -749,7 +758,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
         // this process's TextureSystem still has open; an existing one may be
         // sampled by render threads right now, and invalidating it under them
         // clears its level table mid-lookup.
-        if (!cacheFilePresent) m_impl->system->invalidate(OIIO::ustring(tx.string()), true);
+        if (!cacheFilePresent) m_impl->system->invalidate(OIIO::ustring(Utf8(tx)), true);
         TextureResource probe(impl);
         if (!readyHandle(probe))
             throw std::runtime_error("cannot open prepared texture: " + impl->handleError);
@@ -760,7 +769,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
     publishNanoseconds += elapsedNanoseconds(stageStart);
     m_impl->publishNanoseconds.fetch_add(publishNanoseconds, std::memory_order_relaxed);
     if (!cacheFilePresent) m_impl->coldPreparations.fetch_add(1, std::memory_order_relaxed);
-    const std::string resourceSourceKey = impl->source.generic_string();
+    const std::string resourceSourceKey = Utf8Generic(impl->source);
     auto resource = std::shared_ptr<const TextureResource>(new TextureResource(std::move(impl)));
     diskGrowth(root, gpuBytesWritten, [&] {
         m_impl->resources[key] = resource;
@@ -795,13 +804,13 @@ bool TextureService::Impl::keepInMemory(std::filesystem::path const &tx, std::fi
         OIIO::ImageSpec config;
         OIIO::Filesystem::IOProxy *proxy = texture->reader.get();
         config.attribute("oiio:ioproxy", OIIO::TypeDesc::PTR, &proxy);
-        if (!system->imagecache()->add_file(OIIO::ustring(tx.string()), nullptr, &config, true)) return false;
+        if (!system->imagecache()->add_file(OIIO::ustring(Utf8(tx)), nullptr, &config, true)) return false;
         {
             std::lock_guard lock(memoryMutex);
             memoryTextures.push_back(std::move(texture));
-            if (!cacheWarnings.insert(root.generic_string()).second) return true;
+            if (!cacheWarnings.insert(Utf8Generic(root)).second) return true;
         }
-        std::cerr << "PrismRT: cannot write the texture cache in " << root.string() << " (" << why
+        std::cerr << "PrismRT: cannot write the texture cache in " << Utf8(root) << " (" << why
                   << "); prepared textures stay in memory and are prepared again by the next run\n";
         return true;
     } catch (std::exception const &) {
@@ -879,7 +888,7 @@ std::shared_ptr<const TextureResource> TextureService::prepare(
         throw std::runtime_error("cannot materialize in-memory texture: " + materializeError);
     }
     try {
-        auto resource = prepareImpl(materialized, options, key);
+        auto resource = tbb::this_task_arena::isolate([&] { return prepareImpl(materialized, options, key); });
         std::error_code ec;
         std::filesystem::remove(materialized, ec);
         return resource;
@@ -941,7 +950,7 @@ texture_detail::NativeTexture const *TextureService::nativeTexture(TextureResour
         (impl->native ? m_impl->nativeTextures : m_impl->nativeFallbacks).fetch_add(1, std::memory_order_relaxed);
         if (!impl->native && prism::load_profile::Enabled())
             prism::load_profile::Mark("texture.native_fallback",
-                                      "name=" + impl->prepared.filename().string() + " why=" + why);
+                                      "name=" + Utf8(impl->prepared.filename()) + " why=" + why);
     });
     return impl->native.get();
 }
@@ -963,7 +972,7 @@ OIIO::TextureSystem::TextureHandle *TextureService::readyHandle(TextureResource 
     }
     std::call_once(impl->handleOnce, [&] {
         OIIO::TextureSystem &system = *impl->system;
-        const OIIO::ustring name(impl->prepared.string());
+        const OIIO::ustring name(Utf8(impl->prepared));
         auto *handle = system.get_texture_handle(name);
         if (handle && !system.good(handle)) {
             // A file OIIO once failed to open stays broken until invalidated.
@@ -973,7 +982,7 @@ OIIO::TextureSystem::TextureHandle *TextureService::readyHandle(TextureResource 
             handle = system.get_texture_handle(name);
         }
         if (!handle || !system.good(handle)) {
-            impl->handleError = "cannot open prepared texture " + impl->prepared.string() + ": " + system.geterror();
+            impl->handleError = "cannot open prepared texture " + Utf8(impl->prepared) + ": " + system.geterror();
             return;
         }
         impl->handle.store(handle, std::memory_order_release);
@@ -1042,7 +1051,7 @@ TextureServiceStats TextureService::stats() const noexcept
     result.gpuFilesFromPrepared = m_impl->gpuFilesFromPrepared.load(std::memory_order_relaxed);
     {
         std::lock_guard lock(m_impl->mutex);
-        if (auto found = m_impl->diskUsage.find(m_impl->cacheRoot().generic_string()); found != m_impl->diskUsage.end())
+        if (auto found = m_impl->diskUsage.find(Utf8Generic(m_impl->cacheRoot())); found != m_impl->diskUsage.end())
             result.diskUsageBytes = found->second.bytes;
     }
     result.backgroundWrites = m_impl->backgroundWrites.load(std::memory_order_relaxed);

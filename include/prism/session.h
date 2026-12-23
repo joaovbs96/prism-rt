@@ -85,6 +85,9 @@ struct RenderSettings {
     // preparation (0: none). Every pixel gets at least one sample.
     double timeLimitSeconds = defaults::kTimeLimitSeconds;
     int maxDepth = defaults::kMaxDepth, rouletteDepth = defaults::kRouletteDepth;
+    // Scattering events in volumes (density grids) per path, besides
+    // maxDepth (0: volumes only attenuate; 1: single scattering); at most 1024.
+    int maxVolumeDepth = defaults::kMaxVolumeDepth;
     uint32_t seed = defaults::kSeed;
     // Radiance clamps (0: off). Each light contribution reaching the camera
     // after two or more scattering events (indirect: through a bounce) or at
@@ -183,6 +186,16 @@ struct ProgressiveOptions {
     // geometry takes more than gpuPreparationPreviewMaxMiB (0: any size).
     bool gpuPreparationPreview = true;
     int gpuPreparationPreviewMaxMiB = 8192;
+    // false: no preview; the first image is the first full-resolution pass
+    // (prism:preview:enabled).
+    bool previewEnabled = true;
+    // Hardware threads the CPU passes leave free, and their threads' priority
+    // (prism:device:cpuReservedThreads, prism:device:cpuWorkerPriority).
+    int cpuReservedThreads = EnvironmentDefaults().cpuReservedThreads;
+    CpuWorkerPriority cpuWorkerPriority = EnvironmentDefaults().cpuWorkerPriority;
+    // Keeps the pass storage between accumulations of the same size
+    // (prism:hydra:keepPassScratch); images are unchanged.
+    bool keepPassScratch = EnvironmentDefaults().keepPassScratch;
 };
 
 // A film of surface points instead of a camera (texture baking,
@@ -394,6 +407,13 @@ struct SessionStatus {
     uint64_t revision = 0;
     MaterialPlanStatus materialPlan;
     std::string error;
+    // Bytes of render storage held between runs (ProgressiveOptions::
+    // keepPassScratch); 0 when it is not kept.
+    uint64_t passScratchBytes = 0;
+    // Running, but the device still prepares the scene or compiles a shader
+    // its passes need. The CPU may render samples meanwhile
+    // (ProgressiveOptions::gpuPreparationPreview).
+    bool preparing = false;
 };
 
 namespace detail { struct SessionAccess; }

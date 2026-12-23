@@ -1,3 +1,4 @@
+#include <pxr/base/tf/stringUtils.h>
 #include <pxr/pxr.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdGeom/imageable.h>
@@ -405,7 +406,7 @@ int main(int argc, char** argv) {
         // renders the RenderProducts of a RenderSettings prim.
         const bool productMode = argc >= 3 && std::string(argv[2]) == "--render-settings";
         if (argc < 4 || (productMode && (argc < 5 || std::string(argv[4]).rfind("--", 0) == 0))) {
-            std::cerr << "usage: prism_hydra_render scene.usda /Camera output.exr [width height spp [--exercise] [--animation-exercise] [--hide-dome-background] [--environment-sampling mis|bsdf] [--default-dome true|false] [--light-selection spatial|power] [--indirect-clamp N] [--direct-clamp N] [--sample-clamp N] [--seed N] [--adaptive-threshold T] [--adaptive-min-samples N] [--time-limit SECONDS] [--gpu-texture-budget-mib N] [--gpu-texture-precision 8|16] [--gpu-texture-filter hardware|reference] [--sss-fallback true|false] [--materialx-repairs SPEC] [--untagged-colors lin_rec709|working] [--medium-guiding true|false] [--pixel-centers true|false] [--subdivision-level N] [--displacement-level N] [--sphere-batching] [--no-texture-streaming] [--progressive-textures] [--render-settings /Render/Settings]]\n"
+            std::cerr << "usage: prism_hydra_render scene.usda /Camera output.exr [width height spp [--exercise] [--animation-exercise] [--hide-dome-background] [--environment-sampling mis|bsdf] [--default-dome true|false] [--light-selection spatial|power] [--indirect-clamp N] [--direct-clamp N] [--sample-clamp N] [--seed N] [--adaptive-threshold T] [--adaptive-min-samples N] [--time-limit SECONDS] [--gpu-texture-budget-mib N] [--gpu-texture-precision 8|16] [--gpu-texture-filter hardware|reference] [--sss-fallback true|false] [--materialx-repairs SPEC] [--untagged-colors lin_rec709|working] [--medium-guiding true|false] [--pixel-centers true|false] [--preview-min-scale S] [--aovs a,b] [--subdivision-level N] [--displacement-level N] [--sphere-batching] [--no-texture-streaming] [--progressive-textures] [--render-settings /Render/Settings]]\n"
                          "       prism_hydra_render scene.usda --render-settings /Render/Settings|default OUTPUT_DIR [--spp N] [options]\n";
             return 2;
         }
@@ -437,6 +438,9 @@ int main(int argc, char** argv) {
         float neeProbabilityMin = 0.0f;
         std::string lightSelection = "all";
         int previewSequence = 0;
+        // --preview-capture file.exr: the last preview of --preview-sequence,
+        // as the colour AOV holds it (working space, linear).
+        std::string previewCapture;
         int editSequence = 0;
         UsdTimeCode renderTime = UsdTimeCode::Default();
         std::string editPrim;
@@ -445,6 +449,9 @@ int main(int argc, char** argv) {
         // explicit camera, aov adds the denoised layer, replace writes the
         // denoised colour; render products take their 'denoised' vars.
         std::string denoise = "none";
+        // --aovs a,b,...: the renderer AOVs instead of the default list (with
+        // a light AOV alone, previews trace no colour output).
+        std::string aovList;
         // prism:color:* render settings, set only when given.
         std::vector<std::pair<std::string, std::string>> colorSettings;
         // prism:color:outputSpace: the working space by default (the
@@ -455,6 +462,11 @@ int main(int argc, char** argv) {
         // (HdxColorCorrectionTask): no Prism colour settings, and the colour
         // AOV written through the sRGB transfer curve only (8-bit for PNG).
         bool hostSrgb = false;
+        // --enable-interactive true|false: Hydra's enableInteractive, as a
+        // viewport (true) or a batch host such as usdrecord (false) sets
+        // it; prism:denoise:enabled then keeps the delegate's default for
+        // that mode instead of this tool's false.
+        std::optional<bool> enableInteractive;
         // The host's default dome light (usdview's "Enable Default Dome Light").
         bool defaultDome = true;
         // Options given (product mode sets only these renderer settings).
@@ -519,8 +531,12 @@ int main(int argc, char** argv) {
                 optional.emplace_back(prism::settings::key::mediumGuiding, VtValue(std::string(argv[i]) == "true"));
             else if (option == "--meters-per-unit")
                 optional.emplace_back(prism::settings::key::metersPerUnit, VtValue(std::stof(argv[i])));
+            else if (option == "--aovs")
+                aovList = argv[i];
             else if (option == "--pixel-centers")
                 optional.emplace_back(prism::settings::key::pixelCenters, VtValue(std::string(argv[i]) == "true"));
+            else if (option == "--preview-min-scale")
+                optional.emplace_back(prism::settings::key::previewMinScale, VtValue(std::stof(argv[i])));
             else if (option == "--motion-blur")
                 optional.emplace_back(prism::settings::key::motionBlur, VtValue(std::string(argv[i]) == "true"));
             else if (option == "--backdrop")
@@ -541,11 +557,14 @@ int main(int argc, char** argv) {
                 optional.emplace_back(prism::settings::key::displacementLevel, VtValue(std::stoi(argv[i])));
             else if (option == "--displacement-max-faces")
                 optional.emplace_back(prism::settings::key::displacementMaxFaces, VtValue(std::stoi(argv[i])));
+            else if (option == "--default-curve-width")
+                optional.emplace_back(prism::settings::key::defaultCurveWidth, VtValue(std::stod(argv[i])));
             else if (option == "--max-depth") maxDepth = std::stoi(argv[i]);
             else if (option == "--time") renderTime = UsdTimeCode(std::stod(argv[i]));
             // Moves the camera this many times after the first render and
             // reports each preview's size and cost (adaptive preview).
             else if (option == "--preview-sequence") previewSequence = std::stoi(argv[i]);
+            else if (option == "--preview-capture") previewCapture = argv[i];
             // Moves the given prim this many times after the first render and
             // reports how long each edit takes to show (scene updates).
             else if (option == "--edit-sequence") {
@@ -554,6 +573,12 @@ int main(int argc, char** argv) {
                 editPrim = argv[i];
             }
             else if (option == "--nee-probability-min") neeProbabilityMin = std::stof(argv[i]);
+            else if (option == "--enable-interactive") {
+                const std::string text = argv[i];
+                if (text != "true" && text != "false")
+                    throw std::runtime_error("--enable-interactive takes true or false");
+                enableInteractive = text == "true";
+            }
             else if (option == "--denoise") {
                 denoise = argv[i];
                 if (denoise != "none" && denoise != "aov" && denoise != "replace")
@@ -702,7 +727,7 @@ int main(int argc, char** argv) {
             add("--time-limit", prism::settings::key::timeLimitSeconds, VtValue(timeLimit));
             // Final frames: the viewport's denoising (the delegate's default)
             // stays off; --denoise renders the 'denoised' AOV instead.
-            add("--denoise", prism::settings::key::denoiseEnabled, VtValue(false));
+            if (!enableInteractive) add("--denoise", prism::settings::key::denoiseEnabled, VtValue(false));
             for (auto const& [name, value] : optional) overrides.emplace_back(name, value);
             add("--nee-probability-min", prism::settings::key::neeMinProbability, VtValue(neeProbabilityMin));
             add("--environment-sampling", prism::settings::key::environmentSampling, VtValue(sampling));
@@ -724,8 +749,8 @@ int main(int argc, char** argv) {
             : prism::color::ColorManagement::Create(prism::RendererOptions::FromEnvironment().color);
         engineProfile.reset();
         // A host's default dome light, as usdview's task controller supplies it:
-        // a dome among the engine's lights. The delegate lights a scene with no
-        // lights of its own with it and ignores it in any other scene.
+        // a dome among the engine's lights. The delegate applies it to every scene,
+        // beside the scene's own lights.
         if (defaultDome) {
             GlfSimpleLight dome;
             dome.SetIsDomeLight(true);
@@ -754,6 +779,8 @@ int main(int argc, char** argv) {
         // The delegate reads prism:* settings and materialBindingPurposes
         // from the active settings prim.
         if (job) engine.SetActiveRenderSettingsPrimPath(job->settings);
+        if (enableInteractive)
+            engine.SetRendererSetting(HdRenderSettingsTokens->enableInteractive, VtValue(*enableInteractive));
         // Product mode sets only the given options: the rest come from the
         // settings prim's prism:* attributes or the delegate's defaults.
         auto setting = [&](const char* option, const char* name, VtValue value) {
@@ -781,7 +808,7 @@ int main(int argc, char** argv) {
                 if (UsdPrim prim = stage->GetPrimAtPath(job->settings))
                     if (UsdAttribute attribute = prim.GetAttribute(TfToken(prism::settings::key::denoiseEnabled)))
                         authored = attribute.HasAuthoredValue();
-            if (!productMode || !authored)
+            if ((!productMode || !authored) && !enableInteractive)
                 engine.SetRendererSetting(TfToken(prism::settings::key::denoiseEnabled), VtValue(false));
         }
         for (auto const& [name, value] : optional)
@@ -859,6 +886,10 @@ int main(int argc, char** argv) {
                 HdAovTokens->cameraDepth, HdAovTokens->normal, HdAovTokens->Neye,
                 HdAovTokens->primId, HdAovTokens->instanceId, HdAovTokens->elementId};
             if (denoise != "none") aovs.emplace_back("denoised");
+            if (!aovList.empty()) {
+                aovs.clear();
+                for (std::string const& name : TfStringSplit(aovList, ",")) aovs.emplace_back(name);
+            }
             engine.SetRendererAovs(aovs);
         }
         if (animationExercise) {
@@ -875,6 +906,27 @@ int main(int argc, char** argv) {
             transform.SetTranslateOnly(transform.ExtractTranslation() + GfVec3d(0.002, 0.0, 0.0));
             camera.ClearXformOpOrder();
             camera.AddTransformOp().Set(transform);
+            if (!previewCapture.empty() && step == previewSequence) {
+                // Renders until the moved camera's preview is published (a
+                // refinement delay keeps it on display), and saves it.
+                const int64_t before = statInt64(engine, "previewPublishes");
+                UsdImagingGLRenderParams params;
+                params.frame = renderTime;
+                params.enableSceneMaterials = true;
+                params.enableSceneLights = true;
+                const auto start = std::chrono::steady_clock::now();
+                do {
+                    engine.Render(stage->GetPseudoRoot(), params);
+                    if (std::chrono::steady_clock::now() - start > std::chrono::seconds(120))
+                        throw std::runtime_error("no preview was published for --preview-capture");
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                } while (statInt64(engine, "previewPublishes") == before);
+                const auto preview = pixels(engine, view.dataWidth, view.dataHeight);
+                OIIO::ImageBuf image(OIIO::ImageSpec(view.dataWidth, view.dataHeight, 4, OIIO::TypeDesc::FLOAT));
+                image.set_pixels(OIIO::ROI(0, view.dataWidth, 0, view.dataHeight, 0, 1, 0, 4), OIIO::TypeDesc::FLOAT,
+                                 preview.data());
+                if (!image.write(previewCapture)) throw std::runtime_error("Cannot write " + previewCapture);
+            }
             render(engine, stage, renderTime, !hideDomeBackground, purposes);
             const auto stats = engine.GetRenderStats();
             const auto stat = [&](const char* name) {
@@ -882,7 +934,10 @@ int main(int argc, char** argv) {
                 return found == stats.end() ? std::string("?") : TfStringify(found->second);
             };
             std::cout << "Preview " << step << ": " << stat("previewWidth") << "x" << stat("previewHeight")
-                      << ", cost " << stat("previewCostMilliseconds") << " ms\n";
+                      << ", cost " << stat("previewCostMilliseconds") << " ms, mode " << stat("previewMode")
+                      << ", denoised " << stat("previewDenoised") << ", denoise " << stat("previewDenoiseMilliseconds")
+                      << " ms, wall " << stat("previewMilliseconds") << " ms, publication "
+                      << stat("previewPublicationMilliseconds") << " ms\n";
         }
         for (int step = 1; step <= editSequence; ++step) {
             UsdGeomXformable prim(stage->GetPrimAtPath(SdfPath(editPrim)));

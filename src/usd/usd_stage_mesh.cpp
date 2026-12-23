@@ -1,18 +1,24 @@
 // USDMesh: a stage's gprims, instances, materials and motion, and their
 // placements in a prism::Scene (usd_stage_mesh.h).
 #include "usd/usd_stage_mesh.h"
+#include "usd/loaded_prims.h"
 
 #include "material/material_pipeline.h"
 #include "material/materialx/repairs/registry.h"
 #include "core/progress.h"
 #include "mesh/mesh_conversion.h"
 #include "mesh/subdivision.h"
+#include "motion/motion_render.h"
+#include "usd/light_instances.h"
+
+#include <pxr/usd/usdLux/lightAPI.h>
 
 #include <algorithm>
 #include <atomic>
 #include <functional>
 #include <future>
 #include <map>
+#include <tbb/parallel_for.h>
 
 // Phase 1 of a load: the material service and the stage's bound materials. With deferred
 // materials, also the placeholders placements bind meanwhile and the scene materials emit made.
@@ -33,6 +39,7 @@ struct USDMesh::MaterialJob {
     struct Emitted {
         prism::InstanceId instance;
         bool sphere = false;
+        bool curves = false;
         size_t placement = 0;
         std::vector<prism::MaterialId> materials;
     };
@@ -103,7 +110,7 @@ size_t USDMesh::renderablePlacementCount() const
     size_t count = 0;
     for (auto const& p : m_meshPlacements) count += p.enabled;
     for (auto const& p : m_spherePlacements) count += p.enabled;
-    return count;
+    return count + m_curvePlacements.size();
 }
 
 void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
@@ -124,11 +131,11 @@ void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
     auto idOf = [&](Material* material) { return sceneMaterial(scene, material, ids); };
     // Deferred materials: the placements binding a placeholder, bound again by finishMaterials.
     auto note = [&](prism::InstanceId instance, bool sphere, size_t placement, std::vector<Material*> const& slots,
-                    std::vector<prism::MaterialId> const& bound) {
+                    std::vector<prism::MaterialId> const& bound, bool curves = false) {
         if (!m_materialJob) return;
         for (Material* material : slots)
             if (material && m_materialJob->placeholderPaths.count(material)) {
-                m_materialJob->emitted.push_back({instance, sphere, placement, bound});
+                m_materialJob->emitted.push_back({instance, sphere, curves, placement, bound});
                 return;
             }
     };
@@ -184,7 +191,7 @@ void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
                                                      uint32_t(value.components), prism::DataType::Float32);
                 instance.primvars.push_back(std::move(primvar));
             }
-        if (categories) categories(ids.path, &instance.lightLinkCategories, &instance.shadowLinkCategories);
+        if (categories) categories(ids, &instance.lightLinkCategories, &instance.shadowLinkCategories);
         return instance;
     };
     for (size_t p = 0; p < m_meshPlacements.size(); ++p) {
@@ -224,6 +231,28 @@ void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
         instance.materials.push_back(forced ? forced : idOf(bound));
         const prism::InstanceId added = scene.addInstance(instance);
         if (!forced) note(added, true, p, {bound}, instance.materials);
+    }
+    std::vector<prism::CurvesId> curves(m_curves.size());
+    for (size_t p = 0; p < m_curvePlacements.size(); ++p) {
+        CurvePlacement const& placement = m_curvePlacements[p];
+        auto& prototype = curves[placement.curves];
+        if (!prototype) {
+            try {
+                prototype = scene.addCurves(*m_curves[placement.curves]);
+            } catch (prism::Error const& error) {
+                std::cerr << "[USDMesh] curves <" << placement.gprim << "> are skipped: " << error.what() << '\n';
+                m_curves[placement.curves] = nullptr;
+            }
+        }
+        if (!prototype) continue;
+        prism::InstanceDesc instance = instanceOf(placement.ids, placement.world, placement.instancePrimvars,
+                                                  placement.worldSamples);
+        instance.prototype = prototype;
+        const prism::MaterialId forced = overrideOf(placement.ids.path);
+        Material* bound = material_override ? material_override : placement.material;
+        instance.materials.push_back(forced ? forced : idOf(bound));
+        const prism::InstanceId added = scene.addInstance(instance);
+        if (!forced) note(added, false, p, {bound}, instance.materials, true);
     }
 }
 
@@ -268,7 +297,10 @@ void USDMesh::load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
         // Loads the MaterialX and MDL libraries while bindings are read.
         service.Prewarm();
         std::cout << "[USDMesh] Scanning for MaterialX materials...\n";
-        job->sources = CollectBoundMaterials(stage, m_bindingPurposes, m_options.time, &m_bindingCaches);
+        {
+            prism::load_profile::Scope bindingProfile("usd.bindings");
+            job->sources = CollectBoundMaterials(stage, m_bindingPurposes, m_options.time, &m_bindingCaches);
+        }
         std::vector<prism::materials::MaterialService::Request> requests;
         for (auto const& [path, source] : job->sources)
             if (source.dataSource) requests.push_back({source.dataSource, path});
@@ -311,13 +343,17 @@ void USDMesh::load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
     }
 
     // ── Phase 2: Collect geometry (converted at the scene's commit) ────
-    collectGeometry(stage);
+    {
+        prism::load_profile::Scope geometryProfile("usd.geometry");
+        collectGeometry(stage);
+    }
 
     size_t instanced = 0;
     for (auto const& placement : m_meshPlacements) instanced += m_shapes[placement.shape]->instanced;
     std::cout << "Finished processing USD file:\n"
               << "    Mesh placements: " << m_meshPlacements.size() << " (" << instanced
-              << " instanced), spheres: " << m_spherePlacements.size() << "\n"
+              << " instanced), spheres: " << m_spherePlacements.size()
+              << ", curves: " << m_curvePlacements.size() << "\n"
               << "    Total materials: " << materials.size()
               << (m_materialJob ? " (the bound MaterialX materials compile meanwhile)" : "") << "\n";
 }
@@ -346,9 +382,9 @@ void USDMesh::resolveMaterials(MaterialJob& job)
             material = service.Resolve(source.dataSource, path);
         } else {
             std::error_code error;
-            auto canonical = std::filesystem::weakly_canonical(source.mtlxFilePath, error);
-            auto& file = files[{(error ? std::filesystem::path(source.mtlxFilePath) : canonical)
-                                    .generic_string(), source.materialName}];
+            const std::filesystem::path authored = prism::Utf8Path(source.mtlxFilePath);
+            auto canonical = std::filesystem::weakly_canonical(authored, error);
+            auto& file = files[{prism::Utf8Generic(error ? authored : canonical), source.materialName}];
             if (!file) file = prism::material::CompileMaterial(source.mtlxFilePath, *mdl_context,
                 mx_libraries_path, mx_mdl_path, settings, source.materialName, nullptr,
                 MDLMaterial::CompileSelector{}, "", std::vector<prism::MaterialOutputDesc>{},
@@ -449,7 +485,12 @@ void USDMesh::finishMaterials(prism::Scene& scene)
     // fallback and a face subset to the subsets before it.
     for (auto const& emitted : job->emitted) {
         std::vector<Material*> slots;
-        if (emitted.sphere) {
+        if (emitted.curves) {
+            CurvePlacement& placement = m_curvePlacements[emitted.placement];
+            placement.material = compiled(placement.material);
+            if (!placement.material) placement.material = fallbackMaterial(job->stage->GetPrimAtPath(placement.gprim));
+            slots = {material_override ? material_override : placement.material};
+        } else if (emitted.sphere) {
             SpherePlacement& placement = m_spherePlacements[emitted.placement];
             placement.material = compiled(placement.material);
             if (!placement.material) placement.material = fallbackMaterial(job->stage->GetPrimAtPath(placement.gprim));
@@ -554,7 +595,17 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
         return entry.second;
     }
     std::vector<Instance> result;
+    // Whether the prim also draws where it is authored (below a prototype outside its instancer).
+    // Nothing below an `over` or a class does, nor do the native instances there.
+    bool inPlace = prim.IsDefined() && !prim.IsAbstract();
+    entry.first = !inPlace;
     for (pxr::UsdPrim root = prim; root && !root.IsPseudoRoot(); root = root.GetParent()) {
+        // The subtree of a PointInstancer or an `over` draws only through prototypes listed in it.
+        if (root != prim && (root.IsA<pxr::UsdGeomPointInstancer>() || !root.HasDefiningSpecifier())) {
+            entry.first = true;
+            inPlace = false;
+            break;
+        }
         auto roots = m_prototypeRoots.find(root.GetPath());
         if (roots != m_prototypeRoots.end()) {
             entry.first = true;
@@ -580,21 +631,23 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
                     parents = {world};
                 }
                 for (Instance const& parent : parents) {
+                    // An instancer can list the prim itself and a parent of it: a chain for each.
+                    const int instancers = instancerChain(
+                        instancerChain(parent.instancers, instancerPrim.GetPath()), root.GetPath());
                     for (size_t ordinal = 0; ordinal < sources.size(); ++ordinal) {
                         Instance placement;
                         placement.toWorld = (toRoot * instanceTransform(data, sources[ordinal])) * parent.toWorld;
-                        placement.instanceId = parentInstanced
-                            ? parent.instanceId * int(sources.size()) + int(ordinal) : int(ordinal);
-                        placement.instancerPath = instancerPrim.GetPath();
+                        placement.instanceId = std::max(parent.instanceId, 0) * int(sources.size()) + int(ordinal);
+                        placement.instancers = instancers;
                         placement.chain = parent.chain;
-                        placement.chain.push_back({instancerPrim, sources[ordinal], false});
+                        placement.chain.push_back({instancerPrim, sources[ordinal], false,
+                                                   parent.proxyOf(instancerPrim.GetPath())});
                         placement.prototypeRoot = parent.prototypeRoot;
                         placement.proxyRoot = parent.proxyRoot;
                         result.push_back(std::move(placement));
                     }
                 }
             }
-            break;
         }
         if (root.IsPrototype()) {
             entry.first = true;
@@ -619,33 +672,45 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
                 for (Instance const& parent : parents) {
                     Instance placement;
                     placement.toWorld = toRoot * parent.toWorld;
-                    placement.instanceId = parentInstanced
-                        ? parent.instanceId * int(instances.size()) + int(ordinal) : int(ordinal);
-                    placement.instancerPath = root.GetPath();
+                    placement.instanceId = std::max(parent.instanceId, 0) * int(instances.size()) + int(ordinal);
+                    placement.instancers = instancerChain(parent.instancers, root.GetPath());
                     placement.chain = parent.chain;
                     placement.prototypeRoot = root.GetPath();
                     placement.proxyRoot = parent.proxyOf(instance.GetPath());
                     // The native level's primvars are read from the proxy.
-                    placement.chain.push_back({instance.GetStage()->GetPrimAtPath(placement.proxyRoot), -1, true});
+                    placement.chain.push_back({instance.GetStage()->GetPrimAtPath(placement.proxyRoot), -1, true,
+                                               placement.proxyRoot});
                     result.push_back(std::move(placement));
                 }
             }
+            inPlace = false;
             break;
         }
+    }
+    if (entry.first && inPlace) {
+        Instance world;
+        world.toWorld = m_xformCache->GetLocalToWorldTransform(prim);
+        result.push_back(std::move(world));
     }
     entry.second = std::move(result);
     *instanced = entry.first;
     return entry.second;
 }
 
+bool USDMesh::visible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain) const
+{
+    if (pxr::UsdGeomImageable(prim).ComputeVisibility(m_options.time) == pxr::UsdGeomTokens->invisible) return false;
+    for (auto const& level : chain)
+        if (!level.native && pxr::UsdGeomImageable(level.instancer).ComputeVisibility(m_options.time) ==
+                pxr::UsdGeomTokens->invisible) return false;
+    return true;
+}
+
 bool USDMesh::eligible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain) const
 {
     pxr::UsdGeomImageable imageable(prim);
     if (!imageable) return true;
-    if (imageable.ComputeVisibility(m_options.time) == pxr::UsdGeomTokens->invisible) return false;
-    for (auto const& level : chain)
-        if (!level.native && pxr::UsdGeomImageable(level.instancer).ComputeVisibility(m_options.time) ==
-                pxr::UsdGeomTokens->invisible) return false;
+    if (!visible(prim, chain)) return false;
     const pxr::TfToken purpose = imageable.ComputePurpose();
     if (purpose == pxr::UsdGeomTokens->default_) return true;
     auto const& included = m_options.includedPurposes;
@@ -653,9 +718,15 @@ bool USDMesh::eligible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> cons
     return std::find(included.begin(), included.end(), purpose) != included.end();
 }
 
-int USDMesh::primId(pxr::SdfPath const& path, pxr::SdfPath const& instancer)
+int USDMesh::instancerChain(int outer, pxr::SdfPath const& instancer)
 {
-    auto [it, added] = m_primIds.try_emplace({path, instancer}, int(m_primIds.size()));
+    auto [it, added] = m_instancerChains.try_emplace({outer, instancer}, int(m_instancerChains.size()));
+    return it->second;
+}
+
+int USDMesh::primId(pxr::SdfPath const& path, int instancers)
+{
+    auto [it, added] = m_primIds.try_emplace({path, instancers}, int(m_primIds.size()));
     return it->second;
 }
 
@@ -669,10 +740,17 @@ size_t USDMesh::shapeFor(pxr::UsdPrim const& prim, bool instanced)
     auto shape = std::make_unique<Shape>();
     shape->prim = prim;
     shape->instanced = instanced;
+    m_shapes.push_back(std::move(shape));
+    return m_shapes.size() - 1;
+}
+
+// The mesh source and face slots of a shape; shapes are read in parallel (collectGeometry).
+void USDMesh::readShape(Shape& shape)
+{
+    pxr::UsdPrim const& prim = shape.prim;
     std::optional<prism::usd::UsdMeshSource> source;
     if (prim.IsA<pxr::UsdGeomMesh>()) {
-        source = prism::usd_detail::MeshSourceFromUsd(pxr::UsdGeomMesh(prim), m_options.time, skinnedPoints(prim));
-        if (!source) std::cerr << "[USDMesh] Missing required attributes on " << prim.GetPath() << "\n";
+        source = prism::usd_detail::MeshSourceFromUsd(pxr::UsdGeomMesh(prim), m_options.time, skinnedMesh(prim));
     } else {
         source = prism::usd_detail::ImplicitMeshSource(prim, m_options.time);
     }
@@ -690,18 +768,16 @@ size_t USDMesh::shapeFor(pxr::UsdPrim const& prim, bool instanced)
                         covers[size_t(face)].push_back(int(k));
             }
             std::map<std::vector<int>, int32_t> slots;
-            shape->faceSlots.assign(covers.size(), 0);
+            shape.faceSlots.assign(covers.size(), 0);
             for (size_t face = 0; face < covers.size(); ++face) {
                 if (covers[face].empty()) continue;
-                auto [slot, added] = slots.try_emplace(covers[face], int32_t(shape->coverSets.size() + 1));
-                if (added) shape->coverSets.push_back(covers[face]);
-                shape->faceSlots[face] = slot->second;
+                auto [slot, added] = slots.try_emplace(covers[face], int32_t(shape.coverSets.size() + 1));
+                if (added) shape.coverSets.push_back(covers[face]);
+                shape.faceSlots[face] = slot->second;
             }
         }
-        shape->source = std::make_shared<const prism::usd::UsdMeshSource>(std::move(*source));
+        shape.source = std::make_shared<const prism::usd::UsdMeshSource>(std::move(*source));
     }
-    m_shapes.push_back(std::move(shape));
-    return m_shapes.size() - 1;
 }
 
 prism::MeshDesc USDMesh::MeshDescOf(Shape const& shape, std::vector<double> const& motionTimes)
@@ -753,19 +829,24 @@ prism::MeshDesc USDMesh::MeshDescOf(Shape const& shape, std::vector<double> cons
     };
     prism::MeshDesc desc;
     desc.points = prism::Constant(vectors(source->points.value, 3));
-    if (shape.pointSamples && shape.pointSamples->size() == motionTimes.size()) {
-        // Deforming: the points at each motion time.
-        desc.points.clear();
+    auto samplesOf = [&](std::shared_ptr<const std::vector<pxr::VtVec3fArray>> const& arrays) {
+        prism::Sampled<prism::BufferView> samples;
         for (size_t k = 0; k < motionTimes.size(); ++k) {
-            pxr::VtVec3fArray const& points = (*shape.pointSamples)[k];
+            pxr::VtVec3fArray const& array = (*arrays)[k];
             prism::BufferView view;
-            view.data = points.cdata();
-            view.count = points.size();
+            view.data = array.cdata();
+            view.count = array.size();
             view.components = 3;
             view.type = prism::DataType::Float32;
-            view.owner = std::shared_ptr<const void>(shape.pointSamples, points.cdata());
-            desc.points.push_back({motionTimes[k], std::move(view)});
+            view.owner = std::shared_ptr<const void>(arrays, array.cdata());
+            samples.push_back({motionTimes[k], std::move(view)});
         }
+        return samples;
+    };
+    if (shape.pointSamples && shape.pointSamples->size() == motionTimes.size()) {
+        // Deforming: the points, and a skinned mesh's normals, at each motion time.
+        desc.points = samplesOf(shape.pointSamples);
+        if (shape.normalSamples) desc.normalSamples = samplesOf(shape.normalSamples);
     }
     desc.faceVertexCounts = ints(source->faceVertexCounts);
     desc.faceVertexIndices = ints(source->faceVertexIndices);
@@ -803,23 +884,64 @@ prism::MeshDesc USDMesh::MeshDescOf(Shape const& shape, std::vector<double> cons
     return desc;
 }
 
-pxr::VtVec3fArray const* USDMesh::skinnedPoints(pxr::UsdPrim const& prim)
+prism::usd_detail::SkinnedMesh const* USDMesh::skinnedMesh(pxr::UsdPrim const& prim)
 {
-    auto found = m_skinnedPoints.find(prim.GetPath());
-    return found == m_skinnedPoints.end() ? nullptr : &found->second;
+    auto found = m_skinnedMeshes.find(prim.GetPath());
+    return found == m_skinnedMeshes.end() ? nullptr : &found->second;
 }
 
 void USDMesh::skinMeshes(pxr::UsdStageRefPtr const& stage)
 {
-    skinMeshesAt(stage, m_options.time, *m_xformCache, &m_skinnedPoints);
+    skinMeshesAt(stage, m_options.time, *m_xformCache, &m_skinnedMeshes);
 }
 
+namespace {
+
+pxr::GfMatrix3d NormalMatrix(pxr::GfMatrix4d const& transform)
+{
+    return transform.ExtractRotationMatrix().GetInverse().GetTranspose();
+}
+
+// Skins a mesh's authored normals with UsdSkel, as UsdSkelBakeSkinning does. UsdSkel skins one normal per
+// point or face corner; with constant influences (a rigid binding) every normal moves alike, whatever its
+// interpolation. False: it cannot skin them.
+bool SkinNormals(pxr::UsdSkelSkinningQuery const& query, pxr::VtMatrix4dArray const& transforms,
+                 pxr::GfMatrix4d const& skeletonToMesh, pxr::UsdTimeCode time, size_t pointCount,
+                 pxr::TfToken const& interpolation, pxr::VtVec3fArray* normals)
+{
+    const bool perPoint = interpolation == pxr::UsdGeomTokens->vertex || interpolation == pxr::UsdGeomTokens->varying;
+    if (perPoint || query.IsRigidlyDeformed()) {
+        if (!query.ComputeSkinnedNormals(transforms, normals, time)) return false;
+    } else if (interpolation == pxr::UsdGeomTokens->faceVarying) {
+        pxr::VtIntArray corners, joints;
+        pxr::VtFloatArray weights;
+        pxr::VtMatrix4dArray ordered = transforms;
+        if (!pxr::UsdGeomMesh(query.GetPrim()).GetFaceVertexIndicesAttr().Get(&corners, time) ||
+            !query.ComputeVaryingJointInfluences(pointCount, &joints, &weights, time) ||
+            (query.GetJointMapper() && !query.GetJointMapper()->RemapTransforms(transforms, &ordered)))
+            return false;
+        pxr::VtMatrix3dArray rotations;
+        for (pxr::GfMatrix4d const& transform : ordered) rotations.push_back(NormalMatrix(transform));
+        if (!pxr::UsdSkelSkinFaceVaryingNormals(query.GetSkinningMethod(),
+                NormalMatrix(query.GetGeomBindTransform(time)), rotations, joints, weights,
+                query.GetNumInfluencesPerComponent(), corners, *normals))
+            return false;
+    } else {
+        return false;
+    }
+    const pxr::GfMatrix3d toMesh = NormalMatrix(skeletonToMesh);
+    for (auto& normal : *normals) normal = pxr::GfVec3f(normal * toMesh);
+    return true;
+}
+
+} // namespace
+
 void USDMesh::skinMeshesAt(pxr::UsdStageRefPtr const& stage, pxr::UsdTimeCode time, pxr::UsdGeomXformCache& xformCache,
-                  std::unordered_map<pxr::SdfPath, pxr::VtVec3fArray, pxr::SdfPath::Hash>* skinned)
+                  prism::usd_detail::SkinnedMeshes* skinned)
 {
     pxr::UsdSkelCache cache;
-    bool warnedBlendShapes = false;
-    const auto predicate = pxr::UsdTraverseInstanceProxies();
+    bool warnedBlendShapes = false, warnedNormals = false;
+    const auto predicate = pxr::UsdTraverseInstanceProxies(prism::usd_detail::LoadedPrims());
     for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(stage->GetPseudoRoot(), predicate)) {
         if (!prim.IsA<pxr::UsdSkelRoot>()) continue;
         const pxr::UsdSkelRoot root(prim);
@@ -840,18 +962,32 @@ void USDMesh::skinMeshesAt(pxr::UsdStageRefPtr const& stage, pxr::UsdTimeCode ti
                               << target.GetPath() << ")\n";
                     warnedBlendShapes = true;
                 }
-                pxr::VtVec3fArray points;
+                prism::usd_detail::SkinnedMesh mesh;
+                pxr::VtVec3fArray& points = mesh.points;
                 if (!pxr::UsdGeomMesh(target).GetPointsAttr().Get(&points, time) ||
                     !query.ComputeSkinnedPoints(transforms, &points, time)) continue;
                 const pxr::GfMatrix4d skeletonToMesh =
                     skeletonToWorld * xformCache.GetLocalToWorldTransform(target).GetInverse();
                 for (auto& point : points) point = pxr::GfVec3f(skeletonToMesh.Transform(pxr::GfVec3d(point)));
+                mesh.normals = prism::usd_detail::ReadNormals(pxr::UsdGeomMesh(target), time);
+                pxr::VtValue& normals = mesh.normals.value;
+                if (normals.Cast<pxr::VtVec3fArray>().IsHolding<pxr::VtVec3fArray>()) {
+                    auto values = normals.UncheckedRemove<pxr::VtVec3fArray>();
+                    if (SkinNormals(query, transforms, skeletonToMesh, time, points.size(), mesh.normals.interpolation,
+                                    &values)) {
+                        normals = pxr::VtValue::Take(values);
+                    } else if (!warnedNormals && !m_motionPass) {
+                        std::cerr << "[USDMesh] UsdSkel cannot skin the " << mesh.normals.interpolation << " normals of "
+                                  << target.GetPath() << "; computed normals replace them (reported once)\n";
+                        warnedNormals = true;
+                    }
+                }
                 // Instances share their prototype's shape (shapeFor): an instance
                 // proxy's points are keyed by its prototype prim, from the first
                 // instance (the mesh-local points agree when the skeleton is inside
                 // the prototype).
-                if (target.IsInstanceProxy()) skinned->try_emplace(target.GetPrimInPrototype().GetPath(), std::move(points));
-                else (*skinned)[target.GetPath()] = std::move(points);
+                if (target.IsInstanceProxy()) skinned->try_emplace(target.GetPrimInPrototype().GetPath(), std::move(mesh));
+                else (*skinned)[target.GetPath()] = std::move(mesh);
             }
         }
     }
@@ -861,7 +997,13 @@ void USDMesh::addGprim(pxr::UsdPrim const& prim)
 {
     const bool isMesh = prim.IsA<pxr::UsdGeomMesh>();
     const bool isSphere = prim.IsA<pxr::UsdGeomSphere>();
-    if (!isMesh && !isSphere && !prism::usd_detail::IsImplicitSurface(prim)) return;
+    const bool isCurves = prim.IsA<pxr::UsdGeomBasisCurves>();
+    if (prim.IsA<pxr::UsdGeomNurbsCurves>()) {
+        static std::once_flag warned;
+        std::call_once(warned, [] { std::cerr << "[USDMesh] NurbsCurves are not supported and are skipped\n"; });
+        return;
+    }
+    if (!isMesh && !isSphere && !isCurves && !prism::usd_detail::IsImplicitSurface(prim)) return;
     bool instanced = false;
     std::vector<Instance> placements = placementsOf(prim, &instanced);
     if (!instanced) {
@@ -876,9 +1018,12 @@ void USDMesh::addGprim(pxr::UsdPrim const& prim)
             : prim.GetStage()->GetPrimAtPath(placement.proxyOf(prim.GetPath()));
         if (!proxy) proxy = prim;
         PlacementIds ids;
-        ids.primId = primId(prim.GetPath(), placement.instancerPath);
+        ids.primId = primId(prim.GetPath(), placement.instancers);
         ids.instanceId = placement.instanceId;
         ids.path = proxy.GetPath();
+        for (auto level = placement.chain.rbegin(); level != placement.chain.rend(); ++level)
+            if (!level->native && !(ids.instancers.empty() ? ids.path : ids.instancers.back()).HasPrefix(level->path))
+                ids.instancers.push_back(level->path);
         // Hidden placements keep their prim id (the delegate numbers them
         // too) but are not converted.
         if (!eligible(proxy, placement.chain)) continue;
@@ -888,6 +1033,13 @@ void USDMesh::addGprim(pxr::UsdPrim const& prim)
         if (isSphere) {
             captureSphere(pxr::UsdGeomSphere(prim), placement.toWorld, material, enabled, ids,
                           instancePrimvars(placement.chain));
+            continue;
+        }
+        if (isCurves) {
+            const size_t curves = curvesFor(prim);
+            if (curves != SIZE_MAX)
+                m_curvePlacements.push_back({curves, placement.toWorld, material, ids,
+                                             instancePrimvars(placement.chain), {}, prim.GetPath()});
             continue;
         }
         MeshPlacement mesh;
@@ -939,16 +1091,14 @@ std::vector<pxr::UsdPrim> StablePrototypeOrder(pxr::UsdStage const& stage)
 
 } // namespace
 
-void USDMesh::collectGeometry(pxr::UsdStageRefPtr const& stage)
+std::vector<pxr::UsdPrim> USDMesh::collectPrototypeRoots(pxr::UsdStageRefPtr const& stage)
 {
-    m_xformCache = std::make_unique<pxr::UsdGeomXformCache>(m_options.time);
-    skinMeshes(stage);
     // PointInstancer prototype roots and the instancers listing them,
     // including instancers inside native prototypes.
     std::vector<pxr::UsdPrim> roots{stage->GetPseudoRoot()};
     for (pxr::UsdPrim const& prototype : StablePrototypeOrder(*stage)) roots.push_back(prototype);
     for (pxr::UsdPrim const& root : roots) {
-        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root)) {
+        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root, prism::usd_detail::LoadedPrims())) {
             if (!prim.IsA<pxr::UsdGeomPointInstancer>()) continue;
             pxr::SdfPathVector targets;
             pxr::UsdGeomPointInstancer(prim).GetPrototypesRel().GetForwardedTargets(&targets);
@@ -956,11 +1106,82 @@ void USDMesh::collectGeometry(pxr::UsdStageRefPtr const& stage)
                 m_prototypeRoots[targets[i]].emplace_back(prim, int(i));
         }
     }
+    return roots;
+}
+
+void USDMesh::collectGeometry(pxr::UsdStageRefPtr const& stage)
+{
+    m_xformCache = std::make_unique<pxr::UsdGeomXformCache>(m_options.time);
+    skinMeshes(stage);
+    const std::vector<pxr::UsdPrim> roots = collectPrototypeRoots(stage);
     // Gprims in traversal order (the delegate numbers prims so), then the
     // prims of native prototypes.
     for (pxr::UsdPrim const& root : roots)
-        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root)) addGprim(prim);
+        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root, prism::usd_detail::LoadedPrims())) addGprim(prim);
+    tbb::parallel_for(size_t(0), m_shapes.size(), [&](size_t i) { readShape(*m_shapes[i]); });
+    for (auto const& shape : m_shapes)
+        if (!shape->source && shape->prim.IsA<pxr::UsdGeomMesh>())
+            std::cerr << "[USDMesh] Missing required attributes on " << shape->prim.GetPath() << "\n";
     if (prism::motion::Open(m_options.shutter) && m_options.time.IsNumeric()) collectMotion(stage, roots);
+}
+
+std::vector<USDMesh::PlacedLight> USDMesh::placeLights(pxr::UsdStageRefPtr const& stage, pxr::UsdTimeCode time,
+                                                       std::vector<double> const& motionTimes)
+{
+    auto instancesOf = [](USDMesh& placer, pxr::UsdPrim const& prim) {
+        bool instanced = false;
+        std::vector<Instance> instances = placer.placementsOf(prim, &instanced);
+        if (!instanced) {
+            Instance world;
+            world.toWorld = placer.m_xformCache->GetLocalToWorldTransform(prim);
+            instances = {world};
+        }
+        return instances;
+    };
+    std::vector<PlacedLight> lights;
+    std::vector<std::vector<size_t>> sources;  // the instance of each placement, by light
+    USDMesh frame(time);
+    for (pxr::UsdPrim const& root : frame.collectPrototypeRoots(stage))
+        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root, prism::usd_detail::LoadedPrims())) {
+            if (!prim.HasAPI<pxr::UsdLuxLightAPI>()) continue;
+            PlacedLight light;
+            light.prim = prim;
+            std::vector<size_t> used;
+            const std::vector<Instance> instances = instancesOf(frame, prim);
+            for (size_t i = 0; i < instances.size(); ++i) {
+                Instance const& instance = instances[i];
+                pxr::UsdPrim proxy = instance.prototypeRoot.IsEmpty() ? prim
+                    : stage->GetPrimAtPath(instance.proxyOf(prim.GetPath()));
+                if (!proxy) proxy = prim;
+                if (!frame.visible(proxy, instance.chain)) continue;
+                if (!instance.chain.empty() && prism::usd::HiddenByScale(instance.toWorld)) continue;
+                // The authored place goes first: a dome, which lights once, uses it.
+                const bool first = instance.chain.empty() || used.empty();
+                if (first) light.path = proxy.GetPath();
+                light.placements.insert(first ? light.placements.begin() : light.placements.end(),
+                                        LightPlacement{instance.toWorld, {}});
+                used.insert(first ? used.begin() : used.end(), i);
+            }
+            if (light.placements.empty()) continue;
+            lights.push_back(std::move(light));
+            sources.push_back(std::move(used));
+        }
+    for (double offset : motionTimes) {
+        // The instances of the frame time in the same order, as in transformPass.
+        USDMesh pass(pxr::UsdTimeCode(time.GetValue() + offset));
+        pass.m_prototypeRoots = frame.m_prototypeRoots;
+        pass.m_motionPass = true;
+        pass.m_motionBase = time;
+        for (size_t l = 0; l < lights.size(); ++l) {
+            const std::vector<Instance> instances = instancesOf(pass, lights[l].prim);
+            for (size_t p = 0; p < lights[l].placements.size(); ++p) {
+                LightPlacement& placement = lights[l].placements[p];
+                placement.worldSamples.push_back(sources[l][p] < instances.size() ? instances[sources[l][p]].toWorld
+                                                                                  : placement.world);
+            }
+        }
+    }
+    return lights;
 }
 
 void USDMesh::transformPass(pxr::UsdTimeCode time, std::vector<pxr::UsdPrim> const& roots,
@@ -976,9 +1197,9 @@ void USDMesh::transformPass(pxr::UsdTimeCode time, std::vector<pxr::UsdPrim> con
     m_xformCache = std::make_unique<pxr::UsdGeomXformCache>(time);
     m_motionPass = true;
     for (pxr::UsdPrim const& root : roots)
-        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root)) {
+        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root, prism::usd_detail::LoadedPrims())) {
             if (!prim.IsA<pxr::UsdGeomMesh>() && !prim.IsA<pxr::UsdGeomSphere>() &&
-                !prism::usd_detail::IsImplicitSurface(prim))
+                !prim.IsA<pxr::UsdGeomBasisCurves>() && !prism::usd_detail::IsImplicitSurface(prim))
                 continue;
             bool instanced = false;
             std::vector<Instance> placements = placementsOf(prim, &instanced);
@@ -988,7 +1209,7 @@ void USDMesh::transformPass(pxr::UsdTimeCode time, std::vector<pxr::UsdPrim> con
                 placements = {world};
             }
             for (Instance const& placement : placements) {
-                auto id = m_primIds.find({prim.GetPath(), placement.instancerPath});
+                auto id = m_primIds.find({prim.GetPath(), placement.instancers});
                 if (id == m_primIds.end()) continue;
                 (*worlds)[{id->second, placement.instanceId}] = placement.toWorld;
             }
@@ -1030,10 +1251,14 @@ void USDMesh::collectMotion(pxr::UsdStageRefPtr const& stage, std::vector<pxr::U
         placement.worldSamples = samplesOf(placement.ids, placement.world);
         moving += !placement.worldSamples.empty();
     }
+    for (auto& placement : m_curvePlacements) {
+        placement.worldSamples = samplesOf(placement.ids, placement.world);
+        moving += !placement.worldSamples.empty();
+    }
     // Points: skinned meshes by UsdSkel at each time, the others by
     // ComputePointsAtTimes.
-    std::vector<std::unordered_map<pxr::SdfPath, pxr::VtVec3fArray, pxr::SdfPath::Hash>> skinned;
-    if (!m_skinnedPoints.empty()) {
+    std::vector<prism::usd_detail::SkinnedMeshes> skinned;
+    if (!m_skinnedMeshes.empty()) {
         skinned.resize(steps);
         m_motionPass = true;
         for (size_t k = 0; k < steps; ++k) {
@@ -1051,12 +1276,15 @@ void USDMesh::collectMotion(pxr::UsdStageRefPtr const& stage, std::vector<pxr::U
         if (!base.IsHolding<pxr::VtVec3fArray>()) continue;
         const size_t count = base.UncheckedGet<pxr::VtVec3fArray>().size();
         const pxr::UsdGeomMesh mesh(shape->prim);
-        std::vector<pxr::VtVec3fArray> samples;
-        if (m_skinnedPoints.contains(shape->prim.GetPath())) {
+        std::vector<pxr::VtVec3fArray> samples, normals;
+        if (m_skinnedMeshes.contains(shape->prim.GetPath())) {
             for (size_t k = 0; k < steps; ++k) {
                 auto found = skinned[k].find(shape->prim.GetPath());
                 if (found == skinned[k].end()) break;
-                samples.push_back(found->second);
+                samples.push_back(found->second.points);
+                pxr::VtValue const& skinnedNormals = found->second.normals.value;
+                if (skinnedNormals.IsHolding<pxr::VtVec3fArray>())
+                    normals.push_back(skinnedNormals.UncheckedGet<pxr::VtVec3fArray>());
             }
         } else if (mesh.GetPointsAttr().ValueMightBeTimeVarying() ||
                    mesh.GetVelocitiesAttr().HasAuthoredValue()) {
@@ -1070,7 +1298,22 @@ void USDMesh::collectMotion(pxr::UsdStageRefPtr const& stage, std::vector<pxr::U
         }
         if (!consistent || !moves) continue;
         shape->pointSamples = std::make_shared<const std::vector<pxr::VtVec3fArray>>(std::move(samples));
+        const size_t normalCount = prism::usd::View(shape->source->normals).size;
+        if (normals.size() == steps && std::all_of(normals.begin(), normals.end(), [&](auto const& n) { return n.size() == normalCount; }))
+            shape->normalSamples = std::make_shared<const std::vector<pxr::VtVec3fArray>>(std::move(normals));
         ++deforming;
+    }
+    // Curves keep their points at the frame time.
+    for (auto const& [path, index] : m_curvesOfPrim) {
+        if (index == SIZE_MAX) continue;
+        const pxr::UsdGeomPointBased curves(stage->GetPrimAtPath(path));
+        if (!curves.GetPointsAttr().ValueMightBeTimeVarying() && !curves.GetVelocitiesAttr().HasAuthoredValue()) continue;
+        std::vector<pxr::VtVec3fArray> samples;
+        if (!curves.ComputePointsAtTimes(&samples, times, m_options.time)) continue;
+        if (std::any_of(samples.begin(), samples.end(), [&](auto const& points) { return points != samples.front(); })) {
+            prism::motion::WarnDeformingCurves(path.GetString());
+            break;
+        }
     }
     std::cout << "[USDMesh] motion blur: " << steps << " sample times over the shutter [" << m_options.shutter.open
               << ", " << m_options.shutter.close << "]; " << moving << " moving placement(s), " << deforming

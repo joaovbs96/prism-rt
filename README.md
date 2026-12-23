@@ -20,17 +20,18 @@
 
 ## Features
 
-- **Front ends**: the hdPrism render delegate for usdview and other Hydra hosts built on a matching OpenUSD (26.08 in the packages), a command-line renderer, a C++ SDK and the `prismrt` Python package.
+- **Front ends**: the hdPrism render delegate for usdview and other Hydra hosts built on a matching OpenUSD (26.11.1 in the packages), a command-line renderer, a C++ SDK and the `prismrt` Python package.
 - **Devices**: one path tracer on the CPU, Vulkan and Metal.
 - **Parity**: the command line, C++ and Python render identical images; Hydra and the GPUs match them within the sampling noise ([Parity](https://joaovbs96.github.io/prism-rt/parity/)).
 - **Scenes**: USD in every front end; glTF 2.0 and OBJ from the command line, C++ and Python; pbrt-v4 and Mitsuba 3 through optional [OpenUSD plugins](https://joaovbs96.github.io/prism-rt/scene_plugins/).
 - **Materials**: MaterialX OpenPBR, Standard Surface, glTF PBR and UsdPreviewSurface, plus custom networks of MaterialX BSDF nodes, all [compiled through NVIDIA MDL](https://joaovbs96.github.io/prism-rt/materials/support/).
 - **Lights**: UsdLux sphere, rect, disk, cylinder, distant and dome lights, IES profiles, emissive meshes, light and shadow linking.
-- **Geometry**: subdivision, displacement, instancing, UsdSkel skinning, [motion blur](https://joaovbs96.github.io/prism-rt/motion_blur/) and a [studio backdrop](https://joaovbs96.github.io/prism-rt/backdrop/) for any scene.
+- **Geometry**: subdivision, displacement, instancing, UsdSkel skinning, [curves and hair](https://joaovbs96.github.io/prism-rt/curves/), [motion blur](https://joaovbs96.github.io/prism-rt/motion_blur/) and a [studio backdrop](https://joaovbs96.github.io/prism-rt/backdrop/) for any scene.
+- **Volumes**: OpenVDB [clouds, fog, smoke and fire](https://joaovbs96.github.io/prism-rt/volumes/) on every device.
 - **Light transport**: subsurface scattering, absorbing and nested dielectrics, caustics, dispersion, adaptive sampling.
 - **Output**: [denoising](https://joaovbs96.github.io/prism-rt/denoising/), AOVs, multi-part EXR, OpenColorIO [colour management](https://joaovbs96.github.io/prism-rt/color_management/).
 
-Curves, points and OpenVDB volumes do not render yet. See the [known limitations](https://joaovbs96.github.io/prism-rt/roadmap/).
+Points do not render yet. See the [known limitations](https://joaovbs96.github.io/prism-rt/roadmap/).
 
 ## Try it with Python
 
@@ -72,7 +73,7 @@ See [Install](https://joaovbs96.github.io/prism-rt/get-started/install/), the [H
 | Linux x86_64, glibc 2.28 or later | `vulkan`: Vulkan 1.3 with `VK_KHR_ray_query` |
 | macOS 14 or later, Apple silicon | `metal`: any Apple silicon, ray tracing in hardware from M3 |
 
-The `cpu` device runs on all three. PrismRT uses the GPU if it can, else the CPU. Vulkan has been tested on NVIDIA GPUs and Metal on an M5. See [Render devices](https://joaovbs96.github.io/prism-rt/devices/).
+The `cpu` device runs on all three. PrismRT uses the GPU if it can, else the CPU. Vulkan has been tested on NVIDIA GPUs and Metal on an M5; results for AMD and Intel are welcome ([self-test](https://joaovbs96.github.io/prism-rt/self_test/)). See [Render devices](https://joaovbs96.github.io/prism-rt/devices/).
 
 ## More documentation
 

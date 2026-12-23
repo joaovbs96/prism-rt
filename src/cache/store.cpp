@@ -1,6 +1,7 @@
 #include "store.h"
 
 #include "cache.h"
+#include "core/utf8_path.h"
 
 #include <algorithm>
 #include <atomic>
@@ -288,8 +289,7 @@ std::string RelativeTo(fs::path const& path, fs::path const& base)
     fs::path relative;
     for (; item != path.end(); ++item) relative /= *item;
     if (relative.empty()) return ".";
-    const std::u8string text = relative.generic_u8string();
-    return std::string(text.begin(), text.end());
+    return Utf8Generic(relative);
 }
 
 bool IsHex(std::string_view text)
@@ -462,7 +462,7 @@ NativeFile CreateLockedManifest(fs::path const& file, int64_t started, bool stor
         (void)storeLocked; // nobody can delete a file this process holds open
 #endif
         if (!WriteAll(handle, ManifestHeader(started)))
-            std::cerr << "PrismRT: cannot write the cache session file " << file.string() << '\n';
+            std::cerr << "PrismRT: cannot write the cache session file " << Utf8(file) << '\n';
         return handle;
     }
     return kNoFile;
@@ -541,7 +541,7 @@ LockResult AcquireListLock(fs::path const& store, NativeFile file)
         state.stuck.insert(store);
         if (!state.warnedUnlocked) {
             state.warnedUnlocked = true;
-            std::cerr << "PrismRT: the cache folder " << store.string() << " stayed locked for "
+            std::cerr << "PrismRT: the cache folder " << Utf8(store) << " stayed locked for "
                       << kListLockTimeout.count() << " s; going on without its lock\n";
         }
     }
@@ -985,7 +985,7 @@ std::vector<ManifestInfo> ListManifests(std::filesystem::path const& store, bool
         if (!item.is_regular_file(typeError)) continue;
         // This process's own manifest is never opened: with locks emulated
         // per process, closing any handle of it would drop its lock.
-        if (haveOwn && item.path().stem().string() == own.id) {
+        if (haveOwn && Utf8(item.path().stem()) == own.id) {
             own.file = item.path();
             result.push_back(std::move(own));
             haveOwn = false;
@@ -993,7 +993,7 @@ std::vector<ManifestInfo> ListManifests(std::filesystem::path const& store, bool
         }
         ManifestInfo info;
         info.file = item.path();
-        info.id = item.path().stem().string();
+        info.id = Utf8(item.path().stem());
         NativeFile file = OpenManifest(info.file, false);
         if (file == kNoFile) {
             std::error_code existsError;
@@ -1068,7 +1068,7 @@ bool ManifestFollower::Refresh(std::unordered_set<std::string>* entries)
         if (item.path().extension() != kManifestExtension) continue;
         std::error_code typeError;
         if (!item.is_regular_file(typeError)) continue;
-        const std::string id = item.path().stem().string();
+        const std::string id = Utf8(item.path().stem());
         if (id == ownId) continue;
         State::Followed& followed = m_state->manifests[id];
         NativeFile file = OpenManifest(item.path(), false);
@@ -1294,12 +1294,11 @@ std::vector<fs::path> LegacyDefaultRoots()
         std::lock_guard lock(state.mutex);
         if (!state.legacyRoots.empty()) return state.legacyRoots;
     }
-    const auto lookup = [](const char* name) { return std::getenv(name); };
     const auto temporary = [] {
         std::error_code ec;
         return fs::temp_directory_path(ec);
     };
-    return {PlatformCacheDirectory(lookup, temporary), PlatformShaderDirectory(lookup, temporary)};
+    return {PlatformCacheDirectory(Utf8Getenv, temporary), PlatformShaderDirectory(Utf8Getenv, temporary)};
 }
 
 } // namespace
@@ -1320,7 +1319,7 @@ std::vector<std::filesystem::path> LegacyEntries(std::filesystem::path const& ro
     for (auto const& item : std::filesystem::directory_iterator(root, ec)) {
         if (ec) break;
         if (IsLink(item.path())) continue;
-        const std::string name = item.path().filename().string();
+        const std::string name = Utf8(item.path().filename());
         std::error_code typeError;
         const auto status = item.symlink_status(typeError);
         if (typeError) continue;
@@ -1331,7 +1330,7 @@ std::vector<std::filesystem::path> LegacyEntries(std::filesystem::path const& ro
             for (auto const& file : files) {
                 // Older sessions are named by process id.
                 if (name == kSessionsFolder &&
-                    (file.parent_path() != item.path() || !LegacySessionFile(file.filename().string())))
+                    (file.parent_path() != item.path() || !LegacySessionFile(Utf8(file.filename()))))
                     continue;
                 result.push_back(file);
             }
@@ -1349,7 +1348,7 @@ bool LegacyLayoutLeftOver(std::filesystem::path const& root)
     std::error_code ec;
     for (auto const& item : std::filesystem::directory_iterator(root, ec)) {
         if (ec) break;
-        const std::string name = item.path().filename().string();
+        const std::string name = Utf8(item.path().filename());
         std::error_code typeError;
         if (item.is_regular_file(typeError) && LegacyRootFile(name)) return true;
     }
@@ -1363,7 +1362,7 @@ std::vector<std::filesystem::path> LegacyEmptyFolders(std::filesystem::path cons
     std::error_code ec;
     for (auto const& item : std::filesystem::directory_iterator(root, ec)) {
         if (ec) break;
-        if (IsLink(item.path()) || !IsLegacyFolder(item.path().filename().string())) continue;
+        if (IsLink(item.path()) || !IsLegacyFolder(Utf8(item.path().filename()))) continue;
         std::error_code typeError;
         if (fs::is_directory(item.symlink_status(typeError))) CollectEmptyFolders(item.path(), &result);
     }
@@ -1375,12 +1374,12 @@ bool LegacyLayoutInUse(std::filesystem::path const& root)
     std::error_code ec;
     for (auto const& item : std::filesystem::directory_iterator(root, ec)) {
         if (ec) break;
-        if (PinOwner(item.path().filename().string(), nullptr) && PinIsLive(item.path())) return true;
+        if (PinOwner(Utf8(item.path().filename()), nullptr) && PinIsLive(item.path())) return true;
     }
     ec.clear();
     for (auto const& item : std::filesystem::directory_iterator(root / kSessionsFolder, ec)) {
         if (ec) break;
-        const std::string name = item.path().filename().string();
+        const std::string name = Utf8(item.path().filename());
         if (!IsDigits(name)) continue; // <pid>; <pid>.used goes with it
         std::error_code timeError;
         const auto time = item.last_write_time(timeError);

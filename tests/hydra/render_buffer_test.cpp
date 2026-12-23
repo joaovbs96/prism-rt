@@ -1,18 +1,266 @@
+#include "hydra/index_rprims.h"
 #include "hydra/render_buffer.h"
+#include "hydra/render_drive.h"
 #include "hydra/scene_bridge.h"
 
+#include <pxr/base/gf/half.h>
 #include <pxr/base/gf/vec3i.h>
 #include <pxr/base/gf/vec4f.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <chrono>
 #include <iostream>
 #include <limits>
+#include <memory>
+#include <random>
 #include <stdexcept>
+#include <string>
 
 PXR_NAMESPACE_USING_DIRECTIVE
+
+namespace {
+// The image revision (RenderDrive::ImageRevision) and the bytes a host maps,
+// read in the order a host reads them.
+struct Look {
+    uint64_t revision;
+    std::vector<uint8_t> bytes;
+};
+
+Look LookAt(prism::hydra::RenderDrive const &drive, PrismRenderBuffer &buffer)
+{
+    Look look{drive.ImageRevision(), {}};
+    if (const auto *data = static_cast<const uint8_t *>(buffer.Map()))
+        look.bytes.assign(data, data + size_t(buffer.GetWidth()) * buffer.GetHeight() *
+                                           HdDataSizeOfFormat(buffer.GetFormat()));
+    buffer.Unmap();
+    return look;
+}
+
+std::shared_ptr<prism::hydra::PublishedFrame> FrameOf(SdfPathVector primPaths = {})
+{
+    auto picking = std::make_shared<prism::hydra::PickingTable>();
+    picking->primPaths = std::move(primPaths);
+    auto frame = std::make_shared<prism::hydra::PublishedFrame>();
+    frame->picking = std::move(picking);
+    return frame;
+}
+
+// Every pixel (v, v, v, 1), as a pass writes them and in the buffer's encoding.
+void WritePass(PrismRenderBuffer &buffer, float v)
+{
+    const float rgba[4] = {v, v, v, 1};
+    for (unsigned y = 0; y < buffer.GetHeight(); ++y)
+        for (unsigned x = 0; x < buffer.GetWidth(); ++x) buffer.WriteFloat(x, y, rgba, 4, false);
+}
+std::shared_ptr<const std::vector<uint8_t>> Encoded(PrismRenderBuffer const &buffer, float v)
+{
+    std::vector<float> rgba(size_t(buffer.GetWidth()) * buffer.GetHeight() * 4, v);
+    return buffer.EncodeRgba(rgba.data(), rgba.size() / 4);
+}
+
+using Tiles = std::shared_ptr<PrismRenderBuffer::PresentationSnapshot>;
+// A 1x1 tile at (x, 0) over the current publication, added to `earlier` tiles
+// of the same pass if any.
+Tiles AddTile(PrismRenderBuffer const &buffer, float v, unsigned x, uint64_t pass, uint64_t revision,
+              Tiles const &earlier = {})
+{
+    auto tile = std::make_shared<PrismRenderBuffer::PresentationTile>();
+    tile->x = x; tile->width = tile->height = 1;
+    tile->rgba = {v, v, v, 1};
+    auto tiles = std::make_shared<PrismRenderBuffer::PresentationSnapshot>();
+    if (earlier) *tiles = *earlier;
+    else tiles->base = buffer.CapturePublished();
+    tiles->pass = pass; tiles->revision = revision;
+    tiles->tiles.resize(2);
+    tiles->tiles[x] = std::move(tile);
+    return tiles;
+}
+
+// One operation at a time: it changes the image and the revision, or neither.
+// Reading the image never changes the revision, or a host that reads it at
+// every change would never stop.
+void ImageRevisionPerOperation()
+{
+    auto drive = std::make_shared<prism::hydra::RenderDrive>();
+    auto check = [&](PrismRenderBuffer &buffer, bool changes, const char *what, std::function<void()> const &operation) {
+        const Look before = LookAt(*drive, buffer);
+        operation();
+        const Look after = LookAt(*drive, buffer);
+        if (drive->ImageRevision() != after.revision)
+            throw std::runtime_error(std::string("reading the image changed its revision after ") + what);
+        if ((after.bytes != before.bytes) != changes)
+            throw std::runtime_error(std::string(what) + (changes ? " left the image" : " changed the image"));
+        if ((after.revision != before.revision) != changes)
+            throw std::runtime_error(std::string(what) + (changes ? " kept the image revision"
+                                                                  : " changed the image revision"));
+    };
+    for (HdFormat format : {HdFormatFloat32Vec4, HdFormatFloat16Vec4}) {
+        // Only float colour shows the tiles of a pass.
+        const bool tiled = format == HdFormatFloat32Vec4;
+        PrismRenderBuffer color(SdfPath("/revisionColor"), nullptr, drive);
+        const auto first = FrameOf(), second = FrameOf();
+        auto preview = [&](float v, PrismRenderBuffer::Frame frame) {
+            color.PublishPreviewFloat(2, 1, {v, v, v, 1, v, v, v, 1}, 4, std::move(frame), true);
+        };
+        check(color, true, "an allocation", [&] { color.Allocate(GfVec3i(4, 4, 1), format, false); });
+        check(color, true, "the initial clear", [&] { color.ApplyInitialClear(VtValue(GfVec4f(.5f))); });
+        check(color, false, "a second initial clear", [&] { color.ApplyInitialClear(VtValue(GfVec4f(.25f))); });
+        check(color, true, "a first accumulation", [&] { color.BeginFrame(VtValue(GfVec4f(.25f)), false); });
+        check(color, true, "a preview", [&] { preview(1, first); });
+        check(color, false, "the same preview of another frame", [&] { preview(1, second); });
+        Tiles tiles;
+        check(color, tiled, "a tile", [&] { color.SetPresentationSnapshot(tiles = AddTile(color, 2, 0, 0, 1)); });
+        check(color, tiled, "a second tile", [&] {
+            color.SetPresentationSnapshot(tiles = AddTile(color, 2, 1, 0, 2, tiles)); });
+        check(color, false, "the same tiles again", [&] { color.SetPresentationSnapshot(tiles); });
+        check(color, tiled, "the same preview without its tiles", [&] { preview(1, first); });
+        check(color, tiled, "a tile of the next pass", [&] {
+            color.SetPresentationSnapshot(AddTile(color, 2, 0, 1, 3)); });
+        check(color, tiled, "a stopped pass", [&] { color.ClearPresentationPixels(); });
+        check(color, false, "a pass stopped before its first tile", [&] { color.ClearPresentationPixels(); });
+        check(color, false, "a new accumulation", [&] { color.BeginFrame(VtValue(), false); });
+        check(color, false, "a pass before its publication", [&] { WritePass(color, 3); });
+        check(color, true, "a pass", [&] { color.Publish(second); });
+        check(color, true, "a denoise", [&] { color.SetDenoisedPresentation(Encoded(color, 4), second); });
+        check(color, false, "a pass under the denoise", [&] { WritePass(color, 5); color.Publish(second); });
+        check(color, false, "a tile under the denoise", [&] {
+            color.SetPresentationSnapshot(AddTile(color, 6, 0, 2, 4)); });
+        check(color, false, "a pass stopped under the denoise", [&] { color.ClearPresentationPixels(); });
+        check(color, true, "a second denoise", [&] { color.SetDenoisedPresentation(Encoded(color, 7), second); });
+        check(color, true, "a new accumulation after a denoise", [&] { color.BeginFrame(VtValue(), false); });
+        check(color, true, "a preview", [&] { preview(8, first); });
+        check(color, true, "a denoise of the preview's frame", [&] {
+            color.SetDenoisedPresentation(Encoded(color, 9), first); });
+        check(color, true, "the same preview without its denoise", [&] { preview(8, second); });
+        check(color, true, "the same preview of the denoised frame", [&] { preview(8, first); });
+        check(color, false, "a display setting", [&] {
+            color.SetPresentationClearColor(VtValue(GfVec4f(1)));
+            color.SetOutputTransform({});
+            color.SetConverged(true);
+        });
+        check(color, true, "a failed render", [&] { color.PublishCleared(VtValue(GfVec4f(0))); });
+        check(color, true, "a clear", [&] { color.Clear(VtValue(GfVec4f(1))); });
+        check(color, true, "a reallocation", [&] { color.Allocate(GfVec3i(2, 4, 1), format, false); });
+        check(color, true, "the deallocation", [&] { color.Finalize(nullptr); });
+    }
+    // The primId AOV in the render index's numbering.
+    auto ids = std::make_shared<PrismRprimIds>(drive);
+    const SdfPath a("/A"), b("/B");
+    PrismIndexRprim rprimA(a, ids);
+    auto rprimB = std::make_unique<PrismIndexRprim>(b, ids);
+    rprimA.SetPrimId(10);
+    rprimB->SetPrimId(20);
+    PrismRenderBuffer prim(SdfPath("/revisionIds"), nullptr, drive);
+    const auto ab = FrameOf({a, b}), ba = FrameOf({b, a});
+    auto sameTable = std::make_shared<prism::hydra::PublishedFrame>(*ba);
+    check(prim, true, "an id allocation", [&] { prim.Allocate(GfVec3i(4, 4, 1), HdFormatInt32, false); });
+    check(prim, true, "an id preview", [&] { prim.PublishPreviewInt(2, 1, {0, 1}, 1, ab); });
+    check(prim, true, "the id translation", [&] { prim.SetPrimIdTranslation(ids); });
+    check(prim, false, "the same id translation", [&] { prim.SetPrimIdTranslation(ids); });
+    check(prim, true, "the same ids of another table", [&] { prim.PublishPreviewInt(2, 1, {0, 1}, 1, ba); });
+    check(prim, false, "the same ids of the same table", [&] { prim.PublishPreviewInt(2, 1, {0, 1}, 1, sameTable); });
+    check(prim, true, "a changed rprim id", [&] { rprimA.SetPrimId(11); ids->Invalidate(); });
+    check(prim, true, "a removed rprim", [&] { rprimB.reset(); });
+    check(prim, true, "an added rprim", [&] {
+        rprimB = std::make_unique<PrismIndexRprim>(b, ids);
+        rprimB->SetPrimId(21);
+    });
+    check(prim, true, "a deferred preview", [&] { prim.PublishPreviewInt(1, 2, {1, 0}, 1, ab, true); });
+}
+
+// Any order of operations, one to three of them between two looks: other
+// bytes always come with another revision.
+void ImageRevisionOfRandomOperations()
+{
+    auto drive = std::make_shared<prism::hydra::RenderDrive>();
+    std::mt19937 random(1);
+    auto pick = [&](unsigned count) { return unsigned(random() % count); };
+    for (HdFormat format : {HdFormatFloat32Vec4, HdFormatFloat16Vec4, HdFormatInt32}) {
+        const bool integer = format == HdFormatInt32;
+        auto ids = std::make_shared<PrismRprimIds>(drive);
+        std::vector<std::unique_ptr<PrismIndexRprim>> rprims(2);
+        const SdfPath paths[2] = {SdfPath("/A"), SdfPath("/B")};
+        // Few frames, values and sizes, so that images, previews and
+        // denoised frames repeat.
+        std::vector<std::shared_ptr<prism::hydra::PublishedFrame>> frames{
+            FrameOf({paths[0], paths[1]}), FrameOf({paths[1], paths[0]}), FrameOf(), nullptr};
+        PrismRenderBuffer buffer(SdfPath("/revisionRandom"), nullptr, drive);
+        Tiles tiles;
+        uint64_t pass = 0, revision = 0;
+        auto operate = [&] {
+            const auto frame = frames[pick(4)];
+            const float v = float(pick(3));
+            const unsigned which = pick(2);
+            const bool often = pick(2) == 0, seldom = pick(8) == 0;
+            const VtValue clear = integer ? VtValue(int(v) - 1) : VtValue(GfVec4f(v));
+            switch (pick(16)) {
+            case 0: case 1:
+                if (integer) buffer.PublishPreviewInt(2, 1, {int(v), int(which)}, 1, frame, often);
+                else buffer.PublishPreviewFloat(1, 1, {v, v, v, 1}, 4, frame, true, seldom);
+                break;
+            case 2: case 3:
+                WritePass(buffer, v);
+                buffer.Publish(frame);
+                break;
+            case 4: case 5: {
+                // The frame on show again: the next pass of its accumulation.
+                const auto shown = buffer.CapturePublished().frame;
+                WritePass(buffer, v);
+                buffer.Publish(shown);
+                break;
+            }
+            case 6:
+                buffer.SetPresentationSnapshot(tiles = AddTile(buffer, v, which, ++pass, ++revision));
+                break;
+            case 7:
+                // Another tile of the same pass, if the first is there.
+                if (tiles && tiles->tiles[0] && !tiles->tiles[1])
+                    buffer.SetPresentationSnapshot(tiles = AddTile(buffer, v, 1, pass, ++revision, tiles));
+                break;
+            case 8:
+                if (often) buffer.ClearPresentationPixels();
+                else buffer.SetPresentationPixels(Encoded(buffer, v), buffer.CapturePublished().frame);
+                break;
+            case 9: case 10:
+                if (!integer) buffer.SetDenoisedPresentation(Encoded(buffer, v), buffer.CapturePublished().frame);
+                break;
+            case 11: buffer.BeginFrame(which ? clear : VtValue(), often); break;
+            case 12: if (seldom) buffer.PublishCleared(clear); break;
+            case 13:
+                if (seldom) buffer.Allocate(GfVec3i(2, 1 + int(which), 1), format, false);
+                else buffer.ApplyInitialClear(clear);
+                break;
+            case 14: if (integer) buffer.SetPrimIdTranslation(often ? ids : nullptr); break;
+            default:
+                if (seldom) {
+                    rprims[which].reset();
+                    break;
+                }
+                if (!rprims[which]) rprims[which] = std::make_unique<PrismIndexRprim>(paths[which], ids);
+                rprims[which]->SetPrimId(int(v));
+                ids->Invalidate();
+            }
+        };
+        Look last = LookAt(*drive, buffer);
+        size_t changes = 0;
+        for (int step = 0; step < 4000; ++step) {
+            for (unsigned count = 1 + pick(3); count; --count) operate();
+            Look next = LookAt(*drive, buffer);
+            if (next.bytes != last.bytes) {
+                ++changes;
+                if (next.revision == last.revision)
+                    throw std::runtime_error("another image kept the image revision (format " +
+                                             std::to_string(int(format)) + ", step " + std::to_string(step) + ")");
+            }
+            last = std::move(next);
+        }
+        if (changes < 500) throw std::runtime_error("the random operations hardly changed the image");
+    }
+}
+} // namespace
 
 int main() {
     try {
@@ -28,7 +276,9 @@ int main() {
                 buffer.WriteFloat(x,y,&value,1,false);
             buffer.Publish(frame);
         });
-        if (publish.wait_for(std::chrono::seconds(2)) != std::future_status::ready) {
+        // A blocked publication never returns: the deadline only has to
+        // outlast a slow machine.
+        if (publish.wait_for(std::chrono::seconds(30)) != std::future_status::ready) {
             buffer.Unmap();
             throw std::runtime_error("publication blocked on a mapped image");
         }
@@ -371,8 +621,20 @@ int main() {
             tiled.SetPresentationSnapshot(malformed);
             if (tiled.CapturePresentationState().snapshot!=newer)
                 throw std::runtime_error("out-of-bounds tile packet was accepted");
+            // PrismRT's own tasks pin without the copy; a host's Map shows the
+            // tiles of the pass in flight, and Capture keeps the raw pixels.
+            const uint64_t beforePin=tiled.GetPresentationCopyBytes();
+            tiled.Pin();
+            if (tiled.GetPresentationCopyBytes()!=beforePin)
+                throw std::runtime_error("Pin built the mapped tile copy");
             auto const *mapped=static_cast<float const *>(tiled.Map());
-            if (mapped[0]!=0) throw std::runtime_error("tile presentation changed raw Map export");
+            if (mapped[0]!=1 || mapped[1]!=0 || mapped[3]!=1 ||
+                mapped[(size_t(32)*65+64)*4]!=tile->rgba[0])
+                throw std::runtime_error("Map does not show the tiles of the pass in flight");
+            if (reinterpret_cast<float const *>(tiled.Capture().pixels->data())[0]!=0)
+                throw std::runtime_error("tile presentation changed the raw pinned pixels");
+            if (tiled.Map()!=mapped) throw std::runtime_error("nested Map changed the tile view");
+            tiled.Unmap();
             tiled.WriteFloat(0,0,opaque,4,false);
             tiled.Publish(frame); // Same camera/frame, different sample publication.
             auto nextPacket=std::make_shared<PrismRenderBuffer::PresentationSnapshot>(*newer);
@@ -380,7 +642,8 @@ int main() {
             tiled.SetPresentationSnapshot(nextPacket);
             if (tiled.CapturePresentationState().snapshot || tiled.CapturePresentation().pixels!=base.pixels)
                 throw std::runtime_error("new-sample tiles were applied to a pinned older raw sample");
-            tiled.Unmap();
+            if (mapped[0]!=1) throw std::runtime_error("a later publication changed mapped pixels");
+            tiled.Unmap(); tiled.Unmap();
             if(tiled.CapturePresentationState().snapshot!=nextPacket)
                 throw std::runtime_error("latest tile packet missing after unmap");
             tiled.ClearPresentationPixels();
@@ -398,7 +661,8 @@ int main() {
         }
         {
             // The denoised display (prism:denoise:enabled): shown for its frame,
-            // over refinement tiles and later passes, never in Map/Capture.
+            // over refinement tiles and later passes, and mapped as the colour
+            // AOV; Capture keeps the raw accumulation.
             PrismRenderBuffer denoised(SdfPath("/denoised"), nullptr);
             denoised.Allocate(GfVec3i(2, 1, 1), HdFormatFloat32Vec4, false);
             auto first = std::make_shared<prism::hydra::PublishedFrame>();
@@ -420,7 +684,9 @@ int main() {
                 denoised.CapturePresentationState().snapshot)
                 throw std::runtime_error("denoised display not presented");
             const auto *mapped = static_cast<const float *>(denoised.Map());
-            if (mapped[0] != 1) throw std::runtime_error("denoised display changed the raw accumulation");
+            if (mapped[0] != .5f) throw std::runtime_error("Map did not return the denoised colour");
+            if (reinterpret_cast<const float *>(denoised.Capture().pixels->data())[0] != 1)
+                throw std::runtime_error("denoised display changed the raw accumulation");
             denoised.Unmap();
             // A later pass of the same accumulation keeps it.
             for (unsigned x = 0; x < 2; ++x) denoised.WriteFloat(x, 0, raw, 4, false);
@@ -433,6 +699,9 @@ int main() {
             denoised.Publish(second);
             if (denoised.HasDenoisedPresentation(second) || denoised.CapturePresentation().pixels == shown)
                 throw std::runtime_error("a new accumulation showed the previous denoised display");
+            if (static_cast<const float *>(denoised.Map())[0] != 1)
+                throw std::runtime_error("a new accumulation mapped the previous denoised colour");
+            denoised.Unmap();
             denoised.SetDenoisedPresentation(std::make_shared<std::vector<uint8_t>>(*shown), second);
             denoised.Allocate(GfVec3i(2, 1, 1), HdFormatFloat32Vec4, false);
             if (denoised.HasDenoisedPresentation(second))
@@ -445,6 +714,23 @@ int main() {
             denoised.BeginFrame(VtValue(GfVec4f(0)));
             if (denoised.HasDenoisedPresentation(second))
                 throw std::runtime_error("a restarted accumulation kept the denoised display");
+        }
+        {
+            // A half colour buffer maps the denoised colour in its own format.
+            PrismRenderBuffer half(SdfPath("/halfDenoised"), nullptr);
+            half.Allocate(GfVec3i(2, 1, 1), HdFormatFloat16Vec4, false);
+            auto frame = std::make_shared<prism::hydra::PublishedFrame>();
+            const float raw[4] = {1, 1, 1, 1};
+            for (unsigned x = 0; x < 2; ++x) half.WriteFloat(x, 0, raw, 4, false);
+            half.Publish(frame);
+            const float rgba[8] = {.25f, .5f, .75f, 1, .125f, 0, 2, .5f};
+            half.SetDenoisedPresentation(half.EncodeRgba(rgba, 2), frame);
+            if (!half.HasDenoisedPresentation(frame))
+                throw std::runtime_error("half denoised colour not accepted");
+            const auto *mapped = static_cast<const GfHalf *>(half.Map());
+            for (int i = 0; i < 8; ++i)
+                if (float(mapped[i]) != rgba[i]) throw std::runtime_error("half denoised colour mapped wrongly");
+            half.Unmap();
         }
         {
             // A render that made no image publishes the no-image value
@@ -538,7 +824,62 @@ int main() {
                 ids.Unmap();
                 if (!all) throw std::runtime_error("id preview incomplete");
             }
+            // A light AOV (float RGB) magnifies bilinearly to the values the
+            // colour AOV's RGB gets from the same preview.
+            {
+                PrismRenderBuffer rgb(SdfPath("/smoothRgb"), nullptr), rgba(SdfPath("/smoothRgba"), nullptr);
+                rgb.Allocate(GfVec3i(7, 5, 1), HdFormatFloat32Vec3, false);
+                rgba.Allocate(GfVec3i(7, 5, 1), HdFormatFloat32Vec4, false);
+                std::vector<float> three, four;
+                for (int p = 0; p < 6; ++p) {
+                    for (int c = 0; c < 3; ++c) {
+                        three.push_back(float(p * 3 + c) * 0.25f);
+                        four.push_back(float(p * 3 + c) * 0.25f);
+                    }
+                    four.push_back(1.0f);
+                }
+                rgb.PublishPreviewFloat(3, 2, three, 3, {}, true);
+                rgba.PublishPreviewFloat(3, 2, four, 4, {}, true);
+                const auto *a = static_cast<const float *>(rgb.Map());
+                const auto *b = static_cast<const float *>(rgba.Map());
+                bool same = a && b;
+                bool varies = false;
+                for (size_t p = 0; same && p < 35; ++p)
+                    for (size_t c = 0; c < 3; ++c) {
+                        same &= a[p * 3 + c] == b[p * 4 + c];
+                        varies |= a[p * 3 + c] != a[c];
+                    }
+                rgb.Unmap();
+                rgba.Unmap();
+                if (!same || !varies) throw std::runtime_error("an RGB preview magnified unlike the colour's RGB");
+            }
+            // Full-size previews are encoded in place, without expansion.
+            PrismRenderBuffer full(SdfPath("/fullPreview"), nullptr);
+            full.Allocate(GfVec3i(3, 2, 1), HdFormatFloat32Vec4, false);
+            std::vector<float> fullPixels(24);
+            for (size_t i = 0; i < fullPixels.size(); ++i) fullPixels[i] = float(i);
+            for (int round = 0; round < 3; ++round) {
+                full.PublishPreviewFloat(3, 2, fullPixels, 4, {}, true);
+                const auto *data = static_cast<const float *>(full.Map());
+                bool same = true;
+                for (size_t i = 0; i < fullPixels.size(); ++i) same &= data[i] == fullPixels[i];
+                full.Unmap();
+                if (!same) throw std::runtime_error("full-size preview differs from its source");
+                for (float &v : fullPixels) v += 100.0f;
+            }
+            PrismRenderBuffer fullIds(SdfPath("/fullIds"), nullptr);
+            fullIds.Allocate(GfVec3i(3, 2, 1), HdFormatInt32, false);
+            fullIds.PublishPreviewInt(3, 2, {0, 1, 2, 3, 4, 5}, 1);
+            {
+                const auto *data = static_cast<const int *>(fullIds.Map());
+                bool same = true;
+                for (int i = 0; i < 6; ++i) same &= data[i] == i;
+                fullIds.Unmap();
+                if (!same) throw std::runtime_error("full-size id preview differs from its source");
+            }
         }
+        ImageRevisionPerOperation();
+        ImageRevisionOfRandomOperations();
         std::cout << "Mapped storage survives publication, nested maps, and resize\n";
     } catch(const std::exception& e) { std::cerr << e.what() << '\n'; return 1; }
 }

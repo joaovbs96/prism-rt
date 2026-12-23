@@ -24,6 +24,8 @@ namespace prism { class MaterialOutputs; }
 
 namespace prism::materials {
 
+struct VolumeMaterial;
+
 // SharedMdlContext(), the process-lifetime MDL runtime, is the core's
 // (shared_mdl_context.h).
 
@@ -112,6 +114,13 @@ public:
         const pxr::HdContainerDataSourceHandle& materialPrimDataSource,
         const pxr::SdfPath& materialPath);
 
+    // The volume material of a material prim (volume_material.h), compiled
+    // once per document. Null when it has no volume output; one that cannot
+    // be used has a problem and no shader.
+    std::shared_ptr<const VolumeMaterial> ResolveVolume(
+        const pxr::HdContainerDataSourceHandle& materialPrimDataSource,
+        const pxr::SdfPath& materialPath);
+
     // Starts, on a std::async thread, the scene-independent initialization the
     // first material would otherwise pay: the MaterialX libraries of USD's
     // converter and of the generator, idle worker generators, MDL search
@@ -126,8 +135,15 @@ public:
     void WaitForPrewarm();
 
     // Whether a material prim can displace geometry: only a network with a
-    // connected displacement terminal can. Reads the network; compiles nothing.
+    // connected displacement terminal can, unless UsdPreviewSurface feeds it.
+    // Reads the network; compiles nothing.
     static bool MayDisplace(const pxr::HdContainerDataSourceHandle& materialPrimDataSource);
+
+    // A digest of what the material prim's displacement terminal reads (nodes, values and
+    // connections), 0 without one: edits of the surface alone leave it as it was. Reads the
+    // network only.
+    static size_t DisplacementDigest(const pxr::HdContainerDataSourceHandle& materialPrimDataSource,
+                                     const pxr::SdfPath& materialPath);
 
     // Whether the material prim's network is free of the tangent frame (what
     // Resolve records on the compiled material; src/material/materialx/tangent_frame.h).
@@ -135,6 +151,23 @@ public:
     // False for anything unknown.
     static bool TangentFrameFree(const pxr::HdContainerDataSourceHandle& materialPrimDataSource,
                                  const pxr::SdfPath& materialPath);
+
+    // Back faces of double-sided geometry (USD doubleSided) shade like their
+    // front faces, as a double-sided glTF material does. MDL emits from the
+    // front side of a closed surface only, so the back of a double-sided
+    // emitter would stay black: geometry with doubleSided bound to a material
+    // whose surface is an emissive gltf_pbr (emissive connected or not
+    // black) that is not a solid (thickness unconnected and 0) binds the
+    // material's back-surface variant instead, the same network converted
+    // with the surface also as its backsurfaceshader, which DocumentLoader
+    // makes thin-walled (gltf-pbr-thin-walled). The front ends request it
+    // through BackSurfaceVariant at BackSurfaceVariantPath (a property path of
+    // the material, so the material's dirty notices and subtree invalidations
+    // reach it). Null when the material needs no variant. Reads the network
+    // only; compiles nothing.
+    static pxr::HdContainerDataSourceHandle BackSurfaceVariant(
+        const pxr::HdContainerDataSourceHandle& materialPrimDataSource, const pxr::SdfPath& materialPath);
+    static pxr::SdfPath BackSurfaceVariantPath(const pxr::SdfPath& materialPath);
 
     // Captures a batch on the calling Hydra sync thread, then resolves it with
     // a bounded worker pool, converting on the workers. Do not call this from

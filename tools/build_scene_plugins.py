@@ -166,6 +166,42 @@ def header_notice(header: Path, first: str, last: str) -> str:
     return "\n".join(lines[start:end + 1]) + "\n"
 
 
+def dependency_folders(args) -> list[tuple[Path, str]]:
+    """The dependency prefixes, whose headers' file names reach the plugins through OpenUSD's
+    inline code, and the names that replace them in the binaries."""
+    folders = []
+    for root, name in ((args.usd_root, "openusd"), (args.opensubdiv_root, "opensubdiv"),
+                       (args.materialx_root, "materialx"), (args.tbb_root, "onetbb"),
+                       (args.image_root, "image-deps"), (python_root(args.python), "python")):
+        if root:
+            folders += [(Path(root), name), (Path(root).resolve(), name)]
+    return folders
+
+
+def mapped_environment(mapped: list[tuple[Path, str]], jobs: int) -> dict[str, str]:
+    """The environment of a build whose binaries do not name these folders of the build machine
+    (file names in assertions and debug info): (folder, the name that replaces it)."""
+    environment = dict(os.environ)
+    if sys.platform == "win32":
+        # /d1trimfile drops a folder from __FILE__ (cl.exe reads the options of CL before its
+        # command line); the linker names each PDB by file name only.
+        trims = []
+        for path, _ in mapped:
+            native = str(path).replace("/", "\\").rstrip("\\")
+            # Quoted for a folder with a space; the backslash before the quote is then doubled.
+            trims.append(f'"/d1trimfile:{native}\\\\"' if " " in native else f"/d1trimfile:{native}\\")
+        environment["CL"] = (" ".join(dict.fromkeys(trims)) + " " + environment.get("CL", "")).strip()
+        environment["LINK"] = ("/PDBALTPATH:%_PDB% " + environment.get("LINK", "")).strip()
+        # Files compile in parallel within each project; cl.exe appends _CL_ after the
+        # project's own options.
+        environment["_CL_"] = f"/MP{jobs}" if jobs > 0 else "/MP"
+    else:
+        maps = " ".join(dict.fromkeys(f"-ffile-prefix-map={path}={name}" for path, name in mapped))
+        for variable in ("CFLAGS", "CXXFLAGS"):
+            environment[variable] = (maps + " " + environment.get(variable, "")).strip()
+    return environment
+
+
 def build(key: str, directory: str, plugin: str, source: Path, args, pins: dict) -> Path:
     pin = pins[key]
     if not (source / "external/core/CMakeLists.txt").is_file():
@@ -175,32 +211,8 @@ def build(key: str, directory: str, plugin: str, source: Path, args, pins: dict)
         raise SystemExit(f"{source} is at {head}; tools/deps.json pins {key} at {pin['commit']}")
     prefix = args.root / prefix_name(directory, pin, head)
     tree = args.work_dir / "build" / directory
-    environment = dict(os.environ)
-    # No build machine paths in the binaries (file names in assertions and debug info):
-    # the source, the build tree and the dependency prefixes, whose headers' file
-    # names reach the plugins through OpenUSD's inline code.
-    mapped = [(source, f"src/{directory}"), (tree, f"build/{directory}")]
-    for root, name in ((args.usd_root, "openusd"), (args.opensubdiv_root, "opensubdiv"),
-                       (args.materialx_root, "materialx"), (args.tbb_root, "onetbb"),
-                       (args.image_root, "image-deps"), (python_root(args.python), "python")):
-        if root:
-            mapped += [(Path(root), name), (Path(root).resolve(), name)]
-    if sys.platform == "win32":
-        # /d1trimfile drops a folder from __FILE__ (cl.exe reads the options of CL before its
-        # command line); the linker names each PDB by file name only.
-        trims = []
-        for path, _ in mapped:
-            native = str(path).replace("/", "\\").rstrip("\\")
-            trims.append(f"/d1trimfile:{native}\\")
-        environment["CL"] = (" ".join(dict.fromkeys(trims)) + " " + environment.get("CL", "")).strip()
-        environment["LINK"] = ("/PDBALTPATH:%_PDB% " + environment.get("LINK", "")).strip()
-        # Files compile in parallel within each project (the plugins add no /MP);
-        # cl.exe appends _CL_ after the project's own options.
-        environment["_CL_"] = f"/MP{args.jobs}" if args.jobs > 0 else "/MP"
-    else:
-        maps = " ".join(dict.fromkeys(f"-ffile-prefix-map={path}={name}" for path, name in mapped))
-        for variable in ("CFLAGS", "CXXFLAGS"):
-            environment[variable] = (maps + " " + environment.get(variable, "")).strip()
+    environment = mapped_environment(
+        [(source, f"src/{directory}"), (tree, f"build/{directory}"), *dependency_folders(args)], args.jobs)
     run(["cmake", "-S", str(source), "-B", str(tree)] + cmake_arguments(args), env=environment)
     run(["cmake", "--build", str(tree), "--config", args.config, "--parallel", str(args.jobs)], env=environment)
     if prefix.exists():
@@ -224,14 +236,7 @@ def check_install(prefix: Path, plugin: str) -> None:
             raise SystemExit(f"{prefix}: missing {path.relative_to(prefix)}")
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--root", type=Path, required=True, help="where the versioned prefixes go")
-    parser.add_argument("--work-dir", type=Path, help="build trees and fetched sources (default <root>/build/scene-plugins)")
-    parser.add_argument("--pbrt-source", type=Path)
-    parser.add_argument("--mitsuba-source", type=Path)
-    parser.add_argument("--fetch", action="store_true", help="clone the plugins at their pinned commits")
-    parser.add_argument("--only", choices=[key for key, _, _ in PLUGINS], help="build one plugin")
+def add_build_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--usd-root", default=environment_root("PRISM_OPENUSD_ROOT", "PRISM_USD_ROOT"))
     parser.add_argument("--opensubdiv-root", default=environment_root("PRISM_OPENSUBDIV_ROOT"))
     parser.add_argument("--materialx-root", default=environment_root("PRISM_MATERIALX_ROOT"))
@@ -243,6 +248,17 @@ def main() -> int:
     parser.add_argument("--config", default="RelWithDebInfo")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
     parser.add_argument("--allow-other-commit", action="store_true", help="skip the pinned commit check")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", type=Path, required=True, help="where the versioned prefixes go")
+    parser.add_argument("--work-dir", type=Path, help="build trees and fetched sources (default <root>/build/scene-plugins)")
+    parser.add_argument("--pbrt-source", type=Path)
+    parser.add_argument("--mitsuba-source", type=Path)
+    parser.add_argument("--fetch", action="store_true", help="clone the plugins at their pinned commits")
+    parser.add_argument("--only", choices=[key for key, _, _ in PLUGINS], help="build one plugin")
+    add_build_options(parser)
     parser.add_argument("--exported", action="store_true",
                         help="the sources are exports of the pinned commits without git metadata")
     args = parser.parse_args()

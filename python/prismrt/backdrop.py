@@ -16,7 +16,7 @@ _OBJ = (".obj",)
 
 
 def scene_bounds(scene):
-    """The world bounds of the scene's visible geometry as
+    """The world bounds of the scene's visible geometry, volumes left out, as
     ``((x0, y0, z0), (x1, y1, z1))``, or None for a scene without any."""
     return _prism.scene_bounds(scene._native)
 
@@ -85,14 +85,16 @@ def render_backdrop(path, style: str = "light", *, width: int = 768, height: int
     (``seed=1, adaptive_threshold=0``, ...)."""
     from ._api import Renderer
     renderer = renderer if renderer is not None else Renderer()
+    renderer.prepare_device(device)
     scene = renderer.create_scene()
     path = os.fspath(path)
     extension = os.path.splitext(path)[1].lower()
     axis = "y"
+    # Unmerged, so that the scene's bounds are the command line's to the bit.
     if extension in _GLTF:
-        importlib.import_module(".gltf", __package__).load(scene, path)
+        importlib.import_module(".gltf", __package__)._load(scene, path, merge=False)
     elif extension in _OBJ:
-        importlib.import_module(".obj", __package__).load(scene, path)
+        importlib.import_module(".obj", __package__)._load(scene, path, merge=False)
     else:
         usd = importlib.import_module(".usd", __package__)
         usd.load(scene, path, domes=False, cameras=False)

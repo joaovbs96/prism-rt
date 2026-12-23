@@ -14,6 +14,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 #include <MaterialXCore/Document.h>
 #include <MaterialXCore/Node.h>
@@ -36,7 +37,16 @@ inline PXR_NS::TfToken SurfaceTerminalName(PXR_NS::HdMaterialNetworkInterface& n
     return {};
 }
 
-// The node a connected displacement terminal reads, or an empty token.
+// Whether a node type is UsdPreviewSurface, under its USD or its MaterialX name.
+inline bool IsPreviewSurfaceType(const PXR_NS::TfToken& type)
+{
+    return type == PXR_NS::TfToken("UsdPreviewSurface") ||
+        type == PXR_NS::TfToken("ND_UsdPreviewSurface_surfaceshader");
+}
+
+// The node a connected displacement terminal reads, or an empty token. A
+// UsdPreviewSurface node has no MaterialX displacement output: UsdShade gives
+// the universal context's displacement to a MaterialX material without its own.
 inline PXR_NS::TfToken DisplacementTerminalNode(PXR_NS::HdMaterialNetworkInterface& net)
 {
     PXR_NS::TfToken terminal;
@@ -44,7 +54,8 @@ inline PXR_NS::TfToken DisplacementTerminalNode(PXR_NS::HdMaterialNetworkInterfa
         if (name == PXR_NS::TfToken("displacement")) terminal = name;
     if (terminal.IsEmpty()) return {};
     const auto connection = net.GetTerminalConnection(terminal);
-    return connection.first ? connection.second.upstreamNodeName : PXR_NS::TfToken();
+    if (!connection.first || IsPreviewSurfaceType(net.GetNodeType(connection.second.upstreamNodeName))) return {};
+    return connection.second.upstreamNodeName;
 }
 
 // Merges a displacement terminal's document into the surface document and
@@ -94,14 +105,35 @@ inline bool IsPreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net)
     if (terminalName.IsEmpty()) return false;
     const auto terminal = net.GetTerminalConnection(terminalName);
     if (!terminal.first) return false;
-    const PXR_NS::TfToken surfaceType = net.GetNodeType(terminal.second.upstreamNodeName);
     // The universal USD context is supported when it is a Preview Surface
     // graph. hdMtlx supplies the installed UsdPreviewSurface/UsdUVTexture
     // definitions and performs graph conversion, including texture outputs.
-    if (surfaceType == PXR_NS::TfToken("UsdPreviewSurface") ||
-        surfaceType == PXR_NS::TfToken("ND_UsdPreviewSurface_surfaceshader"))
-        return true;
-    return false;
+    return IsPreviewSurfaceType(net.GetNodeType(terminal.second.upstreamNodeName));
+}
+
+// Drops a displacement terminal that reads a UsdPreviewSurface beside another surface, with the
+// nodes that only it reaches. A material without a displacement output of its context falls back to
+// it; the conversion takes nothing from it, and its values kept equal materials apart.
+inline void DropPreviewDisplacement(PXR_NS::HdMaterialNetworkInterface& net)
+{
+    const PXR_NS::TfToken displacement("displacement");
+    const auto source = net.GetTerminalConnection(displacement);
+    if (!source.first || net.GetNodeType(source.second.upstreamNodeName) != PXR_NS::TfToken("UsdPreviewSurface") ||
+        SurfaceTerminalName(net).IsEmpty() || IsPreviewSurfaceNetwork(net))
+        return;
+    net.DeleteTerminal(displacement);
+    std::unordered_set<PXR_NS::TfToken, PXR_NS::TfToken::HashFunctor> reached;
+    std::function<void(const PXR_NS::TfToken&)> visit = [&](const PXR_NS::TfToken& node) {
+        if (!reached.insert(node).second) return;
+        for (const PXR_NS::TfToken& input : net.GetNodeInputConnectionNames(node))
+            for (const auto& connection : net.GetNodeInputConnection(node, input)) visit(connection.upstreamNodeName);
+    };
+    for (const PXR_NS::TfToken& terminal : net.GetTerminalNames()) {
+        const auto connection = net.GetTerminalConnection(terminal);
+        if (connection.first) visit(connection.second.upstreamNodeName);
+    }
+    for (const PXR_NS::TfToken& node : net.GetNodeNames())
+        if (!reached.contains(node)) net.DeleteNode(node);
 }
 
 inline bool RewritePreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net)

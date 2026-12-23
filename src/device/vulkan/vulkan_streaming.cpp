@@ -147,9 +147,9 @@ bool VulkanDevice::Impl::createStreamedImages(std::vector<StreamJob> const& jobs
             VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
             allocation.allocationSize = requirements.size;
             allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            if (allocation.memoryTypeIndex == ~0u ||
-                vkAllocateMemory(device, &allocation, nullptr, &image.memory) != VK_SUCCESS) {
-                errors.push_back("out of memory for streamed images");
+            if (allocation.memoryTypeIndex == ~0u || allocateMemory(allocation, &image.memory) != VK_SUCCESS) {
+                errors.push_back(allocations.takeRefused() ? allocations.limitError()
+                                                           : std::string("cannot allocate a streamed image"));
                 ok = false;
                 break;
             }
@@ -191,8 +191,8 @@ bool VulkanDevice::Impl::createStreamedImages(std::vector<StreamJob> const& jobs
             }
         }
         vkEndCommandBuffer(commands);
-        if (ok && hung.load()) {
-            errors.push_back(vulkan::FenceTimeoutError());
+        if (std::string unavailable; ok && unusable(&unavailable)) {
+            errors.push_back(unavailable);
             ok = false;
         }
         VkResult result = VK_SUCCESS;
@@ -203,7 +203,7 @@ bool VulkanDevice::Impl::createStreamedImages(std::vector<StreamJob> const& jobs
             vkResetFences(device, 1, &fence);
             {
                 std::lock_guard lock(queueMutex);
-                result = vkQueueSubmit(queue, 1, &submitInfo, fence);
+                result = noteResult(vkQueueSubmit(queue, 1, &submitInfo, fence));
             }
             if (result == VK_SUCCESS) result = waitFence(fence);
             if (result != VK_SUCCESS) {
@@ -392,7 +392,7 @@ void VulkanDevice::Impl::applyStreaming(bool newAccumulation)
         VkWriteDescriptorSet& write = writes[r];
         write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         write.dstSet = descriptorSet;
-        write.dstBinding = kSlotImageBase;
+        write.dstBinding = kImageBinding;
         write.dstArrayElement = uint32_t(source.image);
         write.descriptorCount = 1;
         write.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
@@ -457,6 +457,11 @@ void VulkanDevice::Impl::beginWork(uint32_t mode, int sample)
 {
     Streaming& s = streaming;
     if (!s.active) return;
+    {
+        // Left by work that a stop or an error ended between its parts.
+        std::lock_guard lock(s.mutex);
+        s.keepFeedback = s.continues = false;
+    }
     const bool preview = mode == kModePreview;
     const bool passes = mode == kModePass || mode == kModeImage;
     bool begins = preview || (passes && sample == 0);

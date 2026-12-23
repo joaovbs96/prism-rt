@@ -36,6 +36,10 @@ struct Options {
     std::string renderSettings, outputDirectory;
     // --device, prism:device:type (default PRISM_DEVICE).
     prism::device::DevicePreference device = prism::defaults::FromEnvironment().device;
+    // --cpu-worker-priority, prism:device:cpuWorkerPriority (default PRISM_CPU_WORKER_PRIORITY).
+    prism::CpuWorkerPriority cpuWorkerPriority = prism::defaults::FromEnvironment().cpuWorkerPriority;
+    // --cpu-reserved-threads, prism:device:cpuReservedThreads (default PRISM_CPU_RESERVED_THREADS).
+    int cpuReservedThreads = prism::defaults::FromEnvironment().cpuReservedThreads;
     std::optional<Float3> cameraPosition, cameraTarget;
     // --gltf-light-scale: multiplies the intensity of glTF punctual lights (docs/gltf.md).
     float gltfLightScale = 1.0f;
@@ -63,7 +67,7 @@ struct Options {
     bool defaultDome = prism::defaults::kDefaultDome; // light scenes without lights like usdview's default dome
     int width = int(prism::defaults::kWidth), height = int(prism::defaults::kHeight);
     int samples = prism::defaults::kSamplesPerPixel, depth = prism::defaults::kMaxDepth,
-        roulette = prism::defaults::kRouletteDepth;
+        roulette = prism::defaults::kRouletteDepth, volumeDepth = prism::defaults::kMaxVolumeDepth;
     unsigned seed = prism::defaults::kSeed;
     // Render exposure in stops (--exposure, prism:color:exposure); `exposure`
     // is the environment's (--env-exposure).
@@ -109,6 +113,9 @@ struct Options {
     int subdivisionBudgetFaces = prism::defaults::FromEnvironment().subdivisionBudgetFaces;
     int displacementLevel = prism::defaults::FromEnvironment().displacementLevel;
     int displacementMaxFaces = prism::defaults::FromEnvironment().displacementMaxFaces;
+    // The diameter of curves without widths (--default-curve-width,
+    // prism:geometry:defaultCurveWidth, PRISM_DEFAULT_CURVE_WIDTH).
+    double defaultCurveWidth = prism::defaults::FromEnvironment().defaultCurveWidth;
     // The USD time code scenes load at (--time; default: the default time).
     std::optional<double> time;
     // Motion blur (docs/motion_blur.md): --shutter OPEN,CLOSE overrides the

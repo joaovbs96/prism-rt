@@ -91,10 +91,19 @@ public:
         if(w<=0 || h<=0) return;
         const GfMatrix4d projection=frame->camera.projection;
         const GfMatrix4d view=frame->camera.worldToView;
-        const GfMatrix4d toWorld=(view*projection).GetInverse();
+        const GfMatrix4d toClip=view*projection;
+        const GfMatrix4d toWorld=toClip.GetInverse();
         const GfMatrix4d toPick=pick.viewMatrix*pick.projectionMatrix;
+        // The sides of the pick frustum give way by the rounding of the
+        // published camera's float lens: a click on a pixel's edge puts pixel
+        // centres exactly on them.
+        const auto side=[&](int axis) {
+            return 1+8*std::numeric_limits<float>::epsilon()*
+                std::abs(pick.projectionMatrix[axis][axis]/projection[axis][axis]);
+        };
+        const double sideX=side(0),sideY=side(1);
         const auto bounds=rayScene
-            ? prism::hydra::GetPickRasterBounds(view*projection,toPick.GetInverse(),w,h)
+            ? prism::hydra::GetPickRasterBounds(toClip,toPick.GetInverse(),w,h)
             : prism::hydra::PickRasterBounds{0,w,0,h};
         std::set<std::tuple<int,int,int>> seen;
         double best=std::numeric_limits<double>::infinity();
@@ -106,10 +115,13 @@ public:
             const int primId=rayScene?rayHit.primId:ids[i];
             const float hitDepth=rayScene?rayHit.normalizedDepth:depths[i];
             if(primId<0 || !std::isfinite(hitDepth) || hitDepth<0 || hitDepth>=1) continue;
-            const GfVec3d world=rayScene?rayHit.worldPoint:
-                toWorld.Transform(GfVec3d(2*(x+.5)/w-1,2*(y+.5)/h-1,2*hitDepth-1));
-            const GfVec3d ndc=toPick.Transform(world);
-            if(std::abs(ndc[0])>1 || std::abs(ndc[1])>1 || std::abs(ndc[2])>1) continue;
+            // The point on the pixel's centre line: a ray's float hit point
+            // strays from it.
+            const GfVec3d center=toWorld.Transform(GfVec3d(2*(x+.5)/w-1,2*(y+.5)/h-1,
+                rayScene?toClip.Transform(rayHit.worldPoint)[2]:2*hitDepth-1));
+            const GfVec3d world=rayScene?rayHit.worldPoint:center;
+            const GfVec3d ndc=toPick.Transform(center);
+            if(std::abs(ndc[0])>sideX || std::abs(ndc[1])>sideY || std::abs(ndc[2])>1) continue;
             HdxPickHit hit{};
             if(size_t(primId)>=frame->picking->primPaths.size()) continue;
             hit.objectId=frame->picking->primPaths[primId];

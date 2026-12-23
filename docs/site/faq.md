@@ -6,7 +6,7 @@ PrismRT compiles the materials and shaders and prepares the textures. The result
 
 ## Why is a material magenta?
 
-The material did not load or compile. The log names it and gives the reason. `PRISM_MDL_VERBOSE=1` prints all MaterialX and MDL messages, in a source build or in your own Python (the package launchers clear it). `--strict` stops with an error instead.
+The material did not load or compile. The log names it and gives the reason. `PRISM_MDL_VERBOSE=1` prints all MaterialX and MDL messages. `--strict` stops with an error instead.
 
 <figure markdown="span">
   ![A magenta shaderball](../images/guides/preview_error.jpg){ loading=lazy width="240" }
@@ -67,11 +67,11 @@ EXR files hold linear colour. PNG and JPEG files go through a display and view: 
 
 ## Can usdview open glTF and OBJ files?
 
-Not the usdview in the PrismRT packages: they include no OpenUSD file format plugin for glTF or OBJ. An OpenUSD build with a glTF or OBJ file format plugin opens them, and PrismRT's Hydra delegate (hdPrism) renders them. Otherwise use the command line, C++ or Python for [glTF](../gltf.md) and [OBJ](../obj.md).
+The usdview in PrismRT's packages can: they include OpenUSD file format plugins for glTF and OBJ. Any other OpenUSD build with such plugins opens the files, and PrismRT's Hydra delegate (hdPrism) renders them. Otherwise use the command line, C++ or Python for [glTF](../gltf.md) and [OBJ](../obj.md).
 
 ## Why does usdview look wrong with an ACES 2.0 view?
 
-OpenUSD 26.08 cannot display OpenColorIO views that use lookup textures: the viewport is black on Windows and Linux, and darker on macOS. This affects every renderer in usdview and usdrecord. The images that PrismRT writes are correct.
+OpenUSD 26.08 and 26.11.1 cannot display OpenColorIO views that use lookup textures: the viewport is black on Windows and Linux, and darker on macOS. This affects every renderer in usdview and usdrecord. The images that PrismRT writes are correct.
 
 - Use the `Un-tone-mapped` view, the default of the launchers and of PrismRT's written images.
 - Or use the `sRGB` colour correction mode.

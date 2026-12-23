@@ -1,17 +1,24 @@
 name: Linux
 
-# Builds the manylinux_2_28 wheels, the command-line package and the package
-# with usdview in the manylinux image (tools/ci/manylinux/Containerfile,
-# driven by tools/build_wheels_manylinux.sh with podman), and runs the CPU
-# tests in the usdview build. Hosted runners have no GPU: the GPU tests run on
+# Builds the manylinux_2_28 wheels and the package with usdview in the
+# manylinux image (tools/ci/manylinux/Containerfile, driven by
+# tools/build_wheels_manylinux.sh with podman), and runs the CPU tests in the
+# usdview build. Hosted runners have no GPU: the GPU tests run on
 # machines with one.
+#
+# The dependencies are the prebuilt bundles of prism-rt-deps
+# (docs/dependency_bundle.md), which the image build fetches. nanobind and the
+# USD plugins are fetched or built in the image. With the input bundle false,
+# the jobs before wheels and package-usdview build the dependencies here
+# instead, as before the bundles.
 #
 # The Containerfile's stages form one chain whose image layers are the
 # dependency cache. They are kept in a registry repository (the layer cache of
 # podman build, --cache-from/--cache-to), not in the Actions cache: the
 # dependency jobs below build the chain in parts that each fit in a job, and
 # every later job starts from their layers. Runs on pull requests only read
-# the cache.
+# the cache. A dependency job that fails builds its stages once more, from the
+# finished layers.
 #
 # The package and the wheels are uploaded as artifacts and their build
 # provenance is attested (actions/attest-build-provenance); the artifacts of a
@@ -31,6 +38,25 @@ on:
         description: Run the full test suite (the release checks only the wheels and packages it ships)
         type: boolean
         default: true
+      bundle:
+        description: Take the dependencies from the bundles of prism-rt-deps instead of building them here
+        type: boolean
+        default: true
+      deps-run:
+        description: A CI run of prism-rt-deps to take the bundles from instead of its release
+        type: string
+        default: ""
+    # PrismRT Viewer's sources are not public: the names of the two repositories
+    # and their read-only deploy keys. Without them the package has no viewer.
+    secrets:
+      VIEWER_REPOSITORY:
+        required: false
+      VIEWER_HOST_REPOSITORY:
+        required: false
+      VIEWER_KEY:
+        required: false
+      VIEWER_HOST_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       test-jobs:
@@ -41,6 +67,14 @@ on:
         description: Run the full test suite (the release checks only the wheels and packages it ships)
         type: boolean
         default: true
+      bundle:
+        description: Take the dependencies from the bundles of prism-rt-deps instead of building them here
+        type: boolean
+        default: true
+      deps-run:
+        description: A CI run of prism-rt-deps to take the bundles from instead of its release
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -55,6 +89,7 @@ jobs:
   # The image libraries, oneTBB, Embree, OIDN, OpenSubdiv, MaterialX and OpenUSD.
   deps-usd:
     name: Dependencies to OpenUSD
+    if: ${{ !inputs.bundle }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     steps:
@@ -65,6 +100,7 @@ jobs:
       - uses: ./.github/actions/manylinux
         with:
           args: --until usd
+          retry-once: true
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
@@ -80,6 +116,7 @@ jobs:
   # The MDL SDK (with LLVM's clang 12 for its bitcode).
   deps-mdl:
     name: Dependencies to the MDL SDK
+    if: ${{ !inputs.bundle }}
     needs: [deps-usd]
     runs-on: ubuntu-24.04
     timeout-minutes: 340
@@ -91,6 +128,7 @@ jobs:
       - uses: ./.github/actions/manylinux
         with:
           args: --until mdl
+          retry-once: true
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
@@ -103,10 +141,11 @@ jobs:
           path: ${{ env.OUT }}/logs
           retention-days: 7
 
-  # DXC (built from source: the SDK's binaries need a newer glibc), nanobind
-  # and the scene plugins.
+  # DXC (built from source: the SDK's binaries need a newer glibc), nanobind,
+  # OpenVDB and the scene, glTF and OBJ plugins.
   deps-plugins:
     name: Dependencies to the scene plugins
+    if: ${{ !inputs.bundle }}
     needs: [deps-mdl]
     runs-on: ubuntu-24.04
     timeout-minutes: 340
@@ -117,7 +156,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/manylinux
         with:
-          args: --until plugins
+          args: --until file-formats
+          retry-once: true
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
@@ -131,9 +171,10 @@ jobs:
           retention-days: 7
 
   # The usdview package's own dependencies: CPython, OpenSubdiv, MaterialX
-  # and OpenUSD with GL and usdview, and the scene plugins against them.
+  # and OpenUSD with GL and usdview, and the plugins against them.
   deps-usdview:
     name: Dependencies of the usdview package
+    if: ${{ !inputs.bundle }}
     needs: [deps-plugins]
     runs-on: ubuntu-24.04
     timeout-minutes: 340
@@ -144,7 +185,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/manylinux
         with:
-          args: --package --usdview --until plugins-gl
+          args: --package --until file-formats-gl
+          retry-once: true
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
@@ -162,6 +204,8 @@ jobs:
   wheels:
     name: Wheels
     needs: [deps-plugins]
+    # Also when the dependency jobs are skipped (bundle).
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     permissions:
@@ -176,6 +220,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/manylinux
         with:
+          bundle: ${{ inputs.bundle }}
+          deps-run: ${{ inputs.deps-run }}
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
@@ -201,59 +247,14 @@ jobs:
           path: ${{ env.OUT }}/logs
           retention-days: 7
 
-  # The portable command-line package (no usdview), checked by its script's
-  # own renders, then without a GPU in the clean manylinux image and by the
-  # driver's scan for build-machine paths.
-  package-cli:
-    name: Command-line package
-    needs: [deps-plugins]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 340
-    permissions:
-      contents: read
-      packages: write # the layer cache in the registry
-      id-token: write # the build provenance of the packages and wheels
-      attestations: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: recursive
-          persist-credentials: false
-      # Through the package-test stage: the archive in the manylinux image
-      # without OpenGL, X11 or a Vulkan loader (tools/ci/package_no_gpu_test.sh),
-      # then the archive written and scanned for build-machine paths.
-      - uses: ./.github/actions/manylinux
-        with:
-          args: --package --ref ${{ github.ref }}
-          out: ${{ env.OUT }}
-          cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
-          push-cache: ${{ env.PUSH_CACHE }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: package-linux-cli
-          path: ${{ env.OUT }}/package/prismrt-*-linux-x86_64-cli.tar.gz
-          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 14 }}
-          compression-level: 0
-          if-no-files-found: error
-      - name: Attest the provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: ${{ env.OUT }}/package/prismrt-*-linux-x86_64-cli.tar.gz
-      - name: Logs
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: logs-linux-package-cli
-          path: ${{ env.OUT }}/logs
-          retention-days: 7
-
   # The package with usdview and the Hydra delegate, its command line tested
   # without a GPU, then the CPU tests in the build tree it came from (the full
   # build, with the delegate).
   package-usdview:
     name: Package with usdview and CPU tests
     needs: [deps-usdview]
+    # Also when the dependency jobs are skipped (bundle).
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
@@ -261,17 +262,37 @@ jobs:
       packages: write # the layer cache in the registry
       id-token: write # the build provenance of the packages and wheels
       attestations: write
+    env:
+      WITH_VIEWER: ${{ secrets.VIEWER_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           persist-credentials: false
-      # Through the package-usdview-test stage: the package's command line
-      # without OpenGL, X11 or a Vulkan loader, then the archive written and
+      - name: Get PrismRT Viewer's sources
+        if: env.WITH_VIEWER == 'true'
+        env:
+          VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
+          VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+          VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
+        run: >-
+          python3 -I tools/ci/retry.py --summary "fetch of the viewer" --
+          python3 -I tools/ci/fetch_viewer.py viewer-src
+      - name: Say that the package has no viewer
+        if: env.WITH_VIEWER != 'true'
+        run: echo "::warning::This run cannot read PrismRT Viewer's sources, so the package has no viewer"
+      # Through the package-usdview-test stage: the package's command line and
+      # a program built against its libprism, without OpenGL, X11 or a Vulkan
+      # loader (tools/ci/package_no_gpu_test.sh), then the archive written and
       # scanned for build-machine paths.
       - uses: ./.github/actions/manylinux
         with:
-          args: --package --usdview --ref ${{ github.ref }}
+          args: >-
+            --package --ref ${{ github.ref }}
+            ${{ env.WITH_VIEWER == 'true' && '--viewer-source viewer-src/viewer --viewer-host-source viewer-src/host' || '' }}
+          bundle: ${{ inputs.bundle }}
+          deps-run: ${{ inputs.deps-run }}
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
@@ -290,17 +311,30 @@ jobs:
       # The build tree of the prism-usdview stage, in its image
       # (tools/ci/manylinux/test_build.sh): CTest as an unprivileged user and
       # no Vulkan driver reachable, so the CPU tests run as on a user's machine
-      # without a GPU.
+      # without a GPU. A test that passes only on the retry is flaky: a
+      # warning and a line in the job summary, not a failure.
       - name: Test (CPU only)
+        id: tests
         if: inputs.full-tests
         env:
           TEST_JOBS: ${{ inputs.test-jobs }}
         run: |
           mkdir -p "$OUT/test-logs"
+          status=0
           podman run --rm -v "$OUT/test-logs:/test-logs" prismrt-manylinux:prism-usdview \
-            sh /src/prismrt/tools/ci/manylinux/test_build.sh /test-logs "$TEST_JOBS"
+            sh /src/prismrt/tools/ci/manylinux/test_build.sh /test-logs "$TEST_JOBS" || status=$?
+          if [ -s "$OUT/test-logs/flaky.txt" ]; then
+            echo "flaky=true" >> "$GITHUB_OUTPUT"
+            printf '### Flaky tests\n\nThese tests failed and then passed on the retry:\n\n' >> "$GITHUB_STEP_SUMMARY"
+            while read -r name; do
+              echo "::warning title=Flaky test::$name failed and then passed on the retry"
+              echo "- \`$name\`" >> "$GITHUB_STEP_SUMMARY"
+            done < "$OUT/test-logs/flaky.txt"
+          fi
+          exit "$status"
+      # Only the logs have the output of a flaky test's failure.
       - name: Logs
-        if: failure()
+        if: failure() || steps.tests.outputs.flaky == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: logs-linux-package-usdview

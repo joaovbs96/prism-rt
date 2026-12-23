@@ -4,11 +4,14 @@
 #include "mesh/mesh_conversion.h"
 #include "motion/motion.h"
 #include "motion/motion_layer.h"
+#include "motion/motion_render.h"
 #include "usd/gf_convert.h"
+#include "usd/usd_volume.h"
 
 #include "pxr/base/gf/quatd.h"
 #include "pxr/base/gf/quatf.h"
 #include "pxr/base/gf/quath.h"
+#include "pxr/base/tf/stringUtils.h"
 #include "pxr/imaging/hd/instancedBySchema.h"
 #include "pxr/imaging/hd/instancerTopologySchema.h"
 #include "pxr/imaging/hd/primvarSchema.h"
@@ -28,6 +31,16 @@ bool _ArrayValue(VtValue const &value, int index, T *result)
     if (static_cast<size_t>(index) >= a.size()) return false;
     *result = a[index];
     return true;
+}
+
+// The transform of a prototype, a prim or a nested instancer, up to its root's parent. UsdImaging gives a
+// native instancer no xform: its instance transforms already include the enclosing prototype root's.
+GfMatrix4d _PrototypeTransform(HdSceneIndexBaseRefPtr const &scene, SdfPath const &prototype,
+    HdContainerDataSourceHandle const &source, SdfPath const &root, float time = 0.0f)
+{
+    HdInstancerTopologySchema const topology = HdInstancerTopologySchema::GetFromParent(source);
+    if (topology && topology.GetInstanceLocations()) return GfMatrix4d(1.0);
+    return _RelativeTransform(scene, prototype, root.GetParentPath(), time);
 }
 
 std::vector<InstancePlacement> _InstancePlacements(
@@ -58,8 +71,8 @@ std::vector<InstancePlacement> _InstancePlacements(
         // Keep prototype hierarchy transforms local to this instancing level.
         // The current instancer's world placement is supplied below, either
         // directly or by its recursively computed parent placement.
-        GfMatrix4d const prototypeToRoot = _RelativeTransform(
-            scene, prototypePath, topologyPrototype.GetParentPath());
+        GfMatrix4d const prototypeToRoot = _PrototypeTransform(
+            scene, prototypePath, prototypeDataSource, topologyPrototype);
         HdPrimvarsSchema primvars =
             HdPrimvarsSchema::GetFromParent(instancerPrim.dataSource);
         const VtValue translations = _Primvar(
@@ -346,7 +359,8 @@ bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
     *result = GfMatrix4d(1.0);
     if (chain.empty()) { *result = _WorldTransform(index, prototype, time); return true; }
     for (auto level = chain.rbegin(); level != chain.rend(); ++level) {
-        auto by = HdInstancedBySchema::GetFromParent(index->GetPrim(prototype).dataSource);
+        auto const source = index->GetPrim(prototype).dataSource;
+        auto by = HdInstancedBySchema::GetFromParent(source);
         if (!by || !by.GetPaths()) return false;
         auto const paths = by.GetPaths()->GetTypedValue(0.0f);
         auto const roots = by.GetPrototypeRoots() ? by.GetPrototypeRoots()->GetTypedValue(0.0f) : VtArray<SdfPath>();
@@ -354,7 +368,7 @@ bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
         if (found == paths.end()) return false;
         size_t const slot = static_cast<size_t>(found - paths.begin());
         SdfPath const root = slot < roots.size() && !roots[slot].IsEmpty() ? roots[slot] : prototype;
-        *result *= _RelativeTransform(index, prototype, root.GetParentPath(), time) *
+        *result *= _PrototypeTransform(index, prototype, source, root, time) *
             _InstanceSourceTransform(index->GetPrim(level->instancerPath).dataSource, level->sourceIndex, time);
         prototype = level->instancerPath;
     }
@@ -362,12 +376,64 @@ bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
     return true;
 }
 
+std::vector<SdfPathVector> _InstancePaths(HdSceneIndexBaseRefPtr const &index, SdfPath path,
+                                          std::vector<InstanceLevel> const &chain, bool *perInstance)
+{
+    std::vector<SdfPathVector> scopes;
+    SdfPathVector paths{path};
+    auto addScope = [&] {
+        std::transform(paths.begin(), paths.end(), std::back_inserter(scopes.emplace_back()), _PrototypePrimPath);
+    };
+    for (auto level = chain.rbegin(); level != chain.rend(); path = level->instancerPath, ++level) {
+        auto const locations = HdInstancerTopologySchema::GetFromParent(
+            index->GetPrim(level->instancerPath).dataSource).GetInstanceLocations();
+        if (!locations) {  // a PointInstancer
+            if (!paths.back().HasPrefix(level->instancerPath)) paths.push_back(level->instancerPath);
+            continue;
+        }
+        if (perInstance) *perInstance = true;
+        auto const by = HdInstancedBySchema::GetFromParent(index->GetPrim(path).dataSource);
+        if (!by || !by.GetPaths() || !by.GetPrototypeRoots()) break;
+        auto const instancers = by.GetPaths()->GetTypedValue(0.0f);
+        auto const roots = by.GetPrototypeRoots()->GetTypedValue(0.0f);
+        size_t const slot = size_t(std::find(instancers.begin(), instancers.end(), level->instancerPath) - instancers.begin());
+        auto const instances = locations->GetTypedValue(0.0f);
+        if (slot >= roots.size() || level->sourceIndex < 0 || size_t(level->sourceIndex) >= instances.size()) break;
+        addScope();
+        for (SdfPath &prim : paths) prim = prim.ReplacePrefix(roots[slot], instances[level->sourceIndex]);
+    }
+    addScope();
+    return scopes;
+}
+
+SdfPath _PrototypePrimPath(SdfPath const &path)
+{
+    // UsdImaging's copies: <prototype>/ForInstancer<hash>/... and
+    // .../UsdNiPropagatedPrototypes/<bindings>/__Prototype_<n>/UsdNiInstancer/UsdNiPrototype/...
+    SdfPath result = SdfPath::AbsoluteRootPath();
+    for (SdfPath const &prefix : path.GetPrefixes()) {
+        std::string const &name = prefix.GetName();
+        if (TfStringStartsWith(name, "ForInstancer") || name == "UsdNiInstancer" || name == "UsdNiPrototype") continue;
+        if (TfStringStartsWith(name, "__Prototype_")) result = SdfPath::AbsoluteRootPath();
+        result = result.AppendChild(prefix.GetNameToken());
+    }
+    return result;
+}
+
+SdfPathExpression _PrototypeExpression(SdfPath path, SdfPathExpression expression)
+{
+    for (; !path.IsEmpty() && path != SdfPath::AbsoluteRootPath(); path = path.GetParentPath())
+        if (SdfPath const prim = _PrototypePrimPath(path); prim != path)
+            expression = std::move(expression).ReplacePrefix(path, prim);
+    return expression;
+}
+
 // The snapshot's motion inputs (src/motion/motion_layer.h), from a capture
 // with motion samples (_MotionCapture; settings.motionShutter*): each
 // enabled placement's transform at uniform times over the shutter (kept
-// when it moves), and for prototypes whose points vary over it a deformer
-// that converts the captured mesh again with its points at a time. The
-// static scene stays the frame time's instant.
+// when it moves), and for meshes whose points vary over it a deformer
+// that converts the captured mesh again with its points at a time (curves:
+// a warning). The static scene stays the frame time's instant.
 void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, RenderSettings const &settings)
 {
     if (!snapshot || !snapshot->scene) return;
@@ -381,10 +447,13 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
     for (unsigned k = 0; k < steps; ++k) times[k] = float(prism::motion::StepTime(shutter, k, steps));
     auto inputs = std::make_shared<prism::motion::Inputs>();
     std::unordered_map<SdfPath, std::shared_ptr<const prism::motion::Deformer>, SdfPath::Hash> deformers;
-    auto deformerOf = [&](SdfPath const &path, Geometry *geometry) -> std::shared_ptr<const prism::motion::Deformer> {
+    auto deformerOf = [&](SdfPath const &path, Geometry *geometry,
+                          bool hidden) -> std::shared_ptr<const prism::motion::Deformer> {
+        const bool curves = geometry && geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE;
+        if (curves && hidden) return nullptr;  // no warning for curves that do not show
         auto [found, added] = deformers.try_emplace(path);
         if (!added) return found->second;
-        if (!geometry || geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE) return nullptr;
+        if (!geometry || (geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE && !curves)) return nullptr;
         HdContainerDataSourceHandle const dataSource = index->GetPrim(path).dataSource;
         HdPrimvarSchema const points =
             HdPrimvarsSchema::GetFromParent(dataSource).GetPrimvar(HdPrimvarsSchemaTokens->points);
@@ -393,7 +462,14 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
         if (!value || !value->GetContributingSampleTimesForInterval(float(shutter.open), float(shutter.close),
                                                                    &sampleTimes) || sampleTimes.size() < 2)
             return nullptr;
-        Material const *displacer = nullptr;
+        if (curves) {
+            VtValue const first = value->GetValue(sampleTimes.front());
+            if (std::any_of(sampleTimes.begin() + 1, sampleTimes.end(),
+                            [&](HdSampledDataSource::Time t) { return value->GetValue(t) != first; }))
+                prism::motion::WarnDeformingCurves(path.GetString());
+            return nullptr;
+        }
+        MeshDisplacers const &displacers = snapshot->prototypes.at(path).displacers;
         bool tangentFree = false;
         int level = -1;
         std::shared_ptr<const prism::mesh::Reevaluation> reevaluation;
@@ -403,8 +479,8 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
         {
             std::lock_guard lock(snapshot->prototypePool->mutex);
             auto entry = snapshot->prototypePool->conversions.find(dataSource.get());
-            if (entry != snapshot->prototypePool->conversions.end()) {
-                displacer = entry->second.displacer;
+            // The entry of a mesh that an edit displaced again describes the conversion before it.
+            if (entry != snapshot->prototypePool->conversions.end() && entry->second.displacers == displacers) {
                 tangentFree = entry->second.tangentIndependent;
                 level = entry->second.info.subdivisionLevel;
                 reevaluation = entry->second.info.reevaluation;
@@ -414,7 +490,7 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
         deformer->geometry = geometry;
         for (HdSampledDataSource::Time t : sampleTimes) deformer->times.push_back(double(t));
         auto const *converted = dynamic_cast<Mesh const *>(geometry);
-        deformer->evaluate = [dataSource, subdivision = snapshot->subdivision, displacer, level, tangentFree, reevaluation,
+        deformer->evaluate = [dataSource, subdivision = snapshot->subdivision, displacers, level, tangentFree, reevaluation,
                               converted](double time, prism::motion::GeometryAt &out) {
             // A refined surface: its kept refinement at the step's points
             // (OpenSubdiv stencils), not a new refinement.
@@ -431,7 +507,7 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
                 return prism::mesh::Reevaluate(*reevaluation, *converted, points, out.vertices, out.normals,
                                                out.tangents);
             }
-            MeshConversion conversion = _ConvertMesh(dataSource, subdivision, displacer, level, float(time), tangentFree);
+            MeshConversion conversion = _ConvertMesh(dataSource, subdivision, displacers, level, float(time), tangentFree);
             if (!conversion.mesh) return false;
             conversion.mesh->ensureTangents();
             out.vertices = std::move(conversion.mesh->vertices);
@@ -444,7 +520,7 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
     };
     static const std::vector<InstanceLevel> noChain;
     for (auto const &[id, world] : snapshot->placementMatrices) {
-        if (!snapshot->scene->geometry.contains(int(id))) continue;
+        if (!snapshot->scene->placedGeometry(int(id))) continue;
         auto primId = snapshot->geomToPrimId.find(id);
         if (primId == snapshot->geomToPrimId.end() || primId->second < 0 ||
             size_t(primId->second) >= snapshot->primPaths.size()) continue;
@@ -467,7 +543,8 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
         }
         if (!moves) transform.clear();
         Geometry *geometry = prototype->second.geometry;
-        std::shared_ptr<const prism::motion::Deformer> deformer = deformerOf(path, geometry);
+        std::shared_ptr<const prism::motion::Deformer> deformer =
+            deformerOf(path, geometry, snapshot->scene->disabled_placements.contains(int(id)));
         if (!moves && !deformer) continue;
         prism::motion::PlacementMotion placement;
         placement.transform = std::move(transform);
@@ -479,20 +556,33 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
     }
     // Analytic lights that move (docs/motion_blur.md): their
     // world transform at the steps, relative to the frame time's.
-    if (snapshot->lightPaths.size() == snapshot->scene->lights.size()) {
-        for (size_t i = 0; i < snapshot->lightPaths.size(); ++i) {
-            SdfPath const &path = snapshot->lightPaths[i];
+    if (snapshot->lightPlacements.size() == snapshot->scene->lights.size()) {
+        for (size_t i = 0; i < snapshot->lightPlacements.size(); ++i) {
+            auto const &[path, chain] = snapshot->lightPlacements[i];
             if (path.IsEmpty()) continue;
             prism::motion::LightMotion light;
+            GfMatrix4d matrix;
             bool moves = false;
             for (unsigned k = 0; k < steps; ++k) {
-                light.transform.push_back({double(times[k]), prism::usd::ToMatrix4d(_WorldTransform(index, path, times[k]))});
+                if (!_PlacementTransformFromChain(index, path, chain, &matrix, times[k])) {
+                    moves = false;
+                    break;
+                }
+                light.transform.push_back({double(times[k]), prism::usd::ToMatrix4d(matrix)});
                 moves = moves || !(light.transform.back().value == light.transform.front().value);
             }
-            if (!moves) continue;
-            light.attached = prism::usd::ToMatrix4d(_WorldTransform(index, path));
+            if (!moves || !_PlacementTransformFromChain(index, path, chain, &matrix)) continue;
+            light.attached = prism::usd::ToMatrix4d(matrix);
             inputs->lights.emplace(i, std::move(light));
         }
+    }
+    // Volumes stay where they are at the frame time.
+    for (SdfPath const &path : snapshot->volumePaths) {
+        const GfMatrix4d world = _WorldTransform(index, path);
+        if (_WorldVisible(index, path) && std::any_of(times.begin(), times.end(), [&](float time) {
+                return _WorldTransform(index, path, time) != world;
+            }))
+            prism::usd::volumes::WarnMoving(path.GetString());
     }
     snapshot->scene->setMotion(std::move(inputs));
 }

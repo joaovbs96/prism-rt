@@ -15,13 +15,18 @@ PrismRT is licensed under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](N
 | [OpenEXR](https://github.com/AcademySoftwareFoundation/openexr) and [Imath](https://github.com/AcademySoftwareFoundation/Imath) | 3.5.2, 3.2.3 | BSD-3-Clause | EXR output and the GPU texture files; built from source; shared libraries shipped |
 | [zstd](https://github.com/facebook/zstd) | 1.5.7 | BSD-3-Clause (dual-licensed with GPL-2.0; used under BSD) | GPU texture file compression; built from source; shared library shipped |
 | [KTX-Software (libktx)](https://github.com/KhronosGroup/KTX-Software) | 4.4.2 | Apache-2.0, with the licences of what it bundles (Basis Universal: Apache-2.0; zstd: BSD-3-Clause) | KTX2 textures in glTF; built from source without ETC unpacking; shared library shipped |
-| [OpenUSD](https://github.com/PixarAnimationStudios/OpenUSD) | 26.08 | Tomorrow Open Source Technology License 1.0 (Apache-2.0 based), with its NOTICE | Scene loading, Hydra; built from source, unmodified; shared libraries shipped |
-| [MaterialX](https://github.com/AcademySoftwareFoundation/MaterialX) | 1.39.5 | Apache-2.0 | Materials; built from source; shared libraries and the standard libraries shipped |
-| [OpenSubdiv](https://github.com/PixarAnimationStudios/OpenSubdiv) | 3.6.1 | Modified Apache 2.0 ([tools/licenses/OpenSubdiv-LICENSE.txt](tools/licenses/OpenSubdiv-LICENSE.txt)) | Subdivision surfaces; built from source, linked statically |
+| [OpenUSD](https://github.com/PixarAnimationStudios/OpenUSD) | 26.11.1 | Tomorrow Open Source Technology License 1.0 (Apache-2.0 based), with its NOTICE | Scene loading, Hydra; built from source, unmodified; shared libraries shipped |
+| [MaterialX](https://github.com/AcademySoftwareFoundation/MaterialX) | 1.39.6 | Apache-2.0 | Materials; built from source; shared libraries and the standard libraries shipped |
+| [OpenSubdiv](https://github.com/PixarAnimationStudios/OpenSubdiv) | 3.6.1 | Modified Apache 2.0 ([tools/licenses/OpenSubdiv-LICENSE.txt](tools/licenses/OpenSubdiv-LICENSE.txt)) | Subdivision surfaces; built from source; linked statically on Windows and macOS, shared library shipped on Linux |
+| &nbsp;&nbsp;with [GCC's OpenMP runtime (libgomp)](https://gcc.gnu.org/onlinedocs/libgomp/) | the build system's | GPL-3.0 with the GCC Runtime Library Exception 3.1 | Linux only: OpenSubdiv's threads; shared library shipped, unmodified but for its file name and run path |
 | [NVIDIA MDL SDK](https://github.com/NVIDIA/MDL-SDK) | 2026.0.2 | BSD-3-Clause | Material compilation (native and HLSL backends); built from source without CUDA; shared libraries shipped |
 | &nbsp;&nbsp;with [Boost](https://www.boost.org) headers | 1.91.0 | BSL-1.0 | Compiled into the MDL SDK's libraries |
 | [Intel Open Image Denoise](https://github.com/RenderKit/oidn) | 2.5.1 | Apache-2.0 | Denoising on the CPU and Metal; built from source; shared libraries shipped |
 | [vk_oidn](https://github.com/nvpro-samples/vk_oidn) | 0.2.0 | Apache-2.0, with its NOTICE; the Open Image Denoise network weights it packs are Apache-2.0 | Denoising on Vulkan; linked statically |
+| [OpenVDB](https://github.com/AcademySoftwareFoundation/openvdb) | 14.0.0 | Apache-2.0 | Reads `.vdb` volumes; built from source; shared library shipped |
+| &nbsp;&nbsp;with NanoVDB | part of OpenVDB | Apache-2.0 | Volume grids on the CPU and the GPU (headers); compiled into `prism` and the GPU kernels |
+| &nbsp;&nbsp;with [Blosc](https://github.com/Blosc/c-blosc) | bundled by OpenVDB | BSD-3-Clause, with LZ4 (BSD-2-Clause) and FastLZ (MIT) | Compressed `.vdb` files; compiled into OpenVDB |
+| &nbsp;&nbsp;with [Imath](https://github.com/AcademySoftwareFoundation/Imath)'s `half` | bundled by OpenVDB | BSD-3-Clause | 16-bit floats; compiled into OpenVDB |
 | [tinygltf](https://github.com/syoyo/tinygltf) | submodule | MIT | glTF loading; compiled into `prism` |
 | &nbsp;&nbsp;with [nlohmann/json](https://github.com/nlohmann/json) | bundled by tinygltf | MIT | JSON parsing |
 | &nbsp;&nbsp;with [stb_image, stb_image_write](https://github.com/nothings/stb) | bundled by tinygltf | MIT or public domain (Unlicense) | glTF image decoding |
@@ -41,6 +46,14 @@ PrismRT is licensed under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](N
 | &nbsp;&nbsp;with [stb_image, stb_image_write](https://github.com/nothings/stb) | bundled by the core | MIT or public domain (Unlicense) | Radiance HDR images and PNG alpha; compiled into the plugins |
 | &nbsp;&nbsp;with [tinyexr](https://github.com/syoyo/tinyexr) | 1.0.13, bundled by the core | BSD-3-Clause, with the OpenEXR code it includes (Copyright (c) 2002-2004 Industrial Light & Magic, a division of Lucas Digital Ltd. LLC; BSD-3-Clause, notice in `tinyexr.h`) | OpenEXR images; compiled into the plugins |
 | &nbsp;&nbsp;with [miniz](https://github.com/richgel999/miniz) | 11.0.2, shipped with tinyexr | MIT | Compiled into the plugins only when they are built without zlib (the release builds use zlib); its licence ships either way |
+| [USD-Fileformat-plugins](https://github.com/joaovbs96/USD-Fileformat-plugins), a fork of [Adobe's](https://github.com/adobe/USD-Fileformat-plugins) | 2026.12, commit in `tools/deps.json` | Apache-2.0 | OpenUSD file-format plugins (usdGltf, usdObj) that open glTF and OBJ files; shipped in the wheel and the packages, loaded by USD as plug-ins |
+| &nbsp;&nbsp;with [tinygltf](https://github.com/syoyo/tinygltf) | 2.8.21 | MIT | glTF parsing; compiled into usdGltf |
+| &nbsp;&nbsp;&nbsp;&nbsp;with [stb_image, stb_image_write](https://github.com/nothings/stb) | bundled by tinygltf | MIT or public domain (Unlicense) | Images inside glTF files; compiled into usdGltf |
+| &nbsp;&nbsp;with [nlohmann/json](https://github.com/nlohmann/json) | 3.11.3 | MIT | JSON parsing; compiled into usdGltf |
+| &nbsp;&nbsp;with [fmt](https://github.com/fmtlib/fmt) | 10.1.1 | MIT | Text formatting; compiled into usdObj |
+| &nbsp;&nbsp;with [fast_float](https://github.com/fastfloat/fast_float) | 1.1.2 | MIT or Apache-2.0 | Number parsing; compiled into usdObj |
+| PrismRT Viewer and its Hydra host | commits in `tools/deps.json` | Apache-2.0, with their NOTICE files | The viewer (preview) of the packages; separate programs |
+| &nbsp;&nbsp;with [Rune](https://github.com/anomalyco/rune), Rust crates, the Rust standard library and the fonts Inter and IBM Plex Mono | pinned by the viewer's `Cargo.lock` | MIT, Apache-2.0, BSD, 0BSD, ISC, Zlib, Unlicense, Unicode-3.0; fonts OFL-1.1 | Compiled into the viewer; every component and its licence text is in the package's `licenses/PrismRT-Viewer-third-party-notices.txt` |
 | Metal shader converter (Apple) | - | Headers: Apache-2.0. Library: Apple's licence for the Metal shader converter | Not in the release packages or wheels, which contain none of its code. Only source builds with `PRISM_METAL_SHADER_CONVERTER=ON` compile against its headers and load the user's installed library at run time; never redistributed |
 
 ### Libraries built with OpenImageIO and OpenColorIO
@@ -112,6 +125,7 @@ The packages with usdview (Windows, macOS and Linux) also bundle a private Pytho
 | [PyOpenColorIO](https://pypi.org/project/opencolorio/) | BSD-3-Clause (Windows, macOS; Linux when included) |
 | Microsoft Visual C++ runtime | Redistributable under the Visual Studio licence terms (Windows) |
 | libffi, bzip2, xz (liblzma) | MIT, bzip2 licence, public domain or 0BSD (Linux: the system's libraries the Python's ctypes, bz2 and lzma modules link) |
+| OpenSSL, libffi, bzip2, xz (liblzma), SQLite, zlib, expat, mpdecimal, libuuid | Apache-2.0, MIT, bzip2 licence, 0BSD, public domain, zlib licence, MIT, BSD-2-Clause, BSD-3-Clause (Windows and macOS: inside the private Python; libuuid on macOS only) |
 
 ## Assets
 

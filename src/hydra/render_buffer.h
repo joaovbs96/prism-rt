@@ -15,12 +15,14 @@ namespace prism::hydra { struct PublishedFrame; class RenderDrive; }
 
 PXR_NAMESPACE_OPEN_SCOPE
 class HdRenderThread;
+class PrismRprimIds;
 
 class PrismRenderBuffer final : public HdRenderBuffer
 {
 public:
     // drive: the delegate's (render_drive.h), held while the buffer stops the
-    // render thread and reallocates; may be null.
+    // render thread and reallocates, and told of every change of what Map
+    // returns; may be null.
     PrismRenderBuffer(SdfPath const &id, HdRenderThread *renderThread,
                       std::shared_ptr<prism::hydra::RenderDrive> drive = nullptr);
     ~PrismRenderBuffer() override;
@@ -32,7 +34,15 @@ public:
     unsigned int GetDepth() const override { return 1; }
     HdFormat GetFormat() const override { return _format; }
     bool IsMultiSampled() const override { return _multiSampled; }
+    // Map pins the published pixels until the last Unmap. For the colour it
+    // hands out what the viewport shows of that publication: the denoised
+    // colour, else the published pixels with the finished tiles of the pass
+    // in flight (a copy, made once per tile publication).
     void *Map() override;
+    // Pins the published pixels as Map does, for readers of Capture and
+    // CapturePresentationState (PrismRT's own tasks), without building the
+    // pixels Map hands out. Released by Unmap.
+    void Pin();
     void Unmap() override;
     bool IsMapped() const override { return _mappers.load() != 0; }
     void Resolve() override;
@@ -97,27 +107,53 @@ public:
     // The denoised colour (prism:denoise:enabled, docs/denoising.md): presented
     // instead of the published pixels and their refinement tiles while the
     // buffer publishes `frame` (later passes of the same accumulation
-    // included). Map and Capture keep the raw accumulation. Ignored unless it
-    // matches the published pixels' size.
+    // included). Map returns it too, as Hydra's colour AOV is the final
+    // colour; Capture keeps the raw accumulation, whose frame picking and
+    // the presentation tasks read. Ignored unless it matches the published
+    // pixels' size.
     void SetDenoisedPresentation(std::shared_ptr<const std::vector<uint8_t>> pixels,
                                  Frame frame);
     bool HasDenoisedPresentation(Frame const &frame) const;
+    // `pixels` RGBA floats in render-buffer row order, already in the output
+    // space, encoded in this buffer's format (no output transform).
+    std::shared_ptr<const std::vector<uint8_t>> EncodeRgba(const float *rgba, size_t pixels) const;
     // Only the viewport upload uses this composited copy. Map/Capture retain
     // the original premultiplied RGBA for rendered-image export.
     void SetPresentationClearColor(VtValue const &value);
+    // The primId AOV: Map hands out the render index's prim ids
+    // (index_rprims.h) in place of the renderer's own, which Capture keeps
+    // for PrismRT's tasks. Null: Map hands out the published ids.
+    void SetPrimIdTranslation(std::shared_ptr<PrismRprimIds> ids);
     ReadView CapturePresentation() const;
     void Publish(Frame frame = {});
     // smooth: bilinear magnification (color); otherwise each preview pixel
     // fills its block (geometric outputs keep exact values).
+    // deferred (block magnification only): the buffer keeps the encoded
+    // preview at its own size and magnifies it at the first read of this
+    // publication (Capture, CapturePublished, Pin, Map), into the pixels an
+    // immediate publication would hold. For outputs a viewport does not show
+    // while the camera moves: an unread preview costs no full-size write.
     void PublishPreviewFloat(unsigned int previewWidth,
                              unsigned int previewHeight,
                              std::vector<float> const &values,
                              size_t components, Frame frame = {},
-                             bool smooth = false);
+                             bool smooth = false, bool deferred = false);
     void PublishPreviewInt(unsigned int previewWidth,
                            unsigned int previewHeight,
                            std::vector<int> const &values,
-                           size_t components, Frame frame = {});
+                           size_t components, Frame frame = {},
+                           bool deferred = false);
+    // True while the publication is a deferred preview nothing has read.
+    bool HasDeferredPreview() const;
+    // Deferred previews magnified at a read since allocation.
+    uint64_t GetDeferredExpansions() const { return _deferredExpansions.load(); }
+    // An immediate preview whose values, size and encoding match the preview
+    // this buffer published last (with nothing published since) republishes
+    // the same pixels with the new frame instead of magnifying them again:
+    // an edit that leaves an output unchanged (the depth after a material
+    // edit) costs no full-size write, and readers keep their copy of it.
+    // Previews that republished unchanged pixels since allocation.
+    uint64_t GetUnchangedPreviews() const { return _unchangedPreviews.load(); }
     void WriteFloat(unsigned int x, unsigned int y, const float *value,
                     size_t components, bool accumulate);
     void WriteInt(unsigned int x, unsigned int y, const int *value,
@@ -161,7 +197,21 @@ private:
     void _Encode(uint8_t *dst, const float *value, size_t n, bool convert) const;
     // Replicates one encoded clear pixel over the whole working image.
     void _FillWorking(VtValue const &clearValue);
+    // Notes in the drive that a Map from now on may return other bytes
+    // (RenderDrive::ImageRevision). Called with _mutex held, after the change.
+    void _ImageChanged();
     void _ClearRefinement();
+    // The pinned Int32 primId publication in the render index's numbering;
+    // cached per publication and translation table.
+    std::shared_ptr<const std::vector<uint8_t>> _TranslatedIds(
+        std::shared_ptr<const std::vector<uint8_t>> const &published) const;
+    // First mapper: pins the publication (Map, Pin).
+    void _PinPublished();
+    // What Map hands out for the pinned publication (see Map).
+    std::shared_ptr<const std::vector<uint8_t>> _MappedView() const;
+    // The snapshot's base pixels with its tiles copied in; cached per snapshot.
+    std::shared_ptr<const std::vector<uint8_t>> _Materialize(
+        std::shared_ptr<const PresentationSnapshot> const &snapshot) const;
     // Publishes the working pixels; they then hold recycled storage of the
     // buffer's size, or new zero-filled storage while the replaced
     // publication is still held (a mapper, a presentation).
@@ -169,6 +219,23 @@ private:
     // Fills the working pixels with each encoded preview pixel's block.
     void _ExpandPreview(unsigned int previewWidth, unsigned int previewHeight,
                         std::vector<uint8_t> const &encoded);
+    // Fills `pixels` (the buffer's size) with each encoded preview pixel's block.
+    void _ExpandInto(uint8_t *pixels, unsigned int previewWidth, unsigned int previewHeight,
+                     std::vector<uint8_t> const &encoded) const;
+    // Publishes an encoded preview deferred (PublishPreviewFloat).
+    void _PublishDeferred(unsigned int previewWidth, unsigned int previewHeight,
+                          std::vector<uint8_t> encoded, Frame frame);
+    // Magnifies a deferred preview into the published pixels. Every reader
+    // of _pixels calls it first, with _mutex held.
+    void _ResolveDeferred() const;
+    // Republishes the last preview's pixels with `frame` when `values` (the
+    // preview's raw values) match its own; true if it did. Remembers them
+    // otherwise, for _RememberPreview.
+    bool _RepublishUnchanged(unsigned int previewWidth, unsigned int previewHeight,
+                             const void *values, size_t bytes, size_t components, bool smooth,
+                             Frame &frame);
+    // After an immediate preview publication: the pixels it made.
+    void _RememberPreview();
 
     unsigned int _width = 0;
     unsigned int _height = 0;
@@ -178,12 +245,41 @@ private:
     std::array<float, 9> _outputTransform{};
     // Mappers pin one published generation until the last Unmap. Publication
     // never modifies that generation or waits for an application to unmap it.
-    std::shared_ptr<std::vector<uint8_t>> _pixels;
+    // Mutable: a read magnifies a deferred preview into it (_ResolveDeferred).
+    mutable std::shared_ptr<std::vector<uint8_t>> _pixels;
+    // A deferred preview: published (with _frame) but not yet magnified.
+    // Until then _pixels holds the publication it replaced, whose storage
+    // the magnification reuses when nothing else holds it.
+    struct DeferredPreview {
+        std::vector<uint8_t> encoded;
+        unsigned int width = 0, height = 0;
+    };
+    mutable std::optional<DeferredPreview> _deferred;
+    mutable std::atomic<uint64_t> _deferredExpansions{0};
+    // The last immediate preview (render thread): its raw values, how they
+    // were magnified and encoded, and the publication they made.
+    struct LastPreview {
+        std::vector<uint8_t> values;
+        unsigned int width = 0, height = 0;
+        size_t components = 0;
+        bool smooth = false, transform = false;
+        std::array<float, 9> matrix{};
+        std::weak_ptr<std::vector<uint8_t>> pixels;
+    };
+    LastPreview _lastPreview;
+    std::atomic<uint64_t> _unchangedPreviews{0};
     std::shared_ptr<std::vector<uint8_t>> _mappedPixels;
+    // What Map hands out: _mappedPixels, the denoised colour of the same
+    // publication, or the publication with the tiles of the pass in flight.
+    // Built at the first Map of a pinned publication.
+    std::shared_ptr<const std::vector<uint8_t>> _mappedView;
     Frame _frame, _mappedFrame;
     unsigned int _mappedWidth=0,_mappedHeight=0;
     HdFormat _mappedFormat=HdFormatInvalid;
     std::vector<uint8_t> _workingPixels;
+    // Smooth preview magnification: the preview's rows interpolated across
+    // the buffer's columns (render thread only, kept between previews).
+    std::vector<float> _magnifiedRows;
     std::vector<float> _accumulation;
     std::vector<uint32_t> _sampleCounts;
     mutable std::recursive_mutex _mutex;
@@ -207,7 +303,17 @@ private:
     std::shared_ptr<const PresentationSnapshot> _presentationSnapshot;
     mutable std::weak_ptr<const PresentationSnapshot> _materializedSnapshot;
     mutable std::shared_ptr<const std::vector<uint8_t>> _materializedPixels;
+    // _Materialize's image, kept between snapshots: the publication and pass
+    // it was copied from and the tiles patched into it.
+    mutable std::shared_ptr<std::vector<uint8_t>> _materializedStorage;
+    mutable std::weak_ptr<const std::vector<uint8_t>> _materializedBase;
+    mutable uint64_t _materializedPass = 0;
+    mutable std::vector<bool> _materializedApplied;
     mutable std::atomic<uint64_t> _presentationCopyBytes{0};
+    std::shared_ptr<PrismRprimIds> _primIds;
+    mutable std::weak_ptr<const std::vector<uint8_t>> _translatedSource;
+    mutable std::weak_ptr<const std::vector<int>> _translatedTable;
+    mutable std::shared_ptr<const std::vector<uint8_t>> _translatedPixels;
     HdRenderThread *_renderThread;
     std::shared_ptr<prism::hydra::RenderDrive> _drive;
 };

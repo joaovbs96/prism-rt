@@ -2,6 +2,7 @@
 // associations, conversion artifacts), the converted documents it publishes,
 // and Impl::Compile, which binds a template or compiles and records the result.
 #include "material_service_impl.h"
+#include "material/materialx/cached_document.h"
 #include "material/materialx/loader.h"
 #include "cache/disk_guard.h"
 
@@ -38,6 +39,11 @@ bool PublishImmutableTextUnmarked(const std::filesystem::path& cacheDir,
     std::filesystem::create_directories(cacheDir, error);
     if (error) return false;
     auto candidate = cacheDir / (key + ".mtlx");
+#ifdef _WIN32
+    // One publisher at a time: Windows refuses plain opens of a name while a
+    // rename creates or replaces it, and MaterialX opens the document by name.
+    const auto publication = prism::materialx::resource_detail::LockPublication(candidate);
+#endif
     if (std::filesystem::exists(candidate, error) && !error) {
         std::ifstream input(candidate, std::ios::binary);
         const std::string existing((std::istreambuf_iterator<char>(input)), {});
@@ -50,7 +56,7 @@ bool PublishImmutableTextUnmarked(const std::filesystem::path& cacheDir,
     }
     auto ticket = prism::cache::BeginListedWrite(candidate, text.size(), prism::cache::WriteClass::Required);
     if (!ticket.write()) return false;
-    const auto temporary = std::filesystem::path(candidate.string() + "." +
+    const auto temporary = Utf8Path(Utf8(candidate) + "." +
         std::to_string(CurrentProcessIdValue()) + "." +
         std::to_string(gResourcePublicationId.fetch_add(1)) + ".tmp");
     std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
@@ -225,7 +231,7 @@ void MaterialService::Impl::PublishTemplate(const Prepared& prepared, const std:
     // An editable class may lack a parameter that nothing reads.
     if (compatible && (material->has_folded_parameters() || prepared.foldParameters || prepared.editable))
         compatible = target.program && prism::materialx::RecordFoldedBindings(
-            prepared.network, target.program->parameters, &bindings);
+            prepared.network, target.program->parameters, material->folded_parameters(), &bindings);
     if (compatible && !bindings.empty()) {
         prism::materialx::CompatibleTemplateRegistry::Shared().publish(
             {context, libraries, mdlPath, std::move(structure),
@@ -291,6 +297,10 @@ std::shared_ptr<Material> MaterialService::Impl::CompileImpl(Prepared const& pre
     if (!prepared.valid) return nullptr;
     prism::logging::ProblemScope problemScope(prepared.path.GetString());
     if (prepared.cached) {
+        // A material another renderer of the process made: this one's notes miss it.
+        if (materials.varyingEmitters)
+            if (auto const* mdl = dynamic_cast<MDLMaterial const*>(prepared.cached.get()))
+                mdl->noteTraits(*materials.varyingEmitters);
         std::lock_guard<std::mutex> lock(mutex);
         pathCache[prepared.path] = {prepared.source, prepared.cached,
             prepared.reloadGeneration, prepared.associationReloadGeneration,
@@ -416,7 +426,7 @@ std::shared_ptr<Material> MaterialService::Impl::CompileImpl(Prepared const& pre
     DocumentLoader::PruneKeep pruneKeep(std::move(keptInputs), !prepared.foldParameters);
     try {
         candidate = prism::material::CompileMaterial(
-            prepared.mtlxPath.string(), *context, libraries, mdlPath,
+            Utf8(prepared.mtlxPath), *context, libraries, mdlPath,
             materials, prepared.materialName, &timings, select, prepared.path.GetString());
     } catch (const std::exception& error) {
         {

@@ -5,6 +5,7 @@
 #include "render_defaults.h"
 #include "core/environment_variables.h"
 #include "core/numeric_locale.h"
+#include "core/utf8_path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -20,7 +21,7 @@ namespace {
 
 const char* Text(const char* name)
 {
-    const char* value = std::getenv(name);
+    const char* value = Utf8Getenv(name);
     return value && *value ? value : nullptr;
 }
 
@@ -116,8 +117,7 @@ unsigned Limits::TexturePreparationThreads() const
 
 std::filesystem::path DefaultCacheDirectory()
 {
-    return cache::PlatformCacheDirectory([](const char* name) { return std::getenv(name); },
-                                         [] { return std::filesystem::temp_directory_path(); });
+    return cache::PlatformCacheDirectory(Utf8Getenv, [] { return std::filesystem::temp_directory_path(); });
 }
 
 std::filesystem::path RendererOptions::CacheRoot() const
@@ -135,8 +135,8 @@ RendererOptions RendererOptions::FromEnvironment()
     if (const char* value = Text("PRISM_WORKING_SPACE")) options.color.workingSpace = value;
 
     auto& materials = options.materials;
-    if (const char* value = std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) materials.materialxLibraries = value;
-    if (const char* value = std::getenv("PRISM_MATERIALX_MDL")) materials.materialxMdlPath = value;
+    if (const char* value = Utf8Getenv("PRISM_MATERIALX_LIBRARY_PATH")) materials.materialxLibraries = value;
+    if (const char* value = Utf8Getenv("PRISM_MATERIALX_MDL")) materials.materialxMdlPath = value;
     materials.sssFallback = defaults::FromEnvironment().sssFallback;
     materials.materialxRepairs = defaults::FromEnvironment().materialxRepairs;
     materials.untaggedColors = std::string(color::UntaggedColorPolicyName(defaults::FromEnvironment().untaggedColors));
@@ -192,7 +192,7 @@ RendererOptions RendererOptions::FromEnvironment()
     // The cache trims and the settings a scene tried to set (docs/caches.md).
     if (on("PRISM_CACHE_VERBOSE")) options.debugCategories.push_back("cache");
 
-    if (const char* value = Text("PRISM_CACHE_DIR")) options.cacheDirectory = value;
+    if (const char* value = Text("PRISM_CACHE_DIR")) options.cacheDirectory = Utf8Path(value);
     options.cacheEnabled = cache::EnabledByEnvironment();
     return options;
 }

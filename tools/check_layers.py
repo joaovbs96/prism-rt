@@ -46,6 +46,7 @@ GROUPS = [
     ("shaders/gpu/", "gpu_shaders"),
     ("src/session/", "session"),
     ("src/renderer/", "session"),
+    ("src/selftest/", "session"),
     ("src/usd/", "usd"),
     ("src/gltf/", "gltf"),
     ("src/obj/", "obj"),

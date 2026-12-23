@@ -38,6 +38,13 @@ inline uint64_t TextureBudget(uint64_t available, int budgetMiB, double fraction
     return uint64_t(double(available) * fraction);
 }
 
+// The part of the texture budget not yet in the heap's usage; `resident`:
+// texture memory already in it.
+inline uint64_t RemainingTextureBudget(uint64_t textureBudget, uint64_t resident)
+{
+    return textureBudget - std::min(textureBudget, resident);
+}
+
 // One device-local budget for the textures and the scene buffers (Vulkan):
 // the read-only scene buffers (`bufferBytes`) may take device-local memory
 // only when, after them and the acceleration structures built from them
@@ -47,8 +54,7 @@ inline uint64_t TextureBudget(uint64_t available, int budgetMiB, double fraction
 inline bool SceneBuffersFit(uint64_t available, uint64_t textureBudget, uint64_t resident, uint64_t bufferBytes,
                             uint64_t structureBytes)
 {
-    const uint64_t textures = textureBudget - std::min(textureBudget, resident);
-    return bufferBytes + structureBytes + textures <= available;
+    return bufferBytes + structureBytes + RemainingTextureBudget(textureBudget, resident) <= available;
 }
 
 // Per image, how many times to halve its resolution (0: full resolution).

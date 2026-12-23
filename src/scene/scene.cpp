@@ -3,6 +3,8 @@
 
 #include "scene_impl.h"
 
+#include "core/utf8_path.h"
+
 namespace prism {
 namespace scene_detail {
 
@@ -57,46 +59,73 @@ void Scene::updateSpheres(SpheresId id, SpheresDesc const& desc)
     spheres.version = ++m_impl->versions;
     m_impl->edited(DirtyKind::Prototype);
 }
+CurvesId Scene::addCurves(CurvesDesc const& desc)
+{
+    const CurvesId id{m_impl->curves.add({RetainCurves(desc), ++m_impl->versions})};
+    m_impl->edited(DirtyKind::Structure);
+    return id;
+}
+void Scene::updateCurves(CurvesId id, CurvesDesc const& desc)
+{
+    auto& curves = m_impl->curves.get(id.v, "curves");
+    curves.desc = RetainCurves(desc);
+    curves.version = ++m_impl->versions;
+    m_impl->edited(DirtyKind::Prototype);
+}
+void Scene::Impl::checkPrototype(PrototypeId prototype)
+{
+    switch (prototype.kind()) {
+    case PrototypeId::Kind::Mesh: meshes.get(prototype.value(), "mesh"); break;
+    case PrototypeId::Kind::Spheres: spheres.get(prototype.value(), "spheres"); break;
+    case PrototypeId::Kind::Curves: curves.get(prototype.value(), "curves"); break;
+    case PrototypeId::Kind::Volume: volumes.get(prototype.value(), "volume"); break;
+    default: Throw(ErrorCode::InvalidArgument, "the prototype has an unknown kind");
+    }
+}
 
 InstanceId Scene::addInstance(InstanceDesc const& desc)
 {
     InstanceDesc retained = RetainInstance(desc);
-    if (auto const* mesh = std::get_if<MeshId>(&retained.prototype)) m_impl->meshes.get(mesh->v, "mesh");
-    else m_impl->spheres.get(std::get<SpheresId>(retained.prototype).v, "spheres");
+    m_impl->checkPrototype(retained.prototype);
     for (MaterialId material : retained.materials)
         if (material) m_impl->materials.get(material.v, "material");
+    m_impl->edited(Impl::instanceEdit(retained.prototype, uint32_t(DirtyKind::Structure)));
     const InstanceId id{m_impl->instances.add(std::move(retained))};
-    m_impl->edited(DirtyKind::Structure);
     return id;
 }
 void Scene::updateInstance(InstanceId id, InstanceDesc const& desc)
 {
-    m_impl->instances.get(id.v, "instance");
+    (void)m_impl->instances.get(id.v);
     InstanceDesc retained = RetainInstance(desc);
-    if (auto const* mesh = std::get_if<MeshId>(&retained.prototype)) m_impl->meshes.get(mesh->v, "mesh");
-    else m_impl->spheres.get(std::get<SpheresId>(retained.prototype).v, "spheres");
+    m_impl->checkPrototype(retained.prototype);
     for (MaterialId material : retained.materials)
         if (material) m_impl->materials.get(material.v, "material");
-    m_impl->instances.get(id.v, "instance") = std::move(retained);
-    m_impl->edited(DirtyKind::Structure | DirtyKind::Placement | DirtyKind::Material);
+    const uint32_t all = DirtyKind::Structure | DirtyKind::Placement | DirtyKind::Material;
+    const uint32_t kinds = Impl::instanceEdit(m_impl->instances.get(id.v).prototype(), all) |
+        Impl::instanceEdit(retained.prototype, all);
+    m_impl->instances.set(id.v, std::move(retained));
+    m_impl->edited(kinds);
 }
 void Scene::setTransform(InstanceId id, Sampled<Matrix4d> const& transform)
 {
     Check(!transform.empty(), "an instance needs a transform");
-    m_impl->instances.get(id.v, "instance").transform = transform;
-    m_impl->edited(DirtyKind::Placement);
+    m_impl->instances.setTransform(id.v, transform);
+    if (m_impl->instances.get(id.v).prototype().kind() == PrototypeId::Kind::Volume)
+        return m_impl->edited(DirtyKind::Volume);
+    if (!m_impl->editedBesidesMoves) m_impl->movedInstances.push_back(id.v);
+    m_impl->dirty |= uint32_t(DirtyKind::Placement);
 }
 void Scene::setVisible(InstanceId id, bool visible)
 {
-    m_impl->instances.get(id.v, "instance").visible = visible;
-    m_impl->edited(DirtyKind::Placement);
+    m_impl->instances.setVisible(id.v, visible);
+    m_impl->edited(Impl::instanceEdit(m_impl->instances.get(id.v).prototype(), uint32_t(DirtyKind::Placement)));
 }
 void Scene::setMaterials(InstanceId id, std::vector<MaterialId> const& materials)
 {
     for (MaterialId material : materials)
         if (material) m_impl->materials.get(material.v, "material");
-    m_impl->instances.get(id.v, "instance").materials = materials;
-    m_impl->edited(DirtyKind::Material);
+    m_impl->instances.setMaterials(id.v, materials);
+    m_impl->edited(Impl::instanceEdit(m_impl->instances.get(id.v).prototype(), uint32_t(DirtyKind::Material)));
 }
 
 MaterialId Scene::addMaterial(MaterialDesc const& desc)
@@ -113,7 +142,7 @@ bool Scene::Impl::mentionsImage(MaterialEntry const& entry, std::set<std::string
     if (entry.desc.kind == MaterialDesc::Kind::MaterialXString) {
         text = entry.desc.document;
     } else if (entry.desc.kind == MaterialDesc::Kind::MaterialXFile) {
-        std::ifstream in(entry.desc.path, std::ios::binary);
+        std::ifstream in(Utf8Path(entry.desc.path), std::ios::binary);
         if (in) text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
     for (std::string const& name : names)
@@ -144,6 +173,8 @@ void Scene::updateMaterial(MaterialId id, MaterialDesc const& desc)
     auto& entry = m_impl->materials.get(id.v, "material");
     entry.desc = desc;
     entry.compiled.reset();
+    entry.volume.reset();
+    entry.surfaceWarned = false;
     entry.prebuilt = false;
     entry.converted = false;
     entry.problems.clear();
@@ -195,6 +226,19 @@ CameraDesc Scene::camera(CameraId id) const
     return m_impl->cameras.get(id.v, "camera");
 }
 
+VolumeId Scene::addVolume(VolumeDesc const& desc)
+{
+    const VolumeId id{m_impl->volumes.add({RetainVolume(desc), {}, {}})};
+    m_impl->edited(DirtyKind::Volume);
+    return id;
+}
+void Scene::updateVolume(VolumeId id, VolumeDesc const& desc)
+{
+    auto& volume = m_impl->volumes.get(id.v, "volume");
+    volume = {RetainVolume(desc), {}, {}};
+    m_impl->edited(DirtyKind::Volume);
+}
+
 void Scene::remove(MeshId id)
 {
     m_impl->meshes.remove(id.v, "mesh");
@@ -205,10 +249,17 @@ void Scene::remove(SpheresId id)
     m_impl->spheres.remove(id.v, "spheres");
     m_impl->edited(DirtyKind::Structure);
 }
+void Scene::remove(CurvesId id)
+{
+    m_impl->curves.remove(id.v, "curves");
+    m_impl->edited(DirtyKind::Structure);
+}
 void Scene::remove(InstanceId id)
 {
-    m_impl->instances.remove(id.v, "instance");
-    m_impl->edited(DirtyKind::Structure);
+    const uint32_t kinds =
+        Impl::instanceEdit(m_impl->instances.get(id.v).prototype(), uint32_t(DirtyKind::Structure));
+    m_impl->instances.remove(id.v);
+    m_impl->edited(kinds);
 }
 void Scene::remove(MaterialId id)
 {
@@ -224,6 +275,11 @@ void Scene::remove(EnvironmentId id)
 {
     m_impl->environments.remove(id.v, "environment");
     m_impl->edited(DirtyKind::Environment);
+}
+void Scene::remove(VolumeId id)
+{
+    m_impl->volumes.remove(id.v, "volume");
+    m_impl->edited(DirtyKind::Volume);
 }
 void Scene::remove(CameraId id)
 {
@@ -249,15 +305,9 @@ SceneOptions const& Scene::options() const { return m_impl->options; }
 // core library, which exports them (prism/types.h).
 Error::~Error() = default;
 
-Renderer::Renderer() : Renderer(RendererOptions::FromEnvironment()) {}
-Renderer::Renderer(RendererOptions const& options) : m_context(std::make_shared<RendererContext>(options)) {}
-Renderer::Renderer(std::shared_ptr<RendererContext> context) : m_context(std::move(context))
-{
-    if (!m_context) Throw(ErrorCode::InvalidArgument, "a renderer needs a context");
-}
-
 Scene Renderer::createScene(SceneOptions const& options) const
 {
+    Check(defaults::ValidCurveWidth(options.defaultCurveWidth), "SceneOptions::defaultCurveWidth must be positive");
     auto impl = std::make_shared<Scene::Impl>();
     impl->context = m_context;
     impl->options = options;

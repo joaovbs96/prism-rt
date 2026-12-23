@@ -154,13 +154,11 @@ public:
         if (output::IntegerAov(kind)) {
             *id = -1;
             if (hit.geomid == int(RTC_INVALID_GEOMETRY_ID)) return;
-            auto const* ids = film().revision.placement(unsigned(hit.geomid));
+            auto const ids = film().revision.placement(unsigned(hit.geomid));
             if (!ids) return;
             if (kind == output::AovKind::PrimId) *id = ids->primId;
             else if (kind == output::AovKind::InstanceId) *id = ids->instanceId;
-            else if (ids->triangleList && ids->coarseFaces.size() == 0) *id = hit.primid;
-            else if (hit.primid >= 0 && size_t(hit.primid) < ids->coarseFaces.size())
-                *id = int32_t(ids->coarseFaces[size_t(hit.primid)]);
+            else *id = ids->element(hit.primid);
             return;
         }
         output::ResolveGeometricAov(kind, hit, film().worldToView, film().projection, values);
@@ -322,7 +320,16 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
         }
         return session::ProgressiveEngine::Outcome::Finished;
     }
-    engine->NoteScene(*device, *revision.manager, (revision.revision << 32) ^ generation);
+    // A prepare() (or a batch render) told the device about this revision
+    // and settings already.
+    const uint64_t noted = (revision.revision << 32) ^ generation;
+    if (preparedScene == revision.manager.get() && preparedRevision == revision.revision &&
+        preparedSettings == generation)
+        engine->NotedScene(*revision.manager, noted);
+    engine->NoteScene(*device, *revision.manager, noted);
+    preparedScene = revision.manager.get();
+    preparedRevision = revision.revision;
+    preparedSettings = generation;
 
     session::ProgressiveRun run;
     run.device = device;
@@ -344,6 +351,7 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
     // Escapes of a scene with no environment, or whose domes the camera does
     // not see, are transparent, as render()'s.
     s.transparentEscapes = revision.manager->noEnvironment || !settings.domeCameraVisibility;
+    s.previewEnabled = options.progressive.previewEnabled;
     s.adaptivePreview = options.progressive.adaptivePreview;
     s.previewTargetMs = options.progressive.previewTargetMs;
     s.previewMaxDimension = options.progressive.previewMaxDimension;
@@ -352,6 +360,9 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
     s.denoiseSettings = options.denoise.value_or(DenoiseSettings{});
     s.gpuPreparationPreview = options.progressive.gpuPreparationPreview;
     s.gpuPreparationPreviewMaxMiB = options.progressive.gpuPreparationPreviewMaxMiB;
+    s.cpuReservedThreads = options.progressive.cpuReservedThreads;
+    s.cpuWorkerPriority = options.progressive.cpuWorkerPriority;
+    s.keepPassScratch = options.progressive.keepPassScratch;
     run.view.rays = setup.rays;
     motion::ResolveRender(run.view.rays, *revision.manager, device->Info(), true, scene.options().timeCodesPerSecond,
                           &detail::SceneAccess::renderMutex(scene));
@@ -367,7 +378,8 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
             std::lock_guard controlLock(control);
             status = statusLocked();
         }
-        info.phase = "rendering";
+        info.phase = status.preparing ? "device" : "rendering";
+        if (status.preparing) info.detail = context->progress().Read().detail;
         info.samples = double(status.samples);
         info.targetSamples = status.targetSamples;
         info.activeFraction = status.activeFraction;

@@ -9,6 +9,7 @@
 #include "session/progressive_target.h"
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 
 namespace {
@@ -166,6 +167,115 @@ int main()
           "a CPU measurement is ignored by the GPU");
     check(AdaptivePreviewDimension(Measured(true, 1.0, 1.0, 512), target, 96, 1920, false) == 96,
           "a GPU measurement is ignored by the CPU");
+
+    // Direct-light previews (PreviewMode::Direct): sessions keep path-traced
+    // previews by default; a direct preview starts at the full view on a GPU
+    // and at its floor on the CPU, then follows the target between the floor
+    // (previewMinScale of the view) and the view.
+    check(prism::session::ProgressiveSettings{}.previewMode == prism::session::PreviewMode::PathTraced,
+          "sessions preview path traced by default");
+    check(prism::session::ProgressiveSettings{}.previewHoldSamples == 0, "no hold by default");
+    check(prism::session::ProgressiveSettings{}.previewMinScale == 0.5f, "the direct floor is half the view");
+    using prism::session::AdaptiveDirectPreviewDimension;
+    check(AdaptiveDirectPreviewDimension({}, target, 1920, 960, true) == prism::session::kFirstGpuDirectPreview,
+          "a GPU direct preview starts at most at kFirstGpuDirectPreview");
+    check(AdaptiveDirectPreviewDimension({}, target, 800, 400, true) == 800, "a GPU direct preview starts full");
+    check(AdaptiveDirectPreviewDimension({}, target, 1920, 960, false) == 960, "a CPU direct preview starts at the floor");
+    check(AdaptiveDirectPreviewDimension(Measured(false, 1e6, 1.0, 1920), target, 1920, 960, false) == 960,
+          "a slow direct preview stays at the floor");
+    check(AdaptiveDirectPreviewDimension(Measured(true, 1.0, 1.0, 1600), target, 1920, 960, true) == 1920,
+          "a fast direct preview grows to the full view");
+    check(AdaptiveDirectPreviewDimension(Measured(true, 1.0, 1.0, 1920), target, 1920, 960, true) == 1920,
+          "a fast direct preview stays at the full view");
+    check(AdaptiveDirectPreviewDimension(Measured(false, 1.0, 1.0, 960), target, 1920, 1920, false) == 1920,
+          "a floor of the full view is the full view");
+    check(AdaptiveDirectPreviewDimension(Measured(false, 1.0, 1.0, 64), target, 64, 960, false) == 64,
+          "a maximum below the floor wins");
+    {
+        // A CPU direct preview whose cost is per pixel settles within the
+        // target, between the floor and the view.
+        int edge = AdaptiveDirectPreviewDimension({}, target, 1920, 960, false);
+        for (int i = 0; i < 40; ++i) {
+            const double trace = 2.0 + 25.0 * double(edge) * edge * 9 / 16 / 1e6;
+            edge = AdaptiveDirectPreviewDimension(Measured(false, trace, 2.0, unsigned(edge)), target, 1920, 960,
+                                                  false);
+            check(edge >= 960 && edge <= 1920, "a direct preview leaves its range");
+        }
+        const double trace = 2.0 + 25.0 * double(edge) * edge * 9 / 16 / 1e6;
+        check(trace <= target * 1.15, "a direct preview settles over the target");
+        check(edge > 960, "a direct preview within the target does not grow");
+    }
+
+    {
+        // The approximate preview's filter: a constant stays; noise on a flat
+        // surface is smoothed; a crease (different normals) and a silhouette
+        // (different distances) are not blurred.
+        using prism::session::ApproximateGuidePixel;
+        using prism::session::FilterApproximatePreview;
+        constexpr unsigned w = 32, h = 24;
+        std::vector<float> colour(size_t(w) * h * 4);
+        std::vector<ApproximateGuidePixel> guides(size_t(w) * h);
+        prism::session::ApproximateFilterScratch scratch;
+        auto set = [&](unsigned x, unsigned y, float value, float nx, float nz, float distance) {
+            float *c = colour.data() + (size_t(y) * w + x) * 4;
+            c[0] = c[1] = c[2] = value;
+            c[3] = 1.0f;
+            ApproximateGuidePixel &g = guides[size_t(y) * w + x];
+            g.normal[0] = nx; g.normal[1] = 0.0f; g.normal[2] = nz;
+            g.distance = distance;
+        };
+        auto at = [&](unsigned x, unsigned y) { return colour[(size_t(y) * w + x) * 4]; };
+        auto constantImage = [&] {
+            for (unsigned y = 0; y < h; ++y)
+                for (unsigned x = 0; x < w; ++x) set(x, y, 0.25f, 0.0f, 1.0f, 10.0f);
+            FilterApproximatePreview(colour.data(), guides.data(), w, h, scratch);
+            bool constant = true;
+            for (unsigned y = 0; y < h; ++y)
+                for (unsigned x = 0; x < w; ++x) constant = constant && std::abs(at(x, y) - 0.25f) < 1e-5f;
+            return constant;
+        };
+        check(constantImage(), "the filter changes a constant image");
+
+        unsigned state = 1u;
+        auto noise = [&] { state = state * 1664525u + 1013904223u; return float(state >> 8) / float(1u << 24); };
+        {
+            double before = 0.0, after = 0.0;
+            for (unsigned y = 0; y < h; ++y)
+                for (unsigned x = 0; x < w; ++x) {
+                    const float v = 0.5f * noise();
+                    set(x, y, v, 0.0f, 1.0f, 10.0f);
+                    before += (v - 0.25f) * (v - 0.25f);
+                }
+            FilterApproximatePreview(colour.data(), guides.data(), w, h, scratch);
+            for (unsigned y = 0; y < h; ++y)
+                for (unsigned x = 0; x < w; ++x) after += (at(x, y) - 0.25f) * (at(x, y) - 0.25f);
+            check(after < 0.1 * before, "the filter leaves most of the noise on a flat surface");
+        }
+
+        auto split = [&](auto setHalf, char const *what) {
+            for (unsigned y = 0; y < h; ++y)
+                for (unsigned x = 0; x < w; ++x) setHalf(x, y, x < w / 2);
+            FilterApproximatePreview(colour.data(), guides.data(), w, h, scratch);
+            check(std::abs(at(w / 2 - 1, h / 2) - 1.0f) < 1e-3f && at(w / 2, h / 2) < 1e-3f, what);
+        };
+        split([&](unsigned x, unsigned y, bool left) {
+            if (left) set(x, y, 1.0f, 0.0f, 1.0f, 10.0f);
+            else set(x, y, 0.0f, 1.0f, 0.0f, 10.0f);
+        }, "the filter blurs across a crease");
+        split([&](unsigned x, unsigned y, bool left) {
+            if (left) set(x, y, 1.0f, 0.0f, 1.0f, 5.0f);
+            else set(x, y, 0.0f, 0.0f, 1.0f, 20.0f);
+        }, "the filter blurs across a silhouette");
+        // A non-finite guide leaves the image finite.
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x) set(x, y, 0.5f * noise(), 0.0f, 1.0f, 10.0f);
+        guides[size_t(h / 2) * w + w / 2].normal[0] = std::nanf("");
+        guides[size_t(h / 2) * w + w / 2 + 1].distance = std::nanf("");
+        FilterApproximatePreview(colour.data(), guides.data(), w, h, scratch);
+        bool finite = true;
+        for (float v : colour) finite = finite && std::isfinite(v);
+        check(finite, "a non-finite guide made the filtered preview non-finite");
+    }
 
     if (failures == 0) std::cout << "adaptive preview sizing: all checks passed\n";
     return failures == 0 ? 0 : 1;

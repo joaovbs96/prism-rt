@@ -3,6 +3,7 @@
 // displacement of triangle slots, deforming points).
 
 #include "scene_impl.h"
+#include "curve_conversion.h"
 #include "material/program/texcoord_sets.h"
 
 namespace prism::scene_detail {
@@ -56,6 +57,11 @@ MeshDesc RetainMesh(MeshDesc desc)
           "a triangle list needs three indices per triangle");
     desc.normals = Retain(std::move(desc.normals), "normals");
     CheckArray(desc.normals, "normals", 3, true, false);
+    for (auto& sample : desc.normalSamples) {
+        sample.value = Retain(std::move(sample.value), "normalSamples");
+        CheckArray(sample.value, "normalSamples", 3, true, false);
+        Check(sample.value.count == desc.normals.count, "normalSamples need as many elements as normals");
+    }
     desc.uvs = Retain(std::move(desc.uvs), "uvs");
     CheckArray(desc.uvs, "uvs", 2, true, false);
     desc.tangents = Retain(std::move(desc.tangents), "tangents");
@@ -105,6 +111,48 @@ SpheresDesc RetainSpheres(SpheresDesc desc)
     Check(desc.radii.components == 1 && desc.radii.type == DataType::Float32, "sphere radii need Float32 values");
     Check(!desc.radii.empty() && desc.radii.count == Nearest(desc.centers).count,
           "spheres need one radius per center");
+    return desc;
+}
+
+CurvesDesc RetainCurves(CurvesDesc desc)
+{
+    Check(!desc.points.empty(), "curves need points");
+    for (auto& sample : desc.points) {
+        sample.value = Retain(std::move(sample.value), "curve points");
+        CheckArray(sample.value, "curve points", 3, true, false);
+    }
+    desc.curveVertexCounts = Retain(std::move(desc.curveVertexCounts), "curveVertexCounts");
+    desc.curveIndices = Retain(std::move(desc.curveIndices), "curveIndices");
+    CheckArray(desc.curveVertexCounts, "curveVertexCounts", 1, false, true);
+    CheckArray(desc.curveIndices, "curveIndices", 1, false, true);
+    desc.widths = Retain(std::move(desc.widths), "curve widths");
+    Check(desc.widths.empty() || (desc.widths.components == 1 && desc.widths.type == DataType::Float32),
+          "curve widths need Float32 values");
+    desc.normals = Retain(std::move(desc.normals), "curve normals");
+    CheckArray(desc.normals, "curve normals", 3, true, false);
+    for (auto& primvar : desc.primvars) {
+        primvar.data = Retain(std::move(primvar.data), "primvar");
+        Check(primvar.data.components >= 1 && primvar.data.components <= 4, "primvar '" + primvar.name +
+              "' needs 1-4 components");
+        Check(primvar.data.type != DataType::UInt8, "primvar '" + primvar.name + "' has an unsupported data type");
+    }
+    // Sizes and counts: the conversion checks them now, so an inconsistent
+    // description fails here and not at commit.
+    curves::Refine(desc, 1.0, true);
+    return desc;
+}
+
+VolumeDesc RetainVolume(VolumeDesc desc)
+{
+    for (VolumeFieldDesc& field : desc.fields) {
+        if (!field.file.empty()) continue;
+        field.values = Retain(std::move(field.values), "volume field values");
+        Check(field.values.type == DataType::Float32 && field.values.components == 1,
+              "a dense volume field needs Float32 values");
+        Check(field.dims[0] > 0 && field.dims[1] > 0 && field.dims[2] > 0 &&
+                  field.values.count == size_t(field.dims[0]) * size_t(field.dims[1]) * size_t(field.dims[2]),
+              "a dense volume field needs dims[0] * dims[1] * dims[2] values");
+    }
     return desc;
 }
 
@@ -436,6 +484,21 @@ size_t DisplaceTriangleSlots(Mesh& mesh, std::vector<int>& slots, std::vector<Ma
     return refinedTriangles;
 }
 
+// The displacers of a polygon mesh's faces, from its slots' materials (null: one that does not displace).
+mesh::Displacers SlotDisplacers(MeshDesc const& desc, size_t faces,
+                                std::vector<std::shared_ptr<Material>> const& slotMaterials)
+{
+    if (slotMaterials.empty()) return {};
+    BufferView const& slots = desc.faceMaterialSlots;
+    if (slots.empty()) return slotMaterials[0].get();
+    std::vector<Material const*> faceMaterials(faces, slotMaterials[0].get());
+    for (size_t f = 0; f < faces && f < slots.count; ++f) {
+        const int slot = IntAt(slots, f);
+        if (slot > 0 && size_t(slot) < slotMaterials.size()) faceMaterials[f] = slotMaterials[size_t(slot)].get();
+    }
+    return mesh::Displacers(faceMaterials);
+}
+
 // ── Deformation (docs/motion_blur.md)
 
 // Whether a mesh's points move: several point samples, or velocities for the
@@ -450,6 +513,23 @@ bool Deforms(MeshDesc const& desc)
     const size_t count = desc.points.front().value.count;
     for (auto const& sample : desc.points)
         if (sample.value.count != count) return false;
+    return true;
+}
+
+// The vectors at `time` as 3 floats each, between the samples bracketing it;
+// false: those have different counts.
+static bool VectorsAt(Sampled<BufferView> const& samples, double time, std::vector<float>& out)
+{
+    const motion::Bracket b = motion::BracketOf(samples, time);
+    BufferView const& a = samples[b.lower].value;
+    BufferView const& c = samples[b.upper].value;
+    if (a.count != c.count) return false;
+    out.resize(3 * a.count);
+    const float w = float(b.weight);
+    for (size_t i = 0; i < 3 * a.count; ++i) {
+        const float x = FloatAt(a, i), y = FloatAt(c, i);
+        out[i] = b.lower == b.upper ? x : x + (y - x) * w;
+    }
     return true;
 }
 
@@ -483,17 +563,13 @@ bool PointsAt(MeshDesc const& desc, double time, double timeCodesPerSecond, std:
         }
         return true;
     }
-    const motion::Bracket b = motion::BracketOf(points, time);
-    BufferView const& a = points[b.lower].value;
-    BufferView const& c = points[b.upper].value;
-    if (a.count != c.count) return false;
-    out.resize(3 * a.count);
-    const float w = float(b.weight);
-    for (size_t i = 0; i < 3 * a.count; ++i) {
-        const float x = FloatAt(a, i), y = FloatAt(c, i);
-        out[i] = b.lower == b.upper ? x : x + (y - x) * w;
-    }
-    return true;
+    return VectorsAt(points, time, out);
+}
+
+// A mesh's normals at `time`; false: MeshDesc::normals hold at every time.
+bool NormalsAt(MeshDesc const& desc, double time, std::vector<float>& out)
+{
+    return !desc.normalSamples.empty() && VectorsAt(desc.normalSamples, time, out);
 }
 
 } // namespace prism::scene_detail

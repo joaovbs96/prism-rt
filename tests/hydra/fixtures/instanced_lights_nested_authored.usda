@@ -1,0 +1,18 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+    subLayers = [
+        @instanced_lights_nested.usda@
+    ]
+)
+
+# instanced_lights_nested.usda without its native and nested instances.
+over "World" (
+    variants = {
+        string lamps = "authored"
+    }
+)
+{
+}

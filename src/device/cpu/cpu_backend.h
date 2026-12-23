@@ -11,16 +11,25 @@
 // The integrator's stages in the render profile (PRISM_RENDER_PROFILE).
 #include "core/render_profile.h"
 #define PRISM_PROFILE(stage) ::prism::profiling::Scope prismProfileScope(::prism::profiling::stage)
+#if PRISM_HAS_OPENVDB
+// Heterogeneous volumes (integrator/volumes.h; the grids' buffers in cpu_volumes.h).
+#undef PRISM_FEATURE_VOLUMES // features.h's default, included before this file
+#define PRISM_FEATURE_VOLUMES 1
+#endif
 #include "integrator/path_tracer.h"
+#if PRISM_FEATURE_VOLUMES
+#include "integrator/volume_grid.h"
+#include "device/cpu/cpu_volumes.h"
+#endif
 #include "device/light_table.h"
 #include "device/mnee_scene.h"
 #include "device/opaque_occluders.h"
-#include "device/cpu/cpu_placements.h"
 #include "device/cpu/caustic_film.h"
 #include "camera/camera_rays.h"
 #include "scene/scene_manager.h"
 #include "material/program/dispersion.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 
@@ -37,11 +46,14 @@ struct CpuHit {
     prism::ObjectSpace objectSpace;  // RayHit::objectSpace
     // RayHit::bary_derivatives
     float baryDerivatives[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // A curve: thin, it bounds no medium.
+    bool curve = false;
 };
 
 struct CpuShading {
-    std::optional<RayHit> hit;   // after Material::perturbNormal
+    std::optional<RayHit> hit;
     ::Material* material = nullptr;
+    bool thin = false;           // CpuHit::curve
     // prepare() results are only read through the shading context.
     mutable ::Material::PreparedShadingContext prepared;
 };
@@ -52,33 +64,8 @@ inline float3 FromFloat3(Float3 const& v) { return float3(v.x(), v.y(), v.z()); 
 struct CpuBackend {
     SceneManager* scene = nullptr;
     LightTable const* lights = nullptr;
-    // CpuSceneState::placements (null: every question goes to the scene's maps).
-    CpuPlacements const* placements = nullptr;
     Rng rng = {0u};
 
-    CpuPlacement const* placement(unsigned id) const { return placements ? placements->find(id) : nullptr; }
-    // SceneManager::getMaterial through the placement table.
-    ::Material* materialOf(RTCRayHit const& raw) const
-    {
-        const unsigned id = raw.hit.instID[0] != RTC_INVALID_GEOMETRY_ID ? raw.hit.instID[0] : raw.hit.geomID;
-        if (CpuPlacement const* p = placement(id))
-            return CpuPlacements::MaterialOf(*p, raw.hit.primID, raw.hit.instID[0]);
-        return scene->getMaterial(raw);
-    }
-    ::Material* materialOf(RayHit const& rh) const
-    {
-        if (CpuPlacement const* p = placement(unsigned(rh.geomid)))
-            return CpuPlacements::MaterialOf(*p, rh.primid, rh.instid);
-        return scene->getMaterial(rh);
-    }
-    // Whether a placement is an analytic-sphere geometry.
-    bool sphereGeometry(int id) const
-    {
-        if (CpuPlacement const* p = placement(unsigned(id))) return p->sphere;
-        auto geometry = scene->geometry.find(id);
-        return geometry != scene->geometry.end() && geometry->second &&
-               geometry->second->type == RTC_GEOMETRY_TYPE_SPHERE_POINT;
-    }
     // The primitives that always block shadow rays (CpuSceneState::occluders;
     // null: none known, every shadow ray takes the per-hit path).
     OpaqueOccluders const* occluders = nullptr;
@@ -154,9 +141,9 @@ struct CpuBackend {
         const prism::PathRay query = ToQuery(ray);
         const RTCRayHit raw = cached ? pendingHit : scene->intersectRaw(query);
         if (raw.hit.geomID == RTC_INVALID_GEOMETRY_ID || scene->lightLinking)
-            return Prepared(prepareHit(raw, query));
-        ::Material* material = materialOf(raw);
-        if (!material || !material->provenOpaque()) return Prepared(prepareHit(raw, query), material);
+            return Prepared(scene->prepareHit(raw, query));
+        ::Material* material = scene->getMaterial(raw);
+        if (!material || !material->provenOpaque()) return Prepared(scene->prepareHit(raw, query), material);
         CpuHit hit;
         hit.surface.valid = true;
         hit.surface.t = raw.ray.tfar;
@@ -178,23 +165,12 @@ struct CpuBackend {
             a.tnear == b.tnear && a.tfar == b.tfar;
     }
 
-    // SceneManager::prepareHit with the placement's facts from the table.
-    RayHit prepareHit(RTCRayHit const& raw, prism::PathRay const& query) const
-    {
-        if (raw.hit.geomID != RTC_INVALID_GEOMETRY_ID) {
-            const unsigned id = raw.hit.instID[0] != RTC_INVALID_GEOMETRY_ID ? raw.hit.instID[0] : raw.hit.geomID;
-            if (CpuPlacement const* p = placement(id)) return scene->prepareHit(raw, query, &p->hit);
-        }
-        return scene->prepareHit(raw, query);
-    }
-
-    // SceneManager::castRayCulled; without culling, one query prepared
-    // through the placement table.
+    // SceneManager::castRayCulled; without culling, one query.
     CpuHit intersect(::PathRay const& ray)
     {
         if (culling) return Prepared(scene->castRayCulled(ToQuery(ray), culling));
         const prism::PathRay query = ToQuery(ray);
-        return Prepared(prepareHit(scene->intersectRaw(query), query));
+        return Prepared(scene->prepareHit(scene->intersectRaw(query), query));
     }
 
     // `material`: the hit's material when already looked up.
@@ -206,13 +182,20 @@ struct CpuBackend {
         hit.instancePrimvars = rh.instancePrimvars;
         hit.objectSpace = rh.objectSpace;
         for (int i = 0; i < 4; ++i) hit.baryDerivatives[i] = rh.bary_derivatives[i];
-        if (hit.surface.valid) hit.material = material ? material : materialOf(rh);
-        if (hit.surface.valid && sphereGeometry(rh.geomid)) {
+        if (!hit.surface.valid) return hit;
+        PlacementRecord const& placed = scene->hitRecord(rh.geomid);
+        hit.material = material ? material : scene->materialOf(placed, unsigned(rh.primid), unsigned(rh.instid));
+        if (placed.flags & PlacementRecord::kCurves) {
+            // The curve's radius scales its intersection error.
+            auto const* curve = static_cast<CurveGeometry const*>(scene->geometryOf(placed));
+            hit.curve = true;
+            hit.surface.offsetError = hitOffsetError(hit.surface.o, hit.surface.t,
+                                                     curve->radiusAt(unsigned(rh.primid), rh.bary_u));
+        }
+        if (placed.flags & PlacementRecord::kSpheres) {
             // An analytic sphere's radius scales its intersection error.
-            CpuPlacement const* known = placement(unsigned(rh.geomid));
-            Geometry* geometry = known ? known->geometry : scene->geometry.at(rh.geomid);
             float radius = 0.0f;
-            if (geometry->analyticSphere(unsigned(rh.primid), nullptr, &radius))
+            if (scene->geometryOf(placed)->analyticSphere(unsigned(rh.primid), nullptr, &radius))
                 hit.surface.offsetError = hitOffsetError(hit.surface.o, hit.surface.t, radius);
         }
         return hit;
@@ -229,7 +212,8 @@ struct CpuBackend {
         for (int i = 0; i < 4; ++i) shading.hit->bary_derivatives[i] = hit.baryDerivatives[i];
         shading.hit->animation_time = animationTime;
         shading.material = hit.material;
-        hit.material->perturbNormal(*shading.hit);
+        shading.thin = hit.curve;
+        shading.hit->curve = hit.curve;
         hit.material->prepare(*shading.hit, shading.prepared);
         return shading;
     }
@@ -301,7 +285,7 @@ struct CpuBackend {
         result.medium = noMedium();
         result.interior = false;
         result.ior = 1.0f;
-        if (entersMedium(result.sample, shading.hit->front_face)) {
+        if (!shading.thin && entersMedium(result.sample, shading.hit->front_face)) {
             result.medium = medium(shading);
             profiling::Scope timer(profiling::MaterialMedium);
             if (const auto ior = shading.material->interiorIor(*shading.hit, shading.prepared)) {
@@ -321,7 +305,7 @@ struct CpuBackend {
     // sphere too.
     uint mediumObject(CpuHit const& hit)
     {
-        return mediumObjectId(hit.surface.instance, hit.surface.primitive, sphereGeometry(int(hit.surface.instance)));
+        return mediumObjectId(hit.surface.instance, hit.surface.primitive, scene->spheres(int(hit.surface.instance)));
     }
 
     bool supportsNee(CpuShading const& shading) { return shading.material->supportsNee(*shading.hit); }
@@ -373,9 +357,8 @@ struct CpuBackend {
     // a GPU pass, which places the scene at its instant).
     MneeFrame surfaceFrame(CpuHit const& hit) const
     {
-        if (!hit.surface.valid || sphereGeometry(int(hit.surface.instance))) return invalidMneeFrame();
-        CpuPlacement const* known = placement(hit.surface.instance);
-        const SceneManager::HitPlacement facts = known ? known->hit : scene->hitPlacement(hit.surface.instance);
+        if (!hit.surface.valid || scene->spheres(int(hit.surface.instance))) return invalidMneeFrame();
+        const SceneManager::HitPlacement facts = scene->hitPlacement(hit.surface.instance);
         if (!facts.geometry || facts.geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE || !facts.interpolation)
             return invalidMneeFrame();
         prism::motion::MovingPlacement const* moving = motion ? motion->find(int(hit.surface.instance)) : nullptr;
@@ -502,7 +485,7 @@ struct CpuBackend {
         if (causticFilm) causticFilm->add(pixel, value, rng.next());
     }
     // The wall's BSDF sampled towards -hit.surface.d at xi, as a path's vertex
-    // samples it (perturbNormal, prepare).
+    // samples it (prepare).
     BsdfSample thinSample(CpuHit const& hit, float4 xi)
     {
         const CpuShading shading = prepare(hit);
@@ -517,6 +500,7 @@ struct CpuBackend {
         rh.objectSpace = hit.objectSpace;
         for (int i = 0; i < 4; ++i) rh.bary_derivatives[i] = hit.baryDerivatives[i];
         rh.animation_time = animationTime;
+        rh.curve = hit.curve;
         return hit.material->cutoutOpacity(rh);
     }
 
@@ -571,10 +555,7 @@ struct CpuBackend {
     std::pair<uint32_t, uint32_t> linkMasks(CpuHit const& hit) const
     {
         if (!scene->lightLinking) return {~0u, ~0u};
-        if (CpuPlacement const* p = placement(hit.surface.instance)) return p->linkMasks;
-        auto found = scene->placement_link_masks.find(int(hit.surface.instance));
-        return found == scene->placement_link_masks.end() ? std::pair<uint32_t, uint32_t>{0u, 0u}
-                                                          : found->second;
+        return scene->linkMasks(int(hit.surface.instance));
     }
 
     float emitterPdfArea(CpuHit const& hit)
@@ -583,12 +564,7 @@ struct CpuBackend {
         // PRISM_MOTION_LIGHTS=bsdf: moving emitters are not in the table.
         if (motion && motion->movingIds.contains(int(hit.surface.instance))) return 0.0f;
         if (!lights->varyingEmitters.empty()) {
-            CpuPlacement const* p = placement(hit.surface.instance);
-            std::vector<float> const* densities = nullptr;
-            if (p) densities = p->varyingEmitter;
-            else if (auto found = lights->varyingEmitters.find(int(hit.surface.instance));
-                     found != lights->varyingEmitters.end())
-                densities = &found->second;
+            std::vector<float> const* densities = lights->varyingEmitters.get(int(hit.surface.instance));
             if (densities && hit.surface.primitive < densities->size()) {
                 const float density = (*densities)[hit.surface.primitive];
                 if (density != 0.0f) return density < 0.0f && !hit.surface.front_face ? 0.0f : std::abs(density);
@@ -598,23 +574,14 @@ struct CpuBackend {
         auto found = lights->emitters.find(hit.material);
         if (found == lights->emitters.end()) return 0.0f;
         if (!found->second.twoSided && !hit.surface.front_face) return 0.0f;
-        if (CpuPlacement const* p = placement(hit.surface.instance)) return p->triangle ? found->second.pdfArea : 0.0f;
-        auto geometry = scene->geometry.find(int(hit.surface.instance));
-        if (geometry == scene->geometry.end() || !geometry->second ||
-            geometry->second->type != RTC_GEOMETRY_TYPE_TRIANGLE)
-            return 0.0f;
-        return found->second.pdfArea;
+        return scene->triangles(int(hit.surface.instance)) ? found->second.pdfArea : 0.0f;
     }
     bool varyingEmitters() const { return lights && !lights->varyingEmitters.empty(); }
 
     uint emitterSphere(CpuHit const& hit)
     {
         if (!lights || lights->sphereEmitters.empty()) return kNoEmitterSphere;
-        std::vector<uint32_t> const* spheres = nullptr;
-        if (CpuPlacement const* p = placement(hit.surface.instance)) spheres = p->sphereEmitters;
-        else if (auto found = lights->sphereEmitters.find(int(hit.surface.instance));
-                 found != lights->sphereEmitters.end())
-            spheres = &found->second;
+        std::vector<uint32_t> const* spheres = lights->sphereEmitters.get(int(hit.surface.instance));
         if (!spheres || hit.surface.primitive >= spheres->size()) return kNoEmitterSphere;
         return (*spheres)[hit.surface.primitive];
     }
@@ -626,17 +593,17 @@ struct CpuBackend {
         profiling::Scope timer(profiling::Emission);
         using namespace light_table_detail;
         const int placement = int(asuint(light.p0.w));
-        auto found = scene->geometry.find(placement);
-        if (found == scene->geometry.end() || !found->second || !found->second->geom) return float3(0.0f);
-        auto* mesh = dynamic_cast<Mesh*>(found->second);
+        Geometry* geometry = scene->placedGeometry(placement);
+        if (!geometry || !geometry->geom) return float3(0.0f);
+        auto* mesh = dynamic_cast<Mesh*>(geometry);
         if (!mesh || size_t(light.info.z) * 3 + 2 >= mesh->indices.size()) return float3(0.0f);
         float const* vertices = static_cast<float const*>(
-            rtcGetGeometryBufferData(found->second->geom, RTC_BUFFER_TYPE_VERTEX, 0));
+            rtcGetGeometryBufferData(geometry->geom, RTC_BUFFER_TYPE_VERTEX, 0));
         if (!vertices) return float3(0.0f);
         EmitterTriangle triangle;
         triangle.placement = placement;
         triangle.primitive = light.info.z;
-        triangle.instanced = scene->intersection_geometry.contains(placement);
+        triangle.instanced = scene->instanced(placement);
         const unsigned* idx = &mesh->indices[3 * size_t(light.info.z)];
         Float3 a(vertices[3 * idx[0]], vertices[3 * idx[0] + 1], vertices[3 * idx[0] + 2]);
         Float3 b(vertices[3 * idx[1]], vertices[3 * idx[1] + 1], vertices[3 * idx[1] + 2]);
@@ -652,7 +619,7 @@ struct CpuBackend {
             }
         }
         triangle.objectNormal = cross(b - a, c - a);
-        triangle.material = PrimitiveMaterial(*scene, placement, found->second, light.info.z, triangle.instanced);
+        triangle.material = PrimitiveMaterial(*scene, placement, geometry, light.info.z, triangle.instanced);
         if (!triangle.material) return float3(0.0f);
         RayHit hit = EmitterHit(*scene, triangle, barycentrics.x, barycentrics.y, ToFloat3(ray.ray.origin),
                                 ToFloat3(ray.ray.direction), distance, ToFootprint(ray.footprint), layer, time);
@@ -660,9 +627,34 @@ struct CpuBackend {
         return FromFloat3(NonNegative(triangle.material->emittedRadiance(hit)));
     }
 
-    int maxDepth() { return scene->max_depth; }
+    // A preview's depth limit (TraceOverrides::depthLimit; 0: the scene's).
+    int depthLimit = 0;
+    int maxDepth() { return depthLimit > 0 ? std::min(depthLimit, scene->max_depth) : scene->max_depth; }
     int rouletteDepth() { return scene->rr_min_depth; }
     bool environmentMis() { return scene->environmentSampling; }
+
+#if PRISM_FEATURE_VOLUMES
+    // CpuSceneState::volumes (null: none).
+    CpuVolumes const* volumes = nullptr;
+    uint volumeCount() const { return volumes ? volumes->volumeCount : 0u; }
+    uint volumeEmissionCount() const { return volumes ? uint(volumes->records.size()) - volumes->volumeCount : 0u; }
+    VolumeRecord volume(uint i) const { return volumes->records[i]; }
+    float volumeDensity(uint i, float3 index) const
+    {
+        return max(0.0f, volumeGridSampleIndex(volumes->buffers[i], 0u, index));
+    }
+    float volumeMajorant(uint i, uint cell) const { return volumes->majorants[i][cell]; }
+    bool volumeStepsLeft(uint steps) const { return steps <= kVolumeMaxSteps; }
+    float3 volumeTable(uint i, uint node, uint column) const
+    {
+        float const* entry = volumes->tables[i] + size_t(node) * 6u + size_t(column) * 3u;
+        return float3(entry[0], entry[1], entry[2]);
+    }
+    void volumeStepCap() const { volumes->set->stepCaps.fetch_add(1u, std::memory_order_relaxed); }
+    void volumeMajorantMiss() const { volumes->set->majorantMisses.fetch_add(1u, std::memory_order_relaxed); }
+    void volumeEventCap() const { volumes->set->eventCaps.fetch_add(1u, std::memory_order_relaxed); }
+    int maxVolumeDepth() const { return scene->max_volume_depth; }
+#endif
 
     static prism::RayFootprint ToFootprint(::RayFootprint const& f)
     {

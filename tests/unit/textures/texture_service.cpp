@@ -1,6 +1,7 @@
 #include "texture/gpu_file.h"
 #include "texture/texture_service.h"
 #include "core/resource_limits.h"
+#include "cache/store.h"
 #include "cache/trim_engine.h"
 
 #include <OpenImageIO/imagebuf.h>
@@ -539,6 +540,26 @@ int main()
         require(reloaded->preparedPath() == reloadedPath && std::filesystem::exists(reloadedPath),
                 "evicted texture was not prepared again on reload");
         reloaded.reset();
+
+#ifdef _WIN32
+        // The file another process publishes while this one still writes stays (here
+        // one with other texels): opens of a name fail while a rename replaces it.
+        {
+            auto other = serviceAt(root / "published-other");
+            const auto ourCache = root / "published-ours";
+            const auto prepared = ourCache / other->prepare(source)->preparedPath().filename();
+            const std::filesystem::path theirs = other->prepare(changedPath)->preparedPath();
+            std::atomic<int> uses{0};
+            prism::cache::testing::SetUseHook([&](std::filesystem::path const &path) {
+                // Listed before the look at the cache, then before the write.
+                if (path == prepared && ++uses == 2) std::filesystem::copy_file(theirs, prepared);
+            });
+            const auto ours = serviceAt(ourCache)->prepare(source);
+            const bool kept = bytes(ours->preparedPath()) == bytes(theirs);
+            prism::cache::testing::SetUseHook({});
+            require(uses >= 2 && kept, "a prepared texture replaced the one another process published first");
+        }
+#endif
 
         // OIIO refuses JPEGs whose first APP13 resource is not IPTC; the
         // service must still prepare them from a copy without that segment.

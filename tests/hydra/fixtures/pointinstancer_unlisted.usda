@@ -1,0 +1,216 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Gprims and lights under a PointInstancer draw only through a listed prototype:
+# only the red, blue and yellow cards show. Green parts and the sphere light are
+# unlisted and must not.
+class "Library"
+{
+    def Xform "Widget"
+    {
+        def PointInstancer "Dots"
+        {
+            point3f[] positions = [(0, 0, 0)]
+            int[] protoIndices = [0]
+            rel prototypes = </Library/Widget/Dots/Dot>
+
+            def Mesh "Dot"
+            {
+                int[] faceVertexCounts = [4]
+                int[] faceVertexIndices = [0, 1, 2, 3]
+                point3f[] points = [(-0.35, -0.35, 0), (0.35, -0.35, 0), (0.35, 0.35, 0), (-0.35, 0.35, 0)]
+                color3f[] primvars:displayColor = [(0.8, 0.8, 0.1)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Mesh "StrayDot"
+            {
+                int[] faceVertexCounts = [4]
+                int[] faceVertexIndices = [0, 1, 2, 3]
+                point3f[] points = [(-0.35, -0.35, 0), (0.35, -0.35, 0), (0.35, 0.35, 0), (-0.35, 0.35, 0)]
+                color3f[] primvars:displayColor = [(0.1, 0.8, 0.1)]
+                uniform token subdivisionScheme = "none"
+                double3 xformOp:translate = (1, 0, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+}
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 20
+        float verticalAperture = 20
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 7)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def PointInstancer "Field"
+    {
+        point3f[] positions = [(-1.5, 1.5, 0), (-0.5, 1.5, 0), (0.5, 1.5, 0), (1, 0, 0)]
+        int[] protoIndices = [0, 0, 1, 2]
+        rel prototypes = [
+            </World/Field/Prototypes/Card>,
+            </World/Field/Prototypes/Assembly>,
+        </World/External>,
+        ]
+
+        def Mesh "DirectStray"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-0.35, -0.35, 0), (0.35, -0.35, 0), (0.35, 0.35, 0), (-0.35, 0.35, 0)]
+            color3f[] primvars:displayColor = [(0.1, 0.8, 0.1)]
+            uniform token subdivisionScheme = "none"
+            double3 xformOp:translate = (1.5, 1.5, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+        }
+
+        def Scope "Prototypes"
+        {
+            def Mesh "Card"
+            {
+                int[] faceVertexCounts = [4]
+                int[] faceVertexIndices = [0, 1, 2, 3]
+                point3f[] points = [(-0.35, -0.35, 0), (0.35, -0.35, 0), (0.35, 0.35, 0), (-0.35, 0.35, 0)]
+                color3f[] primvars:displayColor = [(0.8, 0.1, 0.1)]
+                uniform token subdivisionScheme = "none"
+            }
+
+            def Xform "Assembly"
+            {
+                def PointInstancer "Parts"
+                {
+                    point3f[] positions = [(0, 0, 0)]
+                    int[] protoIndices = [0]
+                    rel prototypes = </World/Field/Prototypes/Assembly/Parts/Part>
+
+                    def Mesh "Part"
+                    {
+                        int[] faceVertexCounts = [4]
+                        int[] faceVertexIndices = [0, 1, 2, 3]
+                        point3f[] points = [(-0.35, -0.35, 0), (0.35, -0.35, 0), (0.35, 0.35, 0), (-0.35, 0.35, 0)]
+                        color3f[] primvars:displayColor = [(0.1, 0.1, 0.8)]
+                        uniform token subdivisionScheme = "none"
+                    }
+
+                    def Mesh "StrayPart"
+                    {
+                        int[] faceVertexCounts = [4]
+                        int[] faceVertexIndices = [0, 1, 2, 3]
+                        point3f[] points = [(-0.35, -0.35, 0), (0.35, -0.35, 0), (0.35, 0.35, 0), (-0.35, 0.35, 0)]
+                        color3f[] primvars:displayColor = [(0.1, 0.8, 0.1)]
+                        uniform token subdivisionScheme = "none"
+                        double3 xformOp:translate = (1, 0, 0)
+                        uniform token[] xformOpOrder = ["xformOp:translate"]
+                    }
+                }
+            }
+
+            def Mesh "StrayCard"
+            {
+                int[] faceVertexCounts = [4]
+                int[] faceVertexIndices = [0, 1, 2, 3]
+                point3f[] points = [(-0.35, -0.35, 0), (0.35, -0.35, 0), (0.35, 0.35, 0), (-0.35, 0.35, 0)]
+                color3f[] primvars:displayColor = [(0.1, 0.8, 0.1)]
+                uniform token subdivisionScheme = "none"
+                double3 xformOp:translate = (-1.5, 0.5, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def Sphere "StraySphere"
+            {
+                double radius = 0.35
+                float3[] extent = [(-0.35, -0.35, -0.35), (0.35, 0.35, 0.35)]
+                color3f[] primvars:displayColor = [(0.1, 0.8, 0.1)]
+                double3 xformOp:translate = (-0.5, 0.5, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def BasisCurves "StrayCurve"
+            {
+                uniform token type = "linear"
+                int[] curveVertexCounts = [2]
+                point3f[] points = [(0.15, 0.5, 0), (0.85, 0.5, 0)]
+                float[] widths = [0.3] (interpolation = "constant")
+                color3f[] primvars:displayColor = [(0.1, 0.8, 0.1)]
+            }
+
+            def PointInstancer "StrayNested"
+            {
+                point3f[] positions = [(1.5, 0.5, 0)]
+                int[] protoIndices = [0]
+                rel prototypes = </World/Field/Prototypes/StrayNested/Inner>
+
+                def Mesh "Inner"
+                {
+                    int[] faceVertexCounts = [4]
+                    int[] faceVertexIndices = [0, 1, 2, 3]
+                    point3f[] points = [(-0.35, -0.35, 0), (0.35, -0.35, 0), (0.35, 0.35, 0), (-0.35, 0.35, 0)]
+                    color3f[] primvars:displayColor = [(0.1, 0.8, 0.1)]
+                    uniform token subdivisionScheme = "none"
+                }
+            }
+
+            def SphereLight "StrayLight"
+            {
+                float inputs:intensity = 60
+                float inputs:radius = 0.15
+                double3 xformOp:translate = (1.5, 0.5, 0.5)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def "StrayInstance" (
+                instanceable = true
+                prepend references = </Library/Widget>
+            )
+            {
+                double3 xformOp:translate = (-1.5, -0.5, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+        }
+    }
+
+    # A prototype outside its instancer draws where it is authored, too.
+    def Mesh "External"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.35, -0.35, 0), (0.35, -0.35, 0), (0.35, 0.35, 0), (-0.35, 0.35, 0)]
+        color3f[] primvars:displayColor = [(0.8, 0.1, 0.1)]
+        uniform token subdivisionScheme = "none"
+        double3 xformOp:translate = (0.5, -0.5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def "Left" (
+        instanceable = true
+        prepend references = </Library/Widget>
+    )
+    {
+        double3 xformOp:translate = (-1.5, -1.5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def "Right" (
+        instanceable = true
+        prepend references = </Library/Widget>
+    )
+    {
+        double3 xformOp:translate = (0.5, -1.5, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 1
+    }
+}

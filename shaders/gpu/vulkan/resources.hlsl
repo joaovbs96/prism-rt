@@ -51,8 +51,19 @@ uint gpu_next_item()
 [[vk::binding(kSlotAccumulation, 0)]] RWStructuredBuffer<float4> g_accumulation;
 [[vk::binding(kSlotTextureFeedback, 0)]] RWStructuredBuffer<uint> g_textureFeedback;
 [[vk::binding(kSlotAccel, 0)]] RaytracingAccelerationStructure g_scene;
-[[vk::binding(kSlotImageBase, 0)]] Texture2D<float4> g_textures[];
-[[vk::binding(kSlotImageBase + 1, 0)]] SamplerState g_samplers[kSamplerCount];
+// The samplers, then (after the cost profile's binding, kSlotImageBase + 2)
+// the image array: the set's highest binding, as its variable descriptor
+// count requires (vulkan_device_impl.h: kSamplerBinding, kImageBinding).
+[[vk::binding(kSlotImageBase, 0)]] SamplerState g_samplers[kSamplerCount];
+[[vk::binding(kSlotImageBase + 3, 0)]] Texture2D<float4> g_textures[];
+#if PRISM_FEATURE_VOLUMES
+// The volume buffer (shared/gpu_volumes.h; kVolumeSlot in
+// vulkan_device_impl.h), and the same buffer for its counters.
+[[vk::binding(kSlotImageBase + 1, 0)]] StructuredBuffer<uint> g_volumes;
+[[vk::binding(kSlotImageBase + 1, 0)]] RWStructuredBuffer<uint> g_volumeCounters;
+StructuredBuffer<uint> volumesBuffer() { return g_volumes; }
+RWStructuredBuffer<uint> volumeCountersBuffer() { return g_volumeCounters; }
+#endif
 
 // Vulkan drivers implement normalize, sqrt and division approximately (the
 // spec allows several ULP); NVIDIA's normalize of an interpolated constant
@@ -102,8 +113,10 @@ RWStructuredBuffer<float4> outputBuffer() { return g_output; }
 RWStructuredBuffer<float4> accumulationBuffer() { return g_accumulation; }
 RWStructuredBuffer<uint> textureFeedbackBuffer() { return g_textureFeedback; }
 RaytracingAccelerationStructure sceneStructure() { return g_scene; }
-Texture2D<float4> imageTexture(uint image) { return g_textures[NonUniformResourceIndex(image)]; }
-SamplerState imageSampler(uint index) { return g_samplers[NonUniformResourceIndex(index)]; }
+// Macros, not functions: DXC marks a sampled image NonUniform only where
+// NonUniformResourceIndex, the array access and the sample are one expression.
+#define imageTexture(image) g_textures[NonUniformResourceIndex(image)]
+#define imageSampler(index) g_samplers[NonUniformResourceIndex(index)]
 
 #ifdef PRISM_CALL_MATERIALS
 // Material programs are the callable shaders of the ray tracing pipeline, two

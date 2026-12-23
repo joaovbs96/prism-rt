@@ -66,7 +66,8 @@ struct SampleSettings {
     bool separateDome;
     // Russian roulette (continuePath): 0 survival clamp(path weight, 0.05,
     // 0.95); 1 the same without the upper bound, so paths of weight 1 or more
-    // always survive.
+    // always survive. Scattering in media and volumes has no upper bound in either
+    // (walkSurvival).
     uint rouletteMode;
     // Sampler groups that are Sobol points (Sampler::sobolGroups).
     uint sobolGroups;
@@ -108,6 +109,9 @@ static const uint kPreciseLightPickEntries = 4096u;
 static const uint kMaxAllLights = 3u;
 static const int kAllLightsDepth = 8;
 static const float kAllLightsSharpPdf = 100.0f;
+
+// The approximate preview (PreviewRequest::approximate): the path's depth limit.
+static const int kApproximateDepth = 5;
 
 // Spatial light selection loops over the analytic lights: at most this many.
 static const uint kMaxSpatialLights = 64u;

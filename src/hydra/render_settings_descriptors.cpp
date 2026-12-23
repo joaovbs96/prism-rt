@@ -4,6 +4,7 @@
 #include "task_delegate.h"
 
 #include "render_buffer.h"
+#include "render_drive.h"
 #include "render_pass.h"
 #include "scene_bridge.h"
 #include "selection_settings.h"
@@ -38,6 +39,7 @@
 #include <charconv>
 #include <cctype>
 #include <cmath>
+#include <optional>
 #include <cstdlib>
 #include <cstdint>
 #include <cstdio>
@@ -55,6 +57,7 @@ namespace {
 TfToken const _samples(prism::settings::key::samples);
 TfToken const _maxDepth(prism::settings::key::maxDepth);
 TfToken const _rouletteDepth(prism::settings::key::rouletteDepth);
+TfToken const _maxVolumeDepth(prism::settings::key::maxVolumeDepth);
 TfToken const _seed(prism::settings::key::seed);
 TfToken const _sampleClamp(prism::settings::key::sampleClamp);
 TfToken const _indirectClamp(prism::settings::key::indirectClamp);
@@ -67,6 +70,7 @@ TfToken const _subdivisionMaxFaces(prism::settings::key::subdivisionMaxFaces);
 TfToken const _subdivisionBudgetFaces(prism::settings::key::subdivisionBudgetFaces);
 TfToken const _displacementLevel(prism::settings::key::displacementLevel);
 TfToken const _displacementMaxFaces(prism::settings::key::displacementMaxFaces);
+TfToken const _defaultCurveWidth(prism::settings::key::defaultCurveWidth);
 TfToken const _gpuTextureBudgetMiB(prism::settings::key::gpuTextureBudgetMiB);
 TfToken const _gpuTexturePrecision(prism::settings::key::gpuTexturePrecision);
 TfToken const _gpuTextureFilter(prism::settings::key::gpuTextureFilter);
@@ -87,6 +91,7 @@ TfToken const _shaderCacheMaxAgeDays(prism::settings::key::shaderCacheMaxAgeDays
 TfToken const _cacheRecentUseHours(prism::settings::key::cacheRecentUseHours);
 TfToken const _cacheMinFreeGB(prism::settings::key::cacheMinFreeGB);
 TfToken const _adaptivePreview(prism::settings::key::adaptivePreview);
+TfToken const _previewEnabled(prism::settings::key::previewEnabled);
 TfToken const _neeProbabilityMin(prism::settings::key::neeMinProbability);
 TfToken const _neeFromDepth(prism::settings::key::neeFromDepth);
 TfToken const _lightSelection(prism::settings::key::lightSelection);
@@ -109,6 +114,15 @@ TfToken const _hiddenGeometryBudget(prism::settings::key::hiddenGeometryBudgetMi
 TfToken const _previewTargetMs(prism::settings::key::previewTargetMs);
 TfToken const _previewMaxDimension(prism::settings::key::previewMaxDimension);
 TfToken const _refinementDelayMs(prism::settings::key::refinementDelayMs);
+TfToken const _previewMode(prism::settings::key::previewMode);
+TfToken const _previewMinScale(prism::settings::key::previewMinScale);
+TfToken const _previewDenoise(prism::settings::key::previewDenoise);
+TfToken const _previewHoldSamples(prism::settings::key::previewHoldSamples);
+TfToken const _previewHoldMs(prism::settings::key::previewHoldMs);
+TfToken const _cpuWorkerPriority(prism::settings::key::cpuWorkerPriority);
+TfToken const _cpuReservedThreads(prism::settings::key::cpuReservedThreads);
+TfToken const _hostThreadPriority(prism::settings::key::hostThreadPriority);
+TfToken const _keepPassScratch(prism::settings::key::keepPassScratch);
 TfToken const _environmentSampling(prism::settings::key::environmentSampling);
 TfToken const _textureFiltering(prism::settings::key::textureFiltering);
 TfToken const _textureStreaming(prism::settings::key::textureStreaming);
@@ -128,6 +142,7 @@ TfToken const _resourceRevision(prism::settings::key::resourceRevision);
 TfToken const _selectionOutline(prism::settings::key::selectionOutline);
 TfToken const _selectionOutlineRadius(prism::settings::key::selectionOutlineRadius);
 TfToken const _selectionUseHostSettings(prism::settings::key::selectionUseHostSettings);
+TfToken const _nativeTasks(prism::settings::key::nativeTasks);
 TfToken const _usdviewSelection(prism::settings::key::usdviewSelection);
 TfToken const _colorConfig(prism::settings::key::colorConfig);
 TfToken const _colorWorkingSpace(prism::settings::key::colorWorkingSpace);
@@ -139,6 +154,7 @@ TfToken const _renderingColorSpace(prism::settings::key::renderingColorSpace);
 // Read-only: the OCIO name of the colour space the colour AOV is in.
 TfToken const _colorAovSpace(prism::settings::key::aovColorSpace);
 TfToken const _settingDescriptors(prism::settings::key::settingDescriptors);
+TfToken const _imageRevision(prism::settings::key::imageRevision);
 
 // A number of any numeric type (authored attributes may be float, double or
 // int64), as the CLI reads the RenderSettings prim. A value the type cannot
@@ -159,6 +175,18 @@ T _Get(VtValue const &v, T fallback)
 {
     if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>) return _Number(v, fallback);
     else return v.IsHolding<T>() ? v.UncheckedGet<T>() : fallback;
+}
+
+// prism:preview:holdMs's value for "unset" (_DefaultSetting): the host's or
+// a prim's numbers are clamped to 0-2000 and never mean it.
+constexpr int kUnsetHoldMs = std::numeric_limits<int>::min() + 1;
+
+// prism:hydra:keepPassScratch's default: PRISM_KEEP_PASS_SCRATCH, else on in
+// an interactive host and off in a batch one.
+bool _KeepPassScratchDefault(bool interactive)
+{
+    const int environment = prism::defaults::FromEnvironment().keepPassScratch;
+    return environment >= 0 ? environment != 0 : interactive;
 }
 
 // Whether `key` is one of the cache policy's settings (cache::kPolicySettings).
@@ -189,6 +217,46 @@ int _CacheCount(VtValue const &v, int fallback, TfToken const &key)
     TF_WARN("PrismRT: %s takes a whole number of at least -1 (-1: the default, 0: none); retaining the previous "
             "value", key.GetText());
     return fallback;
+}
+
+// A value `key` cannot take (a curve width that is not positive, reserved
+// threads outside the range); warned once per value.
+bool _IsBadValue(TfToken const &key, VtValue const &value)
+{
+    const double number = _Number(value, std::numeric_limits<double>::quiet_NaN());
+    char const *takes = nullptr;
+    if (key == _defaultCurveWidth && !prism::defaults::ValidCurveWidth(number))
+        takes = "a width above 0; retaining the previous width";
+    else if (key == _cpuReservedThreads && !(number >= 0.0 && number <= prism::defaults::kMaxCpuReservedThreads))
+        takes = "a count of 0 to 1024; retaining the previous count";
+    if (!takes) return false;
+    static std::mutex warnedMutex;
+    static std::set<std::string> warned;
+    std::lock_guard<std::mutex> lock(warnedMutex);
+    if (warned.insert(key.GetString() + TfStringify(value)).second)
+        TF_WARN("PrismRT: %s takes %s", key.GetText(), takes);
+    return true;
+}
+
+// prism:preview:mode: the text approximate, direct or pathTraced; anything
+// else is not a mode.
+using PreviewMode = prism::hydra::RenderSettings::PreviewMode;
+
+std::optional<PreviewMode> _PreviewModeFrom(VtValue const &v)
+{
+    std::string text;
+    if (v.IsHolding<std::string>()) text = v.UncheckedGet<std::string>();
+    else if (v.IsHolding<TfToken>()) text = v.UncheckedGet<TfToken>().GetString();
+    else return std::nullopt;
+    if (text == "approximate") return PreviewMode::Approximate;
+    if (text == "direct") return PreviewMode::Direct;
+    if (text == "pathTraced") return PreviewMode::PathTraced;
+    return std::nullopt;
+}
+
+char const *_PreviewModeName(PreviewMode mode)
+{
+    return mode == PreviewMode::Approximate ? "approximate" : mode == PreviewMode::Direct ? "direct" : "pathTraced";
 }
 
 // prism:paths:mnee: a bool (true is on) or the text off, auto or on.
@@ -290,6 +358,35 @@ std::string _JsonValue(VtValue const &value, std::string *type)
     *type = "string";
     return _JsonString(value.IsHolding<std::string>() ? value.UncheckedGet<std::string>() : std::string());
 }
+
+// A range bound as JSON in the type of its setting (a whole number for int).
+std::string _JsonBound(double bound, std::string const &type)
+{
+    char text[32];
+    if (type == "int") {
+        const auto end = std::to_chars(text, text + sizeof(text), static_cast<long long>(bound)).ptr;
+        return std::string(text, end);
+    }
+    const auto end = std::to_chars(text, text + sizeof(text), static_cast<float>(bound)).ptr;
+    return std::string(text, end);
+}
+
+// The optional range keys of a numeric descriptor, each only when it has the
+// bound: ', "min": ..., "max": ..., "softMin": ..., "softMax": ..., "step": ...'.
+std::string _JsonRange(prism::settings::Range const *range, std::string const &type)
+{
+    if (!range || (type != "int" && type != "float")) return {};
+    std::string json;
+    const auto add = [&](const char *name, double bound) {
+        if (!std::isnan(bound)) json += std::string(", \"") + name + "\": " + _JsonBound(bound, type);
+    };
+    add("min", range->min);
+    add("max", range->max);
+    add("softMin", range->softMin);
+    add("softMax", range->softMax);
+    add("step", range->step);
+    return json;
+}
 }
 
 // Every setting of the table, in its order: what hosts listing all settings
@@ -314,6 +411,7 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_sobolGroups, VtValue(4)},
         {_maxDepth, VtValue(d.maxDepth)},
         {_rouletteDepth, VtValue(d.rouletteDepth)},
+        {_maxVolumeDepth, VtValue(d.maxVolumeDepth)},
         {_neeProbabilityMin, VtValue(0.0f)},
         {_neeFromDepth, VtValue(2)},
         {_lightSelection, VtValue(std::string("all"))},
@@ -331,6 +429,7 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_subdivisionBudgetFaces, VtValue(d.subdivisionBudgetFaces)},
         {_displacementLevel, VtValue(d.displacementLevel)},
         {_displacementMaxFaces, VtValue(d.displacementMaxFaces)},
+        {_defaultCurveWidth, VtValue(float(d.defaultCurveWidth))},
         {_sharedTangents, VtValue(std::string(prism::SharedTangentsName(d.sharedTangents)))},
         {_bvhQuality, VtValue(std::string(prism::BvhQualityName(d.bvhQuality)))},
         {_honorDoubleSided, VtValue(d.honorDoubleSided)},
@@ -370,17 +469,29 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_backgroundPreparation, VtValue(std::string("publish"))},
         {_gpuPreparationPreview, VtValue(true)},
         {_gpuPreparationPreviewMaxMiB, VtValue(8192)},
+        {_cpuWorkerPriority, VtValue(std::string(prism::CpuWorkerPriorityName(d.cpuWorkerPriority)))},
+        {_cpuReservedThreads, VtValue(d.cpuReservedThreads)},
         {_denoise, VtValue(d.denoise)},
         {_denoiseInterval, VtValue(d.denoiseInterval)},
         {_denoiseQuality, VtValue(std::string(prism::device::ToString(d.denoiseSettings.quality)))},
         {_denoisePrefilter, VtValue(d.denoiseSettings.prefilter)},
+        {_previewEnabled, VtValue(true)},
         {_adaptivePreview, VtValue(true)},
         {_previewTargetMs, VtValue(33)},
         {_previewMaxDimension, VtValue(0)},
-        {_refinementDelayMs, VtValue(100)},
+        {_refinementDelayMs, VtValue(d.refinementDelayMs)},
+        {_previewMode, VtValue(std::string(_PreviewModeName(d.previewMode)))},
+        {_previewMinScale, VtValue(d.previewMinScale)},
+        {_previewDenoise, VtValue(d.previewDenoise)},
+        {_previewHoldSamples, VtValue(d.previewHoldSamples)},
+        // Unset (-1) reads as 0 (holdSamples alone then holds half a second).
+        {_previewHoldMs, VtValue(std::max(0, d.previewHoldMs))},
         {_selectionOutline, VtValue(true)},
         {_selectionOutlineRadius, VtValue(2)},
         {_selectionUseHostSettings, VtValue(false)},
+        {_nativeTasks, VtValue(prism::hydra::NativeTasksDefault())},
+        {_hostThreadPriority, VtValue(std::string(prism::hydra::HostThreadPriorityName(d.hostThreadPriority)))},
+        {_keepPassScratch, VtValue(d.keepPassScratch)},
         {_colorConfig, VtValue(std::string())},
         {_colorWorkingSpace, VtValue(std::string())},
         {_colorDisplay, VtValue(std::string())},
@@ -460,17 +571,20 @@ std::string PrismTaskDelegate::SettingDescriptorsJson() const
                 rest = comma == std::string_view::npos ? std::string_view() : rest.substr(comma + 1);
             }
         }
-        json += "]}";
+        json += "]" + _JsonRange(prism::settings::FindRange(entry->key), type) + "}";
     }
     return json + "\n]";
 }
 
 VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
 {
+    // Hosts poll it: no bridge lock and no copy of the settings.
+    if (key == _imageRevision) return VtValue(static_cast<int64_t>(_drive->ImageRevision()));
     prism::hydra::RenderSettings s = _CurrentSettings();
     if (key == _samples) return VtValue(s.samples);
     if (key == _maxDepth) return VtValue(s.maxDepth);
     if (key == _rouletteDepth) return VtValue(s.rouletteDepth);
+    if (key == _maxVolumeDepth) return VtValue(s.maxVolumeDepth);
     if (key == _seed) return VtValue(s.seed);
     if (key == _sampleClamp) return VtValue(s.sampleClamp);
     if (key == _indirectClamp) return VtValue(s.indirectClamp);
@@ -483,6 +597,7 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _subdivisionBudgetFaces) return VtValue(s.subdivisionBudgetFaces);
     if (key == _displacementLevel) return VtValue(s.displacementLevel);
     if (key == _displacementMaxFaces) return VtValue(s.displacementMaxFaces);
+    if (key == _defaultCurveWidth) return VtValue(float(s.defaultCurveWidth));
     if (key == _gpuTextureBudgetMiB) return VtValue(s.gpuTextureBudgetMiB);
     if (key == _gpuTexturePrecision) return VtValue(s.gpuTexturePrecision);
     if (key == _gpuTextureFilter) return VtValue(std::string(prism::defaults::GpuTextureFilterName(s.gpuTextureFilter)));
@@ -509,6 +624,8 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _cacheRecentUseHours) return VtValue(s.cachePolicy.cacheRecentUseHours);
     if (key == _cacheMinFreeGB) return VtValue(float(s.cachePolicy.cacheMinFreeGiB));
     if (key == _adaptivePreview) return VtValue(s.adaptivePreview);
+    if (key == _previewEnabled) return VtValue(s.previewEnabled);
+    if (key == HdRenderSettingsTokens->enableInteractive) return VtValue(s.enableInteractive);
     if (key == _neeProbabilityMin) return VtValue(s.neeProbabilityMin);
     if (key == _neeFromDepth) return VtValue(s.neeFromDepth);
     if (key == _lightSelection)
@@ -526,6 +643,16 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _previewTargetMs) return VtValue(s.previewTargetMs);
     if (key == _previewMaxDimension) return VtValue(s.previewMaxDimension);
     if (key == _refinementDelayMs) return VtValue(s.refinementDelayMs);
+    if (key == _previewMode) return VtValue(std::string(_PreviewModeName(s.previewMode)));
+    if (key == _previewMinScale) return VtValue(s.previewMinScale);
+    if (key == _previewDenoise) return VtValue(s.previewDenoise);
+    if (key == _previewHoldSamples) return VtValue(s.previewHoldSamples);
+    if (key == _previewHoldMs) return VtValue(std::max(0, s.previewHoldMs));
+    if (key == _cpuWorkerPriority) return VtValue(std::string(prism::CpuWorkerPriorityName(s.cpuWorkerPriority)));
+    if (key == _cpuReservedThreads) return VtValue(s.cpuReservedThreads);
+    if (key == _hostThreadPriority)
+        return VtValue(std::string(prism::hydra::HostThreadPriorityName(s.hostThreadPriority)));
+    if (key == _keepPassScratch) return VtValue(s.keepPassScratch);
     if (key == _environmentSampling) return VtValue(std::string(
         s.environmentSampling == prism::hydra::RenderSettings::EnvironmentSampling::Mis
             ? "mis" : "bsdf"));
@@ -567,6 +694,7 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
         return VtValue(_selectionSettings->outlineRadius.load());
     if (key == _selectionUseHostSettings)
         return VtValue(!_selectionSettings->overrideTaskSettings.load());
+    if (key == _nativeTasks) return VtValue(_taskContext->nativeTasks.load());
     if (key == _usdviewSelection) {
         std::lock_guard<std::mutex> lock(_selectionSettings->usdviewMutex);
         if (!_selectionSettings->usdviewSelectionActive) return {};
@@ -577,34 +705,55 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
 
 void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &value)
 {
+    // Read only. It changes by itself, which is no change of a setting.
+    if (key == _imageRevision) return;
     // A host's value is explicit: it stays over the active render settings
     // prim, whether the prim changes later or another prim becomes active.
     // An empty value is the one reset Hydra can express: the setting then
     // follows the prim again (else its default). The host's setting that
     // equals the default is still explicit when it differs from the current
-    // value, as nothing marks a reset.
+    // value, as nothing marks a reset. GetRenderSettingsVersion moves with
+    // every change of a setting's value.
+    const VtValue before = GetRenderSetting(key);
+    const auto noteChange = [&] { if (GetRenderSetting(key) != before) ++_settingsVersion; };
     const std::string name = key.GetString();
+    // Hydra's interactive switch is not a prism: setting (no prim authors
+    // it): an empty value restores its default.
+    if (key == HdRenderSettingsTokens->enableInteractive && value.IsEmpty()) {
+        _SetSetting(key, VtValue(true));
+        noteChange();
+        return;
+    }
     if (value.IsEmpty()) {
         if (_hostSettings.erase(name)) {
             const auto authored = _authoredSettings.find(name);
-            if (authored != _authoredSettings.end()) _SetSetting(key, authored->second);
-            else
-                for (const auto &descriptor : AllRenderSettingDescriptors())
-                    if (descriptor.key == key) {
-                        _SetSetting(key, descriptor.defaultValue);
-                        break;
-                    }
+            if (authored != _authoredSettings.end() && !_IsBadValue(key, authored->second))
+                _SetSetting(key, authored->second);
+            else if (const VtValue fallback = _DefaultSetting(key); !fallback.IsEmpty())
+                _SetSetting(key, fallback);
         }
+        noteChange();
         return;
     }
     // Only keys a prim can author are tracked (not the selection state). A
     // value equal to the current one changes nothing: usdview's "More
     // renderer settings" Apply sends every widget, pre-filled with the
     // current values.
+    // prism:denoise:enabled and prism:preview:mode from the host are explicit
+    // even at their current values: they must then stay when
+    // enableInteractive changes their defaults. A preview mode that is not
+    // one is ignored and stays implicit.
+    if (key == _previewMode && !_PreviewModeFrom(value)) {
+        TF_WARN("PrismRT: prism:preview:mode takes approximate, direct or pathTraced; retaining the previous value");
+        return;
+    }
+    if (_IsBadValue(key, value)) return;  // nor is it an explicit value
     if (name.rfind("prism:", 0) == 0 && name.rfind("prism:selection:", 0) != 0 &&
-        !_hostSettings.count(name) && GetRenderSetting(key) != value)
+        !_hostSettings.count(name) &&
+        (GetRenderSetting(key) != value || key == _denoise || key == _previewMode))
         _hostSettings.insert(name);
     _SetSetting(key, value);
+    noteChange();
 }
 
 void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
@@ -661,10 +810,25 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         _selectionSettings->revision.fetch_add(1);
         return;
     }
+    // The task switch (native_tasks.cpp) reads it at every Prepare: no restart.
+    if (key == _nativeTasks) {
+        if (value.IsHolding<bool>()) _taskContext->nativeTasks.store(value.UncheckedGet<bool>());
+        return;
+    }
     prism::hydra::RenderSettings s = _CurrentSettings();
     if (key == _samples) s.samples = std::max(1, _Get(value, s.samples));
     else if (key == _maxDepth) s.maxDepth = std::max(1, _Get(value, s.maxDepth));
     else if (key == _rouletteDepth) s.rouletteDepth = std::max(0, _Get(value, s.rouletteDepth));
+    else if (key == _maxVolumeDepth) {
+        const int depth = _Get(value, s.maxVolumeDepth);
+        s.maxVolumeDepth = std::clamp(depth, 0, prism::defaults::kMaxVolumeDepth);
+        static std::once_flag warned;
+        if (s.maxVolumeDepth != depth)
+            std::call_once(warned, [&] {
+                TF_WARN("PrismRT: %s takes 0 to %d, not %d; using %d", key.GetText(),
+                        prism::defaults::kMaxVolumeDepth, depth, s.maxVolumeDepth);
+            });
+    }
     else if (key == _seed) s.seed = _Get(value, s.seed);
     else if (key == _exposure) {
         const float stops = _Get(value, s.exposure);
@@ -691,6 +855,9 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         s.displacementLevel = prism::defaults::ClampSubdivisionLevel(_Number(value, s.displacementLevel));
     else if (key == _displacementMaxFaces)
         s.displacementMaxFaces = prism::defaults::ClampFaces(_Number<int64_t>(value, s.displacementMaxFaces));
+    else if (key == _defaultCurveWidth) {
+        if (!_IsBadValue(key, value)) s.defaultCurveWidth = _Number(value, s.defaultCurveWidth);
+    }
     else if (key == _gpuTextureBudgetMiB)
         s.gpuTextureBudgetMiB = prism::defaults::ClampGpuTextureBudgetMiB(_Number<int64_t>(value, s.gpuTextureBudgetMiB));
     else if (key == _gpuTexturePrecision) {
@@ -765,6 +932,78 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         s.neeFromDepth = std::max(0, _Get(value, s.neeFromDepth));
     else if (key == _adaptivePreview)
         s.adaptivePreview = _Get(value, s.adaptivePreview);
+    else if (key == _previewEnabled)
+        s.previewEnabled = _Get(value, s.previewEnabled);
+    else if (key == HdRenderSettingsTokens->enableInteractive) {
+        s.enableInteractive = _Get(value, s.enableInteractive);
+        // Without an explicit prism:denoise:enabled (host or prim), a batch
+        // host gets the raw colour, as the CLI and the SDK give by default.
+        const std::string denoiseKey = _denoise.GetString();
+        if (!_hostSettings.count(denoiseKey) && !_authoredSettings.count(denoiseKey))
+            s.denoise = s.enableInteractive && prism::defaults::ViewportDenoise();
+        // The same for prism:preview:mode: approximate in an interactive host. (A
+        // batch host has no preview; the mode only reports what it would be.)
+        const std::string modeKey = _previewMode.GetString();
+        const auto authoredMode = _authoredSettings.find(modeKey);
+        const bool explicitMode = _hostSettings.count(modeKey) ||
+            (authoredMode != _authoredSettings.end() && _PreviewModeFrom(authoredMode->second));
+        if (!explicitMode) s.previewMode = s.enableInteractive ? PreviewMode::Approximate : PreviewMode::PathTraced;
+        // And prism:preview:minScale.
+        const std::string scaleKey = _previewMinScale.GetString();
+        if (!_hostSettings.count(scaleKey) && !_authoredSettings.count(scaleKey))
+            s.previewMinScale = s.enableInteractive ? prism::hydra::kInteractivePreviewMinScale
+                                                    : prism::hydra::kBatchPreviewMinScale;
+        // And prism:hydra:keepPassScratch, unless PRISM_KEEP_PASS_SCRATCH sets it.
+        const std::string scratchKey = _keepPassScratch.GetString();
+        if (!_hostSettings.count(scratchKey) && !_authoredSettings.count(scratchKey))
+            s.keepPassScratch = _KeepPassScratchDefault(s.enableInteractive);
+    }
+    else if (key == _previewMode) {
+        const std::optional<PreviewMode> mode = _PreviewModeFrom(value);
+        if (!mode) return;
+        s.previewMode = *mode;
+    }
+    else if (key == _previewMinScale) {
+        const float scale = _Get(value, s.previewMinScale);
+        s.previewMinScale = std::isfinite(scale) ? std::clamp(scale, 0.1f, 1.0f) : s.previewMinScale;
+    }
+    else if (key == _previewDenoise)
+        s.previewDenoise = _Get(value, s.previewDenoise);
+    else if (key == _previewHoldSamples)
+        s.previewHoldSamples = std::max(0, _Get(value, s.previewHoldSamples));
+    else if (key == _previewHoldMs) {
+        // Unset (a reset with no prim value, _DefaultSetting): -1, or
+        // PRISM_PREVIEW_HOLD_MS. Other values are clamped.
+        const int ms = _Number(value, std::numeric_limits<int>::min());
+        if (ms == std::numeric_limits<int>::min()) return;
+        s.previewHoldMs = ms == kUnsetHoldMs ? prism::defaults::FromEnvironment().previewHoldMs
+                                             : std::clamp(ms, 0, 2000);
+    }
+    else if (key == _cpuWorkerPriority) {
+        std::string text;
+        if (value.IsHolding<std::string>()) text = value.UncheckedGet<std::string>();
+        else if (value.IsHolding<TfToken>()) text = value.UncheckedGet<TfToken>().GetString();
+        if (!prism::ParseCpuWorkerPriority(text, &s.cpuWorkerPriority)) {
+            TF_WARN("PrismRT: %s takes normal or below, not '%s'; retaining the previous priority",
+                    prism::settings::key::cpuWorkerPriority, text.c_str());
+            return;
+        }
+    }
+    else if (key == _cpuReservedThreads) {
+        if (!_IsBadValue(key, value)) s.cpuReservedThreads = int(_Number(value, double(s.cpuReservedThreads)));
+    }
+    else if (key == _hostThreadPriority) {
+        std::string text;
+        if (value.IsHolding<std::string>()) text = value.UncheckedGet<std::string>();
+        else if (value.IsHolding<TfToken>()) text = value.UncheckedGet<TfToken>().GetString();
+        if (!prism::hydra::ParseHostThreadPriority(text, &s.hostThreadPriority)) {
+            TF_WARN("PrismRT: %s takes auto, above, highest or normal, not '%s'; retaining the previous priority",
+                    prism::settings::key::hostThreadPriority, text.c_str());
+            return;
+        }
+    }
+    else if (key == _keepPassScratch)
+        s.keepPassScratch = _Get(value, s.keepPassScratch);
     else if (key == _domeCameraVisibility)
         s.domeLightCameraVisibility = _Get(value, s.domeLightCameraVisibility);
     else if (key == _sphereBatching)
@@ -956,14 +1195,31 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
     else _pendingSettings = std::make_unique<prism::hydra::RenderSettings>(s);
 }
 
+VtValue PrismTaskDelegate::_DefaultSetting(TfToken const &key) const
+{
+    if (key == _denoise)
+        return VtValue(_CurrentSettings().enableInteractive && prism::defaults::ViewportDenoise());
+    if (key == _previewMode)
+        return VtValue(std::string(_CurrentSettings().enableInteractive ? "approximate" : "pathTraced"));
+    if (key == _previewMinScale)
+        return VtValue(_CurrentSettings().enableInteractive ? prism::hydra::kInteractivePreviewMinScale
+                                                            : prism::hydra::kBatchPreviewMinScale);
+    if (key == _keepPassScratch) return VtValue(_KeepPassScratchDefault(_CurrentSettings().enableInteractive));
+    // Unset again: holdSamples alone holds the preview half a second.
+    if (key == _previewHoldMs) return VtValue(kUnsetHoldMs);
+    for (const auto &descriptor : AllRenderSettingDescriptors())
+        if (descriptor.key == key) return descriptor.defaultValue;
+    return {};
+}
+
 void PrismTaskDelegate::_SyncBackdrop(prism::hydra::RenderSettings const &s)
 {
-    auto *filter = dynamic_cast<PrismBackdropSceneIndex *>(_sourceSceneIndex.operator->());
+    PrismBackdropSceneIndex *filter = get_pointer(_backdropFilter);
     if (!filter) return;
     // The delegate does not see the stage: hosts pass its upAxis (the usdview
     // plugin does, from the stage). No warning while it is unset: hosts set
     // it after the style, and Y, the default, is right for most stages.
-    filter->SetBackdrop(s.backdrop, s.backdropUpAxis, s.backdropAzimuth, s.backdropShape);
+    filter->SetBackdrop(s.backdrop, s.backdropUpAxis, s.backdropAzimuth, s.backdropShape, s.defaultCurveWidth);
 }
 
 void PrismTaskDelegate::_SyncAuthoredSettings()
@@ -1062,7 +1318,7 @@ void PrismTaskDelegate::_SyncAuthoredSettings()
     for (const auto& descriptor : AllRenderSettingDescriptors()) {
         const auto key = descriptor.key.GetString();
         if (_authoredSettings.count(key) && !authored.count(key) && !_hostSettings.count(key))
-            _SetSetting(descriptor.key, descriptor.defaultValue);
+            _SetSetting(descriptor.key, _DefaultSetting(descriptor.key));
     }
     for (const auto& [name, value] : authored) {
         const auto old = _authoredSettings.find(name);

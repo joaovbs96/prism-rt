@@ -7,7 +7,11 @@
 //   is the integral of the evaluated value (BSDF times cosine);
 // - a one-sample mixture of the BSDF sampler and a cosine sampler, weighted
 //   with the pdf function, and the two-sample power-heuristic combination
-//   NEE uses, both give that albedo.
+//   NEE uses, both give that albedo;
+// - a state built for another hit in between changes nothing;
+// - two mapped normals at a smoothed corner (-m), where the interpolated
+//   normal faces away from the viewer or the light, scatter as on the flat
+//   triangle.
 // Integrals over the sphere use a defensive mixture of cones about the
 // mirror direction, a cosine and a uniform density (exact densities).
 // The pdf function need not integrate to one: libbsdf's multiple-scattering
@@ -108,8 +112,21 @@ std::string Bsdf(std::string const& category, std::string const& inputs)
 double gTilt = 0.0;
 bool gEvaluateFirst = false; // evaluate towards the shading normal before each sample
 
+// A triangle with the constant primvar `tint`, which the diffuse case reads.
+Mesh const& TintedTriangle()
+{
+    static Mesh mesh;
+    if (mesh.primvars.empty()) {
+        mesh.indices = {0, 1, 2};
+        mesh.primvars.push_back({"tint", 3, 0});
+        mesh.primvarStride = 3;
+        for (int k = 0; k < 3; ++k) mesh.primvarValues.insert(mesh.primvarValues.end(), {0.8f, 0.5f, 0.2f});
+    }
+    return mesh;
+}
+
 // A hit on the plane z = 0 (normal +z) along d.
-RayHit Hit(Float3 d)
+RayHit Hit(Float3 d, double tilt = gTilt)
 {
     RTCRayHit raw{};
     raw.ray.org_x = -d.x(); raw.ray.org_y = -d.y(); raw.ray.org_z = -d.z();
@@ -118,13 +135,14 @@ RayHit Hit(Float3 d)
     raw.hit.Ng_x = 0.0f; raw.hit.Ng_y = 0.0f; raw.hit.Ng_z = 1.0f;
     raw.hit.geomID = 0; raw.hit.primID = 0; raw.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
     RayHit hit(raw, nullptr, RTC_GEOMETRY_TYPE_USER);
-    // A shading normal tilted by gTilt degrees about the tangent's bitangent
+    // A shading normal tilted by `tilt` degrees about the tangent's bitangent
     // (as an interpolated normal leans away from the facet's).
-    const double t = gTilt * kPi / 180.0;
+    const double t = tilt * kPi / 180.0;
     hit.n = Float3(float(std::sin(t)), 0.0f, float(std::cos(t))).normalize();
     hit.n_s = hit.n;
     hit.tangent = Float3(1.0f, 0.0f, 0.0f);
     hit.u = hit.v = 0.5f;
+    hit.primvarMesh = &TintedTriangle();
     return hit;
 }
 
@@ -391,6 +409,64 @@ Result Measure(MDLMaterial& material, double degrees, int samples, int integrati
     return r;
 }
 
+// Whether the BSDF stays the same after a state built for another hit on this
+// thread, as a shadow ray's cutout builds one between two light samples.
+bool KeepsHit(MDLMaterial& material, double degrees)
+{
+    const double theta = degrees * kPi / 180.0;
+    const RayHit hit = Hit(Float3(float(std::sin(theta)), 0.0f, float(-std::cos(theta))).normalize());
+    RayHit other = Hit(Float3(0.0f, 0.0f, -1.0f));
+    other.primvarMesh = nullptr;
+    const Float3 w = Float3(-0.3f, 0.2f, 0.9f).normalize();
+    Material::PreparedShadingContext context, otherContext;
+    require(material.prepare(hit, context), "prepare failed");
+    BRDFEvaluation evaluated[2];
+    BRDFSample sampled[2];
+    for (int k = 0; k < 2; ++k) {
+        unsigned seed = 3;
+        require(k == 0 || material.prepare(other, otherContext), "prepare failed");
+        evaluated[k] = material.evaluatePrepared(hit, w, context);
+        require(k == 0 || material.prepare(other, otherContext), "prepare failed");
+        sampled[k] = material.samplePrepared(hit, seed, context);
+    }
+    return evaluated[0].pdf == evaluated[1].pdf && Mean(evaluated[0].value) == Mean(evaluated[1].value) &&
+           sampled[0].pdf == sampled[1].pdf && Mean(sampled[0].color) == Mean(sampled[1].color);
+}
+
+// A base under a rough or a smooth coat with two normals: one tilted by gMapped, on the coat or the base, and one
+// near the triangle's.
+std::string TwoMaps(bool tiltedCoat, bool smooth)
+{
+    const char* names[2] = {"geometry_normal", "geometry_coat_normal"};
+    return "  <open_pbr_surface name=\"Surface\" type=\"surfaceshader\">\n" + Input("coat_weight", "float", "1") +
+           Input("specular_weight", "float", smooth ? "0" : "1") +
+           Input("coat_roughness", "float", smooth ? "0" : "0.3") + MappedNormal(names[tiltedCoat ? 1 : 0]) +
+           Input(names[tiltedCoat ? 0 : 1], "vector3", "-0.0348995, 0, 0.9993908") + "  </open_pbr_surface>\n";
+}
+
+// Whether a material scatters at a smoothed corner, whose interpolated normal leans away from the triangle's
+// by a little more than gMapped, as on the flat triangle, seen from `degrees` and lit from w.
+bool MatchesFlat(MDLMaterial& material, double degrees, Float3 const& w)
+{
+    const double theta = degrees * kPi / 180.0;
+    const Float3 d = Float3(float(std::sin(theta)), 0.0f, float(-std::cos(theta))).normalize();
+    const RayHit flat = Hit(d, 0.0), corner = Hit(d, gMapped + 3.0);
+    Material::PreparedShadingContext flatContext, cornerContext;
+    require(material.prepare(flat, flatContext) && material.prepare(corner, cornerContext), "prepare failed");
+    const auto same = [](double a, double b) { return std::abs(a - b) <= 1e-3 * a; };
+    const BRDFEvaluation e = material.evaluatePrepared(flat, w, flatContext);
+    const BRDFEvaluation f = material.evaluatePrepared(corner, w, cornerContext);
+    bool matches = e.pdf > 0.0f && same(Mean(e.value), Mean(f.value)) && same(e.pdf, f.pdf);
+    for (unsigned i = 0; i < 32; ++i) {
+        unsigned flatSeed = i, cornerSeed = i;
+        const BRDFSample s = material.samplePrepared(flat, flatSeed, flatContext);
+        const BRDFSample t = material.samplePrepared(corner, cornerSeed, cornerContext);
+        matches = matches && s.scattered == t.scattered &&
+                  (!s.scattered || (same(Mean(s.color), Mean(t.color)) && same(s.pdf, t.pdf)));
+    }
+    return matches;
+}
+
 // |a - b| in joint standard errors.
 double Sigmas(Stat const& a, Stat const& b)
 {
@@ -467,7 +543,10 @@ int main(int argc, char** argv)
         };
         const std::string metal = Input("base_color", "color3", "0.95, 0.55, 0.3") + Input("metalness", "float", "1");
         const Case cases[] = {
-            {"diffuse", Bsdf("oren_nayar_diffuse_bsdf", Input("color", "color3", "0.8, 0.5, 0.2"))},
+            {"diffuse", "  <geompropvalue name=\"Tint\" type=\"color3\">\n" + Input("geomprop", "string", "tint") +
+                            "  </geompropvalue>\n" +
+                            Bsdf("oren_nayar_diffuse_bsdf",
+                                 "    <input name=\"color\" type=\"color3\" nodename=\"Tint\" />\n")},
             {"conductor_ggx",
              Bsdf("conductor_bsdf", Input("ior", "color3", "0.18, 0.42, 1.37") +
                                         Input("extinction", "color3", "3.42, 2.35, 1.77") +
@@ -524,6 +603,7 @@ int main(int argc, char** argv)
                 if (differs(r.albedo, r.integral)) why += " sample weights' mean differs from the evaluated integral;";
                 if (differs(r.oneSample, r.albedo)) why += " one-sample MIS differs from the sample mean;";
                 if (differs(r.twoSample, r.albedo)) why += " two-sample MIS differs from the sample mean;";
+                if (!KeepsHit(material, degrees)) why += " another hit's state changed the BSDF;";
                 // With a tilted shading normal the checks only print: libbsdf's
                 // multiple-scattering sampler moves the single-scattering samples
                 // it loses below the geometric surface into its diffuse part,
@@ -535,6 +615,21 @@ int main(int argc, char** argv)
                     ++failures;
                 }
             }
+        }
+        // Two maps at a smoothed corner, with the ray or the light between the interpolated and the triangle's surface,
+        // or both in front of the two, where a smooth coat must not mirror the ray below the triangle.
+        for (int i = 0; gMapped != 0.0 && !only && i < 4; ++i) {
+            const bool tilted = i % 2 == 1, smooth = i / 2 == 1;
+            const auto path = scratch.path() / ("two_maps_" + std::to_string(i) + ".mtlx");
+            { std::ofstream out(path); out << Document(TwoMaps(tilted, smooth)); }
+            MDLMaterial material(path.string(), context, libraries, mdlPath, Settings(repairs));
+            require(material.is_valid(), "compile failed: two maps");
+            if (MatchesFlat(material, 80.0, Float3(0.5f, 0.2f, 0.8f).normalize()) &&
+                MatchesFlat(material, 0.0, Float3(-0.95f, 0.1f, 0.25f).normalize()) &&
+                MatchesFlat(material, 30.0, Float3(0.5f, 0.2f, 0.8f).normalize())) continue;
+            std::printf("  FAIL: two maps, the %s's near the interpolated normal, under a %s coat do not scatter at a "
+                        "smoothed corner as on a flat triangle\n", tilted ? "coat" : "base", smooth ? "smooth" : "rough");
+            ++failures;
         }
         require(failures == 0, std::to_string(failures) + " cases are inconsistent");
         std::printf("BSDF sample, evaluate and pdf agree\n");

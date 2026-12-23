@@ -1,7 +1,7 @@
 #include "plugin.h"
 
-#include "backdrop_scene_index.h"
 #include "native_tasks.h"
+#include "scene_filters.h"
 #include "task_delegate.h"
 #include "transport_filter.h"
 #include "core/exit_guard.h"
@@ -81,12 +81,10 @@ std::unique_ptr<HdRenderer> HdPrismRendererPlugin::_CreateRenderer(
     HdRendererCreateArgsSchema const &createArgs)
 {
     auto context = std::make_shared<prism::hydra::TaskContext>();
-    // The scene filters (PrismAppendSceneFilters), the studio backdrop's prims
-    // (prism:geometry:backdrop; last, so its bounds see the converted meshes
-    // and its lights no links), then the transport filter that admits only
-    // tasks, cameras and render buffers to the render index.
-    auto transport = PrismTransportFilter::New(
-        PrismBackdropSceneIndex::New(PrismAppendSceneFilters(sceneIndex)), context);
+    // The scene filters (scene_filters.h) the host's scene index plugins did
+    // not apply, then the transport filter that admits only tasks, cameras and
+    // render buffers to the render index.
+    auto transport = PrismTransportFilter::New(PrismAppendMissingSceneFilters(sceneIndex), context);
     // Let OpenUSD allocate the stock adapter.  This keeps HdRenderer and the
     // terminal HdRenderIndex constructor entirely on the OpenUSD side of the
     // DLL boundary while SetTerminalSceneIndex gives our delegate native scene

@@ -23,6 +23,9 @@ struct DeviceInfo {
     // The device renders motion blur (docs/motion_blur.md); without it a
     // moving scene renders the frame time's instant.
     bool motionBlur = false;
+    // The device renders volumes. A GPU device without them leaves a scene
+    // with volumes to the CPU device, or fails where it was asked for.
+    bool volumes = false;
 };
 
 // How a camera's aperture is fitted to an image of another aspect ratio
@@ -91,6 +94,24 @@ inline const char* CausticPassModeName(CausticPassMode mode)
     return mode == CausticPassMode::On ? "on" : mode == CausticPassMode::Auto ? "auto" : "off";
 }
 
+// The CPU render threads' priority during a pass (prism:device:cpuWorkerPriority).
+// Below: below normal, so other programs keep their cores; Windows only.
+enum class CpuWorkerPriority { Normal, Below };
+
+// "normal" or "below"; false for another name.
+inline bool ParseCpuWorkerPriority(std::string_view text, CpuWorkerPriority* out)
+{
+    if (text == "normal") *out = CpuWorkerPriority::Normal;
+    else if (text == "below") *out = CpuWorkerPriority::Below;
+    else return false;
+    return true;
+}
+
+inline const char* CpuWorkerPriorityName(CpuWorkerPriority priority)
+{
+    return priority == CpuWorkerPriority::Below ? "below" : "normal";
+}
+
 // Probabilistic next-event estimation: from fromDepth on, lights are sampled
 // with probability clamp(path weight, probabilityMin, 1), which saves NEE
 // work on dim deep paths at a noise cost. A probabilityMin of 0 (the default)
@@ -124,6 +145,7 @@ struct NeeSettings {
     bool separateDome = defaults::kSeparateDome;
     // Russian roulette: 0 survival clamp(path weight, 0.05, 0.95); 1 the same
     // without the upper bound (prism:paths:rouletteMode clamped, unclamped).
+    // Scattering in media has no upper bound in either.
     int rouletteMode = 0;
     // Sampler groups (4 numbers each) drawn from Sobol points; later ones are
     // hashed random points (prism:sampling:sobolGroups, at least 4).

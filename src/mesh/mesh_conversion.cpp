@@ -52,7 +52,8 @@ public:
     std::vector<unsigned> points;  // per mesh vertex: its refined point
     bool flip = false;             // leftHanded
     bool sharedTangents = false;   // SubdivisionSettings::sharedTangents
-    Material const *displacer = nullptr;
+    Displacers displacers;
+    SharedFaceTable coarseFaces;
 };
 
 bool Reevaluate(Reevaluation const &reevaluation, Mesh const &mesh, std::span<const float> points,
@@ -144,7 +145,7 @@ bool Reevaluate(Reevaluation const &reevaluation, Mesh const &mesh, std::span<co
             }
         }
     }
-    if (reevaluation.displacer) {
+    if (!reevaluation.displacers.empty()) {
         Mesh displaced;
         displaced.vertices = std::move(vertices);
         displaced.normals = std::move(normals);
@@ -154,7 +155,7 @@ bool Reevaluate(Reevaluation const &reevaluation, Mesh const &mesh, std::span<co
         displaced.primvars = mesh.primvars;
         displaced.primvarStride = mesh.primvarStride;
         displaced.primvarValues = mesh.primvarValues;
-        Displace(displaced, *reevaluation.displacer);
+        Displace(displaced, reevaluation.displacers, reevaluation.coarseFaces);
         vertices = std::move(displaced.vertices);
         normals = std::move(displaced.normals);
         tangents = std::move(displaced.tangents);
@@ -170,12 +171,29 @@ std::string_view RefinementScheme(std::string_view authored, bool displaced)
 }
 
 std::vector<size_t> RefinementFaces(std::span<const int> counts, std::string_view authored,
-                                    bool displaced, SubdivisionSettings const &subdivision)
+                                    bool displaced, SubdivisionSettings const &subdivision,
+                                    std::span<const int> faceDisplacers)
 {
-    std::vector<size_t> faces{counts.size()};
     const std::string_view scheme = RefinementScheme(authored, displaced);
-    if (scheme == "none") return faces;
     const auto kind = SchemeKind(scheme);
+    if (displaced && !faceDisplacers.empty()) {
+        std::vector<int> kept, moved;
+        for (size_t f = 0; f < counts.size(); ++f) (faceDisplacers[f] < 0 ? kept : moved).push_back(counts[f]);
+        if (!kept.empty()) {
+            // A polygon mesh refines its displaced faces alone; a subdivision surface refines as a whole.
+            const bool alone = RefinementScheme(authored, false) == "none";
+            const size_t keptLevel = RefinementFaces(counts, authored, false, subdivision).size() - 1;
+            const size_t top = std::max(keptLevel, RefinementFaces(alone ? moved : counts, authored, true,
+                                                                   subdivision).size() - 1);
+            std::vector<size_t> faces;
+            for (size_t level = 0; level <= top; ++level)
+                faces.push_back(prism::subdivision::RefinedFaceCount(kept, kind, int(std::min(level, keptLevel))) +
+                                prism::subdivision::RefinedFaceCount(moved, kind, int(level)));
+            return faces;
+        }
+    }
+    std::vector<size_t> faces{counts.size()};
+    if (scheme == "none") return faces;
     const int top = displaced ? subdivision.displacementLevel : subdivision.level;
     const size_t maxFaces = displaced ? subdivision.displacementMaxFaces : subdivision.maxFaces;
     for (int level = 1; level <= top; ++level) {
@@ -213,7 +231,7 @@ std::vector<int> BudgetSubdivisionLevels(std::vector<std::vector<size_t>> const 
 }
 
 MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &subdivision,
-                           bool displaced, int levelCap, bool tangentIndependent)
+                           bool displaced, int levelCap, bool tangentIndependent, std::span<const int> edges)
 {
     MeshConversion result;
     MeshConversionInfo &info = result.info;
@@ -259,6 +277,10 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
     // UsdImaging always provides the scheme (USD's fallback is catmullClark);
     // scene indices that omit it describe polygon meshes.
     prism::subdivision::Output refined;
+    // Per extra: its channel in refined.faceVaryingData, kAsUvs when it repeats the
+    // texture coordinates, kNone when it is not a blendable face-varying primvar.
+    constexpr int kNone = -1, kAsUvs = -2;
+    std::vector<int> faceVaryingChannel(extras.size(), kNone);
     // Displaced surfaces are diced finer; polygon meshes then refine bilinearly.
     const std::string_view scheme = RefinementScheme(source.subdivisionScheme, displaced);
     if (scheme != "none") {
@@ -323,6 +345,18 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
             }
             input.uvs = uvs;
             input.uvPerPoint = vertexUvs;
+            std::vector<prism::subdivision::FaceVaryingData> faceVaryingData;
+            for (size_t e = 0; e < extras.size(); ++e) {
+                NamedPrimvar const &extra = extras[e];
+                if (extra.interpolation != Interpolation::FaceVarying || !extra.interpolable) continue;
+                if (faceVaryingUvs && extra.components == 2 && extra.values == uvs) {
+                    faceVaryingChannel[e] = kAsUvs;
+                } else {
+                    faceVaryingChannel[e] = int(faceVaryingData.size());
+                    faceVaryingData.push_back({extra.values, extra.components});
+                }
+            }
+            input.faceVaryingData = faceVaryingData;
             std::vector<float> pointData;
             if (pointDataStride) {
                 pointData.resize(pointCount * size_t(pointDataStride));
@@ -337,10 +371,13 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
                 input.pointDataStride = pointDataStride;
             }
             input.keepRefinement = source.deforms;
+            input.edges = edges;
             if (prism::subdivision::ValidTopology(input, pointCount)) refined = prism::subdivision::Refine(input);
             else info.invalidSubdivisionTopology = true;
         }
         if (refined.valid) {
+            for (int p : refined.edgePoints)
+                result.edgePoints.emplace_back(refined.points[3 * p], refined.points[3 * p + 1], refined.points[3 * p + 2]);
             points.type = PrimvarView::Type::Float;
             points.data = refined.points.data();
             points.size = refined.points.size() / 3;
@@ -360,6 +397,17 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
             info.subdivisionControlHull = true;
         }
     }
+    // The points that decide each face's triangles: MeshSource::cutPoints, refined as the faces are.
+    PrimvarView cutPoints = points;
+    std::vector<float> cutCoarse, cutLimit, cutNormals;
+    if ((source.cutPoints.floatArray(3) || source.cutPoints.doubleArray(3)) &&
+        source.cutPoints.size == source.points.size) {
+        int components = 0;
+        if (!refined.valid) cutPoints = source.cutPoints;
+        else if (refined.refinement && PrimvarFloats(source.cutPoints, &cutCoarse, &components) &&
+                 prism::subdivision::EvaluateLimit(*refined.refinement, cutCoarse, cutLimit, cutNormals))
+            cutPoints.data = cutLimit.data();
+    }
     std::span<const int> const counts =
         refined.valid ? std::span<const int>(refined.faceVertexCounts) : coarseCounts;
     std::span<const int> const indices =
@@ -369,21 +417,14 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
     auto coarseFace = [&](size_t face) {
         return refined.valid ? size_t(refined.coarseFaces[face]) : face;
     };
-    // Face-varying primvars of refined meshes: the mean of each authored face.
-    std::vector<std::vector<float>> faceMeans(extras.size());
+    // Face-varying integers of refined meshes are not blended: each authored
+    // face keeps the value of its first corner.
+    std::vector<size_t> firstCorners;
     if (refined.valid) {
-        for (size_t e = 0; e < extras.size(); ++e) {
-            if (extras[e].interpolation != Interpolation::FaceVarying) continue;
-            const int n = extras[e].components;
-            faceMeans[e].assign(coarseCounts.size() * size_t(n), 0.0f);
-            size_t corner = 0;
-            for (size_t f = 0; f < coarseCounts.size(); ++f) {
-                const int count = std::max(0, coarseCounts[f]);
-                for (int k = 0; k < count && corner + k < coarseIndices.size(); ++k)
-                    for (int c = 0; c < n; ++c)
-                        faceMeans[e][f * n + c] += extras[e].values[(corner + k) * n + c] / float(std::max(1, count));
-                corner += size_t(count);
-            }
+        size_t corner = 0;
+        for (int count : coarseCounts) {
+            firstCorners.push_back(corner);
+            corner += size_t(count);
         }
     }
     // Values of every extra primvar at one corner of a (refined) face.
@@ -397,8 +438,11 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
                     ? refined.pointData.data() + point * pointDataStride + extraPointOffsets[e]
                     : extra.values.data() + point * n;
             } else if (extra.interpolation == Interpolation::FaceVarying) {
-                values = refined.valid ? faceMeans[e].data() + coarseFace(face) * n
-                                       : extra.values.data() + cornerIndex * n;
+                const int channel = faceVaryingChannel[e];
+                if (!refined.valid) values = extra.values.data() + cornerIndex * n;
+                else if (channel == kAsUvs) values = refined.uvs.data() + cornerIndex * n;
+                else if (channel >= 0) values = refined.faceVaryingData[channel].data() + cornerIndex * n;
+                else values = extra.values.data() + firstCorners[coarseFace(face)] * n;
             } else if (extra.interpolation == Interpolation::Uniform) {
                 values = extra.values.data() + coarseFace(face) * n;
             } else {
@@ -485,6 +529,10 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
     // A deforming refined surface: each vertex's refined point (Reevaluate).
     const bool reevaluated = refined.valid && refined.refinement;
     std::vector<unsigned> expandedPoints;
+    // A deforming polygon mesh: MergeVertices' identities, each vertex's point, or a
+    // value of its own where the normal is its triangle's.
+    const bool byPoint = source.deforms && !reevaluated;
+    std::vector<uint64_t> identities;
     // Reused across faces so ordinary faces allocate nothing.
     std::vector<Vec3d> facePoints;
     std::vector<std::array<int, 3>> triangles;
@@ -505,7 +553,7 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
                 validFace = false;
                 break;
             }
-            facePoints.emplace_back(pointAt(pi));
+            facePoints.emplace_back(WidenedPoint(cutPoints, size_t(pi)));
         }
         if (!validFace) {
             ++info.malformedFaceCount;
@@ -554,12 +602,14 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
                 const int pi = indices[ci];
                 const size_t ni = PrimvarIndex(normalPv.interpolation, pi, ci, coarseFace(face));
                 Vec3d n = geometric;
+                bool ownNormal = faceted;
                 if (ni < authoredNormalCount) {
                     Vec3d authored = authoredNormalAt(ni);
                     if (authored.lengthSq() > 1e-20 &&
                         std::isfinite(authored.lengthSq())) {
                         n = normalMatrix.transformDir(authored).normalized();
                         if (flip != mirrored) n = -n;
+                        ownNormal = false;
                     } else if (!faceted && generatedNormals[pi].lengthSq() > 1e-20 &&
                                std::isfinite(generatedNormals[pi].lengthSq())) {
                         n = generatedNormals[pi].normalized();
@@ -571,6 +621,7 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
                 mesh->normals.emplace_back(static_cast<float>(n[0]),
                                            static_cast<float>(n[1]),
                                            static_cast<float>(n[2]));
+                if (byPoint) identities.push_back(ownNormal ? ~uint64_t(first + v) : uint64_t(pi));
             }
             mesh->indices.push_back(static_cast<unsigned int>(first));
             mesh->indices.push_back(static_cast<unsigned int>(first + 1));
@@ -597,8 +648,10 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
     else mesh->ensureTangents();
     // Shared corners usually make the compact arrays far smaller than the
     // expanded ones; the authored point count is the closest cheap guess.
-    MergeVertices(*mesh, reevaluated ? &expandedPoints : nullptr, std::min(mesh->vertices.size(), pointCount),
-                  leftHanded);
+    // Tangents of their own depend on the points: those of a deforming mesh stay apart.
+    if (sharedTangents || !byPoint)
+        MergeVertices(*mesh, reevaluated ? &expandedPoints : nullptr, std::min(mesh->vertices.size(), pointCount),
+                      leftHanded, identities);
     if (reevaluated) {
         auto reevaluation = std::make_shared<Reevaluation>();
         reevaluation->refinement = refined.refinement;
@@ -615,15 +668,18 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
     return result;
 }
 
-void FinishMesh(MeshConversion &result, Material const *displacer)
+void FinishMesh(MeshConversion &result, Displacers const &displacers)
 {
     if (!result.mesh) return;
     Mesh *const mesh = result.mesh.get();
-    if (displacer) {
-        Displace(*mesh, *displacer);
+    if (!displacers.empty()) {
+        Displace(*mesh, displacers, result.info.coarseFaces);
         // Only this conversion owns the reevaluation so far.
-        if (result.info.reevaluation)
-            std::const_pointer_cast<Reevaluation>(result.info.reevaluation)->displacer = displacer;
+        if (result.info.reevaluation) {
+            auto reevaluation = std::const_pointer_cast<Reevaluation>(result.info.reevaluation);
+            reevaluation->displacers = displacers;
+            reevaluation->coarseFaces = result.info.coarseFaces;
+        }
     }
     auto combine = [](size_t &seed, size_t valueHash) {
         seed ^= valueHash + size_t{0x9e3779b9} + (seed << 6) + (seed >> 2);

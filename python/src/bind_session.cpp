@@ -54,6 +54,7 @@ void BindSessionSettings(nb::module_& m)
         .rw("time_limit_seconds", &RenderSettings::timeLimitSeconds)
         .rw("max_depth", &RenderSettings::maxDepth)
         .rw("roulette_depth", &RenderSettings::rouletteDepth)
+        .rw("max_volume_depth", &RenderSettings::maxVolumeDepth)
         .rw("seed", &RenderSettings::seed)
         .rw("indirect_clamp", &RenderSettings::indirectClamp)
         .rw("direct_clamp", &RenderSettings::directClamp)
@@ -86,6 +87,10 @@ void BindSessionSettings(nb::module_& m)
         .rw("denoise_interval", &ProgressiveOptions::denoiseInterval)
         .rw("gpu_preparation_preview", &ProgressiveOptions::gpuPreparationPreview)
         .rw("gpu_preparation_preview_max_mib", &ProgressiveOptions::gpuPreparationPreviewMaxMiB)
+        .rw("preview_enabled", &ProgressiveOptions::previewEnabled)
+        .rw("cpu_reserved_threads", &ProgressiveOptions::cpuReservedThreads)
+        .en("cpu_worker_priority", &ProgressiveOptions::cpuWorkerPriority)
+        .rw("keep_pass_scratch", &ProgressiveOptions::keepPassScratch)
         .finish();
     Struct<UvLayout>(m, "UvLayout",
                      "A film of surface points instead of a camera (texture baking): the texel centres of an "
@@ -164,6 +169,8 @@ void BindSessionResults(nb::module_& m)
         .ro("revision", &SessionStatus::revision)
         .ro("material_plan", &SessionStatus::materialPlan)
         .ro("error", &SessionStatus::error)
+        .ro("pass_scratch_bytes", &SessionStatus::passScratchBytes)
+        .ro("preparing", &SessionStatus::preparing)
         .finish(false);
 
 }

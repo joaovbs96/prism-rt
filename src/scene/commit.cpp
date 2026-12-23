@@ -4,13 +4,17 @@
 // CLI's environments), or the spare revision updated in place.
 
 #include "scene_impl.h"
+#include "curve_conversion.h"
 
 #include "core/load_profile.h"
+#include "core/utf8_path.h"
 #include "device/light_table.h"
+#include "motion/motion_render.h"
 
 #include <tbb/parallel_for.h>
 #include <tbb/task_group.h>
 
+#include <algorithm>
 #include <deque>
 #include <optional>
 #include <set>
@@ -108,14 +112,16 @@ std::shared_ptr<const InstancePrimvars> ConstantDisplayPrimvars(MeshDesc const& 
 }
 
 constexpr uint32_t kAllKinds = DirtyKind::Placement | DirtyKind::Prototype | DirtyKind::Material |
-                               DirtyKind::Light | DirtyKind::Environment | DirtyKind::Structure;
+                               DirtyKind::Light | DirtyKind::Environment | DirtyKind::Structure |
+                               DirtyKind::Volume;
 
 } // namespace
 
 // The conversion of a deforming mesh again, with other points (the same
-// topology, so the same vertex count).
+// topology, so the same vertex count) and normals (empty: the same).
 static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage::Conversion const& conversion,
-                                                                  bool verbatim, std::vector<float> const& points)
+                                                                  bool verbatim, std::vector<float> const& points,
+                                                                  std::vector<float> const& normals)
 {
     MeshDesc desc = conversion.desc;
     BufferView view;
@@ -124,15 +130,25 @@ static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage:
     view.components = 3;
     view.type = DataType::Float32;
     desc.points = Constant(view);
+    if (!normals.empty()) {
+        view.data = normals.data();
+        view.count = normals.size() / 3;
+        desc.normals = view;
+    }
     if (verbatim) return TriangleMesh(desc);
-    const mesh::MeshSource source = SourceOf(desc, conversion.counts);
-    if (conversion.level > 0 || conversion.displacer)
-        return mesh::ConvertMesh(source, conversion.subdivision, conversion.displacer.get(), conversion.level,
-                                 conversion.tangentFree).mesh;
+    mesh::MeshSource source = SourceOf(desc, conversion.counts);
+    source.deforms = true;
+    // Faces are cut as the static mesh's: other triangles would change its vertices.
+    source.cutPoints = SourceOf(conversion.desc, conversion.counts).points;
+    if (conversion.level > 0 || !conversion.slotMaterials.empty())
+        return mesh::ConvertMesh(source, conversion.subdivision,
+                                 SlotDisplacers(desc, source.faceVertexCounts.size(), conversion.slotMaterials),
+                                 conversion.level, conversion.tangentFree).mesh;
     std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> converted(new Mesh());
     std::vector<int> coarse;
     if (!mesh::BuildPolygonMesh(source, conversion.flatten ? conversion.world : Matrix4d(), *converted, coarse,
-                                 mesh::SharesTangents(conversion.subdivision, conversion.tangentFree)))
+                                 mesh::SharesTangents(conversion.subdivision, conversion.tangentFree),
+                                 &source.cutPoints))
         return nullptr;
     return converted;
 }
@@ -149,12 +165,13 @@ static std::shared_ptr<const motion::Deformer> MeshDeformer(ShapeStorage const& 
     const bool verbatim = storage.verbatim;
     Mesh const* converted = storage.mesh.get();
     deformer->evaluate = [conversion, verbatim, timeCodesPerSecond, converted](double time, motion::GeometryAt& out) {
-        std::vector<float> points;
+        std::vector<float> points, normals;
         if (!PointsAt(conversion->desc, time, timeCodesPerSecond, points)) return false;
         if (conversion->reevaluation)
             return mesh::Reevaluate(*conversion->reevaluation, *converted, points, out.vertices, out.normals,
                                     out.tangents);
-        auto mesh = ConvertAt(*conversion, verbatim, points);
+        NormalsAt(conversion->desc, time, normals);
+        auto mesh = ConvertAt(*conversion, verbatim, points, normals);
         if (!mesh) return false;
         mesh->ensureTangents();
         out.vertices = std::move(mesh->vertices);
@@ -264,9 +281,9 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
             environment = std::make_unique<ConstantColorBackground>(texture.get());
             storage->textures.push_back(std::move(texture));
         } else if (desc.kind == EnvironmentDesc::Kind::LatLong) {
-            if (!std::filesystem::exists(desc.texture))
+            if (!std::filesystem::exists(Utf8Path(desc.texture)))
                 Throw(ErrorCode::NotFound, "Environment does not exist: " + desc.texture);
-            auto texture = std::make_unique<ImageTexture<Color3>>(desc.texture, desc.textureColorSpace, colorManagement);
+            auto texture = std::make_unique<ImageTexture<Color3>>(Utf8Path(desc.texture), desc.textureColorSpace, colorManagement);
             texture->adjustExposure(desc.exposure);
             environment = std::make_unique<EnvironmentMap>(texture.get(), toWorking(desc.color, desc.colorSpace) *
                                                            desc.intensity, *colorManagement);
@@ -275,7 +292,7 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
             // As the delegate's domes: over the cache's importance tables.
             std::shared_ptr<Texture<Color3>> texture = whiteEnvironment;
             if (!desc.texture.empty())
-                texture = std::make_shared<ImageTexture<Color3>>(desc.texture, desc.textureColorSpace, colorManagement);
+                texture = std::make_shared<ImageTexture<Color3>>(Utf8Path(desc.texture), desc.textureColorSpace, colorManagement);
             const Color3 multiplier = toWorking(desc.color, desc.colorSpace) * (desc.intensity * std::exp2(desc.exposure));
             const Matrix4d inverse = Nearest(desc.transform).inverse();
             std::array<float, 9> linear;
@@ -304,6 +321,108 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
     return storage;
 }
 
+// The visible volume instances: each under its volume material (slot 0), or as
+// the default volume of its density field, in scene units. Grids load once;
+// one that cannot be read is an Error diagnostic and its volume is left out.
+std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
+{
+    auto set = std::make_shared<volume::VolumeSet>();
+    const float unit = float(metersPerUnit());
+    std::set<std::pair<uint64_t, std::string>> failed;  // fields reported this commit
+    volumes.forEach([](uint64_t, VolumeEntry& entry) {
+        for (VolumeEntry::Applied& applied : entry.applied) applied.used = false;
+    });
+    instances.forEach([&](uint64_t instanceHandle, InstanceTable::Instance const& instance) {
+        if (instance.prototype().kind() != PrototypeId::Kind::Volume || !instance.visible()) return;
+        const Sampled<Matrix4d> motion = instance.motion();
+        if (std::any_of(motion.begin(), motion.end(), [&](auto const& sample) {
+                return !(sample.value == motion.front().value);
+            }) && volumeWarnedMotion.insert(instanceHandle).second)
+            diagnose(DiagnosticLevel::Warning, "volume", "a volume moves; it renders without motion blur, at its "
+                     "transform nearest the frame time");
+        const uint64_t handle = instance.prototype().value();
+        VolumeEntry& entry = volumes.get(handle, "volume (of an instance)");
+        VolumeDesc const& desc = entry.desc;
+        auto load = [&](VolumeFieldDesc const& field) -> std::shared_ptr<const volume::Grid> {
+            if (failed.count({handle, field.name})) return nullptr;
+            std::shared_ptr<const volume::Grid>& grid = entry.grids[field.name];
+            if (grid) return grid;
+            try {
+                grid = field.file.empty()
+                           ? volume::DenseGrid(field.dims, static_cast<float const*>(field.values.data),
+                                               field.indexToObject)
+                           : volume::LoadGrid(field.file, field.gridName, field.gridIndex);
+            } catch (std::exception const& e) {
+                diagnose(DiagnosticLevel::Error, "volume", std::string(e.what()) + "; the volume is not rendered");
+                failed.insert({handle, field.name});
+                return nullptr;
+            }
+            if (grid->nonFiniteValues > 0)
+                diagnose(DiagnosticLevel::Warning, "volume", volume::NonFiniteNote(*grid, field.file));
+            return grid;
+        };
+        VolumeFieldDesc const* density = nullptr;
+        for (VolumeFieldDesc const& field : desc.fields)
+            if (field.name == "density") density = &field;
+        if (!density && desc.fields.size() == 1) density = &desc.fields.front();
+
+        const MaterialId id = instance.materials().empty() ? MaterialId{} : instance.materials().front();
+        MaterialEntry const* material = id ? &materials.get(id.v, "material") : nullptr;
+        if (material && !material->volume && material->problems.empty() &&
+            volumeWarnedMaterials.insert({handle, id.v}).second)
+            diagnose(DiagnosticLevel::Warning, "volume", "material " + material->label() +
+                     " of a volume is not a MaterialX volume material; the default volume renders");
+        if (material && material->volume && !desc.fields.empty()) {
+            auto found = std::find_if(entry.applied.begin(), entry.applied.end(), [&](VolumeEntry::Applied const& a) {
+                return a.shader == material->volume && a.unit == unit;
+            });
+            if (found == entry.applied.end()) {
+                volume::MaterialFields fields;
+                fields.domain = load(density ? *density : desc.fields.front());
+                if (!fields.domain) return;
+                bool readable = true;
+                fields.find = [&](std::string const& name) -> std::shared_ptr<const volume::Grid> {
+                    for (VolumeFieldDesc const& field : desc.fields)
+                        if (field.name == name) {
+                            auto grid = load(field);
+                            readable = readable && grid;
+                            return grid;
+                        }
+                    return nullptr;
+                };
+                volume::MaterialVolumes applied = volume::ApplyMaterial(*material->volume, fields, unit);
+                if (!readable) return;
+                for (std::string const& note : applied.notes)
+                    diagnose(DiagnosticLevel::Warning, "volume", "volume material " + material->label() + ": " + note);
+                entry.applied.push_back({material->volume, unit, std::move(applied)});
+                found = std::prev(entry.applied.end());
+            }
+            found->used = true;
+            if (found->volumes.supported) {
+                for (volume::Placed placed : found->volumes.placed) {
+                    placed.worldToIndex = volume::WorldToIndex(*placed.grid, instance.world());
+                    set->volumes.push_back(std::move(placed));
+                }
+                return;
+            }
+        }
+        if (!density) {
+            if (failed.insert({handle, ""}).second)
+                diagnose(DiagnosticLevel::Error, "volume", "a volume has no density field; it is not rendered");
+            return;
+        }
+        const std::shared_ptr<const volume::Grid> grid = load(*density);
+        if (!grid || grid->activeVoxels == 0) return;
+        set->volumes.push_back(volume::PlaceDefault(
+            grid, instance.world(), {desc.extinction[0], desc.extinction[1], desc.extinction[2]},
+            {desc.albedo[0], desc.albedo[1], desc.albedo[2]}, desc.anisotropy, unit));
+    });
+    volumes.forEach([](uint64_t, VolumeEntry& entry) {
+        std::erase_if(entry.applied, [](VolumeEntry::Applied const& applied) { return !applied.used; });
+    });
+    return set;
+}
+
 // Lights, and the light and shadow link categories: a category bit per
 // distinct category of the lights (at most 32 of each kind), in light order.
 std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement const& colorManagement)
@@ -324,6 +443,9 @@ std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement co
         [this](char const* category, std::string const& message) {
             diagnose(DiagnosticLevel::Warning, category, message, false);
         });
+    // Lights that name the same file (the instances of one light) share it.
+    std::map<std::string, std::shared_ptr<const IesProfile>> profiles;
+    std::map<std::pair<std::string, std::string>, std::shared_ptr<ImageTexture<Color3>>> images;
     lights.forEach([&](uint64_t handle, LightDesc& desc) {
         // A backdrop lights the scene alone.
         if (backdrop && !backdrop->lights.count(handle)) return;
@@ -352,14 +474,20 @@ std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement co
         params.shaping.iesAngleScale = desc.shaping.iesAngleScale;
         params.shaping.iesNormalize = desc.shaping.iesNormalize;
         if (desc.shaping.active && !desc.shaping.iesFile.empty()) {
-            if (std::filesystem::exists(desc.shaping.iesFile)) params.shaping.ies = LoadIesProfile(desc.shaping.iesFile);
-            else WarnUnresolvedIesProfile(desc.shaping.iesFile);
+            auto [profile, added] = profiles.try_emplace(desc.shaping.iesFile);
+            const auto file = Utf8Path(desc.shaping.iesFile);
+            if (added && std::filesystem::exists(file)) profile->second = LoadIesProfile(file);
+            else if (added) WarnUnresolvedIesProfile(desc.shaping.iesFile);
+            params.shaping.ies = profile->second;
         }
         SceneLight light = MakeSceneLight(params, Flat(Nearest(desc.transform)), colorManagement);
         light.lightLinkBit = bit(storage->lightCategories, desc.lightLinkCategory);
         light.shadowLinkBit = bit(storage->shadowCategories, desc.shadowLinkCategory);
-        if (desc.shape == LightDesc::Shape::Rect && !desc.texture.empty())
-            light.texture = std::make_shared<ImageTexture<Color3>>(desc.texture, desc.textureColorSpace, textures);
+        if (desc.shape == LightDesc::Shape::Rect && !desc.texture.empty()) {
+            auto& image = images[{desc.texture, desc.textureColorSpace}];
+            if (!image) image = std::make_shared<ImageTexture<Color3>>(Utf8Path(desc.texture), desc.textureColorSpace, textures);
+            light.texture = image;
+        }
         storage->lights.push_back(std::move(light));
         storage->motion.push_back(motion::Animated(desc.transform) ? Sorted(desc.transform) : Sampled<Matrix4d>{});
         storage->placed.push_back(Nearest(desc.transform));
@@ -367,84 +495,117 @@ std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement co
     return storage;
 }
 
-// The object space of placement `key` (SceneManager::placement_objects):
-// its instance's world, flattened into world space or not.
-static void SetObjectSpace(SceneManager& manager, int key, Matrix4d const& world)
+// A scene with deforming meshes rebuilds its top level (which holds the
+// meshes that are not instanced) at every time.
+static bool Deforming(PlacedTable const& placed)
 {
-    if (world == Matrix4d()) manager.placement_objects.erase(key);
-    else manager.placement_objects[key] = ObjectTransformOf(world);
+    for (int id = 0; id < placed.size(); ++id)
+        if (auto const& shape = placed[id].shape; shape && shape->conversion) return true;
+    return false;
+}
+
+std::optional<detail::PlacementInfo> Revision::placement(int id) const
+{
+    if (id < 0 || id >= placed.size()) return std::nullopt;
+    const PlacedTable::Placed at = placed[id];
+    scene_detail::InstanceRecord const& record = instances.bySlot.at(int(at.instance));
+    if (!record.visible()) return std::nullopt;
+    detail::PlacementInfo info;
+    info.instance = InstanceId{instances.handle(at.instance)};
+    info.primId = record.primId;
+    info.instanceId = record.instanceId;
+    info.userData = record.userData;
+    if (at.shape) {
+        info.coarseFaces = &at.shape->coarseFaces;
+        info.triangleList = at.shape->verbatim;
+    }
+    return info;
+}
+
+// The Embree geometry of a converted shape, and its prototype scene when it
+// is instanced.
+static void BuildEmbree(ShapeStorage& shape, RTCDevice device, BvhQuality quality)
+{
+    Mesh* mesh = shape.mesh.get();
+    mesh->bvhQuality = quality;
+    if (!shape.instanced) {
+        mesh->createEmbreeGeometry(device);
+    } else {
+        shape.scene = rtcNewScene(device);
+        SetSceneBvhQuality(shape.scene, quality);
+        mesh->setupEmbree(device, shape.scene);
+        rtcCommitScene(shape.scene);
+    }
+    shape.embree = true;
 }
 
 // Places revision.placed[id] (visible) as Embree geometry `id` of the
 // revision's top-level scene, with its maps.
 void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
 {
-    Placed const& placed = revision.placed[id];
+    const PlacedTable::Placed placed = revision.placed[int(id)];
+    const Matrix4d world = instances.records().world(placed.instance);
     SceneManager& manager = *revision.manager;
     RTCScene top = revision.top->scene;
     const int key = int(id);
-    detail::PlacementInfo info;
     if (placed.shape) {
         ShapeStorage& shape = *placed.shape;
         Mesh* mesh = shape.mesh.get();
-        if (!shape.embree) {
-            const BvhQuality quality = ResolveBvhQuality(options.bvhQuality, false, bool(shape.conversion));
-            mesh->bvhQuality = quality;
-            if (!shape.instanced) {
-                mesh->createEmbreeGeometry(device);
-            } else {
-                shape.scene = rtcNewScene(device);
-                SetSceneBvhQuality(shape.scene, quality);
-                mesh->setupEmbree(device, shape.scene);
-                rtcCommitScene(shape.scene);
-            }
-            shape.embree = true;
-        }
+        if (!shape.embree)
+            BuildEmbree(shape, device, ResolveBvhQuality(options.bvhQuality, false, bool(shape.conversion)));
+        manager.place(key, mesh, shape.instanced);
         if (!shape.instanced) {
             rtcAttachGeometryByID(top, mesh->geom, id);
+            if (!(world == Matrix4d())) manager.setFlattenedObject(key, PlacementTransformOf(world, false));
         } else {
-            AttachInstance(device, top, shape.scene, placed.world, id);
-            manager.intersection_geometry[key] = mesh->geom;
-            manager.placement_transforms[key] = PlacementTransformOf(placed.world, true);
+            AttachInstance(device, top, shape.scene, world, id);
+            manager.setPlacementTransform(key, PlacementTransformOf(world, true));
         }
-        manager.geometry[key] = mesh;
-        manager.placement_materials[key] = BindingOf(&shape, placed.materials);
-        info.coarseFaces = shape.coarseFaces;
-        info.triangleList = shape.verbatim;
+        manager.bind(key, BindingOf(&shape, placed.materials));
     } else {
         SphereStorage& spheres = *placed.spheres;
-        AttachInstance(device, top, spheres.scene, placed.world, id);
-        manager.geometry[key] = spheres.geometry.get();
-        manager.intersection_geometry[key] = spheres.geometry->geom;
+        AttachInstance(device, top, spheres.scene, world, id);
+        manager.place(key, spheres.geometry.get(), true);
         // Reflection changes the UV frame's handedness, not sphere winding.
-        manager.placement_transforms[key] = PlacementTransformOf(placed.world, false);
-        manager.placement_materials[key] = BindingOf(nullptr, placed.materials);
+        manager.setPlacementTransform(key, PlacementTransformOf(world, false));
+        manager.bind(key, BindingOf(nullptr, placed.materials));
     }
-    if (placed.primvars) manager.placement_primvars[key] = placed.primvars;
-    else manager.placement_primvars.erase(key);
-    SetObjectSpace(manager, key, placed.world);
-    InstanceDesc const& desc = instances.get(placed.instance, "instance");
-    info.instance = InstanceId{placed.instance};
-    info.primId = desc.primId;
-    info.instanceId = desc.instanceId;
-    info.userData = desc.userData;
-    revision.placements[id] = std::move(info);
+    manager.setInstancePrimvars(key, placed.primvars);
+}
+
+// A new revision placing what `from` places, with its maps. Its top level
+// shares `from`'s Embree geometry, instances included: updates in place
+// replace the instances they move instead of modifying them.
+std::shared_ptr<Revision> Scene::Impl::copyRevision(Revision const& from, RTCDevice& device, BvhQuality quality)
+{
+    auto copy = std::make_shared<Revision>();
+    copy->manager = std::make_unique<SceneManager>(device, from.manager->colorManagement);
+    SceneManager& manager = *copy->manager;
+    SceneManager const& previous = *from.manager;
+    manager.setBvhQuality(quality);
+    copy->top = std::make_shared<TopLevel>();
+    copy->top->scene = manager.scene;
+    for (int id = 0; id < from.placed.size(); ++id)
+        if (from.instances.visible(from.placed[id].instance))
+            rtcAttachGeometryByID(manager.scene, rtcGetGeometry(from.top->scene, unsigned(id)), unsigned(id));
+    manager.sharePlacements(previous);
+    copy->placed = from.placed;
+    copy->instances = from.instances;
+    return copy;
+}
+
+uint64_t Scene::Impl::NewState()
+{
+    static std::atomic<uint64_t> states{0};
+    return ++states;
 }
 
 // Removes placement `id` (attached) from the revision's top-level scene.
 void Scene::Impl::detach(Revision& revision, unsigned id)
 {
     SceneManager& manager = *revision.manager;
-    const int key = int(id);
     rtcDetachGeometry(revision.top->scene, id);
-    manager.geometry.erase(key);
-    manager.intersection_geometry.erase(key);
-    manager.placement_transforms.erase(key);
-    manager.placement_materials.erase(key);
-    manager.placement_primvars.erase(key);
-    manager.placement_objects.erase(key);
-    manager.placement_link_masks.erase(key);
-    revision.placements.erase(id);
+    manager.removePlacement(int(id));
 }
 
 namespace {
@@ -459,7 +620,7 @@ struct ConversionCounters {
 // commit plans it: a triangle list taken as given (with displacing slot materials), a
 // refined or displaced surface, or the polygon conversion. Throws on a failed conversion.
 void ConvertShape(MeshDesc const& desc, bool verbatim, std::vector<std::shared_ptr<Material>> const& slotMaterials,
-                  std::vector<int> const& counts, int level, Material* displacer, bool flatten, Matrix4d const& world,
+                  std::vector<int> const& counts, int level, bool flatten, Matrix4d const& world,
                   bool tangentFree, mesh::SubdivisionSettings const& subdivision, ShapeStorage& storage,
                   ConversionCounters& counters)
 {
@@ -483,9 +644,10 @@ void ConvertShape(MeshDesc const& desc, bool verbatim, std::vector<std::shared_p
     mesh::MeshSource source = SourceOf(desc, counts);
     // A deforming surface keeps its refinement for its steps.
     source.deforms = storage.conversion.has_value();
-    const std::string_view scheme = mesh::RefinementScheme(source.subdivisionScheme, displacer != nullptr);
-    if (level > 0 || displacer) {
-        mesh::MeshConversion conversion = mesh::ConvertMesh(source, subdivision, displacer, level, tangentFree);
+    const std::string_view scheme = mesh::RefinementScheme(source.subdivisionScheme, !slotMaterials.empty());
+    if (level > 0 || !slotMaterials.empty()) {
+        const mesh::Displacers displacers = SlotDisplacers(desc, source.faceVertexCounts.size(), slotMaterials);
+        mesh::MeshConversion conversion = mesh::ConvertMesh(source, subdivision, displacers, level, tangentFree);
         if (storage.conversion) storage.conversion->reevaluation = conversion.info.reevaluation;
         storage.coarseFaces = conversion.info.coarseFaces;
         storage.mesh = std::move(conversion.mesh);
@@ -495,7 +657,7 @@ void ConvertShape(MeshDesc const& desc, bool verbatim, std::vector<std::shared_p
         std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> converted(new Mesh());
         std::vector<int> coarse;
         if (mesh::BuildPolygonMesh(source, flatten ? world : Matrix4d(), *converted, coarse,
-                                    mesh::SharesTangents(subdivision, tangentFree))) {
+                                    mesh::SharesTangents(subdivision, tangentFree), nullptr, !tangentFree)) {
             storage.coarseFaces = mesh::SharedFaceTable(std::move(coarse));
             storage.mesh = std::move(converted);
         }
@@ -515,6 +677,136 @@ private:
 };
 
 } // namespace
+
+// The next revision when the edits since the last commit only move instances
+// (null: they need the whole plan), and the ids it `changed`. `report` runs
+// before anything is written: it may throw to stop the commit.
+std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vector<int>& changed,
+                                                     CommitResult& result, std::function<void()> const& report)
+{
+    if (editedBesidesMoves || !committed || !changedImages.empty() || commitBarrier || committed->manager->hasMotion())
+        return nullptr;
+    std::vector<int> ids;
+    for (uint64_t handle : movedInstances) {
+        const size_t slot = size_t(handle & 0xffffffffu);
+        const int id = slot < placementOfSlot.size() ? placementOfSlot[slot] : -1;
+        const InstanceTable::Instance instance = instances.get(handle);
+        if (id < 0 || !instance.motion().empty()) return nullptr;
+        const PlacedTable::Placed placed = committed->placed[id];
+        if (committed->instances.handle(placed.instance) != handle || !committed->instances.visible(placed.instance) ||
+            !(placed.spheres || (placed.shape && placed.shape->instanced)))
+            return nullptr;
+        // A triangle list's only instance is placed in world space at the
+        // identity, as another shape: the whole plan finds out.
+        if (placed.shape && placed.shape->verbatim && instance.world() == Matrix4d() &&
+            !meshes.get(instance.prototype().value(), "mesh").desc.instanced)
+            return nullptr;
+        ids.push_back(id);
+    }
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    for (int id : ids) {
+        const uint32_t slot = committed->placed[id].instance;
+        if (!SameBits(committed->instances.world(slot), instances.records().world(slot))) changed.push_back(id);
+    }
+
+    // After another kind of edit the spare's differences are unknown: the
+    // whole plan finds them.
+    const bool reuseSpare = revision::Exclusive(spare) && revision::Exclusive(spare->top);
+    if (reuseSpare && !spareBehind) return nullptr;
+    report();
+    std::shared_ptr<Revision> next;
+    if (reuseSpare) {
+        ids.insert(ids.end(), spareBehind->begin(), spareBehind->end());
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        next = std::move(spare);
+        result.revisionReused = true;
+    } else {
+        next = copyRevision(*committed, device, ResolveBvhQuality(options.bvhQuality, false, false));
+    }
+    SceneManager& manager = *next->manager;
+    for (int id : ids) {
+        const PlacedTable::Placed placed = next->placed[id];
+        const Matrix4d now = instances.records().world(placed.instance);
+        if (SameBits(next->instances.world(placed.instance), now)) continue;
+        rtcDetachGeometry(next->top->scene, unsigned(id));
+        AttachInstance(device, next->top->scene, placed.shape ? placed.shape->scene : placed.spheres->scene, now,
+                       unsigned(id));
+        manager.setPlacementTransform(id, PlacementTransformOf(now, bool(placed.shape)));
+        ++result.placementsUpdated;
+    }
+    next->instances = instances.records();
+    SceneManager const& previous = *committed->manager;
+    next->materials = committed->materials;
+    next->materialHandles = committed->materialHandles;
+    next->materialOutputs = committed->materialOutputs;
+    next->environment = committed->environment;
+    next->lights = committed->lights;
+    next->defaultDome = committed->defaultDome;
+    next->volumes = committed->volumes;
+    manager.colorManagement = previous.colorManagement;
+    manager.metersPerUnit = previous.metersPerUnit;
+    manager.environment = previous.environment;
+    manager.noEnvironment = previous.noEnvironment;
+    manager.lights = previous.lights;
+    manager.volumes = previous.volumes;
+    manager.lightLinking = previous.lightLinking;
+    auto still = std::make_shared<motion::Inputs>();
+    still->timeCodesPerSecond = options.timeCodesPerSecond;
+    manager.setMotion(std::move(still));
+    manager.commitScene();
+    return next;
+}
+
+// Makes `next` the committed revision. `changed`: these placements' transforms
+// are all that differs (none: anything may).
+void Scene::Impl::publish(std::shared_ptr<Revision> next, std::optional<std::vector<int>> changed, CommitResult& result)
+{
+    SceneManager& manager = *next->manager;
+    std::shared_ptr<Revision> retired;
+    {
+        // Sessions render the committed revision (and set their render
+        // settings on it) under the render lock: a progressive session
+        // yields at its next pass boundary and takes this revision. The
+        // replaced one becomes the spare bank.
+        detail::RenderLock lock(renderMutex, renderWaiters);
+        manager.state = NewState();
+        manager.moves.reset();
+        if (changed) {
+            auto moves = std::make_shared<SceneManager::InstanceMoves>();
+            moves->from = committed->manager->state;
+            moves->placements = *changed;
+            manager.moves = std::move(moves);
+        }
+        manager.max_depth = renderSettings.maxDepth;
+        manager.rr_min_depth = renderSettings.rouletteDepth;
+        manager.max_volume_depth = renderSettings.maxVolumeDepth;
+        manager.environmentSampling = renderSettings.environmentSampling;
+        manager.emissiveSphereNee = renderSettings.emissiveSphereNee;
+        manager.separateDome = renderSettings.separateDome;
+        manager.rouletteMode = renderSettings.rouletteMode;
+        manager.sobolGroups = renderSettings.sobolGroups;
+        manager.domeFolding = renderSettings.domeFolding;
+        manager.mneeMode = renderSettings.mnee;
+        manager.causticPassMode = renderSettings.causticPass;
+        manager.textureFiltering = renderSettings.textureFiltering;
+        manager.honorDoubleSided = renderSettings.honorDoubleSided;
+        manager.textureStreaming = renderSettings.textureStreaming;
+        manager.gpuTextureBudgetMiB = renderSettings.gpuTextureBudgetMiB;
+        manager.gpuTexturePrecision = renderSettings.gpuTexturePrecision;
+        manager.gpuTextureFilter = renderSettings.gpuTextureFilter;
+        retired = std::move(spare);
+        spare = std::move(committed);
+        committed = std::move(next);
+        result.revision = ++this->revision;
+    }
+    retired.reset();
+    spareBehind = std::move(changed);
+    dirty = 0;
+    movedInstances.clear();
+    editedBesidesMoves = false;
+}
 
 CommitResult Scene::Impl::commit(ProgressCallback const& progress)
 {
@@ -544,8 +836,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     auto counts = [&](Revision const& revision) {
         std::set<Mesh const*> meshes;
         result.instances = result.triangles = result.vertices = 0;
-        for (Placed const& placed : revision.placed) {
-            if (!placed.visible) continue;
+        for (int id = 0; id < revision.placed.size(); ++id) {
+            const PlacedTable::Placed placed = revision.placed[id];
+            if (!revision.instances.visible(placed.instance)) continue;
             ++result.instances;
             if (!placed.shape) continue;
             if (meshes.insert(placed.shape->mesh.get()).second) result.vertices += placed.shape->mesh->vertices.size();
@@ -566,6 +859,19 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     }
     result.dirty = edits;
     diagnostics.clear();
+    if (edits == uint32_t(DirtyKind::Placement)) {
+        std::vector<int> changed;
+        if (std::shared_ptr<Revision> next =
+                moveInstances(device, changed, result, [&] { report("acceleration", 0, 0); })) {
+            checkStrict();
+            result.materials = next->materialHandles.size();
+            counts(*next);
+            result.meshesReused = result.meshes;
+            publish(std::move(next), std::move(changed), result);
+            result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            return result;
+        }
+    }
 
     // Loading timeline spans of the commit's phases (PRISM_LOAD_PROFILE).
     std::optional<prism::load_profile::Scope> phase;
@@ -581,8 +887,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         uint64_t mesh = 0;
         MeshEntry const* entry = nullptr;
         bool verbatim = false;                 // a triangle list taken as given
-        std::shared_ptr<Material> displacer;   // polygon meshes: slot 0's displacement
-        std::vector<std::shared_ptr<Material>> slotMaterials;  // triangle lists with displacing slots
+        // Of a mesh with displacing slots; a polygon mesh's null where a slot does not displace.
+        std::vector<std::shared_ptr<Material>> slotMaterials;
         bool flatten = false;                  // baked into world space (one placement)
         Matrix4d world;
         std::vector<int> counts;               // a triangle list's faces (polygon conversion)
@@ -594,10 +900,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     };
     struct Placement {
         uint64_t instance = 0;
-        InstanceDesc const* desc = nullptr;
         size_t shape = 0;
         std::vector<std::shared_ptr<Material>> materials;
-        Matrix4d world;
     };
     struct ShapePlan {
         std::vector<std::unique_ptr<Shape>> shapes;
@@ -615,54 +919,53 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     subdivision.budgetFaces = size_t(options.subdivisionBudgetFaces);
     subdivision.displacementLevel = options.displacementLevel;
     subdivision.displacementMaxFaces = size_t(options.displacementMaxFaces);
-    subdivision.sharedTangents = options.sharedTangents;
+    subdivision.sharedTangents = mesh::ResolveSharedTangents(options.sharedTangents);
     subdivision.bvhQuality = ResolveBvhQuality(options.bvhQuality, false, false);
 
     // The shapes and placements with the materials `materialsOf` binds to the instances' material ids:
     // refinement levels within the scene's budget (`faceUse` collects the faces they came from), and
     // each shape's pool key.
-    auto planShapes = [&](auto const& materialsOf,
-                          std::map<std::tuple<uint64_t, uint64_t, bool>, std::vector<size_t>>* faceUse) {
+    auto planShapes = [&](auto const& materialsOf, decltype(refinementFaces)* faceUse) {
         ShapePlan plan;
         auto& shapes = plan.shapes;
         auto& placements = plan.placements;
         std::map<uint64_t, size_t> instanceCounts;
-        instances.forEach([&](uint64_t, InstanceDesc& instance) {
-            if (auto const* mesh = std::get_if<MeshId>(&instance.prototype)) ++instanceCounts[mesh->v];
+        instances.forEach([&](uint64_t, InstanceTable::Instance const& instance) {
+            const PrototypeId prototype = instance.prototype();
+            if (prototype.kind() == PrototypeId::Kind::Mesh) ++instanceCounts[prototype.value()];
         });
-        std::map<std::tuple<uint64_t, Material*, std::vector<Material*>>, size_t> shapeIndex;
-        instances.forEach([&](uint64_t handle, InstanceDesc& instance) {
-            auto const* meshId = std::get_if<MeshId>(&instance.prototype);
-            if (!meshId) return;
-            MeshEntry const& entry = meshes.get(meshId->v, "mesh (of an instance)");
+        std::map<std::pair<uint64_t, std::vector<Material*>>, size_t> shapeIndex;
+        instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
+            if (instance.prototype().kind() != PrototypeId::Kind::Mesh) return;
+            const uint64_t meshHandle = instance.prototype().value();
+            MeshEntry const& entry = meshes.get(meshHandle, "mesh (of an instance)");
             MeshDesc const& desc = entry.desc;
             Placement placement;
             placement.instance = handle;
-            placement.desc = &instance;
-            placement.materials = materialsOf(instance.materials);
-            placement.world = Nearest(instance.transform);
+            placement.materials = materialsOf(instance.materials());
             const bool verbatim = VerbatimTriangles(desc);
-            std::shared_ptr<Material> displacer;
-            std::vector<std::shared_ptr<Material>> slotMaterials;
-            if (verbatim) {
-                bool displaces = false;
-                for (auto const& material : placement.materials) displaces |= material && material->hasDisplacement();
-                if (displaces) slotMaterials = placement.materials;
-            } else if (placement.materials[0]->hasDisplacement()) {
-                displacer = placement.materials[0];
+            std::vector<std::shared_ptr<Material>> slotMaterials = placement.materials;
+            if (!verbatim && desc.faceMaterialSlots.empty()) slotMaterials.resize(1);
+            bool displaces = false;
+            for (auto& material : slotMaterials) {
+                const bool moves = material && material->hasDisplacement();
+                displaces |= moves;
+                // As its faces bind it (BindingOf): a slot without a material takes slot 0's.
+                if (!verbatim && !moves)
+                    material = !material && placement.materials[0]->hasDisplacement() ? placement.materials[0] : nullptr;
             }
-            const bool single = instanceCounts[meshId->v] == 1 && !desc.instanced;
-            auto key = std::make_tuple(meshId->v, displacer.get(), raw(slotMaterials));
+            if (!displaces) slotMaterials.clear();
+            const bool single = instanceCounts[meshHandle] == 1 && !desc.instanced;
+            auto key = std::make_pair(meshHandle, raw(slotMaterials));
             auto found = shapeIndex.find(key);
             if (found == shapeIndex.end() || single) {
                 auto shape = std::make_unique<Shape>();
-                shape->mesh = meshId->v;
+                shape->mesh = meshHandle;
                 shape->entry = &entry;
                 shape->verbatim = verbatim;
-                shape->displacer = displacer;
                 shape->slotMaterials = slotMaterials;
                 shape->flatten = single;
-                shape->world = placement.world;
+                shape->world = instance.world();
                 if (!verbatim && desc.faceVertexCounts.empty())
                     shape->counts.assign(desc.faceVertexIndices.count / 3, 3);
                 found = shapeIndex.insert_or_assign(key, shapes.size()).first;
@@ -686,12 +989,16 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         for (size_t i = 0; i < shapes.size(); ++i) {
             Shape const& shape = *shapes[i];
             if (shape.verbatim) continue;
-            const auto cacheKey = std::make_tuple(shape.mesh, shape.entry->version, shape.displacer != nullptr);
+            std::vector<bool> displacing;
+            for (auto const& material : shape.slotMaterials) displacing.push_back(bool(material));
+            const auto cacheKey = std::make_tuple(shape.mesh, shape.entry->version, displacing);
             auto cached = refinementFaces.find(cacheKey);
             if (cached == refinementFaces.end()) {
                 const mesh::MeshSource source = SourceOf(shape.entry->desc, shape.counts);
+                const mesh::Displacers displacers =
+                    SlotDisplacers(shape.entry->desc, source.faceVertexCounts.size(), shape.slotMaterials);
                 cached = refinementFaces.emplace(cacheKey, mesh::RefinementFaces(source.faceVertexCounts,
-                    source.subdivisionScheme, shape.displacer != nullptr, subdivision)).first;
+                    source.subdivisionScheme, !displacers.empty(), subdivision, displacers.faces)).first;
             }
             faces[i] = cached->second;
             if (faceUse) faceUse->emplace(cacheKey, cached->second);
@@ -703,7 +1010,6 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             ShapeKey key;
             key.mesh = shape.mesh;
             key.version = shape.entry->version;
-            key.displacer = shape.displacer.get();
             key.tangentFree = shape.tangentFree;
             for (auto const& material : shape.slotMaterials) key.slotMaterials.push_back(material.get());
             if (shape.verbatim) {
@@ -713,7 +1019,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 if (shape.entry->desc.subdivision.level >= 0)
                     shape.level = std::min(shape.level, shape.entry->desc.subdivision.level);
                 key.level = shape.level;
-                key.instanced = shape.level > 0 || shape.displacer || !shape.flatten;
+                key.instanced = shape.level > 0 || !shape.slotMaterials.empty() || !shape.flatten;
                 if (!key.instanced) {
                     key.baked = true;
                     key.world = Bits(shape.world);
@@ -742,7 +1048,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         // Last: destroyed first, it waits for its tasks (a cancelled commit unwinds past the wait).
         tbb::task_group group;
     } ahead;
-    const bool lightingOnly = committed && (edits & ~(DirtyKind::Light | DirtyKind::Environment)) == 0;
+    // Volumes are no geometry of the acceleration structure (volume boxes are clipped by the integrator).
+    const bool lightingOnly =
+        committed && (edits & ~(DirtyKind::Light | DirtyKind::Environment | DirtyKind::Volume)) == 0;
     auto convertAhead = [&] {
         if (ahead.plan) return;
         try {
@@ -780,7 +1088,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             ShapeKey const& key = ahead.plan->keys[i];
             // Displacement evaluates materials, and deforming meshes keep their conversion's inputs: both
             // convert with the commit.
-            if (shape.displacer || !shape.slotMaterials.empty() || Deforms(shape.entry->desc)) continue;
+            if (!shape.slotMaterials.empty() || Deforms(shape.entry->desc)) continue;
             if (auto pooled = shapePool.find(key); pooled != shapePool.end() && !pooled->second.expired()) continue;
             if (ahead.byKey.count(key)) continue;
             AheadShape& item = ahead.shapes.emplace_back();
@@ -802,25 +1110,13 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 Shape const& shape = *item.shape;
                 ShapeStorage& storage = *item.storage;
                 try {
-                    ConvertShape(shape.entry->desc, shape.verbatim, {}, shape.counts, shape.level, nullptr,
+                    ConvertShape(shape.entry->desc, shape.verbatim, {}, shape.counts, shape.level,
                                  shape.flatten, shape.world, shape.tangentFree, subdivision, storage, item.counters);
                 } catch (std::exception const& error) {
                     item.error = error.what();
                     return;
                 }
-                // As attach() builds it.
-                if (Mesh* mesh = storage.mesh.get()) {
-                    mesh->bvhQuality = subdivision.bvhQuality;
-                    if (!storage.instanced) {
-                        mesh->createEmbreeGeometry(device);
-                    } else {
-                        storage.scene = rtcNewScene(device);
-                        SetSceneBvhQuality(storage.scene, subdivision.bvhQuality);
-                        mesh->setupEmbree(device, storage.scene);
-                        rtcCommitScene(storage.scene);
-                    }
-                    storage.embree = true;
-                }
+                if (storage.mesh) BuildEmbree(storage, device, subdivision.bvhQuality);
             });
         }
     };
@@ -893,6 +1189,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 environments.forEach(
                     [&](uint64_t, EnvironmentDesc& environment) { AddEnvironmentOutlook(outlook, environment); });
                 spheres.forEach([&](uint64_t, SpheresEntry&) { outlook.spheres = true; });
+                curves.forEach([&](uint64_t, CurvesEntry&) { outlook.curves = true; });
+                volumes.forEach([&](uint64_t, VolumeEntry&) { outlook.volumes = true; });
                 bool singleSided = false;
                 meshes.forEach([&](uint64_t, MeshEntry& mesh) {
                     singleSided = singleSided || !mesh.desc.doubleSided || mesh.desc.singleSidedFaces.count > 0;
@@ -906,6 +1204,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         for (size_t i = 0; i < jobs.size(); ++i) {
             const bool compiledOk = bool(jobs[i].material);
             pending[i]->compiled = finishCompile(jobs[i]);
+            pending[i]->volume = std::move(jobs[i].volume);
             if (!compiledOk)
                 pending[i]->problems.push_back({jobs[i].label, "", "failed to load (" +
                     (jobs[i].failure.empty() ? std::string("unknown error") : jobs[i].failure) + ")"});
@@ -931,6 +1230,17 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     if (images) images->collect();
     inspectMaterials(entries);
     checkStrict();
+    if (std::any_of(entries.begin(), entries.end(), [](MaterialEntry* entry) { return bool(entry->volume); }))
+        instances.forEach([&](uint64_t, InstanceTable::Instance const& instance) {
+            if (instance.prototype().kind() == PrototypeId::Kind::Volume) return;
+            for (MaterialId id : instance.materials()) {
+                if (!id) continue;
+                MaterialEntry& entry = materials.get(id.v, "material");
+                if (!entry.volume || std::exchange(entry.surfaceWarned, true)) continue;
+                diagnose(DiagnosticLevel::Warning, "material", "volume material " + entry.label() +
+                         " is bound to a surface, which renders with the default grey material");
+            }
+        });
     std::vector<std::shared_ptr<Material>> used;
     used.reserve(entries.size());
     detail::SceneAccess::MaterialOutputTable usedOutputs;
@@ -959,10 +1269,10 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         if (!resolved[0]) resolved[0] = defaultMaterial();
         return resolved;
     };
-    auto instancePrimvars = [&](InstanceDesc const& instance) -> std::shared_ptr<const InstancePrimvars> {
-        if (instance.primvars.empty()) return nullptr;
+    auto instancePrimvars = [&](InstanceTable::Instance const& instance) -> std::shared_ptr<const InstancePrimvars> {
+        if (instance.primvars().empty()) return nullptr;
         auto values = std::make_shared<InstancePrimvars>();
-        for (auto const& primvar : instance.primvars) {
+        for (auto const& primvar : instance.primvars()) {
             InstancePrimvars::Value value;
             value.name = primvar.name;
             value.components = int(primvar.data.components);
@@ -979,7 +1289,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     // display primvars where the instance has none of that name. Placements
     // without values of their own share their mesh's.
     std::unordered_map<uint64_t, std::shared_ptr<const InstancePrimvars>> meshDisplayPrimvars;
-    auto meshPlacementPrimvars = [&](InstanceDesc const& instance, Shape const& shape)
+    auto meshPlacementPrimvars = [&](InstanceTable::Instance const& instance, Shape const& shape)
         -> std::shared_ptr<const InstancePrimvars> {
         std::shared_ptr<const InstancePrimvars> own = instancePrimvars(instance);
         auto [found, added] = meshDisplayPrimvars.try_emplace(shape.mesh);
@@ -1002,8 +1312,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         prism::load_profile::Scope wait("scene.commit.shapes_ahead.wait");
         ahead.group.wait();
     }
-    std::vector<Placed> placed;
-    std::map<std::tuple<uint64_t, uint64_t, bool>, std::vector<size_t>> facesUsed;
+    PlacedTable placed;
+    decltype(refinementFaces) facesUsed;
     if (lightingOnly) {
         report("geometry", 0, 0);
         placed = committed->placed;
@@ -1041,9 +1351,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             shape.storage->verbatim = shape.verbatim;
             shape.storage->instanced = key.instanced;
             shape.storage->faceSlots = shape.entry->desc.faceMaterialSlots;
-            if (shape.displacer) shape.storage->keyMaterials.push_back(shape.displacer);
-            shape.storage->keyMaterials.insert(shape.storage->keyMaterials.end(), shape.slotMaterials.begin(),
-                                               shape.slotMaterials.end());
+            shape.storage->keyMaterials = shape.slotMaterials;
             shapePool[key] = shape.storage;
             shape.convert = true;
             // A deforming mesh keeps what it was converted from (a triangle
@@ -1052,8 +1360,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 ShapeStorage::Conversion conversion;
                 conversion.desc = shape.entry->desc;
                 conversion.desc.points = Sorted(conversion.desc.points);
+                conversion.desc.normalSamples = Sorted(conversion.desc.normalSamples);
                 conversion.counts = shape.counts;
-                conversion.displacer = shape.displacer;
+                conversion.slotMaterials = shape.slotMaterials;
                 conversion.level = shape.level;
                 conversion.flatten = !key.instanced;
                 conversion.world = shape.world;
@@ -1076,8 +1385,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             Shape& shape = *pending[i];
             try {
                 ConvertShape(shape.entry->desc, shape.verbatim, shape.slotMaterials, shape.counts, shape.level,
-                             shape.displacer.get(), shape.flatten, shape.world, shape.tangentFree, subdivision,
-                             *shape.storage, counters);
+                             shape.flatten, shape.world, shape.tangentFree, subdivision, *shape.storage, counters);
             } catch (std::exception const& error) {
                 shape.error = error.what();
             }
@@ -1114,21 +1422,15 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         for (Placement const& placement : placements) {
             Shape& shape = *shapes[placement.shape];
             if (!shape.storage->mesh) continue;
-            Placed entry;
-            entry.instance = placement.instance;
-            entry.shape = shape.storage;
-            entry.world = placement.world;
-            entry.visible = placement.desc->visible;
-            entry.materials = raw(placement.materials);
-            entry.primvars = meshPlacementPrimvars(*placement.desc, shape);
-            placed.push_back(std::move(entry));
+            placed.set(placed.size(), {uint32_t(placement.instance), shape.storage, nullptr, raw(placement.materials),
+                                       meshPlacementPrimvars(instances.get(placement.instance), shape)});
         }
-        instances.forEach([&](uint64_t handle, InstanceDesc& instance) {
-            auto const* spheresId = std::get_if<SpheresId>(&instance.prototype);
-            if (!spheresId) return;
-            SpheresEntry const& entry = spheres.get(spheresId->v, "spheres (of an instance)");
+        instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
+            if (instance.prototype().kind() != PrototypeId::Kind::Spheres) return;
+            const uint64_t spheresHandle = instance.prototype().value();
+            SpheresEntry const& entry = spheres.get(spheresHandle, "spheres (of an instance)");
             SpheresDesc const& desc = entry.desc;
-            const auto key = std::make_pair(spheresId->v, entry.version);
+            const auto key = std::make_pair(spheresHandle, entry.version);
             std::shared_ptr<SphereStorage> prototype;
             if (auto found = spherePool.find(key); found != spherePool.end()) prototype = found->second.lock();
             if (!prototype) {
@@ -1151,14 +1453,69 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 prototype->deformer = SphereDeformer(desc, prototype->geometry.get());
                 spherePool[key] = prototype;
             }
-            Placed placement;
-            placement.instance = handle;
-            placement.spheres = std::move(prototype);
-            placement.world = Nearest(instance.transform);
-            placement.visible = instance.visible;
-            placement.materials = {resolve(instance.materials)[0].get()};
-            placement.primvars = instancePrimvars(instance);
-            placed.push_back(std::move(placement));
+            placed.set(placed.size(), {uint32_t(handle), nullptr, prototype, {resolve(instance.materials())[0].get()},
+                                       instancePrimvars(instance)});
+        });
+        // Curves: a prototype per curves description (refined into round
+        // linear pieces), placed like spheres.
+        size_t defaultWidthCurves = 0, curvesWithNormals = 0;
+        bool deformingCurves = false;
+        instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
+            if (instance.prototype().kind() != PrototypeId::Kind::Curves) return;
+            const uint64_t curvesHandle = instance.prototype().value();
+            CurvesEntry const& entry = curves.get(curvesHandle, "curves (of an instance)");
+            const auto key = std::make_pair(curvesHandle, entry.version);
+            std::shared_ptr<SphereStorage> prototype;
+            if (auto found = curvePool.find(key); found != curvePool.end()) prototype = found->second.lock();
+            if (!prototype) {
+                curves::RefinedCurves refined = curves::Refine(entry.desc, options.defaultCurveWidth);
+                for (std::string const& warning : refined.warnings)
+                    diagnose(DiagnosticLevel::Warning, "geometry", "curves: " + warning);
+                if (refined.droppedCurves > 16)
+                    diagnose(DiagnosticLevel::Warning, "geometry",
+                             "curves: " + std::to_string(refined.droppedCurves) + " curves skipped in all");
+                defaultWidthCurves += refined.defaultWidths ? 1 : 0;
+                curvesWithNormals += refined.normalsIgnored ? 1 : 0;
+                prototype = std::make_shared<SphereStorage>();
+                prototype->geometry.reset(new CurveGeometry(std::move(refined)));
+                prototype->scene = rtcNewScene(device);
+                SetSceneBvhQuality(prototype->scene, subdivision.bvhQuality);
+                prototype->geometry->setupEmbree(device, prototype->scene);
+                rtcCommitScene(prototype->scene);
+                curvePool[key] = prototype;
+            }
+            // When the curves first show.
+            if (instance.visible() && !prototype->deformationReported && motion::Animated(entry.desc.points))
+                deformingCurves = prototype->deformationReported = true;
+            placed.set(placed.size(), {uint32_t(handle), nullptr, prototype, {resolve(instance.materials())[0].get()},
+                                       instancePrimvars(instance)});
+        });
+        // Not printed: the loaders name each prim.
+        if (defaultWidthCurves)
+            diagnose(DiagnosticLevel::Warning, "geometry",
+                     std::to_string(defaultWidthCurves) + " curves description(s) without widths; using " +
+                         std::to_string(options.defaultCurveWidth) + " (SceneOptions::defaultCurveWidth)",
+                     false);
+        if (curvesWithNormals)
+            diagnose(DiagnosticLevel::Warning, "geometry",
+                     std::to_string(curvesWithNormals) + " curves description(s) with normals render as tubes "
+                                                         "(ribbons are not supported yet)",
+                     false);
+        if (deformingCurves)
+            diagnose(DiagnosticLevel::Warning, "geometry", motion::WarnDeformingCurves(), false);
+        // The Embree geometry of the shapes placed for the first time, which
+        // attach() would build one after the other.
+        std::vector<ShapeStorage*> unbuilt;
+        for (int id = 0; id < placed.size(); ++id) {
+            const PlacedTable::Placed entry = placed[id];
+            if (entry.shape && !entry.shape->embree && instances.records().visible(entry.instance))
+                unbuilt.push_back(entry.shape.get());
+        }
+        std::sort(unbuilt.begin(), unbuilt.end());
+        unbuilt.erase(std::unique(unbuilt.begin(), unbuilt.end()), unbuilt.end());
+        tbb::parallel_for(size_t(0), unbuilt.size(), [&](size_t i) {
+            BuildEmbree(*unbuilt[i], device,
+                        ResolveBvhQuality(options.bvhQuality, false, bool(unbuilt[i]->conversion)));
         });
     }
     if (greyUsed) used.push_back(grey);
@@ -1176,16 +1533,22 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     beginPhase("scene.commit.revision");
     // ── The revision: lighting edits share the committed one's geometry; a
     // spare bank nothing renders, placing the same instances, is updated in
-    // place; otherwise a new revision over the pooled conversions.
+    // place; without one (the first edit, or a spare still held), a copy of
+    // the committed revision is; otherwise a new revision over the pooled
+    // conversions.
     std::shared_ptr<Revision> next;
     auto sameInstances = [&](Revision const& revision) {
         if (revision.placed.size() != placed.size()) return false;
-        for (size_t i = 0; i < placed.size(); ++i)
-            if (revision.placed[i].instance != placed[i].instance ||
-                bool(revision.placed[i].shape) != bool(placed[i].shape))
+        for (int id = 0; id < placed.size(); ++id)
+            if (PlacedTable::Placed const was = revision.placed[id], now = placed[id];
+                was.instance != now.instance || bool(was.shape) != bool(now.shape) ||
+                revision.instances.handle(was.instance) != instances.records().handle(now.instance))
                 return false;
         return true;
     };
+    const bool reuseSpare =
+        !lightingOnly && revision::Exclusive(spare) && revision::Exclusive(spare->top) && sameInstances(*spare);
+    const bool copyCommitted = !lightingOnly && !reuseSpare && committed && sameInstances(*committed);
     if (lightingOnly) {
         next = std::make_shared<Revision>();
         next->manager = std::make_unique<SceneManager>(device, colorManagement);
@@ -1194,74 +1557,68 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         rtcReleaseScene(manager.scene);
         next->top = committed->top;
         manager.scene = next->top->scene;
-        manager.geometry = previous.geometry;
-        manager.intersection_geometry = previous.intersection_geometry;
-        manager.placement_transforms = previous.placement_transforms;
-        manager.placement_materials = previous.placement_materials;
+        manager.sharePlacements(previous);
         manager.disabled_placements = previous.disabled_placements;
         manager.single_sided_placements = previous.single_sided_placements;
-        manager.placement_primvars = previous.placement_primvars;
-        manager.placement_objects = previous.placement_objects;
         next->placed = std::move(placed);
-        next->placements = committed->placements;
         next->materials = committed->materials;
         next->materialHandles = committed->materialHandles;
         next->materialOutputs = committed->materialOutputs;
         result.accelerationShared = true;
-    } else if (revision::Exclusive(spare) && revision::Exclusive(spare->top) && sameInstances(*spare)) {
-        next = std::move(spare);
-        result.revisionReused = true;
+    } else if (reuseSpare || copyCommitted) {
+        if (reuseSpare) {
+            next = std::move(spare);
+            result.revisionReused = true;
+        } else {
+            next = copyRevision(*committed, device, ResolveBvhQuality(options.bvhQuality, false, Deforming(placed)));
+        }
         SceneManager& manager = *next->manager;
         manager.colorManagement = colorManagement;
-        for (size_t i = 0; i < placed.size(); ++i) {
-            Placed& old = next->placed[i];
-            Placed& now = placed[i];
+        for (int i = 0; i < placed.size(); ++i) {
             const unsigned id = unsigned(i);
+            const PlacedTable::Placed old = next->placed[i], now = placed[i];
+            const bool shown = next->instances.visible(old.instance), shows = instances.records().visible(now.instance);
             const bool sameShape = old.shape == now.shape && old.spheres == now.spheres;
-            if (!sameShape || old.visible != now.visible) {
+            // Written only where they differ: revisions share the rest.
+            const bool sameMaterials = old.materials == now.materials;
+            const bool samePrimvars = SamePrimvars(old.primvars, now.primvars);
+            if (!sameShape || shown != shows) {
                 // Another conversion, or shown or hidden: placed again.
-                const bool update = old.visible || now.visible;
-                if (old.visible) detach(*next, id);
-                old = std::move(now);
-                if (old.visible) {
+                if (shown) detach(*next, id);
+                next->placed.set(i, now);
+                if (shows) {
                     attach(*next, id, device);
                     ++result.placementsAttached;
                 }
-                if (update) ++result.placementsUpdated;
+                if (shown || shows) ++result.placementsUpdated;
                 continue;
             }
-            if (!now.visible) {
-                old = std::move(now);
+            if (!shows) {
+                if (!sameMaterials || !samePrimvars) next->placed.set(i, now);
                 continue;
             }
             bool changed = false;
-            if (!SameBits(old.world, now.world)) {
+            if (const Matrix4d world = instances.records().world(now.instance);
+                !SameBits(next->instances.world(old.instance), world)) {
                 // Only Embree instances move here: a world-space conversion
-                // has its world in its key, so it is another conversion.
-                revision::MoveInstance(next->top->scene, id, now.world);
-                manager.placement_transforms[int(id)] = PlacementTransformOf(now.world, bool(now.shape));
-                SetObjectSpace(manager, int(id), now.world);
+                // has its world in its key, so it is another conversion. A
+                // new instance replaces the old one, which a copied revision
+                // shares with the revision it was copied from.
+                rtcDetachGeometry(next->top->scene, id);
+                AttachInstance(device, next->top->scene, now.shape ? now.shape->scene : now.spheres->scene, world, id);
+                manager.setPlacementTransform(int(id), PlacementTransformOf(world, bool(now.shape)));
                 changed = true;
             }
-            if (old.materials != now.materials) {
-                manager.placement_materials[int(id)] = BindingOf(now.shape.get(), now.materials);
+            if (!sameMaterials) {
+                manager.bind(int(id), BindingOf(now.shape.get(), now.materials));
                 changed = true;
             }
-            if (SamePrimvars(old.primvars, now.primvars)) {
-                now.primvars = old.primvars;
-            } else {
-                if (now.primvars) manager.placement_primvars[int(id)] = now.primvars;
-                else manager.placement_primvars.erase(int(id));
+            if (!samePrimvars) {
+                manager.setInstancePrimvars(int(id), now.primvars);
                 changed = true;
             }
             if (changed) ++result.placementsUpdated;
-            old = std::move(now);
-            // The id AOVs' record.
-            InstanceDesc const& desc = instances.get(old.instance, "instance");
-            detail::PlacementInfo& info = next->placements[id];
-            info.primId = desc.primId;
-            info.instanceId = desc.instanceId;
-            info.userData = desc.userData;
+            if (!sameMaterials || !samePrimvars) next->placed.set(i, now);
         }
         next->materials = used;
         next->materialHandles = entryHandles;
@@ -1269,24 +1626,20 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     } else {
         next = std::make_shared<Revision>();
         next->manager = std::make_unique<SceneManager>(device, colorManagement);
-        // The top level holds the meshes that are not instanced: a scene with deforming meshes is
-        // rebuilt at every time.
-        const bool deforming = std::any_of(placed.begin(), placed.end(), [](Placed const& p) {
-            return p.shape && p.shape->conversion;
-        });
-        next->manager->setBvhQuality(ResolveBvhQuality(options.bvhQuality, false, deforming));
+        next->manager->setBvhQuality(ResolveBvhQuality(options.bvhQuality, false, Deforming(placed)));
         next->top = std::make_shared<TopLevel>();
         next->top->scene = next->manager->scene;
         next->placed = std::move(placed);
-        for (size_t i = 0; i < next->placed.size(); ++i) {
-            if (!next->placed[i].visible) continue;
-            attach(*next, unsigned(i), device);
+        for (int id = 0; id < next->placed.size(); ++id) {
+            if (!instances.records().visible(next->placed[id].instance)) continue;
+            attach(*next, unsigned(id), device);
             ++result.placementsAttached;
         }
         next->materials = used;
         next->materialHandles = entryHandles;
         next->materialOutputs = usedOutputs;
     }
+    next->instances = instances.records();
     SceneManager& manager = *next->manager;
     manager.metersPerUnit = float(metersPerUnit());
     // Auto media units in a scene not in metres: its media values are
@@ -1305,20 +1658,28 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     manager.environment = environment->environment;
     manager.noEnvironment = environment->black;
     manager.lights = lightStorage->lights;
+    next->volumes = buildVolumes();
+    manager.volumes = next->volumes;
+    if (manager.metersPerUnit != 1.0f && warnedVolumeMetersPerUnit != metersPerUnit() &&
+        volume::HasVolumes(next->volumes)) {
+        warnedVolumeMetersPerUnit = metersPerUnit();
+        diagnose(DiagnosticLevel::Warning, "volume", VolumeMetersPerUnitNote(metersPerUnit()));
+    }
     manager.lightLinking = !lightStorage->lightCategories.empty() || !lightStorage->shadowCategories.empty();
-    manager.placement_link_masks.clear();
     if (manager.lightLinking) {
         auto mask = [](revision::LinkCategories<std::string> const& categories, std::vector<std::string> const& names) {
             return categories.mask([&](std::string const& category) {
                 return std::find(names.begin(), names.end(), category) != names.end();
             });
         };
-        for (size_t i = 0; i < next->placed.size(); ++i) {
-            if (!next->placed[i].visible) continue;
-            InstanceDesc const& instance = instances.get(next->placed[i].instance, "instance");
-            manager.placement_link_masks[int(i)] = {mask(lightStorage->lightCategories, instance.lightLinkCategories),
-                                                    mask(lightStorage->shadowCategories, instance.shadowLinkCategories)};
+        for (int id = 0; id < next->placed.size(); ++id) {
+            const InstanceTable::Instance instance = instances.get(next->instances.handle(next->placed[id].instance));
+            if (!instance.visible()) continue;
+            manager.setLinkMasks(id, {mask(lightStorage->lightCategories, instance.lightLinkCategories()),
+                                      mask(lightStorage->shadowCategories, instance.shadowLinkCategories())});
         }
+    } else {
+        manager.clearLinkMasks();
     }
 
     beginPhase("scene.commit.acceleration");
@@ -1327,10 +1688,33 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     phase.reset();
 
     // A scene with no lights, emissive geometry or environment would render
-    // black: usdview's default dome, by the Hydra delegate's rule
-    // (scene_bridge.cpp _ApplyDefaultDome).
+    // black: usdview's default dome. Here, where it is added unasked, emissive
+    // geometry (or a volume) stands in for the lights; the Hydra delegate applies the host's
+    // dome whatever the scene emits (scene_bridge.cpp _ApplyDefaultDome).
     next->defaultDome.reset();
-    if (options.defaultDome && environment->black && manager.lights.empty() && !device::SceneHasEmitters(manager)) {
+    const bool domeCandidate = options.defaultDome && environment->black && manager.lights.empty();
+    const bool emitters = domeCandidate && device::SceneHasEmitters(manager);
+    if (emitters) {
+        // Emissive geometry counts as the scene's light, so no default dome is
+        // added; name the emitters so a scene lit by small parts (status LEDs)
+        // that renders dark is easy to explain.
+        std::vector<std::string> names;
+        for (MaterialEntry* entry : entries) {
+            auto const emission = entry->compiled ? entry->compiled->constantEmission() : std::nullopt;
+            if (!emission || device::light_table_detail::Luminance(manager.color(), emission->radiance) <= 0.0f)
+                continue;
+            if (std::find(names.begin(), names.end(), entry->label()) == names.end()) names.push_back(entry->label());
+        }
+        constexpr size_t shown = 3;
+        std::string list;
+        for (size_t i = 0; i < names.size() && i < shown; ++i) list += (i ? ", '" : "'") + names[i] + "'";
+        if (names.size() > shown) list += " and " + std::to_string(names.size() - shown) + " more";
+        diagnose(DiagnosticLevel::Warning, "environment",
+                 "the scene has emissive materials" + (list.empty() ? std::string() : " (" + list + ")") +
+                     ", so USD's default dome is not added; if they are too dim to light the scene, pass --env, "
+                     "--env-color or a dome light");
+    }
+    if (domeCandidate && !emitters) {
         const std::string domeTexture =
             options.defaultDomeTexture.empty() ? DefaultDomeTexture() : options.defaultDomeTexture;
         if (domeTexture.empty()) {
@@ -1344,7 +1728,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 dome->colorManagement = colorManagement;
                 dome->path = domeTexture;
                 dome->texture = std::make_unique<ImageTexture<Color3>>(
-                    domeTexture, color::UntaggedColorSpaceName(color::UntaggedColorInput::LightTexture),
+                    Utf8Path(domeTexture), color::UntaggedColorSpaceName(color::UntaggedColorInput::LightTexture),
                     colorManagement);
                 dome->dome = std::make_unique<TransformedEnvironmentMap>(
                     dome->texture.get(), Color3(1.0f), std::array<float, 9>{1, 0, 0, 0, 1, 0, 0, 0, 1}, *colorManagement);
@@ -1359,6 +1743,14 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         }
     }
     counts(*next);
+    if (!lightingOnly) {
+        placementOfSlot.clear();
+        for (int id = 0; id < next->placed.size(); ++id) {
+            const size_t slot = next->placed[id].instance;
+            if (slot >= placementOfSlot.size()) placementOfSlot.resize(slot + 1, -1);
+            placementOfSlot[slot] = id;
+        }
+    }
 
     // ── Motion: what moves, beside the static scene (docs/motion_blur.md).
     {
@@ -1368,56 +1760,52 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         for (size_t i = 0; i < lightStorage->motion.size(); ++i)
             if (!lightStorage->motion[i].empty())
                 inputs->lights.emplace(i, motion::LightMotion{lightStorage->motion[i], lightStorage->placed[i]});
-        for (size_t i = 0; i < next->placed.size(); ++i) {
-            Placed const& placed = next->placed[i];
-            if (!placed.visible) continue;
-            InstanceDesc const& desc = instances.get(placed.instance, "instance");
-            const bool rigid = motion::Animated(desc.transform);
+        for (int id = 0; id < next->placed.size(); ++id) {
+            const PlacedTable::Placed placed = next->placed[id];
+            const InstanceTable::Instance instance = instances.get(next->instances.handle(placed.instance));
+            if (!instance.visible()) continue;
+            Sampled<Matrix4d> samples = instance.motion();
+            const bool rigid = !samples.empty();
             std::shared_ptr<const motion::Deformer> deformer =
                 placed.shape ? placed.shape->deformer : placed.spheres ? placed.spheres->deformer : nullptr;
             if (!rigid && !deformer) continue;
             motion::PlacementMotion moving;
-            if (rigid) moving.transform = Sorted(desc.transform);
-            moving.attached = placed.world;
+            if (rigid) moving.transform = Sorted(std::move(samples));
+            moving.attached = instance.world();
             moving.baked = placed.shape && !placed.shape->instanced;
             moving.flipWithMirror = bool(placed.shape);
             moving.prototype = motion::RetainedScene(placed.shape ? placed.shape->scene : placed.spheres->scene);
             moving.deformer = std::move(deformer);
-            inputs->placements.emplace(int(i), std::move(moving));
+            inputs->placements.emplace(id, std::move(moving));
         }
         manager.setMotion(std::move(inputs));
     }
 
-    std::shared_ptr<Revision> retired;
-    {
-        // Sessions render the committed revision (and set their render
-        // settings on it) under the render lock: a progressive session
-        // yields at its next pass boundary and takes this revision. The
-        // replaced one becomes the spare bank.
-        detail::RenderLock lock(renderMutex, renderWaiters);
-        manager.max_depth = renderSettings.maxDepth;
-        manager.rr_min_depth = renderSettings.rouletteDepth;
-        manager.environmentSampling = renderSettings.environmentSampling;
-        manager.emissiveSphereNee = renderSettings.emissiveSphereNee;
-        manager.separateDome = renderSettings.separateDome;
-        manager.rouletteMode = renderSettings.rouletteMode;
-        manager.sobolGroups = renderSettings.sobolGroups;
-        manager.domeFolding = renderSettings.domeFolding;
-        manager.mneeMode = renderSettings.mnee;
-        manager.causticPassMode = renderSettings.causticPass;
-        manager.textureFiltering = renderSettings.textureFiltering;
-        manager.honorDoubleSided = renderSettings.honorDoubleSided;
-        manager.textureStreaming = renderSettings.textureStreaming;
-        manager.gpuTextureBudgetMiB = renderSettings.gpuTextureBudgetMiB;
-        manager.gpuTexturePrecision = renderSettings.gpuTexturePrecision;
-        manager.gpuTextureFilter = renderSettings.gpuTextureFilter;
-        retired = std::move(spare);
-        spare = std::move(committed);
-        committed = std::move(next);
-        result.revision = ++this->revision;
+    // ── Instance moves alone (SceneManager::moves): devices update their
+    // copy of the committed revision instead of converting this one.
+    std::vector<int> moved;
+    bool movesOnly = committed && !lightingOnly && edits == uint32_t(DirtyKind::Placement) &&
+        environment == committed->environment && lightStorage == committed->lights &&
+        next->defaultDome == committed->defaultDome && next->materials == committed->materials &&
+        !manager.hasMotion() && !committed->manager->hasMotion() &&
+        manager.metersPerUnit == committed->manager->metersPerUnit &&
+        manager.sameLinkMasks(*committed->manager) &&
+        next->placed.size() == committed->placed.size();
+    for (int id = 0; movesOnly && id < next->placed.size(); ++id) {
+        const PlacedTable::Placed now = next->placed[id];
+        InstanceRecords const &to = next->instances, &from = committed->instances;
+        const bool samePlaced = next->placed.shares(committed->placed, id);
+        if (samePlaced && to.bySlot.sharesChunk(from.bySlot, int(now.instance))) continue;
+        const PlacedTable::Placed was = committed->placed[id];
+        movesOnly = to.handle(now.instance) == from.handle(was.instance) && now.shape == was.shape &&
+            now.spheres == was.spheres && to.visible(now.instance) == from.visible(was.instance) &&
+            now.materials == was.materials && SamePrimvars(now.primvars, was.primvars);
+        if (!movesOnly || SameBits(to.world(now.instance), from.world(was.instance))) continue;
+        movesOnly = to.visible(now.instance) && (now.spheres || now.shape->instanced);
+        moved.push_back(id);
     }
-    retired.reset();
-    dirty = 0;
+
+    publish(std::move(next), movesOnly ? std::optional(std::move(moved)) : std::nullopt, result);
     // Forget pool entries no revision holds, and faces of meshes that changed.
     std::erase_if(shapePool, [](auto const& entry) { return entry.second.expired(); });
     std::erase_if(spherePool, [](auto const& entry) { return entry.second.expired(); });

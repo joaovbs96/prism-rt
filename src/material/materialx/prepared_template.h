@@ -28,6 +28,9 @@ struct CompatibleBinding {
     // serves only materials whose captured value equals foldedValue.
     bool folded = false;
     PXR_NS::VtValue foldedValue;
+    // A texture that the prototype's program does not read (a surface input
+    // without effect, such as an occlusion): it is resolved, but not bound.
+    bool unread = false;
     // A texture the prototype declares tex::gamma_srgb (GeneratedUniform::srgb):
     // bound files are sRGB-encoded too, as the structure has the same colour
     // spaces.
@@ -145,9 +148,12 @@ inline bool IsCompatibleTemplateValue(const CapturedNode& node,
     // attenuation distance. The disabling state stays structural, so a variant
     // without the part never binds onto a prototype with it (and the kernels'
     // dispersion or media feature), nor one with it onto a prototype without.
+    // Likewise a gltf_pbr IOR of at most 1, for which DocumentLoader writes
+    // specular 0 (gltf-pbr-unit-ior-specular, repairs/gltf_pbr.cpp).
     struct Switch { const char* type; const char* name; bool (*disables)(float); };
     static const Switch switches[] = {
         {"gltf_pbr", "dispersion", [](float v) { return !(v > 0.0f); }},
+        {"gltf_pbr", "ior", [](float v) { return v <= 1.0f; }},
         {"gltf_pbr", "thickness", [](float v) { return v == 0.0f; }},
         {"gltf_pbr", "attenuation_distance", [](float v) { return !(v > 0.0f && v < 1e29f); }},
         {"open_pbr_surface", "transmission_dispersion_scale", [](float v) { return !(v > 0.0f); }},
@@ -204,19 +210,33 @@ inline bool BuildCompatibleBindings(const CapturedMaterialGraph& graph,
     for (const auto& node : graph.nodes) sources.push_back(sourceOf(node));
     // The same naming the converted documents use (see hdmtlx_names.h).
     const auto shortNames=ShortHdMtlxNodeNames(sources);
+    // DocumentLoader may have renamed a node (multi-output-node-names); a name
+    // that two nodes could have identifies neither.
+    std::unordered_map<std::string,int> nodeNames;
+    for (const auto& source : sources) {
+        const std::string name=HdMtlxNodeName(source.GetString(),shortNames);
+        const std::string renamed=DocumentLoader::MultiOutputNodeName(name);
+        ++nodeNames[name];
+        if (renamed!=name) ++nodeNames[renamed];
+    }
     for (const auto& node : graph.nodes) for (const auto& parameter : node.parameters) {
         if (!IsCompatibleTemplateValue(node,parameter)) continue;
         const std::string parameterName=parameter.name.GetString();
         const std::string mxNode=HdMtlxNodeName(sourceOf(node).GetString(),shortNames);
-        const std::string exactSuffix="/"+mxNode+"/"+parameterName;
         std::vector<size_t> matches;
-        for (size_t i=0;i<uniforms.size();++i) {
-            const auto& path=uniforms[i].path;
-            if ((path==mxNode+"/"+parameterName ||
-                 (path.size()>=exactSuffix.size() && path.ends_with(exactSuffix))) &&
-                !claimedUniforms.contains(i))
-                matches.push_back(i);
-        }
+        auto matchNode=[&](const std::string& name) {
+            const std::string exactSuffix="/"+name+"/"+parameterName;
+            for (size_t i=0;i<uniforms.size();++i) {
+                const auto& path=uniforms[i].path;
+                if ((path==name+"/"+parameterName ||
+                     (path.size()>=exactSuffix.size() && path.ends_with(exactSuffix))) &&
+                    !claimedUniforms.contains(i))
+                    matches.push_back(i);
+            }
+        };
+        matchNode(mxNode);
+        const std::string renamed=DocumentLoader::MultiOutputNodeName(mxNode);
+        if (matches.empty() && renamed!=mxNode && nodeNames[renamed]==1) matchNode(renamed);
         // Some generators expose a direct interface port without its source
         // node component. This is safe only when both graph and generated
         // parameter name are globally unique.
@@ -258,15 +278,23 @@ inline const CapturedParameter* FindCapturedParameter(
 
 // A folded program has baked in every generated uniform that is not one of its
 // runtime parameters. Record the prototype's captured value for those bindings
-// so a material with a different value can never reuse the program.
+// so a material with a different value can never reuse the program. Textures
+// always stay arguments (CompileSpecification): one that is neither a parameter
+// nor in foldedParameters is unread in every material with these folded values.
 inline bool RecordFoldedBindings(const CapturedMaterialGraph& graph,
                                  const std::vector<mdl::CompiledProgram::Parameter>& parameters,
+                                 const std::vector<std::string>& foldedParameters,
                                  std::vector<CompatibleBinding>* bindings) {
     if (!bindings) return false;
     for (auto& binding : *bindings) {
         if (std::any_of(parameters.begin(),parameters.end(),
                 [&](const auto& parameter) { return parameter.name==binding.uniform; }))
             continue;
+        if (binding.type=="filename" && !foldedParameters.empty() &&
+            std::find(foldedParameters.begin(),foldedParameters.end(),binding.uniform)==foldedParameters.end()) {
+            binding.unread=true;
+            continue;
+        }
         std::string error;
         const CapturedParameter* parameter=FindCapturedParameter(graph,binding,nullptr,&error);
         if (!parameter || parameter->data.value.IsEmpty()) return false;
@@ -386,7 +414,7 @@ inline CompatibleBindResult BindCompatibleTemplate(
                     const auto& asset=source.UncheckedGet<PXR_NS::SdfAssetPath>();
                     authored=asset.GetAssetPath(); resolvedPattern=asset.GetResolvedPath();
                 }
-                std::string extension=std::filesystem::path(authored).extension().string();
+                std::string extension=Utf8(Utf8Path(authored).extension());
                 auto family=PrepareMaterialUdimResource(authored,resolvedPattern,
                     resolverContext,sourceVersion,cacheDir,extension);
                 if (family.mdlPath.empty()) {
@@ -396,14 +424,15 @@ inline CompatibleBindResult BindCompatibleTemplate(
                 value=context.get_factory()->create_texture(transaction.get(),
                     family.mdlPath.c_str(),mi::neuraylib::IType_texture::TS_2D,
                     gamma,nullptr,true,nullptr);
-                if (!value || overrides->add_value(binding.uniform.c_str(),value.get())!=0) {
+                if (!value ||
+                    (!binding.unread && overrides->add_value(binding.uniform.c_str(),value.get())!=0)) {
                     result.error="cannot create template UDIM argument override"; return result;
                 }
                 continue;
             }
             const auto resolved=PXR_NS::ArGetResolver().Resolve(path);
             if (resolved.empty()) { result.error="template texture did not resolve"; return result; }
-            std::string extension=std::filesystem::path(path).extension().string();
+            std::string extension=Utf8(Utf8Path(path).extension());
             if (extension.empty()) extension=".bin";
             MaterialResourceResult resource;
             try { resource=PrepareMaterialResource(
@@ -414,12 +443,12 @@ inline CompatibleBindResult BindCompatibleTemplate(
             // A texture served from memory keeps its session folder (cache::SessionDirectory).
             const std::filesystem::path& artifact=resource.resource->path;
             const std::string absolute="/"+(prism::cache::InSessionDirectory(artifact)
-                ? (artifact.parent_path().filename()/artifact.filename()).generic_string()
-                : artifact.filename().generic_string());
+                ? Utf8Generic(artifact.parent_path().filename()/artifact.filename())
+                : Utf8Generic(artifact.filename()));
             value=context.get_factory()->create_texture(transaction.get(),absolute.c_str(),
                 mi::neuraylib::IType_texture::TS_2D,gamma,nullptr,true,nullptr);
         } else { result.error="unsupported template parameter type"; return result; }
-        if (!value || overrides->add_value(binding.uniform.c_str(),value.get())!=0) {
+        if (!value || (!binding.unread && overrides->add_value(binding.uniform.c_str(),value.get())!=0)) {
             result.error="cannot create template argument override"; return result;
         }
     }
@@ -470,13 +499,14 @@ public:
         const auto& target=entry.prototype->get_target_code();
         if (!target.binding || !target.program || !target.program->target_code) return false;
         const bool bindsArguments=std::any_of(entry.bindings.begin(),entry.bindings.end(),
-            [](const CompatibleBinding& binding) { return !binding.folded; });
+            [](const CompatibleBinding& binding) { return !binding.folded && !binding.unread; });
         if (bindsArguments && (!target.binding->argument_block ||
             target.program->target_code->get_argument_block_count()==0)) return false;
         const auto& parameters=target.program->parameters;
         return std::all_of(entry.bindings.begin(),entry.bindings.end(),
             [&](const CompatibleBinding& binding) {
                 if (binding.folded) return !binding.foldedValue.IsEmpty();
+                if (binding.unread) return true;
                 return std::any_of(parameters.begin(),parameters.end(),
                     [&](const auto& parameter) { return parameter.name==binding.uniform; });
             });

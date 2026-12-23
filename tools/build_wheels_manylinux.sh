@@ -4,9 +4,10 @@
 # manylinux image, with podman or docker (docs/python_build.md,
 # "manylinux"):
 #
-#   tools/build_wheels_manylinux.sh [--engine podman|docker] [--jobs N] [--logs DIR] [--package [--usdview]]
-#       [--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO]
+#   tools/build_wheels_manylinux.sh [--engine podman|docker] [--jobs N] [--logs DIR] [--package]
+#       [--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO] [--bundle | --bundle-assets DIR]
 #       --pbrt-source DIR --mitsuba-source DIR --core-source DIR <out dir>
+#   with --package also [--viewer-source DIR --viewer-host-source DIR]
 #
 # The scene plugins build from local checkouts of usd-pbrt, usd-mitsuba and
 # usd-scene-import-core (their core) at the commits tools/deps.json pins
@@ -24,21 +25,23 @@
 # image; its failure fails the build and no
 # wheelhouse is written.
 #
-# --package builds the portable command-line package instead of the wheels
-# (docs/deployment.md, "Linux package"): the stages up to prism, then
-# package (tools/package_linux.py --no-usdview, with its own render checks)
-# and package-test, which tests the archive in the clean manylinux image
-# without OpenGL, X11 or a Vulkan loader (tools/ci/package_no_gpu_test.sh);
-# its failure fails the build. The archive goes to <out dir>/package; it is
-# then extracted and its files checked for the build machine's paths and the
-# container's source folders.
-# --package --usdview builds the package with usdview and the Hydra delegate
-# instead (tools/package_linux.py): the stages up to plugins, then cpython,
-# usd-gl, plugins-gl, prism-usdview, package-usdview and package-usdview-test
-# (the same test, the command line only); the archive goes to
-# <out dir>/package-usdview and is checked the same way. --until package (or
-# package-usdview) stops before the test.
-# The archive is named prismrt-<version>-linux-x86_64[-cli], its top-level
+# --package builds the package with usdview and the Hydra delegate instead of
+# the wheels (docs/deployment.md, "Linux package"): the stages up to plugins,
+# then cpython, usd-gl, plugins-gl, file-formats-gl, prism-usdview,
+# package-usdview (tools/package_linux.py, with its own render checks)
+# and package-usdview-test, which tests the package's command line in the
+# clean manylinux image without OpenGL, X11 or a Vulkan loader
+# (tools/ci/package_no_gpu_test.sh); its failure fails the build. The archive
+# goes to <out dir>/package-usdview; it is then extracted and its files
+# checked for the build machine's paths and the container's source folders.
+# --until package-usdview stops before the test.
+# --viewer-source and --viewer-host-source name clones (.git a folder) of
+# PrismRT Viewer and its Hydra host at the commits of tools/deps.json
+# ("viewer"); without them the package has no viewer. Their sources are not
+# public: a container of the prism-usdview image builds them from read-only
+# mounts (tools/ci/manylinux/build_viewer.sh), so that no layer holds them,
+# and the compilers' output stays out of <logs>, in <out dir>/viewer/output.log.
+# The archive is named prismrt-<version>-linux-x86_64, its top-level
 # folder prismrt-<version>; tools/ci/package_version.py gives the
 # version on this machine, since the container's clone has no tags: --ref REF
 # (a CI run's github.ref) names a build of main or of the tag v<version> by
@@ -50,10 +53,17 @@
 # starting from the layers of the one before. --cache-from REPO and --cache-to
 # REPO (podman only) read and write the layer cache in an image repository,
 # such as a registry, so that machines without the local layers share them.
+#
+# --bundle takes the dependencies from the bundles of prism-rt-deps that
+# tools/deps.lock.json names (docs/dependency_bundle.md) instead of building
+# them: the stages deps-bundle and, for the package, usdview-bundle replace
+# the dependency stages. --bundle-assets DIR takes an unreleased stack from
+# DIR, a folder with its manifest.json and archives.
 set -euo pipefail
 
-engine="" jobs=$(( $(nproc) > 2 ? $(nproc) - 2 : 1 )) logs="" pbrt="" mitsuba="" core="" package=0 usdview=0
-until="" cache_from="" cache_to="" ref=""
+viewer="" viewer_host=""
+engine="" jobs=$(( $(nproc) > 2 ? $(nproc) - 2 : 1 )) logs="" pbrt="" mitsuba="" core="" package=0
+until="" cache_from="" cache_to="" ref="" bundle="" bundle_assets=""
 while [ $# -gt 0 ]; do
     case $1 in
         --engine) engine=$2; shift 2 ;;
@@ -62,20 +72,28 @@ while [ $# -gt 0 ]; do
         --pbrt-source) pbrt=$2; shift 2 ;;
         --mitsuba-source) mitsuba=$2; shift 2 ;;
         --core-source) core=$2; shift 2 ;;
+        --viewer-source) viewer=$2; shift 2 ;;
+        --viewer-host-source) viewer_host=$2; shift 2 ;;
         --package) package=1; shift ;;
-        --usdview) usdview=1; shift ;;
         --until) until=$2; shift 2 ;;
         --ref) ref=$2; shift 2 ;;
         --cache-from) cache_from=$2; shift 2 ;;
         --cache-to) cache_to=$2; shift 2 ;;
+        --bundle) bundle=1; shift ;;
+        --bundle-assets) bundle=1 bundle_assets=$2; shift 2 ;;
         -*) echo "unknown option $1" >&2; exit 2 ;;
         *) break ;;
     esac
 done
-if [ $# -ne 1 ] || [ -z "$pbrt" ] || [ -z "$mitsuba" ] || [ -z "$core" ] || { [ $usdview = 1 ] && [ $package = 0 ]; }; then
-    echo "usage: $0 [--engine podman|docker] [--jobs N] [--logs DIR] [--package [--usdview]]" \
-         "[--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO]" \
+if [ $# -ne 1 ] || [ -z "$pbrt" ] || [ -z "$mitsuba" ] || [ -z "$core" ]; then
+    echo "usage: $0 [--engine podman|docker] [--jobs N] [--logs DIR] [--package]" \
+         "[--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO] [--bundle | --bundle-assets DIR]" \
          "--pbrt-source DIR --mitsuba-source DIR --core-source DIR <out dir>" >&2
+    echo "with --package also: [--viewer-source DIR --viewer-host-source DIR]" >&2
+    exit 2
+fi
+if [ -n "$viewer$viewer_host" ] && { [ -z "$viewer" ] || [ -z "$viewer_host" ] || [ $package = 0 ]; }; then
+    echo "error: --viewer-source and --viewer-host-source go together, with --package" >&2
     exit 2
 fi
 if [ -z "$engine" ]; then
@@ -130,6 +148,7 @@ stages = {
             "mdl_sdk.boost.sha512"] + image_versions,
     "dxc": ["vulkan_sdk.version", "dxc.repository", "dxc.commit"],
     "python": ["nanobind.version", "python.packages.numpy"],
+    "openvdb": ["openvdb.version", "openvdb.tag", "openvdb.repository", "openvdb.sha512"],
     "cpython": ["python.version", "python.linux_package.cpython.version", "python.linux_package.cpython.archive",
                 "python.linux_package.cpython.sha256", "python.linux_package.wheels[].name",
                 "python.linux_package.wheels[].version", "python.linux_package.wheels[].file",
@@ -140,6 +159,8 @@ stages = {
     "plugins": ["scene_plugins.usd_pbrt.version", "scene_plugins.usd_pbrt.commit",
                 "scene_plugins.usd_mitsuba.version", "scene_plugins.usd_mitsuba.commit",
                 "scene_plugins.core_commit"],
+    "file-formats": ["usd_fileformats.repository", "usd_fileformats.version", "usd_fileformats.commit",
+                     "usd_fileformats.licences", "usd_fileformats.cpm"],
 }
 
 def pick(source, keys, target):
@@ -171,9 +192,18 @@ for stage, fields in stages.items():
 EOF
 for script in build_image_deps_linux.sh build_tbb_embree_oidn_linux.sh build_osd_materialx_linux.sh \
               build_usd_linux.sh fetch_clang_linux.sh build_mdl_sdk.sh build_dxc_linux.sh build_scene_plugins.py \
-              build_python_linux.sh; do
+              build_usd_fileformats.py build_wheel.py build_python_linux.sh build_openvdb.sh; do
     cmp -s "$repo/tools/$script" "$context/tools/$script" || cp "$repo/tools/$script" "$context/tools/"
 done
+# What the bundle stages read, with fixed times so that the layers stay valid.
+rm -rf "$context/bundle"
+if [ -n "$bundle" ]; then
+    mkdir -p "$context/bundle"
+    cp "$repo/tools/deps.lock.json" "$repo/external/prism-rt-deps/pins.json" \
+        "$repo/external/prism-rt-deps/consume/fetch_deps.py" "$repo/tools/ci/manylinux/bundle_prefix.sh" "$context/bundle/"
+    [ -z "$bundle_assets" ] || cp -r "$bundle_assets" "$context/bundle/assets"
+    find "$context/bundle" -exec touch -d @0 {} +
+fi
 commit=$(git -C "$repo" rev-parse HEAD)
 package_version=$(python3 -I "$repo/tools/ci/package_version.py" --commit "$commit" ${ref:+--ref "$ref"})
 if [ "$(git -C "$context/source" rev-parse HEAD 2>/dev/null)" != "$commit" ]; then
@@ -231,22 +261,54 @@ for plugin in usd_pbrt:usd-pbrt:"$pbrt" usd_mitsuba:usd-mitsuba:"$mitsuba"; do
     fi
 done
 touch -d "@$(git -C "$core" log -1 --format=%ct "$core_pin")" "$context/plugins"
+# The viewer's checkouts. Its built prefix joins the context before the package stage.
+mkdir -p "$context/viewer"
+if [ -n "$viewer" ]; then
+    viewer_pin() { python3 -I -c "import json, sys
+print(json.load(open(sys.argv[1]))['viewer'][sys.argv[2]])" "$repo/tools/deps.json" "$1"; }
+    checkout "$viewer" "$(viewer_pin commit)" "the viewer"
+    checkout "$viewer_host" "$(viewer_pin host_commit)" "the viewer's host"
+    viewer=$(cd "$viewer" && pwd) viewer_host=$(cd "$viewer_host" && pwd)
+fi
+build_viewer() {
+    local status=0
+    rm -rf "$context/viewer"
+    mkdir -p "$context/viewer" "$out/viewer"
+    # A file in any case: COPY of an empty folder is not portable.
+    echo "PrismRT Viewer: ${viewer:+$(viewer_pin commit)}" > "$context/viewer/README"
+    if [ -z "$viewer" ]; then
+        echo "warning: no --viewer-source: the package has no PrismRT Viewer" >&2
+        return
+    fi
+    echo "== viewer (log $logs/viewer.log)"
+    "$engine" run --rm -v "$viewer:/src/viewer:ro" -v "$viewer_host:/src/viewer-host:ro" -v "$out/viewer:/viewer" \
+        prismrt-manylinux:prism-usdview \
+        bash /src/prismrt/tools/ci/manylinux/build_viewer.sh "$jobs" > "$logs/viewer.log" 2>&1 || status=$?
+    if [ $status != 0 ]; then
+        echo "error: the viewer failed; last lines of $logs/viewer.log (the compilers' output: $out/viewer/output.log):" >&2
+        tail -30 "$logs/viewer.log" >&2
+        exit 1
+    fi
+    cp -r "$out"/viewer/prism-viewer-* "$context/viewer/"
+}
 epoch=$(git -C "$repo" log -1 --format=%ct)
 # The test stage fails when an installed library names one of these.
 build_paths="$repo:$out"
 [ -z "${HOME:-}" ] || build_paths="$build_paths:$HOME"
 
 # A failed build leaves no wheelhouse or package, not even an earlier run's.
-stages="image cpu osd-materialx usd mdl dxc python plugins prism wheels test"
-package_dir="$out/package" package_target=package-archive archive_name="prismrt-$package_version-linux-x86_64-cli"
-if [ $usdview = 1 ]; then
-    stages="image cpu osd-materialx usd mdl dxc python plugins cpython usd-gl plugins-gl prism-usdview package-usdview"
-    stages="$stages package-usdview-test"
-    package_dir="$out/package-usdview" package_target=package-usdview-archive
-    archive_name="prismrt-$package_version-linux-x86_64"
-    rm -rf "$package_dir"
-elif [ $package = 1 ]; then
-    stages="image cpu osd-materialx usd mdl dxc python plugins prism package package-test"
+deps_stages="image cpu osd-materialx usd mdl dxc" openvdb_stage=openvdb usdview_stages="plugins cpython usd-gl"
+deps_arg=()
+if [ -n "$bundle" ]; then
+    deps_stages=deps-bundle openvdb_stage="" usdview_stages=usdview-bundle
+    deps_arg=(--build-arg DEPS=bundle)
+fi
+stages="$deps_stages python $openvdb_stage plugins file-formats prism wheels test"
+package_dir="$out/package-usdview" package_target=package-usdview-archive
+archive_name="prismrt-$package_version-linux-x86_64"
+if [ $package = 1 ]; then
+    stages="$deps_stages python $openvdb_stage $usdview_stages plugins-gl file-formats-gl"
+    stages="$stages prism-usdview package-usdview package-usdview-test"
     rm -rf "$package_dir"
 else
     rm -rf "$out/wheelhouse"
@@ -263,13 +325,15 @@ version_arg=()
 [ $package = 0 ] || version_arg=(--build-arg "PACKAGE_VERSION=$package_version")
 start=$(date +%s)
 for stage in $stages; do
+    [ "$stage" != package-usdview ] || build_viewer
     echo "== $stage (log $logs/$stage.log)"
     stage_start=$(date +%s)
     mkdir -p "$logs/inner/$stage"
     if ! "$engine" build ${cache_args[@]+"${cache_args[@]}"} --target "$stage" -t "prismrt-manylinux:$stage" \
         -f "$repo/tools/ci/manylinux/Containerfile" \
         --build-arg "JOBS=$jobs" --build-arg "SOURCE_DATE_EPOCH=$epoch" --build-arg "BUILD_PATHS=$build_paths" \
-        ${version_arg[@]+"${version_arg[@]}"} -v "$logs/inner:/logs" "$context" > "$logs/$stage.log" 2>&1; then
+        ${deps_arg[@]+"${deps_arg[@]}"} ${version_arg[@]+"${version_arg[@]}"} \
+        -v "$logs/inner:/logs" "$context" > "$logs/$stage.log" 2>&1; then
         echo "error: stage $stage failed; last lines of $logs/$stage.log:" >&2
         tail -30 "$logs/$stage.log" >&2
         exit 1
@@ -282,7 +346,8 @@ for stage in $stages; do
 done
 if [ $package = 1 ]; then
     "$engine" build ${cache_args[@]+"${cache_args[@]}"} --target "$package_target" -f "$repo/tools/ci/manylinux/Containerfile" \
-        --build-arg "JOBS=$jobs" --build-arg "SOURCE_DATE_EPOCH=$epoch" "${version_arg[@]}" -v "$logs/inner:/logs" \
+        --build-arg "JOBS=$jobs" --build-arg "SOURCE_DATE_EPOCH=$epoch" ${deps_arg[@]+"${deps_arg[@]}"} \
+        "${version_arg[@]}" -v "$logs/inner:/logs" \
         --output "type=local,dest=$package_dir" "$context" > "$logs/$package_target.log" 2>&1 ||
         { tail -30 "$logs/$package_target.log" >&2; exit 1; }
     archive="$package_dir/$archive_name.tar.gz"
@@ -294,10 +359,10 @@ if [ $package = 1 ]; then
     check=$(mktemp -d "$out/package-check.XXXXXX")
     tar -xzf "$archive" -C "$check"
     bad=0
-    IFS=: read -ra paths <<< "$build_paths:/src/prismrt:/src/plugins"
+    IFS=: read -ra paths <<< "$build_paths:/src/prismrt:/src/plugins:/src/viewer:/src/viewer-host"
     for path in "${paths[@]}"; do
         [ "${#path}" -gt 1 ] || continue   # never "/" or ""
-        if found=$(grep -rlaP "(?<![\w.-])\Q$path\E(?![\w.-])" "$check/prismrt-$package_version"); then
+        if found=$(LC_ALL=C.UTF-8 grep -rlaP "(?<![\w.-])\Q$path\E(?![\w.-])" "$check/prismrt-$package_version"); then
             echo "error: files of the package name $path:" >&2
             echo "$found" | sed "s|^$check/||" >&2
             bad=1
@@ -318,7 +383,7 @@ if [ $package = 1 ]; then
     exit 0
 fi
 "$engine" build ${cache_args[@]+"${cache_args[@]}"} --target wheelhouse -f "$repo/tools/ci/manylinux/Containerfile" \
-    --build-arg "JOBS=$jobs" --build-arg "SOURCE_DATE_EPOCH=$epoch" -v "$logs/inner:/logs" \
+    --build-arg "JOBS=$jobs" --build-arg "SOURCE_DATE_EPOCH=$epoch" ${deps_arg[@]+"${deps_arg[@]}"} -v "$logs/inner:/logs" \
     --output "type=local,dest=$out/wheelhouse" "$context" > "$logs/wheelhouse.log" 2>&1 ||
     { tail -30 "$logs/wheelhouse.log" >&2; exit 1; }
 cat "$logs/inner/wheels/auditwheel.log" 2>/dev/null | grep -E '^prismrt.*MiB$' || true

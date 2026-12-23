@@ -39,7 +39,8 @@ bool MetalKernelSource(std::string const& mdlCode, prism::material::ProgramForm 
     std::string fp32;
     if (!RewriteHlslToFp32(mdlCode, &fp32, error)) return false;
     std::string body;
-    if (!AssembleShader("gpu/kernel.hlsl", {spirvCross ? "gpu/metal_spirv" : "gpu/metal"}, fp32, &body, error))
+    if (!AssembleShader("gpu/kernel.hlsl", {spirvCross ? "gpu/metal_spirv" : "gpu/metal"}, fp32, &body, error,
+                        /*costProfile=*/false, (features & kFeatureVolumes) != 0u))
         return false;
     body = KernelFeatureDefines(features) + body;
     // Programs translated alone keep their own resource tables in the kernel.
@@ -54,7 +55,7 @@ bool MetalCallingKernelSource(bool functions, bool nestedDielectrics, bool varyi
 {
     std::string body;
     if (!AssembleShader("gpu/kernel.hlsl", {functions ? "gpu/metal_spirv" : "gpu/metal"}, std::string(), &body,
-                        error))
+                        error, /*costProfile=*/false, (features & kFeatureVolumes) != 0u))
         return false;
     std::string defines = salt + "#define PRISM_CALL_MATERIALS 1\n";
     if (functions) defines += "#define PRISM_MATERIAL_FUNCTIONS 1\n";

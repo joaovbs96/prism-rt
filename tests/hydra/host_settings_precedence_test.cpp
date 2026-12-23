@@ -36,6 +36,7 @@ public:
         int samples = 0;       // 0: not authored
         std::string backdrop;  // empty: not authored
         bool active = true;
+        std::map<TfToken, VtValue> extra;  // other authored settings
     };
 
     void Add(SdfPath const &path, Prim const &prim)
@@ -60,6 +61,10 @@ public:
         if (!prim.backdrop.empty()) {
             names.push_back(kBackdrop);
             sources.push_back(HdRetainedTypedSampledDataSource<std::string>::New(prim.backdrop));
+        }
+        for (auto const &[name, value] : prim.extra) {
+            names.push_back(name);
+            sources.push_back(HdCreateTypedRetainedDataSource(value));
         }
         HdRenderSettingsSchema::Builder builder;
         builder.SetNamespacedSettings(
@@ -199,6 +204,40 @@ int RunHostSettingsPrecedenceTests()
             f.delegate.Update();
             Require(Samples(f.delegate) == 11 && Backdrop(f.delegate) == "light",
                     "g: an unchanged host value pinned the setting over the prim");
+        }
+        // h. The preview hand-over settings: prim, host over prim, unset back
+        //    to the prim; keepPassScratch follows enableInteractive unless set.
+        {
+            TfToken const holdMs("prism:preview:holdMs"), keep("prism:hydra:keepPassScratch"),
+                priority("prism:hydra:hostThreadPriority"), reserved("prism:device:cpuReservedThreads"),
+                workers("prism:device:cpuWorkerPriority");
+            auto get = [](Fixture &f, TfToken const &key) { return f.delegate.GetRenderSetting(key); };
+            SettingsIndex::Prim prim;
+            prim.extra = {{holdMs, VtValue(250)}, {priority, VtValue(std::string("highest"))},
+                          {reserved, VtValue(5)}, {workers, VtValue(std::string("below"))}};
+            Fixture f(prim);
+            Require(get(f, holdMs).Get<int>() == 250 && get(f, priority).Get<std::string>() == "highest" &&
+                        get(f, reserved).Get<int>() == 5 && get(f, workers).Get<std::string>() == "below",
+                    "h: the prim's values did not apply");
+            f.Host(holdMs, VtValue(40));
+            f.Host(priority, VtValue(std::string("normal")));
+            f.delegate.Update();
+            Require(get(f, holdMs).Get<int>() == 40 && get(f, priority).Get<std::string>() == "normal",
+                    "h: the host's values did not replace the prim's");
+            f.Host(holdMs, VtValue(5000));
+            Require(get(f, holdMs).Get<int>() == 2000, "h: holdMs is not clamped to 2000");
+            f.Host(holdMs, VtValue());
+            f.Host(priority, VtValue());
+            Require(get(f, holdMs).Get<int>() == 250 && get(f, priority).Get<std::string>() == "highest",
+                    "h: unsetting did not fall back to the prim");
+
+            Require(get(f, keep).Get<bool>(), "h: an interactive host does not keep the pass storage");
+            f.Host(HdRenderSettingsTokens->enableInteractive, VtValue(false));
+            Require(!get(f, keep).Get<bool>(), "h: a batch host keeps the pass storage");
+            f.Host(keep, VtValue(true));
+            f.Host(HdRenderSettingsTokens->enableInteractive, VtValue(true));
+            f.Host(HdRenderSettingsTokens->enableInteractive, VtValue(false));
+            Require(get(f, keep).Get<bool>(), "h: enableInteractive overrode the host's keepPassScratch");
         }
         // f. The active settings prim switches: prim values change over to the
         //    new prim's; a host value stays.

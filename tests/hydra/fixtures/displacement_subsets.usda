@@ -1,0 +1,232 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# Displacement by the materials of geometry subsets: a polygon panel that its own material displaces,
+# with a subset another material displaces and one that stays flat, and a Catmull-Clark cube of which
+# a subset alone is displaced. Shared edges stay closed in both.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 24
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0.4, 1.1, 4.6)
+        float3 xformOp:rotateXYZ = (-12.8574, 0.62276, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Mesh "Panel" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "none"
+        uniform bool doubleSided = 1
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 6, 5, 1, 2, 7, 6, 2, 3, 8, 7, 3, 4, 9, 8, 5, 6, 11, 10, 6, 7, 12, 11, 7, 8, 13, 12, 8, 9, 14, 13, 10, 11, 16, 15, 11, 12, 17, 16, 12, 13, 18, 17, 13, 14, 19, 18]
+        point3f[] points = [(-1.2, -0.8, 0), (-0.6, -0.8, 0.11962), (0, -0.8, -0.01893), (0.6, -0.8, -0.11663), (1.2, -0.8, 0.03738), (-1.2, -0.26667, 0), (-0.6, -0.26667, 0.05068), (0, -0.26667, -0.00802), (0.6, -0.26667, -0.04941), (1.2, -0.26667, 0.01584), (-1.2, 0.26667, 0), (-0.6, 0.26667, -0.07669), (0, 0.26667, 0.01213), (0.6, 0.26667, 0.07477), (1.2, 0.26667, -0.02397), (-1.2, 0.8, 0), (-0.6, 0.8, -0.11565), (0, 0.8, 0.0183), (0.6, 0.8, 0.11276), (1.2, 0.8, -0.03614)]
+        texCoord2f[] primvars:st = [(0, 0), (0.25, 0), (0.5, 0), (0.75, 0), (1, 0), (0, 0.33333), (0.25, 0.33333), (0.5, 0.33333), (0.75, 0.33333), (1, 0.33333), (0, 0.66667), (0.25, 0.66667), (0.5, 0.66667), (0.75, 0.66667), (1, 0.66667), (0, 1), (0.25, 1), (0.5, 1), (0.75, 1), (1, 1)] (
+            interpolation = "vertex"
+        )
+        double3 xformOp:translate = (-0.75, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/Ridges>
+
+        def GeomSubset "Waves" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [1, 2, 5, 6]
+            rel material:binding = </World/Looks/Waves>
+        }
+
+        def GeomSubset "Flat" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [0, 8, 9, 7]
+            rel material:binding = </World/Looks/Flat>
+        }
+    }
+
+    def Mesh "Cube" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token subdivisionScheme = "catmullClark"
+        uniform bool doubleSided = 1
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 3, 2, 2, 3, 5, 4, 4, 5, 7, 6, 6, 7, 1, 0, 1, 7, 5, 3, 6, 0, 2, 4]
+        point3f[] points = [(-0.75, -0.75, 0.75), (0.75, -0.75, 0.75), (-0.75, 0.75, 0.75), (0.75, 0.75, 0.75), (-0.75, 0.75, -0.75), (0.75, 0.75, -0.75), (-0.75, -0.75, -0.75), (0.75, -0.75, -0.75)]
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1), (0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        double3 xformOp:translate = (1.35, 0.05, 0.1)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </World/Looks/Flat>
+
+        def GeomSubset "Top" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [1]
+            rel material:binding = </World/Looks/Ridges>
+        }
+
+        def GeomSubset "Front" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token elementType = "face"
+            uniform token familyName = "materialBind"
+            int[] indices = [0]
+            rel material:binding = </World/Looks/Waves>
+        }
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Ridges"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Ridges/Surface.outputs:out>
+            token outputs:mtlx:displacement.connect = </World/Looks/Ridges/Displace.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 1
+                color3f inputs:base_color = (0.75, 0.6, 0.4)
+                float inputs:specular = 0
+                token outputs:out
+            }
+
+            def Shader "Coordinates"
+            {
+                uniform token info:id = "ND_texcoord_vector2"
+                float2 outputs:out
+            }
+
+            def Shader "Coordinate"
+            {
+                uniform token info:id = "ND_extract_vector2"
+                float2 inputs:in.connect = </World/Looks/Ridges/Coordinates.outputs:out>
+                int inputs:index = 0
+                float outputs:out
+            }
+
+            def Shader "Scaled"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Ridges/Coordinate.outputs:out>
+                float inputs:in2 = 25
+                float outputs:out
+            }
+
+            def Shader "Sine"
+            {
+                uniform token info:id = "ND_sin_float"
+                float inputs:in.connect = </World/Looks/Ridges/Scaled.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "Displace"
+            {
+                uniform token info:id = "ND_displacement_float"
+                float inputs:displacement.connect = </World/Looks/Ridges/Sine.outputs:out>
+                float inputs:scale = 0.06
+                token outputs:out
+            }
+        }
+
+        def Material "Waves"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Waves/Surface.outputs:out>
+            token outputs:mtlx:displacement.connect = </World/Looks/Waves/Displace.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 1
+                color3f inputs:base_color = (0.3, 0.6, 0.35)
+                float inputs:specular = 0
+                token outputs:out
+            }
+
+            def Shader "Coordinates"
+            {
+                uniform token info:id = "ND_texcoord_vector2"
+                float2 outputs:out
+            }
+
+            def Shader "Coordinate"
+            {
+                uniform token info:id = "ND_extract_vector2"
+                float2 inputs:in.connect = </World/Looks/Waves/Coordinates.outputs:out>
+                int inputs:index = 1
+                float outputs:out
+            }
+
+            def Shader "Scaled"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Waves/Coordinate.outputs:out>
+                float inputs:in2 = 18
+                float outputs:out
+            }
+
+            def Shader "Sine"
+            {
+                uniform token info:id = "ND_sin_float"
+                float inputs:in.connect = </World/Looks/Waves/Scaled.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "Displace"
+            {
+                uniform token info:id = "ND_displacement_float"
+                float inputs:displacement.connect = </World/Looks/Waves/Sine.outputs:out>
+                float inputs:scale = 0.08
+                token outputs:out
+            }
+        }
+
+        def Material "Flat"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Flat/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 1
+                color3f inputs:base_color = (0.25, 0.35, 0.7)
+                float inputs:specular = 0
+                token outputs:out
+            }
+        }
+    }
+
+    def DomeLight "Dome"
+    {
+        asset inputs:texture:file = @environment.ppm@
+        float inputs:intensity = 0.7
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 2
+        float inputs:angle = 1
+        float3 xformOp:rotateXYZ = (-50, 35, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+}

@@ -1,9 +1,11 @@
-"""The Hydra delegate numbers a scene's prims the same in every process.
+"""The Hydra delegate renders a scene's prims the same in every process.
 
 Renders a scene's render products with prism_hydra_render in several fresh
-processes and compares their PrimId layers exactly: the prim ids order the
-placements, and so the materials and the GPU kernel's programs, whose code
-then differs between processes and misses the shader and pipeline caches.
+processes and compares their PrimId layers up to a renumbering. The layer holds
+the render index's prim ids, which Hydra assigns in the order the host inserts
+the prims; for native instances that order follows the stage's prototype
+numbering and changes between loads, so only the partition of the pixels into
+prims must be the same.
 
 usage: prim_id_fresh_process.py <prism_hydra_render> <prism_compare_images> <scene.usda> <product.exr> [runs]
 """
@@ -31,8 +33,8 @@ with tempfile.TemporaryDirectory(prefix="prism-prim-ids-") as work:
             raise RuntimeError(f"run {run} failed ({result.returncode}):\n" + result.stdout + result.stderr)
         images.append(output / product)
     for run in range(1, runs):
-        result = subprocess.run([str(compare), str(images[0]), str(images[run]), "--exact", "--layer", "PrimId"],
+        result = subprocess.run([str(compare), str(images[0]), str(images[run]), "--exact", "--layer", "PrimId", "--relabel"],
                                 text=True, capture_output=True)
         if result.returncode:
             raise SystemExit(f"run {run}'s prim ids differ from run 0's:\n" + result.stdout + result.stderr)
-    print(f"{runs} runs: identical prim ids")
+    print(f"{runs} runs: the same prims in every pixel")

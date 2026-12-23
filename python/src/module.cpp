@@ -71,7 +71,9 @@ void BindModule(nb::module_& m)
         try {
             std::rethrow_exception(p);
         } catch (prism::Error const& error) {
-            RaiseError(error.code(), error.what());
+            RaiseError(error.code(), Utf8Text(error.what()).c_str());
+        } catch (std::system_error const& error) {
+            PyErr_SetString(PyExc_RuntimeError, Utf8Text(error.what()).c_str());
         }
     });
     m.def("_set_error_classes", [](nb::dict classes) { ErrorClasses() = classes; },
@@ -88,6 +90,7 @@ void BindModule(nb::module_& m)
             d["time_limit_seconds"] = defaults::kTimeLimitSeconds;
             d["max_depth"] = defaults::kMaxDepth;
             d["roulette_depth"] = defaults::kRouletteDepth;
+            d["max_volume_depth"] = defaults::kMaxVolumeDepth;
             d["seed"] = defaults::kSeed;
             d["indirect_clamp"] = defaults::kIndirectClamp;
             d["direct_clamp"] = defaults::kDirectClamp;
@@ -106,6 +109,7 @@ void BindModule(nb::module_& m)
             d["subdivision_budget_faces"] = defaults::kSubdivisionBudgetFaces;
             d["displacement_level"] = defaults::kDisplacementLevel;
             d["displacement_max_faces"] = defaults::kDisplacementMaxFaces;
+            d["default_curve_width"] = defaults::kDefaultCurveWidth;
             d["gpu_texture_budget_mib"] = defaults::kGpuTextureBudgetMiB;
             d["gpu_texture_precision"] = defaults::kGpuTexturePrecision;
             d["gpu_texture_filter"] = defaults::kGpuTextureFilter;
@@ -134,6 +138,7 @@ void BindModule(nb::module_& m)
             d["subdivision_budget_faces"] = e.subdivisionBudgetFaces;
             d["displacement_level"] = e.displacementLevel;
             d["displacement_max_faces"] = e.displacementMaxFaces;
+            d["default_curve_width"] = e.defaultCurveWidth;
             d["shared_tangents"] = nb::cast(e.sharedTangents);
             d["bvh_quality"] = nb::cast(e.bvhQuality);
             d["mnee"] = nb::cast(e.mnee);
@@ -144,6 +149,9 @@ void BindModule(nb::module_& m)
             d["gpu_texture_filter"] = nb::cast(e.gpuTextureFilter);
             d["device"] = nb::cast(e.device);
             d["texture_streaming"] = e.textureStreaming;
+            d["cpu_worker_priority"] = nb::cast(e.cpuWorkerPriority);
+            d["cpu_reserved_threads"] = e.cpuReservedThreads;
+            d["keep_pass_scratch"] = e.keepPassScratch;
             return d;
         },
         "The defaults the PRISM_* environment variables give (EnvironmentDefaults()), by snake_case name.");

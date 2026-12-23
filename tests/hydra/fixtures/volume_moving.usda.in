@@ -1,0 +1,43 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    startTimeCode = 0
+    endTimeCode = 2
+    timeCodesPerSecond = 24
+)
+
+# A volume that its parent moves while the camera's shutter is open: volumes
+# are not motion blurred, which is a warning.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double shutter:open = 0
+        double shutter:close = 0.5
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "Parent"
+    {
+        double3 xformOp:translate.timeSamples = {
+            0: (-1, 0, 0),
+            1: (0, 0, 0),
+            2: (1, 0, 0),
+        }
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+
+        def Volume "Cloud"
+        {
+            rel field:density = </World/Parent/Cloud/density>
+
+            def OpenVDBAsset "density"
+            {
+                asset filePath = @./volume_cloud.vdb@
+                token fieldName = "density"
+            }
+        }
+    }
+}

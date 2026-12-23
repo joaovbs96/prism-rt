@@ -12,11 +12,15 @@
 #include "integrator/lights.h"
 #include "device/gpu/program_set_code.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -26,6 +30,7 @@ class Material;
 namespace prism::device {
 struct LightTable;
 }
+namespace prism::volume { struct VolumeSet; }
 
 namespace prism::device::gpu {
 
@@ -46,12 +51,49 @@ struct PrototypeKeyHash {
     }
 };
 
+// Appends one triangle prototype's vertex attribute (`components` floats per
+// vertex) to `array`: `vertices` entries from `source` (`sourceFloats`
+// floats; a shorter array is padded with zeros), and returns its first entry
+// (GpuPrototype.attributes), or kAttributeAbsent, appending nothing, when
+// the mesh has none.
+inline uint32_t AppendAttribute(std::vector<float>& array, size_t components, size_t vertices, float const* source,
+                                size_t sourceFloats)
+{
+    if (sourceFloats == 0 || vertices == 0) return kAttributeAbsent;
+    const size_t first = array.size() / components;
+    array.resize(components * (first + vertices), 0.0f);
+    std::copy_n(source, std::min(components * vertices, sourceFloats), array.data() + components * first);
+    return uint32_t(first);
+}
+
+// Whether a vertex attribute (`floats` floats, `components` per vertex)
+// shades exactly as an absent one, which reads as zeros: every float is +0.0,
+// bit for bit. With `handedness` (tangents) the last component of each vertex
+// may also be any non-negative value, since the kernels only test it for
+// being negative. Meshes without texture coordinates hold such arrays: zero
+// texture coordinates, and tangents of zero length.
+inline bool ReadsAsAbsent(float const* source, size_t floats, size_t components, bool handedness)
+{
+    for (size_t i = 0; i < floats; ++i) {
+        if (handedness && i % components == components - 1) {
+            if (!(source[i] >= 0.0f)) return false;
+            continue;
+        }
+        uint32_t bits;
+        std::memcpy(&bits, source + i, sizeof bits);
+        if (bits != 0u) return false;
+    }
+    return true;
+}
+
 struct GpuSceneData {
-    // Geometry. Positions are packed float3 (bottom-level vertex input).
+    // Geometry. Positions are packed float3 (bottom-level vertex input); the
+    // other vertex attributes only for the prototypes that have them
+    // (GpuPrototype.attributes).
     std::vector<float> positions, normals, texcoords, tangents;
     std::vector<uint32_t> indices; // per prototype, relative to its first vertex
     std::vector<GpuPrototype> prototypes;
-    std::vector<float4> spheres;   // center, radius
+    std::vector<float4> spheres;   // center, radius; then the curves' records (kProtoCurves)
     std::vector<GpuInstance> instances;
     // Row-major 3x4 object-to-world matrix per instance.
     std::vector<std::array<float, 12>> instanceTransforms;
@@ -137,12 +179,24 @@ struct GpuSceneData {
     std::array<float, 3> luminanceWeights{0.2126f, 0.7152f, 0.0722f};
     // The scale of media (SceneManager::metersPerUnit; GpuFrame::color.w).
     float metersPerUnit = 1.0f;
+    // Host only: the scene radius the light table weighs lights with
+    // (LightSceneRadius).
+    float lightSceneRadius = 1.0f;
     // The record of each scene material in `materials` (host only: a
     // blurring render's light table, GpuMotion).
     std::unordered_map<Material const*, uint32_t> materialIndices;
     // The scene has motion data (SceneManager::hasMotion): its kernel reads
     // the pass's animation time (kFeatureMotion).
     bool motion = false;
+    // Host only: some material's medium scatters (ApplyMdlShaderCode).
+    bool mediumScattering = false;
+    // Host only: the number of this build (BuildGpuScene), of no other.
+    uint64_t build = 0;
+
+    // Heterogeneous volumes (null: none), and the scattering events in them
+    // per path (kFeatureVolumes; gpu_volumes.h).
+    std::shared_ptr<const prism::volume::VolumeSet> volumes;
+    int maxVolumeDepth = 0;
 
     std::vector<std::string> warnings;
     size_t triangleCount() const { return indices.size() / 3; }
@@ -155,6 +209,16 @@ struct GpuSceneData {
 // either way.
 PRISM_INTERNAL_API GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass = false,
                                               GpuSceneData* previous = nullptr);
+
+// Updates `data` to what BuildGpuScene would make after only `placements` moved
+// (SceneManager::moves). Returns nothing, with `data` unchanged, for emitters,
+// flattened geometry, motion, MNEE and the caustic pass.
+struct GpuMoves {
+    std::vector<uint32_t> records;
+    bool lights = false;
+};
+PRISM_INTERNAL_API std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data,
+                                                            std::vector<int> const& placements);
 
 // The buffers a light table's GPU form fills (ApplyLightTable).
 struct GpuLights {

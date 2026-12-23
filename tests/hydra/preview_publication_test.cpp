@@ -1,0 +1,297 @@
+// The publication of interactive previews. The id outputs a task controller
+// binds for picking and selection (primId, instanceId, elementId) keep their
+// preview at its own size until something reads them; every other bound
+// output is magnified to the view at once. A preview that repeats the last
+// one republishes its pixels. Checks:
+// - a deferred preview reads back as the bytes the immediate publication
+//   writes (Int32 and float formats, block magnification and full size), and
+//   is magnified once, at the first read;
+// - a later publication replaces a deferred preview that nobody read;
+// - a preview with the last one's values keeps its pixels with a new frame;
+// - an approximate preview magnifies no id output unless it is read, and
+//   reports the others as published;
+// - whichever output a host reads after each preview of a camera move (as
+//   it would display it), it holds that preview;
+// - after convergence every bound output is bit-identical to a render
+//   without a preview.
+#include "integration_fixture.h"
+
+#include <algorithm>
+#include <cstring>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace {
+using namespace pxr;
+using namespace prism::hydra;
+using namespace prism::hydra::test;
+
+std::vector<uint8_t> Bytes(PrismRenderBuffer const &buffer)
+{
+    auto const view = buffer.Capture();
+    return view.pixels ? *view.pixels : std::vector<uint8_t>{};
+}
+
+// The immediate and the deferred publication of the same preview agree.
+void DeferredMatchesImmediate()
+{
+    struct Case {
+        unsigned width, height, previewWidth, previewHeight;
+    };
+    for (Case const c : {Case{37, 23, 9, 6}, Case{32, 32, 16, 16}, Case{20, 12, 20, 12}}) {
+        const size_t previewPixels = size_t(c.previewWidth) * c.previewHeight;
+        std::vector<int> ids(previewPixels);
+        for (size_t i = 0; i < ids.size(); ++i) ids[i] = int(i * 7 % 23) - 1;
+        std::vector<float> normals(previewPixels * 3);
+        for (size_t i = 0; i < normals.size(); ++i) normals[i] = float(i % 11) * 0.125f - 0.5f;
+        for (bool floats : {false, true}) {
+            const HdFormat format = floats ? HdFormatFloat32Vec3 : HdFormatInt32;
+            PrismRenderBuffer immediate(SdfPath("/immediate"), nullptr), deferred(SdfPath("/deferred"), nullptr);
+            immediate.Allocate(GfVec3i(int(c.width), int(c.height), 1), format, false);
+            deferred.Allocate(GfVec3i(int(c.width), int(c.height), 1), format, false);
+            if (floats) {
+                immediate.PublishPreviewFloat(c.previewWidth, c.previewHeight, normals, 3);
+                deferred.PublishPreviewFloat(c.previewWidth, c.previewHeight, normals, 3, {}, false, true);
+            } else {
+                immediate.PublishPreviewInt(c.previewWidth, c.previewHeight, ids, 1);
+                deferred.PublishPreviewInt(c.previewWidth, c.previewHeight, ids, 1, {}, true);
+            }
+            Require(!immediate.HasDeferredPreview() && deferred.HasDeferredPreview(),
+                    "a deferred preview was magnified at publication");
+            Require(deferred.GetDeferredExpansions() == 0, "a deferred preview was magnified unread");
+            const auto expected = Bytes(immediate);
+            Require(!expected.empty() && Bytes(deferred) == expected,
+                    "a deferred preview reads back other bytes than the immediate one");
+            Require(deferred.GetDeferredExpansions() == 1 && !deferred.HasDeferredPreview(),
+                    "a read did not magnify the deferred preview once");
+            // Later readers (Map included) share that magnification.
+            const void *mapped = deferred.Map();
+            Require(mapped && std::memcmp(mapped, expected.data(), expected.size()) == 0,
+                    "Map of a deferred preview hands out other bytes");
+            deferred.Unmap();
+            Require(deferred.GetDeferredExpansions() == 1, "a deferred preview was magnified twice");
+        }
+        // A publication after an unread deferred preview replaces it.
+        PrismRenderBuffer buffer(SdfPath("/replaced"), nullptr);
+        buffer.Allocate(GfVec3i(int(c.width), int(c.height), 1), HdFormatInt32, false);
+        buffer.PublishPreviewInt(c.previewWidth, c.previewHeight, ids, 1, {}, true);
+        for (unsigned y = 0; y < c.height; ++y)
+            for (unsigned x = 0; x < c.width; ++x) {
+                const int value = int(y * c.width + x);
+                buffer.WriteInt(x, y, &value, 1);
+            }
+        buffer.Publish();
+        Require(!buffer.HasDeferredPreview(), "a publication kept the deferred preview");
+        const auto view = buffer.Capture();
+        Require(view.pixels && view.pixels->size() == size_t(c.width) * c.height * sizeof(int32_t),
+                "the publication after a deferred preview has the wrong size");
+        const auto *values = reinterpret_cast<const int32_t *>(view.pixels->data());
+        for (size_t i = 0; i < size_t(c.width) * c.height; ++i)
+            Require(values[i] == int32_t(i), "the publication after a deferred preview shows the preview");
+        Require(buffer.GetDeferredExpansions() == 0, "a replaced deferred preview was magnified");
+    }
+}
+
+// A preview with the values of the last one keeps its pixels; any other
+// publication in between, or other values, makes new ones.
+void UnchangedPreviewsKeepTheirPixels()
+{
+    const unsigned width = 40, height = 24, previewWidth = 10, previewHeight = 6;
+    std::vector<float> colour(size_t(previewWidth) * previewHeight * 4);
+    for (size_t i = 0; i < colour.size(); ++i) colour[i] = float(i % 13) * 0.0625f;
+    std::vector<float> depth(size_t(previewWidth) * previewHeight, 0.5f);
+    struct Output {
+        HdFormat format;
+        std::vector<float> const &values;
+        size_t components;
+        bool smooth;
+    };
+    for (Output const output : {Output{HdFormatFloat32Vec4, colour, 4, true}, Output{HdFormatFloat32, depth, 1, false}}) {
+        PrismRenderBuffer buffer(SdfPath("/unchanged"), nullptr);
+        buffer.Allocate(GfVec3i(int(width), int(height), 1), output.format, false);
+        auto frame = [] { return std::make_shared<const PublishedFrame>(); };
+        auto const first = frame(), second = frame(), third = frame(), fourth = frame();
+        buffer.PublishPreviewFloat(previewWidth, previewHeight, output.values, output.components, first,
+                                   output.smooth);
+        auto const before = buffer.Capture();
+        buffer.PublishPreviewFloat(previewWidth, previewHeight, output.values, output.components, second,
+                                   output.smooth);
+        auto const after = buffer.Capture();
+        Require(buffer.GetUnchangedPreviews() == 1 && after.pixels == before.pixels && after.frame == second,
+                "an unchanged preview did not keep its pixels with the new frame");
+        // A pass's publication in between: the same values are magnified again.
+        for (unsigned y = 0; y < height; ++y)
+            for (unsigned x = 0; x < width; ++x) {
+                const float value[4] = {1, 1, 1, 1};
+                buffer.WriteFloat(x, y, value, 4, false);
+            }
+        buffer.Publish(third);
+        buffer.PublishPreviewFloat(previewWidth, previewHeight, output.values, output.components, fourth,
+                                   output.smooth);
+        auto const again = buffer.Capture();
+        Require(buffer.GetUnchangedPreviews() == 1 && again.pixels != before.pixels && *again.pixels == *before.pixels,
+                "a preview after a pass did not magnify its values again");
+        // Other values: other pixels.
+        std::vector<float> other = output.values;
+        other[0] += 1.0f;
+        buffer.PublishPreviewFloat(previewWidth, previewHeight, other, output.components, frame(), output.smooth);
+        Require(buffer.GetUnchangedPreviews() == 1 && *buffer.Capture().pixels != *before.pixels,
+                "a changed preview kept the last one's pixels");
+    }
+}
+
+void Move(Fixture &fixture, double z) { fixture.camera.worldToView.SetTranslate(GfVec3d(0, 0, z)); }
+
+struct Outputs {
+    PrismRenderBuffer depth{SdfPath("/depth"), nullptr};
+    PrismRenderBuffer instance{SdfPath("/instance"), nullptr};
+    PrismRenderBuffer element{SdfPath("/element"), nullptr};
+    PrismRenderBuffer normal{SdfPath("/normal"), nullptr};
+    PrismRenderBuffer cameraDepth{SdfPath("/cameraDepth"), nullptr};
+};
+
+std::vector<std::vector<uint8_t>> ReadAll(std::vector<PrismRenderBuffer *> const &buffers)
+{
+    std::vector<std::vector<uint8_t>> result;
+    for (auto *buffer : buffers) result.push_back(Bytes(*buffer));
+    return result;
+}
+
+void PreviewsPublishWhatIsRead()
+{
+    // The outputs outlive the fixture's render thread.
+    Outputs outputs;
+    Fixture fixture;
+    const unsigned size = Fixture::Size;
+    auto bind = [&](PrismRenderBuffer &buffer, TfToken const &name, HdFormat format, VtValue clear) {
+        buffer.Allocate(GfVec3i(int(size), int(size), 1), format, false);
+        HdRenderPassAovBinding binding;
+        binding.aovName = name;
+        binding.renderBuffer = &buffer;
+        binding.clearValue = std::move(clear);
+        fixture.bindings.push_back(binding);
+    };
+    bind(outputs.depth, HdAovTokens->depth, HdFormatFloat32, VtValue(1.0f));
+    bind(outputs.instance, HdAovTokens->instanceId, HdFormatInt32, VtValue(-1));
+    bind(outputs.element, HdAovTokens->elementId, HdFormatInt32, VtValue(-1));
+    bind(outputs.normal, HdAovTokens->normal, HdFormatFloat32Vec3, VtValue(GfVec3f(0.0f)));
+    bind(outputs.cameraDepth, HdAovTokens->cameraDepth, HdFormatFloat32, VtValue(0.0f));
+    std::vector<PrismRenderBuffer *> const all{&fixture.color, &outputs.depth, &fixture.prim, &outputs.instance,
+                                               &outputs.element, &outputs.normal, &outputs.cameraDepth};
+    std::vector<PrismRenderBuffer *> const ids{&fixture.prim, &outputs.instance, &outputs.element};
+
+    auto settings = fixture.bridge->GetSettings();
+    settings.device = prism::device::DevicePreference::Cpu;
+    settings.samples = 4;
+    settings.previewMode = RenderSettings::PreviewMode::Approximate;
+    fixture.bridge->SetSettings(settings);
+    fixture.scene->AddPrims({{SdfPath("/Plane"), HdPrimTypeTokens->mesh, Plane()},
+                             {SdfPath("/Back"), HdPrimTypeTokens->mesh, Plane(0.9f)},
+                             {SdfPath("/Dome"), HdPrimTypeTokens->domeLight, Dome()}});
+    fixture.Render();
+
+    // A camera move: the preview (16 pixels, the fixture's maximum, on a
+    // 32-pixel view) magnifies every output but the ids.
+    Move(fixture, -2.7);
+    std::vector<uint64_t> expansions;
+    for (auto *buffer : ids) expansions.push_back(buffer->GetDeferredExpansions());
+    fixture.Preview();
+    auto stats = fixture.bridge->GetStats();
+    Require(Stat(stats, "previewMode") == 2, "the preview was not approximate");
+    Require(Stat(stats, "previewWidth") == 16, "the preview is not smaller than the view");
+    Require(Stat(stats, "previewBoundAovCount") == int64_t(all.size()), "the preview did not trace every output");
+    const int64_t publishedBytes = int64_t(size) * size * sizeof(float) * (4 + 1 + 3 + 1);
+    Require(Stat(stats, "previewPublishedBytes") == publishedBytes,
+            ("the preview published " + std::to_string(Stat(stats, "previewPublishedBytes")) +
+             " bytes at the view's size, not " + std::to_string(publishedBytes))
+                .c_str());
+    for (auto *buffer : all) {
+        const bool id = std::find(ids.begin(), ids.end(), buffer) != ids.end();
+        Require(buffer->HasDeferredPreview() == id, id ? "an id output was magnified unread"
+                                                       : "an output other than the ids was deferred");
+    }
+    for (size_t i = 0; i < ids.size(); ++i)
+        Require(ids[i]->GetDeferredExpansions() == expansions[i], "an unread deferred preview was magnified");
+    // Read, every output holds the preview's frame and pixels.
+    auto const frame = fixture.color.Capture().frame;
+    Require(frame != nullptr, "the preview has no frame");
+    for (auto *buffer : all) {
+        auto const view = buffer->Capture();
+        Require(view.frame == frame, "an output holds another frame than the preview's");
+        Require(view.pixels && view.pixels->size() == size_t(size) * size * HdDataSizeOfFormat(buffer->GetFormat()),
+                "an output's preview has the wrong size");
+    }
+    for (size_t i = 0; i < ids.size(); ++i)
+        Require(ids[i]->GetDeferredExpansions() == expansions[i] + 1 && !ids[i]->HasDeferredPreview(),
+                "a read did not magnify a deferred preview");
+    {
+        auto const view = fixture.prim.Capture();
+        const auto *values = reinterpret_cast<const int32_t *>(view.pixels->data());
+        int hits = 0;
+        for (size_t i = 0; i < size_t(size) * size; ++i) hits += values[i] >= 0;
+        Require(hits > 0, "the deferred prim ids show no prim");
+    }
+
+    // The host switches the output it displays during the interaction: each
+    // preview of the move, the one it reads holds that preview.
+    const std::vector<PrismRenderBuffer *> shown{&outputs.normal, &fixture.prim, &outputs.depth,
+                                                 &outputs.cameraDepth, &outputs.element, &fixture.color};
+    for (size_t step = 0; step < shown.size(); ++step) {
+        Move(fixture, -2.65 + 0.05 * double(step));
+        fixture.Preview();
+        auto const view = shown[step]->Capture();
+        Require(view.frame && view.frame == fixture.color.CapturePublished().frame,
+                ("the displayed output " + std::to_string(step) + " does not hold the preview").c_str());
+        Require(view.frame != frame, "the displayed output holds an earlier preview");
+    }
+
+    // The same view previewed again (an edit that changes nothing it shows):
+    // the depth keeps its pixels with the new frame.
+    {
+        auto const before = outputs.depth.Capture();
+        const uint64_t unchanged = outputs.depth.GetUnchangedPreviews();
+        fixture.Preview();
+        auto const after = outputs.depth.Capture();
+        Require(outputs.depth.GetUnchangedPreviews() == unchanged + 1 && after.pixels == before.pixels &&
+                    after.frame != before.frame,
+                "a repeated preview magnified the unchanged depth again");
+    }
+
+    // After convergence every output is the render's without a preview.
+    settings = fixture.bridge->GetSettings();
+    settings.refinementDelayMs = 0;
+    fixture.bridge->SetSettings(settings);
+    Move(fixture, -2.7);
+    fixture.Render();
+    for (auto *buffer : ids) Require(!buffer->HasDeferredPreview(), "a converged output kept the preview");
+    const auto withPreview = ReadAll(all);
+    settings.previewEnabled = false;
+    fixture.bridge->SetSettings(settings);
+    Move(fixture, -3.0);
+    fixture.Render();
+    Move(fixture, -2.7);
+    fixture.Render();
+    const auto withoutPreview = ReadAll(all);
+    for (size_t i = 0; i < all.size(); ++i)
+        Require(!withPreview[i].empty() && withPreview[i] == withoutPreview[i],
+                ("output " + std::to_string(i) + " differs after convergence from a render without a preview")
+                    .c_str());
+}
+
+} // namespace
+
+int RunPreviewPublicationTests()
+{
+    try {
+        DeferredMatchesImmediate();
+        UnchangedPreviewsKeepTheirPixels();
+        PreviewsPublishWhatIsRead();
+    } catch (std::exception const &error) {
+        std::cerr << "FAILED: " << error.what() << '\n';
+        return 1;
+    }
+    std::cout << "preview publication tests passed\n";
+    return 0;
+}

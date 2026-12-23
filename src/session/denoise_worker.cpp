@@ -38,6 +38,10 @@ void ExecuteDenoise(DenoiseJob &job)
     for (size_t p = 0; p < pixels; ++p)
         std::copy_n(job.input.data() + p * kDenoiseFloats, 4, job.output.data() + 4 * p);
     if (!job.denoiser) return;
+    if (job.cancel.load(std::memory_order_relaxed)) {
+        job.cancelled = true;
+        return;
+    }
     const auto start = std::chrono::steady_clock::now();
     device::DenoiseRequest request;
     request.width = job.width;
@@ -45,12 +49,17 @@ void ExecuteDenoise(DenoiseJob &job)
     request.color = {job.input.data(), unsigned(kDenoiseFloats)};
     request.albedo = {job.input.data() + 4, unsigned(kDenoiseFloats)};
     request.normal = {job.input.data() + 7, unsigned(kDenoiseFloats)};
-    // In the RGB of the RGBA output; alpha stays the coverage.
+    // In the RGB of the RGBA output; alpha stays the coverage, which then
+    // bounds the RGB (LimitDenoisedToCoverage).
     request.output = job.output.data();
     request.outputStride = 4;
     request.settings = job.settings;
+    request.cancel = &job.cancel;
     try {
         job.denoiser->Denoise(request);
+        device::LimitDenoisedToCoverage(job.input.data(), kDenoiseFloats, job.output.data(), 4, pixels);
+    } catch (device::DenoiseCancelled const &) {
+        job.cancelled = true;
     } catch (std::exception const &error) {
         job.error = error.what();
         for (size_t p = 0; p < pixels; ++p)

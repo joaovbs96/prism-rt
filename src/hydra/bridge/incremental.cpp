@@ -1,10 +1,14 @@
 // Incremental snapshot updates: placements, structural changes (renames, added and removed
 // leaves), prototype refreshes, light-link masks, instance primvars, environment, materials.
 #include "hydra/bridge/snapshot.h"
+#include "hydra/backdrop_scene_index.h"
 #include "scene/bvh_build_memory.h"
+#include "scene/curve_geometry.h"
 #include "usd/gf_convert.h"
+#include "usd/light_instances.h"
 
 #include "pxr/imaging/hd/categoriesSchema.h"
+#include "pxr/imaging/hd/collectionExpressionEvaluator.h"
 #include "pxr/imaging/hd/geomSubsetSchema.h"
 #include "pxr/imaging/hd/instancedBySchema.h"
 #include "pxr/imaging/hd/light.h"
@@ -39,6 +43,15 @@ bool _UpdatePlacements(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot,
         return false;
     };
     if (forceRebuild) return fail("placement topology requires coherent rebuild");
+    // A volume is placed once, at the build: its edit or an ancestor's rebuilds.
+    auto edited = [&](SdfPath path) {
+        if (dirtyPaths.empty()) return true; // any prim
+        for (; !path.IsEmpty(); path = path.GetParentPath())
+            if (dirtyPaths.contains(path)) return true;
+        return false;
+    };
+    if (std::any_of(snapshot->volumePaths.begin(), snapshot->volumePaths.end(), edited))
+        return fail("a volume follows its ancestors");
     auto commit = [&] {
         if (cancelled && cancelled()) return false;
         if (!deferCommit) {
@@ -199,11 +212,7 @@ bool _UpdatePlacements(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot,
             snapshot->changedPickingPrims.insert(snapshot->geomToPrimId.at(id));
             _IndexPlacementDependency(snapshot, id, false);
             rtcDetachGeometry(snapshot->scene->scene, id);
-            snapshot->scene->geometry.erase(id);
-            snapshot->scene->intersection_geometry.erase(id);
-            snapshot->scene->placement_transforms.erase(id);
-            snapshot->scene->placement_objects.erase(id);
-            snapshot->scene->placement_materials.erase(id);
+            snapshot->scene->removePlacement(int(id));
             snapshot->geomToPrimId.erase(id);
             snapshot->geomToCoarseFaces.erase(id);
             snapshot->geomToInstanceId.erase(id);
@@ -219,10 +228,14 @@ bool _UpdatePlacements(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot,
         _CachePlacementInputs(index, snapshot, &prototypes);
     } else {
         // Topology and dependency membership are unchanged. Retain the bank's
-        // metadata and refresh only captured inputs named by this notice.
-        for (auto const &path : dirtyPaths)
-            if (snapshot->instancerInputs.contains(path))
+        // metadata and refresh only the captured inputs of the updated instancers.
+        auto refresh = [&](SdfPath const &path) {
+            if (snapshot->instancerPrototypeUsers.contains(path))
                 snapshot->instancerInputs[path] = index->GetPrim(path).dataSource;
+        };
+        for (auto const &path : dirtyPaths) refresh(path);
+        if (dirtyPaths.empty())
+            for (auto const &[path, users] : snapshot->instancerPrototypeUsers) refresh(path);
     }
     return commit();
 }
@@ -361,6 +374,7 @@ bool _RekeyStructuralRenames(HdSceneIndexBaseRefPtr const &index,
     rekeyMap(snapshot->enabledPrototypePlacements);
     rekeyMap(snapshot->displayMaterialsByPath);
     rekeyMap(snapshot->resolvedMaterials);
+    rekeyMap(snapshot->displacementDigests);
     rekeyMap(snapshot->prototypeMaterials);
     rekeyMap(snapshot->materialUsers);
     rekeyMap(snapshot->tangentMeshes);
@@ -393,6 +407,34 @@ bool _RekeyStructuralRenames(HdSceneIndexBaseRefPtr const &index,
     }
     snapshot->lastStructuralPathsUpdated += moves.size();
     return true;
+}
+
+// The meshes among `paths` (none given: all) that the scene as it is now does not displace as their
+// last conversion did.
+static std::vector<SdfPath> _DisplacedOtherwise(HdSceneIndexBaseRefPtr const &index, MaterialService *materials,
+                                                Snapshot *snapshot,
+                                                std::unordered_set<SdfPath, SdfPath::Hash> const &paths)
+{
+    std::vector<SdfPath> result;
+    _DisplacementDigests digests;  // as the scene has them now
+    auto check = [&](SdfPath const &path, Snapshot::Prototype const &prototype) {
+        HdSceneIndexPrim const prim = index->GetPrim(path);
+        if (prim.primType != HdPrimTypeTokens->mesh) return;
+        // A reload of every material: the files the networks read may have changed.
+        const bool reloaded = paths.empty() && !prototype.displacers.empty();
+        if (!reloaded && _DisplacementDigest(index, path, prim.dataSource, snapshot->bindingPurposes, &digests) ==
+                             prototype.displacementDigest) return;
+        // A displacement network may displace nothing: a preview surface's, or the constant 0.
+        if (prototype.displacers.empty() && _Displacers(index, path, prim.dataSource, materials, snapshot).empty())
+            return;
+        result.push_back(path);
+    };
+    if (paths.empty())
+        for (auto const &[path, prototype] : snapshot->prototypes) check(path, prototype);
+    for (SdfPath const &path : paths)
+        if (auto const found = snapshot->prototypes.find(path); found != snapshot->prototypes.end())
+            check(path, found->second);
+    return result;
 }
 
 bool _UpdateStructuralLeaves(HdSceneIndexBaseRefPtr const &retained,
@@ -457,12 +499,12 @@ bool _UpdateStructuralLeaves(HdSceneIndexBaseRefPtr const &retained,
     for (auto const &path : paths) externalPrototypes.erase(path);
     // prism:geometry:sharedTangents auto: the added, removed and re-bound prims decide as a full build
     // would; the meshes outside the edit whose group decision flips convert again at the end.
-    std::vector<SdfPath> tangentFlips;
+    std::vector<SdfPath> reconvert;
     if (snapshot->subdivision.sharedTangents == prism::SharedTangents::Auto) {
         std::unordered_set<SdfPath, SdfPath::Hash> edited = paths;
         edited.insert(subsetParents.begin(), subsetParents.end());
         for (SdfPath const &flipped : _UpdateTangentDecisions(retained, snapshot, edited, true))
-            if (!paths.contains(flipped)) tangentFlips.push_back(flipped);
+            if (!paths.contains(flipped)) reconvert.push_back(flipped);
     }
     for (auto const &path : _SortedPaths(paths)) {
         if (cancel && cancel()) return false;
@@ -491,8 +533,7 @@ bool _UpdateStructuralLeaves(HdSceneIndexBaseRefPtr const &retained,
                 --snapshot->enabledPlacementCount;
                 _TrackPrototypeEnabled(snapshot, id, false);
             }
-            snapshot->scene->geometry.erase(id); snapshot->scene->intersection_geometry.erase(id);
-            snapshot->scene->placement_materials.erase(id); snapshot->scene->placement_transforms.erase(id); snapshot->scene->placement_objects.erase(id);
+            snapshot->scene->removePlacement(int(id));
             snapshot->geomToPrimId.erase(id); snapshot->geomToCoarseFaces.erase(id);
             snapshot->geomToInstanceId.erase(id); snapshot->geomToInstanceChain.erase(id);
             snapshot->placementEnabled.erase(id); snapshot->placementMatrices.erase(id);
@@ -555,10 +596,15 @@ bool _UpdateStructuralLeaves(HdSceneIndexBaseRefPtr const &retained,
         snapshot->lastStructuralPlacementsAttached += attached;
 
     }
-    if (!subsetParents.empty()) _RefreshMaterials(retained, materials, snapshot, subsetParents);
+    if (!subsetParents.empty()) {
+        _RefreshMaterials(retained, materials, snapshot, subsetParents);
+        // A subset that came or went may displace its faces.
+        for (SdfPath const &path : _DisplacedOtherwise(retained, materials, snapshot, subsetParents))
+            reconvert.push_back(path);
+    }
     _IndexPlacementDependencies(snapshot);
     _CachePlacementInputs(retained, snapshot);
-    if (!tangentFlips.empty() && !_ReconvertPrototypes(retained, {tangentFlips.begin(), tangentFlips.end()},
+    if (!reconvert.empty() && !_ReconvertPrototypes(retained, {reconvert.begin(), reconvert.end()},
             materials, snapshot, tags, retired)) return false;
     if (!externalPrototypes.empty() && !_UpdatePlacements(retained,snapshot,tags,
             externalPrototypes,cancel,nullptr,nullptr,nullptr,false,true)) return false;
@@ -627,6 +673,9 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
                         mesh->tangents.size() * sizeof(float);
                 else if (dynamic_cast<Sphere *>((*geometryIt).get()))
                     snapshot->estimatedGeometryBytes -= 4 * sizeof(float);
+                else if (auto const *curves = dynamic_cast<CurveGeometry *>((*geometryIt).get()))
+                    snapshot->estimatedGeometryBytes -= curves->data.vertices.size() * sizeof(float) +
+                        curves->data.pieces.size() * sizeof(unsigned);
                 snapshot->geometries.erase(geometryIt);
             }
             // PrototypeStorage releases Embree resources after both scene
@@ -634,15 +683,19 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
         }
 
         HdSceneIndexPrim const prim = index->GetPrim(path);
+        if (prim.primType == HdPrimTypeTokens->basisCurves)
+            _AppendCurves(index, path, prim, materials, snapshot,
+                _WorldTransform(index, path), {}, -1, {}, renderTags, false);
+        // Other prims and curves without geometry have no prototype.
         if (prim.primType != HdPrimTypeTokens->mesh &&
-            prim.primType != HdPrimTypeTokens->sphere) {
+            prim.primType != HdPrimTypeTokens->sphere && !snapshot->prototypes.contains(path)) {
             if (oldType != RTC_GEOMETRY_TYPE_INSTANCE || !dependentIds.empty()) return false;
             continue;
         }
         if (prim.primType == HdPrimTypeTokens->mesh)
             _AppendMesh(index, path, prim, materials, snapshot,
                 _WorldTransform(index, path), {}, -1, {}, renderTags, nullptr, false);
-        else
+        else if (prim.primType == HdPrimTypeTokens->sphere)
             _AppendSphere(index, path, prim, materials, snapshot,
                 _WorldTransform(index, path), {}, -1, {}, renderTags, false);
         auto replacement = snapshot->prototypes.find(path);
@@ -656,9 +709,8 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
             if (!instance) return false;
             rtcSetGeometryInstancedScene(instance, replacement->second.scene);
             rtcCommitGeometry(instance);
-            snapshot->scene->geometry[id] = replacement->second.geometry;
-            snapshot->scene->intersection_geometry[id] = replacement->second.geometry->geom;
-            snapshot->scene->placement_materials[id] = replacement->second.binding;
+            snapshot->scene->place(int(id), replacement->second.geometry, true);
+            snapshot->scene->bind(int(id), replacement->second.binding);
             snapshot->geomToCoarseFaces[id] = replacement->second.coarseFaces;
             ++snapshot->lastPrototypePlacementsRepointed;
         }
@@ -684,53 +736,79 @@ bool _RefreshPrototypes(HdSceneIndexBaseRefPtr const &index,
     return _ReconvertPrototypes(index, paths, materials, snapshot, renderTags, displacedStorage);
 }
 
-// A material edit (a network, a binding, a geomSubset's binding): with prism:geometry:sharedTangents
-// auto, the prims that read the material (or whose binding changed) decide again, and the
-// meshes whose decision changed convert again. `converted` tells whether any did. False:
-// a conversion could not be applied in place (the caller rebuilds).
-bool _ReconcileTangentsAfterMaterials(HdSceneIndexBaseRefPtr const &index, MaterialService *materials,
+// A material edit (a network, a binding, a geomSubset's binding): the meshes it displaces otherwise
+// convert again. With prism:geometry:sharedTangents auto, the prims that read the material (or whose
+// binding changed) decide again, and the meshes whose decision changed convert again too.
+// `converted` tells whether any did. False: a conversion could not be applied in place (the
+// caller rebuilds).
+bool _ReconvertAfterMaterials(HdSceneIndexBaseRefPtr const &index, MaterialService *materials,
     Snapshot *snapshot, TfTokenVector const &renderTags,
     std::unordered_set<SdfPath, SdfPath::Hash> const &materialPaths,
     std::vector<std::shared_ptr<PrototypeStorage>> *displacedStorage, bool *converted)
 {
-    if (!snapshot || snapshot->subdivision.sharedTangents != prism::SharedTangents::Auto) return true;
+    if (!snapshot) return true;
     std::unordered_set<SdfPath, SdfPath::Hash> dirty;
     for (SdfPath const &path : materialPaths) {
         dirty.insert(path);
         if (auto users = snapshot->materialUsers.find(path); users != snapshot->materialUsers.end())
             dirty.insert(users->second.begin(), users->second.end());
     }
-    const std::vector<SdfPath> flipped = _UpdateTangentDecisions(index, snapshot, dirty, false, materialPaths.empty());
-    if (flipped.empty()) return true;
+    std::vector<SdfPath> changed = _DisplacedOtherwise(index, materials, snapshot, dirty);
+    if (snapshot->subdivision.sharedTangents == prism::SharedTangents::Auto)
+        for (SdfPath const &flipped : _UpdateTangentDecisions(index, snapshot, dirty, false, materialPaths.empty()))
+            changed.push_back(flipped);
+    if (changed.empty()) return true;
     *converted = true;
-    return _ReconvertPrototypes(index, {flipped.begin(), flipped.end()}, materials, snapshot, renderTags,
+    return _ReconvertPrototypes(index, {changed.begin(), changed.end()}, materials, snapshot, renderTags,
                                 displacedStorage);
 }
 
-// The light/shadow-link categories of every placement, from the categories
-// HdsiLightLinkingSceneIndex gives geometry.
+// The light/shadow-link categories of every placement: the categories
+// HdsiLightLinkingSceneIndex gives geometry. It leaves out instanced prims, and
+// UsdImaging changes the collections of instanced lights: those are matched here.
 void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
 {
     SceneManager &scene = *snapshot->scene;
-    scene.placement_link_masks.clear();
+    scene.clearLinkMasks();
     scene.lightLinking = !snapshot->lightLinkBits.empty() || !snapshot->shadowLinkBits.empty();
     if (!scene.lightLinking) return;
-    std::unordered_map<SdfPath, std::pair<uint32_t, uint32_t>, SdfPath::Hash> byPath;
+    struct Collection {
+        HdCollectionExpressionEvaluator evaluator;
+        bool instancedLight = false;
+    };
+    std::unordered_map<Snapshot::LinkCategory, Collection, TfHash> collections;
+    for (auto const &[category, collection] : snapshot->linkCollections)
+        collections.try_emplace(category, Collection{{index, collection.expression}, collection.instancedLight});
+    struct Masks {
+        uint32_t light = 0, shadow = 0;
+        bool perInstance = false;  // native instances: a collection can name one of them
+    };
+    std::unordered_map<SdfPath, Masks, SdfPath::Hash> byPath;
     for (auto const &[id, primId] : snapshot->geomToPrimId) {
         if (primId < 0 || size_t(primId) >= snapshot->primPaths.size()) continue;
         SdfPath const &path = snapshot->primPaths[primId];
         auto cached = byPath.find(path);
-        if (cached == byPath.end()) {
-            std::pair<uint32_t, uint32_t> masks{0u, 0u};
+        if (cached == byPath.end() || cached->second.perInstance) {
+            Masks masks;
             HdCategoriesSchema categories = HdCategoriesSchema::GetFromParent(index->GetPrim(path).dataSource);
-            if (categories) {
-                auto included = [&](TfToken const &category) { return categories.IsIncludedInCategory(category); };
-                masks.first = snapshot->lightLinkBits.mask(included);
-                masks.second = snapshot->shadowLinkBits.mask(included);
-            }
-            cached = byPath.emplace(path, masks).first;
+            auto const chain = snapshot->geomToInstanceChain.find(id);
+            const bool instanced = chain != snapshot->geomToInstanceChain.end() && !chain->second.empty();
+            const bool backdrop = PrismBackdropSceneIndex::IsBackdropPath(path);
+            auto const scopes = instanced ? _InstancePaths(index, path, chain->second, &masks.perInstance)
+                                          : std::vector<SdfPathVector>{SdfPathVector{path}};
+            auto included = [&](Snapshot::LinkCategory const &category) {
+                auto const collection = collections.find(category);
+                if (collection == collections.end() || backdrop || (!instanced && !collection->second.instancedLight))
+                    return categories && categories.IsIncludedInCategory(category.first);
+                return prism::usd::LinkIncludes(
+                    [&](SdfPath const &p) { return bool(collection->second.evaluator.Match(p)); },
+                    prism::usd::LinkScope(scopes, category.second));
+            };
+            masks.light = snapshot->lightLinkBits.mask(included);
+            masks.shadow = snapshot->shadowLinkBits.mask(included);
+            cached = byPath.insert_or_assign(path, masks).first;
         }
-        scene.placement_link_masks[int(id)] = cached->second;
+        scene.setLinkMasks(int(id), {cached->second.light, cached->second.shadow});
     }
 }
 
@@ -746,7 +824,7 @@ void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
 void _ApplyInstancePrimvars(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
 {
     SceneManager &scene = *snapshot->scene;
-    scene.placement_primvars.clear();
+    scene.clearInstancePrimvars();
     // The constant display primvars of each mesh prim, shared by its
     // placements (null: none).
     std::unordered_map<SdfPath, std::shared_ptr<const InstancePrimvars>, SdfPath::Hash> display;
@@ -780,7 +858,7 @@ void _ApplyInstancePrimvars(HdSceneIndexBaseRefPtr const &index, Snapshot *snaps
     };
     for (auto const &[geomId, primId] : snapshot->geomToPrimId) {
         if (snapshot->geomToInstanceChain.contains(geomId)) continue;
-        if (auto values = displayOf(geomId)) scene.placement_primvars[int(geomId)] = std::move(values);
+        if (auto values = displayOf(geomId)) scene.setInstancePrimvars(int(geomId), std::move(values));
     }
     if (snapshot->geomToInstanceChain.empty()) return;
     struct Column {
@@ -825,7 +903,7 @@ void _ApplyInstancePrimvars(HdSceneIndexBaseRefPtr const &index, Snapshot *snaps
         }
         if (auto own = displayOf(geomId)) {
             if (values->values.empty()) {
-                scene.placement_primvars[int(geomId)] = std::move(own);
+                scene.setInstancePrimvars(int(geomId), std::move(own));
                 continue;
             }
             for (auto const &value : own->values)
@@ -833,7 +911,7 @@ void _ApplyInstancePrimvars(HdSceneIndexBaseRefPtr const &index, Snapshot *snaps
                                  [&](auto const &v) { return v.name == value.name; }))
                     values->values.push_back(value);
         }
-        if (!values->values.empty()) scene.placement_primvars[int(geomId)] = std::move(values);
+        if (!values->values.empty()) scene.setInstancePrimvars(int(geomId), std::move(values));
     }
 }
 
@@ -861,8 +939,12 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
     if (paths.empty()) {
         snapshot->resolvedMaterials.clear();
     } else {
-        for (SdfPath const &dirtyPath : paths) {
+        for (SdfPath const &dirty : paths) {
+            // A material's back-surface variant (a property path of it, as
+            // the service's promoted materials name it) refreshes with it.
+            const SdfPath dirtyPath = dirty.GetPrimPath();
             snapshot->resolvedMaterials.erase(dirtyPath);
+            snapshot->resolvedMaterials.erase(MaterialService::BackSurfaceVariantPath(dirtyPath));
             if (snapshot->prototypes.count(dirtyPath))
                 affectedPrototypes.insert(dirtyPath);
             auto users = snapshot->materialUsers.find(dirtyPath);
@@ -879,6 +961,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
         for (SdfPath const &prototypePath : affectedPrototypes)
             _RemovePrototypeMaterialUsers(snapshot, prototypePath);
     }
+    std::set<size_t> reboundBatches;
     auto refreshBatchedSphere = [&](SdfPath const &path) {
         auto location = snapshot->sphereBatchLocations.find(path);
         if (location == snapshot->sphereBatchLocations.end() ||
@@ -895,8 +978,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
             _RecordMaterialUser(snapshot, materialPath, path);
         Material *material = _BaseMaterial(index, path, prim, materials, snapshot);
         batch.geometry->entries[location->second.entry].material = material;
-        snapshot->scene->placement_materials[batch.geomId].triangles.set(
-            location->second.entry, material);
+        reboundBatches.insert(location->second.batch);
         ++snapshot->materialBindingsUpdated;
         ++snapshot->sphereBatchEntriesUpdated;
     };
@@ -907,17 +989,24 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
         for (SdfPath const &path : affectedBatchedSpheres)
             refreshBatchedSphere(path);
     }
+    for (size_t batch : reboundBatches) _BindSphereBatch(snapshot, snapshot->sphereBatches[batch]);
     auto refreshPrototype = [&](SdfPath const &path,
                                 Snapshot::Prototype &prototype) {
         ++snapshot->materialPrototypesVisited;
         HdSceneIndexPrim const prim = index->GetPrim(path);
         snapshot->displayMaterialsByPath.erase(path);
-        Material *base = _BaseMaterial(index, path, prim, materials, snapshot);
+        // As the prototypes are built: only spheres take the first value of a varying primvar.
+        Material *base = prim.primType == HdPrimTypeTokens->sphere
+            ? _BaseMaterial(index, path, prim, materials, snapshot)
+            : _DisplayMaterial(HdPrimvarsSchema::GetFromParent(prim.dataSource), path, snapshot);
         const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
         if (!materialPath.IsEmpty())
             _RecordMaterialUser(snapshot, materialPath, path);
+        const bool backFaces = _ShadesBackFaces(prim.dataSource);
+        // Mesh conversions of the second snapshot look for the material at its own path (displacement).
+        if (backFaces) _ResolveMaterial(index, materialPath, materials, snapshot);
         if (auto resolved = _ResolveMaterial(
-                index, materialPath, materials, snapshot))
+                index, materialPath, materials, snapshot, backFaces))
             base = resolved.get();
         std::unordered_map<int, Material *> faceMaterials;
         for (SdfPath const &childPath : index->GetChildPrimPaths(path)) {
@@ -930,8 +1019,9 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
             const SdfPath subsetMaterialPath = _MaterialPath(child.dataSource, snapshot->bindingPurposes);
             if (!subsetMaterialPath.IsEmpty())
                 _RecordMaterialUser(snapshot, subsetMaterialPath, path);
+            if (backFaces) _ResolveMaterial(index, subsetMaterialPath, materials, snapshot);
             if (auto resolved = _ResolveMaterial(
-                    index, subsetMaterialPath, materials, snapshot))
+                    index, subsetMaterialPath, materials, snapshot, backFaces))
                 for (int face : faces) if (face >= 0)
                     faceMaterials[face] = resolved.get();
         }
@@ -964,8 +1054,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
             auto prototype = snapshot->prototypes.find(
                 snapshot->primPaths[primId]);
             if (prototype != snapshot->prototypes.end()) {
-                snapshot->scene->placement_materials[geomId] =
-                    prototype->second.binding;
+                snapshot->scene->bind(int(geomId), prototype->second.binding);
                 ++snapshot->materialBindingsUpdated;
             }
         }
@@ -981,8 +1070,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
                     static_cast<size_t>(prim->second) >=
                         snapshot->primPaths.size() ||
                     snapshot->primPaths[prim->second] != path) continue;
-                snapshot->scene->placement_materials[geomId] =
-                    prototype->second.binding;
+                snapshot->scene->bind(int(geomId), prototype->second.binding);
                 ++snapshot->materialBindingsUpdated;
             }
         }

@@ -5,7 +5,7 @@ Download a package for usdview and the command line, or install the Python wheel
 | You want | Get |
 | --- | --- |
 | usdview and the command line | A package from [Releases](https://github.com/joaovbs96/prism-rt/releases) |
-| `import prismrt` in your own Python | `pip install prismrt` |
+| `import prismrt` in your own Python, or the `prismrt` command | `pip install prismrt` |
 | The C++ SDK, or your own changes | [A build from source](../../building.md) |
 
 The packages install nothing and need no environment variables. They contain the dependency versions listed in [Supported versions](../supported-versions.md). Each package is named `prismrt-<version>-<os>-<arch>`, and it extracts to the folder `prismrt-<version>`. `prismrt-<version>-SHA256SUMS.txt` on the release page lists the checksum of every file (`sha256sum -c` on Linux, `shasum -a 256 -c` on macOS).
@@ -22,13 +22,15 @@ The packages install nothing and need no environment variables. They contain the
 | Disk space | 3 GB | 2 GB (1 GB without usdview) | 2 GB |
 | GPU (optional) | Vulkan 1.3 with `VK_KHR_ray_query` | Vulkan 1.3 with `VK_KHR_ray_query` | Apple silicon (tested on an M5) |
 
-PrismRT uses the CPU if there is no suitable GPU. Vulkan has been tested only on NVIDIA GPUs. [Render devices](../../devices.md) has more about GPUs and drivers.
+PrismRT uses the CPU if there is no suitable GPU. Vulkan has been tested on NVIDIA GPUs; results for AMD and Intel are welcome ([self-test](../../self_test.md)). [Render devices](../../devices.md) has more about GPUs and drivers.
 
 ## Windows
 
 1. Download `prismrt-<version>-windows-x86_64.zip`.
-2. Extract it to a short folder, such as the root of a drive.
+2. Extract it to a short folder, such as the root of a drive. The folder name can have any characters from Windows 10 version 1903 on.
 3. In the `prismrt-<version>` folder, run `prism_render.bat`. It writes `cornell_box.png`.
+
+To look at your own scenes, run `usdview.bat` or `prism_viewer.bat` ([PrismRT Viewer](#prismrt-viewer)).
 
 Windows can warn about the programs, because they are not signed. Select **More info**, then **Run anyway**.
 
@@ -46,10 +48,7 @@ Explorer cannot extract long paths even with this setting. Use `tar -xf` or 7-Zi
 
 ## Linux
 
-| Package | Contents |
-| --- | --- |
-| `prismrt-<version>-linux-x86_64.tar.gz` | usdview, the command line, and a Python of its own with `prismrt` and `pxr` |
-| `prismrt-<version>-linux-x86_64-cli.tar.gz` | The command line, and the `prismrt` Python module for a Python 3.12 or later that you have. No usdview and no Python of its own |
+The package has usdview, [PrismRT Viewer](#prismrt-viewer), the command line, and a Python of its own with `prismrt` and `pxr`:
 
 ```sh
 tar -xzf prismrt-<version>-linux-x86_64.tar.gz
@@ -57,14 +56,7 @@ cd prismrt-<version>
 ./prism_render.sh       # writes cornell_box.png
 ```
 
-The command-line package installs nothing into your Python, and needs no `pip`. Its `prism_python.sh` runs a Python 3.12 or later of your system with NumPy (`python3`, or the one `PRISM_PYTHON` names) with `PYTHONPATH` set to the package's `prismrt` module:
-
-```sh
-tar -xzf prismrt-<version>-linux-x86_64-cli.tar.gz
-cd prismrt-<version>
-./prism_render.sh       # writes cornell_box.png
-./prism_python.sh -c "import prismrt; print(prismrt.__version__)"
-```
+For the command line without usdview, or `prismrt` in a Python that you have, install the [Python wheel](#python-wheel): it also installs the `prismrt` command.
 
 The GPU device needs the Vulkan driver of your GPU.
 
@@ -100,6 +92,8 @@ cd prismrt-<version>
 
 The `xattr` command is necessary because the programs are not notarized.
 
+To look at your own scenes, run `./usdview.sh` or `./prism_viewer.sh` ([PrismRT Viewer](#prismrt-viewer)).
+
 Metal works without more software: the package compiles its shaders with SPIRV-Cross. Apple's [Metal shader converter](https://developer.apple.com/metal/shader-converter/) is used only by PrismRT built from source with its headers. See [Metal shader paths](../../metal_shader_paths.md).
 
 ## Python wheel
@@ -112,6 +106,14 @@ The wheels need Python 3.12 or later, on Windows x86_64, Linux x86_64 (glibc 2.2
 
 Each release also has the four wheels of each platform in one zip, `prismrt-<version>-python-<os>-<arch>.zip`. To install them instead of the ones on PyPI, extract the zip and run `pip install prismrt --find-links prismrt-<version>`. pip still downloads NumPy unless it is installed.
 
+## PrismRT Viewer
+
+The packages have a small viewer for USD, glTF, OBJ and MaterialX files, `prism_viewer`. It is a preview. It needs, also to render on the CPU:
+
+- Windows: a graphics driver with OpenGL 4.5.
+- Linux: an X11 or Wayland session, `libxkbcommon`, and a graphics driver with Vulkan and with OpenGL 4.5 and EGL. The **Open** button needs a desktop portal (`xdg-desktop-portal`). Without one, name the file after the launcher.
+- macOS: nothing more.
+
 ## Launchers
 
 The launchers are in the package's folder. They end in `.bat` on Windows and in `.sh` on Linux and macOS.
@@ -119,8 +121,9 @@ The launchers are in the package's folder. They end in `.bat` on Windows and in 
 | Launcher | Use |
 | --- | --- |
 | `usdview` | Opens a scene in usdview with PrismRT, or the Cornell box without arguments. On Windows you can drop a USD file on it |
+| `prism_viewer` | Opens a scene in [PrismRT Viewer](#prismrt-viewer) |
 | `prism_render` | Runs the [command line](../cli.md) |
-| `prism_python` (`python.sh` on macOS) | Runs Python with `prismrt`, and `pxr` in the packages with usdview |
+| `prism_python` (`python.sh` on macOS) | Runs Python with `prismrt` and `pxr` |
 | `list_devices` | Lists the render devices |
 
 ### Variables
@@ -131,15 +134,14 @@ The launchers are in the package's folder. They end in `.bat` on Windows and in 
 | `PRISM_CACHE_DIR` | [Cache](../../caches.md) folder |
 | `PRISM_USDVIEW_COLOR_CORRECTION`, `PRISM_USDVIEW_OCIO_DISPLAY`, `PRISM_USDVIEW_OCIO_VIEW`, `PRISM_USDVIEW_DEFAULT_DOME_LIGHT` | Colour and default light of usdview at start. See [usdview](../../hydra.md#launcher-variables) |
 | `PRISM_HYDRA_SETTINGS` | `all` or `basic`: the settings the Hydra delegate lists to hosts. The usdview launchers set `basic`. See [usdview](../../hydra.md#launcher-variables) |
-| `PRISM_PYTHON` | The Python that `prism_python.sh` of the Linux command-line package runs |
 | `PRISM_METAL_IR_CONVERTER` | Path of Apple's `libmetalirconverter.dylib`, for source builds with the converter path |
 | `OCIO` | OpenColorIO config, default `ocio://studio-config-latest` |
 
-The launchers keep the variables in this table. They clear all other `PRISM_*` variables, and `PXR_*`, `PYTHON*` and `QT_*`, so the other `PRISM_*` variables on these pages have no effect through a launcher. Use the matching [command-line option](../cli.md) instead, or, in `prism_python`, set the variable in `os.environ` before you create the `Renderer`.
+The other `PRISM_*` variables on these pages work through a launcher too, except the [few that name a part of the installation](../../environment.md#in-the-packages). The launchers clear those, and `PXR_*`, `PYTHON*` and `QT_*`, because a package uses its own parts.
 
 ## Remove PrismRT
 
-Delete the package's folder and the [cache folder](../../caches.md#location). For the wheel, use `pip uninstall prismrt`.
+Delete the package's folder and the [cache folder](../../caches.md#location). If you used PrismRT Viewer, also delete its log folder: `%TEMP%\prismrt-viewer` on Windows, `~/.local/state/prismrt-viewer` on Linux and macOS (on Linux in `$XDG_STATE_HOME`, if it is set). For the wheel, use `pip uninstall prismrt`.
 
 ## Problems
 

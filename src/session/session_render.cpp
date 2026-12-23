@@ -2,6 +2,7 @@
 // and UV layouts, on the session's device.
 
 #include "session_impl.h"
+#include "device/denoiser.h"
 #include "device/pixel_center_hit.h"
 
 #include <tbb/parallel_for.h>
@@ -78,7 +79,9 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
     std::exception_ptr callbackError;
     auto snapshot = [&] {
         ProgressInfo info;
-        info.phase = phase;
+        const bool preparing = phase == "rendering" && !imageProgress.started.load(std::memory_order_relaxed);
+        info.phase = preparing ? "device" : phase;
+        if (preparing) info.detail = context->progress().Read().detail;
         info.samples = imageProgress.samples.load(std::memory_order_relaxed);
         info.targetSamples = imageProgress.target.load(std::memory_order_relaxed);
         info.activeFraction = imageProgress.activeFraction.load(std::memory_order_relaxed);
@@ -177,6 +180,7 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             request.denoiser = &result.denoiser;
         }
         std::vector<float> color = device->RenderImage(manager, request);
+        session::WarnVolumeLimits(manager);
         throwIfCancelled();
         // Applied after the sample clamp; adaptive sampling measures its
         // error relative to the image's brightness, so scaling afterwards is
@@ -199,6 +203,10 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             // training range), so the exposure applies after.
             if (scale != 1.0f)
                 for (float& value : denoised) value *= scale;
+            // The denoised RGB takes the colour's coverage as its alpha.
+            const size_t pixels = size_t(width) * height;
+            if (coverage.size() == pixels && color.size() == 3 * pixels && denoised.size() == 3 * pixels)
+                device::LimitDenoisedToCoverage(color.data(), 3, coverage.data(), 1, denoised.data(), 3, pixels);
             if (options.denoisedColor) color = denoised;
             if (wants(Aov::Denoised)) result.aovs[Aov::Denoised] = adopt(denoised);
         }
@@ -254,13 +262,11 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
         // triangle; spheres: none).
         auto resolveId = [&](output::AovKind kind, RayHit const& hit) -> int32_t {
             if (hit.geomid == int(RTC_INVALID_GEOMETRY_ID)) return -1;
-            auto const* ids = detail::SceneAccess::placement(scene, unsigned(hit.geomid));
+            auto const ids = detail::SceneAccess::placement(scene, unsigned(hit.geomid));
             if (!ids) return -1;
             if (kind == output::AovKind::PrimId) return ids->primId;
             if (kind == output::AovKind::InstanceId) return ids->instanceId;
-            if (ids->triangleList && ids->coarseFaces.size() == 0) return hit.primid;
-            return hit.primid >= 0 && size_t(hit.primid) < ids->coarseFaces.size()
-                ? int32_t(ids->coarseFaces[size_t(hit.primid)]) : -1;
+            return ids->element(hit.primid);
         };
         if (options.uvLayout) {
             // The texel centres' surface points (src/bake/surface_points.h):
@@ -269,14 +275,11 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             std::unique_ptr<bake::SurfacePointSource> source;
             if (layout.instance) {
                 const detail::CommittedRevision revision = detail::SceneAccess::committedRevision(scene);
-                int placement = -1;
+                const int placement = revision.placementOf(layout.instance);
                 bake::PlacementIds ids;
-                for (auto const& [id, info] : *revision.placements)
-                    if (info.instance == layout.instance) {
-                        placement = int(id);
-                        ids = {info.primId, info.instanceId, info.coarseFaces, info.triangleList};
-                        break;
-                    }
+                if (auto const info = revision.placement(unsigned(placement)))
+                    ids = {info->primId, info->instanceId,
+                           info->coarseFaces ? *info->coarseFaces : mesh::SharedFaceTable(), info->triangleList};
                 Check(placement >= 0, "the UV layout's instance is not placed in the committed scene "
                                       "(not committed, hidden or removed)");
                 source = std::make_unique<bake::MeshUvLayout>(manager, placement, std::move(ids), layout.uvSet,

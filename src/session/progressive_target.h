@@ -20,10 +20,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace prism::session {
@@ -41,6 +43,27 @@ inline bool TracedAov(AovKind kind)
 // and camera); opaque to the loop, which compares and forwards it.
 using Frame = std::shared_ptr<const void>;
 
+// The order outputs are published in: the colour first, so a host that shows
+// it does not wait for the other outputs (PRISM_HYDRA_COLOR_FIRST=0: the
+// outputs' own order).
+template <class KindOf>
+std::vector<size_t> PublicationOrder(size_t count, KindOf kindOf)
+{
+    static const bool colorFirst = [] {
+        const char *value = std::getenv("PRISM_HYDRA_COLOR_FIRST");
+        return !(value && std::string_view(value) == "0");
+    }();
+    std::vector<size_t> order;
+    order.reserve(count);
+    for (size_t pass = colorFirst ? 0 : 1; pass < 2; ++pass)
+        for (size_t index = 0; index < count; ++index)
+            if (!colorFirst || (kindOf(index) == AovKind::Color) == (pass == 0)) order.push_back(index);
+    return order;
+}
+
+// How the preview while the camera moves is shaded (ProgressiveSettings).
+enum class PreviewMode { PathTraced, Direct, Approximate };
+
 // The settings of one accumulation (the delegate's render settings).
 struct ProgressiveSettings {
     int samples = 1;
@@ -55,16 +78,44 @@ struct ProgressiveSettings {
     int adaptiveMinSamples = 1;
     double timeLimitSeconds = 0.0;
     device::NeeSettings nee;
-    // Escaped primary rays get zero colour and coverage (no visible dome).
+    // Escaped primary rays get zero coverage and no colour but volume emission (no visible dome).
     bool transparentEscapes = false;
     // Preview: sized to previewTargetMs (adaptivePreview) up to
     // previewMaxDimension (0: 96 on the CPU, 256 for the CPU preview that
     // covers a GPU's preparation; on GPU devices the full resolution with
     // adaptive previews, else 512), never below AdaptivePreviewDimension's
-    // floor.
+    // floor. Without previewEnabled the first pass is the full-resolution
+    // one.
+    bool previewEnabled = true;
     bool adaptivePreview = true;
     int previewTargetMs = 33;
     int previewMaxDimension = 0;
+    // The preview's shading (prism:preview:mode). Direct: one sample per
+    // pixel of direct light only (device::PreviewRequest::directOnly).
+    // Approximate: deterministic and noise-free (PreviewRequest::approximate).
+    // Both are sized to previewTargetMs between previewMinScale of the view's
+    // long edge and the full view (previewMaxDimension, when set, caps them);
+    // the CPU preview that covers a GPU's preparation is approximate in
+    // approximate mode and path traced in direct mode.
+    PreviewMode previewMode = PreviewMode::PathTraced;
+    float previewMinScale = 0.5f;
+    // Direct previews only: denoise with the albedo and normal guides (fast
+    // quality, the device's denoiser).
+    bool previewDenoise = false;
+    // After a direct preview, the accumulation is shown once it has this
+    // many samples (0: from its first pass), and the first pass whole rather
+    // than tile by tile, for at most previewHoldMs of the full render
+    // (negative: 500 ms with previewHoldSamples, else 0).
+    int previewHoldSamples = 0;
+    int previewHoldMs = -1;
+    // CPU device: the hardware threads a pass leaves to the host and the
+    // coordinator, and its workers' priority.
+    int cpuReservedThreads = 2;
+    CpuWorkerPriority cpuWorkerPriority = CpuWorkerPriority::Normal;
+    // The pass, denoise and adaptive scratch stay between runs of the same
+    // size (an interactive host's camera moves), and only what must start at
+    // zero is cleared, in parallel. Images are the same either way.
+    bool keepPassScratch = false;
     bool textureStreamingPrepass = false;
     // Denoising (docs/denoising.md): `denoise` shows the colour denoised (the
     // target's PresentDenoisedColor); a bound Denoised output denoises
@@ -193,6 +244,42 @@ struct PreviewMeasurement {
 // `maxDimension`.
 PRISM_INTERNAL_API int AdaptivePreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
                                                 int maxDimension, int viewDimension, bool gpu);
+// The same for a direct-light or approximate preview: between
+// `floorDimension` (the view's long edge times previewMinScale) and
+// `maxDimension` (the view's), starting on a GPU at the full size up to
+// kFirstGpuDirectPreview (one dispatch of unmeasured cost) and on the CPU at
+// the floor.
+constexpr int kFirstGpuDirectPreview = 1024;
+PRISM_INTERNAL_API int AdaptiveDirectPreviewDimension(PreviewMeasurement const &last, int targetMilliseconds,
+                                                      int maxDimension, int floorDimension, bool gpu);
+// The approximate preview's guides of one pixel: the primary hit's distance
+// along its ray and shading normal (zero: none).
+struct ApproximateGuidePixel {
+    float normal[3] = {0.0f, 0.0f, 0.0f};
+    float distance = 0.0f;
+};
+// A pixel's guide as the filter reads it: a unit normal (zero: none, then
+// `none` is 1), ready for the per-tap weights.
+struct ApproximateFilterGuide {
+    float normal[3] = {0.0f, 0.0f, 0.0f};
+    float distance = 0.0f;
+    uint32_t none = 1;
+};
+struct ApproximateFilterScratch {
+    std::vector<float> value, work;
+    std::vector<ApproximateFilterGuide> guides;
+};
+// A-trous passes of the approximate preview's filter.
+constexpr int kApproximatePasses = 5;
+// The approximate preview's filter: an edge-aware a-trous wavelet filter (5x5
+// B3 kernel at growing steps) over one sample per pixel, in place on `colour`
+// (RGBA, the coverage kept). The weights come from the guides (normal and
+// distance) and from the luminance difference against the local noise, so
+// silhouettes, creases and shadow boundaries stay sharp.
+PRISM_INTERNAL_API void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides,
+                                                 unsigned width, unsigned height,
+                                                 ApproximateFilterScratch &scratch);
+
 
 // Statistics under the engine's mutex (the delegate reports them).
 struct ProgressiveStats {
@@ -210,8 +297,23 @@ struct ProgressiveStats {
     uint64_t previewTracedPixels = 0;
     uint64_t previewBoundAovCount = 0;
     unsigned previewWidth = 0, previewHeight = 0;
+    // The last preview's mode (PreviewMode: 0 path traced, 1 direct, 2
+    // approximate); it was direct light only (PreviewMode::Direct), and
+    // denoised (previewDenoise) taking previewDenoiseMilliseconds.
+    int previewMode = 0;
+    bool previewDirect = false;
+    bool previewDenoised = false;
+    double previewDenoiseMilliseconds = 0.0;
+    // Direct previews whose cost exceeded previewTargetMs.
+    uint64_t previewOverTarget = 0;
+    // Passes after a direct preview that were not shown (previewHoldSamples)
+    // and tile presentations held back while the first pass ran.
+    uint64_t previewHeldPasses = 0;
     uint64_t firstPassPrimaryScratchBytes = 0;
     uint64_t colorPassScratchBytes = 0;
+    // The pass storage held between runs (keepPassScratch): colours, coverage,
+    // light AOVs and RNG states; 0 when none is kept.
+    uint64_t passScratchBytes = 0;
     uint64_t colorRngStorageBytes = 0;
     double lastPassTraceMilliseconds = 0;
     double lastPassCommitMilliseconds = 0;

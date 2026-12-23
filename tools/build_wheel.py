@@ -18,11 +18,13 @@ from them with the standard library only (docs/python_build.md, "Wheel"):
   SDK and its nv_openimageio plugin, OIDN's device modules, DXC), the MSVC
   C++ runtime; system DLLs stay out; no PDBs;
 - ``prismrt/bin/vk_oidn/``: vk_oidn's prefilter weights (the Vulkan denoiser);
+- ``prismrt/bin/prism_shaders.pack``: the compiled Vulkan shaders, when the
+  build has them (PRISM_SHADER_PACK);
 - ``prismrt/usd/``: the USD build prism_usd links (its DLLs, lib/usd plug-in
   resources and plugin/usd, without Storm, GL, usdview and the execution
   system: USD_UNUSED), found only by ``prismrt.usd``; plugin/usd also holds
-  the pbrt-v4 and Mitsuba 3 scene plugins (SCENE_PLUGINS), which USD finds
-  there by itself;
+  the pbrt-v4, Mitsuba 3, glTF and OBJ plugins (SCENE_PLUGINS), which USD
+  finds there by itself;
 - ``prismrt/materialx/libraries``: the MaterialX data libraries;
 - ``prismrt/licenses/``: the licences of everything bundled.
 
@@ -89,16 +91,19 @@ USD_PLUGINS = ("usdShaders", "sdrGlslfx", "hioOpenEXR")
 USD_UNUSED = {
     "usd_boost", "usd_ef", "usd_esf", "usd_esfUsd", "usd_exec", "usd_execGeom", "usd_execIr", "usd_execUsd",
     "usd_garch", "usd_glf", "usd_hdGp", "usd_hdSt", "usd_hdx", "usd_hgi", "usd_hgiGL", "usd_hgiInterop",
-    "usd_pegtl", "usd_usdAppUtils", "usd_usdBakeMtlx", "usd_usdExecImaging", "usd_usdHydra", "usd_usdImagingGL",
+    "usd_pegtl", "usd_usdAppUtils", "usd_usdBakeMtlx", "usd_usdExecImaging", "usd_usdImagingGL",
     "usd_usdIrImaging", "usd_usdProcImaging", "usd_usdSkelImaging", "usd_usdviewq", "usd_usdVolImaging", "usd_vdf",
 }
 USD_UNUSED_RESOURCES = {
-    "esf", "esfUsd", "exec", "execGeom", "execIr", "execUsd", "glf", "hdGp", "hdSt", "hdx", "hgiGL", "usdHydra",
+    "esf", "esfUsd", "exec", "execGeom", "execIr", "execUsd", "glf", "hdGp", "hdSt", "hdx", "hgiGL",
     "usdExecImaging", "usdImagingGL", "usdIrImaging", "usdProcImaging", "usdSkelImaging", "usdVolImaging",
 }
 # vk_oidn's prefilter networks, read at run time from vk_oidn/ beside prism.dll
 # (or PRISM_VK_OIDN_WEIGHTS; src/device/vulkan/vulkan_denoiser.cpp).
 VK_OIDN_WEIGHTS = ("rt_alb", "rt_alb_large", "rt_nrm", "rt_nrm_large")
+# The compiled Vulkan shaders beside the prism library (a build with
+# PRISM_SHADER_PACK), where the renderer finds them.
+SHADER_PACK = "prism_shaders.pack"
 OIDN_LIBRARY = re.compile(r"^OpenImageDenoise.*\.dll$", re.I)
 # The stable ABI (nanobind's STABLE_ABI, Python 3.12 and later): one prismrt
 # wheel for every later CPython. The companion packages hold no extension
@@ -137,12 +142,12 @@ SPLIT_DENOISER = ("prismrt_denoiser", "prismrt-denoiser",
 # core's; the PrismRT licence and the third-party notices go into every one.
 SPLIT_LICENSES = {
     "prismrt": ("vk_oidn", "oidn-weights", "nanobind", "tinygltf", "nlohmann", "tinyobjloader", "OpenSubdiv",
-                 "MaterialX"),
+                 "MaterialX", "OpenVDB"),
     "prismrt_mdl": ("MDL-SDK",),
     "prismrt_denoiser": ("OpenImageDenoise", "vk_oidn", "oidn-weights"),
 }
 SPLIT_LICENSES_NOT_CORE = ("MDL-SDK", "OpenImageDenoise", "vk_oidn", "oidn-weights", "nanobind", "tinygltf",
-                           "nlohmann", "tinyobjloader", "OpenSubdiv")
+                           "nlohmann", "tinyobjloader")
 # Licences of code compiled into the prism library (src/core/rng.h, the OBJ
 # face loop): in whichever wheel holds that library on the platform
 # (add_prism_library_licenses; tools/ci/check_dists.py checks the wheels).
@@ -201,53 +206,69 @@ def pe_dependencies(path: Path) -> list[str] | None:
     return pe_imports(path)
 
 
-# The pbrt-v4 and Mitsuba 3 scene plugins (OpenUSD file format plugins,
-# docs/scene_plugins.md) that ship beside USD: (CMake cache or environment
-# variable naming the prefix, plug-in name). tools/build_scene_plugins.py
-# installs each prefix with plugin/usd/<name>.<ext>, plugin/usd/<name>/resources
-# and share/licenses/<name>.
-SCENE_PLUGINS = (("PRISM_USD_PBRT_ROOT", "usdPbrt"), ("PRISM_USD_MITSUBA_ROOT", "usdMitsuba"))
+# The file format plugins that ship beside USD (docs/scene_plugins.md, docs/gltf.md): (CMake cache or
+# environment variable naming the prefix, plug-in name). tools/build_scene_plugins.py and
+# tools/build_usd_fileformats.py install plugin/usd, share/licenses and what the plug-ins link (bin or lib).
+SCENE_PLUGINS = (("PRISM_USD_PBRT_ROOT", "usdPbrt"), ("PRISM_USD_MITSUBA_ROOT", "usdMitsuba"),
+                 ("PRISM_USD_FILEFORMATS_ROOT", "usdGltf"), ("PRISM_USD_FILEFORMATS_ROOT", "usdObj"))
+FILE_FORMAT_PLUGINS = ("usdGltf", "usdObj")
 
 
 def scene_plugins(cache: dict[str, str], extension: str) -> list[tuple[str, Path]]:
-    """(plug-in name, prefix) of each scene plugin, from the build's CMake
-    cache or the environment. Every one is required: a wheel or package with
-    USD carries them all."""
+    """(plug-in name, its library) of each scene plugin, from the prefixes that
+    the build's CMake cache or the environment names. Every one is required: a
+    wheel or package with USD carries them all."""
     found, problems = [], []
     for variable, name in SCENE_PLUGINS:
         value = cache.get(variable) or os.environ.get(variable, "")
-        prefix = Path(value) if value else None
-        library = prefix / "plugin/usd" / f"{name}{extension}" if prefix else None
-        if not prefix:
-            problems.append(f"{name}: set {variable} (tools/build_scene_plugins.py)")
-        elif not (library.is_file() and (prefix / "plugin/usd" / name / "resources/plugInfo.json").is_file()):
-            problems.append(f"{name}: {prefix} has no plugin/usd/{name}{extension} and {name}/resources")
+        folder = Path(value) / "plugin/usd"
+        library = next((file for file in (folder / f"{name}{extension}", folder / f"lib{name}{extension}")
+                        if file.is_file()), None)
+        if not value:
+            script = "build_usd_fileformats.py" if name in FILE_FORMAT_PLUGINS else "build_scene_plugins.py"
+            problems.append(f"{name}: set {variable} (tools/{script})")
+        elif not (library and (folder / name / "resources/plugInfo.json").is_file()):
+            problems.append(f"{name}: {value} has no plugin/usd/[lib]{name}{extension} and {name}/resources")
         else:
-            found.append((name, prefix.resolve()))
+            found.append((name, library.resolve()))
     if problems:
         raise SystemExit("scene plugins missing:\n  " + "\n  ".join(problems))
     return found
 
 
+def scene_plugin_library_folders(plugins: list[tuple[str, Path]]) -> list[Path]:
+    """The folders of the libraries that the scene plugins link and USD does not have."""
+    prefixes = dict.fromkeys(library.parents[2] for _, library in plugins)
+    return [prefix / name for prefix in prefixes for name in ("bin", "lib") if (prefix / name).is_dir()]
+
+
 def copy_scene_plugin_resources(plugins: list[tuple[str, Path]], destination: Path) -> None:
     """Each scene plugin's plugInfo.json folder into `destination` (USD's
     plugin/usd, whose plugInfo.json includes */resources/)."""
-    for name, prefix in plugins:
-        copy_tree(prefix / "plugin/usd" / name, destination / name)
+    for name, library in plugins:
+        copy_tree(library.parent / name, destination / name)
+
+
+def file_format_components() -> list[str]:
+    """The share/licenses folders of the glTF and OBJ plugins: their own, and one for each library in them."""
+    pin = json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))["usd_fileformats"]
+    return ["usd-fileformats"] + [f"usd-fileformats-{package['name'].lower().replace('_', '-')}"
+                                  for package in pin["cpm"]["packages"]]
 
 
 def scene_plugin_licenses(plugins: list[tuple[str, Path]], out: Path) -> list[str]:
-    """Copies each scene plugin's licence files (share/licenses/<name>) to
-    `out` as <name>-<file>; returns the plugins without a LICENSE."""
+    """Copies the scene plugins' licence files (share/licenses/<component>) to
+    `out` as <component>-<file>; returns the components without a LICENSE."""
+    folders = {library.parents[2] / "share/licenses" / component: component for name, library in plugins
+               for component in (file_format_components() if name in FILE_FORMAT_PLUGINS else [name])}
     absent = []
-    for name, prefix in plugins:
-        folder = prefix / "share/licenses" / name
-        if not (folder / "LICENSE").is_file():
-            absent.append(name)
+    for folder, component in folders.items():
+        files = sorted(file for file in folder.iterdir() if file.is_file()) if folder.is_dir() else []
+        if not any(file.name.startswith("LICENSE") for file in files):
+            absent.append(component)
             continue
-        for found in sorted(folder.iterdir()):
-            if found.is_file():
-                copy(found, out / f"{name}-{found.name}")
+        for file in files:
+            copy(file, out / f"{component}-{file.name}")
     return absent
 
 
@@ -307,6 +328,63 @@ def check_scene_plugins(python: Path, render: Path) -> None:
             if run.returncode != 0 or not image.is_file():
                 raise SystemExit(f"the packaged command line failed on {file} ({run.returncode}):\n"
                                  f"{run.stdout}{run.stderr}")
+
+
+# A small file for each format of the glTF and OBJ plugins (tools/build_usd_fileformats.py), with
+# textures: the .glb holds its own, the .obj names files.
+FILE_FORMAT_FIXTURES = ("tests/gltf/embedded.glb", "tests/obj/textured.obj")
+FILE_FORMAT_CHECK = """
+import sys
+try:
+    from pxr import Ar, Sdf, Usd, UsdGeom, UsdShade
+except ImportError:
+    Usd = None   # the command-line package's OpenUSD has no Python bindings
+import numpy
+import prismrt
+import prismrt.usd
+renderer = prismrt.Renderer(disable_vulkan=True, cache_directory=sys.argv[1])
+for path in sys.argv[2:]:
+    meshes = textures = ()
+    if Usd:
+        stage = Usd.Stage.Open(path)
+        assert stage, path
+        meshes = [UsdGeom.Mesh(p) for p in stage.Traverse() if p.IsA(UsdGeom.Mesh)]
+        assert meshes and all(mesh.GetPointsAttr().Get() for mesh in meshes), (path, len(meshes))
+        textures = {value.resolvedPath for p in stage.Traverse() if p.IsA(UsdShade.Shader)
+                    for value in (i.Get() for i in UsdShade.Shader(p).GetInputs())
+                    if isinstance(value, Sdf.AssetPath)}
+        unread = [t for t in textures if not (t and Ar.GetResolver().OpenAsset(Ar.ResolvedPath(t)))]
+        assert textures and not unread, (path, textures)
+    scene = renderer.create_scene()
+    loaded = prismrt.usd.load(scene, path)
+    assert loaded.renderable_placements >= max(len(meshes), 1), (path, loaded.renderable_placements)
+    scene.add_environment(color=(1, 1, 1), name="check_sky")
+    scene.add_camera(camera_to_world=prismrt.translate(0, 0, 6), focal_length=20, near_clip=0.1, far_clip=100,
+                     name="check_camera")
+    scene.commit()
+    problems = [str(d.message) for d in scene.diagnostics() if not str(d.level).endswith("Info")]
+    assert not problems, (path, problems)
+    session = renderer.create_session(scene, device="cpu", allow_fallback=False, width=16, height=16,
+                                      camera="check_camera", samples=4, adaptive_threshold=0.0, seed=1)
+    pixels = numpy.asarray(session.render().aovs["color"])
+    assert numpy.isfinite(pixels).all() and pixels.max() > 0, path
+    print(path, loaded.renderable_placements, "placements", len(meshes), "meshes", len(textures), "textures")
+"""
+
+
+def check_file_formats(python: Path) -> None:
+    """Opens a .glb and an .obj file with a release package alone, as check_scene_plugins does:
+    through pxr's Usd.Stage.Open (meshes, readable textures), where the package has it, and
+    prismrt.usd (a CPU render that is not black)."""
+    with tempfile.TemporaryDirectory() as directory:
+        script = Path(directory) / "file_format_check.py"
+        script.write_text(FILE_FORMAT_CHECK, encoding="utf-8")
+        result = subprocess.run([str(python), str(script), str(Path(directory) / "cache"),
+                                 *(str(ROOT / file) for file in FILE_FORMAT_FIXTURES)],
+                                capture_output=True, text=True, errors="replace", timeout=600)
+    if result.returncode != 0:
+        raise SystemExit(f"the package does not open the glTF and OBJ fixtures:\n{result.stdout}{result.stderr}")
+    print(result.stdout.strip())
 
 
 # --- PE import tables -------------------------------------------------------
@@ -461,13 +539,14 @@ def copy(source: Path, destination: Path) -> None:
 
 
 def copy_tree(source: Path, destination: Path, skip=(".pdb", ".lib", ".exp", ".ilk"), skip_dirs=()) -> None:
-    """Copies the files of a tree, except those with a `skip` suffix and
-    those under a top-level directory named in `skip_dirs`."""
+    """Copies the files of a tree, except those whose name ends with an entry
+    of `skip` (a suffix or a whole name, such as .gitattributes) and those
+    under a top-level directory named in `skip_dirs`."""
     for path in sorted(source.rglob("*")):
         relative = path.relative_to(source)
         if relative.parts[0] in skip_dirs:
             continue
-        if path.is_file() and path.suffix.lower() not in skip and "__pycache__" not in path.parts:
+        if path.is_file() and not path.name.lower().endswith(tuple(skip)) and "__pycache__" not in path.parts:
             copy(path, destination / relative)
 
 
@@ -548,72 +627,231 @@ def usdview_licenses(out: Path, pyside_version: str, site_packages: str, qt_file
     (out / "PySide6-Qt-NOTICE.txt").write_text(notice, encoding="utf-8")
 
 
-def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd: bool) -> list[str]:
-    """Copies the licence files of what the wheel bundles; returns the
-    components without one."""
-    out = stage / "prismrt/licenses"
-    absent = []
+# The description of a prism-rt-deps prefix, the dependency bundle.
+BUNDLE_MANIFEST = "share/prism-rt-deps/manifest.json"
 
-    def take(component: str, *candidates) -> None:
+
+def dependency_bundle(cache: dict) -> Path | None:
+    """The dependency bundle of the build (PRISM_DEPS_PREFIX): one prefix that
+    holds every component. None for a build on prefixes of their own."""
+    prefix = cache.get("PRISM_DEPS_PREFIX", "")
+    if not prefix:
+        return None
+    if not (Path(prefix) / BUNDLE_MANIFEST).is_file():
+        raise SystemExit(f"PRISM_DEPS_PREFIX {prefix} has no {BUNDLE_MANIFEST}")
+    return Path(prefix)
+
+
+def library_folder(real: Path, mdl_lib: Path, usd_lib: Path, mdl_names: tuple[str, ...]) -> str:
+    """The folder in prismrt/ of a macOS or Linux wheel's library other than
+    USD's plug-ins: by prefix, or by name in a dependency bundle, whose one lib
+    holds them all. `mdl_names`: the MDL SDK's libraries."""
+    bundled = mdl_lib == usd_lib
+    if real.parent == mdl_lib and (not bundled or real.name in mdl_names):
+        return "mdl/lib"
+    if real.parent == usd_lib and (not bundled or real.name.startswith("libusd_")):
+        return "usd/lib"
+    return "bin"
+
+
+def installed_license(root: Path | None, name: str, file: str, *folders: str) -> tuple[Path, ...]:
+    """Where a prefix may hold a component's licence file: in
+    share/licenses/<name>/, then where the component's own install puts it
+    (`folders`, by default the top level). A bundle has only the first: its
+    other folders hold files of several components."""
+    if root is None:
+        return ()
+    own = root / "share/licenses" / name / file
+    if (root / BUNDLE_MANIFEST).is_file():
+        return (own,)
+    return (own, *(root / folder / file for folder in folders or ("",)))
+
+
+def cmake_package_root(directory: str | None) -> Path | None:
+    """The prefix of a CMake package folder (<prefix>/lib/cmake/<name>)."""
+    if not directory or directory.endswith("-NOTFOUND"):
+        return None
+    root = Path(directory)
+    while root != root.parent and not (root / "lib").is_dir():
+        root = root.parent
+    return root
+
+
+def onetbb_root(runtime: dict, cache: dict) -> Path | None:
+    """oneTBB's prefix: the bundle, that of its CMake package, or that of the
+    runtime folder (<root>/redist/intel64/vc14)."""
+    folder = runtime.get("tbbRuntime")
+    return dependency_bundle(cache) or cmake_package_root(cache.get("TBB_DIR")) or \
+        (Path(folder).parents[2] if folder else None)
+
+
+def embree_root(runtime: dict, cache: dict) -> Path | None:
+    """Embree's prefix, found as oneTBB's (runtime folder: <root>/bin)."""
+    folder = runtime.get("embreeRuntime") or runtime.get("embreeBuildRuntime")
+    return dependency_bundle(cache) or cmake_package_root(cache.get("embree_DIR")) or \
+        (Path(folder).parent if folder else None)
+
+
+def prefix_entries(root: Path, folder: str, other_roots: list[Path], own: str) -> list[Path]:
+    """The entries of a component's folder a package copies: all of them in a
+    prefix of its own; in one merged prefix (its root is another component's
+    too), those whose name matches `own`."""
+    entries = sorted((root / folder).iterdir())
+    if root.resolve() not in {other.resolve() for other in other_roots}:
+        return entries
+    return [entry for entry in entries if re.fullmatch(own, entry.name)]
+
+
+def usd_library_entries(usd_root: Path, other_roots: list[Path]) -> list[Path]:
+    """What a package copies of USD's lib folder to usd/lib. The libraries of
+    other components in it are placed in lib like any other dependency."""
+    return prefix_entries(usd_root, "lib", other_roots, r"libusd_.*|usd|python")
+
+
+def python_entries(python_root: Path, other_roots: list[Path]) -> list[Path]:
+    """What a package copies of the bin and lib folders of its private Python."""
+    return (prefix_entries(python_root, "bin", other_roots, r"python3?(\.\d+)?")
+            + prefix_entries(python_root, "lib", other_roots, r"python3\.\d+|libpython3.*"))
+
+
+def python_license(python_root: Path, version_folder: str) -> tuple[Path, ...]:
+    """Where the private Python holds its licence."""
+    return tuple(path for name in ("LICENSE.txt", "LICENSE")
+                 for path in installed_license(python_root, "cpython", name, "", f"lib/{version_folder}"))
+
+
+def python_library_licenses(prefix: Path) -> list[Path]:
+    """The licences of what the private Python of macOS and Windows holds (OpenSSL, libffi, SQLite and others): the
+    texts the stack's pins list, all required, in a bundle or as the stack's fetch_python_licences scripts install them."""
+    pins = json.loads((ROOT / "external/prism-rt-deps/pins.json").read_text(encoding="utf-8"))
+    return [prefix / "share/licenses/cpython" / text["file"] for text in pins["python_licences"]["files"]]
+
+
+ONETBB_LICENSE_FOLDERS = ("", "licensing", "share/doc/TBB", "share/doc/tbb")
+EMBREE_LICENSE_FOLDERS = ("doc", "", "share/doc/embree4")
+
+
+class LicenseFolder:
+    """The licence files of a wheel or a package. A source file is the licence
+    of one component: taking it for a second one is an error, since that
+    component would ship another one's text. `absent` names the components
+    without a licence."""
+
+    def __init__(self, out: Path):
+        self.out = out
+        self.absent: list[str] = []
+        self.owners: dict[Path, str] = {}
+
+    def add(self, component: str, source: Path, name: str | None = None) -> None:
+        owner = self.owners.setdefault(source.resolve(), component)
+        if owner != component:
+            raise SystemExit(f"{source}, taken as the licence of {component}, is that of {owner}")
+        copy(source, self.out / (name or license_name(component, source)))
+
+    def take(self, component: str, *candidates, name: str | None = None, required: bool = True) -> None:
+        """Copies the first candidate that exists."""
         for candidate in candidates:
             if candidate and Path(candidate).is_file():
-                copy(Path(candidate), out / license_name(component, Path(candidate)))
+                self.add(component, Path(candidate), name)
                 return
-        absent.append(component)
+        if required:
+            self.absent.append(f"{component} ({name})" if name else component)
 
+    def image_libraries(self, prefix: Path) -> None:
+        """The licences of the image libraries tools/deps.json names, which
+        their build installs in share/licenses/<name>/; a prefix can hold
+        those of other components beside them."""
+        deps = json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))
+        for package in deps["image_deps"]["packages"]:
+            folder = prefix / "share/licenses" / package["name"]
+            found = sorted(path for path in folder.rglob("*") if path.is_file())
+            for path in found:
+                self.add(f"image library {package['name']}", path,
+                         f"image-libraries/{package['name']}/{path.relative_to(folder).as_posix()}")
+            if not found:
+                self.absent.append(f"image library {package['name']}")
+
+    def check(self) -> None:
+        """Stops before a wheel or an archive that lacks a licence is written."""
+        if self.absent:
+            raise SystemExit("licences not found: " + ", ".join(self.absent))
+
+
+def openvdb_licenses(runtime: dict) -> list[tuple[Path, ...]]:
+    """Where the build's OpenVDB holds its licence and those of the code it
+    carries (Blosc, FastLZ, LZ4, Imath's half). Empty for a build without
+    OpenVDB."""
+    if not runtime.get("openvdbRuntime"):
+        return []
+    root = Path(runtime["openvdbRuntime"]).parent
+    return [installed_license(root, "openvdb", name, "share/doc/OpenVDB") for name in ("LICENSE", "THIRD-PARTY.md")]
+
+
+def nanobind_licenses(cache: dict) -> list[Path]:
+    """Where the build's nanobind (<prefix>/nanobind/cmake) holds its licence."""
+    if not cache.get("nanobind_DIR"):
+        return []
+    prefix = Path(cache["nanobind_DIR"]).parent.parent
+    return [*sorted(prefix.glob("nanobind-*.dist-info/licenses/LICENSE")), prefix / "LICENSE"]
+
+
+def oidn_licenses(folder: LicenseFolder, root: Path) -> None:
+    """Takes the licences of Open Image Denoise, installed in `root`."""
+    doc = "share/doc/OpenImageDenoise"
+    folder.take("OpenImageDenoise", *installed_license(root, "oidn", "LICENSE.txt", doc))
+    for name in ("third-party-programs.txt", "third-party-programs-oneTBB.txt"):
+        folder.take("OpenImageDenoise", *installed_license(root, "oidn", name, doc), required=False)
+
+
+def licenses(stage: Path, runtime: dict, cache: dict, image_prefix: Path, with_usd: bool) -> LicenseFolder:
+    """Copies the licence files of what the wheel bundles."""
+    folder = LicenseFolder(stage / "prismrt/licenses")
+    take = folder.take
     take("PrismRT", ROOT / "LICENSE")
     if (ROOT / "NOTICE").is_file():
         take("PrismRT-NOTICE", ROOT / "NOTICE")
     take("THIRD_PARTY_NOTICES", ROOT / "THIRD_PARTY_NOTICES.md")
-    tbb_root = Path(runtime["tbbRuntime"]).parents[2] if runtime.get("tbbRuntime") else None
-    take("oneTBB", tbb_root and tbb_root / "LICENSE.txt")
-    if tbb_root and (tbb_root / "third-party-programs.txt").is_file():
-        copy(tbb_root / "third-party-programs.txt", out / "oneTBB-third-party-programs.txt")
-    embree_root = Path(runtime.get("embreeRuntime") or runtime.get("embreeBuildRuntime")).parent
-    take("Embree", embree_root / "doc/LICENSE.txt", embree_root / "LICENSE.txt")
-    if (embree_root / "doc/third-party-programs.txt").is_file():
-        copy(embree_root / "doc/third-party-programs.txt", out / "Embree-third-party-programs.txt")
+    tbb_root = onetbb_root(runtime, cache)
+    take("oneTBB", *installed_license(tbb_root, "onetbb", "LICENSE.txt", *ONETBB_LICENSE_FOLDERS))
+    take("oneTBB", *installed_license(tbb_root, "onetbb", "third-party-programs.txt"), required=False)
+    embree = embree_root(runtime, cache)
+    take("Embree", *installed_license(embree, "embree", "LICENSE.txt", *EMBREE_LICENSE_FOLDERS))
+    take("Embree", *installed_license(embree, "embree", "third-party-programs.txt", "doc"), required=False)
     if runtime.get("oidnRuntime"):
-        doc = Path(runtime["oidnRuntime"]).parent / "share/doc/OpenImageDenoise"
-        take("OpenImageDenoise", doc / "LICENSE.txt")
-        for name in ("third-party-programs.txt", "third-party-programs-oneTBB.txt"):
-            if (doc / name).is_file():
-                copy(doc / name, out / f"OpenImageDenoise-{name}")
+        oidn_licenses(folder, Path(runtime["oidnRuntime"]).parent)
     if runtime.get("vkOidnRoot"):
         vk = Path(runtime["vkOidnRoot"])
         take("vk_oidn", vk / "LICENSE")
         take("vk_oidn-NOTICE", vk / "NOTICE")
         take("oidn-weights", vk / "prefilter/LICENSE-oidn-weights.txt")
+    for candidates in openvdb_licenses(runtime):
+        take("OpenVDB", *candidates)
     mdl = Path(runtime["mdlSdkRoot"])
     for name in ("LICENSE.md", "LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md"):
-        take(f"MDL-SDK-{Path(name).stem}", mdl / name)
+        take(f"MDL-SDK-{Path(name).stem}", *installed_license(mdl, "mdl-sdk", name))
     materialx = Path(runtime["materialXRoot"])
-    take("MaterialX", materialx / "LICENSE")
-    if (materialx / "THIRD-PARTY.md").is_file():
-        copy(materialx / "THIRD-PARTY.md", out / "MaterialX-THIRD-PARTY.md")
-    subdiv = Path(runtime.get("openSubdivRoot") or "")
-    take("OpenSubdiv", subdiv / "LICENSE.txt", ROOT / "tools/licenses/OpenSubdiv-LICENSE.txt")
+    take("MaterialX", *installed_license(materialx, "materialx", "LICENSE"))
+    take("MaterialX", *installed_license(materialx, "materialx", "THIRD-PARTY.md"), required=False)
+    subdiv = Path(runtime["openSubdivRoot"]) if runtime.get("openSubdivRoot") else None
+    take("OpenSubdiv", *installed_license(subdiv, "opensubdiv", "LICENSE.txt"),
+         ROOT / "tools/licenses/OpenSubdiv-LICENSE.txt")
     if with_usd:
         usd = Path(runtime["usdRoot"])
-        take("OpenUSD", usd / "LICENSE.txt")
-        take("OpenUSD-NOTICE", usd / "NOTICE.txt")
+        take("OpenUSD", *installed_license(usd, "openusd", "LICENSE.txt"))
+        take("OpenUSD-NOTICE", *installed_license(usd, "openusd", "NOTICE.txt"))
         extension = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
-        absent += scene_plugin_licenses(scene_plugins(cache, extension), out)
+        folder.absent += scene_plugin_licenses(scene_plugins(cache, extension), folder.out)
     # DXC (NCSA) from the Vulkan SDK, whose licence file covers its components.
     dxc = Path(cache.get("PRISM_DXC_EXECUTABLE", ""))
     if dxc.is_file():
         take("DXC", ROOT / "tools/licenses/DXC-LICENSE.txt")
-        sdk_license = dxc.parent.parent / "Licenses/LICENSE.txt"
-        if sdk_license.is_file():
-            copy(sdk_license, out / "VulkanSDK-LICENSE.txt")
+        take("VulkanSDK", dxc.parent.parent / "Licenses/LICENSE.txt", required=False)
     if (stage / "prismrt/bin" / VULKAN_LOADER).is_file():
         take("Vulkan-Loader", ROOT / "tools/licenses/Vulkan-Loader-LICENSE.txt")
     # SPIRV-Cross (Apache-2.0), linked into libprism with the Metal device's SPIRV-Cross path.
     if cache.get("PRISM_METAL_SPIRV_CROSS", "OFF").upper() in ("ON", "1", "TRUE", "YES"):
         take("SPIRV-Cross", ROOT / "tools/licenses/SPIRV-Cross-LICENSE.txt")
-    nanobind = Path(cache.get("nanobind_DIR", "")).parent.parent
-    take("nanobind", *sorted(nanobind.glob("nanobind-*.dist-info/licenses/LICENSE")),
-         nanobind / "LICENSE")
+    take("nanobind", *nanobind_licenses(cache))
     take("tinygltf", ROOT / "external/tinygltf/LICENSE")
     # nlohmann/json, bundled by tinygltf and compiled into prism: its MIT notice is
     # the comment at the top of the single header.
@@ -621,22 +859,14 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd:
     notice = re.search(r"Licensed under the MIT License.*?SOFTWARE\.\n",
                        header.read_text(encoding="utf-8", errors="replace") if header.is_file() else "", re.S)
     if notice:
-        (out / "nlohmann-json-LICENSE.txt").write_text(notice.group(0), encoding="utf-8", newline="\n")
+        (folder.out / "nlohmann-json-LICENSE.txt").write_text(notice.group(0), encoding="utf-8", newline="\n")
     else:
-        absent.append("nlohmann/json")
+        folder.absent.append("nlohmann/json")
     take("tinyobjloader", ROOT / "external/tinyobj/LICENSE")
     take("NVIDIA-OptiX-samples", ROOT / "tools/licenses/NVIDIA-OptiX-samples-LICENSE.txt")
     take("embree-tinyobj-example", ROOT / "tools/licenses/embree-tinyobj-example-LICENSE.txt")
-    # OpenImageIO, OpenColorIO and their dependencies (the image libraries' build
-    # script installs each package's licences to share/licenses/<name>).
-    image_licenses = image_bin.parent / "share/licenses"
-    for found in sorted(image_licenses.rglob("*")) if image_licenses.is_dir() else []:
-        if found.is_file():
-            copy(found, out / "image-libraries" / found.relative_to(image_licenses))
-    for package in ("openimageio", "opencolorio", "openexr", "imath"):
-        if not (image_licenses / package).is_dir():
-            absent.append(f"image library {package}")
-    return absent
+    folder.image_libraries(image_prefix)
+    return folder
 
 
 def packaged_config(usd: bool, msvc_minimum, usd_version, split: bool = False, version: str = "") -> str:
@@ -650,7 +880,7 @@ def packaged_config(usd: bool, msvc_minimum, usd_version, split: bool = False, v
         # OpenUSD's MaterialX plugin (usdMtlx) otherwise looks in the build machine's MaterialX.
         "PXR_MTLX_STDLIB_SEARCH_PATHS": core + "materialx/libraries",
         "PRISM_MATERIALX_MDL": core + "materialx/libraries/mdl",
-        "PRISM_DXC": core + "bin/dxc.exe",
+        "PRISM_DXC_DEFAULT": core + "bin/dxc.exe",
     }
     if split:
         # Beside prism.dll in the single wheel; elsewhere it needs the variable.
@@ -794,6 +1024,9 @@ def write_wheel(stage: Path, out: Path, version: str, tag: str, epoch: int, name
         "Wheel-Version: 1.0\nGenerator: prismrt tools/build_wheel.py\nRoot-Is-Purelib: false\n"
         f"Tag: {tag}\n").encode()))
     files.append((f"{dist_info}/top_level.txt", f"{name}\n".encode()))
+    # The `prismrt` command (prismrt/_cli.py, packaged with the USD module).
+    if name == "prismrt" and (stage / "prismrt/_cli.py").is_file():
+        files.append((f"{dist_info}/entry_points.txt", b"[console_scripts]\nprismrt = prismrt._cli:main\n"))
     timestamp = time.gmtime(max(epoch, 315532800))[:6]
     out.mkdir(parents=True, exist_ok=True)
     target = out / wheel_name
@@ -825,7 +1058,7 @@ def split_destination(relative: Path) -> list[str]:
     parts = relative.parts
     if parts[0] == "bin":
         name = parts[1]
-        if name.lower() in ("prism.dll", "prism_usd.dll", "prism_paths.txt"):
+        if name.lower() in ("prism.dll", "prism_usd.dll", "prism_paths.txt", SHADER_PACK):
             return ["prismrt"]
         if name.lower() in (n.lower() for n in MDL_LIBRARIES):
             return [SPLIT_MDL[0]]
@@ -1011,7 +1244,7 @@ def main() -> int:
         if path.name in ("_build_config.py", "__pycache__") or \
                 path.suffix.lower() in (".pdb", ".lib", ".exp", ".dll"):
             continue
-        if not with_usd and path.name.startswith(("_prism_usd", "usd.py")):
+        if not with_usd and path.name.startswith(("_prism_usd", "usd.py", "_cli.py")):
             continue
         if path.is_file():
             copy(path, package / path.name)
@@ -1027,12 +1260,15 @@ def main() -> int:
     oidn = Path(runtime["oidnRuntime"]) if runtime.get("oidnRuntime") else None
     dxc = Path(cache.get("PRISM_DXC_EXECUTABLE", ""))
     directories += [mdl_bin] + ([oidn] if oidn else []) + ([dxc.parent] if dxc.is_file() else [])
+    scene = scene_plugins(cache, ".dll") if with_usd else []
+    directories += scene_plugin_library_folders(scene)
     resolver = Resolver(directories, msvc_redist_directory())
     # The core first: everything it reaches goes to bin, and none of it may
     # come from the USD build (bin is all `import prismrt` adds).
     roots = [e for e in extensions if not e.name.startswith("_prism_usd")] + [mdl_bin / n for n in MDL_LIBRARIES]
     if oidn:
-        if list(oidn.glob("tbb*.dll")):
+        # In the bundle, the one oneTBB is beside every other library.
+        if not dependency_bundle(cache) and list(oidn.glob("tbb*.dll")):
             raise SystemExit(f"{oidn} holds a tbb DLL: use OIDN built against PrismRT's oneTBB (tools/ci/build_oidn.ps1)")
         roots += sorted(oidn.glob("OpenImageDenoise*.dll"))
     if dxc.is_file():
@@ -1048,10 +1284,9 @@ def main() -> int:
         # not ours).
         usd_roots += sorted(p for p in usd_lib.glob("*.dll") if p.stem.lower() not in unused_usd)
         usd_roots += [plugins / f"{name}.dll" for name in USD_PLUGINS if (plugins / f"{name}.dll").is_file()]
-        # The pbrt-v4 and Mitsuba 3 scene plugins, placed beside USD's own (3.).
-        scene = scene_plugins(cache, ".dll")
-        usd_roots += [prefix / "plugin/usd" / f"{name}.dll" for name, prefix in scene]
-    scene_dirs = {(prefix / "plugin/usd").resolve() for name, prefix in (scene if with_usd else [])}
+        # The scene plugins, placed beside USD's own (3.).
+        usd_roots += [library for _, library in scene]
+    scene_dirs = {library.parent for _, library in scene}
 
     placed: dict[str, Path] = {}
 
@@ -1097,7 +1332,9 @@ def main() -> int:
             copy(weights / f"{model}.vkoidnw", package / "bin/vk_oidn" / f"{model}.vkoidnw")
     elif runtime.get("vkOidnRoot"):
         raise SystemExit(f"no vk_oidn weights beside {prism_dll}: rebuild the prism target")
-
+    shader_pack = prism_dll.parent / SHADER_PACK if prism_dll else None
+    if shader_pack and shader_pack.is_file():
+        copy(shader_pack, package / "bin" / SHADER_PACK)
 
     # 3. USD's plug-in resources and plug-ins, beside its DLLs (USD finds
     #    lib/usd and plugin/usd relative to usd_plug.dll).
@@ -1111,8 +1348,8 @@ def main() -> int:
                     copy_tree(plugins / name, package / "usd/plugin/usd" / name)
                 if (plugins / f"{name}.dll").is_file():
                     copy(plugins / f"{name}.dll", package / "usd/plugin/usd" / f"{name}.dll")
-        for name, prefix in scene:
-            copy(prefix / "plugin/usd" / f"{name}.dll", package / "usd/plugin/usd" / f"{name}.dll")
+        for _, library in scene:
+            copy(library, package / "usd/plugin/usd" / library.name)
         copy_scene_plugin_resources(scene, package / "usd/plugin/usd")
 
     # 4. Data.
@@ -1121,11 +1358,12 @@ def main() -> int:
 
     # 5. The packaged configuration.
     (package / "_build_config.py").write_text(
-        packaged_config(with_usd, config.get("MSVC_RUNTIME_MINIMUM"), usd_version, args.split, version), encoding="utf-8")
+        packaged_config(with_usd, config.get("MSVC_RUNTIME_MINIMUM"), usd_version, args.split, version),
+        encoding="utf-8")
 
     # 6. Licences.
     image_bin = Path(cache.get("PRISM_IMAGE_DEPS_BIN") or runtime["imageDepsRuntime"])
-    absent = licenses(stage, runtime, cache, image_bin, with_usd)
+    licenses(stage, runtime, cache, image_bin.parent, with_usd).check()
     check_no_versioned_python(package, pe_dependencies)
 
     tag = wheel_tag("prismrt", TAG_PLATFORM)
@@ -1143,9 +1381,6 @@ def main() -> int:
         print(f"wheel: {wheel}")
         print(f"size: {size / 2**20:.1f} MiB (unpacked {unpacked / 2**20:.1f} MiB)")
     print("DLLs: " + ", ".join(sorted(p.relative_to(package).as_posix() for p in placed.values())))
-    if absent:
-        print("licences not found: " + ", ".join(absent), file=sys.stderr)
-        return 1
     return 0
 
 

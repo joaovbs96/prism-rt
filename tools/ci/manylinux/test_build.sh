@@ -12,8 +12,9 @@
 # leaves out, is installed into that CPython at the version tools/deps.json
 # pins: downloaded from PyPI by the image's CPython 3.12 (the private one has
 # no ssl module), then installed from those files. No Vulkan driver is reachable, so the tests run as on a
-# machine without a GPU; the GPU tests are left out. ctest.log, pip's log and
-# CTest's LastTest logs go to <log dir>.
+# machine without a GPU; the GPU tests are left out (tools/run_ci_tests.py).
+# The logs go to <log dir>, with the tests that passed only when repeated in
+# flaky.txt.
 set -u
 logs=$1 jobs=${2:-1}
 build=/build source=/src/prismrt
@@ -24,7 +25,8 @@ python=$(echo /deps/usdview/python-*/bin/python3)
 pytest=$("$python" -I -c "import json, sys; print(json.load(open(sys.argv[1]))['python']['packages']['pytest'])" \
     "$source/tools/deps.json") || exit 1
 wheels=$(mktemp -d)
-{ /opt/python/cp312-cp312/bin/python3 -m pip download --no-cache-dir --disable-pip-version-check --only-binary :all: \
+{ /opt/python/cp312-cp312/bin/python3 -I "$source/tools/ci/retry.py" -- \
+      /opt/python/cp312-cp312/bin/python3 -m pip download --no-cache-dir --disable-pip-version-check --only-binary :all: \
       --dest "$wheels" "pytest==$pytest" &&
   "$python" -m pip install --no-cache-dir --disable-pip-version-check --root-user-action=ignore --no-index \
       --find-links "$wheels" "pytest==$pytest"; } > "$logs/pytest_install.log" 2>&1 ||
@@ -35,10 +37,11 @@ useradd --create-home --home-dir "$home" "$user" || exit 1
 find "$build" -type d -exec chown "$user:" {} + || exit 1
 runuser -u "$user" -- env HOME="$home" PATH="$(dirname "$python"):$PATH" \
     VK_DRIVER_FILES=/nonexistent.json VK_ICD_FILENAMES=/nonexistent.json \
-    ctest --test-dir "$build" --output-on-failure --timeout 1800 -j "$jobs" -LE "gpu|ci_duplicate" -E "_vulkan|_metal" \
-    > "$build/ctest.log" 2>&1
+    "$python" -I "$source/tools/run_ci_tests.py" --build-dir "$build" --tier full --jobs "$jobs" --retry-failed \
+    --durations "$build/ci-test-durations.json" --flaky "$build/flaky.txt" > "$build/ctest.log" 2>&1
 status=$?
 cp "$build/ctest.log" "$logs/"
+cp "$build/ci-test-durations.json" "$build/flaky.txt" "$logs/" 2>/dev/null
 cp "$build"/Testing/Temporary/LastTest*.log "$logs/" 2>/dev/null
 tail -n 40 "$logs/ctest.log"
 exit $status

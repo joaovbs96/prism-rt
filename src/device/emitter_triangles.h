@@ -15,9 +15,9 @@ namespace prism::device::light_table_detail {
 template <class F>
 void ForEachPlacementMaterial(SceneManager& scene, int id, Geometry* geometry, F const& visit)
 {
-    if (auto binding = scene.placement_materials.find(id); binding != scene.placement_materials.end()) {
-        if (binding->second.fallback) visit(binding->second.fallback);
-        binding->second.triangles.forEach(visit);
+    if (auto const* binding = scene.binding(id)) {
+        if (binding->fallback) visit(binding->fallback);
+        binding->triangles.forEach(visit);
     }
     if (auto* mesh = dynamic_cast<Mesh*>(geometry)) {
         if (mesh->material_override) visit(mesh->material_override);
@@ -28,9 +28,9 @@ void ForEachPlacementMaterial(SceneManager& scene, int id, Geometry* geometry, F
 inline Material* PrimitiveMaterial(SceneManager& scene, int id, Geometry* geometry, unsigned primitive,
                                    bool instanced)
 {
-    if (auto binding = scene.placement_materials.find(id); binding != scene.placement_materials.end()) {
-        if (Material* triangle = binding->second.triangles.at(size_t(primitive))) return triangle;
-        if (binding->second.fallback) return binding->second.fallback;
+    if (auto const* binding = scene.binding(id)) {
+        if (Material* triangle = binding->triangles.at(size_t(primitive))) return triangle;
+        if (binding->fallback) return binding->fallback;
     }
     try {
         return geometry->getMaterial(int(primitive), instanced ? unsigned(id) : RTC_INVALID_GEOMETRY_ID);
@@ -56,8 +56,8 @@ struct EmitterTriangle {
 
 // The hit of a ray from `origin` along `direction` (with `footprint`) that
 // reaches the point of `triangle` with Embree barycentrics (u, v) at
-// distance t: the hit SceneManager::prepareHit makes of that intersection,
-// after Material::perturbNormal. An empty footprint looks textures up at
+// distance t: the hit SceneManager::prepareHit makes of that intersection.
+// An empty footprint looks textures up at
 // their finest level. `layer` and `time`: a blurring render's (its moving
 // placements at that time).
 inline RayHit EmitterHit(SceneManager& scene, EmitterTriangle const& triangle, float u, float v,
@@ -100,9 +100,7 @@ inline RayHit EmitterHit(SceneManager& scene, EmitterTriangle const& triangle, f
             query.hit.instID[0] = unsigned(triangle.placement);
         }
     }
-    RayHit hit = scene.prepareHit(query, ray);
-    triangle.material->perturbNormal(hit);
-    return hit;
+    return scene.prepareHit(query, ray);
 }
 
 inline Color3 NonNegative(Color3 const& c)

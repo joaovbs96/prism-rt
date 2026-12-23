@@ -1,8 +1,10 @@
 // Vulkan device textures: texel storage, the early uploads of prepared GPU
 // copies, and the scene's images (uploadImages).
 #include "vulkan_device_impl.h"
+#include "vulkan_memory_heaps.h"
 
 #include "core/load_profile.h"
+#include "core/utf8_path.h"
 
 #include <OpenImageIO/imageio.h>
 #include <tbb/parallel_for.h>
@@ -102,7 +104,7 @@ bool ReadPreparedImage(prism::TextureResource const& resource, int channels, flo
 {
     auto const& path = resource.preparedPath();
     if (path.empty()) return false;
-    auto input = OIIO::ImageInput::open(path.string());
+    auto input = OIIO::ImageInput::open(Utf8(path));
     if (!input) {
         OIIO::geterror(); // clear it
         return false;
@@ -165,6 +167,9 @@ void ConvertLevels(gpu_texture::Header const& h, Storage storage, uint32_t first
         uint8_t const* in = raw + (h.levels[l].offset - h.levels[first].offset);
         uint8_t* dst = out + at;
         offsets->push_back(VkDeviceSize(at));
+        const size_t width = h.levels[l].width;
+        const bool dither = !same && l > 0 && (storage == Storage::Unorm8 || storage == Storage::Unorm16);
+        const float top = storage == Storage::Unorm8 ? 255.0f : 65535.0f;
         tbb::parallel_for(tbb::blocked_range<size_t>(0, texels, size_t(1) << 14),
             [&](tbb::blocked_range<size_t> const& range) {
                 float values[4];
@@ -177,6 +182,21 @@ void ConvertLevels(gpu_texture::Header const& h, Storage storage, uint32_t first
                     }
                     OIIO::convert_pixel_values(type, in + p * channels * inBytes, OIIO::TypeDesc::FLOAT, values,
                                                channels);
+                    if (dither) {
+                        // The filtered levels of k/255 float copies, rounded as BuildMipChain rounds.
+                        const float threshold = gpu_texture::DitherThreshold(uint32_t(p % width), uint32_t(p / width));
+                        for (int c = 0; c < stored; ++c) {
+                            const float v = c < channels ? std::clamp(values[c], 0.0f, 1.0f) * top : 0.0f;
+                            const float k = gpu_texture::RoundDithered(v, threshold);
+                            if (outBytes == 1) {
+                                texel[c] = uint8_t(k);
+                            } else {
+                                const uint16_t u = uint16_t(k);
+                                std::memcpy(texel + c * 2, &u, 2);
+                            }
+                        }
+                        continue;
+                    }
                     for (int c = 0; c < stored; ++c)
                         EncodeTexel(storage, c < channels ? values[c] : 0.0f, texel + c * outBytes);
                 }
@@ -187,7 +207,7 @@ void ConvertLevels(gpu_texture::Header const& h, Storage storage, uint32_t first
 
 void VulkanDevice::Impl::earlyPrepared(std::shared_ptr<const prism::TextureResource> const& resource)
 {
-    std::string path = resource->gpuCopyPath().string();
+    std::string path = Utf8(resource->gpuCopyPath());
     {
         std::lock_guard lock(earlyMutex);
         if (earlyStop || earlyPaused || residentPaths.contains(path) || !earlySeen.insert(path).second) return;
@@ -270,7 +290,7 @@ bool VulkanDevice::Impl::earlyUpload(prism::TextureResource const& resource)
             earlyBytes -= estimate;
             return false;
         }
-        earlyImages[copy.path.string()] = {images[0], copy.storage};
+        earlyImages[Utf8(copy.path)] = {images[0], copy.storage};
         return true;
     }
     PreparedImage prepared;
@@ -295,14 +315,14 @@ bool VulkanDevice::Impl::earlyUpload(prism::TextureResource const& resource)
             const bool recorded = recordImage(commands, prepared, staging, &image);
             vkEndCommandBuffer(commands);
             VkResult result = VK_ERROR_UNKNOWN;
-            if (recorded && !hung.load()) {
+            if (recorded && !unusable(nullptr)) {
                 VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
                 submitInfo.commandBufferCount = 1;
                 submitInfo.pCommandBuffers = &commands;
                 vkResetFences(device, 1, &earlyFence);
                 {
                     std::lock_guard lock(queueMutex);
-                    result = vkQueueSubmit(queue, 1, &submitInfo, earlyFence);
+                    result = noteResult(vkQueueSubmit(queue, 1, &submitInfo, earlyFence));
                 }
                 if (result == VK_SUCCESS) result = waitFence(earlyFence);
             }
@@ -322,9 +342,9 @@ bool VulkanDevice::Impl::earlyUpload(prism::TextureResource const& resource)
     if (prism::load_profile::Enabled())
         prism::load_profile::Mark("vulkan.image_early",
             std::format("name={} size={}x{} format={} read_ms={:.1f} convert_ms={:.1f}",
-                        resource.sourcePath().filename().string(), prepared.width, prepared.height,
+                        Utf8(resource.sourcePath().filename()), prepared.width, prepared.height,
                         int(prepared.format), readTime / 1e6, convertTime / 1e6));
-    earlyImages[copy.path.string()] = {image, copy.storage};
+    earlyImages[Utf8(copy.path)] = {image, copy.storage};
     return true;
 }
 
@@ -379,7 +399,7 @@ bool VulkanDevice::Impl::prepareImageFromCopy(GpuCopy const& copy, int shift, Pr
     std::string reason;
     if (!gpu_texture::ReadLevels(copy.path, h, 0, 1, payload.data.get(), &reason)) {
         std::cerr << std::format("PrismRT Vulkan: cannot read {}: {}; decoding its prepared file\n",
-                                 copy.path.filename().string(), reason);
+                                 Utf8(copy.path.filename()), reason);
         return false;
     }
     *readNanoseconds = nanosecondsSince(readStart);
@@ -450,7 +470,11 @@ bool VulkanDevice::Impl::recordImage(VkCommandBuffer commands, PreparedImage con
     VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     allocation.allocationSize = requirements.size;
     allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (vkAllocateMemory(device, &allocation, nullptr, &image->memory) != VK_SUCCESS) return false;
+    if (allocateMemory(allocation, &image->memory) != VK_SUCCESS) {
+        vkDestroyImage(device, image->image, nullptr);
+        image->image = VK_NULL_HANDLE;
+        return false;
+    }
     vkBindImageMemory(device, image->image, image->memory, 0);
     image->bytes = requirements.size;
     const uint32_t levels = prepared.levels;
@@ -509,7 +533,7 @@ void VulkanDevice::Impl::destroyImage(Image& image)
 {
     if (image.view) vkDestroyImageView(device, image.view, nullptr);
     if (image.image) vkDestroyImage(device, image.image, nullptr);
-    if (image.memory) vkFreeMemory(device, image.memory, nullptr);
+    freeMemory(image.memory);
     image = {};
 }
 
@@ -517,19 +541,13 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
 {
     GpuSceneData const& d = *data;
     imageViews.assign(d.images.size(), VK_NULL_HANDLE);
-    if (d.images.size() > kMaxImages) {
-        if (error) *error = "too many images for the Vulkan device";
-        return false;
-    }
+    if (!checkImageLimit(true, error)) return false;
     std::vector<GpuImage> info(d.images.size());
     auto const& service = textures;
     // Images beyond the memory budget are uploaded at lower resolutions.
     VkPhysicalDeviceMemoryProperties memory;
     vkGetPhysicalDeviceMemoryProperties(physical, &memory);
-    uint64_t deviceLocal = 0;
-    for (uint32_t h = 0; h < memory.memoryHeapCount; ++h)
-        if (memory.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
-            deviceLocal = std::max<uint64_t>(deviceLocal, memory.memoryHeaps[h].size);
+    const uint64_t deviceLocal = memory.memoryHeaps[vulkan::LargestDeviceLocalHeap(memory)].size;
     std::vector<bool> isEnvironment(d.images.size(), false);
     for (auto const& environment : d.environments)
         if (environment.info.y < d.images.size()) isEnvironment[environment.info.y] = true;
@@ -564,7 +582,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
                 copy.storage = ChooseStorage(h, isEnvironment[i], unorm16Filterable, sceneTexturePrecision == 16);
             else if (gpu::GpuVerbose())
                 std::cerr << std::format("PrismRT Vulkan: no GPU copy of {} ({}); decoding its prepared file\n",
-                                         resource.sourcePath().filename().string(), reason);
+                                         Utf8(resource.sourcePath().filename()), reason);
         });
     }
     const double copiesSeconds = SecondsSince(copiesStart);
@@ -640,7 +658,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
             impl.earlyBytes = 0;
             impl.residentPaths.clear();
             for (auto const& copy : copies)
-                if (copy.valid) impl.residentPaths.insert(copy.path.string());
+                if (copy.valid) impl.residentPaths.insert(Utf8(copy.path));
         }
     } earlyEnd{*this, copies};
     {
@@ -694,12 +712,12 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
         if (found != imageCache.end()) {
             vkDestroyImageView(device, found->second.image.view, nullptr);
             vkDestroyImage(device, found->second.image.image, nullptr);
-            vkFreeMemory(device, found->second.image.memory, nullptr);
+            freeMemory(found->second.image.memory);
             imageCache.erase(found);
         }
         if (shift[i] == 0 && copies[i].valid && !isEnvironment[i]) {
             std::lock_guard lock(earlyMutex);
-            auto early = earlyImages.find(copies[i].path.string());
+            auto early = earlyImages.find(Utf8(copies[i].path));
             if (early != earlyImages.end() && early->second.storage == copies[i].storage) {
                 imageCache[resource.get()] = {resource, early->second.image, false, 0};
                 imageCache[resource.get()].precision = sceneTexturePrecision;
@@ -740,7 +758,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
             prism::load_profile::Mark("vulkan.image",
                 std::format("name={} size={}x{} channels={} shift={} format={} bytes={} read_ms={:.1f} "
                             "convert_ms={:.1f} source={}",
-                            resource.sourcePath().filename().string(), out.width, out.height, channels, s,
+                            Utf8(resource.sourcePath().filename()), out.width, out.height, channels, s,
                             int(out.format), out.staging.size, readTime / 1e6, convertTime / 1e6,
                             out.fromCopy ? "gpu" : "tx"));
     };
@@ -850,7 +868,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
             std::memcpy(staging[k].mapped, prepared[k].staging.data.get(), prepared[k].staging.size);
             Bytes().swap(prepared[k].staging);
             if (!record(commands, prepared[k], staging[k], &images[k])) {
-                if (error) *error = "out of memory for images";
+                if (error) *error = "cannot allocate an image";
                 recorded = false;
             }
         }
@@ -952,7 +970,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
         if (!it->second.resource.expired()) { ++it; continue; }
         vkDestroyImageView(device, it->second.image.view, nullptr);
         vkDestroyImage(device, it->second.image.image, nullptr);
-        vkFreeMemory(device, it->second.image.memory, nullptr);
+        freeMemory(it->second.image.memory);
         it = imageCache.erase(it);
     }
     VkDeviceSize bytes = 0;
@@ -970,7 +988,9 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
         if (gpu::GpuVerbose()) std::cerr << "PrismRT Vulkan: " << summary << '\n';
         prism::load_profile::Mark("vulkan.images", summary);
     }
-    return upload(kSlotImages, info.data(), info.size() * sizeof(GpuImage));
+    if (upload(kSlotImages, info.data(), info.size() * sizeof(GpuImage))) return true;
+    if (error) *error = "cannot allocate the image records";
+    return false;
 }
 
 } // namespace prism::device

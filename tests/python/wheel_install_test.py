@@ -14,12 +14,20 @@
    /bin and the venv's bin); no PYTHONPATH, PXR_*, PRISM_*, OCIO,
    MDL_SDK_ROOT; ``python -I``. Then, in the same environment,
    tests/python/wheel_default_dome.py: a scene without lights is lit by the
-   default dome, whose texture the wheel carries.
+   default dome, whose texture the wheel carries, and
+   tests/python/wheel_shader_pack.py: the wheel's library accepts its shader pack.
+   On Linux the script runs once more with an empty library loaded first
+   under the usual name of each one the wheel bundles (libpng16.so.16 for its
+   libpng16-prism.so.16), as other software may load an older copy: the same
+   images.
+   With USD, the `prismrt` command: --version, --help, a bad argument
+   (a non-zero exit), and a CPU render bit-identical to the build tree's
+   PrismRT (without a build tree, to a second run).
 4. Runs the same script with the build tree's package (reference), with the
    scene plugins' folders on PXR_PLUGINPATH_NAME.
 5. Checks: the images (one denoised by OIDN's CPU device; with USD, a
-   pbrt-v4 and a Mitsuba 3 scene opened through the scene plugins, which the
-   wheel carries and USD finds without PXR_PLUGINPATH_NAME) are bit-identical
+   pbrt-v4, a Mitsuba 3, a glTF and an OBJ scene opened through the scene plugins,
+   which the wheel carries and USD finds without PXR_PLUGINPATH_NAME) are bit-identical
    (the in-memory pixels byte for byte, the EXRs with prism_compare_images
    --exact); every module the wheel's process loaded is in the venv, the
    base Python or the system; `import prismrt` loaded no USD; the default cache
@@ -62,6 +70,9 @@ _parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 _parser.add_argument("--wheel-dir", help="install the prismrt wheels in this folder instead of building them")
 _parser.add_argument("--build-dir", help="build tree for the reference render (default: PRISM_TEST_BUILD)")
 _parser.add_argument("--compare", help="prism_compare_images (default: PRISM_TEST_COMPARE)")
+_parser.add_argument("--vulkan", action="store_true",
+                     help="also a Vulkan render, whose raygen shader must come from the wheel's shader pack: "
+                          "for a machine whose GPU has ray tracing pipelines, before a release")
 _parser.add_argument("--work-dir", help="staging folder (with --wheel-dir)")
 ARGS = _parser.parse_args()
 WHEEL_DIR = Path(ARGS.wheel_dir).resolve() if ARGS.wheel_dir else None
@@ -86,6 +97,7 @@ else:
 COMPANIONS = ["prismrt-core", "prismrt-denoiser", "prismrt-mdl"]
 SCRIPT = SOURCE / "tests/python/wheel_render.py"
 DOME_SCRIPT = SOURCE / "tests/python/wheel_default_dome.py"
+PACK_SCRIPT = SOURCE / "tests/python/wheel_shader_pack.py"
 # Caches under the build tree, so concurrent builds never share a folder.
 CACHE_ROOT = WORK / "cache"
 KEEP = ("SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERPROFILE",
@@ -94,22 +106,36 @@ KEEP = ("SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "LOCALAPPDATA", "A
 WINDOWS = sys.platform == "win32"
 # The USD library prismrt.usd links, by file name.
 USD_LIBRARY = "usd_usd.dll" if WINDOWS else "libusd_usd.dylib" if sys.platform == "darwin" else "libusd_usd.so"
-# The pbrt-v4 and Mitsuba 3 scene plugins every wheel with USD carries
-# (tools/build_wheel.py SCENE_PLUGINS): (plug-in name, CMake cache variable).
-SCENE_PLUGINS = (("usdPbrt", "PRISM_USD_PBRT_ROOT"), ("usdMitsuba", "PRISM_USD_MITSUBA_ROOT"))
+# The scene plugins every wheel with USD carries (tools/build_wheel.py
+# SCENE_PLUGINS): (plug-in name, CMake cache variable, a licence file).
+SCENE_PLUGINS = (("usdPbrt", "PRISM_USD_PBRT_ROOT", "usdPbrt-LICENSE"),
+                 ("usdMitsuba", "PRISM_USD_MITSUBA_ROOT", "usdMitsuba-LICENSE"),
+                 ("usdGltf", "PRISM_USD_FILEFORMATS_ROOT", "usd-fileformats-LICENSE-2.0.txt"),
+                 ("usdObj", "PRISM_USD_FILEFORMATS_ROOT", "usd-fileformats-LICENSE-2.0.txt"))
 PLUGIN_SUFFIX = ".dll" if WINDOWS else ".dylib" if sys.platform == "darwin" else ".so"
+
+
+def plugin_files(name: str) -> tuple[str, str]:
+    """The names a plug-in's library may have."""
+    return name + PLUGIN_SUFFIX, "lib" + name + PLUGIN_SUFFIX
+
+
+def scene_plugin_prefixes() -> list[tuple[str, str, str]]:
+    """(plug-in name, variable, prefix or "") of each scene plugin, as
+    tools/build_wheel.py reads them: the build's CMake cache, then the environment."""
+    cache = {}
+    for line in (BUILD / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace").splitlines():
+        name, _, value = line.partition("=")
+        cache[name.split(":")[0]] = value
+    return [(name, variable, cache.get(variable) or os.environ.get(variable, ""))
+            for name, variable, _ in SCENE_PLUGINS]
 
 
 def scene_plugin_resources() -> list[str]:
     """The build's scene plugin plugInfo.json folders, for the build tree's
     reference render (the wheel finds its copies by itself)."""
-    cache = {}
-    for line in (BUILD / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace").splitlines():
-        name, _, value = line.partition("=")
-        cache[name.split(":")[0]] = value
     folders = []
-    for name, variable in SCENE_PLUGINS:
-        prefix = cache.get(variable) or os.environ.get(variable, "")
+    for name, variable, prefix in scene_plugin_prefixes():
         folder = Path(prefix) / "plugin/usd" / name / "resources"
         assert prefix and (folder / "plugInfo.json").is_file(), f"{variable}: no {name} plugin"
         folders.append(str(folder))
@@ -118,12 +144,90 @@ def scene_plugin_resources() -> list[str]:
 
 def run(command, log: Path, **kwargs) -> subprocess.CompletedProcess:
     print("$", " ".join(str(c) for c in command), flush=True)
-    completed = subprocess.run([str(c) for c in command], capture_output=True, text=True, **kwargs)
+    completed = subprocess.run([str(c) for c in command], capture_output=True, encoding="utf-8",
+                               errors="backslashreplace", **kwargs)
     log.write_text(completed.stdout + completed.stderr, encoding="utf-8")
     if completed.returncode != 0:
         print(completed.stdout + completed.stderr)
         raise SystemExit(f"failed ({completed.returncode}): see {log}")
     return completed
+
+
+def other_libraries(venv: Path, folder: Path, logs: Path) -> list[Path]:
+    """Empty libraries under the usual names of the ones the wheel bundles
+    (tools/wheel_linux.py, private_name), or none without a C compiler."""
+    compiler = next(filter(None, map(shutil.which, ("cc", "gcc", "clang"))), None)
+    if compiler is None:
+        print("note: no C compiler: the run with other libraries loaded first is skipped")
+        return []
+    names = sorted({path.name.replace("-prism.so", ".so") for path in venv.rglob("*-prism.so*")})
+    for expected in ("libpng16.so.16", "libz.so.1", "libtbb.so.12"):
+        assert expected in names, f"the wheel bundles no {expected} under a name of its own: {names}"
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir()
+    for name in names:
+        run([compiler, "-shared", "-nostdlib", "-x", "c", os.devnull, f"-Wl,-soname,{name}", "-o", folder / name],
+            logs / "other_libraries.log")
+    return [folder / name for name in names]
+
+
+def build_program() -> Path | None:
+    """The build tree's PrismRT executable, or None."""
+    names = ("PrismRT.exe",) if WINDOWS else ("PrismRT",)
+    for folder in (BUILD, BUILD / CONFIG) if BUILD else ():
+        for name in names:
+            if (folder / name).is_file():
+                return folder / name
+    return None
+
+
+def check_command(venv: Path, env: dict, logs: Path) -> None:
+    """The `prismrt` command of the wheel: --version, --help, a bad argument,
+    and a CPU render the same as the build tree's PrismRT (without a build
+    tree: the same on a second run)."""
+    command = venv / ("Scripts/prismrt.exe" if WINDOWS else "bin/prismrt")
+    assert command.is_file(), f"the wheel installed no {command.name} command"
+    version = run([command, "--version"], logs / "command_version.log", env=env, cwd=WORK)
+    assert "PrismRT" in version.stdout + version.stderr, version.stdout + version.stderr
+    usage = run([command, "--help"], logs / "command_help.log", env=env, cwd=WORK)
+    assert "--scene" in usage.stdout, usage.stdout
+    bad = subprocess.run([str(command), "--no-such-option"], capture_output=True, text=True, env=env, cwd=WORK)
+    # A usage error, not a crash (a signal is a negative code).
+    assert bad.returncode > 0, (bad.returncode, bad.stdout + bad.stderr)
+    out = WORK / "out_command"
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir()
+    render = ["--scene", SOURCE / "assets/scenes/CornellBox.usda", "--camera", "/World/Camera", "--device", "cpu",
+              "--width", "64", "--height", "64", "--spp", "4", "--adaptive-threshold", "0", "--seed", "1",
+              "--denoise", "none", "--no-progress"]
+    run([command] + render + ["--output", out / "command.exr"], logs / "command_render.log",
+        env={**env, "PRISM_CACHE_DIR": str(CACHE_ROOT / "command")}, cwd=WORK)
+    program = build_program()
+    reference_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PRISM_CACHE")}
+    if program is not None:
+        # A build tree's PrismRT finds MDL and the MaterialX libraries through
+        # the variables prism_env.sh sets from the build's prism-runtime.json;
+        # without them it renders the error material.
+        settings = BUILD / "prism-runtime.json"
+        runtime = json.loads(settings.read_text(encoding="utf-8")) if settings.is_file() else {}
+        for variable, key in (("MDL_SDK_ROOT", "mdlSdkRoot"), ("PRISM_MATERIALX_LIBRARY_PATH", "materialXLibraries"),
+                              ("PRISM_MATERIALX_MDL", "materialXMdl")):
+            if runtime.get(key):
+                reference_env[variable] = runtime[key]
+        run([program] + render + ["--output", out / "reference.exr"], logs / "command_reference.log",
+            env={**reference_env, "PRISM_CACHE_DIR": str(CACHE_ROOT / "command_reference")}, cwd=WORK)
+    else:
+        run([command] + render + ["--output", out / "reference.exr"], logs / "command_reference.log",
+            env={**env, "PRISM_CACHE_DIR": str(CACHE_ROOT / "command_reference")}, cwd=WORK)
+    if COMPARE:
+        run([COMPARE, out / "reference.exr", out / "command.exr", "--exact"], logs / "compare_command.log")
+    else:
+        assert (out / "command.exr").read_bytes() == (out / "reference.exr").read_bytes(), \
+            "the prismrt command's image differs from the reference"
+    print("prismrt command: --version, --help, a bad argument and a CPU render "
+          f"({'the build tree PrismRT' if program else 'a second run'}) checked")
 
 
 def summary_of(completed) -> dict:
@@ -193,6 +297,7 @@ def python_library_dirs() -> list[Path]:
 
 
 def main() -> int:
+    sys.stdout.reconfigure(errors="backslashreplace")
     if WHEEL_DIR is None and sys.platform.startswith("linux"):
         # The wheel build (tools/wheel_linux.py) rewrites run paths with
         # patchelf. CTest passes the path found at configure ("" when none).
@@ -208,6 +313,12 @@ def main() -> int:
         usd_root = Path(json.loads((BUILD / "prism-runtime.json").read_text(encoding="utf-8"))["usdRoot"])
         if (usd_root / "lib" / "usd_python.dll").is_file():
             print(f"the build's OpenUSD ({usd_root}) is built with Python, which a wheel cannot carry; skipping")
+            return SKIP
+    if WHEEL_DIR is None and WITH_USD:
+        # A wheel with USD carries the scene plugins; tools/build_wheel.py refuses to build one without them.
+        unset = dict.fromkeys(variable for _, variable, prefix in scene_plugin_prefixes() if not prefix)
+        if unset:
+            print(f"{' and '.join(unset)} not set (docs/scene_plugins.md); skipping")
             return SKIP
     WORK.mkdir(parents=True, exist_ok=True)
     logs = WORK / "logs"
@@ -270,9 +381,9 @@ def main() -> int:
         for wheel_file in wheels + companions:
             with zipfile.ZipFile(wheel_file) as archive:
                 names.update(archive.namelist())
-        for name, _ in SCENE_PLUGINS:
-            for wanted in (f"/usd/plugin/usd/{name}{PLUGIN_SUFFIX}", f"/usd/plugin/usd/{name}/resources/plugInfo.json",
-                           f"/licenses/{name}-LICENSE"):
+        for name, _, licence in SCENE_PLUGINS:
+            for wanted in (tuple(f"/usd/plugin/usd/{file}" for file in plugin_files(name)),
+                           f"/usd/plugin/usd/{name}/resources/plugInfo.json", f"/licenses/{licence}"):
                 assert any(n.endswith(wanted) for n in names), f"no {wanted} in the wheel"
     # delocate's reading of the macOS wheel, when delocate is installed: every
     # library it loads is inside the wheel or the system. (The split wheels
@@ -287,8 +398,9 @@ def main() -> int:
                        if line.startswith("/") and not line.startswith(("/System/", "/usr/lib/"))]
             assert listed and not outside, f"the wheel loads libraries from outside it: {outside}"
 
-    # 2. A fresh venv with the wheel and NumPy only.
-    venv = WORK / "venv"
+    # 2. A fresh venv with the wheel and NumPy only, on Windows in a folder
+    # whose name is outside the code page, as a user's own folder can be.
+    venv = WORK / ("venv \u00e9 \u5834\u9762" if WINDOWS else "venv")
     if venv.exists():
         shutil.rmtree(venv)
     run([sys.executable, "-m", "venv", venv], logs / "venv.log")
@@ -315,7 +427,7 @@ def main() -> int:
     assert installed_names() == expected, installed_names()
 
     # 3. The wheel, sanitized.
-    for run_name in ("wheel", "wheel_dome", "reference"):
+    for run_name in ("wheel", "wheel_dome", "wheel_pack", "wheel_others", "reference"):
         cache = CACHE_ROOT / run_name
         if cache.exists():
             shutil.rmtree(cache)
@@ -337,11 +449,30 @@ def main() -> int:
     wheel_run = run([python, "-I", SCRIPT, "--source", SOURCE, "--out", WORK / "out_wheel",
                      "--cache", CACHE_ROOT / "wheel"] + usd, logs / "render_wheel.log", env=clean, cwd=WORK)
     wheel = summary_of(wheel_run)
+    others = other_libraries(venv, WORK / "other_libraries", logs) if sys.platform.startswith("linux") else []
+    if others:
+        preload = [argument for library in others for argument in ("--preload", library)]
+        crowded = summary_of(run([python, "-I", SCRIPT, "--source", SOURCE, "--out", WORK / "out_wheel_others",
+                                  "--cache", CACHE_ROOT / "wheel_others"] + usd + preload,
+                                 logs / "render_wheel_others.log", env=clean, cwd=WORK))
+        assert crowded["files"] == wheel["files"], (crowded["files"], wheel["files"])
+        loaded = {os.path.basename(module) for module in crowded["modules_after_import"]}
+        assert {library.name for library in others} <= loaded, "the other libraries were not loaded first"
+        for name in wheel["files"]:
+            assert (WORK / "out_wheel_others" / f"{name}.npy").read_bytes() == \
+                (WORK / "out_wheel" / f"{name}.npy").read_bytes(), f"{name} differs with other libraries loaded first"
+        print(f"{len(others)} libraries of the usual names loaded first: the same images")
     # The default dome (wheel_default_dome.py), in a process of its own: the
     # images compared below are those of wheel_render.py alone.
     dome_run = run([python, "-I", DOME_SCRIPT, "--cache", CACHE_ROOT / "wheel_dome"], logs / "default_dome.log",
                    env=clean, cwd=WORK)
     assert any(line.startswith("DEFAULT_DOME ") for line in dome_run.stdout.splitlines()), dome_run.stdout
+    # The shader pack (the Windows and Linux wheels): no GPU is needed.
+    if any(venv.rglob("prism_shaders.pack")):
+        run([python, "-I", PACK_SCRIPT], logs / "shader_pack.log", env=clean, cwd=WORK)
+    # The `prismrt` command, which comes with the USD module.
+    if WITH_USD:
+        check_command(venv, clean, logs)
 
     # 4. The build tree (its DLL directories come from _build_config.py).
     reference_env = {k: v for k, v in os.environ.items()
@@ -353,6 +484,10 @@ def main() -> int:
     if BUILD is not None and WITH_USD:
         # The build tree's USD finds the scene plugins through the variable.
         reference_env["PXR_PLUGINPATH_NAME"] = os.pathsep.join(scene_plugin_resources())
+        if WINDOWS:
+            # The library that the glTF and OBJ plugins link.
+            folders = dict.fromkeys(str(Path(prefix) / "bin") for _, _, prefix in scene_plugin_prefixes())
+            reference_env["PATH"] = os.pathsep.join([*folders, reference_env.get("PATH", "")])
     if BUILD is not None:
         reference = summary_of(run([sys.executable, "-I", SCRIPT, "--source", SOURCE, "--out", WORK / "out_reference",
                                     "--cache", CACHE_ROOT / "reference"] + packages + usd,
@@ -382,8 +517,8 @@ def main() -> int:
     if WITH_USD:
         assert any(os.path.basename(m).lower() == USD_LIBRARY and under(m, [site])
                    for m in wheel["modules_after_render"]), "prismrt.usd did not load the wheel's USD"
-        for name, _ in SCENE_PLUGINS:
-            assert any(os.path.basename(m) == name + PLUGIN_SUFFIX and under(m, [site])
+        for name, _, _ in SCENE_PLUGINS:
+            assert any(os.path.basename(m) in plugin_files(name) and under(m, [site])
                        for m in wheel["modules_after_render"]), f"the wheel's {name} plugin was not loaded"
     cache_default = os.path.normcase(wheel["default_cache_directory"])
     assert not cache_default.startswith(site), cache_default
@@ -407,6 +542,13 @@ def main() -> int:
             run([COMPARE, WORK / "out_reference" / f"{name}.exr", WORK / "out_wheel" / f"{name}.exr", "--exact"],
                 logs / f"compare_{name}.log")
     assert wheel["denoising"], wheel["denoising_note"]
+
+    if ARGS.vulkan:
+        run([python, "-I", PACK_SCRIPT, "--vulkan", "--cache", CACHE_ROOT / "wheel_pack"], logs / "shader_pack_vulkan.log",
+            env=clean | {"PRISM_GPU_VERBOSE": "1", "PRISM_VULKAN_CALLABLES": "1"}, cwd=WORK)
+        log = (logs / "shader_pack_vulkan.log").read_text(encoding="utf-8", errors="replace")
+        assert "shader pack: found a shader library" in log, log
+        assert "shader pack: no entry for a shader library" not in log, log
 
     # 6. Split: a companion removed afterwards is an ImportError that names
     # the fix (the packages are installed together; this is the safety net).

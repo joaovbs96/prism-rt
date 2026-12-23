@@ -1,7 +1,9 @@
 #include "integration_fixture.h"
 #include "session/refinement_tiles.h"
 #include <algorithm>
+#include <chrono>
 #include <iostream>
+#include <optional>
 #include <thread>
 
 int RunProgressiveIntegrationTests()
@@ -35,6 +37,10 @@ int RunProgressiveIntegrationTests()
         // devices finish this plane too quickly. The protocol under test is
         // the same for every device.
         settings.device = prism::device::DevicePreference::Cpu;
+        // After a direct-light preview the first pass's tiles are held for a
+        // handover window, which a fast first pass can finish within: no
+        // tile would be presented. The path-traced preview has no handover.
+        settings.previewMode = decltype(settings.previewMode)::PathTraced;
         fixture.bridge->SetSettings(settings);
         TfTokenVector tags{HdRenderTagTokens->geometry};
         Wait([&] {
@@ -93,6 +99,80 @@ int RunProgressiveIntegrationTests()
         Require(Stat(stats,"firstPassPrimaryScratchBytes") ==
                 static_cast<int64_t>(size)*size*sizeof(int),
                 "Prim-ID staging retained unused geometric attributes");
+        // Approximate mode (the interactive default) with a half-second hold
+        // (prism:preview:holdMs): after the direct-light preview the first
+        // pass's tiles are held for a handover window that starts once the
+        // preview is published. The preview stays
+        // until the window ends or the pass does, whichever comes first.
+        {
+            Fixture held;
+            held.scene->AddPrims({{SdfPath("/Dome"), HdPrimTypeTokens->domeLight, Dome()},
+                                  {SdfPath("/Mesh"), HdPrimTypeTokens->mesh, Plane()}});
+            held.color.Allocate(GfVec3i(size,size,1), HdFormatFloat32Vec4,false);
+            held.prim.Allocate(GfVec3i(size,size,1), HdFormatInt32,false);
+            auto heldSettings = held.bridge->GetSettings();
+            heldSettings.samples = 2;
+            heldSettings.device = prism::device::DevicePreference::Cpu;
+            heldSettings.previewMode = decltype(heldSettings.previewMode)::Approximate;
+            heldSettings.previewHoldMs = 500;
+            // The pass starts right after the preview, inside the window.
+            heldSettings.refinementDelayMs = 0;
+            held.bridge->SetSettings(heldSettings);
+            Wait([&] {
+                held.bridge->Prepare(held.camera,held.bindings,tags,size,size);
+                const auto heldStats = held.bridge->GetStats();
+                const auto pending = heldStats.find("preparationPending");
+                return pending != heldStats.end() && pending->second.IsHolding<bool>() &&
+                       !pending->second.UncheckedGet<bool>() &&
+                       Stat(heldStats,"displayedGeneration") >= Stat(heldStats,"preparationGeneration");
+            }, "Handover fixture preparation timed out");
+            auto heldTiles = [&] {
+                const auto state = held.color.CapturePresentationState();
+                if (!state.snapshot) return size_t(0);
+                return size_t(std::count_if(state.snapshot->tiles.begin(), state.snapshot->tiles.end(),
+                                            [](auto const &value) { return bool(value); }));
+            };
+            using Clock = std::chrono::steady_clock;
+            held.thread.StartRender();
+            Wait([&] { return Stat(held.bridge->GetStats(),"previewPublishes") > 0; },
+                 "Approximate mode published no preview");
+            const auto previewShown = Clock::now();
+            const auto preview = held.color.Capture();
+            // The clock is read after each capture, so a tile seen before
+            // `heldUntil` was certainly shown inside the window.
+            const auto heldUntil = previewShown + std::chrono::milliseconds(400);
+            // Pausing the workers partway through the window keeps a pass
+            // still running then from ending, so the window must release its
+            // finished tiles. A pause before the pass starts would hold it at
+            // its boundary with nothing to release: on a loaded machine the
+            // pass can start late, so the pause waits until it is tracing.
+            const auto pauseAt = previewShown + std::chrono::milliseconds(300);
+            const auto tracedAtPreview = Stat(held.bridge->GetStats(),"colorTracedPixels");
+            std::optional<Clock::time_point> passTracing;
+            bool paused = false;
+            Clock::duration released{};
+            for (;;) {
+                if (!passTracing && Stat(held.bridge->GetStats(),"colorTracedPixels") > tracedAtPreview)
+                    passTracing = Clock::now();
+                if (!paused && passTracing && Clock::now() >= pauseAt) { held.thread.PauseRender(); paused = true; }
+                const size_t tilesShown = heldTiles();
+                const bool replaced = held.color.Capture().pixels != preview.pixels;
+                const auto now = Clock::now();
+                Require(!(tilesShown > 0 && now < heldUntil),
+                        "First-pass tiles replaced the preview inside the handover window");
+                // Inside the window only the finished pass replaces the preview.
+                if (tilesShown > 0 || replaced) { released = now - std::max(previewShown, passTracing.value_or(now)); break; }
+                Require(now < previewShown + std::chrono::seconds(20),
+                        "The preview was never replaced");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            // The window plus one 100 ms tile publication interval, with room
+            // for a loaded machine; from the pass's start when it began late.
+            Require(released < std::chrono::milliseconds(1000),
+                    "First-pass tiles waited past the handover window");
+            held.thread.StopRender();
+            held.thread.ResumeRender();
+        }
         // Changing only the color background must preserve accumulation.
         Fixture small; small.scene->AddPrims({{SdfPath("/Dome"),HdPrimTypeTokens->domeLight,Dome()}});
         auto smallSettings=small.bridge->GetSettings(); smallSettings.samples=2;

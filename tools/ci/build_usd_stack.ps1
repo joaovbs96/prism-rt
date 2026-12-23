@@ -69,10 +69,21 @@ function Run([string] $what, [scriptblock] $block) {
     Write-Host "::endgroup::"
 }
 function Clone([string] $url, [string] $tag, [string] $dest) {
-    if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+    # An unchanged checkout of the tag stays, with its build tree: a repeated run continues there.
+    if ((Test-Path -LiteralPath (Join-Path $dest ".git")) -and (git -C $dest tag --points-at HEAD) -contains $tag -and
+        -not (git -C $dest status --porcelain --untracked-files=no)) {
+        Write-Host "reusing $dest at $tag"
+        return
+    }
     # core.autocrlf=false: the checkout matches the repository byte for byte, so
     # sources match upstream on any Git configuration.
-    Run "clone $url $tag" { git clone --quiet --depth 1 --config core.autocrlf=false --branch $tag $url $dest }
+    Run "clone $url $tag" {
+        Invoke-PrismRetry "git clone of $url" {
+            if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
+            git clone --quiet --depth 1 --config core.autocrlf=false --branch $tag $url $dest
+            if ($LASTEXITCODE) { throw "git exited with $LASTEXITCODE" }
+        }
+    }
 }
 function Fwd([string] $path) { return $path.Replace('\', '/') }
 
@@ -144,7 +155,10 @@ $usdview = -not ($NoGpu -or $NoPython)
 if ($usdview -and -not $SkipPipInstall) {
     $requirements = Get-PrismPipRequirements
     Run "pip modules for the usdview build" {
-        python -m pip install --disable-pip-version-check @requirements
+        Invoke-PrismRetry "pip install" {
+            python -m pip install --disable-pip-version-check @requirements
+            if ($LASTEXITCODE) { throw "pip exited with $LASTEXITCODE" }
+        }
     }
 }
 if ($usdview) {
@@ -181,7 +195,7 @@ Run "build MaterialX" { cmake --build "$mtlxSrc\build" --target install --config
 # Windows; PXR_PYTHON_INSTALL_DIR keeps the lib\python layout that
 # prism_env.ps1, the package and the tests expect.
 # OpenColorIO gives Hdx's colour correction task its openColorIO mode (usdview,
-# usdrecord); OCIO_LOCATION makes OpenUSD's FindOpenColorIO module find -OcioRoot's.
+# usdrecord); OpenUSD finds it as a CMake package (since 26.11), -OcioRoot's through OpenColorIO_DIR.
 $usdSrc = Join-Path $SourceDir "OpenUSD"
 Clone "https://github.com/PixarAnimationStudios/OpenUSD" $UsdTag $usdSrc
 $gpu = if ($NoGpu) { "OFF" } else { "ON" }
@@ -199,7 +213,13 @@ Run "configure OpenUSD" {
         -DPXR_BUILD_IMAGING=ON -DPXR_BUILD_USD_IMAGING=ON "-DPXR_BUILD_USDVIEW=$(if ($usdview) { 'ON' } else { 'OFF' })" `
         "-DPXR_BUILD_GPU_SUPPORT=$gpu" "-DPXR_ENABLE_GL_SUPPORT=$gpu" `
         -DPXR_ENABLE_MATERIALX_SUPPORT=ON "-DPXR_BUILD_USD_TOOLS=$gpu" "-DPXR_BUILD_EXEC=$gpu" `
-        "-DPXR_BUILD_OPENCOLORIO_PLUGIN=$gpu" "-DOCIO_LOCATION=$(Fwd $OcioRoot)"
+        "-DPXR_BUILD_OPENCOLORIO_PLUGIN=$gpu" `
+        "-DOpenColorIO_DIR=$(Fwd $OcioRoot)/lib/cmake/OpenColorIO"
+}
+# usdzip (not built with -NoGpu) includes a header that usdUtilsValidators copies into the build
+# tree, without depending on it: that target first, or a parallel build may miss the header.
+if (-not $NoGpu) {
+    Run "build usdUtilsValidators" { cmake --build "$usdSrc\build" --target usdUtilsValidators --config $Configuration @parallel }
 }
 Run "build OpenUSD" { cmake --build "$usdSrc\build" --target install --config $Configuration @parallel }
 

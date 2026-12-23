@@ -18,10 +18,20 @@ namespace prism::device::metal {
 namespace {
 
 // The declared size of the image array (SPIR-V's is unsized), large enough for
-// any scene; only the entries the host writes are read.
-constexpr uint32_t kImageArrayBound = 1u << 20;
+// any scene and within Metal's limit of textures a stage can access from an
+// argument buffer (Metal Feature Set Tables, tier 2); only the entries the
+// host writes are read.
+constexpr uint32_t kImageArrayBound = 1000000;
 
-spirv_cross::MSLResourceBinding Binding(spirv_cross::SPIRType::BaseType type, uint32_t binding, uint32_t count)
+// The SPIR-V bindings (shaders/gpu/metal_spirv/resources.hlsl) whose argument
+// buffer entry is another number: the image array, which follows the samplers
+// there, and the volume buffer, at Vulkan's binding.
+constexpr uint32_t kImageBinding = kSlotImageBase + kSamplerCount;
+constexpr uint32_t kVolumeBinding = kSlotImageBase + 1;
+
+// `binding` at argument buffer entry `entry`.
+spirv_cross::MSLResourceBinding Binding(spirv_cross::SPIRType::BaseType type, uint32_t binding, uint32_t entry,
+                                        uint32_t count)
 {
     spirv_cross::MSLResourceBinding b;
     b.stage = spv::ExecutionModelGLCompute;
@@ -29,20 +39,20 @@ spirv_cross::MSLResourceBinding Binding(spirv_cross::SPIRType::BaseType type, ui
     b.desc_set = 0;
     b.binding = binding;
     b.count = count;
-    b.msl_buffer = b.msl_texture = b.msl_sampler = binding;
+    b.msl_buffer = b.msl_texture = b.msl_sampler = entry;
     return b;
 }
 
-// Every read of a read-only buffer other than the geometry's reloads the
-// buffer's address from the argument buffer (a volatile pointer member), so
-// Metal cannot merge reads of the same element far apart: the merged values
-// stayed live in registers across the path's bounce and spilled. (Metal shader
-// converter's code reloads its descriptors the same way.)
+// Every read of a read-only buffer other than the geometry's and the volumes'
+// reloads the buffer's address from the argument buffer (a volatile pointer
+// member), so Metal cannot merge reads of the same element far apart: the
+// merged values stayed live in registers across the path's bounce and spilled.
+// (Metal shader converter's code reloads its descriptors the same way.)
 void ReloadBufferPointers(std::string* msl)
 {
     static const std::regex member(R"(\n    device (type_StructuredBuffer_\w+)\* (g_\w+) \[\[id)");
     static const std::regex geometry(
-        "g_(positions|normals|texcoords|tangents|indices|argumentBlocks|roData|mdlTextures|mdlTiles|bsdfData|images)");
+        "g_(positions|normals|texcoords|tangents|indices|argumentBlocks|roData|mdlTextures|mdlTiles|bsdfData|images|volumes)");
     // Members ([[id]]) are only in the argument buffer's struct: the scan
     // stays inside it.
     size_t begin = msl->find("\nstruct spvDescriptorSetBuffer0\n{\n");
@@ -66,7 +76,11 @@ void ReloadBufferPointers(std::string* msl)
 
 } // namespace
 
-uint32_t SpirvImageBase() { return kSlotImageBase + kSamplerCount; }
+uint32_t SpirvVolumeSlot() { return kSlotImageBase + kSamplerCount; }
+
+uint32_t SpirvImageBase() { return SpirvVolumeSlot() + 1; }
+
+uint32_t SpirvImageArrayBound() { return kImageArrayBound; }
 
 #ifndef PRISM_SPIRV_CROSS_BUILD_ID
 #define PRISM_SPIRV_CROSS_BUILD_ID "unknown"
@@ -137,9 +151,9 @@ std::string SpirvToMslSignature()
     // does not change with every SPIRV-Cross release, so the linked libraries'
     // digest (PRISM_SPIRV_CROSS_BUILD_ID, from CMake) names the build.
     return std::format("spirv-cross {}.{} {} msl 3.1 argument-buffers tier2 padded constant-frame reload 1 "
-                       "material-functions 1 contract-{} 1 inline-precise 1",
+                       "material-functions 1 contract-{} 1 inline-precise 1 volumes 1 images {}",
                        SPVC_C_API_VERSION_MAJOR, SPVC_C_API_VERSION_MINOR, PRISM_SPIRV_CROSS_BUILD_ID,
-                       KeepContraction() ? "on" : "off");
+                       KeepContraction() ? "on" : "off", kImageArrayBound);
 }
 
 bool SpirvToMsl(std::vector<uint32_t> const& spirv, std::string* msl, std::string* error)
@@ -163,9 +177,10 @@ bool SpirvToMsl(std::vector<uint32_t> const& spirv, std::string* msl, std::strin
         // Buffers and the acceleration structure pad as buffers (Void: SPIRV-Cross's
         // padding knows buffers, images and samplers only).
         for (uint32_t slot = 0; slot < kSlotCount; ++slot)
-            compiler.add_msl_resource_binding(Binding(Type::Void, slot, 1));
-        compiler.add_msl_resource_binding(Binding(Type::Sampler, kSlotImageBase, kSamplerCount));
-        compiler.add_msl_resource_binding(Binding(Type::Image, SpirvImageBase(), kImageArrayBound));
+            compiler.add_msl_resource_binding(Binding(Type::Void, slot, slot, 1));
+        compiler.add_msl_resource_binding(Binding(Type::Sampler, kSlotImageBase, kSlotImageBase, kSamplerCount));
+        compiler.add_msl_resource_binding(Binding(Type::Void, kVolumeBinding, SpirvVolumeSlot(), 1));
+        compiler.add_msl_resource_binding(Binding(Type::Image, kImageBinding, SpirvImageBase(), kImageArrayBound));
         *msl = compiler.compile();
         // The frame record is read at one address by every thread: in the
         // constant address space Metal keeps its values in uniform registers,
@@ -179,6 +194,11 @@ bool SpirvToMsl(std::vector<uint32_t> const& spirv, std::string* msl, std::strin
         ReplaceAll(msl, "const device type_StructuredBuffer_GpuFrame&", "const constant type_StructuredBuffer_GpuFrame&");
         ReplaceAll(msl, "device type_StructuredBuffer_GpuFrame&", "const constant type_StructuredBuffer_GpuFrame&");
         ReloadBufferPointers(msl);
+        // The volume buffer's two declarations share one entry: SPIRV-Cross
+        // makes the counters' reference from the read-only pointer, a cast
+        // Metal rejects while that pointer is const.
+        ReplaceAll(msl, "\n    const device type_StructuredBuffer_uint* g_volumes ",
+                   "\n    device type_StructuredBuffer_uint* g_volumes ");
         // Metal's source compiler may fuse a multiply and an add into one FMA
         // (llvm.fmuladd) even in its safe math mode; DXIL, which the shader
         // converter path compiles, keeps them apart, as the CPU integrator's

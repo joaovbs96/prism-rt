@@ -42,6 +42,10 @@ namespace prism::session {
 
 Color3 const &LightAovValue(device::LightAovPixel const &pixel, AovKind kind);
 
+// Warns once per kind about volume walks the last render cut short or found
+// above their majorant (the scene's counters, CPU device).
+void WarnVolumeLimits(SceneManager const &scene);
+
 struct ProgressiveRun {
     // The device rendering the accumulation (once prepared).
     std::shared_ptr<device::RenderDevice> device;
@@ -59,6 +63,7 @@ struct ProgressiveRun {
 
 struct DenoiseJob;
 class DenoiseWorker;
+struct PreviewScratch;
 
 class ProgressiveEngine {
 public:
@@ -77,6 +82,9 @@ public:
     // Tells the device about the scene when it, its generation or the
     // integrator settings the device copies changed since it last saw them.
     void NoteScene(device::RenderDevice &device, SceneManager &scene, uint64_t generation);
+    // The front end told the device about the scene itself (a session's
+    // prepare()): a NoteScene of it leaves the device as it is.
+    void NotedScene(SceneManager &scene, uint64_t generation);
 
     enum class Outcome { Stopped, Finished };
     // Renders the accumulation (resuming one stopped before) until it
@@ -100,6 +108,10 @@ public:
     std::atomic<bool> timeLimitReached{false};
     std::atomic<uint64_t> denoisesPublished{0};
     std::atomic<double> lastDenoiseMilliseconds{0.0};
+    // The passes of the accumulation the last published denoise read; 0
+    // until this accumulation has one. Set when the denoise is shown, not
+    // when it starts, so a host can tell how far the denoised image lags.
+    std::atomic<uint64_t> denoisedSamples{0};
     std::atomic<uint64_t> colorTracedPixels{0};
     std::atomic<uint64_t> geometricOnlyPixels{0};
     // CPU preview while a GPU device prepares.
@@ -128,7 +140,10 @@ private:
                                         ProgressiveSettings const &settings, ProgressiveTarget const &target);
     void BeginGpuPreview();
     void EndGpuPreview(device::RenderDevice const &gpu, device::DevicePreference preference);
-    void ResetDenoise(size_t pixels);
+    void ResetDenoise(size_t pixels, bool keep);
+    // Frees the pass scratch kept between runs (keepPassScratch).
+    void ReleasePassScratch();
+    void CancelDenoise();
 
     std::shared_ptr<RendererContext> m_renderer;
     mutable std::mutex m_mutex;  // statistics and the device epochs
@@ -142,7 +157,7 @@ private:
     uint64_t m_deviceGeneration = 0;
     // NoteScene's integrator settings; the bool: an opt-in sampling setting
     // is on; the last two: the manifold NEE and caustic pass modes.
-    std::tuple<int, int, bool, int, bool, int, int, int, bool, int, int> m_deviceSettings{};
+    std::tuple<int, int, int, bool, int, bool, int, int, int, bool, int, int> m_deviceSettings{};
     // Advanced (under m_mutex) whenever the device or its view of the scene
     // changes; m_devicePreparedEpoch records the last epoch fully prepared.
     uint64_t m_deviceSceneEpoch = 1;
@@ -150,10 +165,17 @@ private:
     std::future<void> m_devicePreparation;
     // The device m_devicePreparation prepares (under m_mutex).
     std::weak_ptr<device::RenderDevice> m_preparingDevice;
+    bool m_lightAovs = false; // the last run's passes write the light AOVs
     uint64_t m_devicePreparationEpoch = 0;
     std::chrono::steady_clock::time_point m_devicePreparationStart;
     std::shared_ptr<device::RenderDevice> m_previewDevice;
     PreviewMeasurement m_previewMeasurement;  // render thread only
+    // Direct-light previews' (PreviewMode::Direct), sized on their own.
+    PreviewMeasurement m_directPreviewMeasurement;  // render thread only
+    // Previews of geometric outputs only (primary rays alone), sized on
+    // their own: they cost far less than a colour preview of the same size.
+    PreviewMeasurement m_geometricPreviewMeasurement;  // render thread only
+    std::unique_ptr<PreviewScratch> m_previewScratch;  // render thread only
     int m_gpuPreviewDelayMs = 1000;
     // The preparation whose wait for m_gpuPreviewDelayMs a stop ended (the
     // host's interaction): later frames of it preview at once.
@@ -162,6 +184,15 @@ private:
 
     // The accumulation (render thread only).
     std::vector<unsigned int> m_committedRngStates;
+    // A pass's samples and RNG states (ProgressiveSettings::keepPassScratch
+    // keeps them here between runs).
+    struct PassScratch {
+        std::vector<Color3> colors;
+        std::vector<float> coverage;
+        std::vector<device::LightAovPixel> lightAovs;
+        std::vector<unsigned int> rngStates;
+    };
+    PassScratch m_passScratch;
     // Adaptive sampling: per-pixel RGB sums of all and of even-numbered
     // samples and the sample count (7 floats per pixel), and the pixels
     // still sampled.

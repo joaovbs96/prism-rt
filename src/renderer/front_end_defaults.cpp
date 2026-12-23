@@ -7,6 +7,7 @@
 #include <prism/session.h>
 
 #include "color/untagged_color.h"
+#include "core/utf8_path.h"
 #include "renderer/render_defaults.h"
 #include "scene/default_dome.h"
 
@@ -48,6 +49,10 @@ EnvironmentDefaultValues const& EnvironmentDefaults()
         result.gpuTextureFilter = environment.gpuTextureFilter;
         result.device = environment.device;
         result.textureStreaming = environment.textureStreaming;
+        result.cpuWorkerPriority = environment.cpuWorkerPriority;
+        result.cpuReservedThreads = environment.cpuReservedThreads;
+        result.keepPassScratch = environment.keepPassScratch == 1;
+        result.defaultCurveWidth = environment.defaultCurveWidth;
         return result;
     }();
     return values;
@@ -73,6 +78,9 @@ SessionOptions SessionOptions::BuiltIn()
     SessionOptions options;
     options.device = DevicePreference::Auto;
     options.settings = RenderSettings::BuiltIn();
+    options.progressive.cpuReservedThreads = defaults::kCpuReservedThreads;
+    options.progressive.cpuWorkerPriority = CpuWorkerPriority::Normal;
+    options.progressive.keepPassScratch = false;
     return options;
 }
 
@@ -88,6 +96,7 @@ SceneOptions SceneOptions::BuiltIn()
     options.displacementMaxFaces = uint64_t(defaults::kDisplacementMaxFaces);
     options.sharedTangents = SharedTangents::Auto;
     options.bvhQuality = BvhQuality::Auto;
+    options.defaultCurveWidth = defaults::kDefaultCurveWidth;
     return options;
 }
 
@@ -131,7 +140,7 @@ std::string BuiltInDomeTexture()
         for (std::filesystem::path const& root : {directory, directory.parent_path()}) {
             const std::filesystem::path candidate = root / "resources" / "default_dome" / "default_dome.hdr";
             std::error_code error;
-            if (std::filesystem::is_regular_file(candidate, error)) return candidate.string();
+            if (std::filesystem::is_regular_file(candidate, error)) return Utf8(candidate);
         }
         return std::string();
     }();
@@ -156,7 +165,7 @@ std::string DefaultDomeTexture()
 EnvironmentDesc EnvironmentFromFile(std::string const& path, float exposure)
 {
     std::error_code error;
-    if (path.empty() || !std::filesystem::exists(path, error))
+    if (path.empty() || !std::filesystem::exists(Utf8Path(path), error))
         throw Error(ErrorCode::NotFound, "Environment does not exist: " + path);
     EnvironmentDesc environment;
     environment.kind = EnvironmentDesc::Kind::LatLong;

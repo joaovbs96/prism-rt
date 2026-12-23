@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    renderSettingsPrimPath = "/Render/ReplaceProducts"
+    subLayers = [
+        @./denoise.usda@
+    ]
+    upAxis = "Y"
+)
+
+# The denoised colour as the colour AOV (docs/denoising.md): denoise.usda's
+# room and products, with prism:denoise:enabled on the active settings. The
+# CLI writes the denoised colour as the colour; the Hydra delegate's colour
+# AOV is the denoised colour too.
+over "Render"
+{
+    def RenderSettings "ReplaceProducts"
+    {
+        rel camera = </World/Camera>
+        uniform int2 resolution = (96, 64)
+        rel products = [</Render/Products/Denoise>]
+        int prism:sampling:samples = 16
+        int prism:paths:maxDepth = 12
+        bool prism:denoise:enabled = true
+    }
+}

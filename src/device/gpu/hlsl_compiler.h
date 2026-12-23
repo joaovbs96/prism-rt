@@ -53,6 +53,10 @@ PRISM_INTERNAL_API bool HlslCancelled(std::string const& error);
 // and `stage`, for keys of results cached by callers.
 PRISM_INTERNAL_API std::string HlslCompilerSignature(HlslTarget target, HlslStage const& stage = {});
 
+// The key of a shader compiled ahead (shader_pack.h): the text CompileHlsl
+// hands DXC and its options, on any machine. Carriage returns do not count.
+PRISM_INTERNAL_API std::string HlslPackKey(std::string const& source, HlslTarget target, HlslStage const& stage = {});
+
 // Whether a CompileHlsl error means DXC exceeded its memory limit (Windows).
 bool HlslTooLarge(std::string const& error);
 

@@ -12,7 +12,9 @@
 #include "core/render_profile.h"
 #include "renderer/renderer_context.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 
+#include <tbb/blocked_range.h>
 #include <tbb/blocked_range2d.h>
 #include <tbb/parallel_for.h>
 #include <tbb/task_arena.h>
@@ -34,6 +36,24 @@ Color3 const &LightAovValue(device::LightAovPixel const &pixel, AovKind kind)
 {
     return kind == AovKind::Albedo ? pixel.albedo : kind == AovKind::Diffuse ? pixel.diffuse
         : kind == AovKind::Specular ? pixel.specular : pixel.emission;
+}
+
+void WarnVolumeLimits(SceneManager const &scene)
+{
+    if (!volume::HasVolumes(scene.volumes)) return;
+    volume::VolumeSet const &set = *scene.volumes;
+    auto const &log = logging::Current();
+    if (const uint64_t n = set.stepCaps.load(std::memory_order_relaxed))
+        log.warnOnce("volume", "stepCaps",
+                     std::to_string(n) + " volume walks reached the limit of density lookups and ended there; the "
+                                         "image is darker where they did");
+    if (const uint64_t n = set.eventCaps.load(std::memory_order_relaxed))
+        log.warnOnce("volume", "eventCaps",
+                     std::to_string(n) + " paths reached " + std::to_string(defaults::kMaxVolumeDepth) +
+                         " scattering events in volumes and ended there; the image is darker where they did");
+    if (const uint64_t n = set.majorantMisses.load(std::memory_order_relaxed))
+        log.warnOnce("volume", "majorantMisses",
+                     std::to_string(n) + " volume density lookups were above their majorant; the image is biased there");
 }
 
 ProgressiveEngine::ProgressiveEngine(std::shared_ptr<RendererContext> renderer) : m_renderer(std::move(renderer))
@@ -102,24 +122,45 @@ void ProgressiveEngine::DeviceReplaced()
     ++m_deviceSceneEpoch;
 }
 
+// The integrator settings GPU devices copy into their scene data; every
+// device also keeps what it built for manifold NEE and the caustic pass.
+static auto DeviceSettings(SceneManager const &scene)
+{
+    return std::make_tuple(scene.max_depth, scene.rr_min_depth, scene.max_volume_depth, scene.environmentSampling,
+        int(scene.textureFiltering), scene.textureStreaming, scene.gpuTextureBudgetMiB, scene.gpuTexturePrecision, int(scene.gpuTextureFilter), scene.samplingOptions(),
+        int(scene.mneeMode), int(scene.causticPassMode));
+}
+
+void ProgressiveEngine::NotedScene(SceneManager &scene, uint64_t generation)
+{
+    const auto deviceSettings = DeviceSettings(scene);
+    std::lock_guard lock(m_mutex);
+    if (m_deviceScene == &scene && m_deviceGeneration == generation && m_deviceSettings == deviceSettings) return;
+    m_deviceScene = &scene;
+    m_deviceGeneration = generation;
+    m_deviceSettings = deviceSettings;
+    ++m_deviceSceneEpoch;
+}
+
 void ProgressiveEngine::NoteScene(device::RenderDevice &device, SceneManager &scene, uint64_t generation)
 {
     // Published edits replace the scene or advance its generation; camera
-    // changes do neither. GPU devices copy these integrator settings into
-    // their scene data, and every device keeps what it built for manifold
-    // NEE and the caustic pass, so a change must reach them like an edit.
-    const auto deviceSettings = std::make_tuple(scene.max_depth, scene.rr_min_depth, scene.environmentSampling,
-        int(scene.textureFiltering), scene.textureStreaming, scene.gpuTextureBudgetMiB, scene.gpuTexturePrecision, int(scene.gpuTextureFilter), scene.samplingOptions(),
-        int(scene.mneeMode), int(scene.causticPassMode));
-    std::lock_guard lock(m_mutex);
-    if (m_deviceScene != &scene || m_deviceGeneration != generation || m_deviceSettings != deviceSettings) {
-        device.SceneChanged(scene);
-        m_renderer->progress().End(Phase::Rendering);
-        m_deviceScene = &scene;
-        m_deviceGeneration = generation;
-        m_deviceSettings = deviceSettings;
-        ++m_deviceSceneEpoch;
+    // changes do neither. A change of the integrator settings devices copy
+    // must reach them like an edit.
+    const auto deviceSettings = DeviceSettings(scene);
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_deviceScene == &scene && m_deviceGeneration == generation && m_deviceSettings == deviceSettings) return;
     }
+    // Outside the mutex, which Stats() takes: the device may wait for a
+    // superseded preparation.
+    device.SceneChanged(scene);
+    m_renderer->progress().End(Phase::Rendering);
+    std::lock_guard lock(m_mutex);
+    m_deviceScene = &scene;
+    m_deviceGeneration = generation;
+    m_deviceSettings = deviceSettings;
+    ++m_deviceSceneEpoch;
 }
 
 ProgressiveStats ProgressiveEngine::Stats() const
@@ -127,6 +168,8 @@ ProgressiveStats ProgressiveEngine::Stats() const
     std::lock_guard lock(m_mutex);
     ProgressiveStats stats = m_stats;
     stats.devicePreparing = m_devicePreparedEpoch != m_deviceSceneEpoch;
+    if (!stats.devicePreparing && m_lightAovs)
+        if (auto const device = m_preparingDevice.lock()) stats.devicePreparing = device->LightAovsPending();
     // Render progress timing. A front end that restarted the accumulation
     // (samples 0) before the next run sees it as not started.
     Timing const &t = m_timing;
@@ -152,19 +195,60 @@ ProgressiveStats ProgressiveEngine::Stats() const
     return stats;
 }
 
-// A new accumulation of `pixels` pixels (0: not denoised). A denoise in
-// flight finishes on the worker unseen.
-void ProgressiveEngine::ResetDenoise(size_t pixels)
+// Stops a denoise in flight (its accumulation is over or interrupted): it
+// is never published, and the loop schedules a fresh one when it resumes.
+void ProgressiveEngine::CancelDenoise()
 {
+    if (m_denoiseJob && !m_denoiseJob->done.load(std::memory_order_acquire)) {
+        m_denoiseJob->cancel.store(true, std::memory_order_relaxed);
+    }
+}
+
+namespace {
+// `values` holds `count` zeros. With `keep`, storage of that size is cleared
+// in parallel rather than allocated again.
+template <class T>
+void ClearScratch(std::vector<T> &values, size_t count, bool keep)
+{
+    if (!keep || values.size() != count) {
+        values.assign(count, T{});
+        return;
+    }
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, count, size_t(1) << 16),
+        [&](tbb::blocked_range<size_t> const &range) {
+            std::fill(values.begin() + range.begin(), values.begin() + range.end(), T{});
+        });
+}
+} // namespace
+
+// A new accumulation of `pixels` pixels (0: not denoised). A denoise in
+// flight is cancelled. `keep`: storage of that size is reused, and kept
+// when the accumulation is not denoised (keepPassScratch).
+void ProgressiveEngine::ResetDenoise(size_t pixels, bool keep)
+{
+    CancelDenoise();
     if (pixels) {
-        m_denoiseSums.assign(pixels * kDenoiseFloats, 0.0f);
-        m_denoiseCounts.assign(pixels, 0u);
+        ClearScratch(m_denoiseSums, pixels * kDenoiseFloats, keep);
+        ClearScratch(m_denoiseCounts, pixels, keep);
+    } else if (keep) {
+        // Emptied but not freed: a resumed accumulation that denoises starts
+        // its sums over (their size no longer matches).
+        m_denoiseSums.clear();
+        m_denoiseCounts.clear();
     } else {
         std::vector<float>().swap(m_denoiseSums);
         std::vector<uint32_t>().swap(m_denoiseCounts);
     }
     m_denoiseJob.reset();
     m_denoisedSamples = 0;
+    denoisedSamples.store(0);
+}
+
+void ProgressiveEngine::ReleasePassScratch()
+{
+    m_passScratch = {};
+    std::lock_guard lock(m_mutex);
+    m_stats.passScratchBytes = 0;
 }
 
 ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, ProgressiveTarget &target)
@@ -193,6 +277,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     const bool guidesOnly = denoising && !hasLight;
     hasLight |= denoising;
     const int sampleCount = hasColor ? std::max(1, settings.samples) : 1;
+    const bool keepScratch = settings.keepPassScratch;
+    if (!keepScratch) ReleasePassScratch();
     // Render progress timing: a new accumulation starts over; the time
     // counts from the end of device preparation to the end of this run.
     {
@@ -217,13 +303,36 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             t.rendering = t.preparing = false;
         }
     } timingEnd{*this};
+    // A stopped run (a camera move, an edit, a pause) cancels its denoise in
+    // flight, which would otherwise hold the cores the next preview needs.
+    struct StopDenoise {
+        ProgressiveEngine &engine;
+        ProgressiveTarget &target;
+        ~StopDenoise()
+        {
+            if (target.StopRequested()) engine.CancelDenoise();
+        }
+    } stopDenoise{*this, target};
     // Kernel compilation and scene upload happen here, not inside the
     // preview or pass, so a host stop never waits for them.
     // While a GPU device is still preparing, the CPU device renders instead
     // (activeDevice) and the loop below hands over once the GPU is ready.
     // The light AOVs (and denoising's guides) are asked for from the first
     // pass: the device may build their kernel alongside the scene's.
-    if (renderDevice && hasLight) renderDevice->ExpectLightAovs();
+    {
+        const bool prepared = !renderDevice || !hasLight || renderDevice->ExpectLightAovs();
+        std::lock_guard lock(m_mutex);
+        m_lightAovs = hasLight;
+        // A new epoch: a preparation that already ran, collected or not, lacks them.
+        if (!prepared) ++m_deviceSceneEpoch;
+    }
+    // Where a CPU preview may cover the preparation, the images already
+    // depend on its timing: the GPU may then start before its kernel is built.
+    if (renderDevice &&
+        !renderDevice->AllowInterimLayout(settings.gpuPreparationPreview && !settings.textureStreamingPrepass)) {
+        std::lock_guard lock(m_mutex);
+        ++m_deviceSceneEpoch;
+    }
     device::RenderDevice *activeDevice = renderDevice.get();
     bool previewingGpu = false;
     if (hasColor || hasGeometric) {
@@ -256,16 +365,38 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // load): a frame that reads them would wait for it inside its render
     // call, where a stop cannot end the wait. Wait here instead.
     auto lightAovsReady = [&] {
+        if (!activeDevice->LightAovsPending()) return true;
+        // Preparation, not rendering time.
+        auto setPreparing = [&](bool preparing) {
+            std::lock_guard lock(m_mutex);
+            auto const now = std::chrono::steady_clock::now();
+            if (preparing) m_timing.seconds += std::chrono::duration<double>(now - m_timing.since).count();
+            m_timing.since = now;
+            m_timing.preparing = preparing;
+            m_timing.rendering = !preparing;
+        };
+        setPreparing(true);
         while (activeDevice->LightAovsPending()) {
             if (target.StopRequested()) return false;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
+        setPreparing(false);
         return true;
     };
     const bool previewLightAovs = std::any_of(outputs.begin(), outputs.end(), [](ProgressiveOutput const &output) {
         return output.bound && output::LightAov(output.kind);
     });
-    if (firstSample == 0 && hasColor && !settings.textureStreamingPrepass && !target.SkipPreview()) {
+    // A direct-light preview was shown before this accumulation's first pass
+    // (the pass loop shows that pass whole and honours previewHoldSamples).
+    bool directPreviewShown = false;
+    // A view of geometric outputs only (no colour, no light AOV) previews
+    // too in approximate mode: that preview traces the primary rays alone
+    // (PreviewRequest::traceColor; on the host for every device) at the
+    // preview's reduced size, before the full-resolution geometric pass.
+    const bool geometricPreview = !hasColor && hasGeometric &&
+                                  settings.previewMode == PreviewMode::Approximate && !previewingGpu;
+    if (firstSample == 0 && (hasColor || geometricPreview) && settings.previewEnabled &&
+        !settings.textureStreamingPrepass && !target.SkipPreview()) {
         // The preview runs on the render thread. The front end captured its
         // outputs after stopping their previous user.
         const auto deviceKind = activeDevice->Info().kind;
@@ -283,14 +414,45 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             : !gpuPreview ? (previewingGpu && settings.adaptivePreview ? 256 : 96)
             : settings.adaptivePreview ? std::max(fullDimension, 16) : 512;
         int previewMaxDimension = maxDimension;
-        if (settings.adaptivePreview) {
+        // A direct-light or approximate preview is sized between
+        // previewMinScale of the view and the full view, or
+        // previewMaxDimension when set. The CPU preview that covers a GPU's
+        // preparation is approximate too (the first image of a viewport that
+        // opens a scene), while a direct one stays path traced.
+        const bool approximate = settings.previewMode == PreviewMode::Approximate;
+        const bool direct = (settings.previewMode == PreviewMode::Direct && !previewingGpu) || approximate;
+        if (direct) {
+            const int directMax = settings.previewMaxDimension > 0
+                ? std::clamp(settings.previewMaxDimension, 16, std::max(fullDimension, 16))
+                : std::max(fullDimension, 16);
+            const float minScale = std::clamp(settings.previewMinScale, 0.1f, 1.0f);
+            const int directFloor = static_cast<int>(std::lround(minScale * fullDimension));
+            // A geometric-only preview traces on the host whatever the
+            // device: it is sized as the CPU device's.
+            previewMaxDimension = settings.adaptivePreview
+                ? AdaptiveDirectPreviewDimension(geometricPreview ? m_geometricPreviewMeasurement
+                                                                  : m_directPreviewMeasurement,
+                                                 settings.previewTargetMs, directMax, directFloor,
+                                                 gpuPreview && !geometricPreview)
+                : directMax;
+        } else if (settings.adaptivePreview) {
             previewMaxDimension = AdaptivePreviewDimension(m_previewMeasurement, settings.previewTargetMs,
                                                            maxDimension, fullDimension, gpuPreview);
         }
         if (previewLightAovs && !lightAovsReady()) return Outcome::Stopped;
+        PreviewOptions previewOptions;
+        previewOptions.direct = direct;
+        previewOptions.approximate = approximate;
+        // Denoising needs the guides' kernel: until it is built the preview
+        // stays raw rather than wait for it. An approximate preview has no
+        // noise to remove.
+        previewOptions.denoise =
+            direct && !approximate && settings.previewDenoise && !activeDevice->LightAovsPending();
+        if (!m_previewScratch) m_previewScratch = std::make_unique<PreviewScratch>();
         auto const previewStart = std::chrono::steady_clock::now();
         PreviewResult const preview = RenderPreview(scene, run.view, settings, previewMaxDimension, outputs, target,
-                                                    frame, colorTracedPixels, *activeDevice);
+                                                    frame, colorTracedPixels, *activeDevice, previewOptions,
+                                                    m_previewScratch.get());
         // A preview published before a stop is shown: it counts, it sizes
         // the next one and its frame is the displayed one. The host's camera
         // updates usually arrive while a preview publishes; ignoring those
@@ -309,11 +471,21 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             m_stats.previewBoundAovCount = preview.boundAovCount;
             m_stats.previewWidth = preview.width;
             m_stats.previewHeight = preview.height;
+            m_stats.previewDirect = direct && !approximate;
+            m_stats.previewMode = approximate ? 2 : direct ? 1 : 0;
+            m_stats.previewDenoised = preview.denoised;
+            m_stats.previewDenoiseMilliseconds = preview.denoiseMilliseconds;
             if (preview.published) {
                 m_stats.previewCostMilliseconds = preview.traceMilliseconds + preview.publicationMilliseconds;
-                m_previewMeasurement = {true, gpuPreview, preview.traceMilliseconds,
-                                        preview.publicationMilliseconds, preview.width, preview.height};
+                (geometricPreview ? m_geometricPreviewMeasurement
+                 : direct         ? m_directPreviewMeasurement
+                                  : m_previewMeasurement) =
+                    {true, gpuPreview && !geometricPreview, preview.traceMilliseconds, preview.publicationMilliseconds, preview.width,
+                     preview.height};
+                if (direct && m_stats.previewCostMilliseconds > double(settings.previewTargetMs))
+                    ++m_stats.previewOverTarget;
                 firstPreview = m_stats.previewPublishes++ == 0;
+                directPreviewShown = direct;
             }
         }
         if (preview.published) {
@@ -354,20 +526,21 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         else
             std::vector<unsigned int>().swap(m_committedRngStates);
         if (hasColor && settings.adaptiveThreshold > 0.0f) {
-            m_adaptiveSums.assign(static_cast<size_t>(width) * height * 7, 0.0f);
+            ClearScratch(m_adaptiveSums, static_cast<size_t>(width) * height * 7, keepScratch);
             m_adaptiveActive.Reset(width, height);
         } else {
-            std::vector<float>().swap(m_adaptiveSums);
+            if (keepScratch) m_adaptiveSums.clear();
+            else std::vector<float>().swap(m_adaptiveSums);
             m_adaptiveActive = {};
         }
         activePixelFraction.store(1.0);
         timeLimitFraction.store(0.0);
         timeLimitReached.store(false);
-        ResetDenoise(denoising ? static_cast<size_t>(width) * height : 0);
+        ResetDenoise(denoising ? static_cast<size_t>(width) * height : 0, keepScratch);
     }
     // A resumed accumulation keeps its sums (they always match its size).
     if (denoising && m_denoiseCounts.size() != static_cast<size_t>(width) * height)
-        ResetDenoise(static_cast<size_t>(width) * height);
+        ResetDenoise(static_cast<size_t>(width) * height, keepScratch);
     CameraRayParameters const &cameraParameters = run.view.rays;
     DumpCameraRayDiagnostics(cameraParameters, width, height, settings.seed, run.diagnosticsLabel);
     // A device that streams textures loads the levels this view asks for and
@@ -423,6 +596,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         }
         resolvedOutputs.push_back({output.bound, kind, plane});
     }
+    const std::vector<size_t> publishOrder =
+        PublicationOrder(outputs.size(), [&](size_t index) { return outputs[index].kind; });
     // Starts a denoise of the accumulation so far on the denoise worker.
     // `interval`: a preview while the render goes on (every denoiseInterval
     // passes), denoised without the guides' prefilter: the guides are means
@@ -467,6 +642,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     auto publishDenoise = [&]() -> bool {
         auto const job = m_denoiseJob;
         if (!job || job->published || !job->done.load(std::memory_order_acquire)) return false;
+        if (job->cancelled) {
+            // Dropped: the next denoise covers the samples since the last
+            // published one.
+            m_denoiseJob.reset();
+            m_denoisedSamples = denoisedSamples.load();
+            return false;
+        }
         job->published = true;
         if (job->frame != frame || job->output.size() != static_cast<size_t>(width) * height * 4)
             return false;
@@ -478,6 +660,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         }
         if (settings.denoise) target.PresentDenoisedColor(job->output, width, height, frame);
         denoisesPublished.fetch_add(1);
+        denoisedSamples.store(job->samples);
         lastDenoiseMilliseconds.store(job->milliseconds);
         {
             std::lock_guard lock(m_mutex);
@@ -488,10 +671,24 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     auto denoiseInFlight = [&] {
         return m_denoiseJob && !m_denoiseJob->done.load(std::memory_order_acquire);
     };
-    std::vector<Color3> passColors(hasColor ? scratchPixels : 0);
-    std::vector<float> passCoverage(hasColor ? scratchPixels : 0);
-    std::vector<device::LightAovPixel> passLightAovs(hasLight ? scratchPixels : 0);
-    std::vector<unsigned int> rngStates(hasColor ? scratchPixels : 0);
+    // The pass's samples and RNG states: this run's, or with keepPassScratch
+    // the engine's, kept between runs. A pass writes every pixel it traces
+    // and nothing reads the others, so kept storage is not cleared.
+    PassScratch localScratch;
+    PassScratch &scratch = keepScratch ? m_passScratch : localScratch;
+    // A plane this run doesn't use is freed, not kept for a later run.
+    auto size = [](auto &plane, bool used, size_t count) {
+        if (used) plane.resize(count);
+        else std::decay_t<decltype(plane)>().swap(plane);
+    };
+    size(scratch.colors, hasColor, scratchPixels);
+    size(scratch.coverage, hasColor, scratchPixels);
+    size(scratch.lightAovs, hasLight, scratchPixels);
+    size(scratch.rngStates, hasColor, scratchPixels);
+    std::vector<Color3> &passColors = scratch.colors;
+    std::vector<float> &passCoverage = scratch.coverage;
+    std::vector<device::LightAovPixel> &passLightAovs = scratch.lightAovs;
+    std::vector<unsigned int> &rngStates = scratch.rngStates;
     {
         std::lock_guard lock(m_mutex);
         m_stats.firstPassPrimaryScratchBytes = 0;
@@ -501,6 +698,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         m_stats.colorPassScratchBytes = passColors.capacity() * sizeof(Color3) +
             passCoverage.capacity() * sizeof(float) +
             passLightAovs.capacity() * sizeof(device::LightAovPixel);
+        m_stats.passScratchBytes = !keepScratch ? 0 :
+            passColors.capacity() * sizeof(Color3) + passCoverage.capacity() * sizeof(float) +
+            passLightAovs.capacity() * sizeof(device::LightAovPixel) + rngStates.capacity() * sizeof(unsigned int);
         m_stats.colorRngStorageBytes = (rngStates.capacity() + m_committedRngStates.capacity()) * sizeof(unsigned int);
     }
     if (!hasColor && !hasGeometric) {
@@ -559,6 +759,41 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         timeMark = now;
         return timeLimit > 0.0 ? m_accumulationSeconds / timeLimit : 0.0;
     };
+    // Discards the colour accumulation so far; the next pass is sample 0.
+    // Geometric outputs are kept: they do not depend on the device's samples.
+    auto restartAccumulation = [&] {
+        for (size_t index = 0; index < outputs.size(); ++index)
+            if (TracedAov(outputs[index].kind) && outputs[index].bound) target.BeginFrame(index, false);
+        if (!m_adaptiveSums.empty()) {
+            std::fill(m_adaptiveSums.begin(), m_adaptiveSums.end(), 0.0f);
+            m_adaptiveActive.Reset(width, height);
+        }
+        samples.store(0);
+        if (denoising) ResetDenoise(static_cast<size_t>(width) * height, keepScratch);
+        std::lock_guard lock(m_mutex);
+        m_timing.passes.clear();
+        m_timing.completedPasses = 0;
+        m_timing.activePixels = size_t(width) * height;
+    };
+    // After a direct-light preview the path-traced passes are brighter (they
+    // add the indirect light): the first pass is shown whole rather than tile
+    // by tile, and with previewHoldSamples the preview stays until that many
+    // samples. Both only for previewHoldMs (by default half a second with
+    // previewHoldSamples, else none), so a slow scene never looks frozen.
+    const int holdMilliseconds = settings.previewHoldMs >= 0 ? std::min(settings.previewHoldMs, 2000)
+                                 : settings.previewHoldSamples > 0 ? 500 : 0;
+    const auto handoverDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(holdMilliseconds);
+    auto handoverOpen = [&] {
+        return directPreviewShown && std::chrono::steady_clock::now() < handoverDeadline;
+    };
+    auto holdPublication = [&](int sample) {
+        return sample + 1 < std::min(settings.previewHoldSamples, sampleCount) && handoverOpen();
+    };
+    auto holdTiles = [&](int sample) { return (sample == 0 || holdPublication(sample)) && handoverOpen(); };
+    // The last pass was held: the loop ended early (adaptive convergence, the
+    // time limit) with the preview still on display, so the accumulation is
+    // published after it.
+    bool lastHeld = false;
     profiling::Attach profile;
     for (int sample = firstSample; sample < sampleCount; ++sample) {
         if (adaptive.Enabled() && m_adaptiveActive.Count() == 0) break;
@@ -609,8 +844,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                 // streamed textures for this view first, as an offline
                 // render does before its first sample, instead of tracing
                 // the rest with the coarse levels its first passes find.
+                // If that fails, its passes load them as they go.
                 if (hasColor) {
-                    settleTextures(sample);
+                    try {
+                        settleTextures(sample);
+                    } catch (std::exception const &failure) {
+                        m_renderer->logger().warning("device", failure.what());
+                    }
                     if (target.StopRequested()) return Outcome::Stopped;
                 }
             } else {
@@ -621,20 +861,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         // resident, the accumulation starts again (the device bounds how
         // often). Geometric outputs are kept: they do not sample textures.
         if (!previewingGpu && sample > 0 && hasColor && activeDevice->AccumulationOutdated(scene)) {
-            for (size_t index = 0; index < outputs.size(); ++index)
-                if (TracedAov(outputs[index].kind) && outputs[index].bound) target.BeginFrame(index, false);
-            if (!m_adaptiveSums.empty()) {
-                std::fill(m_adaptiveSums.begin(), m_adaptiveSums.end(), 0.0f);
-                m_adaptiveActive.Reset(width, height);
-            }
-            samples.store(0);
-            if (denoising) ResetDenoise(static_cast<size_t>(width) * height);
-            {
-                std::lock_guard lock(m_mutex);
-                m_timing.passes.clear();
-                m_timing.completedPasses = 0;
-                m_timing.activePixels = size_t(width) * height;
-            }
+            restartAccumulation();
             textureStreamingRestarts.fetch_add(1);
             load_profile::Mark("frame.texture_restart", "sample=" + std::to_string(sample));
             restarted = true;
@@ -697,7 +924,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             ready[position].store(true, std::memory_order_release);
         };
         // Reserve execution capacity for the host and coordinator.
-        passRequest.concurrency = std::max(1, tbb::this_task_arena::max_concurrency() - 2);
+        passRequest.concurrency =
+            std::max(1, tbb::this_task_arena::max_concurrency() - std::max(0, settings.cpuReservedThreads));
+        passRequest.workerPriority = settings.cpuWorkerPriority;
         // The CPU preview shares the machine with the GPU preparation (DXC and
         // driver compiles). More preview threads than about a quarter of the
         // machine's slow the preparation noticeably, a few do not: keep an
@@ -723,6 +952,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             };
             try {
                 passDevice->RenderPass(scene, passRequest);
+                WarnVolumeLimits(scene);
             } catch (...) { finish(); throw; }
             finish();
         });
@@ -748,8 +978,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             }
             waitMilliseconds += milliseconds(Clock::now() - waitStart);
             if (done) break;
-            if (denoising && !target.StopRequested()) publishDenoise();
-            if (!target.StopRequested() && presenting) {
+            if (denoising && !target.StopRequested() && !holdPublication(sample)) publishDenoise();
+            if (!target.StopRequested() && presenting && !holdTiles(sample)) {
                 const auto payloadStart = Clock::now();
                 std::vector<size_t> completed;
                 for (size_t i = 0; i < tiles.size(); ++i)
@@ -786,12 +1016,29 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         // Also propagates worker errors; never release worker-owned memory
         // while cancellation or an exception is still draining the TBB job.
         worker.get();
-        if (target.StopRequested()) return Outcome::Stopped;
+        // The device lost its GPU during the pass and renders on the CPU
+        // device from now on: this pass and the samples before it are
+        // discarded, and the frame renders again from sample 0, so the image
+        // is the CPU device's alone. After a stop the next Run does so.
+        const bool restart = passDevice->TakeAccumulationRestart();
+        if (target.StopRequested()) {
+            if (restart) samples.store(0);
+            return Outcome::Stopped;
+        }
         const auto commitStart = std::chrono::steady_clock::now();
         profiling::Scope filmTimer(profiling::Film);
         // Release previous raw image references so publication can recycle
         // their storage.
         if (presenting) target.EndPresentation();
+        if (restart) {
+            restartAccumulation();
+            // The geometric outputs were published after the first pass and
+            // its primary hits released; a failed first pass resolves them again.
+            if (sample > 0) restarted = true;
+            load_profile::Mark("frame.device_fallback_restart", "sample=" + std::to_string(sample));
+            sample = -1;
+            continue;
+        }
         // Commit is bounded buffer work: finish it even if a stop arrives.
         // The next RNG state and sample count advance only with publication.
         tbb::parallel_for(tbb::blocked_range2d<unsigned int>(0, height, 8, 0, width, 8),
@@ -851,11 +1098,20 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                     }
                 }
             });
-        for (size_t index = 0; index < outputs.size(); ++index) {
+        // Held passes (previewHoldSamples) keep the preview on display; the
+        // geometric AOVs, written only now, are published all the same.
+        const bool held = holdPublication(sample);
+        lastHeld = held;
+        if (held) {
+            std::lock_guard lock(m_mutex);
+            ++m_stats.previewHeldPasses;
+        }
+        for (size_t index : publishOrder) {
             // Geometric AOVs are deterministic and only written on sample 0.
             // Color changes every pass as accumulation progresses.
             if ((sample != 0 || restarted) && !TracedAov(outputs[index].kind)) continue;
             if (outputs[index].kind == AovKind::Denoised) continue;
+            if (held && TracedAov(outputs[index].kind)) continue;
             if (outputs[index].bound) target.Publish(index, frame);
         }
         target.FramePublished(frame);
@@ -925,7 +1181,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             t.completedPasses = static_cast<uint64_t>(sample + 1);
             t.activePixels = adaptive.Enabled() ? m_adaptiveActive.Count() : static_cast<size_t>(width) * height;
         }
-        if (denoising) {
+        if (denoising && !held) {
             publishDenoise();
             // Every denoiseInterval passes (the last pass denoises below).
             if (!denoiseInFlight() && sample + 1 < sampleCount &&
@@ -939,6 +1195,12 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         }
     }
     if (target.StopRequested()) return Outcome::Stopped;
+    if (lastHeld) {
+        for (size_t index : publishOrder)
+            if (outputs[index].bound && TracedAov(outputs[index].kind) && outputs[index].kind != AovKind::Denoised)
+                target.Publish(index, frame);
+        target.FramePublished(frame);
+    }
     // The final denoise: the last samples with the current settings. The
     // render thread waits for it here, still answering a stop at once.
     if (denoising && samples.load() > 0) {

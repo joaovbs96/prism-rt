@@ -16,6 +16,8 @@
 // links them.
 
 #include "core/internal_export.h"
+#include "device/gpu/kernel_features.h"
+#include "device/gpu/resource_limits.h"
 #include "core/progress.h"
 #include "material/program/layout_rules.h"
 #include "material/program/material_program.h"
@@ -187,6 +189,10 @@ bool PipelineStatisticsSetting();
 // as hung (PRISM_GPU_TIMEOUT_SECONDS, default 60 s), and the error for it.
 PRISM_INTERNAL_API uint64_t FenceTimeoutNanoseconds();
 PRISM_INTERNAL_API std::string FenceTimeoutError();
+// The error of work asked of a lost device (VK_ERROR_DEVICE_LOST), and what a
+// lost device most likely means and what to do about it (logged once).
+PRISM_INTERNAL_API std::string DeviceLostError();
+PRISM_INTERNAL_API std::string DeviceLostAdvice();
 
 // Shader cache files (SPIR-V, pipeline cache data). They are written whole
 // (a flushed temporary file renamed over the old one) with a trailer of their
@@ -210,7 +216,7 @@ bool PipelineCacheDataMatches(std::vector<char> const& data, VkPhysicalDevicePro
 // kernel features compiled in (MdlShaderCode::kernelFeatures).
 PRISM_INTERNAL_API bool RaygenSource(ReorderMode reorder, uint32_t programs, bool varyingEmitters,
                                      std::string* source, std::string* error, bool lightAovs = false,
-                                     bool nestedDielectrics = false, uint32_t kernelFeatures = 0xffffffffu);
+                                     bool nestedDielectrics = false, uint32_t kernelFeatures = gpu::kAllKernelFeatures);
 // A program is one callable (Whole: the BSDF sample, evaluations and medium,
 // the cutout and emission queries) or, when its code is large, two: Sample
 // (the BSDF sample and medium, the cutout and emission queries) and Evaluate
@@ -330,7 +336,7 @@ public:
     // it. The future is ready once the shader is (invalid without libraries,
     // where there is nothing to keep). Unlike a prediction, it neither ends
     // the predictions nor is cancelled by them.
-    std::shared_future<std::shared_ptr<const ShaderBuild>> warmRaygen(std::string source);
+    std::shared_future<std::shared_ptr<const ShaderBuild>> warmRaygen(std::string source, bool lightAovs = false);
     // Callables prefetched, and those of them finished (statistics).
     uint32_t prefetched() const { return m_prefetched.load(); }
     uint32_t prefetchedDone() const { return m_prefetchedDone.load(); }
@@ -431,6 +437,8 @@ public:
     void trace(VkCommandBuffer commands, uint32_t width, uint32_t height) const;
     VkPipeline pipeline() const { return m_pipeline; }
     CallableBuildReport const& report() const { return m_report; }
+    // Counts the shader binding table's memory in the device's allocations.
+    void countAllocations(gpu::AllocationCount* count) { m_allocations = count; }
 
 private:
     bool createBindingTable(uint32_t groups, std::string* error);
@@ -447,6 +455,7 @@ private:
     VkPipeline m_pipeline = VK_NULL_HANDLE;
     VkBuffer m_table = VK_NULL_HANDLE;
     VkDeviceMemory m_tableMemory = VK_NULL_HANDLE;
+    gpu::AllocationCount* m_allocations = nullptr;
     VkStridedDeviceAddressRegionKHR m_raygen{};
     VkStridedDeviceAddressRegionKHR m_callables{};
     std::vector<uint32_t> m_slots;  // the group (shader) of each callable slot (CallableSlots)

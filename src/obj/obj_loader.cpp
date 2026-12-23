@@ -11,7 +11,7 @@ namespace prism::obj {
 
 LoadResult Load(Scene& scene, std::filesystem::path const& path)
 {
-    if (!std::filesystem::exists(path)) throw Error(ErrorCode::NotFound, "OBJ file not found: " + path.string());
+    if (!std::filesystem::exists(path)) throw Error(ErrorCode::NotFound, "OBJ file not found: " + Utf8(path));
     RendererContext& renderer = detail::SceneAccess::context(scene);
     // Material problems of the load go to the scene's renderer (strict mode).
     prism::logging::Bind logBinding(&renderer.logger());

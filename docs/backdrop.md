@@ -44,7 +44,7 @@ The wall stands where the cyclorama's curve starts on the floor, a fixed gap beh
 | `--backdrop-shape SHAPE` | `prism:geometry:backdropShape` | `shape` | `cyclorama` or `wall`. Default `cyclorama` |
 | `--backdrop-up-axis y\|z` | `prism:geometry:backdropUpAxis` | `up_axis` | The scene's up axis. Default: the USD stage's `upAxis`; `y` for glTF and OBJ |
 | `--backdrop-azimuth DEGREES` | `prism:geometry:backdropAzimuth` | `azimuth` | Turns the backdrop, its key light and its camera about the up axis, counter-clockwise seen from above. Default 0: the wall is at -Z, or at +Y when Z is up; with a camera of your own, it counts from the side that faces that camera (see [Camera](#camera)) |
-| `--backdrop-bounds X0,Y0,Z0,X1,Y1,Z1` | | `bounds` | The subject's world bounds. Default: the bounds of the scene's visible geometry |
+| `--backdrop-bounds X0,Y0,Z0,X1,Y1,Z1` | | `bounds` | The subject's world bounds. Default: the bounds of the scene's visible geometry, volumes left out |
 | `--width`, `--height` | | `width`, `height` | The camera frames the subject for this aspect ratio. Python's default is 768x512 |
 | `--env`, `--env-color` | | | Keep these instead of the backdrop's dome |
 
@@ -60,7 +60,9 @@ In usdview and other Hydra hosts, the backdrop renders from the viewer's camera 
 
 ## Bounds
 
-The bounds hold the visible meshes and spheres of `default` and `render` purpose, at the frame time. Instanced meshes count with the box of their points. Subdivision and displacement are not applied. With an azimuth, the corners of these world bounds are measured along the turned backdrop, so the floor and margins still fit; the box is then a little larger than the subject.
+The bounds hold the visible meshes, spheres and curves of `default` and `render` purpose, at the frame time. Instanced meshes count with the box of their points, and curves with their control points and the widest radius of the prim (the default curve width's when it has no widths). Subdivision and displacement are not applied. With an azimuth, the corners of these world bounds are measured along the turned backdrop, so the floor and margins still fit; the box is then a little larger than the subject.
+
+Volumes are not measured: the box of a grid also holds the thin haze and the margin around what shows of it. A scene of volumes alone needs the subject's bounds (`--backdrop-bounds`, or `bounds` in Python). Hydra has no setting for them, so such a stage gets no backdrop there.
 
 A large ground plane or sky sphere makes the bounds large and the subject small. Give the subject's bounds instead:
 
@@ -110,6 +112,6 @@ For USD files, `prism::usd::LoadWithBackdrop` (`prism/usd.h`) loads the stage wi
 | Problem | Command line | Python and C++ |
 | --- | --- | --- |
 | An unknown style, shape or axis | Error, exit status 1 | `InvalidArgumentError` (Hydra: a warning, and the previous value stays) |
-| The scene has no visible geometry | Error, exit status 1 | `InvalidArgumentError` |
+| The scene has no visible geometry (volumes do not count) | Error, exit status 1 | `InvalidArgumentError` |
 | `--backdrop` with `--material` | Error, exit status 1 | |
 | A second backdrop in one scene | | `InvalidArgumentError` |

@@ -1,15 +1,20 @@
 // The Metal device's SPIRV-Cross path without a GPU: a scene's compute kernel
 // compiles (DXC -> SPIR-V -> MSL), and the MSL argument buffer's ids are the
 // entries the host writes (metal_device.mm): every buffer at its kSlot*, the
-// acceleration structure at kSlotAccel, the samplers from kSlotImageBase and
-// the images from SpirvImageBase(), after them.
-//   prism_metal_spirv_cross_layout_test <scene.usda> [spheres|callables]
-// With "spheres" the kernel must also commit procedural (sphere) candidates.
+// acceleration structure at kSlotAccel, the samplers from kSlotImageBase, the
+// volume buffer at SpirvVolumeSlot() and the images from SpirvImageBase(),
+// after them.
+//   prism_metal_spirv_cross_layout_test <scene.usda> [spheres|hair|volumes|callables|volumes_callables]
+// With "spheres" the kernel must also commit procedural (sphere) candidates;
+// with "hair" also curve pieces, and dispatch the scene's hair BSDFs; with
+// "volumes" the kernel is a scene's with volumes and volume materials (the
+// volume code reads the buffer whatever the scene holds).
 // With "callables" the callable layout instead (metal_device.mm
 // compileSpirvCrossCallables): the kernel calls the material functions through
 // the visible function table at MaterialFunctionTableSlot(), each program is a
 // [[visible]] function of the table's type, both pass the same MaterialCall,
-// and each program takes every argument in the address space it is passed in.
+// and each program takes every argument in the address space it is passed in
+// ("volumes_callables": with the kernel of a scene with volumes).
 #include "device/gpu/gpu_scene.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/hlsl_fp32_rewrite.h"
@@ -63,15 +68,18 @@ std::map<std::string, uint32_t> Members(std::string const& msl)
     return found;
 }
 
-int Callables(std::vector<Material const*> const& materials, GpuSceneData const& data)
+int Callables(std::vector<Material const*> const& materials, GpuSceneData const& data, bool volumes)
 {
     namespace metal = prism::device::metal;
     auto set = CachedProgramShaderCode(materials);
     check(set && set->success && set->perProgram && !set->programs.empty(), "the scene has per-program code");
     if (!set || !set->success || set->programs.empty()) return 1;
-    const uint32_t features = SceneKernelFeatures(data, *set, /*textureFeedback=*/false);
+    const uint32_t features = SceneKernelFeatures(data, *set, /*textureFeedback=*/false) |
+        (volumes ? uint32_t(kFeatureVolumes | kFeatureVolumeMaterials) : 0u);
     std::string error, kernel, kernelMsl;
-    check(AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, std::string(), &kernel, &error), "kernel: " + error);
+    check(AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, std::string(), &kernel, &error, /*costProfile=*/false,
+                         volumes),
+          "kernel: " + error);
     kernel = "#define PRISM_CALL_MATERIALS 1\n#define PRISM_MATERIAL_FUNCTIONS 1\n" + KernelFeatureDefines(features) + kernel;
     check(Translate(kernel, &kernelMsl, &error) && metal::MaterialFunctionKernelMsl(&kernelMsl, &error),
           "the material-calling kernel translates: " + error);
@@ -80,6 +88,11 @@ int Callables(std::vector<Material const*> const& materials, GpuSceneData const&
     check(kernelMsl.find(table) != std::string::npos, "the kernel's argument buffer has the function table");
     check(kernelMsl.find("spvDescriptorSet0.g_materialFunctions[") != std::string::npos,
           "the kernel calls through the table");
+    const std::map<std::string, uint32_t> kernelMembers = Members(kernelMsl);
+    const auto grids = kernelMembers.find("g_volumes");
+    check(volumes ? grids != kernelMembers.end() && grids->second == metal::SpirvVolumeSlot()
+                  : grids == kernelMembers.end(),
+          "the volume buffer is in the kernels of scenes with volumes only, at the host's entry");
     static const std::regex site(R"(prism_material_function\(([^;]*)\);)");
     size_t sites = 0;
     for (auto it = std::sregex_iterator(kernelMsl.begin(), kernelMsl.end(), site); it != std::sregex_iterator(); ++it) {
@@ -148,28 +161,36 @@ int Callables(std::vector<Material const*> const& materials, GpuSceneData const&
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        std::cerr << "usage: prism_metal_spirv_cross_layout_test <scene.usda> [spheres]\n";
+        std::cerr << "usage: prism_metal_spirv_cross_layout_test <scene.usda> [spheres|hair|volumes|callables|volumes_callables]\n";
         return 2;
     }
-    const bool spheres = argc > 2 && std::string_view(argv[2]) == "spheres";
-    const bool callables = argc > 2 && std::string_view(argv[2]) == "callables";
+    const bool hair = argc > 2 && std::string_view(argv[2]) == "hair";
+    const bool spheres = hair || (argc > 2 && std::string_view(argv[2]) == "spheres");
+    const bool volumes = argc > 2 && std::string_view(argv[2]).starts_with("volumes");
+    const bool callables = argc > 2 && std::string_view(argv[2]).ends_with("callables");
     const prism::Renderer renderer(prism::test::TestRendererOptions());
     prism::Scene api = renderer.createScene();
     SceneManager& scene = prism::test::LoadUsd(api, argv[1]);
-    GpuSceneData data = BuildGpuScene(scene, /*causticPass=*/true);
+    GpuSceneData data = BuildGpuScene(scene, /*causticPass=*/true, nullptr);
     std::vector<Material const*> materials(data.mdlMaterials.begin(), data.mdlMaterials.end());
-    if (callables) return Callables(materials, data);
+    if (callables) return Callables(materials, data, volumes);
     std::string why, error;
     // The Metal device's compute kernel layout (programs translated alone).
     std::shared_ptr<const MdlShaderCode> code = CachedProgramKernelCode(materials, &why);
     check(code && code->success, "kernel code: " + why);
     if (!code || !code->success) return 1;
-    const uint32_t features = SceneKernelFeatures(data, *code, /*textureFeedback=*/false);
+    const uint32_t features = SceneKernelFeatures(data, *code, /*textureFeedback=*/false) |
+        (volumes ? uint32_t(kFeatureVolumes | kFeatureVolumeMaterials) : 0u);
     std::string mdlCode, source;
     check(RewriteHlslToFp32(code->code, &mdlCode, &error) &&
-              AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, mdlCode, &source, &error),
+              AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, mdlCode, &source, &error, /*costProfile=*/false,
+                             volumes),
           "kernel source: " + error);
     source = KernelFeatureDefines(features) + source;
+    if (hair)
+        check((features & kFeatureCurves) != 0u && source.find("#define PRISM_HAIR_PROGRAMS 1") != std::string::npos &&
+                  source.find("prism_mdl_hair_sample(uint program") != std::string::npos,
+              "the kernel traces curves and dispatches hair BSDFs");
     if (code->form != prism::material::ProgramForm::HlslSource) source = "#define PRISM_MDL_PROGRAM_TABLES 1\n" + source;
     std::vector<char> bytes;
     const bool compiled = CompileHlsl(source, HlslTarget::SpirvOptimized, ShaderCacheDirectory("test"), &bytes, &error);
@@ -214,10 +235,19 @@ int main(int argc, char** argv)
         {"g_primvarValues", kSlotPrimvarValues},
         {"g_primvarDirectory", kSlotPrimvarDirectory},
         {"g_samplers", kSlotImageBase},
+        {"g_volumes", prism::device::metal::SpirvVolumeSlot()},
+        // The same entry: SPIRV-Cross lists the second declaration in a comment.
+        {"g_volumeCounters", prism::device::metal::SpirvVolumeSlot()},
         {"g_textures", prism::device::metal::SpirvImageBase()},
     };
-    check(prism::device::metal::SpirvImageBase() == kSlotImageBase + kSamplerCount,
-          "the images follow the samplers");
+    check(prism::device::metal::SpirvVolumeSlot() == kSlotImageBase + kSamplerCount &&
+              prism::device::metal::SpirvImageBase() == prism::device::metal::SpirvVolumeSlot() + 1,
+          "the volume buffer follows the samplers, the images the volume buffer");
+    if (volumes) {
+        check(msl.find("atomic_fetch_add_explicit(") != std::string::npos, "the kernel counts its volume lookups");
+        check(msl.find("const device type_StructuredBuffer_uint* g_volumes") == std::string::npos,
+              "the volume buffer's pointer is writable, for the counters");
+    }
     static const std::regex member(R"(\b(g_\w+)\s*\[\[id\((\d+)\)\]\])");
     std::map<std::string, uint32_t> found;
     for (auto it = std::sregex_iterator(msl.begin(), msl.end(), member); it != std::sregex_iterator(); ++it)
@@ -228,6 +258,7 @@ int main(int argc, char** argv)
         if (e != expected.end())
             check(e->second == id, std::format("{} at id {}, the host writes it at {}", name, id, e->second));
     }
+    check((found.count("g_volumes") != 0) == volumes, "the volume buffer is in the kernels of scenes with volumes only");
     for (const char* name : {"g_frame", "g_scene", "g_samplers", "g_textures", "g_output"})
         check(found.count(name) != 0, std::string("the kernel's argument buffer has ") + name);
     check(msl.find("intersection_query<") != std::string::npos, "ray queries are Metal intersection queries");

@@ -27,6 +27,7 @@ A material that fails to load renders magenta, and the log gives the reason. Wit
 | --- | --- |
 | Reflection and transmission | Diffuse, metal, glass, sheen, thin film, coats and mixes |
 | Subsurface scattering | Random walk. The `sssFallback` [setting](../../hydra_settings.md#materials-prismmaterials) (`--sss-fallback true`) renders it as diffuse |
+| Hair | `chiang_hair_bsdf`, on [curves](../../curves.md) |
 | Coloured glass and liquids | Absorption along the path inside the object. Nested dielectrics, such as a liquid in a glass, work |
 | Emission | Emissive surfaces light the scene, including textured emission |
 | Opacity | Cut-outs and fractional opacity, such as leaves, fences and gauze. Opacity does not tint the light that passes: for coloured glass, use transmission |
@@ -61,6 +62,6 @@ A material that fails to load renders magenta, and the log gives the reason. Wit
 
 ## Versions and repairs
 
-Our packages and wheels use MaterialX 1.39.5, the version PrismRT is tested with. PrismRT loads documents written for older MaterialX versions. A source build against MaterialX 1.39.3 or 1.39.4 also works, with repairs for the older generator (see [Older MaterialX](../../materialx_compatibility.md#older-materialx-1393-and-1394)).
+Our packages and wheels use MaterialX 1.39.6, the version PrismRT is tested with. PrismRT loads documents written for older MaterialX versions. A source build against MaterialX 1.39.3 or 1.39.4 also works, with repairs for the older generator (see [Older MaterialX](../../materialx_compatibility.md#older-materialx-1393-and-1394)).
 
 When a document loads, PrismRT repairs it in memory if it would hit a known bug in MaterialX's MDL generation or in MDL, or if another tool wrote it incorrectly. Your files never change. [MaterialX compatibility](../../materialx_compatibility.md) lists the repairs and how to turn them off.

@@ -43,11 +43,72 @@ struct Handle {
 };
 using MeshId = Handle<struct MeshTag>;
 using SpheresId = Handle<struct SpheresTag>;
+using CurvesId = Handle<struct CurvesTag>;
 using InstanceId = Handle<struct InstanceTag>;
 using MaterialId = Handle<struct MaterialTag>;
 using LightId = Handle<struct LightTag>;
 using EnvironmentId = Handle<struct EnvironmentTag>;
 using CameraId = Handle<struct CameraTag>;
+using VolumeId = Handle<struct VolumeTag>;
+
+// The prototype of an instance (mesh, spheres, curves or volume), built from
+// their handles. Laid out like std::variant<MeshId, SpheresId> (handle, then kind
+// index), so code built against 1.0 keeps passing InstanceDesc.
+class PrototypeId {
+public:
+    enum class Kind : uint8_t { Mesh = 0, Spheres = 1, Curves = 2, Volume = 3 };
+    constexpr PrototypeId() = default;  // no mesh
+    constexpr PrototypeId(MeshId id) : m_value(id.v), m_kind(Kind::Mesh) {}
+    constexpr PrototypeId(SpheresId id) : m_value(id.v), m_kind(Kind::Spheres) {}
+    constexpr PrototypeId(CurvesId id) : m_value(id.v), m_kind(Kind::Curves) {}
+    constexpr PrototypeId(VolumeId id) : m_value(id.v), m_kind(Kind::Volume) {}
+    [[deprecated("use PrototypeId(MeshId) or PrototypeId(SpheresId); removed in 2.0")]]
+    PrototypeId(std::variant<MeshId, SpheresId> const& id)
+        : m_value(id.index() == 0 ? std::get<0>(id).v : std::get<1>(id).v),
+          m_kind(id.index() == 0 ? Kind::Mesh : Kind::Spheres) {}
+
+    constexpr Kind kind() const { return m_kind; }
+    constexpr uint64_t value() const { return m_value; }
+    explicit constexpr operator bool() const { return m_value != 0; }
+    // The handle of the expected kind; Error(InvalidArgument) naming both
+    // kinds for another.
+    MeshId mesh() const { return MeshId{expect(Kind::Mesh)}; }
+    SpheresId spheres() const { return SpheresId{expect(Kind::Spheres)}; }
+    CurvesId curves() const { return CurvesId{expect(Kind::Curves)}; }
+    VolumeId volume() const { return VolumeId{expect(Kind::Volume)}; }
+    static constexpr char const* KindName(Kind kind)
+    {
+        return kind == Kind::Mesh      ? "mesh"
+               : kind == Kind::Spheres ? "spheres"
+               : kind == Kind::Curves  ? "curves"
+                                       : "volume";
+    }
+
+    [[deprecated("use kind() and mesh(), spheres(), curves() or volume(); removed in 2.0")]]
+    operator std::variant<MeshId, SpheresId>() const
+    {
+        if (m_kind == Kind::Spheres) return SpheresId{m_value};
+        return MeshId{expect(Kind::Mesh)};
+    }
+
+    constexpr bool operator==(PrototypeId const& other) const
+    {
+        return m_value == other.m_value && m_kind == other.m_kind;
+    }
+
+private:
+    uint64_t expect(Kind wanted) const
+    {
+        if (m_kind != wanted)
+            throw Error(ErrorCode::InvalidArgument, std::string("the prototype is ") + KindName(m_kind) +
+                                                        ", expected " + KindName(wanted));
+        return m_value;
+    }
+    uint64_t m_value = 0;
+    Kind m_kind = Kind::Mesh;
+    uint8_t m_padding[7] = {};  // zero: the variant index of any standard library reads the kind
+};
+static_assert(sizeof(PrototypeId) == 16 && alignof(PrototypeId) == 8);
 
 // USD's primvar interpolations.
 enum class Interpolation { Constant, Uniform, Varying, Vertex, FaceVarying, Instance };
@@ -79,11 +140,12 @@ struct SubdivisionDesc {
 //   normals, uvs, tangents and primvars are per vertex (or constant) and are
 //   used as given. Without normals the mesh is faceted (each triangle
 //   gets its own vertices carrying its geometric normal); uvs default to zero.
-// - Polygon mesh (faceVertexCounts given): faces are fan-triangulated as
-//   USD's; where no normals are authored a polygon mesh without subdivision is
-//   faceted (geometric normals) and a subdivision surface gets area-weighted
-//   ones; authored normals are normalised. Subdivision surfaces refine and
-//   displacing materials displace it at commit (SceneOptions limits).
+// - Polygon mesh (faceVertexCounts given): faces are triangulated as the
+//   Hydra delegate's (concave faces stay inside their outline); where no
+//   normals are authored a polygon mesh without subdivision is faceted
+//   (geometric normals) and a subdivision surface gets area-weighted ones;
+//   authored normals are normalised. Subdivision surfaces refine and
+//   displacing materials displace their faces at commit (SceneOptions limits).
 // A triangle list with face-varying or uniform attributes is converted as a
 // polygon mesh of triangles.
 struct MeshDesc {
@@ -115,6 +177,10 @@ struct MeshDesc {
     // (USD native and point instancing); otherwise a mesh with one instance
     // that does not refine is baked into world space.
     bool instanced = false;
+    // The normals of a mesh with several samples of `points`, at their times,
+    // each like `normals` (same count and interpolation); empty: `normals`
+    // at every time.
+    Sampled<BufferView> normalSamples;
 };
 
 // Analytic spheres in their own space.
@@ -123,16 +189,44 @@ struct SpheresDesc {
     BufferView radii;             // 1 Float32 per sphere
 };
 
+// UsdGeomBasisCurves in their own (prototype) space, rendered as round tubes.
+// Cubic curves are refined into linear rounded cones at commit.
+struct CurvesDesc {
+    enum class Type { Linear, Cubic };
+    enum class Basis { Bezier, Bspline, CatmullRom };
+    enum class Wrap { Nonperiodic, Periodic, Pinned };
+    Type type = Type::Cubic;            // USD's fallbacks
+    Basis basis = Basis::Bezier;
+    Wrap wrap = Wrap::Nonperiodic;
+    BufferView curveVertexCounts;       // Int32 per curve
+    BufferView curveIndices;            // Int32 or UInt32 into points; empty: points in order
+    // 3 Float32 or Float64 per point; the sample nearest to time 0 renders
+    // (motion blur follows the instances' transforms only, with a Warning
+    // diagnostic when there are several samples).
+    Sampled<BufferView> points;
+    // Diameters (Float32). Empty: SceneOptions::defaultCurveWidth. Negative
+    // and non-finite ones count as 0, with a Warning diagnostic.
+    BufferView widths;
+    Interpolation widthsInterpolation = Interpolation::Vertex;
+    // Ribbon orientation: not supported yet (the curves render as tubes, with
+    // a Warning diagnostic).
+    BufferView normals;
+    // Constant, uniform (per curve), varying (per segment end) or vertex.
+    std::vector<Primvar> primvars;
+};
+
 struct InstanceDesc {
-    std::variant<MeshId, SpheresId> prototype;
+    PrototypeId prototype;
     Sampled<Matrix4d> transform = Constant(Matrix4d());  // local to world
     // Material slots; slot 0 is the default (and the fallback of empty slots).
-    // Spheres use slot 0. No material: a grey Diffuse.
+    // Spheres use slot 0. No material: a grey Diffuse. Volumes read slot 0:
+    // a MaterialX volumematerial (VolumeDesc).
     std::vector<MaterialId> materials;
     std::vector<Primvar> primvars;  // instance-rate (constant interpolation)
     bool visible = true;
     // Light and shadow linking: the categories (LightDesc::lightLinkCategory
-    // and shadowLinkCategory) this instance belongs to.
+    // and shadowLinkCategory) this instance belongs to. Volumes are not linked:
+    // every light reaches them and they attenuate every shadow ray.
     std::vector<std::string> lightLinkCategories, shadowLinkCategories;
     // The front end's numbering, reported by the id AOVs (Hydra prim ids).
     int32_t primId = -1, instanceId = -1;
@@ -155,7 +249,7 @@ struct LightDesc {
         Color3 focusTint{0.0f};
         std::string focusTintColorSpace = "lin_rec709";
         float coneAngle = 90.0f, coneSoftness = 0.0f;
-        std::string iesFile;      // empty: none
+        std::string iesFile;      // UTF-8; empty: none
         float iesAngleScale = 0.0f;
         bool iesNormalize = false;
     };
@@ -170,6 +264,42 @@ struct LightDesc {
     Shaping shaping;
     std::string texture, textureColorSpace = "lin_rec709";  // rect lights
     std::string lightLinkCategory, shadowLinkCategory;      // empty: every surface
+};
+
+// A field of a volume: an OpenVDB file's float, double or half grid (not a
+// level set), or a dense grid.
+struct VolumeFieldDesc {
+    std::string name = "density";  // the field's name (the default volume reads "density")
+    // An OpenVDB file (.vdb): the grid `gridName`, else the `gridIndex`th
+    // grid of the file (-1: its first such grid).
+    std::string file, gridName;
+    int gridIndex = -1;
+    // Without a file: dims[0] * dims[1] * dims[2] Float32 values, x fastest;
+    // voxel (i, j, k) sits at the point (i, j, k) of index space, which
+    // indexToObject maps into the volume's own space.
+    std::array<int, 3> dims{0, 0, 0};
+    BufferView values;
+    Matrix4d indexToObject;
+};
+
+// A heterogeneous volume in its own (prototype) space, placed by instances.
+// Its instance's material, a MaterialX volumematerial over the volume node,
+// gives its absorption, scattering and anisotropy as a function of one float
+// field and its emission as one of another (geompropvalue names a field);
+// constant coefficients fill the box of the density's active voxels. A
+// material that needs more is a Warning diagnostic. Without a material, or
+// under one that cannot be used, it renders as the default volume of its
+// "density" field: extinction density * `extinction` (per unit density, per
+// scene unit; per metre with auto media units, as media coefficients),
+// single-scattering `albedo` and Henyey-Greenstein `anisotropy`. Negative
+// field values read as 0.
+// Rendered by every device; builds without volume support (or a field that
+// cannot be read) report an Error diagnostic at commit and skip the volume.
+struct VolumeDesc {
+    std::vector<VolumeFieldDesc> fields;
+    Color3 extinction{1.0f};
+    Color3 albedo{1.0f};
+    float anisotropy = 0.0f;
 };
 
 struct EnvironmentDesc {
@@ -214,7 +344,7 @@ struct SceneOptions {
     // Mesh conversion merges corners by position, normal, UV and primvars
     // first, then derives one tangent per merged vertex (prism:geometry:sharedTangents;
     // docs/hydra_settings.md). Off: each corner keeps its own triangle's tangent; Auto (the
-    // default): only meshes whose materials are free of the tangent frame merge.
+    // default) merges every mesh, as On does.
     SharedTangents sharedTangents = EnvironmentDefaults().sharedTangents;
     // Build quality of the CPU device's BVHs (prism:geometry:bvhQuality,
     // PRISM_BVH_QUALITY; bvh_quality.h). It never changes the image.
@@ -255,6 +385,9 @@ struct SceneOptions {
     // caches do not change. Failures as for MaterialDesc::outputs; a source
     // no material has is a Warning.
     std::vector<MaterialOutputDesc> materialOutputs;
+    // The width of curves without widths, in scene units: positive and finite
+    // (prism:geometry:defaultCurveWidth, PRISM_DEFAULT_CURVE_WIDTH).
+    double defaultCurveWidth = EnvironmentDefaults().defaultCurveWidth;
 
     // The mesh conversion fields start from the environment variables every
     // front end reads (PRISM_SUBDIVISION_LEVEL, PRISM_SUBDIVISION_MAX_FACES,
@@ -278,7 +411,7 @@ PRISM_API std::string DefaultDomeTexture();
 // UsdLux dome textures are, times 2^exposure; the multiplier in the working
 // space). Throws Error(NotFound) when the file does not exist. The command
 // line adds it in place of the scene's domes (usd::LoadOptions::domes and
-// BackdropOptions::dome false).
+// BackdropOptions::dome false). `path` is UTF-8.
 PRISM_API EnvironmentDesc EnvironmentFromFile(std::string const& path, float exposure = 0);
 // The command line's --env-color r,g,b: a constant dome of that radiance
 // (linear Rec.709) times 2^exposure.
@@ -303,6 +436,7 @@ enum class DirtyKind : uint32_t {
     Light = 1u << 3,        // lights
     Environment = 1u << 4,  // environments
     Structure = 1u << 5,    // added or removed meshes, spheres and instances; instance updates
+    Volume = 1u << 6,       // volumes and their instances
 };
 constexpr uint32_t operator|(DirtyKind a, DirtyKind b) { return uint32_t(a) | uint32_t(b); }
 constexpr uint32_t operator|(uint32_t a, DirtyKind b) { return a | uint32_t(b); }
@@ -321,9 +455,9 @@ struct CommitResult {
     size_t materialsCompiled = 0;
     // Mesh conversions done, and the ones taken over from earlier revisions.
     size_t meshesConverted = 0, meshesReused = 0;
-    // Placements attached to the acceleration structure, and placements of a
-    // reused revision updated in place (transform, visibility, materials,
-    // primvars).
+    // Placements attached to the acceleration structure, and placements
+    // updated in place (transform, visibility, materials, primvars) in a
+    // reused revision or a copy of the committed one.
     size_t placementsAttached = 0, placementsUpdated = 0;
     // Lighting edits alone: the revision shares the previous one's
     // acceleration structure.
@@ -348,6 +482,8 @@ public:
     void updateMeshPoints(MeshId, Sampled<BufferView> const&);
     SpheresId addSpheres(SpheresDesc const&);
     void updateSpheres(SpheresId, SpheresDesc const&);
+    CurvesId addCurves(CurvesDesc const&);
+    void updateCurves(CurvesId, CurvesDesc const&);
     InstanceId addInstance(InstanceDesc const&);
     void updateInstance(InstanceId, InstanceDesc const&);
     void setTransform(InstanceId, Sampled<Matrix4d> const&);
@@ -375,14 +511,18 @@ public:
     CameraId addCamera(CameraDesc const&);
     void updateCamera(CameraId, CameraDesc const&);
     CameraDesc camera(CameraId) const;
+    VolumeId addVolume(VolumeDesc const&);
+    void updateVolume(VolumeId, VolumeDesc const&);
 
     void remove(MeshId);
     void remove(SpheresId);
+    void remove(CurvesId);
     void remove(InstanceId);
     void remove(MaterialId);
     void remove(LightId);
     void remove(EnvironmentId);
     void remove(CameraId);
+    void remove(VolumeId);
 
     // Publishes the edits as a new revision: compiles new materials, converts
     // the meshes whose conversion changed (subdivision, displacement), loads

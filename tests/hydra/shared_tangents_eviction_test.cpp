@@ -1,13 +1,11 @@
 // prism:geometry:sharedTangents auto and meshes evicted by the hidden-geometry budget: an evicted
-// mesh that comes back is converted with the decision a full load of the scene makes, group
-// rule included (meshes with the same points and topology decide together).
+// mesh that comes back is converted as a full load of the scene converts it.
 //
 // A (visible, a material that is free of the tangent frame) and B (hidden, a material that
-// reads it, other uvs) share their points and topology: the group is blocked by B, so a full
-// load converts both unmerged. B's storage is over the 1 MiB budget while it is hidden, so it
-// is evicted. The scene is then loaded again (a full rebuild, B still evicted) or not, B
-// becomes visible, and the vertex counts and the image (bit for bit) are compared with a
-// fresh load of the scene with both visible.
+// reads it, other uvs) share their points and topology. B's storage is over the 1 MiB budget
+// while it is hidden, so it is evicted. The scene is then loaded again (a full rebuild, B
+// still evicted) or not, B becomes visible, and the vertex counts and the image (bit for bit)
+// are compared with a fresh load of the scene with both visible.
 #include <pxr/imaging/hd/material.h>
 #include <pxr/imaging/hd/materialBindingSchema.h>
 #include <pxr/imaging/hd/materialBindingsSchema.h>
@@ -136,7 +134,7 @@ void Configure(Fixture &fixture, int budgetMiB)
 }
 
 struct Reference {
-    int64_t vertices = 0, tangentFree = 0, evicted = 0;
+    int64_t vertices = 0, evicted = 0;
     std::vector<float> image;
 };
 
@@ -147,8 +145,7 @@ Reference Fresh(bool bVisible, int budgetMiB)
     fixture.scene->AddPrims(Prims(bVisible));
     fixture.Render();
     auto const stats = fixture.bridge->GetStats();
-    return {Stat(stats, "vertexCount"), Stat(stats, "tangentFreeMeshes"), Stat(stats, "evictedPrototypeCount"),
-            Read<float>(fixture.color)};
+    return {Stat(stats, "vertexCount"), Stat(stats, "evictedPrototypeCount"), Read<float>(fixture.color)};
 }
 
 // B comes back (placement edit) and the scene is compared with a fresh load of it.
@@ -174,11 +171,6 @@ void RestoreAndCompare(Fixture &edited, char const *what)
 int RunSharedTangentsEvictionTests()
 {
     try {
-        // The fresh load with both visible: the group is blocked (nothing merges). If the group
-        // rule did not apply, the vertex count would differ from a load that merges A.
-        const Reference allVisible = Fresh(true, 0);
-        Require(allVisible.tangentFree == 0, "the fixture's group is not blocked by B in a fresh load");
-
         // 1. Eviction, then B comes back, with no rebuild in between.
         {
             Fixture edited;
@@ -198,17 +190,12 @@ int RunSharedTangentsEvictionTests()
             edited.Render();
             Require(Stat(edited.bridge->GetStats(), "evictedPrototypeCount") == 1,
                     "B was not evicted by the 1 MiB budget (the check is vacuous)");
-            const Reference hidden = Fresh(false, 1);
             const int64_t builds = Stat(edited.bridge->GetStats(), "topLevelSceneBuilds");
             edited.bridge->MarkSceneDirtyBatch({{SceneDirtyKind::Unknown, {}, "full rebuild requested by the test", {}}});
             edited.Render();
             auto const stats = edited.bridge->GetStats();
             Require(Stat(stats, "topLevelSceneBuilds") > builds, "the edit did not rebuild the scene");
             Require(Stat(stats, "evictedPrototypeCount") == 1, "B did not stay evicted over the rebuild");
-            Require(Stat(stats, "tangentFreeMeshes") == hidden.tangentFree,
-                    ("after a rebuild with B evicted " + std::to_string(Stat(stats, "tangentFreeMeshes")) +
-                     " mesh(es) merge their corners, a fresh load of the same scene " +
-                     std::to_string(hidden.tangentFree)).c_str());
             RestoreAndCompare(edited, "eviction, rebuild and restore");
         }
         std::cout << "Shared tangents eviction tests passed\n";

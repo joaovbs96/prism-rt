@@ -36,6 +36,34 @@ uint32_t VulkanDevice::Impl::memoryType(uint32_t bits, VkMemoryPropertyFlags fla
     return ~0u;
 }
 
+VkResult VulkanDevice::Impl::allocateMemory(VkMemoryAllocateInfo const& info, VkDeviceMemory* memory)
+{
+    *memory = VK_NULL_HANDLE;
+    if (!allocations.acquire()) return VK_ERROR_TOO_MANY_OBJECTS;
+    const VkResult result = gpu::SimulateAllocationFailure() ? VK_ERROR_OUT_OF_DEVICE_MEMORY
+                                                             : vkAllocateMemory(device, &info, nullptr, memory);
+    if (result != VK_SUCCESS) {
+        *memory = VK_NULL_HANDLE;
+        allocations.release();
+        allocations.setFailed(info.allocationSize);
+    }
+    return result;
+}
+
+void VulkanDevice::Impl::freeMemory(VkDeviceMemory memory)
+{
+    if (!memory) return;
+    vkFreeMemory(device, memory, nullptr);
+    allocations.release();
+}
+
+std::string VulkanDevice::Impl::allocationFailure(std::string const& reason) const
+{
+    const uint64_t bytes = allocations.failed();
+    if (!bytes || reason.find("out of device memory") != std::string::npos) return reason;
+    return gpu::AllocationError(reason, bytes);
+}
+
 bool VulkanDevice::Impl::createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, Buffer* buffer, bool hostVisible,
                                       bool hostCached, uint32_t type)
 {
@@ -44,7 +72,10 @@ bool VulkanDevice::Impl::createBuffer(VkDeviceSize size, VkBufferUsageFlags usag
     VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     info.size = buffer->size;
     info.usage = usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-    if (vkCreateBuffer(device, &info, nullptr, &buffer->buffer) != VK_SUCCESS) return false;
+    if (vkCreateBuffer(device, &info, nullptr, &buffer->buffer) != VK_SUCCESS) {
+        allocations.setFailed(buffer->size);
+        return false;
+    }
     VkMemoryRequirements requirements;
     vkGetBufferMemoryRequirements(device, buffer->buffer, &requirements);
     VkMemoryAllocateFlagsInfo flags{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
@@ -69,8 +100,7 @@ bool VulkanDevice::Impl::createBuffer(VkDeviceSize size, VkBufferUsageFlags usag
     if (allocation.memoryTypeIndex == ~0u)
         allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits,
             hostVisible ? hostFlags : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (allocation.memoryTypeIndex == ~0u ||
-        vkAllocateMemory(device, &allocation, nullptr, &buffer->memory) != VK_SUCCESS) {
+    if (allocation.memoryTypeIndex == ~0u || allocateMemory(allocation, &buffer->memory) != VK_SUCCESS) {
         vkDestroyBuffer(device, buffer->buffer, nullptr);
         *buffer = {};
         return false;
@@ -86,7 +116,7 @@ bool VulkanDevice::Impl::createBuffer(VkDeviceSize size, VkBufferUsageFlags usag
 void VulkanDevice::Impl::destroyBuffer(Buffer& buffer)
 {
     if (buffer.buffer) vkDestroyBuffer(device, buffer.buffer, nullptr);
-    if (buffer.memory) vkFreeMemory(device, buffer.memory, nullptr);
+    freeMemory(buffer.memory);
     buffer = {};
 }
 
@@ -111,6 +141,14 @@ static bool DeviceRenderSlot(int slot)
     return slot == kSlotRng || slot == kSlotAccumulation;
 }
 
+uint64_t VulkanDevice::Impl::residentTextures()
+{
+    uint64_t bytes = 0;
+    for (auto const& [key, cached] : imageCache) bytes += cached.image.bytes;
+    std::lock_guard lock(earlyMutex);
+    return bytes + earlyBytes;
+}
+
 VulkanDevice::Impl::Placement VulkanDevice::Impl::choosePlacement(uint64_t bufferBytes, uint64_t structureBytes)
 {
     const SceneBuffers setting = SceneBuffersSetting();
@@ -128,14 +166,10 @@ VulkanDevice::Impl::Placement VulkanDevice::Impl::choosePlacement(uint64_t buffe
     vkGetPhysicalDeviceMemoryProperties2(physical, &properties);
     // The usage includes this device's current scene buffers (the upload
     // replaces them) and its resident images (part of the texture budget).
-    uint64_t own = 0, resident = 0;
+    uint64_t own = 0;
+    const uint64_t resident = residentTextures();
     for (Buffer const& buffer : buffers)
         if (buffer.deviceLocal) own += buffer.size;
-    for (auto const& [key, cached] : imageCache) resident += cached.image.bytes;
-    {
-        std::lock_guard lock(earlyMutex);
-        resident += earlyBytes;
-    }
     const uint64_t limit = budget.heapBudget[localHeap] + own;
     const uint64_t available = limit - std::min(limit, budget.heapUsage[localHeap]);
     const uint64_t textures = gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB);
@@ -147,6 +181,18 @@ VulkanDevice::Impl::Placement VulkanDevice::Impl::choosePlacement(uint64_t buffe
                                  double(available) / 1048576.0, double(textures) / 1048576.0,
                                  double(resident) / 1048576.0, fits ? "device-local" : "host memory");
     return fits ? local : Placement::Host;
+}
+
+bool VulkanDevice::Impl::freeDeviceMemory(uint64_t* bytes, uint64_t* heapBudget)
+{
+    if (!memoryBudget) return false;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+    properties.pNext = &budget;
+    vkGetPhysicalDeviceMemoryProperties2(physical, &properties);
+    *bytes = gpu::FreeDeviceMemory(budget.heapBudget[localHeap], budget.heapUsage[localHeap]);
+    if (heapBudget) *heapBudget = budget.heapBudget[localHeap];
+    return true;
 }
 
 // Writes `size` bytes (none when `bytes` is null) and zeroes the rest of a
@@ -168,16 +214,10 @@ bool VulkanDevice::Impl::renderBufferFits(uint64_t bytes)
     VkPhysicalDeviceMemoryProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
     properties.pNext = &budget;
     vkGetPhysicalDeviceMemoryProperties2(physical, &properties);
-    uint64_t resident = 0;
-    for (auto const& [key, cached] : imageCache) resident += cached.image.bytes;
-    {
-        std::lock_guard lock(earlyMutex);
-        resident += earlyBytes;
-    }
     const uint64_t limit = budget.heapBudget[localHeap];
     const uint64_t available = limit - std::min(limit, budget.heapUsage[localHeap]);
     const uint64_t textures = gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB);
-    return gpu::SceneBuffersFit(available, textures, resident, bytes, 0);
+    return gpu::SceneBuffersFit(available, textures, residentTextures(), bytes, 0);
 }
 
 bool VulkanDevice::Impl::upload(int slot, const void* bytes, size_t size, const void* tail, size_t tailSize)
@@ -209,6 +249,7 @@ bool VulkanDevice::Impl::upload(int slot, const void* bytes, size_t size, const 
     const VkBufferUsageFlags usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
         (slot == kSlotFrame || slot == kSlotPixels || slot == kSlotOutput ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : 0);
+    const uint64_t failedBefore = allocations.failed();
     if (DeviceRenderSlot(slot) && !bytes && renderBufferFits(size)) {
         // Device-local, with a host-cached view of the same size in host
         // memory (otherwise both fall back to the host placement below).
@@ -243,6 +284,7 @@ bool VulkanDevice::Impl::upload(int slot, const void* bytes, size_t size, const 
     // Host-visible (also when no device-local memory is left).
     const bool readBack = slot == kSlotRng || slot == kSlotOutput || slot == kSlotAccumulation;
     if (!createBuffer(size, usage, &buffers[slot], true, readBack)) return false;
+    allocations.setFailed(failedBefore); // of the device-local tries, made up for
     if (bytes && size) std::memcpy(buffers[slot].mapped, bytes, size);
     return true;
 }
@@ -289,8 +331,7 @@ void* VulkanDevice::Impl::renderBuffer(int slot, size_t bytes)
                                                  "allows {} bytes per buffer", bytes, slot, maxBufferBytes));
         if (!upload(slot, nullptr, bytes))
             throw prism::Error(prism::ErrorCode::OutOfMemory,
-                               std::format("cannot allocate a render buffer of {} bytes (slot {}): the device is "
-                                           "out of memory or the allocation failed", bytes, slot));
+                               gpu::AllocationError("cannot allocate a render buffer", bytes));
         if (descriptorSet) {
             VkDescriptorBufferInfo info{buffers[slot].buffer, 0, VK_WHOLE_SIZE};
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -324,6 +365,7 @@ bool VulkanDevice::Impl::syncRenderBuffer(int slot, std::vector<VkBufferCopy> co
         return true;
     }
     if (regions.empty()) return true;
+    if (gpu::SimulateSubmissionFailure(error)) return false;
     VkCommandBuffer commands = beginCommands();
     // After the work submitted before (kernels and queued chunks writing or
     // reading the slot; host writes to the view are visible at submission).

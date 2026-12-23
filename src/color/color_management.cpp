@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <string_view>
 #include "core/numeric_locale.h"
+#include "core/utf8_locale.h"
 
 namespace OCIO = OCIO_NAMESPACE;
 
@@ -148,6 +149,27 @@ OCIO::ConstColorSpaceRcPtr FindRec709(OCIO::ConstConfigRcPtr const &config)
     return nullptr;
 }
 
+// USD's colour space names and the alias OpenColorIO 2.2's built-in configs give
+// the same space (lin_adobergb_scene, lin_ciexyzd65_scene, srgb_p3d65_scene and
+// g22_adobergb_scene have none there); linear Rec.709 has kRec709Names.
+constexpr struct { const char *name, *older; } kOlderNames[] = {
+    {"lin_ap1_scene", "lin_ap1"},         {"lin_ap0_scene", "lin_ap0"},
+    {"lin_p3d65_scene", "lin_p3d65"},     {"lin_rec2020_scene", "lin_rec2020"},
+    {"srgb_rec709_scene", "srgb_tx"},     {"g24_rec709_scene", "g24_rec709"},
+    {"g22_rec709_scene", "g22_rec709"},   {"g18_rec709_scene", "g18_rec709"},
+    {"srgb_ap1_scene", "srgb_ap1"},       {"g22_ap1_scene", "g22_ap1"}};
+
+// The config's space `name`; only when it has none, the one under the older
+// name of the same space. Null when it has neither.
+OCIO::ConstColorSpaceRcPtr FindSpace(OCIO::ConstConfigRcPtr const &config, std::string const &name)
+{
+    if (auto space = config->getColorSpace(name.c_str())) return space;
+    const std::string lower = Lower(name);
+    for (auto const &entry : kOlderNames)
+        if (lower == entry.name) return config->getColorSpace(entry.older);
+    return nullptr;
+}
+
 bool DataToken(std::string const &token)
 {
     return token == "data" || token == "raw" || token == "identity";
@@ -187,33 +209,6 @@ float DecodeGamma22(float v)
     return v < 0.0f ? -linear : linear;
 }
 
-// The names PrismRT's defaults and its USD colour-space mapping look up in a
-// built-in config: an OpenColorIO older than 2.5 (whose newest built-in
-// configs are ACES 1.3) lacks some of them, and what asks for them falls back
-// to the config's own choices. Said once per process.
-void WarnAboutMissingBuiltinNames(OCIO::ConstConfigRcPtr const &config)
-{
-    static std::once_flag once;
-    std::call_once(once, [&] {
-        std::string missing;
-        auto add = [&](std::string const &what) { missing += std::string(missing.empty() ? "" : ", ") + what; };
-        if (!config->getColorSpace("lin_ap1_scene")) add("colour space 'lin_ap1_scene'");
-        bool gamma22 = false, aces2 = false;
-        for (int d = 0; d < config->getNumDisplays(); ++d) {
-            const std::string display = config->getDisplay(d);
-            gamma22 |= display == "Gamma 2.2 Rec.709 - Display";
-            for (int v = 0; v < config->getNumViews(display.c_str()); ++v)
-                aces2 |= std::string(config->getView(display.c_str(), v)).rfind("ACES 2.0", 0) == 0;
-        }
-        if (!gamma22) add("display 'Gamma 2.2 Rec.709 - Display'");
-        if (!aces2) add("view 'ACES 2.0 - SDR 100 nits (Rec.709)'");
-        if (!missing.empty())
-            std::cerr << "PrismRT: the built-in OpenColorIO config of OpenColorIO " << OCIO::GetVersion()
-                      << " has no " << missing << "; requests for them fall back to the config's own choices"
-                      << " (OpenColorIO 2.5 or newer has them)" << std::endl;
-    });
-}
-
 std::string RenderingSpace(OCIO::ConstConfigRcPtr const &config, std::string const &token, std::string *warning)
 {
     if (warning) warning->clear();
@@ -222,7 +217,7 @@ std::string RenderingSpace(OCIO::ConstConfigRcPtr const &config, std::string con
     // authors in linear Rec.709 when untagged.
     OCIO::ConstColorSpaceRcPtr space;
     if (DataToken(token) || IsRec709Name(token)) space = FindRec709(config);
-    if (!space) space = config->getColorSpace(token.c_str());
+    if (!space) space = FindSpace(config, token);
     if (space && !space->isData() && config->isColorSpaceLinear(space->getName(), OCIO::REFERENCE_SPACE_SCENE))
         return space->getName();
     if (warning)
@@ -291,6 +286,7 @@ void SetDefaultConfigUnavailableForTesting(bool unavailable) { g_defaultConfigUn
 std::string RenderingColorSpaceWorkingSpace(std::string const &token, std::string const &config, std::string *warning)
 {
     const std::string path = LoadedConfig(config);
+    prism::ScopedUtf8Locale fileNames;
     try {
         return RenderingSpace(LoadConfig(path, nullptr, nullptr), token, warning);
     } catch (OCIO::Exception const &error) {
@@ -308,11 +304,14 @@ struct ColorManagement::Impl {
     OCIO::ConstCPUProcessorRcPtr viewProcessor;
     // What Build changed from the request (config, display, view), for the caller to report.
     std::vector<std::string> notes;
+    // Informational lines about the load (the config the default name resolved to).
+    std::vector<std::string> infoNotes;
     // The config's linear Rec.709.
     std::string rec709Name = kLightColorSpace;
     bool passThrough = false;
     mutable std::mutex mutex;
     mutable std::set<std::string> warnedPassThrough;
+    mutable std::set<std::string> warnedTags;
     mutable std::map<std::string, OCIO::ConstCPUProcessorRcPtr> toWorking;
 };
 
@@ -328,6 +327,7 @@ std::shared_ptr<const ColorManagement> ColorManagement::Create(Options const &op
 {
     auto impl = Build(options, view);
     for (auto const &note : impl->notes) std::cerr << "PrismRT: " << note << std::endl;
+    for (auto const &note : impl->infoNotes) std::cerr << "PrismRT: " << note << std::endl;
     return std::make_shared<const ColorManagement>(std::move(impl));
 }
 
@@ -346,7 +346,8 @@ std::shared_ptr<const ColorManagement> ColorManagement::PassThrough(Options cons
 }
 
 std::shared_ptr<const ColorManagement> ColorManagement::CreateOrFallback(
-    Options const &options, bool view, std::function<void(std::string const &)> const &warn)
+    Options const &options, bool view, std::function<void(std::string const &)> const &warn,
+    std::function<void(std::string const &)> const &info)
 {
     // Diagnostic switch: the state a host without a usable OpenColorIO config
     // is in (tests and renders of pass-through colour management).
@@ -367,6 +368,10 @@ std::shared_ptr<const ColorManagement> ColorManagement::CreateOrFallback(
             impl->requested = options;
             if (warn)
                 for (auto const &note : impl->notes) warn(note);
+            for (auto const &note : impl->infoNotes) {
+                if (info) info(note);
+                else std::cerr << "PrismRT: " << note << std::endl;
+            }
             return std::make_shared<const ColorManagement>(std::move(impl));
         } catch (std::exception const &error) {
             if (warn) {
@@ -388,18 +393,18 @@ namespace {
 
 std::shared_ptr<ColorManagement::Impl> Build(Options const &options, bool buildView)
 try {
+    prism::ScopedUtf8Locale fileNames;
     auto impl = std::make_shared<ColorManagement::Impl>();
     impl->requested = options;
     impl->config = LoadedConfig(options.config);
     try {
         std::string note;
         impl->ocio = LoadConfig(impl->config, &impl->config, &note);
-        if (!note.empty()) impl->notes.push_back(note);
+        if (!note.empty()) impl->infoNotes.push_back(note);
     } catch (OCIO::Exception const &error) {
         throw std::runtime_error("cannot load the OpenColorIO config '" + impl->config + "': " + error.what());
     }
     auto const &config = impl->ocio;
-    if (impl->config.rfind("ocio://", 0) == 0) WarnAboutMissingBuiltinNames(config);
     impl->configName = config->getName() ? config->getName() : "";
 
     std::string working = options.workingSpace;
@@ -415,7 +420,7 @@ try {
         else if (auto rec709 = FindRec709(config)) working = rec709->getName();
         else if (auto role = config->getColorSpace(OCIO::ROLE_SCENE_LINEAR)) working = role->getName();
     }
-    auto space = working.empty() ? nullptr : config->getColorSpace(working.c_str());
+    auto space = working.empty() ? nullptr : FindSpace(config, working);
     if (!space && IsRec709Name(working)) space = FindRec709(config);
     if (!space)
         throw std::runtime_error("the OpenColorIO config '" + impl->config +
@@ -522,10 +527,11 @@ bool ColorManagement::OutputMatrix(std::string const &space, Matrix3 *matrix, st
         if (name) *name = m_impl->workingSpace;
         return true;
     }
+    prism::ScopedUtf8Locale fileNames;
     try {
         auto const &config = m_impl->ocio;
         OCIO::ConstColorSpaceRcPtr found = rec709 ? config->getColorSpace(m_impl->rec709Name.c_str())
-                                                  : config->getColorSpace(space.c_str());
+                                                  : FindSpace(config, space);
         if (!found || found->isData() || !config->isColorSpaceLinear(found->getName(), OCIO::REFERENCE_SPACE_SCENE))
             return fail("'" + space + "' is not a scene-linear colour space of the OpenColorIO config");
         const std::string resolved = found->getName();
@@ -555,7 +561,7 @@ bool ColorManagement::ResolveOutputSpace(std::string const &space, Matrix3 *matr
 std::string ColorManagement::MaterialXSpaceOf(std::string const &space) const
 {
     if (m_impl->passThrough) return "lin_rec709";
-    auto found = m_impl->ocio->getColorSpace(space.c_str());
+    auto found = FindSpace(m_impl->ocio, space);
     if (!found) return {};
     const std::string name = MaterialXName(found);
     return name == "prism_working" ? std::string() : name;
@@ -589,11 +595,21 @@ std::string ColorManagement::Resolve(std::string const &space) const
 {
     if (space.empty()) return {};
     if (m_impl->passThrough) return space;
-    auto found = m_impl->ocio->getColorSpace(space.c_str());
+    auto found = FindSpace(m_impl->ocio, space);
     if (found) return found->getName();
     // Linear Rec.709 under another of its names (kLightColorSpace in a config
     // without that alias).
     return IsRec709Name(space) ? m_impl->rec709Name : std::string{};
+}
+
+void ColorManagement::WarnUnknownTag(std::string const &tag) const
+{
+    // USD's tokens for a colour in no known space and for values without one.
+    if (tag == "unknown" || DataToken(tag)) return;
+    std::lock_guard lock(m_impl->mutex);
+    if (m_impl->warnedTags.insert(tag).second)
+        std::cerr << "PrismRT: the OpenColorIO config '" << m_impl->config << "' has no colour space '" << tag
+                  << "'; colours and textures tagged with it are read as untagged" << std::endl;
 }
 
 bool ColorManagement::NeedsConversion(std::string const &space) const
@@ -641,7 +657,10 @@ void ColorManagement::ToWorkingSpace(std::string const &space, float *pixels, si
     {
         std::lock_guard lock(m_impl->mutex);
         auto &cached = m_impl->toWorking[Resolve(space)];
-        if (!cached) cached = CpuProcessor(m_impl->ocio->getProcessor(Resolve(space).c_str(), m_impl->workingSpace.c_str()));
+        if (!cached) {
+            prism::ScopedUtf8Locale fileNames;
+            cached = CpuProcessor(m_impl->ocio->getProcessor(Resolve(space).c_str(), m_impl->workingSpace.c_str()));
+        }
         processor = cached;
     }
     // Rows of a packed image: OCIO's packed descriptor takes the channel stride.

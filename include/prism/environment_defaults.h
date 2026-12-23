@@ -33,6 +33,10 @@ struct EnvironmentDefaultValues {
     GpuTextureFilter gpuTextureFilter = GpuTextureFilter::Hardware;  // PRISM_GPU_TEXTURE_FILTER
     DevicePreference device = DevicePreference::Auto;  // PRISM_DEVICE
     bool textureStreaming = true;          // PRISM_GPU_TEXTURE_STREAMING
+    CpuWorkerPriority cpuWorkerPriority = CpuWorkerPriority::Normal;  // PRISM_CPU_WORKER_PRIORITY
+    int cpuReservedThreads = 2;            // PRISM_CPU_RESERVED_THREADS
+    bool keepPassScratch = false;          // PRISM_KEEP_PASS_SCRATCH
+    double defaultCurveWidth = 1.0;        // PRISM_DEFAULT_CURVE_WIDTH
 };
 
 PRISM_API EnvironmentDefaultValues const& EnvironmentDefaults();

@@ -4,6 +4,7 @@
 
 #include "hydra/scene_bridge.h"
 #include "hydra/render_buffer.h"
+#include "scene/volume_grid.h"
 #include "camera/camera_rays.h"
 #include "core/ray.h"
 #include "output/aov.h"
@@ -120,6 +121,14 @@ using prism::mesh::MeshConversionInfo;
 using prism::mesh::ConvertedMeshDeleter;
 using prism::mesh::MeshConversion;
 
+// The materials that displaced a mesh, kept alive: its steps are displaced again (motion blur),
+// and conversions compare them by address.
+struct MeshDisplacers : prism::mesh::Displacers {
+    std::vector<std::shared_ptr<Material>> owners;
+};
+// MaterialService::DisplacementDigest per material.
+using _DisplacementDigests = std::unordered_map<SdfPath, size_t, SdfPath::Hash>;
+
 struct PrototypePool {
     std::atomic<uint64_t> topLevelSceneBuilds{0};
     std::atomic<uint64_t> topLevelSceneCommits{0};
@@ -134,6 +143,8 @@ struct PrototypePool {
     std::mutex mutex;
     std::unordered_map<size_t, std::vector<std::weak_ptr<PrototypeStorage>>> buckets;
     std::unordered_set<SdfPath, SdfPath::Hash> warnedPointPaths;
+    // The volume materials last resolved, for the spare bank's build (_AppendVolume).
+    std::unordered_map<SdfPath, std::shared_ptr<const prism::materials::VolumeMaterial>, SdfPath::Hash> volumeMaterials;
     // Meshes whose invalid topology or skipped faces were reported (_AppendMesh).
     std::unordered_set<SdfPath, SdfPath::Hash> warnedTopologyPaths;
     // Captured prim data sources are immutable, so an unchanged handle means
@@ -144,8 +155,7 @@ struct PrototypePool {
         std::weak_ptr<PrototypeStorage> storage;
         MeshConversionInfo info;
         uint64_t lastBuild = 0;
-        // The material that displaced the geometry (null: none).
-        Material const *displacer = nullptr;
+        MeshDisplacers displacers;
         // prism:geometry:sharedTangents auto: every bound material was free of the tangent frame.
         bool tangentIndependent = false;
     };
@@ -195,6 +205,7 @@ struct PreparedMesh {
     // Null when conversion produced no triangles.
     std::shared_ptr<PrototypeStorage> storage;
     bool builtStorage = false;
+    MeshDisplacers displacers;
 };
 
 using _SubdivisionSettings = prism::mesh::SubdivisionSettings;
@@ -221,6 +232,8 @@ struct Snapshot {
         SceneManager::PlacementMaterialBinding binding;
         size_t geometryHash = 0;
         std::shared_ptr<PrototypeStorage> storage;
+        MeshDisplacers displacers;
+        size_t displacementDigest = 0;  // _DisplacementDigest of the materials it was displaced by
     };
     RTCDevice device = nullptr;
     std::unique_ptr<SceneManager> scene;
@@ -254,6 +267,7 @@ struct Snapshot {
     std::shared_ptr<PrototypePool> prototypePool = std::make_shared<PrototypePool>();
     std::unordered_map<SdfPath, std::shared_ptr<Material>, SdfPath::Hash>
         resolvedMaterials;
+    _DisplacementDigests displacementDigests;  // of the networks they were resolved from
     // Spare banks are built from the published snapshot's resolved
     // materials instead of a MaterialService; a path missing from that seed
     // is recorded rather than compiled.
@@ -278,8 +292,18 @@ struct Snapshot {
     std::unique_ptr<Environment> environment;
     // With several domes: each of them; `environment` is then their composite.
     std::vector<std::unique_ptr<Environment>> domeEnvironments;
-    // Light/shadow-link categories of the lights, as bits (SceneLight).
-    prism::revision::LinkCategories<TfToken, TfToken::HashFunctor> lightLinkBits, shadowLinkBits;
+    // Light/shadow-link categories of the lights, as bits (SceneLight), and
+    // their collections, which instanced prims and the lights of instances are
+    // matched with. A category is told apart by the native prototype its light
+    // lies in (prism::usd::LinkScope).
+    using LinkCategory = std::pair<TfToken, SdfPath>;
+    struct LinkCollection {
+        SdfPathExpression expression;  // of USD's paths
+        bool instancedLight = false;
+        bool operator==(LinkCollection const&) const = default;
+    };
+    prism::revision::LinkCategories<LinkCategory, TfHash> lightLinkBits, shadowLinkBits;
+    std::unordered_map<LinkCategory, LinkCollection, TfHash> linkCollections;
     std::unordered_map<unsigned int, int> geomToPrimId;
     std::unordered_map<unsigned int, SharedFaceTable> geomToCoarseFaces;
     std::unordered_map<unsigned int, int> geomToInstanceId;
@@ -290,6 +314,8 @@ struct Snapshot {
     std::unordered_map<SdfPath, uint64_t, SdfPath::Hash> enabledPrototypePlacements;
     std::unordered_map<unsigned int, GfMatrix4d> placementMatrices;
     bool sphereBatching = false;
+    // The diameter of curves without widths (prism:geometry:defaultCurveWidth).
+    double defaultCurveWidth = prism::defaults::kDefaultCurveWidth;
     // Subdivision and displacement levels its meshes convert with.
     _SubdivisionSettings subdivision;
     std::vector<PendingSphere> pendingSpheres;
@@ -319,14 +345,26 @@ struct Snapshot {
     double sceneTraversalSeconds = 0.0;
     size_t domeCount = 0;
     // The application's default dome light (usdview's "Enable Default Dome
-    // Light"), held back until the scene's own lights are known.
+    // Light"), held back until the scene's own domes are known.
     SdfPath defaultDomePath;
-    // Lights of the scene itself (not the application's, such as usdview's
-    // camera light) that took effect, domes excluded (see domeCount).
-    size_t stageLightCount = 0;
-    // The prim of each of scene->lights (moving lights: _ComputeMotion).
-    std::vector<SdfPath> lightPaths;
+    // The prim and the instancing chain of each of scene->lights (moving
+    // lights: _ComputeMotion).
+    struct LightPlacement {
+        SdfPath path;
+        std::vector<InstanceLevel> chain;
+    };
+    std::vector<LightPlacement> lightPlacements;
+    // The instancers that place light prims, at every level (_MovesLights).
+    std::unordered_set<SdfPath, SdfPath::Hash> lightInstancers;
+    // The USD prims of the environment's domes that lie in instanced prototypes.
+    std::unordered_set<SdfPath, SdfPath::Hash> instancedDomes;
     std::unordered_set<std::string> warnedFeatures;
+    // The volumes of the walk, set on the scene before its commit.
+    std::vector<prism::volume::Placed> volumes;
+    // Every volume prim of the walk, rendered or not.
+    std::vector<SdfPath> volumePaths;
+    // The materials bound to volume prims.
+    std::unordered_set<SdfPath, SdfPath::Hash> volumeMaterials;
     std::unordered_set<SdfPath, SdfPath::Hash> warnedMotionPaths;
     std::unordered_map<SdfPath, Prototype, SdfPath::Hash> prototypes;
     // Canonical prim identities survive eviction; resident Prototype records
@@ -381,6 +419,7 @@ struct Snapshot {
     uint64_t lastStructuralPlacementsDetached = 0;
     uint64_t sphereBatchRebuilds = 0;
     uint64_t sphereBatchEntriesUpdated = 0;
+    uint64_t sphereBatchMaterialBytes = 0;  // written to the batches' material tables
     uint64_t sphereBatchConservativeFallbacks = 0;
     uint64_t pickingTopologyFailures = 0;
 
@@ -392,9 +431,7 @@ struct Snapshot {
             ++prototypePool->residencyClock;
         }
         if (scene) {
-            scene->geometry.clear();
-            scene->intersection_geometry.clear();
-            scene->placement_materials.clear();
+            scene->clearPlacements();
             if (scene->scene) rtcReleaseScene(scene->scene);
         }
         scene.reset();
@@ -493,12 +530,28 @@ void _RecordMaterialUser(Snapshot *snapshot, SdfPath const &material,
 void _RemovePrototypeMaterialUsers(Snapshot *snapshot,
                                    SdfPath const &prototype);
 bool _IsSampled(HdSampledDataSourceHandle const &source);
+// `backFaces`: the geometry is doubleSided (_ShadesBackFaces) and binds the
+// material's back-surface variant where it has one
+// (MaterialService::BackSurfaceVariant).
 std::shared_ptr<Material> _ResolveMaterial(
     HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &materialPath,
-    MaterialService *materials, Snapshot *snapshot);
-Material const *_DisplacingMaterial(HdSceneIndexBaseRefPtr const &sceneIndex,
-                                    HdContainerDataSourceHandle const &ds,
-                                    MaterialService *materials, Snapshot *snapshot);
+    MaterialService *materials, Snapshot *snapshot, bool backFaces = false);
+// Whether a mesh prim's data source says doubleSided.
+bool _ShadesBackFaces(HdContainerDataSourceHandle const &mesh);
+// The face sets of a mesh that bind a material (geomSubset children), in their
+// order: a later one wins the faces both have.
+struct MaterialFaceSet {
+    SdfPath material;
+    VtIntArray faces;
+};
+std::vector<MaterialFaceSet> _MaterialFaceSets(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &mesh,
+                                               TfTokenVector const &purposes);
+MeshDisplacers _Displacers(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
+                           HdContainerDataSourceHandle const &ds,
+                           MaterialService *materials, Snapshot *snapshot);
+size_t _DisplacementDigest(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
+                           HdContainerDataSourceHandle const &ds, TfTokenVector const &purposes,
+                           _DisplacementDigests *materials);
 unsigned int _AttachPrototype(Snapshot *snapshot, SdfPath const &path,
                               Snapshot::Prototype const &prototype,
                               GfMatrix4d const &world);
@@ -535,7 +588,7 @@ std::optional<MeshSource> _MeshSource(HdContainerDataSourceHandle const &dataSou
                                       float pointsTime = 0.0f);
 MeshConversion _ConvertMesh(HdContainerDataSourceHandle const &dataSource,
                             _SubdivisionSettings const &subdivision,
-                            Material const *displacer = nullptr, int levelCap = -1,
+                            prism::mesh::Displacers const &displacers = {}, int levelCap = -1,
                             float pointsTime = 0.0f, bool tangentIndependent = false);
 bool _PlacementEligible(HdSceneIndexBaseRefPtr const &index,
     SdfPath const &path, HdContainerDataSourceHandle const &data,
@@ -553,6 +606,8 @@ Material *_BaseMaterial(HdSceneIndexBaseRefPtr const &sceneIndex,
                         SdfPath const &path,
                         HdSceneIndexPrim const &prim,
                         MaterialService *materials, Snapshot *snapshot);
+// The material of displayColor / displayOpacity (any interpolation).
+Material *_DisplayMaterial(HdPrimvarsSchema const &primvars, SdfPath const &path, Snapshot *snapshot);
 bool _HasEligiblePlacement(HdSceneIndexBaseRefPtr const &scene,
     SdfPath const &path, HdSceneIndexPrim const &prim, TfTokenVector const &tags);
 bool _MeshTangentFree(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
@@ -577,12 +632,25 @@ bool _ChangedInstanceInputs(HdContainerDataSourceHandle const &oldSource,
     uint64_t *scanned);
 bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
     SdfPath prototype, std::vector<InstanceLevel> const &chain, GfMatrix4d *result, float time = 0.0f);
+// The USD paths of a prim that `chain` instances (prism::usd::LinkPaths): in the
+// native prototypes it lies in, innermost first, then in the scene (an instance
+// proxy for native instances, which set `perInstance`).
+std::vector<SdfPathVector> _InstancePaths(HdSceneIndexBaseRefPtr const &index, SdfPath path,
+    std::vector<InstanceLevel> const &chain, bool *perInstance = nullptr);
+// The USD prim a prim of an instanced prototype copies (/__Prototype_<n>/...
+// for native instances).
+SdfPath _PrototypePrimPath(SdfPath const &path);
+// A path expression of the prim at `path` with USD's paths: UsdImaging's copies
+// of a prototype name the prims of the copy.
+SdfPathExpression _PrototypeExpression(SdfPath path, SdfPathExpression expression);
 void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, RenderSettings const &settings);
 
 // Spheres (spheres.cpp).
 bool _BatchableSphereTransform(GfMatrix4d const &world, Float3 *center,
                                float *scale);
 void _FlushSphereBatches(Snapshot *snapshot);
+// Binds the materials of the batch's entries to its placement.
+void _BindSphereBatch(Snapshot *snapshot, Snapshot::SphereBatch const &batch);
 void _BuildPickingInstanceTopologies(Snapshot *snapshot,
                                      PickingTable *picking,
                                      std::unordered_set<int> const *affected = nullptr);
@@ -595,7 +663,25 @@ bool _RefreshSphereBatches(
 // A batched sphere's material reads object space (a material edit made it
 // so): the snapshot is built again, which places such spheres on their own.
 bool _BatchedSphereReadsObjectSpace(Snapshot const &snapshot);
+// A volume prim: its fields placed under its volume material, or the density
+// field as the default volume (snapshot->volumes).
+void _AppendVolume(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path, HdSceneIndexPrim const &prim,
+                   MaterialService *materials, Snapshot *snapshot, GfMatrix4d const &world,
+                   TfTokenVector const &renderTags);
+// Whether an edit of the materials `paths` (empty: any) changes the volumes, which are placed at the build.
+bool _VolumesReadMaterials(Snapshot const &snapshot, std::unordered_set<SdfPath, SdfPath::Hash> const &paths);
 bool _AppendSphere(HdSceneIndexBaseRefPtr const &sceneIndex,
+                   SdfPath const &path, HdSceneIndexPrim const &prim,
+                   MaterialService *materials, Snapshot *snapshot,
+                   GfMatrix4d const &world, SdfPath const &instancerPath,
+                   int instanceId,
+                   std::vector<InstanceLevel> const &instanceChain,
+                   TfTokenVector const &renderTags, bool attachPlacement = true);
+// BasisCurves (curves.cpp). _CurvesDescOf: prism::usd::CurvesDescOf of the
+// prim's data sources, false without a topology or primvars too.
+bool _CurvesDescOf(HdSceneIndexPrim const &prim, SdfPath const &path, prism::CurvesDesc *desc,
+                   std::vector<std::string> *warnings);
+bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
                    SdfPath const &path, HdSceneIndexPrim const &prim,
                    MaterialService *materials, Snapshot *snapshot,
                    GfMatrix4d const &world, SdfPath const &instancerPath,
@@ -627,6 +713,8 @@ bool _IsEngineLightPath(SdfPath const &path);
 void _ApplyDefaultDome(HdSceneIndexBaseRefPtr const &scene, Snapshot *snapshot);
 void _AddLight(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
                HdSceneIndexPrim const &prim, Snapshot *snapshot);
+// Whether a placement edit of `paths` (empty: of every prim) moves instanced lights.
+bool _MovesLights(Snapshot const &snapshot, std::unordered_set<SdfPath, SdfPath::Hash> const &paths);
 
 // Snapshot builds (build.cpp).
 void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
@@ -682,7 +770,7 @@ bool _RefreshPrototypes(HdSceneIndexBaseRefPtr const &index,
     std::unordered_set<SdfPath, SdfPath::Hash> const &paths, MaterialService *materials,
     Snapshot *snapshot, TfTokenVector const &renderTags,
     std::vector<std::shared_ptr<PrototypeStorage>> *displacedStorage);
-bool _ReconcileTangentsAfterMaterials(HdSceneIndexBaseRefPtr const &index, MaterialService *materials,
+bool _ReconvertAfterMaterials(HdSceneIndexBaseRefPtr const &index, MaterialService *materials,
     Snapshot *snapshot, TfTokenVector const &renderTags,
     std::unordered_set<SdfPath, SdfPath::Hash> const &materialPaths,
     std::vector<std::shared_ptr<PrototypeStorage>> *displacedStorage, bool *converted);

@@ -102,7 +102,9 @@ target_include_directories(prism_python_usd_stage PRIVATE ${Python_INCLUDE_DIRS}
 set_target_properties(prism_python_usd_stage PROPERTIES POSITION_INDEPENDENT_CODE ON
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 nanobind_add_module(_prism_usd STABLE_ABI NB_STATIC "${CMAKE_CURRENT_SOURCE_DIR}/python/src/usd_module.cpp")
-target_link_libraries(_prism_usd PRIVATE prism_python_usd_stage prism prism_usd)
+target_link_libraries(_prism_usd PRIVATE prism_python_usd_stage prism prism_usd prism_cli)
+# The `prismrt` command runs the command-line program (src/cli/cli_program.h).
+target_include_directories(_prism_usd PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/cli")
 # As prism_usd: only the OpenUSD libraries it uses (PrismModules.cmake).
 if(APPLE)
     target_link_options(_prism_usd PRIVATE "LINKER:-dead_strip_dylibs")
@@ -124,6 +126,14 @@ foreach(_prism_python_module IN ITEMS _prism _prism_usd)
     endforeach()
 endforeach()
 
+# The Python of the Windows package's launchers (tools/package/*.bat).
+if(WIN32)
+    add_executable(prism_python "${CMAKE_CURRENT_SOURCE_DIR}/tools/package/prism_python.cpp")
+    target_link_libraries(prism_python PRIVATE Python::SABIModule)
+    prism_enable_long_paths(prism_python)
+    set_target_properties(prism_python PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/python>")
+endif()
+
 # The pure-Python package beside the extensions.
 set(_prism_python_copied "")
 foreach(_source IN LISTS PRISM_PYTHON_SOURCES)
@@ -137,7 +147,8 @@ endforeach()
 # The build tree's DLL directories and environment defaults (prismrt/_dll.py).
 set(_prism_python_dll_dirs "$<TARGET_FILE_DIR:prism>" "$<TARGET_FILE_DIR:prism_usd>" "$<TARGET_FILE_DIR:usd>")
 foreach(_dir IN ITEMS "${PRISM_IMAGE_DEPS_BIN}" "${PRISM_TBB_REDIST}" "${PRISM_EMBREE_RUNTIME_DIR}"
-        "${PRISM_EMBREE_BUILD_RUNTIME}" "${PRISM_OIDN_RUNTIME}" "${MDL_SDK_DIR}/bin" "${MDL_SDK_DIR}/nt-x86-64/lib"
+        "${PRISM_EMBREE_BUILD_RUNTIME}" "${PRISM_OIDN_RUNTIME}" "${PRISM_OPENVDB_RUNTIME}" "${MDL_SDK_DIR}/bin"
+        "${MDL_SDK_DIR}/nt-x86-64/lib"
         "${PRISM_USD_ROOT}/bin" "${PRISM_USD_ROOT}/lib" "${PRISM_OPENSUBDIV_ROOT}/bin"
         "${PRISM_MATERIALX_ROOT}/bin" "${PRISM_MATERIALX_ROOT}/lib")
     if(_dir AND EXISTS "${_dir}" AND NOT _dir MATCHES "^/")
@@ -221,7 +232,7 @@ if(PRISM_BUILD_HYDRA)
         "PRISM_TEST_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
         "PRISM_TEST_VERSION=${PRISM_VERSION_STRING}"
         "PRISM_TEST_OUTPUT=${CMAKE_BINARY_DIR}/python_tests")
-    foreach(_prism_python_test IN ITEMS api defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout caustic caustic_settings exr_metadata cache_policy render_settings cli_equivalents vulkan)
+    foreach(_prism_python_test IN ITEMS api volume defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout caustic caustic_settings exr_metadata cache_policy render_settings cli_equivalents scene_files curves non_ascii_folder platform self_test vulkan)
         set(_name prism_python_${_prism_python_test})
         if(_prism_python_test STREQUAL "vulkan")
             if(NOT PRISM_ENABLE_VULKAN)
@@ -236,12 +247,45 @@ if(PRISM_BUILD_HYDRA)
         if(NOT _prism_python_test STREQUAL "vulkan")
             list(APPEND _env "PRISM_DISABLE_VULKAN=1")  # CPU tests open no GPU device
         endif()
+        if(_prism_python_test MATCHES "^(backdrop|cli_equivalents|scene_files)$")
+            list(APPEND _env "PRISM_SCENE_LOADER=native")
+        endif()
         set_tests_properties(${_name} PROPERTIES ENVIRONMENT "${_env}" LABELS python
             TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
     endforeach()
+    # A scene that does not fit in the GPU's memory (test hooks). The CPU
+    # fallback is part of it, so strict mode is off.
+    foreach(_prism_memory_device IN ITEMS vulkan metal)
+        string(TOUPPER "PRISM_ENABLE_${_prism_memory_device}" _prism_memory_enabled)
+        if(NOT ${_prism_memory_enabled})
+            continue()
+        endif()
+        add_test(NAME prism_python_gpu_memory_${_prism_memory_device}
+            COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_gpu_memory.py")
+        set_tests_properties(prism_python_gpu_memory_${_prism_memory_device} PROPERTIES
+            ENVIRONMENT "${_prism_python_test_env};PRISM_TEST_GPU_DEVICE=${_prism_memory_device};PRISM_GPU_STRICT=0"
+            LABELS "python;gpu" TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+    endforeach()
+    # Again through OpenUSD's glTF and OBJ plugins (cmake/PrismSceneLoaderTests.cmake).
+    set(_prism_python_plugin_tests "")
+    string(REPLACE "/python_tests" "/python_plugin_tests" _prism_python_plugin_env "${_prism_python_test_env}")
+    list(APPEND _prism_python_plugin_env "PRISM_SCENE_LOADER=usd")
+    if(COMMAND prism_add_scene_plugins_to_tests)
+        foreach(_prism_python_test IN ITEMS backdrop cli_equivalents scene_files)
+            set(_name prism_python_plugin_${_prism_python_test})
+            add_test(NAME ${_name}
+                COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_${_prism_python_test}.py")
+            set_tests_properties(${_name} PROPERTIES
+                ENVIRONMENT "${_prism_python_plugin_env};PRISM_DISABLE_VULKAN=1" LABELS python TIMEOUT 600)
+            list(APPEND _prism_python_plugin_tests ${_name})
+        endforeach()
+    endif()
     # CLI-vs-Python parity: one test per case of test_parity_python.py (the
     # case names are read from its usd_case/gltf_case/obj_case entries), each
-    # rendered bit-identically by the command line and through the package.
+    # rendered bit-identically by the command line and through the package. The
+    # glTF and OBJ cases have a second one through the plugins.
     set(_prism_parity_python "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_parity_python.py")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_prism_parity_python}")
     file(STRINGS "${_prism_parity_python}" _prism_parity_lines REGEX "^    (usd|gltf|obj)_case\\(\"")
@@ -254,7 +298,26 @@ if(PRISM_BUILD_HYDRA)
             ENVIRONMENT "${_prism_python_test_env};PRISM_DISABLE_VULKAN=1;PRISM_PARITY_CASE=${_case}"
             LABELS python TIMEOUT 900
             SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+        if(_line MATCHES "^    (gltf|obj)_case")
+            set_property(TEST ${_name} APPEND PROPERTY ENVIRONMENT PRISM_SCENE_LOADER=native)
+        endif()
+        if(COMMAND prism_add_scene_plugins_to_tests AND _line MATCHES "^    (gltf|obj)_case")
+            set(_name prism_python_plugin_parity_${_case})
+            add_test(NAME ${_name}
+                COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs "${_prism_parity_python}")
+            set_tests_properties(${_name} PROPERTIES
+                ENVIRONMENT "${_prism_python_plugin_env};PRISM_DISABLE_VULKAN=1;PRISM_PARITY_CASE=${_case}"
+                LABELS python TIMEOUT 900)
+            list(APPEND _prism_python_plugin_tests ${_name})
+        endif()
     endforeach()
+    if(PRISM_ENABLE_OPENVDB)
+        set_tests_properties(prism_python_volume prism_python_non_ascii_folder prism_python_parity_volume_usd PROPERTIES
+            FIXTURES_REQUIRED prism_volume_fixture)
+    endif()
+    if(_prism_python_plugin_tests)
+        prism_add_scene_plugins_to_tests(${_prism_python_plugin_tests})
+    endif()
     # The caches start on first use: importing the package, loading the Hydra
     # plugin, PrismRT --version/--help/--list-devices and constructing a
     # Renderer leave the platform's default cache folder (here a scratch one
@@ -284,14 +347,18 @@ add_custom_target(prismrt_wheel
     DEPENDS prismrt_python
     COMMENT "Building the prismrt wheel"
     VERBATIM)
+if(TARGET prism_shader_pack_run)
+    add_dependencies(prismrt_wheel prism_shader_pack_run)
+endif()
 
 # The wheel (tools/build_wheel.py): built from this tree,
 # installed into a fresh venv in the build directory and rendered there with
 # a sanitized environment, against the build tree's images (CPU, exact).
 # No package index is reached: NumPy is repacked from the build Python's installation.
 if(TARGET prism_compare_images)
-    # The Linux wheel build rewrites run paths with patchelf; without it the
-    # tests skip (the script exits with the skip code).
+    # The Linux wheel build rewrites run paths with patchelf, and a wheel carries the
+    # scene plugins (PRISM_USD_PBRT_ROOT, PRISM_USD_MITSUBA_ROOT, PRISM_USD_FILEFORMATS_ROOT);
+    # without them the tests skip (the script exits with the skip code).
     set(_prism_wheel_env "")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         find_program(PRISM_PATCHELF patchelf HINTS ENV PATH)

@@ -13,6 +13,7 @@
 #include "pxr/imaging/hd/lightSchema.h"
 #include "pxr/imaging/hd/tokens.h"
 
+#include <tbb/task_arena.h>
 #include <tbb/task_group.h>
 
 #include <algorithm>
@@ -70,7 +71,10 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
     if (cancelled && cancelled()) return;
     HdSceneIndexPrim prim = scene->GetPrim(path);
     if (prim.primType == HdPrimTypeTokens->mesh ||
-        prim.primType == HdPrimTypeTokens->sphere) {
+        prim.primType == HdPrimTypeTokens->sphere ||
+        prim.primType == HdPrimTypeTokens->basisCurves) {
+        // Spheres and curves: one prototype per prim.
+        auto const appendOther = prim.primType == HdPrimTypeTokens->sphere ? _AppendSphere : _AppendCurves;
         const GfMatrix4d world = _WorldTransform(scene, path);
         const bool isInstanced = bool(
             HdInstancedBySchema::GetFromParent(prim.dataSource));
@@ -117,14 +121,14 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
                 _AppendMesh(scene, path, prim, materials, snapshot,
                             world, SdfPath(), -1, {}, renderTags, prepared);
             else
-                _AppendSphere(scene, path, prim, materials, snapshot,
-                              world, SdfPath(), -1, {}, renderTags);
+                appendOther(scene, path, prim, materials, snapshot,
+                            world, SdfPath(), -1, {}, renderTags, true);
         } else if (placements.empty()) {
             if (prim.primType == HdPrimTypeTokens->mesh)
                 _AppendMesh(scene, path, prim, materials, snapshot,
                     world, {}, -1, {}, renderTags, prepared, false);
             else
-                _AppendSphere(scene, path, prim, materials, snapshot,
+                appendOther(scene, path, prim, materials, snapshot,
                     world, {}, -1, {}, renderTags, false);
         } else {
             for (InstancePlacement const &placement : placements) {
@@ -135,12 +139,14 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
                                 placement.instanceId, placement.chain, renderTags,
                                 prepared);
                 else
-                    _AppendSphere(scene, path, prim, materials, snapshot,
-                                  placement.transform, placement.instancerPath,
-                                  placement.instanceId, placement.chain, renderTags);
+                    appendOther(scene, path, prim, materials, snapshot,
+                                placement.transform, placement.instancerPath,
+                                placement.instanceId, placement.chain, renderTags, true);
             }
         }
     }
+    if (prim.primType == HdPrimTypeTokens->volume)
+        _AppendVolume(scene, path, prim, materials, snapshot, _WorldTransform(scene, path), renderTags);
     if (prim.primType == HdPrimTypeTokens->domeLight && _IsEngineLightPath(path))
         snapshot->defaultDomePath = path;
     else if (prim.primType == HdPrimTypeTokens->domeLight)
@@ -148,7 +154,7 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
     else if (HdPrimTypeIsLight(prim.primType) && HdLightSchema::GetFromParent(prim.dataSource))
         _AddLight(scene, path, prim, snapshot);
     static const std::unordered_set<std::string> unsupportedPrimTypes{
-        "basisCurves", "nurbsCurves", "points", "volume", "tetMesh"};
+        "nurbsCurves", "points", "tetMesh"};
     std::string const type = prim.primType.GetString();
     if (unsupportedPrimTypes.count(type) &&
         snapshot->warnedFeatures.insert("primType:" + type).second) {
@@ -173,7 +179,8 @@ bool _RestoreEvictedPrototypes(HdSceneIndexBaseRefPtr const &scene,
         if (cancelled && cancelled()) return restored;
         auto const prim = scene->GetPrim(path);
         if ((prim.primType != HdPrimTypeTokens->mesh &&
-             prim.primType != HdPrimTypeTokens->sphere) ||
+             prim.primType != HdPrimTypeTokens->sphere &&
+             prim.primType != HdPrimTypeTokens->basisCurves) ||
             !_HasEligiblePlacement(scene, path, prim, tags)) continue;
         snapshot->displayMaterialsByPath.erase(path);
         _Walk(scene, path, materials, snapshot, tags, cancelled, nullptr, false);
@@ -198,13 +205,26 @@ void _CollectMaterialRequests(HdSceneIndexBaseRefPtr const &scene,
 {
     if (cancelled && cancelled()) return;
     HdSceneIndexPrim const prim = scene->GetPrim(path);
+    // Double-sided meshes (and their subsets) also bind the back-surface
+    // variant of a material that has one (_ResolveMaterial).
+    const bool backFaces = prim.primType == HdPrimTypeTokens->mesh && _ShadesBackFaces(prim.dataSource);
     auto add = [&](HdContainerDataSourceHandle const& source) {
         const SdfPath materialPath = _MaterialPath(source, purposes);
-        if (!materialPath.IsEmpty() && seen->insert(materialPath).second)
-            requests->push_back({scene->GetPrim(materialPath).dataSource, materialPath});
+        if (materialPath.IsEmpty()) return;
+        HdContainerDataSourceHandle materialSource;
+        if (seen->insert(materialPath).second) {
+            materialSource = scene->GetPrim(materialPath).dataSource;
+            requests->push_back({materialSource, materialPath});
+        }
+        const SdfPath variantPath = MaterialService::BackSurfaceVariantPath(materialPath);
+        if (!backFaces || variantPath.IsEmpty() || !seen->insert(variantPath).second) return;
+        if (!materialSource) materialSource = scene->GetPrim(materialPath).dataSource;
+        if (auto variant = MaterialService::BackSurfaceVariant(materialSource, materialPath))
+            requests->push_back({variant, variantPath});
     };
     // Retained supported geometry needs materials before its first visibility-on.
-    if (prim.primType == HdPrimTypeTokens->mesh || prim.primType == HdPrimTypeTokens->sphere) {
+    if (prim.primType == HdPrimTypeTokens->mesh || prim.primType == HdPrimTypeTokens->sphere ||
+        prim.primType == HdPrimTypeTokens->basisCurves) {
         add(prim.dataSource);
         if (prim.primType == HdPrimTypeTokens->mesh) {
             for (auto const& childPath : scene->GetChildPrimPaths(path)) {
@@ -242,7 +262,8 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     }
     std::erase_if(result->evictedPrototypes, [&](SdfPath const &path) {
         auto const type = scene->GetPrim(path).primType;
-        return type != HdPrimTypeTokens->mesh && type != HdPrimTypeTokens->sphere;
+        return type != HdPrimTypeTokens->mesh && type != HdPrimTypeTokens->sphere &&
+               type != HdPrimTypeTokens->basisCurves;
     });
     if (seedMaterials) {
         result->resolvedMaterials = *seedMaterials;
@@ -258,6 +279,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     ++result->prototypePool->topLevelSceneBuilds;
     result->scene->max_depth = settings.maxDepth;
     result->scene->rr_min_depth = settings.rouletteDepth;
+    result->scene->max_volume_depth = settings.maxVolumeDepth;
     result->scene->emissiveSphereNee = settings.emissiveSphereNee;
     result->scene->separateDome = settings.separateDome;
     result->scene->rouletteMode = settings.rouletteMode;
@@ -275,6 +297,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     result->scene->gpuTexturePrecision = settings.gpuTexturePrecision;
     result->scene->gpuTextureFilter = settings.gpuTextureFilter;
     result->sphereBatching = settings.sphereBatching;
+    result->defaultCurveWidth = settings.defaultCurveWidth;
     result->subdivision = _SubdivisionSettingsFrom(settings);
     result->fallbackTexture = std::make_unique<ColorTexture>(Color3(0.5f));
     result->fallbackMaterial = std::make_unique<Diffuse>(result->fallbackTexture.get());
@@ -340,7 +363,8 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
             _CollectMaterialRequests(scene, SdfPath::AbsoluteRootPath(),
                                      &seen, &requests, renderTags,
                                      settings.materialBindingPurposes, cancelled);
-            materials->Prefetch(requests, cancelled);
+            // Isolated: meshJob waits for this thread, so no loop in here may take it.
+            tbb::this_task_arena::isolate([&] { materials->Prefetch(requests, cancelled); });
         } catch (...) {
             materialError = std::current_exception();
         }
@@ -359,6 +383,11 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     walkProfile.reset();
     if (cancelled && cancelled()) return {};
     _ApplyDefaultDome(scene, result.get());
+    if (!result->volumes.empty()) {
+        auto set = std::make_shared<prism::volume::VolumeSet>();
+        set->volumes = std::move(result->volumes);
+        result->scene->volumes = std::move(set);
+    }
     _FlushSphereBatches(result.get());
     _ApplyLinkMasks(scene, result.get());
     _ApplyInstancePrimvars(scene, result.get());
@@ -377,23 +406,27 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     // Later refreshes of this bank resolve through their job's service.
     result->materialsSeeded = false;
     _RefreshCachedCounts(result.get());
-    // Auto media units convert media values with the metres per unit: one
-    // warning per value (the logger's once) when the scene has media and is
-    // not in metres, and one when the host passed no metres per unit (the
-    // scene index does not carry the stage's).
+    // Auto media units convert media values and volume densities with the
+    // metres per unit: one warning per value (the logger's once) when the
+    // scene has media or volumes and is not in metres, and one when the host
+    // passed no metres per unit (the scene index does not carry the stage's).
     const float metersPerUnit = result->scene->metersPerUnit;
-    if (settings.mediaUnits == prism::materials::MediaUnits::Auto &&
-        std::any_of(result->resolvedMaterials.begin(), result->resolvedMaterials.end(),
-                    [](auto const &entry) { return entry.second && entry.second->hasMedium(); })) {
-        if (metersPerUnit != 1.0f)
+    const bool media = std::any_of(result->resolvedMaterials.begin(), result->resolvedMaterials.end(),
+                                   [](auto const &entry) { return entry.second && entry.second->hasMedium(); });
+    const bool volumes = prism::volume::HasVolumes(result->scene->volumes);
+    if (settings.mediaUnits == prism::materials::MediaUnits::Auto && (media || volumes)) {
+        if (metersPerUnit != 1.0f && media)
             prism::logging::Current().warnOnce("material", "metersPerUnit|" + std::to_string(metersPerUnit),
                                                MetersPerUnitNote(metersPerUnit));
+        if (metersPerUnit != 1.0f && volumes)
+            prism::logging::Current().warnOnce("volume", "metersPerUnit|" + std::to_string(metersPerUnit),
+                                               VolumeMetersPerUnitNote(metersPerUnit));
         if (!(settings.metersPerUnit > 0.0f))
             prism::logging::Current().warnOnce(
                 "material", "metersPerUnit|fallback",
                 "auto media units: the host passed no prism:materials:metersPerUnit, so the stage is taken in "
                 "centimetres (USD's metersPerUnit for a stage that authors none); a stage in other units renders "
-                "its media at another density (docs/site/media_units.md)");
+                "its media and volumes at another density (docs/site/media_units.md)");
     }
     return result;
 }

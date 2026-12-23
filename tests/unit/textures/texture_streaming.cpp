@@ -199,6 +199,8 @@ int main()
               "resident textures count in the usage, not twice");
         check(SceneBuffersFit(1000 * MiB, 512 * MiB, 0, 400 * MiB, 0), "an explicit texture budget reserves only itself");
         check(!SceneBuffersFit(1000 * MiB, 512 * MiB, 0, 400 * MiB, 100 * MiB), "the structures count too");
+        check(RemainingTextureBudget(512 * MiB, 200 * MiB) == 312 * MiB && RemainingTextureBudget(512 * MiB, 600 * MiB) == 0,
+              "the texture budget less what is resident");
     }
 
     // The device's largest texture side bounds every image, environments too,

@@ -21,6 +21,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Motion blur on or off | `--motion-blur` | `prism:geometry:motionBlur` | none | none | C++ field: motion blur is the open shutter of RenderSettings or the camera; a closed shutter is off; Python: motion blur is the open shutter of RenderSettings or the camera; a closed shutter is off |
 | Maximum depth | `--max-depth` | `prism:paths:maxDepth` | `RenderSettings::maxDepth` | `RenderSettings.max_depth` |  |
 | Roulette depth | `--rr-min-depth` | `prism:paths:rouletteDepth` | `RenderSettings::rouletteDepth` | `RenderSettings.roulette_depth` |  |
+| Maximum volume depth | `--max-volume-depth` | `prism:paths:maxVolumeDepth` | `RenderSettings::maxVolumeDepth` | `RenderSettings.max_volume_depth` |  |
 | Minimum NEE probability | `--nee-probability-min` | `prism:paths:neeMinProbability` | `NeeSettings::probabilityMin` | `NeeSettings.probability_min` |  |
 | Probabilistic NEE from depth | `--nee-from-depth` | `prism:paths:neeFromDepth` | `NeeSettings::fromDepth` | `NeeSettings.from_depth` |  |
 | Light selection | `--light-selection` | `prism:paths:lightSelection` | `NeeSettings::allLights`, `NeeSettings::spatialLights` | `NeeSettings.all_lights`, `NeeSettings.spatial_lights` |  |
@@ -38,6 +39,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Subdivision faces per scene | `--subdivision-budget-faces` | `prism:geometry:subdivisionBudgetFaces` | `SceneOptions::subdivisionBudgetFaces` | `SceneOptions.subdivision_budget_faces` |  |
 | Displacement subdivision level | `--displacement-level` | `prism:geometry:displacementLevel` | `SceneOptions::displacementLevel` | `SceneOptions.displacement_level` |  |
 | Displacement faces per mesh | `--displacement-max-faces` | `prism:geometry:displacementMaxFaces` | `SceneOptions::displacementMaxFaces` | `SceneOptions.displacement_max_faces` |  |
+| Default curve width | `--default-curve-width` | `prism:geometry:defaultCurveWidth` | `SceneOptions::defaultCurveWidth` | `SceneOptions.default_curve_width` |  |
 | Shared tangents | `--shared-tangents` | `prism:geometry:sharedTangents` | `SceneOptions::sharedTangents` | `SceneOptions.shared_tangents` |  |
 | BVH build quality | `--bvh-quality` | `prism:geometry:bvhQuality` | `SceneOptions::bvhQuality` | `SceneOptions.bvh_quality` |  |
 | Honor doubleSided | `--honor-double-sided` | `prism:geometry:honorDoubleSided` | `RenderSettings::honorDoubleSided` | `RenderSettings.honor_double_sided` |  |
@@ -75,19 +77,30 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Background preparation | none | `prism:device:backgroundPreparation` | `MaterialOptions::prewarm` | `MaterialOptions.prewarm` | CLI flag: a final render waits for its materials; there is nothing to prepare in the background |
 | CPU preview while the GPU prepares | none | `prism:device:gpuPreparationPreview` | `ProgressiveOptions::gpuPreparationPreview` | `ProgressiveOptions.gpu_preparation_preview` | CLI flag: interactive viewport behaviour; a final render has no live preview |
 | CPU preview scene limit | none | `prism:device:gpuPreparationPreviewMaxMiB` | `ProgressiveOptions::gpuPreparationPreviewMaxMiB` | `ProgressiveOptions.gpu_preparation_preview_max_mib` | CLI flag: interactive viewport behaviour; a final render has no live preview |
+| CPU threads left free | `--cpu-reserved-threads` | `prism:device:cpuReservedThreads` | `ProgressiveOptions::cpuReservedThreads` | `ProgressiveOptions.cpu_reserved_threads` |  |
+| CPU render thread priority | `--cpu-worker-priority` | `prism:device:cpuWorkerPriority` | `ProgressiveOptions::cpuWorkerPriority` | `ProgressiveOptions.cpu_worker_priority` |  |
 | Threads | `--threads` | none | `Limits::threads` | `Limits.threads` | prism: key: the host process owns its threads |
 | Denoise | `--denoise` | `prism:denoise:enabled` | `SessionOptions::denoise`, `SessionOptions::denoisedColor` | `SessionOptions.denoise`, `SessionOptions.denoised_color` |  |
 | Denoise every N passes | none | `prism:denoise:interval` | `ProgressiveOptions::denoiseInterval` | `ProgressiveOptions.denoise_interval` | CLI flag: interactive viewport behaviour; a final render has no live preview |
 | Denoise quality | `--denoise-quality` | `prism:denoise:quality` | `DenoiseSettings::quality` | `DenoiseSettings.quality` |  |
 | Denoise prefilter | `--denoise-prefilter` | `prism:denoise:prefilter` | `DenoiseSettings::prefilter` | `DenoiseSettings.prefilter` |  |
 | Denoise HDR | none | none | `DenoiseSettings::hdr` | `DenoiseSettings.hdr` | CLI flag: the colour layers are linear HDR, the default; prism: key: the colour layers are linear HDR, the default |
+| Preview | none | `prism:preview:enabled` | `ProgressiveOptions::previewEnabled` | `ProgressiveOptions.preview_enabled` | CLI flag: interactive viewport behaviour; a final render has no live preview |
 | Adaptive preview | none | `prism:preview:adaptive` | `ProgressiveOptions::adaptivePreview` | `ProgressiveOptions.adaptive_preview` | CLI flag: interactive viewport behaviour; a final render has no live preview |
 | Preview target time | none | `prism:preview:targetMs` | `ProgressiveOptions::previewTargetMs` | `ProgressiveOptions.preview_target_ms` | CLI flag: interactive viewport behaviour; a final render has no live preview |
 | Preview maximum dimension | none | `prism:preview:maxDimension` | `ProgressiveOptions::previewMaxDimension` | `ProgressiveOptions.preview_max_dimension` | CLI flag: interactive viewport behaviour; a final render has no live preview |
 | Refinement delay | none | `prism:preview:refinementDelayMs` | `ProgressiveOptions::refinementDelayMs` | `ProgressiveOptions.refinement_delay_ms` | CLI flag: interactive viewport behaviour; a final render has no live preview |
+| Preview shading | none | `prism:preview:mode` | none | none | CLI flag: interactive viewport behaviour; a final render has no live preview; C++ field: a Hydra viewport preview; sessions keep the path-traced preview; Python: a Hydra viewport preview; sessions keep the path-traced preview |
+| Preview minimum scale | none | `prism:preview:minScale` | none | none | CLI flag: interactive viewport behaviour; a final render has no live preview; C++ field: a Hydra viewport preview; sessions keep the path-traced preview; Python: a Hydra viewport preview; sessions keep the path-traced preview |
+| Denoise the direct preview | none | `prism:preview:denoise` | none | none | CLI flag: interactive viewport behaviour; a final render has no live preview; C++ field: a Hydra viewport preview; sessions keep the path-traced preview; Python: a Hydra viewport preview; sessions keep the path-traced preview |
+| Samples before the render replaces the preview | none | `prism:preview:holdSamples` | none | none | CLI flag: interactive viewport behaviour; a final render has no live preview; C++ field: a Hydra viewport preview; sessions keep the path-traced preview; Python: a Hydra viewport preview; sessions keep the path-traced preview |
+| Longest preview hold | none | `prism:preview:holdMs` | none | none | CLI flag: interactive viewport behaviour; a final render has no live preview; C++ field: a Hydra viewport preview; sessions keep the path-traced preview; Python: a Hydra viewport preview; sessions keep the path-traced preview |
 | Selection outline | none | `prism:selection:outline` | none | none | CLI flag: selection display of the Hydra viewport; C++ field: selection display of the Hydra viewport; Python: selection display of the Hydra viewport |
 | Selection outline radius | none | `prism:selection:outlineRadius` | none | none | CLI flag: selection display of the Hydra viewport; C++ field: selection display of the Hydra viewport; Python: selection display of the Hydra viewport |
 | Use the host's selection settings | none | `prism:selection:useHostSettings` | none | none | CLI flag: selection display of the Hydra viewport; C++ field: selection display of the Hydra viewport; Python: selection display of the Hydra viewport |
+| Prism's own Hydra tasks | none | `prism:hydra:nativeTasks` | none | none | CLI flag: task handling of a Hydra host; C++ field: task handling of a Hydra host; Python: task handling of a Hydra host |
+| Host render thread priority | none | `prism:hydra:hostThreadPriority` | none | none | CLI flag: the priority of a Hydra host's own render thread; C++ field: the priority of a Hydra host's own render thread; Python: the priority of a Hydra host's own render thread |
+| Keep the render storage between camera moves | none | `prism:hydra:keepPassScratch` | `ProgressiveOptions::keepPassScratch` | `ProgressiveOptions.keep_pass_scratch` | CLI flag: interactive viewport behaviour; a final render renders once |
 | OpenColorIO config | `--ocio-config` | `prism:color:ocioConfig` | `ColorOptions::config` | `ColorOptions.config` |  |
 | Working space | `--working-space` | `prism:color:workingSpace` | `ColorOptions::workingSpace` | `ColorOptions.working_space` |  |
 | Display | `--display` | `prism:color:display` | `ColorOptions::display` | `ColorOptions.display` |  |
@@ -171,6 +184,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | `--profile` | terminal output |
 | `--render-settings` | selects the RenderSettings prim |
 | `--scene` | input file |
+| `--self-test` | command |
 | `--version` | command |
 | `--vfov` | explicit camera lens |
 | `-h` | command |

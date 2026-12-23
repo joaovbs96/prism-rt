@@ -11,4 +11,9 @@ namespace prism::defaults {
 // denoiser library loads, else false.
 PRISM_INTERNAL_API bool ViewportDenoise();
 
+// prism:preview:denoise (direct-light previews in the viewport):
+// kViewportPreviewDenoise when the denoiser library loads, else false.
+inline constexpr bool kViewportPreviewDenoise = false;
+PRISM_INTERNAL_API bool ViewportPreviewDenoise();
+
 } // namespace prism::defaults

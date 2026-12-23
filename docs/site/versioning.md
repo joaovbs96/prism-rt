@@ -15,13 +15,21 @@ A deprecated feature stays until the next major release, and for at least one mi
 
 The environment variables are classified in [Environment variables](../environment.md). Class A (setting defaults) and B (renderer options) are covered by the settings promise; class C (unsupported overrides) and D (diagnostics) are not.
 
+### Exceptions in 1.1
+
+1.1 breaks the promise above in two places:
+
+- `InstanceDesc::prototype` can name curves (and volumes), so its type changed in C++ and Python. [The upgrade guide](upgrading.md#c-sdk) shows what to change.
+- Two setting defaults changed: `prism:preview:refinementDelayMs` is 30 instead of 100, and `prism:denoise:enabled` is false in batch Hydra hosts. Set 100, or true, to get the 1.0 behaviour.
+
 ## Not stable
 
 - Exact pixels. Images can change within noise. See [reproducible renders](faq.md#how-do-i-get-reproducible-renders).
 - The binary interface of the C++ libraries.
 - Cache files. A new version ignores old entries and writes them again.
 - Log messages, the text of `--help`, and everything in `src/`.
+- The [self-test](../self_test.md)'s tests, limits and report format.
 
 ## OpenUSD
 
-The packages and wheels contain OpenUSD 26.08, which is also the oldest supported version. [Supported versions](supported-versions.md) lists the other dependencies. The Hydra delegate and `prismrt.usd` work only with the OpenUSD build they were compiled with. For a host with another build, [build PrismRT](../building.md) with it.
+The packages and wheels contain OpenUSD 26.11.1. The oldest supported version is 26.08. [Supported versions](supported-versions.md) lists the other dependencies. The Hydra delegate and `prismrt.usd` work only with the OpenUSD build they were compiled with. For a host with another build, [build PrismRT](../building.md) with it.

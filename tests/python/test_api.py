@@ -257,6 +257,28 @@ def test_vectors_matrices_and_enums(renderer):
     settings = prism.RenderSettings(texture_filtering="bilinear", samples=4)
     assert settings.texture_filtering == prism.TextureFiltering.Bilinear and settings.samples == 4
     assert prism.EnvironmentDesc(kind="lat_long").kind == prism.EnvironmentKind.LatLong
+    progressive = prism.ProgressiveOptions(cpu_worker_priority="below")
+    assert progressive.cpu_worker_priority == prism.CpuWorkerPriority.Below
+    scene_options = prism.SceneOptions(bvh_quality="low", shared_tangents="on")
+    assert scene_options.bvh_quality == prism.BvhQuality.Low
+    assert scene_options.shared_tangents == prism.SharedTangents.On
+    scene_options.shared_tangents = prism.SharedTangents.Off
+    assert scene_options.shared_tangents == prism.SharedTangents.Off
+    # Numbers stay accepted.
+    numbers = prism.SceneOptions(bvh_quality=2, shared_tangents=2)
+    assert numbers.bvh_quality == prism.BvhQuality.Medium and numbers.shared_tangents == prism.SharedTangents.On
+    numbers.bvh_quality = np.int64(1)
+    assert numbers.bvh_quality == prism.BvhQuality.Low
+    assert renderer.create_scene(bvh_quality=2).options.bvh_quality == prism.BvhQuality.Medium
+    loaded = prism.scene_dict.from_dict(renderer, {"options": {"bvh_quality": 3, "shared_tangents": 0}}).options
+    assert loaded.bvh_quality == prism.BvhQuality.High and loaded.shared_tangents == prism.SharedTangents.Off
+    for value, kind in ((prism.NeeSettings().mnee, prism.MneeMode), (prism.NeeSettings().caustic_pass, prism.CausticPassMode),
+                        (prism.RenderSettings().gpu_texture_filter, prism.GpuTextureFilter)):
+        assert isinstance(value, kind)
+    with pytest.raises(ValueError, match="bvh_quality: .*one of its names .*Auto, Low, Medium, High"):
+        scene_options.bvh_quality = 9
+    with pytest.raises(ValueError, match="bvh_quality: unknown value"):
+        scene_options.bvh_quality = "best"
     options = prism.SessionOptions(aovs=["color", "primvars:st", "P"])
     assert options.aovs == [prism.Aov.Color, prism.Aov.St, prism.Aov.Pworld]
     assert prism.aov_name("primId") == "primId" and prism.aov_from_name("nothing") is None

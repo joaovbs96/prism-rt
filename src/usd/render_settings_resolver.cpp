@@ -9,6 +9,7 @@
 #include "material/materialx/media_units.h"
 #include "renderer/render_defaults.h"
 #include "renderer/render_setting_table.h"
+#include "usd/open_stage.h"
 
 #include <prism/types.h>
 
@@ -104,6 +105,7 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
     integer(key::samples, &out.samples);
     integer(key::maxDepth, &out.maxDepth);
     integer(key::rouletteDepth, &out.rouletteDepth);
+    integer(key::maxVolumeDepth, &out.maxVolumeDepth);
     integer(key::seed, &out.seed);
     number(key::sampleClamp, &out.sampleClamp);
     if (number(key::exposure, &out.exposure); out.exposure && !std::isfinite(*out.exposure))
@@ -238,6 +240,11 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
     integer(key::subdivisionBudgetFaces, &out.subdivisionBudgetFaces);
     integer(key::displacementLevel, &out.displacementLevel);
     integer(key::displacementMaxFaces, &out.displacementMaxFaces);
+    number(key::defaultCurveWidth, &out.defaultCurveWidth);
+    if (out.defaultCurveWidth && !prism::defaults::ValidCurveWidth(*out.defaultCurveWidth)) {
+        out.warnings.push_back(std::string(key::defaultCurveWidth) + " must be positive; ignored");
+        out.defaultCurveWidth.reset();
+    }
     if (auto name = text(key::deviceType); !name.empty()) {
         DevicePreference parsed;
         if (!prism::device::ParseDevicePreference(name, &parsed)) {
@@ -247,6 +254,15 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
         }
         out.device = parsed;
     }
+    if (auto name = text(key::cpuWorkerPriority); !name.empty()) {
+        CpuWorkerPriority parsed;
+        if (!ParseCpuWorkerPriority(name, &parsed))
+            Invalid(std::string(key::cpuWorkerPriority) + " takes normal or below");
+        out.cpuWorkerPriority = parsed;
+    }
+    integer(key::cpuReservedThreads, &out.cpuReservedThreads);
+    if (out.cpuReservedThreads && *out.cpuReservedThreads < 0)
+        Invalid(std::string(key::cpuReservedThreads) + " must be 0 or more");
     for (auto [name, field] : {std::tuple{key::colorConfig, &out.colorConfig},
                                std::tuple{key::colorWorkingSpace, &out.colorWorkingSpace},
                                std::tuple{key::colorDisplay, &out.colorDisplay},
@@ -305,7 +321,7 @@ ResolvedRenderSettings ResolveRenderSettings(UsdStageRefPtr const& stage, Resolv
 
 ResolvedRenderSettings ResolveRenderSettings(std::string const& path, ResolveRenderSettingsOptions const& options)
 {
-    const UsdStageRefPtr stage = UsdStage::Open(path);
+    const UsdStageRefPtr stage = OpenStage(path);
     if (!stage) throw prism::Error(ErrorCode::NotFound, "cannot open USD stage: " + path);
     return ResolveRenderSettings(stage, options);
 }
@@ -338,6 +354,7 @@ void ResolvedRenderSettings::ApplyTo(SceneOptions& options) const
     if (sharedTangents) options.sharedTangents = *sharedTangents;
     if (bvhQuality) options.bvhQuality = *bvhQuality;
     if (metersPerUnit) options.metersPerUnit = double(*metersPerUnit);
+    if (defaultCurveWidth) options.defaultCurveWidth = *defaultCurveWidth;
 }
 
 void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const
@@ -354,6 +371,7 @@ void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const
     if (pixelCenters) settings.pixelSampling = *pixelCenters ? PixelSampling::Center : PixelSampling::Random;
     if (maxDepth) settings.maxDepth = *maxDepth;
     if (rouletteDepth) settings.rouletteDepth = *rouletteDepth;
+    if (maxVolumeDepth) settings.maxVolumeDepth = *maxVolumeDepth;
     if (environmentMis) settings.environmentMis = *environmentMis;
     if (domeCameraVisibility) settings.domeCameraVisibility = *domeCameraVisibility;
     if (honorDoubleSided) settings.honorDoubleSided = *honorDoubleSided;
@@ -383,6 +401,8 @@ void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const
 void ResolvedRenderSettings::ApplyTo(SessionOptions& options) const
 {
     if (device) options.device = *device;
+    if (cpuWorkerPriority) options.progressive.cpuWorkerPriority = *cpuWorkerPriority;
+    if (cpuReservedThreads) options.progressive.cpuReservedThreads = *cpuReservedThreads;
     ApplyTo(options.settings);
     if (denoise) {
         if (*denoise && !options.denoise) options.denoise = DenoiseSettings{};

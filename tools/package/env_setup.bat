@@ -1,32 +1,12 @@
 rem Shared by the package launchers (call "%~dp0env_setup.bat"). Everything is
 rem relative to this file, so the folder can be extracted anywhere. Inherited
-rem PRISM_*, PXR_*, PYTHON* and Qt settings are cleared so a developer
-rem machine cannot change what the package loads. The user settings this
-rem package documents are kept: PRISM_CACHE_DIR, PRISM_DEVICE, PRISM_HYDRA_SETTINGS
-rem and the PRISM_USDVIEW_* settings below.
-set "_prism_keep_CACHE_DIR=%PRISM_CACHE_DIR%"
-set "_prism_keep_DEVICE=%PRISM_DEVICE%"
-set "_prism_keep_HYDRA_SETTINGS=%PRISM_HYDRA_SETTINGS%"
-set "_prism_keep_USDVIEW_COLOR_CORRECTION=%PRISM_USDVIEW_COLOR_CORRECTION%"
-set "_prism_keep_USDVIEW_OCIO_DISPLAY=%PRISM_USDVIEW_OCIO_DISPLAY%"
-set "_prism_keep_USDVIEW_OCIO_VIEW=%PRISM_USDVIEW_OCIO_VIEW%"
-set "_prism_keep_USDVIEW_DEFAULT_DOME_LIGHT=%PRISM_USDVIEW_DEFAULT_DOME_LIGHT%"
-set "PRISM_PKG=%~dp0"
-for /f "delims==" %%V in ('set PRISM_ 2^>nul') do set "%%V="
-if defined _prism_keep_CACHE_DIR set "PRISM_CACHE_DIR=%_prism_keep_CACHE_DIR%"
-set "_prism_keep_CACHE_DIR="
-if defined _prism_keep_DEVICE set "PRISM_DEVICE=%_prism_keep_DEVICE%"
-set "_prism_keep_DEVICE="
-if defined _prism_keep_HYDRA_SETTINGS set "PRISM_HYDRA_SETTINGS=%_prism_keep_HYDRA_SETTINGS%"
-set "_prism_keep_HYDRA_SETTINGS="
-if defined _prism_keep_USDVIEW_COLOR_CORRECTION set "PRISM_USDVIEW_COLOR_CORRECTION=%_prism_keep_USDVIEW_COLOR_CORRECTION%"
-set "_prism_keep_USDVIEW_COLOR_CORRECTION="
-if defined _prism_keep_USDVIEW_OCIO_DISPLAY set "PRISM_USDVIEW_OCIO_DISPLAY=%_prism_keep_USDVIEW_OCIO_DISPLAY%"
-set "_prism_keep_USDVIEW_OCIO_DISPLAY="
-if defined _prism_keep_USDVIEW_OCIO_VIEW set "PRISM_USDVIEW_OCIO_VIEW=%_prism_keep_USDVIEW_OCIO_VIEW%"
-set "_prism_keep_USDVIEW_OCIO_VIEW="
-if defined _prism_keep_USDVIEW_DEFAULT_DOME_LIGHT set "PRISM_USDVIEW_DEFAULT_DOME_LIGHT=%_prism_keep_USDVIEW_DEFAULT_DOME_LIGHT%"
-set "_prism_keep_USDVIEW_DEFAULT_DOME_LIGHT="
+rem PXR_*, PYTHON* and Qt settings, and the PRISM_* variables that name a part
+rem of an installation, are cleared so a developer machine cannot change what
+rem the package loads. The other PRISM_* variables are settings and stay
+rem (docs/environment.md, In the packages).
+for %%V in (PRISM_DLL_PATH PRISM_DXC PRISM_DXC_DEFAULT PRISM_MATERIALX_LIBRARY_PATH PRISM_MATERIALX_MDL
+            PRISM_MDL_SDK_LIBRARY PRISM_MDL_SDK_ROOT PRISM_SHADER_DIR PRISM_SHADER_PACK
+            PRISM_VK_OIDN_WEIGHTS) do set "%%V="
 for /f "delims==" %%V in ('set PXR_ 2^>nul') do set "%%V="
 for /f "delims==" %%V in ('set PYTHON 2^>nul') do set "%%V="
 for /f "delims==" %%V in ('set QT_ 2^>nul') do set "%%V="
@@ -52,7 +32,7 @@ set "PRISM_MATERIALX_MDL=%PRISM_PKG%materialx\libraries\mdl"
 set "PRISM_MATERIALX_MDL_LIBRARIES=%PRISM_PKG%materialx\libraries\mdl"
 set "MDL_SDK_ROOT=%PRISM_PKG%mdl"
 set "PRISM_MDL_SDK_ROOT=%PRISM_PKG%mdl"
-set "PRISM_DXC=%PRISM_PKG%dxc\dxc.exe"
+set "PRISM_DXC_DEFAULT=%PRISM_PKG%dxc\dxc.exe"
 
 rem Shader and material caches persist between runs (and between versions of
 rem this package) under the user profile. Set PRISM_CACHE_DIR before running

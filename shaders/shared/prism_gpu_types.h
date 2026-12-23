@@ -10,6 +10,12 @@
 static const uint kProtoTriangles = 0u;
 // 1 was quads (the former analytic Quad and Box shapes).
 static const uint kProtoSpheres = 2u;
+// Round linear curves, in the spheres' float4 array from info.z: per piece (first
+// vertex bits, neighbour flags, curve length), then per vertex (centre, radius),
+// (tangent, curve u) and (frame).
+static const uint kProtoCurves = 3u;
+static const uint kCurveLeft = 1u;   // the previous piece ends at this one's first vertex
+static const uint kCurveRight = 2u;  // the next piece starts at this one's last vertex
 
 // Instance flags.
 static const uint kInstancePlacement = 1u;   // has a placement transform (normal/tangent matrices)
@@ -197,12 +203,10 @@ static const uint kSlotPrimvarValues = 29;     // float, named primvars per vert
 static const uint kSlotPrimvarDirectory = 30;  // uint4 per named primvar of a prototype
 static const uint kSlotTextureFeedback = 31;   // uint per image and level (16): weighted requests
 static const uint kSlotCount = 32;
-// Images follow the fixed slots: in the Metal shader converter's heap; as one
-// array binding on Vulkan; on SPIRV-Cross (Metal) the samplers at
-// kSlotImageBase and the images after them.
+// Metal shader converter's heap: the images from kSlotImageBase, then the volume buffer.
+// SPIRV-Cross (Metal): the samplers from kSlotImageBase, the volume buffer, the images.
+// Vulkan: the samplers at 32, volumes 33, cost profile 34, images 35 (the last: their count varies).
 static const uint kSlotImageBase = 32;
-// Vulkan bindings after the image and sampler arrays (33): the cost profile
-// (34, cost_profile.h).
 
 // Sampler slots: anisotropic, mipmapped; index = wrapS * 3 + wrapT with
 // wrap 0: clamp, 1: repeat, 2: mirrored repeat.
@@ -211,10 +215,21 @@ static const uint kSamplerCount = 9;
 static const uint kImageNone = 0xffffffffu;
 static const uint kTileMissing = 0xffffffffu;
 
+// A triangle prototype's normals are stored per vertex, beside its positions.
+// Its texture coordinates and tangents are stored only when they carry
+// something (a mesh without texture coordinates has zero ones and zero-length
+// tangents): GpuPrototype.attributes holds where each starts in its array (in
+// vertices), or kAttributeAbsent, and an absent attribute reads as zero.
+static const uint kAttributeAbsent = 0xffffffffu;
+
 struct GpuPrototype {
     uint4 info;   // x: type, y: first vertex, z: first triangle (or sphere), w: primitive count
     uint4 info2;  // x: has per-vertex texture coordinates, y: first primvar directory entry,
                   // z: primvar count, w: first primvar value
+    uint4 attributes; // first normal (the first vertex), texture coordinate and tangent
+                      // (kAttributeAbsent: none),
+                      // w: vertex count
+                      // Curves: y the st primvar's offset (kAttributeAbsent: none), w vertex count
 };
 
 // One named primvar of a prototype: x: scene data id (string constant of the
@@ -306,8 +321,9 @@ struct GpuFrame {
     uint4 size;                  // x: width, y: height, z: preview width, w: preview height
     uint4 settings;              // x: max depth, y: roulette depth, z: flags, w: seed
     uint4 work;                  // x: thread count, y: image mode: pixels traced in parallel
-                                 // (0: one sample per listed pixel), z: mode, w: image mode: samples
-                                 // of each pixel traced one after the other (0, 1: one)
+                                 // (0: one sample per listed pixel); preview: not 0: its pixels are
+                                 // listed; caustic pass: the first light path, z: mode, w: image mode:
+                                 // samples of each pixel traced one after the other (0, 1: one)
     uint4 counts;                // x: MDL texture count, y: debug view, z: sample number,
                                  // w: light contribution mask (0: all)
     uint4 lights;                // x: light records, y: analytic lights, z: domes, w: Sobol groups (0: kSobolGroups)
@@ -330,7 +346,9 @@ struct GpuFrame {
                                  // they are known (0: every seed segment may meet glass)
     uint4 dispatch;              // x: threads per row of a compute dispatch whose groups exceed the
                                  // device's group count in x (the kernel's thread is id.x + id.y * x;
-                                 // one-row dispatches have id.y = 0)
+                                 // one-row dispatches have id.y = 0); scenes with volumes: y, z the
+                                 // first thread and the end of the submission's range, w the volume
+                                 // buffer's heap entry (Metal shader converter)
 };
 
 

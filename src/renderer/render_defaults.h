@@ -34,6 +34,7 @@ struct EnvironmentSettings {
     int subdivisionMaxFaces = kSubdivisionMaxFaces;      // PRISM_SUBDIVISION_MAX_FACES
     int displacementLevel = kDisplacementLevel;          // PRISM_DISPLACEMENT_LEVEL, 0-6
     int displacementMaxFaces = kDisplacementMaxFaces;    // PRISM_DISPLACEMENT_MAX_FACES
+    double defaultCurveWidth = kDefaultCurveWidth;       // PRISM_DEFAULT_CURVE_WIDTH, > 0
     int subdivisionBudgetFaces = kSubdivisionBudgetFaces;  // PRISM_SUBDIVISION_BUDGET_FACES
     int gpuTextureBudgetMiB = kGpuTextureBudgetMiB;      // PRISM_GPU_TEXTURE_BUDGET_MIB; 0: automatic
     int gpuTexturePrecision = kGpuTexturePrecision;      // PRISM_GPU_TEXTURE_PRECISION: 8 or 16
@@ -57,7 +58,23 @@ struct EnvironmentSettings {
     BackdropStyle backdrop = BackdropStyle::None;          // PRISM_BACKDROP: none, light, dark
     // PRISM_DEVICE: auto, cpu, vulkan, metal (an unknown name keeps auto).
     DevicePreference device = DevicePreference::Auto;
+    // PRISM_CPU_WORKER_PRIORITY: normal, below.
+    CpuWorkerPriority cpuWorkerPriority = CpuWorkerPriority::Normal;
+    // PRISM_CPU_RESERVED_THREADS: hardware threads a CPU pass leaves free.
+    int cpuReservedThreads = kCpuReservedThreads;
+    // PRISM_KEEP_PASS_SCRATCH (0 or 1); -1 when unset: the front end's own
+    // default (on in interactive Hydra hosts).
+    int keepPassScratch = -1;
+    // PRISM_PREVIEW_HOLD_MS, 0-2000; -1 when unset (prism:preview:holdMs).
+    int previewHoldMs = -1;
 };
+
+// Hardware threads a CPU pass leaves free at most (prism:device:cpuReservedThreads).
+inline constexpr int kMaxCpuReservedThreads = 1024;
+inline int ClampCpuReservedThreads(long long threads)
+{
+    return int(std::clamp(threads, 0ll, (long long)kMaxCpuReservedThreads));
+}
 
 // "auto", "class" or "shared" (PRISM_MDL_COMPILE_MODE, prism:materials:compileMode);
 // false for another name.
@@ -115,6 +132,8 @@ inline constexpr int kMinGpuTextureBudgetMiB = 64;
 inline bool ValidGpuTexturePrecision(long long bits) { return bits == 8 || bits == 16; }
 
 inline int ClampSubdivisionLevel(int level) { return std::clamp(level, 0, kMaxSubdivisionLevel); }
+// Curve widths are positive and finite.
+inline bool ValidCurveWidth(double width) { return width > 0.0 && width < 1.0e30; }
 // Face limits are at least one face.
 inline int ClampFaces(long long faces) { return int(std::clamp(faces, 1ll, (long long)INT_MAX)); }
 // 0 is automatic (45% of device memory); explicit budgets are at least 64 MiB.
@@ -137,6 +156,11 @@ inline EnvironmentSettings const& FromEnvironment()
         if (const char* v = text("PRISM_SUBDIVISION_MAX_FACES")) result.subdivisionMaxFaces = ClampFaces(std::atoll(v));
         if (const char* v = text("PRISM_DISPLACEMENT_LEVEL")) result.displacementLevel = ClampSubdivisionLevel(std::atoi(v));
         if (const char* v = text("PRISM_DISPLACEMENT_MAX_FACES")) result.displacementMaxFaces = ClampFaces(std::atoll(v));
+        if (const char* v = text("PRISM_DEFAULT_CURVE_WIDTH")) {
+            if (ValidCurveWidth(std::atof(v))) result.defaultCurveWidth = std::atof(v);
+            else std::fprintf(stderr, "PrismRT: PRISM_DEFAULT_CURVE_WIDTH must be a positive width; using %g\n",
+                              kDefaultCurveWidth);
+        }
         if (const char* v = text("PRISM_SUBDIVISION_BUDGET_FACES")) result.subdivisionBudgetFaces = ClampFaces(std::atoll(v));
         if (const char* v = text("PRISM_GPU_TEXTURE_BUDGET_MIB")) result.gpuTextureBudgetMiB = ClampGpuTextureBudgetMiB(std::atoll(v));
         if (const char* v = text("PRISM_GPU_TEXTURE_PRECISION")) {
@@ -180,6 +204,11 @@ inline EnvironmentSettings const& FromEnvironment()
         }
         if (const char* v = text("PRISM_DEVICE"); v && !ParseDevicePreference(v, &result.device))
             std::fprintf(stderr, "PrismRT: PRISM_DEVICE must be auto, cpu, vulkan or metal; using auto\n");
+        if (const char* v = text("PRISM_CPU_WORKER_PRIORITY"); v && !ParseCpuWorkerPriority(v, &result.cpuWorkerPriority))
+            std::fprintf(stderr, "PrismRT: PRISM_CPU_WORKER_PRIORITY must be normal or below; using normal\n");
+        if (const char* v = text("PRISM_CPU_RESERVED_THREADS")) result.cpuReservedThreads = ClampCpuReservedThreads(std::atoll(v));
+        if (const char* v = text("PRISM_KEEP_PASS_SCRATCH")) result.keepPassScratch = std::string_view(v) != "0";
+        if (const char* v = text("PRISM_PREVIEW_HOLD_MS")) result.previewHoldMs = int(std::clamp(std::atoll(v), 0ll, 2000ll));
         return result;
     }();
     return settings;

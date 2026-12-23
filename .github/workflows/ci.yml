@@ -40,21 +40,34 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: python3 tools/ci/check_workflow_paths.py
 
   windows:
     needs: [paths]
     uses: ./.github/workflows/windows.yml
+    secrets: # PrismRT Viewer's sources
+      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
+      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
+      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       id-token: write # build provenance
       attestations: write
     with:
       full-tests: true
+      test-jobs: 1
 
   linux:
     needs: [paths]
     uses: ./.github/workflows/linux.yml
+    secrets: # PrismRT Viewer's sources
+      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
+      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
+      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       packages: write # the layer cache in the registry
@@ -62,13 +75,20 @@ jobs:
       attestations: write
     with:
       full-tests: true
+      test-jobs: 1
 
   macos:
     needs: [paths]
     uses: ./.github/workflows/macos.yml
+    secrets: # PrismRT Viewer's sources
+      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
+      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
+      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       id-token: write # build provenance
       attestations: write
     with:
       full-tests: true
+      test-jobs: 1

@@ -143,7 +143,7 @@ struct GpuBackend {
     bool mayHaveCutouts() { return false; }
 #endif
 
-    // Material::perturbNormal + Material::prepare
+    // Material::prepare
     GpuShading prepare(GpuHit hit)
     {
         PRISM_COST_START(costPrepare);
@@ -151,7 +151,6 @@ struct GpuBackend {
         GpuShading shading;
         shading.surface = hit.surface;
         shading.material = hit.material;
-        shading.surface.n_g = normalize(shading.surface.n);
 #ifndef PRISM_CALL_MATERIALS
         if (material.info.x == kMaterialMdl) gpu_mdl_init_shading(shading, material);
 #endif
@@ -236,6 +235,20 @@ struct GpuBackend {
     // same steps in its own two shaders, sample and medium in one, the
     // evaluations in the other (material_callable.hlsl).
     MaterialResult shade(GpuShading shading, MaterialQuery query)
+    {
+        MaterialResult result = shadeMaterial(shading, query);
+#if PRISM_FEATURE_CURVES && !defined(PRISM_MATERIAL_CALLABLE)
+        // Curves are thin: a ray never enters a medium through one (CpuBackend::shade).
+        if (gpu_on_curve(shading.surface) && entersMedium(result.sample, shading.surface.front_face)) {
+            result.medium = noMedium();
+            result.interior = false;
+            result.ior = 1.0f;
+        }
+#endif
+        return result;
+    }
+
+    MaterialResult shadeMaterial(GpuShading shading, MaterialQuery query)
     {
 #ifdef PRISM_CALL_MATERIALS
         const GpuMaterial callee = gpu_material(shading.material);
@@ -417,7 +430,6 @@ struct GpuBackend {
     {
         const GpuMaterial material = gpu_material(hit.material);
         SurfaceHit surface = hit.surface;
-        surface.n_g = normalize(surface.n); // prepare
 #ifdef PRISM_CALL_MATERIALS
         MaterialCall call = materialCall(surface, hit.material, kMaterialCallShade);
         call.xi = xi;
@@ -505,14 +517,18 @@ struct GpuBackend {
     MneeFrame surfaceFrame(GpuHit hit)
     {
         if (!hit.surface.valid || hit.sphere) return invalidMneeFrame();
+#if PRISM_FEATURE_CURVES
+        if (hit.curve) return invalidMneeFrame();
+#endif
         const GpuInstance inst = gpu_instance(hit.instanceIndex);
         const uint i0 = hit.surface.vertex0;
         const uint i1 = hit.surface.vertex1;
         const uint i2 = hit.surface.vertex2;
         const float3 p0 = gpu_position(i0);
-        const float3 n0 = gpu_vertex_normal(i0);
-        const float3 n1 = gpu_vertex_normal(i1);
-        const float3 n2 = gpu_vertex_normal(i2);
+        const GpuPrototype proto = gpu_prototype(inst.info.x);
+        const float3 n0 = gpu_vertex_normal(proto, i0);
+        const float3 n1 = gpu_vertex_normal(proto, i1);
+        const float3 n2 = gpu_vertex_normal(proto, i2);
         const float u = hit.surface.bary_u;
         const float v = hit.surface.bary_v;
         MneeFrame f;
@@ -658,6 +674,10 @@ struct GpuBackend {
         const GpuMaterial material = gpu_material(hit.material);
         if (!(material.emitter.x > 0.0f)) return 0.0f;
         if (material.emitter.y == 0.0f && !hit.surface.front_face) return 0.0f;
+#if PRISM_FEATURE_CURVES
+        // Curves are not in the light table.
+        if (hit.curve) return 0.0f;
+#endif
         return hit.sphere ? 0.0f : material.emitter.x;
     }
     // Emissive spheres of the light table: sphere instances find the record
@@ -687,6 +707,10 @@ struct GpuBackend {
     float3 emitterRadiance(LightRecord light, float2 barycentrics, PathRay ray, float distance)
     {
         GpuRawHit raw;
+#if PRISM_FEATURE_CURVES
+        raw.curveU = 0.0f;
+        raw.curveNormal = (float3)0.0f;
+#endif
         raw.hit = true;
         raw.instance = asuint(light.p0.w);
         raw.primitive = light.info.z;
@@ -695,7 +719,6 @@ struct GpuBackend {
         raw.objectOrigin = (float3)0.0f;
         raw.objectDirection = (float3)0.0f;
         GpuHit hit = gpu_hit_from_raw(raw, ray);
-        hit.surface.n_g = normalize(hit.surface.n); // Material::perturbNormal, as in prepare
         const GpuMaterial material = gpu_material(hit.material);
         float3 radiance = (float3)0.0f;
         if (material.info.x == kMaterialEmissive) {
@@ -790,4 +813,22 @@ struct GpuBackend {
         }
         return result;
     }
+
+#if PRISM_FEATURE_VOLUMES
+    uint volumeCount() { return gpu_volume_word(kVolumeWordCount); }
+    VolumeRecord volume(uint i) { return gpu_volume_record(i); }
+    float volumeDensity(uint i, float3 index) { return gpu_volume_density(i, index); }
+    float volumeMajorant(uint i, uint cell) { return gpu_volume_majorant(i, cell); }
+    float3 volumeTable(uint i, uint node, uint column) { return gpu_volume_table(i, node, column); }
+#if PRISM_FEATURE_VOLUME_MATERIALS
+    uint volumeEmissionCount() { return gpu_volume_word(kVolumeWordEmissionCount); }
+#else
+    uint volumeEmissionCount() { return 0u; }
+#endif
+    bool volumeStepsLeft(uint steps) { return gpu_volume_steps_left(); }
+    void volumeStepCap() { gpu_volume_count(kVolumeWordStepCaps); }
+    void volumeMajorantMiss() { gpu_volume_count(kVolumeWordMajorantMisses); }
+    void volumeEventCap() { gpu_volume_count(kVolumeWordEventCaps); }
+    int maxVolumeDepth() { return int(gpu_volume_word(kVolumeWordMaxDepth)); }
+#endif
 };

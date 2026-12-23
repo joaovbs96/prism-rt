@@ -176,6 +176,8 @@ public:
     // True when some class parameters were baked into the program, so a
     // generated uniform missing from its parameters is a folded constant.
     bool has_folded_parameters() const { return m_foldedParameters; }
+    // Their names. Empty also when the material compiled without a class.
+    const std::vector<std::string>& folded_parameters() const { return m_compiled.folded_parameters; }
 
     // ----------------------------------------------------------------
     // PrismRT Material interface
@@ -215,8 +217,17 @@ private:
     BRDFEvaluation evaluateWithState(const RayHit& ray_hit,const Float3& wi,
                                      ShadingStateData* prepared, float outsideIor = 1.0f,
                                      bool misDensity = true);
+    // The hair BSDF's base index (mdl::MaterialFunctions::hair_bsdf_function_index).
+    mi::Size hairIndex() const
+    {
+        return m_valid && m_target.program ? m_target.program->functions.hair_bsdf_function_index : ~mi::Size(0);
+    }
+    // A curve hit's state for the hair BSDF: the fibre axis as texture tangent
+    // u, the normal across the fibre.
+    static void HairFrame(const RayHit& hit, ShadingStateData& ss);
 public:
     bool supportsNee(const RayHit&) const override { return m_valid; }
+    bool hairBsdf() const override { return hairIndex() != ~mi::Size(0); }
 
     // A shadow ray's crossing: the cutout's own init and function when the
     // program has them (mdl::MaterialFunctions::cutout_init_function_index),
@@ -225,6 +236,9 @@ public:
     float cutoutOpacity(const RayHit& ray_hit) override;
     bool reflectionOnly() const override { return m_valid && m_target.program && m_target.program->reflection_only; }
     bool dispersive() const override { return m_valid && m_target.program && m_target.program->dispersive; }
+    // What selects raygen variants (VaryingEmitterSignal::NoteMaterial).
+    prism::MaterialTraits traits() const;
+    PRISM_INTERNAL_API void noteTraits(prism::VaryingEmitterSignal& signal) const;
 
     bool provenOpaque() const override {
         const auto constant = constant_cutout();
@@ -365,12 +379,12 @@ private:
     class OutputPrograms;
     std::unique_ptr<OutputPrograms> m_outputs;
 
-    // The document loader's set-up of every material (the constructor and
-    // CompileOutputs load a document alike).
+public:
+    // The document loader's set-up of every material (the constructor,
+    // CompileOutputs and volume shaders load a document alike).
     static void ConfigureLoader(DocumentLoader& doc_loader, const prism::MaterialSettings& settings,
                                 const std::string& mx_libraries_path, const std::string& mx_mdl_path,
                                 const std::string& log_label);
-public:
     PRISM_INTERNAL_API prism::MaterialOutputs const* outputs() const override;
     // Compile seconds of declared output k (tests and measurements).
     PRISM_INTERNAL_API double outputSeconds(size_t k) const;

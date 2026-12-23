@@ -192,10 +192,12 @@ public:
         uploadedConverged = false;
         // Pin the same immutable publication for the stock upload and the
         // presentation copy even if a sample pass publishes during Execute.
+        // Pin, not Map: this task reads the tiles itself, and the stock
+        // upload's own Map builds what a host reads only when it runs.
         struct Mapping {
             PrismRenderBuffer *buffer;
             explicit Mapping(PrismRenderBuffer *buffer) : buffer(buffer) {
-                if (buffer) buffer->Map();
+                if (buffer) buffer->Pin();
             }
             ~Mapping() { if (buffer) buffer->Unmap(); }
         } mapping(buffer), depthMapping(dynamic_cast<PrismRenderBuffer *>(depthBuffer));

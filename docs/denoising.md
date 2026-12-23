@@ -22,12 +22,12 @@ PrismRT --scene scene.usda --camera /World/Camera --spp 64 --denoise replace --o
 | Where | How |
 | --- | --- |
 | Command line | `--denoise replace` writes the denoised colour. `--denoise aov` adds a `denoised` layer to the EXR and keeps the raw colour |
-| usdview and other Hydra hosts | On by default (`prism:denoise:enabled`). In usdview the setting is **Denoise: Denoise the displayed colour** |
+| usdview and other Hydra hosts | On by default in interactive hosts (`prism:denoise:enabled`). In usdview the setting is **Denoise: Denoise the displayed colour** |
 | Render products | A `RenderVar` with `sourceName` `denoised` |
 | Python | `create_session(..., denoise=True, aovs=["color", "denoised"])`, then `result.aovs["denoised"]` |
 | C++ | `SessionOptions::denoise` |
 
-In Hydra hosts denoising is on by default; on the command line, in C++ and in Python it is off. The packages and wheels include the denoiser. A source build needs [Open Image Denoise](building.md).
+In interactive Hydra hosts, such as usdview, denoising is on by default. It is off in batch hosts (`enableInteractive` false), on the command line, in C++ and in Python. The packages and wheels include the denoiser. A source build needs [Open Image Denoise](building.md).
 
 ## Settings
 
@@ -61,22 +61,23 @@ The denoiser uses two guide images, the albedo and the normal of the first surfa
 
 PrismRT prints which denoiser it uses. All of them give nearly the same image.
 
+If vk_oidn fails (out of GPU memory, a lost device), PrismRT prints a warning and denoises on the CPU, then and for the rest of the process. NaN and infinite pixels of a render reach vk_oidn as 0. The Metal device does the same with OIDN's Metal device.
+
 At 1920x1080, vk_oidn needs about 1.5 GiB of GPU memory with `--denoise-prefilter` (the default), or 385 MiB without it.
 
 ## In a viewport
 
 - The displayed image is denoised every `interval` passes, and again when the render converges or pauses. `prefilter` applies only when the render converges or pauses.
-- The accumulated colour stays raw. Bind the `denoised` AOV to read the denoised image.
+- The `color` AOV that a Hydra host reads (`HdRenderBuffer::Map`) is the same denoised image, in any colour format the host allocates. Between denoises it is the last denoise, up to `interval` passes behind the render; after a camera move it is the raw colour until the next denoise. The render statistic `denoisedSamples` gives the passes the last denoise read, 0 before the first. A converged render always holds its final denoise.
+- The accumulation itself stays raw, and so does the rest of the render: the light AOVs, the albedo and the ids. For the raw colour and the denoised one side by side, turn `prism:denoise:enabled` off and bind the `denoised` AOV.
 - The preview during camera moves is not denoised.
 
 ## Environment variables
 
-These work in source builds and in your own Python. The package launchers clear them ([Install](site/get-started/install.md#variables)).
-
 | Variable | Effect |
 | --- | --- |
 | `PRISM_GPU_DENOISER=cpu` | Denoises on the CPU |
-| `PRISM_VK_OIDN_WEIGHTS=<folder>` | The folder of the prefilter weights; default `vk_oidn/` beside the prism library |
+| `PRISM_VK_OIDN_WEIGHTS=<folder>` | The folder of the prefilter weights; default `vk_oidn/` beside the prism library. The package launchers clear it |
 | `VK_OIDN_COOPMAT=0` or `1` | vk_oidn without or with cooperative matrices |
 | `VK_OIDN_PROFILE=1` | Prints vk_oidn's GPU times |
 

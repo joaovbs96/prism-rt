@@ -6,6 +6,7 @@
 #include "common.h"
 
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/array.h>
 #include <nanobind/stl/filesystem.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/optional.h>
@@ -127,6 +128,42 @@ struct type_caster<prism::Matrix4d> {
     }
 };
 
+// InstanceDesc::prototype: the handle of its kind (MeshId, SpheresId,
+// CurvesId or VolumeId), as the id classes themselves; any of them converts.
+template <>
+struct type_caster<prism::PrototypeId> {
+    NB_TYPE_CASTER(prism::PrototypeId, make_caster<prism::MeshId>::Name + const_name(" | ") +
+                                           make_caster<prism::SpheresId>::Name + const_name(" | ") +
+                                           make_caster<prism::CurvesId>::Name + const_name(" | ") +
+                                           make_caster<prism::VolumeId>::Name)
+    bool from_python(handle src, uint8_t, cleanup_list*) noexcept
+    {
+        prism::MeshId mesh;
+        prism::SpheresId spheres;
+        prism::CurvesId curves;
+        prism::VolumeId volume;
+        if (nb::try_cast(src, mesh)) value = mesh;
+        else if (nb::try_cast(src, spheres)) value = spheres;
+        else if (nb::try_cast(src, curves)) value = curves;
+        else if (nb::try_cast(src, volume)) value = volume;
+        else return false;
+        return true;
+    }
+    static handle from_cpp(prism::PrototypeId const& id, rv_policy, cleanup_list*) noexcept
+    {
+        try {
+            switch (id.kind()) {
+            case prism::PrototypeId::Kind::Spheres: return nb::cast(prism::SpheresId{id.value()}).release();
+            case prism::PrototypeId::Kind::Curves: return nb::cast(prism::CurvesId{id.value()}).release();
+            case prism::PrototypeId::Kind::Volume: return nb::cast(prism::VolumeId{id.value()}).release();
+            default: return nb::cast(prism::MeshId{id.value()}).release();
+            }
+        } catch (...) {
+            return handle();
+        }
+    }
+};
+
 } // namespace nanobind::detail
 
 namespace prism::python {
@@ -146,21 +183,22 @@ E EnumFrom(nb::handle value, const char* what)
             if (auto aov = AovFromName(nb::cast<std::string>(value))) return *aov;
         }
     }
-    if (nb::isinstance<nb::str>(value)) {
-        const std::string wanted = Normalized(nb::cast<std::string>(value));
-        // __members__ is a mappingproxy (enum.Enum), not a dict.
-        nb::object items = type.attr("__members__").attr("items")();
-        std::string names;
-        for (nb::handle item : items) {
-            const std::string text = nb::cast<std::string>(item[0]);
-            if (Normalized(text) == wanted) return nb::cast<E>(item[1]);
-            names += (names.empty() ? "" : ", ") + text;
-        }
+    const bool named = nb::isinstance<nb::str>(value);
+    const std::string wanted = named ? Normalized(nb::cast<std::string>(value)) : std::string();
+    // __members__ is a mappingproxy (enum.Enum), not a dict.
+    nb::object items = type.attr("__members__").attr("items")();
+    std::string names;
+    for (nb::handle item : items) {
+        const std::string text = nb::cast<std::string>(item[0]);
+        if (named && Normalized(text) == wanted) return nb::cast<E>(item[1]);
+        names += (names.empty() ? "" : ", ") + text;
+    }
+    if (named)
         Throw(ErrorCode::InvalidArgument, std::string(what) + ": unknown value '" + nb::cast<std::string>(value) +
                                               "' (expected one of " + names + ")");
-    }
     Throw(ErrorCode::InvalidArgument, std::string(what) + ": expected a " +
-                                          nb::cast<std::string>(type.attr("__name__")) + " or its name");
+                                          nb::cast<std::string>(type.attr("__name__")) + " or one of its names (" +
+                                          names + ")");
 }
 
 // ── Time samples: a value, or a list of (time, value) pairs.
@@ -232,7 +270,10 @@ struct Struct {
     template <class M>
     Struct& ro(const char* name, M T::*member, const char* doc = "")
     {
-        cls.def_ro(name, member, doc);
+        if constexpr (std::is_same_v<M, std::string>)
+            cls.def_prop_ro(name, [member](T const& self) { return Utf8Text(self.*member); }, doc);
+        else
+            cls.def_ro(name, member, doc);
         names.push_back(name);
         return *this;
     }
@@ -243,6 +284,20 @@ struct Struct {
         cls.def_prop_rw(
             name, [member](T const& self) { return self.*member; },
             [member, name](T& self, nb::handle value) { self.*member = EnumFrom<E>(value, name); }, doc);
+        names.push_back(name);
+        return *this;
+    }
+    // An enum field that took numbers before it took names: both.
+    template <class E>
+    Struct& enOrNumber(const char* name, E T::*member, const char* doc = "")
+    {
+        cls.def_prop_rw(
+            name, [member](T const& self) { return self.*member; },
+            [member, name](T& self, nb::handle value) {
+                if (PyIndex_Check(value.ptr()) && nb::try_cast<E>(value, self.*member)) return;
+                self.*member = EnumFrom<E>(value, name);
+            },
+            doc);
         names.push_back(name);
         return *this;
     }

@@ -10,6 +10,10 @@
 #   io    Prism::prism_io    prism/io.h, image files (static)        OpenImageIO, MaterialX
 #   gltf  Prism::prism_gltf  prism/gltf.h, glTF 2.0 files (static)   Embree, OpenImageIO, MaterialX
 #   obj   Prism::prism_obj   prism/obj.h, OBJ and MTL files (static) Embree, OpenImageIO, MaterialX
+# The packages must be the ones PrismRT was built with: <Package>_DIR defaults to the build's, and
+# another build of a package is an error. Set PRISM_ALLOW_DEPENDENCY_MISMATCH to skip that check
+# (the defaults stay, so one package can be overridden). The packages' own dependencies (fmt, expat,
+# ...) are searched in the build's prefixes: first, or last when the check is skipped.
 # An optional component (OPTIONAL_COMPONENTS) whose packages are missing is reported as not found.
 
 @PACKAGE_INIT@
@@ -52,6 +56,69 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT _prism_rpath_link MATCHES "rpath-l
     set_property(TARGET Prism::prism APPEND PROPERTY INTERFACE_LINK_OPTIONS "LINKER:-rpath-link,${_prism_link_dirs}")
 endif()
 
+# The packages' configuration directories at the build.
+@PRISM_PINNED_DEPENDENCIES@
+set(_prism_pinned_prefixes "")
+@PRISM_PINNED_PREFIXES@
+option(PRISM_ALLOW_DEPENDENCY_MISMATCH "Accept dependency packages other than the ones PrismRT was built with" OFF)
+
+# Sets _prism_pin_error when <package>_DIR cannot default to the build's directory, or names another.
+macro(_prism_pin_prepare package)
+    set(_prism_pin_error "")
+    if(DEFINED _prism_pinned_${package} AND NOT ${package}_DIR)
+        if(IS_DIRECTORY "${_prism_pinned_${package}}")
+            set(${package}_DIR "${_prism_pinned_${package}}" CACHE PATH
+                "The ${package} package PrismRT was built with" FORCE)
+        elseif(NOT PRISM_ALLOW_DEPENDENCY_MISMATCH)
+            set(_prism_pin_error "PrismRT was built with the ${package} package in '${_prism_pinned_${package}}', which does not exist here. Set ${package}_DIR to the same build of ${package} (or PRISM_ALLOW_DEPENDENCY_MISMATCH=ON to accept another).")
+        endif()
+    endif()
+    if(NOT _prism_pin_error)
+        _prism_pin_verify(${package})
+    endif()
+endmacro()
+
+# Sets _prism_pin_error when the package found is not the build's.
+macro(_prism_pin_verify package)
+    if(NOT PRISM_ALLOW_DEPENDENCY_MISMATCH AND DEFINED _prism_pinned_${package} AND ${package}_DIR)
+        file(REAL_PATH "${${package}_DIR}" _prism_found_dir)
+        file(REAL_PATH "${_prism_pinned_${package}}" _prism_built_dir)
+        if(CMAKE_HOST_WIN32 OR CMAKE_HOST_APPLE)
+            string(TOLOWER "${_prism_found_dir}" _prism_found_dir)
+            string(TOLOWER "${_prism_built_dir}" _prism_built_dir)
+        endif()
+        if(NOT _prism_found_dir STREQUAL _prism_built_dir)
+            set(_prism_pin_error "${package} is not the package PrismRT was built with: ${package}_DIR is '${${package}_DIR}', PrismRT was built with '${_prism_pinned_${package}}'. Set ${package}_DIR to the build's (or PRISM_ALLOW_DEPENDENCY_MISMATCH=ON to accept another).")
+        endif()
+    endif()
+endmacro()
+
+# CMAKE_PREFIX_PATH with the build's prefixes, for the dependencies' finds only.
+macro(_prism_prefix_path_enter)
+    set(_prism_saved_prefix_path "${CMAKE_PREFIX_PATH}")
+    # The usd component's Python: the build's, unless the consumer chose one.
+    set(_prism_python_hint FALSE)
+    if("usd" IN_LIST Prism_FIND_COMPONENTS AND DEFINED _prism_pinned_python_root
+       AND NOT Python3_ROOT_DIR AND NOT Python3_EXECUTABLE AND NOT DEFINED ENV{Python3_ROOT_DIR}
+       AND IS_DIRECTORY "${_prism_pinned_python_root}")
+        set(Python3_ROOT_DIR "${_prism_pinned_python_root}")
+        set(_prism_python_hint TRUE)
+    endif()
+    if(PRISM_ALLOW_DEPENDENCY_MISMATCH)
+        set(CMAKE_PREFIX_PATH ${CMAKE_PREFIX_PATH} ${_prism_pinned_prefixes})
+    else()
+        set(CMAKE_PREFIX_PATH ${_prism_pinned_prefixes} ${CMAKE_PREFIX_PATH})
+    endif()
+endmacro()
+macro(_prism_prefix_path_leave)
+    set(CMAKE_PREFIX_PATH "${_prism_saved_prefix_path}")
+    if(_prism_python_hint)
+        unset(Python3_ROOT_DIR)
+    endif()
+endmacro()
+
+# Held to the build's: the packages the components find, and those they find in turn (OpenUSD's).
+set(_prism_pinned_packages pxr OpenImageIO MaterialX embree TBB OpenSubdiv OpenColorIO OpenEXR Imath)
 set(_prism_usd_packages pxr)
 set(_prism_usd_targets PrismUsdTargets)
 set(_prism_io_packages OpenImageIO MaterialX)
@@ -60,22 +127,79 @@ set(_prism_gltf_packages embree OpenImageIO MaterialX)
 set(_prism_gltf_targets PrismGltfTargets)
 set(_prism_obj_packages embree OpenImageIO MaterialX)
 set(_prism_obj_targets PrismObjTargets)
+# The components this install carries: a release package has the core and usd only.
+set(_prism_installed_components "")
+foreach(_prism_component IN LISTS _prism_known_components)
+    if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/${_prism_${_prism_component}_targets}.cmake")
+        list(APPEND _prism_installed_components ${_prism_component})
+    endif()
+endforeach()
+set(_prism_missing_components "")
+_prism_prefix_path_enter()
 foreach(_prism_component IN LISTS Prism_FIND_COMPONENTS)
     set(Prism_${_prism_component}_FOUND TRUE)
-    foreach(_prism_package IN LISTS _prism_${_prism_component}_packages)
+    if(NOT _prism_component IN_LIST _prism_installed_components)
+        set(Prism_${_prism_component}_FOUND FALSE)
         if(Prism_FIND_REQUIRED_${_prism_component})
-            # Not found: Prism_FOUND is FALSE and this file returns, with the package's message.
-            find_dependency(${_prism_package} CONFIG)
-        elseif(NOT ${_prism_package}_FOUND)
-            find_package(${_prism_package} CONFIG QUIET)
-            if(NOT ${_prism_package}_FOUND)
-                set(Prism_${_prism_component}_FOUND FALSE)
-            endif()
+            list(APPEND _prism_missing_components ${_prism_component})
+        endif()
+        continue()
+    endif()
+    set(_prism_pin_error "")
+    foreach(_prism_package IN LISTS _prism_pinned_packages)
+        _prism_pin_prepare(${_prism_package})
+        if(_prism_pin_error)
+            break()
         endif()
     endforeach()
+    if(NOT _prism_pin_error)
+        foreach(_prism_package IN LISTS _prism_${_prism_component}_packages)
+            if(Prism_FIND_REQUIRED_${_prism_component})
+                # Not found: Prism_FOUND is FALSE and this file returns, with the package's message.
+                find_dependency(${_prism_package} CONFIG)
+            elseif(NOT ${_prism_package}_FOUND)
+                find_package(${_prism_package} CONFIG QUIET)
+                if(NOT ${_prism_package}_FOUND)
+                    set(Prism_${_prism_component}_FOUND FALSE)
+                endif()
+            endif()
+        endforeach()
+        foreach(_prism_package IN LISTS _prism_pinned_packages)
+            _prism_pin_verify(${_prism_package})
+            if(_prism_pin_error)
+                break()
+            endif()
+        endforeach()
+    endif()
+    if(_prism_pin_error)
+        if(Prism_FIND_REQUIRED_${_prism_component})
+            set(Prism_FOUND FALSE)
+            set(Prism_NOT_FOUND_MESSAGE "${_prism_pin_error}")
+            _prism_prefix_path_leave()
+            return()
+        endif()
+        message(STATUS "Prism component ${_prism_component}: ${_prism_pin_error}")
+        set(Prism_${_prism_component}_FOUND FALSE)
+    endif()
     if(Prism_${_prism_component}_FOUND)
         include("${CMAKE_CURRENT_LIST_DIR}/${_prism_${_prism_component}_targets}.cmake")
     endif()
 endforeach()
+_prism_prefix_path_leave()
+
+if(_prism_missing_components)
+    list(JOIN _prism_missing_components "', '" _prism_missing)
+    if(_prism_installed_components)
+        list(JOIN _prism_installed_components ", " _prism_installed)
+        set(_prism_installed "the core and ${_prism_installed}")
+    else()
+        set(_prism_installed "the core only")
+    endif()
+    set(Prism_FOUND FALSE)
+    string(CONCAT Prism_NOT_FOUND_MESSAGE "This Prism install has no '${_prism_missing}' component (it carries "
+        "${_prism_installed}). A release package carries the core and usd; build PrismRT from source "
+        "for io, gltf and obj (docs/sdk.md).")
+    return()
+endif()
 
 check_required_components(Prism)

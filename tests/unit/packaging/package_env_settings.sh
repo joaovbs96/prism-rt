@@ -1,8 +1,8 @@
 #!/bin/bash
-# prism_package_env_settings: the macOS and Linux package launchers' env_setup.sh clear inherited
-# PRISM_*, PXR_* and PYTHON* settings but keep the user settings their README documents
-# (PRISM_CACHE_DIR, PRISM_DEVICE, the PRISM_USDVIEW_* colour and dome light settings and, on
-# macOS, PRISM_METAL_IR_CONVERTER). There is one name per setting: PRISMRT_* names do nothing.
+# prism_package_env_settings: the macOS and Linux package launchers' env_setup.sh keep the user
+# settings their README documents, with a space in the value, and clear PRISM_DXC and inherited
+# PXR_* and PYTHON* settings (prism_package_launcher_variables_test checks every documented variable).
+# There is one name per setting: PRISMRT_* names do nothing.
 # Sources each script in an empty environment (env -i).
 # Usage: package_env_settings.sh <source dir>
 set -u
@@ -22,21 +22,18 @@ expect() { # <description> <expected> <actual>
     fi
 }
 kept="PRISM_CACHE_DIR PRISM_DEVICE PRISM_USDVIEW_COLOR_CORRECTION PRISM_USDVIEW_OCIO_DISPLAY
-      PRISM_USDVIEW_OCIO_VIEW PRISM_USDVIEW_DEFAULT_DOME_LIGHT"
+      PRISM_USDVIEW_OCIO_VIEW PRISM_USDVIEW_DEFAULT_DOME_LIGHT PRISM_METAL_IR_CONVERTER"
 for platform in macos linux; do
     script="$source_dir/tools/package/$platform/env_setup.sh"
     for variable in $kept; do
         expect "$platform: $variable kept" "a b" "$(value_of "$script" $variable "$variable=a b")"
     done
-    converter=$([ $platform = macos ] && echo "/x/libmetalirconverter.dylib" || echo "<unset>")
-    expect "$platform: PRISM_METAL_IR_CONVERTER" "$converter" \
-        "$(value_of "$script" PRISM_METAL_IR_CONVERTER PRISM_METAL_IR_CONVERTER=/x/libmetalirconverter.dylib)"
-    for variable in PRISM_WORKING_SPACE PRISM_MDL_COMPILE_MODE PXR_PLUGINPATH_DEBUG PYTHONSTARTUP; do
+    for variable in PRISM_DXC PXR_PLUGINPATH_DEBUG PYTHONSTARTUP; do
         expect "$platform: $variable cleared" "<unset>" "$(value_of "$script" $variable $variable=x)"
     done
     # The package's own settings replace inherited ones.
-    expect "$platform: PRISM_DXC is the package's" "pkg" \
-        "$(value_of "$script" PRISM_DXC PRISM_DXC=/elsewhere/dxc | sed "s|^$source_dir/tools/package/$platform/dxc/dxc\$|pkg|")"
+    expect "$platform: PRISM_DXC_DEFAULT is the package's" "pkg" \
+        "$(value_of "$script" PRISM_DXC_DEFAULT PRISM_DXC_DEFAULT=/elsewhere/dxc | sed "s|^$source_dir/tools/package/$platform/dxc/dxc\$|pkg|")"
     # No PRISMRT_* layer.
     expect "$platform: PRISMRT_DEVICE does nothing" "<unset>" "$(value_of "$script" PRISM_DEVICE PRISMRT_DEVICE=cpu)"
     expect "$platform: PRISMRT_CACHE_DIR does nothing" "<unset>" \

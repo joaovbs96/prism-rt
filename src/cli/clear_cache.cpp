@@ -3,6 +3,7 @@
 #include "cache_commands.h"
 
 #include "cache/cache.h"
+#include "core/utf8_path.h"
 
 #include <prism/options.h>
 
@@ -17,7 +18,7 @@ int RunClearCache(std::string const& kind) {
         throw std::runtime_error("--clear-cache takes textures, materials, shaders or all");
     const auto root = prism::cache::PersistentRoot();
     const auto result = prism::ClearCache(prism::cache::KindName(parsed));
-    std::cout << "PrismRT: cleared " << prism::cache::KindName(parsed) << " in " << root.string() << ": "
+    std::cout << "PrismRT: cleared " << prism::cache::KindName(parsed) << " in " << prism::Utf8(root) << ": "
               << result.filesRemoved << " files, " << cli::formatBytes(result.bytesRemoved) << '\n';
     if (result.skippedInUse)
         std::cout << "PrismRT: kept " << result.skippedInUse << " files this process still uses\n";

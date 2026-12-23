@@ -60,7 +60,9 @@ int main(int argc, char** argv)
         return 1;
     }
     auto assemble = [&](const char* folder, std::string* source) {
-        if (!AssembleShader("gpu/kernel.hlsl", {folder}, mdlCode, source, &error)) return false;
+        if (!AssembleShader("gpu/kernel.hlsl", {folder}, mdlCode, source, &error, /*costProfile=*/false,
+                            (features & kFeatureVolumes) != 0u))
+            return false;
         *source = KernelFeatureDefines(features) + *source;
         if (code->form != prism::material::ProgramForm::HlslSource)
             *source = "#define PRISM_MDL_PROGRAM_TABLES 1\n" + *source;

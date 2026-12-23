@@ -41,6 +41,15 @@ SurfaceHit gpu_empty_hit(PathRay ray)
     return h;
 }
 
+#if PRISM_FEATURE_CURVES
+// A hit on a curve piece, from its prototype (gpu_curve_hit sets it): also
+// in a material's callable shader, whose payload carries the prototype.
+bool gpu_on_curve(SurfaceHit hit)
+{
+    return hit.prototype != 0xffffffffu && gpu_prototype(hit.prototype).info.x == kProtoCurves;
+}
+#endif
+
 float3 gpu_plane_differential(SurfaceHit hit, float3 dO, float3 dD, float predicted)
 {
     float3 o = hit.o + dO;
@@ -54,9 +63,10 @@ float3 gpu_plane_differential(SurfaceHit hit, float3 dO, float3 dD, float predic
     return value;
 }
 
-// SceneManager::prepareFootprint
+// SceneManager::prepareFootprint; `curveDpdu`, `curveDpdv`: a curve hit's
+// prototype-space derivatives (CurveGeometry::Axes).
 void gpu_prepare_footprint(inout SurfaceHit hit, GpuPrototype proto, GpuInstance inst,
-                                        uint localPrimitive)
+                                        uint localPrimitive, float3 curveDpdu, float3 curveDpdv)
 {
     float predicted = max(1.0e-8f, hit.ray_footprint.width + max(0.0f, hit.t) * hit.ray_footprint.spread);
     if (hit.ray_footprint.exact) {
@@ -83,9 +93,9 @@ void gpu_prepare_footprint(inout SurfaceHit hit, GpuPrototype proto, GpuInstance
             uint i2 = proto.info.y + gpu_index(base + 2u);
             float3 e1 = gpu_position(i1) - gpu_position(i0);
             float3 e2 = gpu_position(i2) - gpu_position(i0);
-            float2 t0 = gpu_texcoord(i0);
-            float2 t1 = gpu_texcoord(i1);
-            float2 t2 = gpu_texcoord(i2);
+            float2 t0 = gpu_texcoord(proto, i0);
+            float2 t1 = gpu_texcoord(proto, i1);
+            float2 t2 = gpu_texcoord(proto, i2);
             float du1 = t1.x - t0.x;
             float dv1 = t1.y - t0.y;
             float du2 = t2.x - t0.x;
@@ -113,6 +123,12 @@ void gpu_prepare_footprint(inout SurfaceHit hit, GpuPrototype proto, GpuInstance
             dpdu = 2.0f * kPi * radius * float3(sinPhi * sin(theta), 0.0f, -sinPhi * cos(theta));
             dpdv = kPi * radius * float3(cosPhi * cos(theta), -sinPhi, cosPhi * sin(theta));
         }
+    }
+#endif
+#if PRISM_FEATURE_CURVES
+    else if (proto.info.x == kProtoCurves) {
+        dpdu = curveDpdu;
+        dpdv = curveDpdv;
     }
 #endif
     if ((inst.info.y & kInstancePlacement) != 0u) {
@@ -163,8 +179,60 @@ struct GpuHit {
     SurfaceHit surface;
     uint material;
     bool sphere;     // analytic sphere primitive
+#if PRISM_FEATURE_CURVES
+    bool curve;      // a curve piece: thin, outside the light table
+#endif
     uint instanceIndex;
 };
+
+#if PRISM_FEATURE_CURVES
+// CurveGeometry::prepareHit: the piece as triangle (a, b, b) for primvars, st,
+// tangent and derivatives. `u`: along the piece; `localNormal`: out of the tube.
+void gpu_curve_hit(inout SurfaceHit hit, GpuPrototype proto, uint prototype, uint primitive, float u,
+                   float3 localNormal, out float3 dpdu, out float3 dpdv)
+{
+    const float4 piece = gpu_sphere(proto.info.z + primitive);
+    const uint a = asuint(piece.x);
+    const uint b = a + 1u;
+    const uint vertices = proto.info.z + proto.info.w;
+    const uint tangents = vertices + proto.attributes.w;
+    const uint frames = tangents + proto.attributes.w;
+    const float t = saturate(u);
+    const float4 ta = gpu_sphere(tangents + a);
+    const float4 tb = gpu_sphere(tangents + b);
+    float3 tangent = (1.0f - t) * ta.xyz + t * tb.xyz;
+    tangent = dot(tangent, tangent) > 0.0f ? normalize(tangent) : ta.xyz;
+    const float3 fa = gpu_sphere(frames + a).xyz;
+    float3 frame = (1.0f - t) * fa + t * gpu_sphere(frames + b).xyz;
+    frame = frame - dot(frame, tangent) * tangent;
+    frame = dot(frame, frame) > 1e-12f ? normalize(frame) : fa;
+    const float3 side = cross(tangent, frame);
+    const float angle = atan2(dot(localNormal, side), dot(localNormal, frame));
+    hit.u = (1.0f - t) * ta.w + t * tb.w;
+    hit.v = 0.5f + angle * (0.5f / kPi);
+    hit.bary_u = t;
+    hit.bary_v = 0.0f;
+    hit.vertex0 = a;
+    hit.vertex1 = b;
+    hit.vertex2 = b;
+    hit.prototype = prototype;
+    if (proto.attributes.y != kAttributeAbsent && proto.info2.z > 0u) {
+        const uint stride = gpu_primvar(proto.info2.y).info.w;
+        const uint s0 = proto.info2.w + a * stride + proto.attributes.y;
+        const uint s1 = s0 + stride;
+        hit.u = (1.0f - t) * gpu_primvar_value(s0) + t * gpu_primvar_value(s1);
+        hit.v = (1.0f - t) * gpu_primvar_value(s0 + 1u) + t * gpu_primvar_value(s1 + 1u);
+    }
+    hit.tangent = tangent;
+    // v grows along cross(tangent, normal), against the shading frame's bitangent.
+    hit.bitangent_sign = -1.0f;
+    const float4 v0 = gpu_sphere(vertices + a);
+    const float4 v1 = gpu_sphere(vertices + b);
+    const float radius = (1.0f - t) * v0.w + t * v1.w;
+    dpdu = piece.z * tangent;
+    dpdv = (2.0f * kPi * radius) * cross(tangent, localNormal);
+}
+#endif
 
 // SceneManager::prepareHit: RayHit construction and the placement handling
 // of an intersection of `ray`.
@@ -173,6 +241,9 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
     GpuHit result;
     result.material = 0u;
     result.sphere = false;
+#if PRISM_FEATURE_CURVES
+    result.curve = false;
+#endif
     result.instanceIndex = 0u;
     SurfaceHit hit = gpu_empty_hit(ray);
     if (!raw.hit) {
@@ -183,10 +254,10 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
     GpuPrototype proto = gpu_prototype(inst.info.x);
     bool placement = (inst.info.y & kInstancePlacement) != 0u;
     bool flip = (inst.info.y & kInstanceFlip) != 0u;
-#if PRISM_FEATURE_SPHERES
+#if PRISM_FEATURE_SPHERES || PRISM_FEATURE_CURVES
     uint type = proto.info.x;
 #else
-    uint type = kProtoTriangles; // the scene has no analytic spheres
+    uint type = kProtoTriangles; // the scene has no analytic spheres or curves
 #endif
     uint localPrimitive = raw.primitive;
 
@@ -197,6 +268,9 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
     hit.primitive = localPrimitive;
     result.material = gpu_primitive_material(inst.info.z + localPrimitive) & kPrimitiveMaterialMask;
     result.sphere = type == kProtoSpheres;
+#if PRISM_FEATURE_CURVES
+    result.curve = type == kProtoCurves;
+#endif
     result.instanceIndex = raw.instance;
     hit.instanceRecord = raw.instance;
 
@@ -211,7 +285,19 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
         sphere = gpu_sphere(proto.info.z + localPrimitive);
         hit.offsetError = hitOffsetError(hit.o, hit.t, abs(sphere.w));
         ng = raw.objectOrigin + raw.t * raw.objectDirection - float3(sphere.x, sphere.y, sphere.z);
-    } else {
+    }
+#if PRISM_FEATURE_CURVES
+    else if (type == kProtoCurves) {
+        // The intersection's normal; its radius scales the error (CpuBackend::Prepared).
+        const uint a = asuint(gpu_sphere(proto.info.z + localPrimitive).x);
+        const uint vertices = proto.info.z + proto.info.w;
+        const float t = saturate(raw.curveU);
+        const float radius = (1.0f - t) * gpu_sphere(vertices + a).w + t * gpu_sphere(vertices + a + 1u).w;
+        hit.offsetError = hitOffsetError(hit.o, hit.t, radius);
+        ng = raw.curveNormal;
+    }
+#endif
+    else {
         uint base = 3u * (proto.info.z + raw.primitive);
         i0 = proto.info.y + gpu_index(base);
         i1 = proto.info.y + gpu_index(base + 1u);
@@ -257,9 +343,9 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
         hit.vertex2 = i2;
         hit.prototype = inst.info.x;
         float w = 1.0f - u - v;
-        float3 n = w * gpu_vertex_normal(i0) + u * gpu_vertex_normal(i1) + v * gpu_vertex_normal(i2);
-        float2 uv = gpu_texcoord(i0) * w + gpu_texcoord(i1) * u + gpu_texcoord(i2) * v;
-        float4 tangent = gpu_tangent(i0) * w + gpu_tangent(i1) * u + gpu_tangent(i2) * v;
+        float3 n = w * gpu_vertex_normal(proto, i0) + u * gpu_vertex_normal(proto, i1) + v * gpu_vertex_normal(proto, i2);
+        float2 uv = gpu_texcoord(proto, i0) * w + gpu_texcoord(proto, i1) * u + gpu_texcoord(proto, i2) * v;
+        float4 tangent = gpu_tangent(proto, i0) * w + gpu_tangent(proto, i1) * u + gpu_tangent(proto, i2) * v;
         hit.n = normalize(n);
         hit.n = hit.front_face ? hit.n : -hit.n;
         hit.u = uv.x;
@@ -276,6 +362,13 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
         hit.tangent = float3(outward.z, 0.0f, -outward.x);
         hit.bitangent_sign = -1.0f;
     }
+    float3 curveDpdu = (float3)0.0f;
+    float3 curveDpdv = (float3)0.0f;
+#if PRISM_FEATURE_CURVES
+    if (type == kProtoCurves)
+        gpu_curve_hit(hit, proto, inst.info.x, localPrimitive, raw.curveU, normalize(localNormal), curveDpdu,
+                      curveDpdv);
+#endif
 
     if (placement) {
         if (type == kProtoTriangles)
@@ -287,7 +380,7 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
         if (flip) hit.n = -hit.n;
         if ((inst.info.y & kInstanceMirrored) != 0u) hit.bitangent_sign *= -1.0f;
     }
-    gpu_prepare_footprint(hit, proto, inst, localPrimitive);
+    gpu_prepare_footprint(hit, proto, inst, localPrimitive, curveDpdu, curveDpdv);
     result.surface = hit;
     return result;
 }

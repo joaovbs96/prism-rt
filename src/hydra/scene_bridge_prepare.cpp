@@ -17,7 +17,11 @@
 #include <tbb/task_arena.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <mutex>
 #include <new>
+#include <stdexcept>
+#include <tuple>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -33,6 +37,9 @@ constexpr double kInitialCaptureBudgetMilliseconds = 50.0;
 // Bounded: a host blocks for it once, at load.
 constexpr double kFirstCaptureBudgetMilliseconds = 250.0;
 constexpr double kSteadyCaptureBudgetMilliseconds = 3.0;
+// The longest edits of lights alone wait for the inactive bank to be
+// released (see Prepare) before the build converts the whole scene instead.
+constexpr auto kHeldBankWait = std::chrono::milliseconds(1000);
 
 // What the captured prims tell the renderer's devices before the snapshot's
 // materials compile (varying_emitter_signal.h, SceneOutlook): the
@@ -45,11 +52,19 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
     prism::SceneOutlook outlook;
     outlook.culling = honorDoubleSided;
     outlook.motion = motion;
-    bool engineDome = false, engineDomeTextured = false, stageLights = false;
+    bool engineDome = false, engineDomeTextured = false;
     for (auto const &[path, record] : prims) {
         TfToken const &type = record.primType;
         if (type == HdPrimTypeTokens->sphere) {
             outlook.spheres = true;
+            continue;
+        }
+        if (type == HdPrimTypeTokens->basisCurves) {
+            outlook.curves = true;
+            continue;
+        }
+        if (type == HdPrimTypeTokens->volume) {
+            outlook.volumes = true;
             continue;
         }
         if (!HdPrimTypeIsLight(type)) continue;
@@ -60,7 +75,7 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
         const bool textured =
             !_ContainerValue(light, HdLightTokens->textureFile, SdfAssetPath()).GetAssetPath().empty();
         if (type == HdPrimTypeTokens->domeLight) {
-            // usdview's default dome only lights a scene without lights.
+            // The host's default dome lights the scene besides its own lights.
             if (_IsEngineLightPath(path)) {
                 engineDome = true;
                 engineDomeTextured |= textured;
@@ -74,14 +89,12 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
                 ++outlook.blackDomes;
             outlook.lightLobes |= lobes;
             outlook.textures |= textured;
-            stageLights = true;
             continue;
         }
         if (type != HdPrimTypeTokens->sphereLight && type != HdPrimTypeTokens->rectLight &&
             type != HdPrimTypeTokens->diskLight && type != HdPrimTypeTokens->cylinderLight &&
             type != HdPrimTypeTokens->distantLight)
             continue;
-        stageLights = true;
         outlook.analyticLights = true;
         outlook.lightLobes |= lobes;
         if (type != HdPrimTypeTokens->distantLight)
@@ -93,17 +106,46 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
         if (type == HdPrimTypeTokens->rectLight && textured) {
             outlook.texturedLights = true;
             outlook.textures = true;
+        } else if (type == HdPrimTypeTokens->rectLight || type == HdPrimTypeTokens->diskLight ||
+                   (type == HdPrimTypeTokens->sphereLight &&
+                    !_ContainerValue(light, _LightTokens().treatAsPoint, false))) {
+            outlook.areaLights = true;
         }
+        const GfVec3f color = _ContainerValue(light, HdLightTokens->color, GfVec3f(1.0f));
+        if (_ContainerValue(light, HdLightTokens->intensity, 1.0f) > 0.0f &&
+            (color[0] > 0.0f || color[1] > 0.0f || color[2] > 0.0f))
+            ++outlook.litLights;
         const bool lightLink = !_ContainerValue(light, HdTokens->lightLink, TfToken()).IsEmpty();
         const bool shadowLink = !_ContainerValue(light, HdTokens->shadowLink, TfToken()).IsEmpty();
         outlook.lightLinking |= lightLink || shadowLink;
         outlook.shadowLinks |= shadowLink;
     }
-    if (engineDome && !stageLights) {
-        outlook.domes = 1;
+    if (engineDome) {
+        ++outlook.domes;
         outlook.textures |= engineDomeTextured;
     }
     return outlook;
+}
+
+// Test hook: PRISM_TEST_SNAPSHOT_FAILURE_COUNT=N fails the next N scene
+// conversions and then lets them succeed. A new value of the variable (or
+// unsetting it) re-arms the count.
+bool _TestFailureCountDue()
+{
+    static std::mutex mutex;
+    static std::string armed;
+    static int remaining = 0;
+    const char *value = std::getenv("PRISM_TEST_SNAPSHOT_FAILURE_COUNT");
+    std::lock_guard lock(mutex);
+    if (!value || !*value) {
+        armed.clear();
+        return false;
+    }
+    if (armed != value) {
+        armed = value;
+        remaining = std::atoi(value);
+    }
+    return remaining-- > 0;
 }
 
 } // namespace bridge
@@ -120,6 +162,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     bool renderTagsChanged = false;
     bool stateChanged = false;
     bool resumeRequested = false;
+    bool interrupted = false;
     *advancedOut = false;
     // A background step keeps the frame's state as the host gave it.
     static const HdRenderPassAovBindingVector noBindings;
@@ -146,8 +189,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     // a while: an edit-like build of those materials, whose programs and
     // kernel compile before it is published (the displayed scene renders
     // meanwhile). It restarts the accumulation, so a nearly finished one is
-    // left alone. Called with the mutex held.
+    // left alone, and so is a scene that could not be prepared: a fold would
+    // prepare it again. Called with the mutex held.
     auto refoldDue = [&] {
+        if (_impl->failedGeneration == _impl->requestedGeneration && !_impl->generationFailure.empty()) return false;
         const int target = std::max(1, _impl->settings.samples);
         return _impl->settings.materialRefoldDelay > 0.0f && _impl->snapshot && _impl->materialService &&
             !_impl->sceneDirty && !_impl->captureActive && !_impl->buildFuture.valid() &&
@@ -176,6 +221,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             readScene = _impl->settings.backgroundPreparation == RenderSettings::BackgroundPreparation::Full;
         stateChanged = _impl->stateDirty;
         resumeRequested = _impl->resumeRequested;
+        // Stopped without a change (an unbound buffer's allocation, a frame
+        // with an invalid framing): the render goes on.
+        interrupted = !background && !_impl->hostStopped &&
+            !_impl->renderThread->IsRendering() && !_converged.load();
         hasPreparationWork = _impl->sceneDirty || _impl->captureActive ||
             _impl->buildFuture.valid();
         spareOnly = !_impl->sceneDirty && !_impl->captureActive &&
@@ -186,7 +235,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         if (background && !hasPreparationWork && !refold) return false;
         if (!_impl->sceneDirty && !_impl->stateDirty && !resumeRequested && !cameraChanged &&
             !bindingsChanged && !renderTagsChanged && !hasPreparationWork &&
-            !clearNeeded && !refold)
+            !clearNeeded && !refold && !interrupted)
             return false;
     }
 
@@ -225,6 +274,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                 static_cast<unsigned int>(SceneDirtyKind::Placement), {}});
             _impl->lastRebuildReason = "render tags changed";
         }
+        ++_impl->prepareCalls;
         _impl->camera = camera;
         if (cameraChanged) {
             ++_impl->cameraRevision;
@@ -243,6 +293,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     SceneBridge::Impl::BuildResult completed;
     bool hasCompleted = false;
     bool published = false;
+    // A lighting-only build that newer edits did not cancel (only further
+    // lighting edits followed it): complete, and published although superseded.
+    bool completedLightingOnly = false;
     {
         std::lock_guard lock(_impl->mutex);
         if (_impl->buildFuture.valid() &&
@@ -264,6 +317,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                 _impl->materialWorkTotals.programWaitSeconds += work.programWaitSeconds;
                 _impl->materialWorkTotals.textureBytes += work.textureBytes;
             }
+            completedLightingOnly = _impl->buildLightingOnly && !_impl->buildIsSpare &&
+                !(_impl->buildCancel && _impl->buildCancel->load(std::memory_order_relaxed));
             _impl->buildingGeneration = 0;
             _impl->buildCancel.reset();
             _impl->buildIsSpare = false;
@@ -307,11 +362,15 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         }
     } else if (hasCompleted) {
         bool publish = false;
+        bool gaveUp = false;
         {
             std::lock_guard lock(_impl->mutex);
+            // A superseded lighting-only snapshot is shown until the newer
+            // generation's: the dirty journal keeps the records after it for
+            // the next job, which replays them over the inactive bank.
             publish = completed.snapshot && completed.error.empty() &&
-                completed.generation == _impl->requestedGeneration &&
-                !_impl->sceneDirty;
+                ((completed.generation == _impl->requestedGeneration && !_impl->sceneDirty) ||
+                 (completedLightingOnly && completed.generation > _impl->activeGeneration));
             prism::load_profile::Mark(publish ? "snapshot.published" : "snapshot.discarded",
                 "generation=" + std::to_string(completed.generation) +
                 " requested=" + std::to_string(_impl->requestedGeneration) +
@@ -331,16 +390,22 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                     (completed.outOfMemory || _impl->failedBuildAttempts >= 2)) {
                     // Rebuilding would fail the same way and, when out of
                     // memory, keep the process at its peak indefinitely.
-                    // Report the failure and wait for the scene to change.
+                    // Report the failure and wait for a scene change or Restart.
                     _impl->generationFailure = completed.error;
                     _impl->lastRebuildReason = "background generation failed";
-                    TF_RUNTIME_ERROR("PrismRT: scene preparation failed (%s); "
-                        "the scene is not rebuilt until it changes", completed.error.c_str());
+                    gaveUp = true;
                 } else {
                     _impl->sceneDirty = true;
                     _impl->lastRebuildReason = "background generation failed";
                 }
             }
+        }
+        if (gaveUp) {
+            // A run that began during the preparation never converges; the
+            // caller starts another, which continues the accumulation.
+            _impl->renderThread->StopRender();
+            TF_RUNTIME_ERROR("PrismRT: scene preparation failed (%s); "
+                "the scene is not rebuilt until it changes or the host calls Restart", completed.error.c_str());
         }
         if (publish) {
             auto const stopStart = std::chrono::steady_clock::now();
@@ -432,14 +497,23 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             // Material values alone (the build compiled no material) over
             // the snapshot whose image is displayed (its accumulation began
             // refining): the accumulation of this snapshot needs no preview.
-            _impl->materialValueGeneration = _impl->buildMaterialOnly && _impl->materialService &&
-                _impl->materialService->GetStats().compilations == 0 && _impl->refinedCameraKnown &&
-                _impl->refinedGeneration == replacedGeneration ? completed.generation : 0;
-            _impl->progress.SetError({});
+            // Material values edited faster than the refinement delay (a
+            // slider drag) preview instead, as camera moves do.
+            const bool materialValues = _impl->buildMaterialOnly && _impl->materialService &&
+                _impl->materialService->GetStats().compilations == 0;
+            _impl->materialValueGeneration = materialValues && !_impl->rapidMaterialEdits &&
+                _impl->refinedCameraKnown && _impl->refinedGeneration == replacedGeneration
+                ? completed.generation : 0;
+            _impl->rapidMaterialGeneration =
+                materialValues && _impl->rapidMaterialEdits ? completed.generation : 0;
+            _impl->conversionFailure.clear();
+            _impl->PublishErrorLocked();
         } else if (!completed.error.empty()) {
             TF_WARN("PrismRT: background snapshot generation failed: %s",
                     completed.error.c_str());
-            _impl->progress.SetError("scene conversion failed: " + completed.error);
+            std::lock_guard lock(_impl->mutex);
+            _impl->conversionFailure = completed.error;
+            _impl->PublishErrorLocked();
         }
     }
 
@@ -486,8 +560,31 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         if (deferLighting && _impl->sceneDirty && !_impl->captureActive &&
             !_impl->buildFuture.valid())
             ++_impl->deferredEnvironmentCaptures;
+        // Edits of lights alone also wait, a bounded time, while a frame or
+        // a device preparation still holds the inactive bank (the snapshot
+        // replaced last): a held bank cannot be updated, and the build would
+        // convert the whole scene again instead (the geometry, its upload
+        // and acceleration structures on a GPU) for a change of lighting.
+        // The first image of the displayed snapshot releases it.
+        const bool lightingOnly = _impl->snapshot &&
+            _impl->dirtyKinds == static_cast<unsigned int>(SceneDirtyKind::Environment);
+        const bool bankHeld = lightingOnly && _impl->sceneDirty && !_impl->captureActive &&
+            !_impl->buildFuture.valid() && _impl->inactiveSnapshot &&
+            !prism::revision::Exclusive(_impl->inactiveSnapshot);
+        bool waitForBank = false;
+        if (!bankHeld) {
+            _impl->bankWaitKnown = false;
+        } else if (!_impl->bankWaitKnown) {
+            _impl->bankWaitKnown = true;
+            _impl->bankWaitStart = std::chrono::steady_clock::now();
+            ++_impl->heldBankWaits;
+            waitForBank = true;
+        } else {
+            waitForBank = std::chrono::steady_clock::now() - _impl->bankWaitStart < kHeldBankWait;
+        }
         if (_impl->sceneDirty && !_impl->captureActive &&
-            !_impl->buildFuture.valid() && !deferLighting && readScene) {
+            !_impl->buildFuture.valid() && !deferLighting && !waitForBank && readScene) {
+            _impl->bankWaitKnown = false;
             _impl->captureActive = true;
             _impl->captureGeneration = _impl->requestedGeneration;
             // The host's frame tells a step in time from an edit.
@@ -712,7 +809,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                                _impl->captureMotionOn && (_impl->captureMotion.times.size() > 1 ||
                                                                           _impl->captureMotion.nonlinear.load()));
             capturedSettings = prism::SettingsOutlook{_impl->settings.honorDoubleSided,
-                                                      _impl->settings.textureStreaming};
+                                                      _impl->settings.textureStreaming,
+                                                      _impl->settings.mnee != prism::MneeMode::Off};
             HdSceneIndexBaseRefPtr retained = _impl->captureScene;
             TfTokenVector tags = _impl->captureRenderTags;
             RenderSettings jobSettings = _impl->settings;
@@ -873,6 +971,13 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                     profile.detail("generation=" + std::to_string(generation) +
                                    (bank ? " bank" : " full"));
                     try {
+                        // Test hooks: PRISM_TEST_SNAPSHOT_FAILURE set fails
+                        // every scene conversion; see _TestFailureCountDue.
+                        if (bridge::_TestFailureCountDue())
+                            throw std::runtime_error("PRISM_TEST_SNAPSHOT_FAILURE_COUNT: forced scene conversion failure");
+                        if (const char *failure = std::getenv("PRISM_TEST_SNAPSHOT_FAILURE");
+                            failure && *failure)
+                            throw std::runtime_error("PRISM_TEST_SNAPSHOT_FAILURE: forced scene conversion failure");
                         bool placementTopologyChanged = false;
                         bool sphereBatchTopologyChanged = false;
                         ArResolverContextBinder binder(resolverContext);
@@ -952,6 +1057,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     path = jobPrototypePaths.erase(path);
                                 } else ++path;
                             }
+                            const bool lightsMoved = (jobDirtyKinds & static_cast<unsigned int>(
+                                SceneDirtyKind::Placement)) != 0 && _MovesLights(*bank, jobPlacementPaths);
                             bool placementRebuiltAll = false;
                             bool placementNeedsFullSnapshot = false;
                             bool batchNeedsFullSnapshot = false;
@@ -1038,6 +1145,11 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                             if (!batchNeedsFullSnapshot &&
                                 jobDirtyKinds & static_cast<unsigned int>(
                                     SceneDirtyKind::Placement)) {
+                                // These steps stored every instancer's newest inputs: without earlier
+                                // ones to compare with, an edited instancer updates all its placements.
+                                if (leafStructure || restoredPrototypes)
+                                    for (SdfPath const &path : jobPlacementPaths)
+                                        bank->instancerInputs.erase(path);
                                 bool const placementUpdated = _UpdatePlacements(retained, bank.get(),
                                   tags, jobPlacementPaths, [cancel] {
                                     return cancel->load(
@@ -1068,9 +1180,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 placementRebuiltAll = true;
                                 if (!bank) return result;
                             }
-                            // prism:geometry:sharedTangents auto: a material edit can flip a mesh's (or its
-                            // geometry group's) decision, which converts those meshes again.
-                            bool tangentsReconverted = false;
+                            // A material edit can change how meshes are displaced or, with
+                            // prism:geometry:sharedTangents auto, flip a mesh's (or its geometry group's)
+                            // decision, which converts those meshes again.
+                            bool meshesReconverted = false;
                             if (jobDirtyKinds & static_cast<unsigned int>(
                                     SceneDirtyKind::Material)) {
                                 _RefreshMaterials(
@@ -1078,9 +1191,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     jobMaterialPaths);
                                 if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
                                     !cancel->load(std::memory_order_relaxed) &&
-                                    !_ReconcileTangentsAfterMaterials(retained, result.materialService.get(),
+                                    !_ReconvertAfterMaterials(retained, result.materialService.get(),
                                         bank.get(), tags, jobMaterialPaths, &displacedStorage,
-                                        &tangentsReconverted)) {
+                                        &meshesReconverted)) {
                                     if (cancel->load(std::memory_order_relaxed)) return result;
                                     bank = _BuildSnapshot(retained, result.materialService.get(),
                                         jobSettings, jobMaterials, tags, device, prototypePool, [cancel] {
@@ -1089,13 +1202,16 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     if (!bank) return result;
                                     batchNeedsFullSnapshot = true;
                                     placementRebuiltAll = true;
-                                    tangentsReconverted = false;
+                                    meshesReconverted = false;
                                     result.prototypeUpdateFallback = true;
-                                    result.updateFallbackReason = "tangent decision change requires full rebuild";
+                                    result.updateFallbackReason = "material edit that changes meshes requires full rebuild";
                                 }
+                                char const *const rebuildReason =
+                                    _VolumesReadMaterials(*bank, jobMaterialPaths) ? "a volume's material changed"
+                                    : _BatchedSphereReadsObjectSpace(*bank)
+                                        ? "a batched sphere's material reads object space" : nullptr;
                                 if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
-                                    !cancel->load(std::memory_order_relaxed) &&
-                                    _BatchedSphereReadsObjectSpace(*bank)) {
+                                    !cancel->load(std::memory_order_relaxed) && rebuildReason) {
                                     bank = _BuildSnapshot(retained, result.materialService.get(),
                                         jobSettings, jobMaterials, tags, device, prototypePool, [cancel] {
                                             return cancel->load(std::memory_order_relaxed);
@@ -1103,17 +1219,16 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     if (!bank) return result;
                                     batchNeedsFullSnapshot = true;
                                     placementRebuiltAll = true;
-                                    tangentsReconverted = false;
+                                    meshesReconverted = false;
                                     result.prototypeUpdateFallback = true;
-                                    result.updateFallbackReason = "a batched sphere's material reads object space";
+                                    result.updateFallbackReason = rebuildReason;
                                 }
                             }
                             if (cancel->load(std::memory_order_relaxed))
                                 return result;
-                            if (jobDirtyKinds & static_cast<unsigned int>(
-                                    SceneDirtyKind::Environment)) {
+                            if (lightsMoved || (jobDirtyKinds & static_cast<unsigned int>(
+                                    SceneDirtyKind::Environment)) != 0) {
                                 bank->domeCount = 0;
-                                bank->stageLightCount = 0;
                                 auto black = std::make_unique<ColorTexture>(
                                     Color3(0.0f));
                                 bank->environment =
@@ -1125,12 +1240,26 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 bank->lightTextureFiles.clear();
                                 bank->lightMemoryTextures.clear();
                                 bank->scene->lights.clear();
-                                bank->lightPaths.clear();
+                                bank->lightPlacements.clear();
+                                bank->lightInstancers.clear();
+                                bank->instancedDomes.clear();
+                                auto const links = std::tuple(bank->lightLinkBits, bank->shadowLinkBits,
+                                                              bank->linkCollections);
                                 bank->lightLinkBits.clear();
                                 bank->shadowLinkBits.clear();
+                                bank->linkCollections.clear();
                                 _RefreshEnvironment(
                                     retained, SdfPath::AbsoluteRootPath(), bank.get());
                                 _ApplyDefaultDome(retained, bank.get());
+                                // The masks stay right while the placements and the links are the same.
+                                if (leafStructure || restoredPrototypes || placementTopologyChanged ||
+                                    sphereBatchTopologyChanged ||
+                                    links != std::tie(bank->lightLinkBits, bank->shadowLinkBits,
+                                                      bank->linkCollections))
+                                    _ApplyLinkMasks(retained, bank.get());
+                            } else if (leafStructure || restoredPrototypes || placementTopologyChanged) {
+                                // Placements this job attached have no link masks yet; an edit that
+                                // only moves placements keeps the bank's.
                                 _ApplyLinkMasks(retained, bank.get());
                             }
                             _ApplyInstancePrimvars(retained, bank.get());
@@ -1144,7 +1273,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 _ApplyHiddenGeometryBudget(bank.get());
                             placementTopologyChanged |= restoredPrototypes || retentionDetached;
                             if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
-                                (retentionDetached || tangentsReconverted || (jobDirtyKinds & (static_cast<unsigned int>(SceneDirtyKind::Prototype) |
+                                (retentionDetached || meshesReconverted || (jobDirtyKinds & (static_cast<unsigned int>(SceneDirtyKind::Prototype) |
                                     static_cast<unsigned int>(SceneDirtyKind::Placement) |
                                     static_cast<unsigned int>(SceneDirtyKind::Structure))) != 0)) {
                                 if (cancel->load(std::memory_order_relaxed)) return result;
@@ -1160,7 +1289,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 batchNeedsFullSnapshot;
                             result.reusedBank = !rebuiltSnapshot;
                             if (result.reusedBank &&
-                                (tangentsReconverted || (jobDirtyKinds & (static_cast<unsigned int>(
+                                (meshesReconverted || (jobDirtyKinds & (static_cast<unsigned int>(
                                     SceneDirtyKind::Prototype) | static_cast<unsigned int>(SceneDirtyKind::Structure))) != 0))
                                 _RefreshCachedCounts(result.snapshot.get());
                             result.visibilityRecoveryRebuild =
@@ -1244,6 +1373,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 jobSettings.maxDepth;
                             result.snapshot->scene->rr_min_depth =
                                 jobSettings.rouletteDepth;
+                            result.snapshot->scene->max_volume_depth = jobSettings.maxVolumeDepth;
                             result.snapshot->scene->emissiveSphereNee =
                                 jobSettings.emissiveSphereNee;
                             result.snapshot->scene->separateDome = jobSettings.separateDome;
@@ -1301,7 +1431,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     _impl->RefreshLoadingPhaseLocked();
     *advancedOut = hasCompleted || published || captureWorked;
     if (spareOnly && !stateChanged && !resumeRequested && !cameraChanged && !bindingsChanged &&
-        !renderTagsChanged && !clearNeeded && !published && !captureWorked &&
+        !renderTagsChanged && !clearNeeded && !published && !captureWorked && !interrupted &&
         !_impl->sceneDirty && !_impl->captureActive) {
         // Only the spare bank advanced. The displayed frame is unchanged, so
         // neither restart the render worker nor clear its convergence.
@@ -1313,6 +1443,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         _impl->snapshot->scene) {
         _impl->snapshot->scene->max_depth = _impl->settings.maxDepth;
         _impl->snapshot->scene->rr_min_depth = _impl->settings.rouletteDepth;
+        _impl->snapshot->scene->max_volume_depth = _impl->settings.maxVolumeDepth;
         _impl->snapshot->scene->emissiveSphereNee = _impl->settings.emissiveSphereNee;
         _impl->snapshot->scene->separateDome = _impl->settings.separateDome;
         _impl->snapshot->scene->rouletteMode = _impl->settings.rouletteMode;

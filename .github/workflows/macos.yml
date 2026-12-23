@@ -5,14 +5,23 @@ name: macOS
 # both from a clean environment (docs/building.md, docs/deployment.md). The
 # GPU tests run on machines with a GPU.
 #
-# Every dependency is built from the sources tools/deps.json pins, in five
+# The dependencies are the prebuilt bundles of prism-rt-deps
+# (docs/dependency_bundle.md): the full profile for the build and the package,
+# the wheel profile (OpenUSD without Python) for the wheels. nanobind, the
+# Vulkan SDK (DXC) and the USD plugins are fetched or built here.
+#
+# With the input bundle false, every dependency is built here instead, as
+# before the bundles, from the sources tools/deps.json pins, in six
 # cached stacks (keys from tools/ci/cache_key.py): base (oneTBB, Embree, the
 # image libraries, SPIRV-Cross), usd (the private Python, OpenSubdiv,
 # MaterialX, OpenUSD with usdview), usd_wheel (OpenUSD without Python, for
-# the wheels), mdl (the MDL SDK) and oidn (Open Image Denoise with its Metal
-# device). The caches are written by runs on the
+# the wheels), mdl (the MDL SDK), oidn (Open Image Denoise with its Metal
+# device) and openvdb (OpenVDB). The caches are written by runs on the
 # default branch, which every branch and tag can read; their keys name the
 # runner image and the Xcode version, so a new image or Xcode rebuilds them.
+#
+# Failed downloads are repeated and a failed dependency build runs once more,
+# with a warning (tools/ci/retry.py); the PrismRT build and the tests are not.
 #
 # The packages and wheels contain no code of Apple's Metal shader converter:
 # the build sets PRISM_METAL_SHADER_CONVERTER=OFF (the Metal device uses only
@@ -38,6 +47,25 @@ on:
         description: Run the full test suite (the release checks only the wheels and packages it ships)
         type: boolean
         default: true
+      bundle:
+        description: Take the dependencies from the bundles of prism-rt-deps instead of building them here
+        type: boolean
+        default: true
+      deps-run:
+        description: A CI run of prism-rt-deps to take the bundles from instead of its release
+        type: string
+        default: ""
+    # PrismRT Viewer's sources are not public: the names of the two repositories
+    # and their read-only deploy keys. Without them the package has no viewer.
+    secrets:
+      VIEWER_REPOSITORY:
+        required: false
+      VIEWER_HOST_REPOSITORY:
+        required: false
+      VIEWER_KEY:
+        required: false
+      VIEWER_HOST_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       test-jobs:
@@ -48,6 +76,14 @@ on:
         description: Run the full test suite (the release checks only the wheels and packages it ships)
         type: boolean
         default: true
+      bundle:
+        description: Take the dependencies from the bundles of prism-rt-deps instead of building them here
+        type: boolean
+        default: true
+      deps-run:
+        description: A CI run of prism-rt-deps to take the bundles from instead of its release
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -61,6 +97,7 @@ env:
   USD_WHEEL: ${{ github.workspace }}-deps/usd-wheel
   MDL: ${{ github.workspace }}-deps/mdl
   OIDN: ${{ github.workspace }}-deps/oidn
+  OPENVDB: ${{ github.workspace }}-deps/openvdb
   PLUGINS: ${{ github.workspace }}-deps/plugins
   NANOBIND: ${{ github.workspace }}-deps/nanobind
   WORK: ${{ github.workspace }}-work
@@ -73,6 +110,7 @@ env:
 jobs:
   keys:
     name: Cache keys
+    if: ${{ !inputs.bundle }}
     runs-on: macos-26
     timeout-minutes: 10
     outputs:
@@ -81,6 +119,7 @@ jobs:
       usd_wheel: ${{ steps.keys.outputs.usd_wheel_key }}
       mdl: ${{ steps.keys.outputs.mdl_key }}
       oidn: ${{ steps.keys.outputs.oidn_key }}
+      openvdb: ${{ steps.keys.outputs.openvdb_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -90,6 +129,7 @@ jobs:
 
   base:
     name: oneTBB, Embree, image libraries, SPIRV-Cross
+    if: ${{ !inputs.bundle }}
     needs: [keys]
     runs-on: macos-26
     timeout-minutes: 300
@@ -116,10 +156,16 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
-          tools/build_onetbb_macos.sh "$WORK/tbb" "$BASE" "$JOBS"
-          tools/build_embree_macos.sh "$WORK/embree" "$BASE" "$BASE/onetbb-$tbb_version" "$JOBS"
-          tools/build_image_deps_macos.sh "$WORK/image" "$BASE" "$JOBS"
-          tools/build_spirv_cross_macos.sh "$WORK/spirv-cross" "$BASE" "$JOBS"
+          # A retry starts without the failed run's install prefix.
+          retry() { python3 -I tools/ci/retry.py --attempts 2 --delay 30 "$@"; }
+          retry --summary "macOS oneTBB" --remove "$BASE/onetbb-*" -- \
+            tools/build_onetbb_macos.sh "$WORK/tbb" "$BASE" "$JOBS"
+          retry --summary "macOS Embree" --remove "$BASE/embree-*" -- \
+            tools/build_embree_macos.sh "$WORK/embree" "$BASE" "$BASE/onetbb-$tbb_version" "$JOBS"
+          retry --summary "macOS image libraries" --remove "$BASE/image-deps-*" -- \
+            tools/build_image_deps_macos.sh "$WORK/image" "$BASE" "$JOBS"
+          retry --summary "macOS SPIRV-Cross" --remove "$BASE/spirv-cross-*" -- \
+            tools/build_spirv_cross_macos.sh "$WORK/spirv-cross" "$BASE" "$JOBS"
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -132,6 +178,7 @@ jobs:
   # OpenUSD with usdview built against that venv.
   usd:
     name: Python and the OpenUSD stack
+    if: ${{ !inputs.bundle }}
     needs: [keys, base]
     runs-on: macos-26
     timeout-minutes: 340
@@ -164,16 +211,18 @@ jobs:
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          tools/ci/fetch_python_macos.sh "$WORK/python" "$USD"
+          python3 -I tools/ci/retry.py --remove "$USD/python-*" -- \
+            tools/ci/fetch_python_macos.sh "$WORK/python" "$USD"
           python=$(echo "$USD"/python-*/bin/python3)
           "$python" -m venv "$USD/venv"
           requirements=$(python3 -I -c "import json
           p = json.load(open('tools/deps.json'))['python']['packages']
           print(' '.join(f'{k}=={p[k]}' for k in ('PySide6', 'PyOpenGL', 'numpy', 'opencolorio', 'pytest')))")
           # shellcheck disable=SC2086
-          "$USD/venv/bin/python" -m pip install --disable-pip-version-check $requirements
+          python3 -I tools/ci/retry.py -- "$USD/venv/bin/python" -m pip install --disable-pip-version-check $requirements
           tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
-          tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --prefix "$USD" \
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS OpenUSD stack" -- \
+            tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --prefix "$USD" \
             --tbb-root "$BASE/onetbb-$tbb_version" --ocio-root "$(echo "$BASE"/image-deps-*)" \
             --python "$USD/venv/bin/python" --jobs "$JOBS" --skip-pip-install
       - name: Save cache
@@ -187,6 +236,7 @@ jobs:
   # 3.12 on; it links the usd stack's OpenSubdiv and MaterialX.
   usd-wheel:
     name: OpenUSD without Python
+    if: ${{ !inputs.bundle }}
     needs: [keys, base, usd]
     runs-on: macos-26
     timeout-minutes: 240
@@ -227,7 +277,8 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           tbb_version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['onetbb']['version'])")
-          tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --osd-prefix "$USD/osd" \
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS OpenUSD without Python" -- \
+            tools/ci/build_usd_stack_macos.sh --source-dir "$WORK/usd" --osd-prefix "$USD/osd" \
             --materialx-prefix "$USD/mtlx" --usd-prefix "$USD_WHEEL" \
             --tbb-root "$BASE/onetbb-$tbb_version" --ocio-root "$(echo "$BASE"/image-deps-*)" \
             --jobs "$JOBS" --usd-only --no-python
@@ -238,10 +289,11 @@ jobs:
           path: ${{ env.USD_WHEEL }}
           key: ${{ needs.keys.outputs.usd_wheel }}
 
-  # The MDL SDK; its LLVM 12 bitcode is compiled by LLVM's x86_64 clang 12
-  # release, which runs under Rosetta 2.
+  # The MDL SDK; its LLVM 12 bitcode is compiled by a clang 12 built natively
+  # from LLVM's source release.
   mdl:
     name: MDL SDK
+    if: ${{ !inputs.bundle }}
     needs: [keys, base]
     runs-on: macos-26
     timeout-minutes: 340
@@ -268,18 +320,17 @@ jobs:
         run: |
           sudo xcode-select --switch "/Applications/Xcode_$XCODE_VERSION.app/Contents/Developer"
           xcodebuild -version
-      # Before the clang 12 step: the runner images do not list Rosetta 2.
-      - name: Ninja and Rosetta 2
+      - name: Ninja
         if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          command -v ninja || brew install ninja
-          /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null || sudo softwareupdate --install-rosetta --agree-to-license
-          /usr/bin/arch -x86_64 /usr/bin/true
+        run: command -v ninja || brew install ninja
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          tools/ci/fetch_clang_macos.sh "$WORK/clang" "$WORK/tools"
-          tools/build_mdl_sdk.sh "$WORK/mdl" "$MDL" "$(echo "$BASE"/image-deps-*)" \
+          retry() { python3 -I tools/ci/retry.py --attempts 2 --delay 30 "$@"; }
+          retry --summary "macOS clang for the MDL SDK" --remove "$WORK/tools/clang-*" -- \
+            tools/ci/build_clang_macos.sh "$WORK/clang" "$WORK/tools" "$JOBS"
+          retry --summary "macOS MDL SDK" --remove "$MDL/mdl-sdk-*" -- \
+            tools/build_mdl_sdk.sh "$WORK/mdl" "$MDL" "$(echo "$BASE"/image-deps-*)" \
             "$(echo "$WORK"/tools/clang-*/bin/clang)" "$JOBS"
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
@@ -290,6 +341,7 @@ jobs:
 
   oidn:
     name: Open Image Denoise (CPU and Metal)
+    if: ${{ !inputs.bundle }}
     needs: [keys, base]
     runs-on: macos-26
     timeout-minutes: 180
@@ -322,7 +374,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           xcrun --sdk macosx metal --version || {
-            xcodebuild -downloadComponent MetalToolchain
+            python3 -I tools/ci/retry.py -- xcodebuild -downloadComponent MetalToolchain
             xcrun --sdk macosx metal --version
           }
       - name: Build
@@ -331,7 +383,8 @@ jobs:
           command -v ninja || brew install ninja
           versions=$(python3 -I -c "import json; d = json.load(open('tools/deps.json')); print(d['onetbb']['version'], d['oidn']['version'])")
           read -r tbb_version oidn_version <<< "$versions"
-          tools/ci/build_oidn_macos.sh --work-dir "$WORK/oidn" --prefix "$OIDN/oidn-$oidn_version" \
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS Open Image Denoise" -- \
+            tools/ci/build_oidn_macos.sh --work-dir "$WORK/oidn" --prefix "$OIDN/oidn-$oidn_version" \
             --tbb-root "$BASE/onetbb-$tbb_version" --jobs "$JOBS"
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
@@ -340,50 +393,128 @@ jobs:
           path: ${{ env.OIDN }}
           key: ${{ needs.keys.outputs.oidn }}
 
+  # OpenVDB with the NanoVDB headers (volumes), against the base stack's
+  # oneTBB, zlib and Zstd.
+  openvdb:
+    name: OpenVDB
+    if: ${{ !inputs.bundle }}
+    needs: [keys, base]
+    runs-on: macos-26
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look up cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.OPENVDB }}
+          key: ${{ needs.keys.outputs.openvdb }}
+          lookup-only: true
+      - name: Restore the base stack
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.BASE }}
+          key: ${{ needs.keys.outputs.base }}
+          fail-on-cache-miss: true
+      - name: Xcode
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo xcode-select --switch "/Applications/Xcode_$XCODE_VERSION.app/Contents/Developer"
+          xcodebuild -version
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          command -v ninja || brew install ninja
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS OpenVDB" --remove "$OPENVDB/openvdb-*" -- \
+            tools/build_openvdb.sh "$WORK/openvdb" "$OPENVDB" "$(echo "$BASE"/onetbb-*)" \
+            "$(echo "$BASE"/image-deps-*)" "$JOBS"
+      - name: Save cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.OPENVDB }}
+          key: ${{ needs.keys.outputs.openvdb }}
+
   build:
     name: Build, test and package
-    needs: [keys, base, usd, usd-wheel, mdl, oidn]
+    needs: [keys, base, usd, usd-wheel, mdl, oidn, openvdb]
+    # Also when the dependency jobs are skipped (bundle).
+    if: ${{ !cancelled() && !failure() }}
     runs-on: macos-26
     timeout-minutes: 350
     permissions:
       contents: read
       id-token: write # the build provenance of the packages and wheels
       attestations: write
+    env:
+      WITH_VIEWER: ${{ secrets.VIEWER_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           fetch-depth: 0
           persist-credentials: false
+      # The full profile last: it is the one of PRISM_DEPS_PREFIX.
+      - name: Fetch the wheels' dependency bundle
+        id: wheel-bundle
+        if: inputs.bundle
+        uses: ./.github/actions/fetch-deps
+        with:
+          profile: wheel
+          run-id: ${{ inputs.deps-run }}
+          token: ${{ github.token }}
+      - name: Fetch the dependency bundle
+        id: bundle
+        if: inputs.bundle
+        uses: ./.github/actions/fetch-deps
+        with:
+          profile: full
+          run-id: ${{ inputs.deps-run }}
+          token: ${{ github.token }}
       - name: Restore the base stack
+        if: ${{ !inputs.bundle }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.BASE }}
           key: ${{ needs.keys.outputs.base }}
           fail-on-cache-miss: true
       - name: Restore Python and the OpenUSD stack
+        if: ${{ !inputs.bundle }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.USD }}
           key: ${{ needs.keys.outputs.usd }}
           fail-on-cache-miss: true
       - name: Restore OpenUSD without Python
+        if: ${{ !inputs.bundle }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.USD_WHEEL }}
           key: ${{ needs.keys.outputs.usd_wheel }}
           fail-on-cache-miss: true
       - name: Restore the MDL SDK
+        if: ${{ !inputs.bundle }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MDL }}
           key: ${{ needs.keys.outputs.mdl }}
           fail-on-cache-miss: true
       - name: Restore Open Image Denoise
+        if: ${{ !inputs.bundle }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.OIDN }}
           key: ${{ needs.keys.outputs.oidn }}
+          fail-on-cache-miss: true
+      - name: Restore OpenVDB
+        if: ${{ !inputs.bundle }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.OPENVDB }}
+          key: ${{ needs.keys.outputs.openvdb }}
           fail-on-cache-miss: true
 
       - name: Xcode
@@ -397,13 +528,27 @@ jobs:
       - name: Check the docs against tools/deps.json
         run: python3 tools/check_deps.py
 
+      - name: Get PrismRT Viewer's sources
+        if: env.WITH_VIEWER == 'true'
+        env:
+          VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
+          VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+          VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
+        run: >-
+          python3 -I tools/ci/retry.py --summary "fetch of the viewer" --
+          python3 -I tools/ci/fetch_viewer.py viewer-src
+
       # DXC (HLSL to SPIR-V, for the Metal device through SPIRV-Cross) from
       # the Vulkan SDK of tools/deps.json.
       - name: Install the Vulkan SDK
         run: |
-          version=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['vulkan_sdk']['version'])")
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/vulkan-sdk.zip" \
+          read -r version sha256 < <(python3 -I -c "import json
+          v = json.load(open('tools/deps.json'))['vulkan_sdk']
+          print(v['version'], v['sha256']['macos'])")
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/vulkan-sdk.zip" \
             "https://sdk.lunarg.com/sdk/download/$version/mac/vulkansdk-macos-$version.zip"
+          echo "$sha256  $RUNNER_TEMP/vulkan-sdk.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/vulkan-sdk.zip" -d "$RUNNER_TEMP/vulkan-sdk"
           installer=$(echo "$RUNNER_TEMP"/vulkan-sdk/vulkansdk-macOS-*.app/Contents/MacOS/vulkansdk-macOS-*)
           sudo "$installer" --root "$HOME/VulkanSDK/$version" --accept-licenses --default-answer --confirm-command install
@@ -412,11 +557,34 @@ jobs:
           echo "VULKAN_SDK=$HOME/VulkanSDK/$version/macOS" >> "$GITHUB_ENV"
           echo "PRISM_DXC=$dxc" >> "$GITHUB_ENV"
 
-      - name: Dependency roots and nanobind
+      # A venv of the bundle's Python (the one OpenUSD's bindings are built
+      # with) with the pip packages of tools/deps.json, and the bundle's roots.
+      - name: Python and dependency roots of the bundle
+        if: inputs.bundle
+        env:
+          BUNDLE: ${{ steps.bundle.outputs.prefix }}
+          WHEEL_BUNDLE: ${{ steps.wheel-bundle.outputs.prefix }}
+        run: |
+          "$BUNDLE/bin/python3" -m venv "$USD/venv"
+          requirements=$(python3 -I -c "import json
+          p = json.load(open('tools/deps.json'))['python']['packages']
+          print(' '.join(f'{k}=={p[k]}' for k in ('PySide6', 'PyOpenGL', 'numpy', 'opencolorio', 'pytest')))")
+          # shellcheck disable=SC2086
+          python3 -I tools/ci/retry.py -- "$USD/venv/bin/python" -m pip install --disable-pip-version-check $requirements
+          roots=$(python3 -I tools/bundle_env.py "$BUNDLE")
+          { echo "$roots"; echo "USD_WHEEL=$WHEEL_BUNDLE"; } >> "$GITHUB_ENV"
+
+      - name: nanobind
         run: |
           nanobind=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['nanobind']['version'])")
-          "$USD/venv/bin/python" -m pip install --disable-pip-version-check --no-deps \
+          python3 -I tools/ci/retry.py --remove "$NANOBIND" -- \
+            "$USD/venv/bin/python" -m pip install --disable-pip-version-check --no-deps \
             --target "$NANOBIND" "nanobind==$nanobind"
+          echo "PRISM_NANOBIND_ROOT=$NANOBIND" >> "$GITHUB_ENV"
+
+      - name: Dependency roots
+        if: ${{ !inputs.bundle }}
+        run: |
           {
             echo "PRISM_OPENUSD_ROOT=$USD/usd"
             echo "PRISM_USD_ROOT=$USD/usd"
@@ -428,22 +596,42 @@ jobs:
             echo "PRISM_SPIRV_CROSS_ROOT=$(echo "$BASE"/spirv-cross-*)"
             echo "PRISM_MDL_SDK_ROOT=$(echo "$MDL"/mdl-sdk-*)"
             echo "PRISM_OIDN_ROOT=$(echo "$OIDN"/oidn-*)"
-            echo "PRISM_NANOBIND_ROOT=$NANOBIND"
+            echo "PRISM_OPENVDB_ROOT=$(echo "$OPENVDB"/openvdb-*)"
             echo "PRISM_PYTHON_PREFIX=$(echo "$USD"/python-*)"
           } >> "$GITHUB_ENV"
 
       - name: Build the scene plugins
         run: |
-          "$USD/venv/bin/python" tools/build_scene_plugins.py --fetch --root "$PLUGINS" \
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS scene plugins" -- \
+            "$USD/venv/bin/python" tools/build_scene_plugins.py --fetch --root "$PLUGINS" \
             --work-dir "$WORK/plugins" --python "$USD/venv/bin/python" --jobs "$JOBS"
           echo "PRISM_USD_PBRT_ROOT=$(echo "$PLUGINS"/usd-pbrt-*)" >> "$GITHUB_ENV"
           echo "PRISM_USD_MITSUBA_ROOT=$(echo "$PLUGINS"/usd-mitsuba-*)" >> "$GITHUB_ENV"
 
-      # The wheels carry the scene plugins built against their OpenUSD.
-      - name: Build the scene plugins for the wheels
+      # The glTF and OBJ file format plugins at the commit tools/deps.json pins.
+      - name: Build the glTF and OBJ plugins
         run: |
-          "$USD/venv/bin/python" tools/build_scene_plugins.py --fetch --root "$PLUGINS-wheel" \
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS glTF and OBJ plugins" -- \
+            "$USD/venv/bin/python" tools/build_usd_fileformats.py --root "$PLUGINS" \
+            --work-dir "$WORK/file-formats" --python "$USD/venv/bin/python" --jobs "$JOBS"
+          echo "PRISM_USD_FILEFORMATS_ROOT=$(echo "$PLUGINS"/usd-fileformats-*)" >> "$GITHUB_ENV"
+
+      # The wheels carry the plugins built against their OpenUSD.
+      - name: Build the plugins for the wheels
+        env:
+          WHEEL_BUNDLE: ${{ steps.wheel-bundle.outputs.prefix }}
+        run: |
+          if [ -n "$WHEEL_BUNDLE" ]; then
+            roots=$(python3 -I tools/bundle_env.py "$WHEEL_BUNDLE")
+            while IFS= read -r root; do export "${root?}"; done <<< "$roots"
+          fi
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS scene plugins of the wheels" -- \
+            "$USD/venv/bin/python" tools/build_scene_plugins.py --fetch --root "$PLUGINS-wheel" \
             --work-dir "$WORK/plugins-wheel" --usd-root "$USD_WHEEL" --python "$USD/venv/bin/python" \
+            --jobs "$JOBS"
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS glTF and OBJ plugins of the wheels" -- \
+            "$USD/venv/bin/python" tools/build_usd_fileformats.py --for-wheel --root "$PLUGINS-wheel" \
+            --work-dir "$WORK/file-formats-wheel" --usd-root "$USD_WHEEL" --python "$USD/venv/bin/python" \
             --jobs "$JOBS"
 
       # The release packages and wheels must not contain or load Apple's
@@ -470,7 +658,7 @@ jobs:
         run: |
           cp cmake/PrismLocalDependencies.cmake.example cmake/PrismLocalDependencies.cmake
           cmake --preset prism-hydra-mac -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON \
-            -DPRISM_METAL_SHADER_CONVERTER=OFF \
+            -DPRISM_METAL_SHADER_CONVERTER=OFF -DPRISM_ENABLE_OPENVDB=ON \
             "-DPRISM_SPIRV_CROSS_ROOT=$PRISM_SPIRV_CROSS_ROOT" "-DPython3_EXECUTABLE=$USD/venv/bin/python" \
             "-DPython3_ROOT_DIR=$PRISM_PYTHON_PREFIX"
 
@@ -485,22 +673,34 @@ jobs:
       - name: Build
         run: cmake --build build-mac --parallel "$JOBS"
 
+      # The selection is tools/run_ci_tests.py's, as in a local run; it
+      # checks the build tree's CI options and prints the tests' digest. A
+      # test that passes only on the retry is flaky: a warning, not a failure.
       - name: Test (CPU only)
         if: inputs.full-tests
         run: |
-          ctest --test-dir build-mac --output-on-failure --timeout 1800 \
-            -j ${{ inputs.test-jobs }} -LE "gpu|ci_duplicate" -E "_vulkan|_metal"
+          python3 -I tools/run_ci_tests.py --build-dir build-mac --tier full --jobs ${{ inputs.test-jobs }} \
+            --retry-failed
 
       # The wheels come from their own build against the OpenUSD without Python
-      # and its scene plugins; they carry no Hydra delegate.
+      # and its scene plugins; they carry no Hydra delegate. Nothing links
+      # libpython: its folder, the full bundle's lib, would come first in the
+      # run paths and give the wheels that bundle's libraries.
       - name: Wheels
+        env:
+          WHEEL_BUNDLE: ${{ steps.wheel-bundle.outputs.prefix }}
         run: |
+          if [ -n "$WHEEL_BUNDLE" ]; then
+            roots=$(python3 -I tools/bundle_env.py "$WHEEL_BUNDLE")
+            while IFS= read -r root; do export "${root?}"; done <<< "$roots"
+          fi
           PRISM_OPENUSD_ROOT=$USD_WHEEL PRISM_USD_ROOT=$USD_WHEEL \
           PRISM_USD_PBRT_ROOT=$(echo "$PLUGINS-wheel"/usd-pbrt-*) \
           PRISM_USD_MITSUBA_ROOT=$(echo "$PLUGINS-wheel"/usd-mitsuba-*) \
+          PRISM_USD_FILEFORMATS_ROOT=$(echo "$PLUGINS-wheel"/usd-fileformats-*) \
             cmake -S . -B build-wheel -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DPRISM_BUILD_HYDRA=OFF -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON \
-            -DPRISM_METAL_SHADER_CONVERTER=OFF \
+            -DPRISM_METAL_SHADER_CONVERTER=OFF -DPRISM_ENABLE_OPENVDB=ON -DPRISM_LINK_PYTHON_IN_EXECUTABLES=OFF \
             "-DPRISM_SPIRV_CROSS_ROOT=$PRISM_SPIRV_CROSS_ROOT" "-DPython3_EXECUTABLE=$USD/venv/bin/python" \
             "-DPython3_ROOT_DIR=$PRISM_PYTHON_PREFIX"
           cmake --build build-wheel --target prismrt_wheel --parallel "$JOBS"
@@ -531,6 +731,16 @@ jobs:
           # shellcheck disable=SC2086
           sh tools/ci/test_wheels_macos.sh "$OUT/wheels" "$RUNNER_TEMP/wheel-versions" $pythons
 
+      # PrismRT Viewer and its Hydra host, against this build and its OpenUSD.
+      - name: Build PrismRT Viewer
+        if: env.WITH_VIEWER == 'true'
+        run: |
+          rust=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['viewer']['rust'])")
+          python3 -I tools/ci/retry.py -- rustup toolchain install "$rust" --profile minimal --no-self-update
+          "$USD/venv/bin/python" tools/build_viewer.py --viewer-source viewer-src/viewer --host-source viewer-src/host \
+            --prism-build build-mac --root "$PLUGINS" --work-dir "$WORK/viewer" --jobs "$JOBS"
+          echo "PRISM_VIEWER_ROOT=$(echo "$PLUGINS"/prism-viewer-*)" >> "$GITHUB_ENV"
+
       # The version in the package's name comes from the ref: the version for
       # main and the release tag, <version>-dev-g<commit> elsewhere
       # (tools/ci/package_version.py).
@@ -539,9 +749,14 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           version=$(python3 -I tools/ci/package_version.py --ref "$REF")
+          viewer=""
+          if [ -z "${PRISM_VIEWER_ROOT:-}" ]; then
+            echo "::warning::This run cannot read PrismRT Viewer's sources, so the package has no viewer"
+            viewer=--skip-viewer
+          fi
           "$USD/venv/bin/python" tools/package_macos.py --build-dir build-mac --out "$OUT/package" \
             --python "$PRISM_PYTHON_PREFIX" --site-packages "$USD/venv/lib/python3.12/site-packages" \
-            --package-version "$version"
+            --package-version "$version" ${viewer:+"$viewer"}
           ls -l "$OUT/package"
           {
             echo "PACKAGE=$OUT/package/prismrt-$version-macos-arm64.tar.gz"
@@ -561,9 +776,21 @@ jobs:
             "./$top/prism_render.sh" --scene "$dir/$top/bin/assets/scenes/CornellBox.usda" --camera /World/Camera \
             --spp 4 --adaptive-threshold 0 --width 128 --height 128 --output "$dir/smoke.png"
           test -s "$dir/smoke.png"
+          if [ -n "${PRISM_VIEWER_ROOT:-}" ]; then
+            env -i HOME="$HOME" PATH=/usr/bin:/bin "./$top/prism_viewer.sh" --version | grep -F "(preview)"
+          fi
           # VERSION.txt names the commit and the version (no dev suffix).
           printf '%s\nversion %s\n' "$(git -C "$GITHUB_WORKSPACE" rev-parse --short=7 HEAD)" \
             "$(python3 -I "$GITHUB_WORKSPACE/tools/ci/package_version.py" --version-only)" | cmp - "$dir/$top/VERSION.txt"
+
+      # The package's SDK: a C++ program that finds it with find_package(Prism CONFIG) on the extracted
+      # folder alone and renders on the CPU.
+      - name: Build a program against the package's SDK
+        run: |
+          PRISM_DEVICE=cpu PRISM_CACHE_DIR="$RUNNER_TEMP/package test cache" \
+            cmake -DPACKAGE_DIR="$RUNNER_TEMP/package test/$PACKAGE_FOLDER" -DCONFIG=RelWithDebInfo \
+            -DSOURCE="$PWD/tests/sdk_release" -DWORK="$RUNNER_TEMP/sdk release" -DGENERATOR=Ninja \
+            -P tests/sdk_release/run_release_test.cmake
 
       - name: Scan the package and the wheels for the Metal shader converter
         run: sh tools/ci/check_no_metal_converter.sh "$PACKAGE" "$OUT"/wheels/*.whl

@@ -33,14 +33,14 @@ std::string contentKey(std::filesystem::path const &path,
         hash.append(trustedFingerprint.data(), trustedFingerprint.size());
     } else {
         std::ifstream input(path, std::ios::binary);
-        if (!input) throw std::runtime_error("cannot read texture source: " + path.string());
+        if (!input) throw std::runtime_error("cannot read texture source: " + Utf8(path));
         std::array<char, 64 * 1024> buffer{};
         while (input) {
             input.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
             const auto count = input.gcount();
             if (count > 0) hash.append(buffer.data(), static_cast<size_t>(count));
         }
-        if (!input.eof()) throw std::runtime_error("error reading texture source: " + path.string());
+        if (!input.eof()) throw std::runtime_error("error reading texture source: " + Utf8(path));
     }
     hash.append(&generation, sizeof(generation));
     hash.append(&options.gamma, sizeof(options.gamma));
@@ -73,11 +73,11 @@ std::string sourceStamp(std::filesystem::path const &path,
 {
     std::error_code ec;
     const auto size = std::filesystem::file_size(path, ec);
-    if (ec) throw std::runtime_error("cannot stat texture source: " + path.string());
+    if (ec) throw std::runtime_error("cannot stat texture source: " + Utf8(path));
     const auto modified = std::filesystem::last_write_time(path, ec);
-    if (ec) throw std::runtime_error("cannot stat texture source time: " + path.string());
+    if (ec) throw std::runtime_error("cannot stat texture source time: " + Utf8(path));
     std::ostringstream out;
-    out << std::filesystem::weakly_canonical(path).generic_string() << '\n'
+    out << Utf8Generic(std::filesystem::weakly_canonical(path)) << '\n'
         << options.resolverIdentity << '\n' << options.sourceVersion << '\n'
         << size << '\n' << fileTimeTicks(modified) << '\n' << generation << '\n'
         << std::setprecision(9) << options.gamma << ',' << options.exposure << ','
@@ -94,10 +94,10 @@ std::string fileMetadataKey(std::filesystem::path const &path)
     std::error_code ec;
     const auto canonical = std::filesystem::weakly_canonical(path);
     const auto size = std::filesystem::file_size(canonical, ec);
-    if (ec) throw std::runtime_error("cannot stat trusted texture source: " + canonical.string());
+    if (ec) throw std::runtime_error("cannot stat trusted texture source: " + Utf8(canonical));
     const auto modified = std::filesystem::last_write_time(canonical, ec);
-    if (ec) throw std::runtime_error("cannot stat trusted texture source time: " + canonical.string());
-    return canonical.generic_string() + "\n" + std::to_string(size) + "\n" +
+    if (ec) throw std::runtime_error("cannot stat trusted texture source time: " + Utf8(canonical));
+    return Utf8Generic(canonical) + "\n" + std::to_string(size) + "\n" +
         std::to_string(fileTimeTicks(modified));
 }
 

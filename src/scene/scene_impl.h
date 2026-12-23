@@ -8,6 +8,8 @@
 
 #include "environment_cache.h"
 #include "image_source.h"
+#include "instance_table.h"
+#include "placed_table.h"
 #include "revision_parts.h"
 #include "scene_internal.h"
 #include "scene_outlook.h"
@@ -34,6 +36,8 @@
 #include "renderer/logger.h"
 #include "renderer/renderer_context.h"
 #include "scene_manager.h"
+#include "volume_material.h"
+#include "material/volume_shader.h"
 
 #include <algorithm>
 #include <atomic>
@@ -139,7 +143,9 @@ Sampled<T> Sorted(Sampled<T> samples)
 // Descriptions and their conversions (mesh_desc.cpp).
 MeshDesc RetainMesh(MeshDesc desc);
 SpheresDesc RetainSpheres(SpheresDesc desc);
+CurvesDesc RetainCurves(CurvesDesc desc);
 InstanceDesc RetainInstance(InstanceDesc desc);
+VolumeDesc RetainVolume(VolumeDesc desc);
 float FloatAt(BufferView const& v, size_t i);
 int IntAt(BufferView const& v, size_t i);
 mesh::MeshSource SourceOf(MeshDesc const& desc, std::vector<int> const& counts);
@@ -147,8 +153,11 @@ bool VerbatimTriangles(MeshDesc const& desc);
 std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> TriangleMesh(MeshDesc const& desc);
 size_t DisplaceTriangleSlots(Mesh& mesh, std::vector<int>& slots, std::vector<Material*> const& materials,
                              mesh::SubdivisionSettings const& subdivision, size_t* displacedSlots);
+mesh::Displacers SlotDisplacers(MeshDesc const& desc, size_t faces,
+                                std::vector<std::shared_ptr<Material>> const& slotMaterials);
 bool Deforms(MeshDesc const& desc);
 bool PointsAt(MeshDesc const& desc, double time, double timeCodesPerSecond, std::vector<float>& out);
+bool NormalsAt(MeshDesc const& desc, double time, std::vector<float>& out);
 
 struct GeometryDeleter {
     void operator()(Geometry* geometry) const
@@ -173,7 +182,9 @@ struct GeometryDeleter {
 // The scene keeps the published revision and the one before it (the spare
 // bank): when nothing renders the spare any more and its placements are the
 // same instances, a commit updates it in place (transforms, visibility,
-// materials, primvars) instead of building a new revision.
+// materials, primvars) instead of building a new revision. Without such a
+// spare (the first edit, or a spare still held), a copy of the published
+// revision that shares its Embree geometry is updated in place.
 
 // A mesh's conversion for one set of inputs (ShapeKey).
 struct ShapeStorage {
@@ -197,7 +208,7 @@ struct ShapeStorage {
     struct Conversion {
         MeshDesc desc;
         std::vector<int> counts;
-        std::shared_ptr<Material> displacer;
+        std::vector<std::shared_ptr<Material>> slotMaterials;  // of a mesh they displace (SlotDisplacers)
         int level = 0;
         bool flatten = false;
         Matrix4d world;
@@ -224,8 +235,7 @@ struct ShapeStorage {
 // materials (ShapeStorage keeps them alive); worlds compare bit for bit.
 struct ShapeKey {
     uint64_t mesh = 0, version = 0;
-    Material const* displacer = nullptr;
-    std::vector<Material const*> slotMaterials;
+    std::vector<Material const*> slotMaterials;  // of a mesh they displace
     int level = 0;
     bool instanced = false;
     bool baked = false;  // world-space conversion: `world` is part of the key
@@ -238,6 +248,7 @@ struct SphereStorage {
     std::unique_ptr<Geometry, scene_detail::GeometryDeleter> geometry;
     RTCScene scene = nullptr;
     std::shared_ptr<const motion::Deformer> deformer;  // centres with samples
+    bool deformationReported = false;                  // curves: their samples gave a diagnostic
     ~SphereStorage()
     {
         if (scene) rtcReleaseScene(scene);
@@ -276,22 +287,11 @@ struct DefaultDomeStorage {
     std::unique_ptr<Environment> dome;
 };
 
-// An attachable placement; its Embree geometry id is its index in
-// Revision::placed (hidden ones keep their id, unattached).
-struct Placed {
-    uint64_t instance = 0;
-    std::shared_ptr<ShapeStorage> shape;     // mesh placements
-    std::shared_ptr<SphereStorage> spheres;  // sphere placements
-    Matrix4d world;
-    bool visible = true;
-    std::vector<Material*> materials;        // slots (slot 0 resolved)
-    std::shared_ptr<const InstancePrimvars> primvars;
-};
-
 struct Revision {
     std::unique_ptr<SceneManager> manager;
     std::shared_ptr<TopLevel> top;           // owns manager->scene
-    std::vector<Placed> placed;
+    PlacedTable placed;                      // by Embree geometry id; hidden ones are not attached
+    scene_detail::InstanceRecords instances; // as this revision places them
     std::vector<std::shared_ptr<Material>> materials;
     std::vector<uint64_t> materialHandles;   // the MaterialId of each of `materials`
     // The materials that declare outputs, with them (material AOVs).
@@ -299,7 +299,9 @@ struct Revision {
     std::shared_ptr<EnvironmentStorage> environment;
     std::shared_ptr<LightStorage> lights;
     std::shared_ptr<DefaultDomeStorage> defaultDome;
-    std::unordered_map<unsigned, detail::PlacementInfo> placements;
+    std::shared_ptr<const volume::VolumeSet> volumes;
+    // What placement `id` reports (none: there is none, or it is hidden).
+    std::optional<detail::PlacementInfo> placement(int id) const;
 };
 
 struct Scene::Impl {
@@ -311,6 +313,12 @@ struct Scene::Impl {
     std::optional<double> fileMetersPerUnit;
     // The value the metres-per-unit warning was given for (1: none yet).
     double warnedMetersPerUnit = 1.0;
+    // The same for the volumes' warning.
+    double warnedVolumeMetersPerUnit = 1.0;
+    // The (volume, material) pairs reported as no volume material.
+    std::set<std::pair<uint64_t, uint64_t>> volumeWarnedMaterials;
+    // Instances of volumes warned about their motion.
+    std::set<uint64_t> volumeWarnedMotion;
     // The scale of media: 1 in scene media units (every value in scene
     // units), else the scene's metres per unit.
     double metersPerUnit() const
@@ -330,12 +338,28 @@ struct Scene::Impl {
         SpheresDesc desc;
         uint64_t version = 0;
     };
+    struct CurvesEntry {
+        CurvesDesc desc;
+        uint64_t version = 0;
+    };
     scene_detail::Slots<MeshEntry> meshes;
     scene_detail::Slots<SpheresEntry> spheres;
-    scene_detail::Slots<InstanceDesc> instances;
+    scene_detail::Slots<CurvesEntry> curves;
+    // The prototype's description exists (Error(InvalidArgument) otherwise).
+    void checkPrototype(PrototypeId prototype);
+    scene_detail::InstanceTable instances;
+    // The kinds an edit of an instance dirties: `kinds`, or Volume alone for a
+    // volume's (it is no geometry of the acceleration structure).
+    static uint32_t instanceEdit(PrototypeId prototype, uint32_t kinds)
+    {
+        return prototype.kind() == PrototypeId::Kind::Volume ? uint32_t(DirtyKind::Volume) : kinds;
+    }
     struct MaterialEntry {
         MaterialDesc desc;
         std::shared_ptr<Material> compiled;  // null: not compiled yet
+        // A volume material: what volumes render (surfaces take `compiled`, a grey).
+        std::shared_ptr<const material::VolumeShader> volume;
+        bool surfaceWarned = false;  // a surface with a volume material was reported
         bool prebuilt = false;
         bool converted = false; // SceneAccess::addConvertedMaterial
         // What is wrong with the material (strict mode): it failed to load, or
@@ -382,6 +406,20 @@ struct Scene::Impl {
     bool mentionsImage(MaterialEntry const& entry, std::set<std::string> const& names) const;
     scene_detail::Slots<LightDesc> lights;
     scene_detail::Slots<EnvironmentDesc> environments;
+    struct VolumeEntry {
+        // The volume under a material, untransformed, kept while an instance uses it.
+        struct Applied {
+            std::shared_ptr<const material::VolumeShader> shader;
+            float unit = 1.0f;
+            volume::MaterialVolumes volumes;
+            bool used = false;
+        };
+        VolumeDesc desc;
+        // The fields' grids loaded so far, by name; its instances share them.
+        std::map<std::string, std::shared_ptr<const volume::Grid>> grids;
+        std::vector<Applied> applied;
+    };
+    scene_detail::Slots<VolumeEntry> volumes;
     // Sessions read cameras when a render starts, on their own threads, while
     // the scene's writer may edit them: the table has its own lock.
     mutable std::mutex camerasMutex;
@@ -410,16 +448,28 @@ struct Scene::Impl {
     // Edits since the last commit (DirtyKind bits), and the version counter.
     uint32_t dirty = 0;
     uint64_t versions = 0;
+    // The instances setTransform moved since the last commit, and whether
+    // anything else was edited (moveInstances applies moves alone).
+    std::vector<uint64_t> movedInstances;
+    bool editedBesidesMoves = false;
+    // By instance slot, its id in Revision::placed (-1: none); and the ids
+    // `spare` has other transforms for than `committed` (none: unknown).
+    std::vector<int> placementOfSlot;
+    std::optional<std::vector<int>> spareBehind;
+    std::shared_ptr<Revision> moveInstances(RTCDevice& device, std::vector<int>& changed, CommitResult& result,
+                                            std::function<void()> const& report);
+    void publish(std::shared_ptr<Revision> next, std::optional<std::vector<int>> changed, CommitResult& result);
     // Shared by revisions: the grey of geometry without a material, the
     // prototype pool, sphere prototypes, the default dome and the faces
-    // meshes refine to (by mesh, version and displacement).
+    // meshes refine to (by mesh, version and the slots that displace it).
     std::shared_ptr<Material> grey;
     // Run by the next commit before its materials (SceneAccess::setCommitBarrier).
     std::function<void()> commitBarrier;
     std::map<ShapeKey, std::weak_ptr<ShapeStorage>> shapePool;
     std::map<std::pair<uint64_t, uint64_t>, std::weak_ptr<SphereStorage>> spherePool;
+    std::map<std::pair<uint64_t, uint64_t>, std::weak_ptr<SphereStorage>> curvePool;
     std::shared_ptr<DefaultDomeStorage> defaultDome;
-    std::map<std::tuple<uint64_t, uint64_t, bool>, std::vector<size_t>> refinementFaces;
+    std::map<std::tuple<uint64_t, uint64_t, std::vector<bool>>, std::vector<size_t>> refinementFaces;
     // Domes' importance tables, shared by revisions (and by a dome's moves).
     revision::EnvironmentCache environmentCache;
     std::shared_ptr<ColorTexture> whiteEnvironment = std::make_shared<ColorTexture>(Color3(1));
@@ -430,8 +480,12 @@ struct Scene::Impl {
         if (print) std::cerr << "PrismRT: " << message << '\n';
         diagnostics.push_back({level, std::move(category), std::move(message), materialLoadFailed});
     }
-    void edited(DirtyKind kind) { dirty |= uint32_t(kind); }
-    void edited(uint32_t kinds) { dirty |= kinds; }
+    void edited(DirtyKind kind) { edited(uint32_t(kind)); }
+    void edited(uint32_t kinds)
+    {
+        dirty |= kinds;
+        editedBesidesMoves = true;
+    }
 
     std::shared_ptr<Material> compile(MaterialEntry& entry);
     // compile() in three steps, so that commit() compiles MaterialX materials
@@ -454,6 +508,10 @@ struct Scene::Impl {
         std::string failure;             // set: failed before or while compiling
         std::exception_ptr notFound;      // an Error(NotFound) to rethrow
         std::shared_ptr<Material> material;
+        // A volume material: compiled into `volume`, with `grey` as its material.
+        bool isVolume = false;
+        std::shared_ptr<const material::VolumeShader> volume;
+        std::shared_ptr<Material> grey;
     };
     std::shared_ptr<Material> prepareCompile(MaterialEntry& entry, CompileJob& job);
     static void runCompile(CompileJob& job) noexcept;
@@ -465,8 +523,12 @@ struct Scene::Impl {
     CommitResult commit(ProgressCallback const& progress);
     std::shared_ptr<EnvironmentStorage> buildEnvironment(std::shared_ptr<const color::ColorManagement> const& color);
     std::shared_ptr<LightStorage> buildLights(color::ColorManagement const& color);
+    std::shared_ptr<const volume::VolumeSet> buildVolumes();
     void attach(Revision& revision, unsigned id, RTCDevice device);
     void detach(Revision& revision, unsigned id);
+    std::shared_ptr<Revision> copyRevision(Revision const& from, RTCDevice& device, BvhQuality quality);
+    // A new SceneManager::state (commits, render settings).
+    static uint64_t NewState();
 };
 
 } // namespace prism

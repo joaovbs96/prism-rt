@@ -11,7 +11,9 @@ and its companions prismrt-core, prismrt-mdl and prismrt-denoiser
 and version; prismrt requires each companion at exactly that version. No
 other file may be there (the single wheel and local linux_x86_64 wheels are
 not uploaded). The wheel holding the prism library carries that library's
-licences (build_wheel.PRISM_LIBRARY_LICENSES). --tag also checks that the
+licences (build_wheel.PRISM_LIBRARY_LICENSES), each Linux wheel the licence of
+every library in it (wheel_linux.LIBRARY_LICENSES), and the wheels hold the
+files of the options CI builds with (OPTION_FILES). --tag also checks that the
 version is the tag's (vX.Y.Z).
 Standard library only; `twine check --strict` covers the rendering of the
 description.
@@ -27,10 +29,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from build_wheel import PRISM_LIBRARY, PRISM_LIBRARY_LICENSES, read_version  # noqa: E402
+from wheel_linux import libraries_without_licence  # noqa: E402
 
 PLATFORMS = ("win_amd64", "manylinux_2_28_x86_64", "macosx_14_0_arm64")
 COMPANIONS = ("prismrt_core", "prismrt_mdl", "prismrt_denoiser")
 SIZE_LIMIT = 100 * 2**20
+# Files of build options, as (distribution, platforms, regular expression): with
+# the option off, a wheel is built all the same and works without the feature.
+OPTION_FILES = (
+    ("prismrt-core", PLATFORMS, r"prismrt_core/bin/(lib)?openvdb[^/]*"),
+    ("prismrt-core", PLATFORMS, r"prismrt_core/bin/(lib)?fileformatUtils(-prism)?\.[a-z]+"),
+    ("prismrt", ("win_amd64", "manylinux_2_28_x86_64"), r"prismrt/bin/prism_shaders\.pack"),
+)
 
 
 def metadata(wheel: Path) -> email.message.Message:
@@ -48,6 +58,24 @@ def missing_library_licenses(names: list[str]) -> list[str]:
                 if name.count("/") == 2 and name.split("/")[1] == "bin" and PRISM_LIBRARY.match(name.split("/")[2])}
     return [f"{package}/licenses/{licence}" for package in sorted(packages) for licence in PRISM_LIBRARY_LICENSES
             if f"{package}/licenses/{licence}" not in names]
+
+
+def missing_option_files(names: list[str], distribution: str, platform: str) -> list[str]:
+    """The OPTION_FILES of this wheel that no member name matches."""
+    return [pattern for wheel, platforms, pattern in OPTION_FILES
+            if wheel == distribution and platform in platforms and not any(re.fullmatch(pattern, n) for n in names)]
+
+
+def unlicensed_libraries(names: list[str]) -> list[str]:
+    """The Linux libraries among a wheel's member names whose licence file the
+    same package folder lacks."""
+    packages: dict[str, list[str]] = {}
+    for name in names:
+        package, _, file = name.partition("/")
+        if not package.endswith(".dist-info"):
+            packages.setdefault(package, []).append(file)
+    return [f"{package}/{problem}" for package, files in sorted(packages.items())
+            for problem in libraries_without_licence(files)]
 
 
 def expected_files(version: str, platforms: list[str]) -> dict[str, tuple[str, str]]:
@@ -68,7 +96,7 @@ def check(directory: Path, version: str, platforms: list[str]) -> list[str]:
         errors.append(f"{name}: not one of the release's wheels")
     for name in sorted(set(expected) - set(present)):
         errors.append(f"{name}: missing")
-    for name, (distribution, _) in sorted(expected.items()):
+    for name, (distribution, platform) in sorted(expected.items()):
         wheel = present.get(name)
         if wheel is None:
             continue
@@ -84,6 +112,9 @@ def check(directory: Path, version: str, platforms: list[str]) -> list[str]:
             continue
         for licence in missing_library_licenses(members):
             errors.append(f"{name}: holds the prism library but not {licence}")
+        for pattern in missing_option_files(members, distribution, platform):
+            errors.append(f"{name}: holds no {pattern}, which CI builds with")
+        errors += [f"{name}: {problem}" for problem in unlicensed_libraries(members)]
         if (meta["Name"] or "").replace("_", "-").lower() != distribution:
             errors.append(f"{name}: METADATA names {meta['Name']}")
         if meta["Version"] != version:

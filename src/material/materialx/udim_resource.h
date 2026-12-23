@@ -29,7 +29,7 @@ inline std::vector<UdimSourceTile> ResolveUdimSourceTiles(
     const std::string pattern = !resolvedPattern.empty() ? resolvedPattern : authored;
     const auto token = pattern.find("<UDIM>");
     if (token != std::string::npos) {
-        for (auto const& [tile, file] : FindUdimFiles(pattern)) append(tile, file.string());
+        for (auto const& [tile, file] : FindUdimFiles(pattern)) append(tile, Utf8(file));
     }
     if (result.empty()) {
         PXR_NS::ArResolverContextBinder binder(resolverContext);

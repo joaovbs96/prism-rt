@@ -1,5 +1,8 @@
 #pragma once
 
+#include "backdrop_scene_index.h"
+#include "scene_filters.h"
+
 #include "pxr/imaging/hd/renderDelegate.h"
 #include "pxr/imaging/hd/sceneIndexObserver.h"
 #include "pxr/base/vt/dictionary.h"
@@ -21,6 +24,7 @@ class RenderDrive;
 PXR_NAMESPACE_OPEN_SCOPE
 class HdRenderThread;
 class PrismTransportFilter;
+class PrismRprimIds;
 
 class PrismTaskDelegate final : public HdRenderDelegate,
                                 public HdSceneIndexObserver
@@ -75,21 +79,32 @@ public:
     VtDictionary GetRenderStats() const override;
 
     bool IsPauseSupported() const override { return true; }
+    // The render thread's state: HdRenderDelegate's defaults say never paused
+    // and always stopped, so a host would see a running render as stopped.
+    bool IsPaused() const override;
     bool Pause() override;
     bool Resume() override;
     bool IsStopSupported() const override { return true; }
+    bool IsStopped() const override;
     bool Stop(bool blocking = true) override;
     bool Restart() override;
 
 private:
     void _SyncAuthoredSettings();
     prism::hydra::RenderSettings _CurrentSettings() const;
+    // A setting's default: its descriptor's, except prism:denoise:enabled,
+    // which follows Hydra's enableInteractive (on in an interactive host,
+    // off in a batch one, as in the CLI and the SDK).
+    VtValue _DefaultSetting(TfToken const &key) const;
     // Passes the backdrop style, up axis and azimuth to PrismBackdropSceneIndex.
     void _SyncBackdrop(prism::hydra::RenderSettings const &settings);
     void _RefreshRenderSettingsPaths();
     std::vector<size_t> _GetSceneIndexOrder(SdfPath const &path) const;
 
     HdSceneIndexBaseRefPtr _sourceSceneIndex;
+    // The studio backdrop's scene index in _sourceSceneIndex's inputs.
+    TfRefPtr<PrismBackdropSceneIndex> _backdropFilter;
+    PrismSceneFilterCounts _sceneFilterCounts;
     std::unique_ptr<HdRenderThread> _renderThread;
     std::unique_ptr<prism::hydra::SceneBridge> _ownedBridge;
     prism::hydra::SceneBridge *_bridge = nullptr;
@@ -100,6 +115,8 @@ private:
     std::shared_ptr<prism::hydra::TaskContext> _taskContext;
     std::shared_ptr<prism::hydra::SelectionSettings> _selectionSettings;
     PrismTransportFilter *_transport = nullptr;
+    // The delegate's rprims in the render index (index_rprims.h).
+    std::shared_ptr<PrismRprimIds> _rprimIds;
     HdResourceRegistrySharedPtr _resources;
     bool _authoredSettingsDirty = true;
     SdfPathVector _renderSettingsPaths;

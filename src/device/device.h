@@ -74,7 +74,7 @@ struct SampleShading {
     float directClamp = 0.0f;
     float indirectClamp = 0.0f;
     float exposureScale = 1.0f;
-    // Escaped primary rays get zero color and zero coverage.
+    // Escaped primary rays get zero coverage and no color but volume emission.
     bool transparentEscapes = false;
     // Camera rays go through the pixel centre (RenderSettings::pixelSampling).
     bool pixelCenters = false;
@@ -91,6 +91,8 @@ struct ImageProgress {
     // Fraction of pixels adaptive sampling still traces (1 without it).
     std::atomic<double> activeFraction{1.0};
     std::atomic<int> target{1};
+    // The scene and its shaders are prepared: samples follow.
+    std::atomic<bool> started{false};
 
     // Overall progress in [0, 1]: pixels adaptive sampling stopped count as
     // done, the others by their samples out of the target (the same measure
@@ -118,8 +120,8 @@ struct ImageRequest {
     float indirectClamp = 0.0f;
     // Camera rays go through the pixel centre (RenderSettings::pixelSampling).
     bool pixelCenters = false;
-    // Escaped primary rays get zero colour and zero coverage (a scene with no
-    // environment, as the Hydra delegate's passes without a visible dome).
+    // Escaped primary rays get zero coverage and no colour but volume emission (a
+    // scene with no environment, as the Hydra delegate's passes without a visible dome).
     bool transparentEscapes = false;
     // When non-null, receives width*height coverage means (the share of a
     // pixel's samples whose primary ray did not escape transparently), top
@@ -204,8 +206,9 @@ struct PassRequest {
     // Called with the tile's position in `tiles` once its color and primary
     // outputs are complete.
     std::function<void(size_t position)> tileFinished;
-    // Worker threads available to the pass (CPU device).
+    // Worker threads available to the pass and their priority (CPU device).
     int concurrency = 1;
+    prism::CpuWorkerPriority workerPriority = prism::CpuWorkerPriority::Normal;
     std::atomic<uint64_t>* colorPixels = nullptr;
     std::atomic<uint64_t>* geometricOnlyPixels = nullptr;
     std::atomic<uint64_t>* rayNanoseconds = nullptr;
@@ -219,7 +222,19 @@ struct PreviewRequest {
     unsigned previewWidth = 0, previewHeight = 0;
     unsigned seed = 0;
     SampleShading shading;
+    // Direct light only (the interactive preview mode): light seen by the
+    // camera and light reaching the first surface. The path ends after the
+    // first scattering vertex's BSDF sample (a depth limit of 2), so both
+    // strategies of that vertex are kept with their MIS weights; manifold
+    // NEE and the caustic pass are off.
+    bool directOnly = false;
+    // The approximate preview: a short path trace that the session filters
+    // (FilterApproximatePreview).
+    bool approximate = false;
     bool tracePrimary = false;
+    // False: no path is traced (a view of geometric outputs only); writePixel
+    // gets black with no coverage and, with tracePrimary, the primary hit.
+    bool traceColor = true;
     std::function<bool()> stopRequested;
     // Called per preview pixel (px, py top row first); primary may be null.
     std::function<void(unsigned px, unsigned py, Color3 const& color, float coverage,
@@ -230,6 +245,18 @@ struct PreviewRequest {
     std::atomic<uint64_t>* colorPixels = nullptr;
     // Receives the time spent tracing, without scene preparation.
     double* traceMilliseconds = nullptr;
+};
+
+// The approximate preview's filter (session FilterApproximatePreview) on a
+// device: the same values bit for bit. `colour` (RGBA float, rows top-down)
+// is filtered in place, its coverage kept; `guides` holds the session's
+// ApproximateGuidePixel per pixel (4 four-byte words: the normal and the
+// distance), already sanitised.
+struct PreviewFilterRequest {
+    float* colour = nullptr;
+    void const* guides = nullptr;
+    unsigned width = 0, height = 0;
+    int passes = 0;              // a-trous passes
 };
 
 // Texture streaming state of a device that streams textures (Vulkan; see
@@ -256,6 +283,22 @@ struct TextureStreamingStats {
 struct AccelerationStats {
     uint64_t structuresKept = 0;
     uint64_t structuresBuilt = 0;
+    // The top level built and kept (its instances unchanged: an edit of
+    // lights only), the scene preparations and those that uploaded the
+    // geometry, and the scene buffers uploaded (other than lighting),
+    // uploaded for lighting (lights, domes and their tables), the
+    // environment tables among those, and the buffers kept. Zero on devices
+    // that do not count them. instanceMoves: scene changes that moved some
+    // instances only, updated without a scene preparation.
+    uint64_t topLevelBuilt = 0;
+    uint64_t topLevelKept = 0;
+    uint64_t scenePreparations = 0;
+    uint64_t instanceMoves = 0;
+    uint64_t geometryUploads = 0;
+    uint64_t bufferUploads = 0;
+    uint64_t lightingUploads = 0;
+    uint64_t environmentTableUploads = 0;
+    uint64_t buffersKept = 0;
 };
 
 class PRISM_INTERNAL_API RenderDevice {
@@ -270,6 +313,14 @@ public:
     // device asks for a bounded number of restarts per accumulation, once
     // the residency its feedback asked for is in place.
     virtual bool AccumulationOutdated(SceneManager& scene) { (void)scene; return false; }
+    // After a RenderPass: true (once) when the device stopped using its GPU
+    // during that pass (a lost device, a timeout, a scene or shutter instant it
+    // could not prepare) and renders on the CPU device from now on, or throws
+    // in the next pass when it was asked for. The pass's output is incomplete
+    // and the samples before it come from the GPU, so the frontend discards
+    // them and starts the accumulation again at sample 0. A pass that fails on
+    // a GPU still in use throws instead.
+    virtual bool TakeAccumulationRestart() { return false; }
     // Renders a few passes of `request` (camera, size, seed and shading; no
     // outputs) that only collect texture feedback, loads what they ask for,
     // and returns once residency is stable; the next accumulation then keeps
@@ -302,13 +353,19 @@ public:
     virtual void PrepareAhead(SceneManager& scene) { (void)scene; }
     // Frames will ask for the light AOVs (or denoise, which reads their
     // guides): a device may build what they need alongside the scene's
-    // kernel when it prepares a scene. Any thread; optional.
-    virtual void ExpectLightAovs() {}
+    // kernel, and Prepare includes it (or leaves it pending, below).
+    // False when a scene prepared before lacks it: prepare it again. Any
+    // thread; optional.
+    virtual bool ExpectLightAovs() { return true; }
     // Whether what frames with the light AOVs need is still being built in
     // the background (ExpectLightAovs): such a frame would wait for it
     // inside its render call. A caller that must stay responsive (a viewport)
     // waits here first, where it can stop. Any thread; optional.
     virtual bool LightAovsPending() const { return false; }
+    // Whether other shaders may stand in for a kernel that compiles in the background, until
+    // it is ready. The last bits then depend on timing: off by default.
+    // False when the scene must be prepared again. Any thread.
+    virtual bool AllowInterimLayout(bool allow) { (void)allow; return true; }
     // Before the device is destroyed (a front end's teardown): ends running
     // preparation work early (shader compiles, uploads; a single driver call
     // already running finishes) and makes later preparation fail at once, so
@@ -339,6 +396,9 @@ public:
     // vk_oidn's and the Metal device OIDN's Metal device when they can run
     // (host images are copied to the GPU), else this default.
     virtual std::shared_ptr<Denoiser> CreateDenoiser(std::string* error = nullptr);
+    // Filters the approximate preview on the device (PreviewFilterRequest);
+    // false when it has no such filter or it fails, and the host filters.
+    virtual bool FilterPreview(PreviewFilterRequest const& request) { (void)request; return false; }
 
     // What a GPU device offers the material planner, filled when it
     // initialises; null for the CPU device.

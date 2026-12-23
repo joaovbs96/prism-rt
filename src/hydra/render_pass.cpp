@@ -3,6 +3,7 @@
 #include "render_buffer.h"
 #include "scene_bridge.h"
 #include "pass_camera.h"
+#include "output/aov.h"
 
 #include "pxr/imaging/hd/renderPassState.h"
 #include "pxr/imaging/hd/aov.h"
@@ -14,8 +15,10 @@ PXR_NAMESPACE_OPEN_SCOPE
 PrismRenderPass::PrismRenderPass(HdRenderIndex *index,
                                  HdRprimCollection const &collection,
                                  prism::hydra::SceneBridge *bridge,
-                                 HdRenderThread *renderThread)
-    : HdRenderPass(index, collection), _bridge(bridge), _renderThread(renderThread) {}
+                                 HdRenderThread *renderThread,
+                                 std::shared_ptr<PrismRprimIds> rprimIds)
+    : HdRenderPass(index, collection), _bridge(bridge), _renderThread(renderThread),
+      _rprimIds(std::move(rprimIds)) {}
 PrismRenderPass::~PrismRenderPass() = default;
 
 bool PrismRenderPass::IsConverged() const
@@ -29,9 +32,14 @@ void PrismRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
     unsigned int width = 0, height = 0;
     std::vector<GfVec2i> dimensions;
     for (HdRenderPassAovBinding const &binding : bindings) {
-        if (auto *buffer = dynamic_cast<PrismRenderBuffer *>(binding.renderBuffer))
+        if (auto *buffer = dynamic_cast<PrismRenderBuffer *>(binding.renderBuffer)) {
             buffer->SetPresentationClearColor(binding.aovName == HdAovTokens->color
                 ? binding.clearValue : VtValue());
+            // Hosts read the primId AOV in the render index's numbering.
+            buffer->SetPrimIdTranslation(prism::output::AovKindFromName(
+                binding.aovName.GetString()) == prism::output::AovKind::PrimId
+                ? _rprimIds : nullptr);
+        }
         if (binding.renderBuffer)
             dimensions.emplace_back(binding.renderBuffer->GetWidth(),
                                     binding.renderBuffer->GetHeight());
@@ -47,6 +55,7 @@ void PrismRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
     }
     if (_bridge->Prepare(camera, bindings, renderTags, width, height))
         _renderThread->StartRender();
+    _bridge->NoteHostExecute();
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

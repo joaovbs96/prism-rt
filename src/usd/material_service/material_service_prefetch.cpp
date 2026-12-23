@@ -145,7 +145,7 @@ private:
             work.resolverContext, work.sourceVersion, m_cacheDir, work.extension);
         *m_bytesRead += materialized.bytesRead;
         result.source = std::move(materialized.resource);
-        if (!result.source) return result;
+        if (!result.source || work.unread) return result;
         // What NativeTextureRuntime::prepareImage requests for the texture's
         // effective gamma: generated MDL declares sRGB colour images
         // tex::gamma_srgb (2.2) and every other file tex::gamma_linear, and
@@ -191,7 +191,7 @@ void MaterialService::Prefetch(const std::vector<Request>& requests,
                 m_impl->context->add_mdl_path(m_impl->mdlPath);
                 m_impl->context->add_resource_path(m_impl->mdlPath);
             }
-            m_impl->context->add_resource_path(m_impl->CacheDir().string());
+            m_impl->context->add_resource_path(Utf8(m_impl->CacheDir()));
         });
     };
     const auto batchStart = std::chrono::steady_clock::now();
@@ -430,7 +430,7 @@ void MaterialService::Prefetch(const std::vector<Request>& requests,
                     if (value.valid && !value.cached && !value.templatePrototype) {
                         awaitCompileReady();
                         probes[n] = MDLMaterial::ProbeClass(
-                            value.mtlxPath.string(), *m_impl->context, m_impl->libraries, m_impl->mdlPath,
+                            Utf8(value.mtlxPath), *m_impl->context, m_impl->libraries, m_impl->mdlPath,
                             m_impl->materials, value.materialName, value.path.GetString());
                     }
                     probed[candidates[n].index] = std::move(value);

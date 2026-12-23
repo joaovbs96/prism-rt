@@ -171,6 +171,17 @@ if(PRISM_BUILD_HYDRA)
                 $<TARGET_FILE:prism_cache_helper>)
         set_tests_properties(prism_cache_cli_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
+        # Folders whose names have characters outside ASCII: a scene, the files
+        # it reads and its images, and the caches.
+        set(_prism_non_ascii "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/non_ascii_folders.py")
+        add_test(NAME prism_non_ascii_scenes_test
+            COMMAND "${Python3_EXECUTABLE}" "${_prism_non_ascii}" scenes $<TARGET_FILE:PrismRT>
+                $<TARGET_FILE:prism_compare_images> "${CMAKE_CURRENT_SOURCE_DIR}" $<TARGET_FILE:prism_hydra_render>)
+        add_test(NAME prism_non_ascii_caches_test
+            COMMAND "${Python3_EXECUTABLE}" "${_prism_non_ascii}" caches $<TARGET_FILE:PrismRT>
+                $<TARGET_FILE:prism_compare_images> "${CMAKE_CURRENT_SOURCE_DIR}")
+        set_tests_properties(prism_non_ascii_scenes_test prism_non_ascii_caches_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
     endif()
 
     # Without the MaterialX libraries no material compiles: each one warns and

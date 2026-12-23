@@ -47,8 +47,11 @@
     ],
     "causticPass": "off",
     "compileMode": "auto",
+    "cpuReservedThreads": 2,
+    "cpuWorkerPriority": "normal",
     "dataWindow": null,
     "debugContributions": 7,
+    "defaultCurveWidth": 1,
     "defaultDome": true,
     "defocusAngle": 0,
     "denoise": "none",
@@ -82,6 +85,7 @@
     "materialName": "",
     "materialxRepairs": "all",
     "maxDepth": 32,
+    "maxVolumeDepth": 1024,
     "mediaUnits": "scene",
     "mediumGuiding": true,
     "metersPerUnit": 0,
@@ -165,8 +169,11 @@
     ],
     "causticPass": "off",
     "compileMode": "auto",
+    "cpuReservedThreads": 2,
+    "cpuWorkerPriority": "normal",
     "dataWindow": null,
     "debugContributions": 7,
+    "defaultCurveWidth": 1,
     "defaultDome": true,
     "defocusAngle": 0,
     "denoise": "none",
@@ -200,6 +207,7 @@
     "materialName": "",
     "materialxRepairs": "all",
     "maxDepth": 32,
+    "maxVolumeDepth": 1024,
     "mediaUnits": "scene",
     "mediumGuiding": true,
     "metersPerUnit": 0,
@@ -285,8 +293,11 @@
     ],
     "causticPass": "off",
     "compileMode": "auto",
+    "cpuReservedThreads": 2,
+    "cpuWorkerPriority": "normal",
     "dataWindow": null,
     "debugContributions": 7,
+    "defaultCurveWidth": 1,
     "defaultDome": true,
     "defocusAngle": 0,
     "denoise": "none",
@@ -320,6 +331,7 @@
     "materialName": "",
     "materialxRepairs": "all",
     "maxDepth": 32,
+    "maxVolumeDepth": 1024,
     "mediaUnits": "scene",
     "mediumGuiding": true,
     "metersPerUnit": 0,
@@ -849,6 +861,49 @@
     "compileMode": "shared"
    }
   },
+  "--cpu-reserved-threads 3": {
+   "flag": "--cpu-reserved-threads",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--cpu-reserved-threads",
+    "3"
+   ],
+   "effects": {
+    "cpuReservedThreads": 3
+   }
+  },
+  "--cpu-worker-priority below": {
+   "flag": "--cpu-worker-priority",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--cpu-worker-priority",
+    "below"
+   ],
+   "effects": {
+    "cpuWorkerPriority": "below"
+   }
+  },
+  "--cpu-worker-priority normal": {
+   "flag": "--cpu-worker-priority",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--cpu-worker-priority",
+    "normal"
+   ],
+   "effects": {}
+  },
   "--data-window 0,0,1,1": {
    "flag": "--data-window",
    "base": "scene",
@@ -925,6 +980,21 @@
    ],
    "effects": {
     "debugContributions": 1
+   }
+  },
+  "--default-curve-width 3": {
+   "flag": "--default-curve-width",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--default-curve-width",
+    "3"
+   ],
+   "effects": {
+    "defaultCurveWidth": 3
    }
   },
   "--default-dome false": {
@@ -1730,6 +1800,21 @@
    ],
    "effects": {
     "sampleClamp": 3
+   }
+  },
+  "--max-volume-depth 3": {
+   "flag": "--max-volume-depth",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--max-volume-depth",
+    "3"
+   ],
+   "effects": {
+    "maxVolumeDepth": 3
    }
   },
   "--media-units auto": {

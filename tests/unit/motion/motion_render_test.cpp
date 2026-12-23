@@ -7,6 +7,7 @@
 // - a rotating bar keeps its energy (rotations interpolate by quaternion,
 //   they do not shrink);
 // - a deforming quad's energy is its mean area over the shutter;
+// - a deforming polygon keeps the triangles it has at the frame's time;
 // - camera motion equals the inverse motion of the world;
 // - velocities render as the equivalent two-sample points;
 // - a moving emitter sampled at each path's time converges to BSDF sampling
@@ -94,6 +95,11 @@ struct Fixture {
     prism::MeshId Quad(prism::Sampled<prism::BufferView> points, prism::BufferView velocities = {})
     {
         static const std::vector<int32_t> counts{4}, indices{0, 1, 2, 3};
+        return Faces(std::move(points), counts, indices, velocities);
+    }
+    prism::MeshId Faces(prism::Sampled<prism::BufferView> points, std::vector<int32_t> const& counts,
+                        std::vector<int32_t> const& indices, prism::BufferView velocities = {})
+    {
         prism::MeshDesc mesh;
         mesh.points = std::move(points);
         mesh.faceVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
@@ -101,7 +107,7 @@ struct Fixture {
         mesh.velocities = velocities;
         return scene.addMesh(mesh);
     }
-    void Place(std::variant<prism::MeshId, prism::SpheresId> prototype,
+    void Place(prism::PrototypeId prototype,
                prism::Sampled<prism::Matrix4d> transform = prism::Constant(prism::Matrix4d()),
                std::optional<prism::MaterialId> material = std::nullopt)
     {
@@ -268,6 +274,24 @@ void DeformingQuad()
     check(std::abs(area / expected - 1.0) < 0.01, "a deforming quad's energy is its mean area (" + std::to_string(area) +
           " vs " + std::to_string(expected) + ")");
     std::cout << "deforming quad: area " << area << " (mean " << expected << ")\n";
+}
+
+// A quad that is concave at the frame's time and convex at the other step, against its two triangles
+// at the frame's time given as faces: a step cut the other way would swap vertices.
+void DeformingConcaveQuad()
+{
+    const Points concave = Make({-.6f, -.5f, 0, 0, .1f, 0, .6f, -.5f, 0, 0, .7f, 0});
+    const Points convex = Make({-.6f, -.5f, 0, 0, -.9f, 0, .6f, -.5f, 0, 0, .7f, 0});
+    const prism::Sampled<prism::BufferView> points{{0.0, View(concave)}, {1.0, View(convex)}};
+    static const std::vector<int32_t> counts{3, 3}, indices{1, 2, 3, 3, 0, 1};
+    Fixture quad, triangles;
+    quad.Place(quad.Quad(points));
+    triangles.Place(triangles.Faces(points, counts, indices));
+    const Image image = Render(quad, Camera(), {0.0, 1.0}, 64, kSize, "quad_concave");
+    const double difference = Rmse(image, Render(triangles, Camera(), {0.0, 1.0}, 64, kSize, "quad_concave_triangles"));
+    check(image.sum() > 0.0 && difference < 1e-6, "a deforming concave quad keeps its triangles (RMSE " +
+          std::to_string(difference) + ")");
+    std::cout << "deforming concave quad: RMSE to its triangles " << difference << '\n';
 }
 
 // Camera moving right vs the world moving left: the same image.
@@ -454,6 +478,7 @@ int main(int argc, char** argv)
     MovingSphere();
     RotatingBar();
     DeformingQuad();
+    DeformingConcaveQuad();
     CameraMotion();
     Velocities();
     MovingEmitterLighting();

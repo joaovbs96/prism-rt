@@ -131,6 +131,9 @@ void BindTypes(nb::module_& m)
         .value("Auto", CausticPassMode::Auto)
         .value("On", CausticPassMode::On)
         .value("Off", CausticPassMode::Off);
+    nb::enum_<CpuWorkerPriority>(m, "CpuWorkerPriority")
+        .value("Normal", CpuWorkerPriority::Normal)
+        .value("Below", CpuWorkerPriority::Below);
     nb::enum_<BvhQuality>(m, "BvhQuality")
         .value("Auto", BvhQuality::Auto)
         .value("Low", BvhQuality::Low)
@@ -193,6 +196,7 @@ void BindTypes(nb::module_& m)
         .value("Material", DirtyKind::Material)
         .value("Light", DirtyKind::Light)
         .value("Environment", DirtyKind::Environment)
+        .value("Volume", DirtyKind::Volume)
         .value("Structure", DirtyKind::Structure);
     nb::enum_<LightDesc::Shape>(m, "LightShape")
         .value("Sphere", LightDesc::Shape::Sphere)
@@ -218,6 +222,17 @@ void BindTypes(nb::module_& m)
         .value("CatmullClark", SubdivisionDesc::Scheme::CatmullClark)
         .value("Loop", SubdivisionDesc::Scheme::Loop)
         .value("Bilinear", SubdivisionDesc::Scheme::Bilinear);
+    nb::enum_<CurvesDesc::Type>(m, "CurveType")
+        .value("Linear", CurvesDesc::Type::Linear)
+        .value("Cubic", CurvesDesc::Type::Cubic);
+    nb::enum_<CurvesDesc::Basis>(m, "CurveBasis")
+        .value("Bezier", CurvesDesc::Basis::Bezier)
+        .value("Bspline", CurvesDesc::Basis::Bspline)
+        .value("CatmullRom", CurvesDesc::Basis::CatmullRom);
+    nb::enum_<CurvesDesc::Wrap>(m, "CurveWrap")
+        .value("Nonperiodic", CurvesDesc::Wrap::Nonperiodic)
+        .value("Periodic", CurvesDesc::Wrap::Periodic)
+        .value("Pinned", CurvesDesc::Wrap::Pinned);
     nb::enum_<MaterialOptions::CompileMode>(m, "CompileMode")
         .value("Auto", MaterialOptions::CompileMode::Auto)
         .value("Class", MaterialOptions::CompileMode::Class)
@@ -230,10 +245,12 @@ void BindTypes(nb::module_& m)
 
     BindHandle<MeshTag>(m, "MeshId");
     BindHandle<SpheresTag>(m, "SpheresId");
+    BindHandle<CurvesTag>(m, "CurvesId");
     BindHandle<InstanceTag>(m, "InstanceId");
     BindHandle<MaterialTag>(m, "MaterialId");
     BindHandle<LightTag>(m, "LightId");
     BindHandle<EnvironmentTag>(m, "EnvironmentId");
+    BindHandle<VolumeTag>(m, "VolumeId");
     BindHandle<CameraTag>(m, "CameraId");
 
     // ── BufferView

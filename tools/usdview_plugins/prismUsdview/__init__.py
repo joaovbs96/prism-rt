@@ -20,28 +20,29 @@ It follows the HUD toggle and hides while the renderer is paused or stopped.
 
 Colour correction: PrismRT's colour AOV is linear in its output space (linear
 Rec.709 by default, docs/color_management.md "Output space"), which usdview's
-sRGB mode shows correctly. usdview starts in its openColorIO mode when $OCIO
-is set (the launchers set ocio://studio-config-latest), for the config's view
-(the launchers choose Un-tone-mapped, like the CLI's 8-bit images); the extension sets its OCIO input
-colour space to the colour space PrismRT reports for the AOV
-(prism:color:aovColorSpace) whenever that changes, so both modes are
-right. usdview saves the mode in its state file and starts in sRGB
-otherwise. Set PRISM_USDVIEW_COLOR_CORRECTION to sRGB, disabled or
-openColorIO to choose another start-up mode, or to "saved" to keep usdview's
-saved one. The view is the config's default (for the studio config ACES 2.0
-SDR on sRGB) unless PRISM_USDVIEW_OCIO_DISPLAY
-or PRISM_USDVIEW_OCIO_VIEW choose another (see startup_ocio_view).
+sRGB mode shows correctly. usdview saves the mode in its state file, and the
+extension leaves it alone unless PRISM_USDVIEW_COLOR_CORRECTION names a mode
+(openColorIO, sRGB or disabled) to start in; the extension also loads in
+sessions that never render with PrismRT. The PrismRT launchers set it to
+openColorIO (and $OCIO to ocio://studio-config-latest, with the Un-tone-mapped
+view, like the CLI's 8-bit images). The extension sets the OCIO input colour
+space to the colour space PrismRT reports for the AOV
+(prism:color:aovColorSpace) whenever that changes, so both modes are right.
+In openColorIO mode the view is the saved one; without one, the config's
+default (for the studio config ACES 2.0 SDR on sRGB) unless
+PRISM_USDVIEW_OCIO_DISPLAY or PRISM_USDVIEW_OCIO_VIEW choose another (see
+startup_ocio_view).
 
-Default dome light: usdview's Lights > "Enable Default Dome Light" starts
-enabled, because a stage without lights is otherwise black. usdview saves the
-toggle in its state file, so this sets it at each start-up only (the menu entry
-still turns it off for the session). PrismRT uses the default dome light only
-while the stage has no lights of its own. Set PRISM_USDVIEW_DEFAULT_DOME_LIGHT
-to off to start with it disabled, or to "saved" to keep usdview's saved state.
+Default dome light: usdview saves Lights > "Enable Default Dome Light" in its
+state file, and the extension leaves it alone unless
+PRISM_USDVIEW_DEFAULT_DOME_LIGHT is on or off. The PrismRT launchers set it to
+on, because a stage without lights is otherwise black; the menu entry still
+turns it off for the session. PrismRT adds the default dome to the stage's own
+lights.
 
 Environment: the Prism menu's "Environment..." entry authors an HDR dome light
-in the session layer (see environment.py); it replaces the default dome and, by
-default, the stage's own dome lights while it is on.
+in the session layer (see environment.py). While it is on, the default dome is
+off and, by default, the stage's own dome lights are deactivated.
 
 Render settings: usdview's Hydra Settings > More... dialog shows the delegate's
 descriptors, which the usdview launchers limit to PrismRT's everyday settings
@@ -140,23 +141,26 @@ COLOR_CORRECTION_ENV = "PRISM_USDVIEW_COLOR_CORRECTION"
 def startup_color_correction(saved, environ=os.environ):
     """usdview's colour correction mode at start-up, given its saved mode.
 
-    openColorIO when $OCIO is set, unless PRISM_USDVIEW_COLOR_CORRECTION names
-    another mode or "saved". Without $OCIO usdview cannot use openColorIO (it
-    disables the menu entry but would keep a saved openColorIO mode, which
-    OpenColorIO then runs without a config), so that becomes sRGB.
+    Unset PRISM_USDVIEW_COLOR_CORRECTION leaves usdview's saved mode alone: the
+    extension also loads in sessions that never render with PrismRT, and the
+    mode is the user's preference. The launchers set it to openColorIO. A mode
+    it names (or "saved") is applied; without $OCIO usdview cannot use
+    openColorIO (it disables the menu entry but would keep a saved openColorIO
+    mode, which OpenColorIO then runs without a config), so that becomes sRGB.
+    An unknown value is warned about and leaves the saved mode alone.
     """
     choice = environ.get(COLOR_CORRECTION_ENV, "").strip()
-    has_ocio = bool(environ.get("OCIO"))
+    if not choice:
+        return saved
     if choice.lower() == "saved":
         mode = saved
     else:
         mode = next((m for m in _COLOR_MODES if m.lower() == choice.lower()), None)
         if mode is None:
-            if choice:
-                Tf.Warn("prismUsdview: %s=%s is not one of %s or saved" %
-                        (COLOR_CORRECTION_ENV, choice, ", ".join(_COLOR_MODES)))
-            mode = "openColorIO" if has_ocio else saved
-    if mode == "openColorIO" and not has_ocio:
+            Tf.Warn("prismUsdview: %s=%s is not one of %s or saved" %
+                    (COLOR_CORRECTION_ENV, choice, ", ".join(_COLOR_MODES)))
+            return saved
+    if mode == "openColorIO" and not environ.get("OCIO"):
         mode = "sRGB"
     return mode
 
@@ -167,18 +171,21 @@ DEFAULT_DOME_ENV = "PRISM_USDVIEW_DEFAULT_DOME_LIGHT"
 def startup_default_dome_light(saved, environ=os.environ):
     """Whether usdview's default dome light starts enabled, given its saved state.
 
-    On, unless PRISM_USDVIEW_DEFAULT_DOME_LIGHT is off (0, false, no) or
-    "saved" (keep usdview's saved state); on (1, true, yes) is the default.
+    PRISM_USDVIEW_DEFAULT_DOME_LIGHT on (1, true, yes) or off (0, false, no)
+    sets it; unset or "saved" keeps usdview's saved state, the user's
+    preference. The launchers set it to on. An unknown value is warned about
+    and keeps the saved state.
     """
     choice = environ.get(DEFAULT_DOME_ENV, "").strip().lower()
-    if choice == "saved":
+    if not choice or choice == "saved":
         return saved
     if choice in ("off", "0", "false", "no"):
         return False
-    if choice and choice not in ("on", "1", "true", "yes"):
-        Tf.Warn("prismUsdview: %s=%s is not on, off or saved" %
-                (DEFAULT_DOME_ENV, choice))
-    return True
+    if choice in ("on", "1", "true", "yes"):
+        return True
+    Tf.Warn("prismUsdview: %s=%s is not on, off or saved" %
+            (DEFAULT_DOME_ENV, choice))
+    return saved
 
 
 OCIO_DISPLAY_ENV = "PRISM_USDVIEW_OCIO_DISPLAY"
@@ -244,6 +251,7 @@ class _SelectionBridge(QtCore.QObject):
         self._meters_warned = False
         self._up_axis_synced = {}
         self._up_axis_warned = False
+        self._dome_warned = False
         api.dataModel.selection.signalPrimSelectionChanged.connect(self.sync)
         # Plugins load before the viewport is constructed. This also discovers
         # a replacement viewport without retaining a renderer or patching it.
@@ -252,7 +260,19 @@ class _SelectionBridge(QtCore.QObject):
         self._timer.start(100)
         self.sync()
 
+    def _sync_default_dome(self):
+        # The environment can go without the dialog (Reopen Stage).
+        try:
+            stage = getattr(self._api, "stage", None)
+            if stage:
+                environment.default_dome.update(self._api.dataModel.viewSettings, stage)
+        except Exception as error:  # Never break the selection bridge.
+            if not self._dome_warned:
+                self._dome_warned = True
+                Tf.Warn("prismUsdview default dome light: %s" % error)
+
     def sync(self, *unused):
+        self._sync_default_dome()
         views = set(self._api.qMainWindow.findChildren(StageView))
         for view in views - self._views:
             view.installEventFilter(self)

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "hydra/bridge/snapshot.h"
+#include "hydra/scene_filters.h"
 #include "scene/bvh_build_memory.h"
 #include "core/exit_guard.h"
 #include "core/load_profile.h"
@@ -121,6 +122,7 @@ public:
     Impl(HdSceneIndexBaseRefPtr index, HdRenderThread *thread, std::shared_ptr<RenderDrive> sharedDrive)
         : sceneIndex(std::move(index)), renderThread(thread), device(rtcNewDevice(nullptr))
     {
+        backdropScene = PrismFindSceneFilter(sceneIndex, PrismSceneFilter::Backdrop);
         drive = sharedDrive ? std::move(sharedDrive) : std::make_shared<RenderDrive>();
         if (device)
             rtcSetDeviceMemoryMonitorFunction(device, &Impl::MemoryMonitor, embreeMemory.get());
@@ -167,9 +169,9 @@ public:
     // applies the view.
     void InitialColor()
     {
-        renderer->setColorOrFallback(ColorOptions(settings), false, [](std::string const &message) {
-            TF_WARN("PrismRT: %s", message.c_str());
-        });
+        renderer->setColorOrFallback(ColorOptions(settings), false,
+            [](std::string const &message) { TF_WARN("PrismRT: %s", message.c_str()); },
+            [](std::string const &message) { TF_STATUS("PrismRT: %s", message.c_str()); });
         if (auto color = renderer->colorManagement()) output = _ResolveOutput(settings, *color, true);
     }
 
@@ -364,6 +366,8 @@ public:
     std::shared_ptr<EmbreeMemory> embreeMemory = std::make_shared<EmbreeMemory>();
     prism::Session session = SessionAccess::createHosted(renderer, &embreeMemory->live);
     HdSceneIndexBaseRefPtr sceneIndex;
+    // The studio backdrop's filter in sceneIndex's inputs (PrismBackdropSceneIndex), if any.
+    HdSceneIndexBaseRefPtr backdropScene;
     HdRenderThread *renderThread;
     RTCDevice device = nullptr;
     mutable std::mutex mutex;
@@ -429,6 +433,20 @@ public:
     // values only (no material compiled): its accumulation skips the preview,
     // since the image on display differs from it in material values alone.
     uint64_t materialValueGeneration = 0;
+    // The host's Prepare calls: the notices that arrive between two of them
+    // are one edit.
+    uint64_t prepareCalls = 0;
+    // The host's material edits (one per Prepare): when the last arrived, in
+    // which Prepare, and whether it followed the one before it within the
+    // refinement delay (a slider drag). Such edits preview and wait for the
+    // refinement delay as camera moves do, rather than skip the preview.
+    std::chrono::steady_clock::time_point lastHostMaterialEdit{};
+    uint64_t hostMaterialEditPrepare = 0;
+    bool hostMaterialEditKnown = false;
+    bool rapidMaterialEdits = false;
+    // The generation of the displayed snapshot when it was published during
+    // such edits (material values only, camera unchanged).
+    uint64_t rapidMaterialGeneration = 0;
     std::deque<DirtyRecord> dirtyJournal;
     std::vector<StructuralChange> dirtyStructuralChanges;
     CanonicalPrimIds canonicalPrimIds;
@@ -471,14 +489,52 @@ public:
     uint64_t buildingGeneration = 0;
     uint64_t discardedBuilds = 0;
     // Failed builds of requestedGeneration. After an out-of-memory failure, or
-    // a second failure, the scene is not rebuilt until it changes again;
-    // generationFailure (the snapshotError statistic) then says why.
+    // a second failure, the scene is not rebuilt until it changes again or the
+    // host calls Restart; generationFailure (the snapshotError statistic) then
+    // says why.
     uint64_t failedGeneration = 0;
     unsigned failedBuildAttempts = 0;
     std::string generationFailure;
-    // Why the last render run failed (the renderError statistic): the device
-    // could not render at this size or broke down. Empty while runs succeed.
+    // Why the last render run failed: the device could not render at this
+    // size or broke down. Cleared when a later run publishes a frame or
+    // finishes. The renderError statistic shows it only while the scene
+    // generation and camera revision the run rendered are still the
+    // requested ones, as snapshotError shows a failure only for the
+    // requested generation.
     std::string renderFailure;
+    uint64_t renderFailureGeneration = 0;
+    uint64_t renderFailureCameraRevision = 0;
+    // A run ended without an image of its own (it failed, or there was no
+    // scene or no pixel to render) and none has been published since.
+    bool lastRunWithoutImage = false;
+    // The last scene conversion failure, until a conversion succeeds.
+    std::string conversionFailure;
+    // The progress error (the prismError statistic) holds both failures: a
+    // successful run clears only the render part. Called with `mutex` held.
+    void PublishErrorLocked()
+    {
+        std::string text;
+        if (!conversionFailure.empty()) text = "scene conversion failed: " + conversionFailure;
+        if (!renderFailure.empty()) {
+            if (!text.empty()) text += "; ";
+            text += "render failed: " + renderFailure;
+        }
+        progress.SetError(text);
+    }
+    void ClearRenderFailureLocked()
+    {
+        if (renderFailure.empty()) return;
+        renderFailure.clear();
+        PublishErrorLocked();
+    }
+    // The image on show is of a scene older than the host's edits. Its frame
+    // decides: an installed scene is on show only from its first image on.
+    // With no image yet, the installed scene does.
+    bool DisplayedScenePredatesEditsLocked() const
+    {
+        return snapshot &&
+            (lastPublishedFrame ? lastPublishedFrame->generation : activeGeneration) < requestedGeneration;
+    }
     uint64_t reusedSnapshotBuilds = 0;
     uint64_t prototypeBuilds = 0;
     uint64_t capturedPrims = 0;
@@ -512,6 +568,11 @@ public:
     uint64_t conservativeRebuilds = 0;
     uint64_t visibilityRecoveryRebuilds = 0;
     uint64_t pinnedSnapshotFallbacks = 0;
+    // Lighting edits waiting for the inactive bank to be released (Prepare):
+    // since when, and how many waits began.
+    bool bankWaitKnown = false;
+    std::chrono::steady_clock::time_point bankWaitStart{};
+    uint64_t heldBankWaits = 0;
     uint64_t sphereBatchFallbacks = 0;
     uint64_t structuralLeafUpdates = 0;
     uint64_t structuralFallbacks = 0;
@@ -533,6 +594,8 @@ public:
     bool workerStop = false;
     bool hostPrepared = false;   // a host Prepare gave the frame's state
     bool hostStopped = false;    // the host's Stop, until its next start or Restart
+    // The host thread that runs the render pass (NoteHostExecute).
+    HostThreadBoost hostBoost;
     // The host's last Execute, scene notice or settings change: the worker
     // waits for the host to be quiet, so the notices of one host update are
     // prepared together, as under Execute.

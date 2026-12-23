@@ -147,6 +147,8 @@ void help() {
         "\n"
         "Paths (prism:paths:*):\n"
         "  --max-depth 32 --rr-min-depth 4\n"
+        "  --max-volume-depth 1024 (scattering events in volumes per path, 0 to 1024, besides\n"
+        "                 --max-depth; 0: volumes only attenuate, 1: single scattering)\n"
         "  --nee-probability-min 0 --nee-from-depth 2 (from that depth on, lights are\n"
         "                 sampled with probability clamp(path weight, min, 1); min 0 always samples)\n"
         "  --light-selection all|spatial|power (default all: light tables of 2 or 3 analytic lights\n"
@@ -162,8 +164,8 @@ void help() {
         "                 lights too, with MIS; false: BSDF sampling alone finds them)\n"
         "  --separate-dome true|false (default true: where one light is chosen per vertex, the dome is\n"
         "                 sampled besides one other light; false: the dome is one entry of the table)\n"
-        "  --roulette-mode clamped|unclamped (default clamped: survival at most 0.95; unclamped: paths\n"
-        "                 of weight 1 or more always survive)\n"
+        "  --roulette-mode clamped|unclamped (default clamped: survival at surfaces at most 0.95;\n"
+        "                 unclamped: paths of weight 1 or more always survive)\n"
         "  --dome-folding true|false (default false; true: dome samples below a surface whose material\n"
         "                 only reflects are mirrored above it)\n"
         "  --mnee auto|on|off (default auto: manifold next-event estimation connects surfaces to small lights\n"
@@ -185,10 +187,11 @@ void help() {
         "                 maximum faces and all of them within the budget; 0 renders control hulls)\n"
         "  --displacement-level 4 --displacement-max-faces 262144 (meshes their material displaces)\n"
         "                 Defaults: $PRISM_SUBDIVISION_LEVEL etc. (docs/hydra_settings.md)\n"
-        "  --shared-tangents off|auto|on (default auto: merges the corners of meshes whose materials are\n"
-        "                 free of the tangent frame, by position, normal, UV and primvars first, then one\n"
-        "                 tangent per merged vertex; on does so for every mesh; off keeps per-corner tangents;\n"
-        "                 default $PRISM_SHARED_TANGENTS)\n"
+        "  --default-curve-width W (default 1 scene unit, $PRISM_DEFAULT_CURVE_WIDTH): the diameter of\n"
+        "                 curves that author no widths\n"
+        "  --shared-tangents off|auto|on (default auto, the same as on: merges the corners of every mesh by\n"
+        "                 position, normal, UV and primvars first, then derives one tangent per merged vertex;\n"
+        "                 off keeps per-corner tangents; default $PRISM_SHARED_TANGENTS)\n"
         "  --bvh-quality auto|low|medium|high (default auto: the build quality of the CPU device's BVHs;\n"
         "                 auto is high, which builds slower and traces faster on dense or overlapping geometry,\n"
         "                 except medium for scenes with deforming meshes; the image does not change;\n"
@@ -258,6 +261,10 @@ void help() {
         "Device (prism:device:*):\n"
         "  --device auto|cpu|vulkan|metal (default $PRISM_DEVICE, else auto: GPU if available, else CPU;\n"
         "                 vulkan and metal fail when that device is not available)\n"
+        "  --cpu-worker-priority normal|below (the CPU render threads' priority on Windows; below\n"
+        "                 keeps the host responsive; default $PRISM_CPU_WORKER_PRIORITY, else normal)\n"
+        "  --cpu-reserved-threads N (CPU threads a render leaves free for the host; default\n"
+        "                 $PRISM_CPU_RESERVED_THREADS, else 2; the image is the same)\n"
         "  --no-cache (use no persistent cache: nothing is read from or written to the cache\n"
         "                 folders, this run's files go to a temporary folder removed at exit;\n"
         "                 also prism:device:cacheEnabled false or PRISM_CACHE=off; docs/caches.md)\n"
@@ -278,6 +285,8 @@ void help() {
         "                 $PRISM_CACHE_MIN_FREE_GB, else min(10, 10% of the volume), at least 2)\n"
         "                 A scene's RenderSettings never set the cache settings.\n"
         "  PrismRT --list-devices\n"
+        "  PrismRT --self-test [FILE] (renders small test scenes on the CPU and the GPU and writes a report\n"
+        "                 to FILE, default a dated name, to attach to an issue; docs/self_test.md)\n"
         "  PrismRT --cache-info (the caches' pools, budgets, free space and running users)\n"
         "  PrismRT --cache-trim (trims the caches now, as the automatic clean-ups do)\n"
         "  PrismRT --clear-cache [textures|materials|shaders|all] (removes cached files that no\n"
@@ -395,6 +404,14 @@ Options parse(int argc, char** argv) {
                                                          : "--device: " + removed);
             }
         }
+        else if (key == "--cpu-worker-priority") {
+            if (!prism::ParseCpuWorkerPriority(value, &o.cpuWorkerPriority))
+                throw std::runtime_error("--cpu-worker-priority must be normal or below");
+        }
+        else if (key == "--cpu-reserved-threads") {
+            o.cpuReservedThreads = integer(value);
+            if (o.cpuReservedThreads < 0) throw std::runtime_error("--cpu-reserved-threads must be 0 or more");
+        }
         else if (key == "--threads") {
             o.threads = integer(value);
             if (*o.threads < 1 || *o.threads > 4096) throw std::runtime_error("--threads must be between 1 and 4096");
@@ -479,6 +496,7 @@ Options parse(int argc, char** argv) {
         else if (key == "--spp") o.samples = integer(value);
         else if (key == "--max-depth") o.depth = integer(value);
         else if (key == "--rr-min-depth") o.roulette = integer(value);
+        else if (key == "--max-volume-depth") o.volumeDepth = integer(value);
         else if (key == "--seed") {
             auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), o.seed);
             if (error != std::errc() || end != value.data() + value.size())
@@ -551,6 +569,7 @@ Options parse(int argc, char** argv) {
         else if (key == "--subdivision-budget-faces") o.subdivisionBudgetFaces = integer(value);
         else if (key == "--displacement-level") o.displacementLevel = integer(value);
         else if (key == "--displacement-max-faces") o.displacementMaxFaces = integer(value);
+        else if (key == "--default-curve-width") o.defaultCurveWidth = number(value);
         else if (key == "--shutter") {
             const auto comma = value.find(',');
             if (comma == std::string::npos) throw std::runtime_error("--shutter takes OPEN,CLOSE time code offsets");
@@ -628,6 +647,8 @@ void validate(Options const& o) {
     if (o.width <= 0 || o.height <= 0 || o.samples <= 0 || o.depth <= 0 || o.roulette < 0 || o.clamp < 0 ||
         o.indirectClamp < 0 || o.directClamp < 0)
         throw std::runtime_error("Dimensions, spp and depth must be positive; roulette depth and clamps must be nonnegative");
+    if (o.volumeDepth < 0 || o.volumeDepth > prism::defaults::kMaxVolumeDepth)
+        throw std::runtime_error("--max-volume-depth must be in [0, 1024]");
     if (!(o.nee.probabilityMin >= 0 && o.nee.probabilityMin <= 1) || o.nee.fromDepth < 0)
         throw std::runtime_error("--nee-probability-min must be in [0, 1] and --nee-from-depth nonnegative");
     if (o.adaptiveThreshold < 0 || o.adaptiveMinSamples < 1)
@@ -637,6 +658,8 @@ void validate(Options const& o) {
         throw std::runtime_error("--time-limit must be a nonnegative number of seconds");
     if (o.gpuTextureBudgetMiB < 0)
         throw std::runtime_error("--gpu-texture-budget-mib must be nonnegative (0: automatic)");
+    if (!prism::defaults::ValidCurveWidth(o.defaultCurveWidth))
+        throw std::runtime_error("--default-curve-width must be positive");
     if (!(o.metersPerUnit >= 0) || !std::isfinite(o.metersPerUnit))
         throw std::runtime_error("--meters-per-unit must be nonnegative (0: the scene's)");
     if (!prism::defaults::ValidGpuTexturePrecision(o.gpuTexturePrecision))
@@ -658,6 +681,7 @@ const char* SettingFlag(std::string_view name) {
     namespace key = prism::settings::key;
     static const std::pair<std::string_view, const char*> flags[] = {
         {key::samples, "--spp"}, {key::maxDepth, "--max-depth"}, {key::rouletteDepth, "--rr-min-depth"},
+        {key::maxVolumeDepth, "--max-volume-depth"},
         {key::seed, "--seed"}, {key::sampleClamp, "--max-sample-radiance"}, {key::exposure, "--exposure"},
         {key::indirectClamp, "--max-indirect-radiance"}, {key::directClamp, "--max-direct-radiance"},
         {key::adaptiveThreshold, "--adaptive-threshold"}, {key::adaptiveMinSamples, "--adaptive-min-samples"},
@@ -684,7 +708,9 @@ const char* SettingFlag(std::string_view name) {
         {key::subdivisionLevel, "--subdivision-level"}, {key::subdivisionMaxFaces, "--subdivision-max-faces"},
         {key::subdivisionBudgetFaces, "--subdivision-budget-faces"},
         {key::displacementLevel, "--displacement-level"}, {key::displacementMaxFaces, "--displacement-max-faces"},
-        {key::deviceType, "--device"}, {key::colorConfig, "--ocio-config"},
+        {key::defaultCurveWidth, "--default-curve-width"},
+        {key::deviceType, "--device"}, {key::cpuWorkerPriority, "--cpu-worker-priority"},
+        {key::cpuReservedThreads, "--cpu-reserved-threads"}, {key::colorConfig, "--ocio-config"},
         {key::colorWorkingSpace, "--working-space"}, {key::colorDisplay, "--display"}, {key::colorView, "--view"},
         {key::colorOutputSpace, "--output-space"}};
     for (auto const& [setting, flag] : flags)
@@ -712,6 +738,7 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
     set(r.samples, o.samples);
     set(r.maxDepth, o.depth);
     set(r.rouletteDepth, o.roulette);
+    set(r.maxVolumeDepth, o.volumeDepth);
     set(r.seed, o.seed);
     set(r.sampleClamp, o.clamp);
     set(r.exposure, o.renderExposure);
@@ -770,7 +797,10 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
     set(r.subdivisionBudgetFaces, o.subdivisionBudgetFaces);
     set(r.displacementLevel, o.displacementLevel);
     set(r.displacementMaxFaces, o.displacementMaxFaces);
+    set(r.defaultCurveWidth, o.defaultCurveWidth);
     set(r.device, o.device);
+    set(r.cpuWorkerPriority, o.cpuWorkerPriority);
+    set(r.cpuReservedThreads, o.cpuReservedThreads);
     set(r.colorConfig, o.color.config);
     set(r.colorWorkingSpace, o.color.workingSpace);
     set(r.colorDisplay, o.color.display);

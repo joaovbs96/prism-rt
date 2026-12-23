@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    subLayers = [
+        @./approximate_diffuse_dome.usda@
+    ]
+)
+
+# approximate_diffuse_dome.usda's diffuse sphere, coloured, resting on a black
+# ground that hides the lower half of the dome from it and reflects nothing:
+# the path-traced render is direct light alone, which the approximate preview
+# must match in colour and brightness (the ground shadows its dome
+# directions).
+over "World"
+{
+    over "Metal"
+    {
+        over "Surface"
+        {
+            color3f inputs:diffuseColor = (0.8, 0.25, 0.1)
+        }
+    }
+
+    def Mesh "Ground"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-50, -1, -50), (-50, -1, 50), (50, -1, 50), (50, -1, -50)]
+        normal3f[] normals = [(0, 1, 0)] (
+            interpolation = "constant"
+        )
+        color3f[] primvars:displayColor = [(0, 0, 0)]
+        uniform token subdivisionScheme = "none"
+    }
+}

@@ -15,7 +15,8 @@ Quick start
    not notarized: clear the flag once before the first run:
        xattr -dr com.apple.quarantine prismrt-<version>
 2. Run ./usdview.sh in that folder. It opens the bundled Cornell box
-   in usdview rendered by PrismRT. To open your own scene:
+   in usdview rendered by PrismRT. To open your own USD (.usd, .usda, .usdc,
+   .usdz), glTF (.gltf, .glb) or OBJ scene:
        ./usdview.sh path/to/scene.usd
    Other usdview options can follow the scene (./usdview.sh --help).
 3. The first render of a scene compiles its materials and (on the GPU) the
@@ -29,6 +30,14 @@ Other launchers
                      folder. Otherwise it passes its arguments through, e.g.
                        ./prism_render.sh --scene my.usd --camera /Camera --spp 256 --output out.png
                      Run ./prism_render.sh --help for all options.
+  prism_viewer.sh    PrismRT Viewer (preview): a small window that shows USD, glTF and
+                     OBJ scenes and MaterialX materials (.mtlx) rendered by
+                     PrismRT. Open a file with its Open button, drag one onto the
+                     window, name one after the launcher, or start one of the
+                     sample scenes.
+                     It writes its log files, viewer.log and host.log, to a
+                     folder for each run in ~/.local/state/prismrt-viewer, and
+                     removes that folder when it closes, unless there was an error.
   list_devices.sh    Lists the render devices PrismRT can use.
   python.sh          The package's Python 3.12 with the prismrt module (the
                      Python API, docs/python.md) and USD's pxr importable:
@@ -42,6 +51,7 @@ Requirements
     shaders with SPIRV-Cross, which is part of the package. Apple's Metal
     shader converter is neither part of this package nor used by it; only
     PrismRT built from source with it can use it (docs/metal_shader_paths.md).
+  - PrismRT Viewer needs nothing else.
   - About 2 GB of free disk space once extracted.
 
 Choosing the device
@@ -85,7 +95,7 @@ Known limits
 ------------
   - The first render of a new scene can pause while shaders compile.
   - The programs are signed ad hoc, not notarized (see Quick start).
-  - This is the first public release; please report issues on GitHub:
+  - Please report issues on GitHub:
     https://github.com/joaovbs96/prism-rt/issues
 
 Third-party software
@@ -104,14 +114,25 @@ which lists every component.
     (MIT, Apache 2.0 or Boost), stb_image and stb_image_write (MIT or
     public domain), tinyply (public domain) and tinyexr with OpenEXR code
     (BSD 3-clause)
+  - The glTF and OBJ plugins (usdGltf, usdObj), a fork of Adobe's
+    USD-Fileformat-plugins, Apache 2.0, with tinygltf, nlohmann/json and fmt
+    (MIT), fast_float (MIT or Apache 2.0) and stb_image and stb_image_write
+    (MIT or public domain)
+  - PrismRT Viewer and its Hydra host, Apache 2.0, with the Rune UI framework,
+    Rust crates and the Rust standard library (MIT, Apache 2.0, BSD, Zlib and
+    similar) and the Inter and IBM Plex Mono fonts (SIL Open Font License 1.1);
+    see licenses/PrismRT-Viewer-third-party-notices.txt
   - Intel Embree, Apache 2.0
   - Intel Open Image Denoise (CPU and Metal devices), Apache 2.0
   - Intel oneTBB, Apache 2.0
+  - OpenVDB with NanoVDB (Academy Software Foundation), Apache 2.0, with Blosc
+    and Imath's half (BSD 3-clause), LZ4 (BSD 2-clause) and FastLZ (MIT)
   - OpenImageIO, OpenColorIO, OpenEXR/Imath and the image libraries they read
     (BSD / Apache 2.0 / MIT / zlib-style, see licenses/image-libraries).
     libjpeg-turbo: this software is based in part on the work of the
     Independent JPEG Group.
-  - Python, PSF License
+  - Python, PSF License, with OpenSSL (Apache 2.0), libffi (MIT) and the other
+    libraries inside it (see the licenses/Python-* files)
   - PySide6 / Qt 6, LGPL v3. Qt is dynamically linked and its libraries are
     the wheels' replaceable files (thinned to arm64, stripped and signed ad
     hoc) in python/lib/python3.12/site-packages/PySide6; where to get their

@@ -37,7 +37,7 @@ import cpp_api  # noqa: E402
 # tools, the test's own switches); every other PRISM_* variable is removed so
 # the defaults are the built-in ones.
 _KEEP_VARIABLES = {"PRISM_DISABLE_VULKAN", "PRISM_MATERIALX_LIBRARY_PATH", "PRISM_MATERIALX_MDL",
-                   "PRISM_MDL_SDK_ROOT", "PRISM_DXC", "PRISM_IMAGE_DEPS_BIN"}
+                   "PRISM_MDL_SDK_ROOT", "PRISM_DXC", "PRISM_DXC_DEFAULT", "PRISM_IMAGE_DEPS_BIN"}
 
 
 def clean_environment(cache_dir: str | None = None) -> dict:
@@ -132,7 +132,8 @@ BASES = {
 }
 # Flags that run alone (outside the option parser): their contract is their
 # exit status (tests/contract/cli_exit.py).
-COMMANDS = {"--help", "-h", "--version", "--list-devices", "--cache-info", "--cache-trim", "--clear-cache"}
+COMMANDS = {"--help", "-h", "--version", "--list-devices", "--cache-info", "--cache-trim", "--clear-cache",
+            "--self-test"}
 # Values tried, in order, for a flag the baseline does not know yet.
 CANDIDATES = ["3", "0.5", "true", "false", "1,2,3", "0,0,1,1", "0,0,0,1,1,1", "2,4", "on", "off", "auto", "cpu", "replace",
               "balanced", "class", "low", "spatial", "unclamped", "bsdf", "bilinear", "reference", "16", "none",

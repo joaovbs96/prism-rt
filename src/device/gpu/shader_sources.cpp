@@ -1,5 +1,7 @@
 #include "shader_sources.h"
 
+#include "core/utf8_path.h"
+
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +23,7 @@ struct Assembler {
     std::vector<std::string> searchDirectories;
     std::string const* mdlCode = nullptr;
     bool costProfile = false;
+    bool volumes = false;
     std::set<std::string> included; // #pragma once semantics for every file
     std::string out;
     std::string error;
@@ -29,13 +32,13 @@ struct Assembler {
     // directories, then relative to shaders/, as with a compiler's include path.
     std::string resolve(std::string const& includer, std::string const& name) const
     {
-        const auto local = (std::filesystem::path(includer).parent_path() / name).lexically_normal().generic_string();
+        const auto local = Utf8Generic((Utf8Path(includer).parent_path() / Utf8Path(name)).lexically_normal());
         if (Exists(local)) return local;
         for (auto const& directory : searchDirectories) {
-            const auto candidate = (std::filesystem::path(directory) / name).lexically_normal().generic_string();
+            const auto candidate = Utf8Generic((Utf8Path(directory) / Utf8Path(name)).lexically_normal());
             if (Exists(candidate)) return candidate;
         }
-        const auto rooted = std::filesystem::path(name).lexically_normal().generic_string();
+        const auto rooted = Utf8Generic(Utf8Path(name).lexically_normal());
         if (Exists(rooted)) return rooted;
         return {};
     }
@@ -58,6 +61,7 @@ struct Assembler {
         while (std::getline(stream, line)) {
             // The cost profile's lines (kCostProfileMarker), includes too.
             if (!costProfile && line.find(kCostProfileMarker) != std::string::npos) continue;
+            if (!volumes && line.find(kVolumeGridMarker) != std::string::npos) continue;
             const size_t first = line.find_first_not_of(" \t");
             const std::string_view trimmed =
                 first == std::string::npos ? std::string_view{} : std::string_view(line).substr(first);
@@ -87,7 +91,8 @@ struct Assembler {
 } // namespace
 
 bool AssembleShader(std::string_view top, std::vector<std::string> const& searchDirectories,
-                    std::string const& mdlCode, std::string* source, std::string* error, bool costProfile)
+                    std::string const& mdlCode, std::string* source, std::string* error, bool costProfile,
+                    bool volumes)
 {
     // The leading defines first (blank lines and comments among them too).
     size_t body = 0;
@@ -106,6 +111,7 @@ bool AssembleShader(std::string_view top, std::vector<std::string> const& search
     assembler.searchDirectories = searchDirectories;
     assembler.mdlCode = &rest;
     assembler.costProfile = costProfile;
+    assembler.volumes = volumes;
     assembler.out = mdlCode.substr(0, body);
     if (!assembler.file(std::string(top))) {
         if (error) *error = assembler.error;
@@ -113,7 +119,8 @@ bool AssembleShader(std::string_view top, std::vector<std::string> const& search
     }
     *source = std::move(assembler.out);
     // Tests of shader failures: PRISM_TEST_BROKEN_SHADER=<n> breaks the
-    // kernels (shaders/gpu/kernel.hlsl: 1 every one, 2 the light AOV variants).
+    // kernels (shaders/gpu/kernel.hlsl: 1 every one, 2 the light AOV variants,
+    // 3 those that hold their materials).
     if (const char* broken = std::getenv("PRISM_TEST_BROKEN_SHADER");
         broken && *broken && std::string_view(broken).find_first_not_of("0123456789") == std::string_view::npos)
         *source = "#define PRISM_TEST_BROKEN_SHADER " + std::string(broken) + "\n" + *source;

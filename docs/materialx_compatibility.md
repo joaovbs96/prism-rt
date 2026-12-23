@@ -42,6 +42,7 @@ A * marks a repair without which the affected documents do not compile.
 | --- | --- |
 | `color-space-names` | Colour space aliases such as `srgb_tx`, `ACEScg` and `Raw` become MaterialX names. See [Colour space names](#colour-space-names) |
 | `unique-graph-node-names` * | Nodes with the same name in different graphs get unique names |
+| `multi-output-node-names` * | Nodes with several outputs, such as `UsdUVTexture`, can have names like `_MainTex` or `2nd` |
 | `one-output-color-transform` * | A node with several tagged images, such as `triplanarprojection`, uses the colour space of the first |
 | `matrix-primvar-readers` * | `UsdPrimvarReader_matrix` returns its fallback value. Matrix primvars are not supported |
 | `declared-input-types` * | Inputs get the type and name that the node definition declares. Unknown inputs are removed, with a warning |
@@ -68,6 +69,10 @@ A * marks a repair without which the affected documents do not compile.
 | `specular-layering` | Diffuse surfaces under a specular layer no longer lose energy. For `open_pbr_surface` and `standard_surface` |
 | `coat-layering` | The same for coats. For `open_pbr_surface` and `standard_surface` |
 | `coat-darkening` | Coat darkening depends on the roughness of the base, as OpenPBR specifies. For `open_pbr_surface` |
+| `hair-slot` | `chiang_hair_bsdf` reaches the material. MaterialX's MDL library otherwise drops it, and hair renders black |
+| `hair-cuticle-angle` | `chiang_hair_bsdf` `cuticle_angle` is read in [0, 1], 0.5 for no tilt, as the specification defines it |
+| `volume-shader` | `volume` shaders keep the anisotropy of their VDF, and emit the radiance per distance of their EDF, as the specification defines it. `volumematerial` compiles |
+| `volume-vdf-multiply` | A VDF multiplied by a weight under a `volume` shader scales its absorption by the weight |
 
 ### Glass and thin walls
 
@@ -80,6 +85,7 @@ A * marks a repair without which the affected documents do not compile.
 | `gltf-pbr-volume` | `gltf_pbr` absorbs light inside volumes |
 | `gltf-pbr-thin-walled` | Transmissive `gltf_pbr` with `thickness` 0 is thin-walled. See [gltf_pbr thin walls](#gltf_pbr-thin-walls) |
 | `gltf-pbr-unit-ior` | Solid `gltf_pbr` glass with IOR 1 does not refract |
+| `gltf-pbr-unit-ior-specular` | `gltf_pbr` with IOR 1 and no `specular` input reflects nothing. See [gltf_pbr at IOR 1](#gltf_pbr-at-ior-1) |
 | `dispersion` | `gltf_pbr` and `open_pbr_surface` render [dispersion](#dispersion) |
 
 <figure class="pr-compare" markdown="span">
@@ -99,13 +105,21 @@ A * marks a repair without which the affected documents do not compile.
 
 MaterialX converts `lin_rec709`, `acescg`, `lin_adobergb`, `lin_displayp3` and the gamma-encoded Rec.709 spaces (`srgb_texture`, `g22_rec709`, `g18_rec709`). PrismRT adds `lin_rec2020` and `lin_ap0`, and accepts common aliases such as `lin_p3d65`, `lin_rec2020_scene` and `ACES2065-1`.
 
-An unknown name gives a warning, and the values are read as linear Rec.709.
+An unknown name gives a warning, and the values are not converted: they are read as values of the working space, as MaterialX 1.39.5 read them. MaterialX 1.39.6 fails to generate a material with a colour space it cannot convert, so the loader marks such values as data (`none`).
 
 ## gltf_pbr thin walls
 
 A transmissive `gltf_pbr` is thin-walled if `thickness` is the constant 0. Any other value, or a connection, makes it solid. The value has no other effect.
 
 A `gltf_pbr` that is also the `backsurfaceshader` of its material is thin-walled too, so that its back faces emit light.
+
+The glTF loader names the shader as the `backsurfaceshader` of a double-sided material that emits light and is not a solid. USD has no back-surface terminal, so the USD loaders (the CLI and the Hydra delegate) do the same from the geometry: a mesh with `doubleSided = 1` (or a face subset of one) bound to a material whose surface is a `gltf_pbr` that emits (`emissive` connected or not black) and is not a solid (`thickness` unconnected and 0) gets a variant of the material with that back surface. The same material on single-sided geometry is unchanged, and so are other surface shaders and analytic spheres.
+
+## gltf_pbr at IOR 1
+
+`gltf_pbr` keeps the Schlick reflectance of its dielectric layer at `specular` (1 by default) whatever the IOR. At IOR 1, an interface between equal media, it still adds a white reflection toward grazing angles and darkens the base under it. A `gltf_pbr` whose `ior` is a constant of at most 1 and that has no `specular` input gets `specular` 0. This covers `KHR_materials_ior` 1 without `KHR_materials_specular` in the glTF loader's documents and the same materials written to USD.
+
+Not repaired: a connected `ior`, and an authored `specular` (connected or of any value), which states its own strength.
 
 ## Dispersion
 
@@ -119,6 +133,7 @@ PrismRT traces subsurface scattering and volumes as random walks. These limits a
 
 - The medium is homogeneous. Coefficients that vary with the position use their value at the entry point, with a warning.
 - A mix uses the two strongest volume lobes.
+- A path scatters at most 16,384 times in media. Very dense media that absorb nothing lose the light of longer paths.
 - The GPU devices do not support `texture_3d`.
 
 ### SSS-to-diffuse fallback
@@ -146,6 +161,7 @@ PrismRT removes the lobes that constant inputs turn off in `open_pbr_surface`, `
 - **Connected inputs.** In USD, a connection takes precedence over a value. If a scene overrides an input that is connected to the material interface, the override has no effect.
 - **Coat darkening on glass.** MaterialX also darkens transmitted light under a coat. Coated glass with the default `base_color` is therefore darker.
 - **Rough metals.** MDL adds the energy that single scattering loses. Rough metals are brighter than in renderers without this compensation, mostly at grazing angles.
+- **Hair tints and curve direction.** MDL's hair BSDF has no per-lobe tints, so `chiang_hair_bsdf` ignores `tint_R`, `tint_TT`, `tint_TRT` and `curve_direction`. It applies only on curves; on other geometry a hair material renders black, with a warning.
 
 These cases still lose some energy or differ from the specification:
 
@@ -154,6 +170,16 @@ These cases still lose some energy or differ from the specification:
 - The clearcoat of `gltf_pbr`, and layers that a document defines itself.
 - `heighttonormal` of a height from another node graph, which returns the unbumped normal with a warning.
 - Missing UDIM tiles, which are black instead of the default colour.
+
+## MaterialX 1.39.6
+
+PrismRT is tested with MaterialX 1.39.5 and 1.39.6. MaterialX 1.39.6 fixes some library graphs that PrismRT repairs, so those repairs find nothing to change there and leave the material as it is: `oren-nayar-energy`, `thin-walled-subsurface-color`, `one-output-color-transform`, `uniform-colors` and `standard-surface-conductor-clamp`. They stay for 1.39.3 to 1.39.5.
+
+Other differences from 1.39.5:
+
+- A colour space that MaterialX cannot convert stops material generation instead of being skipped; the loader marks such values as data (see [Colour space names](#colour-space-names)).
+- The `gltf_pbr` sheen weight is a `maxcomponent` node; graph pruning folds it like the older form, so a black sheen still drops its lobe.
+- The MDL conductor BSDFs are layered over the rest of the material instead of mixed with it. Metals render with the same expectation, but a render draws different samples, so images of metallic `standard_surface` materials differ from 1.39.5 by noise at a fixed sample count.
 
 ## Older MaterialX: 1.39.3 and 1.39.4
 

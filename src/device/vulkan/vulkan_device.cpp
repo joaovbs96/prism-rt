@@ -12,6 +12,7 @@
 #include "vulkan_device.h"
 #include "vulkan_device_impl.h"
 #include "vulkan_material_calls.h"
+#include "vulkan_memory_heaps.h"
 #include "vulkan_speculation.h"
 #if PRISM_HAS_VK_OIDN
 #include "vulkan_denoiser.h"
@@ -35,6 +36,7 @@
 #include "device/gpu/shader_failure.h"
 #include "core/progress.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 #include "texture/texture_service.h"
 #include "texture/gpu_file.h"
 #include "scene/varying_emitter_signal.h"
@@ -43,6 +45,7 @@
 #include "material/program/planner.h"
 
 #include <prism/environment_defaults.h>
+#include <prism/types.h>
 
 #include <OpenImageIO/imageio.h>
 #include <tbb/parallel_for.h>
@@ -125,9 +128,14 @@ const char* ResultText(VkResult result)
 // A short reason for a scene the GPU cannot render, for the host's status line.
 static std::string FallbackSummary(std::string const& error)
 {
+    if (error.find("device lost") != std::string::npos) return "GPU device lost";
+    if (error.find("out of device memory") != std::string::npos) return "out of GPU memory";
     if (error.find("too large for the driver") != std::string::npos) return "shader too large for the driver";
     if (error.find("too large") != std::string::npos || gpu::HlslTooLarge(error)) return "kernel too large";
     if (error.starts_with("DXC failed") || error.starts_with("cannot run")) return "kernel compile failed";
+    if (error.starts_with("too many images")) return "too many textures for the GPU";
+    if (error.starts_with("too many GPU memory allocations")) return "too many GPU memory allocations";
+    if (error.starts_with("too many lights")) return "too many lights for the GPU";
     std::string first = error.substr(0, error.find_first_of("\r\n"));
     if (first.size() > 60) first = first.substr(0, 57) + "...";
     return first.empty() ? "scene not supported" : first;
@@ -178,6 +186,7 @@ void VulkanDevice::Impl::detach()
 {
     // Preparation fails fast, queued compiles are dropped and DXC stops.
     cancelled.store(true);
+    cancelKernelJob();
     if (callableShaders) callableShaders->cancel();
     // Nothing outside reaches the device after this.
     if (programListener && programEvents) programEvents->unsubscribe(programListener);
@@ -226,6 +235,7 @@ VulkanDevice::Impl::~Impl()
     detach();
     if (earlyWorker.joinable()) earlyWorker.join();
     joinAovSpirv(nullptr);
+    kernelWorkers.Join(nullptr);
     if (streaming.worker.joinable()) streaming.worker.join();
 #if PRISM_HAS_VK_OIDN
     phase("vulkan.destroy.denoiser");
@@ -237,6 +247,7 @@ VulkanDevice::Impl::~Impl()
         // The GPU may still run a submission: waiting could take forever and
         // what it uses must not be freed. The device and its objects are
         // leaked (the driver frees them with the process).
+        (void)previewFilter.release();
         if (callableShaders) {
             callableShaders->cancel();
             (void)callableShaders.release();
@@ -249,6 +260,7 @@ VulkanDevice::Impl::~Impl()
     }
     phase("vulkan.destroy.idle");
     vkDeviceWaitIdle(device);
+    previewFilter.reset();
     // Device memory first (images, buffers, structures): a device created
     // meanwhile waits for it (WaitForReleasedMemory), not for the compiles.
     phase("vulkan.destroy.images");
@@ -256,6 +268,7 @@ VulkanDevice::Impl::~Impl()
     streaming.ready.clear();
     for (auto& readback : streaming.readback) destroyBuffer(readback);
     destroyBuffer(costBuffer);
+    releaseVolumes();
     if (streaming.fence) vkDestroyFence(device, streaming.fence, nullptr);
     if (streaming.pool) vkDestroyCommandPool(device, streaming.pool, nullptr);
     for (auto& [path, early] : earlyImages) destroyImage(early.image);
@@ -269,7 +282,7 @@ VulkanDevice::Impl::~Impl()
     for (auto& [key, cached] : imageCache) {
         vkDestroyImageView(device, cached.image.view, nullptr);
         vkDestroyImage(device, cached.image.image, nullptr);
-        vkFreeMemory(device, cached.image.memory, nullptr);
+        freeMemory(cached.image.memory);
     }
     imageCache.clear();
     for (auto& buffer : buffers) destroyBuffer(buffer);
@@ -509,17 +522,39 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR};
     acceleration.accelerationStructure = VK_TRUE;
     acceleration.pNext = &rayQuery;
+    // The image array is updated after bind where the device allows it: its
+    // larger descriptor limits then apply (scenes with many UDIM tiles).
+    {
+        VkPhysicalDeviceVulkan12Features supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+        VkPhysicalDeviceFeatures2 query{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+        query.pNext = &supported;
+        vkGetPhysicalDeviceFeatures2(physical, &query);
+        imagesUpdateAfterBind = supported.descriptorBindingSampledImageUpdateAfterBind == VK_TRUE;
+    }
     VkPhysicalDeviceVulkan12Features vulkan12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
     vulkan12.bufferDeviceAddress = VK_TRUE;
     vulkan12.descriptorIndexing = VK_TRUE;
     vulkan12.runtimeDescriptorArray = VK_TRUE;
     vulkan12.descriptorBindingPartiallyBound = VK_TRUE;
     vulkan12.descriptorBindingVariableDescriptorCount = VK_TRUE;
+    vulkan12.descriptorBindingSampledImageUpdateAfterBind = imagesUpdateAfterBind ? VK_TRUE : VK_FALSE;
     vulkan12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
     vulkan12.pNext = &acceleration;
     VkPhysicalDeviceFeatures2 features{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     features.features.samplerAnisotropy = VK_TRUE;
     features.pNext = &vulkan12;
+    {
+        // The preview filter's 64-bit floats and integers
+        // (shaders/gpu/vulkan/preview_filter.hlsl); without them the host filters.
+        VkPhysicalDeviceFeatures supported{};
+        vkGetPhysicalDeviceFeatures(physical, &supported);
+        if (supported.shaderFloat64 && supported.shaderInt64) {
+            features.features.shaderFloat64 = VK_TRUE;
+            features.features.shaderInt64 = VK_TRUE;
+        } else {
+            previewFilterUnavailable = "the device lacks 64-bit floats or integers in shaders";
+        }
+    }
 #if PRISM_HAS_VK_OIDN
     // The denoiser's features (vk_oidn), when the GPU has them all; chained
     // in front: features -> 1.1 -> 1.3 [-> cooperative matrices] -> 1.2 -> ...
@@ -560,20 +595,10 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     }
     vkGetDeviceQueue(device, queueFamily, 0, &queue);
     vkGetPhysicalDeviceMemoryProperties(physical, &memoryProperties);
-    for (uint32_t h = 0; h < memoryProperties.memoryHeapCount; ++h)
-        if ((memoryProperties.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) &&
-            memoryProperties.memoryHeaps[h].size > memoryProperties.memoryHeaps[localHeap].size)
-            localHeap = h;
+    localHeap = vulkan::LargestDeviceLocalHeap(memoryProperties);
     // ReBAR: a host-visible type covering the device-local heap (not the
     // 256 MiB BAR window, which drivers expose as a heap of its own).
-    for (uint32_t i = 0; i < memoryProperties.memoryTypeCount && rebarType == ~0u; ++i) {
-        const VkMemoryPropertyFlags needed = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        if ((memoryProperties.memoryTypes[i].propertyFlags & needed) == needed &&
-            memoryProperties.memoryTypes[i].heapIndex == localHeap &&
-            (memoryProperties.memoryHeaps[localHeap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
-            rebarType = i;
-    }
+    rebarType = vulkan::MappedDeviceLocalType(memoryProperties);
     accelerationProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
     VkPhysicalDeviceProperties2 properties2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     properties2.pNext = &accelerationProperties;
@@ -587,11 +612,37 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     deviceProperties = properties2.properties;
     {
         VkPhysicalDeviceMaintenance3Properties maintenance3{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
+        VkPhysicalDeviceDescriptorIndexingProperties indexing{
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES};
         VkPhysicalDeviceProperties2 limits2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
         limits2.pNext = &maintenance3;
+        maintenance3.pNext = &indexing;
         vkGetPhysicalDeviceProperties2(physical, &limits2);
         maxBufferBytes = std::min<uint64_t>(deviceProperties.limits.maxStorageBufferRange,
                                             maintenance3.maxMemoryAllocationSize);
+        // The image array's capacity: the device's sampled image limits, less
+        // the set's other descriptors (the slots, the samplers, the volumes, the cost profile).
+        VkPhysicalDeviceLimits const& limits = deviceProperties.limits;
+        gpu::ImageLimits imageLimits;
+        imageLimits.updateAfterBind = imagesUpdateAfterBind;
+        imageLimits.perStageSampledImages = imagesUpdateAfterBind
+            ? indexing.maxPerStageDescriptorUpdateAfterBindSampledImages : limits.maxPerStageDescriptorSampledImages;
+        imageLimits.perSetSampledImages = imagesUpdateAfterBind
+            ? indexing.maxDescriptorSetUpdateAfterBindSampledImages : limits.maxDescriptorSetSampledImages;
+        imageLimits.perStageResources = imagesUpdateAfterBind
+            ? indexing.maxPerStageUpdateAfterBindResources : limits.maxPerStageResources;
+        imageLimits.otherResources = kSlotCount + kSamplerCount + 2u;
+        imageCapacity = std::max(1u, gpu::ImageCapacity(imageLimits));
+        imageLimit = gpu::EffectiveImageLimit(imageCapacity);
+        // Allocations: the driver's limit, less those kept for vk_oidn and the
+        // driver (none under the test hook, which sets the limit itself).
+        allocations.setLimit(gpu::AllocationCount::EffectiveLimit(limits.maxMemoryAllocationCount),
+                             gpu::AllocationCount::Hooked() ? 0u : kReservedAllocations);
+        if (gpu::GpuVerbose())
+            std::cerr << std::format("PrismRT Vulkan: up to {} images per scene{}; {} device memory allocations "
+                                     "({} kept for other users)\n",
+                                     imageLimit, imagesUpdateAfterBind ? " (update after bind)" : "",
+                                     allocations.limit(), allocations.limit() - allocations.usable());
     }
 
     createAccelerationStructure = reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(
@@ -651,37 +702,40 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
         binding.stageFlags = stages;
         bindings.push_back(binding);
     }
-    if (costProfile) {
+    for (uint32_t slot : {uint32_t(kVolumeSlot), uint32_t(kCostProfileSlot)}) {
+        if (slot == kCostProfileSlot && !costProfile) continue;
         VkDescriptorSetLayoutBinding binding{};
-        binding.binding = kCostProfileSlot;
+        binding.binding = slot;
         binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         binding.descriptorCount = 1;
         binding.stageFlags = stages;
         bindings.push_back(binding);
     }
     VkDescriptorSetLayoutBinding samplerBinding{};
-    samplerBinding.binding = kSlotImageBase + 1;
+    samplerBinding.binding = kSamplerBinding;
     samplerBinding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLER;
     samplerBinding.descriptorCount = kSamplerCount;
     samplerBinding.stageFlags = stages;
     samplerBinding.pImmutableSamplers = samplers;
     bindings.push_back(samplerBinding);
     VkDescriptorSetLayoutBinding imageBinding{};
-    imageBinding.binding = kSlotImageBase;
+    imageBinding.binding = kImageBinding;
     imageBinding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    imageBinding.descriptorCount = kMaxImages;
+    imageBinding.descriptorCount = imageCapacity;
     imageBinding.stageFlags = stages;
     bindings.push_back(imageBinding);
-    // The image array is partially bound: only the scene's images are written.
-    // (A variable count would have to be on the highest binding, the samplers'.)
+    // The image array, the highest binding, has a variable count: each set
+    // holds the scene's images, and only those are written.
     std::vector<VkDescriptorBindingFlags> flags(bindings.size(), 0);
-    flags.back() = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT;
+    flags.back() = VK_DESCRIPTOR_BINDING_PARTIALLY_BOUND_BIT | VK_DESCRIPTOR_BINDING_VARIABLE_DESCRIPTOR_COUNT_BIT |
+        (imagesUpdateAfterBind ? VK_DESCRIPTOR_BINDING_UPDATE_AFTER_BIND_BIT : 0u);
     VkDescriptorSetLayoutBindingFlagsCreateInfo flagInfo{
         VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_BINDING_FLAGS_CREATE_INFO};
     flagInfo.bindingCount = uint32_t(flags.size());
     flagInfo.pBindingFlags = flags.data();
     VkDescriptorSetLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     layoutInfo.pNext = &flagInfo;
+    if (imagesUpdateAfterBind) layoutInfo.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT;
     layoutInfo.bindingCount = uint32_t(bindings.size());
     layoutInfo.pBindings = bindings.data();
     if (vkCreateDescriptorSetLayout(device, &layoutInfo, nullptr, &setLayout) != VK_SUCCESS)
@@ -690,18 +744,7 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     pipelineLayoutInfo.setLayoutCount = 1;
     pipelineLayoutInfo.pSetLayouts = &setLayout;
     vkCreatePipelineLayout(device, &pipelineLayoutInfo, nullptr, &pipelineLayout);
-    const VkDescriptorPoolSize sizes[] = {
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSlotCount + 1u + (costProfile ? 1u : 0u)},
-        {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
-        {VK_DESCRIPTOR_TYPE_SAMPLER, kSamplerCount},
-        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, kMaxImages},
-    };
-    VkDescriptorPoolCreateInfo poolCreate{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    poolCreate.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
-    poolCreate.maxSets = 1;
-    poolCreate.poolSizeCount = uint32_t(std::size(sizes));
-    poolCreate.pPoolSizes = sizes;
-    vkCreateDescriptorPool(device, &poolCreate, nullptr, &descriptorPool);
+    if (!createDescriptorPool(std::min(imageCapacity, 4096u))) return fail("cannot create the descriptor pool");
     if (rayTracing.pipeline) {
         prism::load_profile::Scope profile("vulkan.create.callables");
         callableShaders = std::make_unique<vulkan::MaterialCallShaders>(device, deviceProperties, rayTracing,
@@ -762,10 +805,8 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     // streaming is disabled.
     const char* early = std::getenv("PRISM_VULKAN_EARLY_IMAGES");
     if (GpuCopiesEnabled() && !StreamingExpected() && !(early && std::string_view(early) == "0")) {
-        uint64_t deviceLocal = 0;
-        for (uint32_t h = 0; h < memoryProperties.memoryHeapCount; ++h)
-            if (memoryProperties.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
-                deviceLocal = std::max<uint64_t>(deviceLocal, memoryProperties.memoryHeaps[h].size);
+        const uint64_t deviceLocal =
+            memoryProperties.memoryHeaps[vulkan::LargestDeviceLocalHeap(memoryProperties)].size;
         earlyBudget = gpu::TextureBudget(deviceLocal, initialTextureBudgetMiB);
         vkCreateCommandPool(device, &poolInfo, nullptr, &earlyPool);
         vkCreateFence(device, &fenceInfo, nullptr, &earlyFence);
@@ -776,15 +817,72 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     return true;
 }
 
+bool VulkanDevice::Impl::createDescriptorPool(uint32_t images)
+{
+    if (descriptorPool) vkDestroyDescriptorPool(device, descriptorPool, nullptr);
+    descriptorPool = VK_NULL_HANDLE;
+    descriptorSet = VK_NULL_HANDLE;
+    poolImages = 0;
+    images = std::max(1u, images);
+    const VkDescriptorPoolSize sizes[] = {
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSlotCount + 2u + (costProfile ? 1u : 0u)},
+        {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
+        {VK_DESCRIPTOR_TYPE_SAMPLER, kSamplerCount},
+        {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, images},
+    };
+    VkDescriptorPoolCreateInfo poolCreate{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    poolCreate.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT |
+        (imagesUpdateAfterBind ? VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT : 0u);
+    poolCreate.maxSets = 1;
+    poolCreate.poolSizeCount = uint32_t(std::size(sizes));
+    poolCreate.pPoolSizes = sizes;
+    if (vkCreateDescriptorPool(device, &poolCreate, nullptr, &descriptorPool) != VK_SUCCESS) {
+        descriptorPool = VK_NULL_HANDLE;
+        return false;
+    }
+    poolImages = images;
+    return true;
+}
+
+bool VulkanDevice::Impl::checkImageLimit(bool complete, std::string* error) const
+{
+    const size_t images = data ? data->images.size() : 0;
+    const std::string tooMany = gpu::ImageLimitError(images, imageLimit, imageCapacity, !complete);
+    if (tooMany.empty()) return true;
+    if (error) *error = tooMany;
+    return false;
+}
+
 bool VulkanDevice::Impl::writeDescriptors(std::string* error)
 {
     if (descriptorSet) vkFreeDescriptorSets(device, descriptorPool, 1, &descriptorSet);
     descriptorSet = VK_NULL_HANDLE;
+    // The set holds the scene's images (at least one descriptor); a pool too
+    // small for them is made again, with room to grow.
+    const uint32_t images = std::max<uint32_t>(1u, uint32_t(imageViews.size()));
+    if (images > imageCapacity) {
+        if (error) *error = gpu::ImageLimitError(images, imageCapacity, imageCapacity, false);
+        return false;
+    }
+    if (images > poolImages || !descriptorPool) {
+        uint32_t size = std::max(poolImages, 4096u);
+        while (size < images) size = size > imageCapacity / 2 ? imageCapacity : size * 2;
+        if (!createDescriptorPool(std::min(size, imageCapacity))) {
+            if (error) *error = "cannot create the descriptor pool";
+            return false;
+        }
+    }
+    VkDescriptorSetVariableDescriptorCountAllocateInfo variable{
+        VK_STRUCTURE_TYPE_DESCRIPTOR_SET_VARIABLE_DESCRIPTOR_COUNT_ALLOCATE_INFO};
+    variable.descriptorSetCount = 1;
+    variable.pDescriptorCounts = &images;
     VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    allocate.pNext = &variable;
     allocate.descriptorPool = descriptorPool;
     allocate.descriptorSetCount = 1;
     allocate.pSetLayouts = &setLayout;
     if (vkAllocateDescriptorSets(device, &allocate, &descriptorSet) != VK_SUCCESS) {
+        descriptorSet = VK_NULL_HANDLE;
         if (error) *error = "cannot allocate the descriptor set";
         return false;
     }
@@ -799,6 +897,17 @@ bool VulkanDevice::Impl::writeDescriptors(std::string* error)
         write.descriptorCount = 1;
         write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         write.pBufferInfo = &bufferInfos[slot];
+        writes.push_back(write);
+    }
+    // Only the kernels of scenes with volumes read this binding.
+    const VkDescriptorBufferInfo volumeInfo{volumeBuffer.buffer, 0, VK_WHOLE_SIZE};
+    if (volumeBuffer.buffer) {
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = descriptorSet;
+        write.dstBinding = kVolumeSlot;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo = &volumeInfo;
         writes.push_back(write);
     }
     VkWriteDescriptorSetAccelerationStructureKHR structureWrite{
@@ -818,7 +927,7 @@ bool VulkanDevice::Impl::writeDescriptors(std::string* error)
     if (!imageInfos.empty()) {
         VkWriteDescriptorSet images{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
         images.dstSet = descriptorSet;
-        images.dstBinding = kSlotImageBase;
+        images.dstBinding = kImageBinding;
         images.descriptorCount = uint32_t(imageInfos.size());
         images.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
         images.pImageInfo = imageInfos.data();
@@ -831,14 +940,91 @@ bool VulkanDevice::Impl::writeDescriptors(std::string* error)
     return true;
 }
 
+bool VulkanDevice::Impl::checkSceneAllocations(GpuSceneData const& d, std::string* error) const
+{
+    gpu::SceneAllocations need;
+    need.images = d.images.size();
+    need.structures = d.prototypes.size() + 1;
+    need.buffers = kSlotCount + (d.volumes ? 2u : 0u);
+    const std::string tooMany = gpu::SceneAllocationError(need, allocations.usable(), allocations.limit());
+    if (tooMany.empty()) return true;
+    if (error) *error = tooMany;
+    return false;
+}
+
+void VulkanDevice::Impl::releaseScene()
+{
+    // A hung submission may still use them: they stay (the device runs nothing again).
+    if (hung.load()) return;
+    {
+        std::lock_guard lock(queueMutex);
+        vkDeviceWaitIdle(device);
+    }
+    {
+        std::lock_guard lock(streaming.mutex);
+        streaming.active = false;
+        streaming.sources.clear();
+        for (auto& ready : streaming.ready) destroyImage(ready.image);
+        streaming.ready.clear();
+    }
+    releaseMotion();
+    const size_t triangles = data ? data->triangleCount() : 0;
+    const size_t structures = bottomLevel.size() + partLevel.size() + (topLevel.handle ? 1 : 0);
+    for (auto& structure : bottomLevel) destroyStructure(structure);
+    for (auto& structure : partLevel) destroyStructure(structure);
+    destroyStructure(topLevel);
+    bottomLevel.clear();
+    bottomKeys.clear();
+    bottomRefits.clear();
+    structureOfPrototype.clear();
+    partLevel.clear();
+    builtParts.clear();
+    geometryCurrent = false;
+    VkDeviceSize imageBytes = 0, bufferBytes = 0;
+    const size_t images = imageCache.size();
+    for (auto& [key, cached] : imageCache) {
+        imageBytes += cached.image.bytes;
+        destroyImage(cached.image);
+    }
+    imageCache.clear();
+    std::vector<VkImageView>().swap(imageViews);
+    reportedReducedImages = 0;
+    {
+        std::lock_guard lock(earlyMutex);
+        residentPaths.clear();
+    }
+    // The scene's slots; the render buffers (frame, pixel list, RNG, output,
+    // accumulation, texture feedback) stay for the next scene.
+    for (int slot = 0; slot < int(kSlotCount); ++slot) {
+        if (slot == kSlotAccel || slot == kSlotFrame || slot == kSlotPixels || slot == kSlotRng ||
+            slot == kSlotOutput || slot == kSlotAccumulation || slot == kSlotTextureFeedback)
+            continue;
+        bufferBytes += buffers[slot].buffer ? buffers[slot].size : 0;
+        destroyBuffer(buffers[slot]);
+    }
+    bufferBytes += volumeBuffer.size;
+    releaseVolumes();
+    for (auto& pending : pendingUploads) destroyBuffer(pending.staging);
+    pendingUploads.clear();
+    // The set names the freed resources: a new one is written for the next scene.
+    if (descriptorSet) vkFreeDescriptorSets(device, descriptorPool, 1, &descriptorSet);
+    descriptorSet = VK_NULL_HANDLE;
+    data.reset();
+    boundState = 0;
+    if (gpu::GpuVerbose())
+        std::cerr << std::format("PrismRT Vulkan: released the GPU scene ({} triangles, {:.0f} MiB of buffers, "
+                                 "{} images ({:.0f} MiB), {} acceleration structures); {} device memory allocations "
+                                 "remain\n",
+                                 triangles, double(bufferBytes) / 1048576.0, images, double(imageBytes) / 1048576.0,
+                                 structures, allocations.live());
+}
+
 bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
 {
-    // After a GPU timeout the scene renders on the CPU (RendersOnCpu).
-    if (hung.load()) {
-        if (error) *error = vulkan::FenceTimeoutError();
-        return false;
-    }
-    if (boundScene == &scene && !dirty.load() && pipeline) return true;
+    // After a GPU timeout or a lost device the scene renders on the CPU
+    // (RendersOnCpu), without being converted for a device that runs nothing.
+    if (unusable(error)) return false;
+    if (boundScene == &scene && !dirty.load() && pipeline && (!interim || interimAllowed)) return true;
     if (failedScene == &scene && !dirty.load()) {
         if (error) *error = failedError;
         return false;
@@ -849,6 +1035,47 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     }
     failedScene = nullptr;
     failedShaders = false;
+    (void)allocations.takeRefused();
+    allocations.setFailed(0);
+    std::string reason;
+    bool prepared = false;
+    try {
+        prepared = moveInstances(scene) || prepareScene(scene, &reason);
+    } catch (std::bad_alloc const&) {
+        reason = "out of host memory while preparing the scene for the GPU";
+    } catch (std::exception const& e) {
+        reason = std::string("preparing the scene for the GPU failed: ") + e.what();
+    } catch (...) {
+        reason = "preparing the scene for the GPU failed with an unknown exception";
+    }
+    if (prepared) return true;
+    // An allocation the device's limit refused fails as that, whatever step
+    // it was part of.
+    if (allocations.takeRefused() && reason.find("allocations") == std::string::npos)
+        reason = allocations.limitError() + (reason.empty() ? std::string() : " (" + reason + ")");
+    else if (!failedShaders) reason = allocationFailure(reason);
+    pipeline = VK_NULL_HANDLE;
+    interim = false;
+    cancelKernelJob();
+    boundScene = nullptr;
+    failedScene = &scene;
+    failedError = reason.empty() ? std::string("the scene could not be prepared") : reason;
+    if (error) *error = failedError;
+    // The CPU device renders the scene instead: what this device holds for
+    // it goes first, so the two never hold a copy of the scene at once. A
+    // cancelled preparation leaves it to the device's destruction.
+    if (!cancelled.load()) {
+        try {
+            releaseScene();
+        } catch (...) {
+            data.reset();
+        }
+    }
+    return false;
+}
+
+bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
+{
     // Streaming stops while the scene's images change (and resumes for a
     // scene that streams).
     pauseStreaming();
@@ -872,13 +1099,20 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     beginPhase("vulkan.prepare.gpu_scene");
     dirty = false;
     boundScene = &scene;
+    boundState = 0;
+    // The buffers kept from the last preparation: only after it succeeded
+    // (a failed one may have replaced some of them).
+    const bool mirrored = buffersMirrored;
+    buffersMirrored = false;
+    ++totalScenePreparations;
     progress::Scope uploadPhase(Phase::Upload);
     progress::Detail(Phase::Upload, "converting the scene");
     auto previous = std::move(data);
     // Vulkan traces the caustic pass's light paths (kModeCaustic). The
     // previous build lends its geometry arrays when the prototypes are the
-    // same.
-    data = std::make_unique<GpuSceneData>(gpu::BuildGpuScene(scene, /*causticPass=*/true, previous.get()));
+    // same. Curves are traced as procedural pieces.
+    data = std::make_unique<GpuSceneData>(
+        gpu::BuildGpuScene(scene, /*causticPass=*/true, previous.get()));
     // Edits that keep the geometry (placements, materials, lights) keep the
     // geometry buffers and the bottom-level structures, as on Metal; edits of
     // some meshes keep the other meshes' structures (buildAccelerationStructures).
@@ -886,6 +1120,12 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     // are uploaded again.
     const bool sameGeometry = previous && geometryCurrent && !motion.bound && gpu::SameGeometry(*previous, *data);
     releaseMotion();
+    // What the instance buffer and the top level were made from, compared
+    // with this scene's below.
+    const std::vector<GpuInstance> previousInstances =
+        mirrored && previous ? std::move(previous->instances) : std::vector<GpuInstance>();
+    const std::vector<std::array<float, 12>> previousTransforms =
+        mirrored && previous ? std::move(previous->instanceTransforms) : std::vector<std::array<float, 12>>();
     previous.reset();
     geometryCurrent = false;
     auto const sceneBuilt = Clock::now();
@@ -895,12 +1135,9 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     // generated code, and the uploads do not touch the pipeline.
     std::string compileError;
     std::future<bool> compiled;
+    // ensureScene records the failure and releases the scene.
     auto fail = [&] {
         if (compiled.valid()) compiled.wait();
-        pipeline = VK_NULL_HANDLE;
-        boundScene = nullptr;
-        failedScene = &scene;
-        failedError = error && !error->empty() ? *error : std::string("the scene could not be prepared");
         return false;
     };
     std::shared_ptr<const gpu::MdlShaderCode> code;
@@ -912,7 +1149,17 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
         if (error) *error = "preparation cancelled";
         return true;
     };
-    if (!prepareMaterials(&code, &compile, error)) return fail();
+    // A scene over the device's limits fails before MDL code generation, the
+    // kernel compile and any upload: its own images (textures, domes) and
+    // the allocations they and its structures need, then again with the
+    // images MDL code generation adds.
+    if (std::string limit = gpu::LightLimitError(data->analyticLights, data->maxDepth); !limit.empty()) {
+        if (error) *error = std::move(limit);
+        return fail();
+    }
+    if (!checkImageLimit(false, error) || !checkSceneAllocations(*data, error)) return fail();
+    if (!prepareMaterials(&code, &compile, error, mirrored)) return fail();
+    if (!checkImageLimit(true, error) || !checkSceneAllocations(*data, error)) return fail();
     if (stop()) return fail();
     auto const piped = Clock::now();
     beginPhase("vulkan.prepare.buffers");
@@ -930,31 +1177,74 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     } join{compiled};
     GpuSceneData const& d = *data;
     progress::Detail(Phase::Upload, "buffers");
+    const gpu::InstanceSplit previousSplit = std::move(instanceSplit);
     planInstanceSplit(d, false);
-    const std::vector<GpuInstance> tracedInstances = gpu::TracedInstances(d.instances, instanceSplit);
+    auto sameBytes = [](auto const& a, auto const& b) {
+        return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+    };
+    const bool sameEntries = mirrored && instanceSplit.entries == previousSplit.entries;
+    const bool sameInstances = sameEntries && sameBytes(previousInstances, d.instances);
+    const bool sameTopLevel = sameEntries && sameBytes(previousTransforms, d.instanceTransforms) &&
+        previousInstances.size() == d.instances.size() &&
+        std::equal(d.instances.begin(), d.instances.end(), previousInstances.begin(),
+                   [](GpuInstance const& a, GpuInstance const& b) { return a.info.x == b.info.x; });
+    const bool direct = gpu::TracesRecords(d.instances, instanceSplit);
+    const std::vector<GpuInstance> split =
+        direct ? std::vector<GpuInstance>() : gpu::TracedInstances(d.instances, instanceSplit);
+    std::vector<GpuInstance> const& tracedInstances = direct ? d.instances : split;
     struct SlotData {
         int slot;
+        const char* name;
         const void* data;
         size_t bytes;
     };
-    auto of = [](int slot, auto const& v) { return SlotData{slot, v.data(), v.size() * sizeof(v[0])}; };
+    auto of = [](int slot, const char* name, auto const& v) {
+        return SlotData{slot, name, v.data(), v.size() * sizeof(v[0])};
+    };
     static const GpuSceneData::EnvironmentTables noTables;
     auto const& tables = d.environmentTables ? *d.environmentTables : noTables;
     const SlotData slots[] = {
-        of(kSlotPositions, d.positions), of(kSlotNormals, d.normals), of(kSlotTexcoords, d.texcoords),
-        of(kSlotTangents, d.tangents), of(kSlotIndices, d.indices), of(kSlotPrototypes, d.prototypes),
-        of(kSlotInstances, tracedInstances), of(kSlotPrimitiveMaterials, d.primitiveMaterials),
-        of(kSlotMaterials, d.materials), of(kSlotLegacyTextures, d.legacyTextures), of(kSlotSpheres, d.spheres),
-        of(kSlotEnvironment, d.environments), of(kSlotLights, d.lights), of(kSlotLightAlias, d.lightAlias),
-        of(kSlotPrimvarValues, d.primvarValues), of(kSlotPrimvarDirectory, d.primvars),
-        of(kSlotEnvTexelPdf, tables.texelPdf), of(kSlotEnvRowStart, tables.rowStart),
-        of(kSlotEnvColumnStart, tables.columnStart), of(kSlotMdlTextures, d.mdlTextures), of(kSlotMdlTiles, d.mdlTiles),
-        of(kSlotBsdfData, d.bsdfData)};
-    // The acceleration structures built from the positions and indices are
-    // estimated at their size.
+        of(kSlotPositions, "vertex positions", d.positions), of(kSlotNormals, "vertex normals", d.normals),
+        of(kSlotTexcoords, "texture coordinates", d.texcoords), of(kSlotTangents, "tangents", d.tangents),
+        of(kSlotIndices, "triangle indices", d.indices), of(kSlotPrototypes, "prototypes", d.prototypes),
+        of(kSlotInstances, "instances", tracedInstances),
+        of(kSlotPrimitiveMaterials, "per-primitive materials", d.primitiveMaterials),
+        of(kSlotMaterials, "materials", d.materials), of(kSlotLegacyTextures, "texture records", d.legacyTextures),
+        of(kSlotSpheres, "spheres", d.spheres), of(kSlotEnvironment, "environments", d.environments),
+        of(kSlotLights, "lights", d.lights), of(kSlotLightAlias, "light tables", d.lightAlias),
+        of(kSlotPrimvarValues, "primvar values", d.primvarValues),
+        of(kSlotPrimvarDirectory, "primvar directory", d.primvars),
+        of(kSlotEnvTexelPdf, "environment tables", tables.texelPdf),
+        of(kSlotEnvRowStart, "environment tables", tables.rowStart),
+        of(kSlotEnvColumnStart, "environment tables", tables.columnStart),
+        of(kSlotMdlTextures, "MDL texture records", d.mdlTextures), of(kSlotMdlTiles, "MDL texture tiles", d.mdlTiles),
+        of(kSlotBsdfData, "MDL BSDF data", d.bsdfData)};
+    // Every slot is bound whole: one over the device's range is an error, not
+    // a binding the kernel would read past.
+    for (SlotData const& s : slots) {
+        // Padded to 16 bytes (createBuffer); the positions end with the split
+        // parts' inactive vertex.
+        const uint64_t bytes = (uint64_t(s.bytes) + (s.slot == kSlotPositions ? 12 : 0) + 15) / 16 * 16;
+        const std::string tooLarge =
+            gpu::SceneBufferLimitError(s.name, bytes, deviceProperties.limits.maxStorageBufferRange);
+        if (!tooLarge.empty()) {
+            if (error) *error = tooLarge;
+            return fail();
+        }
+    }
+    // The acceleration structures are counted at what their build allocates
+    // (storage, scratch, instances).
     uint64_t sceneBytes = 0;
     for (SlotData const& s : slots) sceneBytes += s.bytes;
-    placement = choosePlacement(sceneBytes, slots[0].bytes + slots[4].bytes); // positions, indices
+    const uint64_t structureBytes = accelerationMemory(d, sameGeometry).total();
+    // The volumes first (device-local or not at all); the textures keep the rest of their budget.
+    const uint64_t textureBytes = d.volumes && !d.images.empty()
+        ? gpu::RemainingTextureBudget(
+              gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB),
+              residentTextures())
+        : 0u;
+    if (!uploadVolumes(structureBytes + textureBytes, error)) return fail();
+    placement = choosePlacement(sceneBytes, structureBytes);
     auto geometrySlot = [](int slot) {
         return slot == kSlotPositions || slot == kSlotNormals || slot == kSlotTexcoords || slot == kSlotTangents ||
                slot == kSlotIndices || slot == kSlotPrototypes || slot == kSlotSpheres;
@@ -967,18 +1257,64 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     // A failed allocation leaves its slot without a buffer: the scene then
     // renders on the CPU instead of binding nothing.
     bool allocated = true;
+    // An edit of lights only (a dome rotation or intensity) changes the
+    // lights' and domes' slots: the other slots of the same bytes keep their
+    // buffers, and the environment's tables are kept while they are the same
+    // (immutable) tables. The slots' contents are what the kernel reads, so
+    // a kept buffer renders the same image as a new one.
+    auto environmentTable = [](int slot) {
+        return slot == kSlotEnvTexelPdf || slot == kSlotEnvRowStart || slot == kSlotEnvColumnStart;
+    };
+    auto lightingSlot = [&](int slot) {
+        return slot == kSlotEnvironment || slot == kSlotLights || slot == kSlotLightAlias || environmentTable(slot);
+    };
+    const bool keepTables = mirrored && d.environmentTables == uploadedEnvironmentTables &&
+        buffers[kSlotEnvTexelPdf].buffer && buffers[kSlotEnvRowStart].buffer && buffers[kSlotEnvColumnStart].buffer;
+    if (!keepTables) uploadedEnvironmentTables.reset();
+    uint64_t keptBuffers = 0, uploadedBuffers = 0, lightingUploads = 0, tableUploads = 0;
     for (SlotData const& s : slots) {
         if (sameGeometry && geometrySlot(s.slot)) continue;
+        std::vector<uint8_t>& kept = uploadedBytes[s.slot];
+        if (environmentTable(s.slot)) {
+            if (keepTables) {
+                ++keptBuffers;
+                continue;
+            }
+        } else if (s.slot == kSlotInstances) {
+            if (sameInstances && buffers[s.slot].buffer) {
+                ++keptBuffers;
+                continue;
+            }
+        } else if (!geometrySlot(s.slot)) {
+            if (mirrored && buffers[s.slot].buffer && kept.size() == s.bytes &&
+                (s.bytes == 0 || std::memcmp(kept.data(), s.data, s.bytes) == 0)) {
+                ++keptBuffers;
+                continue;
+            }
+        }
+        kept.clear();
         if (s.slot == kSlotPositions && splits)
             allocated &= upload(s.slot, s.data, s.bytes, inactiveVertex, sizeof(inactiveVertex));
         else allocated &= upload(s.slot, s.data, s.bytes);
+        // The geometry slots are kept by SameGeometry and the tables by
+        // identity; the others by their bytes.
+        if (!geometrySlot(s.slot) && !environmentTable(s.slot) && s.slot != kSlotInstances && s.bytes)
+            kept.assign(static_cast<const uint8_t*>(s.data), static_cast<const uint8_t*>(s.data) + s.bytes);
+        if (lightingSlot(s.slot)) ++lightingUploads;
+        else ++uploadedBuffers;
+        if (environmentTable(s.slot)) ++tableUploads;
     }
+    if (!keepTables) uploadedEnvironmentTables = d.environmentTables;
+    totalBuffersKept += keptBuffers;
+    totalBufferUploads += uploadedBuffers;
+    totalLightingUploads += lightingUploads;
+    totalEnvironmentTableUploads += tableUploads;
+    if (!sameGeometry) ++totalGeometryUploads;
     if (!buffers[kSlotFrame].buffer) allocated &= upload(kSlotFrame, nullptr, sizeof(GpuFrame));
     for (int slot : {kSlotPixels, kSlotRng, kSlotOutput, kSlotAccumulation})
         if (!buffers[slot].buffer) allocated &= upload(slot, nullptr, 16);
     if (!allocated) {
-        if (error)
-            *error = "cannot allocate the scene's buffers: the device is out of memory or the allocation failed";
+        if (error) *error = "cannot allocate the scene's buffers";
         return fail();
     }
     if (!flushUploads(error) || stop()) return fail();
@@ -1003,7 +1339,7 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     beginPhase("vulkan.prepare.acceleration");
     progress::SetTotal(Phase::Upload, 0);
     progress::Detail(Phase::Upload, "acceleration structures");
-    if (stop() || !buildAccelerationStructures(sameGeometry, error)) return fail();
+    if (stop() || !buildAccelerationStructures(sameGeometry, error, false, sameTopLevel)) return fail();
     totalKeptStructures += keptStructures;
     totalBuiltStructures += builtStructures;
     geometryCurrent = true;
@@ -1024,6 +1360,7 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     auto const shadersReady = Clock::now();
     if (compile) notePlanOutcome();
     if (!writeDescriptors(error)) return fail();
+    buffersMirrored = true;
     {
         std::lock_guard lock(streaming.mutex);
         streaming.active = !streaming.sources.empty();
@@ -1032,14 +1369,16 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     prism::load_profile::Mark("vulkan.scene",
         std::format("total_s={:.3f} gpu_scene_s={:.3f} mdl_code_s={:.3f} buffers_s={:.3f} images_s={:.3f} "
                     "acceleration_s={:.3f} shader_wait_s={:.3f} images={} geometry_kept={} structures_kept={} "
-                    "structures_built={}",
+                    "structures_built={} top_level_kept={} buffers_kept={} buffers_uploaded={} lighting_uploaded={} "
+                    "tables_uploaded={}",
                     SecondsSince(sceneStart), std::chrono::duration<double>(sceneBuilt - sceneStart).count(),
                     std::chrono::duration<double>(piped - sceneBuilt).count(),
                     std::chrono::duration<double>(uploaded - piped).count(),
                     std::chrono::duration<double>(imaged - uploaded).count(),
                     std::chrono::duration<double>(structured - imaged).count(),
                     std::chrono::duration<double>(shadersReady - structured).count(), d.images.size(),
-                    sameGeometry ? 1 : 0, keptStructures, builtStructures));
+                    sameGeometry ? 1 : 0, keptStructures, builtStructures, keptTopLevel ? 1 : 0, keptBuffers,
+                    uploadedBuffers, lightingUploads, tableUploads));
     if (gpu::GpuVerbose())
         std::cerr << std::format("PrismRT Vulkan: scene {:.3f} s (buffers {:.3f}, images {:.3f}, "
                                  "acceleration structures {:.3f}; {} prototypes, {} instances{})\n",
@@ -1047,6 +1386,107 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
                                  std::chrono::duration<double>(imaged - uploaded).count(), SecondsSince(imaged),
                                  d.prototypes.size(), d.instances.size(),
                                  sameGeometry ? "; geometry kept" : "");
+    boundState = scene.state;
+    return true;
+}
+
+bool VulkanDevice::Impl::moveInstances(SceneManager& scene)
+{
+    // The geometry, materials, images and bottom levels stay: the moved
+    // instances' records and the top level change. Interim callables that are no
+    // longer allowed need the full preparation, which builds the kernel.
+    if (interim && !interimAllowed) return false;
+    auto const moves = scene.moves;
+    if (!moves || !boundState || moves->from != boundState || !data || !pipeline || !descriptorSet ||
+        !geometryCurrent || motion.bound || !buffersMirrored || !topLevelMirrored)
+        return false;
+    auto const start = Clock::now();
+    const std::optional<gpu::GpuMoves> moved = gpu::MoveGpuInstances(scene, *data, moves->placements);
+    if (!moved) return false;
+    std::vector<uint32_t> const& records = moved->records;
+    dirty = false;
+    boundScene = &scene;
+    boundState = 0;
+    pauseStreaming();
+    {
+        std::lock_guard lock(queueMutex);
+        vkDeviceWaitIdle(device);
+    }
+    GpuSceneData const& d = *data;
+    const gpu::InstanceSplit before = instanceSplit;
+    planInstanceSplit(d, false);
+    bool ok = true;
+    std::string error;
+    // The same parts, and the same extra entries for every record: only the
+    // moved records' entries change.
+    if (instanceSplit.parts == before.parts && instanceSplit.extraFirst == before.extraFirst &&
+        instanceSplit.extraCount == before.extraCount) {
+        // The moved records' entries (a split record's other parts follow its
+        // extra entries).
+        std::vector<std::pair<int, VkBufferCopy>> copies;
+        std::vector<uint8_t> staged;
+        for (uint32_t record : records) {
+            const uint32_t count = 1u + instanceSplit.extraCount[record];
+            for (uint32_t k = 0; k < count; ++k) {
+                const uint32_t index = k == 0 ? record : instanceSplit.extraFirst[record] + k - 1u;
+                const GpuInstance traced = gpu::TracedRecord(d.instances[record], instanceSplit.entries[index]);
+                const size_t offset = size_t(index) * sizeof(GpuInstance);
+                writeEntries(kSlotInstances, offset, &traced, sizeof(traced), copies, staged);
+            }
+        }
+        if (!copies.empty()) {
+            Buffer staging;
+            ok = createBuffer(staged.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &staging);
+            if (ok) {
+                std::memcpy(staging.mapped, staged.data(), staged.size());
+                VkCommandBuffer commands = beginCommands();
+                for (auto const& [slot, region] : copies)
+                    vkCmdCopyBuffer(commands, staging.buffer, buffers[slot].buffer, 1, &region);
+                VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+                barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+                barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+                vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0,
+                                     1, &barrier, 0, nullptr, 0, nullptr);
+                ok = submit(commands, &error);
+                if (ok || !hung.load()) destroyBuffer(staging);
+            }
+        }
+    } else {
+        // Another split (a mirrored instance culled in hardware): the whole slot.
+        const std::vector<GpuInstance> traced = gpu::TracedInstances(d.instances, instanceSplit);
+        const size_t bytes = traced.size() * sizeof(GpuInstance);
+        ok = upload(kSlotInstances, traced.data(), bytes) && flushUploads(&error);
+    }
+    if (ok && moved->lights) {
+        // Light records and alias table weighed with the new bounds.
+        for (int slot : {kSlotLights, kSlotLightAlias}) {
+            const void* bytes = slot == kSlotLights ? static_cast<const void*>(d.lights.data()) : d.lightAlias.data();
+            const size_t size = slot == kSlotLights ? d.lights.size() * sizeof(LightRecord)
+                                                    : d.lightAlias.size() * sizeof(float4);
+            ok = ok && upload(slot, bytes, size);
+            uploadedBytes[slot].assign(static_cast<const uint8_t*>(bytes), static_cast<const uint8_t*>(bytes) + size);
+        }
+        ok = ok && flushUploads(&error);
+    }
+    ok = ok && buildAccelerationStructures(true, &error) && writeDescriptors(&error);
+    {
+        std::lock_guard lock(streaming.mutex);
+        streaming.active = !streaming.sources.empty();
+    }
+    if (streaming.active) resumeStreaming();
+    if (!ok) {
+        // prepareScene converts the scene again, its geometry included.
+        geometryCurrent = false;
+        buffersMirrored = false;
+        topLevelMirrored = false;
+        if (gpu::GpuVerbose()) std::cerr << "PrismRT Vulkan: moving instances failed (" << error << ")\n";
+        return false;
+    }
+    ++totalInstanceMoves;
+    boundState = scene.state;
+    if (gpu::GpuVerbose())
+        std::cerr << std::format("PrismRT Vulkan: moved {} instances in {:.3f} s (top level rebuilt{})\n",
+                                 records.size(), SecondsSince(start), moved->lights ? ", lights weighed again" : "");
     return true;
 }
 
@@ -1060,6 +1500,19 @@ void VulkanDevice::Impl::startAovSpirv(std::shared_ptr<const gpu::MdlShaderCode>
     });
 }
 
+std::shared_future<std::shared_ptr<const vulkan::ShaderBuild>>
+VulkanDevice::Impl::warmRaygen(gpu::MdlShaderCode const& code, bool lightAovs)
+{
+    // The raygen shader buildCallablePipeline asks for (MaterialCallSources).
+    const vulkan::ReorderMode reorder = vulkan::ResolveReorderMode(rayTracing.reorder, code.programCount);
+    const uint32_t programs = uint32_t(code.perProgram ? code.programs.size() : code.programDispatch.size());
+    std::string source, error;
+    if (!vulkan::RaygenSource(reorder, programs, code.varyingEmitters, &source, &error, lightAovs,
+                              code.nestedDielectrics, code.kernelFeatures))
+        return {}; // the pipeline's build reports it
+    return callableShaders->warmRaygen(std::move(source), lightAovs);
+}
+
 void VulkanDevice::Impl::warmLightAovs(std::shared_ptr<const gpu::MdlShaderCode> const& base)
 {
     if (!callableShaders || cancelled.load()) return;
@@ -1067,16 +1520,9 @@ void VulkanDevice::Impl::warmLightAovs(std::shared_ptr<const gpu::MdlShaderCode>
         std::lock_guard lock(kernelCompilingMutex);
         if (aovWarmBase == base && aovWarm.valid()) return;
     }
-    // The raygen shader prepareLightAovs' build of the variant asks for
-    // (buildCallablePipeline, MaterialCallSources).
-    gpu::MdlShaderCode const& code = *base;
-    const vulkan::ReorderMode reorder = vulkan::ResolveReorderMode(rayTracing.reorder, code.programCount);
-    const uint32_t programs = uint32_t(code.perProgram ? code.programs.size() : code.programDispatch.size());
-    std::string source, error;
-    if (!vulkan::RaygenSource(reorder, programs, code.varyingEmitters, &source, &error, true, code.nestedDielectrics,
-                              code.kernelFeatures))
-        return; // the variant's build reports it
-    auto warm = callableShaders->warmRaygen(std::move(source));
+    // The raygen shader of prepareLightAovs' build of the variant.
+    auto warm = warmRaygen(*base, true);
+    if (!warm.valid()) return;
     std::lock_guard lock(kernelCompilingMutex);
     aovWarmBase = base;
     aovWarm = std::move(warm);
@@ -1111,7 +1557,9 @@ bool VulkanDevice::Impl::prepareLightAovs(std::string* error)
     auto variant = std::make_shared<gpu::MdlShaderCode>(*pipelineCode);
     variant->lightAovs = true;
     callables = nullptr;
-    const bool built = compilePipeline(variant, error);
+    // The variant of interim callables is callable too, whatever the plan gives the kernel.
+    const bool built = interim ? buildCallablePipeline(variant, programPlan.layoutReason, error)
+                               : compilePipeline(variant, error);
     if (built) {
         aovPipeline = pipeline;
         aovCallables = callables;
@@ -1198,6 +1646,7 @@ DeviceInfo VulkanDevice::Info() const
     info.hardwareRayTracing = !m_impl->softwareDevice;
     // One instant per pass (docs/motion_blur.md).
     info.motionBlur = true;
+    info.volumes = prism::volume::Supported();
     return info;
 }
 
@@ -1219,15 +1668,20 @@ bool VulkanDevice::RendersOnCpu(SceneManager& scene)
     }
     // A cancelled preparation (the device goes away) is not a GPU failure.
     if (m_impl->cancelled.load()) return true;
-    if (m_required)
-        throw std::runtime_error("the vulkan device was requested and cannot render the scene (" +
-                                 FallbackSummary(error) + "): " + error);
+    // A lost device fails every later scene the same way: one report (the
+    // submission's error the first time, then this one) instead of one per scene.
+    if (m_impl->lost.load()) error = vulkan::DeviceLostError();
+    if (m_required) {
+        gpu::ThrowRenderFailure("the vulkan device was requested and cannot render the scene (" +
+                                    FallbackSummary(error) + "): " + error, error);
+    }
     if (error != m_cpuReason) {
         const std::string summary = FallbackSummary(error);
         progress::Device("cpu (Vulkan fallback: " + summary + ")");
         const std::string message = std::string(LogPrefix()) + error + '\n' + LogPrefix() +
             "warning: cannot render the scene on the GPU (" + summary + "); rendering it with the CPU device";
-        gpu::StrictFallback(message);
+        // Strict mode ends the process instead: no word of a CPU render.
+        gpu::StrictFallback(std::string(LogPrefix()) + "cannot render the scene on the GPU (" + summary + "): " + error);
         if (m_impl->failedShaders) {
             gpu::ReportShaderFailure(message, gpu::ShaderFailureEffect::CpuFallback, m_impl->logger,
                                      m_impl->progressModel);
@@ -1242,33 +1696,100 @@ bool VulkanDevice::RendersOnCpu(SceneManager& scene)
     return true;
 }
 
+bool VulkanDevice::LostDuringWork(SceneManager& scene, bool lostBefore)
+{
+    if (lostBefore || m_required || !m_impl->lost.load()) return false;
+    return RendersOnCpu(scene);
+}
+
+// A device lost during the GPU's work (VK_ERROR_DEVICE_LOST): its results
+// are discarded and, with the automatic placement, the work is done again
+// from its start with the CPU device, which renders every later scene too.
+// An image then equals the CPU device's render of the same request.
+
 std::vector<float> VulkanDevice::RenderImage(SceneManager& scene, ImageRequest const& request)
 {
+    // An image is the same whatever the compile timing (AllowInterimLayout).
+    m_impl->interimAllowed.store(false);
     if (RendersOnCpu(scene)) return m_cpu.RenderImage(scene, request);
-    return GpuRenderDevice::RenderImage(scene, request);
+    const bool lostBefore = m_impl->lost.load();
+    try {
+        return GpuRenderDevice::RenderImage(scene, request);
+    } catch (...) {
+        if (!LostDuringWork(scene, lostBefore)) throw;
+    }
+    return m_cpu.RenderImage(scene, request);
 }
 
 void VulkanDevice::RenderPass(SceneManager& scene, PassRequest const& request)
 {
+    m_restartAccumulation.store(false);
     const bool traces = request.traceColor || (request.tracePrimary && request.resolvePrimary);
     if (traces && RendersOnCpu(scene)) return m_cpu.RenderPass(scene, request);
-    GpuRenderDevice::RenderPass(scene, request);
+    if (request.traceColor) TakeBackgroundKernel();
+    const bool lostBefore = m_impl->lost.load();
+    try {
+        GpuRenderDevice::RenderPass(scene, request);
+    } catch (...) {
+        if (!LostDuringWork(scene, lostBefore)) throw;
+        m_restartAccumulation.store(true);
+        return;
+    }
+    // A failed pass returns early with part of its output: the frontend
+    // starts the accumulation again (TakeAccumulationRestart), on the CPU.
+    // After a timeout too; a device that was asked for then throws.
+    if (traces && (LostDuringWork(scene, lostBefore) || m_impl->unusable(nullptr)))
+        m_restartAccumulation.store(true);
 }
 
 bool VulkanDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)
 {
     if (RendersOnCpu(scene)) return m_cpu.RenderPreview(scene, request);
-    return GpuRenderDevice::RenderPreview(scene, request);
+    TakeBackgroundKernel();
+    const bool lostBefore = m_impl->lost.load();
+    bool rendered = false;
+    try {
+        rendered = GpuRenderDevice::RenderPreview(scene, request);
+    } catch (...) {
+        if (!LostDuringWork(scene, lostBefore)) throw;
+        return m_cpu.RenderPreview(scene, request);
+    }
+    if (LostDuringWork(scene, lostBefore)) return m_cpu.RenderPreview(scene, request);
+    return rendered;
 }
 
 void VulkanDevice::Prepare(SceneManager& scene)
 {
-    if (RendersOnCpu(scene) && !m_impl->cancelled.load()) m_cpu.Prepare(scene);
+    if (RendersOnCpu(scene)) {
+        if (!m_impl->cancelled.load()) m_cpu.Prepare(scene);
+        return;
+    }
+    // Compiling in the background, it stays pending: the front end waits where it can stop.
+    if (!m_impl->expectLightAovs.load() || (m_impl->interimAllowed.load() && m_impl->lightAovsPending())) return;
+    std::lock_guard lock(m_renderMutex);
+    std::string ignored; // reported by the frame that needs the variant
+    (void)m_impl->prepareLightAovs(&ignored);
+}
+
+bool VulkanDevice::AllowInterimLayout(bool allow)
+{
+    m_impl->interimAllowed.store(allow);
+    return allow || !m_impl->interim.load();
+}
+
+void VulkanDevice::TakeBackgroundKernel()
+{
+    std::lock_guard lock(m_renderMutex);
+    m_impl->takeBackgroundKernel();
 }
 
 void VulkanDevice::CancelPreparation()
 {
     m_impl->cancelled.store(true);
+    {
+        std::lock_guard lock(m_impl->kernelJobMutex);
+        if (m_impl->kernelJob) m_impl->kernelJob->cancel.store(true);
+    }
     // Thread safe; the device and its shader set outlive this call (the
     // caller holds the device).
     if (m_impl->callableShaders) m_impl->callableShaders->cancel();
@@ -1292,7 +1813,19 @@ TextureStreamingStats VulkanDevice::TextureStreaming() const { return m_impl->st
 
 AccelerationStats VulkanDevice::Acceleration() const
 {
-    return {m_impl->totalKeptStructures.load(), m_impl->totalBuiltStructures.load()};
+    AccelerationStats stats;
+    stats.structuresKept = m_impl->totalKeptStructures.load();
+    stats.structuresBuilt = m_impl->totalBuiltStructures.load();
+    stats.topLevelBuilt = m_impl->totalTopLevelBuilt.load();
+    stats.topLevelKept = m_impl->totalTopLevelKept.load();
+    stats.scenePreparations = m_impl->totalScenePreparations.load();
+    stats.instanceMoves = m_impl->totalInstanceMoves.load();
+    stats.geometryUploads = m_impl->totalGeometryUploads.load();
+    stats.bufferUploads = m_impl->totalBufferUploads.load();
+    stats.lightingUploads = m_impl->totalLightingUploads.load();
+    stats.environmentTableUploads = m_impl->totalEnvironmentTableUploads.load();
+    stats.buffersKept = m_impl->totalBuffersKept.load();
+    return stats;
 }
 prism::material::PlanCounts VulkanDevice::MaterialPlan() const
 {
@@ -1310,6 +1843,11 @@ void VulkanDevice::FullFeedback(bool full)
     // a stop ended before its pass does not freeze it.
     if (full) m_impl->streaming.hold = false;
 }
+void VulkanDevice::KeepFeedback()
+{
+    std::lock_guard lock(m_impl->streaming.mutex);
+    m_impl->streaming.keepFeedback = m_impl->streaming.active;
+}
 void VulkanDevice::HoldResidency(int sample)
 {
     std::lock_guard lock(m_impl->streaming.mutex);
@@ -1317,10 +1855,13 @@ void VulkanDevice::HoldResidency(int sample)
     m_impl->streaming.holdSample = sample;
 }
 
+bool VulkanDevice::Unusable() const { return m_impl->unusable(nullptr); }
+
 bool VulkanDevice::PrepareScene(SceneManager& scene, std::string* error) { return m_impl->ensureScene(scene, error); }
 bool VulkanDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer, double time,
                               std::string* error)
 {
+    m_impl->allocations.setFailed(0);
     if (m_impl->setInstant(scene, layer, time, error)) return true;
     // A failed instant may have released the scene's structures and buffers:
     // the scene is prepared again, in full, only after an edit, and renders on
@@ -1328,15 +1869,21 @@ bool VulkanDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::
     if (!m_impl->hung.load()) m_impl->releaseMotion();  // a hung submission may still use them
     m_impl->geometryCurrent = false;
     m_impl->boundScene = nullptr;
+    m_impl->boundState = 0;
     m_impl->failedScene = &scene;
-    m_impl->failedError =
-        error && !error->empty() ? *error : std::string("the scene could not be placed at its shutter time");
+    m_impl->failedError = m_impl->allocationFailure(
+        error && !error->empty() ? *error : std::string("the scene could not be placed at its shutter time"));
+    if (error) *error = m_impl->failedError;
+    // A pass only logs the failure: a device that was asked for throws it.
+    if (m_required)
+        gpu::ThrowRenderFailure(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " +
+                                    m_impl->failedError, m_impl->failedError);
     return false;
 }
 bool VulkanDevice::PrepareLightAovs(std::string* error) { return m_impl->prepareLightAovs(error); }
-void VulkanDevice::ExpectLightAovs()
+bool VulkanDevice::ExpectLightAovs()
 {
-    if (m_impl->expectLightAovs.exchange(true) || m_impl->cancelled.load()) return;
+    if (m_impl->expectLightAovs.exchange(true) || m_impl->cancelled.load()) return true;
     std::shared_ptr<const gpu::MdlShaderCode> compiling;
     {
         std::lock_guard lock(m_impl->kernelCompilingMutex);
@@ -1350,6 +1897,7 @@ void VulkanDevice::ExpectLightAovs()
         callable = m_impl->callableBase;
     }
     if (callable) m_impl->warmLightAovs(callable);
+    return false;
 }
 bool VulkanDevice::LightAovsPending() const { return m_impl->lightAovsPending(); }
 void VulkanDevice::BeginCostProfile(uint32_t pixels)
@@ -1405,15 +1953,18 @@ bool VulkanDevice::PersistentThreads() const
 
 bool VulkanDevice::SampleBatches() const
 {
+    if (m_impl->rendersVolumes()) return false;
     return m_impl->kernelLayout() || (m_impl->callables && vulkan::CallableSampleBatchesSetting());
 }
 
 bool VulkanDevice::Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error)
 {
-    return m_impl->dispatch(frame, threads, gpuSeconds, error);
+    return m_impl->dispatch(frame, threads, gpuSeconds, error, [this] { return StopsDispatch(); });
 }
 int VulkanDevice::ChunksInFlight() const
 {
+    // Scenes with volumes run each chunk at its submission, in ranges.
+    if (m_impl->rendersVolumes()) return 1;
     // Two: one traced while the host reads the other back. Each more one
     // delays a stop (an abandoned pass waits for its submitted chunks).
     // PRISM_GPU_PASS_CHUNKS_IN_FLIGHT=1 (diagnostics): one at a time, as before.
@@ -1423,21 +1974,69 @@ int VulkanDevice::ChunksInFlight() const
     }();
     return chunks;
 }
-bool VulkanDevice::BeginChunks(size_t entries, std::string* error) { return m_impl->beginChunks(entries, error); }
+bool VulkanDevice::BeginChunks(size_t entries, std::string* error)
+{
+    return m_impl->rendersVolumes() ? GpuRenderDevice::BeginChunks(entries, error)
+                                    : m_impl->beginChunks(entries, error);
+}
 bool VulkanDevice::SubmitChunk(GpuFrame const& frame, uint32_t const* list, uint32_t count, size_t offset,
                                std::string* error)
 {
     if (count == 0) return true;
+    if (m_impl->rendersVolumes()) return GpuRenderDevice::SubmitChunk(frame, list, count, offset, error);
     // Host-coherent: written before the submission that copies it.
     std::memcpy(static_cast<uint32_t*>(m_impl->passList.mapped) + offset, list, size_t(count) * 4);
     return m_impl->submitChunk(frame, count, offset, error);
 }
-bool VulkanDevice::WaitChunk(double* gpuSeconds, std::string* error) { return m_impl->waitChunk(gpuSeconds, error); }
+bool VulkanDevice::WaitChunk(double* gpuSeconds, std::string* error)
+{
+    return m_impl->rendersVolumes() ? GpuRenderDevice::WaitChunk(gpuSeconds, error)
+                                    : m_impl->waitChunk(gpuSeconds, error);
+}
+
+vulkan::VulkanPreviewFilter* VulkanDevice::Impl::gpuPreviewFilter()
+{
+    std::lock_guard lock(previewFilterMutex);
+    if (!previewFilterTried) {
+        previewFilterTried = true;
+        if (previewFilterUnavailable.empty()) {
+            vulkan::PreviewFilterDevice host;
+            host.physical = physical;
+            host.device = device;
+            host.queue = queue;
+            host.queueFamily = queueFamily;
+            host.queueMutex = &queueMutex;
+            previewFilter = vulkan::VulkanPreviewFilter::Create(host, &previewFilterUnavailable);
+        }
+        if (!previewFilter)
+            std::cerr << "PrismRT Vulkan: the approximate preview is filtered on the host ("
+                      << previewFilterUnavailable << ")\n";
+    }
+    return previewFilter.get();
+}
+
+bool VulkanDevice::FilterPreview(PreviewFilterRequest const& request)
+{
+    if (m_impl->hung.load()) return false;
+    vulkan::VulkanPreviewFilter* filter = m_impl->gpuPreviewFilter();
+    if (!filter) return false;
+    std::string error;
+    if (filter->Filter(request, &error)) {
+        if (gpu::GpuVerbose())
+            std::cerr << std::format("PrismRT Vulkan: preview filter {}x{}, GPU {:.2f} ms\n", request.width,
+                                     request.height, filter->LastGpuMilliseconds());
+        return true;
+    }
+    std::cerr << "PrismRT Vulkan: the preview filter failed (" << error << "); filtering on the host\n";
+    return false;
+}
 
 std::shared_ptr<Denoiser> VulkanDevice::CreateDenoiser(std::string* error)
 {
 #if PRISM_HAS_VK_OIDN
-    if (auto denoiser = m_impl->gpuDenoiser()) return denoiser;
+    // A lost device denoises with OIDN's CPU device.
+    if (!m_impl->lost.load())
+        if (auto denoiser = m_impl->gpuDenoiser()) return denoiser;
 #endif
     return GpuRenderDevice::CreateDenoiser(error);
 }
@@ -1446,10 +2045,19 @@ bool VulkanDevice::DenoiseAccumulation(ImageRequest const& request, std::vector<
 {
 #if PRISM_HAS_VK_OIDN
     // Under m_renderMutex (RenderImage): the accumulation stays in place.
+    // False (RenderImage then denoises its host images on the CPU) without a
+    // GPU denoiser, on a lost device, and when the GPU denoise fails.
+    if (m_impl->lost.load()) return false;
     auto denoiser = m_impl->gpuDenoiser();
-    if (!denoiser) return false;
-    denoiser->DenoiseAccumulation(m_impl->buffers[kSlotAccumulation].address, samples, request.width,
-                                  request.height, request.denoise, m_accumulationGuidesOnly, request.denoised);
+    if (!denoiser || denoiser->Failed()) return false;
+    try {
+        denoiser->DenoiseAccumulation(m_impl->buffers[kSlotAccumulation].address, samples, request.width,
+                                      request.height, request.denoise, m_accumulationGuidesOnly, request.denoised);
+    } catch (std::exception const& failure) {
+        // The denoiser warned; a lost device is not used again.
+        if (std::string_view(failure.what()).find("device lost") != std::string_view::npos) m_impl->markLost();
+        return false;
+    }
     if (request.denoiser) *request.denoiser = denoiser->Name();
     return true;
 #else

@@ -2,10 +2,12 @@
 // as Hydra material data sources or referenced .mtlx files, and USDMesh's
 // per-prim material lookups (usd_stage_mesh.h).
 #include "usd/usd_stage_mesh.h"
+#include "usd/loaded_prims.h"
 
 #include <pxr/usd/sdf/schema.h>
 #include <pxr/usd/usd/colorSpaceAPI.h>
 #include <pxr/usd/usdShade/utils.h>
+#include <tbb/parallel_for.h>
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -70,6 +72,20 @@ HasMtlxSurfaceOutput(const UsdShadeMaterial& material)
     return static_cast<bool>(surfaceSource);
 }
 
+/// Whether geometry (a face subset: its mesh) is doubleSided, so that it binds
+/// its material's back-surface variant (MaterialService::BackSurfaceVariant).
+/// Analytic spheres are closed: as in the Hydra delegate, they keep the
+/// material.
+static bool
+ShadesBackFaces(const UsdPrim& prim, UsdTimeCode time)
+{
+    const UsdPrim geometry = prim.IsA<UsdGeomSubset>() ? prim.GetParent() : prim;
+    if (!geometry.IsA<UsdGeomGprim>() || geometry.IsA<UsdGeomSphere>()) return false;
+    bool doubleSided = false;
+    UsdGeomGprim(geometry).GetDoubleSidedAttr().Get(&doubleSided, time);
+    return doubleSided;
+}
+
 // ---------------------------------------------------------------------------
 // Collection: the materials bound to supported geometry
 // ---------------------------------------------------------------------------
@@ -130,25 +146,13 @@ static void ResolveNetworkColorSpaces(UsdStagePtr const& stage, HdMaterialNetwor
     }
 }
 
-// The material prim data source of a composed UsdShade network: the network
-// as UsdImaging builds it (surface and displacement terminals), under the
-// mtlx render context, which the material service reads first.
-inline HdContainerDataSourceHandle
-UsdMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time)
+// The data source of a material prim with `networkMap` under the mtlx render
+// context (null: no node on its terminal `name`).
+static HdContainerDataSourceHandle
+MaterialDataSource(const UsdShadeMaterial& material, TfToken const& name, HdMaterialNetworkMap& networkMap)
 {
     const TfToken mtlxContext("mtlx");
-    const TfTokenVector contexts{mtlxContext};
-    const UsdShadeShader surface = material.ComputeSurfaceSource(contexts);
-    if (!surface) return nullptr;
-    HdMaterialNetworkMap networkMap;
-    UsdImagingBuildHdMaterialNetworkFromTerminal(surface.GetPrim(),
-        HdMaterialTerminalTokens->surface, contexts, contexts, &networkMap, time);
-    // Displacement, which the material service merges into the material
-    // (AddDisplacementShader) and geometry is displaced by at load time.
-    if (const UsdShadeShader displacement = material.ComputeDisplacementSource(contexts))
-        UsdImagingBuildHdMaterialNetworkFromTerminal(displacement.GetPrim(),
-            HdMaterialTerminalTokens->displacement, contexts, contexts, &networkMap, time);
-    const auto terminal = networkMap.map.find(HdMaterialTerminalTokens->surface);
+    const auto terminal = networkMap.map.find(name);
     if (terminal == networkMap.map.end() || terminal->second.nodes.empty()) return nullptr;
     ResolveNetworkColorSpaces(material.GetPrim().GetStage(), &networkMap);
     const HdDataSourceBaseHandle network =
@@ -165,6 +169,37 @@ UsdMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time)
     return HdRetainedContainerDataSource::New(HdMaterialSchemaTokens->material, schema);
 }
 
+// The material prim data source of a composed UsdShade network: the network
+// as UsdImaging builds it (surface and displacement terminals), under the
+// mtlx render context, which the material service reads first.
+inline HdContainerDataSourceHandle
+UsdMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time)
+{
+    const TfTokenVector contexts{TfToken("mtlx")};
+    const UsdShadeShader surface = material.ComputeSurfaceSource(contexts);
+    if (!surface) return nullptr;
+    HdMaterialNetworkMap networkMap;
+    UsdImagingBuildHdMaterialNetworkFromTerminal(surface.GetPrim(),
+        HdMaterialTerminalTokens->surface, contexts, contexts, &networkMap, time);
+    // Displacement, which the material service merges into the material
+    // (AddDisplacementShader) and geometry is displaced by at load time.
+    if (const UsdShadeShader displacement = material.ComputeDisplacementSource(contexts))
+        UsdImagingBuildHdMaterialNetworkFromTerminal(displacement.GetPrim(),
+            HdMaterialTerminalTokens->displacement, contexts, contexts, &networkMap, time);
+    return MaterialDataSource(material, HdMaterialTerminalTokens->surface, networkMap);
+}
+
+HdContainerDataSourceHandle UsdVolumeMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time)
+{
+    const TfTokenVector contexts{TfToken("mtlx")};
+    const UsdShadeShader volume = material.ComputeVolumeSource(contexts);
+    if (!volume) return nullptr;
+    HdMaterialNetworkMap networkMap;
+    UsdImagingBuildHdMaterialNetworkFromTerminal(volume.GetPrim(),
+        HdMaterialTerminalTokens->volume, contexts, contexts, &networkMap, time);
+    return MaterialDataSource(material, HdMaterialTerminalTokens->volume, networkMap);
+}
+
 std::map<SdfPath, UsdMaterialSource>
 CollectBoundMaterials(const UsdStageRefPtr& stage,
                       std::vector<TfToken> const& bindingPurposes,
@@ -177,12 +212,35 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
     // point-instancer prototype subtrees remain included; no camera/frustum
     // test is involved, so offscreen shadow/reflection materials stay live.
     std::set<SdfPath> required;
-    for (const UsdPrim& geometry : UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies())) {
+    // The materials double-sided geometry binds (their back-surface variants).
+    std::set<SdfPath> doubleSided;
+    std::vector<UsdPrim> geometries;
+    const auto predicate = UsdTraverseInstanceProxies(prism::usd_detail::LoadedPrims());
+    for (const UsdPrim& geometry : UsdPrimRange(stage->GetPseudoRoot(), predicate)) {
         if (!geometry.IsA<UsdGeomMesh>() && !geometry.IsA<UsdGeomSphere>() && !geometry.IsA<UsdGeomCube>() &&
             !geometry.IsA<UsdGeomCylinder>() && !geometry.IsA<UsdGeomCone>() && !geometry.IsA<UsdGeomCapsule>() &&
-            !geometry.IsA<UsdGeomPlane>() && !geometry.IsA<UsdGeomSubset>()) continue;
-        if (auto material = ComputeBoundMaterialFor(geometry, bindingPurposes, bindingCaches))
-            required.insert(material.GetPath());
+            !geometry.IsA<UsdGeomPlane>() && !geometry.IsA<UsdGeomSubset>() && !geometry.IsA<UsdGeomBasisCurves>())
+            continue;
+        geometries.push_back(geometry);
+    }
+    UsdBindingCaches localCaches;
+    UsdBindingCaches& caches = bindingCaches ? *bindingCaches : localCaches;
+    for (TfToken const& purpose : BindingPurposes(bindingPurposes)) caches.For(purpose);
+    struct Bound {
+        SdfPath material;
+        bool backFaces = false;
+    };
+    std::vector<Bound> bound(geometries.size());
+    tbb::parallel_for(size_t(0), geometries.size(), [&](size_t i) {
+        const UsdShadeMaterial material = ComputeBoundMaterialFor(geometries[i], bindingPurposes, &caches);
+        if (material) bound[i] = {material.GetPath(), ShadesBackFaces(geometries[i], time)};
+    });
+    caches.resolved.reserve(geometries.size());
+    for (size_t i = 0; i < geometries.size(); ++i) {
+        caches.resolved.emplace(geometries[i].GetPath(), bound[i].material);
+        if (bound[i].material.IsEmpty()) continue;
+        required.insert(bound[i].material);
+        if (bound[i].backFaces) doubleSided.insert(bound[i].material);
     }
     for (const SdfPath& materialPath : required) {
         const UsdPrim prim = stage->GetPrimAtPath(materialPath);
@@ -195,6 +253,10 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
             if (auto source = UsdMaterialDataSource(material, time)) {
                 if (UsdMaterialVerbose())
                     std::cout << "[MtlxCollect] UsdShade material: " << materialPath << "\n";
+                using prism::materials::MaterialService;
+                if (doubleSided.count(materialPath))
+                    if (auto variant = MaterialService::BackSurfaceVariant(source, materialPath))
+                        result[MaterialService::BackSurfaceVariantPath(materialPath)].dataSource = std::move(variant);
                 result[materialPath].dataSource = std::move(source);
                 continue;
             }
@@ -215,17 +277,24 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
 
 Material* USDMesh::boundMaterial(pxr::UsdPrim const& prim)
 {
-    if (m_materialJob) {
-        // Deferred materials: the bound material's placeholder.
-        pxr::UsdShadeMaterial bound = ComputeBoundMaterialFor(prim, m_bindingPurposes, &m_bindingCaches);
-        if (!bound) return nullptr;
-        return placeholder(bound.GetPrim().GetPath());
-    }
-    if (m_mdl_material_lookup.empty()) return nullptr;
-    pxr::UsdShadeMaterial bound = ComputeBoundMaterialFor(prim, m_bindingPurposes, &m_bindingCaches);
-    if (!bound) return nullptr;
-    auto it = m_mdl_material_lookup.find(bound.GetPrim().GetPath());
-    return it == m_mdl_material_lookup.end() ? nullptr : materials.at(it->second);
+    if (!m_materialJob && m_mdl_material_lookup.empty()) return nullptr;
+    pxr::SdfPath path;
+    if (auto known = m_bindingCaches.resolved.find(prim.GetPath()); known != m_bindingCaches.resolved.end())
+        path = known->second;
+    else if (auto bound = ComputeBoundMaterialFor(prim, m_bindingPurposes, &m_bindingCaches))
+        path = bound.GetPrim().GetPath();
+    if (path.IsEmpty()) return nullptr;
+    // Deferred materials: the bound material's placeholder.
+    auto find = [&](pxr::SdfPath const& material) -> Material* {
+        if (m_materialJob) return placeholder(material);
+        auto it = m_mdl_material_lookup.find(material);
+        return it == m_mdl_material_lookup.end() ? nullptr : materials.at(it->second);
+    };
+    // Double-sided geometry binds the back-surface variant where the
+    // collection made one (CollectBoundMaterials).
+    if (ShadesBackFaces(prim, m_options.time))
+        if (Material* variant = find(prism::materials::MaterialService::BackSurfaceVariantPath(path))) return variant;
+    return find(path);
 }
 
 Material* USDMesh::fallbackMaterial(pxr::UsdPrim const& prim)

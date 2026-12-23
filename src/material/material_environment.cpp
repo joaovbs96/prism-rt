@@ -1,5 +1,6 @@
 #include "material_environment.h"
 
+#include "core/utf8_path.h"
 #include "material/materialx/shared_mdl_context.h"
 #include "material/mdl/context.h"
 
@@ -17,7 +18,7 @@ std::atomic<bool> gFailed{false};
 bool IsDirectory(std::string const& path)
 {
     std::error_code error;
-    return std::filesystem::is_directory(path, error);
+    return std::filesystem::is_directory(Utf8Path(path), error);
 }
 } // namespace
 
@@ -32,7 +33,7 @@ std::string MaterialEnvironmentProblem(std::string const& libraries, std::string
     }
     std::error_code error;
     if (!IsDirectory(libraries) ||
-        !std::filesystem::exists(std::filesystem::path(libraries) / "stdlib" / "stdlib_defs.mtlx", error))
+        !std::filesystem::exists(Utf8Path(libraries) / "stdlib" / "stdlib_defs.mtlx", error))
         return "the MaterialX libraries were not found: '" + libraries +
                "' is not a MaterialX 'libraries' directory (stdlib/stdlib_defs.mtlx is missing)." + kFix;
     const std::string modules = mdlPath.empty() ? libraries + "/mdl" : mdlPath;

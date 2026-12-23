@@ -55,10 +55,11 @@ protected:
     void* RenderBuffer(int slot, size_t bytes) override;
     uint64_t MaxBufferBytes() const override;
     bool PrepareLightAovs(std::string* error) override;
-    void ExpectLightAovs() override;
+    bool ExpectLightAovs() override;
     bool Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds,
                   std::string* error) override;
     const char* LogPrefix() const override { return "PrismRT Metal: "; }
+    bool Unusable() const override;
     bool DenoiseAccumulation(ImageRequest const& request, std::vector<int> const& samples) override;
 
 private:
@@ -66,6 +67,11 @@ private:
     // Prepares the scene; on failure reports it (once per reason) and
     // returns true: the scene is then rendered by m_cpu.
     bool RendersOnCpu(SceneManager& scene);
+    // After GPU work that lost the device (it was not lost before: `lostBefore`):
+    // true when the work is to be done again with m_cpu (the fallback is
+    // reported once, by RendersOnCpu); false when the device was asked for
+    // (RequireDevice) or the device is not lost, and the GPU work's result stands.
+    bool LostDuringWork(SceneManager& scene, bool lostBefore);
 
     std::unique_ptr<Impl> m_impl;
     std::unique_ptr<RenderDevice> m_cpu;

@@ -4,27 +4,40 @@
     release_assets.py --version <version> --packages <dir> --wheels <dir> --out <dir>
 
 The assets, all named prismrt-<version>-...:
-- the four packages as built, already named by the version, each with the top-level folder
+- the three packages as built, already named by the version, each with the top-level folder
   prismrt-<version>:
-  prismrt-<version>-windows-x86_64.zip, prismrt-<version>-linux-x86_64.tar.gz,
-  prismrt-<version>-linux-x86_64-cli.tar.gz and prismrt-<version>-macos-arm64.tar.gz;
+  prismrt-<version>-windows-x86_64.zip, prismrt-<version>-linux-x86_64.tar.gz and
+  prismrt-<version>-macos-arm64.tar.gz;
 - the four wheels of each platform in one zip, prismrt-<version>-python-<os>-<arch>.zip, whose
   top-level folder, prismrt-<version> as in the packages, holds the wheels (their PyPI names
   unchanged);
 - prismrt-<version>-SHA256SUMS.txt, the SHA-256 of every other asset (sha256sum -c reads it).
 
-Fails when a package is missing or carries another name, when a platform does not have exactly
-four wheels of the version, or when the folders hold anything else. The packages are copied, not
-changed, so their build provenance still holds.
+Fails when a package is missing, carries another name or lacks a file of the options CI builds with
+(PACKAGE_FILES), when a platform does not have exactly four wheels of the version, or when the
+folders hold anything else. The packages are copied, not changed, so their build provenance still
+holds.
 """
 import argparse
 import hashlib
+import re
 import shutil
 import sys
+import tarfile
 import zipfile
 from pathlib import Path
 
-PACKAGES = ("windows-x86_64.zip", "linux-x86_64.tar.gz", "linux-x86_64-cli.tar.gz", "macos-arm64.tar.gz")
+PACKAGES = ("windows-x86_64.zip", "linux-x86_64.tar.gz", "macos-arm64.tar.gz")
+# Files of build options in each package (regular expressions of the paths under its top-level
+# folder): with the option off, a package is made all the same and works without the feature.
+PACKAGE_FILES = {
+    "windows-x86_64.zip": (r"bin/openvdb\.dll", r"bin/prism_shaders\.pack", r"bin/fileformatUtils\.dll", r"prism_viewer\.bat",
+                           r"bin/prismrt-viewer\.exe", r"bin/hydra_viewport_host\.exe"),
+    "linux-x86_64.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack", r"lib/libfileformatUtils\.so",
+                            r"prism_viewer\.sh", r"bin/prismrt-viewer", r"bin/hydra_viewport_host"),
+    "macos-arm64.tar.gz": (r"lib/libopenvdb[^/]*\.dylib", r"lib/libfileformatUtils\.dylib", r"prism_viewer\.sh",
+                           r"bin/prismrt-viewer", r"bin/hydra_viewport_host"),
+}
 # Bundle name: the wheel platform tag (tools/ci/check_dists.py PLATFORMS).
 WHEEL_PLATFORMS = {"windows-x86_64": "win_amd64", "linux-x86_64": "manylinux_2_28_x86_64",
                    "macos-arm64": "macosx_14_0_arm64"}
@@ -41,6 +54,18 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def missing_files(package: Path, patterns: tuple[str, ...]) -> list[str]:
+    """The patterns that no file of the package matches."""
+    if package.suffix == ".zip":
+        with zipfile.ZipFile(package) as archive:
+            names = archive.namelist()
+    else:
+        with tarfile.open(package) as archive:
+            names = archive.getnames()
+    paths = [name.partition("/")[2] for name in names]
+    return [pattern for pattern in patterns if not any(re.fullmatch(pattern, path) for path in paths)]
+
+
 def make(version: str, packages: Path, wheels: Path, out: Path) -> list[str]:
     errors = []
     out.mkdir(parents=True, exist_ok=True)
@@ -50,6 +75,11 @@ def make(version: str, packages: Path, wheels: Path, out: Path) -> list[str]:
                for name in sorted(present - expected)]
     errors += [f"package {name}: missing" for name in sorted(expected - present)]
     for name in sorted(expected & present):
+        try:
+            errors += [f"package {name}: holds no {pattern}, which CI builds with"
+                       for pattern in missing_files(packages / name, PACKAGE_FILES[name.removeprefix(f"prismrt-{version}-")])]
+        except (OSError, EOFError, tarfile.TarError, zipfile.BadZipFile) as error:
+            errors.append(f"package {name}: {error}")
         shutil.copyfile(packages / name, out / name)
 
     used = set()

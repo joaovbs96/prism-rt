@@ -18,6 +18,15 @@ inputs:
   push-cache:
     description: "'true' writes the layers to the cache repository, otherwise it is only read"
     default: "false"
+  retry-once:
+    description: "'true' runs a failed build once more, from its finished layers: for the dependency stages, never the PrismRT build or the tests"
+    default: "false"
+  bundle:
+    description: "'true' takes the dependencies from the bundles of prism-rt-deps instead of building them"
+    default: "false"
+  deps-run:
+    description: A CI run of prism-rt-deps to take the bundles from instead of its release
+    default: ""
   token:
     description: A token that can read (and, to push, write) the cache repository's packages
     required: true
@@ -72,21 +81,39 @@ runs:
         REPO: ${{ inputs.cache-repo }}
       run: printf '%s' "$TOKEN" | podman login "${REPO%%/*}" --username "$GITHUB_ACTOR" --password-stdin
 
+    - name: Fetch the archives of the unreleased stack
+      if: inputs.bundle == 'true' && inputs.deps-run != ''
+      shell: bash
+      env:
+        RUN_ID: ${{ inputs.deps-run }}
+        GH_TOKEN: ${{ inputs.token }}
+        PRISM_DEPS_DIR: ${{ runner.temp }}/deps-stack
+      run: python3 tools/fetch_deps.py --profile wheel --run "$RUN_ID"
+
     - name: Build
       shell: bash
       env:
         ARGS: ${{ inputs.args }}
+        BUNDLE: ${{ inputs.bundle }}
+        BUNDLE_ASSETS: ${{ inputs.deps-run && format('{0}/deps-stack/runs/{1}-linux-x86_64/release', runner.temp, inputs.deps-run) }}
         OUT: ${{ inputs.out }}
         REPO: ${{ inputs.cache-repo }}
         PUSH: ${{ inputs.push-cache }}
+        RETRY_ONCE: ${{ inputs.retry-once }}
       run: |
         podman --version
         cache=(--cache-from "$REPO")
         [ "$PUSH" != true ] || cache+=(--cache-to "$REPO")
+        bundle=()
+        [ "$BUNDLE" != true ] || bundle=(--bundle)
+        [ "$BUNDLE" != true ] || [ -z "$BUNDLE_ASSETS" ] || bundle=(--bundle-assets "$BUNDLE_ASSETS")
+        retry=()
+        [ "$RETRY_ONCE" != true ] ||
+          retry=(python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "manylinux dependencies ($ARGS)" --)
         # JOBS is a build argument of every stage: the same value on every
         # runner keeps the cached layers valid.
         # shellcheck disable=SC2086
-        tools/build_wheels_manylinux.sh --engine podman --jobs 4 "${cache[@]}" $ARGS \
+        "${retry[@]}" tools/build_wheels_manylinux.sh --engine podman --jobs 4 "${cache[@]}" "${bundle[@]}" $ARGS \
           --pbrt-source scene-plugins/usd-pbrt --mitsuba-source scene-plugins/usd-mitsuba \
           --core-source scene-plugins/usd-pbrt/external/core "$OUT"
         df -h /

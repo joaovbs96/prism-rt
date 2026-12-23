@@ -8,6 +8,7 @@
 #include "renderer/renderer_options.h"
 #include "renderer/viewport_defaults.h"
 #include "texture/texture_service.h"
+#include "host_thread_priority.h"
 #include "published_pick_scene.h"
 #include "render_drive.h"
 
@@ -35,6 +36,10 @@ PXR_NAMESPACE_CLOSE_SCOPE
 
 namespace prism::hydra {
 
+// prism:preview:minScale by default in an interactive host and in a batch one.
+inline constexpr float kInteractivePreviewMinScale = 0.1f;
+inline constexpr float kBatchPreviewMinScale = 0.5f;
+
 struct RenderSettings;
 // The scale of media the settings give the scene (SceneManager::
 // metersPerUnit): 1 in scene media units; in auto media units the host's
@@ -46,6 +51,7 @@ struct RenderSettings {
     int samples = prism::defaults::kSamplesPerPixel;
     int maxDepth = prism::defaults::kMaxDepth;
     int rouletteDepth = prism::defaults::kRouletteDepth;
+    int maxVolumeDepth = prism::defaults::kMaxVolumeDepth;
     int seed = int(prism::defaults::kSeed);
     // The radiance clamps (RenderSettings::indirectClamp).
     float indirectClamp = prism::defaults::kIndirectClamp;
@@ -69,6 +75,8 @@ struct RenderSettings {
     int subdivisionBudgetFaces = prism::defaults::FromEnvironment().subdivisionBudgetFaces;
     int displacementLevel = prism::defaults::FromEnvironment().displacementLevel;
     int displacementMaxFaces = prism::defaults::FromEnvironment().displacementMaxFaces;
+    // The diameter of curves without widths (prism:geometry:defaultCurveWidth).
+    double defaultCurveWidth = prism::defaults::FromEnvironment().defaultCurveWidth;
     // GPU texture budget in MiB, 0: 45% of device memory
     // (prism:materials:gpuTextureBudgetMiB, default PRISM_GPU_TEXTURE_BUDGET_MIB).
     int gpuTextureBudgetMiB = prism::defaults::FromEnvironment().gpuTextureBudgetMiB;
@@ -141,13 +149,47 @@ struct RenderSettings {
     prism::MneeMode mnee = prism::defaults::FromEnvironment().mnee;
     // prism:paths:causticPass (default PRISM_CAUSTIC_PASS).
     prism::CausticPassMode causticPass = prism::defaults::FromEnvironment().causticPass;
+    // prism:preview:enabled: false skips the reduced-resolution preview.
+    bool previewEnabled = true;
+    // Hydra's enableInteractive (HdRenderSettingsTokens): false, as batch
+    // hosts set it, also skips the preview.
+    bool enableInteractive = true;
     bool adaptivePreview = true;
     bool domeLightCameraVisibility = true;
     int previewTargetMs = 33;
     // 0: automatic (96 on the CPU; on GPU devices the full resolution with
     // adaptive previews, else 512).
     int previewMaxDimension = 0;
-    int refinementDelayMs = 100;
+    int refinementDelayMs = 30;
+    // prism:preview:mode: approximate (the default of interactive hosts;
+    // enableInteractive false makes it pathTraced unless the host or a prim
+    // sets it), direct or pathTraced.
+    enum class PreviewMode { PathTraced, Direct, Approximate };
+    PreviewMode previewMode = PreviewMode::Approximate;
+    // prism:preview:minScale, prism:preview:denoise, prism:preview:holdSamples
+    // (session::ProgressiveSettings). minScale is 0.1 in an interactive host
+    // (the preview follows a camera move at a tenth of the view when it must)
+    // and 0.5 with enableInteractive false, unless the host or a prim sets it.
+    float previewMinScale = kInteractivePreviewMinScale;
+    bool previewDenoise = prism::defaults::ViewportPreviewDenoise();
+    int previewHoldSamples = 0;
+    // prism:preview:holdMs (0-2000, default PRISM_PREVIEW_HOLD_MS): how long
+    // the full render may keep an approximate or direct preview on display.
+    // -1 while unset: half a second with previewHoldSamples, else none.
+    int previewHoldMs = prism::defaults::FromEnvironment().previewHoldMs;
+    // The CPU device's passes (prism:device:cpuReservedThreads and
+    // cpuWorkerPriority, default PRISM_CPU_RESERVED_THREADS and
+    // PRISM_CPU_WORKER_PRIORITY).
+    int cpuReservedThreads = prism::defaults::FromEnvironment().cpuReservedThreads;
+    prism::CpuWorkerPriority cpuWorkerPriority = prism::defaults::FromEnvironment().cpuWorkerPriority;
+    // prism:hydra:keepPassScratch: the render's storage stays between camera
+    // moves. On in an interactive host, off with enableInteractive false,
+    // unless the host, a prim or PRISM_KEEP_PASS_SCRATCH sets it.
+    bool keepPassScratch = prism::defaults::FromEnvironment().keepPassScratch != 0;
+    // prism:hydra:hostThreadPriority (default PRISM_HYDRA_HOST_THREAD_PRIORITY):
+    // the host thread that runs the render pass, while an interactive render
+    // is unconverged (host_thread_priority.h).
+    HostThreadPriority hostThreadPriority = HostThreadPriorityFromEnvironment();
     int resourceRevision = 0;
     bool sphereBatching = false;
     // Camera rays through the pixel centre (prism:sampling:pixelCenters; default
@@ -310,6 +352,8 @@ struct PublishedFrame {
     unsigned int height = 0;
 };
 
+namespace test { struct PlacementCheck; }
+
 class SceneBridge final
 {
 public:
@@ -349,12 +393,24 @@ public:
     // The host's Stop: stops the render thread, and the preparation worker
     // does not restart it until the host's next Execute or Restart.
     void Stop();
+    // After the render pass's Execute, on the host's thread: raises that
+    // thread while an interactive render is unconverged
+    // (prism:hydra:hostThreadPriority, host_thread_priority.h).
+    void NoteHostExecute();
+    // Lowers the raised host thread back (the host's Pause).
+    void RestoreHostThread();
     // Ends the preparation worker and cancels running preparation (scene
     // conversion, device jobs), so destruction does not wait for them.
     // Called by the destructor; idempotent.
     void Shutdown();
     void Render();
-    bool IsConverged() const { return _converged.load(); }
+    // The render finished and the frame shown is of the current scene and
+    // camera (displayedFrameCurrent), or no such frame can come: the render
+    // failed, made no image (no scene, an output of zero size), or the edits
+    // could not be prepared (snapshotError). A host that waits for
+    // convergence therefore never saves a stale frame and never waits for
+    // ever.
+    bool IsConverged() const;
     pxr::SdfPath GetPrimPath(int primId) const;
     pxr::SdfPath GetInstancerPath(int primId) const;
     std::vector<pxr::PrismRenderBuffer *> GetRenderBuffers() const;
@@ -366,6 +422,7 @@ public:
     prism::Progress::Snapshot GetProgress() const;
 
 private:
+    friend struct test::PlacementCheck;
     class Impl;
     // Prepare's work. `background`: the preparation worker's step, which
     // takes the frame's state the host gave last (no camera, binding or
@@ -383,7 +440,7 @@ private:
     void _CheckMemoryTextures();
     bool _BackgroundStep();
     std::unique_ptr<Impl> _impl;
-    std::atomic<bool> _converged{true};
+    std::atomic<bool> _converged{false};
 };
 
 } // namespace prism::hydra

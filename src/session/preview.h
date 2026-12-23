@@ -23,11 +23,32 @@ struct PreviewResult {
     uint64_t publishedBytes = 0;
     uint64_t tracedPixels = 0;
     uint64_t boundAovCount = 0;
+    bool denoised = false;
+    double denoiseMilliseconds = 0.0;  // included in traceMilliseconds
+};
+
+// How one preview renders (the engine decides).
+struct PreviewOptions {
+    bool direct = false;   // device::PreviewRequest::directOnly
+    bool approximate = false; // device::PreviewRequest::approximate
+    bool denoise = false;  // denoise the colour with the albedo and normal guides
+};
+
+// Buffers kept across previews: a full-resolution preview would otherwise
+// allocate and fault in every output's image at every camera move.
+struct PreviewScratch {
+    std::vector<std::vector<float>> floats;
+    std::vector<std::vector<int>> ints;
+    std::vector<float> denoise;  // colour RGBA, albedo, normal (kDenoiseFloats per pixel)
+    std::vector<float> denoised; // RGBA
+    ApproximateFilterScratch filter;            // the approximate preview's (FilterApproximatePreview)
+    std::vector<ApproximateGuidePixel> guides;  // its guides
 };
 
 PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, ProgressiveSettings const &settings,
                             int previewMaxDimension, std::vector<ProgressiveOutput> const &outputs,
                             ProgressiveTarget &target, Frame const &frame, std::atomic<uint64_t> &colorTracedPixels,
-                            device::RenderDevice &renderDevice);
+                            device::RenderDevice &renderDevice, PreviewOptions const &options = {},
+                            PreviewScratch *scratch = nullptr);
 
 } // namespace prism::session

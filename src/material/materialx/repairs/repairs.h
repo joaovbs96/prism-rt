@@ -138,6 +138,7 @@ void RunRepairs(RepairStage stage, RepairContext& context);
 // The repairs DocumentLoader::load runs, in the files above.
 void NormalizeColorSpaces(const MaterialX::DocumentPtr& doc, const MaterialX::DocumentPtr& library = nullptr);
 void MakeGraphNodeNamesUnique(const MaterialX::DocumentPtr& doc);
+void RenameMultiOutputNodes(const MaterialX::DocumentPtr& doc);
 void KeepOneOutputColorTransform(const MaterialX::DocumentPtr& doc);
 void SkipEmptyImageColorTransform(const MaterialX::DocumentPtr& doc);
 void ConvertConstantAddressDefaults(const MaterialX::DocumentPtr& doc, const MaterialX::DocumentPtr& library,
@@ -160,6 +161,9 @@ void ExpandThinWalledOpenPbr(const MaterialX::DocumentPtr& doc, bool couple);
 // surface is `node` (its graph published) get it as their back surface too.
 size_t MakeSurfacesThinWalled(const MaterialX::NodeGraphPtr& graph);
 void ShareBackSurface(const MaterialX::NodePtr& node);
+// gltf_pbr of a constant IOR of at most 1 without a specular input gets
+// specular 0 (gltf_pbr.cpp).
+void ZeroUnitIorSpecular(const MaterialX::DocumentPtr& doc);
 // The gltf_pbr extension table's edits that `repairs` enables (gltf_pbr.cpp);
 // `couple` also couples the edited nodes' reflection and transmission (the
 // transmission-fresnel repair).
@@ -179,6 +183,10 @@ void RemapColor4InVector4(const MaterialX::DocumentPtr& doc);
 void ThinWalledSubsurfaceColorOnce(const MaterialX::DocumentPtr& doc);
 void SampleHeightGradients(const MaterialX::DocumentPtr& doc);
 void SplitTopBottomOnV(const MaterialX::DocumentPtr& doc);
+void KeepHairSlot(const MaterialX::DocumentPtr& doc);
+void RemapHairCuticleAngle(const MaterialX::DocumentPtr& doc);
+void KeepVolumeShader(const MaterialX::DocumentPtr& doc);
+void ScaleVolumeAbsorption(const MaterialX::DocumentPtr& doc);
 void SplitCurveLayers(const MaterialX::DocumentPtr& doc);
 void CorrectRoughDielectricReflection(const MaterialX::DocumentPtr& doc);
 void LayerCoatsBySpecification(const MaterialX::DocumentPtr& doc);

@@ -15,6 +15,10 @@
 #ifndef PRISM_FEATURE_SPHERES
 #define PRISM_FEATURE_SPHERES 1
 #endif
+// Round linear curves (procedural primitives).
+#ifndef PRISM_FEATURE_CURVES
+#define PRISM_FEATURE_CURVES 1
+#endif
 // prism:geometry:honorDoubleSided back-face culling of triangles.
 #ifndef PRISM_FEATURE_CULLING
 #define PRISM_FEATURE_CULLING 1
@@ -85,6 +89,16 @@
 // the driver may round the rest of a raygen shader differently without it.
 #ifndef PRISM_FEATURE_MEDIUM_GUIDING
 #define PRISM_FEATURE_MEDIUM_GUIDING 1
+#endif
+// Heterogeneous volumes (volumes.h): delta and ratio tracking through density
+// grids. Off unless the host defines it 1: the code needs the backend's volume
+// buffers and NanoVDB's headers, which not every device and build has.
+#ifndef PRISM_FEATURE_VOLUMES
+#define PRISM_FEATURE_VOLUMES 0
+#endif
+// Volume materials: coefficient tables and emission. Off unless the host defines it 1.
+#ifndef PRISM_FEATURE_VOLUME_MATERIALS
+#define PRISM_FEATURE_VOLUME_MATERIALS 0
 #endif
 // Each needs the one before it.
 #if !PRISM_FEATURE_MEDIA

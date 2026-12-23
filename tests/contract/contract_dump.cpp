@@ -88,6 +88,8 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["renderSettings"] = Quote(o.renderSettings);
     d["outputDirectory"] = Quote(o.outputDirectory);
     d["device"] = Quote(prism::device::ToString(o.device));
+    d["cpuWorkerPriority"] = Quote(prism::CpuWorkerPriorityName(o.cpuWorkerPriority));
+    d["cpuReservedThreads"] = std::to_string(o.cpuReservedThreads);
     d["cameraPosition"] = o.cameraPosition ? Triple(*o.cameraPosition) : "null";
     d["cameraTarget"] = o.cameraTarget ? Triple(*o.cameraTarget) : "null";
     d["gltfLightScale"] = Number(o.gltfLightScale);
@@ -105,6 +107,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["height"] = std::to_string(o.height);
     d["samples"] = std::to_string(o.samples);
     d["maxDepth"] = std::to_string(o.depth);
+    d["maxVolumeDepth"] = std::to_string(o.volumeDepth);
     d["rouletteDepth"] = std::to_string(o.roulette);
     d["seed"] = std::to_string(o.seed);
     d["exposure"] = Number(o.exposure);
@@ -132,6 +135,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["subdivisionBudgetFaces"] = std::to_string(o.subdivisionBudgetFaces);
     d["displacementLevel"] = std::to_string(o.displacementLevel);
     d["displacementMaxFaces"] = std::to_string(o.displacementMaxFaces);
+    d["defaultCurveWidth"] = Number(o.defaultCurveWidth);
     d["time"] = o.time ? Number(*o.time) : "null";
     d["shutter"] = o.shutter ? "[" + Number(o.shutter->open) + ", " + Number(o.shutter->close) + "]" : "null";
     d["motionBlur"] = Bool(o.motionBlur);

@@ -31,8 +31,10 @@
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/metal_material_callable.h"
 #include "device/gpu/shader_sources.h"
+#include "device/gpu/spirv_rules.h"
 #include "material/program/gpu_program_code.h"
 #include "material/program/program_producers.h"
+#include "scene/volume_grid.h"
 #ifdef PRISM_HAS_VULKAN
 #include "device/vulkan/vulkan_device.h"
 #include "device/vulkan/vulkan_material_calls.h"
@@ -98,6 +100,17 @@ std::vector<std::pair<std::string, uint32_t>> FeatureSets(bool eachOff)
     for (uint32_t spaces = 1; spaces < 4; ++spaces)
         sets.push_back({std::format("texture-spaces-{}", spaces), WithKernelTextureSpaces(kAllKernelFeatures, spaces)});
     return sets;
+}
+
+// The feature sets of scenes with volumes (none in a build without NanoVDB's headers).
+std::vector<std::pair<std::string, uint32_t>> VolumeFeatureSets()
+{
+    if (!prism::volume::Supported()) return {};
+    constexpr uint32_t materials = kFeatureVolumes | kFeatureVolumeMaterials;
+    return {{"volumes", kAllKernelFeatures | kFeatureVolumes},
+            {"volumes-only", kFeatureVolumes},
+            {"volume-materials", kAllKernelFeatures | materials},
+            {"volume-materials-only", materials}};
 }
 
 // Removes every line `line` from `source` (a define the assembly added).
@@ -201,6 +214,15 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
                                   aovs ? "-aovs" : ""),
                       ok, source, error, HlslTarget::Spirv, library);
             }
+    // Scenes with volumes, in both layouts.
+    for (auto const& [name, features] : VolumeFeatureSets())
+        for (bool aovs : {false, true}) {
+            bool ok = AssembleVulkanKernel(empty.code, &source, &error, aovs, features);
+            v.add(std::format("vulkan-kernel-{}{}", name, aovs ? "-aovs" : ""), ok, source, error, HlslTarget::Spirv);
+            ok = vk::RaygenSource(vk::ReorderMode::Program, 8, false, &source, &error, aovs, true, features);
+            v.add(std::format("vulkan-raygen-{}{}", name, aovs ? "-aovs" : ""), ok, source, error, HlslTarget::Spirv,
+                  library);
+        }
     for (bool nested : {false, true})
         for (bool emitters : {false, true}) {
             const bool ok = vk::RaygenSource(vk::ReorderMode::Off, 1, emitters, &source, &error, false, nested);
@@ -246,6 +268,17 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
                                             std::string(), &source, &error);
                 v.add(std::format("{}-kernel-tables-{}{}", path, name, aovs ? "-aovs" : ""), ok, source, error,
                       target);
+                ok = MetalCallingKernelSource(spirvCross, true, false, aovs, features, std::string(), &source, &error);
+                v.add(std::format("{}-{}-{}{}", path, spirvCross ? "function-kernel" : "raygen", name,
+                                  aovs ? "-aovs" : ""),
+                      ok, source, error, target, spirvCross ? HlslStage{} : HlslStage{"lib_6_6", ""});
+            }
+        // Scenes with volumes, in both layouts.
+        for (auto const& [name, features] : VolumeFeatureSets())
+            for (bool aovs : {false, true}) {
+                bool ok = MetalKernelSource(empty.code, ProgramForm::HlslSource, features, aovs, spirvCross,
+                                            std::string(), &source, &error);
+                v.add(std::format("{}-kernel-{}{}", path, name, aovs ? "-aovs" : ""), ok, source, error, target);
                 ok = MetalCallingKernelSource(spirvCross, true, false, aovs, features, std::string(), &source, &error);
                 v.add(std::format("{}-{}-{}{}", path, spirvCross ? "function-kernel" : "raygen", name,
                                   aovs ? "-aovs" : ""),
@@ -365,7 +398,7 @@ int main(int argc, char** argv)
     };
     auto okFile = [&](Variant const& variant) {
         return okDirectory / SourceDigest(variant.source + "|" + TargetName(variant.target) + "|" +
-                                          HlslCompilerSignature(variant.target, stageOf(variant)));
+                                          HlslCompilerSignature(variant.target, stageOf(variant)) + "|spirv rules 1");
     };
     if (jobs <= 0) jobs = int(std::clamp<unsigned>(std::thread::hardware_concurrency() / 2, 1u, 8u));
     std::mutex outputMutex;
@@ -382,8 +415,14 @@ int main(int argc, char** argv)
             }
             std::vector<char> binary;
             std::string error;
-            const bool done = CompileHlsl(variant.source, variant.target, work, &binary, &error, stageOf(variant)) &&
-                              !binary.empty();
+            bool done = CompileHlsl(variant.source, variant.target, work, &binary, &error, stageOf(variant)) &&
+                        !binary.empty();
+            // The rules of the Vulkan kernels DXC does not check (device/gpu/spirv_rules.h). The
+            // Metal device's SPIR-V (SpirvOptimized) only passes through SPIRV-Cross.
+            if (done && variant.target == HlslTarget::Spirv) {
+                error = SpirvRuleViolation(binary.data(), binary.size());
+                done = error.empty();
+            }
             if (done) {
                 ++compiled;
                 if (!injectError) std::ofstream(ok) << variant.name << '\n';
@@ -403,7 +442,7 @@ int main(int argc, char** argv)
     if (!failures.empty()) {
         std::sort(failures.begin(), failures.end());
         for (auto const& failure : failures) std::cerr << "prism_shader_check: FAILED " << failure << "\n";
-        std::cerr << std::format("prism_shader_check: {} of {} GPU shader variants failed to compile\n",
+        std::cerr << std::format("prism_shader_check: {} of {} GPU shader variants failed\n",
                                  failures.size(), selected.size());
         return 1;
     }
