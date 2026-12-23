@@ -251,8 +251,10 @@ int main()
         require(!Occluded(occluders, scene, 0.0f, 5.0f, 0.5f), "nothing blocks before the wall");
     }
 
-    // Hair: an opaque curve blocks and a cutout one doesn't.
-    {
+    // Hair: an opaque curve blocks and a cutout one doesn't, as straight
+    // pieces and as cubic segments.
+    for (const bool cubic : {false, true}) {
+        const std::string kind = cubic ? "cubic " : "refined ";
         Diffuse opaque(nullptr);
         prism::hydra::FallbackMaterial cutout(nullptr, 0.5f);
         prism::hydra::FallbackMaterial varying(nullptr, 1.0f, false, true); // displayOpacity per curve or point
@@ -266,7 +268,10 @@ int main()
             desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
             desc.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
             desc.widthsInterpolation = prism::Interpolation::Constant;
-            auto curves = std::make_unique<CurveGeometry>(prism::curves::Refine(desc, 1.0));
+            prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 1.0);
+            std::shared_ptr<prism::curves::CubicCurves const> segments;
+            if (cubic) segments = prism::curves::MakeCubicCurves(desc, 1.0, refined, {});
+            auto curves = std::make_unique<CurveGeometry>(std::move(refined), segments);
             curves->material = material;
             scene.place(int(curves->setupEmbree(device, scene.scene)), curves.get(), false);
             return curves;
@@ -277,17 +282,17 @@ int main()
         const auto plain = hair(6.0f, nullptr);
         scene.commitScene();
         const OpaqueOccluders occluders = OpaqueOccluders::Build(scene, false);
-        require(occluders.kind(0) == Kind::Opaque, "the hair is opaque");
-        require(occluders.kind(1) == Kind::NotOpaque, "the hair with a cutout isn't");
-        require(occluders.kind(2) == Kind::NotOpaque, "hair whose opacity varies isn't");
-        require(occluders.kind(3) == Kind::Opaque, "hair without a material is opaque");
-        require(Occluded(occluders, scene, 0.0f, 5.0f, -5.0f), "opaque hair blocks");
-        require(!Occluded(occluders, scene, 2.0f, 5.0f, -5.0f), "cutout hair does not");
-        require(!Occluded(occluders, scene, 4.0f, 5.0f, -5.0f), "hair whose opacity varies does not");
-        require(Occluded(occluders, scene, 6.0f, 5.0f, -5.0f), "hair without a material blocks");
+        require(occluders.kind(0) == Kind::Opaque, kind + "hair is opaque");
+        require(occluders.kind(1) == Kind::NotOpaque, kind + "hair with a cutout isn't");
+        require(occluders.kind(2) == Kind::NotOpaque, kind + "hair whose opacity varies isn't");
+        require(occluders.kind(3) == Kind::Opaque, kind + "hair without a material is opaque");
+        require(Occluded(occluders, scene, 0.0f, 5.0f, -5.0f), "opaque " + kind + "hair blocks");
+        require(!Occluded(occluders, scene, 2.0f, 5.0f, -5.0f), "cutout " + kind + "hair does not");
+        require(!Occluded(occluders, scene, 4.0f, 5.0f, -5.0f), kind + "hair whose opacity varies does not");
+        require(Occluded(occluders, scene, 6.0f, 5.0f, -5.0f), kind + "hair without a material blocks");
         RTCRay ray = Ray(2.0f, 5.0f, -5.0f);
         rtcOccluded1(scene.scene, &ray);
-        require(ray.tfar < 0.0f, "the ray meets the cutout hair");
+        require(ray.tfar < 0.0f, "the ray meets the " + kind + "cutout hair");
     }
     rtcReleaseDevice(device);
     if (failures) return 1;

@@ -50,6 +50,8 @@ void OpaqueFilter(const RTCFilterFunctionNArguments* args)
     if (!query->occluders->blocks(*query->scene, *ray, *hit)) args->valid[0] = 0;
 }
 
+void OpaqueCubic(const RTCOccludedFunctionNArguments* args) { curves::OccludedByCubic(args, OpaqueFilter); }
+
 } // namespace
 
 OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
@@ -273,6 +275,7 @@ bool OpaqueOccluders::occluded(SceneManager& scene, RTCRay& ray, RTCScene top) c
     args.flags = RTCRayQueryFlags(RTC_RAY_QUERY_FLAG_INCOHERENT | RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER);
     args.context = &query.context;
     args.filter = OpaqueFilter;
+    args.occluded = OpaqueCubic; // the only user geometry
     rtcOccluded1(top, &ray, &args);
     return ray.tfar < 0.0f;
 }

@@ -86,36 +86,55 @@ RoundCubicHit Intersect(CubicCurves const& curves, unsigned box, RTCRay const& r
                                ray.tnear, ray.tfar, false);
 }
 
-void Intersected(RTCIntersectFunctionNArguments const* args)
+// Whether `ray` meets the box's part of the curve: ends it there and fills `hit`.
+template <class Arguments>
+bool FindHit(Arguments const& args, RTCRay& ray, RTCHit& hit)
 {
-    if (args->valid[0] == 0) return;
-    auto const& curves = *static_cast<CubicCurves const*>(args->geometryUserPtr);
-    auto* rayhit = reinterpret_cast<RTCRayHit*>(args->rayhit);
-    const RoundCubicHit h = Intersect(curves, args->primID, rayhit->ray);
-    if (h.t < 0.0f) return;
+    auto const& curves = *static_cast<CubicCurves const*>(args.geometryUserPtr);
+    const RoundCubicHit h = Intersect(curves, args.primID, ray);
+    if (h.t < 0.0f) return false;
     // The correction may end in another box of the segment.
     const float at = h.u * float(curves.boxes);
     const uint32_t part = std::min(uint32_t(at), curves.boxes - 1);
-    rayhit->ray.tfar = h.t;
-    rayhit->hit.Ng_x = h.ng.x;
-    rayhit->hit.Ng_y = h.ng.y;
-    rayhit->hit.Ng_z = h.ng.z;
-    rayhit->hit.u = at - float(part);
-    rayhit->hit.v = 0.0f;
-    rayhit->hit.primID = args->primID - args->primID % curves.boxes + part;
-    rayhit->hit.geomID = args->geomID;
-    rayhit->hit.instID[0] = args->context->instID[0];
+    ray.tfar = h.t;
+    hit.Ng_x = h.ng.x;
+    hit.Ng_y = h.ng.y;
+    hit.Ng_z = h.ng.z;
+    hit.u = at - float(part);
+    hit.v = 0.0f;
+    hit.primID = args.primID - args.primID % curves.boxes + part;
+    hit.geomID = args.geomID;
+    hit.instID[0] = args.context->instID[0];
+    return true;
+}
+
+void Intersected(RTCIntersectFunctionNArguments const* args)
+{
+    if (args->valid[0] == 0) return;
+    auto* rayhit = reinterpret_cast<RTCRayHit*>(args->rayhit);
+    FindHit(*args, rayhit->ray, rayhit->hit);
 }
 
 void Occluded(RTCOccludedFunctionNArguments const* args)
 {
-    if (args->valid[0] == 0) return;
-    auto* ray = reinterpret_cast<RTCRay*>(args->ray);
-    if (Intersect(*static_cast<CubicCurves const*>(args->geometryUserPtr), args->primID, *ray).t >= 0.0f)
-        ray->tfar = -INFINITY;
+    OccludedByCubic(args, nullptr);
 }
 
 } // namespace
+
+void OccludedByCubic(RTCOccludedFunctionNArguments const* args, RTCFilterFunctionN filter)
+{
+    if (args->valid[0] == 0) return;
+    auto* ray = reinterpret_cast<RTCRay*>(args->ray);
+    const float end = ray->tfar;
+    RTCHit hit{};
+    if (!FindHit(*args, *ray, hit)) return;
+    int valid = -1;
+    const RTCFilterFunctionNArguments found{&valid, args->geometryUserPtr, args->context,
+                                            reinterpret_cast<RTCRayN*>(ray), reinterpret_cast<RTCHitN*>(&hit), 1};
+    if (filter) filter(&found);
+    ray->tfar = valid ? -INFINITY : end;
+}
 
 std::array<float, 4> CubicCurves::point(size_t segment, float u) const
 {

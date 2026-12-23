@@ -46,6 +46,10 @@ struct CubicCurves {
     PRISM_INTERNAL_API RTCGeometry embreeGeometry(RTCDevice device) const;
 };
 
+// The occlusion callback of embreeGeometry's user geometry, for queries with an
+// argument filter: Embree leaves calling it to the callback.
+PRISM_INTERNAL_API void OccludedByCubic(RTCOccludedFunctionNArguments const* args, RTCFilterFunctionN filter);
+
 // The cubic segments of `desc` where PRISM_EXACT_CURVES asks for them, else
 // null: "embree", or "capsules", with optional ",boxes,capsules,solves".
 // `refined` (Refine's result for `desc`) then has one piece per box.
