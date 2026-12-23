@@ -10,6 +10,7 @@
 #include "dispatch_parts.h"
 #include "gpu_scene.h"
 
+#include <array>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -193,12 +194,12 @@ private:
     // without, the device adds the film of the `paths` pixels listed in
     // kSlotPixels to their accumulated sums (kModeImage) and clears it, so
     // the film of the other pixels must be cleared (ClearCausticFilm)
-    // whenever the list changes.
+    // whenever the list changes. `sizes`: the parts of its light paths.
     bool CausticFrame(prism::CameraRayParameters const& camera, bool pixelCenters, bool lightAovs) const;
     void CausticSettings(GpuFrame& frame, uint32_t paths) const;
     bool ClearCausticFilm(uint32_t pixels, std::string* error);
     bool TraceCausticRound(GpuFrame const& frame, uint32_t sample, uint32_t paths, uint32_t seed, uint32_t pixels,
-                           std::vector<float>* color, double* gpuSeconds, std::string* error);
+                           PartSizes& sizes, std::vector<float>* color, double* gpuSeconds, std::string* error);
 
     GpuFrame BaseFrame(prism::CameraRayParameters const& camera, unsigned width,
                                    unsigned height) const;
@@ -213,16 +214,25 @@ private:
     // rounds and holds nothing.
     void SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint32_t pixels, int holdSample = 0,
                          std::function<bool()> const& abandoned = {});
-    // The time one part of a dispatch should take; 0 (one part) without
-    // scattering media.
-    double PartSeconds() const;
-    // Runs `frame` in parts (dispatch_parts.h) over the `pixels` pixels of
-    // `list` (in kSlotPixels), or a preview's without one, `replicas` threads
-    // each: the image is that of one dispatch. `addReplicas` takes the first
-    // entry and the size of each replicated part.
+    // The parts of the next dispatches of kernel mode `mode` (dispatch_parts.h),
+    // the first sized from what the scene's paths cost in that mode before
+    // (KeepCost).
+    PartSizes NewParts(uint32_t mode) const;
+    void KeepCost(uint32_t mode, PartSizes const& sizes);
+    // Runs `frame` in parts over the `pixels` pixels of `list` (in
+    // kSlotPixels), or a preview's without one, `replicas` threads each: the
+    // image is that of one dispatch. `addReplicas` takes the pixels of each
+    // replicated part.
     bool DispatchParts(GpuFrame frame, uint32_t const* list, size_t pixels, int replicas, PartSizes& sizes,
                        double* gpuSeconds, std::string* error,
-                       std::function<void(size_t first, size_t size)> const& addReplicas = {});
+                       std::function<void(uint32_t const* part, size_t size)> const& addReplicas = {});
+    // Dispatches one part, of `paths` paths.
+    bool DispatchPart(GpuFrame const& frame, size_t paths, PartSizes& sizes, double* gpuSeconds, std::string* error);
+
+    // The mean seconds per path of each kernel mode, in the scene of build
+    // m_costScene (GpuSceneData::build).
+    std::array<double, 6> m_pathCost{};
+    uint64_t m_costScene = 0;
 };
 
 bool GpuVerbose();

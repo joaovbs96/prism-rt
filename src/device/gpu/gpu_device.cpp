@@ -26,6 +26,7 @@
 #include <format>
 #include <iostream>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 
@@ -130,8 +131,8 @@ bool GpuRenderDevice::ClearCausticFilm(uint32_t pixels, std::string* error)
 }
 
 bool GpuRenderDevice::TraceCausticRound(GpuFrame const& frame, uint32_t sample, uint32_t paths, uint32_t seed,
-                                        uint32_t pixels, std::vector<float>* color, double* gpuSeconds,
-                                        std::string* error)
+                                        uint32_t pixels, PartSizes& sizes, std::vector<float>* color,
+                                        double* gpuSeconds, std::string* error)
 {
     if (color && !ClearCausticFilm(pixels, error)) return false;
     GpuSceneData const& data = Data();
@@ -144,7 +145,17 @@ bool GpuRenderDevice::TraceCausticRound(GpuFrame const& frame, uint32_t sample, 
     f.motion.y = asfloat(data.causticAliasOffset);
     f.motion.z = asfloat(data.causticAliasCount);
     f.motion.w = asfloat(pixels);
-    if (!Dispatch(f, paths, gpuSeconds, error)) return false;
+    // Each light path starts at random: any run of them is a part.
+    sizes.Begin(paths, 1);
+    for (uint32_t first = 0; first < paths; first += f.work.x) {
+        const size_t blocks = sizes.Next((size_t(paths - first) + PartSizes::kBlock - 1) / PartSizes::kBlock);
+        f.work.x = uint32_t(std::min<size_t>(paths - first, blocks * PartSizes::kBlock));
+        f.work.y = first;
+        if (first + f.work.x < paths) KeepFeedback();
+        if (!DispatchPart(f, f.work.x, sizes, gpuSeconds, error)) return false;
+    }
+    sizes.End();
+    KeepCost(kModeCaustic, sizes);
     if (!color) {
         // The resolve: one thread per listed pixel, the same float additions
         // as the host's below (kModeCausticResolve, gpu_caustic_resolve).
@@ -350,7 +361,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     }();
     const double kBatchTargetSeconds = BatchTargetSeconds();
     double secondsPerSample = 0.0; // of the last dispatch (0: none yet)
-    PartSizes parts(PartSeconds());
+    PartSizes parts = NewParts(kModeImage), causticParts = NewParts(kModeCaustic);
     bool listChanged = true;
     for (int sample = 0; sample < request.samples && !list.empty();) {
         // Cancelled (ImageRequest::cancel): stop at this sample boundary.
@@ -385,7 +396,6 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
         if (listChanged) {
             std::memcpy(RenderBuffer(kSlotPixels, list.size() * 4), list.data(), list.size() * 4);
             listChanged = false;
-            parts.PixelsChanged();
         }
         if (replicas > 1) RenderBuffer(kSlotOutput, outputBytes);
         GpuFrame f = frame;
@@ -396,23 +406,24 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
         if (caustic) CausticSettings(f, uint32_t(list.size()));
         if (blurs && sample > 0 && !ApplyMotion(scene, request.camera, sample, request.seed, f, &error))
             throw std::runtime_error(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " + error);
-        // Adds the replicas of `size` list entries from `first`, one part of
-        // the dispatch, to their pixels' sums.
-        auto addReplicas = [&](size_t first, size_t size) {
-            uint32_t const* const part = list.data() + first;
-            const size_t partThreads = size * size_t(replicas);
-            auto const* out = static_cast<const float*>(RenderBuffer(kSlotOutput, outputBytes));
-            auto* sums = static_cast<float*>(RenderBuffer(kSlotAccumulation, accumulationBytes));
-            // The sums of the listed pixels (the list is ascending): the
-            // colour sums, then the light AOV sums (each plane).
-            const size_t lo = part[0], span = size_t(part[size - 1]) - lo + 1;
-            std::vector<ByteRange> listed{{32 * lo, 32 * span}};
+        // Replicas are added on the host: the sums of the listed pixels (the
+        // list is ascending), the colour's, then the light AOVs' (each plane).
+        std::vector<ByteRange> listed;
+        if (replicas > 1) {
+            const size_t lo = list.front(), span = size_t(list.back()) - lo + 1;
+            listed.push_back({32 * lo, 32 * span});
             if (lightAovs && guidesOnly)
                 for (size_t plane = 0; plane < kGuideEntries; ++plane)
                     listed.push_back({32 * size_t(count) + 16 * size_t(count) * plane + 16 * lo, 16 * span});
             else if (lightAovs)
                 listed.push_back({32 * size_t(count) + 16 * kAovEntries * lo, 16 * kAovEntries * span});
             sync(DownloadRenderBuffer(kSlotAccumulation, listed, &error), "read back");
+        }
+        // Adds the replicas of the `size` pixels of one part of the dispatch.
+        auto addReplicas = [&](uint32_t const* part, size_t size) {
+            const size_t partThreads = size * size_t(replicas);
+            auto const* out = static_cast<const float*>(RenderBuffer(kSlotOutput, outputBytes));
+            auto* sums = static_cast<float*>(RenderBuffer(kSlotAccumulation, accumulationBytes));
             // Thread t = r * size + i is replica r of list entry i. Each
             // pixel is in the list once, so the entries reduce in parallel;
             // a pixel's replicas still add in order r = 0, 1, ... as in a
@@ -439,7 +450,6 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
                     }
                 }
             });
-            sync(UploadRenderBuffer(kSlotAccumulation, listed, &error), "write");
         };
         const double gpuBefore = gpuSeconds;
         const bool dispatched = sample == failSample
@@ -451,12 +461,13 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
                 "GPU render failed at sample {} of {} ({}x{}, {} threads, {:.1f} s of GPU time so far): {}.{}",
                 sample + 1, request.samples, request.width, request.height, threads, gpuSeconds, error,
                 FailureHint(error)), error);
+        if (replicas > 1) sync(UploadRenderBuffer(kSlotAccumulation, listed, &error), "write");
         if (dispatched && caustic) {
             // The round's light paths, added to the listed pixels' sums on
             // the device; the other pixels' film is cleared when the list changes.
             if ((causticListChanged && !ClearCausticFilm(count, &error)) ||
-                !TraceCausticRound(f, uint32_t(sample), uint32_t(list.size()), request.seed, count, nullptr,
-                                   &gpuSeconds, &error))
+                !TraceCausticRound(f, uint32_t(sample), uint32_t(list.size()), request.seed, count, causticParts,
+                                   nullptr, &gpuSeconds, &error))
                 ThrowRenderFailure(std::string(LogPrefix()) + std::format(
                     "the caustic pass failed at sample {} of {}: {}.{}", sample + 1, request.samples, error,
                     FailureHint(error)), error);
@@ -522,45 +533,78 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     if (request.coverage) *request.coverage = std::move(coverage);
     if (GpuVerbose())
         std::cerr << LogPrefix() << std::format("{} samples, GPU {:.3f} s, {} dispatches\n", request.samples, gpuSeconds,
-                                                parts.Dispatches());
+                                                parts.Dispatches() + causticParts.Dispatches());
     return pixels;
 }
 
-double GpuRenderDevice::PartSeconds() const
+namespace {
+// The time a dispatch took that the host started at `start`: `reported` by
+// the GPU (0: its queue has no timestamps), and no more than the host waited.
+double DispatchSeconds(double reported, std::chrono::steady_clock::time_point start)
 {
-    return Data().mediumScattering ? 8.0 * BatchTargetSeconds() : 0.0;
+    const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    return reported > 0.0 ? std::min(reported, waited) : waited;
+}
+} // namespace
+
+PartSizes GpuRenderDevice::NewParts(uint32_t mode) const
+{
+    GpuSceneData const& data = Data();
+    double cost = std::max(PartSizes::kFirstCost, kLightCost * double(data.analyticLights));
+    // Another view of the scene may cost several times what the last one did.
+    if (m_costScene == data.build && m_pathCost[mode] > 0.0) cost = std::min(cost, 16.0 * m_pathCost[mode]);
+    return PartSizes(8.0 * BatchTargetSeconds(), cost);
+}
+
+void GpuRenderDevice::KeepCost(uint32_t mode, PartSizes const& sizes)
+{
+    if (m_costScene != Data().build) m_pathCost = {};
+    m_costScene = Data().build;
+    m_pathCost[mode] = sizes.PathSeconds();
+}
+
+bool GpuRenderDevice::DispatchPart(GpuFrame const& frame, size_t paths, PartSizes& sizes, double* gpuSeconds,
+                                   std::string* error)
+{
+    const auto start = std::chrono::steady_clock::now();
+    double seconds = 0.0;
+    if (!Dispatch(frame, frame.work.x, &seconds, error)) return false;
+    if (gpuSeconds) *gpuSeconds += seconds;
+    sizes.Traced(paths, DispatchSeconds(seconds, start));
+    return true;
 }
 
 bool GpuRenderDevice::DispatchParts(GpuFrame frame, uint32_t const* list, size_t pixels, int replicas, PartSizes& sizes,
                                     double* gpuSeconds, std::string* error,
-                                    std::function<void(size_t, size_t)> const& addReplicas)
+                                    std::function<void(uint32_t const*, size_t)> const& addReplicas)
 {
+    constexpr size_t kBlock = PartSizes::kBlock;
     // Each pixel's replicas, or the consecutive samples of its thread.
     const size_t paths = size_t(replicas) * std::max(frame.work.w & 0x7fffffffu, 1u);
-    bool split = false;
-    for (size_t first = 0, size = 0; first < pixels; first += size) {
-        size = sizes.Next(pixels - first, paths);
-        const bool last = first + size == pixels;
-        split = split || !last;
-        // An image's part is the start of the list buffer, a preview's the
-        // threads from work.y on.
-        if (split && list) std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), list + first, size * 4);
-        if (!list) frame.work.y = uint32_t(first);
-        if (replicas > 1) frame.work.y = uint32_t(size);
+    const size_t blocks = (pixels + kBlock - 1) / kBlock;
+    std::vector<uint32_t> part;
+    sizes.Begin(pixels, paths);
+    for (size_t first = 0, taken = 0; first < blocks; first += taken) {
+        taken = sizes.Next(blocks - first);
+        const bool whole = taken == blocks;
+        if (!whole) {
+            part.clear();
+            for (const size_t block : SpreadBlocks(blocks, first, taken))
+                for (size_t p = block * kBlock; p < std::min(pixels, (block + 1) * kBlock); ++p)
+                    part.push_back(list ? list[p] : uint32_t(p));
+            std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), part.data(), part.size() * 4);
+        }
+        const size_t size = whole ? pixels : part.size();
         frame.work.x = uint32_t(size * size_t(replicas));
-        if (!last) KeepFeedback();
-        const auto start = std::chrono::steady_clock::now();
-        double seconds = 0.0;
-        if (!Dispatch(frame, frame.work.x, &seconds, error)) return false;
-        const double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        if (gpuSeconds) *gpuSeconds += seconds;
-        // A queue without timestamps reports no time.
-        sizes.Traced(size * paths, seconds > 0.0 ? std::min(seconds, elapsed) : elapsed);
-        if (replicas > 1) addReplicas(first, size);
+        if (replicas > 1 || (!list && !whole)) frame.work.y = uint32_t(size);
+        if (first + taken < blocks) KeepFeedback();
+        if (!DispatchPart(frame, size * paths, sizes, gpuSeconds, error)) return false;
+        if (replicas > 1) addReplicas(whole ? list : part.data(), size);
     }
     // The caustic pass and the next dispatch read the whole list.
-    if (split && list) std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), list, pixels * 4);
-    sizes.EndSample();
+    if (list && !part.empty()) std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), list, pixels * 4);
+    sizes.End();
+    KeepCost(frame.work.z, sizes);
     return true;
 }
 
@@ -650,9 +694,10 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                 // tiles: the first tile's position joins the seed.
                 PixelTile const& tile = request.tiles.front();
                 double seconds = 0.0;
+                PartSizes parts = NewParts(kModeCaustic);
                 if (!TraceCausticRound(frame, uint32_t(std::max(0, request.sample)), paths,
                                        CausticPassSeed(request.seed, tile.y * width + tile.x), uint32_t(pixels),
-                                       &causticColor, &seconds, &error)) {
+                                       parts, &causticColor, &seconds, &error)) {
                     std::cerr << LogPrefix() << "the caustic pass failed: " << error << '\n';
                     return;
                 }
@@ -663,9 +708,11 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
 
     // Tiles are dispatched in chunks so callers see progress and can stop.
     // Up to ChunksInFlight() chunks are submitted ahead: the device traces
-    // the next chunk while the host reads this one back. Walks in scattering
-    // media are long: smaller chunks keep them clear of the driver's limit.
-    const size_t chunkPixels = traceColor && Data().mediumScattering ? 1u << 16 : 1u << 18;
+    // the next chunk while the host reads this one back. The tiles come from
+    // all over the image, so chunks are sized as an image's parts are.
+    constexpr size_t kChunkPixels = 1u << 18;
+    std::optional<PartSizes> sizes;
+    if (traceColor) sizes = NewParts(kModePass);
     const bool gpuWork = traceColor;
     const size_t depth = size_t(std::max(1, gpuWork ? ChunksInFlight() : 1));
     if (gpuWork && !BeginChunks(pixels, &error)) {
@@ -704,6 +751,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         size_t first = 0, last = 0;  // tiles
         size_t offset = 0, size = 0; // entries of `list`
         bool submitted = false;
+        Clock::time_point start{};
         Clock::duration submitTime{};
     };
     std::deque<Chunk> queued;
@@ -725,14 +773,16 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     size_t passPixels = 0;
     struct PassLog {
         double& gpu; double& dispatch; double& readback; size_t& pixels; Clock::time_point start;
+        std::optional<PartSizes> const& sizes;
         ~PassLog() {
             if (GpuVerbose())
                 std::cerr << std::format("PrismRT GPU pass: wall {:.2f} ms, dispatch {:.2f} ms (GPU {:.2f} ms), "
-                                         "readback {:.2f} ms, {} pixels\n",
+                                         "readback {:.2f} ms, {} pixels, {} dispatches\n",
                                          std::chrono::duration<double, std::milli>(Clock::now() - start).count(),
-                                         dispatch * 1e3, gpu * 1e3, readback * 1e3, pixels);
+                                         dispatch * 1e3, gpu * 1e3, readback * 1e3, pixels,
+                                         sizes ? sizes->Dispatches() : 0);
         }
-    } passLog{passGpuSeconds, dispatchSeconds, readbackSeconds, passPixels, passStart};
+    } passLog{passGpuSeconds, dispatchSeconds, readbackSeconds, passPixels, passStart, sizes};
     while (first < request.tiles.size() || !queued.empty()) {
         if (first < request.tiles.size() && queued.size() < depth) {
             while (paused()) {
@@ -743,6 +793,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
             Chunk chunk;
             chunk.first = chunk.last = first;
             chunk.offset = list.size();
+            const size_t chunkPixels = sizes ? std::min(kChunkPixels, size_t(sizes->Paths())) : kChunkPixels;
             while (chunk.last < request.tiles.size() &&
                    (list.size() - chunk.offset < chunkPixels || chunk.last == first)) {
                 PixelTile const& tile = request.tiles[chunk.last];
@@ -760,7 +811,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                 ++chunk.last;
             }
             chunk.size = list.size() - chunk.offset;
-            auto const submitStart = Clock::now();
+            chunk.start = Clock::now();
             if (gpuWork && chunk.size) {
                 GpuFrame f = frame;
                 f.work = {uint32_t(chunk.size), 0, traceColor ? kModePass : kModePrimary, 0};
@@ -770,7 +821,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                 }
                 chunk.submitted = true;
             }
-            chunk.submitTime = Clock::now() - submitStart;
+            chunk.submitTime = Clock::now() - chunk.start;
             dispatchSeconds += std::chrono::duration<double>(chunk.submitTime).count();
             queued.push_back(chunk);
             first = chunk.last;
@@ -780,11 +831,15 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         queued.pop_front();
         auto const rayStart = Clock::now();
         if (chunk.submitted) {
-            if (!WaitChunk(&passGpuSeconds, &error)) {
+            double seconds = 0.0;
+            if (!WaitChunk(&seconds, &error)) {
                 std::cerr << LogPrefix() << error << '\n';
                 return;
             }
-            if (traceColor) passPixels += chunk.size;
+            passGpuSeconds += seconds;
+            passPixels += chunk.size;
+            sizes->Traced(chunk.size, DispatchSeconds(seconds, chunk.start));
+            KeepCost(kModePass, *sizes);
         }
         auto const dispatched = Clock::now();
         dispatchSeconds += std::chrono::duration<double>(dispatched - rayStart).count();
@@ -956,7 +1011,7 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     }
     BeginWork(kModePreview, 0);
     double gpuSeconds = 0.0;
-    PartSizes parts(PartSeconds());
+    PartSizes parts = NewParts(kModePreview);
     if (!DispatchParts(frame, nullptr, count, 1, parts, &gpuSeconds, &error)) {
         std::cerr << LogPrefix() << error << '\n';
         return false;
@@ -1019,7 +1074,7 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
     if (mode == kModePass) RenderBuffer(kSlotOutput, size_t(pixels) * 16);
     FullFeedback(true);
     BeginWork(mode, 0);
-    PartSizes parts(PartSeconds());
+    PartSizes parts = NewParts(mode);
     std::string error;
     const auto start = std::chrono::steady_clock::now();
     int rounds = 0;

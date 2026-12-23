@@ -1,62 +1,101 @@
 #pragma once
 
-// The sizes of the parts of a dispatch that could outlast the display driver's
-// time limit (two seconds on Windows), such as one sample of a large image of
-// dense scattering media. Each is sized from the slowest part before it.
+// The sizes of a dispatch's parts, so that none outlasts the display driver's
+// time limit (two seconds on Windows). A part takes blocks of pixels from all
+// over the image, so the parts before it tell what it will take.
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <utility>
+#include <cstdint>
+#include <numeric>
+#include <vector>
 
 namespace prism::device::gpu {
 
 class PartSizes {
 public:
-    // The GPU seconds assumed per path of the first part, and the fewest of
-    // the later ones until every pixel was traced: costly ones may follow.
-    static constexpr double kFirstCost = 1.5e-5, kUnmeasuredCost = 4e-6;
-    static constexpr double kFewestPaths = 1024.0;
+    static constexpr size_t kBlock = 64; // pixels, as a thread group
+    // The GPU seconds assumed per path before any was traced, and the fewest
+    // paths of a part.
+    static constexpr double kFirstCost = 1.5e-5, kFewestPaths = 1024.0;
 
-    // A part should take about `seconds`; 0: every dispatch is one part.
-    explicit PartSizes(double seconds) : m_seconds(seconds) {}
+    // A part should take about `seconds`; the first one's paths are taken to
+    // cost `firstCost` each.
+    PartSizes(double seconds, double firstCost) : m_seconds(seconds), m_firstCost(firstCost) {}
 
-    // The pixels of the next part, of `rest` left with `paths` paths each.
-    size_t Next(size_t rest, size_t paths) const
+    // Starts a dispatch of `paths` paths for each of `pixels` pixels: those
+    // of the dispatch before it, or some of them.
+    void Begin(size_t pixels, size_t paths)
     {
-        if (!(m_seconds > 0.0)) return rest;
-        double cost = std::max(m_expected, m_slowest);
-        if (!m_measured) cost = std::max(cost, m_slowest > 0.0 ? kUnmeasuredCost : kFirstCost);
-        // A part takes at least its longest walk's time: smaller parts than
-        // the first save little, so they may take twice as long.
-        if (cost > kFirstCost) cost = std::max(kFirstCost, 0.5 * cost);
-        const double size = std::max(m_seconds / cost, kFewestPaths) / double(paths);
-        // The rest in equal parts of whole thread groups.
-        const size_t parts = std::max<size_t>(size_t(std::ceil(double(rest) / size)), 1);
-        return std::min(rest, ((rest + parts - 1) / parts + 63) / 64 * 64);
+        m_pixels = double(pixels);
+        m_paths = double(paths);
+        m_spent = m_traced = 0.0;
+    }
+    // The paths the next part may have.
+    double Paths() const
+    {
+        // The mean cost of the parts so far; before them the last sample's
+        // time, which is the most that some of its pixels can take.
+        double cost = m_firstCost;
+        if (m_traced > 0.0) cost = m_spent / m_traced;
+        else if (m_sample > 0.0) cost = m_sample / m_pixels;
+        // A part may take twice as long once every pixel was traced, or where
+        // it is small: none takes less than its longest path.
+        const double paths = m_seconds / cost;
+        const double most = m_sample > 0.0 ? 2.0 * paths : std::clamp(m_seconds / kFirstCost, paths, 2.0 * paths);
+        return std::max(most, kFewestPaths);
+    }
+    // The blocks of the next part, of `rest` left, which go into equal parts.
+    size_t Next(size_t rest) const
+    {
+        const double parts = std::ceil(double(rest * kBlock) * m_paths / Paths());
+        return size_t(std::ceil(double(rest) / std::max(parts, 1.0)));
     }
     // A part of `paths` paths took `seconds`.
     void Traced(size_t paths, double seconds)
     {
-        m_slowest = std::max(m_slowest, seconds / double(paths));
+        m_spent += seconds;
+        m_traced += double(paths);
+        m_allSpent += seconds;
+        m_allTraced += double(paths);
         ++m_dispatches;
     }
-    // Every pixel was traced; the next sample expects the slowest part's cost.
-    void EndSample()
-    {
-        m_expected = std::exchange(m_slowest, 0.0);
-        m_measured = true;
-    }
-    // Only some of the pixels follow, perhaps those that cost most.
-    void PixelsChanged() { m_measured = false; }
+    // Every pixel was traced.
+    void End() { m_sample = m_spent / m_paths; }
 
+    // The mean seconds per path of all parts.
+    double PathSeconds() const { return m_allTraced > 0.0 ? m_allSpent / m_allTraced : 0.0; }
     int Dispatches() const { return m_dispatches; }
 
 private:
-    double m_seconds;
-    double m_expected = 0.0, m_slowest = 0.0; // per path: of the last sample's slowest part, of this one's so far
-    bool m_measured = false;
+    double m_seconds, m_firstCost;
+    double m_sample = 0.0; // the last dispatch's seconds for one path of every pixel (0: none yet)
+    // This dispatch: its pixels, the paths of each, and the seconds and paths
+    // of its parts so far; then those of all parts.
+    double m_pixels = 1.0, m_paths = 1.0, m_spent = 0.0, m_traced = 0.0;
+    double m_allSpent = 0.0, m_allTraced = 0.0;
     int m_dispatches = 0;
 };
+
+// Blocks `first` to `first + count` of an order that spreads every run of them
+// over all `blocks`, ascending.
+inline std::vector<uint32_t> SpreadBlocks(size_t blocks, size_t first, size_t count)
+{
+    // Steps of about the golden ratio.
+    size_t step = std::max<size_t>(size_t(0.618034 * double(blocks)), 1);
+    while (std::gcd(step, blocks) != 1) ++step;
+    std::vector<bool> taken(blocks);
+    for (size_t i = first; i < first + count; ++i) taken[i * step % blocks] = true;
+    std::vector<uint32_t> list;
+    list.reserve(count);
+    for (size_t block = 0; block < blocks; ++block)
+        if (taken[block]) list.push_back(uint32_t(block));
+    return list;
+}
+
+// Each path segment tests every analytic light: the GPU seconds assumed per
+// light and path.
+inline constexpr double kLightCost = 5e-9;
 
 } // namespace prism::device::gpu

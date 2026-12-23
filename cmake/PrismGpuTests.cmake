@@ -296,17 +296,25 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
                 "${_prism_kf}/dispatch_denoise_rows.exr" --exact --layer denoised)
         set_tests_properties(${_prefix}_denoise_match_denoised PROPERTIES FIXTURES_REQUIRED ${_prefix}_denoise)
     endif()
-    # Images of scattering media are traced in parts of the pixel list: a tiny
-    # target time cuts them into the smallest parts, a huge one into none. The
-    # images are bit-identical, with adaptive lists, with texture streaming and
-    # with the denoiser's guides.
-    foreach(_case media streaming guides)
+    # Images are traced in parts of the pixel list: a tiny target time cuts
+    # them into the smallest parts, a huge one into none. The images are
+    # bit-identical, with adaptive lists, scattering media, texture streaming,
+    # the denoiser's guides, the caustic pass's light paths and motion blur.
+    foreach(_case surfaces media streaming guides caustic motion)
         set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/sss_glossy_cube.usda")
-        set(_denoise none)
-        if(_case STREQUAL "streaming")
+        set(_extra --denoise none)
+        if(_case STREQUAL "surfaces")
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
+        elseif(_case STREQUAL "streaming")
             set(_scene "${CMAKE_BINARY_DIR}/hydra/streaming/streaming_media.usda")
         elseif(_case STREQUAL "guides")
-            set(_denoise aov)
+            set(_extra --denoise aov)
+        elseif(_case STREQUAL "caustic")
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_tumbler.usda")
+            list(APPEND _extra --caustic-pass on)
+        elseif(_case STREQUAL "motion")
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_transform.usda")
+            list(APPEND _extra --time 1)
         endif()
         foreach(_variant parts whole)
             set(_env "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
@@ -319,7 +327,7 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
             endif()
             add_test(NAME ${_prefix}_${_case}_${_variant}
                 COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 160 --height 160 --spp 48
-                    --adaptive-threshold 0.05 --adaptive-min-samples 16 --seed 0 --denoise ${_denoise} --device vulkan
+                    --adaptive-threshold 0.05 --adaptive-min-samples 16 --seed 0 ${_extra} --device vulkan
                     --output "${_prism_kf}/dispatch_${_case}_${_variant}.exr")
             set_tests_properties(${_prefix}_${_case}_${_variant} PROPERTIES ENVIRONMENT "${_env}"
                 FIXTURES_SETUP ${_prefix}_${_case} FAIL_REGULAR_EXPRESSION "${_fail}")

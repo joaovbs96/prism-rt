@@ -3,8 +3,8 @@
 // the channels' densities; a coloured medium shows in each channel what the
 // grey medium of that channel's coefficients shows; and no pixel holds the
 // light of many in one rare walk. Index-matched and refracting boundaries,
-// media compiled from MDL. On the GPU devices a preview traced in parts holds
-// the values of one dispatch.
+// media compiled from MDL. On the GPU devices a preview and passes traced in
+// parts hold the values of single dispatches.
 //   prism_medium_furnace_render_test <cpu|vulkan|metal>
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -147,11 +147,11 @@ Light Render(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const
     return light;
 }
 
-// A session's preview at full size, its colour, normals and albedo, with the
-// GPU time that dispatches aim at (PRISM_GPU_BATCH_TARGET_MS); `dispatches`
-// is their number.
-std::vector<float> Preview(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const& material,
-                           prism::DevicePreference device, const char* targetMs, int& dispatches)
+// The colour, normals and albedo of a session's preview at full size, then of
+// its two passes, with the GPU time that dispatches aim at
+// (PRISM_GPU_BATCH_TARGET_MS); `dispatches` is the number of each.
+std::vector<float> Progressive(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const& material,
+                               prism::DevicePreference device, const char* targetMs, std::vector<int>& dispatches)
 {
 #ifdef _WIN32
     _putenv_s("PRISM_GPU_BATCH_TARGET_MS", targetMs);
@@ -165,6 +165,7 @@ std::vector<float> Preview(prism::Renderer const& renderer, std::shared_ptr<MDLM
     options.progressive.adaptivePreview = false;
     options.progressive.gpuPreparationPreview = false;
     options.progressive.refinementDelayMs = 2000; // the preview stays that long
+    options.settings.samples = 2;
     prism::Session session = OpenSession(renderer, scene, options);
     session.prepare();
     prism_test::ScopedCerrCapture capture;
@@ -175,20 +176,24 @@ std::vector<float> Preview(prism::Renderer const& renderer, std::shared_ptr<MDLM
             if ((images[i] = session.aov(options.aovs[i])).empty()) return false;
         return true;
     };
+    std::vector<float> values;
+    const auto keep = [&] {
+        for (prism::Image const& image : images)
+            if (!image.empty())
+                values.insert(values.end(), image.floats(),
+                              image.floats() + size_t(image.width()) * image.height() * image.channels());
+    };
     using Clock = std::chrono::steady_clock;
     const auto end = Clock::now() + std::chrono::seconds(120);
     while (!published() && Clock::now() < end) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     Check(session.status().samples == 0, "the preview was replaced before it was read");
-    session.cancel();
+    keep();
     session.wait();
-    std::vector<float> values;
-    for (prism::Image const& image : images)
-        if (!image.empty())
-            values.insert(values.end(), image.floats(),
-                          image.floats() + size_t(image.width()) * image.height() * image.channels());
+    published();
+    keep();
     const std::string log = capture.End();
-    const size_t line = log.find("GPU preview:"), count = log.find(" ms, ", line);
-    dispatches = line != std::string::npos && count != std::string::npos ? std::atoi(log.c_str() + count + 5) : 0;
+    for (size_t at = log.find(" dispatches\n"); at != std::string::npos; at = log.find(" dispatches\n", at + 1))
+        dispatches.push_back(std::atoi(log.c_str() + log.rfind(' ', at - 1)));
     return values;
 }
 
@@ -206,7 +211,7 @@ int main(int argc, char** argv)
     try {
         prism::RendererOptions options = prism::RendererOptions::FromEnvironment();
         options.color = {};
-        options.debugCategories.push_back("gpu"); // the dispatches of a preview (Preview)
+        options.debugCategories.push_back("gpu"); // the number of dispatches (Progressive)
         const prism::Renderer renderer(options);
         mdl::Context& context = prism::materials::SharedMdlContext();
         if (!context.is_valid()) throw std::runtime_error("no MDL");
@@ -250,14 +255,16 @@ int main(int argc, char** argv)
         }
         if (device != prism::DevicePreference::Cpu) {
             const auto medium = Medium(context, mdlPath, true, {9.906f, 26.45f, 40}, {0.094f, 2.55f, 10});
-            int parts = 0, one = 0;
-            const std::vector<float> inParts = Preview(renderer, medium, device, "0.001", parts);
-            const std::vector<float> whole = Preview(renderer, medium, device, "10000", one);
-            std::printf("preview: %zu values, %d dispatches and %d\n", whole.size(), parts, one);
-            Check(parts >= 8 && one == 1, "the preview is not traced in parts");
-            Check(whole.size() == size_t(128) * 128 * 10 && inParts.size() == whole.size() &&
+            std::vector<int> parts, one;
+            const std::vector<float> inParts = Progressive(renderer, medium, device, "0.001", parts);
+            const std::vector<float> whole = Progressive(renderer, medium, device, "10000", one);
+            std::printf("preview and passes: %zu values\n", whole.size());
+            Check(parts.size() == 3 && *std::min_element(parts.begin(), parts.end()) >= 8 &&
+                      one == std::vector<int>{1, 1, 1},
+                  "the preview and the passes are not traced in parts");
+            Check(whole.size() == size_t(128) * 128 * 20 && inParts.size() == whole.size() &&
                       std::memcmp(inParts.data(), whole.data(), whole.size() * sizeof(float)) == 0,
-                  "a preview traced in parts differs");
+                  "a preview or a pass traced in parts differs");
         }
     } catch (std::exception const& e) {
         std::fprintf(stderr, "FAILED: %s\n", e.what());

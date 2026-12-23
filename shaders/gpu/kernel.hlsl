@@ -121,7 +121,7 @@ void renderThread(uint thread)
 #endif
 
 #if PRISM_FEATURE_CAUSTIC_PASS
-    // The caustic pass: thread t traces light path t of sample index
+    // The caustic pass: thread t traces light path work.y + t of sample index
     // counts.z (caustic.h's seeds), splatting into the film.
     if (mode == kModeCausticResolve) {
         gpu_caustic_resolve(asuint(frame.motion.w), gpu_pixel(thread), (frame.counts.z & 1u) == 0u,
@@ -129,7 +129,7 @@ void renderThread(uint thread)
         return;
     }
     if (mode == kModeCaustic) {
-        const uint pathSeed = causticPathSeed(thread, frame.settings.w);
+        const uint pathSeed = causticPathSeed(frame.work.y + thread, frame.settings.w);
 #if PRISM_FEATURE_SAMPLING_OPTIONS
         const Sampler lightSampler = {frame.counts.z, pathSeed, 0u, settings.sobolGroups};
 #else
@@ -150,9 +150,7 @@ void renderThread(uint thread)
     bool replicated = false;
     uint sampleIndex = 0u;
     if (preview) {
-#if PRISM_FEATURE_MEDIUM_SCATTERING
-        thread += frame.work.y; // the first thread of the preview's part
-#endif
+        if (frame.work.y != 0u) thread = gpu_pixel(thread); // a part of the preview
         const uint previewWidth = frame.size.z;
         const uint previewHeight = frame.size.w;
         const uint px = thread % previewWidth;
