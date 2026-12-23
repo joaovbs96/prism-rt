@@ -571,6 +571,7 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
         manager.bind(key, BindingOf(nullptr, placed.materials));
     }
     manager.setInstancePrimvars(key, placed.primvars);
+    manager.setBackdrop(key, backdrop && instances.records().handle(placed.instance) == backdrop->instance);
 }
 
 // A new revision placing what `from` places, with its maps. Its top level
@@ -752,6 +753,7 @@ std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vec
     manager.lights = previous.lights;
     manager.volumes = previous.volumes;
     manager.lightLinking = previous.lightLinking;
+    manager.neutralBackdrop = previous.neutralBackdrop;
     auto still = std::make_shared<motion::Inputs>();
     still->timeCodesPerSecond = options.timeCodesPerSecond;
     manager.setMotion(std::move(still));
@@ -1196,6 +1198,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                     singleSided = singleSided || !mesh.desc.doubleSided || mesh.desc.singleSidedFaces.count > 0;
                 });
                 outlook.doubleSidedOnly = !singleSided;
+                outlook.neutralBackdrop = backdrop && backdrop->neutral;
                 signal->NoteScene(outlook);
             }
         if (!jobs.empty() && !lightingOnly) convertAhead();
@@ -1681,6 +1684,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     } else {
         manager.clearLinkMasks();
     }
+    manager.neutralBackdrop = backdrop && backdrop->neutral;
 
     beginPhase("scene.commit.acceleration");
     report("acceleration", 0, 0);

@@ -1,10 +1,12 @@
 // The studio backdrop (include/prism/backdrop.h): scene bounds, the
 // backdrop's prims and lighting at commit, removal, misuse, and the framing
-// camera (the bounds inside the image, every border ray on the backdrop).
+// camera (the bounds inside the image, every border ray on the backdrop), and
+// the light the subject bounces to it.
 //   prism_backdrop_test
 #include <prism/backdrop.h>
 #include <prism/renderer.h>
 #include <prism/scene.h>
+#include <prism/session.h>
 
 #include "camera/camera_rays.h"
 #include "scene/backdrop_geometry.h"
@@ -12,6 +14,7 @@
 #include "scene/scene_internal.h"
 #include "scene/scene_manager.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <functional>
@@ -567,6 +570,129 @@ void wallShape(prism::Renderer const& renderer, prism::UpAxis axis)
           name + ": shapes parse without case");
 }
 
+struct Pixels {
+    std::vector<Color3> color, diffuse, specular, emission;
+    std::vector<bool> subject;
+};
+
+// A cube of `material` on the backdrop, rendered on the CPU at pixel centres.
+Pixels renderBounce(prism::Renderer const& renderer, prism::MaterialDesc const& material, prism::BackdropStyle style,
+                    prism::BackdropLightBounce bounce)
+{
+    constexpr int kSubjectId = 7;
+    prism::Scene scene = renderer.createScene();
+    prism::InstanceDesc instance;
+    instance.prototype = scene.addMesh(cube(false));
+    instance.materials = {scene.addMaterial(material)};
+    instance.primId = kSubjectId;
+    scene.addInstance(instance);
+    prism::BackdropOptions backdrop;
+    backdrop.style = style;
+    backdrop.lightBounce = bounce;
+    const prism::Backdrop added = prism::AddBackdrop(scene, backdrop);
+    check(added.lightBounce == bounce, "the backdrop keeps its light bounce");
+    scene.commit();
+    prism::SessionOptions options;
+    options.device = prism::DevicePreference::Cpu;
+    options.width = 72;
+    options.height = 48;
+    options.cameraDesc = added.camera;
+    options.aovs = {prism::Aov::Color, prism::Aov::Diffuse, prism::Aov::Specular, prism::Aov::Emission,
+                    prism::Aov::PrimId};
+    options.settings.samples = 64;
+    options.settings.adaptiveThreshold = 0.0f;
+    options.settings.pixelSampling = prism::PixelSampling::Center;
+    prism::Session session = renderer.createSession(scene, options);
+    const prism::RenderResult result = session.render();
+    const auto read = [&](prism::Aov aov) {
+        prism::Image const& image = result.aov(aov);
+        std::vector<Color3> values(image.pixelCount());
+        for (size_t i = 0; i < values.size(); ++i) {
+            const float* p = image.floats() + i * image.channels();
+            values[i] = Color3(p[0], p[1], p[2]);
+        }
+        return values;
+    };
+    Pixels pixels{read(prism::Aov::Color), read(prism::Aov::Diffuse), read(prism::Aov::Specular),
+                  read(prism::Aov::Emission), {}};
+    prism::Image const& ids = result.aov(prism::Aov::PrimId);
+    for (size_t i = 0; i < ids.pixelCount(); ++i) pixels.subject.push_back(ids.ints()[i] == kSubjectId);
+    return pixels;
+}
+
+// The range of red and blue over green on the backdrop.
+struct Hues {
+    float min[2]{1e30f, 1e30f}, max[2]{};
+    explicit Hues(Pixels const& pixels)
+    {
+        for (size_t i = 0; i < pixels.color.size(); ++i) {
+            if (pixels.subject[i]) continue;
+            Color3 const& c = pixels.color[i];
+            const float ratios[2] = {c.x() / c.y(), c.z() / c.y()};
+            for (int k = 0; k < 2; ++k) {
+                min[k] = std::min(min[k], ratios[k]);
+                max[k] = std::max(max[k], ratios[k]);
+            }
+        }
+    }
+    bool within(Hues const& other, float tolerance) const
+    {
+        for (int k = 0; k < 2; ++k)
+            if (min[k] < other.min[k] * (1 - tolerance) || max[k] > other.max[k] * (1 + tolerance)) return false;
+        return true;
+    }
+};
+
+// Neutral light bounce: the backdrop is as bright as with the subject's
+// colour and has the hues it has around a grey subject; the subject is
+// unchanged, and light it emits keeps its colour.
+void lightBounce(prism::Renderer const& renderer, prism::BackdropStyle style)
+{
+    using enum prism::BackdropLightBounce;
+    const std::string name = prism::BackdropStyleName(style);
+    prism::MaterialDesc red, grey, lamp;
+    red.color = Color3(0.9f, 0.05f, 0.02f);
+    grey.color = Color3(0.4f);
+    lamp.kind = prism::MaterialDesc::Kind::Emissive;
+    lamp.color = Color3(1.0f, 0.1f, 0.05f);
+    const Pixels color = renderBounce(renderer, red, style, Color);
+    const Pixels neutral = renderBounce(renderer, red, style, Neutral);
+    const auto luminance = [](Color3 const& c) { return 0.2126f * c.x() + 0.7152f * c.y() + 0.0722f * c.z(); };
+    size_t subject = 0;
+    bool sameSubject = true, sameLuminance = true, sums = true;
+    for (size_t i = 0; i < color.color.size(); ++i) {
+        Color3 const &a = color.color[i], &b = neutral.color[i];
+        if (color.subject[i]) {
+            ++subject;
+            sameSubject = sameSubject && a.x() == b.x() && a.y() == b.y() && a.z() == b.z();
+        } else {
+            sameLuminance = sameLuminance && near(luminance(b), luminance(a), 1e-4 * luminance(a));
+        }
+        const Color3 sum = neutral.diffuse[i] + neutral.specular[i] + neutral.emission[i];
+        for (int k = 0; k < 3; ++k) sums = sums && near(sum[k], b[k], 1e-4 * (1.0 + b[k]));
+    }
+    check(subject > 100 && subject < color.color.size() / 2, name + ": the cube covers part of the image");
+    check(sameSubject, name + ": a neutral bounce leaves the subject unchanged");
+    check(sameLuminance, name + ": a neutral bounce is as bright as a coloured one");
+    check(sums, name + ": the diffuse, specular and emission shares add up to the neutral colour");
+    const Hues reference(renderBounce(renderer, grey, style, Color));
+    check(!Hues(color).within(reference, 0.05f), name + ": the red cube colours the backdrop");
+    check(Hues(neutral).within(reference, 0.01f), name + ": the backdrop takes no colour with a neutral bounce");
+    check(!Hues(renderBounce(renderer, lamp, style, Neutral)).within(reference, 0.05f),
+          name + ": light the subject emits keeps its colour");
+}
+
+void lightBounceNames()
+{
+    prism::BackdropLightBounce bounce;
+    check(prism::BackdropOptions{}.lightBounce == prism::BackdropLightBounce::Color, "the light bounce is coloured by default");
+    check(prism::ParseBackdropLightBounce("Neutral", &bounce) && bounce == prism::BackdropLightBounce::Neutral &&
+              prism::ParseBackdropLightBounce("COLOR", &bounce) && bounce == prism::BackdropLightBounce::Color &&
+              !prism::ParseBackdropLightBounce("grey", &bounce) &&
+              std::string(prism::BackdropLightBounceName(bounce)) == "color",
+          "light bounces parse without case");
+}
+
 } // namespace
 
 int main()
@@ -594,6 +720,9 @@ int main()
         facing(renderer, prism::UpAxis::Z);
         wallShape(renderer, prism::UpAxis::Y);
         wallShape(renderer, prism::UpAxis::Z);
+        lightBounceNames();
+        lightBounce(renderer, prism::BackdropStyle::Light);
+        lightBounce(renderer, prism::BackdropStyle::Dark);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;

@@ -112,6 +112,7 @@ struct alignas(64) PlacementRecord {
         kTriangles = 8u,   // RTC_GEOMETRY_TYPE_TRIANGLE
         kSpheres = 16u,    // RTC_GEOMETRY_TYPE_SPHERE_POINT
         kCurves = 32u,     // RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE
+        kBackdrop = 64u,   // the studio backdrop (prism/backdrop.h)
     };
     prism::PlacementTransform transform;
     uint32_t flags = 0;
@@ -289,6 +290,13 @@ public:
         record.lightLinks = masks.first;
         record.shadowLinks = masks.second;
     }
+    void setBackdrop(int id, bool backdrop)
+    {
+        if (m_records.contains(id))
+            setFlags(id, PlacementRecord::kBackdrop, backdrop ? PlacementRecord::kBackdrop : 0u);
+    }
+    // The studio backdrop while light bounced to it stays neutral (neutralBackdrop).
+    bool isNeutralBackdrop(int id) const { return neutralBackdrop && has(id, PlacementRecord::kBackdrop); }
     void clearLinkMasks()
     {
         for (auto const& [id, record] : m_records) setLinkMasks(id, {0u, 0u});
@@ -790,6 +798,8 @@ public:
     std::vector<prism::SceneLight> lights;
     // Whether lights are linked (linkMasks).
     bool lightLinking = false;
+    // BackdropLightBounce::Neutral.
+    bool neutralBackdrop = false;
     // Heterogeneous volumes (scene/volume_grid.h); null or empty: none.
     std::shared_ptr<const prism::volume::VolumeSet> volumes;
     int rr_min_depth = 4;

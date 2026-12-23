@@ -24,6 +24,10 @@ static const uint kInstanceMirrored = 4u;    // reflection: negates the bitangen
 static const uint kInstanceOpaque = 8u;      // every material always blocks shadow rays
 static const uint kInstanceCullBackFaces = 16u; // some primitive has kPrimitiveCullBackFace (non-opaque in the
                                                 // acceleration structure, so the trace can skip its back faces)
+// Kernels without PRISM_FEATURE_NEUTRAL_BACKDROP leave it out, as kMaterialSmoothGlass below.
+#if !defined(__HLSL_VERSION) || !defined(PRISM_FEATURE_NEUTRAL_BACKDROP) || PRISM_FEATURE_NEUTRAL_BACKDROP
+static const uint kInstanceNeutralBackdrop = 32u; // the studio backdrop, light bounced to it neutral
+#endif
 
 // Per-primitive material table entries: the material index, and the
 // prism:geometry:honorDoubleSided cull bit of single-sided, non-transmissive triangles.

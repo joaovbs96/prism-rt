@@ -646,6 +646,12 @@ struct GpuBackend {
         if (image == kImageNone) return (float3)1.0f;
         return gpu_xyz(gpu_image_sample(image, st, float2(0.0f, 0.0f), float2(0.0f, 0.0f), 0u, 0u));
     }
+#if PRISM_FEATURE_NEUTRAL_BACKDROP
+    bool neutralBackdrop(GpuHit hit)
+    {
+        return (gpu_instance(hit.instanceIndex).info.y & kInstanceNeutralBackdrop) != 0u;
+    }
+#endif
 #if PRISM_FEATURE_LIGHT_LINKING
     uint lightLinkMask(GpuHit hit)
     {

@@ -656,6 +656,7 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
             instance.links.x = masks.first;
             instance.links.y = masks.second;
         }
+        if (scene.isNeutralBackdrop(id)) instance.info.y |= kInstanceNeutralBackdrop;
         // Per-instance primvars: directory entries after the prototypes',
         // their value at an absolute offset (GpuInstance.links.z, .w).
         if (auto const* primvars = scene.instancePrimvars(id)) {

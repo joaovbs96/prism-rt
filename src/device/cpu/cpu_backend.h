@@ -550,6 +550,7 @@ struct CpuBackend {
         // clamped to the edge texels.
         return FromFloat3(lights->textures[texture]->sampleBilinearClamped(st.x, st.y));
     }
+    bool neutralBackdrop(CpuHit const& hit) { return scene->isNeutralBackdrop(int(hit.surface.instance)); }
     uint lightLinkMask(CpuHit const& hit) { return linkMasks(hit).first; }
     uint shadowLinkMask(CpuHit const& hit) { return linkMasks(hit).second; }
     std::pair<uint32_t, uint32_t> linkMasks(CpuHit const& hit) const
