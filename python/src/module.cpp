@@ -71,7 +71,9 @@ void BindModule(nb::module_& m)
         try {
             std::rethrow_exception(p);
         } catch (prism::Error const& error) {
-            RaiseError(error.code(), error.what());
+            RaiseError(error.code(), Utf8Text(error.what()).c_str());
+        } catch (std::system_error const& error) {
+            PyErr_SetString(PyExc_RuntimeError, Utf8Text(error.what()).c_str());
         }
     });
     m.def("_set_error_classes", [](nb::dict classes) { ErrorClasses() = classes; },

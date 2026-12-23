@@ -8,6 +8,8 @@
 
 #include <prism/renderer.h>
 
+#include "core/utf8_path.h"
+
 #include <atomic>
 #include <chrono>
 #include <exception>

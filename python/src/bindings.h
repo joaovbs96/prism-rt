@@ -264,7 +264,10 @@ struct Struct {
     template <class M>
     Struct& ro(const char* name, M T::*member, const char* doc = "")
     {
-        cls.def_ro(name, member, doc);
+        if constexpr (std::is_same_v<M, std::string>)
+            cls.def_prop_ro(name, [member](T const& self) { return Utf8Text(self.*member); }, doc);
+        else
+            cls.def_ro(name, member, doc);
         names.push_back(name);
         return *this;
     }
