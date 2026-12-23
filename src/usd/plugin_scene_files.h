@@ -24,9 +24,10 @@ namespace prism::usd {
 PRISM_USD_INTERNAL_API bool UsesSceneFilePlugin(std::string const& extension);
 
 // Opens the file, with a glTF `variant` (its name in the file) selected in the
-// session layer. Throws the errors of prism::gltf::Load and prism::obj::Load;
-// with `strict`, also Error(InvalidArgument) listing the plugin's errors and what
-// it dropped or replaced of the file.
+// session layer, and prints the plugin's name and path. Throws the errors of
+// prism::gltf::Load and prism::obj::Load; with `strict`, also
+// Error(InvalidArgument) listing the plugin's errors and what it dropped or
+// replaced of the file.
 PRISM_USD_INTERNAL_API pxr::UsdStageRefPtr OpenSceneFile(std::filesystem::path const& path,
                                                          std::string const& variant, bool strict);
 

@@ -6,6 +6,8 @@
 #include "scene/loaded_meshes.h"
 #include "scene/scene_internal.h"
 
+#include <pxr/base/plug/plugin.h>
+#include <pxr/base/plug/registry.h>
 #include <pxr/base/tf/diagnosticMgr.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/base/tf/unicodeUtils.h>
@@ -174,6 +176,18 @@ bool HasGeometry(UsdStageRefPtr const& stage)
     return false;
 }
 
+// Names the plugin that opens a file: of several for one extension OpenUSD
+// takes the first that it finds.
+void ReportPlugin(std::string const& extension)
+{
+    const SdfFileFormatConstPtr format = SdfFileFormat::FindByExtension(extension.substr(1));
+    const PlugPluginPtr plugin =
+        format ? PlugRegistry::GetInstance().GetPluginForType(TfType::Find(*format)) : PlugPluginPtr();
+    if (plugin)
+        std::cout << (extension == ".obj" ? "OBJ" : "glTF") << ": opened with OpenUSD's plugin " << plugin->GetName()
+                  << " (" << plugin->GetPath() << ")\n";
+}
+
 // The ids of `now` that `before` does not have.
 template <class Id>
 std::vector<Id> Added(std::vector<Id> now, std::vector<Id> const& before)
@@ -198,9 +212,11 @@ bool UsesSceneFilePlugin(std::string const& extension)
 
 UsdStageRefPtr OpenSceneFile(std::filesystem::path const& path, std::string const& variant, bool strict)
 {
-    const bool obj = SceneFileExtension(path) == ".obj";
+    const std::string extension = SceneFileExtension(path);
+    const bool obj = extension == ".obj";
     if (!std::filesystem::exists(path))
         throw Error(ErrorCode::NotFound, (obj ? "OBJ file not found: " : "glTF file not found: ") + path.string());
+    ReportPlugin(extension);
     UsdStageRefPtr stage;
     std::vector<std::string> problems;
     {
