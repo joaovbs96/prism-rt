@@ -71,6 +71,7 @@ libjpeg-turbo: this software is based in part on the work of the Independent JPE
 | `shaders/integrator/types.h` (the Sobol direction numbers) | Joe and Kuo, direction numbers new-joe-kuo-6.21201 | BSD-style licence, notice in the file and below |
 | `shaders/integrator/types.h` (nested uniform scrambling) | Burley, "Practical Hash-based Owen Scrambling", JCGT 2020 | Code listing of the paper |
 | `shaders/integrator/types.h` (the `hashUint` integer hash, lowbias32) | Chris Wellons, hash-prospector | Public domain |
+| `shaders/integrator/round_cubic.h` (the round cubic curve intersector) | Reshetov and Hart, "Modeling Hair Strands with Roving Capsules", SIGGRAPH 2024, https://doi.org/10.1145/3641519.3657450, and its [demonstration](https://github.com/areshetov/shadertoy_demo_of_rocaps) | CC0 1.0 |
 | `include/prism/math/matrix4d.h` (vectors and 4x4 matrix) | OpenUSD, `pxr/base/gf` (`GfMatrix4d`, `GfVec3d`, `GfVec4d`) | Tomorrow Open Source Technology License 1.0, as listed for OpenUSD above |
 | `src/camera/camera_projection.h`, `.cpp` (the camera projection and framing) | OpenUSD, `pxr/base/gf/frustum.cpp`, `pxr/imaging/cameraUtil` (`conformWindow.cpp`, `framing.cpp`) | Tomorrow Open Source Technology License 1.0, as listed for OpenUSD above |
 | `src/texture/native_sampler.cpp` (the texture lookup and its filters) | OpenImageIO 3.1, `src/libtexture/texturesys.cpp` | Apache-2.0, notice in the file |
