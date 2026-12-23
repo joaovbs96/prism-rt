@@ -1,8 +1,10 @@
 #pragma once
 
 // Curves as Embree round linear curves (rounded cones between the refined
-// vertices of curve_conversion.h), with what hit preparation reads of them.
+// vertices of curve_conversion.h) or as cubic segments (cubic_curves.h), with
+// what hit preparation reads of them.
 
+#include "scene/cubic_curves.h"
 #include "scene/curve_conversion.h"
 #include "scene/geometry.h"
 #include "core/ray.h"
@@ -12,7 +14,9 @@
 
 class CurveGeometry final : public Geometry {
 public:
-    explicit CurveGeometry(prism::curves::RefinedCurves curves) : data(std::move(curves))
+    explicit CurveGeometry(prism::curves::RefinedCurves curves,
+                           std::shared_ptr<prism::curves::CubicCurves const> cubics = nullptr)
+        : data(std::move(curves)), cubic(std::move(cubics))
     {
         type = RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE;
         // The primvar lookups of the shading code read triangles: one (a, b, b)
@@ -35,6 +39,17 @@ public:
 
     unsigned int setupEmbree(RTCDevice& device, RTCScene& scene) override
     {
+        if (cubic) {
+            geom = cubic->embreeGeometry(device);
+            if (cubic->embree) {
+                rtcSetGeometryIntersectFilterFunction(geom, LeavingFilter);
+                rtcSetGeometryOccludedFilterFunction(geom, LeavingFilter);
+            }
+            vertex_count = int(data.vertices.size() / 4);
+            rtcCommitGeometry(geom);
+            geomid = rtcAttachGeometry(scene, geom);
+            return geomid;
+        }
         geom = rtcNewGeometry(device, type);
         const size_t vertices = data.vertices.size() / 4;
         auto* v = static_cast<float*>(rtcSetNewGeometryBuffer(geom, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT4,
@@ -66,6 +81,11 @@ public:
             bounds.push_back(p - Float3(r));
             bounds.push_back(p + Float3(r));
         }
+        for (size_t i = 0; cubic && i < cubic->segments.size() * cubic->boxes; ++i) {
+            const std::array<float, 6> b = cubic->bounds(i);
+            bounds.push_back(Float3(b[0], b[1], b[2]));
+            bounds.push_back(Float3(b[3], b[4], b[5]));
+        }
         if (!bounds.empty()) bounding_box.update(bounds);
     }
 
@@ -77,6 +97,7 @@ public:
         if (piece >= data.pieces.size()) return 0.0f;
         const size_t a = data.pieces[piece];
         const float t = std::clamp(u, 0.0f, 1.0f);
+        if (cubic) return cubic->point(piece / cubic->boxes, segmentU(piece, t))[3];
         return (1.0f - t) * data.vertices[4 * a + 3] + t * data.vertices[4 * a + 7];
     }
 
@@ -97,6 +118,10 @@ public:
         const float t = std::clamp(hit.u, 0.0f, 1.0f);
         auto vec = [](std::vector<float> const& v, size_t i) { return Float3(v[3 * i], v[3 * i + 1], v[3 * i + 2]); };
         Float3 tangent = (1.0f - t) * vec(data.tangents, a) + t * vec(data.tangents, b);
+        if (cubic) {
+            const std::array<float, 4> d = cubic->derivative(piece / cubic->boxes, segmentU(piece, t));
+            tangent = Float3(d[0], d[1], d[2]);
+        }
         tangent = dot(tangent, tangent) > 0.0f ? tangent.normalize() : vec(data.tangents, a);
         Float3 frame = (1.0f - t) * vec(data.frames, a) + t * vec(data.frames, b);
         frame = frame - dot(frame, tangent) * tangent;
@@ -128,11 +153,18 @@ public:
     }
 
     prism::curves::RefinedCurves data;
+    // Set: the pieces are its boxes.
+    std::shared_ptr<prism::curves::CubicCurves const> cubic;
     // Not attached anywhere: the triangles of the primvar lookups (Mesh::interpolatePrimvar).
     Mesh primvarTable;
     Material* material = nullptr;
 
 private:
+    float segmentU(unsigned piece, float t) const
+    {
+        return (float(piece % cubic->boxes) + t) / float(cubic->boxes);
+    }
+
     // Curves are thin: a ray that starts inside a tube (a transmission through
     // a fibre, a shadow ray to a light behind it) leaves it without a hit.
     // Embree reports those exits, with the outward normal along the ray.

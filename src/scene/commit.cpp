@@ -1477,7 +1477,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 defaultWidthCurves += refined.defaultWidths ? 1 : 0;
                 curvesWithNormals += refined.normalsIgnored ? 1 : 0;
                 prototype = std::make_shared<SphereStorage>();
-                prototype->geometry.reset(new CurveGeometry(std::move(refined)));
+                auto cubics = curves::ExactCurves(entry.desc, options.defaultCurveWidth, refined);
+                prototype->geometry.reset(new CurveGeometry(std::move(refined), std::move(cubics)));
                 prototype->scene = rtcNewScene(device);
                 SetSceneBvhQuality(prototype->scene, subdivision.bvhQuality);
                 prototype->geometry->setupEmbree(device, prototype->scene);

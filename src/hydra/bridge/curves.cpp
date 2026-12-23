@@ -116,7 +116,8 @@ bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
 
     // Not pooled: curves are rebuilt with each scene build.
     auto storage = std::make_shared<PrototypeStorage>();
-    auto curves = std::make_unique<CurveGeometry>(std::move(refined));
+    auto cubics = prism::curves::ExactCurves(desc, snapshot->defaultCurveWidth, refined);
+    auto curves = std::make_unique<CurveGeometry>(std::move(refined), std::move(cubics));
     storage->scene = rtcNewScene(snapshot->device);
     prism::SetSceneBvhQuality(storage->scene, snapshot->subdivision.bvhQuality);
     curves->setupEmbree(*snapshot->scene->device, storage->scene);

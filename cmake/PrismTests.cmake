@@ -857,6 +857,12 @@ add_executable(prism_round_cone_test tests/unit/scene/round_cone_test.cpp)
 target_link_libraries(prism_round_cone_test PRIVATE prism)
 add_test(NAME prism_round_cone_test COMMAND prism_round_cone_test)
 set_tests_properties(prism_round_cone_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+# Curves traced as cubic segments: the shared intersector and its Embree
+# geometry against a double-precision reference. The core only.
+add_executable(prism_round_cubic_test tests/unit/scene/round_cubic_test.cpp)
+target_link_libraries(prism_round_cubic_test PRIVATE prism)
+add_test(NAME prism_round_cubic_test COMMAND prism_round_cubic_test)
+set_tests_properties(prism_round_cubic_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
 # The public session API and prism_io: a CPU render into a RenderResult,
 # AOVs, exposure, crops, cancellation, files, misuse. The core and
 # prism_io only (no USD).

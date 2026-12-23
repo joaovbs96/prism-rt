@@ -1,0 +1,413 @@
+// Curves traced as cubic segments (cubic_curves.h, round_cubic.h): random curves
+// of every basis against the exact union of their spheres in double precision,
+// for rays from outside, far away, grazing, along the curve, at joints and from
+// inside, with and without exits.
+//   prism_round_cubic_test [-v]
+#include "integrator/cpp/hlsl_math.h"
+#include "integrator/round_cubic.h"
+#include "scene/cubic_curves.h"
+
+#include <embree4/rtcore.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <memory>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+
+using prism::CurvesDesc;
+using prism::curves::CubicCurves;
+
+int failures = 0;
+bool verbose = false;
+
+void check(bool condition, std::string const& message)
+{
+    if (!condition) {
+        std::fprintf(stderr, "FAILED: %s\n", message.c_str());
+        ++failures;
+    }
+}
+
+struct D3 {
+    double x = 0, y = 0, z = 0;
+};
+D3 operator+(D3 a, D3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+D3 operator-(D3 a, D3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+D3 operator*(double s, D3 a) { return {s * a.x, s * a.y, s * a.z}; }
+double Dot(D3 a, D3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+D3 Cross(D3 a, D3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+double Length(D3 a) { return std::sqrt(Dot(a, a)); }
+D3 Unit(D3 a) { return (1.0 / Length(a)) * a; }
+D3 ToD(float3 v) { return {v.x, v.y, v.z}; }
+float3 ToF(D3 v) { return float3(float(v.x), float(v.y), float(v.z)); }
+
+struct Curves {
+    std::shared_ptr<CubicCurves const> cubic;
+    std::vector<uint32_t> first;  // each curve's first segment, and the end
+};
+
+float4 Control(Curves const& curves, size_t segment, int j)
+{
+    float const* c = &curves.cubic->controls[4 * (size_t(curves.cubic->segments[segment]) + size_t(j))];
+    return float4(c[0], c[1], c[2], c[3]);
+}
+RoundCubic Segment(Curves const& curves, size_t segment)
+{
+    return {Control(curves, segment, 0), Control(curves, segment, 1), Control(curves, segment, 2),
+            Control(curves, segment, 3)};
+}
+
+struct Hit {
+    bool hit = false;
+    unsigned segment = 0;
+    double t = 0, u = 0;
+    D3 ng;
+};
+
+struct D4 {
+    D3 p;
+    double r = 0;
+};
+
+// The union of a curve's spheres along a ray, in double precision: dense
+// samples of the curve, each boundary refined at its extremum.
+struct Union {
+    struct Boundary {
+        double t, v;  // v: segment + u
+        bool entry;
+    };
+    std::vector<D4> k;  // control points in the ray's frame: x, y, z along the ray
+    void at(double v, double& x, double& y, double& z, double& r) const
+    {
+        const size_t s = std::min(size_t(std::max(v, 0.0)), k.size() / 4 - 1);
+        const double u = v - double(s), w = 1 - u, b[4] = {w * w * w, 3 * w * w * u, 3 * w * u * u, u * u * u};
+        x = y = z = r = 0;
+        for (int i = 0; i < 4; ++i) {
+            D4 const& c = k[4 * s + i];
+            x += b[i] * c.p.x, y += b[i] * c.p.y, z += b[i] * c.p.z, r += b[i] * c.r;
+        }
+    }
+    // The squared half chord of the sphere at v, and its middle.
+    double chord(double v, double& z) const
+    {
+        double x, y, r;
+        at(v, x, y, z, r);
+        return r > 0 ? r * r - x * x - y * y : -(x * x + y * y);
+    }
+    // To minimise; beside the ray it falls towards the spheres the ray meets.
+    static constexpr double kMissed = 1e6;
+    double distance(double v, int side) const
+    {
+        double z;
+        const double c = chord(v, z);
+        return c > 0 ? (side < 0 ? z - std::sqrt(c) : -(z + std::sqrt(c))) : kMissed - 1e9 * c;
+    }
+    template <typename F> static double Minimum(double lo, double hi, F f)
+    {
+        double a = lo + 0.381966 * (hi - lo), b = hi - 0.381966 * (hi - lo), fa = f(a), fb = f(b);
+        for (int i = 0; i < 64; ++i) {
+            if (fa < fb) { hi = b; b = a; fb = fa; a = lo + 0.381966 * (hi - lo); fa = f(a); }
+            else { lo = a; a = b; fa = fb; b = hi - 0.381966 * (hi - lo); fb = f(b); }
+        }
+        return 0.5 * (lo + hi);
+    }
+    std::vector<Boundary> boundaries() const
+    {
+        constexpr int kSamples = 160;
+        const int n = int(k.size() / 4) * kSamples;
+        const double end = double(k.size() / 4), step = 1.0 / kSamples;
+        std::vector<double> c(size_t(n) + 1), z(size_t(n) + 1);
+        for (int i = 0; i <= n; ++i) c[i] = chord(i * step, z[i]);
+        struct Interval { double t0, v0, t1, v1; };
+        std::vector<Interval> parts;
+        auto refine = [&](double v, int side) {
+            return Minimum(std::max(0.0, v - step), std::min(end, v + step), [&](double x) { return distance(x, side); });
+        };
+        auto add = [&](double vIn, double vOut) {
+            const double a = refine(vIn, -1), b = refine(vOut, 1);
+            // The ends of the curve and the samples themselves are candidates too.
+            double best0 = distance(a, -1), v0 = a, best1 = distance(b, 1), v1 = b;
+            for (double v : {vIn, 0.0, end}) if (std::abs(v - vIn) <= step && distance(v, -1) < best0) best0 = distance(v, -1), v0 = v;
+            for (double v : {vOut, 0.0, end}) if (std::abs(v - vOut) <= step && distance(v, 1) < best1) best1 = distance(v, 1), v1 = v;
+            if (best0 < kMissed && best1 < kMissed) parts.push_back({best0, v0, -best1, v1});
+        };
+        for (int i = 0; i <= n; ++i) {
+            if (c[i] > 0) {
+                int j = i, in = i, out = i;
+                double tin = 1e300, tout = -1e300;
+                for (; j <= n && c[j] > 0; ++j) {
+                    const double s = std::sqrt(c[j]);
+                    if (z[j] - s < tin) tin = z[j] - s, in = j;
+                    if (z[j] + s > tout) tout = z[j] + s, out = j;
+                }
+                add(in * step, out * step);
+                i = j - 1;
+            } else if ((i == 0 || c[i - 1] <= c[i]) && (i == n || c[i + 1] < c[i]) && (i == 0 || c[i - 1] <= 0) && (i == n || c[i + 1] <= 0)) {
+                const double v = Minimum(std::max(0.0, (i - 1) * step), std::min(end, (i + 1) * step), [&](double x) { double q; return -chord(x, q); });
+                double q;
+                if (chord(v, q) > 0) {
+                    auto near = [&](int side) { return Minimum(std::max(0.0, v - step), std::min(end, v + step), [&](double x) { return distance(x, side); }); };
+                    double a = near(-1), b = near(1);
+                    if (distance(v, -1) < distance(a, -1)) a = v;
+                    if (distance(v, 1) < distance(b, 1)) b = v;
+                    parts.push_back({distance(a, -1), a, -distance(b, 1), b});
+                }
+            }
+        }
+        std::sort(parts.begin(), parts.end(), [](Interval const& a, Interval const& b) { return a.t0 < b.t0; });
+        std::vector<Boundary> out;
+        for (size_t i = 0; i < parts.size();) {
+            Interval m = parts[i];
+            for (++i; i < parts.size() && parts[i].t0 <= m.t1; ++i)
+                if (parts[i].t1 > m.t1) m.t1 = parts[i].t1, m.v1 = parts[i].v1;
+            out.push_back({m.t0, m.v0, true});
+            out.push_back({m.t1, m.v1, false});
+        }
+        return out;
+    }
+};
+
+// `scale` scales the radii; `pad`, of the float rounding of the points, is added.
+Hit TraceReference(Curves const& curves, float3 of, float3 df, double tnear, double tfar, bool exits, double scale,
+                   double pad)
+{
+    Hit best;
+    const D3 o = ToD(of), dir = Unit(ToD(df));
+    const double toT = 1.0 / Length(ToD(df));
+    const D3 x = Unit(Cross(dir, std::abs(dir.x) < 0.7 ? D3{1, 0, 0} : D3{0, 1, 0})), y = Cross(dir, x);
+    Union u;
+    for (size_t c = 0; c + 1 < curves.first.size(); ++c) {
+        const uint32_t first = curves.first[c], last = curves.first[c + 1];
+        u.k.clear();
+        double loX = 1e30, hiX = -1e30, loY = 1e30, hiY = -1e30;
+        for (uint32_t s = first; s < last; ++s)
+            for (int j = 0; j < 4; ++j) {
+                const float4 p = Control(curves, s, j);
+                const D3 q = D3{p.x, p.y, p.z} - o;
+                const double r = scale * p.w + pad * 2.4e-7 * std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+                u.k.push_back({{Dot(q, x), Dot(q, y), Dot(q, dir)}, r});
+                D3 const& e = u.k.back().p;
+                loX = std::min(loX, e.x - r), hiX = std::max(hiX, e.x + r);
+                loY = std::min(loY, e.y - r), hiY = std::max(hiY, e.y + r);
+            }
+        if (loX > 0 || hiX < 0 || loY > 0 || hiY < 0) continue;
+        for (Union::Boundary const& b : u.boundaries()) {
+            const double t = b.t * toT;
+            if (t < tnear || t > (best.hit ? best.t : tfar) || (!b.entry && !exits)) continue;
+            double px, py, pz, pr;
+            u.at(b.v, px, py, pz, pr);
+            best.hit = true;
+            best.t = t;
+            best.segment = std::min(first + uint32_t(b.v), last - 1);
+            best.u = b.v - double(best.segment - first);
+            best.ng = (-px) * x + (-py) * y + (b.t - pz) * dir;
+            break;
+        }
+    }
+    return best;
+}
+
+struct Random {
+    std::mt19937 rng;
+    double operator()() { return std::uniform_real_distribution<double>(0.0, 1.0)(rng); }
+    D3 direction()
+    {
+        const double z = 2.0 * (*this)() - 1.0, a = 6.283185307179586 * (*this)(), s = std::sqrt(1.0 - z * z);
+        return {s * std::cos(a), s * std::sin(a), z};
+    }
+};
+
+struct Shape {
+    char const* name;
+    double bend;        // turn per control leg, radians
+    double rmin, rmax;  // each control point's own radius; the legs are about 0.1 long
+    bool taper;         // to a radius of zero at the last point
+    bool corners;       // Bezier joints turn freely
+    double offset;      // of the curves from the origin
+};
+
+Curves MakeCurves(Random& random, Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes)
+{
+    std::vector<int32_t> counts;
+    std::vector<float> points, widths;
+    Curves curves;
+    curves.first.push_back(0u);
+    const bool bezier = basis == CurvesDesc::Basis::Bezier;
+    for (int c = 0; c < 10; ++c) {
+        const int segments = 1 + int(random() * 4.0), count = bezier ? 3 * segments + 1 : segments + 3;
+        D3 p{shape.offset + 0.4 * random() - 0.2, 0.4 * random() - 0.2, 0.4 * random() - 0.2};
+        D3 d = random.direction();
+        for (int i = 0; i < count; ++i) {
+            const double r = shape.taper ? shape.rmax * (1.0 - double(i) / (count - 1))
+                                         : shape.rmin + (shape.rmax - shape.rmin) * random();
+            points.insert(points.end(), {float(p.x), float(p.y), float(p.z)});
+            widths.push_back(float(2.0 * r));
+            if (shape.corners || !bezier || i == 0 || i % 3 != 0) d = Unit(d + shape.bend * random() * random.direction());
+            p = p + 0.1 * (0.5 + random()) * d;
+        }
+        counts.push_back(count);
+        curves.first.push_back(curves.first.back() + uint32_t(segments));
+    }
+    CurvesDesc desc;
+    desc.basis = basis;
+    desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+    desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+    desc.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+    prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 0.01);
+    CubicCurves settings;
+    settings.boxes = boxes;
+    settings.capsules = boxes == 1 ? 4 : 1;
+    curves.cubic = prism::curves::MakeCubicCurves(desc, 0.01, refined, settings);
+    check(curves.cubic != nullptr && curves.cubic->segments.size() == curves.first.back(), "the curves convert");
+    check(refined.pieces.size() == size_t(boxes) * curves.first.back(), "one piece per box");
+    return curves;
+}
+
+// Every segment's boxes against the closest hit so far.
+Hit Trace(Curves const& curves, float3 o, float3 d, float tnear, float tfar, bool exits)
+{
+    Hit best;
+    CubicCurves const& c = *curves.cubic;
+    for (size_t s = 0; s < c.segments.size(); ++s) {
+        const bool left = c.joinedBefore(s), right = c.joinedAfter(s);
+        const float3 before = left ? roundCubicXyz(Control(curves, s, 0) - Control(curves, s, -1)) : float3(0.0f);
+        const float3 after = right ? roundCubicXyz(Control(curves, s, 4) - Control(curves, s, 3)) : float3(0.0f);
+        for (uint32_t k = 0; k < c.boxes; ++k) {
+            const RoundCubicHit h = roundCubicIntersect(
+                o, d, Segment(curves, s), float(k) / float(c.boxes), float(k + 1) / float(c.boxes), c.capsules, c.solves,
+                (left ? kRoundCubicBefore : 0u) | (right ? kRoundCubicAfter : 0u), before, after, tnear,
+                best.hit ? float(best.t) : tfar, exits);
+            if (h.t >= 0.0f) best = {true, unsigned(s), h.t, h.u, ToD(h.ng)};
+        }
+    }
+    return best;
+}
+
+struct Embree {
+    RTCDevice device = rtcNewDevice(nullptr);
+    RTCScene scene = rtcNewScene(device);
+    explicit Embree(CubicCurves const& curves)
+    {
+        RTCGeometry geometry = curves.embreeGeometry(device);
+        rtcCommitGeometry(geometry);
+        rtcAttachGeometry(scene, geometry);
+        rtcReleaseGeometry(geometry);
+        rtcCommitScene(scene);
+    }
+    ~Embree()
+    {
+        rtcReleaseScene(scene);
+        rtcReleaseDevice(device);
+    }
+    float trace(float3 o, float3 d, float tnear, float tfar) const
+    {
+        RTCRayHit rh{};
+        rh.ray.org_x = o.x, rh.ray.org_y = o.y, rh.ray.org_z = o.z;
+        rh.ray.dir_x = d.x, rh.ray.dir_y = d.y, rh.ray.dir_z = d.z;
+        rh.ray.tnear = tnear, rh.ray.tfar = tfar;
+        rh.ray.mask = ~0u;
+        rh.hit.geomID = RTC_INVALID_GEOMETRY_ID;
+        rtcIntersect1(scene, &rh);
+        return rh.hit.geomID == RTC_INVALID_GEOMETRY_ID ? -1.0f : rh.ray.tfar;
+    }
+};
+
+void Run(Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes, bool exits)
+{
+    static const char* const bases[] = {"bezier", "bspline", "catmullRom"};
+    static const char* const kinds[] = {"outside", "far", "grazing", "along", "joint", "inside"};
+    constexpr int kRays = 400;
+    Random random{std::mt19937(7u + unsigned(basis))};
+    const Curves curves = MakeCurves(random, shape, basis, boxes);
+    if (!curves.cubic) return;
+    const Embree embree(*curves.cubic);
+    const size_t segments = curves.cubic->segments.size();
+    for (int kind = 0; kind < 6; ++kind) {
+        int off = 0, differ = 0, hits = 0, edges = 0;
+        double largest = 0.0, largestAngle = 0.0;
+        for (int i = 0; i < kRays; ++i) {
+            const size_t segment = size_t(random() * double(segments)) % segments;
+            const double u = kind == 4 ? (random() < 0.5 ? 0.0 : 1.0) : random();
+            const std::array<float, 4> at = curves.cubic->point(segment, float(u));
+            const std::array<float, 4> along = curves.cubic->derivative(segment, float(u));
+            const double r = at[3];
+            const D3 p{at[0], at[1], at[2]}, tangent = Unit(D3{along[0], along[1], along[2]});
+            const D3 side = Unit(Cross(tangent, random.direction()));
+            D3 target = p + (1.3 * r * random()) * side, from = random.direction();
+            double distance = 0.1 + 0.4 * random(), stretch = 1.0;
+            if (kind == 1) distance = 40.0, stretch = 0.03 + 5.0 * random();
+            if (kind == 2) target = p + (r * (0.98 + 0.04 * random())) * side, from = Unit(Cross(side, random.direction()));
+            if (kind == 3) from = Unit(tangent + 0.02 * random() * random.direction());
+            if (kind == 4) target = p + (0.9 * r * random()) * side, from = Unit(side + 0.5 * random.direction());
+            D3 o = target + distance * from, d = (stretch / distance) * (target - o);
+            float tnear = 0.0f;
+            if (kind == 5) o = p + (0.8 * r * random()) * side, d = random.direction(), tnear = float(1e-3 * r);
+            const float3 of = ToF(o), df = ToF(d);
+            const float tfar = 1e30f;
+            const Hit found = Trace(curves, of, df, tnear, tfar, exits);
+            if (!exits) {
+                const float t = embree.trace(of, df, tnear, tfar);
+                differ += (t >= 0.0f) != found.hit || (found.hit && std::abs(t - float(found.t)) > 1e-5f * t);
+            }
+            // With a thousandth more or less radius the hit moves a little; a ray whose
+            // hit then jumps or disappears grazes the tube.
+            const Hit thin = TraceReference(curves, of, df, tnear, tfar, exits, 0.999, -1.0);
+            const Hit wide = TraceReference(curves, of, df, tnear, tfar, exits, 1.001, 1.0);
+            const Hit truth = TraceReference(curves, of, df, tnear, tfar, exits, 1.0, 0.0);
+            hits += truth.hit;
+            const double radius = truth.hit ? std::max(1e-12f, curves.cubic->point(truth.segment, float(truth.u))[3]) : 1.0;
+            const double toRadii = Length(ToD(df)) / radius;
+            if (thin.hit != wide.hit || (thin.hit && std::abs(thin.t - wide.t) * toRadii > 2.0)) {
+                ++edges;
+                continue;
+            }
+            const double low = std::min(thin.t, wide.t), high = std::max(thin.t, wide.t);
+            const double error = found.hit && truth.hit ? std::max({low - found.t, found.t - high, 0.0}) * toRadii : 0.0;
+            if (found.hit != truth.hit || error > 0.05) {
+                ++off;
+                if (verbose)
+                    std::fprintf(stderr, "ray %d: reference %d t %.7g at %.6g, found %d t %.7g at %.6g (radius %.3g)\n", i,
+                                 truth.hit, truth.t, truth.segment + truth.u, found.hit, found.t, found.segment + found.u, radius);
+            } else if (truth.hit) {
+                largest = std::max(largest, error);
+                largestAngle = std::max(largestAngle, std::atan2(Length(Cross(found.ng, truth.ng)), Dot(found.ng, truth.ng)));
+            }
+        }
+        const std::string label = std::string(shape.name) + " " + bases[int(basis)] + " " + std::to_string(boxes) +
+            (boxes > 1 ? " boxes" : " box") + (exits ? " +exits " : " ") + kinds[kind];
+        if (verbose)
+            std::printf("%-44s hits %3d edges %3d off %2d largest %.1e radii, %.1e rad\n", label.c_str(), hits, edges, off,
+                        largest, largestAngle);
+        check(off <= kRays / 50, label + ": " + std::to_string(off) + " of " + std::to_string(kRays) + " rays are off");
+        check(differ == 0, label + ": " + std::to_string(differ) + " rays differ through Embree");
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    verbose = argc > 1 && std::string(argv[1]) == "-v";
+    const Shape shapes[] = {
+        {"hair", 0.5, 0.0009, 0.0012, false, false, 0.0},
+        {"thick", 0.5, 0.008, 0.012, false, false, 0.0},
+        {"tapered", 0.4, 0.0, 0.004, true, false, 0.0},
+        {"bent", 2.5, 0.001, 0.0012, false, false, 0.0},
+        {"corners", 1.2, 0.004, 0.004, false, true, 0.0},
+        {"off origin", 0.5, 0.002, 0.003, false, false, 10.0},
+    };
+    for (Shape const& shape : shapes)
+        for (CurvesDesc::Basis basis : {CurvesDesc::Basis::Bezier, CurvesDesc::Basis::Bspline, CurvesDesc::Basis::CatmullRom}) {
+            Run(shape, basis, 1, false);
+            Run(shape, basis, 8, false);
+            if (basis == CurvesDesc::Basis::Bezier) Run(shape, basis, 1, true);
+        }
+    if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
+    else std::printf("round cubic curves match the reference\n");
+    return failures ? 1 : 0;
+}

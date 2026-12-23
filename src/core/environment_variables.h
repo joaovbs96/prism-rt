@@ -61,6 +61,7 @@ inline constexpr Variable kVariables[] = {
 
     // C: deep overrides that change images (unsupported; warned about once)
     {"PRISM_COLOR_PASS_THROUGH", C}, {"PRISM_DF_TABLE_FILTER", C}, {"PRISM_ENVIRONMENT_LOOKUP", C},
+    {"PRISM_EXACT_CURVES", C},
     {"PRISM_GPU_MEDIUM_GUIDING", C}, {"PRISM_GPU_SAMPLE_BATCH", C}, {"PRISM_MATERIALX_PRUNE", C},
     {"PRISM_MAX_VARYING_EMITTER_TRIANGLES", C}, {"PRISM_MDL_FOLD", C}, {"PRISM_MOTION_LIGHTS", C},
     {"PRISM_MOTION_TIME", C}, {"PRISM_SCENE_LOADER", C},
