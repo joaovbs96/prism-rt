@@ -3063,6 +3063,12 @@
    "readonly": false,
    "type": "bool"
   },
+  "prismrt.MeshDesc.normal_samples": {
+   "default": [],
+   "kind": "property",
+   "readonly": false,
+   "type": "list"
+  },
   "prismrt.MeshDesc.normals": {
    "default": {
     "__type__": "BufferView",

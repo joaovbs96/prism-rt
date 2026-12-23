@@ -189,7 +189,7 @@ An `InstanceDesc` has a transform, materials (`faceMaterialSlots` selects one pe
 
 `InstanceDesc::prototype` is a `PrototypeId`: a `MeshId`, `SpheresId` or `CurvesId` converts to it, and `kind()` with `mesh()`, `spheres()` or `curves()` reads it back (the call for another kind throws `InvalidArgument`). Code that read it as a `std::variant<MeshId, SpheresId>` keeps compiling through a deprecated conversion, removed in 2.0; `std::get` and `std::visit` on the field itself no longer compile.
 
-Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or several time samples for [motion blur](motion_blur.md). `velocities` and `accelerations` also move points.
+Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or several time samples for [motion blur](motion_blur.md). `velocities` and `accelerations` also move points, and `normalSamples` holds the normals of a mesh whose points have several samples.
 
 ### Materials
 

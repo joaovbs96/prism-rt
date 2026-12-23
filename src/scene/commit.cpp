@@ -116,9 +116,10 @@ constexpr uint32_t kAllKinds = DirtyKind::Placement | DirtyKind::Prototype | Dir
 } // namespace
 
 // The conversion of a deforming mesh again, with other points (the same
-// topology, so the same vertex count).
+// topology, so the same vertex count) and normals (empty: the same).
 static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage::Conversion const& conversion,
-                                                                  bool verbatim, std::vector<float> const& points)
+                                                                  bool verbatim, std::vector<float> const& points,
+                                                                  std::vector<float> const& normals)
 {
     MeshDesc desc = conversion.desc;
     BufferView view;
@@ -127,6 +128,11 @@ static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage:
     view.components = 3;
     view.type = DataType::Float32;
     desc.points = Constant(view);
+    if (!normals.empty()) {
+        view.data = normals.data();
+        view.count = normals.size() / 3;
+        desc.normals = view;
+    }
     if (verbatim) return TriangleMesh(desc);
     const mesh::MeshSource source = SourceOf(desc, conversion.counts);
     if (conversion.level > 0 || conversion.displacer)
@@ -154,12 +160,13 @@ static std::shared_ptr<const motion::Deformer> MeshDeformer(ShapeStorage const& 
     const bool verbatim = storage.verbatim;
     Mesh const* converted = storage.mesh.get();
     deformer->evaluate = [conversion, verbatim, timeCodesPerSecond, converted](double time, motion::GeometryAt& out) {
-        std::vector<float> points;
+        std::vector<float> points, normals;
         if (!PointsAt(conversion->desc, time, timeCodesPerSecond, points)) return false;
         if (conversion->reevaluation)
             return mesh::Reevaluate(*conversion->reevaluation, *converted, points, out.vertices, out.normals,
                                     out.tangents);
-        auto mesh = ConvertAt(*conversion, verbatim, points);
+        NormalsAt(conversion->desc, time, normals);
+        auto mesh = ConvertAt(*conversion, verbatim, points, normals);
         if (!mesh) return false;
         mesh->ensureTangents();
         out.vertices = std::move(mesh->vertices);
@@ -1237,6 +1244,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 ShapeStorage::Conversion conversion;
                 conversion.desc = shape.entry->desc;
                 conversion.desc.points = Sorted(conversion.desc.points);
+                conversion.desc.normalSamples = Sorted(conversion.desc.normalSamples);
                 conversion.counts = shape.counts;
                 conversion.displacer = shape.displacer;
                 conversion.level = shape.level;

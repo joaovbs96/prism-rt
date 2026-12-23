@@ -150,6 +150,7 @@ size_t DisplaceTriangleSlots(Mesh& mesh, std::vector<int>& slots, std::vector<Ma
                              mesh::SubdivisionSettings const& subdivision, size_t* displacedSlots);
 bool Deforms(MeshDesc const& desc);
 bool PointsAt(MeshDesc const& desc, double time, double timeCodesPerSecond, std::vector<float>& out);
+bool NormalsAt(MeshDesc const& desc, double time, std::vector<float>& out);
 
 struct GeometryDeleter {
     void operator()(Geometry* geometry) const

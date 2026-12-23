@@ -6567,6 +6567,13 @@
    "index": 12,
    "header": "prism/scene.h"
   },
+  "prism::MeshDesc::normalSamples": {
+   "kind": "field",
+   "type": "Sampled<BufferView>",
+   "default": null,
+   "index": 17,
+   "header": "prism/scene.h"
+  },
   "prism::MeshDesc::normals": {
    "kind": "field",
    "type": "BufferView",

@@ -193,6 +193,8 @@ class Scene:
             "face_vertex_counts": lambda v: _buffer_or_empty(v, np.int32, 1, "face_vertex_counts"),
             "face_vertex_indices": lambda v: _buffer_or_empty(v, np.int32, 1, "face_vertex_indices", _INDICES),
             "normals": lambda v: _buffer_or_empty(v, np.float32, 3, "normals", _FLOATS),
+            "normal_samples": lambda v: _samples(v, lambda a: buffer(a, np.float32, components=3, name="normal_samples",
+                                                                     accept=_FLOATS)),
             "uvs": lambda v: _buffer_or_empty(v, np.float32, 2, "uvs", _FLOATS),
             "tangents": lambda v: _buffer_or_empty(v, np.float32, 4, "tangents"),
             "velocities": lambda v: _buffer_or_empty(v, np.float32, 3, "velocities", _FLOATS),
