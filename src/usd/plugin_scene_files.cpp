@@ -62,6 +62,7 @@ constexpr const char* kLostData[] = {
     "has invalid matrix", "is already traversed",
     // Materials.
     "MTL parsing error", "Failed to open material file", "skipping its gltf_pbr network",
+    "Cannot copy the UV transform",
 };
 
 bool LosesData(std::string const& warning)
