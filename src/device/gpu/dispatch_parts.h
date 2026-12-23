@@ -23,13 +23,14 @@ public:
     // scene with scattering media, and the fewest paths of a part.
     static constexpr double kWorstCost = 1.5e-5, kWorstMediumCost = 6e-5, kFewestPaths = 1024.0;
     // n blocks spread over an image can all miss a region of about kUnseen / n
-    // of it.
-    static constexpr double kUnseen = 16.0;
+    // of it, n tiles of a pass one of kUnseenTiles / n.
+    static constexpr double kUnseen = 16.0, kUnseenTiles = 32.0;
 
     // A part should take about `seconds`; where nothing is known yet a path
     // may cost `worst`. `block`: the pixels that lie together in the image.
     PartSizes(double seconds, double worst, size_t block = kBlock)
-        : m_seconds(seconds), m_worst(worst), m_block(double(block)) {}
+        : m_seconds(seconds), m_worst(worst), m_block(double(block)),
+          m_unseen(block > kBlock ? kUnseenTiles : kUnseen) {}
 
     // One path of every pixel took `seconds` before, in the same view (0: not
     // known).
@@ -47,15 +48,14 @@ public:
     // The paths the next part may have.
     double Paths() const
     {
-        double cost = m_worst;
-        if (m_traced > 0.0) {
-            // The mean of the parts so far, and in a new view the dearest
-            // paths over what they can have missed.
-            cost = m_spent / m_traced;
-            if (m_sample == 0.0) cost += m_worst * std::min(kUnseen * m_block * m_paths / m_traced, 1.0);
-        } else if (m_sample > 0.0) {
-            cost = m_sample / m_pixels; // the most that some of its pixels can take
-        }
+        // The mean of the parts so far, and in a new view the dearest paths
+        // over what they can have missed. Otherwise the rest may cost all
+        // that the last sample leaves.
+        double cost = m_traced > 0.0 ? m_spent / m_traced : 0.0;
+        if (m_sample > 0.0)
+            cost = std::max(cost, (m_sample * m_paths - m_spent) / std::max(m_pixels * m_paths - m_traced, 1.0));
+        else
+            cost += m_worst * (m_traced > 0.0 ? std::min(m_unseen * m_block * m_paths / m_traced, 1.0) : 1.0);
         // A part may take twice as long once every pixel was traced, or where
         // it is small: none takes less than its longest path.
         const double paths = m_seconds / cost;
@@ -83,7 +83,7 @@ public:
     double Longest() const { return m_longest; } // the seconds of the longest part
 
 private:
-    double m_seconds, m_worst, m_block;
+    double m_seconds, m_worst, m_block, m_unseen;
     double m_sample = 0.0; // the last dispatch's seconds for one path of every pixel (0: none yet)
     // This dispatch: its pixels, the paths of each, and the seconds and paths
     // of its parts so far.
