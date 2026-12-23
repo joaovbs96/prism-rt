@@ -172,8 +172,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     // a while: an edit-like build of those materials, whose programs and
     // kernel compile before it is published (the displayed scene renders
     // meanwhile). It restarts the accumulation, so a nearly finished one is
-    // left alone. Called with the mutex held.
+    // left alone, and so is a scene that could not be prepared: a fold would
+    // prepare it again. Called with the mutex held.
     auto refoldDue = [&] {
+        if (_impl->failedGeneration == _impl->requestedGeneration && !_impl->generationFailure.empty()) return false;
         const int target = std::max(1, _impl->settings.samples);
         return _impl->settings.materialRefoldDelay > 0.0f && _impl->snapshot && _impl->materialService &&
             !_impl->sceneDirty && !_impl->captureActive && !_impl->buildFuture.valid() &&
