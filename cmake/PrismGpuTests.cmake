@@ -296,6 +296,77 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
                 "${_prism_kf}/dispatch_denoise_rows.exr" --exact --layer denoised)
         set_tests_properties(${_prefix}_denoise_match_denoised PROPERTIES FIXTURES_REQUIRED ${_prefix}_denoise)
     endif()
+    # Images are traced in parts of the pixel list: a tiny target time cuts
+    # them into the smallest parts, a huge one into none. The images are
+    # bit-identical, with adaptive lists, scattering media, texture streaming,
+    # the denoiser's guides, the caustic pass's light paths and motion blur.
+    foreach(_case surfaces media streaming guides caustic motion)
+        set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/sss_glossy_cube.usda")
+        set(_extra --denoise none)
+        if(_case STREQUAL "surfaces")
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
+        elseif(_case STREQUAL "streaming")
+            set(_scene "${CMAKE_BINARY_DIR}/hydra/streaming/streaming_media.usda")
+        elseif(_case STREQUAL "guides")
+            set(_extra --denoise aov)
+        elseif(_case STREQUAL "caustic")
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/caustic_tumbler.usda")
+            list(APPEND _extra --caustic-pass on)
+        elseif(_case STREQUAL "motion")
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_transform.usda")
+            list(APPEND _extra --time 1)
+        endif()
+        foreach(_variant parts whole)
+            set(_env "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
+            set(_fail "magenta error material;cannot render the scene on the GPU")
+            if(_variant STREQUAL "parts")
+                list(APPEND _env "PRISM_GPU_BATCH_TARGET_MS=0.001" "PRISM_GPU_VERBOSE=1")
+                list(APPEND _fail " [0-9]?[0-9] dispatches")
+            else()
+                list(APPEND _env "PRISM_GPU_BATCH_TARGET_MS=10000")
+            endif()
+            add_test(NAME ${_prefix}_${_case}_${_variant}
+                COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 160 --height 160 --spp 48
+                    --adaptive-threshold 0.05 --adaptive-min-samples 16 --seed 0 ${_extra} --device vulkan
+                    --output "${_prism_kf}/dispatch_${_case}_${_variant}.exr")
+            set_tests_properties(${_prefix}_${_case}_${_variant} PROPERTIES ENVIRONMENT "${_env}"
+                FIXTURES_SETUP ${_prefix}_${_case} FAIL_REGULAR_EXPRESSION "${_fail}")
+        endforeach()
+        add_test(NAME ${_prefix}_${_case}_match
+            COMMAND prism_compare_images "${_prism_kf}/dispatch_${_case}_whole.exr"
+                "${_prism_kf}/dispatch_${_case}_parts.exr" --exact)
+        set_tests_properties(${_prefix}_${_case}_match PROPERTIES FIXTURES_REQUIRED ${_prefix}_${_case})
+    endforeach()
+    set_tests_properties(${_prefix}_streaming_parts ${_prefix}_streaming_whole PROPERTIES
+        FIXTURES_REQUIRED prism_streaming_fixture)
+    if(PRISM_ENABLE_VK_OIDN)
+        add_test(NAME ${_prefix}_guides_match_denoised
+            COMMAND prism_compare_images "${_prism_kf}/dispatch_guides_whole.exr"
+                "${_prism_kf}/dispatch_guides_parts.exr" --exact --layer denoised)
+        set_tests_properties(${_prefix}_guides_match_denoised PROPERTIES FIXTURES_REQUIRED ${_prefix}_guides)
+    endif()
+endif()
+
+# Work that is stopped between its parts leaves nothing behind: the image, the
+# passes and the preview after it are bit-identical to undisturbed ones, also
+# with streamed textures.
+if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images AND (PRISM_ENABLE_VULKAN OR PRISM_ENABLE_METAL))
+    add_executable(prism_gpu_stopped_parts_test tests/unit/devices/gpu_stopped_parts_test.cpp)
+    target_link_libraries(prism_gpu_stopped_parts_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
+    foreach(_device vulkan metal)
+        string(TOUPPER ${_device} _option)
+        if(PRISM_ENABLE_${_option})
+            add_test(NAME prism_gpu_stopped_parts_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
+            add_test(NAME prism_gpu_stopped_parts_streaming_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
+                "${CMAKE_BINARY_DIR}/hydra/streaming/streaming_media.usda" streamed)
+            set_tests_properties(prism_gpu_stopped_parts_${_device} prism_gpu_stopped_parts_streaming_${_device} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache;PRISM_GPU_STREAMING_THRESHOLD=0"
+                LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900)
+            set_tests_properties(prism_gpu_stopped_parts_streaming_${_device} PROPERTIES
+                FIXTURES_REQUIRED prism_streaming_fixture)
+        endif()
+    endforeach()
 endif()
 
 # MDL layout parity: one material set in the compute kernel and as callable

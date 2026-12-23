@@ -105,6 +105,16 @@ A source build compiles every built-in GPU shader variant with DXC (the `prism_s
 - **Image size.** An image that is too large for the device stops with an error before the render. Render it in parts with `--data-window`, or use `--device cpu`.
 - **Textures and allocations.** On Vulkan, a scene can bind as many textures (each UDIM tile counts as one) as the driver's descriptor limits allow, and use as many GPU memory allocations as the driver allows (often 4096; each texture and each mesh's acceleration structure takes one). A scene over either limit renders on the CPU, or fails with `--device vulkan`, with the counts in the message, before its shaders compile. `PRISM_GPU_VERBOSE=1` prints both limits.
 
+## Time limits
+
+A display driver stops GPU work that runs too long, on Windows after about two seconds, and the render then fails with "device lost". PrismRT divides its work to stay below that limit:
+
+- **Images, passes and previews** are traced in parts, each a submission of its own. A part's size follows from the GPU time of the parts before it. A new view, image size or scene starts with a small part, whatever the last one cost; the next samples of the same view are whole on a fast GPU, and in several parts on a slow one or in a scene with long paths. The image does not depend on the parts. A cancelled image or an abandoned pass ends after the part that runs, on Vulkan after up to two parts of a pass. A path-traced preview that has begun is finished when the camera moves, or ends in the same way after a tenth of a second.
+- **Denoising** on Vulkan runs each of its networks in a submission of its own.
+- **Lights.** Every ray tests each light of the scene, and one path cannot be divided. A scene with more than 8,000 lights at the default maximum depth of 32 (264,000 divided by the depth plus one) renders on the CPU, which is slow with that many lights, or fails with `--device vulkan` or `--device metal`, with both numbers in the message. `PRISM_GPU_MAX_LIGHTS` sets another limit; on a slow GPU, a path among more lights can outlast the driver's limit. Dome lights and emissive geometry do not count.
+
+`PRISM_GPU_VERBOSE=1` prints how many dispatches each image, pass and preview took, and the time of the longest.
+
 ## Metal shader paths
 
 The Metal device compiles its shaders in one of two ways: through SPIRV-Cross, or through Apple's Metal shader converter. Both give the same image up to rounding. The release packages and wheels have the SPIRV-Cross path only and need no extra software. The converter path is a source-build option.
@@ -124,6 +134,7 @@ Besides the variables above, these are for tuning and diagnosis. The images stay
 | --- | --- |
 | `PRISM_GPU_VERBOSE=1` | Prints the GPU device's setup steps |
 | `PRISM_GPU_TIMEOUT_SECONDS` | Seconds after which an unfinished GPU submission is an error; default 60 |
+| `PRISM_GPU_MAX_LIGHTS=<n>` | The most lights a scene may have on the GPU, instead of the limit [above](#time-limits); `0`: no limit. More lights can end in "device lost" on a slow GPU |
 | `PRISM_GPU_SAMPLE_BATCH=1` | Traces one sample per dispatch instead of several |
 | `PRISM_GPU_COST_PROFILE=1` or `=<file>.exr` | Writes the cost of each pixel to an EXR file |
 | `PRISM_GPU_MEDIUM_GUIDING=0` | Turns [medium guiding](hydra_settings.md#paths-prismpaths) off on the GPU |

@@ -61,6 +61,7 @@ protected:
     bool StreamsTextures() const override;
     bool SettleResidency() override;
     void FullFeedback(bool full) override;
+    void KeepFeedback() override;
     void HoldResidency(int sample) override;
     bool PrepareScene(SceneManager& scene, std::string* error) override;
     bool SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer, double time,

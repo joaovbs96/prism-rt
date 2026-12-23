@@ -547,7 +547,8 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     // A direct-light or approximate preview is finished rather than
     // abandoned when the camera moves: it is no smaller than its floor, and a
     // camera that keeps moving would otherwise never show one. A path-traced
-    // preview stops at once (the next, at most 96 pixels on the CPU, follows).
+    // preview stops at once (the next, at most 96 pixels on the CPU, follows),
+    // on a GPU only if it is slow.
     if (!options.direct) request.stopRequested = [&target] { return target.StopRequested(); };
     request.traceMilliseconds = &result.traceMilliseconds;
     request.writePixel = [&](unsigned int px, unsigned int py, Color3 const &color, float coverage,

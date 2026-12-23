@@ -2276,7 +2276,7 @@ struct PathTracer {
         const float s = sin(0.5f * angle);
         guide.axis = axis;
         guide.oneMinusCos = 2.0f * s * s;
-        guide.reach = average(exp(-(path.medium.sigmaA + path.medium.sigmaS) * travel));
+        guide.reach = channelMean(exp(-(path.medium.sigmaA + path.medium.sigmaS) * travel), channelShares(path.weight));
         guide.valid = true;
         return guide;
     }
@@ -2430,8 +2430,8 @@ struct PathTracer {
 #endif
 
 #if PRISM_FEATURE_SAMPLING_OPTIONS
-    // Russian roulette's survival probability for the path's weight
-    // (SampleSettings::rouletteMode); 1: the path always goes on.
+    // Russian roulette's survival probability at a surface for the path's
+    // weight (SampleSettings::rouletteMode); 1: the path always goes on.
     float rouletteSurvival()
     {
         return clamp(maxComponent(path.throughput), 0.05f, settings.rouletteMode == 1u ? 1.0f : 0.95f);
@@ -2676,11 +2676,12 @@ struct PathTracer {
     }
 #endif
 
-    // A scattering event inside the medium, scatterDistance along the ray.
-    void scatterInMedium(float scatterDistance, float3 sigmaT)
+    // A scattering event inside the medium, scatterDistance along the ray;
+    // shares: the channels' in the choice of the one that sampled it.
+    void scatterInMedium(float scatterDistance, float3 sigmaT, float3 shares)
     {
         const float3 transmittance = exp(-sigmaT * scatterDistance);
-        const float pdf = average(sigmaT * transmittance);
+        const float pdf = channelMean(sigmaT * transmittance, shares);
         if (!(pdf > 0.0f)) {
             path.active = false;
             return;
@@ -2695,17 +2696,13 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
         path.causticCandidate = false;
 #endif
-        if (++path.volumeEvents > kMaxVolumeEvents) {
+        if (++path.volumeEvents > kMaxMediumEvents) {
             path.active = false;
             return;
         }
-#if PRISM_FEATURE_SAMPLING_OPTIONS
-        const float q = rouletteSurvival();
-        if (path.volumeEvents > 8 && q < 1.0f) {
-#else
         if (path.volumeEvents > 8) {
-            const float q = clamp(maxComponent(path.throughput), 0.05f, 0.95f);
-#endif
+            // Drawn for a survival of 1 too: rounding of a weight near 1 must not shift the random numbers.
+            const float q = walkSurvival(path.weight, path.volumeEvents);
             if (path.sampler.next1() >= q) {
                 path.active = false;
                 return;
@@ -2756,6 +2753,7 @@ struct PathTracer {
     {
         PRISM_COST_EXTEND_BEGIN(costExtend);
         float scatterDistance = infinity();
+        float3 shares = (float3)1.0f; // of the channels in the choice of the one that samples it
 #if PRISM_FEATURE_MEDIA
         const bool inMedium = path.inMedium;
 #else
@@ -2772,10 +2770,10 @@ struct PathTracer {
         if (inMedium) {
             path.ray.ray.direction = normalize(path.ray.ray.direction);
 #if PRISM_FEATURE_MEDIUM_SCATTERING
+            shares = channelShares(path.weight);
             if (maxComponent(path.medium.sigmaS) > 0.0f && !probe) {
                 const float4 u = path.sampler.next4();
-                const float sigmaT =
-                    component(path.medium.sigmaA + path.medium.sigmaS, min(uint(u.x * 3.0f), 2u));
+                const float sigmaT = component(path.medium.sigmaA + path.medium.sigmaS, pickChannel(shares, u.x));
                 if (sigmaT > 0.0f) scatterDistance = -log(1.0f - u.y) / sigmaT;
                 path.ray.ray.tfar = min(path.ray.ray.tfar, scatterDistance);
             }
@@ -2795,7 +2793,8 @@ struct PathTracer {
                 return hit;
             }
             const float3 transmittance = exp(-(path.medium.sigmaA + path.medium.sigmaS) * hit.surface.t);
-            const float factor = path.probePhase / (path.probePhase * average(transmittance) + path.probeDensity);
+            const float factor =
+                path.probePhase / (path.probePhase * channelMean(transmittance, shares) + path.probeDensity);
             path.weight *= transmittance * factor;
             path.throughput *= transmittance * factor;
             PRISM_COST_EXTEND_END(costExtend, inMedium);
@@ -2814,7 +2813,7 @@ struct PathTracer {
             // a path lost inside, and this call then decides it. Compiled
             // out, it left a few such paths to be decided otherwise.
             if (!hit.surface.valid) {
-                scatterInMedium(scatterDistance, sigmaT);
+                scatterInMedium(scatterDistance, sigmaT, shares);
                 PRISM_COST_EXTEND_END(costExtend, inMedium);
                 return hit;
             }
@@ -2822,7 +2821,7 @@ struct PathTracer {
             const float3 transmittance = exp(-sigmaT * hit.surface.t);
 #if PRISM_FEATURE_MEDIUM_SCATTERING
             if (maxComponent(path.medium.sigmaS) > 0.0f) {
-                const float pdf = average(transmittance);
+                const float pdf = channelMean(transmittance, shares);
                 if (!(pdf > 0.0f)) {
                     path.active = false;
                     hit.surface.valid = false;
