@@ -11,7 +11,9 @@
 // - a state built for another hit in between changes nothing;
 // - two mapped normals at a smoothed corner (-m), where the interpolated
 //   normal faces away from the viewer or the light, scatter as on the flat
-//   triangle.
+//   triangle;
+// - at a leaning interpolated normal nothing is transmitted between it and
+//   the triangle, sampled or evaluated.
 // Integrals over the sphere use a defensive mixture of cones about the
 // mirror direction, a cosine and a uniform density (exact densities).
 // The pdf function need not integrate to one: libbsdf's multiple-scattering
@@ -615,6 +617,34 @@ int main(int argc, char** argv)
                     ++failures;
                 }
             }
+        }
+        // Transmissions where the interpolated normal leans 20 degrees from the triangle's. The integral is
+        // compared for the diffuse one only: libbsdf's rough refraction value and density lack the square of
+        // the second IOR, which the sampled weights and directions have.
+        const Case leaning[] = {
+            {"translucent_leaning", Bsdf("translucent_bsdf", Input("color", "color3", "0.8, 0.8, 0.8"))},
+            {"dielectric_leaning", Bsdf("dielectric_bsdf", Input("roughness", "vector2", "0.3, 0.3") +
+                                                               Input("scatter_mode", "string", "RT"))},
+        };
+        for (auto const& test : leaning) {
+            if (gMapped != 0.0 || gTilt != 0.0 || (only && std::strcmp(only, test.name) != 0)) continue;
+            const auto path = scratch.path() / (std::string(test.name) + ".mtlx");
+            { std::ofstream out(path); out << Document(test.body); }
+            MDLMaterial material(path.string(), context, libraries, mdlPath, Settings(repairs));
+            require(material.is_valid(), std::string("compile failed: ") + test.name);
+            gTilt = 20.0;
+            for (double degrees : {0.0, 30.0, 60.0}) {
+                const Result r = Measure(material, degrees, samples, integration);
+                const bool passes = r.wedgeMass[1].mean() > 0.0 || r.wedgeValue[1].mean() > 0.0;
+                const bool differs = &test == &leaning[0] && std::abs(Relative(r.albedo, r.uniformIntegral)) > 5e-3 &&
+                                     Sigmas(r.albedo, r.uniformIntegral) > 6.0;
+                if (verbose || passes || differs) Print(test.name, r, bins);
+                if (!passes && !differs) continue;
+                std::printf("  FAIL:%s%s\n", passes ? " light passes between the interpolated surface and the triangle;" : "",
+                            differs ? " sample weights' mean differs from the evaluated integral;" : "");
+                ++failures;
+            }
+            gTilt = 0.0;
         }
         // Two maps at a smoothed corner, with the ray or the light between the interpolated and the triangle's surface,
         // or both in front of the two, where a smooth coat must not mirror the ray below the triangle.

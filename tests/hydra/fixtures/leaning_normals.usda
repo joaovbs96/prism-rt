@@ -1,0 +1,168 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# Cards seen from above, one lamp 4 degrees above their plane. The vertex
+# normals of three cards lean 20 degrees away from the lamp, which then lies
+# in front of the card but behind the interpolated surface: no light passes
+# there, so these cards are black. From left to right:
+# a diffuse card with straight normals; subsurface, thin-walled and
+# normal-mapped subsurface with leaning ones; a thin leaf turned away from the
+# lamp, lit from behind.
+def Xform "World"
+{
+    def Mesh "Diffuse" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-2.4, 0, 0.4), (-1.6, 0, 0.4), (-1.6, 0, -0.4), (-2.4, 0, -0.4)]
+        normal3f[] normals = [(0, 1, 0), (0, 1, 0), (0, 1, 0), (0, 1, 0)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Diffuse>
+    }
+
+    def Mesh "Subsurface" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1.4, 0, 0.4), (-0.6, 0, 0.4), (-0.6, 0, -0.4), (-1.4, 0, -0.4)]
+        normal3f[] normals = [(0, 0.93969262, -0.34202014), (0, 0.93969262, -0.34202014), (0, 0.93969262, -0.34202014), (0, 0.93969262, -0.34202014)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Subsurface>
+    }
+
+    def Mesh "ThinWalled" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.4, 0, 0.4), (0.4, 0, 0.4), (0.4, 0, -0.4), (-0.4, 0, -0.4)]
+        normal3f[] normals = [(0, 0.93969262, -0.34202014), (0, 0.93969262, -0.34202014), (0, 0.93969262, -0.34202014), (0, 0.93969262, -0.34202014)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Leaf>
+    }
+
+    def Mesh "Mapped" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0.6, 0, 0.4), (1.4, 0, 0.4), (1.4, 0, -0.4), (0.6, 0, -0.4)]
+        normal3f[] normals = [(0, 0.93969262, -0.34202014), (0, 0.93969262, -0.34202014), (0, 0.93969262, -0.34202014), (0, 0.93969262, -0.34202014)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Mapped>
+    }
+
+    # Its normal (0, cos 40, -sin 40), its vertex normals 10 degrees further.
+    def Mesh "Leaf" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(1.6, 0.33563985, 0.4), (2.4, 0.33563985, 0.4), (2.4, -0.33563985, -0.4), (1.6, -0.33563985, -0.4)]
+        normal3f[] normals = [(0, 0.64278761, -0.76604444), (0, 0.64278761, -0.76604444), (0, 0.64278761, -0.76604444), (0, 0.64278761, -0.76604444)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Leaf>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Diffuse"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Diffuse/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.8, 0.8, 0.8)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+
+        def Material "Subsurface"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Subsurface/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:subsurface_weight = 1
+                color3f inputs:subsurface_color = (0.8, 0.5, 0.4)
+                float inputs:subsurface_radius = 0.1
+                token outputs:out
+            }
+        }
+
+        def Material "Leaf"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Leaf/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                bool inputs:geometry_thin_walled = 1
+                float inputs:subsurface_weight = 1
+                color3f inputs:subsurface_color = (0.8, 0.8, 0.8)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+
+        # Its normal leans 25 degrees.
+        def Material "Mapped"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Mapped/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:subsurface_weight = 1
+                color3f inputs:subsurface_color = (0.8, 0.5, 0.4)
+                float inputs:subsurface_radius = 0.1
+                float inputs:specular_weight = 0
+                vector3f inputs:geometry_normal = (0, 0.90630779, -0.42261826)
+                token outputs:out
+            }
+        }
+    }
+
+    def DistantLight "Lamp"
+    {
+        float inputs:angle = 0.5
+        float inputs:intensity = 3.14159265
+        bool inputs:normalize = 1
+        float xformOp:rotateX = -4
+        uniform token[] xformOpOrder = ["xformOp:rotateX"]
+    }
+
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.1, 100)
+        float horizontalAperture = 50
+        token projection = "orthographic"
+        float verticalAperture = 10
+        matrix4d xformOp:transform = ((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 5, 0, 1))
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}
