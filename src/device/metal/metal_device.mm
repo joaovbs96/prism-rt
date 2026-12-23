@@ -45,13 +45,14 @@
 #endif
 
 #include "metal_device.h"
-#if PRISM_HAS_METAL_SPIRV_CROSS
 #include "metal_errors.h"
+#if PRISM_HAS_METAL_SPIRV_CROSS
 #include "metal_spirv_cross.h"
 #else
 namespace prism::device::metal {
 inline uint32_t SpirvVolumeSlot() { return 0; }
 inline uint32_t SpirvImageBase() { return 0; }
+inline uint32_t SpirvImageArrayBound() { return 0; }
 inline std::string SpirvToMslSignature() { return {}; }
 inline uint32_t MaterialFunctionTableSlot() { return 0; }
 PRISM_INTERNAL_API bool UsesSpirvCrossPath();
