@@ -255,6 +255,7 @@ int main()
     {
         Diffuse opaque(nullptr);
         prism::hydra::FallbackMaterial cutout(nullptr, 0.5f);
+        prism::hydra::FallbackMaterial varying(nullptr, 1.0f, false, true); // displayOpacity per curve or point
         SceneManager scene(device, prism::color::ColorManagement::Create({}));
         auto hair = [&](float x, Material* material) {
             const std::vector<float> points = {x, -1, 0, x, -0.3f, 0, x, 0.3f, 0, x, 1, 0};
@@ -272,12 +273,18 @@ int main()
         };
         const auto solid = hair(0.0f, &opaque);
         const auto faded = hair(2.0f, &cutout);
+        const auto uneven = hair(4.0f, &varying);
+        const auto plain = hair(6.0f, nullptr);
         scene.commitScene();
         const OpaqueOccluders occluders = OpaqueOccluders::Build(scene, false);
         require(occluders.kind(0) == Kind::Opaque, "the hair is opaque");
         require(occluders.kind(1) == Kind::NotOpaque, "the hair with a cutout isn't");
+        require(occluders.kind(2) == Kind::NotOpaque, "hair whose opacity varies isn't");
+        require(occluders.kind(3) == Kind::Opaque, "hair without a material is opaque");
         require(Occluded(occluders, scene, 0.0f, 5.0f, -5.0f), "opaque hair blocks");
         require(!Occluded(occluders, scene, 2.0f, 5.0f, -5.0f), "cutout hair does not");
+        require(!Occluded(occluders, scene, 4.0f, 5.0f, -5.0f), "hair whose opacity varies does not");
+        require(Occluded(occluders, scene, 6.0f, 5.0f, -5.0f), "hair without a material blocks");
         RTCRay ray = Ray(2.0f, 5.0f, -5.0f);
         rtcOccluded1(scene.scene, &ray);
         require(ray.tfar < 0.0f, "the ray meets the cutout hair");
