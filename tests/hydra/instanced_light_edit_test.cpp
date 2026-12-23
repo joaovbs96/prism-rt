@@ -1,4 +1,4 @@
-// Edits of instancers whose prototypes hold lights, rendered by the Hydra
+// Edits of instancers whose prototypes hold lights and of linked lights, rendered by the Hydra
 // delegate on one render device (cpu, vulkan or metal). Every edit must change
 // the image, update a scene bank instead of rebuilding the scene, and give, bit
 // for bit, a new delegate's image of the same stage.
@@ -7,6 +7,7 @@
 #include <pxr/imaging/hd/renderBuffer.h>
 #include <pxr/imaging/hd/tokens.h>
 #include <pxr/usd/sdf/layer.h>
+#include <pxr/usd/sdf/namespaceEdit.h>
 #include <pxr/usd/usd/collectionAPI.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usd/usdGeom/imageable.h>
@@ -59,6 +60,27 @@ def Xform "World"
         point3f[] points = [(-5, 0, 4), (5, 0, 4), (5, 0, -4), (-5, 0, -4)]
         color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
         uniform token subdivisionScheme = "none"
+    }
+
+    def Mesh "Sign"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.6, 0.1, 3), (0.6, 0.1, 3), (0.6, 0.6, 2.8), (-0.6, 0.6, 2.8)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def DistantLight "Key" (
+        prepend apiSchemas = ["CollectionAPI:lightLink"]
+    )
+    {
+        float inputs:angle = 2
+        float inputs:intensity = 2
+        bool inputs:normalize = 1
+        float3 xformOp:rotateXYZ = (-50, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        uniform bool collection:lightLink:includeRoot = 0
+        rel collection:lightLink:includes = [</World/PostB>, </World/Sign>, </World/Street/Lamps>]
     }
 
     def Xform "Street"
@@ -129,7 +151,7 @@ def Xform "World"
         prepend references = </Post>
     )
     {
-        double3 xformOp:translate = (4, 1, 2)
+        double3 xformOp:translate = (3, 1, 2)
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 }
@@ -278,6 +300,14 @@ int main(int argc, char** argv)
         });
         step("change the light", [&] { dim("/World/Street/Lamps/Lamp/Bulb", 20.0f); });
         step("move the light in its prototype", [&] { move("/World/Street/Lamps/Lamp/Bulb", GfVec3d(0, 0.5, 0)); });
+        step("dim the light and hide an instance", [&] {
+            dim("/World/Street/Lamps/Lamp/Bulb", 25.0f);
+            lamps.GetInvisibleIdsAttr().Set(VtInt64Array{1});
+        });
+        step("dim it again and show the instance", [&] {
+            dim("/World/Street/Lamps/Lamp/Bulb", 15.0f);
+            lamps.GetInvisibleIdsAttr().Set(VtInt64Array{});
+        });
         step("light its shade too", [&] {
             UsdLuxLightAPI(prim("/World/Street/Lamps/Lamp/Bulb")).GetLightLinkCollectionAPI().GetExcludesRel().SetTargets({});
         }, true);
@@ -289,6 +319,31 @@ int main(int argc, char** argv)
         step("move a native instance", [&] { move("/World/PostA", GfVec3d(-3, 0.8, 2.5)); });
         step("hide a native instance", [&] { UsdGeomImageable(prim("/World/PostB")).MakeInvisible(); });
         step("show it again", [&] { UsdGeomImageable(prim("/World/PostB")).MakeVisible(); });
+        // The key light links to one of the native instances. The delegate updates two scenes in turn:
+        // once both miss the instances, a shown one gets the geometry id the other one had.
+        step("hide both native instances", [&] {
+            UsdGeomImageable(prim("/World/PostA")).MakeInvisible();
+            UsdGeomImageable(prim("/World/PostB")).MakeInvisible();
+        });
+        step("dim a linked light while they are hidden", [&] { dim("/World/Key", 3.0f); });
+        step("dim a linked light and show one instance", [&] {
+            dim("/World/Key", 1.5f);
+            UsdGeomImageable(prim("/World/PostB")).MakeVisible();
+        });
+        step("dim it again and swap the instances", [&] {
+            dim("/World/Key", 2.5f);
+            UsdGeomImageable(prim("/World/PostA")).MakeVisible();
+            UsdGeomImageable(prim("/World/PostB")).MakeInvisible();
+        });
+        step("dim it again and show both", [&] {
+            dim("/World/Key", 1.0f);
+            UsdGeomImageable(prim("/World/PostB")).MakeVisible();
+        });
+        step("dim a light and change another light's links", [&] {
+            dim("/World/Street/Lamps/Lamp/Bulb", 18.0f);
+            UsdLuxLightAPI(prim("/World/Key")).GetLightLinkCollectionAPI().GetIncludesRel().SetTargets(
+                {SdfPath("/World/PostB"), SdfPath("/World/Floor")});
+        }, true);
         step("change the native prototype's light", [&] { dim("/Post/Panel", 30.0f); });
         step("add a native instance", [&] {
             UsdPrim post = stage->DefinePrim(SdfPath("/World/PostC"), TfToken("Xform"));
@@ -297,6 +352,12 @@ int main(int argc, char** argv)
             post.SetInstanceable(true);
         }, true);
         step("remove it", [&] { stage->RemovePrim(SdfPath("/World/PostC")); }, true);
+        step("dim a linked light and rename its instance", [&] {
+            dim("/World/Key", 2.0f);
+            SdfBatchNamespaceEdit rename;
+            rename.Add(SdfPath("/World/PostB"), SdfPath("/World/PostD"));
+            if (!stage->GetRootLayer()->Apply(rename)) throw std::runtime_error("cannot rename the instance");
+        }, true);
     } catch (std::exception const& error) {
         std::cerr << "error: " << error.what() << '\n';
         return 1;
