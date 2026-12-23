@@ -52,9 +52,11 @@ BUNDLED = [
      ["bin/libnew-prism.so.1"]),
     ("the extension modules and DXC", ["_prism.abi3.so", "bin/dxc", "bin/libdxcompiler.so",
                                        "licenses/PrismRT-LICENSE.txt", "licenses/DXC-LICENSE.txt"], []),
-    ("OpenVDB and the glTF and OBJ plugins",
-     ["bin/libopenvdb-prism.so.14.0", "bin/libfileformatUtils-prism.so", "usd/plugin/usd/usdGltf.so", "usd/plugin/usd/usdObj.so",
-      "licenses/OpenVDB-LICENSE", "licenses/usd-fileformats-LICENSE-2.0.txt"], []),
+    ("OpenVDB and the scene plugins",
+     ["bin/libopenvdb-prism.so.14.0", "bin/libfileformatUtils-prism.so", "usd/plugin/usd/libusdGltf.so",
+      "usd/plugin/usd/libusdObj.so", "usd/plugin/usd/usdPbrt.so", "usd/plugin/usd/usdMitsuba.so",
+      "licenses/OpenVDB-LICENSE", "licenses/usd-fileformats-LICENSE-2.0.txt",
+      "licenses/usdPbrt-LICENSE.txt", "licenses/usdMitsuba-LICENSE.txt"], []),
     ("Windows and macOS libraries", ["bin/osdCPU.dll", "bin/libosdCPU.dylib"], []),
 ]
 

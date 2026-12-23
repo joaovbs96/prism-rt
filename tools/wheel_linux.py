@@ -428,7 +428,7 @@ LIBRARY_LICENSES = tuple((re.compile(name), tuple(f"licenses/{start}" for start 
     (r"libusd_\w+|usdShaders|sdrGlslfx|hio\w+|hdStorm|hdEmbree|usd\w*Validators", "OpenUSD-LICENSE"),
     (r"usdPbrt", "usdPbrt-LICENSE"),
     (r"usdMitsuba", "usdMitsuba-LICENSE"),
-    (r"usdGltf|usdObj|libfileformatUtils", "usd-fileformats-LICENSE"),
+    (r"libusdGltf|libusdObj|libfileformatUtils", "usd-fileformats-LICENSE"),
     (r"libopenvdb", "OpenVDB-LICENSE"),
     (r"libMaterialX\w+", "MaterialX-LICENSE"),
     (r"libosd[CG]PU", "OpenSubdiv-LICENSE"),

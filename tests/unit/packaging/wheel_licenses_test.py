@@ -6,7 +6,8 @@ prism-rt-deps installs them; both must be found. In one bundle that holds
 every component, the files at its top level are never taken, and no file is
 taken for two components. A component that two of the split wheels hold must
 have its licence in both (SPLIT). The scene plugins are
-found with and without a "lib" before their names, with every licence.
+found with and without a "lib" before their names, with every licence, and
+the Linux wheels' licence check knows them under these names.
 
 usage: wheel_licenses_test.py
 """
@@ -18,6 +19,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 import build_wheel  # noqa: E402
+import wheel_linux  # noqa: E402
 
 # (component, prefix folder, share/licenses name, file, the wheel's licence file)
 FILES = [
@@ -148,6 +150,11 @@ def check_scene_plugins() -> list[str]:
         copied = sorted(file.name for file in (base / "licenses").iterdir())
         if absent or copied != sorted(f"{c}-LICENSE.txt" for c in ["usdPbrt", "usdMitsuba", *components]):
             problems.append(f"scene plugins: absent licences {absent}, copied {copied}")
+        files = [f"usd/plugin/usd/{name}" for name in names] + ["bin/libfileformatUtils.so"]
+        problems += [f"scene plugins: {problem}" for problem in
+                     wheel_linux.libraries_without_licence(files + [f"licenses/{name}" for name in copied])]
+        if len(wheel_linux.libraries_without_licence(files)) != len(files):
+            problems.append("scene plugins: the Linux wheels' check misses an absent licence")
         for component in components:
             licence = base / "PRISM_USD_FILEFORMATS_ROOT/share/licenses" / component / "LICENSE.txt"
             licence.unlink()
