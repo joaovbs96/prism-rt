@@ -225,9 +225,15 @@ RoundCubicHit roundCubicIntersect(float3 origin, float3 direction, RoundCubic cu
             float u = u0 + (u1 - u0) * along;
             float4 q = solves > 0u ? roundCubicPosition(p, u) : a + roundCubicScale(along, b - a);
             float next = u;
+            // Spheres that pointed on and back: the step stays between them, also where
+            // the curve nearly stops and the steps swing.
+            float below = lo - 1.0f, above = hi + 1.0f;
             PRISM_LOOP for (uint n = 0u; n < solves; ++n) {
                 const float du = roundCubicStep(q, roundCubicVelocity(p, u), roundCubicAcceleration(p, u), sign);
+                if (du > 0.0f) below = u;
+                else above = u;
                 next = u + du;
+                if (!(next >= below && next <= above)) next = 0.5f * (below + above);
                 const float to = clamp(next, lo, hi);
                 const float moved = abs(to - u);
                 u = to;

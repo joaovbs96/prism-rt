@@ -29,7 +29,7 @@ struct CubicCurves {
     std::vector<float> guards;
     uint32_t boxes = 8;              // per segment, each with an equal part of the parameter
     uint32_t capsules = 1;           // roundCubicIntersect's steps per box
-    uint32_t solves = 8;
+    uint32_t solves = 12;
     bool embree = false;             // Embree's own round Bezier curves (one box per segment)
 
     // Whether another segment of the curve joins segment `s` at its start, its end.
