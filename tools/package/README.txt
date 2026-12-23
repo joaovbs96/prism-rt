@@ -143,7 +143,8 @@ which lists every component.
     (BSD / Apache 2.0 / MIT / zlib-style, see licenses\image-libraries).
     libjpeg-turbo: this software is based in part on the work of the
     Independent JPEG Group.
-  - Python, PSF License
+  - Python, PSF License, with OpenSSL (Apache 2.0), libffi (MIT) and the other
+    libraries inside it (see the licenses\Python-* files)
   - PySide6 / Qt 6, LGPL v3. Qt is dynamically linked and its libraries are
     the wheels' unmodified, replaceable files in
     python\Lib\site-packages\PySide6; where to get their source:

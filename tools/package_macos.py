@@ -46,10 +46,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, LicenseFolder, check_file_formats,  # noqa: E402
-                         check_no_embedded_build_paths, check_no_local_paths, check_scene_plugins, embree_root,
-                         installed_license, nanobind_licenses, oidn_licenses, onetbb_root, openvdb_licenses,
-                         python_entries, python_license, remove_bytecode, scene_plugin_library_folders,
-                         scene_plugin_licenses, scene_plugins, usd_library_entries, usdview_licenses)
+                         check_no_embedded_build_paths, check_no_local_paths, check_scene_plugins, dependency_bundle,
+                         embree_root, installed_license, nanobind_licenses, oidn_licenses, onetbb_root, openvdb_licenses,
+                         python_entries, python_library_licenses, python_license, remove_bytecode,
+                         scene_plugin_library_folders, scene_plugin_licenses, scene_plugins, usd_library_entries,
+                         usdview_licenses)
 from wheel_macos import (CONVERTER, DXC_LIBRARY, MDL_LIBRARIES, LoadCommands, Walker, check, install_name, is_macho,  # noqa: E402
                          relink, strip_and_sign)
 
@@ -519,6 +520,8 @@ MSVC_RUNTIME_MINIMUM = None
     # Compiled into prismrt's extension modules.
     take("nanobind", *nanobind_licenses(cache))
     take("Python", *python_license(python_root, python_dir), name="Python-LICENSE.txt")
+    for text in python_library_licenses(python_root) if dependency_bundle(cache) else ():
+        take("Python", text, name=f"Python-{text.name}")
     # Qt, PySide6 and shiboken6 (LGPL-3.0; their wheels carry no licence
     # files), Qt's third-party code and PyOpenGL (whose wheel has no licence
     # file). Qt on macOS does not use ICU.

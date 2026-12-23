@@ -649,6 +649,14 @@ else { for ($i = 0; $i -lt 3; $i++) { $tbbRoot = Split-Path -Parent $tbbRoot } }
 Copy-License "oneTBB" @(Installed-License $tbbRoot "onetbb" "LICENSE.txt" @("", "licensing", "share\doc\TBB")) $lic "oneTBB-LICENSE.txt"
 Copy-License "oneTBB" @(Installed-License $tbbRoot "onetbb" "third-party-programs.txt") $lic "oneTBB-third-party-programs.txt" -Optional
 Copy-License "Python" @((Join-Path $PythonRoot "LICENSE.txt")) $lic "Python-LICENSE.txt"
+if ($bundle) {
+    # What the bundle's Python holds (OpenSSL, libffi, SQLite and others): the texts the stack's pins list.
+    $texts = (Get-Content -LiteralPath (Join-Path $root "external\prism-rt-deps\pins.json") -Raw | ConvertFrom-Json).python_licences.files
+    if (-not $texts) { throw "external/prism-rt-deps/pins.json lists no python_licences" }
+    foreach ($text in $texts) {
+        Copy-License "Python" @((Join-Path $bundle "share\licenses\cpython\$($text.file)")) $lic "Python-$($text.file)"
+    }
+}
 # nanobind (compiled into the prismrt extension modules).
 $nanobindDir = (Select-String -LiteralPath (Join-Path $BuildDir "CMakeCache.txt") -Pattern "^nanobind_DIR:[A-Z]+=(.+)$" |
     Select-Object -First 1).Matches.Groups[1].Value

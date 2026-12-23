@@ -707,6 +707,13 @@ def python_license(python_root: Path, version_folder: str) -> tuple[Path, ...]:
                  for path in installed_license(python_root, "cpython", name, "", f"lib/{version_folder}"))
 
 
+def python_library_licenses(bundle: Path) -> list[Path]:
+    """The licences of what a bundle's macOS or Windows Python holds (OpenSSL, libffi, SQLite and others): the texts the
+    stack's pins list, all required."""
+    pins = json.loads((ROOT / "external/prism-rt-deps/pins.json").read_text(encoding="utf-8"))
+    return [bundle / "share/licenses/cpython" / text["file"] for text in pins["python_licences"]["files"]]
+
+
 ONETBB_LICENSE_FOLDERS = ("", "licensing", "share/doc/TBB", "share/doc/tbb")
 EMBREE_LICENSE_FOLDERS = ("doc", "", "share/doc/embree4")
 

@@ -3,7 +3,8 @@
 prefixes on made-up prefixes: each prefix holds its licence files at its top
 level, or in share/licenses/<name>/ as prism-rt-deps installs them; both must
 be found. In one bundle that holds every component, only the second counts:
-the files at its top level are those of one of them.
+the files at its top level are those of one of them. The texts of the
+libraries inside a bundle's Python are the ones its stack pins.
 
 usage: package_licenses_test.py
 """
@@ -14,6 +15,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 import package_linux  # noqa: E402
+from build_wheel import python_library_licenses  # noqa: E402
 
 # (component, prefix folder, share/licenses name, file)
 FILES = [
@@ -55,8 +57,15 @@ def check_bundle() -> list[str]:
                 for component, candidates, _ in entries for path in candidates if path.is_file()]
 
 
+def check_python_libraries() -> list[str]:
+    names = [path.name for path in python_library_licenses(Path("bundle"))]
+    return [f"bundle: the Python has no licence text for {library}"
+            for library in ("openssl", "libffi", "sqlite", "liblzma", "mpdecimal", "expat", "zlib", "bzip2")
+            if not any(library in name for name in names)]
+
+
 def main() -> int:
-    problems = check("top level") + check("share/licenses") + check_bundle()
+    problems = check("top level") + check("share/licenses") + check_bundle() + check_python_libraries()
     for problem in problems:
         print(problem)
     if problems:
