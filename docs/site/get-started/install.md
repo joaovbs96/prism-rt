@@ -27,7 +27,7 @@ PrismRT uses the CPU if there is no suitable GPU. Vulkan has been tested only on
 ## Windows
 
 1. Download `prismrt-<version>-windows-x86_64.zip`.
-2. Extract it to a short folder, such as the root of a drive.
+2. Extract it to a short folder, such as the root of a drive. The folder name can have any characters from Windows 10 version 1903 on.
 3. In the `prismrt-<version>` folder, run `prism_render.bat`. It writes `cornell_box.png`.
 
 Windows can warn about the programs, because they are not signed. Select **More info**, then **Run anyway**.
