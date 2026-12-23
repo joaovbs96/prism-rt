@@ -185,6 +185,21 @@ int main(int argc, char **argv)
         } catch (std::exception const &) { missingThrew = true; }
         require(missingThrew, "a missing plain file did not fail");
 
+        // A file inside a package: its extension comes without the bracket, so
+        // that image readers find it, also in nested packages.
+        {
+            using prism::materialx::ImageExtensionFor;
+            const std::string webp("RIFF\0\0\0\0WEBP", 12);
+            require(ImageExtensionFor(".webp]", webp.data(), webp.size()) == ".webp" &&
+                        ImageExtensionFor(".TGA]]", webp.data(), webp.size()) == ".TGA" &&
+                        ImageExtensionFor(".bmp", webp.data(), webp.size()) == ".bmp" &&
+                        ImageExtensionFor("]", webp.data(), webp.size()).empty(),
+                    "a packaged image kept the package's bracket in its extension");
+            const auto packaged = prism::materialx::PublishMaterialResourceBytes(
+                webp.data(), webp.size(), ".webp]", cache);
+            require(packaged->path.extension() == ".webp", "a packaged image was published under another extension");
+        }
+
         // A published resource the cache already holds is listed before it is
         // looked at: a trim between the look and the listing could otherwise
         // remove it. The hook removes it as it is listed (as such a trim
