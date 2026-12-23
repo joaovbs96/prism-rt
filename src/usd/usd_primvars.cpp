@@ -47,9 +47,12 @@ inline void ReadSurfacePrimvars(pxr::UsdPrim const& prim, pxr::UsdTimeCode time,
     pxr::UsdGeomPrimvar uv = primvars.GetPrimvar(pxr::TfToken("uv"));
     const bool hasSt = st && st.HasValue(), hasUv = uv && uv.HasValue();
     source->multipleUvSets = hasSt && hasUv;
-    if (hasSt) source->uvs = ReadPrimvar(st, time);
-    else if (hasUv) source->uvs = ReadPrimvar(uv, time);
     ReadNamedPrimvars(prim, time, source);
+    // The uvs are one of the named primvars: they share its array, flattened once.
+    if (!hasSt && !hasUv) return;
+    const pxr::TfToken uvName = (hasSt ? st : uv).GetPrimvarName();
+    for (auto const& [name, data] : source->primvars)
+        if (name == uvName) source->uvs = data;
 }
 
 // A UsdGeomMesh at a time; skinnedPoints replace its points (UsdSkel).
