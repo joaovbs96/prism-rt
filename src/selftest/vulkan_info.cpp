@@ -222,12 +222,22 @@ GpuList VulkanDevices(bool disabled)
         info.flags = 0;
         result = vkCreateInstance(&info, nullptr, &instance);
     }
-    if (result != VK_SUCCESS)
+    auto failed = [](char const* call, VkResult error) {
+        GpuList list = none(std::string(call) + " failed with VkResult " + std::to_string(error));
+        list.broken = true;
+        return list;
+    };
+    if (result == VK_ERROR_INCOMPATIBLE_DRIVER)
         return none("no Vulkan driver (vkCreateInstance returned VkResult " + std::to_string(result) + ")");
+    if (result != VK_SUCCESS) return failed("vkCreateInstance", result);
     uint32_t count = 0;
-    vkEnumeratePhysicalDevices(instance, &count, nullptr);
+    result = vkEnumeratePhysicalDevices(instance, &count, nullptr);
     std::vector<VkPhysicalDevice> devices(count);
-    vkEnumeratePhysicalDevices(instance, &count, devices.data());
+    if (result == VK_SUCCESS) result = vkEnumeratePhysicalDevices(instance, &count, devices.data());
+    if (result != VK_SUCCESS) {
+        vkDestroyInstance(instance, nullptr);
+        return failed("vkEnumeratePhysicalDevices", result);
+    }
     GpuList list;
     for (uint32_t i = 0; i < count; ++i) {
         Section section{"Vulkan device " + std::to_string(i), {}};

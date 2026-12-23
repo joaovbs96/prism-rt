@@ -23,12 +23,16 @@ void check(bool ok, std::string const& what)
 
 bool contains(std::string const& text, char const* what) { return text.find(what) != std::string::npos; }
 
-// The paths here are invented; "{X}" stands for the drive X, so that the
-// source holds no absolute Windows path.
+// The paths here are invented; "{X}" stands for the drive X and "{home}" for
+// that folder name, so that the source holds no absolute user path.
 std::string drives(std::string text)
 {
     for (size_t at = text.find('{'); at != std::string::npos; at = text.find('{', at + 1))
         if (at + 2 < text.size() && text[at + 2] == '}') text.replace(at, 3, std::string{text[at + 1], ':'});
+    for (char const* folder : {"home", "Users"}) {
+        const std::string mark = std::string("{") + folder + "}";
+        for (size_t at = text.find(mark); at != std::string::npos; at = text.find(mark)) text.replace(at, mark.size(), folder);
+    }
     return text;
 }
 
@@ -54,6 +58,28 @@ void redaction()
         "cannot open //?/UNC/fileserver/Acme/a.exr",
         "cannot open \\\\?\\{C}\\Acme\\a.exr",
         "open file://fileserver/Acme/a.usda failed",
+        "PRISM_MDL_SDK_ROOT ({C}\\deps\\mdl) overrides the MDL SDK this build was configured with ({D}\\Acme\\Zed\\mdl)",
+        "cannot load the OpenColorIO config '{D}\\Client's Acme Show\\config.ocio'",
+        "tried: '/Volumes/Bob's AcmeDisk/prism/lib/x.dylib' (code signature invalid)",
+        "cannot load the OpenColorIO config '..\\AcmeShow\\config.ocio'",
+        "cannot load the OpenColorIO config 'Acme Show/config.ocio'",
+        "ask jane@acme.com.",
+        "ask jane.zed@acme",
+        "\xe2\x80\x9c{D}\\Acme\\a.usda\xe2\x80\x9d",
+        "\xe6\x96\x87{D}\\Acme\\a.usda",
+        "-I{D}\\Acme\\inc",
+        "-I{C}\\Users\\jdoe\\Acme",
+        "{D}\\work\\shot.v2 AcmeClient.usda",
+        "see smb://server/Acme and http://host.acme.local:8080 and s3://acme",
+        "\\Acme\\a and \\Device\\HarddiskVolume3\\Acme\\a.exe and {D}Acme\\a",
+        "/Acme.usda then /Acme Secret/a then ~/acme.usda then <file>/mnt/Acme/a.usda",
+        "cache of jdoe2 on WORKBOX-7b",
+        "\\\\?\\{C}\\Acme Corp\\Zed Quill\\a",
+        "file:///{C}/Acme%20Corp/a.usda",
+        "/{home}/zed/Acme Corp/a.usda and /{Users}/Zed Quill/a and /mnt/c/{Users}/Zed/a",
+        "{D}\\Acme Caf\xc3\xa9\\Zed Quill\\sc\xc3\xa8ne.usda",
+        "the user jdoe on the machine WORKBOX-7 has no rights",
+        "{D}/Acme/shot_Acme.mtlx",
     };
     for (char const* text : personal) {
         const std::string out = redact(drives(text));
@@ -64,10 +90,14 @@ void redaction()
     // What a maintainer needs stays.
     check(redact(drives("{C}\\Profiles\\x\\AppData\\gpu_backend.hlsl:12:3: error: no")) ==
               "<path>/gpu_backend.hlsl:12:3: error: no", "a shader's file name and line stay");
-    check(redact("in /usr/lib/x86_64/libvulkan.so: missing") == "in <path>: missing" ||
-              contains(redact("in /usr/lib/x86_64/libvulkan.so: missing"), "<path>"), "unix library path");
-    for (char const* text : {"// a comment", "and/or 1/2", "see https://example.org/a/b", "driver 32.0.15.7283", "jdoes is a word",
-                             "NVIDIA GeForce RTX 3080 Ti", "maxPerStageResources 4294967295"})
+    check(redact("in /usr/lib/x86_64/libvulkan.so: missing") == "in <path>", "unix library path");
+#ifdef _WIN32
+    check(redact("n\xe3o") == "n\xc3\xa3o", "a message in the ANSI code page");
+#endif
+    for (char const* text : {"driver 32.0.15.7283", "NVIDIA GeForce RTX 3080 Ti", "maxPerStageResources 4294967295",
+                             "Debian GNU/Linux 12 (bookworm)", "Example CPU @ 3.40GHz",
+                             "Module '::materialx::PrismMaterial_1f' was already loaded",
+                             "the device's driver failed: error: out of memory"})
         check(redact(text) == text, std::string("unchanged: ") + text + " -> " + redact(text));
 }
 
@@ -92,6 +122,8 @@ void resultLine()
           "no card tested: " + ResultLine(report));
     report.gpuTested = true;
     check(ResultLine(report) == "passed", "a card tested");
+    report.tests.push_back({"glass", "vulkan", Status::Warning, 0, {}, "", {}});
+    check(ResultLine(report) == "passed with 1 warning", "warnings show: " + ResultLine(report));
 }
 
 void content()

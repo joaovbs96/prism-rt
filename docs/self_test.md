@@ -25,6 +25,8 @@ Small scenes made in code, 128 x 96 at 48 samples: diffuse, a textured MaterialX
 - A scene the GPU device hands to the CPU, or a shader that does not compile, is a failure. A denoiser that runs on the CPU for a GPU device is a warning.
 - The run uses a temporary cache folder, so every shader is compiled again, and the report says whether the normal cache folder is writable.
 
+A warning on `textured_materialx` alone is likely not a fault: GPUs filter textures each in their own way.
+
 A step that does not come back within 10 minutes ends the process. After 30 minutes no further test starts, and the result is "incomplete".
 
 A failed test does not stop the others. If a GPU is lost or hangs, nothing more is sent to a GPU. The report is written before and after every test, so a crash still leaves a report, with the test in progress marked "did not finish".
@@ -49,7 +51,7 @@ One text file: a readable summary, then the same content as JSON.
 - The names (not the values) of the `PRISM_*`, `VK_*` and `OCIO` environment variables that are set.
 - Each test's result, numbers, error messages and the renderer's warnings.
 
-Folder paths, e-mail addresses, and the user, host and domain names of the machine are removed from every text. Read the file before you share it.
+The user, host and domain names of the machine are removed from every text. From a line with a path or an e-mail address, the rest of the line is removed too (the file name of a PrismRT source file is kept: it says where a shader failed). Read the file before you share it.
 
 ## Share it
 

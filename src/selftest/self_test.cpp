@@ -53,6 +53,8 @@ constexpr auto kRunLimit = std::chrono::minutes(30);
 // A GPU image is compared with the CPU's of the same seed against the CPU's noise
 // floor (two seeds), as normalised RMSE without the pixels that differ most.
 constexpr double kPassFraction = 0.25, kPassMean = 0.01, kWarningMean = 0.02, kNrmseFloor = 0.002;
+// A noisy scene's floor would let a wrong region pass.
+constexpr double kPassLimit = 0.03;
 constexpr size_t kOutliers = 8;
 
 // ── Crashes and hangs ──────────────────────────────────────────────────
@@ -659,7 +661,7 @@ void compare(Pixels const& reference, double floor, Pixels const& image, TestRes
 {
     const Difference d = difference(reference, image);
     result.numbers = {{"nrmse", d.nrmse}, {"noise_floor_nrmse", floor}, {"mean_difference", d.mean}};
-    if (d.nrmse <= std::max(kPassFraction * floor, kNrmseFloor) && d.mean <= kPassMean) return;
+    if (d.nrmse <= std::max(std::min(kPassFraction * floor, kPassLimit), kNrmseFloor) && d.mean <= kPassMean) return;
     if (d.nrmse <= std::max(floor, kNrmseFloor) && d.mean <= kWarningMean) {
         result.status = Status::Warning;
         result.message = "differs from the CPU image by more than usual, within its noise";
@@ -707,11 +709,10 @@ void denoise(Renderer const& renderer, Case const& test, DevicePreference device
     result.status = Status::Warning;
     result.message = "the denoiser ran on the CPU, not on the GPU";
     std::lock_guard lock(log.mutex);
-    for (auto const& line : log.lines)
-        if (line.find("denois") != std::string::npos) {
-            result.message += ": " + line;
-            break;
-        }
+    // The last line about it says why; earlier ones announce the device.
+    const auto why = std::find_if(log.lines.rbegin(), log.lines.rend(),
+                                  [](std::string const& line) { return line.find("denois") != std::string::npos; });
+    if (why != log.lines.rend()) result.message += ": " + *why;
 }
 
 std::string environmentNames()
@@ -767,12 +768,6 @@ Section prismSection()
     section.entries.push_back({"devices in this build", devices});
     section.entries.push_back({"dependencies", DependencyLine()});
     section.entries.push_back({"environment variables set (names)", environmentNames()});
-    const MdlSdkDescription sdk = MdlSdk();
-    section.entries.push_back({"mdl sdk", !sdk.found          ? "not loaded (" + sdk.error + ")"
-                                          : sdk.version.empty() ? "unknown version"
-                                                                : sdk.version});
-    for (auto const& warning : sdk.warnings) section.entries.push_back({"mdl sdk warning", warning});
-    section.entries.push_back({"cache folder", cacheFolder(RendererOptions::FromEnvironment().CacheRoot())});
     return section;
 }
 
@@ -805,6 +800,17 @@ void runTests(Run& run, std::filesystem::path const& sky)
         }) == Status::Failed)
         return;
 
+    run.step("libraries", "cpu", [&](TestResult&) {
+        const MdlSdkDescription sdk = MdlSdk();
+        const std::string cache = cacheFolder(RendererOptions::FromEnvironment().CacheRoot());
+        std::lock_guard lock(run.mutex);
+        auto& entries = run.report.sections.front().entries;
+        entries.push_back({"mdl sdk", !sdk.found          ? "not loaded (" + sdk.error + ")"
+                                      : sdk.version.empty() ? "unknown version"
+                                                            : sdk.version});
+        for (auto const& warning : sdk.warnings) entries.push_back({"mdl sdk warning", warning});
+        entries.push_back({"cache folder", cache});
+    });
     run.step("materials", "cpu", [&](TestResult&) {
         const std::string problem = materials::MaterialEnvironmentProblem(options.materials.materialxLibraries,
                                                                           options.materials.materialxMdlPath);
@@ -869,6 +875,11 @@ void runTests(Run& run, std::filesystem::path const& sky)
             }
             // The list decides: without a card that has what the device needs,
             // that is the machine; with one, the device has to work.
+            if (list.broken) {
+                result.status = Status::Failed;
+                result.message = why = list.why;
+                return;
+            }
             if (listed && !list.usable) {
 #ifdef __APPLE__
                 const bool warn = list.cards > 0 && gpu.kind == DeviceKind::Metal;
@@ -1029,6 +1040,8 @@ Result RunSelfTest(std::filesystem::path const& report, std::ostream& out)
     }
     run.report.complete = !run.report.timedOut;
     run.save();
+    if (run.writeFailed)
+        out << "\nPrismRT self-test: the report could not be written completely (is the disk full?).\n";
 
     out << "\nResult: " << run.redact(ResultLine(run.report)) << "\nThe report is in " << shown
         << "\nIt holds the PrismRT version, the operating system, the CPU, the memory size, the GPUs with their "

@@ -13,6 +13,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 
@@ -49,109 +50,120 @@ size_t findFolded(std::string const& text, std::string const& what, size_t from)
     return std::string::npos;
 }
 
-// The end of the path at `begin`. It goes on through spaces and brackets: that
-// removes more than the path when text follows it, rather than less.
-size_t pathEnd(std::string const& text, size_t begin, size_t root)
+bool isLetter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+
+// Free text is let through only where it cannot name a file or a person: a
+// word with a separator, '~', '@' or a drive letter is removed.
+bool mayName(std::string const& word)
 {
-    size_t i = begin + root;
-    // An apostrophe ends only a path one opens: folder names have them.
-    const bool quoted = begin && text[begin - 1] == '\'';
-    while (i < text.size() && !std::strchr("\"<>|*?:;\r\n\t", text[i]) && !(quoted && text[i] == '\'')) ++i;
-    // A file name with an extension ends at the first space after it.
-    const size_t separator = text.find_last_of("/\\", i ? i - 1 : 0);
-    if (separator != std::string::npos && separator >= begin) {
-        const size_t space = text.find(' ', separator);
-        if (space < i) {
-            const size_t dot = text.rfind('.', space);
-            if (dot != std::string::npos && dot > separator && dot + 1 < space) return space;
-        }
-    }
-    return i;
+    if (word == "@" || word == "GNU/Linux") return false;
+    if (word.find_first_of("/\\~@") != std::string::npos) return true;
+    for (size_t i = 1; i + 1 < word.size(); ++i)
+        if (word[i] == ':' && isLetter(word[i - 1]) && (i < 2 || !isAlnum(word[i - 2]))) return true;
+    return false;
 }
 
-// The root's length when an absolute path starts at `i`, else 0.
-size_t pathRoot(std::string const& text, size_t i)
+// "gpu_backend.hlsl:12:3:" when the word ends in one of PrismRT's kinds of
+// source file, which says where a shader failed; else empty.
+std::string sourceName(std::string const& word)
 {
-    const char before = i ? text[i - 1] : ' ';
-    auto at = [&](size_t k) { return i + k < text.size() ? text[i + k] : '\0'; };
-    if (at(1) == ':' && isSeparator(at(2)) && isAlnum(at(0)) && !isAlnum(before)) return 3;  // a drive letter
-    if (at(0) == '\\' && at(1) == '\\' && isAlnum(at(2))) return 2;                        // a network share
-    // The long forms: a "?" or "." device prefix before a share or a drive.
-    if (isSeparator(at(0)) && isSeparator(at(1)) && (at(2) == '?' || at(2) == '.') && isSeparator(at(3)))
-        return at(5) == ':' && isSeparator(at(6)) ? 7 : 4;
-    // //server/share, also after "file:"; not a URL's "//".
-    if (at(0) == '/' && at(1) == '/') {
-        if (i >= 5 && text.compare(i - 5, 5, "file:") == 0) return 2;
-        size_t k = 2;
-        while (i + k < text.size() && (isAlnum(at(k)) || std::strchr("._-$", at(k)))) ++k;
-        if (before != ':' && before != '/' && !isAlnum(before) && k > 2 && at(k) == '/') return 2;
+    const size_t separator = word.find_last_of("/\\");
+    if (separator == std::string::npos) return {};
+    const std::string name = word.substr(separator + 1);
+    size_t end = name.size();
+    while (end && std::strchr("0123456789:(),", name[end - 1])) --end;
+    for (char const* kind : {".hlsl", ".hlsli", ".metal", ".h", ".cpp"}) {
+        const size_t size = std::strlen(kind);
+        if (end > size && name.compare(end - size, size, kind) == 0) return name;
     }
-    // /a/b: not the "//" of a URL, nor the '/' inside a word ("and/or").
-    if (at(0) == '/' && !isAlnum(before) && before != '/' && before != '.' && before != '>') {
-        size_t k = 1;
-        while (i + k < text.size() && (isAlnum(at(k)) || std::strchr("._-+~", at(k)))) ++k;
-        if (k > 1 && at(k) == '/') return 1;
-    }
-    return 0;
-}
-
-// The file name of a removed path is kept when it is a source or scene file of
-// a known kind: it says which shader or document failed.
-std::string keptName(std::string const& path)
-{
-    const size_t separator = path.find_last_of("/\\");
-    std::string name = separator == std::string::npos ? std::string() : path.substr(separator + 1);
-    const size_t dot = name.rfind('.');
-    if (dot == std::string::npos || name.find(' ') != std::string::npos) return {};
-    static char const* const kKept[] = {".hlsl", ".hlsli", ".h", ".cpp", ".mtlx", ".mdl", ".dll", ".so",
-                                        ".dylib", ".exe", ".spv", ".hdr", ".py", ".metal"};
-    const std::string extension = name.substr(dot);
-    for (char const* kept : kKept)
-        if (extension == kept) return name;
     return {};
 }
 
-std::string removePaths(std::string const& text)
+// Where an open quote starts before `end`, else `end`. A quote opens at the
+// start of a word, so an apostrophe inside one does not count.
+size_t openQuote(std::string const& line, size_t from, size_t end)
+{
+    size_t open = end;
+    char quote = 0;
+    for (size_t i = from; i < end; ++i) {
+        const char c = line[i];
+        const bool starts = i == from || std::strchr(" \t([=:", line[i - 1]);
+        const bool ends = i + 1 >= line.size() || std::strchr(" \t)],.;:", line[i + 1]);
+        if (!quote && (c == '"' || c == '\'') && starts) { quote = c; open = i; }
+        else if (quote && c == quote && ends) { quote = 0; open = end; }
+    }
+    return open;
+}
+
+// A path can hold spaces, so everything from the first such word to the end of
+// the line goes, unless a source file's name shows where the path ended.
+std::string removePaths(std::string const& line)
 {
     std::string out;
-    for (size_t i = 0; i < text.size();) {
-        const size_t root = pathRoot(text, i);
-        if (!root) { out += text[i++]; continue; }
-        const size_t end = pathEnd(text, i, root);
-        const std::string name = keptName(text.substr(i, end - i));
-        out += name.empty() ? "<path>" : "<path>/" + name;
-        i = end;
+    size_t done = 0, cut = std::string::npos;
+    for (size_t at = line.find_first_not_of(" \t"); at != std::string::npos; at = line.find_first_not_of(" \t", at)) {
+        const size_t end = std::min(line.find_first_of(" \t", at), line.size());
+        const std::string word = line.substr(at, end - at);
+        if (mayName(word)) {
+            if (cut == std::string::npos) cut = openQuote(line, done, at);
+            if (const std::string name = sourceName(word); !name.empty()) {
+                out += line.substr(done, cut - done) + "<path>/" + name;
+                done = end;
+                cut = std::string::npos;
+            }
+        }
+        at = end;
+    }
+    if (cut != std::string::npos) return out + line.substr(done, cut - done) + "<path>";
+    return out + line.substr(done);
+}
+
+std::string removeLines(std::string const& text)
+{
+    std::string out;
+    for (size_t at = 0; at <= text.size();) {
+        const size_t end = std::min(text.find_first_of("\r\n", at), text.size());
+        out += removePaths(text.substr(at, end - at));
+        if (end < text.size()) out += text[end];
+        at = end + 1;
     }
     return out;
 }
 
-std::string removeEmails(std::string text)
-{
-    auto local = [](char c) { return isAlnum(c) || std::strchr("._%+-", c); };
-    for (size_t at = text.find('@'); at != std::string::npos; at = text.find('@', at + 1)) {
-        size_t begin = at, end = at + 1;
-        while (begin > 0 && text[begin - 1] && local(text[begin - 1])) --begin;
-        while (end < text.size() && text[end] && local(text[end])) ++end;
-        const size_t dot = text.rfind('.', end);
-        if (begin < at && dot != std::string::npos && dot > at + 1 && dot + 1 < end) {
-            text.replace(begin, end - begin, "<email>");
-            at = begin;
-        }
-    }
-    return text;
-}
-
+// A name of four characters or more takes the word it is part of with it.
 std::string removeName(std::string const& text, std::string const& name)
 {
     std::string out;
     size_t from = 0;
     for (size_t at = findFolded(text, name, 0); at != std::string::npos; at = findFolded(text, name, at + 1)) {
-        const size_t end = at + name.size();
-        if ((at && isAlnum(text[at - 1])) || (end < text.size() && isAlnum(text[end])) || at < from) continue;
-        out += text.substr(from, at - from) + "<name>";
+        size_t begin = at, end = at + name.size();
+        if (at < from) continue;
+        const bool inside = (at && isAlnum(text[at - 1])) || (end < text.size() && isAlnum(text[end]));
+        if (inside && name.size() < 4) continue;
+        while (begin > from && isAlnum(text[begin - 1])) --begin;
+        while (end < text.size() && isAlnum(text[end])) ++end;
+        out += text.substr(from, begin - from) + "<name>";
         from = end;
     }
     return out + text.substr(from);
+}
+
+#ifdef _WIN32
+std::string utf8(wchar_t const* text);
+#endif
+
+// Some system messages come in the ANSI code page.
+std::string asUtf8(std::string const& text)
+{
+#ifdef _WIN32
+    if (text.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), int(text.size()), nullptr, 0))
+        return text;
+    std::wstring wide(text.size(), L'\0');
+    wide.resize(size_t(MultiByteToWideChar(CP_ACP, 0, text.data(), int(text.size()), wide.data(), int(wide.size()))));
+    return utf8(wide.c_str());
+#else
+    return text;
+#endif
 }
 
 std::string json(std::string const& s)
@@ -269,6 +281,12 @@ Redactor Redactor::ForThisMachine()
         const size_t separator = home.find_last_of("/\\");
         if (separator != std::string::npos) names.push_back(home.substr(separator + 1));
     }
+    // Their values can be relative paths, which the messages repeat.
+    for (char const* variable :
+         {"OCIO", "MDL_SDK_ROOT", "PRISM_MDL_SDK_ROOT", "PRISM_MATERIALX_LIBRARY_PATH", "PRISM_MATERIALX_MDL",
+          "PRISM_MATERIALX_ROOT", "PXR_MTLX_STDLIB_SEARCH_PATHS", "PRISM_CACHE_DIR", "PRISM_ASSETS_DIR", "PRISM_DXC",
+          "PRISM_USD_ROOT", "VK_LAYER_PATH", "VK_DRIVER_FILES", "VK_ICD_FILENAMES"})
+        folders.push_back(environment(variable));
     std::error_code error;
     folders.push_back(utf8Path(std::filesystem::current_path(error)));
     // Words that are part of ordinary messages.
@@ -282,13 +300,13 @@ Redactor Redactor::ForThisMachine()
 
 std::string Redactor::operator()(std::string const& text) const
 {
-    std::string out = text;
+    std::string out = asUtf8(text);
     // A known folder becomes the root of a path, so that the rest of it goes
     // with it below.
     for (auto const& folder : m_folders)
         for (size_t at = findFolded(out, folder, 0); at != std::string::npos; at = findFolded(out, folder, at + 3))
             out.replace(at, folder.size(), "/~/~");
-    out = removeEmails(removePaths(out));
+    out = removeLines(out);
     for (auto const& name : m_names) out = removeName(out, name);
     return out;
 }
@@ -315,8 +333,13 @@ std::string Verdict(Report const& report)
 std::string ResultLine(Report const& report)
 {
     const std::string verdict = Verdict(report);
-    if (report.gpuTested || report.noGpu.empty()) return verdict;
-    return verdict + (verdict == "passed" ? " on the CPU; " : "; ") + "no graphics card tested: " + report.noGpu;
+    const auto warnings = std::count_if(report.tests.begin(), report.tests.end(),
+                                        [](TestResult const& test) { return test.status == Status::Warning; });
+    std::string line = verdict;
+    if (verdict == "passed" && warnings)
+        line += " with " + std::to_string(warnings) + (warnings == 1 ? " warning" : " warnings");
+    if (report.gpuTested || report.noGpu.empty()) return line;
+    return line + (verdict == "passed" ? " on the CPU; " : "; ") + "no graphics card tested: " + report.noGpu;
 }
 
 std::string Format(Report const& report, Redactor const& redact)
@@ -421,10 +444,13 @@ bool Write(std::filesystem::path const& file, std::string const& text)
     std::filesystem::path next = file;
     next += ".tmp";
     std::error_code error;
-    if (put(next, text)) {
-        std::filesystem::rename(next, file, error);
-        if (!error) return true;
+    if (!put(next, text)) {
+        std::filesystem::remove(next, error);
+        return false;
     }
+    std::filesystem::rename(next, file, error);
+    if (!error) return true;
+    // The file is open elsewhere.
     std::filesystem::remove(next, error);
     return put(file, text);
 }

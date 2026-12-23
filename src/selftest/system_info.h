@@ -13,7 +13,8 @@ struct GpuList {
     std::vector<Section> sections;  // one per device, or a note
     int cards = 0;                  // hardware GPUs listed
     int usable = 0;                 // of those, with what the device needs
-    std::string why;                // why no card is listed or usable
+    std::string why;      // why no card is listed or usable
+    bool broken = false;  // the system failed to list them
 };
 
 // Every Vulkan physical device with the driver, limits and features PrismRT uses.
