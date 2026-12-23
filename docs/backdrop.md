@@ -60,7 +60,7 @@ In usdview and other Hydra hosts, the backdrop renders from the viewer's camera 
 
 ## Bounds
 
-The bounds hold the visible meshes and spheres of `default` and `render` purpose, at the frame time. Instanced meshes count with the box of their points. Subdivision and displacement are not applied. With an azimuth, the corners of these world bounds are measured along the turned backdrop, so the floor and margins still fit; the box is then a little larger than the subject.
+The bounds hold the visible meshes, spheres and curves of `default` and `render` purpose, at the frame time. Instanced meshes count with the box of their points, and curves with their control points and the widest radius of the prim (the default curve width's when it has no widths). Subdivision and displacement are not applied. With an azimuth, the corners of these world bounds are measured along the turned backdrop, so the floor and margins still fit; the box is then a little larger than the subject.
 
 Volumes are not measured: the box of a grid also holds the thin haze and the margin around what shows of it. A scene of volumes alone needs the subject's bounds (`--backdrop-bounds`, or `bounds` in Python). Hydra has no setting for them, so such a stage gets no backdrop there.
 

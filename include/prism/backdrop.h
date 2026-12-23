@@ -49,12 +49,12 @@ struct Bounds {
 };
 
 // The world bounds of the scene's visible instances (meshes from their
-// points, spheres from their centres and radii) as last edited, not yet
-// committed: at the sample nearest to time 0 of points and transforms, the
-// frame's instant. Subdivision and displacement are not applied (with them
-// off, the default, the points are the rendered surface). Volumes and the
-// instance of a backdrop (AddBackdrop) are left out. Empty for a scene
-// without geometry.
+// points, spheres from their centres and radii, curves from their control
+// points and widest radius) as last edited, not yet committed: at the sample
+// nearest to time 0 of points and transforms, the frame's instant.
+// Subdivision and displacement are not applied (with them off, the default,
+// the points are the rendered surface). Volumes and the instance of a
+// backdrop (AddBackdrop) are left out. Empty for a scene without geometry.
 PRISM_API Bounds SceneBounds(Scene const& scene);
 
 struct BackdropOptions {

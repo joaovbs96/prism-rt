@@ -52,7 +52,7 @@ struct CpuHit {
 };
 
 struct CpuShading {
-    std::optional<RayHit> hit;   // after Material::perturbNormal
+    std::optional<RayHit> hit;
     ::Material* material = nullptr;
     bool thin = false;           // CpuHit::curve
     // prepare() results are only read through the shading context.
@@ -260,7 +260,6 @@ struct CpuBackend {
         shading.material = hit.material;
         shading.thin = hit.curve;
         shading.hit->curve = hit.curve;
-        hit.material->perturbNormal(*shading.hit);
         hit.material->prepare(*shading.hit, shading.prepared);
         return shading;
     }
@@ -533,7 +532,7 @@ struct CpuBackend {
         if (causticFilm) causticFilm->add(pixel, value, rng.next());
     }
     // The wall's BSDF sampled towards -hit.surface.d at xi, as a path's vertex
-    // samples it (perturbNormal, prepare).
+    // samples it (prepare).
     BsdfSample thinSample(CpuHit const& hit, float4 xi)
     {
         const CpuShading shading = prepare(hit);
@@ -576,14 +575,6 @@ struct CpuBackend {
     }
 
     bool lightLobes() { return lobes; }
-    // The approximate preview (PathTracer::approx).
-    bool approximate = false;
-    bool approximatePreview() { return approximate; }
-    // PRISM_TMP: comparison switches (PRISM_TMP_PREVIEW_*, cpu_device.cpp).
-    uint32_t approximateShadows = 1u;
-    bool approximatePastSharp = false;
-    uint32_t approximateShadowSamples() { return approximateShadows; }
-    bool approximateGuidePastSharp() { return approximatePastSharp; }
     EnvironmentLobes environmentLobes(float3 direction, float angular)
     {
         profiling::Scope timer(profiling::Environment);

@@ -44,7 +44,7 @@ To turn motion blur off, use `--motion-blur false` on the command line, `prism:g
 | Skeletons | UsdSkel animation |
 | Lights and emissive meshes | Their transform or deformation |
 
-These stay at the frame time: domes, other light attributes such as colour, and the camera's lens. glTF and OBJ files have no motion.
+These stay at the frame time: the deformation of curves, domes, other light attributes such as colour, and the camera's lens. `BasisCurves` blur with their transforms; when their points or `velocities` move them over the shutter, PrismRT warns once. glTF and OBJ files have no motion.
 
 <figure class="pr-compare" markdown="span">
   ![A wobbling teapot, sharp](images/guides/motion_sharp.jpg){ loading=lazy data-label="No shutter" }

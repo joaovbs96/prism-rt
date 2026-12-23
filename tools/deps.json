@@ -8,11 +8,11 @@
     "materialx": { "hard": "1.39.3", "tested": "1.39.5" },
     "mdl_sdk": { "hard": "2026.0.0", "tested": "2026.0.0" },
     "opensubdiv": { "hard": "3.5.1", "tested": "3.5.1" },
-    "onetbb": { "hard": "2021.3", "tested": "2021.9" },
+    "onetbb": { "hard": "2021.3", "relaxed": "2020.3", "tested": "2021.9" },
     "embree": { "hard": "4.0", "tested": "4.0" },
     "oidn": { "tested": "2.3.0" },
     "openimageio": { "hard": "2.5", "tested": "2.5" },
-    "openexr": { "hard": "3.2", "tested": "3.5.2" },
+    "openexr": { "hard": "3.2", "relaxed": "3.1", "tested": "3.5.2" },
     "opencolorio": { "hard": "2.2", "tested": "2.5" },
     "nanobind": { "hard": "2.4.0", "tested": "2.4.0" },
     "vulkan_sdk": { "tested": "1.3.261" }

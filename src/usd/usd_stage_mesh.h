@@ -389,8 +389,8 @@ private:
     // A placement of a prim's local space in the world.
     struct Instance {
         pxr::GfMatrix4d toWorld{1.0};
-        int instanceId = -1;
-        pxr::SdfPath instancerPath;
+        int instanceId = -1;                // within its chain of instancers
+        int instancers = -1;                // that chain (instancerChain); -1: none
         std::vector<InstanceLevel> chain;   // outer to inner
         // Native instancing: the prototype root and its instance proxy path.
         pxr::SdfPath prototypeRoot, proxyRoot;
@@ -440,9 +440,14 @@ private:
     // chain) and of an included purpose.
     bool eligible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain) const;
 
-    // The prim id of a (prim, instancer) pair: as the Hydra delegate numbers
-    // the prims it places, in traversal order.
-    int primId(pxr::SdfPath const& path, pxr::SdfPath const& instancer);
+    // The number of a chain of instancers: its outer levels' number (-1: none)
+    // and its innermost instancer, listed prototype or native prototype. Kept
+    // over motion passes.
+    int instancerChain(int outer, pxr::SdfPath const& instancer);
+
+    // The prim id of a (prim, chain of instancers) pair: as the Hydra delegate
+    // numbers the prims it places, in traversal order.
+    int primId(pxr::SdfPath const& path, int instancers);
 
     // The bound MaterialX material of a prim, or null.
     Material* boundMaterial(pxr::UsdPrim const& prim);
@@ -549,7 +554,8 @@ private:
     std::map<pxr::SdfPath, std::vector<std::pair<pxr::UsdPrim, int>>> m_prototypeRoots;
     std::unordered_map<pxr::SdfPath, PointInstancerData, pxr::SdfPath::Hash> m_instancerData;
     std::unordered_map<pxr::SdfPath, std::pair<bool, std::vector<Instance>>, pxr::SdfPath::Hash> m_placementCache;
-    std::map<std::pair<pxr::SdfPath, pxr::SdfPath>, int> m_primIds;
+    std::map<std::pair<int, pxr::SdfPath>, int> m_instancerChains;
+    std::map<std::pair<pxr::SdfPath, int>, int> m_primIds;
     std::unordered_map<pxr::SdfPath, pxr::VtVec3fArray, pxr::SdfPath::Hash> m_skinnedPoints;
     // Motion: the sample times (offsets from the load time; empty: none),
     // a transform pass running, and the frame time it samples from.

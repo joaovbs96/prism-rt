@@ -15,7 +15,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | Primvars | Yes | All interpolations. Materials read them with `geompropvalue` |
 | Texture coordinates | Yes | Any number of sets, by name |
 | Tangents | Partial | Computed from the UVs; authored tangents are not read |
-| Curves | Partial | `BasisCurves`: linear and cubic (Bezier, B-spline, Catmull-Rom), every wrap, widths of every interpolation, primvars. They render as round tubes on every device, with MaterialX hair BSDFs (`chiang_hair_bsdf`). Ribbons (authored normals) render as tubes; Hermite and `NurbsCurves` are skipped. Without widths a curve is 1 scene unit wide (`prism:geometry:defaultCurveWidth`) |
+| Curves | Partial | `BasisCurves`: linear and cubic (Bezier, B-spline, Catmull-Rom), every wrap, widths of every interpolation, primvars. They render as round tubes on every device, with MaterialX hair BSDFs (`chiang_hair_bsdf`). Ribbons (authored normals) render as tubes; Hermite and `NurbsCurves` are skipped. Without widths a curve is 1 scene unit wide (`prism:geometry:defaultCurveWidth`). Animated points are not motion-blurred |
 | Points | No | |
 | Volumes (`UsdVol`, OpenVDB) | Partial | A `Volume` of `OpenVDBAsset` fields renders on the CPU and Vulkan, with a MaterialX volume material or as a default volume ([below](#volumes)). Fog and smoke inside a closed mesh work as a [material](#media) |
 
@@ -199,7 +199,7 @@ Open only volume files that you trust. The sizes in a file are not checked, so a
 | Feature | Support | Notes |
 | --- | --- | --- |
 | Time samples | Yes | `--time` on the command line |
-| Motion blur | Yes | See [Motion blur](../motion_blur.md) |
+| Motion blur | Yes | Except the deformation of curves. See [Motion blur](../motion_blur.md) |
 | UsdSkel skinning | Yes | Linear blend skinning |
 | UsdSkel blend shapes | Hydra only | The command line, C++ and Python skip them; the command line warns |
 

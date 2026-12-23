@@ -245,7 +245,7 @@ See [In-memory textures](in_memory_textures.md).
 | `add_camera(prism.Camera.look_at(eye, target, vertical_fov=40))` | A camera |
 
 - **Names.** Each call takes `name=` and returns a handle. Other calls accept either. Names are unique across all kinds: a material and an instance cannot both be `"floor"`.
-- **Fields.** Keywords are the fields of the C++ descriptions in snake_case (`prism.LightDesc`, `prism.MeshDesc`). `add_material(diffuse=c)` and `emissive=c` are shortcuts: a Diffuse or Emissive material whose `color` field is `c`, so `update_material` takes `color=`. `desc=` takes a whole description. Enums accept strings, such as `"rect"` or `"face_varying"`.
+- **Fields.** Keywords are the fields of the C++ descriptions in snake_case (`prism.LightDesc`, `prism.MeshDesc`). `add_material(diffuse=c)` and `emissive=c` are shortcuts: a Diffuse or Emissive material whose `color` field is `c`, so `update_material` takes `color=`. `desc=` takes a whole description. Enums accept strings, such as `"rect"` or `"face_varying"`. Progressive rendering is configured with a `prism.ProgressiveOptions`, passed as `create_session(progressive=prism.ProgressiveOptions(cpu_worker_priority="below"))` or set as `SessionOptions.progressive`.
 - **Transforms.** Matrices are 4x4 in USD's layout: row vectors, translation in the last row, local to world. `prism.translate`, `scale`, `rotate`, `look_at` and `identity` return NumPy arrays. Combine them with `a @ b`.
 - **Arrays.** C-contiguous arrays of an accepted type (`float32` or `float64` points, `int32` or `uint32` indices) are read at `commit()` without a Python-side copy. Other arrays are converted. Such an array is read at the first `commit()`, so changes made to it before then are used; after that commit, changes to it take effect only through `update_mesh_points` and another commit.
 - **Volumes.** `add_volume(file, grid_name="density", extinction=..., albedo=..., anisotropy=...)` (or a dense `values` array with `index_to_object`) adds a prototype of a heterogeneous volume of an OpenVDB density grid, which `add_instance` places, with a MaterialX `volumematerial` in `materials` ([volume materials](site/usd_support.md#volumes)) or as the default volume; a `VolumeDesc` with several `fields` gives a material more than the density; `prismrt.usd.load(...).volumes` counts the UsdVol volumes a stage added. The CPU and Vulkan devices render them, in builds with OpenVDB (`DeviceInfo.volumes` says which devices do); Metal does not yet, so there a scene with volumes [renders on the CPU](devices.md#fallback-to-the-cpu).
@@ -361,7 +361,7 @@ scene = prism.Scene.from_dict(r, {
 })
 ```
 
-The entries are the keywords of the `add_*` calls. A section is a dictionary by name, or a list of entries with `name`. References are names or `{"ref": name}`, in any order. Errors name the key path, such as `scene.instances['floor'].materials[0]`. `scene.to_dict()` returns the same form.
+The sections are `materials`, `meshes`, `spheres`, `curves`, `instances`, `lights`, `environments` and `cameras`; `options` holds the scene's options. The entries are the keywords of the `add_*` calls. A section is a dictionary by name, or a list of entries with `name`. References are names or `{"ref": name}`, in any order. Errors name the key path, such as `scene.instances['floor'].materials[0]`. `scene.to_dict()` returns the same form.
 
 ## Sessions, progress and cancellation
 

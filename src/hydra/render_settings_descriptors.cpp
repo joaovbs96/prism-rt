@@ -4,6 +4,7 @@
 #include "task_delegate.h"
 
 #include "render_buffer.h"
+#include "render_drive.h"
 #include "render_pass.h"
 #include "scene_bridge.h"
 #include "selection_settings.h"
@@ -153,6 +154,7 @@ TfToken const _renderingColorSpace(prism::settings::key::renderingColorSpace);
 // Read-only: the OCIO name of the colour space the colour AOV is in.
 TfToken const _colorAovSpace(prism::settings::key::aovColorSpace);
 TfToken const _settingDescriptors(prism::settings::key::settingDescriptors);
+TfToken const _imageRevision(prism::settings::key::imageRevision);
 
 // A number of any numeric type (authored attributes may be float, double or
 // int64), as the CLI reads the RenderSettings prim. A value the type cannot
@@ -215,6 +217,25 @@ int _CacheCount(VtValue const &v, int fallback, TfToken const &key)
     TF_WARN("PrismRT: %s takes a whole number of at least -1 (-1: the default, 0: none); retaining the previous "
             "value", key.GetText());
     return fallback;
+}
+
+// A value `key` cannot take (a curve width that is not positive, reserved
+// threads outside the range); warned once per value.
+bool _IsBadValue(TfToken const &key, VtValue const &value)
+{
+    const double number = _Number(value, std::numeric_limits<double>::quiet_NaN());
+    char const *takes = nullptr;
+    if (key == _defaultCurveWidth && !prism::defaults::ValidCurveWidth(number))
+        takes = "a width above 0; retaining the previous width";
+    else if (key == _cpuReservedThreads && !(number >= 0.0 && number <= prism::defaults::kMaxCpuReservedThreads))
+        takes = "a count of 0 to 1024; retaining the previous count";
+    if (!takes) return false;
+    static std::mutex warnedMutex;
+    static std::set<std::string> warned;
+    std::lock_guard<std::mutex> lock(warnedMutex);
+    if (warned.insert(key.GetString() + TfStringify(value)).second)
+        TF_WARN("PrismRT: %s takes %s", key.GetText(), takes);
+    return true;
 }
 
 // prism:preview:mode: the text approximate, direct or pathTraced; anything
@@ -557,6 +578,8 @@ std::string PrismTaskDelegate::SettingDescriptorsJson() const
 
 VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
 {
+    // Hosts poll it: no bridge lock and no copy of the settings.
+    if (key == _imageRevision) return VtValue(static_cast<int64_t>(_drive->ImageRevision()));
     prism::hydra::RenderSettings s = _CurrentSettings();
     if (key == _samples) return VtValue(s.samples);
     if (key == _maxDepth) return VtValue(s.maxDepth);
@@ -682,6 +705,8 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
 
 void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &value)
 {
+    // Read only. It changes by itself, which is no change of a setting.
+    if (key == _imageRevision) return;
     // A host's value is explicit: it stays over the active render settings
     // prim, whether the prim changes later or another prim becomes active.
     // An empty value is the one reset Hydra can express: the setting then
@@ -702,7 +727,8 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
     if (value.IsEmpty()) {
         if (_hostSettings.erase(name)) {
             const auto authored = _authoredSettings.find(name);
-            if (authored != _authoredSettings.end()) _SetSetting(key, authored->second);
+            if (authored != _authoredSettings.end() && !_IsBadValue(key, authored->second))
+                _SetSetting(key, authored->second);
             else if (const VtValue fallback = _DefaultSetting(key); !fallback.IsEmpty())
                 _SetSetting(key, fallback);
         }
@@ -721,6 +747,7 @@ void PrismTaskDelegate::SetRenderSetting(TfToken const &key, VtValue const &valu
         TF_WARN("PrismRT: prism:preview:mode takes approximate, direct or pathTraced; retaining the previous value");
         return;
     }
+    if (_IsBadValue(key, value)) return;  // nor is it an explicit value
     if (name.rfind("prism:", 0) == 0 && name.rfind("prism:selection:", 0) != 0 &&
         !_hostSettings.count(name) &&
         (GetRenderSetting(key) != value || key == _denoise || key == _previewMode))
@@ -829,8 +856,7 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
     else if (key == _displacementMaxFaces)
         s.displacementMaxFaces = prism::defaults::ClampFaces(_Number<int64_t>(value, s.displacementMaxFaces));
     else if (key == _defaultCurveWidth) {
-        const double width = _Number(value, s.defaultCurveWidth);
-        if (prism::defaults::ValidCurveWidth(width)) s.defaultCurveWidth = width;
+        if (!_IsBadValue(key, value)) s.defaultCurveWidth = _Number(value, s.defaultCurveWidth);
     }
     else if (key == _gpuTextureBudgetMiB)
         s.gpuTextureBudgetMiB = prism::defaults::ClampGpuTextureBudgetMiB(_Number<int64_t>(value, s.gpuTextureBudgetMiB));
@@ -963,8 +989,9 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
             return;
         }
     }
-    else if (key == _cpuReservedThreads)
-        s.cpuReservedThreads = prism::defaults::ClampCpuReservedThreads(_Number(value, s.cpuReservedThreads));
+    else if (key == _cpuReservedThreads) {
+        if (!_IsBadValue(key, value)) s.cpuReservedThreads = int(_Number(value, double(s.cpuReservedThreads)));
+    }
     else if (key == _hostThreadPriority) {
         std::string text;
         if (value.IsHolding<std::string>()) text = value.UncheckedGet<std::string>();
@@ -1192,7 +1219,7 @@ void PrismTaskDelegate::_SyncBackdrop(prism::hydra::RenderSettings const &s)
     // The delegate does not see the stage: hosts pass its upAxis (the usdview
     // plugin does, from the stage). No warning while it is unset: hosts set
     // it after the style, and Y, the default, is right for most stages.
-    filter->SetBackdrop(s.backdrop, s.backdropUpAxis, s.backdropAzimuth, s.backdropShape);
+    filter->SetBackdrop(s.backdrop, s.backdropUpAxis, s.backdropAzimuth, s.backdropShape, s.defaultCurveWidth);
 }
 
 void PrismTaskDelegate::_SyncAuthoredSettings()

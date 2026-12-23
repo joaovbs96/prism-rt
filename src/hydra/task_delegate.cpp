@@ -3,6 +3,7 @@
 
 #include "index_rprims.h"
 #include "render_buffer.h"
+#include "render_drive.h"
 #include "render_pass.h"
 #include "scene_filters.h"
 #include "scene_bridge.h"
@@ -13,6 +14,7 @@
 #include "device/device_teardown.h"
 #include "output/aov.h"
 #include "core/load_profile.h"
+#include "prism/version.h"
 #include "renderer/render_setting_table.h"
 #include "renderer/logger.h"
 
@@ -38,6 +40,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <mutex>
 #include <limits>
@@ -77,7 +80,7 @@ PrismTaskDelegate::PrismTaskDelegate()
       _drive(std::make_shared<prism::hydra::RenderDrive>()),
       _taskContext(std::make_shared<prism::hydra::TaskContext>()),
       _selectionSettings(_taskContext->selectionSettings),
-      _rprimIds(std::make_shared<PrismRprimIds>()),
+      _rprimIds(std::make_shared<PrismRprimIds>(_drive)),
       _resources(std::make_shared<PrismResourceRegistry>())
 {
     static_cast<PrismResourceRegistry &>(*_resources).SetReload([this](std::string const &path) {
@@ -257,6 +260,16 @@ prism::hydra::RenderSettings PrismTaskDelegate::_CurrentSettings() const
 VtDictionary PrismTaskDelegate::GetRenderStats() const
 {
     VtDictionary result = _bridge ? _bridge->GetStats() : VtDictionary{};
+    // After the bridge's converged state: the number of a finished render is
+    // its final image's.
+    result["imageRevision"] = VtValue(static_cast<int64_t>(_drive->ImageRevision()));
+    // The build's version, for hosts that gate on it before they build a
+    // render index: the string, and major * 10000 + minor * 100 + patch to compare.
+    const std::string version = prism::Version();
+    int parts[3] = {0, 0, 0};
+    std::sscanf(version.c_str(), "%d.%d.%d", &parts[0], &parts[1], &parts[2]);
+    result["prismVersion"] = VtValue(version);
+    result["prismVersionNumber"] = VtValue(parts[0] * 10000 + parts[1] * 100 + parts[2]);
     result["activeRenderSettings"] = VtValue(_activeRenderSettings.GetString());
     // Where the scene filters (scene_filters.h) came from: the host's scene
     // index plugins, or the delegate.
@@ -422,7 +435,9 @@ void PrismTaskDelegate::PrimsAdded(HdSceneIndexBase const &sender,
         const bool previousWasRenderSettings = previousType == HdPrimTypeTokens->renderSettings;
         renderSettingsChanged = renderSettingsChanged ||
             entry.primType == HdPrimTypeTokens->renderSettings || previousWasRenderSettings;
-        const bool previousWasGeometry = previousType == HdPrimTypeTokens->mesh || previousType == HdPrimTypeTokens->sphere;
+        auto const &geometryTypes = PrismRprimIds::SupportedTypes();
+        const bool previousWasGeometry =
+            std::find(geometryTypes.begin(), geometryTypes.end(), previousType) != geometryTypes.end();
         if (HdPrimTypeIsLight(entry.primType) && !previousWasGeometry && !hadChildren &&
             (previousType.IsEmpty() || HdPrimTypeIsLight(previousType))) {
             // Lights are rebuilt on their own, without the geometry.
@@ -585,7 +600,7 @@ void PrismTaskDelegate::PrimsDirtied(HdSceneIndexBase const &sender,
                         (prim.primType == HdPrimTypeTokens->instancer && text.rfind("primvars", 0) == 0))
                         kind = prism::hydra::SceneDirtyKind::Placement;
                     else if (text.rfind("mesh", 0) == 0 || text.rfind("sphere", 0) == 0 ||
-                             text.rfind("primvars", 0) == 0)
+                             text.rfind("basisCurves", 0) == 0 || text.rfind("primvars", 0) == 0)
                         kind = prism::hydra::SceneDirtyKind::Prototype;
                     else if (text.rfind("materialBindings", 0) == 0)
                         kind = prism::hydra::SceneDirtyKind::Material;

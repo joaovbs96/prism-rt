@@ -299,6 +299,7 @@ SessionStatus Session::Impl::statusLocked() const
     status.elapsedSeconds = stats.elapsedSeconds;
     status.samplesPerSecond = stats.samplesPerSecond;
     status.estimatedSecondsRemaining = stats.estimatedSecondsRemaining;
+    status.passScratchBytes = stats.passScratchBytes;
     status.samples = engine->samples.load();
     status.activeFraction = status.samples ? engine->activePixelFraction.load() : 1.0;
     status.timeLimitReached = engine->timeLimitReached.load();

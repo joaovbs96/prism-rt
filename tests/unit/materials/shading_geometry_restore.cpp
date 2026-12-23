@@ -41,7 +41,7 @@ void check(bool condition, const std::string& message)
 bool QueryWithEarlyExit(mi::neuraylib::Shading_state_material& state, const mi::Float32_3& k1,
                         const mi::Float32_3& mapped)
 {
-    ShadingGeometry geometry(true, state, k1, [&] {
+    ShadingGeometry geometry(true, state, state.geom_normal, k1, [&] {
         auto& thread = mdl::NativeTextureRuntime::Thread();
         thread.capturedNormals = 1;
         thread.capturedNormal[0] = mapped.x;
@@ -49,7 +49,7 @@ bool QueryWithEarlyExit(mi::neuraylib::Shading_state_material& state, const mi::
         thread.capturedNormal[2] = mapped.z;
     });
     const bool active = state.geom_normal.x == mapped.x && state.geom_normal.y == mapped.y &&
-                        state.geom_normal.z == mapped.z && mdl::NativeTextureRuntime::Thread().trueGeometryNormal;
+                        state.geom_normal.z == mapped.z && mdl::NativeTextureRuntime::Thread().overridesGeometry;
     return active; // before any BSDF call, as a NaN result returns early
 }
 
@@ -62,8 +62,91 @@ void CheckCpu()
     check(QueryWithEarlyExit(state, k1, mapped), "the CPU override was not active inside the query");
     check(state.geom_normal.x == 0.0f && state.geom_normal.y == 0.0f && state.geom_normal.z == 1.0f,
           "the CPU state kept the mapped normal after an early exit");
-    check(!mdl::NativeTextureRuntime::Thread().trueGeometryNormal,
+    check(!mdl::NativeTextureRuntime::Thread().overridesGeometry,
           "the CPU adapt_normal hook still adapts against the overridden normal after an early exit");
+}
+
+// A smoothed corner: the interpolated normal leans away from the triangle's and
+// from the viewer. Which directions count, by the lobes' normal.
+void CheckSmoothedCorner()
+{
+    const mi::Float32_3 geometric(0.0f, 0.0f, 1.0f), interpolated(-0.6f, 0.0f, 0.8f), k1(0.96f, 0.0f, 0.28f);
+    const mi::Float32_3 above(-0.96f, 0.0f, 0.28f), between(-0.96f, 0.0f, -0.28f), awayFromBoth(0.0f, 0.0f, -1.0f);
+    const auto record = [](const mi::Float32_3& mapped) {
+        return [mapped] {
+            auto& thread = mdl::NativeTextureRuntime::Thread();
+            thread.capturedNormals = 1;
+            thread.capturedNormal[0] = mapped.x;
+            thread.capturedNormal[1] = mapped.y;
+            thread.capturedNormal[2] = mapped.z;
+        };
+    };
+    mi::neuraylib::Shading_state_material state{};
+    state.normal = state.geom_normal = interpolated;
+    {
+        // The interpolated normal: the state and the BSDFs as they are.
+        const ShadingGeometry geometry(true, state, geometric, k1, [] {});
+        check(state.geom_normal.x == interpolated.x && geometry.allows(between) && geometry.allows(awayFromBoth),
+              "lobes at the interpolated normal were overridden");
+    }
+    {
+        // A map that restores the face: the triangle's surface counts.
+        const ShadingGeometry geometry(true, state, geometric, k1, record(geometric));
+        check(state.geom_normal.z == 1.0f, "the restored face is not the BSDFs' surface");
+        check(geometry.allows(above) && geometry.allows(above, false), "a reflection above the face was rejected");
+        check(!geometry.allows(above, true), "a reflection counted as a transmission");
+    }
+    {
+        // Another normal that has the viewer above it: only the triangle has too.
+        const mi::Float32_3 mapped(0.1961161f, 0.0f, 0.9805807f);
+        const ShadingGeometry geometry(true, state, geometric, k1, record(mapped));
+        check(geometry.allows(awayFromBoth) && !geometry.allows(mi::Float32_3(0.9950372f, 0.0f, -0.0995037f)),
+              "a direction above the mapped normal and below the triangle counted");
+    }
+    {
+        // A nearly flat map, seen from the interpolated normal's front: no less than no map.
+        const mi::Float32_3 view(-0.6f, 0.0f, 0.8f), mapped(-0.6015995f, 0.0f, 0.7987980f);
+        const ShadingGeometry geometry(true, state, geometric, view, record(mapped));
+        check(geometry.allows(between, false), "a flat map lost a reflection below the triangle");
+    }
+    check(state.geom_normal.x == interpolated.x, "the CPU state kept a mapped normal");
+}
+
+// Two mapped normals at that corner, one near each surface, with the ray between
+// the two surfaces: every lobe takes the triangle's.
+void CheckTwoMaps()
+{
+    const float maps[2][3] = {{-0.5552f, 0.0f, 0.8317f}, {0.1f, 0.0f, 0.995f}};
+    const mi::Float32_3 geometric(0.0f, 0.0f, 1.0f), interpolated(-0.6f, 0.0f, 0.8f), k1(0.96f, 0.0f, 0.28f);
+    mi::neuraylib::Shading_state_material_with_derivs state{};
+    state.normal = state.geom_normal = interpolated;
+    auto& thread = mdl::NativeTextureRuntime::Thread();
+    for (int i = 0; i < 3; ++i) thread.viewOrigin[i] = k1[i];
+    // The cosine between a lobe's normal, as the hook returns it, and the viewer.
+    const auto facing = [&](int map) {
+        float n[3];
+        mdl::NativeTextureRuntime::AdaptNormal(n, &state, maps[map]);
+        return n[0] * k1.x + n[1] * k1.y + n[2] * k1.z;
+    };
+    for (int first = 0; first < 2; ++first) {
+        const ShadingGeometry geometry(true, reinterpret_cast<mi::neuraylib::Shading_state_material&>(state), geometric,
+                                       k1, [&] { facing(first); facing(1 - first); });
+        check(state.geom_normal.z == 1.0f, "two maps seen between the surfaces do not take the triangle's");
+        check(facing(0) > 0.0f && facing(1) > 0.0f, "a lobe faces away from the viewer beside another map");
+    }
+    // Seen from the front of both surfaces: the triangle's counts for the map near it, first or not, and both adapt
+    // to it.
+    const mi::Float32_3 front(0.6f, 0.0f, 0.8f);
+    for (int i = 0; i < 3; ++i) thread.viewOrigin[i] = front[i];
+    for (int first = 0; first < 2; ++first) {
+        const ShadingGeometry geometry(true, reinterpret_cast<mi::neuraylib::Shading_state_material&>(state), geometric,
+                                       front, [&] { facing(first); facing(1 - first); });
+        check(state.geom_normal.z == 1.0f, "a map near the triangle's normal does not take its surface beside another");
+        float n[3];
+        mdl::NativeTextureRuntime::AdaptNormal(n, &state, maps[0]);
+        check(2.0f * (n[0] * front.x + n[2] * front.z) * n[2] > front.z, "a lobe mirrors the viewer below the triangle");
+    }
+    check(state.geom_normal.x == interpolated.x, "the CPU state kept the triangle's normal");
 }
 
 // The source without comments, newlines kept (line numbers stay).
@@ -157,6 +240,8 @@ int main(int argc, char** argv)
         return 2;
     }
     CheckCpu();
+    CheckSmoothedCorner();
+    CheckTwoMaps();
     const int functions = CheckHlsl(argv[1]);
     // gpu_mdl_sample and gpu_mdl_evaluate at least.
     check(functions >= 2, "found " + std::to_string(functions) + " functions that override the geometry, expected 2+");

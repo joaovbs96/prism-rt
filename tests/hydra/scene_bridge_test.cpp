@@ -1254,6 +1254,8 @@ int main(int argc, char **argv)
     // `type-change [rounds]` runs only the prim type change checks (CPU device).
     if ((argc == 2 || argc == 3) && std::string(argv[1]) == "type-change")
         return RunTypeChangeTests(argc == 3 ? std::max(1, std::atoi(argv[2])) : 3);
+    // `structural-updates` runs only the added, removed and renamed prim checks (CPU device).
+    if (argc == 2 && std::string(argv[1]) == "structural-updates") return RunStructuralUpdateTests();
     // `spare-bank-edit auto|cpu|vulkan|metal` runs only the edit-during-spare-job
     // check (case C) on that device.
     prism::device::DevicePreference spareDevice{};

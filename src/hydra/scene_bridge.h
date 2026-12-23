@@ -437,7 +437,7 @@ private:
     void _CheckMemoryTextures();
     bool _BackgroundStep();
     std::unique_ptr<Impl> _impl;
-    std::atomic<bool> _converged{true};
+    std::atomic<bool> _converged{false};
 };
 
 } // namespace prism::hydra

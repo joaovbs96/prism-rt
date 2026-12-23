@@ -10,6 +10,7 @@ object's id) or a list of specs (``name`` optional inside)::
                       "gold": {"mtlx_file": "gold.mtlx"}},
         "meshes": {"floor": {"points": P, "indices": I, "uvs": UV}},
         "spheres": {"ball": {"centers": C, "radii": R}},
+        "curves": {"hair": {"points": P, "counts": N, "widths": W}},
         "volumes": {"smoke": {"file": "smoke.vdb", "extinction": (2, 2, 2)}},
         "instances": {"floor": {"prototype": "floor", "materials": ["red"]},
                       "ball": {"prototype": "ball", "transform": translate(0, 0.5, 0),
@@ -39,8 +40,10 @@ from .transforms import Camera
 
 __all__ = ["from_dict", "to_dict"]
 
-SECTIONS = ("materials", "meshes", "spheres", "volumes", "instances", "lights", "environments", "cameras")
-_KIND_SECTIONS = {"material": "materials", "mesh": "meshes", "spheres": "spheres", "volume": "volumes",
+SECTIONS = ("materials", "meshes", "spheres", "curves", "volumes", "instances", "lights", "environments",
+            "cameras")
+_KIND_SECTIONS = {"material": "materials", "mesh": "meshes", "spheres": "spheres", "curves": "curves",
+                  "volume": "volumes",
                   "instance": "instances", "light": "lights", "environment": "environments", "camera": "cameras"}
 
 
@@ -105,6 +108,11 @@ def from_dict(renderer: Renderer, description: Mapping, **scene_options) -> Scen
     for path, name, spec in _items(description, "spheres"):
         try:
             scene.add_spheres(name=name, **dict(spec))
+        except Exception as error:  # noqa: BLE001
+            _rethrow(path, error)
+    for path, name, spec in _items(description, "curves"):
+        try:
+            scene.add_curves(name=name, **dict(spec))
         except Exception as error:  # noqa: BLE001
             _rethrow(path, error)
     for path, name, spec in _items(description, "volumes"):
@@ -207,7 +215,7 @@ def to_dict(scene: Scene) -> dict:
         default = _default(type(entry.desc))
         spec: dict[str, Any] = {}
         for field in type(entry.desc)._fields:
-            if field in entry.arrays:
+            if entry.arrays.get(field) is not None:
                 spec[field] = entry.arrays[field]
                 continue
             value = getattr(entry.desc, field)

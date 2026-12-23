@@ -82,7 +82,7 @@ static_assert(Disjoint(kMaterialBits, std::size(kMaterialBits), 0u),
 // The flag bits of GpuFrame::settings.z (shaders/shared/prism_gpu_types.h,
 // shared with the shaders). A flag added there must be listed here.
 constexpr uint32_t kFrameBits[] = {
-    kFrameOrthographic, kFrameEnvironmentMis, kFrameTransparentEscapes, kFrameFiltered, kFrameSeedRng, kFrameLens, kFrameCutouts, kFramePrimaryHits, kFrameLightLinking, kFrameSpatialLights, kFrameTextureFeedback, kFrameLightLobes, kFrameLightAovs, kFrameGuidesOnly, kFrameAllLights, kFrameMediumGuiding, kFramePixelCenters, kFrameSeparateDome, kFrameRouletteUnclamped, kFrameDomeFolding, kFrameMnee, kFrameReferenceTextures, kFrameCausticPathTracer, kFrameCausticLightTracer, kFrameApproximate,
+    kFrameOrthographic, kFrameEnvironmentMis, kFrameTransparentEscapes, kFrameFiltered, kFrameSeedRng, kFrameLens, kFrameCutouts, kFramePrimaryHits, kFrameLightLinking, kFrameSpatialLights, kFrameTextureFeedback, kFrameLightLobes, kFrameLightAovs, kFrameGuidesOnly, kFrameAllLights, kFrameMediumGuiding, kFramePixelCenters, kFrameSeparateDome, kFrameRouletteUnclamped, kFrameDomeFolding, kFrameMnee, kFrameReferenceTextures, kFrameCausticPathTracer, kFrameCausticLightTracer,
 };
 static_assert(Disjoint(kFrameBits, std::size(kFrameBits), 0u),
               "GpuFrame settings flag bits must be single bits and pairwise distinct");

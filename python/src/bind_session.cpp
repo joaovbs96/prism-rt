@@ -89,7 +89,7 @@ void BindSessionSettings(nb::module_& m)
         .rw("gpu_preparation_preview_max_mib", &ProgressiveOptions::gpuPreparationPreviewMaxMiB)
         .rw("preview_enabled", &ProgressiveOptions::previewEnabled)
         .rw("cpu_reserved_threads", &ProgressiveOptions::cpuReservedThreads)
-        .rw("cpu_worker_priority", &ProgressiveOptions::cpuWorkerPriority)
+        .en("cpu_worker_priority", &ProgressiveOptions::cpuWorkerPriority)
         .rw("keep_pass_scratch", &ProgressiveOptions::keepPassScratch)
         .finish();
     Struct<UvLayout>(m, "UvLayout",
@@ -169,6 +169,7 @@ void BindSessionResults(nb::module_& m)
         .ro("revision", &SessionStatus::revision)
         .ro("material_plan", &SessionStatus::materialPlan)
         .ro("error", &SessionStatus::error)
+        .ro("pass_scratch_bytes", &SessionStatus::passScratchBytes)
         .finish(false);
 
 }
