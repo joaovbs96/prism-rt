@@ -28,7 +28,6 @@ def main() -> int:
     scene.add_mesh(points, indices=np.array([0, 1, 2, 3], np.int32), counts=np.array([4], np.int32), name="quad")
     scene.add_instance("quad", materials=["clay"], name="quad_instance")
     scene.add_environment(color=(0.25, 0.5, 0.75), name="sky")
-    scene.add_light("sphere", transform=prism.translate(0, 0, 3), intensity=10, name="key")
     scene.add_camera(camera_to_world=prism.translate(0, 0, 4), focal_length=20, near_clip=0.1, far_clip=100,
                      name="camera")
     scene.commit()
