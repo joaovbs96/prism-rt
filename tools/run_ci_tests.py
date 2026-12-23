@@ -88,11 +88,11 @@ REQUIRED_PLATFORM: dict[str, dict[str, str]] = {
 }
 
 # Tests that skip without the scene plugins or patchelf, and must run in CI.
-# On Windows the build's OpenUSD has Python, which a wheel cannot carry: CI
-# runs the same script on the wheels it ships.
+# On Windows and macOS the build's OpenUSD has Python, which a wheel cannot
+# carry: CI runs the same script on the wheels it ships.
 REQUIRED_TESTS: dict[str, tuple[str, ...]] = {
     "windows": (),
-    "macos": ("prism_python_wheel_install",),
+    "macos": (),
     "linux": ("prism_python_wheel_install",),
 }
 
