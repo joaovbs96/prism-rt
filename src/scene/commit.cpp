@@ -1464,7 +1464,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 dome->colorManagement = colorManagement;
                 dome->path = domeTexture;
                 dome->texture = std::make_unique<ImageTexture<Color3>>(
-                    domeTexture, color::UntaggedColorSpaceName(color::UntaggedColorInput::LightTexture),
+                    Utf8Path(domeTexture), color::UntaggedColorSpaceName(color::UntaggedColorInput::LightTexture),
                     colorManagement);
                 dome->dome = std::make_unique<TransformedEnvironmentMap>(
                     dome->texture.get(), Color3(1.0f), std::array<float, 9>{1, 0, 0, 0, 1, 0, 0, 0, 1}, *colorManagement);

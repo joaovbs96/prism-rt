@@ -43,12 +43,14 @@ def test_scene_and_image(kind, folder_renderer, tmp_path):
     for name in reversed(NAMES):
         folder = tmp_path / name
         make_scenes(folder, SOURCE)
-        scene = folder_renderer.create_scene()
+        # Only the OBJ scene has no other light.
+        scene = folder_renderer.create_scene(default_dome_texture=str(folder / name / "dome_orientation.hdr"))
         loader.load(scene, folder / SCENES[kind])
         camera = "/World/Camera"
         if kind != "usd":
             camera = "camera"
-            scene.add_environment(color=(0.5, 0.5, 0.5), name="sky")
+            if kind == "gltf":
+                scene.add_environment(color=(0.5, 0.5, 0.5), name="sky")
             scene.add_camera(camera_to_world=prism.translate(0, 0, 6), focal_length=35, near_clip=0.1, far_clip=100,
                              name=camera)
         scene.commit()

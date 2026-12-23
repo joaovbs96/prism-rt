@@ -597,7 +597,7 @@ CompiledMaterial MaterialCompiler::compile(const GeneratedMDL& generated_mdl,
         dump_name += ".mdl";
 
         const std::filesystem::path dump_path =
-            prism::PersistentCacheRoot() / "generated-mdl" / "debug" / dump_name;
+            prism::PersistentCacheRoot() / "generated-mdl" / "debug" / prism::Utf8Path(dump_name);
         std::error_code directoryError;
         std::filesystem::create_directories(dump_path.parent_path(),directoryError);
 
