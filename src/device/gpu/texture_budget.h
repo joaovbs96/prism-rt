@@ -5,6 +5,7 @@
 // the GPU devices; environment images keep full resolution.
 
 #include "renderer/render_defaults.h"
+#include "texture/mip_filter.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -103,10 +104,21 @@ inline void Downsample(std::vector<float>& pixels, int& width, int& height, int 
 {
     for (int s = 0; s < shift && (width > 1 || height > 1); ++s) {
         const int w = std::max(1, width / 2), h = std::max(1, height / 2);
+        // Odd sizes: the 2 x 2 texels below leave out the last row or column.
+        const bool odd = (width > 1 && width % 2) || (height > 1 && height % 2);
+        const auto columns = mip_filter::Spans(uint32_t(width), uint32_t(w));
+        const auto lines = mip_filter::Spans(uint32_t(height), uint32_t(h));
         std::vector<float> out(size_t(w) * h * channels, 0.0f);
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x)
                 for (int c = 0; c < channels; ++c) {
+                    if (odd) {
+                        out[(size_t(y) * w + x) * channels + c] =
+                            mip_filter::Average(lines[y], columns[x], [&](uint32_t row, uint32_t column) {
+                                return pixels[(size_t(row) * width + column) * channels + c];
+                            });
+                        continue;
+                    }
                     float sum = 0.0f;
                     int count = 0;
                     for (int dy = 0; dy < 2; ++dy)

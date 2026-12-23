@@ -21,7 +21,7 @@
 
 // X(name, version, what it numbers)
 #define PRISM_CACHE_FORMATS(X)                                                               \
-    X(kTextures, 6, "prepared textures (.tx.exr, .gpu): the content key's recipe")          \
+    X(kTextures, 7, "prepared textures (.tx.exr, .gpu): the content key's recipe")          \
     X(kMaterials, 1, "published material sources and converted documents")                  \
     X(kGeneratedMdlFile, 2, "generated MDL templates: the file layout")                      \
     X(kGeneratedMdlKey, 3, "generated MDL templates: the key")                               \

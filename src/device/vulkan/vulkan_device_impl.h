@@ -100,6 +100,9 @@ struct PreparedImage {
     int width = 0, height = 0;
     VkFormat format = VK_FORMAT_UNDEFINED;
     uint32_t levels = 1;
+    // Where each level starts in `staging`; empty: level 0 alone, and blits
+    // make the others (recordImage).
+    std::vector<VkDeviceSize> levelOffsets;
     bool fromCopy = false;
 };
 

@@ -105,10 +105,8 @@ PRISM_INTERNAL_API Header MakeHeader(uint32_t width, uint32_t height, uint32_t c
 // The payload of the full mip chain of `level0` (width x height x channels
 // texels of `component`), as MakeHeader(..., 0) lays it out. Each level is
 // filtered from the unrounded previous one with the arithmetic of the CPU's
-// prepared levels (texture_writer::BuildMipChain: bilinear at each
-// destination texel's center, clamped to the edge, which is a 2 x 2 box for
-// even sizes, as vkCmdBlitImage with VK_FILTER_LINEAR) and rounded to the
-// component.
+// prepared levels (texture_writer::BuildMipChain: the average of the area a
+// texel covers, mip_filter.h) and rounded to the component.
 PRISM_INTERNAL_API std::vector<uint8_t> BuildMipChain(void const *level0, uint32_t width, uint32_t height, uint32_t channels,
                                    Component component);
 

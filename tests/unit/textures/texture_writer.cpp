@@ -1,4 +1,5 @@
-// Prepared-texture writer: its mip chain and file must match OIIO's
+// Prepared-texture writer: its mip chain (down to the first odd size, from
+// which it averages by area instead) and file must match OIIO's
 // make_texture, and a failed write must fail instead of hanging (see
 // src/texture/texture_writer.h).
 
@@ -128,7 +129,12 @@ void compareWithMakeTexture(std::filesystem::path const &dir, int width, int hei
     check(!expected.empty() && expected.size() == actual.size(),
           name + ": level count " + std::to_string(expected.size()) + " vs " + std::to_string(actual.size()));
     check(levels.size() == expected.size(), name + ": built level count");
-    for (size_t l = 0; l < std::min(expected.size(), actual.size()); ++l) {
+    // make_texture takes one bilinear sample per texel below a level of an odd
+    // size (texture_mip_rounding.cpp checks those levels).
+    auto odd = [](int size) { return size > 1 && size % 2 != 0; };
+    size_t shared = 1;
+    while (shared < levels.size() && !odd(levels[shared - 1].width) && !odd(levels[shared - 1].height)) ++shared;
+    for (size_t l = 0; l < std::min({expected.size(), actual.size(), shared}); ++l) {
         check(expected[l].size() == actual[l].size(), name + ": level size " + std::to_string(l));
         if (expected[l].size() != actual[l].size()) continue;
         size_t differ = 0;
@@ -145,6 +151,7 @@ void compareWithMakeTexture(std::filesystem::path const &dir, int width, int hei
               "' vs '" + std::string(b.get_string_attribute(attribute)) + "'");
     check(a.get_float_attribute("fovcot") == b.get_float_attribute("fovcot"), name + ": fovcot");
 
+    if (shared < levels.size()) return;
     // The texture system's filtered lookups agree exactly.
     auto system = OIIO::TextureSystem::create(false);
     OIIO::TextureOpt options;
@@ -175,8 +182,8 @@ int main()
     std::filesystem::create_directories(dir);
     setEnv("PRISM_TEST_TEXTURE_WRITE_FAIL_AFTER", nullptr);
 
-    // Even sizes (the 2x2 average), odd and one-texel-wide levels (the
-    // bilinear path), channel counts 1-4, quantized and float data.
+    // Even sizes (the 2x2 average), odd and one-texel-wide levels, channel
+    // counts 1-4, quantized and float data.
     compareWithMakeTexture(dir, 256, 256, 3, true);
     compareWithMakeTexture(dir, 512, 128, 4, false);
     compareWithMakeTexture(dir, 300, 200, 1, true);
@@ -362,9 +369,8 @@ int main()
         check(halfMismatches == 0, "half texels convert back exactly: " + std::to_string(halfMismatches) + " differ");
     }
 
-    // GPU-ready copies with their mip chain: levels follow vkCmdBlitImage's
-    // linear filter (a 2 x 2 box for even sizes, the center bilinear tap for
-    // odd ones), and a range of levels reads without the others.
+    // GPU-ready copies with their mip chain: a texel is the average of its
+    // area in the level above, and a range of levels reads without the others.
     {
         const uint32_t w = 6, h = 3;
         std::vector<uint8_t> texels(w * h);
@@ -375,7 +381,7 @@ int main()
         check(header.levelCount == 3 && header.levels[1].width == 3 && header.levels[1].height == 1 &&
                   header.levels[2].width == 1 && payload.size() == header.payloadBytes,
               "mip chain level table");
-        // Level 1 texel 0: rows 0..2 into 1 row (center tap: row 1), columns 0 and 1 averaged;
+        // Level 1 texel 0: columns 0 and 1 of rows 0..2, whose average is row 1's (even steps);
         // 84.5, rounded with the dither threshold of texel (0, 0), 1/32: up.
         check(payload[header.levels[1].offset] == uint8_t((texels[6] + texels[7]) / 2 + 1),
               "mip chain filter: " + std::to_string(payload[header.levels[1].offset]));

@@ -11,6 +11,7 @@
 #include <tbb/parallel_reduce.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <format>
@@ -94,6 +95,24 @@ bool UsesStoredMips(gpu_texture::Header const& h)
         return value && *value == '1';
     }();
     return !blits && h.levelCount == gpu_texture::FullChainLevels(h.width, h.height);
+}
+
+// Adds the levels of an image whose size is not a power of two to its staged
+// level 0: a blit takes one bilinear sample per texel, which is the average
+// (mip_filter.h) only where the level above has even sizes.
+void StageOddLevels(PreparedImage& image, Storage storage, int stored)
+{
+    const auto width = uint32_t(image.width), height = uint32_t(image.height);
+    if (image.levels == 1 || (std::has_single_bit(width) && std::has_single_bit(height))) return;
+    const auto component = storage == Storage::Unorm8 ? gpu_texture::Component::Unorm8
+        : storage == Storage::Unorm16                 ? gpu_texture::Component::Unorm16
+        : storage == Storage::Float16                 ? gpu_texture::Component::Float16
+                                                      : gpu_texture::Component::Float32;
+    const auto header = gpu_texture::MakeHeader(width, height, uint32_t(stored), component, 0, 0.0f, 0);
+    const auto chain = gpu_texture::BuildMipChain(image.staging.data.get(), width, height, uint32_t(stored), component);
+    image.staging = Bytes(chain.size());
+    std::memcpy(image.staging.data.get(), chain.data(), chain.size());
+    for (uint32_t l = 0; l < image.levels; ++l) image.levelOffsets.push_back(VkDeviceSize(header.levels[l].offset));
 }
 
 // The top level of a texture as readPixels returns it, read straight from
@@ -493,12 +512,18 @@ bool VulkanDevice::Impl::recordImage(VkCommandBuffer commands, PreparedImage con
     };
     barrier(0, levels, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0,
             VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
-    VkBufferImageCopy copy{};
-    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.imageExtent = {uint32_t(prepared.width), uint32_t(prepared.height), 1};
-    vkCmdCopyBufferToImage(commands, staging.buffer, image->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    const bool staged = !prepared.levelOffsets.empty();
+    std::vector<VkBufferImageCopy> regions(staged ? levels : 1);
+    for (uint32_t level = 0; level < regions.size(); ++level) {
+        if (staged) regions[level].bufferOffset = prepared.levelOffsets[level];
+        regions[level].imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, level, 0, 1};
+        regions[level].imageExtent = {uint32_t(std::max(1, prepared.width >> level)),
+                                      uint32_t(std::max(1, prepared.height >> level)), 1};
+    }
+    vkCmdCopyBufferToImage(commands, staging.buffer, image->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                           uint32_t(regions.size()), regions.data());
     int w = prepared.width, h = prepared.height;
-    for (uint32_t level = 1; level < levels; ++level) {
+    for (uint32_t level = 1; !staged && level < levels; ++level) {
         barrier(level - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                 VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                 VK_PIPELINE_STAGE_TRANSFER_BIT);
@@ -515,9 +540,9 @@ bool VulkanDevice::Impl::recordImage(VkCommandBuffer commands, PreparedImage con
                 VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     }
-    barrier(levels - 1, 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+    barrier(staged ? 0 : levels - 1, staged ? levels : 1, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
     VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     viewInfo.image = image->image;
     viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -825,6 +850,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
                         EncodeTexel(storage, c < channels ? pixels[p * channels + c] : 0.0f,
                                     out.staging.data.get() + (p * stored + c) * componentBytes);
             });
+        StageOddLevels(out, storage, stored);
         profileImage(*resource, out, channels, shift[i], readTime, nanosecondsSince(convertStart));
         if (uploadProgress) uploadProgress->Add(Phase::Upload);
     };

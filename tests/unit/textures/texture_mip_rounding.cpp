@@ -1,7 +1,9 @@
 // GPU mip chains keep the image's mean: integer levels are filtered from the
 // unrounded level above and rounded with a dither, within a step of the CPU's
-// prepared levels (texture_writer::BuildMipChain), also for odd sizes.
+// prepared levels (texture_writer::BuildMipChain), also for odd sizes, whose
+// texels are the averages of the areas they cover.
 
+#include "device/gpu/texture_budget.h"
 #include "texture/gpu_file.h"
 #include "texture/texture_writer.h"
 
@@ -209,10 +211,84 @@ void uniformFraction(bool checker, prism::gpu_texture::Component component)
     }
 }
 
+// Every level against the area average of the level above, in double from the
+// overlap of the texels, and its mean against level 0's; also the reduced
+// images of a texture budget.
+void areaAverage(uint32_t width, uint32_t height, uint32_t channels)
+{
+    const std::string name = "area " + std::to_string(width) + "x" + std::to_string(height) + " x" +
+                             std::to_string(channels);
+    std::vector<float> level0(size_t(width) * height * channels);
+    uint64_t state = 99 + width * 31 + height;
+    // Brighter in the middle, as a leaf's opacity: a filter that prefers some
+    // texels moves the mean.
+    for (size_t i = 0; i < level0.size(); ++i) {
+        const double x = (double(i / channels % width) + 0.5) / width - 0.5, y = (double(i / channels / width) + 0.5) / height - 0.5;
+        level0[i] = float((x * x + y * y < 0.1 ? 0.75 : 0.0) + double(next(state) >> 40) / double(1u << 24) * 0.25);
+    }
+    auto means = [&](float const *texels, size_t count) {
+        std::vector<double> mean(channels, 0.0);
+        for (size_t i = 0; i < count * channels; ++i) mean[i % channels] += texels[i];
+        for (double &m : mean) m /= double(count);
+        return mean;
+    };
+    const std::vector<double> expectedMean = means(level0.data(), level0.size() / channels);
+    std::vector<prism::texture_writer::Level> chain(1);
+    chain[0] = {int(width), int(height), level0};
+    prism::texture_writer::BuildMipChain(chain, int(channels));
+    // The share of source texel i in destination texel x, times both sizes.
+    auto overlap = [](uint64_t i, uint64_t x, uint64_t source, uint64_t destination) {
+        const uint64_t begin = std::max(i * destination, x * source);
+        const uint64_t end = std::min((i + 1) * destination, (x + 1) * source);
+        return end > begin ? double(end - begin) / double(source) : 0.0;
+    };
+    double worst = 0.0, worstMean = 0.0;
+    for (size_t l = 1; l < chain.size(); ++l) {
+        auto const &src = chain[l - 1];
+        auto const &dst = chain[l];
+        for (int y = 0; y < dst.height; ++y)
+            for (int x = 0; x < dst.width; ++x)
+                for (uint32_t c = 0; c < channels; ++c) {
+                    double sum = 0.0;
+                    for (int j = 2 * y; j < std::min(src.height, 2 * y + 3); ++j)
+                        for (int i = 2 * x; i < std::min(src.width, 2 * x + 3); ++i)
+                            sum += overlap(j, y, src.height, dst.height) * overlap(i, x, src.width, dst.width) *
+                                src.pixels[(size_t(j) * src.width + i) * channels + c];
+                    worst = std::max(worst, std::abs(sum - dst.pixels[(size_t(y) * dst.width + x) * channels + c]));
+                }
+        const auto mean = means(dst.pixels.data(), dst.pixels.size() / channels);
+        for (uint32_t c = 0; c < channels; ++c) worstMean = std::max(worstMean, std::abs(mean[c] - expectedMean[c]));
+    }
+    std::vector<float> reduced = level0;
+    int reducedWidth = int(width), reducedHeight = int(height);
+    prism::device::gpu::Downsample(reduced, reducedWidth, reducedHeight, int(channels), int(chain.size()));
+    check(reducedWidth == 1 && reducedHeight == 1, name + ": reduced size");
+    for (uint32_t c = 0; c < channels; ++c) worstMean = std::max(worstMean, std::abs(reduced[c] - expectedMean[c]));
+    check(worst <= 1e-6, name + ": a texel is " + std::to_string(worst) + " from its area's average");
+    check(worstMean <= 1e-5, name + ": a level's mean is " + std::to_string(worstMean) + " from the image's");
+    std::cout << name << ": largest texel error " << worst << ", largest mean drift " << worstMean << '\n';
+}
+
 } // namespace
 
 int main()
 {
+    areaAverage(384, 768, 1);
+    areaAverage(300, 200, 3);
+    areaAverage(37, 23, 4);
+    areaAverage(7, 100, 2);
+    areaAverage(1, 5, 1);
+    areaAverage(3, 3, 1);
+    areaAverage(64, 32, 1);
+    // A constant image keeps its value, 0 and 1 exactly.
+    for (float value : {0.0f, 1.0f}) {
+        std::vector<prism::texture_writer::Level> chain(1);
+        chain[0] = {77, 51, std::vector<float>(77 * 51, value)};
+        prism::texture_writer::BuildMipChain(chain, 1);
+        for (auto const &level : chain)
+            check(std::all_of(level.pixels.begin(), level.pixels.end(), [&](float v) { return v == value; }),
+                  "a constant image changes at " + std::to_string(level.width) + "x" + std::to_string(level.height));
+    }
     for (bool checker : {false, true}) {
         uniformFraction(checker, prism::gpu_texture::Component::Unorm8);
         uniformFraction(checker, prism::gpu_texture::Component::Unorm16);
