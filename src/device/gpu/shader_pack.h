@@ -22,7 +22,10 @@
 
 namespace prism::device::gpu {
 
-// `entries`: keys and SPIR-V; `note` names the compiler (information only).
+// The version of the DXC this library was built with, which a pack's note must name.
+PRISM_INTERNAL_API std::string PackCompiler();
+
+// `entries`: keys and SPIR-V; `note` names the compiler (PackCompiler).
 PRISM_INTERNAL_API bool WriteShaderPack(std::filesystem::path const& file, std::string const& note,
                                         std::vector<std::pair<std::string, std::vector<char>>> const& entries,
                                         std::string* error);
@@ -32,12 +35,14 @@ public:
     // An unreadable or damaged file gives an empty pack and an error().
     explicit ShaderPack(std::filesystem::path file);
 
-    // False: no such entry, or a damaged one. Safe from several threads.
-    bool find(std::string const& key, std::vector<char>* bytes) const;
+    // False: no such entry, or a damaged one (`damaged`). Safe from several threads.
+    bool find(std::string const& key, std::vector<char>* bytes, bool* damaged = nullptr) const;
 
     size_t size() const { return m_entries.size(); }
     std::string const& note() const { return m_note; }
     std::string const& error() const { return m_error; }
+    // Why a device leaves the file alone: its error(), or another compiler. Empty: it is used.
+    std::string problem() const;
 
 private:
     struct Entry {

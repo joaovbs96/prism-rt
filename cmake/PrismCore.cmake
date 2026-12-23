@@ -116,6 +116,13 @@ find_program(PRISM_DXC_EXECUTABLE dxc DOC "DXC compiler for the GPU devices")
 option(PRISM_EMBED_BUILD_PATHS "Compile the configured DXC path into the library as its default" ON)
 if(PRISM_DXC_EXECUTABLE)
     message(STATUS "PrismRT: DXC ${PRISM_DXC_EXECUTABLE}")
+    # Its version, which a shader pack must name (src/device/gpu/shader_pack.cpp).
+    execute_process(COMMAND "${PRISM_DXC_EXECUTABLE}" --version OUTPUT_VARIABLE _prism_dxc_version ERROR_QUIET)
+    string(REGEX REPLACE "[^A-Za-z0-9._-]+" " " _prism_dxc_version "${_prism_dxc_version}")
+    string(STRIP "${_prism_dxc_version}" _prism_dxc_version)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PRISM_DXC_EXECUTABLE}")
+    set_property(SOURCE src/device/gpu/shader_pack.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        "PRISM_DXC_VERSION=\"${_prism_dxc_version}\"")
     if(PRISM_EMBED_BUILD_PATHS)
         target_compile_definitions(prism PRIVATE PRISM_DXC_EXECUTABLE="${PRISM_DXC_EXECUTABLE}")
     endif()

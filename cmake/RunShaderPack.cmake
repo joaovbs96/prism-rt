@@ -1,7 +1,7 @@
 # Runs prism_shader_pack (cmake/PrismShaderPack.cmake) with the core library's
 # runtime DLLs on the PATH, the configured DXC and no setting that changes a
 # shader's source or options.
-# -DTOOL=<prism_shader_pack> -DWORK=<dir> -DOUTPUT=<file> -DNOTE=<text> -DDLL_DIRS=<dir|dir...> -DDXC=<dxc>
+# -DTOOL=<prism_shader_pack> -DWORK=<dir> -DOUTPUT=<file> -DDLL_DIRS=<dir|dir...> -DDXC=<dxc>
 if(WIN32)
     string(REPLACE "|" ";" _dirs "${DLL_DIRS}")
     foreach(_dir IN LISTS _dirs)
@@ -18,7 +18,7 @@ foreach(_name IN ITEMS PRISM_SHADER_DIR PRISM_TEST_BROKEN_SHADER PRISM_VULKAN_SH
         PRISM_GPU_MEDIUM_GUIDING)
     unset(ENV{${_name}})
 endforeach()
-execute_process(COMMAND "${TOOL}" --work "${WORK}" --output "${OUTPUT}" --note "${NOTE}" RESULT_VARIABLE _result)
+execute_process(COMMAND "${TOOL}" --work "${WORK}" --output "${OUTPUT}" RESULT_VARIABLE _result)
 if(NOT _result EQUAL 0)
     message(FATAL_ERROR "the shader pack was not written (prism_shader_pack exit ${_result})")
 endif()

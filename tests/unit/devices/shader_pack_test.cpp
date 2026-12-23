@@ -65,6 +65,10 @@ void CheckFile(fs::path const& scratch)
     const ShaderPack pack(file);
     std::vector<char> bytes;
     check(pack.error().empty() && pack.size() == 2 && pack.note() == "a compiler", "the pack is read");
+    check(!pack.problem().empty(), "a pack of another compiler is not used");
+    const fs::path own = scratch / "own.pack";
+    check(WriteShaderPack(own, PackCompiler(), {{"one", first}}, &error) && ShaderPack(own).problem().empty(),
+          "a pack of the build's compiler is used");
     check(pack.find("one", &bytes) && bytes == first, "the first entry comes back");
     check(pack.find("two", &bytes) && bytes == second, "the second entry comes back");
     check(!pack.find("three", &bytes), "an unknown key misses");
@@ -75,7 +79,9 @@ void CheckFile(fs::path const& scratch)
     WriteAll(scratch / "damaged.pack", damaged);
     const ShaderPack broken(scratch / "damaged.pack");
     check(broken.find("one", &bytes) && bytes == first, "an entry beside a damaged one is found");
-    check(!broken.find("two", &bytes), "a damaged entry misses");
+    bool entryDamaged = false;
+    check(!broken.find("two", &bytes, &entryDamaged) && entryDamaged, "a damaged entry misses and says so");
+    check(!broken.find("three", &bytes, &entryDamaged) && !entryDamaged, "an unknown key is not damage");
 
     std::vector<char> cut = ReadAll(file);
     cut.resize(40);
@@ -201,7 +207,7 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
 
     // The process's lookup finds every one, with a DXC that cannot run.
     const fs::path file = scratch / "sources.pack";
-    check(WriteShaderPack(file, "", entries, &error), "the list's pack is written: " + error);
+    check(WriteShaderPack(file, PackCompiler(), entries, &error), "the list's pack is written: " + error);
     SetVariable("PRISM_DXC", "no/such/dxc");
     SetVariable("PRISM_SHADER_PACK", buildPack ? buildPack : file.string().c_str());
     std::vector<char> bytes;

@@ -13,8 +13,6 @@ endif()
 if(PRISM_SHADER_PACK AND PRISM_ENABLE_VULKAN AND PRISM_DXC_EXECUTABLE)
     add_executable(prism_shader_pack tools/shader_pack/shader_pack.cpp)
     target_link_libraries(prism_shader_pack PRIVATE PrismRT::core TBB::tbb)
-    execute_process(COMMAND "${PRISM_DXC_EXECUTABLE}" --version OUTPUT_VARIABLE _prism_pack_dxc
-        ERROR_QUIET OUTPUT_STRIP_TRAILING_WHITESPACE)
     set(_prism_pack_work "${CMAKE_BINARY_DIR}/shader_pack/$<CONFIG>")
     set(_prism_pack_file "$<TARGET_FILE_DIR:prism>/prism_shaders.pack")
     set(_prism_pack_copies "")
@@ -24,11 +22,12 @@ if(PRISM_SHADER_PACK AND PRISM_ENABLE_VULKAN AND PRISM_DXC_EXECUTABLE)
     endif()
     add_custom_command(OUTPUT "${_prism_pack_work}/pack.stamp"
         COMMAND ${CMAKE_COMMAND} "-DTOOL=$<TARGET_FILE:prism_shader_pack>" "-DWORK=${_prism_pack_work}"
-            "-DOUTPUT=${_prism_pack_file}" "-DNOTE=${_prism_pack_dxc}" "-DDLL_DIRS=${_prism_shader_check_path}"
+            "-DOUTPUT=${_prism_pack_file}" "-DDLL_DIRS=${_prism_shader_check_path}"
             "-DDXC=${PRISM_DXC_EXECUTABLE}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunShaderPack.cmake"
         ${_prism_pack_copies}
         COMMAND ${CMAKE_COMMAND} -E touch "${_prism_pack_work}/pack.stamp"
-        DEPENDS prism_shader_pack "$<TARGET_FILE:prism>" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunShaderPack.cmake"
+        DEPENDS prism_shader_pack "$<TARGET_FILE:prism>" "${PRISM_DXC_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunShaderPack.cmake"
         COMMENT "Compiling the common GPU shaders (prism_shader_pack)"
         VERBATIM)
     add_custom_target(prism_shader_pack_run ALL DEPENDS "${_prism_pack_work}/pack.stamp")

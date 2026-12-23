@@ -1,5 +1,6 @@
 #include "shader_pack.h"
 #include "gpu_device.h"
+#include "renderer/logger.h"
 
 #include <zstd.h>
 
@@ -78,6 +79,15 @@ std::filesystem::path LibraryDirectory()
 
 } // namespace
 
+std::string PackCompiler()
+{
+#ifdef PRISM_DXC_VERSION
+    return PRISM_DXC_VERSION;
+#else
+    return {};
+#endif
+}
+
 bool WriteShaderPack(std::filesystem::path const& file, std::string const& note,
                      std::vector<std::pair<std::string, std::vector<char>>> const& entries, std::string* error)
 {
@@ -149,17 +159,28 @@ ShaderPack::ShaderPack(std::filesystem::path file) : m_file(std::move(file))
     m_error = "it is damaged or of another version";
 }
 
-bool ShaderPack::find(std::string const& key, std::vector<char>* bytes) const
+std::string ShaderPack::problem() const
 {
+    if (!m_error.empty()) return m_error;
+    return m_note == PackCompiler() ? std::string() : "another version of DXC wrote it";
+}
+
+bool ShaderPack::find(std::string const& key, std::vector<char>* bytes, bool* damaged) const
+{
+    if (damaged) *damaged = false;
     auto const found = m_entries.find(key);
     if (found == m_entries.end()) return false;
     Entry const& entry = found->second;
+    if (damaged) *damaged = true;
     std::vector<char> packed(entry.packedBytes);
     std::ifstream in(m_file, std::ios::binary);
     if (!in.seekg(std::streamoff(entry.offset)) || !in.read(packed.data(), std::streamsize(packed.size()))) return false;
     bytes->resize(entry.bytes);
     const size_t size = ZSTD_decompress(bytes->data(), bytes->size(), packed.data(), packed.size());
-    if (!ZSTD_isError(size) && size == bytes->size()) return true;
+    if (!ZSTD_isError(size) && size == bytes->size()) {
+        if (damaged) *damaged = false;
+        return true;
+    }
     bytes->clear();
     return false;
 }
@@ -195,13 +216,18 @@ bool PackedShader(std::string const& source, HlslTarget target, HlslStage const&
         const auto file = ShaderPackFile(std::getenv("PRISM_SHADER_PACK"), std::getenv("PRISM_DXC"),
                                          std::getenv("PRISM_DXC_DEFAULT"), configured, LibraryDirectory());
         if (file.empty()) return nullptr;
-        auto* opened = new ShaderPack(file); // for the process's lifetime
-        if (!opened->error().empty())
-            std::cerr << "PrismRT: the shader pack " << file.string() << " is not used: " << opened->error() << '\n';
-        return opened;
+        return new ShaderPack(file); // for the process's lifetime
     }();
-    if (!pack || pack->size() == 0) return false;
-    const bool found = pack->find(HlslPackKey(source, target, stage), bytes);
+    if (!pack) return false;
+    if (const std::string problem = pack->problem(); !problem.empty()) {
+        logging::Current().warnOnce("gpu", "shaderPack|unused", "the shader pack is not used: " + problem);
+        return false;
+    }
+    bool damaged = false;
+    const bool found = pack->find(HlslPackKey(source, target, stage), bytes, &damaged);
+    if (damaged)
+        logging::Current().warnOnce("gpu", "shaderPack|damaged",
+                                    "the shader pack is damaged: some shaders are compiled instead");
     if (GpuVerbose())
         std::cerr << "PrismRT: shader pack: " << (found ? "found " : "no entry for ")
                   << (stage.entry.empty() ? "a shader library" : "a shader") << '\n';
