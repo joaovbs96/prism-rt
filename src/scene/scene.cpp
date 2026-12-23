@@ -3,6 +3,8 @@
 
 #include "scene_impl.h"
 
+#include "core/utf8_path.h"
+
 namespace prism {
 namespace scene_detail {
 
@@ -134,7 +136,7 @@ bool Scene::Impl::mentionsImage(MaterialEntry const& entry, std::set<std::string
     if (entry.desc.kind == MaterialDesc::Kind::MaterialXString) {
         text = entry.desc.document;
     } else if (entry.desc.kind == MaterialDesc::Kind::MaterialXFile) {
-        std::ifstream in(entry.desc.path, std::ios::binary);
+        std::ifstream in(Utf8Path(entry.desc.path), std::ios::binary);
         if (in) text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
     }
     for (std::string const& name : names)

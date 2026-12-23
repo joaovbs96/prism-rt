@@ -15,6 +15,7 @@
 // is compiled without floating-point contraction (cmake/PrismCore.cmake), as
 // OpenImageIO's own code is on the platforms it is checked on.
 #include "native_sampler.h"
+#include "core/utf8_path.h"
 
 #include <OpenImageIO/fmath.h>
 #include <OpenImageIO/simd.h>
@@ -183,7 +184,7 @@ std::unique_ptr<NativeTexture> NativeTexture::Open(std::filesystem::path const &
         if (why) *why = std::move(reason);
         return std::unique_ptr<NativeTexture>();
     };
-    auto input = OIIO::ImageInput::open(path.string());
+    auto input = OIIO::ImageInput::open(Utf8(path));
     if (!input) return fail("cannot open: " + OIIO::geterror());
     OIIO::ImageSpec const spec0 = input->spec();
     if (spec0.tile_width <= 0 || spec0.tile_height <= 0 || spec0.tile_depth > 1 || spec0.depth > 1)
@@ -259,10 +260,10 @@ const float *NativeTexture::tile(int levelIndex, int x, int y, std::string *erro
     const size_t values = size_t(m_tileWidth) * m_tileHeight * m_channels;
     std::unique_ptr<float[]> texels(new float[values + 4]());
     const int x0 = x - x % m_tileWidth, y0 = y - y % m_tileHeight;
-    auto input = OIIO::ImageInput::open(m_path.string());
+    auto input = OIIO::ImageInput::open(Utf8(m_path));
     if (!input || !input->read_native_tile(0, levelIndex, x0, y0, 0, texels.get())) {
         if (error)
-            *error = "cannot read a tile of prepared texture " + m_path.string() + ": " +
+            *error = "cannot read a tile of prepared texture " + Utf8(m_path) + ": " +
                 (input ? input->geterror() : OIIO::geterror());
         return nullptr;
     }

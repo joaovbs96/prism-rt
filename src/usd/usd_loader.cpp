@@ -101,7 +101,7 @@ LightDesc::Shaping ShapingParameters(UsdPrim const& prim, UsdTimeCode time)
     if (s.active && !ies.GetAssetPath().empty()) {
         std::string resolved = ies.GetResolvedPath();
         if (resolved.empty()) resolved = ArGetResolver().Resolve(ies.GetAssetPath()).GetPathString();
-        if (!resolved.empty() && std::filesystem::exists(resolved)) s.iesFile = resolved;
+        if (!resolved.empty() && std::filesystem::exists(Utf8Path(resolved))) s.iesFile = resolved;
         else WarnUnresolvedIesProfile(ies.GetAssetPath());
     }
     return s;

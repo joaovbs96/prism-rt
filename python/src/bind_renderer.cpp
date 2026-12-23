@@ -214,7 +214,7 @@ void BindRenderer(nb::module_& m)
                         nb::gil_scoped_acquire gil;
                         try {
                             (*sink)(level, nb::str(category.data(), category.size()),
-                                    nb::str(message.data(), message.size()));
+                                    nb::str(Utf8Text(message).c_str()));
                         } catch (nb::python_error& e) {
                             e.discard_as_unraisable("prismrt log callback");
                         }

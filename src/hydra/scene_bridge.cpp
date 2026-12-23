@@ -297,7 +297,7 @@ bool SceneBridge::ReloadResource(std::string const &path)
                     for (SdfPath const &material : _impl->materialService->ReloadResource(spelling))
                         materials.insert(material.GetPrimPath());
                 } else {
-                    prism::TextureService::Acquire()->invalidate(spelling);
+                    prism::TextureService::Acquire()->invalidate(prism::Utf8Path(spelling));
                 }
             } catch (std::exception const &error) {
                 TF_WARN("PrismRT: reloading '%s' failed: %s", spelling.c_str(), error.what());

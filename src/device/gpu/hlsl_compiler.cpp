@@ -4,6 +4,7 @@
 #include "cache/cache.h"
 #include "cache/cache_formats.h"
 #include "core/df_table_filter.h"
+#include "core/utf8_path.h"
 #include "renderer/runtime.h"
 
 #include <algorithm>
@@ -86,7 +87,7 @@ int RunLimited(std::string command, uint64_t memoryLimit, std::string* log, bool
     HANDLE inherited[] = {writeEnd};
     UpdateProcThreadAttribute(attributes, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherited, sizeof(inherited),
                               nullptr, nullptr);
-    STARTUPINFOEXA startup{};
+    STARTUPINFOEXW startup{};
     startup.StartupInfo.cb = sizeof(startup);
     startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     startup.StartupInfo.hStdOutput = writeEnd;
@@ -96,7 +97,8 @@ int RunLimited(std::string command, uint64_t memoryLimit, std::string* log, bool
     // A caller running above normal priority (a compile others wait for) passes it on.
     const DWORD priority = GetThreadPriority(GetCurrentThread()) > THREAD_PRIORITY_NORMAL
         ? ABOVE_NORMAL_PRIORITY_CLASS : 0;
-    const bool started = CreateProcessA(nullptr, command.data(), nullptr, nullptr, TRUE,
+    std::wstring wideCommand = Utf8Path(command).wstring();
+    const bool started = CreateProcessW(nullptr, wideCommand.data(), nullptr, nullptr, TRUE,
                                         EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW |
                                             priority,
                                         nullptr, nullptr, &startup.StartupInfo, &process);
@@ -315,9 +317,9 @@ int PCloseProcess(FILE* pipe) { return pclose(pipe); }
 std::string DxcExecutable()
 {
 #ifdef PRISM_DXC_EXECUTABLE
-    return ResolveDxcExecutable(std::getenv("PRISM_DXC"), PRISM_DXC_EXECUTABLE, std::getenv("PATH"));
+    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), PRISM_DXC_EXECUTABLE, Utf8Getenv("PATH"));
 #else
-    return ResolveDxcExecutable(std::getenv("PRISM_DXC"), nullptr, std::getenv("PATH"));
+    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), nullptr, Utf8Getenv("PATH"));
 #endif
 }
 
@@ -449,7 +451,7 @@ bool CompileHlsl(std::string const& sourceText, HlslTarget target, std::filesyst
     std::ofstream(input, std::ios::binary).write(source.data(), std::streamsize(source.size()));
     const std::string targetOptions = TargetOptions(target);
     const std::string command = std::format("\"{}\" {} -HV 2021 {} -Fo \"{}\" \"{}\"", dxc,
-                                            StageOptions(stage), targetOptions, output.string(), input.string());
+                                            StageOptions(stage), targetOptions, Utf8(output), Utf8(input));
     std::string log;
 #if PRISM_DXC_RUN_LIMITED
     const uint64_t memoryLimit = DxcMemoryLimit();

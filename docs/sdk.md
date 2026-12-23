@@ -171,6 +171,12 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 | `Cancelled` | A callback or `cancel()` stopped the work |
 | `Internal` | Any other error PrismRT detects |
 
+### File names
+
+- File names in a `std::string` are UTF-8 on every platform: `MaterialDesc::path`, `EnvironmentDesc::texture`, `ColorOptions::config`, `prism::io::Write` and the others. So are the names in the strings and messages that PrismRT returns.
+- Some functions take a `std::filesystem::path`. On Windows, the C++ library converts a narrow string to a path with the code page of your process: make the path from a wide string or, for UTF-8 text, a `std::u8string`.
+- On Windows, OpenUSD and MaterialX read `.mtlx` files through the code page of the process. PrismRT handles this for the files that it opens itself. A stage that your program opens finds the `.mtlx` files it references in a folder with non-ASCII characters only if the manifest of the program sets `activeCodePage` to `UTF-8`.
+
 ## Build a scene
 
 ### Geometry

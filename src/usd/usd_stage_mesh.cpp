@@ -372,9 +372,9 @@ void USDMesh::resolveMaterials(MaterialJob& job)
             material = service.Resolve(source.dataSource, path);
         } else {
             std::error_code error;
-            auto canonical = std::filesystem::weakly_canonical(source.mtlxFilePath, error);
-            auto& file = files[{(error ? std::filesystem::path(source.mtlxFilePath) : canonical)
-                                    .generic_string(), source.materialName}];
+            const std::filesystem::path authored = prism::Utf8Path(source.mtlxFilePath);
+            auto canonical = std::filesystem::weakly_canonical(authored, error);
+            auto& file = files[{prism::Utf8Generic(error ? authored : canonical), source.materialName}];
             if (!file) file = prism::material::CompileMaterial(source.mtlxFilePath, *mdl_context,
                 mx_libraries_path, mx_mdl_path, settings, source.materialName, nullptr,
                 MDLMaterial::CompileSelector{}, "", std::vector<prism::MaterialOutputDesc>{},

@@ -2,6 +2,7 @@
 #include "store.h"
 #include "trim_engine.h"
 
+#include "core/utf8_path.h"
 #include "renderer/renderer_options.h"
 #include "renderer/runtime.h"
 
@@ -107,8 +108,7 @@ bool StaleTemporary(std::filesystem::path const& path, std::filesystem::file_tim
 
 std::filesystem::path PlatformShaderRoot()
 {
-    return PlatformShaderDirectory([](const char* name) { return std::getenv(name); },
-                                   [] { return std::filesystem::temp_directory_path(); });
+    return PlatformShaderDirectory(Utf8Getenv, [] { return std::filesystem::temp_directory_path(); });
 }
 
 std::filesystem::path TemporaryBase()
@@ -184,7 +184,7 @@ const char* NonEmpty(EnvironmentLookup const& lookup, const char* name)
 std::filesystem::path UserCacheBase(EnvironmentLookup const& lookup)
 {
 #if defined(_WIN32)
-    if (const char* local = NonEmpty(lookup, "LOCALAPPDATA")) return std::filesystem::path(local) / "PrismRT";
+    if (const char* local = NonEmpty(lookup, "LOCALAPPDATA")) return Utf8Path(local) / "PrismRT";
 #elif defined(__APPLE__)
     if (const char* home = NonEmpty(lookup, "HOME"))
         return std::filesystem::path(home) / "Library" / "Caches" / "PrismRT";
@@ -210,7 +210,7 @@ std::filesystem::path PlatformShaderDirectory(EnvironmentLookup const& lookup, T
 {
     if (auto base = UserCacheBase(lookup); !base.empty()) return base;
 #ifdef _WIN32
-    if (const char* home = lookup("HOME")) return std::filesystem::path(home) / ".cache/PrismRT";
+    if (const char* home = lookup("HOME")) return Utf8Path(home) / ".cache/PrismRT";
 #endif
     return temporary() / "PrismRT";
 }
@@ -322,7 +322,7 @@ bool PinOwner(std::string const& filename, uint64_t* pid, std::string* key)
 bool PinIsLive(std::filesystem::path const& pin)
 {
     uint64_t pid = 0;
-    if (!PinOwner(pin.filename().string(), &pid)) return false;
+    if (!PinOwner(Utf8(pin.filename()), &pid)) return false;
     std::error_code ec;
     const auto time = std::filesystem::last_write_time(pin, ec);
     if (ec) return false;
@@ -366,7 +366,7 @@ void SweepTemporaryRoots()
     const auto base = TemporaryBase();
     for (auto const& item : std::filesystem::directory_iterator(base, ec)) {
         if (ec) break;
-        const std::string name = item.path().filename().string();
+        const std::string name = Utf8(item.path().filename());
         const size_t dash = name.find('-');
         bool alive = false;
         if (dash != std::string::npos && dash > 0) {
@@ -424,7 +424,7 @@ void RemoveTemporaryRoot()
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
     if (ec && std::filesystem::exists(root))
-        std::cerr << "PrismRT: could not remove the temporary cache folder " << root.string() << ": " << ec.message()
+        std::cerr << "PrismRT: could not remove the temporary cache folder " << Utf8(root) << ": " << ec.message()
                   << " (the next start removes it)" << std::endl;
 }
 
@@ -467,7 +467,7 @@ void SweepSessionDirectories(std::filesystem::path const& base)
     std::error_code ec;
     for (auto const& item : std::filesystem::directory_iterator(base, ec)) {
         if (ec) break;
-        const std::string name = item.path().filename().string();
+        const std::string name = Utf8(item.path().filename());
         if (name.rfind("session-", 0) != 0 || name == SessionName()) continue;
         const size_t dash = name.find('-', 8);
         if (dash == std::string::npos) continue;
@@ -514,7 +514,7 @@ bool InSessionDirectory(std::filesystem::path const& path)
 
 bool IsPreparedTextureFile(std::filesystem::path const& path)
 {
-    const std::string name = path.filename().string();
+    const std::string name = Utf8(path.filename());
     return path.extension() == ".tx" || EndsWith(name, kPreparedSuffix) || EndsWith(name, kGpuSuffix);
 }
 

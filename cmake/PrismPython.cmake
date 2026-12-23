@@ -124,6 +124,14 @@ foreach(_prism_python_module IN ITEMS _prism _prism_usd)
     endforeach()
 endforeach()
 
+# The Python of the Windows package's launchers (tools/package/*.bat).
+if(WIN32)
+    add_executable(prism_python "${CMAKE_CURRENT_SOURCE_DIR}/tools/package/prism_python.cpp")
+    target_link_libraries(prism_python PRIVATE Python::SABIModule)
+    prism_enable_long_paths(prism_python)
+    set_target_properties(prism_python PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/python>")
+endif()
+
 # The pure-Python package beside the extensions.
 set(_prism_python_copied "")
 foreach(_source IN LISTS PRISM_PYTHON_SOURCES)
@@ -221,7 +229,7 @@ if(PRISM_BUILD_HYDRA)
         "PRISM_TEST_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
         "PRISM_TEST_VERSION=${PRISM_VERSION_STRING}"
         "PRISM_TEST_OUTPUT=${CMAKE_BINARY_DIR}/python_tests")
-    foreach(_prism_python_test IN ITEMS api defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout caustic caustic_settings exr_metadata cache_policy render_settings cli_equivalents curves vulkan)
+    foreach(_prism_python_test IN ITEMS api defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout caustic caustic_settings exr_metadata cache_policy render_settings cli_equivalents curves non_ascii_folder vulkan)
         set(_name prism_python_${_prism_python_test})
         if(_prism_python_test STREQUAL "vulkan")
             if(NOT PRISM_ENABLE_VULKAN)

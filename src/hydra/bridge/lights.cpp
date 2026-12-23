@@ -3,6 +3,7 @@
 #include "hydra/bridge/snapshot.h"
 #include "hydra/backdrop_scene_index.h"
 #include "color/color_management.h"
+#include "core/utf8_path.h"
 #include "device/light_table.h"
 #include "material/materialx/light_texture_file.h"
 #include "material/materialx/resolved_resource.h"
@@ -95,7 +96,7 @@ void _PrepareDomes(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path, Sna
         try {
             if (_DomeSource(scene, path, prim, snapshot, &resolved, &textureSpace, &multiplier) && !resolved.empty())
                 prepared->push_back(snapshot->prototypePool->environmentCache.Get(
-                    std::make_shared<ImageTexture<Color3>>(resolved, textureSpace,
+                    std::make_shared<ImageTexture<Color3>>(prism::Utf8Path(resolved), textureSpace,
                                                            snapshot->scene->colorManagement),
                     multiplier, snapshot->scene->color()));
         } catch (std::exception const &) {
@@ -141,7 +142,7 @@ void _SetDomeEnvironment(HdSceneIndexBaseRefPtr const &scene,
     if (!resolved.empty()) {
         try {
             snapshot->environmentTexture =
-                std::make_unique<ImageTexture<Color3>>(resolved, textureSpace,
+                std::make_unique<ImageTexture<Color3>>(prism::Utf8Path(resolved), textureSpace,
                                                        snapshot->scene->colorManagement);
         } catch (std::exception const &e) {
             prism::logging::Current().warnOnce("lights", "domeTexture|" + resolved,
@@ -241,7 +242,8 @@ prism::LightShapingParameters _ShapingParameters(HdContainerDataSourceHandle con
     if (s.active && !ies.GetAssetPath().empty()) {
         std::string resolved = ies.GetResolvedPath();
         if (resolved.empty()) resolved = ArGetResolver().Resolve(ies.GetAssetPath()).GetPathString();
-        if (!resolved.empty() && std::filesystem::exists(resolved)) s.ies = prism::LoadIesProfile(resolved);
+        if (const auto file = prism::Utf8Path(resolved); !resolved.empty() && std::filesystem::exists(file))
+            s.ies = prism::LoadIesProfile(file);
         else prism::WarnUnresolvedIesProfile(ies.GetAssetPath());
     }
     return s;
@@ -321,7 +323,8 @@ void _AddAnalyticLight(HdSceneIndexBaseRefPtr const &scene,
             if (prism::materialx::ServedFromMemory(source)) snapshot->lightMemoryTextures.insert(source);
             try {
                 result.texture = std::make_shared<ImageTexture<Color3>>(
-                    resolved, _LightColorSpace(snapshot, tags.texture, prism::color::UntaggedColorInput::LightTexture),
+                    prism::Utf8Path(resolved),
+                    _LightColorSpace(snapshot, tags.texture, prism::color::UntaggedColorInput::LightTexture),
                     snapshot->scene->colorManagement);
             } catch (std::exception const &e) {
                 TF_WARN("PrismRT: failed to load light texture '%s': %s", resolved.c_str(), e.what());

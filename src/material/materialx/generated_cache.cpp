@@ -3,6 +3,7 @@
 #include "cache/cache_formats.h"
 #include "cache/store.h"
 #include "cache/disk_guard.h"
+#include "core/utf8_path.h"
 
 #include <OpenImageIO/hash.h>
 
@@ -156,15 +157,15 @@ std::string MaterialXLibraryDigest(std::filesystem::path const& root,std::string
         if(it->is_regular_file(ec)) files.push_back(it->path());
     if(ec)return {};
     std::sort(files.begin(),files.end(),[&](auto const& a,auto const& b){
-        return a.lexically_relative(root).generic_string()<
-               b.lexically_relative(root).generic_string(); });
+        return Utf8Generic(a.lexically_relative(root))<
+               Utf8Generic(b.lexically_relative(root)); });
     OIIO::SHA1 hash,text;
     hashField(hash,"prism-materialx-library-manifest-v1");
     hashField(text,"prism-materialx-library-text-v1");
     std::array<char,64*1024> buffer{};
     std::string stripped;
     for(auto const& file:files) {
-        const std::string relative=file.lexically_relative(root).generic_string();
+        const std::string relative=Utf8Generic(file.lexically_relative(root));
         hashField(hash,relative);
         std::ifstream in(file,std::ios::binary);
         if(!in)return {};
@@ -288,7 +289,7 @@ bool GeneratedTemplateDiskCache::store(
     if(load(key))return true;
     const auto nonce=std::to_string(std::chrono::steady_clock::now().time_since_epoch().count())+
         "."+std::to_string(std::random_device{}());
-    const auto temp=path.string()+".tmp."+nonce;
+    const auto temp=Utf8Path(Utf8(path)+".tmp."+nonce);
     bool wrote=false;
     {
         std::ofstream out(temp,std::ios::binary|std::ios::trunc); if(!out)return false;
@@ -320,7 +321,7 @@ bool GeneratedTemplateDiskCache::store(
     // ERROR_ACCESS_DENIED, so replacing another process's valid publication
     // would make its readers miss an entry that stays valid throughout. A
     // valid existing file is kept; only a damaged one is replaced.
-    if(MoveFileExW(std::filesystem::path(temp).c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH)) {
+    if(MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_WRITE_THROUGH)) {
         ticket.Written(actualBytes);
         pruneUnlocked(); return true;
     }

@@ -10,6 +10,7 @@
 #include "cache/cache.h"
 #include "cache/disk_guard.h"
 #include "core/module_state.h"
+#include "core/utf8_path.h"
 
 #include <atomic>
 #include <filesystem>
@@ -53,8 +54,8 @@ inline std::filesystem::path PublishMaterialXDocument(const std::string& xml, co
     auto ticket = prism::cache::BeginListedWrite(path, xml.size(), prism::cache::WriteClass::Required);
     if (!ticket.write())
         throw std::runtime_error("Cannot write recovered MaterialX document: the disk is below the cache's free-space floor");
-    const auto staging = std::filesystem::path(path.string() + ".tmp-" + std::to_string(process) + "-" +
-                                               std::to_string(prism::NextTemporaryFileSerial()));
+    const auto staging = Utf8Path(Utf8(path) + ".tmp-" + std::to_string(process) + "-" +
+                                  std::to_string(prism::NextTemporaryFileSerial()));
     struct Cleanup {
         std::filesystem::path path;
         ~Cleanup() { std::error_code ec; std::filesystem::remove(path, ec); }

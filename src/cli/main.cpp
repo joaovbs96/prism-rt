@@ -4,11 +4,16 @@
 #include "core/exit_guard.h"
 #include "core/process_exit.h"
 
+#include <clocale>
 #include <cstdio>
 #include <iostream>
 
 int main(int argc, char** argv)
 {
+#ifdef _WIN32
+    // Text written to a console is converted from this encoding to the console's.
+    std::setlocale(LC_CTYPE, ".UTF8");
+#endif
     const int result = runStandaloneCli(argc, argv);
     // A GPU device still being destroyed on its own thread ends before the
     // process does.

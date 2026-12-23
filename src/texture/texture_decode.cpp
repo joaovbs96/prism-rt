@@ -82,18 +82,18 @@ namespace texture_detail {
 SourceImage OpenSource(std::filesystem::path const &absolute)
 {
     SourceImage source;
-    source.input = OIIO::ImageInput::open(absolute.string());
+    source.input = OIIO::ImageInput::open(Utf8(absolute));
     if (!source.input) {
         const std::string inspectError = OIIO::geterror();
         source.strippedJpeg = jpegWithoutApp13(absolute);
         if (!source.strippedJpeg.empty()) {
             source.strippedReader = std::make_unique<OIIO::Filesystem::IOMemReader>(
                 source.strippedJpeg.data(), source.strippedJpeg.size());
-            source.input = OIIO::ImageInput::open(absolute.string(), nullptr, source.strippedReader.get());
+            source.input = OIIO::ImageInput::open(Utf8(absolute), nullptr, source.strippedReader.get());
             if (!source.input) (void)OIIO::geterror();
         }
         if (!source.input)
-            throw std::runtime_error("cannot inspect texture " + absolute.string() + ": " + inspectError);
+            throw std::runtime_error("cannot inspect texture " + Utf8(absolute) + ": " + inspectError);
     }
     source.spec = source.input->spec();
     source.format = source.input->format_name();
@@ -123,18 +123,18 @@ DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareO
         OIIO::Filesystem::IOProxy *proxy = source.strippedReader.get();
         config.attribute("oiio:ioproxy", OIIO::TypeDesc::PTR, &proxy);
         source.strippedReader->seek(0);
-        decodeInput = OIIO::ImageInput::open(absolute.string(), &config, source.strippedReader.get());
+        decodeInput = OIIO::ImageInput::open(Utf8(absolute), &config, source.strippedReader.get());
         if (!decodeInput)
-            throw std::runtime_error("cannot read texture " + absolute.string() + ": " + OIIO::geterror());
+            throw std::runtime_error("cannot read texture " + Utf8(absolute) + ": " + OIIO::geterror());
     } else {
         // Exactly what an image-cache backed ImageBuf read passes to the
         // reader: the cache's unassociatedalpha setting as an explicit
         // hint. Reading directly skips the cache's own header parse.
         OIIO::ImageSpec config;
         config.attribute("oiio:UnassociatedAlpha", options.unassociateAlpha ? 1 : 0);
-        decodeInput = OIIO::ImageInput::open(absolute.string(), &config);
+        decodeInput = OIIO::ImageInput::open(Utf8(absolute), &config);
         if (!decodeInput)
-            throw std::runtime_error("cannot read texture " + absolute.string() + ": " + OIIO::geterror());
+            throw std::runtime_error("cannot read texture " + Utf8(absolute) + ": " + OIIO::geterror());
     }
     // Decoded in the source's own storage when the GPU copy can keep it.
     // read_image converts to float with OIIO's convert_pixel_values after
@@ -199,11 +199,11 @@ DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareO
         conversion = options.colorManagement;
         if (!conversion || conversion->identity() != options.workingSpace)
             throw std::runtime_error("texture working space has no matching colour management: " +
-                                     absolute.string());
+                                     Utf8(absolute));
         if (!conversion->NeedsConversion(options.colorSpace)) {
             if (conversion->Resolve(options.colorSpace).empty())
                 throw std::runtime_error("unknown texture colour space '" + options.colorSpace + "': " +
-                                         absolute.string());
+                                         Utf8(absolute));
             conversion.reset();
         }
     }

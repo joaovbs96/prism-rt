@@ -4,6 +4,8 @@
 
 #include <prism/usd.h>
 
+#include "usd/open_stage.h"
+
 #include <pxr/base/tf/diagnosticMgr.h>
 #include <pxr/base/tf/error.h>
 #include <pxr/base/tf/status.h>
@@ -57,7 +59,7 @@ usd::LoadOptions Options(LoadArgs const& args)
 
 pxr::UsdStageRefPtr OpenStage(std::string const& path)
 {
-    pxr::UsdStageRefPtr stage = pxr::UsdStage::Open(path);
+    pxr::UsdStageRefPtr stage = usd::OpenStage(path);
     if (!stage) throw prism::Error(ErrorCode::NotFound, "cannot open USD stage: " + path);
     return stage;
 }
@@ -80,8 +82,7 @@ pxr::UsdStageRefPtr StageOverLayers(std::string const& root, std::string const& 
     if (!rootLayer) throw prism::Error(ErrorCode::NotFound, "no open layer " + root);
     pxr::SdfLayerRefPtr sessionLayer;
     if (!session.empty()) sessionLayer = pxr::SdfLayer::Find(session);
-    pxr::UsdStageRefPtr stage = sessionLayer ? pxr::UsdStage::Open(rootLayer, sessionLayer)
-                                             : pxr::UsdStage::Open(rootLayer);
+    pxr::UsdStageRefPtr stage = usd::OpenStage(rootLayer, sessionLayer);
     if (!stage) throw prism::Error(ErrorCode::NotFound, "cannot open a stage over layer " + root);
     return stage;
 }

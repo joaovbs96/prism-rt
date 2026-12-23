@@ -1,5 +1,7 @@
 #include "shader_sources.h"
 
+#include "core/utf8_path.h"
+
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -29,13 +31,13 @@ struct Assembler {
     // directories, then relative to shaders/, as with a compiler's include path.
     std::string resolve(std::string const& includer, std::string const& name) const
     {
-        const auto local = (std::filesystem::path(includer).parent_path() / name).lexically_normal().generic_string();
+        const auto local = Utf8Generic((Utf8Path(includer).parent_path() / Utf8Path(name)).lexically_normal());
         if (Exists(local)) return local;
         for (auto const& directory : searchDirectories) {
-            const auto candidate = (std::filesystem::path(directory) / name).lexically_normal().generic_string();
+            const auto candidate = Utf8Generic((Utf8Path(directory) / Utf8Path(name)).lexically_normal());
             if (Exists(candidate)) return candidate;
         }
-        const auto rooted = std::filesystem::path(name).lexically_normal().generic_string();
+        const auto rooted = Utf8Generic(Utf8Path(name).lexically_normal());
         if (Exists(rooted)) return rooted;
         return {};
     }

@@ -5,6 +5,7 @@
 #include "core/render_profile.h"
 #include "core/math_utils.h"
 #include "core/df_table_filter.h"
+#include "core/utf8_path.h"
 
 #include <cstdlib>
 #include <string_view>
@@ -314,7 +315,7 @@ mi::neuraylib::Texture_handler_deriv_vtable const &NativeTextureRuntime::Vtable(
                 out[0]=out[2]=out[3]=1.0f; out[1]=0.0f;
                 if (!self->m_reportedLookupFailure.exchange(true))
                     std::cerr << "MDL TextureSystem lookup failed; affected texels are magenta ("
-                              << resource->preparedPath().string() << ": "
+                              << prism::Utf8(resource->preparedPath()) << ": "
                               << prism::TextureService::lastError() << ")\n";
             } else ExpandChannels(resource->channels(),out);
         };

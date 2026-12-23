@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <string_view>
 #include "core/numeric_locale.h"
+#include "core/utf8_locale.h"
 
 namespace OCIO = OCIO_NAMESPACE;
 
@@ -285,6 +286,7 @@ void SetDefaultConfigUnavailableForTesting(bool unavailable) { g_defaultConfigUn
 std::string RenderingColorSpaceWorkingSpace(std::string const &token, std::string const &config, std::string *warning)
 {
     const std::string path = LoadedConfig(config);
+    prism::ScopedUtf8Locale fileNames;
     try {
         return RenderingSpace(LoadConfig(path, nullptr, nullptr), token, warning);
     } catch (OCIO::Exception const &error) {
@@ -391,6 +393,7 @@ namespace {
 
 std::shared_ptr<ColorManagement::Impl> Build(Options const &options, bool buildView)
 try {
+    prism::ScopedUtf8Locale fileNames;
     auto impl = std::make_shared<ColorManagement::Impl>();
     impl->requested = options;
     impl->config = LoadedConfig(options.config);
@@ -524,6 +527,7 @@ bool ColorManagement::OutputMatrix(std::string const &space, Matrix3 *matrix, st
         if (name) *name = m_impl->workingSpace;
         return true;
     }
+    prism::ScopedUtf8Locale fileNames;
     try {
         auto const &config = m_impl->ocio;
         OCIO::ConstColorSpaceRcPtr found = rec709 ? config->getColorSpace(m_impl->rec709Name.c_str())
@@ -653,7 +657,10 @@ void ColorManagement::ToWorkingSpace(std::string const &space, float *pixels, si
     {
         std::lock_guard lock(m_impl->mutex);
         auto &cached = m_impl->toWorking[Resolve(space)];
-        if (!cached) cached = CpuProcessor(m_impl->ocio->getProcessor(Resolve(space).c_str(), m_impl->workingSpace.c_str()));
+        if (!cached) {
+            prism::ScopedUtf8Locale fileNames;
+            cached = CpuProcessor(m_impl->ocio->getProcessor(Resolve(space).c_str(), m_impl->workingSpace.c_str()));
+        }
         processor = cached;
     }
     // Rows of a packed image: OCIO's packed descriptor takes the channel stride.

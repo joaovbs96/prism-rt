@@ -118,7 +118,8 @@ def scene_plugin_resources() -> list[str]:
 
 def run(command, log: Path, **kwargs) -> subprocess.CompletedProcess:
     print("$", " ".join(str(c) for c in command), flush=True)
-    completed = subprocess.run([str(c) for c in command], capture_output=True, text=True, **kwargs)
+    completed = subprocess.run([str(c) for c in command], capture_output=True, encoding="utf-8",
+                               errors="backslashreplace", **kwargs)
     log.write_text(completed.stdout + completed.stderr, encoding="utf-8")
     if completed.returncode != 0:
         print(completed.stdout + completed.stderr)
@@ -193,6 +194,7 @@ def python_library_dirs() -> list[Path]:
 
 
 def main() -> int:
+    sys.stdout.reconfigure(errors="backslashreplace")
     if WHEEL_DIR is None and sys.platform.startswith("linux"):
         # The wheel build (tools/wheel_linux.py) rewrites run paths with
         # patchelf. CTest passes the path found at configure ("" when none).
@@ -287,8 +289,9 @@ def main() -> int:
                        if line.startswith("/") and not line.startswith(("/System/", "/usr/lib/"))]
             assert listed and not outside, f"the wheel loads libraries from outside it: {outside}"
 
-    # 2. A fresh venv with the wheel and NumPy only.
-    venv = WORK / "venv"
+    # 2. A fresh venv with the wheel and NumPy only, on Windows in a folder
+    # whose name is outside the code page, as a user's own folder can be.
+    venv = WORK / ("venv \u00e9 \u5834\u9762" if WINDOWS else "venv")
     if venv.exists():
         shutil.rmtree(venv)
     run([sys.executable, "-m", "venv", venv], logs / "venv.log")

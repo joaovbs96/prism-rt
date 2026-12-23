@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/utf8_path.h"
+
 #include <pxr/imaging/hd/materialNetworkInterface.h>
 #include <pxr/imaging/hdMtlx/hdMtlx.h>
 #include <pxr/base/gf/vec3f.h>
@@ -198,7 +200,7 @@ inline std::string SerializeDocument(const mx::DocumentPtr& doc,
                               const std::string& installedLibraries)
 {
     mx::XmlWriteOptions options;
-    std::string root = std::filesystem::path(installedLibraries).generic_string();
+    std::string root = Utf8Generic(Utf8Path(installedLibraries));
 #ifdef _WIN32
     std::transform(root.begin(), root.end(), root.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -206,8 +208,7 @@ inline std::string SerializeDocument(const mx::DocumentPtr& doc,
     if (!root.empty() && root.back() != '/') root.push_back('/');
     options.elementPredicate = [root](mx::ConstElementPtr element) {
         if (root.empty()) return true;
-        std::string source = std::filesystem::path(
-            element->getSourceUri()).generic_string();
+        std::string source = Utf8Generic(Utf8Path(element->getSourceUri()));
 #ifdef _WIN32
         std::transform(source.begin(), source.end(), source.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });

@@ -17,6 +17,7 @@
 #include <unistd.h>
 #endif
 #include <filesystem>
+#include <iomanip>
 #include <array>
 #include <map>
 #include <set>
@@ -111,6 +112,7 @@ namespace mx = MaterialX;
 #include "material/materialx/usd_network.h"
 #include "usd/material_service/material_service.h"
 #include "core/load_profile.h"
+#include "core/utf8_path.h"
 #include "material/materialx/prepared_template.h"
 #include "material/materialx/cached_document.h"
 #include "material/materialx/preview_surface.h"
@@ -119,6 +121,7 @@ namespace mx = MaterialX;
 #include "mesh/mesh_conversion.h"
 #include "scene/scene_internal.h"
 #include "usd/gf_convert.h"
+#include "usd/open_stage.h"
 #include "usd/usd_mesh_source.h"
 #include "usd/mtlx_color_space.h"
 
@@ -304,12 +307,12 @@ public:
             LoadOptions options)
         : m_bindingPurposes(options.bindingPurposes), m_options(std::move(options))
     {
-        pxr::UsdStageRefPtr stage = pxr::UsdStage::Open(file_path.string());
+        pxr::UsdStageRefPtr stage = prism::usd::OpenStage(prism::Utf8(file_path));
         if (!stage) {
-            std::cerr << "Failed to open USD file: " << file_path << "\n";
+            std::cerr << "Failed to open USD file: " << std::quoted(prism::Utf8(file_path)) << "\n";
             return;
         }
-        std::cout << "Successfully opened USD stage: " << file_path << "\n";
+        std::cout << "Successfully opened USD stage: " << std::quoted(prism::Utf8(file_path)) << "\n";
         load(stage, mdl_context, mx_libraries_path, mx_mdl_path);
     }
 

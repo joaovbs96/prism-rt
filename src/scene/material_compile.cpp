@@ -5,6 +5,7 @@
 
 #include "document_textures.h"
 
+#include "core/utf8_path.h"
 #include "hydra/fallback_material.h"
 #include "material/material_pipeline.h"
 #include "material/materialx/loader.h"
@@ -76,10 +77,9 @@ std::shared_ptr<Material> Scene::Impl::prepareCompile(MaterialEntry& entry, Comp
             job.outputs = desc.outputs;
             job.sceneOutputs = this->options.materialOutputs;
             if (desc.kind == MaterialDesc::Kind::MaterialXString)
-                job.path = materialx::PublishMaterialXDocument(desc.document,
-                                                               job.settings.cacheDirectory / "materials", "api_")
-                               .string();
-            else if (!std::filesystem::exists(job.path))
+                job.path = Utf8(materialx::PublishMaterialXDocument(desc.document,
+                                                                    job.settings.cacheDirectory / "materials", "api_"));
+            else if (!std::filesystem::exists(Utf8Path(job.path)))
                 Throw(ErrorCode::NotFound, "MaterialX document '" + job.path + "' does not exist");
             // The MDL SDK's configuration changes here, before any worker
             // compiles (as MaterialService::Prefetch).
@@ -87,11 +87,11 @@ std::shared_ptr<Material> Scene::Impl::prepareCompile(MaterialEntry& entry, Comp
             if (!job.converted) {
                 const std::filesystem::path cache = job.settings.cacheDirectory / "materials";
                 std::vector<std::filesystem::path> searchPaths;
-                if (!desc.searchPath.empty()) searchPaths.emplace_back(desc.searchPath);
+                if (!desc.searchPath.empty()) searchPaths.push_back(Utf8Path(desc.searchPath));
                 job.settings.textureResolver = DocumentTextureResolver(cache, std::move(searchPaths));
                 // Where the published textures are found ("/<sha1>.png").
-                mdlContext.add_mdl_path(cache.string());
-                mdlContext.add_resource_path(cache.string());
+                mdlContext.add_mdl_path(Utf8(cache));
+                mdlContext.add_resource_path(Utf8(cache));
             }
         }
     } catch (Error const& error) {

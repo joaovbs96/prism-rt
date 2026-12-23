@@ -15,6 +15,7 @@
 #include "cache/cache.h"
 #include "cache/disk_guard.h"
 #include "cache/store.h"
+#include "core/utf8_path.h"
 
 #include <tbb/parallel_for.h>
 
@@ -229,8 +230,8 @@ MdlShaderCode LinkUnitCode(std::vector<MDLMaterial const*> const& materials)
                 auto alone = ProgramCodeFor(*programs[p]);
                 if (alone && alone->success) {
                     key = alone->digest;
-                    if (const char* dir = std::getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
-                        std::ofstream(std::filesystem::path(dir) / std::format("program{}.hlsl", p)) << alone->code;
+                    if (const char* dir = Utf8Getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
+                        std::ofstream(Utf8Path(dir) / std::format("program{}.hlsl", p)) << alone->code;
                 } else {
                     mi::base::Handle<const mi::neuraylib::ICompiled_material> compiled(
                         transaction->access<mi::neuraylib::ICompiled_material>(

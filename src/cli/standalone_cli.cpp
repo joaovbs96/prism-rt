@@ -26,6 +26,7 @@
 #include "color/color_management.h"
 #include "renderer/renderer_context.h"
 #include "renderer/install_paths.h"
+#include "usd/open_stage.h"
 #include "usd/render_products.h"
 #include "usd/usd_load_deferred.h"
 #include "session/session_internal.h"
@@ -60,6 +61,7 @@
 #include <mutex>
 #include <thread>
 #include "core/progress.h"
+#include "core/utf8_path.h"
 #include "core/render_profile.h"
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -100,7 +102,7 @@ int runStandaloneCli(int argc, char** argv) {
                 if (!sdk.found) {
                     std::cout << "mdl sdk: not loaded (" << sdk.error << ")\n";
                 } else {
-                    std::cout << "mdl sdk: " << std::filesystem::path(sdk.path).filename().string() << '\n'
+                    std::cout << "mdl sdk: " << prism::Utf8(prism::Utf8Path(sdk.path).filename()) << '\n'
                               << "  version: " << (sdk.version.empty() ? "unknown" : sdk.version) << '\n'
                               << "  fixes: ";
                     if (!sdk.fixesKnown) std::cout << "n/a (no SDK install around the library)";
@@ -164,7 +166,7 @@ int runStandaloneCli(int argc, char** argv) {
         auto seconds =[&] { return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count(); };
         // --material: the built-in preview scene (prism::usd::LoadMaterialPreview).
         const bool preview = !o.material.empty();
-        const auto extension = std::filesystem::path(o.scene).extension().string();
+        const auto extension = prism::Utf8(prism::Utf8Path(o.scene).extension());
         const bool isGltf = extension == ".gltf" || extension == ".glb";
         const bool isObj = extension == ".obj";
         // Every other extension goes to the USD loader when OpenUSD has a file format registered for it
@@ -187,7 +189,7 @@ int runStandaloneCli(int argc, char** argv) {
         UsdStageRefPtr stage;
         std::optional<prism::output::RenderJob> job;
         if (isUsd) {
-            stage = UsdStage::Open(o.scene);
+            stage = prism::usd::OpenStage(o.scene);
             if (!stage) throw std::runtime_error("Cannot open USD scene: " + o.scene);
             // RenderSettings, products and vars, as prism_hydra_render
             // resolves them (src/usd/render_products.h), and the prism:*
@@ -484,11 +486,11 @@ int runStandaloneCli(int argc, char** argv) {
             previewOptions.time = time;
             // A .mtl file: one of its materials, converted to MaterialX.
             std::optional<prism::obj::MtlMaterial> mtl;
-            if (prism::obj::IsMtlFile(o.material)) {
+            if (prism::obj::IsMtlFile(prism::Utf8Path(o.material))) {
                 prism::obj::MtlMaterialOptions mtlOptions;
                 mtlOptions.name = o.materialName;
-                mtlOptions.exportFile = o.exportMtlx;
-                mtl = prism::obj::LoadMtlMaterial(scene, o.material, mtlOptions);
+                mtlOptions.exportFile = prism::Utf8Path(o.exportMtlx);
+                mtl = prism::obj::LoadMtlMaterial(scene, prism::Utf8Path(o.material), mtlOptions);
                 material = mtl->desc;
             } else if (!o.exportMtlx.empty()) {
                 throw std::runtime_error("--export-mtlx: only the material of a .mtl file can be exported");
@@ -530,7 +532,7 @@ int runStandaloneCli(int argc, char** argv) {
             prism::gltf::LoadOptions gltfOptions;
             gltfOptions.lightScale = o.gltfLightScale;
             gltfOptions.variant = o.gltfVariant;
-            const prism::gltf::LoadResult loaded = prism::gltf::Load(scene, o.scene, gltfOptions);
+            const prism::gltf::LoadResult loaded = prism::gltf::Load(scene, prism::Utf8Path(o.scene), gltfOptions);
             if (!o.camera.empty()) {
                 // By name (the camera's, else its node's), else by index in the file.
                 prism::gltf::CameraInfo const& chosen = prism::gltf::FindCamera(loaded.cameras, o.camera);
@@ -544,7 +546,7 @@ int runStandaloneCli(int argc, char** argv) {
             }
         }
         else if (isObj)
-            prism::obj::Load(scene, o.scene);
+            prism::obj::Load(scene, prism::Utf8Path(o.scene));
         else throw std::runtime_error("Unsupported scene format: '" + extension + "'. Supported: .gltf, .glb, .obj, "
             "and every format OpenUSD can read (.usd, .usda, .usdc, .usdz, plus formats from OpenUSD file-format "
             "plugins found through PXR_PLUGINPATH_NAME).");

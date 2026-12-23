@@ -237,7 +237,7 @@ struct LightDesc {
         Color3 focusTint{0.0f};
         std::string focusTintColorSpace = "lin_rec709";
         float coneAngle = 90.0f, coneSoftness = 0.0f;
-        std::string iesFile;      // empty: none
+        std::string iesFile;      // UTF-8; empty: none
         float iesAngleScale = 0.0f;
         bool iesNormalize = false;
     };
@@ -363,7 +363,7 @@ PRISM_API std::string DefaultDomeTexture();
 // UsdLux dome textures are, times 2^exposure; the multiplier in the working
 // space). Throws Error(NotFound) when the file does not exist. The command
 // line adds it in place of the scene's domes (usd::LoadOptions::domes and
-// BackdropOptions::dome false).
+// BackdropOptions::dome false). `path` is UTF-8.
 PRISM_API EnvironmentDesc EnvironmentFromFile(std::string const& path, float exposure = 0);
 // The command line's --env-color r,g,b: a constant dome of that radiance
 // (linear Rec.709) times 2^exposure.

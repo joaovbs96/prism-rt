@@ -281,7 +281,7 @@ target_link_libraries(prism_renderer_options_test PRIVATE PrismRT::core)
 add_test(NAME prism_renderer_options_test COMMAND prism_renderer_options_test)
 
 # Windows' 260-character path limit: the start-up check's decision, and
-# the longPathAware manifest of the shipped executables.
+# the manifest of the shipped executables (long paths, the UTF-8 code page).
 add_executable(prism_install_paths_test tests/unit/sdk/install_paths.cpp)
 target_link_libraries(prism_install_paths_test PRIVATE PrismRT::core)
 add_test(NAME prism_install_paths_test COMMAND prism_install_paths_test)
@@ -1862,3 +1862,8 @@ add_test(NAME prism_exit_status_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/core/exit_status.py"
         $<TARGET_FILE:prism_exit_status_test>)
 set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
+# Paths and text as UTF-8, in a process with the code page of the system.
+add_executable(prism_utf8_path_test tests/unit/core/utf8_path.cpp)
+target_include_directories(prism_utf8_path_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+add_test(NAME prism_utf8_path_test COMMAND prism_utf8_path_test)

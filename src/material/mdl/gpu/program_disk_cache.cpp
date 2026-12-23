@@ -4,6 +4,7 @@
 #include "cache/disk_guard.h"
 #include "cache/cache_formats.h"
 #include "core/resource_limits.h"
+#include "core/utf8_path.h"
 #include "material/mdl/gpu/hlsl_dispatch_codegen.h"
 #include "material/program/texcoord_sets.h"
 
@@ -130,7 +131,7 @@ void SaveProgram(std::string const& classKey, MdlProgramCode const& code)
     std::error_code ignored;
     std::filesystem::create_directories(path.parent_path(), ignored);
     static std::atomic<uint64_t> serial{0};
-    const auto temporary = std::filesystem::path(path.string() + std::format(".{}.tmp", ++serial));
+    const auto temporary = Utf8Path(Utf8(path) + std::format(".{}.tmp", ++serial));
     {
         std::ofstream out(temporary, std::ios::binary);
         out.write(file.data(), std::streamsize(file.size()));
@@ -233,7 +234,7 @@ void SaveLinkUnit(std::string const& key, StoredLinkUnit const& unit)
     std::error_code ignored;
     std::filesystem::create_directories(path.parent_path(), ignored);
     static std::atomic<uint64_t> serial{0};
-    const auto temporary = std::filesystem::path(path.string() + std::format(".{}.tmp", ++serial));
+    const auto temporary = Utf8Path(Utf8(path) + std::format(".{}.tmp", ++serial));
     {
         std::ofstream out(temporary, std::ios::binary);
         out.write(file.data(), std::streamsize(file.size()));

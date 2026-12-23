@@ -314,7 +314,7 @@ void BindLoaders(nb::module_& m)
           "The camera with the image's aspect ratio, as --camera renders it.");
     // --env and --env-color (prism/scene.h).
     m.def("environment_from_file",
-          [](std::filesystem::path const& path, float exposure) { return EnvironmentFromFile(path.string(), exposure); },
+          [](std::filesystem::path const& path, float exposure) { return EnvironmentFromFile(Utf8(path), exposure); },
           "path"_a, "exposure"_a = 0.0f,
           "--env FILE --env-exposure STOPS: the lat-long image as an untransformed dome at intensity 1.");
     m.def("constant_environment", &ConstantEnvironment, "color"_a, "exposure"_a = 0.0f,

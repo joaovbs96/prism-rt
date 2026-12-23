@@ -51,6 +51,7 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 - `-Commit` sets the revision in the file name. `-SkipPip` and `-SkipZip` save time while you test.
 - The build must use the Python version of `tools/deps.json`.
 - The package contains a private Python with PySide6, PyOpenGL, numpy, PyOpenColorIO and `prismrt`, and DXC for the GPU kernels.
+- The launchers run `python\prism_python.exe` (`tools/package/prism_python.cpp`), which is `python.exe` with PrismRT's manifest. The manifest makes UTF-8 the code page of the process, so that the package and the scenes can be in folders with any characters.
 
 To check a package, extract it to a folder with a space in its name. Run `list_devices.bat`, `prism_render.bat` and `usdview.bat --quitAfterStartup` with a minimal `PATH`.
 

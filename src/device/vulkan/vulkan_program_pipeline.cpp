@@ -17,6 +17,7 @@
 #include "device/gpu/shader_failure.h"
 #include "core/progress.h"
 #include "core/load_profile.h"
+#include "core/utf8_path.h"
 #include "material/program/program_producers.h"
 #include "material/program/planner.h"
 
@@ -84,7 +85,7 @@ bool CompileVulkanKernel(std::string const& mdlCode, std::vector<uint32_t>* spir
         // A kernel that failed to compile fails again: do not retry it every frame.
         static std::mutex failedMutex;
         static std::unordered_map<std::string, std::string> failed;
-        const std::string key = cached.string();
+        const std::string key = Utf8(cached);
         {
             std::lock_guard lock(failedMutex);
             if (auto found = failed.find(key); found != failed.end()) {

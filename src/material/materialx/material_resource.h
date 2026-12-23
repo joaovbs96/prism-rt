@@ -15,6 +15,7 @@
 #include "texture/texture_service.h"
 #include "texture/ktx2_image.h"
 #include "core/fingerprint_records.h"
+#include "core/utf8_path.h"
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/hash.h>
 #include <OpenImageIO/imageio.h>
@@ -117,7 +118,7 @@ inline constexpr char const* kFileResolverIdentity = "";
 inline MaterialResourceReader FileResourceReader(std::filesystem::path const& file)
 {
     MaterialResourceReader reader;
-    reader.path = file.string();
+    reader.path = Utf8(file);
     reader.resolverIdentity = kFileResolverIdentity;
     reader.open = [file]() -> std::optional<MaterialResourceReader::Bytes> {
         std::ifstream in(file, std::ios::binary | std::ios::ate);
@@ -167,7 +168,7 @@ class PublicationLock {
 public:
     explicit PublicationLock(std::filesystem::path const& path) {
 #ifdef _WIN32
-        const auto identity = std::filesystem::absolute(path).generic_string();
+        const auto identity = Utf8Generic(std::filesystem::absolute(path));
         const auto name = "Local\\PrismMaterialResource-" + OIIO::SHA1::digest(identity.data(), identity.size());
         handle = CreateMutexA(nullptr, FALSE, name.c_str());
         if (!handle) throw std::runtime_error("cannot create material publication mutex");
@@ -177,12 +178,12 @@ public:
             throw std::runtime_error("cannot lock material publication");
         }
 #else
-        handle = open((path.string() + ".lock").c_str(), O_CREAT | O_RDWR, 0600);
+        handle = open((Utf8(path) + ".lock").c_str(), O_CREAT | O_RDWR, 0600);
         if (handle < 0 && (errno == EACCES || errno == EPERM || errno == EROFS)) {
             // A read-only cache folder cannot hold the lock file: lock a file named
             // after the path in the temporary folder instead, as the Windows build
             // names its mutex after the path.
-            const auto identity = std::filesystem::absolute(path).generic_string();
+            const auto identity = Utf8Generic(std::filesystem::absolute(path));
             const auto fallback = std::filesystem::temp_directory_path() /
                 ("PrismMaterialResource-" + OIIO::SHA1::digest(identity.data(), identity.size()) + ".lock");
             handle = open(fallback.c_str(), O_CREAT | O_RDWR, 0600);
@@ -320,7 +321,7 @@ inline std::shared_ptr<const ResolvedMaterialResource> PublishMaterialResourceBy
         size = transcoded.size();
         published = ".ktx2.png";
     }
-    resource->path = cacheDir / (resource->fingerprint + published);
+    resource->path = cacheDir / Utf8Path(resource->fingerprint + published);
     resource_detail::PublicationLock publication(resource->path);
     // Listed before it is looked at, so that no trim removes a file found
     // here before it is returned (src/cache/store.h).
@@ -328,7 +329,7 @@ inline std::shared_ptr<const ResolvedMaterialResource> PublishMaterialResourceBy
     std::error_code error;
     if (std::filesystem::exists(resource->path)) {
         if (!resource_detail::Matches(resource->path, bytes, size))
-            throw std::runtime_error("corrupt material resource cache artifact: " + resource->path.string());
+            throw std::runtime_error("corrupt material resource cache artifact: " + Utf8(resource->path));
     } else {
 #ifdef _WIN32
         const auto process = _getpid();
@@ -338,20 +339,20 @@ inline std::shared_ptr<const ResolvedMaterialResource> PublishMaterialResourceBy
         auto ticket = prism::cache::BeginListedWrite(resource->path, size, prism::cache::WriteClass::Required);
         if (!ticket.write())
             throw std::runtime_error("cannot materialize resource: the disk is below the cache's free-space floor");
-        const std::filesystem::path temporary = resource->path.string() + "." + std::to_string(process) + "." +
-            std::to_string(prism::NextTemporaryFileSerial()) + ".tmp";
+        const auto temporary = Utf8Path(Utf8(resource->path) + "." + std::to_string(process) + "." +
+            std::to_string(prism::NextTemporaryFileSerial()) + ".tmp");
         {
             std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
             if (!out || !out.write(bytes, static_cast<std::streamsize>(size)))
-                throw std::runtime_error("cannot materialize resource: " + temporary.string());
+                throw std::runtime_error("cannot materialize resource: " + Utf8(temporary));
             out.close();
-            if (!out) throw std::runtime_error("cannot close material resource: " + temporary.string());
+            if (!out) throw std::runtime_error("cannot close material resource: " + Utf8(temporary));
         }
         std::filesystem::rename(temporary, resource->path, error);
         if (error) {
             std::filesystem::remove(temporary, error);
             if (!std::filesystem::is_regular_file(resource->path))
-                throw std::runtime_error("cannot publish material resource: " + resource->path.string());
+                throw std::runtime_error("cannot publish material resource: " + Utf8(resource->path));
         } else {
             ticket.Written(size);
         }
@@ -374,13 +375,13 @@ inline MaterialResourceResult PrepareMaterialResource(
     options.resolverIdentity = reader.resolverIdentity;
     options.sourceVersion = sourceVersion;
     std::error_code error;
-    const std::filesystem::path file(reader.path);
+    const std::filesystem::path file = Utf8Path(reader.path);
     const bool fileBacked = std::filesystem::is_regular_file(file, error);
     const std::string version = fileBacked
         ? textures->sourceIdentity(file, options)
         : reader.path + "\nresolver-version:" + sourceVersion +
               (reader.modification.empty() ? std::string() : "\nmodified:" + reader.modification);
-    const std::string key = std::filesystem::absolute(cacheDir).generic_string() +
+    const std::string key = Utf8Generic(std::filesystem::absolute(cacheDir)) +
         "\n" + extension + "\n" + version;
     std::shared_ptr<resource_detail::Entry> entry;
     bool owner = false;
@@ -437,7 +438,7 @@ inline MaterialResourceResult PrepareMaterialResource(
         fingerprint_records::Record record;
         if (fileBacked && fingerprint_records::Read(cacheDir, recordIdentity, &record) &&
             record.artifact.find_first_of("/\\") == std::string::npos) {
-            const auto artifact = cacheDir / record.artifact;
+            const auto artifact = cacheDir / Utf8Path(record.artifact);
             // Listed before its stamp is checked (see PublishMaterialResourceBytes).
             prism::cache::MarkUsed(artifact);
             std::error_code statError;
@@ -499,7 +500,7 @@ inline MaterialResourceResult PrepareMaterialResource(
                 resource->fingerprint = OIIO::SHA1::digest(data, dataSize);
             }
         }
-        resource->path = artifactDir / (resource->fingerprint + published);
+        resource->path = artifactDir / Utf8Path(resource->fingerprint + published);
         resource_detail::PublicationLock publication(resource->path);
         // Listed before it is looked at (see PublishMaterialResourceBytes).
         if (artifactDir == cacheDir) prism::cache::MarkUsed(resource->path);
@@ -513,7 +514,7 @@ inline MaterialResourceResult PrepareMaterialResource(
                     found->second == resource->fingerprint;
             }
             if (!verified && !resource_detail::Matches(resource->path, data, dataSize))
-                throw std::runtime_error("corrupt material resource cache artifact: " + resource->path.string());
+                throw std::runtime_error("corrupt material resource cache artifact: " + Utf8(resource->path));
         }
 
         if (!std::filesystem::exists(resource->path)) {
@@ -525,14 +526,14 @@ inline MaterialResourceResult PrepareMaterialResource(
             auto ticket = prism::cache::BeginListedWrite(resource->path, dataSize, prism::cache::WriteClass::Required);
             if (!ticket.write())
                 throw std::runtime_error("cannot materialize resource: the disk is below the cache's free-space floor");
-            temporary = resource->path.string() + "." + std::to_string(process) + "." +
-                std::to_string(prism::NextTemporaryFileSerial()) + ".tmp";
+            temporary = Utf8Path(Utf8(resource->path) + "." + std::to_string(process) + "." +
+                std::to_string(prism::NextTemporaryFileSerial()) + ".tmp");
             {
                 std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
                 if (!out || !out.write(data, static_cast<std::streamsize>(dataSize)))
-                    throw std::runtime_error("cannot materialize resource: " + temporary.string());
+                    throw std::runtime_error("cannot materialize resource: " + Utf8(temporary));
                 out.close();
-                if (!out) throw std::runtime_error("cannot close material resource: " + temporary.string());
+                if (!out) throw std::runtime_error("cannot close material resource: " + Utf8(temporary));
             }
             std::filesystem::rename(temporary, resource->path, error);
             if (error) {
@@ -553,7 +554,7 @@ inline MaterialResourceResult PrepareMaterialResource(
         textures->registerTrustedSource(resource->path, {"sha1", "1", resource->fingerprint});
         if (fileBacked)
             fingerprint_records::Write(cacheDir, recordIdentity, {resource->fingerprint,
-                resource->path.filename().string(), fingerprint_records::FileStamp(resource->path)});
+                Utf8(resource->path.filename()), fingerprint_records::FileStamp(resource->path)});
         entry->promise.set_value(resource);
         // Bound only unreferenced completed bookkeeping; prepared file policy
         // remains with the existing material cache and TextureService.

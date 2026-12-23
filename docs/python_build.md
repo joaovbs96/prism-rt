@@ -156,6 +156,7 @@ ctest --test-dir <build> -C RelWithDebInfo -L python -LE gpu --output-on-failure
 | `prism_python_progress` | Callbacks, cancellation, progressive sessions |
 | `prism_python_exit` | Exit with running sessions |
 | `prism_python_usd` | USD files and stages; skipped without `pxr` |
+| `prism_python_non_ascii_folder` | Scenes, images and caches in a folder with characters outside ASCII |
 | `prism_python_preview` | The material preview against `PrismRT --material` |
 | `prism_python_wheel_install`, `prism_python_wheel_install_split` | The wheels, installed in a clean environment |
 

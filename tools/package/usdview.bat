@@ -18,9 +18,9 @@ rem (usdview's free camera starts inside the sky for this scene).
 set "FIRST=%~1"
 if not defined FIRST goto :defaultscene
 if "%FIRST:~0,1%"=="-" goto :defaultscene
-"%PRISM_PKG%python\python.exe" "%PRISM_PKG%usdview.py" %* --renderer PrismRT
+"%PRISM_PKG%python\prism_python.exe" "%PRISM_PKG%usdview.py" %* --renderer PrismRT
 exit /b %ERRORLEVEL%
 
 :defaultscene
-"%PRISM_PKG%python\python.exe" "%PRISM_PKG%usdview.py" "%PRISM_PKG%bin\assets\scenes\CornellBox.usda" --camera /World/Camera %* --renderer PrismRT
+"%PRISM_PKG%python\prism_python.exe" "%PRISM_PKG%usdview.py" "%PRISM_PKG%bin\assets\scenes\CornellBox.usda" --camera /World/Camera %* --renderer PrismRT
 exit /b %ERRORLEVEL%

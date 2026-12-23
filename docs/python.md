@@ -127,6 +127,7 @@ scene.commit()
 
 - `prism.gltf.load` takes `light_scale` and `variant`, as `--gltf-light-scale` and `--gltf-variant`. Its result lists the file's cameras in `cameras` (`name`, `index`, `desc`; not added to the scene). `prism.gltf.camera(gltf, "top", width, height)` picks one by name or index and gives it the image's aspect ratio, as `--camera` does: pass it as `create_session`'s `camera` or `SessionOptions.camera_desc`.
 - `prism.environment_from_file(path, exposure=0)` is the command line's `--env FILE --env-exposure STOPS`, and `prism.constant_environment(color, exposure=0)` is `--env-color`. Add the result with `scene.add_environment(desc=...)`. The command line uses them in place of the file's domes: pass `domes=False` to `prism.usd.load` and `dome=False` to `add_backdrop`.
+- File names are `str` or path objects and can have any characters. The names in the results and messages are `str`.
 
 ### USD
 
@@ -566,6 +567,7 @@ The subdivision and displacement settings are scene options too ([C++ SDK](sdk.m
 - The wheels do not support free-threaded Python.
 - On Windows, `import pxr` and `import prismrt` before PySide6, which ships an older C++ runtime. Otherwise `import prismrt` raises `ImportError`; `PRISM_SKIP_RUNTIME_CHECK=1` skips the check.
 - On Windows, a long install path can exceed the 260-character limit. `import prismrt` then raises `ImportError`. Use a shorter folder or [enable long paths](deployment.md#path-length).
+- On Windows, a stage that `pxr` opens (`Usd.Stage.Open`) does not find the `.mtlx` files it references in a folder with non-ASCII characters. Pass the file name to `prism.usd.load` instead: PrismRT then opens the stage.
 
 ## Next
 

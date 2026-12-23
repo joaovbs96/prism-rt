@@ -84,10 +84,10 @@ std::vector<std::string> LoadedModules(std::string const& name)
     if (!EnumProcessModules(GetCurrentProcess(), modules, sizeof(modules), &needed)) return paths;
     const size_t count = std::min<size_t>(needed / sizeof(HMODULE), 2048);
     for (size_t i = 0; i < count; ++i) {
-        char file[MAX_PATH * 2];
-        const DWORD length = GetModuleFileNameA(modules[i], file, DWORD(sizeof(file)));
+        wchar_t file[MAX_PATH * 2];
+        const DWORD length = GetModuleFileNameW(modules[i], file, DWORD(std::size(file)));
         if (!length) continue;
-        std::string path(file, length);
+        std::string path = Utf8(std::wstring(file, length));
         const size_t slash = path.find_last_of("\\/");
         std::string base = slash == std::string::npos ? path : path.substr(slash + 1);
         for (char& c : base) c = char(std::tolower((unsigned char)c));

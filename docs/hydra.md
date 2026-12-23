@@ -234,3 +234,4 @@ With denoising on (the default), the `color` AOV that a host reads is the denois
 - If the GPU fails during a render, the render stops with the warning `PrismRT: the render failed: <reason>`.
 - The extra clip planes of a camera are ignored.
 - The Linux package has empty OpenColorIO menus in usdview. Use the [launcher variables](#launcher-variables).
+- On Windows, OpenUSD in a host whose code page is not UTF-8 finds neither plugins in a `PXR_PLUGINPATH_NAME` folder with non-ASCII characters nor `.mtlx` files that a stage references in such a folder. The packaged usdview has no such limit.

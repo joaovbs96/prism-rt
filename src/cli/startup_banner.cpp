@@ -2,6 +2,7 @@
 
 #include <prism/version.h>
 
+#include "core/utf8_path.h"
 #include "texture/ktx2_image.h"
 
 #include <algorithm>
@@ -184,7 +185,7 @@ std::string SdkWarningRows(MdlSdkDescription const& sdk, std::string const& buil
     if (!sdk.found) {
         out += FormatRow("Warning", {"MDL SDK not loaded (" + sdk.error + ")"});
     } else {
-        const std::string file = sdk.path.empty() ? "(unknown file)" : std::filesystem::path(sdk.path).filename().string();
+        const std::string file = sdk.path.empty() ? "(unknown file)" : Utf8(Utf8Path(sdk.path).filename());
         const size_t build = sdk.version.find(", build ");
         const std::string loaded = sdk.version.substr(0, build);
         if (!builtAgainst.empty() && !loaded.empty() && loaded != builtAgainst)

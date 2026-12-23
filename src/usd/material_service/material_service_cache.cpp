@@ -56,7 +56,7 @@ bool PublishImmutableTextUnmarked(const std::filesystem::path& cacheDir,
     }
     auto ticket = prism::cache::BeginListedWrite(candidate, text.size(), prism::cache::WriteClass::Required);
     if (!ticket.write()) return false;
-    const auto temporary = std::filesystem::path(candidate.string() + "." +
+    const auto temporary = Utf8Path(Utf8(candidate) + "." +
         std::to_string(CurrentProcessIdValue()) + "." +
         std::to_string(gResourcePublicationId.fetch_add(1)) + ".tmp");
     std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
@@ -422,7 +422,7 @@ std::shared_ptr<Material> MaterialService::Impl::CompileImpl(Prepared const& pre
     DocumentLoader::PruneKeep pruneKeep(std::move(keptInputs), !prepared.foldParameters);
     try {
         candidate = prism::material::CompileMaterial(
-            prepared.mtlxPath.string(), *context, libraries, mdlPath,
+            Utf8(prepared.mtlxPath), *context, libraries, mdlPath,
             materials, prepared.materialName, &timings, select, prepared.path.GetString());
     } catch (const std::exception& error) {
         {

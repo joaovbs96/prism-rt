@@ -11,6 +11,7 @@
 #include "gpu_prepared.h"
 #include "native_sampler.h"
 #include "core/fingerprint_records.h"
+#include "core/utf8_path.h"
 #include "cache/cache.h"
 #include "cache/cache_formats.h"
 #include "cache/store.h"
@@ -164,7 +165,7 @@ public:
             return;
         }
 #ifdef _WIN32
-        const std::string path = std::filesystem::absolute(root).lexically_normal().string() + "\\" + identity;
+        const std::string path = Utf8(std::filesystem::absolute(root).lexically_normal()) + "\\" + identity;
         const std::string digest = OIIO::SHA1::digest(path.data(), path.size());
         const std::wstring name = L"Local\\PrismTextureCache-" +
             std::wstring(digest.begin(), digest.end());

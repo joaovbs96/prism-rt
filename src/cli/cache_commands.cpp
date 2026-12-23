@@ -3,6 +3,7 @@
 #include "clear_cache.h"
 
 #include "cache/policy.h"
+#include "core/utf8_path.h"
 #include "renderer/runtime.h"
 
 #include <chrono>
@@ -65,8 +66,8 @@ std::string days(int count) {
 
 int printInfo() {
     const prism::CacheInfo info = prism::GetCacheInfo();
-    std::cout << "Cache folder:  " << info.cacheRoot.string() << '\n'
-              << "Shader folder: " << info.shaderRoot.string() << '\n'
+    std::cout << "Cache folder:  " << prism::Utf8(info.cacheRoot) << '\n'
+              << "Shader folder: " << prism::Utf8(info.shaderRoot) << '\n'
               << "Free space:    " << formatBytes(info.freeBytes) << " (the caches leave "
               << formatBytes(info.minFreeBytes) << ")\n";
     for (auto const& pool : info.pools) {
@@ -79,7 +80,7 @@ int printInfo() {
     if (info.sessions.empty()) std::cout << "No PrismRT process is using the caches.\n";
     for (auto const& session : info.sessions)
         std::cout << "In use by process " << session.processId << " since " << localTime(session.startedSeconds)
-                  << " (" << session.store.string() << ")\n";
+                  << " (" << prism::Utf8(session.store) << ")\n";
     if (info.legacyBytes)
         std::cout << "Files of an older cache layout: " << formatBytes(info.legacyBytes)
                   << " (removed once no older PrismRT process uses them)\n";
@@ -115,7 +116,7 @@ std::string formatBytes(uint64_t bytes) {
 bool CacheFlags::parse(std::string const& flag, std::string const& value) {
     if (flag == "--cache-dir") {
         if (value.empty()) throw std::runtime_error("--cache-dir takes a folder");
-        directory = value;
+        directory = prism::Utf8Path(value);
         given.insert(flag);
         return true;
     }

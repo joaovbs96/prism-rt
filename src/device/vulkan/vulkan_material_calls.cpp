@@ -15,6 +15,7 @@
 #include "core/load_profile.h"
 #include "core/progress.h"
 #include "core/numeric_locale.h"
+#include "core/utf8_path.h"
 
 #include <tbb/parallel_for.h>
 #include <tbb/task_arena.h>
@@ -250,8 +251,8 @@ bool ProgramCallableSource(gpu::MdlProgramCode const& program, MaterialCallPart 
         ShaderSaltDefine() + "#define PRISM_MDL_PROGRAM_TABLES 1\n" + PartDefine(part) +
         FusedLightsDefine(fusedLights) + ReferenceTexturesDefine(referenceTextures) +
         TextureSpacesDefine(program.textureSpaces) + *source;
-    if (const char* dir = std::getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
-        std::ofstream(std::filesystem::path(dir) /
+    if (const char* dir = Utf8Getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
+        std::ofstream(Utf8Path(dir) /
                           std::format("program_{}_{}.hlsl", program.digest.substr(0, 12), PartName(part)),
                       std::ios::binary)
             << *source;
@@ -319,8 +320,8 @@ bool MaterialCallSources(gpu::MdlShaderCode const& code, ReorderMode reorder, st
                                assembled);
             if (forms) forms->push_back(ProgramForm::HlslSource);
             if (programOf) programOf->push_back(p);
-            if (const char* dir = std::getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
-                std::ofstream(std::filesystem::path(dir) / std::format("callable{}_{}.hlsl", p, PartName(part)),
+            if (const char* dir = Utf8Getenv("PRISM_GPU_DUMP_PROGRAMS"); dir && *dir)
+                std::ofstream(Utf8Path(dir) / std::format("callable{}_{}.hlsl", p, PartName(part)),
                               std::ios::binary)
                     << sources->back();
         }
@@ -856,7 +857,7 @@ std::shared_ptr<ShaderBuild> MaterialCallShaders::compile(std::string const& sou
         bool shared = false;
         const auto waitStart = Clock::now();
         std::optional<Spirv> spirv = spirvCompiles.run(
-            cached.string(),
+            Utf8(cached),
             [&] {
                 Spirv result;
                 {

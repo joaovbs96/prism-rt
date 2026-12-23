@@ -8,6 +8,9 @@
 
 #include <prism/usd.h>
 
+#include "material/materialx/document_file.h"
+#include "usd/open_stage.h"
+
 #include <MaterialXCore/Document.h>
 #include <MaterialXFormat/XmlIo.h>
 
@@ -73,9 +76,9 @@ std::vector<std::string> DocumentMaterials(MaterialDesc const& material, std::st
     MaterialX::DocumentPtr document = MaterialX::createDocument();
     try {
         if (material.kind == MaterialDesc::Kind::MaterialXFile) {
-            const std::filesystem::path path(material.path);
-            MaterialX::FileSearchPath search(path.parent_path().string());
-            MaterialX::readFromXmlFile(document, path.string(), search);
+            const std::filesystem::path path = Utf8Path(material.path);
+            MaterialX::FileSearchPath search(Utf8(path.parent_path()));
+            materialx::ReadDocumentFile(document, Utf8(path), search);
         } else {
             MaterialX::readFromXmlString(document, material.document);
         }
@@ -94,8 +97,8 @@ std::vector<std::string> DocumentMaterials(MaterialDesc const& material, std::st
 std::string MaterialPreviewScene()
 {
     std::vector<std::filesystem::path> candidates;
-    if (const char* overridden = std::getenv("PRISM_MATERIAL_PREVIEW_SCENE"); overridden && *overridden) {
-        if (std::filesystem::exists(overridden)) return overridden;
+    if (const char* overridden = Utf8Getenv("PRISM_MATERIAL_PREVIEW_SCENE"); overridden && *overridden) {
+        if (std::filesystem::exists(Utf8Path(overridden))) return overridden;
         throw Error(ErrorCode::NotFound, std::string("PRISM_MATERIAL_PREVIEW_SCENE names no file: ") + overridden);
     }
     const std::filesystem::path module = ModuleDirectory();
@@ -106,8 +109,8 @@ std::string MaterialPreviewScene()
     std::string searched;
     for (auto const& candidate : candidates) {
         std::error_code error;
-        if (std::filesystem::is_regular_file(candidate, error)) return candidate.string();
-        searched += (searched.empty() ? "" : ", ") + candidate.string();
+        if (std::filesystem::is_regular_file(candidate, error)) return Utf8(candidate);
+        searched += (searched.empty() ? "" : ", ") + Utf8(candidate);
     }
     throw Error(ErrorCode::NotFound, "the material preview scene is not installed (looked for " +
                 (searched.empty() ? std::string("resources/material_preview.usda beside prism_usd") : searched) +
@@ -124,7 +127,7 @@ MaterialPreview LoadMaterialPreview(Scene& scene, MaterialDesc material, Materia
                                                                                 : std::string("(string)");
         if (material.kind == MaterialDesc::Kind::MaterialXFile) {
             std::error_code error;
-            if (material.path.empty() || !std::filesystem::is_regular_file(material.path, error))
+            if (material.path.empty() || !std::filesystem::is_regular_file(Utf8Path(material.path), error))
                 throw Error(ErrorCode::NotFound, "MaterialX document '" + material.path + "' does not exist");
         }
         result.documentMaterials = DocumentMaterials(material, label);
@@ -141,7 +144,7 @@ MaterialPreview LoadMaterialPreview(Scene& scene, MaterialDesc material, Materia
     if (material.name.empty()) material.name = result.materialName.empty() ? "preview" : result.materialName;
 
     const std::string file = options.scene.empty() ? MaterialPreviewScene() : options.scene;
-    pxr::UsdStageRefPtr stage = pxr::UsdStage::Open(file);
+    pxr::UsdStageRefPtr stage = OpenStage(file);
     if (!stage) throw Error(ErrorCode::NotFound, "cannot open the material preview scene " + file);
     const pxr::SdfPath surface(kMaterialSurface);
     if (!stage->GetPrimAtPath(surface))

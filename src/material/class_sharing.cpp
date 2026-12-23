@@ -1,7 +1,8 @@
 #include "class_sharing.h"
 
+#include "material/materialx/document_file.h"
+
 #include <MaterialXCore/Document.h>
-#include <MaterialXFormat/XmlIo.h>
 
 #include <algorithm>
 
@@ -83,7 +84,7 @@ std::string ClassSignature(const std::string& mtlxPath)
 {
     try {
         auto doc = MaterialX::createDocument();
-        MaterialX::readFromXmlFile(doc, mtlxPath);
+        materialx::ReadDocumentFile(doc, mtlxPath);
         std::vector<std::string> lines;
         for (auto element : doc->traverseTree()) {
             auto node = element->asA<MaterialX::Node>();

@@ -409,6 +409,8 @@ if ($extensions.Count -ne 2 -or @($extensions | Where-Object { $_.Name -notmatch
 }
 $privatePython = & (Join-Path $PythonRoot "python.exe") -c "import sys; print('%d.%d' % sys.version_info[:2])"
 if ($privatePython -ne $deps.python.version) { throw "The private Python is $privatePython, tools/deps.json says $($deps.python.version)" }
+# The launchers' Python: python.exe with a UTF-8 code page (tools/package/prism_python.cpp).
+Copy-Item -LiteralPath (Join-Path $BuildDir "python\prism_python.exe") -Destination $pyOut
 $moduleOut = Join-Path $pyOut "Lib\site-packages\prismrt"
 New-Item -ItemType Directory -Path $moduleOut -Force | Out-Null
 foreach ($pattern in @("*.py", "*.pyi", "py.typed", "*.pyd")) {

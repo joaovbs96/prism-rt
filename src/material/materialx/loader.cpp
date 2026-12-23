@@ -1,4 +1,5 @@
 #include "loader.h"
+#include "document_file.h"
 #include "repairs/repairs.h"
 #include "color/untagged_color.h"
 #include <MaterialXFormat/XmlIo.h>
@@ -277,7 +278,7 @@ MaterialX::DocumentPtr DocumentLoader::load(const std::string& filepath)
     MaterialX::DocumentPtr doc = MaterialX::createDocument();
 
     try {
-        MaterialX::readFromXmlFile(doc, filepath);
+        prism::materialx::ReadDocumentFile(doc, filepath);
 
         // Registered images (Scene::setImage): the file names they stand for.
         std::set<MaterialX::ConstElementPtr> substituted;

@@ -21,6 +21,7 @@
 #include "material/material_pipeline.h"
 #include "cache/cache_formats.h"
 #include "core/resource_limits.h"
+#include "core/utf8_path.h"
 #include "core/load_profile.h"
 #include "color/color_management.h"
 #include "core/progress.h"
@@ -205,6 +206,9 @@ extern std::mutex gPrewarmMutex;
 extern std::map<std::string, std::shared_future<PrewarmResult>>& gPrewarms;
 extern std::atomic<uint64_t> gPrewarmJobs;
 std::string PrewarmContextPrefix(const mdl::Context* context);
+// hdMtlx's standard library (HdMtlxStdLibraries), read from `libraries` where
+// hdMtlx cannot: on Windows it lists folders in the code page of the process.
+const mx::DocumentPtr& StandardLibrary(const std::string& libraries);
 
 } // namespace prism::materials::service_detail
 

@@ -82,7 +82,7 @@ bool EightBitColorImage(const VtValue& value)
     std::shared_ptr<const char> buffer;
     std::unique_ptr<OIIO::Filesystem::IOMemReader> reader;
     std::error_code error;
-    if (!path.empty() && std::filesystem::is_regular_file(path, error)) {
+    if (!path.empty() && std::filesystem::is_regular_file(Utf8Path(path), error)) {
         input = OIIO::ImageInput::open(path);
     } else if (!path.empty()) {
         // A file inside a package (usdz): its bytes through Ar.
@@ -98,9 +98,9 @@ bool EightBitColorImage(const VtValue& value)
         (void)OIIO::geterror();
         // Raw pixels a resolver serves from memory: what Hio's `auto` decides
         // for them, as Storm reads them.
-        if (!path.empty() && !std::filesystem::is_regular_file(path, error))
+        if (!path.empty() && !std::filesystem::is_regular_file(Utf8Path(path), error))
             if (const auto srgb = prism::materialx::HioAutoColorSpaceIsSrgb(path)) return *srgb;
-        std::string extension = std::filesystem::path(authored).extension().string();
+        std::string extension = Utf8(Utf8Path(authored).extension());
         std::transform(extension.begin(), extension.end(), extension.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
         return extension == ".jpg" || extension == ".jpeg";
@@ -124,10 +124,10 @@ bool IsUri(const std::string& text)
 std::string ResourcePathKey(const std::filesystem::path& path)
 {
     // A resolver's URI names its asset as it is (case included).
-    if (const std::string text = path.generic_string(); IsUri(text)) return text;
+    if (const std::string text = Utf8Generic(path); IsUri(text)) return text;
     std::error_code error;
     auto canonical = std::filesystem::weakly_canonical(path, error);
-    std::string key = (error ? path.lexically_normal() : canonical).generic_string();
+    std::string key = Utf8Generic(error ? path.lexically_normal() : canonical);
 #ifdef _WIN32
     std::transform(key.begin(), key.end(), key.begin(),
         [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -192,9 +192,9 @@ std::shared_mutex& HdMtlxLibraryMutex()
 }
 
 // Call with HdMtlxLibraryMutex held at least shared.
-bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, std::string* why = nullptr)
+bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, const mx::DocumentPtr& library,
+                            std::string* why = nullptr)
 {
-    const mx::DocumentPtr& library = HdMtlxStdLibraries();
     for (const TfToken& node : net.GetNodeNames()) {
         const std::string type = net.GetNodeType(node).GetString();
         // hdMtlx looks definitions up under their current names.
@@ -287,7 +287,7 @@ MaterialService::Impl::Impl(mdl::Context* context, prism::RendererOptions const&
     materialIdentity = materials.Identity();
     identityKey = HashText(materialIdentity);
     if (this->mdlPath.empty() && !this->libraries.empty())
-        this->mdlPath = (std::filesystem::path(this->libraries) / "mdl").string();
+        this->mdlPath = Utf8(Utf8Path(this->libraries) / "mdl");
     prewarmKey = PrewarmContextPrefix(context) + this->libraries + "\n" + this->mdlPath;
     std::lock_guard<std::mutex> cacheLock(gMaterialCacheMutex);
     ++gAssociationScopeUsers[associationScope];
@@ -411,11 +411,11 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
             resourceSourcePaths[key]=dependency.path;
         }
         for (size_t i = 0; i < texturePaths.size(); ++i) {
-            const auto key = ResourcePathKey(texturePaths[i]);
+            const auto key = ResourcePathKey(Utf8Path(texturePaths[i]));
             if (fromMemory[i]) memoryResourceKeys.insert(key);
             if (!previous.insert(key).second) continue;
             resourceDependents[key].insert(materialPath);
-            resourceSourcePaths.emplace(key, texturePaths[i]);
+            resourceSourcePaths.emplace(key, Utf8Path(texturePaths[i]));
         }
     }
     if (result.earlyCacheEligible) {
@@ -570,13 +570,13 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     // Conversions run concurrently; see HdMtlxLibraryMutex.
     std::shared_lock sharedLibrary(HdMtlxLibraryMutex());
     std::unique_lock exclusiveLibrary(HdMtlxLibraryMutex(), std::defer_lock);
+    const mx::DocumentPtr& library = StandardLibrary(libraries);
     std::string extendingType;
-    if (MayExtendHdMtlxLibrary(netInterface, &extendingType)) {
+    if (MayExtendHdMtlxLibrary(netInterface, library, &extendingType)) {
         sharedLibrary.unlock();
         exclusiveLibrary.lock();
         profileDetail += " exclusive=" + extendingType;
     }
-    const mx::DocumentPtr& library = HdMtlxStdLibraries();
     const TfToken surfaceNode = terminal.second.upstreamNodeName;
     mx::DocumentPtr doc = prism::materialx::SimpleOpenPbrDocument(netInterface, surfaceNode, library);
     const bool simpleDocument = bool(doc);
@@ -718,7 +718,7 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     if (!PublishImmutableText(CacheDir(), artifactKey, result.xml,
                               &result.mtlxPath)) {
         TF_WARN("[Hydra Material] Cannot create material cache '%s'",
-                CacheDir().string().c_str());
+                Utf8(CacheDir()).c_str());
         return result;
     }
 
@@ -970,7 +970,7 @@ std::vector<std::shared_ptr<prism::MaterialOutputs>> MaterialService::ResolveOut
         m_impl->context->add_mdl_path(m_impl->mdlPath);
         m_impl->context->add_resource_path(m_impl->mdlPath);
     }
-    m_impl->context->add_resource_path(m_impl->CacheDir().string());
+    m_impl->context->add_resource_path(Utf8(m_impl->CacheDir()));
     // The documents on this thread (data sources are read here only), then
     // the compiles on a bounded pool, as Prefetch's.
     std::vector<Impl::Prepared> documents;
@@ -992,7 +992,7 @@ std::vector<std::shared_ptr<prism::MaterialOutputs>> MaterialService::ResolveOut
             try {
                 prism::logging::ProblemScope problemScope(document.path.GetString());
                 results[index] = MDLMaterial::CompileOutputs(
-                    document.mtlxPath.string(), *m_impl->context, m_impl->libraries, m_impl->mdlPath,
+                    Utf8(document.mtlxPath), *m_impl->context, m_impl->libraries, m_impl->mdlPath,
                     m_impl->materials, document.materialName, outputs, document.path.GetString());
             } catch (const std::exception& error) {
                 TF_WARN("[Hydra Material] Material outputs failed for %s: %s", document.path.GetText(),
@@ -1101,7 +1101,7 @@ void MaterialService::InvalidateResources(const SdfPath& path, bool subtree)
 
 std::vector<SdfPath> MaterialService::ReloadResource(const std::string& resolvedPath)
 {
-    const auto key = ResourcePathKey(resolvedPath);
+    const auto key = ResourcePathKey(Utf8Path(resolvedPath));
     std::vector<SdfPath> affected;
     {
         std::lock_guard lock(m_impl->mutex);
@@ -1111,7 +1111,7 @@ std::vector<SdfPath> MaterialService::ReloadResource(const std::string& resolved
     }
     // Advance source identity before the next capture. Old snapshots retain
     // their immutable prepared resources and argument blocks.
-    prism::TextureService::Acquire()->invalidate(resolvedPath);
+    prism::TextureService::Acquire()->invalidate(Utf8Path(resolvedPath));
     std::sort(affected.begin(), affected.end());
     for (const auto& path : affected) InvalidateAssociations(path);
     return affected;
@@ -1119,7 +1119,7 @@ std::vector<SdfPath> MaterialService::ReloadResource(const std::string& resolved
 
 std::string MaterialService::ResourceKey(const std::string& path)
 {
-    return ResourcePathKey(path);
+    return ResourcePathKey(Utf8Path(path));
 }
 
 uint64_t MaterialService::ResourceGeneration() const
@@ -1136,7 +1136,7 @@ std::vector<std::string> MaterialService::MemoryResources(uint64_t* generation) 
     result.reserve(m_impl->memoryResourceKeys.size());
     for (const auto& key : m_impl->memoryResourceKeys)
         if (auto found = m_impl->resourceSourcePaths.find(key); found != m_impl->resourceSourcePaths.end())
-            result.push_back(found->second.generic_string());
+            result.push_back(Utf8Generic(found->second));
     return result;
 }
 
@@ -1177,7 +1177,7 @@ void MaterialService::InvalidateAll()
         for (const auto& [resource, paths] : m_impl->resourceDependents) {
             const auto actual=m_impl->resourceSourcePaths.find(resource);
             resources.push_back(actual==m_impl->resourceSourcePaths.end()
-                ? std::filesystem::path(resource) : actual->second);
+                ? Utf8Path(resource) : actual->second);
         }
     }
     const auto textures = prism::TextureService::Acquire();
@@ -1185,7 +1185,7 @@ void MaterialService::InvalidateAll()
         try { textures->invalidate(resource); }
         catch (const std::exception& error) {
             TF_WARN("Material resource invalidation failed for '%s': %s",
-                    resource.c_str(), error.what());
+                    Utf8(resource).c_str(), error.what());
         }
     }
     std::lock_guard<std::mutex> cacheLock(gMaterialCacheMutex);

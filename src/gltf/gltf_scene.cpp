@@ -22,11 +22,11 @@ glTFMesh::glTFMesh(const std::filesystem::path &file_path, bool materialx,
     }, nullptr);
     std::string err, warn;
     const bool ret = file_path.extension() == ".glb"
-        ? loader.LoadBinaryFromFile(&m_model, &err, &warn, file_path.string())
-        : loader.LoadASCIIFromFile(&m_model, &err, &warn, file_path.string());
+        ? loader.LoadBinaryFromFile(&m_model, &err, &warn, prism::Utf8(file_path))
+        : loader.LoadASCIIFromFile(&m_model, &err, &warn, prism::Utf8(file_path));
     if (!warn.empty()) std::cout << "Warning: " << warn << std::endl;
     if (!err.empty()) std::cout << "Error: " << err << std::endl;
-    if (!ret) throw std::runtime_error("Failed to parse glTF file: " + file_path.string());
+    if (!ret) throw std::runtime_error("Failed to parse glTF file: " + prism::Utf8(file_path));
 
     m_variant = findVariant(variant);
 
@@ -80,7 +80,7 @@ int glTFMesh::findVariant(const std::string& name) const
     }
     for (size_t i = 0; i < names.size(); ++i)
         if (names[i] == name) return int(i);
-    std::string message = "glTF variant '" + name + "' not found in " + m_path.string() + "; ";
+    std::string message = "glTF variant '" + name + "' not found in " + prism::Utf8(m_path) + "; ";
     if (names.empty()) throw std::runtime_error(message + "the file has no material variants");
     message += "available variants: ";
     for (size_t i = 0; i < names.size(); ++i) message += (i ? ", '" : "'") + names[i] + "'";
@@ -148,13 +148,13 @@ void glTFMesh::buildMaterials(bool materialx)
             // Equal documents publish to one file, which the loader
             // adds once.
             const auto path = prism::materialx::PublishMaterialXDocument(xml, cache, "gltf_");
-            if (!documents.insert(path.string()).second) ++reused;
+            if (!documents.insert(prism::Utf8(path)).second) ++reused;
             material.emplace();
             material->kind = prism::MaterialDesc::Kind::MaterialXFile;
-            material->path = path.string();
+            material->path = prism::Utf8(path);
             material->materialName = prism::gltf::kMaterialName;
             // Textures resolve beside the cached documents (as for USD).
-            material->searchPath = cache.string();
+            material->searchPath = prism::Utf8(cache);
             material->name = materialLabel(m);
             texcoordSets |= conversion.texcoordSets;
             color0 = color0 || conversion.usesVertexColor;
@@ -215,11 +215,11 @@ std::string glTFMesh::imageFile(int index, const std::filesystem::path& cache)
             : image.mimeType == "image/png" ? ".png" : image.mimeType == "image/webp" ? ".webp"
             : image.mimeType == "image/ktx2" ? ".ktx2" : "";
         if (extension.empty() && !image.uri.empty() && image.uri.rfind("data:", 0) != 0)
-            extension = std::filesystem::path(image.uri).extension().string();
+            extension = prism::Utf8(prism::Utf8Path(image.uri).extension());
         auto resource = prism::materialx::PublishMaterialResourceBytes(
             reinterpret_cast<const char*>(image.image.data()), image.image.size(),
             extension.empty() ? ".bin" : extension, cache);
-        name = resource->path.filename().generic_string();
+        name = prism::Utf8Generic(resource->path.filename());
     }
     m_imageFiles.emplace(index, name);
     return name;
