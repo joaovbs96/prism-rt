@@ -23,9 +23,11 @@ VERSION = "1.2.3"
 FILES = {
     "windows-x86_64.zip": ["bin/PrismRT.exe", "bin/openvdb.dll", "bin/fileformatUtils.dll", "prism_viewer.bat",
                            "bin/prismrt-viewer.exe", "bin/hydra_viewport_host.exe", "bin/prism_shaders.pack"],
-    "linux-x86_64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.so.14.0", "lib/prism_shaders.pack"],
-    "linux-x86_64-cli.tar.gz": ["bin/PrismRT", "lib/libopenvdb.so.14.0", "lib/prism_shaders.pack"],
-    "macos-arm64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.14.0.dylib"],
+    "linux-x86_64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.so.14.0", "lib/prism_shaders.pack",
+                            "lib/libfileformatUtils.so"],
+    "linux-x86_64-cli.tar.gz": ["bin/PrismRT", "lib/libopenvdb.so.14.0", "lib/prism_shaders.pack",
+                                "lib/libfileformatUtils.so"],
+    "macos-arm64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.14.0.dylib", "lib/libfileformatUtils.dylib"],
 }
 
 
