@@ -18,13 +18,34 @@ prism.gltf.load(scene, "model.glb")
 | `--gltf-light-scale F` | Multiply the light intensities |
 | `--honor-double-sided true` | Hide the back faces of single-sided materials |
 
-When OpenUSD has a file format plugin for glTF (on `PXR_PLUGINPATH_NAME`), the command line and Python open the file through it, as usdview does; otherwise they use PrismRT's built-in loader. In C++, `prism::gltf::Load` always uses the built-in loader, and `prism::usd::Load` the plugin. `--camera`, `--gltf-variant` and `--gltf-light-scale` work with both. [`--strict`](hydra_settings.md#strict-mode) also fails when the plugin drops or replaces data of the file. Through the plugin:
+## Loaders
 
-- Node animations play as in any USD file: `--time` chooses the time code, and without it the nodes are at rest. The built-in loader ignores animations.
-- Lines are drawn, as tubes of the default curve width (`--default-curve-width`, 1 scene unit). The built-in loader skips them.
-- `TANGENT` is not used: tangents come from the UVs.
+PrismRT has a built-in loader for glTF files and one for OBJ files. OpenUSD opens these files through file format plugins, which write them as USD. It finds plugins in its own folders and on `PXR_PLUGINPATH_NAME`.
 
-The sections below describe the built-in loader.
+| Program | Loader |
+| --- | --- |
+| C++: `prism::gltf::Load`, `prism::obj::Load` | Built-in, always |
+| usdview and other Hydra hosts, `prism::usd::Load`, `prism.usd.load`, references in USD files | The plugin, always |
+| Command line; Python: `prism.gltf.load`, `prism.obj.load`, `prism.render_backdrop` | Either |
+
+The command line and these Python functions use the plugin when OpenUSD has one for the file, and the built-in loader otherwise.
+
+- `PRISM_SCENE_LOADER=usd` asks for the plugin, and is an error where there is none. `PRISM_SCENE_LOADER=native` asks for the built-in loader. The variable is an [unsupported override](environment.md#class-c-unsupported-overrides).
+- When a plugin opens the file, one line of the output names it: `glTF: opened with OpenUSD's plugin usdGltf (<path of the plugin>)`. OpenUSD takes the first plugin that it finds for an extension, so a plugin on `PXR_PLUGINPATH_NAME` comes before a packaged one.
+- The options in the table above, the [default dome](site/usd_support.md#default-dome) and the results of the Python functions are the same with both loaders. [`--strict`](hydra_settings.md#strict-mode) also fails when the plugin drops or replaces data of the file.
+
+The sections below describe the built-in loader. The [plugins that PrismRT is tested with](https://github.com/joaovbs96/USD-Fileformat-plugins) give the same images, with these differences:
+
+| File | Through the plugin | Built-in loader |
+| --- | --- | --- |
+| Node animations, skinned meshes | As in any USD file: `--time` chooses the time code, and without it the nodes are at rest | Ignored: meshes are not skinned |
+| Lines | Thin tubes, a thousandth of the primitive's size wide | Skipped |
+| `TANGENT` | Not used: tangents come from the UVs | Used |
+| Several scenes and no `scene` entry | All scenes | The first scene |
+| Images and buffers outside the file's folder (paths with `..`, absolute paths) | Images are dropped with a warning; a file with such a buffer does not open | Loaded |
+| An external image or `.bin` over 512 MB | The same | Loaded, up to 2 GB |
+
+Other plugins, for example the original ones from Adobe, write other materials and lights.
 
 ## Geometry
 

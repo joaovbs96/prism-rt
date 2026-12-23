@@ -1,10 +1,13 @@
 #include "usd/plugin_scene_files.h"
 
+#include "core/scene_file_loader.h"
 #include "renderer/logger.h"
 #include "renderer/renderer_context.h"
 #include "scene/loaded_meshes.h"
 #include "scene/scene_internal.h"
 
+#include <pxr/base/plug/plugin.h>
+#include <pxr/base/plug/registry.h>
 #include <pxr/base/tf/diagnosticMgr.h>
 #include <pxr/base/tf/stringUtils.h>
 #include <pxr/base/tf/unicodeUtils.h>
@@ -24,7 +27,6 @@
 #include <pxr/usd/usdShade/material.h>
 
 #include <algorithm>
-#include <cstdlib>
 #include <iostream>
 #include <iterator>
 #include <mutex>
@@ -60,6 +62,7 @@ constexpr const char* kLostData[] = {
     "has invalid matrix", "is already traversed",
     // Materials.
     "MTL parsing error", "Failed to open material file", "skipping its gltf_pbr network",
+    "Cannot copy the UV transform",
 };
 
 bool LosesData(std::string const& warning)
@@ -174,6 +177,18 @@ bool HasGeometry(UsdStageRefPtr const& stage)
     return false;
 }
 
+// Names the plugin that opens a file: of several for one extension OpenUSD
+// takes the first that it finds.
+void ReportPlugin(std::string const& extension)
+{
+    const SdfFileFormatConstPtr format = SdfFileFormat::FindByExtension(extension.substr(1));
+    const PlugPluginPtr plugin =
+        format ? PlugRegistry::GetInstance().GetPluginForType(TfType::Find(*format)) : PlugPluginPtr();
+    if (plugin)
+        std::cout << (extension == ".obj" ? "OBJ" : "glTF") << ": opened with OpenUSD's plugin " << plugin->GetName()
+                  << " (" << plugin->GetPath() << ")\n";
+}
+
 // The ids of `now` that `before` does not have.
 template <class Id>
 std::vector<Id> Added(std::vector<Id> now, std::vector<Id> const& before)
@@ -187,13 +202,10 @@ std::vector<Id> Added(std::vector<Id> now, std::vector<Id> const& before)
 
 bool UsesSceneFilePlugin(std::string const& extension)
 {
-    const char* value = std::getenv("PRISM_SCENE_LOADER");
-    const std::string loader = value ? value : "";
-    if (!loader.empty() && loader != "native" && loader != "usd")
-        throw Error(ErrorCode::InvalidArgument, "PRISM_SCENE_LOADER must be native or usd");
-    if (loader == "native") return false;
+    const SceneFileLoader loader = ChosenSceneFileLoader();
+    if (loader == SceneFileLoader::Native) return false;
     if (SdfFileFormat::FindByExtension(extension.substr(1))) return true;
-    if (loader == "usd")
+    if (loader == SceneFileLoader::Plugin)
         throw Error(ErrorCode::InvalidArgument,
                     "PRISM_SCENE_LOADER is usd, but OpenUSD has no file format plugin for " + extension);
     return false;
@@ -201,9 +213,11 @@ bool UsesSceneFilePlugin(std::string const& extension)
 
 UsdStageRefPtr OpenSceneFile(std::filesystem::path const& path, std::string const& variant, bool strict)
 {
-    const bool obj = path.extension() == ".obj";
+    const std::string extension = SceneFileExtension(path);
+    const bool obj = extension == ".obj";
     if (!std::filesystem::exists(path))
         throw Error(ErrorCode::NotFound, (obj ? "OBJ file not found: " : "glTF file not found: ") + path.string());
+    ReportPlugin(extension);
     UsdStageRefPtr stage;
     std::vector<std::string> problems;
     {
@@ -261,8 +275,10 @@ std::vector<GltfStageCamera> GltfStageCameras(UsdStageRefPtr const& stage)
         if (!prim.IsA<UsdGeomCamera>()) continue;
         GltfStageCamera camera;
         camera.path = prim.GetPath();
-        // An unnamed camera has the name of its node, the parent prim.
+        // The display name keeps a name that no prim can have. The plugin calls an unnamed
+        // camera "Camera": it has the name of its node, the parent prim.
         camera.info.name = prim.GetDisplayName();
+        if (camera.info.name.empty() && prim.GetName() != "Camera") camera.info.name = prim.GetName().GetString();
         if (camera.info.name.empty()) camera.info.name = prim.GetParent().GetDisplayName();
         if (camera.info.name.empty()) camera.info.name = prim.GetParent().GetName().GetString();
         // A plugin that does not write the index: the camera's place on the stage.

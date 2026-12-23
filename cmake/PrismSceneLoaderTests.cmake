@@ -19,7 +19,7 @@ function(prism_add_scene_loader_test _check _loader)
     set_tests_properties(${_test} PROPERTIES ENVIRONMENT "${_prism_scene_loader_env}" TIMEOUT 300)
 endfunction()
 
-foreach(_check IN ITEMS camera variant light_scale errors)
+foreach(_check IN ITEMS camera variant light_scale errors upper_case)
     prism_add_scene_loader_test(${_check} native)
 endforeach()
 prism_add_scene_loader_test(fallback native)
@@ -57,7 +57,12 @@ function(prism_add_scene_plugins_to_tests)
 endfunction()
 
 set(_tests)
-foreach(_check IN ITEMS camera variant light_scale errors images malformed)
+foreach(_check IN ITEMS camera variant light_scale errors images malformed upper_case default
+        # The cases of tests/unit/cli/scene_loader_files.py.
+        file_gltf_webp file_gltf_upper_case_image file_gltf_interleaved file_obj_tga file_obj_bmp
+        file_obj_same_names file_obj_library_folder file_obj_two_libraries file_obj_tabs
+        file_obj_tab_after_keyword file_obj_indented file_obj_one_texture_coordinate
+        file_obj_gray_specular file_obj_map_scale)
     prism_add_scene_loader_test(${_check} usd)
     list(APPEND _tests prism_cli_scene_loader_${_check}_usd)
 endforeach()

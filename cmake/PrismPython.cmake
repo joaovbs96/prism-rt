@@ -236,12 +236,16 @@ if(PRISM_BUILD_HYDRA)
         if(NOT _prism_python_test STREQUAL "vulkan")
             list(APPEND _env "PRISM_DISABLE_VULKAN=1")  # CPU tests open no GPU device
         endif()
+        if(_prism_python_test MATCHES "^(backdrop|cli_equivalents|scene_files)$")
+            list(APPEND _env "PRISM_SCENE_LOADER=native")
+        endif()
         set_tests_properties(${_name} PROPERTIES ENVIRONMENT "${_env}" LABELS python
             TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
     endforeach()
-    # Again with OpenUSD's glTF and OBJ plugins (cmake/PrismSceneLoaderTests.cmake).
+    # Again through OpenUSD's glTF and OBJ plugins (cmake/PrismSceneLoaderTests.cmake).
     set(_prism_python_plugin_tests "")
     string(REPLACE "/python_tests" "/python_plugin_tests" _prism_python_plugin_env "${_prism_python_test_env}")
+    list(APPEND _prism_python_plugin_env "PRISM_SCENE_LOADER=usd")
     if(COMMAND prism_add_scene_plugins_to_tests)
         foreach(_prism_python_test IN ITEMS backdrop cli_equivalents scene_files)
             set(_name prism_python_plugin_${_prism_python_test})
@@ -269,6 +273,9 @@ if(PRISM_BUILD_HYDRA)
             ENVIRONMENT "${_prism_python_test_env};PRISM_DISABLE_VULKAN=1;PRISM_PARITY_CASE=${_case}"
             LABELS python TIMEOUT 900
             SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+        if(_line MATCHES "^    (gltf|obj)_case")
+            set_property(TEST ${_name} APPEND PROPERTY ENVIRONMENT PRISM_SCENE_LOADER=native)
+        endif()
         if(COMMAND prism_add_scene_plugins_to_tests AND _line MATCHES "^    (gltf|obj)_case")
             set(_name prism_python_plugin_parity_${_case})
             add_test(NAME ${_name}
