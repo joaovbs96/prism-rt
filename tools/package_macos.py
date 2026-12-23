@@ -445,7 +445,7 @@ ENVIRONMENT = {{
     "PXR_MTLX_STDLIB_SEARCH_PATHS": "../../../materialx/libraries",
     "PRISM_MATERIALX_MDL": "../../../materialx/libraries/mdl",
     "MDL_SDK_ROOT": "../../../mdl",
-    "PRISM_DXC": "../../../dxc/dxc",
+    "PRISM_DXC_DEFAULT": "../../../dxc/dxc",
 }}
 PRELOAD = []
 USD_DLL_DIRECTORIES = []

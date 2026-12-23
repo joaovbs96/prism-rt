@@ -4593,6 +4593,38 @@
    "readonly": true,
    "type": "_prism.RendererOptions"
   },
+  "prismrt.Renderer.prepare_device": {
+   "kind": "method",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": null,
+       "default": {
+        "value": null
+       },
+       "kind": "positional_or_keyword",
+       "name": "device"
+      },
+      {
+       "annotation": null,
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "settings"
+      },
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "var_keyword",
+       "name": "render_settings"
+      }
+     ],
+     "returns": "None"
+    }
+   ]
+  },
   "prismrt.Renderer.stats": {
    "kind": "method",
    "overloads": [
@@ -6691,6 +6723,11 @@
    "kind": "property",
    "readonly": true,
    "type": "int"
+  },
+  "prismrt.SessionStatus.preparing": {
+   "kind": "property",
+   "readonly": true,
+   "type": "bool"
   },
   "prismrt.SessionStatus.revision": {
    "kind": "property",

@@ -27,6 +27,15 @@ if(PRISM_VK_OIDN_PREFILTER_WEIGHTS)
     endif()
     install(FILES ${PRISM_VK_OIDN_PREFILTER_WEIGHTS} DESTINATION "${_prism_vk_oidn_install_dir}")
 endif()
+# The shader pack beside the installed prism module (cmake/PrismShaderPack.cmake).
+if(TARGET prism_shader_pack_run)
+    if(WIN32)
+        set(_prism_shader_pack_install_dir "${CMAKE_INSTALL_BINDIR}")
+    else()
+        set(_prism_shader_pack_install_dir "${CMAKE_INSTALL_LIBDIR}")
+    endif()
+    install(FILES "$<TARGET_FILE_DIR:prism>/prism_shaders.pack" DESTINATION "${_prism_shader_pack_install_dir}")
+endif()
 # The SDK headers (std-only except prism/usd.h); prism_sdk_consumer_test builds
 # against this component alone.
 install(DIRECTORY include/prism DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" COMPONENT prism_headers)

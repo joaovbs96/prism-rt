@@ -661,7 +661,7 @@ def packaged_config(usd: bool, msvc_minimum, usd_version, split: bool = False, v
         # OpenUSD's MaterialX plugin (usdMtlx) otherwise looks in the build machine's MaterialX.
         "PXR_MTLX_STDLIB_SEARCH_PATHS": core + "materialx/libraries",
         "PRISM_MATERIALX_MDL": core + "materialx/libraries/mdl",
-        "PRISM_DXC": core + "bin/dxc.exe",
+        "PRISM_DXC_DEFAULT": core + "bin/dxc.exe",
     }
     if split:
         # Beside prism.dll in the single wheel; elsewhere it needs the variable.
@@ -836,7 +836,7 @@ def split_destination(relative: Path) -> list[str]:
     parts = relative.parts
     if parts[0] == "bin":
         name = parts[1]
-        if name.lower() in ("prism.dll", "prism_usd.dll", "prism_paths.txt"):
+        if name.lower() in ("prism.dll", "prism_usd.dll", "prism_paths.txt", "prism_shaders.pack"):
             return ["prismrt"]
         if name.lower() in (n.lower() for n in MDL_LIBRARIES):
             return [SPLIT_MDL[0]]
@@ -1108,6 +1108,9 @@ def main() -> int:
             copy(weights / f"{model}.vkoidnw", package / "bin/vk_oidn" / f"{model}.vkoidnw")
     elif runtime.get("vkOidnRoot"):
         raise SystemExit(f"no vk_oidn weights beside {prism_dll}: rebuild the prism target")
+    # The shader pack, when the build wrote one (PRISM_SHADER_PACK).
+    if prism_dll and (prism_dll.parent / "prism_shaders.pack").is_file():
+        copy(prism_dll.parent / "prism_shaders.pack", package / "bin/prism_shaders.pack")
 
 
     # 3. USD's plug-in resources and plug-ins, beside its DLLs (USD finds

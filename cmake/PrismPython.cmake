@@ -292,6 +292,9 @@ add_custom_target(prismrt_wheel
     DEPENDS prismrt_python
     COMMENT "Building the prismrt wheel"
     VERBATIM)
+if(TARGET prism_shader_pack_run)
+    add_dependencies(prismrt_wheel prism_shader_pack_run)
+endif()
 
 # The wheel (tools/build_wheel.py): built from this tree,
 # installed into a fresh venv in the build directory and rendered there with

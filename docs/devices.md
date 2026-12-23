@@ -93,6 +93,8 @@ To match the CPU's texture filtering more closely, use these options. Both cost 
 
 A GPU device compiles shaders for each new set of materials, so the first render takes longer. The results are [cached](caches.md). In usdview, the CPU renders a preview meanwhile.
 
+On Vulkan, an interactive render (usdview, or a progressive session of the C++ and Python APIs) starts with the callables described below while the kernel compiles in the background. The kernel takes over at the first pass after it is ready, and the accumulation continues, so such an image mixes samples of the two layouts, which differ only by rounding. Offline renders (the CLI, `render()`, `prism_hydra_render`) wait for the kernel, so the same command always gives the same image. `PRISM_VULKAN_BACKGROUND_KERNEL=0` makes every render wait.
+
 Scenes with many materials use *callables*: each material compiles on its own instead of into one kernel. They compile faster and render slightly slower. `PRISM_VULKAN_CALLABLES` and `PRISM_METAL_CALLABLES` override the choice: `0` never, `1` always, `auto` (the default).
 
 If you change DXC or its flags, run `PrismRT --clear-cache shaders`.
@@ -129,8 +131,9 @@ Besides the variables above, these are for tuning and diagnosis. The images stay
 | `PRISM_GPU_MEDIUM_GUIDING=0` | Turns [medium guiding](hydra_settings.md#paths-prismpaths) off on the GPU |
 | `PRISM_GPU_OMIT_MEDIUM_GUIDING=1` | With `PRISM_GPU_MEDIUM_GUIDING=0`, also leaves its code out of the kernels |
 | `PRISM_DXC` | The DXC executable to use |
+| `PRISM_DXC_DEFAULT` | The DXC that comes with a package or wheel, which sets this variable; used when `PRISM_DXC` is not set |
 | `PRISM_GPU_STRICT=1` | Ends the process (exit code 3) on any GPU shader failure or fallback from a GPU device to the CPU |
-| `PRISM_TEST_BROKEN_SHADER=1` or `=2` | Tests only: breaks every kernel (`1`) or only the light AOV variant (`2`) |
+| `PRISM_TEST_BROKEN_SHADER=1`, `=2` or `=3` | Tests only: breaks every kernel (`1`), only the light AOV variant (`2`) or only the kernels that contain the materials (`3`) |
 | `PRISM_DXC_MEMORY_MIB` | Memory limit of a DXC process in MiB; default a quarter of the RAM, at most 8 GiB. Windows only |
 | `PRISM_VULKAN_RETRY_LARGE=1` | Retries kernels that exceeded `PRISM_DXC_MEMORY_MIB` in an earlier run |
 | `PRISM_VULKAN_SPLIT_CUTOUTS=1` | Separates opaque and cutout triangles of a mesh, for faster shadow rays |

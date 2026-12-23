@@ -304,6 +304,8 @@ for (prism::usd::RenderProductSpec const& product : file.products) {
 - `device` is `Auto`, `Cpu`, `Vulkan` or `Metal`. `Auto` uses the GPU if it can, else the CPU.
 - A device that is not available throws `Unsupported`. With `allowFallback`, the CPU replaces it and `deviceNote()` gives the reason. `deviceNote()` also says when a GPU device renders the current scene on the CPU because its shaders failed; the failure itself goes to the log sink (category `gpu`, see [GPU shader failures](devices.md#gpu-shader-failures)).
 - `Renderer::devices()` lists the devices. See [Render devices](devices.md).
+- `Renderer::prepareDevice(device)` starts creating the device and returns at once. Call it before you load the scene: a GPU device then compiles shaders while the materials load, as the command line does. The next `createSession` with the same `device` takes it. Images are unchanged.
+- `SessionStatus::preparing` is true while a progressive render's device prepares the scene or compiles a shader the passes need, the one of the light AOVs and the denoiser's guides included. The progress phase is then `device`, not `rendering`. The CPU may show samples meanwhile.
 - `setSettings`, `setCamera`, `resize`, `setAovs`, `setMaterialAovs`, `setUvLayout` and `setDenoise` apply to the next render.
 - For repeatable images, set `adaptiveThreshold` to 0 and fix `samples`.
 

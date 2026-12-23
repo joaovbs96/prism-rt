@@ -112,10 +112,17 @@ find_program(PRISM_DXC_EXECUTABLE dxc DOC "DXC compiler for the GPU devices")
 # A development build falls back to the DXC it was configured with when PRISM_DXC is unset. A build
 # for distribution (the wheels, the packages) sets PRISM_EMBED_BUILD_PATHS=OFF: the library then names
 # no folder of the build machine, and the GPU devices run the DXC the package's environment names
-# (PRISM_DXC), else the one on the PATH.
+# (PRISM_DXC_DEFAULT), else the one on the PATH.
 option(PRISM_EMBED_BUILD_PATHS "Compile the configured DXC path into the library as its default" ON)
 if(PRISM_DXC_EXECUTABLE)
     message(STATUS "PrismRT: DXC ${PRISM_DXC_EXECUTABLE}")
+    # Its version, which a shader pack must name (src/device/gpu/shader_pack.cpp).
+    execute_process(COMMAND "${PRISM_DXC_EXECUTABLE}" --version OUTPUT_VARIABLE _prism_dxc_version ERROR_QUIET)
+    string(REGEX REPLACE "[^A-Za-z0-9._-]+" " " _prism_dxc_version "${_prism_dxc_version}")
+    string(STRIP "${_prism_dxc_version}" _prism_dxc_version)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PRISM_DXC_EXECUTABLE}")
+    set_property(SOURCE src/device/gpu/shader_pack.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        "PRISM_DXC_VERSION=\"${_prism_dxc_version}\"")
     if(PRISM_EMBED_BUILD_PATHS)
         target_compile_definitions(prism PRIVATE PRISM_DXC_EXECUTABLE="${PRISM_DXC_EXECUTABLE}")
     endif()
@@ -325,7 +332,8 @@ if(PRISM_ENABLE_VULKAN)
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_compile_budget.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/link_unit_trimmer.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_cost_profile.cpp"
-                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_preview_filter.cpp")
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_preview_filter.cpp"
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/packed_shaders.cpp")
     target_compile_definitions(prism PRIVATE PRISM_HAS_VULKAN=1)
     if(WIN32)
         target_link_libraries(prism PUBLIC Vulkan::Vulkan)

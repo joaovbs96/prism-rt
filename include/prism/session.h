@@ -407,6 +407,10 @@ struct SessionStatus {
     // Bytes of render storage held between runs (ProgressiveOptions::
     // keepPassScratch); 0 when it is not kept.
     uint64_t passScratchBytes = 0;
+    // Running, but the device still prepares the scene or compiles a shader
+    // its passes need. The CPU may render samples meanwhile
+    // (ProgressiveOptions::gpuPreparationPreview).
+    bool preparing = false;
 };
 
 namespace detail { struct SessionAccess; }

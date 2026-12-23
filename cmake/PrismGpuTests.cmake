@@ -847,6 +847,28 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_METAL AND TARGET prism_compare_images)
         FIXTURES_REQUIRED prism_metal_callables_edit_clear SKIP_RETURN_CODE 77 TIMEOUT 900)
 endif()
 
+# The compute kernel compiled in the background of a progressive render: from an empty cache, then
+# with the raygen shaders in it.
+if(PRISM_ENABLE_VULKAN)
+    add_executable(prism_background_kernel_test tests/unit/devices/background_kernel_test.cpp)
+    target_link_libraries(prism_background_kernel_test PRIVATE prism)
+    set(_dir "${CMAKE_BINARY_DIR}/background_kernel")
+    add_test(NAME prism_background_kernel_vulkan_clear COMMAND ${CMAKE_COMMAND} -E rm -rf "${_dir}/cache")
+    add_test(NAME prism_background_kernel_vulkan_cold COMMAND prism_background_kernel_test cold)
+    add_test(NAME prism_background_kernel_vulkan_raygen COMMAND prism_background_kernel_test raygen)
+    add_test(NAME prism_background_kernel_vulkan COMMAND prism_background_kernel_test)
+    set_tests_properties(prism_background_kernel_vulkan_clear PROPERTIES FIXTURES_SETUP prism_background_kernel_cold)
+    set_tests_properties(prism_background_kernel_vulkan_cold prism_background_kernel_vulkan_raygen PROPERTIES
+        FIXTURES_SETUP prism_background_kernel_vulkan)
+    set_tests_properties(prism_background_kernel_vulkan_raygen PROPERTIES DEPENDS prism_background_kernel_vulkan_cold)
+    set_tests_properties(prism_background_kernel_vulkan_cold prism_background_kernel_vulkan_raygen PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_dir}/cache;PRISM_GPU_VERBOSE=1"
+        FIXTURES_REQUIRED prism_background_kernel_cold SKIP_RETURN_CODE 77 TIMEOUT 900)
+    set_tests_properties(prism_background_kernel_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_dir}/cache;PRISM_GPU_VERBOSE=1"
+        FIXTURES_REQUIRED prism_background_kernel_vulkan SKIP_RETURN_CODE 77 TIMEOUT 1800)
+endif()
+
 # Link-unit translations on each GPU device: a render of the prune gallery with an empty cache,
 # then one that reuses the stored translation, give the same image, and neither leaves a
 # database element referenced when the translation's transaction commits.

@@ -79,7 +79,9 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
     std::exception_ptr callbackError;
     auto snapshot = [&] {
         ProgressInfo info;
-        info.phase = phase;
+        const bool preparing = phase == "rendering" && !imageProgress.started.load(std::memory_order_relaxed);
+        info.phase = preparing ? "device" : phase;
+        if (preparing) info.detail = context->progress().Read().detail;
         info.samples = imageProgress.samples.load(std::memory_order_relaxed);
         info.targetSamples = imageProgress.target.load(std::memory_order_relaxed);
         info.activeFraction = imageProgress.activeFraction.load(std::memory_order_relaxed);

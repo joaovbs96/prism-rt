@@ -231,6 +231,10 @@ foreach ($dll in @("prism.dll", "prism_usd.dll")) {
 if (Test-Path -LiteralPath (Join-Path $stage "bin\vk_oidn")) {
     Copy-Tree (Join-Path $stage "bin\vk_oidn") (Join-Path $pkg "bin\vk_oidn")
 }
+# The shader pack, when the build wrote one (PRISM_SHADER_PACK).
+if (Test-Path -LiteralPath (Join-Path $stage "bin\prism_shaders.pack")) {
+    Copy-Item -LiteralPath (Join-Path $stage "bin\prism_shaders.pack") -Destination (Join-Path $pkg "bin")
+}
 Copy-Tree (Join-Path $stage "bin\assets") (Join-Path $pkg "bin\assets")
 # The material preview's stage, beside prism_usd.dll (docs/material_preview.md).
 Copy-Tree (Join-Path $stage "bin\resources") (Join-Path $pkg "bin\resources")
@@ -437,7 +441,7 @@ ENVIRONMENT = {
     "PXR_MTLX_STDLIB_SEARCH_PATHS": "$toRoot/materialx/libraries",
     "PRISM_MATERIALX_MDL": "$toRoot/materialx/libraries/mdl",
     "MDL_SDK_ROOT": "$toRoot/mdl",
-    "PRISM_DXC": "$toRoot/dxc/dxc.exe",
+    "PRISM_DXC_DEFAULT": "$toRoot/dxc/dxc.exe",
 }
 PRELOAD = ["$toRoot/mdl/bin/libmdl_sdk.dll", "$toRoot/mdl/bin/nv_openimageio.dll"]
 USD_DLL_DIRECTORIES = ["$toRoot/usd/lib"]

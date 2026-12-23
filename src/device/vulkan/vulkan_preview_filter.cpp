@@ -3,6 +3,7 @@
 #include "vulkan_dispatch_grid.h"
 #include "vulkan_material_calls.h"
 #include "device/gpu/hlsl_compiler.h"
+#include "device/gpu/shader_pack.h"
 #include "device/gpu/shader_sources.h"
 
 #include <algorithm>
@@ -47,13 +48,9 @@ void CheckVk(VkResult result, const char* what)
 // point), compiled once with DXC and cached like the render kernel.
 bool FilterSpirv(std::vector<char>* bytes, std::string* error)
 {
-    std::string shared, entry;
-    if (!gpu::LoadShaderSource("gpu/approximate_filter.hlsl", &shared) ||
-        !gpu::LoadShaderSource("gpu/vulkan/preview_filter.hlsl", &entry)) {
-        *error = "the preview filter's shader source is missing";
-        return false;
-    }
-    const std::string source = shared + "\n" + entry;
+    std::string source;
+    if (!PreviewFilterSource(&source, error)) return false;
+    if (gpu::PackedShader(source, gpu::HlslTarget::Spirv, {}, bytes) && PlausibleSpirv(*bytes)) return true;
     const auto directory = gpu::ShaderCacheDirectory("vulkan");
     const auto cached = directory /
         (gpu::SourceDigest(source + gpu::HlslCompilerSignature(gpu::HlslTarget::Spirv)) + ".spv");
@@ -79,6 +76,18 @@ void ComputeBarrier(VkCommandBuffer commands)
 }
 
 } // namespace
+
+bool PreviewFilterSource(std::string* source, std::string* error)
+{
+    std::string entry;
+    if (!gpu::LoadShaderSource("gpu/approximate_filter.hlsl", source) ||
+        !gpu::LoadShaderSource("gpu/vulkan/preview_filter.hlsl", &entry)) {
+        *error = "the preview filter's shader source is missing";
+        return false;
+    }
+    *source += "\n" + entry;
+    return true;
+}
 
 struct VulkanPreviewFilter::Impl {
     PreviewFilterDevice d;

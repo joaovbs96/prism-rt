@@ -15,6 +15,7 @@
 #include <string_view>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <thread>
 #include <vector>
 
@@ -317,9 +318,10 @@ int PCloseProcess(FILE* pipe) { return pclose(pipe); }
 std::string DxcExecutable()
 {
 #ifdef PRISM_DXC_EXECUTABLE
-    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), PRISM_DXC_EXECUTABLE, Utf8Getenv("PATH"));
+    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), std::getenv("PRISM_DXC_DEFAULT"), PRISM_DXC_EXECUTABLE,
+                                Utf8Getenv("PATH"));
 #else
-    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), nullptr, Utf8Getenv("PATH"));
+    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), std::getenv("PRISM_DXC_DEFAULT"), nullptr, Utf8Getenv("PATH"));
 #endif
 }
 
@@ -417,6 +419,14 @@ std::string HlslCompilerSignature(HlslTarget target, HlslStage const& stage)
     signature += std::format(" memory {}", DxcMemoryLimit());
 #endif
     return signature;
+}
+
+std::string HlslPackKey(std::string const& source, HlslTarget target, HlslStage const& stage)
+{
+    std::string text = StageOptions(stage) + " -HV 2021 " + TargetOptions(target) + "\n" + DfTableDefines();
+    text.reserve(text.size() + source.size());
+    std::copy_if(source.begin(), source.end(), std::back_inserter(text), [](char c) { return c != '\r'; });
+    return SourceDigest(text);
 }
 
 bool HlslTooLarge(std::string const& error) { return error.find(kTooLarge) != std::string::npos; }

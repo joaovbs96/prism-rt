@@ -62,6 +62,8 @@ _parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
 _parser.add_argument("--wheel-dir", help="install the prismrt wheels in this folder instead of building them")
 _parser.add_argument("--build-dir", help="build tree for the reference render (default: PRISM_TEST_BUILD)")
 _parser.add_argument("--compare", help="prism_compare_images (default: PRISM_TEST_COMPARE)")
+_parser.add_argument("--vulkan", action="store_true",
+                     help="also a Vulkan render, whose raygen shader the wheel's shader pack must hold")
 _parser.add_argument("--work-dir", help="staging folder (with --wheel-dir)")
 ARGS = _parser.parse_args()
 WHEEL_DIR = Path(ARGS.wheel_dir).resolve() if ARGS.wheel_dir else None
@@ -86,6 +88,7 @@ else:
 COMPANIONS = ["prismrt-core", "prismrt-denoiser", "prismrt-mdl"]
 SCRIPT = SOURCE / "tests/python/wheel_render.py"
 DOME_SCRIPT = SOURCE / "tests/python/wheel_default_dome.py"
+PACK_SCRIPT = SOURCE / "tests/python/wheel_shader_pack.py"
 # Caches under the build tree, so concurrent builds never share a folder.
 CACHE_ROOT = WORK / "cache"
 KEEP = ("SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERPROFILE",
@@ -318,7 +321,7 @@ def main() -> int:
     assert installed_names() == expected, installed_names()
 
     # 3. The wheel, sanitized.
-    for run_name in ("wheel", "wheel_dome", "reference"):
+    for run_name in ("wheel", "wheel_dome", "wheel_pack", "reference"):
         cache = CACHE_ROOT / run_name
         if cache.exists():
             shutil.rmtree(cache)
@@ -410,6 +413,13 @@ def main() -> int:
             run([COMPARE, WORK / "out_reference" / f"{name}.exr", WORK / "out_wheel" / f"{name}.exr", "--exact"],
                 logs / f"compare_{name}.log")
     assert wheel["denoising"], wheel["denoising_note"]
+
+    if ARGS.vulkan:
+        run([python, "-I", PACK_SCRIPT, "--cache", CACHE_ROOT / "wheel_pack"], logs / "shader_pack.log",
+            env=clean | {"PRISM_GPU_VERBOSE": "1", "PRISM_VULKAN_CALLABLES": "1"}, cwd=WORK)
+        log = (logs / "shader_pack.log").read_text(encoding="utf-8", errors="replace")
+        assert "shader pack: found a shader library" in log, log
+        assert "shader pack: no entry for a shader library" not in log, log
 
     # 6. Split: a companion removed afterwards is an ImportError that names
     # the fix (the packages are installed together; this is the safety net).

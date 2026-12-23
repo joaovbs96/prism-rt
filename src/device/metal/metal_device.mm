@@ -3018,7 +3018,14 @@ bool MetalDevice::RenderPreview(SceneManager& scene, PreviewRequest const& reque
 
 void MetalDevice::Prepare(SceneManager& scene)
 {
-    if (RendersOnCpu(scene)) m_cpu->Prepare(scene);
+    if (RendersOnCpu(scene)) {
+        m_cpu->Prepare(scene);
+        return;
+    }
+    if (!m_impl->expectAovs.load()) return;
+    std::lock_guard lock(m_renderMutex);
+    std::string ignored; // reported by the frame that needs the variant
+    (void)m_impl->prepareLightAovs(&ignored);
 }
 
 void MetalDevice::PrepareAhead(SceneManager& scene)
@@ -3077,9 +3084,9 @@ bool MetalDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::m
 }
 
 bool MetalDevice::PrepareLightAovs(std::string* error) { return m_impl->prepareLightAovs(error); }
-void MetalDevice::ExpectLightAovs()
+bool MetalDevice::ExpectLightAovs()
 {
-    if (m_impl->expectAovs.exchange(true)) return;
+    if (m_impl->expectAovs.exchange(true)) return true;
     std::shared_ptr<const gpu::MdlShaderCode> compiling;
     uint32_t features = 0;
     {
@@ -3088,6 +3095,7 @@ void MetalDevice::ExpectLightAovs()
         features = m_impl->kernelCompilingFeatures;
     }
     if (compiling) m_impl->startAovCompile(compiling, features);
+    return false;
 }
 
 GpuSceneData const& MetalDevice::Data() const { return *m_impl->data; }

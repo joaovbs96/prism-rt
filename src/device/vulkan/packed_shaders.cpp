@@ -1,0 +1,132 @@
+#include "packed_shaders.h"
+#include "vulkan_denoiser.h"
+#include "vulkan_preview_filter.h"
+
+#include "device/gpu/kernel_features.h"
+
+#include <format>
+#include <optional>
+#include <set>
+
+namespace prism::device::vulkan {
+
+namespace {
+
+using namespace prism::device::gpu;
+
+// The choices a row of the table combines, as bits.
+enum Modes : uint32_t { kCompact = 1, kProgram = 2, kNoReorder = 4, kReorder = kCompact | kProgram };
+enum Surfaces : uint32_t { kOpaque = 1, kGlass = 2, kSubsurface = 4 }; // glass and subsurface may nest
+enum Cutouts : uint32_t { kNoCutouts = 1, kCutouts = 2 };
+enum Lights : uint32_t {
+    kDomeOnly = 1,       // one dome, or constant emission alone
+    kEmitters = 2,       // a dome beside emitting triangles
+    kOneLight = 4,       // an analytic light, or more than kMaxAllLights
+    kFewLights = 8,      // two or three analytic lights
+    kLightsAndDome = 16, // analytic lights beside a dome
+    kFewSpots = 32,      // kFewLights, some shaped
+    kSpotsAndDome = 64,  // kLightsAndDome, some shaped
+    kAnyLights = 127
+};
+enum Extras : uint32_t {
+    kTextured = 1,
+    kTexturedEmission = 2,
+    kSmoothGlass = 4, // manifold estimation
+    kSpheres = 8,     // analytic spheres
+    kLightAovs = 16,  // direct and indirect light apart, for the denoiser
+};
+
+struct SceneSet {
+    uint32_t modes, surfaces, cutouts, lights, extras;
+};
+
+// Each row is every combination of its choices; a shorter table makes a
+// smaller pack, and the scenes it leaves out compile their shader with DXC.
+constexpr SceneSet kSceneSets[] = {
+    {kReorder, kOpaque | kGlass | kSubsurface, kNoCutouts | kCutouts, kAnyLights, kTextured},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, 0},
+    {kReorder, kOpaque | kGlass, kNoCutouts | kCutouts, kDomeOnly, kTextured | kTexturedEmission},
+    {kReorder, kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kSmoothGlass},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kSpheres},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kTextured | kSpheres},
+    {kReorder, kOpaque | kGlass | kSubsurface, kNoCutouts | kCutouts, kDomeOnly | kFewLights | kLightsAndDome,
+     kTextured | kLightAovs},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kLightAovs},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kSpheres | kLightAovs},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kTextured | kSpheres | kLightAovs},
+    {kNoReorder, kOpaque | kGlass | kSubsurface, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured},
+};
+
+uint32_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t extras)
+{
+    // No feature, then what the set has.
+    const bool media = surface == kSubsurface;
+    uint32_t features = PredictedKernelFeatures(std::optional<prism::SceneOutlook>{}, media, cutouts == kCutouts,
+                                                (extras & kTextured) != 0u, true, media);
+    if (lights >= kOneLight) features |= kFeatureAnalyticLights;
+    if (lights == kEmitters || lights == kLightsAndDome || lights == kSpotsAndDome)
+        features |= kFeatureSamplingOptions | kFeatureFusedLights;
+    if (lights == kFewLights || lights == kFewSpots) features |= kFeatureFusedLights;
+    if (lights == kFewSpots || lights == kSpotsAndDome) features |= kFeatureShapedLights;
+    if ((extras & kSmoothGlass) != 0u) features |= kFeatureMnee;
+    if ((extras & kSpheres) != 0u) features |= kFeatureSpheres;
+    return features;
+}
+
+template<class Work> void ForEachBit(uint32_t bits, Work const& work)
+{
+    for (uint32_t bit = 1; bit <= bits; bit <<= 1)
+        if ((bits & bit) != 0u) work(bit);
+}
+
+} // namespace
+
+std::vector<RaygenVariant> PackedRaygens()
+{
+    std::vector<RaygenVariant> variants;
+    for (SceneSet const& set : kSceneSets)
+        ForEachBit(set.modes, [&](uint32_t mode) {
+            ForEachBit(set.surfaces, [&](uint32_t surface) {
+                ForEachBit(set.cutouts, [&](uint32_t cutouts) {
+                    ForEachBit(set.lights, [&](uint32_t lights) {
+                        RaygenVariant& variant = variants.emplace_back();
+                        variant.reorder = mode == kCompact ? ReorderMode::Compact
+                            : mode == kProgram             ? ReorderMode::Program
+                                                           : ReorderMode::Off;
+                        variant.varyingEmitters = (set.extras & kTexturedEmission) != 0u;
+                        variant.nestedDielectrics = surface != kOpaque;
+                        variant.lightAovs = (set.extras & kLightAovs) != 0u;
+                        variant.kernelFeatures = Features(surface, cutouts, lights, set.extras);
+                    });
+                });
+            });
+        });
+    return variants;
+}
+
+bool PackedSources(std::vector<PackedSource>* sources, std::string* error)
+{
+    std::set<std::string> seen;
+    auto add = [&](std::string name, std::string source, gpu::HlslStage stage) {
+        if (seen.insert(gpu::HlslPackKey(source, gpu::HlslTarget::Spirv, stage)).second)
+            sources->push_back({std::move(name), std::move(source), std::move(stage)});
+    };
+    std::string source;
+    for (RaygenVariant const& v : PackedRaygens()) {
+        if (!RaygenSource(v.reorder, kReorderByProgramMinPrograms, v.varyingEmitters, &source, error, v.lightAovs,
+                          v.nestedDielectrics, v.kernelFeatures))
+            return false;
+        add(std::format("raygen {}{}{}{} {:x}", ReorderModeName(v.reorder), v.nestedDielectrics ? " nested" : "",
+                        v.varyingEmitters ? " emitters" : "", v.lightAovs ? " light AOVs" : "", v.kernelFeatures),
+            source, gpu::HlslStage{kMaterialCallProfile, ""});
+    }
+#if PRISM_HAS_VK_OIDN
+    if (!DenoiserPassSource(&source, error)) return false;
+    add("denoiser", source, {});
+#endif
+    if (!PreviewFilterSource(&source, error)) return false;
+    add("preview filter", source, {});
+    return true;
+}
+
+} // namespace prism::device::vulkan

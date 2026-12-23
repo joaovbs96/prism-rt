@@ -11,8 +11,8 @@ and its companions prismrt-core, prismrt-mdl and prismrt-denoiser
 and version; prismrt requires each companion at exactly that version. No
 other file may be there (the single wheel and local linux_x86_64 wheels are
 not uploaded). The wheel holding the prism library carries that library's
-licences (build_wheel.PRISM_LIBRARY_LICENSES). --tag also checks that the
-version is the tag's (vX.Y.Z).
+licences (build_wheel.PRISM_LIBRARY_LICENSES) and, except on macOS, the
+shader pack. --tag also checks that the version is the tag's (vX.Y.Z).
 Standard library only; `twine check --strict` covers the rendering of the
 description.
 """
@@ -31,6 +31,7 @@ from build_wheel import PRISM_LIBRARY, PRISM_LIBRARY_LICENSES, read_version  # n
 PLATFORMS = ("win_amd64", "manylinux_2_28_x86_64", "macosx_14_0_arm64")
 COMPANIONS = ("prismrt_core", "prismrt_mdl", "prismrt_denoiser")
 SIZE_LIMIT = 100 * 2**20
+SHADER_PACK = "prismrt/bin/prism_shaders.pack"
 
 
 def metadata(wheel: Path) -> email.message.Message:
@@ -68,7 +69,7 @@ def check(directory: Path, version: str, platforms: list[str]) -> list[str]:
         errors.append(f"{name}: not one of the release's wheels")
     for name in sorted(set(expected) - set(present)):
         errors.append(f"{name}: missing")
-    for name, (distribution, _) in sorted(expected.items()):
+    for name, (distribution, platform) in sorted(expected.items()):
         wheel = present.get(name)
         if wheel is None:
             continue
@@ -88,6 +89,8 @@ def check(directory: Path, version: str, platforms: list[str]) -> list[str]:
             errors.append(f"{name}: METADATA names {meta['Name']}")
         if meta["Version"] != version:
             errors.append(f"{name}: METADATA version {meta['Version']}, expected {version}")
+        if distribution == "prismrt" and not platform.startswith("macosx") and SHADER_PACK not in members:
+            errors.append(f"{name}: no {SHADER_PACK}")
         if distribution == "prismrt":
             requires = {re.sub(r"\s+", "", r.split(";")[0]).replace("_", "-").lower()
                         for r in meta.get_all("Requires-Dist") or []}
