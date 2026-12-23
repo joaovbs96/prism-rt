@@ -112,6 +112,7 @@ These settings change the noise and speed, not the converged image, except `maxD
 | `prism:geometry:backdropShape` | `cyclorama` | | `--backdrop-shape` | Scene | Shape of the backdrop: `cyclorama` (the floor curves up into the wall) or `wall` (a flat wall in a sharp corner). An unknown name warns and keeps the previous shape |
 | `prism:geometry:backdropUpAxis` | `y` | | `--backdrop-up-axis` | Scene | Up axis of the backdrop: `y` or `z`. Hosts pass the stage's `upAxis`; the command line reads it from the stage |
 | `prism:geometry:backdropAzimuth` | 0 | any (slider -180 to 180, step 1) | `--backdrop-azimuth` | Scene | Turns the backdrop and its key light about the up axis, in degrees, counter-clockwise seen from above, from the quarter turn that faces the render camera |
+| `prism:geometry:backdropLightBounce` | `color` | | `--backdrop-light-bounce` | Scene | Light the subject bounces to the backdrop: `color` (physically correct) or `neutral` (as bright, without the subject's colour; [Light bounce](backdrop.md#light-bounce)). An unknown name warns and keeps the previous value |
 | `prism:geometry:sphereBatching` | false | | Hydra | Scene | Experimental: groups spheres in batches of up to 1024 |
 | `prism:geometry:hiddenGeometryBudgetMiB` | 0 | 0 and up | Hydra | None | Memory kept for hidden meshes; 0 is unlimited |
 

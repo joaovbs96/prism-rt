@@ -36,19 +36,31 @@ While the backdrop is on, only its own lights light the scene. The scene's light
 
 The wall stands where the cyclorama's curve starts on the floor, a fixed gap behind the subject's bounds that follows from their size. There is no setting for this distance. The floor, material, lights, camera, orientation and units are the same for both shapes.
 
+## Light bounce
+
+The subject's surfaces bounce light to the backdrop, in their own colour: a red model tints the floor and the wall next to it. `--backdrop-light-bounce neutral` takes that colour out:
+
+| Light bounce | Backdrop |
+| --- | --- |
+| `color` | The default, and physically correct: bounced light has the colour of the surfaces it comes from |
+| `neutral` | The backdrop is as bright as with `color`, in the colour it has without the subject, so its shadows and contact areas stay neutral |
+
+`neutral` is not physically correct. It is for product and catalogue pictures, where the background should show the shape of the shadow and no colour of the model. It changes only the backdrop's own pixels: the subject looks the same, also in its reflections of the backdrop. The colour of light that passes through the subject, such as coloured glass, goes too; light from emissive parts of the subject keeps its colour. On a GPU, the first start of a scene with `neutral` takes longer, because its shaders are compiled then.
+
 ## Options
 
 | Command line | Hydra setting | Python | Meaning |
 | --- | --- | --- | --- |
 | `--backdrop STYLE` | `prism:geometry:backdrop` | `style` | `none`, `light` or `dark`. Default `none`, or `PRISM_BACKDROP` |
 | `--backdrop-shape SHAPE` | `prism:geometry:backdropShape` | `shape` | `cyclorama` or `wall`. Default `cyclorama` |
+| `--backdrop-light-bounce BOUNCE` | `prism:geometry:backdropLightBounce` | `light_bounce` | `color` or `neutral` ([Light bounce](#light-bounce)). Default `color` |
 | `--backdrop-up-axis y\|z` | `prism:geometry:backdropUpAxis` | `up_axis` | The scene's up axis. Default: the USD stage's `upAxis`; `y` for glTF and OBJ |
 | `--backdrop-azimuth DEGREES` | `prism:geometry:backdropAzimuth` | `azimuth` | Turns the backdrop, its key light and its camera about the up axis, counter-clockwise seen from above. Default 0: the wall is at -Z, or at +Y when Z is up; with a camera of your own, it counts from the side that faces that camera (see [Camera](#camera)) |
 | `--backdrop-bounds X0,Y0,Z0,X1,Y1,Z1` | | `bounds` | The subject's world bounds. Default: the bounds of the scene's visible geometry, volumes left out |
 | `--width`, `--height` | | `width`, `height` | The camera frames the subject for this aspect ratio. Python's default is 768x512 |
 | `--env`, `--env-color` | | | Keep these instead of the backdrop's dome |
 
-On the command line, the precedence is the option, then the RenderSettings prim's `prism:geometry:backdrop`, then `PRISM_BACKDROP`. `--backdrop-shape` takes the option, then `prism:geometry:backdropShape`, then the default.
+On the command line, the precedence is the option, then the RenderSettings prim's `prism:geometry:backdrop`, then `PRISM_BACKDROP`. `--backdrop-shape` takes the option, then `prism:geometry:backdropShape`, then the default, and `--backdrop-light-bounce` does the same with `prism:geometry:backdropLightBounce`.
 
 ## Camera
 
@@ -98,6 +110,7 @@ options.style = prism::BackdropStyle::Dark;
 options.aspectRatio = 16.0 / 9.0;
 options.azimuth = 30.0;  // degrees about the up axis
 options.shape = prism::BackdropShape::Wall;  // default: Cyclorama
+options.lightBounce = prism::BackdropLightBounce::Neutral;  // default: Color
 // With a camera of your own: face it (the quarter turn towards it, then the azimuth).
 // options.facing = std::array<double, 3>{0.0, 1.5, -8.0};
 const prism::Backdrop backdrop = prism::AddBackdrop(scene, options);
@@ -111,7 +124,7 @@ For USD files, `prism::usd::LoadWithBackdrop` (`prism/usd.h`) loads the stage wi
 
 | Problem | Command line | Python and C++ |
 | --- | --- | --- |
-| An unknown style, shape or axis | Error, exit status 1 | `InvalidArgumentError` (Hydra: a warning, and the previous value stays) |
+| An unknown style, shape, light bounce or axis | Error, exit status 1 | `InvalidArgumentError` (Hydra: a warning, and the previous value stays) |
 | The scene has no visible geometry (volumes do not count) | Error, exit status 1 | `InvalidArgumentError` |
 | `--backdrop` with `--material` | Error, exit status 1 | |
 | A second backdrop in one scene | | `InvalidArgumentError` |

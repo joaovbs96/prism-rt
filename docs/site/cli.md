@@ -132,6 +132,7 @@ The other options for sampling, light paths, geometry, materials, devices, denoi
 | --- | --- | --- |
 | `--backdrop none\|light\|dark` | `none` (`PRISM_BACKDROP`) | Puts the scene on a [studio backdrop](../backdrop.md): a floor curving into a wall, with its own lights and a camera that frames the scene |
 | `--backdrop-shape cyclorama\|wall` | `cyclorama` | `wall`: a flat wall in a sharp corner instead of the curve, where the curve would start |
+| `--backdrop-light-bounce color\|neutral` | `color` | `neutral`: light the subject bounces to the backdrop loses the subject's colour and keeps its brightness ([Light bounce](../backdrop.md#light-bounce)); not physically correct |
 | `--backdrop-up-axis y\|z` | The stage's `upAxis`; `y` for glTF and OBJ | Up axis of the scene |
 | `--backdrop-azimuth DEGREES` | 0 | Turns the backdrop, its lights and its camera about the up axis, counter-clockwise seen from above |
 | `--backdrop-bounds X0,Y0,Z0,X1,Y1,Z1` | The scene's bounds | World bounds of the subject, to leave out a ground plane or a sky |
