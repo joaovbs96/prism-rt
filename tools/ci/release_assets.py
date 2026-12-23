@@ -33,8 +33,10 @@ PACKAGES = ("windows-x86_64.zip", "linux-x86_64.tar.gz", "macos-arm64.tar.gz")
 PACKAGE_FILES = {
     "windows-x86_64.zip": (r"bin/openvdb\.dll", r"bin/prism_shaders\.pack", r"bin/fileformatUtils\.dll", r"prism_viewer\.bat",
                            r"bin/prismrt-viewer\.exe", r"bin/hydra_viewport_host\.exe"),
-    "linux-x86_64.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack", r"lib/libfileformatUtils\.so"),
-    "macos-arm64.tar.gz": (r"lib/libopenvdb[^/]*\.dylib", r"lib/libfileformatUtils\.dylib"),
+    "linux-x86_64.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack", r"lib/libfileformatUtils\.so",
+                            r"prism_viewer\.sh", r"bin/prismrt-viewer", r"bin/hydra_viewport_host"),
+    "macos-arm64.tar.gz": (r"lib/libopenvdb[^/]*\.dylib", r"lib/libfileformatUtils\.dylib", r"prism_viewer\.sh",
+                           r"bin/prismrt-viewer", r"bin/hydra_viewport_host"),
 }
 # Bundle name: the wheel platform tag (tools/ci/check_dists.py PLATFORMS).
 WHEEL_PLATFORMS = {"windows-x86_64": "win_amd64", "linux-x86_64": "manylinux_2_28_x86_64",

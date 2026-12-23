@@ -66,6 +66,15 @@ def dependency_roots(build: Path) -> list[Path]:
     return [Path(root) for root in sorted(roots - {"", "/usr", "/usr/local"})]
 
 
+def python_library(build: Path) -> str:
+    """The libpython of the PrismRT build."""
+    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    found = re.search(r"^_Python3_LIBRARY_RELEASE:INTERNAL=(.+)$", cache, re.MULTILINE)
+    if not found or not Path(found[1]).is_file():
+        raise SystemExit(f"{build / 'CMakeCache.txt'} names no libpython (_Python3_LIBRARY_RELEASE)")
+    return found[1]
+
+
 def rust_folders() -> list[Path]:
     """Cargo's and rustup's folders: the sources of the crates and, if installed, of the standard library."""
     return [Path(os.environ.get(name) or Path.home() / folder)
@@ -107,8 +116,12 @@ def build_host(source: Path, args) -> Path:
                f"-DPrism_DIR={(sdk / 'lib/cmake/Prism').as_posix()}"]
     if sys.platform == "win32":
         command += ["-G", "Visual Studio 17 2022", "-A", "x64"]
-    elif shutil.which("ninja"):
-        command += ["-G", "Ninja"]
+    else:
+        # No run path into the build machine: the package scripts set the package's.
+        command += ["-DCMAKE_SKIP_RPATH=ON"] + (["-G", "Ninja"] if shutil.which("ninja") else [])
+    if sys.platform == "darwin":
+        # OpenUSD's libraries leave Python's symbols to the program (CMakeLists.txt, PRISM_LINK_PYTHON_IN_EXECUTABLES).
+        command.append(f'-DCMAKE_EXE_LINKER_FLAGS="{python_library(args.prism_build)}"')
     mapped = [(folder, folder.name) for folder in dependency_roots(args.prism_build)]
     mapped += [(source, "viewer-host"), (tree, "build"), (sdk, "prism-sdk")]
     environment = mapped_environment(mapped, args.jobs)
@@ -151,6 +164,9 @@ def main() -> int:
     args.log.write_bytes(b"")
     pins = json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))["viewer"]
     os.environ["RUSTUP_TOOLCHAIN"] = pins["rust"]
+    if sys.platform == "darwin":
+        # The deployment target of PrismRT's own libraries (CMakeLists.txt), for both compilers.
+        os.environ.setdefault("MACOSX_DEPLOYMENT_TARGET", "14.0")
     viewer, host = args.viewer_source.resolve(), args.host_source.resolve()
     commits = []
     for source, key in ((viewer, "commit"), (host, "host_commit")):

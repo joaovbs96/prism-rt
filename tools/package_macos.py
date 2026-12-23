@@ -2,14 +2,16 @@
 """Builds the relocatable PrismRT macOS package (a folder and a tarball).
 
     python3 tools/package_macos.py [--build-dir build-mac] [--out <dir>] [--commit HEAD] [--package-version V]
-                                   [--python <python prefix>] [--site-packages <dir>] [--skip-archive]
+                                   [--python <python prefix>] [--site-packages <dir>]
+                                   [--viewer-root <dir> | --skip-viewer] [--skip-archive]
 
 The macOS counterpart of tools/package_windows.ps1, with the same layout and
 launchers (tools/package/macos): installs PrismRT from an existing build
 (the PrismRT command line, libprism, libprism_usd, the Hydra delegate and its
 usdview plug-in, the prismrt Python module on the same libraries), copies
 OpenUSD with usdview and the pbrt-v4, Mitsuba 3, glTF and OBJ plugins
-(build_wheel.SCENE_PLUGINS), the MaterialX libraries, the MDL SDK, DXC, a private
+(build_wheel.SCENE_PLUGINS), the MaterialX libraries, the MDL SDK, DXC,
+PrismRT Viewer (tools/package_viewer.py), a private
 Python (a relocatable python-build-standalone
 install, ``--python``) with PySide6, PyOpenGL, NumPy and OpenColorIO
 (``--site-packages``, the versions tools/deps.json names), writes the
@@ -51,6 +53,7 @@ from build_wheel import (check_file_formats, check_no_embedded_build_paths, chec
                          usdview_licenses)
 from wheel_macos import (CONVERTER, DXC_LIBRARY, MDL_LIBRARIES, LoadCommands, Walker, check, install_name, is_macho,  # noqa: E402
                          relink, strip_and_sign)
+import package_viewer  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -220,12 +223,14 @@ def main() -> int:
     parser.add_argument("--python", type=Path, help="the private Python's prefix (default: the build's)")
     parser.add_argument("--site-packages", type=Path, required=True,
                         help="a site-packages holding " + ", ".join(DISTRIBUTIONS))
+    package_viewer.add_options(parser)
     parser.add_argument("--skip-archive", action="store_true")
     args = parser.parse_args()
     check_no_embedded_build_paths(args.build_dir.resolve(), "package")
     if sys.platform != "darwin":
         raise SystemExit("package_macos.py builds the macOS package")
 
+    viewer = package_viewer.viewer_root(args)
     build = args.build_dir.resolve()
     out = (args.out or build / "package").resolve()
     runtime = json.loads((build / "prism-runtime.json").read_text(encoding="utf-8"))
@@ -271,6 +276,9 @@ def main() -> int:
         copy_file(stage / "lib" / name, package / "lib" / name, copied)
     copy_tree(stage / "lib/resources", package / "lib/resources", copied)
     copy_tree(stage / "lib/usd/plugins", package / "lib/usd/plugins", copied)
+    if viewer:
+        for name in (package_viewer.VIEWER, package_viewer.HOST):
+            copy_file(viewer / "bin" / name, package / "bin" / name, copied)
     # The C++ SDK (docs/sdk.md): the public headers and the CMake package (find_package(Prism CONFIG))
     # of libprism and libprism_usd, which name the libraries in lib.
     subprocess.run(["cmake", "--install", str(build), "--component", "prism_sdk", "--prefix", str(package)],
@@ -433,8 +441,10 @@ def main() -> int:
         f"  Python {python_dir[len('python'):]}, PySide6 {distribution_version(venv_python, 'PySide6')}"))
     if "{" in versions or "'" in versions:
         raise SystemExit("the README's dependency versions are not plain versions:\n" + versions)
-    for name in LAUNCHERS:
+    for name in LAUNCHERS + ((package_viewer.LAUNCHER,) if viewer else ()):
         text = (TEMPLATES / name).read_text(encoding="utf-8").replace("@PRISM_DEPENDENCY_VERSIONS@", versions)
+        if not viewer:
+            text = package_viewer.readme_without_viewer(text)
         (package / name).write_text(text, encoding="utf-8")
         (package / name).chmod(0o755 if name.endswith(".sh") and name != "env_setup.sh" else 0o644)
     (package / "VERSION.txt").write_text(f"{sha}\nversion {version}\n", encoding="ascii")
@@ -481,6 +491,8 @@ MSVC_RUNTIME_MINIMUM = None
     if (ROOT / "NOTICE").is_file():
         take("PrismRT-NOTICE", ROOT / "NOTICE")
     take("THIRD_PARTY_NOTICES", ROOT / "THIRD_PARTY_NOTICES.md")
+    if viewer:
+        package_viewer.copy_licenses(viewer, licenses)
     take("StandardShaderBall", ROOT / "resources/shaderball/LICENCE")
     take("OpenUSD", usd_root / "LICENSE.txt")
     take("OpenUSD-NOTICE", usd_root / "NOTICE.txt")
@@ -555,6 +567,8 @@ MSVC_RUNTIME_MINIMUM = None
     check_render(package)
     check_scene_plugins(package / "python.sh", package / "prism_render.sh")
     check_file_formats(package / "python.sh")
+    if viewer:
+        package_viewer.check_viewer(package, version)
     remove_bytecode(package)
     check_no_local_paths(package, (package, build), "package")
 

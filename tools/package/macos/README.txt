@@ -15,7 +15,8 @@ Quick start
    not notarized: clear the flag once before the first run:
        xattr -dr com.apple.quarantine prismrt-<version>
 2. Run ./usdview.sh in that folder. It opens the bundled Cornell box
-   in usdview rendered by PrismRT. To open your own scene:
+   in usdview rendered by PrismRT. To open your own USD (.usd, .usda, .usdc,
+   .usdz), glTF (.gltf, .glb) or OBJ scene:
        ./usdview.sh path/to/scene.usd
    Other usdview options can follow the scene (./usdview.sh --help).
 3. The first render of a scene compiles its materials and (on the GPU) the
@@ -29,6 +30,13 @@ Other launchers
                      folder. Otherwise it passes its arguments through, e.g.
                        ./prism_render.sh --scene my.usd --camera /Camera --spp 256 --output out.png
                      Run ./prism_render.sh --help for all options.
+  prism_viewer.sh    PrismRT Viewer (preview): a small window that shows USD, glTF and
+                     OBJ scenes and MaterialX materials (.mtlx) rendered by
+                     PrismRT. Open a file with its Open button, drag one onto the
+                     window, name one after the launcher, or start one of the
+                     sample scenes.
+                     It writes its log files, viewer.log and host.log, to the
+                     folder prismrt-viewer of the temporary folder ($TMPDIR).
   list_devices.sh    Lists the render devices PrismRT can use.
   python.sh          The package's Python 3.12 with the prismrt module (the
                      Python API, docs/python.md) and USD's pxr importable:
@@ -42,6 +50,7 @@ Requirements
     shaders with SPIRV-Cross, which is part of the package. Apple's Metal
     shader converter is neither part of this package nor used by it; only
     PrismRT built from source with it can use it (docs/metal_shader_paths.md).
+  - PrismRT Viewer needs nothing else.
   - About 2 GB of free disk space once extracted.
 
 Choosing the device
@@ -104,6 +113,14 @@ which lists every component.
     (MIT, Apache 2.0 or Boost), stb_image and stb_image_write (MIT or
     public domain), tinyply (public domain) and tinyexr with OpenEXR code
     (BSD 3-clause)
+  - The glTF and OBJ plugins (usdGltf, usdObj), a fork of Adobe's
+    USD-Fileformat-plugins, Apache 2.0, with tinygltf, nlohmann/json and fmt
+    (MIT), fast_float (MIT or Apache 2.0) and stb_image and stb_image_write
+    (MIT or public domain)
+  - PrismRT Viewer and its Hydra host, Apache 2.0, with the Rune UI framework,
+    Rust crates and the Rust standard library (MIT, Apache 2.0, BSD, Zlib and
+    similar) and the Inter and IBM Plex Mono fonts (SIL Open Font License 1.1);
+    see licenses/PrismRT-Viewer-third-party-notices.txt
   - Intel Embree, Apache 2.0
   - Intel Open Image Denoise (CPU and Metal devices), Apache 2.0
   - Intel oneTBB, Apache 2.0
