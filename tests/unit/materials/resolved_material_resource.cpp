@@ -219,6 +219,49 @@ int main(int argc, char **argv)
         } catch (std::exception const &) { missingThrew = true; }
         require(missingThrew, "a missing plain file did not fail");
 
+        // A file inside a package: its extension comes without the bracket, so
+        // that image readers find it, also in nested packages.
+        {
+            using prism::materialx::ImageExtensionFor;
+            const std::string webp("RIFF\0\0\0\0WEBP", 12);
+            require(ImageExtensionFor(".webp]", webp.data(), webp.size()) == ".webp" &&
+                        ImageExtensionFor(".TGA]]", webp.data(), webp.size()) == ".TGA" &&
+                        ImageExtensionFor(".bmp", webp.data(), webp.size()) == ".bmp" &&
+                        ImageExtensionFor("]", webp.data(), webp.size()).empty(),
+                    "a packaged image kept the package's bracket in its extension");
+            const auto packaged = prism::materialx::PublishMaterialResourceBytes(
+                webp.data(), webp.size(), ".webp]", cache);
+            require(packaged->path.extension() == ".webp", "a packaged image was published under another extension");
+        }
+
+        // The bytes of an asset keep it alive: a resolver's buffer may point
+        // into the asset without owning it.
+        {
+            struct Asset final : PXR_NS::ArAsset {
+                std::string data;
+                bool readable = true;
+                size_t GetSize() const override { return data.size(); }
+                std::shared_ptr<const char> GetBuffer() const override
+                {
+                    return readable ? std::shared_ptr<const char>(data.data(), [](const char*) {}) : nullptr;
+                }
+                size_t Read(void*, size_t, size_t) const override { return 0; }
+                std::pair<FILE*, size_t> GetFileUnsafe() const override { return {nullptr, 0}; }
+            };
+            auto asset = std::make_shared<Asset>();
+            asset->data = "pixels";
+            const std::weak_ptr<Asset> watch = asset;
+            auto bytes = prism::materialx::AssetBytes(asset);
+            asset.reset();
+            require(!watch.expired() && bytes.first && std::string(bytes.first.get(), bytes.second) == "pixels",
+                    "the asset was freed while its bytes were in use");
+            bytes = {};
+            require(watch.expired(), "the asset outlived its bytes");
+            asset = std::make_shared<Asset>();
+            asset->readable = false;
+            require(!prism::materialx::AssetBytes(asset).first, "an asset without a buffer gave one");
+        }
+
         // A published resource the cache already holds is listed before it is
         // looked at: a trim between the look and the listing could otherwise
         // remove it. The hook removes it as it is listed (as such a trim

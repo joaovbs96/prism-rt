@@ -79,7 +79,7 @@ bool EightBitColorImage(const VtValue& value)
     if (path.empty() || path.find("<UDIM>") != std::string::npos)
         path = resolver.Resolve(udim(path.empty() ? authored : path)).GetPathString();
     std::unique_ptr<OIIO::ImageInput> input;
-    std::shared_ptr<const char> buffer;
+    prism::materialx::MaterialResourceReader::Bytes bytes;
     std::unique_ptr<OIIO::Filesystem::IOMemReader> reader;
     std::error_code error;
     if (!path.empty() && std::filesystem::is_regular_file(Utf8Path(path), error)) {
@@ -87,9 +87,9 @@ bool EightBitColorImage(const VtValue& value)
     } else if (!path.empty()) {
         // A file inside a package (usdz): its bytes through Ar.
         if (std::shared_ptr<ArAsset> asset = resolver.OpenAsset(ArResolvedPath(path))) {
-            buffer = asset->GetBuffer();
-            if (buffer) {
-                reader = std::make_unique<OIIO::Filesystem::IOMemReader>(buffer.get(), asset->GetSize());
+            bytes = prism::materialx::AssetBytes(asset);
+            if (bytes.first) {
+                reader = std::make_unique<OIIO::Filesystem::IOMemReader>(bytes.first.get(), bytes.second);
                 input = OIIO::ImageInput::open(path, nullptr, reader.get());
             }
         }
@@ -191,11 +191,19 @@ std::shared_mutex& HdMtlxLibraryMutex()
     return mutex;
 }
 
-// Call with HdMtlxLibraryMutex held at least shared.
+// For the nodes the terminal nodes in `pending` read, themselves included: the
+// ones hdMtlx converts. Call with HdMtlxLibraryMutex held at least shared.
 bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, const mx::DocumentPtr& library,
-                            std::string* why = nullptr)
+                            TfTokenVector pending, std::string* why = nullptr)
 {
-    for (const TfToken& node : net.GetNodeNames()) {
+    std::unordered_set<TfToken, TfToken::HashFunctor> seen;
+    while (!pending.empty()) {
+        const TfToken node = pending.back();
+        pending.pop_back();
+        if (node.IsEmpty() || !seen.insert(node).second) continue;
+        for (const TfToken& input : net.GetNodeInputConnectionNames(node))
+            for (const auto& upstream : net.GetNodeInputConnection(node, input))
+                pending.push_back(upstream.upstreamNodeName);
         const std::string type = net.GetNodeType(node).GetString();
         // hdMtlx looks definitions up under their current names.
         if (type.starts_with("ND_swizzle_") ||
@@ -572,7 +580,9 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     std::unique_lock exclusiveLibrary(HdMtlxLibraryMutex(), std::defer_lock);
     const mx::DocumentPtr& library = StandardLibrary(libraries);
     std::string extendingType;
-    if (MayExtendHdMtlxLibrary(netInterface, library, &extendingType)) {
+    if (MayExtendHdMtlxLibrary(netInterface, library, {terminal.second.upstreamNodeName,
+                                              prism::materialx::DisplacementTerminalNode(netInterface)},
+                               &extendingType)) {
         sharedLibrary.unlock();
         exclusiveLibrary.lock();
         profileDetail += " exclusive=" + extendingType;
@@ -874,7 +884,12 @@ bool MaterialService::MayDisplace(const HdContainerDataSourceHandle& materialPri
         HdMaterialNetworkSchema network = material.GetMaterialNetwork(context);
         if (!network) continue;
         HdMaterialConnectionSchema terminal = network.GetTerminals().Get(TfToken("displacement"));
-        if (terminal) return true;
+        if (!terminal) continue;
+        // As DisplacementTerminalNode: UsdPreviewSurface does not displace.
+        HdTokenDataSourceHandle path = terminal.GetUpstreamNodePath();
+        HdMaterialNodeSchema node = network.GetNodes().Get(path ? path->GetTypedValue(0.0f) : TfToken());
+        HdTokenDataSourceHandle type = node ? node.GetNodeIdentifier() : nullptr;
+        if (!type || !prism::materialx::IsPreviewSurfaceType(type->GetTypedValue(0.0f))) return true;
     }
     return false;
 }

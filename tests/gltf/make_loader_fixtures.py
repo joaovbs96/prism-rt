@@ -253,6 +253,38 @@ def punctual(out):
                 [("spot", 100.0, [0, 0, 5], {"spot": {"innerConeAngle": 0.2, "outerConeAngle": 0.5}})])
 
 
+def scene_options(out):
+    """What the CLI's glTF options name, with names that are no USD identifiers
+    (tests/unit/cli/cli_scene_loaders.py): a floor whose variants "Night look" and "2nd look" have
+    other materials, a point light, camera 0 without a name on the node "view point", which moves
+    in an animation, and camera 1 "side cam" on a scaled node."""
+    b = Builder()
+    floor = b.primitive(quad((-5, -5), 10), normals=UNIT_NORMALS, indices=QUAD_INDICES)
+    b.doc["materials"] = [{"name": name, "pbrMetallicRoughness": {"baseColorFactor": color, "metallicFactor": 0}}
+                          for name, color in (("day", [0.8, 0.8, 0.8, 1]), ("night", [0.1, 0.1, 0.4, 1]),
+                                              ("second", [0.6, 0.1, 0.1, 1]))]
+    floor["material"] = 0
+    floor["extensions"] = {"KHR_materials_variants": {"mappings": [
+        {"material": 1, "variants": [0]}, {"material": 2, "variants": [1]}]}}
+    b.node(b.mesh(floor))
+    b.doc["cameras"] = [
+        {"type": "perspective", "perspective": {"yfov": 0.8, "aspectRatio": 1.0, "znear": 0.1, "zfar": 100.0}},
+        {"name": "side cam", "type": "perspective",
+         "perspective": {"yfov": 0.4, "aspectRatio": 1.0, "znear": 0.1, "zfar": 100.0}}]
+    moving = b.node(camera=0, translation=[0, 0, 8], name="view point")
+    b.node(camera=1, translation=[1, 0, 8], scale=[2, 2, 2])
+    b.node(translation=[0, 0, 5], extensions={"KHR_lights_punctual": {"light": 0}})
+    times = b.floats([0, 1], "SCALAR")
+    b.doc["accessors"][times].update(min=[0], max=[1])
+    b.doc["animations"] = [{"samplers": [{"input": times, "output": b.floats([3, 0, 8, 3, 0, 4], "VEC3")}],
+                            "channels": [{"sampler": 0, "target": {"node": moving, "path": "translation"}}]}]
+    b.doc["extensions"] = {
+        "KHR_lights_punctual": {"lights": [{"type": "point", "intensity": 100.0}]},
+        "KHR_materials_variants": {"variants": [{"name": "Night look"}, {"name": "2nd look"}]}}
+    b.doc["extensionsUsed"] = ["KHR_lights_punctual", "KHR_materials_variants"]
+    b.write(out / "loader_scene_options.gltf")
+
+
 def checker_png(size=8, block=2):
     """An RGBA PNG: white, alpha 1 and 0 in a checker of `block`-pixel squares."""
     rows = b""
@@ -415,8 +447,8 @@ def malformed_count(out):
 def main():
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent
     out.mkdir(parents=True, exist_ok=True)
-    for make in (flat_normals, node_transforms, tangents, scenes, strips, instances, punctual, cutout_mix,
-                 malformed, malformed_count):
+    for make in (flat_normals, node_transforms, tangents, scenes, strips, instances, punctual, scene_options,
+                 cutout_mix, malformed, malformed_count):
         make(out)
 
 

@@ -27,10 +27,12 @@
 #include "renderer/renderer_context.h"
 #include "renderer/install_paths.h"
 #include "usd/open_stage.h"
+#include "usd/plugin_scene_files.h"
 #include "usd/render_products.h"
 #include "usd/usd_load_deferred.h"
 #include "session/session_internal.h"
 #include "core/load_profile.h"
+#include "core/scene_file_loader.h"
 #include "material/program/program_events.h"
 #include "usd/material_service/material_service.h"
 #include "material/material_environment.h"
@@ -77,6 +79,19 @@ const char* DeviceName(prism::DeviceKind kind)
     case prism::DeviceKind::Metal: return "metal";
     }
     return "unknown";
+}
+
+// A glTF scene's --camera on the plugin's stage: a prim path, else a name or an
+// index as prism::gltf::FindCamera takes them.
+SdfPath FindGltfStageCamera(UsdStageRefPtr const& stage, std::string const& name)
+{
+    const std::vector<prism::usd::GltfStageCamera> cameras = prism::usd::GltfStageCameras(stage);
+    std::vector<prism::gltf::CameraInfo> infos;
+    for (auto const& camera : cameras) {
+        if (camera.path.GetString() == name) return camera.path;
+        infos.push_back(camera.info);
+    }
+    return cameras[size_t(&prism::gltf::FindCamera(infos, name) - infos.data())].path;
 }
 
 }
@@ -166,14 +181,17 @@ int runStandaloneCli(int argc, char** argv) {
         auto seconds =[&] { return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count(); };
         // --material: the built-in preview scene (prism::usd::LoadMaterialPreview).
         const bool preview = !o.material.empty();
-        const auto extension = prism::Utf8(prism::Utf8Path(o.scene).extension());
+        const std::string extension = prism::SceneFileExtension(prism::Utf8Path(o.scene));
         const bool isGltf = extension == ".gltf" || extension == ".glb";
         const bool isObj = extension == ".obj";
+        // Their plugins write USD: such a scene then loads as a USD one.
+        const bool pluginFile = !preview && (isGltf || isObj) && prism::usd::UsesSceneFilePlugin(extension);
+        const bool nativeGltf = isGltf && !pluginFile;
         // Every other extension goes to the USD loader when OpenUSD has a file format registered for it
         // (built in or from a plugin on PXR_PLUGINPATH_NAME).
-        const bool isUsd = !isGltf && !isObj && !extension.empty()
+        const bool isUsd = pluginFile || (!isGltf && !isObj && !extension.empty()
             && (extension == ".usd" || extension == ".usda" || extension == ".usdc" || extension == ".usdz"
-                || static_cast<bool>(PXR_NS::SdfFileFormat::FindByExtension(extension.substr(1))));
+                || static_cast<bool>(PXR_NS::SdfFileFormat::FindByExtension(extension.substr(1)))));
         // The MDL context and the material pre-warm start now, overlapping the stage open (not with the caches
         // off: its resource path is the persistent cache's); the loader's pre-warm joins this one. Both are
         // waited for on leaving, after the renderer: on macOS and Linux exit() tears the SDK down under them.
@@ -189,8 +207,18 @@ int runStandaloneCli(int argc, char** argv) {
         UsdStageRefPtr stage;
         std::optional<prism::output::RenderJob> job;
         if (isUsd) {
-            stage = prism::usd::OpenStage(o.scene);
-            if (!stage) throw std::runtime_error("Cannot open USD scene: " + o.scene);
+            if (pluginFile) {
+                // The options and errors of the built-in loaders (prism/gltf.h, prism/obj.h).
+                if (!o.renderSettings.empty()) throw std::runtime_error("--render-settings requires a USD scene");
+                if (isObj && !o.camera.empty())
+                    throw std::runtime_error("--camera prim paths require a USD scene");
+                stage = prism::usd::OpenSceneFile(prism::Utf8Path(o.scene), o.gltfVariant, o.strict);
+                if (isGltf && !o.camera.empty()) o.camera = FindGltfStageCamera(stage, o.camera).GetString();
+            } else {
+                stage = prism::usd::OpenStage(o.scene);
+                if (!stage) throw std::runtime_error("Cannot open USD scene: " + o.scene);
+            }
+            prism::usd::ScaleGltfLights(stage, o.gltfLightScale);
             // RenderSettings, products and vars, as prism_hydra_render
             // resolves them (src/usd/render_products.h), and the prism:*
             // settings through the SDK's resolver
@@ -242,7 +270,7 @@ int runStandaloneCli(int argc, char** argv) {
             if (!preview && !backdropCamera && o.camera.empty() && !explicitCamera)
                 throw std::runtime_error("--scene and an explicit camera source are required (see --help)");
             // A glTF scene's --camera names one of its cameras (picked after it loads).
-            view.camera = o.camera.empty() || isGltf ? SdfPath() : SdfPath(o.camera);
+            view.camera = o.camera.empty() || nativeGltf ? SdfPath() : SdfPath(o.camera);
             // The authored data window applies to the requested size.
             view.width = o.width;
             view.height = o.height;
@@ -349,19 +377,25 @@ int runStandaloneCli(int argc, char** argv) {
                 static_cast<uint64_t>(view.dataWidth) * view.dataHeight > std::numeric_limits<unsigned>::max() / 4)
                 throw std::runtime_error("Authored render resolution is invalid or too large");
             if (view.camera.IsEmpty() && !explicitCamera && !preview && !backdropCamera &&
-                !(isGltf && !o.camera.empty()))
+                !(nativeGltf && !o.camera.empty()))
                 throw std::runtime_error("Render product <" + view.path.GetString() + "> has no camera");
         }
         // The cameras, checked before the scene loads: USD cameras with their
         // exposure (UsdGeomCamera exposure, exposure:iso, :time, :fStop and
         // :responsivity, which scales the colour as the Hydra delegate's
         // exposure compensation does), or the explicit look-at camera.
+        auto stageCamera = [&](prism::output::RenderProductRequest const& view, prism::Shutter const& motion) {
+            prism::CameraDesc desc = prism::usd::LoadCamera(stage, view.camera, time, motion);
+            // The file's vertical field of view (or magnification) with the image's aspect ratio.
+            if (isGltf) desc.horizontalAperture = desc.verticalAperture * float(view.width) / float(view.height);
+            return desc;
+        };
         auto cameraFor = [&](prism::output::RenderProductRequest const& view) {
             // A glTF camera or the backdrop's, set after the scene loads.
-            if ((isGltf && !o.camera.empty()) || backdropCamera) return prism::CameraDesc{};
+            if ((nativeGltf && !o.camera.empty()) || backdropCamera) return prism::CameraDesc{};
             if (!view.camera.IsEmpty()) {
                 if (!stage) throw std::runtime_error("--camera prim paths require a USD scene");
-                return prism::usd::LoadCamera(stage, view.camera, time);
+                return stageCamera(view, {});
             }
             GfCamera camera;
             auto asGf = [](Float3 v) { return GfVec3d(v.x(),v.y(),v.z()); };
@@ -399,7 +433,7 @@ int runStandaloneCli(int argc, char** argv) {
         }
         for (size_t i = 0; i < cameras.size(); ++i) {
             if (prism::motion::Open(shutters[i]) && !views[i].camera.IsEmpty())
-                cameras[i] = prism::usd::LoadCamera(stage, views[i].camera, time, shutters[i]);
+                cameras[i] = stageCamera(views[i], shutters[i]);
             cameras[i].shutter = shutters[i];
         }
         // A GPU device is created while the scene loads: it then translates and compiles material shaders as the

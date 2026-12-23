@@ -13,6 +13,14 @@ prism.obj.load(scene, "model.obj")
 
 The second command shows one MTL material on the [material preview](material_preview.md) scene.
 
+OBJ files open through PrismRT's built-in loader or through a file format plugin of OpenUSD. [Loaders](gltf.md#loaders) says which program uses which, and how to choose. The sections below describe the built-in loader. The plugin gives the same images, with these differences:
+
+- Maps and `mtllib` files outside the folder of the `.obj` file (paths with `..`, absolute paths) are dropped with a warning.
+- `-colorspace` is ignored, with a warning.
+- `map_Ks`, `map_Ns` and bump maps are converted to roughness and normal maps when the file loads.
+- All files of an `mtllib` line are read. The built-in loader reads the first one that it finds.
+- A displaced quad is refined as one face. The built-in loader splits it into two triangles first.
+
 <figure markdown="span">
   ![The Sponza atrium with coloured curtains, banners and plants, lit by a sunny sky](images/guides/obj_sponza.jpg){ loading=lazy }
   <figcaption markdown="span">An OBJ with its MTL materials: diffuse, bump and alpha-mask maps.

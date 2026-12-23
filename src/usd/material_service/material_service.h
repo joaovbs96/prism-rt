@@ -126,7 +126,8 @@ public:
     void WaitForPrewarm();
 
     // Whether a material prim can displace geometry: only a network with a
-    // connected displacement terminal can. Reads the network; compiles nothing.
+    // connected displacement terminal can, unless UsdPreviewSurface feeds it.
+    // Reads the network; compiles nothing.
     static bool MayDisplace(const pxr::HdContainerDataSourceHandle& materialPrimDataSource);
 
     // Whether the material prim's network is free of the tangent frame (what

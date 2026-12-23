@@ -120,6 +120,20 @@ SceneRenderSettings const& SceneAccess::renderSettings(Scene const& scene) { ret
 uint64_t SceneAccess::renderSettingsGeneration(Scene const& scene) { return scene.m_impl->renderSettingsGeneration; }
 std::mutex& SceneAccess::renderMutex(Scene const& scene) { return scene.m_impl->renderMutex; }
 
+std::vector<InstanceId> SceneAccess::instances(Scene const& scene)
+{
+    std::vector<InstanceId> ids;
+    scene.m_impl->instances.forEach([&](uint64_t id, InstanceTable::Instance const&) { ids.push_back(InstanceId{id}); });
+    return ids;
+}
+
+std::vector<LightId> SceneAccess::lights(Scene const& scene)
+{
+    std::vector<LightId> ids;
+    scene.m_impl->lights.forEach([&](uint64_t id, LightDesc&) { ids.push_back(LightId{id}); });
+    return ids;
+}
+
 SceneManager& SceneAccess::committed(Scene& scene)
 {
     if (!scene.m_impl->committed) Throw(ErrorCode::InvalidArgument, "the scene has not been committed");

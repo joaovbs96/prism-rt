@@ -163,6 +163,8 @@ endif()
 # wheel and the packages carry them, and CTest tests them.
 set(PRISM_USD_PBRT_ROOT "$ENV{PRISM_USD_PBRT_ROOT}" CACHE PATH "usd-pbrt install prefix")
 set(PRISM_USD_MITSUBA_ROOT "$ENV{PRISM_USD_MITSUBA_ROOT}" CACHE PATH "usd-mitsuba install prefix")
+# The glTF and OBJ file format plugins: CTest tests the CLI with them.
+set(PRISM_USD_FILEFORMATS_ROOT "$ENV{PRISM_USD_FILEFORMATS_ROOT}" CACHE PATH "glTF and OBJ file format plugins' install prefix")
 # Embree: PRISM_EMBREE_ROOT (the install prefix) finds embree_DIR here, so a
 # hints file, or a -C cache file that runs before the functions above exist,
 # only names the prefix. An explicit embree_DIR wins.
@@ -599,6 +601,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismScenePluginTests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismMemtexTests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismLoaderTests.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismSceneLoaderTests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismGpuTests.cmake")
 # The Python package and its tests (docs/python.md).
