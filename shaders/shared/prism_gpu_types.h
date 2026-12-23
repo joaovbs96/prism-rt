@@ -126,6 +126,7 @@ static const uint kFramePixelCenters = 65536u;  // camera rays through pixel cen
 static const uint kFrameSeparateDome = 131072u; // the dome sampled besides one other light (SampleSettings::separateDome)
 static const uint kFrameRouletteUnclamped = 262144u; // Russian roulette keeps paths of weight 1 or more (SampleSettings::rouletteMode)
 static const uint kFrameDomeFolding = 524288u; // dome samples folded above reflection-only surfaces (SampleSettings::domeFolding)
+static const uint kFrameBlackmanHarris = 16777216u; // camera rays spread by the Blackman-Harris pixel filter (SampleSettings::pixelFilter)
 // Material textures filtered in software as on the CPU (GpuTextureFilter::Reference);
 // only in kernels with the reference filter, so the others are unchanged.
 #if !defined(__HLSL_VERSION) || !defined(PRISM_FEATURE_REFERENCE_TEXTURES) || PRISM_FEATURE_REFERENCE_TEXTURES

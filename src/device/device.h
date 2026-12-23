@@ -78,6 +78,7 @@ struct SampleShading {
     bool transparentEscapes = false;
     // Camera rays go through the pixel centre (RenderSettings::pixelSampling).
     bool pixelCenters = false;
+    prism::PixelFilter pixelFilter = prism::PixelFilter::BlackmanHarris;
     NeeSettings nee;
 };
 
@@ -120,6 +121,7 @@ struct ImageRequest {
     float indirectClamp = 0.0f;
     // Camera rays go through the pixel centre (RenderSettings::pixelSampling).
     bool pixelCenters = false;
+    prism::PixelFilter pixelFilter = prism::PixelFilter::BlackmanHarris;
     // Escaped primary rays get zero coverage and no colour but volume emission (a
     // scene with no environment, as the Hydra delegate's passes without a visible dome).
     bool transparentEscapes = false;

@@ -220,6 +220,7 @@ inline PathRay spawnShadowRay(SurfaceHit hit, float3 direction, float distance, 
 inline float angularRadius(RayFootprint footprint) { return max(0.0f, footprint.spread); }
 
 #include "camera.h"
+#include "pixel_filter.h"
 #include "sample_types.h"
 #include "media.h"
 #if PRISM_FEATURE_VOLUMES
@@ -507,10 +508,12 @@ struct PathTracer {
     float3 causticEyePoint;
     float2 causticLens;
     // A light path's hit as the camera sees it (causticSees): the hit, its
-    // pixel, the distance to the eye point, the near clip's distance there
-    // and the direction to the eye.
+    // pixel and the weight that goes with it (pickFilteredPixel), the distance
+    // to the eye point, the near clip's distance there and the direction to
+    // the eye.
     Hit causticSeen;
     uint causticPixel;
+    float causticPixelWeight;
     float causticDistance;
     float causticNear;
     float3 causticToEye;
@@ -4102,14 +4105,16 @@ struct PathTracer {
     }
 
     // GenerateCameraRays: jittered sample ray with exact pixel differentials.
+    // The position comes from the pixel filter (kPixelFilter*).
     // With `pixelCenters` the ray goes through the pixel centre; the sampler
     // dimensions are drawn all the same (the lens and everything after stay
     // as they are), and only the lens keeps jittering.
-    PathRay cameraSample(CameraParams camera, uint x, uint y, uint width, uint height, bool pixelCenters)
+    PathRay cameraSample(CameraParams camera, uint x, uint y, uint width, uint height, bool pixelCenters,
+                         uint pixelFilter)
     {
         const float4 u = path.sampler.next4();
-        const float sx = float(x) + (pixelCenters ? 0.5f : u.x);
-        const float sy = float(y) + (pixelCenters ? 0.5f : u.y);
+        const float sx = pixelCenters ? float(x) + 0.5f : pixelSamplePosition(pixelFilter, x, u.x);
+        const float sy = pixelCenters ? float(y) + 0.5f : pixelSamplePosition(pixelFilter, y, u.y);
         float2 lens = 0.0f;
         const bool useLens = hasLens(camera);
         if (useLens) {
@@ -4143,7 +4148,8 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
         if (sampleSettings.causticPaths > 0u) causticView = causticViewOf(camera, width, height);
 #endif
-        const TraceResult traced = trace(cameraSample(camera, x, y, width, height, sampleSettings.pixelCenters),
+        const TraceResult traced = trace(cameraSample(camera, x, y, width, height, sampleSettings.pixelCenters,
+                                                      sampleSettings.pixelFilter),
                                          sampleSettings);
         SampleResult result;
         result.coverage = sampleSettings.transparentEscapes && traced.outcome == kPrimaryEscaped ? 0.0f : 1.0f;
@@ -4204,7 +4210,8 @@ struct PathTracer {
 
     // The camera's view of a light path's hit (toLight: unit, towards the
     // light's side): whether a camera ray of a pixel traced this round meets
-    // it within the camera's clip range, and that hit as the ray finds it
+    // it within the camera's clip range (with a filter wider than a pixel one
+    // of the pixels whose rays do is picked), and that hit as the ray finds it
     // (causticSeen: its side, normals and footprint as the path tracer shades
     // z). Cutouts and thin walls in front of it are the shadow ray's
     // (visible).
@@ -4220,10 +4227,22 @@ struct PathTracer {
         const float3 lensPoint = float3(causticLens.x * camera.apertureRadius, causticLens.y * camera.apertureRadius, 0.0f);
         const CausticPixel pixel =
             causticProject(causticView, camera, hasLens(camera) ? lensPoint : (float3)0.0f, p, width, height);
-        if (!pixel.valid || !(pixel.sx >= 0.0f) || !(pixel.sy >= 0.0f) || !(pixel.sx < float(width)) ||
-            !(pixel.sy < float(height)))
+        // A position in the pixel the light goes to: the point's own with the
+        // box; the centre of the one picked otherwise, for points just outside
+        // the image too.
+        float px = pixel.sx;
+        float py = pixel.sy;
+        causticPixelWeight = 1.0f;
+        if (settings.pixelFilter == kPixelFilterBlackmanHarris) {
+            const FilteredPixel column = pickFilteredPixel(pixel.sx, backend.rng.next());
+            const FilteredPixel row = pickFilteredPixel(pixel.sy, backend.rng.next());
+            px = column.centre;
+            py = row.centre;
+            causticPixelWeight = column.weight * row.weight;
+        }
+        if (!pixel.valid || !(px >= 0.0f) || !(py >= 0.0f) || !(px < float(width)) || !(py < float(height)))
             return false;
-        const uint index = min(uint(pixel.sy), height - 1u) * width + min(uint(pixel.sx), width - 1u);
+        const uint index = min(uint(py), height - 1u) * width + min(uint(px), width - 1u);
         if (!backend.causticTraced(index)) return false;
         // The camera ray's clip range (cameraRay).
         const float dz = max(1e-8f, -normalize(causticToCamera(causticView, -wE)).z);
@@ -4435,7 +4454,7 @@ struct PathTracer {
                 const float3 transmittance = visible(
                     spawnShadowRay(causticSeen.surface, causticToEye, causticDistance - causticNear, false), 0u);
                 if (!(maxComponent(transmittance) > 0.0f)) continue;
-                backend.causticSplat(causticPixel, c * transmittance * settings.exposureScale);
+                backend.causticSplat(causticPixel, c * transmittance * (settings.exposureScale * causticPixelWeight));
                 continue;
             }
             // The light path goes on through the hit.
