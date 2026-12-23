@@ -163,7 +163,7 @@ class Material {
         // With variesEmission: the back face may emit too (thin-walled).
         virtual bool mayEmitBackFace() const { return false; }
         // The radiance leaving a surface point toward -hit.d, expected over
-        // cutouts (hit prepared as for shading, after perturbNormal).
+        // cutouts (hit prepared as for shading).
         virtual Color3 emittedRadiance(const RayHit& hit) { return evaluate_emission(hit); }
         // Displacement of the surface (applied to the geometry when it is built).
         virtual bool hasDisplacement() const { return false; }
@@ -209,12 +209,6 @@ class Material {
             return Color3(0.0f);
         }
 
-        // The geometric normal of the hit, before shading (the interpolated
-        // normal stays the shading normal: no material perturbs it here).
-        void perturbNormal(RayHit& ray_hit) {
-            ray_hit.n_g = ray_hit.n.normalize();
-            ray_hit.n_s = Float3(0.0f);
-        }
 };
 
 class Diffuse : public Material {
