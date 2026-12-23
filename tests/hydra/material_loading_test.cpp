@@ -55,7 +55,8 @@ struct IsolatedCache {
 
 HdContainerDataSourceHandle MakeColorMaterial(const SdfPath& path,
                                                const GfVec3f& color,
-                                               float coat = -1.0f)
+                                               float coat = -1.0f,
+                                               float previewRoughness = -1.0f)
 {
     HdMaterialNode surface;
     surface.path = path.AppendChild(TfToken("Surface"));
@@ -68,6 +69,14 @@ HdContainerDataSourceHandle MakeColorMaterial(const SdfPath& path,
     network.nodes.push_back(surface);
     HdMaterialNetworkMap map;
     map.map[TfToken("surface")] = network;
+    // The displacement output of the material's preview surface.
+    if (previewRoughness >= 0.0f) {
+        HdMaterialNode preview;
+        preview.path = path.AppendChild(TfToken("Preview"));
+        preview.identifier = TfToken("UsdPreviewSurface");
+        preview.parameters[TfToken("roughness")] = VtValue(previewRoughness);
+        map.map[TfToken("displacement")].nodes.push_back(preview);
+    }
     HdContainerDataSourceHandle networkData =
         HdUtils::ConvertHdMaterialNetworkToHdMaterialNetworkSchema(map);
     HdDataSourceBaseHandle networkBase = networkData;
@@ -807,6 +816,31 @@ int main(int argc, char** argv)
     }
     service.Invalidate(SdfPath("/Looks/PackedA"));
     service.Invalidate(SdfPath("/Looks/PackedB"));
+    // A preview surface that only the displacement output reaches is no part
+    // of the material: its values don't keep materials apart.
+    {
+        const GfVec3f color(0.31f,0.17f,0.59f);
+        const SdfPath plainPath("/Looks/NoPreview"), previewPath("/Looks/PreviewA"), otherPath("/Looks/PreviewB");
+        const auto plain=MakeColorMaterial(plainPath,color,0.15f);
+        const auto preview=MakeColorMaterial(previewPath,color,0.15f,0.2f);
+        const auto other=MakeColorMaterial(otherPath,GfVec3f(0.6f,0.2f,0.1f),0.15f,0.7f);
+        service.Prefetch({{plain,plainPath},{preview,previewPath},{other,otherPath}});
+        auto plainMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(plain,plainPath));
+        auto previewMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(preview,previewPath));
+        auto otherMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(other,otherPath));
+        if (!plainMdl || !previewMdl || !otherMdl ||
+            plainMdl->get_target_code().program!=previewMdl->get_target_code().program ||
+            plainMdl->get_target_code().program!=otherMdl->get_target_code().program) {
+            std::cerr << "a preview surface's displacement output kept materials apart\n";
+            return 22;
+        }
+        std::string detail;
+        if (!SameShading(*plainMdl,*previewMdl,&detail)) {
+            std::cerr << "a preview surface's displacement output changed the shading: " << detail << "\n";
+            return 23;
+        }
+        for (const auto& path : {plainPath,previewPath,otherPath}) service.Invalidate(path);
+    }
     const auto udimRoot=std::filesystem::temp_directory_path()/
         "prism_hydra_udim_material";
     std::filesystem::create_directories(udimRoot);

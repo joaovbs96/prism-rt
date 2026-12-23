@@ -14,6 +14,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 
 #include <MaterialXCore/Document.h>
 #include <MaterialXCore/Node.h>
@@ -102,6 +103,31 @@ inline bool IsPreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net)
         surfaceType == PXR_NS::TfToken("ND_UsdPreviewSurface_surfaceshader"))
         return true;
     return false;
+}
+
+// Drops a displacement terminal that reads a UsdPreviewSurface beside another surface, with the
+// nodes that only it reaches. A material without a displacement output of its context falls back to
+// it; the conversion takes nothing from it, and its values kept equal materials apart.
+inline void DropPreviewDisplacement(PXR_NS::HdMaterialNetworkInterface& net)
+{
+    const PXR_NS::TfToken displacement("displacement");
+    const auto source = net.GetTerminalConnection(displacement);
+    if (!source.first || net.GetNodeType(source.second.upstreamNodeName) != PXR_NS::TfToken("UsdPreviewSurface") ||
+        SurfaceTerminalName(net).IsEmpty() || IsPreviewSurfaceNetwork(net))
+        return;
+    net.DeleteTerminal(displacement);
+    std::unordered_set<PXR_NS::TfToken, PXR_NS::TfToken::HashFunctor> reached;
+    std::function<void(const PXR_NS::TfToken&)> visit = [&](const PXR_NS::TfToken& node) {
+        if (!reached.insert(node).second) return;
+        for (const PXR_NS::TfToken& input : net.GetNodeInputConnectionNames(node))
+            for (const auto& connection : net.GetNodeInputConnection(node, input)) visit(connection.upstreamNodeName);
+    };
+    for (const PXR_NS::TfToken& terminal : net.GetTerminalNames()) {
+        const auto connection = net.GetTerminalConnection(terminal);
+        if (connection.first) visit(connection.second.upstreamNodeName);
+    }
+    for (const PXR_NS::TfToken& node : net.GetNodeNames())
+        if (!reached.contains(node)) net.DeleteNode(node);
 }
 
 inline bool RewritePreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net)

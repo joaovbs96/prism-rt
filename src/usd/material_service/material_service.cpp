@@ -355,6 +355,7 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     // Edits below must not reorder what hdMtlx reads (ordered_network_interface.h).
     prism::materialx::OrderedMaterialNetworkInterface netInterface(
         materialPath, network.GetContainer(), primDataSource);
+    prism::materialx::DropPreviewDisplacement(netInterface);
     // A referenced .mtlx document's colorspace, which composition drops
     // (src/usd/mtlx_color_space.h): tag before capture so the captured
     // network, and every cache key built from it, carries it.
@@ -894,6 +895,7 @@ bool MaterialService::TangentFrameFree(const HdContainerDataSourceHandle& materi
         if (!network) return false;
         prism::materialx::OrderedMaterialNetworkInterface netInterface(
             materialPath, network.GetContainer(), materialPrimDataSource);
+        prism::materialx::DropPreviewDisplacement(netInterface);
         std::string why;
         const bool free = prism::materialx::TangentFrameFree(
             prism::materialx::CaptureMaterialGraph(netInterface, contextName, materialPath), &why);
