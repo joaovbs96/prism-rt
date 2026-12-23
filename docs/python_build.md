@@ -130,8 +130,8 @@ The stages of `tools/ci/manylinux/Containerfile`, in order:
 | `prism` | Builds PrismRT and the wheels | |
 | `wheels` | Checks the wheels with `auditwheel` and `abi3audit` | `tools/ci/manylinux/repair_wheels.py` |
 | `test` | Installs the wheels in a clean image and tests them with every CPython from 3.12 on | `tools/ci/manylinux/test_wheels.sh` |
-| `package` | With `--package`: builds the [command-line package](deployment.md#command-line-package-manylinux) | `tools/package_linux.py --no-usdview` |
-| `package-test` | With `--package`: tests the package in a clean image without OpenGL, X11 or a Vulkan loader | `tools/ci/package_no_gpu_test.sh` |
+
+With `--package`, the stages after `plugins` build and test the [package with usdview](deployment.md#manylinux-container) instead.
 
 Only x86_64 is supported.
 

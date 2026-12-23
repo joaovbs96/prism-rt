@@ -25,8 +25,6 @@ FILES = {
                            "bin/prismrt-viewer.exe", "bin/hydra_viewport_host.exe", "bin/prism_shaders.pack"],
     "linux-x86_64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.so.14.0", "lib/prism_shaders.pack",
                             "lib/libfileformatUtils.so"],
-    "linux-x86_64-cli.tar.gz": ["bin/PrismRT", "lib/libopenvdb.so.14.0", "lib/prism_shaders.pack",
-                                "lib/libfileformatUtils.so"],
     "macos-arm64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.14.0.dylib", "lib/libfileformatUtils.dylib"],
 }
 
@@ -99,7 +97,9 @@ def main() -> int:
                     p / f"prismrt-{VERSION}-windows-x86_64.zip",
                     [file for file in FILES["windows-x86_64.zip"] if "view" not in file])),
                 ("Linux package without OpenVDB", lambda p, w: write_package(
-                    p / f"prismrt-{VERSION}-linux-x86_64-cli.tar.gz", FILES["linux-x86_64-cli.tar.gz"][::2])),
+                    p / f"prismrt-{VERSION}-linux-x86_64.tar.gz", FILES["linux-x86_64.tar.gz"][::2])),
+                ("command-line package", lambda p, w: write_package(
+                    p / f"prismrt-{VERSION}-linux-x86_64-cli.tar.gz", FILES["linux-x86_64.tar.gz"])),
                 ("cut-off package", lambda p, w: (p / f"prismrt-{VERSION}-macos-arm64.tar.gz").write_bytes(b"\x1f\x8b"))):
             case_dir = base / case.replace(" ", "_")
             case_dir.mkdir()
