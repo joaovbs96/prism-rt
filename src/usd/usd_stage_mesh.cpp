@@ -293,7 +293,10 @@ void USDMesh::load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
         // Loads the MaterialX and MDL libraries while bindings are read.
         service.Prewarm();
         std::cout << "[USDMesh] Scanning for MaterialX materials...\n";
-        job->sources = CollectBoundMaterials(stage, m_bindingPurposes, m_options.time, &m_bindingCaches);
+        {
+            prism::load_profile::Scope bindingProfile("usd.bindings");
+            job->sources = CollectBoundMaterials(stage, m_bindingPurposes, m_options.time, &m_bindingCaches);
+        }
         std::vector<prism::materials::MaterialService::Request> requests;
         for (auto const& [path, source] : job->sources)
             if (source.dataSource) requests.push_back({source.dataSource, path});
@@ -336,7 +339,10 @@ void USDMesh::load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
     }
 
     // ── Phase 2: Collect geometry (converted at the scene's commit) ────
-    collectGeometry(stage);
+    {
+        prism::load_profile::Scope geometryProfile("usd.geometry");
+        collectGeometry(stage);
+    }
 
     size_t instanced = 0;
     for (auto const& placement : m_meshPlacements) instanced += m_shapes[placement.shape]->instanced;

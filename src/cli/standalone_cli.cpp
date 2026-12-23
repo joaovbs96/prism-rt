@@ -187,7 +187,10 @@ int runStandaloneCli(int argc, char** argv) {
         UsdStageRefPtr stage;
         std::optional<prism::output::RenderJob> job;
         if (isUsd) {
-            stage = UsdStage::Open(o.scene);
+            {
+                prism::load_profile::Scope openProfile("usd.stage_open");
+                stage = UsdStage::Open(o.scene);
+            }
             if (!stage) throw std::runtime_error("Cannot open USD scene: " + o.scene);
             // RenderSettings, products and vars, as prism_hydra_render
             // resolves them (src/usd/render_products.h), and the prism:*
