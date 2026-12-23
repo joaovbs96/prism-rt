@@ -4453,16 +4453,19 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     set_tests_properties(prism_parity_volume_material_cli prism_parity_volume_material_hydra PROPERTIES
         FIXTURES_REQUIRED prism_volume_fixture)
     # Each front end on the GPU against the other on the CPU.
-    if(PRISM_ENABLE_VULKAN)
-        prism_add_parity_fixture(NAME volume_material_vulkan SCENE "${_prism_volume_fixture}/volume_material.usda"
-            SPP 256 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
-        prism_add_parity_fixture(NAME volume_material_hydra_vulkan
-            SCENE "${_prism_volume_fixture}/volume_material.usda"
-            SPP 256 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 HYDRA_DEVICE vulkan)
-        set_tests_properties(prism_parity_volume_material_vulkan_cli prism_parity_volume_material_vulkan_hydra
-            prism_parity_volume_material_hydra_vulkan_cli prism_parity_volume_material_hydra_vulkan_hydra PROPERTIES
-            FIXTURES_REQUIRED prism_volume_fixture)
-    endif()
+    foreach(_device vulkan metal)
+        string(TOUPPER "${_device}" _upper)
+        if(PRISM_ENABLE_${_upper})
+            prism_add_parity_fixture(NAME volume_material_${_device} SCENE "${_prism_volume_fixture}/volume_material.usda"
+                SPP 256 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+            prism_add_parity_fixture(NAME volume_material_hydra_${_device}
+                SCENE "${_prism_volume_fixture}/volume_material.usda"
+                SPP 256 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 HYDRA_DEVICE ${_device})
+            set_tests_properties(prism_parity_volume_material_${_device}_cli prism_parity_volume_material_${_device}_hydra
+                prism_parity_volume_material_hydra_${_device}_cli prism_parity_volume_material_hydra_${_device}_hydra
+                PROPERTIES FIXTURES_REQUIRED prism_volume_fixture)
+        endif()
+    endforeach()
     add_test(NAME prism_volume_material_differs
         COMMAND prism_compare_images "${prism_parity_volume_material_dir}/cli/image.exr"
             "${prism_parity_volume_usd_dir}/cli/image.exr" --tolerance 0.005 --mean-tolerance 0.005)

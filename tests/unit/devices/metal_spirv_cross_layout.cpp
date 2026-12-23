@@ -7,8 +7,8 @@
 //   prism_metal_spirv_cross_layout_test <scene.usda> [spheres|hair|volumes|callables|volumes_callables]
 // With "spheres" the kernel must also commit procedural (sphere) candidates;
 // with "hair" also curve pieces, and dispatch the scene's hair BSDFs; with
-// "volumes" the kernel is a scene's with volumes (the volume code reads the
-// buffer whatever the scene holds).
+// "volumes" the kernel is a scene's with volumes and volume materials (the
+// volume code reads the buffer whatever the scene holds).
 // With "callables" the callable layout instead (metal_device.mm
 // compileSpirvCrossCallables): the kernel calls the material functions through
 // the visible function table at MaterialFunctionTableSlot(), each program is a
@@ -75,7 +75,7 @@ int Callables(std::vector<Material const*> const& materials, GpuSceneData const&
     check(set && set->success && set->perProgram && !set->programs.empty(), "the scene has per-program code");
     if (!set || !set->success || set->programs.empty()) return 1;
     const uint32_t features = SceneKernelFeatures(data, *set, /*textureFeedback=*/false) |
-        (volumes ? uint32_t(kFeatureVolumes) : 0u);
+        (volumes ? uint32_t(kFeatureVolumes | kFeatureVolumeMaterials) : 0u);
     std::string error, kernel, kernelMsl;
     check(AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, std::string(), &kernel, &error, /*costProfile=*/false,
                          volumes),
@@ -180,7 +180,7 @@ int main(int argc, char** argv)
     check(code && code->success, "kernel code: " + why);
     if (!code || !code->success) return 1;
     const uint32_t features = SceneKernelFeatures(data, *code, /*textureFeedback=*/false) |
-        (volumes ? uint32_t(kFeatureVolumes) : 0u);
+        (volumes ? uint32_t(kFeatureVolumes | kFeatureVolumeMaterials) : 0u);
     std::string mdlCode, source;
     check(RewriteHlslToFp32(code->code, &mdlCode, &error) &&
               AssembleShader("gpu/kernel.hlsl", {"gpu/metal_spirv"}, mdlCode, &source, &error, /*costProfile=*/false,
