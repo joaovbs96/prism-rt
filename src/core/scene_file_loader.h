@@ -21,7 +21,7 @@ enum class SceneFileLoader {
 };
 
 // The loader without PRISM_SCENE_LOADER.
-inline constexpr SceneFileLoader kDefaultSceneFileLoader = SceneFileLoader::InstalledPlugin;
+inline constexpr SceneFileLoader kDefaultSceneFileLoader = SceneFileLoader::Native;
 
 // What PRISM_SCENE_LOADER (native, usd) names, or the default. Throws
 // Error(InvalidArgument) for another value.
