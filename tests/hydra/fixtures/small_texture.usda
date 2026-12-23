@@ -1,0 +1,110 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+)
+
+# White cards before a white dome, their weight a 12 x 24 texture (a disc) of
+# which a pixel covers 1.6 to 12.8 widths. Every level has the texture's mean,
+# so the image is that of small_texture_constant.usda.
+def Xform "World"
+{
+    def Mesh "Card1" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-2, -0.5, 0), (-1, -0.5, 0), (-1, 0.5, 0), (-2, 0.5, 0)]
+        texCoord2f[] primvars:st = [(0.21, 0.13), (25.81, 0.13), (25.81, 12.93), (0.21, 12.93)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Card>
+    }
+
+    def Mesh "Card2" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-1, -0.5, 0), (0, -0.5, 0), (0, 0.5, 0), (-1, 0.5, 0)]
+        texCoord2f[] primvars:st = [(0.58, 0.42), (51.78, 0.42), (51.78, 26.02), (0.58, 26.02)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Card>
+    }
+
+    def Mesh "Card3" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0, -0.5, 0), (1, -0.5, 0), (1, 0.5, 0), (0, 0.5, 0)]
+        texCoord2f[] primvars:st = [(0.95, 0.71), (103.35, 0.71), (103.35, 51.91), (0.95, 51.91)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Card>
+    }
+
+    def Mesh "Card4" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(1, -0.5, 0), (2, -0.5, 0), (2, 0.5, 0), (1, 0.5, 0)]
+        texCoord2f[] primvars:st = [(1.32, 1), (206.12, 1), (206.12, 103.4), (1.32, 103.4)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        rel material:binding = </World/Looks/Card>
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Card"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Card/Surface.outputs:out>
+
+            def Shader "Weight"
+            {
+                uniform token info:id = "ND_image_float"
+                asset inputs:file = @./small_texture_disc.pgm@ (
+                    colorSpace = "raw"
+                )
+                float outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (1, 1, 1)
+                float inputs:specular_weight = 0
+                float inputs:base_weight.connect = </World/Looks/Card/Weight.outputs:out>
+                token outputs:out
+            }
+        }
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 1
+        color3f inputs:color = (1, 1, 1)
+    }
+
+    def Camera "Camera"
+    {
+        float2 clippingRange = (1, 1000)
+        float focalLength = 100
+        float horizontalAperture = 4
+        float verticalAperture = 1
+        double3 xformOp:translate = (0, 0, 100)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}
