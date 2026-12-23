@@ -1284,7 +1284,7 @@ PRISM_CONTRACT_SAME(decltype(Load(std::declval<Scene&>(), std::declval<std::file
 PRISM_CONTRACT_SAME(decltype(LoadMtlMaterial(std::declval<Scene&>(), std::declval<std::filesystem::path const&>(), std::declval<MtlMaterialOptions const&>())), MtlMaterial);
 PRISM_CONTRACT_SAME(decltype(LoadMtlMaterial(std::declval<Scene&>(), std::declval<std::filesystem::path const&>())), MtlMaterial);
 static_assert(sizeof(LoadResult) > 0);
-static_assert(sizeof(decltype(LoadResult{.mesh = std::declval<MeshId>(), .instance = std::declval<InstanceId>(), .triangles = std::declval<size_t>(), .materials = std::declval<size_t>(), .failedMaterials = std::declval<size_t>()})) > 0);
+static_assert(sizeof(decltype(LoadResult{.mesh = std::declval<MeshId>(), .instance = std::declval<InstanceId>(), .triangles = std::declval<size_t>(), .materials = std::declval<size_t>(), .failedMaterials = std::declval<size_t>(), .meshes = std::declval<std::vector<MeshId>>(), .instances = std::declval<std::vector<InstanceId>>()})) > 0);
 PRISM_CONTRACT_SAME(decltype(LoadResult::failedMaterials), size_t);
 PRISM_CONTRACT_SAME(decltype(LoadResult::instance), InstanceId);
 PRISM_CONTRACT_SAME(decltype(LoadResult::materials), size_t);
@@ -1300,6 +1300,8 @@ static_assert(sizeof(decltype(MtlMaterialOptions{.name = std::declval<std::strin
 PRISM_CONTRACT_SAME(decltype(MtlMaterialOptions::exportFile), std::filesystem::path);
 PRISM_CONTRACT_SAME(decltype(MtlMaterialOptions::name), std::string);
 PRISM_CONTRACT_SAME(decltype(MtlMaterialOptions::searchPath), std::filesystem::path);
+PRISM_CONTRACT_SAME(decltype(LoadResult::instances), std::vector<InstanceId>);
+PRISM_CONTRACT_SAME(decltype(LoadResult::meshes), std::vector<MeshId>);
 } // namespace prism::obj
 
 namespace prism::usd {
@@ -1467,4 +1469,6 @@ PRISM_CONTRACT_SAME(decltype(WriteProduct(std::declval<RenderProductSpec const&>
 static_assert(sizeof(WriteProductOptions) > 0);
 static_assert(sizeof(decltype(WriteProductOptions{.materialAovs = std::declval<std::vector<std::string>>()})) > 0);
 PRISM_CONTRACT_SAME(decltype(WriteProductOptions::materialAovs), std::vector<std::string>);
+PRISM_CONTRACT_SAME(decltype(EnableSceneFilePlugins()), bool);
+static_assert(sizeof(kSceneFilePluginsEnabled) > 0);
 } // namespace prism::usd

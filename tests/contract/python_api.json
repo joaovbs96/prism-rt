@@ -3497,6 +3497,11 @@
    "readonly": true,
    "type": "prismrt._prism.InstanceId"
   },
+  "prismrt.ObjLoadResult.instances": {
+   "kind": "property",
+   "readonly": true,
+   "type": "list[prismrt._prism.InstanceId]"
+  },
   "prismrt.ObjLoadResult.materials": {
    "kind": "property",
    "readonly": true,
@@ -3506,6 +3511,11 @@
    "kind": "property",
    "readonly": true,
    "type": "prismrt._prism.MeshId"
+  },
+  "prismrt.ObjLoadResult.meshes": {
+   "kind": "property",
+   "readonly": true,
+   "type": "list[prismrt._prism.MeshId]"
   },
   "prismrt.ObjLoadResult.triangles": {
    "kind": "property",
@@ -8859,6 +8869,45 @@
       }
      ],
      "returns": "dict"
+    }
+   ]
+  },
+  "prismrt.self_test": {
+   "kind": "module"
+  },
+  "prismrt.self_test.main": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": null,
+       "default": {
+        "value": null
+       },
+       "kind": "positional_or_keyword",
+       "name": "argv"
+      }
+     ],
+     "returns": "int"
+    }
+   ]
+  },
+  "prismrt.self_test.run": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": null,
+       "default": {
+        "value": null
+       },
+       "kind": "positional_or_keyword",
+       "name": "report"
+      }
+     ],
+     "returns": "tuple[int, str]"
     }
    ]
   },

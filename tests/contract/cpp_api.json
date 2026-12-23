@@ -12588,6 +12588,13 @@
    "index": 1,
    "header": "prism/obj.h"
   },
+  "prism::obj::LoadResult::instances": {
+   "kind": "field",
+   "type": "std::vector<InstanceId>",
+   "default": null,
+   "index": 6,
+   "header": "prism/obj.h"
+  },
   "prism::obj::LoadResult::materials": {
    "kind": "field",
    "type": "size_t",
@@ -12600,6 +12607,13 @@
    "type": "MeshId",
    "default": null,
    "index": 0,
+   "header": "prism/obj.h"
+  },
+  "prism::obj::LoadResult::meshes": {
+   "kind": "field",
+   "type": "std::vector<MeshId>",
+   "default": null,
+   "index": 5,
    "header": "prism/obj.h"
   },
   "prism::obj::LoadResult::triangles": {
@@ -13106,6 +13120,21 @@
     }
    ],
    "header": "prism/usd_render_settings.h"
+  },
+  "prism::usd::EnableSceneFilePlugins": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "bool",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/usd.h"
   },
   "prism::usd::Load": {
    "kind": "function",
@@ -14413,6 +14442,13 @@
    "default": null,
    "index": 0,
    "header": "prism/usd_render_settings.h"
+  },
+  "prism::usd::kSceneFilePluginsEnabled": {
+   "kind": "variable",
+   "type": "const bool",
+   "value": "EnableSceneFilePlugins()",
+   "constexpr": false,
+   "header": "prism/usd.h"
   }
  }
 }
