@@ -246,8 +246,7 @@ GpuList VulkanDevices(bool disabled)
     else if (!list.usable) list.why = "no listed graphics card has Vulkan 1.3 with ray queries";
     return list;
 #else
-    (void)disabled;
-    return none("the Vulkan device is not part of this build");
+    return none(disabled ? "disabled by the environment" : "the Vulkan device is not part of this build");
 #endif
 }
 

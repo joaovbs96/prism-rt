@@ -108,6 +108,10 @@ void content()
     check(contains(text, "\n== JSON ==\n{"), "the JSON follows");
     check(contains(text, "\"nrmse\": 0.25"), "numbers in the JSON");
 
+    report.timedOut = true;
+    check(contains(Format(report, redact), "reached its time limit"), "a run out of time says so");
+    report.timedOut = false;
+
     report.complete = true;
     report.tests[1].status = Status::Failed;
     report.tests[1].message = drives("{C}\\Profiles\\jdoe\\a \"quoted\"\nsecond line of jdoe");

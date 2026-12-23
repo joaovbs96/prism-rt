@@ -45,6 +45,7 @@ struct TestResult {
 struct Report {
     bool complete = false;
     bool gpuTested = false;
+    bool timedOut = false;  // the run's time limit left steps out
     std::string noGpu;  // why no graphics card was tested
     std::vector<Section> sections;
     std::vector<TestResult> tests;

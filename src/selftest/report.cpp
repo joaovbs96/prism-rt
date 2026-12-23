@@ -327,7 +327,9 @@ std::string Format(Report const& report, Redactor const& redact)
     text << kHeading << "\n\nResult: " << redact(ResultLine(report)) << " (" << counts[int(Status::Passed)]
          << " passed, " << counts[int(Status::Warning)] << " warnings, " << counts[int(Status::Failed)]
          << " failed, " << counts[int(Status::Skipped)] << " skipped)\n";
-    if (!report.complete)
+    if (report.timedOut)
+        text << "The run reached its time limit, and the tests after it were skipped.\n";
+    else if (!report.complete)
         text << "The run is not finished. If this is the final file, the process ended during the test marked\n"
                 "\"did not finish\".\n";
     for (auto const& section : report.sections) {

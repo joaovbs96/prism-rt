@@ -48,6 +48,8 @@ constexpr unsigned kWidth = 128, kHeight = 96;
 constexpr int kSamples = 48;
 // A step that takes longer than this is taken to hang.
 constexpr auto kStepLimit = std::chrono::seconds(600);
+// After this no further step starts.
+constexpr auto kRunLimit = std::chrono::minutes(30);
 // A GPU image is compared with the CPU's of the same seed against the CPU's noise
 // floor (two seeds), as normalised RMSE without the pixels that differ most.
 constexpr double kPassFraction = 0.25, kPassMean = 0.01, kWarningMean = 0.02, kNrmseFloor = 0.002;
@@ -503,6 +505,7 @@ struct Run {
     std::condition_variable wake;
     std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::time_point::max();
     bool finished = false;
+    std::chrono::steady_clock::time_point const started = std::chrono::steady_clock::now();
 
     // Caller holds the mutex.
     void save() { writeFailed = !Write(file, Format(report, redact)); }
@@ -532,7 +535,12 @@ struct Run {
         wake.notify_all();
         out << "  " << result.device << ' ' << result.name << " ... " << std::flush;
         result.status = Status::Passed;
-        try {
+        if (start - started > kRunLimit) {
+            result.status = Status::Skipped;
+            result.message = "the run's time limit was reached";
+            std::lock_guard lock(mutex);
+            report.timedOut = true;
+        } else try {
             body(result);
         } catch (Error const& e) {
             result.status = Status::Failed;
@@ -647,7 +655,24 @@ Pixels renderCase(Renderer const& renderer, Case const& test, DevicePreference d
     return pixels;
 }
 
-void denoise(Renderer const& renderer, Case const& test, DevicePreference device, Log& log, TestResult& result)
+void compare(Pixels const& reference, double floor, Pixels const& image, TestResult& result)
+{
+    const Difference d = difference(reference, image);
+    result.numbers = {{"nrmse", d.nrmse}, {"noise_floor_nrmse", floor}, {"mean_difference", d.mean}};
+    if (d.nrmse <= std::max(kPassFraction * floor, kNrmseFloor) && d.mean <= kPassMean) return;
+    if (d.nrmse <= std::max(floor, kNrmseFloor) && d.mean <= kWarningMean) {
+        result.status = Status::Warning;
+        result.message = "differs from the CPU image by more than usual, within its noise";
+        return;
+    }
+    result.status = Status::Failed;
+    result.message = "differs from the CPU image by more than its noise";
+}
+
+// The CPU run fills `reference` with its denoised image; a GPU run is compared
+// with it, against `floor` (the scene's noise floor).
+void denoise(Renderer const& renderer, Case const& test, DevicePreference device, Log& log, Pixels& reference,
+             double floor, TestResult& result)
 {
     if (!renderer.capabilities().denoising) {
         result.status = Status::Skipped;
@@ -665,11 +690,20 @@ void denoise(Renderer const& renderer, Case const& test, DevicePreference device
     const Pixels noisy = rgb(image.aov(Aov::Color)), denoised = rgb(image.aov(Aov::Denoised));
     if (!finite(denoised)) throw std::runtime_error("the denoised image has non-finite pixels");
     const Difference d = difference(noisy, denoised);
-    result.numbers = {{"mean_difference", d.mean}};
-    result.message = image.denoiser;
     if (d.mean > 0.1) throw std::runtime_error("the denoised image's mean differs from the render's");
+    result.message = image.denoiser;
+    if (device == DevicePreference::Cpu) {
+        result.numbers = {{"mean_difference", d.mean}};
+        reference = denoised;
+        return;
+    }
+    if (!reference.empty()) {
+        compare(reference, floor, denoised, result);
+        result.message = image.denoiser + (result.status == Status::Passed ? "" : "; " + result.message);
+        if (result.status == Status::Failed) return;
+    }
     // A GPU denoiser that fails hands the image to the CPU's.
-    if (device == DevicePreference::Cpu || !image.denoiser.ends_with(" CPU")) return;
+    if (!image.denoiser.ends_with(" CPU")) return;
     result.status = Status::Warning;
     result.message = "the denoiser ran on the CPU, not on the GPU";
     std::lock_guard lock(log.mutex);
@@ -678,20 +712,6 @@ void denoise(Renderer const& renderer, Case const& test, DevicePreference device
             result.message += ": " + line;
             break;
         }
-}
-
-void compare(Pixels const& reference, Pixels const& other, Pixels const& image, TestResult& result)
-{
-    const Difference floor = difference(reference, other), d = difference(reference, image);
-    result.numbers = {{"nrmse", d.nrmse}, {"noise_floor_nrmse", floor.nrmse}, {"mean_difference", d.mean}};
-    if (d.nrmse <= std::max(kPassFraction * floor.nrmse, kNrmseFloor) && d.mean <= kPassMean) return;
-    if (d.nrmse <= std::max(floor.nrmse, kNrmseFloor) && d.mean <= kWarningMean) {
-        result.status = Status::Warning;
-        result.message = "differs from the CPU image by more than usual, within its noise";
-        return;
-    }
-    result.status = Status::Failed;
-    result.message = "differs from the CPU image by more than its noise";
 }
 
 std::string environmentNames()
@@ -800,8 +820,9 @@ void runTests(Run& run, std::filesystem::path const& sky)
             result.numbers = {{"mean", meanLuminance(first)}, {"noise_floor_nrmse", difference(first, second).nrmse}};
             cpu[test.name] = {std::move(first), std::move(second)};
         });
+    Pixels denoised;  // the CPU's
     run.step("denoise", "cpu", [&](TestResult& result) {
-        denoise(*renderer, tests.front(), DevicePreference::Cpu, *run.log, result);
+        denoise(*renderer, tests.front(), DevicePreference::Cpu, *run.log, denoised, 0, result);
     });
 
     constexpr char const* kGone = "the GPU was lost or hung in an earlier test; restart before using it again";
@@ -899,10 +920,13 @@ void runTests(Run& run, std::filesystem::path const& sky)
                     run.report.gpuTested = true;
                 }
                 if (!test) {
-                    denoise(*renderer, tests.front(), gpu.preference, *run.log, result);
+                    const auto& [first, second] = reference->second;
+                    denoise(*renderer, tests.front(), gpu.preference, *run.log, denoised,
+                            difference(first, second).nrmse, result);
                 } else {
                     const Pixels image = renderCase(*renderer, *test, gpu.preference, 0);
-                    compare(reference->second.first, reference->second.second, image, result);
+                    const auto& [first, second] = reference->second;
+                    compare(first, difference(first, second).nrmse, image, result);
                 }
                 std::lock_guard lock(run.log->mutex);
                 if (run.log->gone) {
@@ -1003,7 +1027,7 @@ Result RunSelfTest(std::filesystem::path const& report, std::ostream& out)
         watchdog.join();
         printed->remove();
     }
-    run.report.complete = true;
+    run.report.complete = !run.report.timedOut;
     run.save();
 
     out << "\nResult: " << run.redact(ResultLine(run.report)) << "\nThe report is in " << shown
