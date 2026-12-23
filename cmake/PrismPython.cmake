@@ -102,7 +102,9 @@ target_include_directories(prism_python_usd_stage PRIVATE ${Python_INCLUDE_DIRS}
 set_target_properties(prism_python_usd_stage PROPERTIES POSITION_INDEPENDENT_CODE ON
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 nanobind_add_module(_prism_usd STABLE_ABI NB_STATIC "${CMAKE_CURRENT_SOURCE_DIR}/python/src/usd_module.cpp")
-target_link_libraries(_prism_usd PRIVATE prism_python_usd_stage prism prism_usd)
+target_link_libraries(_prism_usd PRIVATE prism_python_usd_stage prism prism_usd prism_cli)
+# The `prismrt` command runs the command-line program (src/cli/cli_program.h).
+target_include_directories(_prism_usd PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/cli")
 # As prism_usd: only the OpenUSD libraries it uses (PrismModules.cmake).
 if(APPLE)
     target_link_options(_prism_usd PRIVATE "LINKER:-dead_strip_dylibs")

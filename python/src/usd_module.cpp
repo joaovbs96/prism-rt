@@ -15,6 +15,7 @@
 #include <nanobind/stl/vector.h>
 
 #include "usd_stage.h"
+#include "cli_program.h"
 
 #include <prism/backdrop.h>
 #include <prism/usd_render_settings.h>
@@ -307,6 +308,19 @@ NB_MODULE(_prism_usd, m)
         nb::gil_scoped_release release;
         usdstage::WaitForBackgroundWork();
     }));
+
+    // The `prismrt` command (prismrt._cli): the PrismRT program, run with
+    // these arguments (the first is the program name), its exit status returned.
+    m.def(
+        "_cli_main",
+        [](std::vector<std::string> args) {
+            std::vector<char*> argv;
+            for (std::string& arg : args) argv.push_back(arg.data());
+            argv.push_back(nullptr);
+            return RunCliProgram(int(args.size()), argv.data());
+        },
+        "argv"_a, nb::call_guard<nb::gil_scoped_release>(),
+        "Runs the PrismRT command line with `argv` (program name first); returns its exit status.");
 
     nb::class_<UsdLoadResult>(m, "LoadResult")
         .def_prop_ro("mesh_placements", [](UsdLoadResult const& r) { return r.counts.meshPlacements; })
