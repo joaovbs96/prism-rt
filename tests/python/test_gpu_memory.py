@@ -28,10 +28,13 @@ def renderer():
     return renderer
 
 
-def gpu_session(renderer, scene, **options) -> prism.Session:
+def gpu_session(renderer, scene, progressive=None, **options) -> prism.Session:
     scene.commit()
+    # While the GPU prepares, the CPU's preview could take its passes: it is off.
+    progressive = progressive or prism.ProgressiveOptions()
+    progressive.gpu_preparation_preview = False
     settings = dict(device=DEVICE, allow_fallback=False, width=32, height=24, camera="camera", samples=4,
-                    adaptive_threshold=0.0)
+                    adaptive_threshold=0.0, progressive=progressive)
     settings.update(options)
     return renderer.create_session(scene, **settings)
 

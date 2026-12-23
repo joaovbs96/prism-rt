@@ -36,7 +36,8 @@ def test_vulkan_render_matches_cpu():
 
 
 # A chosen device whose only pass fails: an error, not a black image. A new
-# process, since each hook fails the first submission of its process.
+# process, since each hook fails the first submission of its process. While the
+# GPU prepares, the CPU's preview could take that pass: it is off.
 FAILED_PASS = """
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -47,6 +48,7 @@ scene = quad_scene(renderer)
 scene.commit()
 progressive = prism.ProgressiveOptions()
 progressive.preview_enabled = False
+progressive.gpu_preparation_preview = False
 session = renderer.create_session(scene, device="vulkan", allow_fallback=False, width=32, height=24, camera="camera",
                                   samples=1, adaptive_threshold=0.0, progressive=progressive)
 session.start()
