@@ -97,7 +97,7 @@ int main()
         star.insert(star.end(), {radius * std::cos(angle), radius * std::sin(angle)});
     }
     const std::pair<const char*, std::vector<float>> concave[] = {
-        {"L", Points({2, 0, 2, 1, 1, 1, 1, 2, 0, 2, 0, 0})},
+        {"L", Points({3, 0, 3, 1, 1, 1, 1, 2, 0, 2, 0, 0})},
         {"arrow", Points({-1, -.35f, 0, -.35f, 0, -1, 1, 0, 0, 1, 0, .35f, -1, .35f})},
         {"dart", Points({-1, .1f, 0, .55f, 1, .1f, 0, 1})},
         {"star", Points(star)},
