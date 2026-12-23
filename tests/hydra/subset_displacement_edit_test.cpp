@@ -37,6 +37,7 @@ struct State {
     SdfPath meshMaterial{"/Flat"}, subsetMaterial{"/Raised"};
     GfVec3f color{.8f, .5f, .2f};
     float height = .3f, bend = 0.f;
+    bool preview = false;  // /Raised is a preview surface, whose displacement moves nothing
     bool moving = false;  // the points bend further over the shutter
 };
 
@@ -103,9 +104,28 @@ HdContainerDataSourceHandle Diffuse(SdfPath const &path, GfVec3f const &color, f
         HdMaterialSchema::BuildRetained(1, &context, &network));
 }
 
+// A preview surface with a displacement terminal, as many exporters write it.
+HdContainerDataSourceHandle Preview(SdfPath const &path, GfVec3f const &color, float height)
+{
+    HdMaterialNode surface;
+    surface.path = path.AppendChild(TfToken("Preview"));
+    surface.identifier = TfToken("UsdPreviewSurface");
+    surface.parameters[TfToken("diffuseColor")] = VtValue(color);
+    surface.parameters[TfToken("displacement")] = VtValue(height);
+    HdMaterialNetworkMap networks;
+    networks.map[TfToken("surface")].nodes = {surface};
+    networks.map[TfToken("displacement")].nodes = {surface};
+    HdDataSourceBaseHandle network = HdUtils::ConvertHdMaterialNetworkToHdMaterialNetworkSchema(networks);
+    TfToken context = HdMaterialSchemaTokens->universalRenderContext;
+    return HdRetainedContainerDataSource::New(HdMaterialSchemaTokens->material,
+        HdMaterialSchema::BuildRetained(1, &context, &network));
+}
+
 Entry Raised(State const &state)
 {
-    return {SdfPath("/Raised"), HdPrimTypeTokens->material, Diffuse(SdfPath("/Raised"), state.color, state.height)};
+    SdfPath const path("/Raised");
+    return {path, HdPrimTypeTokens->material, state.preview ? Preview(path, state.color, state.height)
+                                                            : Diffuse(path, state.color, state.height)};
 }
 
 std::vector<Entry> Prims(State const &state)
@@ -225,6 +245,17 @@ int RunSubsetDisplacementEditTests()
         };
         structure(StructuralChange::Operation::Remove, "a removed subset");
         structure(StructuralChange::Operation::Add, "an added subset");
+
+        // A displacement terminal that displaces nothing: edits convert nothing until it does.
+        state.preview = true;
+        material(.3f, {.8f, .5f, .2f}, "a preview surface");
+        Require(before.vertices == plain, "the mesh is diced for a preview surface");
+        material(.3f, {.3f, .8f, .3f}, "another colour of a preview surface");  // as above: the other bank
+        Require(material(.3f, {.8f, .3f, .3f}, "a third colour of a preview surface") == 0,
+                "a third colour of a preview surface: the mesh was converted again");
+        state.preview = false;
+        Require(material(.3f, state.color, "a displacement in place of the preview surface") > 0 &&
+                before.vertices > plain, "a displacement in place of the preview surface: not displaced");
 
         // Points and height at once: the mesh converts before the materials refresh.
         auto both = [&](float bend, float height, char const *step) {
