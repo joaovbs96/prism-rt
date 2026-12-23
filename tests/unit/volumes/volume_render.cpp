@@ -33,10 +33,11 @@
 //     alone, does not change it;
 //   - on a GPU device: a grid beside a texture that is on the device already,
 //     and a pass stopped between its submissions.
-//   prism_volume_render_test [--write <prefix> | --device cpu|vulkan|metal | --fallback vulkan|metal <reason>]
+//   prism_volume_render_test [--write <prefix> | --device cpu|vulkan|metal | --fallback vulkan|metal <reason>...]
 // --device renders the thick volumes, the light classes, the volume materials, the scenes with media and, on a GPU
 // device, the moves beside a volume and the checks of a GPU device alone.
-// --fallback: that device, which the automatic choice takes, cannot render the volumes for <reason>.
+// --fallback: that device, which the automatic choice takes, cannot render the volumes for one of
+// the reasons.
 #include <prism/io.h>
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -581,8 +582,13 @@ void Instances(prism::Renderer const& renderer)
 
 // A GPU device that cannot render the volumes: the automatic device renders the
 // CPU device's image and notes why, the device asked for is an error.
-void Fallback(prism::Renderer const& renderer, std::string const& reason)
+void Fallback(prism::Renderer const& renderer, std::vector<std::string> const& reasons)
 {
+    auto saysWhy = [&](std::string const& text) {
+        for (std::string const& reason : reasons)
+            if (text.find(reason) != std::string::npos) return true;
+        return false;
+    };
     prism::Scene scene = renderer.createScene({});
     prism::VolumeDesc volume;
     volume.fields = {Field({24, 24, 24}, 0.1, Blob({24, 24, 24}))};
@@ -607,8 +613,7 @@ void Fallback(prism::Renderer const& renderer, std::string const& reason)
     options.device = prism::DevicePreference::Auto;
     prism::Session automatic = renderer.createSession(scene, options);
     Check(pixels(automatic) == pixels(cpu), "the automatic device renders the CPU device's image");
-    Check(automatic.deviceNote().find(reason) != std::string::npos,
-          "the automatic device notes why: " + automatic.deviceNote());
+    Check(saysWhy(automatic.deviceNote()), "the automatic device notes why: " + automatic.deviceNote());
     options.device = device;
     std::string message;
     try {
@@ -617,7 +622,7 @@ void Fallback(prism::Renderer const& renderer, std::string const& reason)
     } catch (std::exception const& error) {
         message = error.what();
     }
-    Check(message.find("device was requested") != std::string::npos && message.find(reason) != std::string::npos,
+    Check(message.find("device was requested") != std::string::npos && saysWhy(message),
           "the device asked for is an error that says why: " + message);
 }
 
@@ -1209,7 +1214,7 @@ int main(int argc, char** argv)
     ScopedCacheDir cache("volume-render");
     if (argc == 3 && std::string(argv[1]) == "--write") writePrefix = argv[2];
     const bool materials = argc == 3 && std::string(argv[1]) == "--device";
-    const bool fallback = argc == 4 && std::string(argv[1]) == "--fallback";
+    const bool fallback = argc >= 4 && std::string(argv[1]) == "--fallback";
     if (materials || fallback) {
         const std::string name = argv[2];
         device = name == "vulkan" ? prism::DevicePreference::Vulkan
@@ -1225,7 +1230,7 @@ int main(int argc, char** argv)
             std::printf("no GPU device: skipped\n");
             return 77;
         }
-        Fallback(renderer, argv[3]);
+        Fallback(renderer, {argv + 3, argv + argc});
         return failures ? 1 : 0;
     }
     if (materials) {

@@ -2221,8 +2221,9 @@ if(PRISM_ENABLE_OPENVDB)
         set_tests_properties(prism_volume_render_materials_metal_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
         # Grids that do not fit in the GPU's memory leave the scene to the CPU device: never strict.
+        # With no free memory Metal refuses the scene's buffers before it counts the grids.
         add_test(NAME prism_volume_fallback_metal_test COMMAND prism_volume_render_test
-            --fallback metal "volume grids need")
+            --fallback metal "volume grids need" "out of device memory")
         set_tests_properties(prism_volume_fallback_metal_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0;PRISM_GPU_FREE_MEMORY_MIB=0"
             SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
