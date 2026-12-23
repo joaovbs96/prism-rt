@@ -11,7 +11,7 @@ PrismRT is a Hydra render delegate (hdPrism). It renders in usdview and usdrecor
 
 Without a scene, the package opens the Cornell box. On Windows you can also drop a file on `usdview.bat`.
 
-The packaged usdview opens USD files, and pbrt-v4 and Mitsuba 3 scenes through the included [scene plugins](scene_plugins.md). On Windows it also opens glTF and OBJ files. The macOS and Linux packages include no OpenUSD file format plugin for them: there, render those files from the [command line](site/cli.md), C++ or Python.
+The packaged usdview opens USD files, and through the included plugins [glTF](gltf.md) and [OBJ](obj.md) files, and [pbrt-v4 and Mitsuba 3 scenes](scene_plugins.md).
 
 To select PrismRT in a running usdview, use the viewport's **Renderer** menu.
 
@@ -240,7 +240,6 @@ With denoising on (the default), the `color` AOV that a host reads is the denois
 ## Known limitations
 
 - `BasisCurves` render as round tubes on every device. `NurbsCurves` and points are not rendered. Volume prims (UsdVol, OpenVDB) render under their MaterialX volume material, or from their `density` field with the default volume, on every device; an edit of a volume, its field or its material rebuilds the scene. Media inside closed meshes do render. See [USD support](site/usd_support.md).
-- The usdview of the macOS and Linux packages cannot open glTF or OBJ files (they include no file format plugin for them).
 - If the GPU fails during a render, the render stops with the warning `PrismRT: the render failed: <reason>`.
 - The extra clip planes of a camera are ignored.
 - The Linux package has empty OpenColorIO menus in usdview. Use the [launcher variables](#launcher-variables).

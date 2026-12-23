@@ -64,22 +64,24 @@ With these OpenUSD file format plugins, usdview and every other OpenUSD program 
 python tools\build_usd_fileformats.py --root <dependency folder>
 ```
 
+- The command is the same on Linux and macOS.
 - The script downloads the source and the libraries that it needs. `--source <checkout>` uses your own checkout at that commit.
 - The dependencies come from the same variables as for the [scene plugins](scene_plugins.md#building-the-plugins).
 - The last line of the output is the value of `PRISM_USD_FILEFORMATS_ROOT` for the package script.
 
 ### PrismRT Viewer
 
-The viewer is a preview. It has the version of PrismRT. It needs OpenGL 4.5, also to render on the CPU. `tools/deps.json` (`viewer`) has the commits of the viewer and of its Hydra host, and the Rust version. The sources of both are not public: without them, use `-SkipViewer`.
+The viewer is a preview. It has the version of PrismRT. [Install](site/get-started/install.md#prismrt-viewer) lists what it needs. `tools/deps.json` (`viewer`) has the commits of the viewer and of its Hydra host, and the Rust version. The sources of both are not public: without them, use `-SkipViewer` (`--skip-viewer` on Linux and macOS).
 
 ```powershell
 python tools\build_viewer.py --prism-build build --root <dependency folder> --viewer-source <checkout> --host-source <checkout>
 ```
 
+- The command is the same on Linux and macOS. On Linux, the host needs the development files of OpenGL and EGL.
 - The checkouts must be at these commits.
 - The build needs Rust (`rustup` selects the version). The host uses the dependencies of the PrismRT build.
 - The output of the compilers is in `output.log` in the work folder, not on the console. `--work-dir` sets the folder.
-- The last line of the output is the value of `PRISM_VIEWER_ROOT` for the package script.
+- The last line of the output is the value of `PRISM_VIEWER_ROOT` for the package script. `--viewer-root` replaces it on Linux and macOS.
 - The script stops if a crate has a licence that is not on the viewer's list, or no licence text.
 
 ### Path length
@@ -98,10 +100,11 @@ python3 tools/package_macos.py --build-dir build-mac --out <folder> \
 ```
 
 - `--python` selects the private Python. It must be relocatable, such as python-build-standalone.
+- The package contains the [glTF and OBJ plugins](#gltf-and-obj-plugins) and [PrismRT Viewer](#prismrt-viewer), which you build first. `--skip-viewer` makes a package without the viewer.
 - `--commit` sets the revision in the file name. `--skip-archive` writes only the folder.
 - The script makes all libraries relative to the package, strips and signs them, and renders the Cornell box. It stops if a library loads a file from outside the package or the system.
 
-To check a package, run `list_devices.sh`, `prism_render.sh` and `usdview.sh --quitAfterStartup` with `env -i HOME=$HOME PATH=/usr/bin:/bin`.
+To check a package, run `list_devices.sh`, `prism_render.sh`, `prism_viewer.sh` and `usdview.sh --quitAfterStartup` with `env -i HOME=$HOME PATH=/usr/bin:/bin`.
 
 ## Linux package
 
@@ -111,7 +114,7 @@ python3 tools/package_linux.py --build-dir build-linux --out <folder>
 
 - Run it with the Python of the build, which must have a shared `libpython`, PySide6, PyOpenGL and numpy. Add `opencolorio` to fill usdview's OCIO menu.
 - It needs `patchelf`, `readelf` and `strip`.
-- `--python`, `--commit` and `--skip-archive` work as on macOS.
+- `--python`, `--commit`, `--skip-archive` and `--skip-viewer` work as on macOS. The [glTF and OBJ plugins](#gltf-and-obj-plugins) and [PrismRT Viewer](#prismrt-viewer) come first here too.
 - The C and C++ runtimes, the Vulkan loader and the graphics libraries that Qt loads come from the system.
 - The image libraries that Qt or Tk may also load from the system (libpng, zlib, libjpeg, FreeType and others) have names of their own (`libpng16-prism.so.16`), so the package never uses, or replaces, the system's copy. The other libraries keep their names, because programs built with the SDK link them.
 - A package can be moved to another folder. An install (`cmake --install`) cannot: install it again with the new `--prefix`.
@@ -126,6 +129,8 @@ tools/build_wheels_manylinux.sh --package --pbrt-source <usd-pbrt> --mitsuba-sou
 ```
 
 This builds the package in a container, for glibc 2.28 and later, with its own Python, OpenUSD with usdview and the Hydra delegate. The private Python has no `ssl`, `sqlite3`, `readline`, `curses` or `dbm` modules, and the OCIO menu of its usdview is empty.
+
+For [PrismRT Viewer](#prismrt-viewer), add `--viewer-source <checkout> --viewer-host-source <checkout>`. A container of its own then builds the viewer, so that no image layer contains the sources (`tools/ci/manylinux/build_viewer.sh`). The output of the compilers is in `<folder>/viewer/output.log`. Without these options the package has no viewer.
 
 The build then tests the package's command line in a clean image without OpenGL, X11 or a Vulkan loader (`tools/ci/package_no_gpu_test.sh`): the Cornell box renders the same pixels twice on the CPU fallback, `--device vulkan` fails with the loader's message, a program built against the public headers and `lib/` renders through the API, a program built with `find_package(Prism)` renders, and the command line still works after the package is moved to another folder. Every library must resolve; outside the command line's path, only the graphics and windowing libraries may be missing. The script also runs outside the container, on a package archive.
 
