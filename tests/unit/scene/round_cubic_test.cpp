@@ -268,6 +268,8 @@ Curves MakeCurves(Random& random, Shape const& shape, CurvesDesc::Basis basis, u
     return curves;
 }
 
+int unguarded = 0;  // hits that roundCubicNear would drop
+
 // Every segment's boxes against the closest hit so far.
 Hit Trace(Curves const& curves, float3 o, float3 d, float tnear, float tfar, bool exits)
 {
@@ -278,11 +280,17 @@ Hit Trace(Curves const& curves, float3 o, float3 d, float tnear, float tfar, boo
         const float3 before = left ? roundCubicXyz(Control(curves, s, 0) - Control(curves, s, -1)) : float3(0.0f);
         const float3 after = right ? roundCubicXyz(Control(curves, s, 4) - Control(curves, s, 3)) : float3(0.0f);
         for (uint32_t k = 0; k < c.boxes; ++k) {
+            const float last = best.hit ? float(best.t) : tfar;
             const RoundCubicHit h = roundCubicIntersect(
                 o, d, Segment(curves, s), float(k) / float(c.boxes), float(k + 1) / float(c.boxes), c.capsules, c.solves,
-                (left ? kRoundCubicBefore : 0u) | (right ? kRoundCubicAfter : 0u), before, after, tnear,
-                best.hit ? float(best.t) : tfar, exits);
-            if (h.t >= 0.0f) best = {true, unsigned(s), h.t, h.u, ToD(h.ng)};
+                (left ? kRoundCubicBefore : 0u) | (right ? kRoundCubicAfter : 0u), before, after, tnear, last, exits);
+            if (h.t < 0.0f) continue;
+            // The hit's own box must be one the quick test lets through.
+            const uint32_t own = std::min(uint32_t(h.u * float(c.boxes)), c.boxes - 1);
+            float const* g = &c.guards[4 * c.guard(s * c.boxes + own)];
+            if (!roundCubicNear(o, d, float4(g[0], g[1], g[2], g[3]), float4(g[4], g[5], g[6], g[7]), tnear, last))
+                ++unguarded;
+            best = {true, unsigned(s), h.t, h.u, ToD(h.ng)};
         }
     }
     return best;
@@ -407,6 +415,7 @@ int main(int argc, char** argv)
             Run(shape, basis, 8, false);
             if (basis == CurvesDesc::Basis::Bezier) Run(shape, basis, 1, true);
         }
+    check(unguarded == 0, std::to_string(unguarded) + " hits outside their box's capsule");
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::printf("round cubic curves match the reference\n");
     return failures ? 1 : 0;

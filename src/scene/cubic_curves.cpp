@@ -58,6 +58,15 @@ RoundCubic Segment(CubicCurves const& curves, size_t segment)
     return c;
 }
 
+// The direction from a to b, null along the one from c to d.
+std::array<float, 3> CornerDirection(float const* a, float const* b, float const* c, float const* d)
+{
+    const float3 e(b[0] - a[0], b[1] - a[1], b[2] - a[2]), f(d[0] - c[0], d[1] - c[1], d[2] - c[2]);
+    const float3 n = cross(e, f);
+    if (dot(e, f) > 0.0f && dot(n, n) < 1e-6f * dot(e, e) * dot(f, f)) return {0.0f, 0.0f, 0.0f};
+    return {e.x, e.y, e.z};
+}
+
 void Bounds(RTCBoundsFunctionArguments const* args)
 {
     auto const& curves = *static_cast<CubicCurves const*>(args->geometryUserPtr);
@@ -69,21 +78,21 @@ RoundCubicHit Intersect(CubicCurves const& curves, unsigned box, RTCRay const& r
 {
     const size_t segment = box / curves.boxes;
     const uint32_t part = box % curves.boxes;
-    float const* c = &curves.controls[4 * size_t(curves.segments[segment])];
-    uint ends = 0;
-    float3 before(0.0f), after(0.0f);
-    if (curves.joinedBefore(segment)) {
-        ends |= kRoundCubicBefore;
-        before = float3(c[0] - c[-4], c[1] - c[-3], c[2] - c[-2]);
+    const float3 origin(ray.org_x, ray.org_y, ray.org_z), direction(ray.dir_x, ray.dir_y, ray.dir_z);
+    float const* g = &curves.guards[4 * curves.guard(box)];
+    if (!roundCubicNear(origin, direction, float4(g[0], g[1], g[2], g[3]), float4(g[4], g[5], g[6], g[7]), ray.tnear,
+                        ray.tfar)) {
+        RoundCubicHit none{};
+        none.t = -1.0f;
+        return none;
     }
-    if (curves.joinedAfter(segment)) {
-        ends |= kRoundCubicAfter;
-        after = float3(c[16] - c[12], c[17] - c[13], c[18] - c[14]);
-    }
-    return roundCubicIntersect(float3(ray.org_x, ray.org_y, ray.org_z), float3(ray.dir_x, ray.dir_y, ray.dir_z),
-                               Segment(curves, segment), float(part) / float(curves.boxes),
-                               float(part + 1) / float(curves.boxes), curves.capsules, curves.solves, ends, before, after,
-                               ray.tnear, ray.tfar, false);
+    const std::array<float, 3> before = curves.directionBefore(segment), after = curves.directionAfter(segment);
+    const uint ends = (curves.joinedBefore(segment) ? kRoundCubicBefore : 0u) |
+        (curves.joinedAfter(segment) ? kRoundCubicAfter : 0u);
+    return roundCubicIntersect(origin, direction, Segment(curves, segment), float(part) / float(curves.boxes),
+                               float(part + 1) / float(curves.boxes), curves.capsules, curves.solves, ends,
+                               float3(before[0], before[1], before[2]), float3(after[0], after[1], after[2]), ray.tnear,
+                               ray.tfar, false);
 }
 
 // Whether `ray` meets the box's part of the curve: ends it there and fills `hit`.
@@ -136,6 +145,18 @@ void OccludedByCubic(RTCOccludedFunctionNArguments const* args, RTCFilterFunctio
     ray->tfar = valid ? -INFINITY : end;
 }
 
+std::array<float, 3> CubicCurves::directionBefore(size_t segment) const
+{
+    float const* c = &controls[4 * size_t(segments[segment])];
+    return joinedBefore(segment) ? CornerDirection(c - 4, c, c, c + 4) : std::array<float, 3>{};
+}
+
+std::array<float, 3> CubicCurves::directionAfter(size_t segment) const
+{
+    float const* c = &controls[4 * size_t(segments[segment]) + 12];
+    return joinedAfter(segment) ? CornerDirection(c, c + 4, c - 4, c) : std::array<float, 3>{};
+}
+
 std::array<float, 4> CubicCurves::point(size_t segment, float u) const
 {
     const float4 p = roundCubicPoint(Segment(*this, segment), u);
@@ -178,6 +199,30 @@ std::array<float, 6> CubicBounds(float const* c, uint32_t part, uint32_t parts)
             out[size_t(axis + 3 * side)] = float(best + sign * (1e-4 * widest + 1e-6 * scale));
         }
     return out;
+}
+
+// How far the curve's spheres in box `part` of `parts` reach from the chord
+// between the box's ends.
+float ChordReach(float const* c, uint32_t part, uint32_t parts)
+{
+    // A cubic's second derivative is largest at an end; an arc leaves its chord
+    // by at most h^2 / 8 of it.
+    double axis = 0.0, radius = 0.0, size = 0.0, widest = 0.0;
+    for (const double u : {double(part) / parts, double(part + 1) / parts}) {
+        double square = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            const double w = 6 * ((1 - u) * (double(c[8 + i]) - 2.0 * c[4 + i] + c[i]) +
+                                  u * (double(c[12 + i]) - 2.0 * c[8 + i] + c[4 + i]));
+            const double p = std::abs((1 - u) * (1 - u) * (1 - u) * c[i] + 3 * u * (1 - u) * (1 - u) * c[4 + i] +
+                                      3 * u * u * (1 - u) * c[8 + i] + u * u * u * c[12 + i]);
+            if (i < 3) square += w * w;
+            else radius = std::max(radius, std::abs(w));
+            (i < 3 ? size : widest) = std::max(i < 3 ? size : widest, p);
+        }
+        axis = std::max(axis, std::sqrt(square));
+    }
+    // Padded as the bounds are.
+    return float(1.0001 * widest + (axis + radius) / (8.0 * parts * parts) + 1e-6 * size);
 }
 
 RTCGeometry CubicCurves::embreeGeometry(RTCDevice device) const
@@ -282,6 +327,7 @@ std::shared_ptr<CubicCurves const> MakeCubicCurves(CurvesDesc const& desc, doubl
         const uint32_t base = uint32_t(ends.curveU.size());
         const size_t firstSegment = out->segments.size() - layout.segments;
         size_t k = refinedAt;
+        float reachBefore = 0.0f;
         for (uint32_t i = 0; i <= vertices; ++i) {
             const float curveU = float(i) / float(vertices);
             while (k + 2 < refinedEnd && refined.curveU[k + 1] < curveU) ++k;
@@ -292,7 +338,10 @@ std::shared_ptr<CubicCurves const> MakeCubicCurves(CurvesDesc const& desc, doubl
             const float u = float(i - segment * out->boxes) / float(out->boxes);
             const std::array<float, 4> p = out->point(firstSegment + segment, u);
             const std::array<float, 4> d = out->derivative(firstSegment + segment, u);
-            ends.vertices.insert(ends.vertices.end(), p.begin(), p.end());
+            float const* bezier = &out->controls[4 * size_t(out->segments[firstSegment + segment])];
+            const float reach = i < vertices ? ChordReach(bezier, i % out->boxes, out->boxes) : 0.0f;
+            out->guards.insert(out->guards.end(), {p[0], p[1], p[2], std::max(reachBefore, reach)});
+            reachBefore = reach;
             float3 tangent(d[0], d[1], d[2]);
             float const* t = &refined.tangents[3 * (f < 0.5f ? k : next)];
             tangent = dot(tangent, tangent) > 0.0f ? normalize(tangent) : float3(t[0], t[1], t[2]);

@@ -122,7 +122,7 @@ bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
     prism::SetSceneBvhQuality(storage->scene, snapshot->subdivision.bvhQuality);
     curves->setupEmbree(*snapshot->scene->device, storage->scene);
     rtcCommitScene(storage->scene);
-    snapshot->estimatedGeometryBytes += curves->data.vertices.size() * sizeof(float) +
+    snapshot->estimatedGeometryBytes += 4 * curves->data.curveU.size() * sizeof(float) +
         curves->data.pieces.size() * sizeof(unsigned);
     storage->geometry = std::move(curves);
     ++snapshot->prototypeBuildCount;

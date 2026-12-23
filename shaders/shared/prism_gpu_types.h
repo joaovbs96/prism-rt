@@ -16,13 +16,15 @@ static const uint kProtoSpheres = 2u;
 static const uint kProtoCurves = 3u;
 // Curves traced as cubic segments (attributes.z set) have a piece per box: (first
 // vertex bits, neighbour flags of the segment, curve length, first control point
-// bits), then per vertex (frame, curve u), then the Bezier control points (centre,
-// radius).
+// bits), then per vertex (centre, reach: roundCubicNear) and (frame, curve u), then
+// the Bezier control points (centre, radius).
 static const uint kCubicBoxes = 0xffu;           // attributes.z: boxes per segment
 static const uint kCubicCapsulesShift = 8u;      // steps per box (roundCubicIntersect)
 static const uint kCubicSolvesShift = 16u;
 static const uint kCurveLeft = 1u;   // the previous piece ends at this one's first vertex
 static const uint kCurveRight = 2u;  // the next piece starts at this one's last vertex
+static const uint kCurveCornerLeft = 4u;   // the cubic segments turn at their joint
+static const uint kCurveCornerRight = 8u;
 
 // Instance flags.
 static const uint kInstancePlacement = 1u;   // has a placement transform (normal/tangent matrices)

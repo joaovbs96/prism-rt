@@ -211,15 +211,12 @@ void gpu_curve_hit(inout SurfaceHit hit, GpuPrototype proto, uint prototype, uin
     const uint a = asuint(piece.x);
     const uint b = a + 1u;
     const uint vertices = proto.info.z + proto.info.w;
-    uint tangents = vertices + proto.attributes.w;
+    const uint tangents = vertices + proto.attributes.w;
     uint frames = tangents + proto.attributes.w;
 #if PRISM_FEATURE_CUBIC_CURVES
     const bool cubic = proto.attributes.z != kAttributeAbsent;
-    if (cubic) {
-        // The curve's u beside the frames; its tangent from the segment.
-        tangents = vertices;
-        frames = vertices;
-    }
+    // The curve's u beside the frames; its tangent from the segment.
+    if (cubic) frames = tangents;
 #endif
     const float t = saturate(u);
     const float4 ta = gpu_sphere(tangents + a);

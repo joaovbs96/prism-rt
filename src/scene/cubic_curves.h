@@ -24,6 +24,9 @@ PRISM_INTERNAL_API std::array<float, 6> CubicBounds(float const* controls, uint3
 struct CubicCurves {
     std::vector<float> controls;     // x, y, z, radius per point; joined segments share one
     std::vector<uint32_t> segments;  // the first control point of each segment
+    // x, y, z, radius per box end: the capsule between two holds the box's part
+    // of the curve (roundCubicNear).
+    std::vector<float> guards;
     uint32_t boxes = 8;              // per segment, each with an equal part of the parameter
     uint32_t capsules = 1;           // roundCubicIntersect's steps per box
     uint32_t solves = 8;
@@ -32,6 +35,11 @@ struct CubicCurves {
     // Whether another segment of the curve joins segment `s` at its start, its end.
     bool joinedBefore(size_t s) const { return s > 0 && segments[s - 1] + 3 == segments[s]; }
     bool joinedAfter(size_t s) const { return s + 1 < segments.size() && segments[s] + 3 == segments[s + 1]; }
+    // The joining segment's direction there; null where the curve is smooth.
+    PRISM_INTERNAL_API std::array<float, 3> directionBefore(size_t segment) const;
+    PRISM_INTERNAL_API std::array<float, 3> directionAfter(size_t segment) const;
+    // The first of a box's two guards: each curve has one more than boxes.
+    size_t guard(size_t box) const { return box + segments[box / boxes] - 3 * (box / boxes); }
     // The axis and radius at u, and their derivative.
     PRISM_INTERNAL_API std::array<float, 4> point(size_t segment, float u) const;
     PRISM_INTERNAL_API std::array<float, 4> derivative(size_t segment, float u) const;

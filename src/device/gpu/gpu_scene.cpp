@@ -261,7 +261,7 @@ public:
     void curvePrototype(CurveGeometry const& curve, GpuPrototype& record)
     {
         auto const& c = curve.data;
-        const size_t pieces = c.pieces.size(), vertices = c.vertices.size() / 4;
+        const size_t pieces = c.pieces.size(), vertices = c.curveU.size();
         record.info = {kProtoCurves, 0u, uint32_t(m_data.spheres.size()), uint32_t(pieces)};
         record.attributes.w = uint32_t(vertices);
         auto& out = m_data.spheres;
@@ -308,13 +308,18 @@ public:
         record.attributes.z =
             cubic.boxes | cubic.capsules << kCubicCapsulesShift | cubic.solves << kCubicSolvesShift;
         auto& out = m_data.spheres;
+        const std::array<float, 3> smooth{};
         for (size_t i = 0; i < c.pieces.size(); ++i) {
             const size_t segment = i / cubic.boxes;
             const uint32_t flags = (cubic.joinedBefore(segment) ? kCurveLeft : 0u) |
-                (cubic.joinedAfter(segment) ? kCurveRight : 0u);
+                (cubic.joinedAfter(segment) ? kCurveRight : 0u) |
+                (cubic.directionBefore(segment) != smooth ? kCurveCornerLeft : 0u) |
+                (cubic.directionAfter(segment) != smooth ? kCurveCornerRight : 0u);
             out.push_back({std::bit_cast<float>(c.pieces[i]), std::bit_cast<float>(flags),
                            c.curveLengths[c.pieceCurve[i]], std::bit_cast<float>(cubic.segments[segment])});
         }
+        for (size_t v = 0; v + 3 < cubic.guards.size(); v += 4)
+            out.push_back({cubic.guards[v], cubic.guards[v + 1], cubic.guards[v + 2], cubic.guards[v + 3]});
         for (size_t v = 0; v < c.curveU.size(); ++v)
             out.push_back({c.frames[3 * v], c.frames[3 * v + 1], c.frames[3 * v + 2], c.curveU[v]});
         for (size_t v = 0; v + 3 < cubic.controls.size(); v += 4)

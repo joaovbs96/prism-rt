@@ -54,11 +54,16 @@ float gpu_intersect_sphere(float3 origin, float3 direction, float4 sphere,
 #if PRISM_FEATURE_CUBIC_CURVES
 #include "integrator/round_cubic.h"
 
-// The Bezier segment whose first control point is `first`, of a curve
-// prototype with cubic segments.
+// Where the control points of a curve prototype with cubic segments start.
+uint gpu_curve_controls(GpuPrototype proto)
+{
+    return proto.info.z + proto.info.w + 2u * proto.attributes.w;
+}
+
+// Its Bezier segment whose first control point is `first`.
 RoundCubic gpu_curve_segment(GpuPrototype proto, uint first)
 {
-    const uint c = proto.info.z + proto.info.w + proto.attributes.w + first;
+    const uint c = gpu_curve_controls(proto) + first;
     RoundCubic segment;
     segment.c0 = gpu_sphere(c);
     segment.c1 = gpu_sphere(c + 1u);
@@ -79,19 +84,25 @@ RoundConeHit gpu_intersect_curve(GpuPrototype proto, uint primitive, float3 orig
     const uint flags = asuint(piece.y);
 #if PRISM_FEATURE_CUBIC_CURVES
     if (proto.attributes.z != kAttributeAbsent) {
+        RoundConeHit result;
+        result.t = -1.0f;
+        result.u = 0.0f;
+        result.ng = float3(0.0f, 0.0f, 0.0f);
+        // Most boxes a ray enters hold the curve elsewhere.
+        const uint guard = proto.info.z + proto.info.w + a;
+        if (!roundCubicNear(origin, direction, gpu_sphere(guard), gpu_sphere(guard + 1u), tmin, tmax)) return result;
         const uint boxes = proto.attributes.z & kCubicBoxes;
         const uint part = primitive % boxes;
         const uint first = asuint(piece.w);
-        const uint controls = proto.info.z + proto.info.w + proto.attributes.w + first;
+        const uint controls = gpu_curve_controls(proto) + first;
         const RoundCubic segment = gpu_curve_segment(proto, first);
-        const float3 zero = float3(0.0f, 0.0f, 0.0f);
-        const float3 before = (flags & kCurveLeft) != 0u ? segment.c0.xyz - gpu_sphere(controls - 1u).xyz : zero;
-        const float3 after = (flags & kCurveRight) != 0u ? gpu_sphere(controls + 4u).xyz - segment.c3.xyz : zero;
+        float3 before = float3(0.0f, 0.0f, 0.0f), after = before;
+        if ((flags & kCurveCornerLeft) != 0u) before = segment.c0.xyz - gpu_sphere(controls - 1u).xyz;
+        if ((flags & kCurveCornerRight) != 0u) after = gpu_sphere(controls + 4u).xyz - segment.c3.xyz;
         const RoundCubicHit cubic = roundCubicIntersect(
             origin, direction, segment, float(part) / float(boxes), float(part + 1u) / float(boxes),
             (proto.attributes.z >> kCubicCapsulesShift) & 0xffu, (proto.attributes.z >> kCubicSolvesShift) & 0xffu,
             flags & (kRoundCubicBefore | kRoundCubicAfter), before, after, tmin, tmax, false);
-        RoundConeHit result;
         result.t = cubic.t;
         result.u = cubic.u * float(boxes) - float(part);
         result.ng = cubic.ng;

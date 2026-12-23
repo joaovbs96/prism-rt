@@ -45,7 +45,7 @@ public:
                 rtcSetGeometryIntersectFilterFunction(geom, LeavingFilter);
                 rtcSetGeometryOccludedFilterFunction(geom, LeavingFilter);
             }
-            vertex_count = int(data.vertices.size() / 4);
+            vertex_count = int(data.curveU.size());
             rtcCommitGeometry(geom);
             geomid = rtcAttachGeometry(scene, geom);
             return geomid;

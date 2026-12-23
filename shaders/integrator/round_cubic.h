@@ -126,6 +126,28 @@ float roundCubicStep(float4 q, float4 v, float4 w, float side)
     return s * (e / max(e + bend + root * w.z, 0.1f * e));
 }
 
+// Whether the ray comes within the larger radius of the chord a, b. The part of
+// a segment between two of CubicCurves::guards lies in that capsule.
+bool roundCubicNear(float3 origin, float3 direction, float4 a, float4 b, float tnear, float tfar)
+{
+    const float dd = dot(direction, direction);
+    if (!(dd > 0.0f)) return false;
+    // The chord seen along the ray: its start, its direction, and both along the ray.
+    const float3 start = roundCubicXyz(a) - origin;
+    const float3 chord = roundCubicXyz(b - a);
+    const float t0 = dot(start, direction) / dd, t1 = dot(chord, direction) / dd;
+    const float3 p = start - t0 * direction;
+    const float3 q = chord - t1 * direction;
+    const float qq = dot(q, q);
+    const float s = qq > 0.0f ? clamp(-dot(p, q) / qq, 0.0f, 1.0f) : 0.0f;
+    const float3 m = p + s * q;
+    // With the rounding of an origin far away.
+    const float l = sqrt(dd);
+    const float reach = max(a.w, b.w) + 1.0e-6f * l * abs(t0);
+    return dot(m, m) < reach * reach && (max(t0, t0 + t1) - tnear) * l > -reach &&
+        (min(t0, t0 + t1) - tfar) * l < reach;
+}
+
 // Whether the segment's whole tube lies on one side of the ray.
 bool roundCubicSeparated(float4 q0, float4 q1, float4 q2, float4 q3)
 {
