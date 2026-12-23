@@ -850,8 +850,10 @@ std::string difference(Committed const& a, Committed const& b)
 // Every commit of random edits leaves the placements, the counts and the
 // render of a scene made from the edited descriptions; a held revision keeps
 // its own. `moving`: some instances have several transform samples and the
-// shutter is open, else most commits only move instances.
-void randomEdits(prism::Renderer const& renderer, bool moving)
+// shutter is open, else most commits only move instances. One session renders
+// all the edited revisions; `steps` commits follow the first.
+void randomEdits(prism::Renderer const& renderer, bool moving, int steps,
+                 prism::DevicePreference preference = prism::DevicePreference::Cpu)
 {
     std::mt19937 random(moving ? 11 : 5);
     auto pick = [&](int n) { return int(random() % unsigned(n)); };
@@ -955,10 +957,11 @@ void randomEdits(prism::Renderer const& renderer, bool moving)
 
     prism::SessionOptions options = batchOptions(edited.camera);
     if (moving) options.settings.shutter = {-0.25, 0.25};
-    auto rendered = [&](Crowd const& c) { return renderer.createSession(c.scene, options).render(); };
+    options.device = preference;
+    std::optional<prism::Session> session;
     std::optional<std::pair<Committed, Committed>> held;  // an edited revision, and the fresh one it equalled
     int placementsAlone = 0, inPlace = 0;
-    for (int step = 0; step <= (moving ? 30 : 90); ++step) {
+    for (int step = 0; step <= steps; ++step) {
         std::string what = "random edits " + std::to_string(step) + ":";
         for (int kinds = step ? 1 + (pick(3) == 0) : 0; kinds > 0; --kinds) {
             const int kind = pick(20), amount = 1 + pick(pick(4) ? 12 : 120);
@@ -1024,7 +1027,9 @@ void randomEdits(prism::Renderer const& renderer, bool moving)
         const Committed now = committed(edited), expected = committed(fresh);
         const std::string differs = difference(now, expected);
         check(differs.empty(), what + ": " + differs + " is not a fresh scene's");
-        check(sameRender(rendered(edited), rendered(fresh)), what + " renders as a fresh scene");
+        if (!session) session.emplace(renderer.createSession(edited.scene, options));
+        check(sameRender(session->render(), renderer.createSession(fresh.scene, options).render()),
+              what + " renders as a fresh scene");
         for (auto const& [id, geometry] : now.revision.manager->placements()) {
             auto const placed = now.revision.placement(unsigned(id));
             auto const found = model.instances.find(uint32_t(placed ? placed->instance.v : 0));
@@ -1042,8 +1047,33 @@ void randomEdits(prism::Renderer const& renderer, bool moving)
     check(model.instances.size() > 256, "the instances fill more than one chunk of the tables");
 }
 
-void randomMoves(prism::Renderer const& renderer) { randomEdits(renderer, false); }
-void randomMotion(prism::Renderer const& renderer) { randomEdits(renderer, true); }
+void randomMoves(prism::Renderer const& renderer) { randomEdits(renderer, false, 90); }
+void randomMotion(prism::Renderer const& renderer) { randomEdits(renderer, true, 30); }
+
+void deviceRandomEdits(prism::Renderer const& renderer, prism::DevicePreference preference, prism::DeviceKind kind)
+{
+    State state;
+    Built b = build(renderer, state);
+    b.scene.commit();
+    prism::SessionOptions options = batchOptions(b.camera);
+    options.device = preference;
+    if (prism::Session session = renderer.createSession(b.scene, options); session.device().kind != kind) {
+        note("  no such device: skipped (" + session.deviceNote() + ")");
+        return;
+    }
+    randomEdits(renderer, false, 40, preference);
+    randomEdits(renderer, true, 15, preference);
+}
+
+void vulkanRandomEdits(prism::Renderer const& renderer)
+{
+    deviceRandomEdits(renderer, prism::DevicePreference::Vulkan, prism::DeviceKind::Vulkan);
+}
+
+void metalRandomEdits(prism::Renderer const& renderer)
+{
+    deviceRandomEdits(renderer, prism::DevicePreference::Metal, prism::DeviceKind::Metal);
+}
 
 // One GPU session across commits: instance moves alone update its scene in
 // place, other edits and moves of emitters prepare it again; every render
@@ -1322,6 +1352,8 @@ int main(int argc, char** argv)
         run("random-motion", randomMotion);
         run("vulkan-moves", vulkanMoves, true);
         run("metal-moves", metalMoves, true);
+        run("vulkan-random-edits", vulkanRandomEdits, true);
+        run("metal-random-edits", metalRandomEdits, true);
         run("consistent-revision", consistentRevision);
         run("stress", stress);
         run("no-deadlock", noDeadlock);
