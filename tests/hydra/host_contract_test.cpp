@@ -2510,6 +2510,7 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         return pick(params);
     };
     const SdfPath card("/World/Cards/Prototypes/Card"), strand("/World/Tufts/Prototypes/Strand");
+    // Points inside a pixel: at a pixel's edge rounding decides which pixel a pick takes, if any.
     const std::vector<PickTarget> targets{
         {GfVec3d(-3.0, 2.5, 0), SdfPath("/World/Plate"), SdfPath(), -1},
         {GfVec3d(-3.0, 0.3, 0), SdfPath("/World/Strands"), SdfPath(), -1},
@@ -2521,8 +2522,8 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         {GfVec3d(-0.6, 2.5, 0), card, SdfPath("/World/Cards"), 0},
         {GfVec3d(1.8, 2.5, 0), card, SdfPath("/World/Cards"), 2},
         {GfVec3d(3.0, 2.5, 0), card, SdfPath("/World/Cards"), 3},
-        {GfVec3d(-0.6, 0, 0), strand, SdfPath("/World/Tufts"), 0},
-        {GfVec3d(1.8, 0, 0), strand, SdfPath("/World/Tufts"), 2},
+        {GfVec3d(-0.6, 0.1, 0), strand, SdfPath("/World/Tufts"), 0},
+        {GfVec3d(1.8, 0.1, 0), strand, SdfPath("/World/Tufts"), 2},
     };
     auto stat = [&](char const *name) { return StatInt(stats(), name); };
 
