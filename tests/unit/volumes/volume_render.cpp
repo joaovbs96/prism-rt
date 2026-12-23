@@ -27,14 +27,19 @@
 //   - a volume inside an index-matched medium is the medium of both extinctions,
 //     lit by a sphere and by a distant light;
 //   - a glow above cloudy glass: medium guiding, whose probes find the lights
-//     alone, does not change it.
+//     alone, does not change it;
+//   - on a GPU device: a grid beside a texture that is on the device already,
+//     and a pass stopped between its submissions.
 //   prism_volume_render_test [--write <prefix> | --device cpu|vulkan|metal]
-// --device renders the volume materials and the scenes with media alone on that device.
+// --device renders the thick volumes, the volume materials, the scenes with media and the checks of a GPU device alone.
 #include <prism/io.h>
 #include <prism/renderer.h>
 #include <prism/scene.h>
 #include <prism/session.h>
 
+#include "camera/camera_projection.h"
+#include "device/device.h"
+#include "renderer/renderer_context.h"
 #include "scene/scene_internal.h"
 #include "scene/scene_manager.h"
 #include "scene/volume_grid.h"
@@ -46,6 +51,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <string>
@@ -855,6 +862,137 @@ void Materials(prism::Renderer const& renderer)
     MaterialBindings(renderer);
 }
 
+// The memory check of the grids counts a texture on the device once: in the memory used, not in the budget too.
+void GridBesideTexture(prism::Renderer const& renderer)
+{
+    auto setFreeMemory = [](char const* mebibytes) {
+#ifdef _WIN32
+        _putenv_s("PRISM_GPU_FREE_MEMORY_MIB", mebibytes);
+#else
+        setenv("PRISM_GPU_FREE_MEMORY_MIB", mebibytes, 1);
+#endif
+    };
+    // 43 MiB with its mips, of a texture budget of 64.
+    prism::ImageDesc image;
+    image.width = 4096;
+    image.height = 2048;
+    image.channels = 4;
+    image.format = prism::ImageFormat::UInt8;
+    std::vector<uint8_t> texels(size_t(image.width) * image.height * 4);
+    for (size_t i = 0; i < texels.size(); ++i) texels[i] = uint8_t(uint32_t(i) * 2654435761u >> 24);
+    image.data = texels.data();
+    prism::MaterialDesc textured;
+    textured.kind = prism::MaterialDesc::Kind::MaterialXString;
+    textured.name = "Textured";
+    textured.document = "<?xml version=\"1.0\"?>\n<materialx version=\"1.39\">\n" +
+        Node("image", "Texels", "color3", "    <input name=\"file\" type=\"filename\" value=\"texels\" />\n") +
+        Node("standard_surface", "Surface", "surfaceshader", Input("base_color", "color3", "Texels")) +
+        Node("surfacematerial", "Material", "material", Input("surfaceshader", "surfaceshader", "Surface")) +
+        "</materialx>\n";
+    prism::Scene scene = renderer.createScene({});
+    scene.setImage("texels", image);
+    prism::InstanceDesc ground;
+    ground.prototype = scene.addMesh(Ground());
+    ground.materials = {scene.addMaterial(textured)};
+    scene.addInstance(ground);
+    scene.addEnvironment(WhiteEnvironment());
+    prism::CameraDesc camera;
+    camera.cameraToWorld = prism::Constant(Translated(0.0, 1.0, 5.0));
+    prism::SessionOptions options;
+    options.device = device;
+    options.allowFallback = false;
+    options.width = options.height = 16;
+    options.camera = scene.addCamera(camera);
+    options.settings.samples = 1;
+    options.settings.adaptiveThreshold = 0.0f;
+    options.settings.gpuTextureBudgetMiB = 64;
+    options.settings.textureStreaming = false;
+    scene.commit();
+    prism::Session session = renderer.createSession(scene, options);
+    session.render();
+    // A grid of about 29 MiB more, with so much memory free; the reason when it is refused.
+    auto addGrid = [&](char const* freeMebibytes) {
+        const int n = 192;
+        auto values = std::make_shared<std::vector<float>>();
+        for (int z = 0; z < n; ++z)
+            for (int y = 0; y < n; ++y)
+                for (int x = 0; x < n; ++x) values->push_back(float(1 + (x + y + z) % 4));
+        prism::VolumeDesc volume;
+        volume.fields = {Field({n, n, n}, 1.0 / n, values)};
+        Place(scene, volume);
+        scene.commit();
+        setFreeMemory(freeMebibytes);
+        std::string message;
+        try {
+            session.render();
+        } catch (std::exception const& error) {
+            message = error.what();
+        }
+        setFreeMemory("");
+        return message;
+    };
+    const std::string fits = addGrid("72");
+    Check(fits.empty(), "a grid fits beside a texture on the device: " + fits);
+    const std::string full = addGrid("40");
+    Check(full.find("volume grids need") != std::string::npos, "grids over the free memory are refused: " + full);
+}
+
+// A pass stopped between its submissions finishes no tile and keeps the random states: repeated, it gives the image
+// of a pass that was not stopped.
+void StoppedPass(prism::Renderer const& renderer)
+{
+    prism::Scene scene = renderer.createScene({});
+    prism::VolumeDesc volume;
+    volume.fields = {Field({24, 24, 24}, 0.1, Blob({24, 24, 24}))};
+    volume.extinction = Color3(3.0f);
+    volume.albedo = Color3(1.0f);
+    Place(scene, volume);
+    scene.addEnvironment(WhiteEnvironment());
+    scene.commit();
+    SceneManager& manager = prism::detail::SceneAccess::committed(scene);
+    std::string note;
+    const auto gpu = prism::device::CreateDevice(device, renderer.context()->deviceOptions(), &note);
+    if (!gpu || gpu->Info().kind == prism::DeviceKind::Cpu) {
+        Check(false, "the GPU device is created: " + note);
+        return;
+    }
+    gpu->SceneChanged(manager);
+    constexpr int kSize = 256; // more threads than one submission of the first passes
+    prism::CameraDesc camera;
+    camera.cameraToWorld = prism::Constant(Translated(1.15, 1.15, 5.0));
+    const prism::device::PixelTile tile{0, 0, unsigned(kSize), unsigned(kSize)};
+    std::vector<unsigned int> states(size_t(kSize) * kSize);
+    std::vector<Color3> colors(states.size());
+    std::vector<float> coverage(states.size());
+    prism::device::PassRequest request;
+    request.camera = prism::camera::RayParameters(camera, {kSize, kSize, 0, 0, kSize, kSize});
+    request.width = request.height = unsigned(kSize);
+    request.tiles = {&tile, 1};
+    request.rngStates = states.data();
+    request.colors = colors.data();
+    request.coverage = coverage.data();
+    bool finished = false;
+    request.tileFinished = [&](size_t) { finished = true; };
+    auto pass = [&](int sample) {
+        finished = false;
+        request.sample = sample;
+        gpu->RenderPass(manager, request);
+        return finished;
+    };
+    Check(pass(0), "a pass finishes its tile");
+    const std::vector<unsigned int> before = states;
+    int polls = 0;
+    request.abandoned = [&] { return ++polls > 1; }; // the first poll comes before the pass's submissions
+    Check(!pass(1) && states == before, "a stopped pass finishes no tile and keeps the random states");
+    request.abandoned = {};
+    Check(pass(1), "a pass after a stopped one finishes its tile");
+    const std::vector<unsigned int> repeated = states;
+    const std::vector<Color3> image = colors;
+    Check(pass(0) && pass(1) && states == repeated &&
+              std::memcmp(colors.data(), image.data(), image.size() * sizeof(Color3)) == 0,
+          "a repeated pass gives the image of one that was not stopped");
+}
+
 void MaterialWarnings(prism::Renderer const& renderer)
 {
     auto warns = [&](char const* what, prism::MaterialDesc const& material, std::string const& text, size_t placed,
@@ -913,7 +1051,12 @@ int main(int argc, char** argv)
     prism::Renderer renderer(Options());
     if (materials) {
         if (!std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) return 77;
+        ThickAlbedoOne(renderer);
         Materials(renderer);
+        if (device != prism::DevicePreference::Cpu) {
+            StoppedPass(renderer);
+            GridBesideTexture(renderer);
+        }
         return failures ? 1 : 0;
     }
     AbsorbingSlab(renderer);
