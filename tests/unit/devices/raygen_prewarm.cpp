@@ -164,6 +164,12 @@ uint32_t CheckSampling(const char* path)
         signal->NoteSettings({false, true, /*mnee=*/false});
         check((gpu::PredictedKernelFeatures(signal->Current(), false, false, false, false) & kFeatureMnee) == 0u,
               "no manifold estimation is predicted with the setting off");
+        signal->NoteSettings({false, true});
+        prism::SceneOutlook outlook = *signal->Current().scene;
+        outlook.volumes = true;
+        signal->NoteScene(outlook);
+        check((gpu::PredictedKernelFeatures(signal->Current(), false, false, false, false) & kFeatureMnee) == 0u,
+              "no manifold estimation is predicted in a scene with volumes");
     }
     return features;
 }
