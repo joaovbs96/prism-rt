@@ -241,6 +241,7 @@ struct SphereStorage {
     std::unique_ptr<Geometry, scene_detail::GeometryDeleter> geometry;
     RTCScene scene = nullptr;
     std::shared_ptr<const motion::Deformer> deformer;  // centres with samples
+    bool deformationReported = false;                  // curves: their samples gave a diagnostic
     ~SphereStorage()
     {
         if (scene) rtcReleaseScene(scene);
@@ -287,14 +288,15 @@ struct Placed {
     std::shared_ptr<SphereStorage> spheres;  // sphere and curve placements
     Matrix4d world;
     bool visible = true;
-    std::vector<Material*> materials;        // slots (slot 0 resolved)
+    // Slots (slot 0 resolved); placements with the same ones share the list.
+    std::shared_ptr<const std::vector<Material*>> materials;
     std::shared_ptr<const InstancePrimvars> primvars;
 };
 
 struct Revision {
     std::unique_ptr<SceneManager> manager;
     std::shared_ptr<TopLevel> top;           // owns manager->scene
-    std::vector<Placed> placed;
+    PlacementTable<Placed> placed;           // by id, from 0 without gaps
     std::vector<std::shared_ptr<Material>> materials;
     std::vector<uint64_t> materialHandles;   // the MaterialId of each of `materials`
     // The materials that declare outputs, with them (material AOVs).
@@ -302,7 +304,7 @@ struct Revision {
     std::shared_ptr<EnvironmentStorage> environment;
     std::shared_ptr<LightStorage> lights;
     std::shared_ptr<DefaultDomeStorage> defaultDome;
-    std::unordered_map<unsigned, detail::PlacementInfo> placements;
+    PlacementTable<detail::PlacementInfo> placements;
 };
 
 struct Scene::Impl {
@@ -420,6 +422,17 @@ struct Scene::Impl {
     // Edits since the last commit (DirtyKind bits), and the version counter.
     uint32_t dirty = 0;
     uint64_t versions = 0;
+    // The instances setTransform moved since the last commit, and whether
+    // anything else was edited (moveInstances applies moves alone).
+    std::vector<uint64_t> movedInstances;
+    bool editedBesidesMoves = false;
+    // By instance slot, its id in Revision::placed (-1: none); and the ids
+    // `spare` has other transforms for than `committed` (none: unknown).
+    std::vector<int> placementOfSlot;
+    std::optional<std::vector<int>> spareBehind;
+    std::shared_ptr<Revision> moveInstances(RTCDevice& device, std::vector<int>& changed, CommitResult& result,
+                                            std::function<void()> const& report);
+    void publish(std::shared_ptr<Revision> next, std::optional<std::vector<int>> changed, CommitResult& result);
     // Shared by revisions: the grey of geometry without a material, the
     // prototype pool, sphere prototypes, the default dome and the faces
     // meshes refine to (by mesh, version and displacement).
@@ -441,8 +454,12 @@ struct Scene::Impl {
         if (print) std::cerr << "PrismRT: " << message << '\n';
         diagnostics.push_back({level, std::move(category), std::move(message), materialLoadFailed});
     }
-    void edited(DirtyKind kind) { dirty |= uint32_t(kind); }
-    void edited(uint32_t kinds) { dirty |= kinds; }
+    void edited(DirtyKind kind) { edited(uint32_t(kind)); }
+    void edited(uint32_t kinds)
+    {
+        dirty |= kinds;
+        editedBesidesMoves = true;
+    }
 
     std::shared_ptr<Material> compile(MaterialEntry& entry);
     // compile() in three steps, so that commit() compiles MaterialX materials

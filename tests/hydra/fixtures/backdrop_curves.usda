@@ -1,0 +1,73 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# Curves that set the bounds of a studio backdrop, around a small box: the
+# widest rail its floor, the arch (no widths: the default curve width) its top,
+# and scaled, turned instances of a post its sides.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 36
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 1.5, 8)
+        float3 xformOp:rotateXYZ = (-8, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Mesh "Box"
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 1, 2, 6, 5, 2, 3, 7, 6, 3, 0, 4, 7]
+        point3f[] points = [(-0.3, -0.3, -0.3), (0.3, -0.3, -0.3), (0.3, 0.3, -0.3), (-0.3, 0.3, -0.3), (-0.3, -0.3, 0.3), (0.3, -0.3, 0.3), (0.3, 0.3, 0.3), (-0.3, 0.3, 0.3)]
+        color3f[] primvars:displayColor = [(0.8, 0.2, 0.15)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def BasisCurves "Rails"
+    {
+        uniform token type = "linear"
+        int[] curveVertexCounts = [2, 2]
+        point3f[] points = [(-1.6, -1, 0.6), (1.6, -1, 0.6), (-1.6, -1, -0.6), (1.6, -1, -0.6)]
+        float[] widths = [0.2, 0.6] (interpolation = "uniform")
+        color3f[] primvars:displayColor = [(0.2, 0.5, 0.3)] (interpolation = "constant")
+    }
+
+    def BasisCurves "Arch"
+    {
+        uniform token type = "cubic"
+        uniform token basis = "bezier"
+        int[] curveVertexCounts = [4]
+        point3f[] points = [(-1.4, 0, -0.3), (-1.4, 1.6, -0.3), (1.4, 1.6, -0.3), (1.4, 0, -0.3)]
+        color3f[] primvars:displayColor = [(0.2, 0.4, 0.8)] (interpolation = "constant")
+    }
+
+    def PointInstancer "Posts"
+    {
+        rel prototypes = </World/Posts/Prototypes/Post>
+        int[] protoIndices = [0, 0]
+        point3f[] positions = [(-2.4, -0.4, 0), (2.4, -0.4, 0.2)]
+        quath[] orientations = [(0.924, 0, 0, 0.383), (0.924, 0, 0, -0.383)]
+        float3[] scales = [(1, 1.2, 1), (1, 1, 1)]
+
+        def Scope "Prototypes"
+        {
+            def BasisCurves "Post"
+            {
+                uniform token type = "cubic"
+                uniform token basis = "catmullRom"
+                uniform token wrap = "pinned"
+                int[] curveVertexCounts = [3]
+                point3f[] points = [(0, -0.7, 0), (0.15, 0, 0), (0, 0.7, 0)]
+                float[] widths = [0.3, 0.15, 0.05] (interpolation = "vertex")
+                color3f[] primvars:displayColor = [(0.9, 0.8, 0.3)] (interpolation = "constant")
+            }
+        }
+    }
+}

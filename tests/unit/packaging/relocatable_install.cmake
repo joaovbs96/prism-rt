@@ -76,6 +76,12 @@ foreach(binary "${BINDIR}/PrismRT" "${LIBDIR}/libprism.so" "${LIBDIR}/libprism_u
     message(STATUS "${binary}: ${runpath}")
 endforeach()
 
+# Houdini's dialogs are installed with the delegate.
+if(EXISTS "${OUTPUT}/${LIBDIR}/usd/plugins/prism/plugin/hdPrism.so" AND NOT EXISTS
+        "${OUTPUT}/${LIBDIR}/usd/plugins/prism/houdini_plugins/soho/parameters/HdPrismRendererPlugin_Global.ds")
+    list(APPEND failures "the Houdini dialogs are not installed")
+endif()
+
 if(failures)
     list(JOIN failures "\n" text)
     message(FATAL_ERROR "${text}")

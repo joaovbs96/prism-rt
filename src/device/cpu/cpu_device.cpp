@@ -7,6 +7,7 @@
 #include "cpu_trace.h"
 #include "worker_priority.h"
 #include "device/caustic_scene.h"
+#include "device/hair_surfaces.h"
 #include "device/mnee_scene.h"
 #include "device/motion_time.h"
 #include "device/opaque_occluders.h"
@@ -15,7 +16,6 @@
 #include "core/load_profile.h"
 
 #include "core/rng.h"
-#include "renderer/logger.h"
 #include "scene/scene_manager.h"
 
 #include <tbb/blocked_range.h>
@@ -132,30 +132,6 @@ void Add(LightAovPixel& sum, LightAovSample const& a)
     sum.specular += ToFloat3(a.specular);
     sum.emission += ToFloat3(a.emission);
     sum.normal += ToFloat3(a.normal);
-}
-
-// A hair BSDF scatters at curve hits only: on other geometry a hair-only
-// material's surface is empty and renders black (as MDL defines it).
-void WarnHairOnSurfaces(SceneManager const& scene)
-{
-    for (auto const& [id, geometry] : scene.geometry) {
-        if (!geometry || geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE) continue;
-        bool hair = false;
-        auto see = [&](Material* material) { hair = hair || (material && material->hairBsdf()); };
-        if (auto bound = scene.placement_materials.find(id); bound != scene.placement_materials.end()) {
-            see(bound->second.fallback);
-            bound->second.triangles.forEach(see);
-        }
-        if (auto* mesh = dynamic_cast<Mesh*>(geometry)) {
-            see(mesh->material_override);
-            for (auto const& [index, material] : mesh->materials) see(material);
-        }
-        if (!hair) continue;
-        prism::logging::Current().warnOnce("hair", "hairOnSurface",
-                                           "a material with a hair BSDF is bound to geometry other than curves; "
-                                           "hair BSDFs scatter only on curves, so that surface renders black.");
-        return;
-    }
 }
 
 } // namespace
@@ -615,16 +591,6 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
         // by the session (FilterApproximatePreview).
         overrides.depthLimit = kApproximateDepth;
         overrides.noMnee = true;
-        // PRISM_TMP: comparison switches (PRISM_TMP_PREVIEW_*, an integer).
-        auto tmpSwitch = [](char const *name, int fallback) {
-            char const *value = std::getenv(name);
-            return value && *value ? std::atoi(value) : fallback;
-        };
-        overrides.approximateShadows = uint32_t(std::clamp(tmpSwitch("PRISM_TMP_PREVIEW_SHADOW_SAMPLES", 1), 1, 16));
-        overrides.approximatePastSharp = tmpSwitch("PRISM_TMP_PREVIEW_GUIDES", 0) != 0;
-        // The guide vertex and the light samples' repeats only when they are
-        // read (writeApproximate) or asked for: the radiance is the same.
-        overrides.approximate = bool(request.writeApproximate) || overrides.approximateShadows > 1u;
     }
     tbb::parallel_for(
         tbb::blocked_range2d<unsigned int>(
@@ -674,25 +640,11 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
                 request.writePixel(px, py, color, coverage, nullptr);
             }
             if (request.writeLightAovs) request.writeLightAovs(px, py, ToLightAovs(result.aovs));
-            if (request.approximate && request.writeApproximate) {
-                ApproximatePixel guide;
-                guide.direct = ToFloat3(result.guide.direct);
-                guide.normal = ToFloat3(result.guide.normal);
-                guide.distance = result.guide.distance;
-                guide.instance = result.guide.instance;
-                request.writeApproximate(px, py, guide);
-            }
         }
     }
         });
     // A stop after the last row leaves a complete preview.
     return !cancelled.load(std::memory_order_relaxed);
-}
-
-void CpuDevice::RenderPrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request)
-{
-    const auto state = PreparedScene(scene, &request.camera.motion);
-    TracePrimaryGuides(scene, request, state->culling);
 }
 
 RTCRayHit CpuDevice::Intersect(SceneManager& scene, prism::PathRay const& ray)

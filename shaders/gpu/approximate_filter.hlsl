@@ -31,30 +31,15 @@
 #define kFilterFireflyBias asfloat(0x3A83126Fu) // 1e-3f
 #define kFilterStepScale asfloat(0x3CA3D70Au) // 0.02f
 
-// The filter's switches (ApproximateFilterOptions).
-static const uint kFilterSplit = 1u;         // direct and indirect apart
-static const uint kFilterFirefly = 2u;       // the firefly clamp
-static const uint kFilterVertexGuides = 4u;  // guide vertices past mirrors and glass
-static const uint kFilterPlane = 8u;         // the tangent-plane distance
-static const uint kFilterPlacement = 16u;    // placements never mix
-static const uint kFilterStops = 32u;        // this component's luminance stops
-
 // A pixel's guide as the filter reads it (ApproximateFilterGuide).
 struct FilterGuide {
     float3 normal;
     float distance;
-    float inverseDistance;
-    uint instance;
     uint none;
-    float3 position;
-    float3 primaryNormal;
-    float primaryInverseDistance;
-    uint primaryInstance;
-    uint primaryNone;
 };
 
-// std::max(a, b) and std::clamp as the C++ library defines them (the first
-// argument when neither is larger), which keeps the sign of a zero.
+// std::max(a, b) as the C++ library defines it (the first argument when
+// neither is larger), which keeps the sign of a zero.
 // A subnormal float as a zero of its sign (Flush in src/session/preview.cpp).
 float filterFlush(float x)
 {
@@ -64,7 +49,6 @@ float filterFlush(float x)
 
 float filterMax(float a, float b) { return a < b ? b : a; }
 double filterMaxDouble(double a, double b) { return a < b ? b : a; }
-float filterClamp(float v, float lo, float hi) { return v < lo ? lo : (hi < v ? hi : v); }
 
 float filterDivide(float a, float b)
 {
@@ -150,51 +134,16 @@ float filterCos8(float3 a, float3 b)
     return c8;
 }
 
-// PlaneDistance: |n . (q - p)|.
-float filterPlaneDistance(float3 n, float3 p, float3 q)
-{
-    precise float3 d = q - p;
-    return abs(filterDot(n, float3(filterFlush(d.x), filterFlush(d.y), filterFlush(d.z))));
-}
-
 // GuideTerm: the guides' factor of a tap's weight; adds to `exponent`.
-float filterGuideTerm(FilterGuide gp, float step, FilterGuide gq, inout float exponent, uint flags)
+float filterGuideTerm(FilterGuide gp, float step, FilterGuide gq, inout float exponent)
 {
-    const bool vertexGuides = (flags & kFilterVertexGuides) != 0u;
-    if (((flags & kFilterPlacement) != 0u || vertexGuides) && gp.instance != gq.instance) return 0.0f;
     if ((gp.none | gq.none) != 0u) return (gp.none & gq.none) != 0u ? 1.0f : 0.0f;
     precise float weight = filterCos8(gp.normal, gq.normal);
-    if (!vertexGuides) {
-        if ((flags & kFilterPlane) != 0u) {
-            precise float a = filterFlush(filterPlaneDistance(gp.normal, gp.position, gq.position) * gp.inverseDistance);
-            precise float b = filterFlush(a * step);
-            precise float e = filterFlush(exponent + b);
-            exponent = e;
-        } else {
-            precise float difference = abs(filterFlush(gp.distance - gq.distance));
-            precise float denominator = filterFlush(filterDivide(filterMax(gp.distance, kFilterTiny), step) + kFilterTiny);
-            precise float e = filterFlush(exponent + filterDivide(difference, denominator));
-            exponent = e;
-        }
-        return weight;
-    }
-    {
-        precise float a = filterFlush(abs(filterFlush(gp.distance - gq.distance)) * gp.inverseDistance);
-        precise float b = filterFlush(a * step);
-        precise float e = filterFlush(exponent + b);
-        exponent = e;
-    }
-    if (gp.primaryInstance != gq.primaryInstance) return 0.0f;
-    if ((gp.primaryNone | gq.primaryNone) != 0u) return (gp.primaryNone & gq.primaryNone) != 0u ? weight : 0.0f;
-    {
-        precise float a =
-            filterFlush(filterPlaneDistance(gp.primaryNormal, gp.position, gq.position) * gp.primaryInverseDistance);
-        precise float b = filterFlush(a * step);
-        precise float e = filterFlush(exponent + b);
-        exponent = e;
-    }
-    precise float w = filterFlush(weight * filterCos8(gp.primaryNormal, gq.primaryNormal));
-    return w;
+    precise float difference = abs(filterFlush(gp.distance - gq.distance));
+    precise float denominator = filterFlush(filterDivide(filterMax(gp.distance, kFilterTiny), step) + kFilterTiny);
+    precise float e = filterFlush(exponent + filterDivide(difference, denominator));
+    exponent = e;
+    return weight;
 }
 
 // A unit normal (PrepareFilterGuides): 1 when there is none.

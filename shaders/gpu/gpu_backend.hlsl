@@ -143,7 +143,7 @@ struct GpuBackend {
     bool mayHaveCutouts() { return false; }
 #endif
 
-    // Material::perturbNormal + Material::prepare
+    // Material::prepare
     GpuShading prepare(GpuHit hit)
     {
         PRISM_COST_START(costPrepare);
@@ -151,7 +151,6 @@ struct GpuBackend {
         GpuShading shading;
         shading.surface = hit.surface;
         shading.material = hit.material;
-        shading.surface.n_g = normalize(shading.surface.n);
 #ifndef PRISM_CALL_MATERIALS
         if (material.info.x == kMaterialMdl) gpu_mdl_init_shading(shading, material);
 #endif
@@ -431,7 +430,6 @@ struct GpuBackend {
     {
         const GpuMaterial material = gpu_material(hit.material);
         SurfaceHit surface = hit.surface;
-        surface.n_g = normalize(surface.n); // prepare
 #ifdef PRISM_CALL_MATERIALS
         MaterialCall call = materialCall(surface, hit.material, kMaterialCallShade);
         call.xi = xi;
@@ -643,11 +641,6 @@ struct GpuBackend {
 #endif
     LightRecord light(uint i) { return gpu_light(i); }
     float4 lightAlias(uint i) { return gpu_light_alias(i); }
-    // The approximate preview (PathTracer::approx).
-    bool approximatePreview() { return (gpu_frame().settings.z & kFrameApproximate) != 0u; }
-    // PRISM_TMP: the CPU device's comparison switches, at their defaults.
-    uint approximateShadowSamples() { return 1u; }
-    bool approximateGuidePastSharp() { return false; }
     float3 lightTexture(uint image, float2 st)
     {
         if (image == kImageNone) return (float3)1.0f;
@@ -726,7 +719,6 @@ struct GpuBackend {
         raw.objectOrigin = (float3)0.0f;
         raw.objectDirection = (float3)0.0f;
         GpuHit hit = gpu_hit_from_raw(raw, ray);
-        hit.surface.n_g = normalize(hit.surface.n); // Material::perturbNormal, as in prepare
         const GpuMaterial material = gpu_material(hit.material);
         float3 radiance = (float3)0.0f;
         if (material.info.x == kMaterialEmissive) {

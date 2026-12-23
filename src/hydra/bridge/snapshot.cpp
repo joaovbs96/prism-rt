@@ -241,14 +241,6 @@ Material const *_DisplacingMaterial(HdSceneIndexBaseRefPtr const &sceneIndex,
 
 Float3 _ToFloat3(GfVec3f const &v) { return {v[0], v[1], v[2]}; }
 
-// The object space of placement `id` (SceneManager::placement_objects): the
-// prim's world transform.
-void _SetObjectSpace(Snapshot *snapshot, unsigned int id, prism::Matrix4d const &world)
-{
-    if (world == prism::Matrix4d()) snapshot->scene->placement_objects.erase(int(id));
-    else snapshot->scene->placement_objects[int(id)] = prism::ObjectTransformOf(world);
-}
-
 unsigned int _AttachPrototype(Snapshot *snapshot, SdfPath const &path,
                               Snapshot::Prototype const &prototype,
                               GfMatrix4d const &world)
@@ -264,7 +256,6 @@ unsigned int _AttachPrototype(Snapshot *snapshot, SdfPath const &path,
     snapshot->scene->placement_transforms.emplace(id, prism::revision::PlacementTransformOf(
         matrix, prototype.geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE));
     snapshot->scene->placement_materials.emplace(id, prototype.binding);
-    _SetObjectSpace(snapshot, id, matrix);
     snapshot->scene->disabled_placements.erase(id);
     snapshot->placementEnabled[id] = true;
     snapshot->placementMatrices[id] = world;
@@ -287,7 +278,6 @@ void _SetInstanceTransform(Snapshot *snapshot, unsigned int id,
     if (!prism::revision::MoveInstance(snapshot->scene->scene, id, matrix)) return;
     snapshot->scene->placement_transforms[id] = prism::revision::PlacementTransformOf(
         matrix, prototype.geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE);
-    _SetObjectSpace(snapshot, id, matrix);
     snapshot->placementMatrices[id] = world;
     ++snapshot->lastPlacementTransformsUpdated;
 }
