@@ -275,6 +275,33 @@ std::vector<Case> Cases()
              return doc->getNodeGraph("G1")->getNode("N") && out && out->getNodeName() != "N" &&
                  doc->getNodeGraph("G2")->getNode(out->getNodeName());
          }},
+        // One new name is taken; an identifier and a node with one output
+        // keep their names, and a graph's input follows a top-level node.
+        {"multi-output-node-names",
+         "  <separate2 name=\"_Tex\" type=\"multioutput\" />\n"
+         "  <separate2 name=\"2nd\" type=\"multioutput\" />\n"
+         "  <separate2 name=\"color\" type=\"multioutput\" />\n"
+         "  <constant name=\"n_Tex\" type=\"float\" />\n"
+         "  <constant name=\"_one\" type=\"float\" />\n"
+         "  <output name=\"o\" type=\"float\" nodename=\"_Tex\" output=\"outy\" />\n"
+         "  <nodegraph name=\"G\">\n"
+         "    <input name=\"x\" type=\"float\" nodename=\"2nd\" output=\"outx\" />\n"
+         "    <separate2 name=\"_Graph\" type=\"multioutput\" />\n"
+         "    <add name=\"_sum\" type=\"float\">\n"
+         "      <input name=\"in1\" type=\"float\" nodename=\"_Graph\" output=\"outx\" />\n"
+         "    </add>\n"
+         "    <output name=\"out\" type=\"float\" nodename=\"_sum\" />\n"
+         "  </nodegraph>\n",
+         [](auto const& doc) {
+             auto graph = doc->getNodeGraph("G");
+             require(doc->getNode("color") && doc->getNode("n_Tex")->getCategory() == "constant" &&
+                         doc->getNode("_one") && graph->getNode("_sum") &&
+                         graph->getOutput("out")->getNodeName() == "_sum",
+                     "multi-output-node-names renamed a node the generator can use");
+             return doc->getOutput("o")->getNodeName() == "n_Tex_" && doc->getNode("n_Tex_") &&
+                 graph->getInput("x")->getNodeName() == "n2nd" && doc->getNode("n2nd") &&
+                 graph->getNode("_sum")->getInput("in1")->getNodeName() == "n_Graph" && graph->getNode("n_Graph");
+         }},
         {"one-output-color-transform",
          "  <triplanarprojection name=\"T\" type=\"color3\">\n"
          "    <input name=\"filex\" type=\"filename\" value=\"x.png\" colorspace=\"srgb_texture\" />\n"

@@ -210,19 +210,33 @@ inline bool BuildCompatibleBindings(const CapturedMaterialGraph& graph,
     for (const auto& node : graph.nodes) sources.push_back(sourceOf(node));
     // The same naming the converted documents use (see hdmtlx_names.h).
     const auto shortNames=ShortHdMtlxNodeNames(sources);
+    // DocumentLoader may have renamed a node (multi-output-node-names); a name
+    // that two nodes could have identifies neither.
+    std::unordered_map<std::string,int> nodeNames;
+    for (const auto& source : sources) {
+        const std::string name=HdMtlxNodeName(source.GetString(),shortNames);
+        const std::string renamed=DocumentLoader::MultiOutputNodeName(name);
+        ++nodeNames[name];
+        if (renamed!=name) ++nodeNames[renamed];
+    }
     for (const auto& node : graph.nodes) for (const auto& parameter : node.parameters) {
         if (!IsCompatibleTemplateValue(node,parameter)) continue;
         const std::string parameterName=parameter.name.GetString();
         const std::string mxNode=HdMtlxNodeName(sourceOf(node).GetString(),shortNames);
-        const std::string exactSuffix="/"+mxNode+"/"+parameterName;
         std::vector<size_t> matches;
-        for (size_t i=0;i<uniforms.size();++i) {
-            const auto& path=uniforms[i].path;
-            if ((path==mxNode+"/"+parameterName ||
-                 (path.size()>=exactSuffix.size() && path.ends_with(exactSuffix))) &&
-                !claimedUniforms.contains(i))
-                matches.push_back(i);
-        }
+        auto matchNode=[&](const std::string& name) {
+            const std::string exactSuffix="/"+name+"/"+parameterName;
+            for (size_t i=0;i<uniforms.size();++i) {
+                const auto& path=uniforms[i].path;
+                if ((path==name+"/"+parameterName ||
+                     (path.size()>=exactSuffix.size() && path.ends_with(exactSuffix))) &&
+                    !claimedUniforms.contains(i))
+                    matches.push_back(i);
+            }
+        };
+        matchNode(mxNode);
+        const std::string renamed=DocumentLoader::MultiOutputNodeName(mxNode);
+        if (matches.empty() && renamed!=mxNode && nodeNames[renamed]==1) matchNode(renamed);
         // Some generators expose a direct interface port without its source
         // node component. This is safe only when both graph and generated
         // parameter name are globally unique.

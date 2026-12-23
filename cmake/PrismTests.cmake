@@ -1058,6 +1058,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_media_units_test COMMAND prism_media_units_test)
     set_tests_properties(prism_media_units_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # Node names that are no MDL identifiers (the multi-output-node-names repair).
+    add_executable(prism_node_names_test tests/unit/materials/node_names_test.cpp)
+    target_link_libraries(prism_node_names_test PRIVATE PrismRT::core)
+    add_test(NAME prism_node_names_test COMMAND prism_node_names_test)
+    set_tests_properties(prism_node_names_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
     add_executable(prism_dielectric_albedo_test tests/unit/materials/dielectric_albedo.cpp)
     target_link_libraries(prism_dielectric_albedo_test PRIVATE prism)
     add_test(NAME prism_dielectric_albedo_test COMMAND prism_dielectric_albedo_test)
@@ -1122,7 +1128,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     # MaterialX repair works around is still there, so a dependency update
     # that fixes it fails the probe instead of leaving an obsolete repair.
     set(_prism_repair_probes
-        unique-graph-node-names one-output-color-transform empty-image-color-space layers-over-mixes
+        unique-graph-node-names multi-output-node-names one-output-color-transform empty-image-color-space layers-over-mixes
         geomprop-values remap-color4 splittb-axis hair-slot hair-cuticle-angle uniform-colors constant-address-defaults
         thin-walled gltf-pbr-unit-ior-specular gltf-pbr-volume gltf-pbr-thin-walled gltf-pbr-unit-ior transmission-fresnel
         usd-preview-transmission lama-dielectric lama-generalized-schlick black-bases oren-nayar-energy

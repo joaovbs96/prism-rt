@@ -138,6 +138,7 @@ void RunRepairs(RepairStage stage, RepairContext& context);
 // The repairs DocumentLoader::load runs, in the files above.
 void NormalizeColorSpaces(const MaterialX::DocumentPtr& doc, const MaterialX::DocumentPtr& library = nullptr);
 void MakeGraphNodeNamesUnique(const MaterialX::DocumentPtr& doc);
+void RenameMultiOutputNodes(const MaterialX::DocumentPtr& doc);
 void KeepOneOutputColorTransform(const MaterialX::DocumentPtr& doc);
 void SkipEmptyImageColorTransform(const MaterialX::DocumentPtr& doc);
 void ConvertConstantAddressDefaults(const MaterialX::DocumentPtr& doc, const MaterialX::DocumentPtr& library,
