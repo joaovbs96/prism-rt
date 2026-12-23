@@ -166,7 +166,7 @@ You can also pass the CMake variables directly: `pxr_DIR`, `MaterialX_DIR`, `Ope
 | `prism-standalone` | Windows, without the Hydra delegate | |
 | `bundle-windows`, `bundle-linux`, `bundle-macos` | The Hydra delegate with the prebuilt bundle | as the presets above |
 
-Run `prism_env.ps1` or `prism_env.sh` in each new terminal before you start a program from the build folder.
+Run `prism_env.ps1` or `prism_env.sh` in each new terminal before you start a program from the build folder. For a build folder with another name, set `PRISM_BUILD_DIR` to it first (absolute, or relative to the script). In an installed copy, both scripts ignore the variable.
 
 CMake uses the first Python 3.12 it finds, and needs its development files (headers and library). To choose one, such as the Python that OpenUSD was built with, pass `-DPython3_ROOT_DIR=<Python prefix>`.
 
