@@ -198,7 +198,7 @@ The workflows run on GitHub's hosted runners, which have no GPU. `ci.yml` runs o
 | `ci.yml` | Runs the three platform workflows with the full test suite on every push to `main` (never cancelled by a later push) and on request. The packages and wheels of a `main` run are kept for 90 days, those of other runs for 14. The platform workflows attest the build provenance of every package and wheel |
 | `pypi-release.yml` | Runs on a `vX.Y.Z` tag. Builds nothing: takes the packages and wheels of the `ci.yml` run of the tag's commit on `main` (see below), checks the twelve wheels (`tools/ci/check_dists.py`, `twine check`), uploads them to PyPI with trusted publishing and attaches the packages, the wheels and their checksums to a draft release (see below) |
 
-The dependency caches of a run on the default branch serve the other branches and tags. The macOS cache keys come from `tools/ci/cache_key.py`, the Windows ones from `tools/ci/export_deps.ps1`.
+The dependency caches of a run on the default branch serve the other branches and tags. The macOS cache keys come from `tools/ci/cache_key.py`, the Windows ones from `tools/ci/export_deps.ps1`. The Windows workflow also keeps the compiled shaders of the [shader pack](building.md#shader-pack) between runs, but not for runs on `main` or on a tag, whose files a release publishes: these compile every shader.
 
 #### Releasing
 

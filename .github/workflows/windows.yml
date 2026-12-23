@@ -439,6 +439,11 @@ jobs:
       attestations: write
     env:
       WITH_VIEWER: ${{ secrets.VIEWER_KEY != '' }}
+      # Not on main or a tag, whose files a release publishes: these runs
+      # compile every shader of the pack.
+      REUSE_SHADERS: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+      # Part of the kept shaders' names; by default it follows the machine's memory.
+      PRISM_DXC_MEMORY_MIB: 4096
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -681,10 +686,30 @@ jobs:
             "-DPython3_ROOT_DIR=$($env:PRISM_PYTHON_ROOT.Replace('\', '/'))"
           if ($LASTEXITCODE) { throw "configure failed" }
 
+      # The compiled shaders of the shader pack, each named by the hash of its
+      # source, options and DXC: the build compiles those that are missing.
+      - name: Restore the pack's shaders
+        id: shaders
+        if: env.REUSE_SHADERS == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build\shader_pack\RelWithDebInfo\*.pack.spv
+          key: >-
+            shader-pack-windows-${{ env.PRISM_DEP_VULKAN_SDK }}-${{ hashFiles('shaders/**', 'tools/shader_pack/**',
+            'src/device/vulkan/packed_shaders.cpp', 'src/device/vulkan/vulkan_material_calls.cpp',
+            'src/device/gpu/hlsl_compiler.cpp', 'src/device/gpu/kernel_features.*', 'src/device/gpu/shader_sources.cpp') }}
+
       - name: Build
         run: |
           cmake --build --preset prism-hydra --parallel
           if ($LASTEXITCODE) { throw "build failed" }
+
+      - name: Save the pack's shaders
+        if: env.REUSE_SHADERS == 'true' && steps.shaders.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build\shader_pack\RelWithDebInfo\*.pack.spv
+          key: ${{ steps.shaders.outputs.cache-primary-key }}
 
       - name: Test (CPU only)
         if: inputs.full-tests
