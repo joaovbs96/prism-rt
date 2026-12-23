@@ -50,6 +50,7 @@ CMake looks for DXC in `PRISM_DXC`, `PRISM_DXC_EXECUTABLE`, the Vulkan SDK and t
 | NVIDIA MDL SDK | yes | `tools/ci/build_mdl_sdk.ps1` | `tools/build_mdl_sdk.sh` | `tools/build_mdl_sdk.sh` |
 | Open Image Denoise | no | `tools/ci/build_oidn.ps1` | with oneTBB and Embree | `tools/ci/build_oidn_macos.sh` |
 | vk_oidn, the Vulkan denoiser | no | `tools/ci/fetch_vk_oidn.ps1` | none | none |
+| OpenVDB with the NanoVDB headers, for volumes | no | `tools/build_openvdb_windows.ps1` | `tools/build_openvdb.sh` | `tools/build_openvdb.sh` |
 | SPIRV-Cross | on macOS, for the Metal device | none | none | `tools/build_spirv_cross_macos.sh` |
 | nanobind, for Python | no | `pip` | `pip` | `pip` |
 
@@ -75,6 +76,8 @@ Run the commands in this order. `<deps>` is the folder for the results. `<work>`
 # Optional, the denoisers:
 .\tools\ci\build_oidn.ps1 -TbbRoot <deps>\<oneTBB> -WorkDir <work> -Prefix <deps>\oidn
 .\tools\ci\fetch_vk_oidn.ps1 -WorkDir <work> -Prefix <deps>\vk_oidn
+# Optional, for volumes:
+.\tools\build_openvdb_windows.ps1 -WorkDir <work>\openvdb -Root <deps> -TbbRoot <deps>\<oneTBB> -ImageDepsPrefix <deps>\<image libraries>
 ```
 
 Use short folder names, such as a `deps` folder at the top of a drive.
@@ -88,6 +91,8 @@ tools/ci/build_usd_stack_linux.sh --prefix <deps> --tbb <oneTBB> --ocio <image l
     --source <work>/usd --python <python3.12>
 tools/fetch_clang_linux.sh <work> <deps>    # clang 12.0.1 for the MDL SDK
 tools/build_mdl_sdk.sh <work> <deps> <image libraries> <clang 12.0.x>
+# Optional, for volumes:
+tools/build_openvdb.sh <work> <deps> <oneTBB> <image libraries>
 ```
 
 The manylinux container of the wheels builds the same stack with separate scripts (see [Building the Python package](python_build.md)); `tools/ci/build_usd_stack_linux.sh` is the one for a local build.
@@ -105,6 +110,7 @@ tools/build_mdl_sdk.sh <work> <deps> <image libraries> <clang 12.0.x>
 tools/build_spirv_cross_macos.sh <work> <deps>   # for the Metal device: <deps>/spirv-cross-<version>
 # Optional:
 tools/ci/build_oidn_macos.sh --work-dir <work> --prefix <deps>/oidn --tbb-root <oneTBB>
+tools/build_openvdb.sh <work> <deps> <oneTBB> <image libraries>   # for volumes
 ```
 
 `tools/ci/build_usd_stack_macos.sh --prefix <deps>` installs OpenSubdiv, MaterialX and OpenUSD into `<deps>/osd`, `<deps>/mtlx` and `<deps>/usd` (the Linux script does the same).
@@ -131,6 +137,7 @@ Copy `cmake/PrismLocalDependencies.cmake.example` to `cmake/PrismLocalDependenci
 | `PRISM_TBB_ROOT`, `PRISM_EMBREE_ROOT`, `PRISM_MDL_SDK_ROOT` | oneTBB, Embree, the MDL SDK |
 | `PRISM_IMAGE_DEPS_PREFIX` | The image libraries |
 | `PRISM_OIDN_ROOT`, `PRISM_VK_OIDN_ROOT` | The denoisers |
+| `PRISM_OPENVDB_ROOT` | OpenVDB |
 | `PRISM_SPIRV_CROSS_ROOT` | SPIRV-Cross, for the Metal device on macOS |
 | `PRISM_NANOBIND_ROOT` | nanobind |
 | `PRISM_USD_PBRT_ROOT`, `PRISM_USD_MITSUBA_ROOT` | The [scene plugins](scene_plugins.md) |
@@ -186,7 +193,7 @@ The sources of the variants that failed are in `<build folder>/shader_check/<con
 ctest --test-dir <build folder> -C RelWithDebInfo -j 1
 ```
 
-`<build folder>` is the preset's folder from step 4: `build` on Windows, `build-linux` on Linux, `build-mac` on macOS. Use `-j 1`: some tests share temporary files. `-LE gpu` runs only the CPU tests. See [Contribute and test](site/development.md#tests).
+`<build folder>` is the preset's folder from step 4: `build` on Windows, `build-linux` on Linux, `build-mac` on macOS. Use `-j 1`: some tests share temporary files. `-LE gpu` runs only the CPU tests. For the exact tests CI runs, use `tools/run_ci_tests.py` with a build configured by a `ci-*` preset. See [Contribute and test](site/development.md#tests).
 
 If CMake reports an old compiler after a Visual Studio update, delete `build\CMakeCache.txt` and `build\CMakeFiles`.
 

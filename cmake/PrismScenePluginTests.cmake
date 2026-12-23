@@ -24,11 +24,15 @@ function(prism_add_scene_plugin_tests _name _variable _folder _scene _camera)
         set(_prefix "$ENV{${_variable}}")
     endif()
     set(_resources "${_prefix}/plugin/usd/${_folder}/resources")
+    # Whether the tests are registered, for tools/run_ci_tests.py: CI runs them.
+    string(TOUPPER "${_name}" _upper)
     if(NOT _prefix OR NOT EXISTS "${_resources}/plugInfo.json")
         message(STATUS "PrismRT: ${_variable} not set or without the plugin; no ${_name} scene tests")
+        set(PRISM_SCENE_PLUGIN_TESTS_${_upper} OFF CACHE INTERNAL "${_name} scene plugin tests registered")
         return()
     endif()
     message(STATUS "PrismRT: ${_name} scene tests with ${_resources}")
+    set(PRISM_SCENE_PLUGIN_TESTS_${_upper} ON CACHE INTERNAL "${_name} scene plugin tests registered")
 
     set(_tests)
     prism_add_parity_fixture(NAME scene_plugin_${_name} SCENE "${_scene}" CAMERA ${_camera}

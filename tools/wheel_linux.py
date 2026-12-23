@@ -11,7 +11,8 @@ writer). The layout follows the Windows and macOS wheels:
   DT_RUNPATH, the ld.so cache, the default directories) from the extension
   modules and from what the renderer loads at run time (OIDN's device
   modules, DXC and libdxcompiler); the libraries every Linux system provides
-  (SYSTEM) stay out; ``vk_oidn/`` (the Vulkan denoiser's weights) beside
+  (SYSTEM) stay out; ``vk_oidn/`` (the Vulkan denoiser's weights) and, when
+  the build has it, prism_shaders.pack (the compiled Vulkan shaders) beside
   libprism.so, where the renderer looks for them;
 - ``prismrt/mdl/lib/``: the MDL SDK (libmdl_sdk.so, nv_openimageio.so), in
   the MDL_SDK_ROOT layout the renderer searches;
@@ -313,7 +314,8 @@ def check(root: Path) -> list[str]:
     return problems
 
 
-def packaged_config(usd: bool, usd_version, split: bool, weights: bool, version: str, build_wheel) -> str:
+def packaged_config(usd: bool, usd_version, split: bool, weights: bool, version: str, build_wheel,
+                    shader_pack: bool = False) -> str:
     core, mdl, denoiser = (f"@{build_wheel.SPLIT_CORE[0]}/", f"@{build_wheel.SPLIT_MDL[0]}/",
                            f"@{build_wheel.SPLIT_DENOISER[0]}/") if split else ("", "", "")
     environment = {
@@ -327,6 +329,8 @@ def packaged_config(usd: bool, usd_version, split: bool, weights: bool, version:
     if split and weights:
         # Beside libprism.so in the single wheel; elsewhere it needs the variable.
         environment["PRISM_VK_OIDN_WEIGHTS"] = denoiser + "bin/vk_oidn"
+    if shader_pack:
+        environment["PRISM_SHADER_PACK"] = f"bin/{build_wheel.SHADER_PACK}"
     companions = {}
     if split:
         companions = {name: (requirement, True) for name, requirement, _ in
@@ -359,7 +363,7 @@ def split_package(relative: Path, build_wheel) -> str:
     """The split distribution a file of the single wheel's prismrt/ goes to."""
     parts = relative.parts
     if parts[0] == "bin":
-        if parts[1] in ("libprism.so", "libprism_usd.so"):
+        if parts[1] in ("libprism.so", "libprism_usd.so", build_wheel.SHADER_PACK):
             return "prismrt"
         if parts[1] == "vk_oidn" or OIDN_LIBRARY.match(parts[1]):
             return build_wheel.SPLIT_DENOISER[0]
@@ -508,8 +512,8 @@ def main(args, build_wheel) -> int:
     if prism_library is None:
         raise SystemExit("libprism.so is not reached from the extension modules")
 
-    # 4. Beside libprism.so: vk_oidn's prefilter weights, which the renderer
-    #    looks for there.
+    # 4. Beside libprism.so: vk_oidn's prefilter weights and the compiled
+    #    Vulkan shaders, which the renderer looks for there.
     weights = prism_library.parent / "vk_oidn"
     if weights.is_dir():
         for model in build_wheel.VK_OIDN_WEIGHTS:
@@ -518,6 +522,9 @@ def main(args, build_wheel) -> int:
             build_wheel.copy(weights / f"{model}.vkoidnw", package / "bin/vk_oidn" / f"{model}.vkoidnw")
     elif runtime.get("vkOidnRoot"):
         raise SystemExit(f"no vk_oidn weights beside {prism_library}: rebuild the prism target")
+    shader_pack = prism_library.parent / build_wheel.SHADER_PACK
+    if shader_pack.is_file():
+        build_wheel.copy(shader_pack, package / "bin" / build_wheel.SHADER_PACK)
 
     # 5. USD's plug-in resources and plug-ins, beside its libraries (USD
     #    finds lib/usd and plugin/usd relative to libusd_plug.so).
@@ -537,7 +544,8 @@ def main(args, build_wheel) -> int:
 
     # 7. The packaged configuration.
     (package / "_build_config.py").write_text(
-        packaged_config(with_usd, config.get("USD_VERSION", ()), args.split, weights.is_dir(), version, build_wheel),
+        packaged_config(with_usd, config.get("USD_VERSION", ()), args.split, weights.is_dir(), version, build_wheel,
+                        shader_pack.is_file()),
         encoding="utf-8")
 
     # 8. Licences: the shared list, with the oneTBB and Embree installs the

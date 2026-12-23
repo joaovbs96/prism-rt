@@ -50,13 +50,6 @@ function Run([string] $what, [scriptblock] $block) {
     Write-Host ("{0} took {1:N0} s" -f $what, $sw.Elapsed.TotalSeconds)
     Write-Host "::endgroup::"
 }
-function Get-File([string] $url, [string] $file) {
-    if ($PSVersionTable.PSVersion.Major -ge 7) {
-        Invoke-WebRequest -Uri $url -OutFile $file -MaximumRetryCount 3 -RetryIntervalSec 5
-    } else {
-        Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing # Windows PowerShell
-    }
-}
 function Fwd([string] $path) { return $path.Replace('\', '/') }
 if ($Jobs -le 0) { $Jobs = [Environment]::ProcessorCount }
 
@@ -74,11 +67,14 @@ $build = Join-Path $WorkDir "build"
 
 # 1. Source at the tag. The LFS payloads are examples and test data, so skip them.
 if (-not (Test-Path -LiteralPath (Join-Path $src "CMakeLists.txt"))) {
-    if (Test-Path -LiteralPath $src) { Remove-Item -LiteralPath $src -Recurse -Force }
     $env:GIT_LFS_SKIP_SMUDGE = "1"
     # core.autocrlf=false: the checkout matches the repository byte for byte.
     Run "clone MDL SDK $MdlTag" {
-        git clone --quiet --depth 1 --config core.autocrlf=false --branch $MdlTag https://github.com/NVIDIA/MDL-SDK.git $src
+        Invoke-PrismRetry "git clone of the MDL SDK" {
+            if (Test-Path -LiteralPath $src) { Remove-Item -LiteralPath $src -Recurse -Force }
+            git clone --quiet --depth 1 --config core.autocrlf=false --branch $MdlTag https://github.com/NVIDIA/MDL-SDK.git $src
+            if ($LASTEXITCODE) { throw "git exited with $LASTEXITCODE" }
+        }
     }
 }
 
@@ -91,7 +87,7 @@ $clang = Join-Path $clangRoot "bin\clang.exe"
 if (-not (Test-Path -LiteralPath $clang)) {
     $installer = Join-Path $WorkDir "LLVM-$ClangVersion-win64.exe"
     Run "download clang $ClangVersion" {
-        Get-File "https://github.com/llvm/llvm-project/releases/download/llvmorg-$ClangVersion/LLVM-$ClangVersion-win64.exe" $installer
+        Save-PrismDownload "https://github.com/llvm/llvm-project/releases/download/llvmorg-$ClangVersion/LLVM-$ClangVersion-win64.exe" $installer
         $global:LASTEXITCODE = 0
     }
     Run "extract clang $ClangVersion" {
@@ -113,8 +109,7 @@ if (-not $ImageDepsPrefix -or -not (Test-Path -LiteralPath (Join-Path $ImageDeps
 $boostArchive = Join-Path $WorkDir "$($Boost.release)-cmake.zip"
 if (-not (Test-Path -LiteralPath $boostArchive)) {
     Run "download Boost $($Boost.version)" {
-        Get-File "https://github.com/boostorg/boost/releases/download/$($Boost.release)/$($Boost.release)-cmake.zip" "$boostArchive.part"
-        Move-Item -LiteralPath "$boostArchive.part" -Destination $boostArchive
+        Save-PrismDownload "https://github.com/boostorg/boost/releases/download/$($Boost.release)/$($Boost.release)-cmake.zip" $boostArchive
         $global:LASTEXITCODE = 0
     }
 }

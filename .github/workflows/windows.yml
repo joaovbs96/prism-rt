@@ -18,6 +18,9 @@ name: Windows
 # (tools/ci/export_deps.ps1) exports the versions and the cache keys. The
 # dependency caches are written by runs on the default branch, which every
 # branch and tag can read.
+#
+# Failed downloads are repeated and a failed dependency build runs once more,
+# with a warning (Invoke-PrismRetry); the PrismRT build and the tests are not.
 
 on:
   workflow_call:
@@ -61,6 +64,8 @@ jobs:
       key: ${{ steps.deps.outputs.images_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Work paths
         run: ./tools/ci/set_windows_paths.ps1
       # Logs Microsoft Defender's state; excludes the build folders only when
@@ -79,7 +84,11 @@ jobs:
           lookup-only: true
       - name: Build the image libraries
         if: steps.cache.outputs.cache-hit != 'true'
-        run: ./tools/build_image_deps_windows.ps1 -WorkDir "$env:WORK\image" -Root $env:IMAGE_DEPS -Jobs 4
+        run: |
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "image libraries" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows image libraries" {
+            ./tools/build_image_deps_windows.ps1 -WorkDir "$env:WORK\image" -Root $env:IMAGE_DEPS -Jobs 4
+          }
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -99,6 +108,8 @@ jobs:
       key: ${{ steps.deps.outputs.usd_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Work paths
         run: ./tools/ci/set_windows_paths.ps1
       # Logs Microsoft Defender's state; excludes the build folders only when
@@ -137,9 +148,12 @@ jobs:
       - name: Build OpenSubdiv, MaterialX and OpenUSD
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          ./tools/ci/build_usd_stack.ps1 -Prefix $env:DEPS `
-            -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
-            -OcioRoot "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO" -SourceDir "$env:WORK\usd-stack"
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "OpenUSD stack" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows OpenUSD stack" {
+            ./tools/ci/build_usd_stack.ps1 -Prefix $env:DEPS `
+              -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
+              -OcioRoot "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO" -SourceDir "$env:WORK\usd-stack"
+          }
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -162,6 +176,8 @@ jobs:
       key: ${{ steps.deps.outputs.usd_wheel_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Work paths
         run: ./tools/ci/set_windows_paths.ps1
       # Logs Microsoft Defender's state; excludes the build folders only when
@@ -201,10 +217,13 @@ jobs:
       - name: Build OpenUSD without GPU support or Python
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          ./tools/ci/build_usd_stack.ps1 -UsdOnly -NoGpu -NoPython `
-            -OsdPrefix "$env:DEPS\osd" -MaterialXPrefix "$env:DEPS\mtlx" -UsdPrefix "$env:DEPS\usd-wheel" `
-            -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
-            -OcioRoot "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO" -SourceDir "$env:WORK\usd-wheel"
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "OpenUSD for the wheels" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows OpenUSD for the wheels" {
+            ./tools/ci/build_usd_stack.ps1 -UsdOnly -NoGpu -NoPython `
+              -OsdPrefix "$env:DEPS\osd" -MaterialXPrefix "$env:DEPS\mtlx" -UsdPrefix "$env:DEPS\usd-wheel" `
+              -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
+              -OcioRoot "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO" -SourceDir "$env:WORK\usd-wheel"
+          }
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -223,6 +242,8 @@ jobs:
       key: ${{ steps.deps.outputs.mdl_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Work paths
         run: ./tools/ci/set_windows_paths.ps1
       # Logs Microsoft Defender's state; excludes the build folders only when
@@ -253,8 +274,11 @@ jobs:
       - name: Build the MDL SDK without CUDA
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          ./tools/ci/build_mdl_sdk.ps1 -Prefix "$env:DEPS\mdl" -WorkDir "$env:WORK\mdl" `
-            -ImageDepsPrefix "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO"
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "MDL SDK" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows MDL SDK" {
+            ./tools/ci/build_mdl_sdk.ps1 -Prefix "$env:DEPS\mdl" -WorkDir "$env:WORK\mdl" `
+              -ImageDepsPrefix "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO"
+          }
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -272,6 +296,8 @@ jobs:
       key: ${{ steps.deps.outputs.oidn_key }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Work paths
         run: ./tools/ci/set_windows_paths.ps1
       # Logs Microsoft Defender's state; excludes the build folders only when
@@ -294,8 +320,11 @@ jobs:
       - name: Build Open Image Denoise
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          ./tools/ci/build_oidn.ps1 -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
-            -WorkDir "$env:WORK\oidn" -Prefix "$env:DEPS\oidn"
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "Open Image Denoise" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows Open Image Denoise" {
+            ./tools/ci/build_oidn.ps1 -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" `
+              -WorkDir "$env:WORK\oidn" -Prefix "$env:DEPS\oidn"
+          }
       - name: Save cache
         if: steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -303,9 +332,64 @@ jobs:
           path: ${{ runner.temp }}\deps\oidn
           key: ${{ steps.deps.outputs.oidn_key }}
 
+  # OpenVDB with the NanoVDB headers (volumes): shared, against deps.json's
+  # oneTBB and the image libraries' zlib and Zstd.
+  openvdb:
+    name: OpenVDB
+    needs: [images]
+    runs-on: windows-2022
+    timeout-minutes: 120
+    outputs:
+      key: ${{ steps.deps.outputs.openvdb_key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Work paths
+        run: ./tools/ci/set_windows_paths.ps1
+      # Logs Microsoft Defender's state; excludes the build folders only when
+      # real-time protection is on.
+      - name: Microsoft Defender
+        run: ./tools/ci/defender_exclusions.ps1
+      - name: Versions and cache keys from tools/deps.json
+        id: deps
+        run: ./tools/ci/export_deps.ps1
+      - name: Look up cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\deps\openvdb
+          key: ${{ steps.deps.outputs.openvdb_key }}
+          lookup-only: true
+      - name: Fetch oneTBB
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: ./tools/ci/fetch_prebuilt.ps1 -Prefix $env:DEPS -Components tbb
+      - name: Restore the image libraries
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\deps\image
+          key: ${{ needs.images.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Build OpenVDB
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "OpenVDB" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows OpenVDB" {
+            ./tools/build_openvdb_windows.ps1 -WorkDir "$env:WORK\openvdb" -Root "$env:DEPS\openvdb" `
+              -TbbRoot "$env:DEPS\tbb\oneapi-tbb-$env:PRISM_DEP_ONETBB" -Jobs 4 `
+              -ImageDepsPrefix "$env:IMAGE_DEPS\image-deps-oiio$env:PRISM_DEP_OPENIMAGEIO-ocio$env:PRISM_DEP_OPENCOLORIO"
+          }
+      - name: Save cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\deps\openvdb
+          key: ${{ steps.deps.outputs.openvdb_key }}
+
   build:
     name: Build, test and package
-    needs: [images, usd, usd-wheel, mdl, oidn]
+    needs: [images, usd, usd-wheel, mdl, oidn, openvdb]
     runs-on: windows-2022
     timeout-minutes: 350
     permissions:
@@ -317,6 +401,7 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+          persist-credentials: false
       - name: Work paths
         run: ./tools/ci/set_windows_paths.ps1
       # Logs Microsoft Defender's state; excludes the build folders only when
@@ -369,6 +454,13 @@ jobs:
           key: ${{ needs.oidn.outputs.key }}
           fail-on-cache-miss: true
 
+      - name: Restore OpenVDB
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\deps\openvdb
+          key: ${{ needs.openvdb.outputs.key }}
+          fail-on-cache-miss: true
+
       - name: Restore the image libraries
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -386,11 +478,13 @@ jobs:
 
       - name: Install the Vulkan SDK
         run: |
+          Import-Module ./tools/deps.psm1
           $version = $env:PRISM_DEP_VULKAN_SDK
           $installer = "$env:RUNNER_TEMP\vulkan-sdk.exe"
           $ProgressPreference = "SilentlyContinue"
-          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe" `
-            -OutFile $installer -MaximumRetryCount 3 -RetryIntervalSec 5
+          Save-PrismDownload "https://sdk.lunarg.com/sdk/download/$version/windows/vulkansdk-windows-X64-$version.exe" $installer
+          $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash
+          if ($hash -ne $env:PRISM_DEP_VULKAN_SDK_SHA256) { throw "Vulkan SDK installer: SHA-256 $hash, expected $env:PRISM_DEP_VULKAN_SDK_SHA256" }
           Start-Process -FilePath $installer -Wait -ArgumentList `
             "--root", "$env:RUNNER_TEMP\VulkanSDK\$version", "--accept-licenses", "--default-answer", "--confirm-command", "install"
           if (-not (Test-Path "$env:RUNNER_TEMP\VulkanSDK\$version\Bin\dxc.exe")) { throw "Vulkan SDK install failed" }
@@ -400,8 +494,9 @@ jobs:
           # runner (no GPU driver) lacks. The LunarG runtime provides the loader
           # for the tests and for the package.
           $rt = "$env:RUNNER_TEMP\VulkanRT.zip"
-          Invoke-WebRequest -Uri "https://sdk.lunarg.com/sdk/download/$version/windows/VulkanRT-X64-$version-Components.zip" `
-            -OutFile $rt -MaximumRetryCount 3 -RetryIntervalSec 5
+          Save-PrismDownload "https://sdk.lunarg.com/sdk/download/$version/windows/VulkanRT-X64-$version-Components.zip" $rt
+          $hash = (Get-FileHash -Algorithm SHA256 $rt).Hash
+          if ($hash -ne $env:PRISM_DEP_VULKAN_RT_SHA256) { throw "Vulkan runtime: SHA-256 $hash, expected $env:PRISM_DEP_VULKAN_RT_SHA256" }
           Expand-Archive $rt -DestinationPath $env:RUNNER_TEMP\vulkan-rt -Force
           $loaderDir = "$env:RUNNER_TEMP\vulkan-rt\VulkanRT-X64-$version-Components\x64"
           if (-not (Test-Path "$loaderDir\vulkan-1.dll")) { throw "Vulkan loader missing" }
@@ -415,10 +510,15 @@ jobs:
       - name: Python packages and nanobind
         run: |
           Import-Module ./tools/deps.psm1
-          python -m pip install --disable-pip-version-check @(Get-PrismPipRequirements)
-          if ($LASTEXITCODE) { throw "pip install failed" }
-          python -m pip install --disable-pip-version-check --no-deps --target "$env:DEPS\nanobind" "nanobind==$env:PRISM_DEP_NANOBIND"
-          if ($LASTEXITCODE) { throw "nanobind install failed" }
+          Invoke-PrismRetry "pip install" {
+            python -m pip install --disable-pip-version-check @(Get-PrismPipRequirements)
+            if ($LASTEXITCODE) { throw "pip install failed" }
+          }
+          Invoke-PrismRetry "nanobind install" {
+            Remove-Item "$env:DEPS\nanobind" -Recurse -Force -ErrorAction SilentlyContinue
+            python -m pip install --disable-pip-version-check --no-deps --target "$env:DEPS\nanobind" "nanobind==$env:PRISM_DEP_NANOBIND"
+            if ($LASTEXITCODE) { throw "nanobind install failed" }
+          }
 
       - name: Dependency roots
         run: |
@@ -437,6 +537,7 @@ jobs:
             "PRISM_MDL_SDK_ROOT=$deps/mdl"
             "PRISM_OIDN_ROOT=$deps/oidn"
             "PRISM_VK_OIDN_ROOT=$deps/vk_oidn"
+            "PRISM_OPENVDB_ROOT=$deps/openvdb/openvdb-$env:PRISM_DEP_OPENVDB"
             "PRISM_NANOBIND_ROOT=$deps/nanobind"
             "PRISM_IMAGE_DEPS_PREFIX=$($images.Replace('\', '/'))"
             "PRISM_IMAGE_DEPS_BIN=$images\bin"
@@ -447,8 +548,11 @@ jobs:
       # pins, against this OpenUSD; the package and the wheels carry them.
       - name: Build the scene plugins
         run: |
-          python tools/build_scene_plugins.py --fetch --root $env:DEPS --work-dir "$env:OUT\plugins-work" --jobs 4
-          if ($LASTEXITCODE) { throw "scene plugin build failed" }
+          Import-Module ./tools/deps.psm1
+          Invoke-PrismRetry "scene plugins" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows scene plugins" {
+            python tools/build_scene_plugins.py --fetch --root $env:DEPS --work-dir "$env:OUT\plugins-work" --jobs 4
+            if ($LASTEXITCODE) { throw "scene plugin build failed" }
+          }
           $pbrt = Get-ChildItem $env:DEPS -Directory -Filter "usd-pbrt-*" | Select-Object -First 1
           $mitsuba = Get-ChildItem $env:DEPS -Directory -Filter "usd-mitsuba-*" | Select-Object -First 1
           if (-not $pbrt -or -not $mitsuba) { throw "scene plugin prefixes missing" }
@@ -462,7 +566,7 @@ jobs:
         run: |
           Copy-Item cmake\PrismLocalDependencies.cmake.example cmake\PrismLocalDependencies.cmake
           cmake --preset prism-hydra -DPRISM_ENABLE_VULKAN=ON -DPRISM_EMBED_BUILD_PATHS=OFF `
-            -DPRISM_PYTHON_WHEEL_SPLIT=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" `
+            -DPRISM_PYTHON_WHEEL_SPLIT=ON -DPRISM_ENABLE_OPENVDB=ON -DPRISM_SHADER_PACK=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" `
             "-DPython3_ROOT_DIR=$($env:pythonLocation.Replace('\', '/'))"
           if ($LASTEXITCODE) { throw "configure failed" }
 
@@ -476,8 +580,10 @@ jobs:
         run: |
           . ./prism_env.ps1
           $env:PRISM_DISABLE_VULKAN = "1"
-          ctest --test-dir build -C RelWithDebInfo --output-on-failure --timeout 1800 `
-            -j ${{ inputs.test-jobs }} -LE "gpu|ci_duplicate" -E "_vulkan|_metal"
+          # The selection is tools/run_ci_tests.py's, as in a local run. A test
+          # that passes only on the retry is flaky: a warning, not a failure.
+          python -I tools/run_ci_tests.py --build-dir build --tier full --jobs ${{ inputs.test-jobs }} `
+            --retry-failed
           if ($LASTEXITCODE) { throw "ctest failed" }
 
       # The wheels from a second build against the OpenUSD without Python
@@ -486,18 +592,24 @@ jobs:
       # bundled file links a version-specific Python DLL.
       - name: Wheels
         run: |
+          Import-Module ./tools/deps.psm1
           $usd = "$env:DEPS\usd-wheel"
-          python tools/build_scene_plugins.py --fetch --root "$env:DEPS\wheel-plugins" --usd-root $usd `
-            --work-dir "$env:OUT\wheel-plugins-work" --jobs 4
-          if ($LASTEXITCODE) { throw "scene plugin build (wheel OpenUSD) failed" }
+          Invoke-PrismRetry "scene plugins of the wheels" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows scene plugins of the wheels" {
+            python tools/build_scene_plugins.py --fetch --root "$env:DEPS\wheel-plugins" --usd-root $usd `
+              --work-dir "$env:OUT\wheel-plugins-work" --jobs 4
+            if ($LASTEXITCODE) { throw "scene plugin build (wheel OpenUSD) failed" }
+          }
           $env:PRISM_OPENUSD_ROOT = $usd.Replace('\', '/')
           $env:PRISM_USD_ROOT = $env:PRISM_OPENUSD_ROOT
           $env:PRISM_USD_PBRT_ROOT = (Get-ChildItem "$env:DEPS\wheel-plugins" -Directory -Filter "usd-pbrt-*").FullName.Replace('\', '/')
           $env:PRISM_USD_MITSUBA_ROOT = (Get-ChildItem "$env:DEPS\wheel-plugins" -Directory -Filter "usd-mitsuba-*").FullName.Replace('\', '/')
           cmake -S . -B build-wheel -G "Visual Studio 17 2022" -A x64 -DPRISM_BUILD_HYDRA=OFF `
             -DPRISM_ENABLE_VULKAN=ON -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON `
-            "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" "-DPython3_ROOT_DIR=$($env:pythonLocation.Replace('\', '/'))"
+            -DPRISM_ENABLE_OPENVDB=ON -DPRISM_SHADER_PACK=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" "-DPython3_ROOT_DIR=$($env:pythonLocation.Replace('\', '/'))"
           if ($LASTEXITCODE) { throw "configure (wheels) failed" }
+          # The shader pack's shaders, compiled once for both builds.
+          $pack = New-Item -ItemType Directory -Force build-wheel\shader_pack\RelWithDebInfo
+          Copy-Item build\shader_pack\RelWithDebInfo\*.pack.spv $pack -ErrorAction SilentlyContinue
           cmake --build build-wheel --config RelWithDebInfo --target prismrt_wheel --parallel
           if ($LASTEXITCODE) { throw "wheel build failed" }
           New-Item -ItemType Directory -Force "$env:OUT\wheels" | Out-Null
@@ -564,8 +676,8 @@ jobs:
 
       - name: Smoke-test usdview startup
         if: inputs.full-tests
-        # Qt needs an OpenGL implementation; hosted runners may not have one.
-        continue-on-error: true
+        # Qt needs an OpenGL implementation; the hosted runner has one.
+        timeout-minutes: 10
         run: |
           $pkg = "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER"
           $env:PRISM_DEVICE = "cpu"

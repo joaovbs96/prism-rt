@@ -123,12 +123,26 @@
     "_comment": "Python bindings (python/, docs/python.md): pip install --no-deps --target <prefix> nanobind==<version>, then nanobind_DIR=<prefix>/nanobind/cmake. The wheel carries robin_map.",
     "version": "3.1.0"
   },
+  "openvdb": {
+    "_comment": "OpenVDB core with the NanoVDB headers, from the stock source archive of tag on GitHub (checked against sha512), shared, against onetbb and the image prefix's zstd and zlib (tools/build_openvdb_windows.ps1). Since 13.2 OpenVDB needs no Boost and since 14.0 no external Blosc (a reduced copy is part of the library). Used only when PRISM_ENABLE_OPENVDB is ON.",
+    "version": "14.0.0", "tag": "v14.0.0",
+    "repository": "AcademySoftwareFoundation/openvdb",
+    "sha512": "d237d36f5dd361c2a8e8ce8c12bde9876e7519b1fada87a3c0424a52a1845a4ef0e0175f84e6c51eb8349ac2dc9b42cf870fa430e809572f8811134717ea6829"
+  },
   "scene_plugins": {
     "_comment": "OpenUSD file format plugins that open pbrt-v4 (.pbrt) and Mitsuba 3 (.xml) scenes, shipped in the wheel and the release packages. tools/build_scene_plugins.py (tools/build_scene_plugins.ps1 on Windows) builds them from the repository at the commit given here; the core commit is the one recorded by each plugin's own submodule. Nothing in PrismRT links them: USD finds them as plug-ins.",
     "usd_pbrt": { "repository": "joaovbs96/usd-pbrt", "version": "1.0.0", "commit": "8eef39f9d72cffb8a9173cb8e9486691005efd09" },
     "usd_mitsuba": { "repository": "joaovbs96/usd-mitsuba", "version": "1.0.0", "commit": "8cc4f63e7046be2a08bf1f4580ed71b14efc4705" },
     "core_commit": "5328a1c9ca6c9dc5485f3a28e562d596241ab959"
-  },  "vulkan_sdk": { "version": "1.4.321.0" },
+  },  "vulkan_sdk": {
+    "_comment": "sha256: the files CI downloads from https://sdk.lunarg.com/sdk/download/<version>/<platform>/, checked before use; LunarG publishes the values at https://sdk.lunarg.com/sdk/sha/<version>/<platform>/<file>.json. windows: vulkansdk-windows-X64-<version>.exe; windows_runtime: VulkanRT-X64-<version>-Components.zip; macos: vulkansdk-macos-<version>.zip (platform mac).",
+    "version": "1.4.321.0",
+    "sha256": {
+      "windows": "14ebc56ef981e03a292adadd2559fbbfcd0289ec157bfd0f0d5f9fdcb40042a9",
+      "windows_runtime": "f8ba79303face4b72a2f302f1a46e8c918995b54fbf24c0c9fc6c3d3ef525dca",
+      "macos": "d873c43acacec1e3330fb530dafd541aa5d8a5726575a98a3f70ca505fc203db"
+    }
+  },
   "dxc": {
     "_comment": "The DirectXShaderCompiler commit vulkan_sdk's DXC is built from (LunarG's vulkansdk script), for builds from source where the SDK's binaries do not run (tools/build_dxc_linux.sh, the manylinux image).",
     "repository": "microsoft/DirectXShaderCompiler",

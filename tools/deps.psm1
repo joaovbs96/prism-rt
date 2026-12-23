@@ -9,6 +9,7 @@
   Get-PrismCacheKey -Stack usd         # usd-26.08-osd-3.6.1-...-ocio-2.6.0-...-<script hash>
   Get-PrismCacheKey -Stack mdl         # mdl-2026.0.2-nocuda-clang-...-<script hash>
   Get-PrismCacheKey -Stack oidn        # oidn-2.5.1-ispc-1.30.0-tbb-2022.2.0-...-<script hash>
+  Get-PrismCacheKey -Stack openvdb     # openvdb-14.0.0-tbb-2022.2.0-...-<script hash>
   Get-PrismImageDepVersion opencolorio # 2.6.0
 #>
 $script:DepsJson = Join-Path $PSScriptRoot "deps.json"
@@ -80,7 +81,7 @@ function Get-PrismFilesHash {
 #>
 function Get-PrismCacheKey {
     param(
-        [Parameter(Mandatory)] [ValidateSet("images", "usd", "usd-wheel", "mdl", "oidn")] [string] $Stack,
+        [Parameter(Mandatory)] [ValidateSet("images", "usd", "usd-wheel", "mdl", "oidn", "openvdb")] [string] $Stack,
         [string] $Platform = $(if ($env:ImageOS) { $env:ImageOS } else { "local" })
     )
     $d = Get-PrismDeps
@@ -111,6 +112,12 @@ function Get-PrismCacheKey {
         "oidn" {
             $files = @("tools/ci/build_oidn.ps1")
             $parts = @("oidn-$($d.oidn.version)", "ispc-$($d.oidn.ispc)", "tbb-$($d.onetbb.version)")
+        }
+        "openvdb" {
+            # OpenVDB links the image libraries' zlib and Zstd.
+            $files = @("tools/build_openvdb_windows.ps1")
+            $parts = @("openvdb-$($d.openvdb.version)", "tbb-$($d.onetbb.version)",
+                "zlib-$(Get-PrismImageDepVersion zlib)", "zstd-$(Get-PrismImageDepVersion zstd)")
         }
         "mdl" {
             # The image plugin links the image libraries' OpenImageIO.
@@ -146,4 +153,39 @@ function Set-PrismParallelCompile {
     $env:_CL_ = if ($Jobs -gt 0) { "/MP$Jobs" } else { "/MP" }
 }
 
-Export-ModuleMember -Function Get-PrismDeps, Get-PrismImageDepVersion, Get-PrismPythonExe, Get-PrismPythonInfo, Get-PrismPipRequirements, Get-PrismFilesHash, Get-PrismCacheKey, Set-PrismBuildPathTrim, Set-PrismParallelCompile
+# Runs a script block again when it throws, waiting twice as long after each failure: for downloads,
+# clones and dependency builds. A block that runs a native command throws on its exit code. With
+# -SummaryTitle a retry is also a line in the workflow's step summary.
+function Invoke-PrismRetry {
+    param(
+        [Parameter(Mandatory)] [string] $What,
+        [Parameter(Mandatory)] [scriptblock] $Script,
+        [int] $Attempts = 4,
+        [int] $DelaySeconds = 5,
+        [string] $SummaryTitle = ""
+    )
+    for ($attempt = 1; ; $attempt++) {
+        try { & $Script; return } catch {
+            if ($attempt -ge $Attempts) { throw }
+            $wait = $DelaySeconds * [Math]::Pow(2, $attempt - 1)
+            Write-Host "::warning::$What failed (attempt $attempt of $Attempts): $($_.Exception.Message); retrying in $wait s"
+            if ($SummaryTitle -and $env:GITHUB_STEP_SUMMARY) {
+                Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value "- **${SummaryTitle}**: attempt $attempt of $Attempts failed; retried"
+            }
+            Start-Sleep -Seconds $wait
+        }
+    }
+}
+
+# Downloads a file with retries, under a temporary name until it is complete.
+function Save-PrismDownload {
+    param([Parameter(Mandatory)] [string] $Uri, [Parameter(Mandatory)] [string] $OutFile)
+    # The progress display makes Windows PowerShell download many times slower.
+    $ProgressPreference = "SilentlyContinue"
+    Invoke-PrismRetry "download of $Uri" {
+        Invoke-WebRequest -Uri $Uri -OutFile "$OutFile.part" -UseBasicParsing
+        Move-Item -LiteralPath "$OutFile.part" -Destination $OutFile -Force
+    }
+}
+
+Export-ModuleMember -Function Invoke-PrismRetry, Save-PrismDownload, Get-PrismDeps, Get-PrismImageDepVersion, Get-PrismPythonExe, Get-PrismPythonInfo, Get-PrismPipRequirements, Get-PrismFilesHash, Get-PrismCacheKey, Set-PrismBuildPathTrim, Set-PrismParallelCompile

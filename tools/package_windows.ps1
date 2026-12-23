@@ -26,6 +26,8 @@ param(
     [string] $EmbreeRuntime = "",
     # Open Image Denoise's bin (the denoiser); required when the build has it.
     [string] $OidnRuntime = "",
+    # OpenVDB's bin (volumes); required when the build has it.
+    [string] $OpenVdbRuntime = "",
     # vk_oidn's install (the Vulkan denoiser, linked statically: its licenses ship; its
     # prefilter weights come with the install rules, in bin\vk_oidn).
     [string] $VkOidnRoot = "",
@@ -92,6 +94,8 @@ $MdlSdkRoot = Pick $MdlSdkRoot @("PRISM_MDL_SDK_ROOT") $runtime.mdlSdkRoot
 $OidnRuntime = Pick $OidnRuntime @("PRISM_OIDN_RUNTIME") $runtime.oidnRuntime
 # The build links OIDN when its runtime description names it.
 $buildHasOidn = [bool] $runtime.oidnRuntime
+$OpenVdbRuntime = Pick $OpenVdbRuntime @("PRISM_OPENVDB_RUNTIME") $runtime.openvdbRuntime
+$buildHasOpenVdb = [bool] $runtime.openvdbRuntime
 $VkOidnRoot = Pick $VkOidnRoot @("PRISM_VK_OIDN_ROOT") $runtime.vkOidnRoot
 $buildHasVkOidn = [bool] $runtime.vkOidnRoot
 $ImageDepsBin = Pick $ImageDepsBin @("PRISM_IMAGE_DEPS_BIN") $runtime.imageDepsRuntime
@@ -133,6 +137,7 @@ Require-Path "MaterialX libraries (-MaterialXRoot)" (Join-Path $MaterialXRoot "l
 Require-Path "oneTBB runtime (-TbbRuntime)" (Join-Path $TbbRuntime $tbbDll)
 Require-Path "Embree runtime (-EmbreeRuntime)" (Join-Path $EmbreeRuntime $embreeDll)
 if ($buildHasOidn) { Require-Path "Open Image Denoise runtime (-OidnRuntime)" (Join-Path $OidnRuntime "OpenImageDenoise.dll") }
+if ($buildHasOpenVdb) { Require-Path "OpenVDB runtime (-OpenVdbRuntime)" (Join-Path $OpenVdbRuntime "openvdb.dll") }
 Require-Path "image libraries runtime (-ImageDepsBin)" $ImageDepsBin
 Require-Path "Python (-PythonRoot)" (Join-Path $PythonRoot "python.exe")
 Require-Path "DXC (-DxcDir)" (Join-Path $DxcDir "dxc.exe")
@@ -231,6 +236,8 @@ foreach ($dll in @("prism.dll", "prism_usd.dll")) {
 if (Test-Path -LiteralPath (Join-Path $stage "bin\vk_oidn")) {
     Copy-Tree (Join-Path $stage "bin\vk_oidn") (Join-Path $pkg "bin\vk_oidn")
 }
+# The compiled Vulkan shaders, when the build has them (PRISM_SHADER_PACK).
+Copy-IfExists (Join-Path $stage "bin\prism_shaders.pack") (Join-Path $pkg "bin")
 Copy-Tree (Join-Path $stage "bin\assets") (Join-Path $pkg "bin\assets")
 # The material preview's stage, beside prism_usd.dll (docs/material_preview.md).
 Copy-Tree (Join-Path $stage "bin\resources") (Join-Path $pkg "bin\resources")
@@ -256,6 +263,7 @@ if ($buildHasOidn) {
 } else {
     Write-Host "The build has no denoiser (PRISM_ENABLE_OIDN off): no OIDN DLLs"
 }
+if ($buildHasOpenVdb) { Copy-Dlls $OpenVdbRuntime $binDir @("openvdb.dll") }
 Copy-Dlls $ImageDepsBin $binDir
 # Colour management links OpenColorIO directly; its built-in configs are
 # compiled into the DLL, so no config files ship.
@@ -426,6 +434,9 @@ function Config-Line([string] $name) {
     return $m.Groups[1].Value.TrimEnd()
 }
 $toRoot = "../../../.."   # from python\Lib\site-packages\prismrt to the package
+$shaderPackLine = if (Test-Path -LiteralPath (Join-Path $pkg "bin\prism_shaders.pack")) {
+    "`n    `"PRISM_SHADER_PACK`": `"$toRoot/bin/prism_shaders.pack`","
+} else { "" }
 $packagedConfig = @"
 """The package's own configuration (written by tools/package_windows.ps1):
 paths relative to this directory (prismrt/_dll.py)."""
@@ -437,7 +448,7 @@ ENVIRONMENT = {
     "PXR_MTLX_STDLIB_SEARCH_PATHS": "$toRoot/materialx/libraries",
     "PRISM_MATERIALX_MDL": "$toRoot/materialx/libraries/mdl",
     "MDL_SDK_ROOT": "$toRoot/mdl",
-    "PRISM_DXC": "$toRoot/dxc/dxc.exe",
+    "PRISM_DXC": "$toRoot/dxc/dxc.exe",$shaderPackLine
 }
 PRELOAD = ["$toRoot/mdl/bin/libmdl_sdk.dll", "$toRoot/mdl/bin/nv_openimageio.dll"]
 USD_DLL_DIRECTORIES = ["$toRoot/usd/lib"]
@@ -468,7 +479,8 @@ foreach ($name in @("usdview.bat", "prism_render.bat", "prism_python.bat", "list
         "  OpenUSD $($deps.openusd.version), MaterialX $($deps.materialx.version), OpenSubdiv $($deps.opensubdiv.version)",
         ("  oneTBB $($deps.onetbb.version), Embree $($deps.embree.version), MDL SDK $($deps.mdl_sdk.version)" +
             $(if ($buildHasOidn) { ", Open Image Denoise $($deps.oidn.version)" } else { "" }) +
-            $(if ($buildHasVkOidn) { ", vk_oidn $($deps.vk_oidn.version)" } else { "" })),
+            $(if ($buildHasVkOidn) { ", vk_oidn $($deps.vk_oidn.version)" } else { "" }) +
+            $(if ($buildHasOpenVdb) { ", OpenVDB $($deps.openvdb.version)" } else { "" })),
         "  OpenImageIO $(Get-PrismImageDepVersion openimageio), OpenColorIO $ocioVersion, Python $($deps.python.version), PySide6 $PySideVersion"
     ) -join "`n"
     $text = $text.Replace("@PRISM_DEPENDENCY_VERSIONS@", $versions) -replace "`r?`n", "`r`n"
@@ -520,6 +532,14 @@ if ($buildHasVkOidn) {
     Copy-License "vk_oidn" @((Join-Path $VkOidnRoot "LICENSE")) $lic "vk_oidn-LICENSE.txt"
     Copy-License "vk_oidn NOTICE" @((Join-Path $VkOidnRoot "NOTICE")) $lic "vk_oidn-NOTICE.txt"
     Copy-IfExists (Join-Path $VkOidnRoot "prefilter\LICENSE-oidn-weights.txt") $lic "oidn-weights-LICENSE.txt"
+}
+# OpenVDB's licence and those of the code it carries (Blosc, FastLZ, LZ4, Imath's half).
+if ($buildHasOpenVdb) {
+    $openVdbLicenses = @("share\doc\OpenVDB", "share\licenses\openvdb") |
+        ForEach-Object { Join-Path (Split-Path -Parent $OpenVdbRuntime) $_ }
+    Copy-License "OpenVDB" @($openVdbLicenses | ForEach-Object { Join-Path $_ "LICENSE" }) $lic "OpenVDB-LICENSE.txt"
+    Copy-License "the code OpenVDB carries" @($openVdbLicenses | ForEach-Object { Join-Path $_ "THIRD-PARTY.md" }) `
+        $lic "OpenVDB-THIRD-PARTY.md"
 }
 $tbbRoot = $TbbRuntime
 for ($i = 0; $i -lt 3; $i++) { $tbbRoot = Split-Path -Parent $tbbRoot }

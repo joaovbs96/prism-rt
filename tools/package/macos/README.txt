@@ -107,6 +107,8 @@ which lists every component.
   - Intel Embree, Apache 2.0
   - Intel Open Image Denoise (CPU and Metal devices), Apache 2.0
   - Intel oneTBB, Apache 2.0
+  - OpenVDB with NanoVDB (Academy Software Foundation), Apache 2.0, with Blosc
+    and Imath's half (BSD 3-clause), LZ4 (BSD 2-clause) and FastLZ (MIT)
   - OpenImageIO, OpenColorIO, OpenEXR/Imath and the image libraries they read
     (BSD / Apache 2.0 / MIT / zlib-style, see licenses/image-libraries).
     libjpeg-turbo: this software is based in part on the work of the

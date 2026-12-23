@@ -100,16 +100,21 @@ SCENE_PLUGINS = (("usdPbrt", "PRISM_USD_PBRT_ROOT"), ("usdMitsuba", "PRISM_USD_M
 PLUGIN_SUFFIX = ".dll" if WINDOWS else ".dylib" if sys.platform == "darwin" else ".so"
 
 
-def scene_plugin_resources() -> list[str]:
-    """The build's scene plugin plugInfo.json folders, for the build tree's
-    reference render (the wheel finds its copies by itself)."""
+def scene_plugin_prefixes() -> list[tuple[str, str, str]]:
+    """(plug-in name, variable, prefix or "") of each scene plugin, as
+    tools/build_wheel.py reads them: the build's CMake cache, then the environment."""
     cache = {}
     for line in (BUILD / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace").splitlines():
         name, _, value = line.partition("=")
         cache[name.split(":")[0]] = value
+    return [(name, variable, cache.get(variable) or os.environ.get(variable, "")) for name, variable in SCENE_PLUGINS]
+
+
+def scene_plugin_resources() -> list[str]:
+    """The build's scene plugin plugInfo.json folders, for the build tree's
+    reference render (the wheel finds its copies by itself)."""
     folders = []
-    for name, variable in SCENE_PLUGINS:
-        prefix = cache.get(variable) or os.environ.get(variable, "")
+    for name, variable, prefix in scene_plugin_prefixes():
         folder = Path(prefix) / "plugin/usd" / name / "resources"
         assert prefix and (folder / "plugInfo.json").is_file(), f"{variable}: no {name} plugin"
         folders.append(str(folder))
@@ -210,6 +215,12 @@ def main() -> int:
         usd_root = Path(json.loads((BUILD / "prism-runtime.json").read_text(encoding="utf-8"))["usdRoot"])
         if (usd_root / "lib" / "usd_python.dll").is_file():
             print(f"the build's OpenUSD ({usd_root}) is built with Python, which a wheel cannot carry; skipping")
+            return SKIP
+    if WHEEL_DIR is None and WITH_USD:
+        # A wheel with USD carries the scene plugins; tools/build_wheel.py refuses to build one without them.
+        unset = [variable for _, variable, prefix in scene_plugin_prefixes() if not prefix]
+        if unset:
+            print(f"{' and '.join(unset)} not set (docs/scene_plugins.md); skipping")
             return SKIP
     WORK.mkdir(parents=True, exist_ok=True)
     logs = WORK / "logs"

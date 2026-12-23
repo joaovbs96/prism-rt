@@ -33,7 +33,7 @@ prefix="$root/clang-$version"
 archive="$work/downloads/$archive_name"
 mkdir -p "$work/downloads"
 if [ ! -f "$archive" ]; then
-    curl -fsSL --retry 2 -o "$archive.part" \
+    curl -fsSL --retry 5 -o "$archive.part" \
         "https://github.com/llvm/llvm-project/releases/download/llvmorg-$version/$archive_name"
     mv "$archive.part" "$archive"
 fi

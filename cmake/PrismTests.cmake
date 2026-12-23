@@ -40,6 +40,18 @@ add_test(NAME prism_generated_mdl_concurrent_process_test
         $<TARGET_FILE:prism_generated_mdl_cache_test>)
 set_tests_properties(prism_generated_mdl_concurrent_process_test PROPERTIES
     ENVIRONMENT "${_prism_test_environment}")
+# tools/run_ci_tests.py: the tier selection, the digest of the test list and the CI configuration check.
+add_test(NAME prism_run_ci_tests_test
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/tools/run_ci_tests_test.py"
+        "${CMAKE_CTEST_COMMAND}")
+set_tests_properties(prism_run_ci_tests_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# No two tests that may run at the same time write the same output or cache
+# folder (tools/check_test_isolation.py), so a parallel run is safe.
+add_test(NAME prism_test_isolation_test
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tools/check_test_isolation.py"
+        --build-dir "${CMAKE_BINARY_DIR}" --config $<CONFIG> --ctest "${CMAKE_CTEST_COMMAND}")
+set_tests_properties(prism_test_isolation_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+    PASS_REGULAR_EXPRESSION "test isolation: ok")
 add_executable(prism_texture_cache_benchmark tools/bench/texture_cache_benchmark.cpp)
 target_link_libraries(prism_texture_cache_benchmark PRIVATE PrismRT::core)
 # Edit latency of a large instanced scene (public Scene API, CPU device).
@@ -408,6 +420,9 @@ add_executable(prism_cache_disk_guard_test tests/unit/cache/cache_disk_guard.cpp
 target_link_libraries(prism_cache_disk_guard_test PRIVATE PrismRT::core)
 add_test(NAME prism_cache_disk_guard_test COMMAND prism_cache_disk_guard_test)
 set_tests_properties(prism_cache_disk_guard_test PROPERTIES PASS_REGULAR_EXPRESSION "cache disk guard: ok")
+# They bound the time a write and a lock wait take: alone, so that other
+# tests do not slow them.
+set_tests_properties(prism_cache_store_test prism_cache_disk_guard_test PROPERTIES RUN_SERIAL TRUE)
 
 # The policy's settings in every front end: the environment variables, the
 # defaults, the names in the render settings table and in the documentation
@@ -1442,7 +1457,8 @@ set_tests_properties(prism_scene_image_test PROPERTIES ENVIRONMENT "${_prism_tes
 add_executable(prism_threads_test tests/unit/sdk/threads_test.cpp)
 target_link_libraries(prism_threads_test PRIVATE prism TBB::tbb)
 add_test(NAME prism_threads_test COMMAND prism_threads_test)
-set_tests_properties(prism_threads_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+set_tests_properties(prism_threads_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300
+    RUN_SERIAL TRUE) # it compares CPU and wall time
 # The version and build information (include/prism/version.h), and the CLI's
 # --version and header.
 add_executable(prism_version_test tests/unit/sdk/version_test.cpp)
@@ -1469,6 +1485,7 @@ add_test(NAME prism_version_planted_mdl_sdk_test COMMAND prism_version_test
 set_tests_properties(prism_version_planted_mdl_sdk_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 add_test(NAME prism_cli_version_test
     COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DVERSION=${PRISM_VERSION_STRING}
+        -DCITATION=${CMAKE_CURRENT_SOURCE_DIR}/CITATION.cff
         -DOUTPUT=${CMAKE_BINARY_DIR}/cli_version "-DMDL_SDK_DIR=${MDL_SDK_DIR}"
         -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_version.cmake)
 set_tests_properties(prism_cli_version_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
@@ -1726,8 +1743,10 @@ endif()
 if(PRISM_ENABLE_METAL)
     list(APPEND _prism_mis_density_devices metal)
 endif()
-foreach(_scene IN ITEMS mis_rough_metal mis_rough_metal_dome)
-    set(_args --scene "${_prism_mis_density_dir}/${_scene}.usda" --camera /World/Camera --width 64 --height 64
+foreach(_scene IN ITEMS mis_rough_conductor mis_rough_conductor_dome)
+    # The files say "metal", which in a test's name means the GPU device.
+    string(REPLACE "conductor" "metal" _file "${_scene}")
+    set(_args --scene "${_prism_mis_density_dir}/${_file}.usda" --camera /World/Camera --width 64 --height 64
         --adaptive-threshold 0 --seed 0 --no-progress)
     add_test(NAME prism_mis_density_${_scene}_reference
         COMMAND PrismRT ${_args} --spp 1024 --environment-sampling bsdf --device cpu
@@ -1899,11 +1918,24 @@ set_tests_properties(prism_package_licences_test PROPERTIES PASS_REGULAR_EXPRESS
 add_test(NAME prism_package_usd_lib_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_usd_lib_test.py")
 set_tests_properties(prism_package_usd_lib_test PROPERTIES PASS_REGULAR_EXPRESSION "package usd lib: ok")
+# The packages' launchers and the wheels name the compiled Vulkan shaders they carry.
+add_test(NAME prism_package_shader_pack_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_shader_pack_test.py")
+set_tests_properties(prism_package_shader_pack_test PROPERTIES PASS_REGULAR_EXPRESSION "package shader pack: ok")
 # The release's assets (tools/ci/release_assets.py): the version first, the
 # wheels of each platform in one zip, the checksums of every asset.
 add_test(NAME prism_release_assets_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/release_assets_test.py")
 set_tests_properties(prism_release_assets_test PROPERTIES PASS_REGULAR_EXPRESSION "release assets: ok")
+# How they are attached (tools/ci/attach_release.sh): only a draft release is changed.
+add_test(NAME prism_attach_release_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/attach_release_test.py")
+set_tests_properties(prism_attach_release_test PROPERTIES
+    PASS_REGULAR_EXPRESSION "attach release: ok" SKIP_RETURN_CODE 77)
+# The CI's retries (tools/ci/retry.py): the backoff, the step summary, the prefix of a failed attempt.
+add_test(NAME prism_ci_retry_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/ci_retry_test.py")
+set_tests_properties(prism_ci_retry_test PROPERTIES PASS_REGULAR_EXPRESSION "ci retry: ok")
 
 # A process exiting with guarded background work pending keeps its exit status.
 add_executable(prism_exit_status_test tests/unit/core/exit_status.cpp)
@@ -1911,7 +1943,8 @@ target_link_libraries(prism_exit_status_test PRIVATE PrismRT::core)
 add_test(NAME prism_exit_status_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/core/exit_status.py"
         $<TARGET_FILE:prism_exit_status_test>)
-set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# It bounds the time the processes take to exit: alone.
+set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" RUN_SERIAL TRUE)
 
 # Paths and text as UTF-8, in a process with the code page of the system.
 add_executable(prism_utf8_path_test tests/unit/core/utf8_path.cpp)

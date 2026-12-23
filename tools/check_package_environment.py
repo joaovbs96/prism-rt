@@ -7,6 +7,9 @@ usdMtlx otherwise searches the MaterialX libraries directory OpenUSD was built w
 only on the build machine: in a package or wheel moved to another machine, the .mtlx file format and
 usdview's MaterialX shading find no standard library.
 
+Also checks that the Windows and Linux packages and wheels, which set PRISM_DXC, name the compiled
+Vulkan shaders they carry (PRISM_SHADER_PACK): the Vulkan device does not look for them otherwise.
+
 Exit code 1 when a file sets one variable without the other, or to another value. Run by CTest
 (prism_package_environment_test).
 """
@@ -31,6 +34,14 @@ FILES = [
 ]
 RENDERER = "PRISM_MATERIALX_LIBRARY_PATH"
 USD = "PXR_MTLX_STDLIB_SEARCH_PATHS"
+SHADER_PACK_FILES = [
+    "tools/package/env_setup.bat",
+    "tools/package/linux/env_setup.sh",
+    "tools/package_linux.py",
+    "tools/package_windows.ps1",
+    "tools/build_wheel.py",
+    "tools/wheel_linux.py",
+]
 
 
 # The development scripts copy one variable into the other; the package scripts and generators
@@ -64,6 +75,9 @@ def main() -> int:
         renderer, usd = assignments(text, RENDERER), assignments(text, USD)
         if not renderer or renderer != usd:
             errors.append(f"{rel}: {USD} {sorted(usd)} differs from {RENDERER} {sorted(renderer)}")
+    for rel in SHADER_PACK_FILES:
+        if "PRISM_SHADER_PACK" not in (ROOT / rel).read_text(encoding="utf-8"):
+            errors.append(f"{rel}: sets PRISM_DXC but not PRISM_SHADER_PACK")
     for error in errors:
         print(error, file=sys.stderr)
     if errors:

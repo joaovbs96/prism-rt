@@ -18,6 +18,8 @@ from them with the standard library only (docs/python_build.md, "Wheel"):
   SDK and its nv_openimageio plugin, OIDN's device modules, DXC), the MSVC
   C++ runtime; system DLLs stay out; no PDBs;
 - ``prismrt/bin/vk_oidn/``: vk_oidn's prefilter weights (the Vulkan denoiser);
+- ``prismrt/bin/prism_shaders.pack``: the compiled Vulkan shaders, when the
+  build has them (PRISM_SHADER_PACK);
 - ``prismrt/usd/``: the USD build prism_usd links (its DLLs, lib/usd plug-in
   resources and plugin/usd, without Storm, GL, usdview and the execution
   system: USD_UNUSED), found only by ``prismrt.usd``; plugin/usd also holds
@@ -89,16 +91,20 @@ USD_PLUGINS = ("usdShaders", "sdrGlslfx", "hioOpenEXR")
 USD_UNUSED = {
     "usd_boost", "usd_ef", "usd_esf", "usd_esfUsd", "usd_exec", "usd_execGeom", "usd_execIr", "usd_execUsd",
     "usd_garch", "usd_glf", "usd_hdGp", "usd_hdSt", "usd_hdx", "usd_hgi", "usd_hgiGL", "usd_hgiInterop",
-    "usd_pegtl", "usd_usdAppUtils", "usd_usdBakeMtlx", "usd_usdExecImaging", "usd_usdHydra", "usd_usdImagingGL",
+    "usd_pegtl", "usd_usdAppUtils", "usd_usdBakeMtlx", "usd_usdExecImaging", "usd_usdImagingGL",
     "usd_usdIrImaging", "usd_usdProcImaging", "usd_usdSkelImaging", "usd_usdviewq", "usd_usdVolImaging", "usd_vdf",
 }
 USD_UNUSED_RESOURCES = {
-    "esf", "esfUsd", "exec", "execGeom", "execIr", "execUsd", "glf", "hdGp", "hdSt", "hdx", "hgiGL", "usdHydra",
+    "esf", "esfUsd", "exec", "execGeom", "execIr", "execUsd", "glf", "hdGp", "hdSt", "hdx", "hgiGL",
     "usdExecImaging", "usdImagingGL", "usdIrImaging", "usdProcImaging", "usdSkelImaging", "usdVolImaging",
 }
 # vk_oidn's prefilter networks, read at run time from vk_oidn/ beside prism.dll
 # (or PRISM_VK_OIDN_WEIGHTS; src/device/vulkan/vulkan_denoiser.cpp).
 VK_OIDN_WEIGHTS = ("rt_alb", "rt_alb_large", "rt_nrm", "rt_nrm_large")
+# The compiled Vulkan shaders beside the prism library (a build with
+# PRISM_SHADER_PACK). With PRISM_DXC set, the renderer reads them only from the
+# file PRISM_SHADER_PACK names (src/device/gpu/shader_pack.cpp).
+SHADER_PACK = "prism_shaders.pack"
 OIDN_LIBRARY = re.compile(r"^OpenImageDenoise.*\.dll$", re.I)
 # The stable ABI (nanobind's STABLE_ABI, Python 3.12 and later): one prismrt
 # wheel for every later CPython. The companion packages hold no extension
@@ -137,12 +143,12 @@ SPLIT_DENOISER = ("prismrt_denoiser", "prismrt-denoiser",
 # core's; the PrismRT licence and the third-party notices go into every one.
 SPLIT_LICENSES = {
     "prismrt": ("vk_oidn", "oidn-weights", "nanobind", "tinygltf", "nlohmann", "tinyobjloader", "OpenSubdiv",
-                 "MaterialX"),
+                 "MaterialX", "OpenVDB"),
     "prismrt_mdl": ("MDL-SDK",),
     "prismrt_denoiser": ("OpenImageDenoise", "vk_oidn", "oidn-weights"),
 }
 SPLIT_LICENSES_NOT_CORE = ("MDL-SDK", "OpenImageDenoise", "vk_oidn", "oidn-weights", "nanobind", "tinygltf",
-                           "nlohmann", "tinyobjloader", "OpenSubdiv")
+                           "nlohmann", "tinyobjloader")
 # Licences of code compiled into the prism library (src/core/rng.h, the OBJ
 # face loop): in whichever wheel holds that library on the platform
 # (add_prism_library_licenses; tools/ci/check_dists.py checks the wheels).
@@ -554,6 +560,17 @@ def installed_license(root: Path, name: str, file: str) -> tuple[Path, Path]:
     return root / file, root / "share/licenses" / name / file
 
 
+def openvdb_licenses(runtime: dict) -> list[tuple[Path, Path]]:
+    """Where the build's OpenVDB holds its licence and those of the code it
+    carries (Blosc, FastLZ, LZ4, Imath's half): OpenVDB's own install, or the
+    prism-rt-deps layout. Empty for a build without OpenVDB."""
+    if not runtime.get("openvdbRuntime"):
+        return []
+    root = Path(runtime["openvdbRuntime"]).parent
+    return [(root / "share/doc/OpenVDB" / name, root / "share/licenses/openvdb" / name)
+            for name in ("LICENSE", "THIRD-PARTY.md")]
+
+
 def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd: bool) -> list[str]:
     """Copies the licence files of what the wheel bundles; returns the
     components without one."""
@@ -592,6 +609,8 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd:
         take("vk_oidn", vk / "LICENSE")
         take("vk_oidn-NOTICE", vk / "NOTICE")
         take("oidn-weights", vk / "prefilter/LICENSE-oidn-weights.txt")
+    for candidates in openvdb_licenses(runtime):
+        take("OpenVDB", *candidates)
     mdl = Path(runtime["mdlSdkRoot"])
     for name in ("LICENSE.md", "LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md"):
         take(f"MDL-SDK-{Path(name).stem}", *installed_license(mdl, "mdl-sdk", name))
@@ -650,7 +669,8 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd:
     return absent
 
 
-def packaged_config(usd: bool, msvc_minimum, usd_version, split: bool = False, version: str = "") -> str:
+def packaged_config(usd: bool, msvc_minimum, usd_version, split: bool = False, version: str = "",
+                    shader_pack: bool = False) -> str:
     """The wheel's _build_config.py. Split, the native libraries are in the
     companion packages, named as ``@<package>/<path>`` (prismrt/_dll.py)."""
     core, mdl, denoiser = (f"@{SPLIT_CORE[0]}/", f"@{SPLIT_MDL[0]}/", f"@{SPLIT_DENOISER[0]}/") if split \
@@ -666,6 +686,8 @@ def packaged_config(usd: bool, msvc_minimum, usd_version, split: bool = False, v
     if split:
         # Beside prism.dll in the single wheel; elsewhere it needs the variable.
         environment["PRISM_VK_OIDN_WEIGHTS"] = denoiser + "bin/vk_oidn"
+    if shader_pack:
+        environment["PRISM_SHADER_PACK"] = f"bin/{SHADER_PACK}"
     companions = {}
     if split:
         # import name: (pip requirement, required). prismrt requires all three;
@@ -836,7 +858,7 @@ def split_destination(relative: Path) -> list[str]:
     parts = relative.parts
     if parts[0] == "bin":
         name = parts[1]
-        if name.lower() in ("prism.dll", "prism_usd.dll", "prism_paths.txt"):
+        if name.lower() in ("prism.dll", "prism_usd.dll", "prism_paths.txt", SHADER_PACK):
             return ["prismrt"]
         if name.lower() in (n.lower() for n in MDL_LIBRARIES):
             return [SPLIT_MDL[0]]
@@ -1108,7 +1130,9 @@ def main() -> int:
             copy(weights / f"{model}.vkoidnw", package / "bin/vk_oidn" / f"{model}.vkoidnw")
     elif runtime.get("vkOidnRoot"):
         raise SystemExit(f"no vk_oidn weights beside {prism_dll}: rebuild the prism target")
-
+    shader_pack = prism_dll.parent / SHADER_PACK if prism_dll else None
+    if shader_pack and shader_pack.is_file():
+        copy(shader_pack, package / "bin" / SHADER_PACK)
 
     # 3. USD's plug-in resources and plug-ins, beside its DLLs (USD finds
     #    lib/usd and plugin/usd relative to usd_plug.dll).
@@ -1132,7 +1156,8 @@ def main() -> int:
 
     # 5. The packaged configuration.
     (package / "_build_config.py").write_text(
-        packaged_config(with_usd, config.get("MSVC_RUNTIME_MINIMUM"), usd_version, args.split, version), encoding="utf-8")
+        packaged_config(with_usd, config.get("MSVC_RUNTIME_MINIMUM"), usd_version, args.split, version,
+                        (package / "bin" / SHADER_PACK).is_file()), encoding="utf-8")
 
     # 6. Licences.
     image_bin = Path(cache.get("PRISM_IMAGE_DEPS_BIN") or runtime["imageDepsRuntime"])
