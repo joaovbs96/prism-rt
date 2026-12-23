@@ -7,6 +7,7 @@
 #include "cpu_trace.h"
 #include "worker_priority.h"
 #include "device/caustic_scene.h"
+#include "device/hair_surfaces.h"
 #include "device/mnee_scene.h"
 #include "device/motion_time.h"
 #include "device/opaque_occluders.h"
@@ -15,7 +16,6 @@
 #include "core/load_profile.h"
 
 #include "core/rng.h"
-#include "renderer/logger.h"
 #include "scene/scene_manager.h"
 
 #include <tbb/blocked_range.h>
@@ -132,30 +132,6 @@ void Add(LightAovPixel& sum, LightAovSample const& a)
     sum.specular += ToFloat3(a.specular);
     sum.emission += ToFloat3(a.emission);
     sum.normal += ToFloat3(a.normal);
-}
-
-// A hair BSDF scatters at curve hits only: on other geometry a hair-only
-// material's surface is empty and renders black (as MDL defines it).
-void WarnHairOnSurfaces(SceneManager const& scene)
-{
-    for (auto const& [id, geometry] : scene.geometry) {
-        if (!geometry || geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE) continue;
-        bool hair = false;
-        auto see = [&](Material* material) { hair = hair || (material && material->hairBsdf()); };
-        if (auto bound = scene.placement_materials.find(id); bound != scene.placement_materials.end()) {
-            see(bound->second.fallback);
-            bound->second.triangles.forEach(see);
-        }
-        if (auto* mesh = dynamic_cast<Mesh*>(geometry)) {
-            see(mesh->material_override);
-            for (auto const& [index, material] : mesh->materials) see(material);
-        }
-        if (!hair) continue;
-        prism::logging::Current().warnOnce("hair", "hairOnSurface",
-                                           "a material with a hair BSDF is bound to geometry other than curves; "
-                                           "hair BSDFs scatter only on curves, so that surface renders black.");
-        return;
-    }
 }
 
 } // namespace

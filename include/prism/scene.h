@@ -190,9 +190,12 @@ struct CurvesDesc {
     Wrap wrap = Wrap::Nonperiodic;
     BufferView curveVertexCounts;       // Int32 per curve
     BufferView curveIndices;            // Int32 or UInt32 into points; empty: points in order
-    // 3 Float32 or Float64 per point; the sample nearest to time 0 renders.
+    // 3 Float32 or Float64 per point; the sample nearest to time 0 renders
+    // (motion blur follows the instances' transforms only, with a Warning
+    // diagnostic when there are several samples).
     Sampled<BufferView> points;
-    // Diameters (Float32). Empty: SceneOptions::defaultCurveWidth.
+    // Diameters (Float32). Empty: SceneOptions::defaultCurveWidth. Negative
+    // and non-finite ones count as 0, with a Warning diagnostic.
     BufferView widths;
     Interpolation widthsInterpolation = Interpolation::Vertex;
     // Ribbon orientation: not supported yet (the curves render as tubes, with
@@ -334,7 +337,7 @@ struct SceneOptions {
     // caches do not change. Failures as for MaterialDesc::outputs; a source
     // no material has is a Warning.
     std::vector<MaterialOutputDesc> materialOutputs;
-    // The width of curves without widths, in scene units
+    // The width of curves without widths, in scene units: positive and finite
     // (prism:geometry:defaultCurveWidth, PRISM_DEFAULT_CURVE_WIDTH).
     double defaultCurveWidth = EnvironmentDefaults().defaultCurveWidth;
 

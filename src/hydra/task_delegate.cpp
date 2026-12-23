@@ -435,7 +435,9 @@ void PrismTaskDelegate::PrimsAdded(HdSceneIndexBase const &sender,
         const bool previousWasRenderSettings = previousType == HdPrimTypeTokens->renderSettings;
         renderSettingsChanged = renderSettingsChanged ||
             entry.primType == HdPrimTypeTokens->renderSettings || previousWasRenderSettings;
-        const bool previousWasGeometry = previousType == HdPrimTypeTokens->mesh || previousType == HdPrimTypeTokens->sphere;
+        auto const &geometryTypes = PrismRprimIds::SupportedTypes();
+        const bool previousWasGeometry =
+            std::find(geometryTypes.begin(), geometryTypes.end(), previousType) != geometryTypes.end();
         if (HdPrimTypeIsLight(entry.primType) && !previousWasGeometry && !hadChildren &&
             (previousType.IsEmpty() || HdPrimTypeIsLight(previousType))) {
             // Lights are rebuilt on their own, without the geometry.
@@ -593,7 +595,7 @@ void PrismTaskDelegate::PrimsDirtied(HdSceneIndexBase const &sender,
                         (prim.primType == HdPrimTypeTokens->instancer && text.rfind("primvars", 0) == 0))
                         kind = prism::hydra::SceneDirtyKind::Placement;
                     else if (text.rfind("mesh", 0) == 0 || text.rfind("sphere", 0) == 0 ||
-                             text.rfind("primvars", 0) == 0)
+                             text.rfind("basisCurves", 0) == 0 || text.rfind("primvars", 0) == 0)
                         kind = prism::hydra::SceneDirtyKind::Prototype;
                     else if (text.rfind("materialBindings", 0) == 0)
                         kind = prism::hydra::SceneDirtyKind::Material;

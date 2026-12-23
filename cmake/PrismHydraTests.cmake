@@ -388,6 +388,29 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_edit_equivalence_test.cpp
         endif()
     endforeach()
 endif()
+# The same for curves: points, widths, topology, display colours, transforms,
+# visibility, materials, curves that become valid, and prims that become or
+# stop being curves.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/curves_edit_test.cpp")
+    add_executable(prism_hydra_curves_edit tests/hydra/curves_edit_test.cpp)
+    target_include_directories(prism_hydra_curves_edit PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_curves_edit PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    set_target_properties(prism_hydra_curves_edit PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_test(NAME prism_hydra_curves_edit_cpu COMMAND prism_hydra_curves_edit cpu)
+    set_tests_properties(prism_hydra_curves_edit_cpu PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/curves_edit/cache_cpu"
+        TIMEOUT 900)
+    foreach(_device vulkan metal)
+        string(TOUPPER "${_device}" _upper)
+        if(PRISM_ENABLE_${_upper})
+            add_test(NAME prism_hydra_curves_edit_${_device} COMMAND prism_hydra_curves_edit ${_device})
+            set_tests_properties(prism_hydra_curves_edit_${_device} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/curves_edit/cache_${_device}"
+                TIMEOUT 900)
+        endif()
+    endforeach()
+endif()
 # Metal matches the CPU device on a scene with cutouts, a point light and a
 # dome (next-event estimation over every light). A kernel that ends paths
 # after the second light's connection darkens it far beyond the tolerance.

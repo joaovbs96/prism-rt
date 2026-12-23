@@ -360,7 +360,7 @@ scene = prism.Scene.from_dict(r, {
 })
 ```
 
-The entries are the keywords of the `add_*` calls. A section is a dictionary by name, or a list of entries with `name`. References are names or `{"ref": name}`, in any order. Errors name the key path, such as `scene.instances['floor'].materials[0]`. `scene.to_dict()` returns the same form.
+The sections are `materials`, `meshes`, `spheres`, `curves`, `instances`, `lights`, `environments` and `cameras`; `options` holds the scene's options. The entries are the keywords of the `add_*` calls. A section is a dictionary by name, or a list of entries with `name`. References are names or `{"ref": name}`, in any order. Errors name the key path, such as `scene.instances['floor'].materials[0]`. `scene.to_dict()` returns the same form.
 
 ## Sessions, progress and cancellation
 

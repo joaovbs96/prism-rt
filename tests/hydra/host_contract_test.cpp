@@ -2558,12 +2558,13 @@ std::vector<int> MapInts(HdRenderBuffer *buffer, char const *name)
 // highlight) on PrismRT's id AOVs, in a classic host (HdRenderIndex::New +
 // HdxTaskController) or on the scene-index path (HdRendererPlugin::CreateRenderer +
 // HdxTaskControllerSceneIndex, as UsdImagingGLEngine), with
-// prism:hydra:nativeTasks off and on. Picks at the pixels of a mesh, of nested
-// native instances and of point instances resolve to their USD paths and
-// instances; selecting a mesh, a native instance, a nested instance proxy, a
-// point instancer and one point instance highlights exactly their pixels, as
-// the tracker encodes them; the stock task as shipped highlights the whole
-// prims among them (see kStockColorizeInstanceType).
+// prism:hydra:nativeTasks off and on. Picks at the pixels of a mesh, of
+// curves, of nested native instances and of point instances (of a mesh and of
+// curves) resolve to their USD paths and instances; selecting a mesh, curves, a
+// native instance, a nested instance proxy, a point instancer and one point
+// instance highlights exactly their pixels, as the tracker encodes them; the
+// stock task as shipped highlights the whole prims among them (see
+// kStockColorizeInstanceType).
 void PickSelection(std::string const &scene, std::string const &hostKind)
 {
     const bool classic = hostKind == "classic";
@@ -2746,15 +2747,21 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         params.collection = HdRprimCollection(HdTokens->geometry, HdReprSelector(HdReprTokens->smoothHull));
         return pick(params);
     };
+    const SdfPath card("/World/Cards/Prototypes/Card"), strand("/World/Tufts/Prototypes/Strand");
+    // Points inside a pixel: at a pixel's edge rounding decides which pixel a pick takes, if any.
     const std::vector<PickTarget> targets{
         {GfVec3d(-3.0, 2.5, 0), SdfPath("/World/Plate"), SdfPath(), -1},
+        {GfVec3d(-3.0, 0.3, 0), SdfPath("/World/Strands"), SdfPath(), -1},
+        {GfVec3d(-3.0, -0.3, 0), SdfPath("/World/Strands"), SdfPath(), -1},
         {GfVec3d(-2.1, -2.2, 0), SdfPath("/World/Group/Outer_0/Inner_0/Quad"), SdfPath(), -1},
         {GfVec3d(-0.9, -2.2, 0), SdfPath("/World/Group/Outer_0/Inner_1/Quad"), SdfPath(), -1},
         {GfVec3d(0.9, -2.2, 0), SdfPath("/World/Group/Outer_1/Inner_0/Quad"), SdfPath(), -1},
         {GfVec3d(2.1, -2.2, 0), SdfPath("/World/Group/Outer_1/Inner_1/Quad"), SdfPath(), -1},
-        {GfVec3d(-0.6, 2.5, 0), SdfPath("/World/Cards/Prototypes/Card"), SdfPath("/World/Cards"), 0},
-        {GfVec3d(1.8, 2.5, 0), SdfPath("/World/Cards/Prototypes/Card"), SdfPath("/World/Cards"), 2},
-        {GfVec3d(3.0, 2.5, 0), SdfPath("/World/Cards/Prototypes/Card"), SdfPath("/World/Cards"), 3},
+        {GfVec3d(-0.6, 2.5, 0), card, SdfPath("/World/Cards"), 0},
+        {GfVec3d(1.8, 2.5, 0), card, SdfPath("/World/Cards"), 2},
+        {GfVec3d(3.0, 2.5, 0), card, SdfPath("/World/Cards"), 3},
+        {GfVec3d(-0.6, 0.1, 0), strand, SdfPath("/World/Tufts"), 0},
+        {GfVec3d(1.8, 0.1, 0), strand, SdfPath("/World/Tufts"), 2},
     };
     auto stat = [&](char const *name) { return StatInt(stats(), name); };
 
@@ -2768,7 +2775,7 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         const std::string label = hostKind + ", nativeTasks " + (native ? "on" : "off");
 
         // Picks.
-        SdfPath cardRprim;
+        SdfPath cardRprim, strandRprim;
         for (PickTarget const &target : targets) {
             const int64_t nativeBefore = stat("nativeTaskRuns"), hostBefore = stat("hostTaskRuns");
             const HdxPickHitVector hits = pickAt(target.world);
@@ -2793,14 +2800,14 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             Require(full == target.fullPath, label + ": picked " + full.GetString() + " for " +
                     target.fullPath.GetString());
             // Native instances: the full path names the instance chain.
-            if (target.instanceId >= 0 || target.fullPath == SdfPath("/World/Plate"))
+            if (target.instanceId >= 0 || !target.fullPath.HasPrefix(SdfPath("/World/Group")))
                 Require(instancer == target.instancer, label + ": instancer context " + instancer.GetString() +
                         " for " + target.fullPath.GetString());
             if (target.instanceId >= 0)
                 Require(instanceId == target.instanceId, label + ": instance " + std::to_string(instanceId) +
                         " for " + target.fullPath.GetString() + " instance " + std::to_string(target.instanceId));
-            if (target.fullPath == SdfPath("/World/Cards/Prototypes/Card") && target.instanceId == 2)
-                cardRprim = hit.objectId;
+            if (target.fullPath == card && target.instanceId == 2) cardRprim = hit.objectId;
+            if (target.fullPath == strand && target.instanceId == 2) strandRprim = hit.objectId;
             picked[native].emplace_back(hit.objectId, hit.instanceIndex, hit.instancerId);
         }
 
@@ -2830,6 +2837,10 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             shown[pixelOf[k]] = origins[k].GetFullPath();
             shownContext[pixelOf[k]] = origins[k].ComputeInstancerContext();
         }
+        // Curves have no faces: no element.
+        for (size_t i = 0; i < prim.size(); ++i)
+            if (shown[i] == SdfPath("/World/Strands") || shown[i] == strand)
+                Require(element[i] == -1, label + ": elementId " + std::to_string(element[i]) + " on curves");
         struct Case {
             std::string name;
             std::function<void()> select;
@@ -2848,26 +2859,33 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         auto under = [&](SdfPath const &root) {
             return [&shown, root](size_t i) { return !shown[i].IsEmpty() && shown[i].HasPrefix(root); };
         };
+        // One point instance, as a host selects it through the tracker
+        // (HdSelection::AddInstance with Hydra's instance index): index 1 is
+        // the authored instance 2, as instance 1 is hidden.
+        auto secondInstance = [&](std::string const &name, SdfPath const &prototype, SdfPath const &rprim) {
+            return Case{name, [&scenes, &tracker, rprim] {
+                scenes.selectionSceneIndex->ClearSelection();
+                auto selection = std::make_shared<HdSelection>();
+                selection->AddInstance(HdSelection::HighlightModeSelect, rprim, VtIntArray{1});
+                tracker->SetSelection(selection);
+            }, [&shown, &shownContext, prototype](size_t i) {
+                return shown[i] == prototype && shownContext[i].size() == 1 && shownContext[i].front().second == 2;
+            }};
+        };
         std::vector<Case> cases{
             {"mesh", [&] { selectUsd(SdfPath("/World/Plate")); }, under(SdfPath("/World/Plate")), true},
+            {"curves", [&] { selectUsd(SdfPath("/World/Strands")); }, under(SdfPath("/World/Strands")), true},
             {"native instance", [&] { selectUsd(SdfPath("/World/Group/Outer_1")); },
              under(SdfPath("/World/Group/Outer_1"))},
             {"nested instance", [&] { selectUsd(SdfPath("/World/Group/Outer_0/Inner_1")); },
              under(SdfPath("/World/Group/Outer_0/Inner_1"))},
             {"point instancer", [&] { selectUsd(SdfPath("/World/Cards")); }, under(SdfPath("/World/Cards")), true},
-            // One point instance, as a host selects it through the tracker
-            // (HdSelection::AddInstance with Hydra's instance index).
-            {"point instance", [&] {
-                scenes.selectionSceneIndex->ClearSelection();
-                auto selection = std::make_shared<HdSelection>();
-                selection->AddInstance(HdSelection::HighlightModeSelect, cardRprim, VtIntArray{1});
-                tracker->SetSelection(selection);
-             }, [&](size_t i) {
-                return shown[i] == SdfPath("/World/Cards/Prototypes/Card") && shownContext[i].size() == 1 &&
-                       shownContext[i].front().second == 2;
-             }},
+            {"point instancer of curves", [&] { selectUsd(SdfPath("/World/Tufts")); }, under(SdfPath("/World/Tufts")),
+             true},
+            secondInstance("point instance", card, cardRprim),
+            secondInstance("point instance of curves", strand, strandRprim),
         };
-        Require(!cardRprim.IsEmpty(), label + ": no rprim for the point instancer's cards");
+        Require(!cardRprim.IsEmpty() && !strandRprim.IsEmpty(), label + ": no rprim for a point instancer's prototype");
         for (Case const &c : cases) {
             c.select();
             tracker->UpdateSelection(renderIndex);
