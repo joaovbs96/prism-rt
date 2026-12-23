@@ -417,6 +417,8 @@ foreach ($pattern in @("*.py", "*.pyi", "py.typed", "*.pyd")) {
     Get-ChildItem -LiteralPath $pyModules -Filter $pattern -File | Where-Object { $_.Name -ne "_build_config.py" } |
         Copy-Item -Destination $moduleOut -Force
 }
+# Python runs sitecustomize.py when it starts, so before usdview or a script imports pxr.
+Copy-Item -LiteralPath (Join-Path $moduleOut "_platform.py") -Destination (Join-Path $pyOut "Lib\site-packages\sitecustomize.py")
 $buildConfig = Get-Content -LiteralPath (Join-Path $pyModules "_build_config.py") -Raw
 function Config-Line([string] $name) {
     $m = [regex]::Match($buildConfig, "(?m)^$name = (.+)$")

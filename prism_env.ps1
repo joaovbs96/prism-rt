@@ -107,6 +107,9 @@ if ($pythonRoot) {
     if (Test-Path -LiteralPath $qtPlugins) { $env:QT_PLUGIN_PATH = $qtPlugins }
     $env:PYTHONPATH = @((Get-PrismSubPath $site "PySide6"), $env:PYTHONPATH) -join ";"
 }
+# Python runs the sitecustomize.py found here when it starts.
+$pythonSite = Join-Path $projectRoot "tools\python_site"
+if (Test-Path -LiteralPath $pythonSite) { $env:PYTHONPATH = @($pythonSite, $env:PYTHONPATH) -join ";" }
 $sourceUsdviewPlugins = Join-Path $projectRoot "tools\usdview_plugins"
 $installedPluginRoot = Join-Path (Split-Path -Parent $projectRoot) "lib\usd\plugins\prism"
 $pluginRoots = @()
