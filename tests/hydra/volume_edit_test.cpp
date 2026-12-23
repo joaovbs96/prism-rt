@@ -1,8 +1,9 @@
 // Edits of a UsdVol volume rendered by the Hydra delegate on one device: the
 // field's grid, its file, the volume's transform, visibility and removal, a
-// volume defined after the scene, and the volume depth setting. Each edit must
-// change the image, and the delegate's image must equal a new delegate's of the
-// same stage and settings.
+// volume defined after the scene, and the volume depth setting; and of the
+// objects beside it, which keep the volume: moved, added and removed. Each edit
+// must change the image, and the delegate's image must equal a new delegate's
+// of the same stage and settings.
 //   prism_hydra_volume_edit <cpu|vulkan|metal> <volume_cloud.usda> <other.vdb>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/rotation.h>
@@ -146,10 +147,19 @@ int main(int argc, char** argv)
             xformable.ClearXformOpOrder();
             xformable.AddTransformOp(UsdGeomXformOp::PrecisionDouble, TfToken("edit")).Set(s * r * t);
         };
+        const SdfPath ball("/World/Ball"), cube("/World/Group/Cube");
+        step("the ball beside it moves", [&] { place(ball, GfVec3d(-0.2, -0.7, 1.2), 1.0, 0.0); });
+        step("the ball moves again", [&] { place(ball, GfVec3d(0.9, 0.8, 0.9), 1.3, 0.0); });
+        step("a cube is added beside it", [&] {
+            stage->DefinePrim(cube, TfToken("Cube"));
+            place(cube, GfVec3d(-0.9, 0.7, 0.6), 0.3, 25.0);
+        });
+        step("the cube moves", [&] { place(cube, GfVec3d(-0.6, -0.5, 0.9), 0.3, 10.0); });
         VtValue file;
         field("filePath").Get(&file);
         step("a thinner grid", [&] { field("fieldName").Set(TfToken("density_thin")); });
         step("the volume's transform", [&] { place(cloud, GfVec3d(0.5, -0.3, 0.2), 1.4, 30.0); });
+        step("the cube moves after it", [&] { place(cube, GfVec3d(0.2, 0.9, 0.8), 0.35, 40.0); });
         step("its parent's transform", [&] { place(cloud.GetParentPath(), GfVec3d(-0.4, 0.3, 0.0), 0.8, 0.0); });
         step("the first grid again", [&] { field("fieldName").Set(TfToken("density")); });
         for (int depth : {1, 1024})
@@ -163,6 +173,7 @@ int main(int argc, char** argv)
             field("fieldName").Set(TfToken("density_thin"));
             place(cloud, GfVec3d(0.0), 1.8, 0.0);
         });
+        step("the cube is removed", [&] { stage->RemovePrim(cube); });
         step("hidden", [&] { UsdGeomImageable(stage->GetPrimAtPath(cloud)).MakeInvisible(); });
         step("shown", [&] { UsdGeomImageable(stage->GetPrimAtPath(cloud)).MakeVisible(); });
         step("deactivated", [&] { stage->GetPrimAtPath(cloud).SetActive(false); });

@@ -17,6 +17,8 @@
 //   - two instances of a volume share its grid; moving, hiding and removing
 //     them are volume edits, which share the acceleration structure; one that
 //     moves over the shutter is a warning;
+//   - a mesh that moves beside a volume leaves the volume in place, whichever
+//     edits come before and after;
 //   - an unreadable field is an Error diagnostic and the volume is left out;
 //   - a device without volumes names them as the reason only while the scene
 //     has some;
@@ -34,8 +36,8 @@
 //   - on a GPU device: a grid beside a texture that is on the device already,
 //     and a pass stopped between its submissions.
 //   prism_volume_render_test [--write <prefix> | --device cpu|vulkan|metal | --fallback vulkan|metal <reason>]
-// --device renders the thick volumes, the light classes, the volume materials, the scenes with media and the checks of
-// a GPU device alone.
+// --device renders the thick volumes, the light classes, the volume materials, the scenes with media and, on a GPU
+// device, the moves beside a volume and the checks of a GPU device alone.
 // --fallback: that device, which the automatic choice takes, cannot render the volumes for <reason>.
 #include <prism/io.h>
 #include <prism/renderer.h>
@@ -437,6 +439,80 @@ void LightClasses(prism::Renderer const& renderer)
     // At most the light seen or three samples of the one event.
     Check(direct.mean(0) <= 0.0301, "light scattered once in a volume is clamped as direct light");
     Check(visible.rgb == all.rgb, "light that met volumes alone is of the class without surfaces");
+}
+
+prism::MeshDesc Cube();
+
+// A cube and a volume behind it, moved together and apart: every commit renders a new scene's image, and the commits
+// that only move the cube keep the volumes as they are.
+void MovesBeside(prism::Renderer const& renderer)
+{
+    struct Stage {
+        prism::Scene scene;
+        prism::InstanceId cube, smoke;
+        prism::CameraId camera;
+        Stage(prism::Renderer const& renderer, prism::Matrix4d const& cubeAt, prism::Matrix4d const& smokeAt)
+            : scene(renderer.createScene({}))
+        {
+            prism::MeshDesc mesh = Cube();
+            mesh.instanced = true;
+            prism::InstanceDesc instance;
+            instance.prototype = scene.addMesh(mesh);
+            instance.transform = prism::Constant(cubeAt);
+            cube = scene.addInstance(instance);
+            prism::VolumeDesc volume;
+            volume.fields = {Field({24, 24, 24}, 0.1, Blob({24, 24, 24}))};
+            volume.extinction = Color3(3.0f);
+            smoke = Place(scene, volume, smokeAt);
+            scene.addEnvironment(WhiteEnvironment());
+            prism::CameraDesc view;
+            view.cameraToWorld = prism::Constant(Translated(1.0, 1.0, 9.0));
+            camera = scene.addCamera(view);
+            scene.commit();
+        }
+    };
+    prism::Matrix4d cubeAt = Translated(2.0, 1.0, 2.0, 0.5), smokeAt;
+    Stage stage(renderer, cubeAt, smokeAt);
+    auto volumes = [](Stage& s) { return prism::detail::SceneAccess::committed(s.scene).volumes; };
+    auto image = [&](Stage& s) { return RenderScene(renderer, s.scene, s.camera, 24, 16, true, "beside").rgb; };
+    // Bit for bit on the CPU device; a GPU may order the hits of a moved scene otherwise.
+    auto same = [](std::vector<float> const& a, std::vector<float> const& b) {
+        if (device == prism::DevicePreference::Cpu) return a == b;
+        for (size_t i = 0; i < a.size(); ++i)
+            if (!(std::abs(a[i] - b[i]) <= 1e-4f)) return false;
+        return a.size() == b.size();
+    };
+    std::vector<float> previous = image(stage);
+    // The place of the cube or the volume, if the step moves it. `kept`: the volumes are the last commit's own.
+    auto step = [&](std::string const& what, prism::Matrix4d const* cube, prism::Matrix4d const* smoke, bool kept) {
+        const auto before = volumes(stage);
+        if (cube) stage.scene.setTransform(stage.cube, prism::Constant(cubeAt = *cube));
+        if (smoke) stage.scene.setTransform(stage.smoke, prism::Constant(smokeAt = *smoke));
+        stage.scene.commit();
+        const auto after = volumes(stage);
+        Check(after && after->volumes.size() == 1, what + ": the volume is in the scene");
+        Check(!kept || after == before, what + ": the volumes are kept");
+        Stage fresh(renderer, cubeAt, smokeAt);
+        const std::vector<float> now = image(stage);
+        Check(same(now, image(fresh)), what + ": the image is a new scene's");
+        Check(!same(now, previous), what + ": the image changes");
+        previous = now;
+    };
+    const prism::Matrix4d left = Translated(0.0, 1.0, 2.0, 0.5), right = Translated(2.2, 1.2, 1.5, 0.5),
+                          up = Translated(1.0, 2.0, 2.5, 0.4), shifted = Translated(-0.5, 0.2, -0.5, 1.2),
+                          back = Translated(0.3, -0.2, 0.0);
+    step("the cube moves", &left, nullptr, true);
+    step("the cube moves again", &right, nullptr, true); // in the revision before the last
+    step("the volume moves", nullptr, &shifted, false);
+    step("the cube after the volume", &up, nullptr, false);
+    step("the cube once more", &left, nullptr, true);
+    step("the cube and the volume", &right, &back, false);
+    step("the cube after both", &up, nullptr, false);
+    stage.scene.remove(stage.smoke);
+    stage.scene.commit();
+    stage.scene.setTransform(stage.cube, prism::Constant(left));
+    stage.scene.commit();
+    Check(!volumes(stage) || volumes(stage)->volumes.empty(), "a removed volume stays out when the cube moves");
 }
 
 void Instances(prism::Renderer const& renderer)
@@ -1159,6 +1235,7 @@ int main(int argc, char** argv)
         LightClasses(renderer);
         Materials(renderer);
         if (device != prism::DevicePreference::Cpu) {
+            MovesBeside(renderer);
             StoppedPass(renderer);
             GridBesideTexture(renderer);
         }
@@ -1171,6 +1248,7 @@ int main(int argc, char** argv)
     VolumeDepth(renderer);
     LightClasses(renderer);
     Instances(renderer);
+    MovesBeside(renderer);
     Unreadable(renderer);
     if (std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) {
         Materials(renderer);

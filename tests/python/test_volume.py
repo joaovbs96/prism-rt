@@ -77,6 +77,31 @@ def test_add_volume_dense(renderer):
         scene.add_volume(values=np.zeros((4, 4), np.float32))
 
 
+def test_moves_beside_a_volume(renderer):
+    # A commit that only moves an object keeps the scene's volumes.
+    if not renderer.capabilities().volumes:
+        pytest.skip("this build reads no volume grids")
+    camera = prism.Camera.look_at((0, 0, 6), (0, 0, 0), vertical_fov=40, aspect=1.0)
+
+    def build(offset, smoke=True):
+        scene = renderer.create_scene()
+        scene.add_environment(color=(0.5, 0.5, 0.5))
+        scene.add_spheres([[0, 0, 0]], [0.4], name="ball")
+        ball = scene.add_instance("ball", transform=prism.translate(*offset))
+        if smoke:
+            scene.add_volume(values=np.full((6, 6, 6), 1.5, np.float32), index_to_object=prism.scale(0.3), name="smoke")
+            scene.add_instance("smoke", transform=prism.translate(-0.75, -0.75, -0.75))
+        return scene, ball
+
+    scene, ball = build((0, 0, 1.5))
+    render(renderer, scene, camera)
+    for offset in ((1, 0, 1.5), (0, -1, 1), (0.5, 0.5, 1.2)):
+        scene.set_transform(ball, prism.translate(*offset))
+        image = render(renderer, scene, camera)
+        assert np.array_equal(image, render(renderer, build(offset)[0], camera))
+        assert not np.array_equal(image, render(renderer, build(offset, smoke=False)[0], camera))
+
+
 def test_volume_dictionary(renderer):
     if not renderer.capabilities().volumes:
         pytest.skip("this build reads no volume grids")
