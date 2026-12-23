@@ -683,7 +683,9 @@ jobs:
             --retry-failed
 
       # The wheels come from their own build against the OpenUSD without Python
-      # and its scene plugins; they carry no Hydra delegate.
+      # and its scene plugins; they carry no Hydra delegate. Nothing links
+      # libpython: its folder, the full bundle's lib, would come first in the
+      # run paths and give the wheels that bundle's libraries.
       - name: Wheels
         env:
           WHEEL_BUNDLE: ${{ steps.wheel-bundle.outputs.prefix }}
@@ -698,7 +700,7 @@ jobs:
           PRISM_USD_FILEFORMATS_ROOT=$(echo "$PLUGINS-wheel"/usd-fileformats-*) \
             cmake -S . -B build-wheel -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DPRISM_BUILD_HYDRA=OFF -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON \
-            -DPRISM_METAL_SHADER_CONVERTER=OFF -DPRISM_ENABLE_OPENVDB=ON \
+            -DPRISM_METAL_SHADER_CONVERTER=OFF -DPRISM_ENABLE_OPENVDB=ON -DPRISM_LINK_PYTHON_IN_EXECUTABLES=OFF \
             "-DPRISM_SPIRV_CROSS_ROOT=$PRISM_SPIRV_CROSS_ROOT" "-DPython3_EXECUTABLE=$USD/venv/bin/python" \
             "-DPython3_ROOT_DIR=$PRISM_PYTHON_PREFIX"
           cmake --build build-wheel --target prismrt_wheel --parallel "$JOBS"
