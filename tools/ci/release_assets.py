@@ -31,7 +31,8 @@ PACKAGES = ("windows-x86_64.zip", "linux-x86_64.tar.gz", "linux-x86_64-cli.tar.g
 # Files of build options in each package (regular expressions of the paths under its top-level
 # folder): with the option off, a package is made all the same and works without the feature.
 PACKAGE_FILES = {
-    "windows-x86_64.zip": (r"bin/openvdb\.dll", r"bin/prism_shaders\.pack"),
+    "windows-x86_64.zip": (r"bin/openvdb\.dll", r"bin/prism_shaders\.pack", r"bin/fileformatUtils\.dll", r"prism_viewer\.bat",
+                           r"bin/prismrt-viewer\.exe", r"bin/hydra_viewport_host\.exe"),
     "linux-x86_64.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack"),
     "linux-x86_64-cli.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack"),
     "macos-arm64.tar.gz": (r"lib/libopenvdb[^/]*\.dylib",),

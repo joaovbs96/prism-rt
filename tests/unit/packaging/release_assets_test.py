@@ -21,7 +21,8 @@ import release_assets  # noqa: E402
 
 VERSION = "1.2.3"
 FILES = {
-    "windows-x86_64.zip": ["bin/PrismRT.exe", "bin/openvdb.dll", "bin/prism_shaders.pack"],
+    "windows-x86_64.zip": ["bin/PrismRT.exe", "bin/openvdb.dll", "bin/fileformatUtils.dll", "prism_viewer.bat",
+                           "bin/prismrt-viewer.exe", "bin/hydra_viewport_host.exe", "bin/prism_shaders.pack"],
     "linux-x86_64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.so.14.0", "lib/prism_shaders.pack"],
     "linux-x86_64-cli.tar.gz": ["bin/PrismRT", "lib/libopenvdb.so.14.0", "lib/prism_shaders.pack"],
     "macos-arm64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.14.0.dylib"],
@@ -91,7 +92,10 @@ def main() -> int:
                 ("old package name", lambda p, w: (p / f"prismrt-{VERSION}-windows-x86_64.zip").rename(
                     p / f"PrismRT-windows-x64-{VERSION}.zip")),
                 ("Windows package without the shaders", lambda p, w: write_package(
-                    p / f"prismrt-{VERSION}-windows-x86_64.zip", FILES["windows-x86_64.zip"][:2])),
+                    p / f"prismrt-{VERSION}-windows-x86_64.zip", FILES["windows-x86_64.zip"][:-1])),
+                ("Windows package without the viewer", lambda p, w: write_package(
+                    p / f"prismrt-{VERSION}-windows-x86_64.zip",
+                    [file for file in FILES["windows-x86_64.zip"] if "view" not in file])),
                 ("Linux package without OpenVDB", lambda p, w: write_package(
                     p / f"prismrt-{VERSION}-linux-x86_64-cli.tar.gz", FILES["linux-x86_64-cli.tar.gz"][::2])),
                 ("cut-off package", lambda p, w: (p / f"prismrt-{VERSION}-macos-arm64.tar.gz").write_bytes(b"\x1f\x8b"))):
