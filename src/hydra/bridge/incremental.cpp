@@ -889,6 +889,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
         for (SdfPath const &prototypePath : affectedPrototypes)
             _RemovePrototypeMaterialUsers(snapshot, prototypePath);
     }
+    std::set<size_t> reboundBatches;
     auto refreshBatchedSphere = [&](SdfPath const &path) {
         auto location = snapshot->sphereBatchLocations.find(path);
         if (location == snapshot->sphereBatchLocations.end() ||
@@ -905,7 +906,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
             _RecordMaterialUser(snapshot, materialPath, path);
         Material *material = _BaseMaterial(index, path, prim, materials, snapshot);
         batch.geometry->entries[location->second.entry].material = material;
-        snapshot->scene->bindPrimitive(int(batch.geomId), location->second.entry, material);
+        reboundBatches.insert(location->second.batch);
         ++snapshot->materialBindingsUpdated;
         ++snapshot->sphereBatchEntriesUpdated;
     };
@@ -916,6 +917,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
         for (SdfPath const &path : affectedBatchedSpheres)
             refreshBatchedSphere(path);
     }
+    for (size_t batch : reboundBatches) _BindSphereBatch(snapshot, snapshot->sphereBatches[batch]);
     auto refreshPrototype = [&](SdfPath const &path,
                                 Snapshot::Prototype &prototype) {
         ++snapshot->materialPrototypesVisited;
