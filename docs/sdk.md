@@ -167,7 +167,7 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 | `NotFound` | A missing file, or an AOV that was not rendered |
 | `Unsupported` | The build or the machine does not have the device or the denoiser |
 | `DeviceLost` | The GPU device that was asked for was lost during `render()` (with the automatic device, the render starts again on the CPU instead, and `deviceNote()` says so) |
-| `OutOfMemory` | The GPU device had no memory left for `render()` |
+| `OutOfMemory` | The GPU device had no memory left for `render()`, or for the scene (with the automatic device, the scene renders on the CPU instead, and `deviceNote()` says so) |
 | `Cancelled` | A callback or `cancel()` stopped the work |
 | `Internal` | Any other error PrismRT detects |
 
