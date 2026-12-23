@@ -663,6 +663,12 @@ if(UNIX AND TARGET prism_compare_images)
     set_tests_properties(prism_installed_env_render PROPERTIES ENVIRONMENT "${_prism_test_environment}"
         PASS_REGULAR_EXPRESSION "installed render: ok" TIMEOUT 600)
 endif()
+# prism_env.ps1 takes PRISM_BUILD_DIR in a checkout and ignores it in an install.
+if(WIN32 AND Python3_EXECUTABLE)
+    add_test(NAME prism_env_script_build_folder_test
+        COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/tests/unit/packaging/env_script_build_folder_test.py")
+    set_tests_properties(prism_env_script_build_folder_test PROPERTIES PASS_REGULAR_EXPRESSION "env script build folder: ok")
+endif()
 # The package launchers pass docs/environment.md's variables on, but those that name a part of an
 # installation.
 if(Python3_EXECUTABLE)
