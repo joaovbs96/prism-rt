@@ -220,10 +220,11 @@ int WaitExit(pid_t pid)
 
 // The Windows RunLimited's contract: the command (no shell) in its own
 // process group, address space limited to `memoryLimit`, output captured,
-// the exit code returned (-1 if it did not start or was cancelled).
+// the exit code returned (-1 if it did not start or was cancelled). The
+// command runs in `directory`.
 int RunLimited(std::string command, uint64_t memoryLimit, std::string* log, bool* overMemory,
                uint64_t* peakBytes, std::atomic<bool> const* cancel, bool* cancelled,
-               std::vector<std::filesystem::path> cleanup = {})
+               std::vector<std::filesystem::path> cleanup, std::string const& directory)
 {
     *overMemory = false;
     *cancelled = false;
@@ -251,7 +252,7 @@ int RunLimited(std::string command, uint64_t memoryLimit, std::string* log, bool
         dup2(output[1], STDOUT_FILENO);
         dup2(output[1], STDERR_FILENO);
         setrlimit(RLIMIT_AS, &limit);
-        execv(argv[0], argv.data());
+        if (chdir(directory.c_str()) == 0) execv(argv[0], argv.data());
         const int code = errno;
         (void)!write(execError[1], &code, sizeof(code));
         _exit(127);
@@ -450,8 +451,17 @@ bool CompileHlsl(std::string const& sourceText, HlslTarget target, std::filesyst
     const auto output = workDirectory / (stem + (target == HlslTarget::Dxil ? ".dxil" : ".spv"));
     std::ofstream(input, std::ios::binary).write(source.data(), std::streamsize(source.size()));
     const std::string targetOptions = TargetOptions(target);
-    const std::string command = std::format("\"{}\" {} -HV 2021 {} -Fo \"{}\" \"{}\"", dxc,
-                                            StageOptions(stage), targetOptions, Utf8(output), Utf8(input));
+#ifdef __linux__
+    // The pinned DXC opens no file on Linux whose path has more than one byte
+    // beyond one per character (two accented letters, one Japanese one): it
+    // runs in the work directory and gets the bare names.
+    const std::string program = std::filesystem::absolute(dxc).string();
+    const std::string outputName = output.filename().string(), inputName = input.filename().string();
+#else
+    const std::string program = dxc, outputName = Utf8(output), inputName = Utf8(input);
+#endif
+    const std::string command = std::format("\"{}\" {} -HV 2021 {} -Fo \"{}\" \"{}\"", program,
+                                            StageOptions(stage), targetOptions, outputName, inputName);
     std::string log;
 #if PRISM_DXC_RUN_LIMITED
     const uint64_t memoryLimit = DxcMemoryLimit();
@@ -460,7 +470,11 @@ bool CompileHlsl(std::string const& sourceText, HlslTarget target, std::filesyst
     // A cancelled run removes neither the partial output nor the source
     // itself: RunLimited does once DXC has exited.
     const int status = RunLimited(command, memoryLimit, &log, &overMemory, &peakBytes, cancel, &cancelled,
-                                  {output, input});
+                                  {output, input}
+#ifdef __linux__
+                                  , workDirectory.empty() ? std::string(".") : workDirectory.string()
+#endif
+                                  );
     if (cancelled) {
         binary->clear();
         if (error) *error = kCancelled;

@@ -607,6 +607,13 @@ endif()
 add_executable(prism_dxc_executable_test tests/unit/devices/dxc_executable_test.cpp)
 target_link_libraries(prism_dxc_executable_test PRIVATE PrismRT::core)
 add_test(NAME prism_dxc_executable_test COMMAND prism_dxc_executable_test)
+# DXC compiles in work directories of any name (runs DXC, no device).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PRISM_ENABLE_VULKAN)
+    add_executable(prism_dxc_folder_names_test tests/unit/devices/dxc_folder_names.cpp)
+    target_link_libraries(prism_dxc_folder_names_test PRIVATE PrismRT::core)
+    add_test(NAME prism_dxc_folder_names_test COMMAND prism_dxc_folder_names_test)
+    set_tests_properties(prism_dxc_folder_names_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+endif()
 # The phase functions' densities and samplers (shaders/integrator/phase.h).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/phase_functions.cpp")
     add_executable(prism_phase_functions_test tests/unit/integrator/phase_functions.cpp)
