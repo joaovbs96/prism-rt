@@ -286,7 +286,8 @@ MaterialService::Impl::Impl(mdl::Context* context, prism::RendererOptions const&
     identityKey = HashText(materialIdentity);
     if (this->mdlPath.empty() && !this->libraries.empty())
         this->mdlPath = Utf8(Utf8Path(this->libraries) / "mdl");
-    prewarmKey = PrewarmContextPrefix(context) + this->libraries + "\n" + this->mdlPath;
+    // The front ends spell the default MDL path with either separator.
+    prewarmKey = PrewarmContextPrefix(context) + this->libraries + "\n" + Utf8Generic(Utf8Path(this->mdlPath));
     std::lock_guard<std::mutex> cacheLock(gMaterialCacheMutex);
     ++gAssociationScopeUsers[associationScope];
 }
@@ -353,6 +354,7 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     // Edits below must not reorder what hdMtlx reads (ordered_network_interface.h).
     prism::materialx::OrderedMaterialNetworkInterface netInterface(
         materialPath, network.GetContainer(), primDataSource);
+    prism::materialx::DropPreviewDisplacement(netInterface);
     // A referenced .mtlx document's colorspace, which composition drops
     // (src/usd/mtlx_color_space.h): tag before capture so the captured
     // network, and every cache key built from it, carries it.
@@ -363,7 +365,8 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     // capture, so templates never share a program across decodes.
     prism::materialx::ApplyPreviewTextureColorSpaces(netInterface,
         prism::color::UntaggedColorSpace(prism::color::UntaggedColorInput::PreviewTexture, materials.untaggedColors),
-        EightBitColorImage);
+        // Isolated like ArResourceReader's reads: this may open the file through the resolver.
+        [](const VtValue& file) { return tbb::this_task_arena::isolate([&] { return EightBitColorImage(file); }); });
     result.network = CaptureNetwork(netInterface, contextName, materialPath);
     const bool backSurface = RequestsBackSurface(primDataSource);
     if (backSurface) {
@@ -555,10 +558,14 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     };
     std::string profileDetail = materialPath.GetString();
     const auto resourceStart = std::chrono::steady_clock::now();
+    bool droppedTexture = false;
     const std::string resourceFingerprint =
         ResolveTextureAssets(netInterface, CacheDir(), result.resolverContext,
             std::to_string(result.resourceRevision),
-            &resolvedTextureBytes);
+            &resolvedTextureBytes, &droppedTexture);
+    // The document then has no colour transform for that texture, which the
+    // captured network doesn't show: no other material may use its program.
+    if (droppedTexture) result.earlyCacheEligible = false;
     resourceNanoseconds += std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now() - resourceStart).count();
     profileDetail += " resources_ms=" + profileLap();
@@ -932,6 +939,7 @@ bool MaterialService::TangentFrameFree(const HdContainerDataSourceHandle& materi
         if (!network) return false;
         prism::materialx::OrderedMaterialNetworkInterface netInterface(
             materialPath, network.GetContainer(), materialPrimDataSource);
+        prism::materialx::DropPreviewDisplacement(netInterface);
         std::string why;
         const bool free = prism::materialx::TangentFrameFree(
             prism::materialx::CaptureMaterialGraph(netInterface, contextName, materialPath), &why);

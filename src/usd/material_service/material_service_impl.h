@@ -160,6 +160,8 @@ struct TextureWork {
     // An srgb_texture file of a colour image node, which the texture runtime
     // prepares decoded (MDLGenerator::predecodeSrgbImages).
     bool srgb = false;
+    // No lobe reads it: the document names it, but nothing samples it.
+    bool unread = false;
 };
 
 struct PrewarmResult {
@@ -206,12 +208,14 @@ PRISM_USD_INTERNAL_API bool PublishImmutableText(const std::filesystem::path& ca
                                                  const std::string& key, const std::string& text,
                                                  std::filesystem::path* published);
 
-// A network's textures (texture_assets.cpp).
+// A network's textures (texture_assets.cpp). `dropped` is set when one cannot
+// be found or read: its image node then uses its default.
 std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
                                  const std::filesystem::path& cacheDir,
                                  const ArResolverContext& resolverContext,
                                  const std::string& sourceVersion,
-                                 uint64_t* bytesRead);
+                                 uint64_t* bytesRead,
+                                 bool* dropped);
 void CollectTextureWork(const NetworkSnapshot& network,
                         const ArResolverContext& resolverContext,
                         const std::string& sourceVersion,

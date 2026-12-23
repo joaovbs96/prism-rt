@@ -11,6 +11,7 @@
 #include <pxr/usd/ar/packageUtils.h>
 #include <pxr/usd/ar/resolver.h>
 #include <pxr/usd/ar/resolverContextBinder.h>
+#include <tbb/task_arena.h>
 
 #include <cstdint>
 #include <cstring>
@@ -81,6 +82,10 @@ inline MaterialResourceReader ArResourceReader(const PXR_NS::ArResolvedPath& res
         if (!image) return std::nullopt;
         return MaterialResourceReader::Decoded{std::move(image->bytes), std::move(image->extension)};
     };
+    // Isolated: a resolver may run parallel loops under its own lock. Waiting for one, this
+    // thread must not take a task that waits for another reader of the same resolver.
+    reader.open = [open = std::move(reader.open)] { return tbb::this_task_arena::isolate(open); };
+    reader.decode = [decode = std::move(reader.decode)] { return tbb::this_task_arena::isolate(decode); };
     return reader;
 }
 
@@ -89,8 +94,13 @@ inline MaterialResourceResult PrepareMaterialResource(
     const PXR_NS::ArResolverContext& resolverContext,
     const std::string& sourceVersion,
     const std::filesystem::path& cacheDir,
-    const std::string& extension)
+    std::string extension)
 {
+    // A package member's own extension: that of the bracketed path ends in "]".
+    if (const std::string& path = resolved.GetPathString(); PXR_NS::ArIsPackageRelativePath(path)) {
+        const std::string inner = PXR_NS::ArGetResolver().GetExtension(path);
+        extension = inner.empty() ? ".bin" : "." + inner;
+    }
     return PrepareMaterialResource(ArResourceReader(resolved, resolverContext), sourceVersion, cacheDir, extension);
 }
 

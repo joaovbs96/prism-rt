@@ -13,6 +13,7 @@
 #include "pxr/imaging/hd/lightSchema.h"
 #include "pxr/imaging/hd/tokens.h"
 
+#include <tbb/task_arena.h>
 #include <tbb/task_group.h>
 
 #include <algorithm>
@@ -362,7 +363,8 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
             _CollectMaterialRequests(scene, SdfPath::AbsoluteRootPath(),
                                      &seen, &requests, renderTags,
                                      settings.materialBindingPurposes, cancelled);
-            materials->Prefetch(requests, cancelled);
+            // Isolated: meshJob waits for this thread, so no loop in here may take it.
+            tbb::this_task_arena::isolate([&] { materials->Prefetch(requests, cancelled); });
         } catch (...) {
             materialError = std::current_exception();
         }

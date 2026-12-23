@@ -231,7 +231,7 @@ void MaterialService::Impl::PublishTemplate(const Prepared& prepared, const std:
     // An editable class may lack a parameter that nothing reads.
     if (compatible && (material->has_folded_parameters() || prepared.foldParameters || prepared.editable))
         compatible = target.program && prism::materialx::RecordFoldedBindings(
-            prepared.network, target.program->parameters, &bindings);
+            prepared.network, target.program->parameters, material->folded_parameters(), &bindings);
     if (compatible && !bindings.empty()) {
         prism::materialx::CompatibleTemplateRegistry::Shared().publish(
             {context, libraries, mdlPath, std::move(structure),

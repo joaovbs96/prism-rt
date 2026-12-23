@@ -184,6 +184,18 @@ inline CapturedMaterialGraph CaptureMaterialGraph(HdMaterialNetworkInterface& ne
     return result;
 }
 
+// A member of a package (a .usdz file's, or an image that a file format plugin reads for its
+// file) has no file of its own: its path and the package's modification stamp identify it, as
+// PrepareMaterialResource keys it.
+inline bool CapturePackageDependency(const ArResolvedPath& path, const ArResolverContext& resolverContext,
+                                     CapturedFileDependency* dependency) {
+    const MaterialResourceReader reader = ArResourceReader(path, resolverContext);
+    if (reader.modification.empty()) return false;
+    dependency->path = Utf8Path(reader.path);
+    dependency->sourceIdentity = "modified:" + reader.modification;
+    return true;
+}
+
 inline bool CaptureFileDependencies(const CapturedMaterialGraph& graph,
                                     std::vector<CapturedFileDependency>* result,
                                     const std::string& resolverIdentity = {},
@@ -231,6 +243,11 @@ inline bool CaptureFileDependencies(const CapturedMaterialGraph& graph,
         if (path.empty()) return false;
         std::error_code error;
         CapturedFileDependency dependency;
+        if (ArIsPackageRelativePath(path.GetPathString())) {
+            if (!CapturePackageDependency(path, resolver.GetCurrentContext(), &dependency)) return false;
+            result->push_back(std::move(dependency));
+            continue;
+        }
         dependency.path = Utf8Path(path.GetPathString());
         dependency.size = std::filesystem::file_size(dependency.path, error);
         if (error) return false;

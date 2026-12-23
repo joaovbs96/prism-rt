@@ -522,6 +522,23 @@ std::optional<detail::PlacementInfo> Revision::placement(int id) const
     return info;
 }
 
+// The Embree geometry of a converted shape, and its prototype scene when it
+// is instanced.
+static void BuildEmbree(ShapeStorage& shape, RTCDevice device, BvhQuality quality)
+{
+    Mesh* mesh = shape.mesh.get();
+    mesh->bvhQuality = quality;
+    if (!shape.instanced) {
+        mesh->createEmbreeGeometry(device);
+    } else {
+        shape.scene = rtcNewScene(device);
+        SetSceneBvhQuality(shape.scene, quality);
+        mesh->setupEmbree(device, shape.scene);
+        rtcCommitScene(shape.scene);
+    }
+    shape.embree = true;
+}
+
 // Places revision.placed[id] (visible) as Embree geometry `id` of the
 // revision's top-level scene, with its maps.
 void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
@@ -534,19 +551,8 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
     if (placed.shape) {
         ShapeStorage& shape = *placed.shape;
         Mesh* mesh = shape.mesh.get();
-        if (!shape.embree) {
-            const BvhQuality quality = ResolveBvhQuality(options.bvhQuality, false, bool(shape.conversion));
-            mesh->bvhQuality = quality;
-            if (!shape.instanced) {
-                mesh->createEmbreeGeometry(device);
-            } else {
-                shape.scene = rtcNewScene(device);
-                SetSceneBvhQuality(shape.scene, quality);
-                mesh->setupEmbree(device, shape.scene);
-                rtcCommitScene(shape.scene);
-            }
-            shape.embree = true;
-        }
+        if (!shape.embree)
+            BuildEmbree(shape, device, ResolveBvhQuality(options.bvhQuality, false, bool(shape.conversion)));
         manager.place(key, mesh, shape.instanced);
         if (!shape.instanced) {
             rtcAttachGeometryByID(top, mesh->geom, id);
@@ -1110,19 +1116,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                     item.error = error.what();
                     return;
                 }
-                // As attach() builds it.
-                if (Mesh* mesh = storage.mesh.get()) {
-                    mesh->bvhQuality = subdivision.bvhQuality;
-                    if (!storage.instanced) {
-                        mesh->createEmbreeGeometry(device);
-                    } else {
-                        storage.scene = rtcNewScene(device);
-                        SetSceneBvhQuality(storage.scene, subdivision.bvhQuality);
-                        mesh->setupEmbree(device, storage.scene);
-                        rtcCommitScene(storage.scene);
-                    }
-                    storage.embree = true;
-                }
+                if (storage.mesh) BuildEmbree(storage, device, subdivision.bvhQuality);
             });
         }
     };
@@ -1509,6 +1503,20 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                      false);
         if (deformingCurves)
             diagnose(DiagnosticLevel::Warning, "geometry", motion::WarnDeformingCurves(), false);
+        // The Embree geometry of the shapes placed for the first time, which
+        // attach() would build one after the other.
+        std::vector<ShapeStorage*> unbuilt;
+        for (int id = 0; id < placed.size(); ++id) {
+            const PlacedTable::Placed entry = placed[id];
+            if (entry.shape && !entry.shape->embree && instances.records().visible(entry.instance))
+                unbuilt.push_back(entry.shape.get());
+        }
+        std::sort(unbuilt.begin(), unbuilt.end());
+        unbuilt.erase(std::unique(unbuilt.begin(), unbuilt.end()), unbuilt.end());
+        tbb::parallel_for(size_t(0), unbuilt.size(), [&](size_t i) {
+            BuildEmbree(*unbuilt[i], device,
+                        ResolveBvhQuality(options.bvhQuality, false, bool(unbuilt[i]->conversion)));
+        });
     }
     if (greyUsed) used.push_back(grey);
 

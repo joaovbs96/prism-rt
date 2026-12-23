@@ -18,6 +18,7 @@
 #include <functional>
 #include <future>
 #include <map>
+#include <tbb/parallel_for.h>
 
 // Phase 1 of a load: the material service and the stage's bound materials. With deferred
 // materials, also the placeholders placements bind meanwhile and the scene materials emit made.
@@ -296,7 +297,10 @@ void USDMesh::load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
         // Loads the MaterialX and MDL libraries while bindings are read.
         service.Prewarm();
         std::cout << "[USDMesh] Scanning for MaterialX materials...\n";
-        job->sources = CollectBoundMaterials(stage, m_bindingPurposes, m_options.time, &m_bindingCaches);
+        {
+            prism::load_profile::Scope bindingProfile("usd.bindings");
+            job->sources = CollectBoundMaterials(stage, m_bindingPurposes, m_options.time, &m_bindingCaches);
+        }
         std::vector<prism::materials::MaterialService::Request> requests;
         for (auto const& [path, source] : job->sources)
             if (source.dataSource) requests.push_back({source.dataSource, path});
@@ -339,7 +343,10 @@ void USDMesh::load(pxr::UsdStageRefPtr const& stage, mdl::Context* mdl_context,
     }
 
     // ── Phase 2: Collect geometry (converted at the scene's commit) ────
-    collectGeometry(stage);
+    {
+        prism::load_profile::Scope geometryProfile("usd.geometry");
+        collectGeometry(stage);
+    }
 
     size_t instanced = 0;
     for (auto const& placement : m_meshPlacements) instanced += m_shapes[placement.shape]->instanced;
@@ -733,10 +740,17 @@ size_t USDMesh::shapeFor(pxr::UsdPrim const& prim, bool instanced)
     auto shape = std::make_unique<Shape>();
     shape->prim = prim;
     shape->instanced = instanced;
+    m_shapes.push_back(std::move(shape));
+    return m_shapes.size() - 1;
+}
+
+// The mesh source and face slots of a shape; shapes are read in parallel (collectGeometry).
+void USDMesh::readShape(Shape& shape)
+{
+    pxr::UsdPrim const& prim = shape.prim;
     std::optional<prism::usd::UsdMeshSource> source;
     if (prim.IsA<pxr::UsdGeomMesh>()) {
         source = prism::usd_detail::MeshSourceFromUsd(pxr::UsdGeomMesh(prim), m_options.time, skinnedMesh(prim));
-        if (!source) std::cerr << "[USDMesh] Missing required attributes on " << prim.GetPath() << "\n";
     } else {
         source = prism::usd_detail::ImplicitMeshSource(prim, m_options.time);
     }
@@ -754,18 +768,16 @@ size_t USDMesh::shapeFor(pxr::UsdPrim const& prim, bool instanced)
                         covers[size_t(face)].push_back(int(k));
             }
             std::map<std::vector<int>, int32_t> slots;
-            shape->faceSlots.assign(covers.size(), 0);
+            shape.faceSlots.assign(covers.size(), 0);
             for (size_t face = 0; face < covers.size(); ++face) {
                 if (covers[face].empty()) continue;
-                auto [slot, added] = slots.try_emplace(covers[face], int32_t(shape->coverSets.size() + 1));
-                if (added) shape->coverSets.push_back(covers[face]);
-                shape->faceSlots[face] = slot->second;
+                auto [slot, added] = slots.try_emplace(covers[face], int32_t(shape.coverSets.size() + 1));
+                if (added) shape.coverSets.push_back(covers[face]);
+                shape.faceSlots[face] = slot->second;
             }
         }
-        shape->source = std::make_shared<const prism::usd::UsdMeshSource>(std::move(*source));
+        shape.source = std::make_shared<const prism::usd::UsdMeshSource>(std::move(*source));
     }
-    m_shapes.push_back(std::move(shape));
-    return m_shapes.size() - 1;
 }
 
 prism::MeshDesc USDMesh::MeshDescOf(Shape const& shape, std::vector<double> const& motionTimes)
@@ -1106,6 +1118,10 @@ void USDMesh::collectGeometry(pxr::UsdStageRefPtr const& stage)
     // prims of native prototypes.
     for (pxr::UsdPrim const& root : roots)
         for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root, prism::usd_detail::LoadedPrims())) addGprim(prim);
+    tbb::parallel_for(size_t(0), m_shapes.size(), [&](size_t i) { readShape(*m_shapes[i]); });
+    for (auto const& shape : m_shapes)
+        if (!shape->source && shape->prim.IsA<pxr::UsdGeomMesh>())
+            std::cerr << "[USDMesh] Missing required attributes on " << shape->prim.GetPath() << "\n";
     if (prism::motion::Open(m_options.shutter) && m_options.time.IsNumeric()) collectMotion(stage, roots);
 }
 

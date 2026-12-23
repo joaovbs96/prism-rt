@@ -391,6 +391,14 @@ add_executable(prism_texture_service_test tests/unit/textures/texture_service.cp
 target_link_libraries(prism_texture_service_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_service_test COMMAND prism_texture_service_test)
 
+# A thread that waits in its own texture preparation takes no other one.
+add_executable(prism_texture_tasks_test tests/unit/textures/texture_tasks.cpp)
+target_link_libraries(prism_texture_tasks_test PRIVATE PrismRT::core OpenImageIO::OpenImageIO TBB::tbb)
+foreach(_case IN ITEMS budget image copy)
+    add_test(NAME prism_texture_tasks_${_case} COMMAND prism_texture_tasks_test ${_case})
+    set_tests_properties(prism_texture_tasks_${_case} PROPERTIES TIMEOUT 60)
+endforeach()
+
 # The native texture sampler (PRISM_TEXTURE_SAMPLER=native) against
 # OpenImageIO's texture system, lookup for lookup, and a pinned table of
 # OpenImageIO's results.

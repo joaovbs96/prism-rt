@@ -215,16 +215,19 @@ int runStandaloneCli(int argc, char** argv) {
         UsdStageRefPtr stage;
         std::optional<prism::output::RenderJob> job;
         if (isUsd) {
-            if (pluginFile) {
-                // The options and errors of the built-in loaders (prism/gltf.h, prism/obj.h).
-                if (!o.renderSettings.empty()) throw std::runtime_error("--render-settings requires a USD scene");
-                if (isObj && !o.camera.empty())
-                    throw std::runtime_error("--camera prim paths require a USD scene");
-                stage = prism::usd::OpenSceneFile(prism::Utf8Path(o.scene), o.gltfVariant, o.strict);
-                if (isGltf && !o.camera.empty()) o.camera = FindGltfStageCamera(stage, o.camera).GetString();
-            } else {
-                stage = prism::usd::OpenStage(o.scene);
-                if (!stage) throw std::runtime_error("Cannot open USD scene: " + o.scene);
+            {
+                prism::load_profile::Scope openProfile("usd.stage_open");
+                if (pluginFile) {
+                    // The options and errors of the built-in loaders (prism/gltf.h, prism/obj.h).
+                    if (!o.renderSettings.empty()) throw std::runtime_error("--render-settings requires a USD scene");
+                    if (isObj && !o.camera.empty())
+                        throw std::runtime_error("--camera prim paths require a USD scene");
+                    stage = prism::usd::OpenSceneFile(prism::Utf8Path(o.scene), o.gltfVariant, o.strict);
+                    if (isGltf && !o.camera.empty()) o.camera = FindGltfStageCamera(stage, o.camera).GetString();
+                } else {
+                    stage = prism::usd::OpenStage(o.scene);
+                    if (!stage) throw std::runtime_error("Cannot open USD scene: " + o.scene);
+                }
             }
             prism::usd::ScaleGltfLights(stage, o.gltfLightScale);
             // RenderSettings, products and vars, as prism_hydra_render

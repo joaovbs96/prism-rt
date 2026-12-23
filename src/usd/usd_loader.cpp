@@ -360,6 +360,7 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     std::vector<EnvironmentDesc> domes;
     bool motion = false;
     {
+        prism::load_profile::Scope lightProfile("usd.lights");
         // Motion blur: lights move by their transforms at the motion sample
         // times (docs/motion_blur.md); domes do not.
         const std::vector<double> motionTimes = MotionSampleTimes(stage, time, shutter);
@@ -511,12 +512,15 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     outlook.spheres = result.spheres > 0;
     outlook.curves = reader->curvePlacementCount() > 0;
     if (auto const& signal = renderer.varyingEmitters()) signal->NoteScene(outlook);
+    std::optional<prism::load_profile::Scope> emitProfile;
+    emitProfile.emplace("usd.emit");
     reader->emit(scene, links.active() ? USDMesh::LinkCategories(
         [&](USDMesh::PlacementIds const& ids, std::vector<std::string>* light, std::vector<std::string>* shadow) {
             LinkPaths paths{ids.path};
             paths.insert(paths.end(), ids.instancers.begin(), ids.instancers.end());
             links.categories(stage, paths, light, shadow);
         }) : USDMesh::LinkCategories(), options.materialOverrides);
+    emitProfile.reset();
     if (reader->materialsDeferred())
         detail::SceneAccess::setCommitBarrier(scene, [reader](Scene& committing) { reader->finishMaterials(committing); });
 
