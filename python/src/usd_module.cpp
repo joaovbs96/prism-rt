@@ -168,6 +168,7 @@ void BindRenderSettings(nb::module_& m)
     PRISM_RESOLVED_FIELD("adaptive_min_samples", adaptiveMinSamples);
     PRISM_RESOLVED_FIELD("time_limit_seconds", timeLimitSeconds);
     PRISM_RESOLVED_FIELD("pixel_centers", pixelCenters);
+    PRISM_RESOLVED_FIELD("pixel_filter", pixelFilter);
     PRISM_RESOLVED_FIELD("sobol_groups", sobolGroups);
     PRISM_RESOLVED_FIELD("max_depth", maxDepth);
     PRISM_RESOLVED_FIELD("roulette_depth", rouletteDepth);

@@ -537,6 +537,7 @@ void SceneBridge::Render()
     progressive.directClamp = settings.directClamp;
     progressive.indirectClamp = settings.indirectClamp;
     progressive.pixelCenters = settings.pixelCenters;
+    progressive.pixelFilter = settings.pixelFilter;
     progressive.adaptiveThreshold = settings.adaptiveThreshold;
     progressive.adaptiveMinSamples = settings.adaptiveMinSamples;
     progressive.timeLimitSeconds = settings.timeLimitSeconds;

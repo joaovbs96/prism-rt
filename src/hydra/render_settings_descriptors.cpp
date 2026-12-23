@@ -105,6 +105,7 @@ TfToken const _domeCameraVisibility(prism::settings::key::domeCameraVisibility);
 TfToken const _sphereBatching(prism::settings::key::sphereBatching);
 TfToken const _honorDoubleSided(prism::settings::key::honorDoubleSided);
 TfToken const _pixelCenters(prism::settings::key::pixelCenters);
+TfToken const _pixelFilter(prism::settings::key::pixelFilter);
 TfToken const _motionBlur(prism::settings::key::motionBlur);
 TfToken const _backdrop(prism::settings::key::backdrop);
 TfToken const _backdropShape(prism::settings::key::backdropShape);
@@ -408,6 +409,7 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         // float: usdview's settings panel has no editor for double.
         {_timeLimitSeconds, VtValue(float(d.timeLimitSeconds))},
         {_pixelCenters, VtValue(d.pixelCenters)},
+        {_pixelFilter, VtValue(std::string(prism::defaults::PixelFilterName(d.pixelFilter)))},
         {_sobolGroups, VtValue(4)},
         {_maxDepth, VtValue(d.maxDepth)},
         {_rouletteDepth, VtValue(d.rouletteDepth)},
@@ -634,6 +636,7 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _sphereBatching) return VtValue(s.sphereBatching);
     if (key == _honorDoubleSided) return VtValue(s.honorDoubleSided);
     if (key == _pixelCenters) return VtValue(s.pixelCenters);
+    if (key == _pixelFilter) return VtValue(std::string(prism::defaults::PixelFilterName(s.pixelFilter)));
     if (key == _motionBlur) return VtValue(s.motionBlur);
     if (key == _backdrop) return VtValue(std::string(prism::BackdropStyleName(s.backdrop)));
     if (key == _backdropShape) return VtValue(std::string(prism::BackdropShapeName(s.backdropShape)));
@@ -1012,6 +1015,16 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         s.honorDoubleSided = _Get(value, s.honorDoubleSided);
     else if (key == _pixelCenters)
         s.pixelCenters = _Get(value, s.pixelCenters);
+    else if (key == _pixelFilter) {
+        std::string text;
+        if (value.IsHolding<std::string>()) text = value.UncheckedGet<std::string>();
+        else if (value.IsHolding<TfToken>()) text = value.UncheckedGet<TfToken>().GetString();
+        if (!prism::defaults::ParsePixelFilter(text, &s.pixelFilter)) {
+            TF_WARN("PrismRT: %s takes blackmanHarris or box, not '%s'; retaining the previous filter",
+                    prism::settings::key::pixelFilter, text.c_str());
+            return;
+        }
+    }
     else if (key == _motionBlur)
         s.motionBlur = _Get(value, s.motionBlur);
     else if (key == _backdropAzimuth) {

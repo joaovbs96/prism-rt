@@ -195,6 +195,8 @@ struct RenderSettings {
     // Camera rays through the pixel centre (prism:sampling:pixelCenters; default
     // PRISM_PIXEL_CENTERS; PixelSampling::Center).
     bool pixelCenters = prism::defaults::FromEnvironment().pixelCenters;
+    // prism:sampling:pixelFilter, default PRISM_PIXEL_FILTER.
+    prism::PixelFilter pixelFilter = prism::defaults::FromEnvironment().pixelFilter;
     // USD doubleSided (prism:geometry:honorDoubleSided): back faces of single-sided,
     // non-transmissive meshes are not hit. Off by default.
     bool honorDoubleSided = false;

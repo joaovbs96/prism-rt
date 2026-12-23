@@ -535,6 +535,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     // jittered single samples would leave noisy silhouettes, which its
     // filter keeps (it does not mix across edges).
     request.shading.pixelCenters = settings.pixelCenters || options.approximate;
+    request.shading.pixelFilter = settings.pixelFilter;
     request.shading.nee = settings.nee;
     request.shading.exposureScale = view.exposureScale;
     request.shading.transparentEscapes = settings.transparentEscapes;

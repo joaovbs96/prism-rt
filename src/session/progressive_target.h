@@ -74,6 +74,7 @@ struct ProgressiveSettings {
     float indirectClamp = 0.0f;
     // Camera rays go through the pixel centre (PixelSampling::Center).
     bool pixelCenters = false;
+    PixelFilter pixelFilter = PixelFilter::BlackmanHarris;
     float adaptiveThreshold = 0.0f;
     int adaptiveMinSamples = 1;
     double timeLimitSeconds = 0.0;

@@ -134,6 +134,12 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
     boolean(key::honorDoubleSided, &out.honorDoubleSided);
     boolean(key::domeCameraVisibilityAttribute, &out.domeCameraVisibility);
     boolean(key::pixelCenters, &out.pixelCenters);
+    if (auto name = text(key::pixelFilter); !name.empty()) {
+        PixelFilter parsed;
+        if (!prism::defaults::ParsePixelFilter(name, &parsed))
+            Invalid(std::string(key::pixelFilter) + " takes blackmanHarris or box");
+        out.pixelFilter = parsed;
+    }
     boolean(key::denoiseEnabled, &out.denoise);
     if (auto quality = text(key::denoiseQuality); !quality.empty()) {
         DenoiseQuality parsed;
@@ -369,6 +375,7 @@ void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const
     if (adaptiveMinSamples) settings.adaptiveMinSamples = *adaptiveMinSamples;
     if (timeLimitSeconds) settings.timeLimitSeconds = *timeLimitSeconds;
     if (pixelCenters) settings.pixelSampling = *pixelCenters ? PixelSampling::Center : PixelSampling::Random;
+    if (pixelFilter) settings.pixelFilter = *pixelFilter;
     if (maxDepth) settings.maxDepth = *maxDepth;
     if (rouletteDepth) settings.rouletteDepth = *rouletteDepth;
     if (maxVolumeDepth) settings.maxVolumeDepth = *maxVolumeDepth;

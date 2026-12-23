@@ -142,6 +142,9 @@ void BindTypes(nb::module_& m)
     nb::enum_<PixelSampling>(m, "PixelSampling")
         .value("Random", PixelSampling::Random)
         .value("Center", PixelSampling::Center);
+    nb::enum_<PixelFilter>(m, "PixelFilter")
+        .value("BlackmanHarris", PixelFilter::BlackmanHarris)
+        .value("Box", PixelFilter::Box);
     nb::enum_<TextureFiltering>(m, "TextureFiltering")
         .value("Filtered", TextureFiltering::Filtered)
         .value("Bilinear", TextureFiltering::Bilinear);

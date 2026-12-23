@@ -421,6 +421,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.directClamp == settings.directClamp &&
             current.indirectClamp == settings.indirectClamp &&
             current.pixelCenters == settings.pixelCenters &&
+            current.pixelFilter == settings.pixelFilter &&
             current.adaptiveThreshold == settings.adaptiveThreshold &&
             current.adaptiveMinSamples == settings.adaptiveMinSamples &&
             current.timeLimitSeconds == settings.timeLimitSeconds &&
@@ -526,6 +527,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.directClamp != settings.directClamp ||
             current.indirectClamp != settings.indirectClamp ||
             current.pixelCenters != settings.pixelCenters ||
+            current.pixelFilter != settings.pixelFilter ||
             current.adaptiveThreshold != settings.adaptiveThreshold ||
             current.adaptiveMinSamples != settings.adaptiveMinSamples ||
             current.neeProbabilityMin != settings.neeProbabilityMin ||

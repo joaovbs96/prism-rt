@@ -28,6 +28,7 @@ struct EnvironmentDefaultValues {
     MneeMode mnee = MneeMode::Auto;        // PRISM_MNEE
     CausticPassMode causticPass = CausticPassMode::Off;  // PRISM_CAUSTIC_PASS
     bool pixelCenters = false;             // PRISM_PIXEL_CENTERS
+    PixelFilter pixelFilter = PixelFilter::BlackmanHarris;  // PRISM_PIXEL_FILTER
     int gpuTextureBudgetMiB = 0;           // PRISM_GPU_TEXTURE_BUDGET_MIB
     int gpuTexturePrecision = 8;           // PRISM_GPU_TEXTURE_PRECISION
     GpuTextureFilter gpuTextureFilter = GpuTextureFilter::Hardware;  // PRISM_GPU_TEXTURE_FILTER

@@ -100,6 +100,7 @@ struct ResolvedRenderSettings {
     std::optional<int> adaptiveMinSamples;               // prism:sampling:adaptiveMinSamples
     std::optional<double> timeLimitSeconds;              // prism:sampling:timeLimitSeconds
     std::optional<bool> pixelCenters;                    // prism:sampling:pixelCenters
+    std::optional<PixelFilter> pixelFilter;              // prism:sampling:pixelFilter
     std::optional<int> sobolGroups;                      // prism:sampling:sobolGroups (at least 4 applied)
     std::optional<int> maxDepth;                         // prism:paths:maxDepth
     std::optional<int> rouletteDepth;                    // prism:paths:rouletteDepth

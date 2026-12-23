@@ -44,6 +44,7 @@ EnvironmentDefaultValues const& EnvironmentDefaults()
         result.mnee = environment.mnee;
         result.causticPass = environment.causticPass;
         result.pixelCenters = environment.pixelCenters;
+        result.pixelFilter = environment.pixelFilter;
         result.gpuTextureBudgetMiB = environment.gpuTextureBudgetMiB;
         result.gpuTexturePrecision = environment.gpuTexturePrecision;
         result.gpuTextureFilter = environment.gpuTextureFilter;
@@ -64,6 +65,7 @@ RenderSettings RenderSettings::BuiltIn()
 {
     RenderSettings settings;
     settings.pixelSampling = defaults::kPixelCenters ? PixelSampling::Center : PixelSampling::Random;
+    settings.pixelFilter = PixelFilter::BlackmanHarris;
     settings.gpuTextureBudgetMiB = defaults::kGpuTextureBudgetMiB;
     settings.gpuTexturePrecision = defaults::kGpuTexturePrecision;
     settings.gpuTextureFilter = GpuTextureFilter::Hardware;

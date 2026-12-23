@@ -660,6 +660,7 @@ int runStandaloneCli(int argc, char** argv) {
         settings.honorDoubleSided = o.honorDoubleSided;
         settings.domeCameraVisibility = o.domeCameraVisibility;
         settings.pixelSampling = o.pixelCenters ? prism::PixelSampling::Center : prism::PixelSampling::Random;
+        settings.pixelFilter = o.pixelFilter;
         settings.nee = o.nee;
         settings.textureStreaming = o.textureStreaming;
         settings.gpuTextureBudgetMiB = o.gpuTextureBudgetMiB;

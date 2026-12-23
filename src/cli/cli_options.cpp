@@ -141,7 +141,10 @@ void help() {
         "  --time-limit SECONDS (default 0: none; sampling stops at the first sample past it,\n"
         "                 at least one sample per pixel; scene loading is not counted)\n"
         "                 Rendering stops at whichever comes first: the threshold, --spp, the limit\n"
-        "  --pixel-centers true|false (default false: samples are random points of their pixel; true: every\n"
+        "  --pixel-filter blackmanHarris|box (default blackmanHarris: a pixel's samples lie around its centre, 3 pixels\n"
+        "                 wide, which smooths thin lines; box: evenly over the pixel, the sharpest picture;\n"
+        "                 default $PRISM_PIXEL_FILTER)\n"
+        "  --pixel-centers true|false (default false: samples follow the pixel filter; true: every\n"
         "                 camera sample goes through the pixel centre, so a texel-to-pixel camera\n"
         "                 reads exact texels; no anti-aliasing; default $PRISM_PIXEL_CENTERS)\n"
         "\n"
@@ -391,6 +394,10 @@ Options parse(int argc, char** argv) {
             o.honorDoubleSided = value == "true";
         }
         else if (key == "--pixel-centers") o.pixelCenters = boolean(key, value);
+        else if (key == "--pixel-filter") {
+            if (!prism::defaults::ParsePixelFilter(value, &o.pixelFilter))
+                throw std::runtime_error("--pixel-filter takes blackmanHarris or box");
+        }
         else if (key == "--dome-camera-visibility") o.domeCameraVisibility = boolean(key, value);
         else if (key == "--default-dome") {
             if (value != "true" && value != "false")
@@ -690,6 +697,7 @@ const char* SettingFlag(std::string_view name) {
         {key::environmentSampling, "--environment-sampling"}, {key::textureFiltering, "--texture-filtering"},
         {key::honorDoubleSided, "--honor-double-sided"},
         {key::domeCameraVisibilityAttribute, "--dome-camera-visibility"}, {key::pixelCenters, "--pixel-centers"},
+        {key::pixelFilter, "--pixel-filter"},
         {key::denoiseEnabled, "--denoise"}, {key::denoiseQuality, "--denoise-quality"},
         {key::denoisePrefilter, "--denoise-prefilter"}, {key::timeLimitSeconds, "--time-limit"},
         {key::textureStreaming, "--texture-streaming"}, {key::gpuTextureBudgetMiB, "--gpu-texture-budget-mib"},
@@ -759,6 +767,7 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
     set(r.honorDoubleSided, o.honorDoubleSided);
     set(r.domeCameraVisibility, o.domeCameraVisibility);
     set(r.pixelCenters, o.pixelCenters);
+    set(r.pixelFilter, o.pixelFilter);
     // Denoising, as the delegate's: denoise:enabled shows the denoised colour.
     if (r.denoise && *r.denoise) o.denoise = "replace";
     set(r.denoiseQuality, o.denoiseSettings.quality);

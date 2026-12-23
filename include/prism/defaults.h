@@ -38,6 +38,8 @@ inline constexpr float kSampleClamp = 0.0f;
 inline constexpr float kExposure = 0.0f;
 // Camera rays through the pixel centre (PRISM_PIXEL_CENTERS).
 inline constexpr bool kPixelCenters = false;
+// The pixel filter (PRISM_PIXEL_FILTER).
+inline constexpr const char* kPixelFilter = "blackmanHarris";
 
 // The image size of front ends that own it (the CLI, the C++ and Python
 // sessions; Hydra hosts size their own viewports).
