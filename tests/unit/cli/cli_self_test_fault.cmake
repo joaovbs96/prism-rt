@@ -1,6 +1,7 @@
 # The self-test on a GPU device, plain or with one of the simulated faults.
 # -DPRISMRT=<exe> -DDEVICE=vulkan|metal -DOUTPUT=<report>
 # -DMODE=healthy|timeout|lost|shader|denoise|denoise_lost
+# -DGPU_DENOISER=ON|OFF: the build has a denoiser for the device
 set(ENV{PRISM_GPU_STRICT} 0)
 if(MODE STREQUAL "timeout")
     set(ENV{PRISM_GPU_SIMULATE_TIMEOUT} 1)
@@ -39,6 +40,9 @@ if(MODE STREQUAL "healthy" OR MODE STREQUAL "denoise")
     set(status 0)
     if(MODE STREQUAL "healthy")
         expect("\nResult: passed \\(")
+        if(NOT GPU_DENOISER AND NOT report MATCHES "\\[skipped\\] cpu denoise")
+            expect("\\[passed\\] ${DEVICE} denoise[^\n]*\n[^\n]*CPU; this build denoises on the CPU")
+        endif()
     else()
         expect("\nResult: passed with 1 warning \\(")
     endif()

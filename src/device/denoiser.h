@@ -111,6 +111,11 @@ public:
 // linked, so this tells whether the process found it).
 PRISM_INTERNAL_API bool DenoisingAvailable();
 
+// True when this build has a denoiser that runs on that kind of GPU device
+// (vk_oidn for Vulkan, OIDN's Metal device). Without one the device's images
+// are denoised on the CPU; with one, only when it fails or is turned off.
+PRISM_INTERNAL_API bool HasGpuDenoiser(DeviceKind kind);
+
 // OIDN's CPU device, created once per process and shared (its threads come
 // from the process's oneTBB). Null with the reason in *error when the build
 // has no OIDN or the device cannot be created.

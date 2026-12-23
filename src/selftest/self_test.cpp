@@ -1,6 +1,7 @@
 #include "selftest/self_test.h"
 
 #include "device/cpu/cpu_device.h"
+#include "device/denoiser.h"
 #include "material/material_environment.h"
 #include "selftest/report.h"
 #include "selftest/system_info.h"
@@ -719,6 +720,10 @@ void denoise(Renderer const& renderer, Case const& test, DevicePreference device
         compare(reference, floor, denoised, result);
         result.message = image.denoiser + (result.status == Status::Passed ? "" : "; " + result.message);
         if (result.status == Status::Failed) return;
+    }
+    if (!device::HasGpuDenoiser(session.device().kind)) {
+        result.message += "; this build denoises on the CPU";
+        return;
     }
     // A GPU denoiser that fails hands the image to the CPU's, whose name says so.
     if (image.denoiser.find("CPU") == std::string::npos) return;
