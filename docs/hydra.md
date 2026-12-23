@@ -78,7 +78,7 @@ Set these before you start usdview. usdview saves its colour correction mode and
 | `PRISM_USDVIEW_COLOR_CORRECTION` | `openColorIO` in the usdview launchers, else unset | Colour correction mode at start: `openColorIO` (`sRGB` when `OCIO` is not set), `sRGB` or `disabled`. Unset or `saved` keeps the last mode of usdview |
 | `PRISM_USDVIEW_OCIO_VIEW` | `Un-tone-mapped` when `OCIO` is not set, else the config's default view | OpenColorIO view. `default` selects the default view of the config |
 | `PRISM_USDVIEW_OCIO_DISPLAY` | `sRGB - Display` | OpenColorIO display |
-| `PRISM_USDVIEW_ENVIRONMENT_DIR` | | Folders whose HDR images **Prism > Environment...** offers. Source builds only: the package launchers clear it |
+| `PRISM_USDVIEW_ENVIRONMENT_DIR` | | Folders whose HDR images **Prism > Environment...** offers |
 
 ## usdrecord
 

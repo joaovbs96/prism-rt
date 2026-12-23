@@ -137,7 +137,7 @@ The launchers are in the package's folder. They end in `.bat` on Windows and in 
 | `PRISM_METAL_IR_CONVERTER` | Path of Apple's `libmetalirconverter.dylib`, for source builds with the converter path |
 | `OCIO` | OpenColorIO config, default `ocio://studio-config-latest` |
 
-The launchers keep the variables in this table. They clear all other `PRISM_*` variables, and `PXR_*`, `PYTHON*` and `QT_*`, so the other `PRISM_*` variables on these pages have no effect through a launcher. Use the matching [command-line option](../cli.md) instead, or, in `prism_python`, set the variable in `os.environ` before you create the `Renderer`.
+The other `PRISM_*` variables on these pages work through a launcher too, except the [few that name a part of the installation](../../environment.md#in-the-packages). The launchers clear those, and `PXR_*`, `PYTHON*` and `QT_*`, because a package uses its own parts.
 
 ## Remove PrismRT
 

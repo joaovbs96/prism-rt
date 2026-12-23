@@ -56,7 +56,7 @@ The working space comes from the first of these that is set:
 
 1. `--working-space`
 2. `prism:color:workingSpace` on the active RenderSettings prim, or set by the Hydra host
-3. `PRISM_WORKING_SPACE` (source builds and your own Python; the package launchers clear it)
+3. `PRISM_WORKING_SPACE`
 4. `renderingColorSpace`, the standard `UsdRenderSettings` attribute
 5. linear Rec.709
 
@@ -79,7 +79,7 @@ sRGB images are decoded before filtering, so mip levels have the correct brightn
 
 ### Untagged colours
 
-A colour without a colour space follows the untagged colour policy. Set it with `--untagged-colors`, `prism:materials:untaggedColors`, `PRISM_UNTAGGED_COLORS` (cleared by the package launchers), or `Renderer(untagged_colors=...)` in Python.
+A colour without a colour space follows the untagged colour policy. Set it with `--untagged-colors`, `prism:materials:untaggedColors`, `PRISM_UNTAGGED_COLORS`, or `Renderer(untagged_colors=...)` in Python.
 
 | Input without a tag | `lin_rec709` (default) | `working` |
 | --- | --- | --- |

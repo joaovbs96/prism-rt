@@ -74,12 +74,10 @@ At 1920x1080, vk_oidn needs about 1.5 GiB of GPU memory with `--denoise-prefilte
 
 ## Environment variables
 
-These work in source builds and in your own Python. The package launchers clear them ([Install](site/get-started/install.md#variables)).
-
 | Variable | Effect |
 | --- | --- |
 | `PRISM_GPU_DENOISER=cpu` | Denoises on the CPU |
-| `PRISM_VK_OIDN_WEIGHTS=<folder>` | The folder of the prefilter weights; default `vk_oidn/` beside the prism library |
+| `PRISM_VK_OIDN_WEIGHTS=<folder>` | The folder of the prefilter weights; default `vk_oidn/` beside the prism library. The package launchers clear it |
 | `VK_OIDN_COOPMAT=0` or `1` | vk_oidn without or with cooperative matrices |
 | `VK_OIDN_PROFILE=1` | Prints vk_oidn's GPU times |
 

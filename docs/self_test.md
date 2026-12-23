@@ -35,7 +35,7 @@ The graphics cards the system lists decide what the result means. When no card i
 
 PrismRT renders on one GPU, the first discrete one. To test another one, select its driver with the Vulkan loader's `VK_LOADER_DRIVERS_SELECT` variable, for example `*igvk*` (Intel on Windows), `*amd*` (AMD on Windows), `*radeon*` or `*intel*` (Linux, Mesa). The report lists every GPU either way.
 
-`PRISM_DEVICE=cpu` runs the CPU tests only, for example when the GPU freezes the machine. Outside the packages, `PRISM_DISABLE_VULKAN=1` or `PRISM_DISABLE_METAL=1` leave one GPU device out.
+`PRISM_DEVICE=cpu` runs the CPU tests only, for example when the GPU freezes the machine. `PRISM_DISABLE_VULKAN=1` or `PRISM_DISABLE_METAL=1` leave one GPU device out.
 
 ## What it does not cover
 

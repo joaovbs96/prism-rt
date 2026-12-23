@@ -44,6 +44,10 @@ def RenderSettings "Final" {
 }
 ```
 
+## Package launchers
+
+The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared all but a few. If you set such a variable for the whole system, it also applies to the package from now on. The launchers still clear the ones that [name a part of an installation](../environment.md#in-the-packages).
+
 ## Images that change
 
 | What changes | Why | To get the 1.0 image |
