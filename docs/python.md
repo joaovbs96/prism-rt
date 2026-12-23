@@ -427,7 +427,7 @@ To read exact material values, turn off lighting, filtering and colour conversio
 | No colour conversion (default) | `prism.Renderer(working_space="lin_rec709")` | `--working-space lin_rec709` |
 | No clamps (default) | `indirect_clamp`, `direct_clamp`, `sample_clamp` at 0 | `--max-indirect-radiance 0 --max-direct-radiance 0 --max-sample-radiance 0` |
 | Fixed samples | `samples=N, adaptive_threshold=0` | `--spp N --adaptive-threshold 0` |
-| Rays through pixel centres, no anti-aliasing | `pixel_sampling=prism.PixelSampling.Center` | `--pixel-centers true` |
+| Rays through pixel centres, no anti-aliasing or pixel filter | `pixel_sampling=prism.PixelSampling.Center` | `--pixel-centers true` |
 | Full-resolution texture reads | `texture_filtering=prism.TextureFiltering.Bilinear` | `--texture-filtering bilinear` |
 | The CPU's texture filter on the GPU (slower) | `gpu_texture_filter="reference"` | `--gpu-texture-filter reference` |
 | Nearest texel | `filtertype` `closest` on the MaterialX image nodes: within about 2e-5 of the texel. For exact texels, see [UV layouts](#uv-layouts) | the same |
