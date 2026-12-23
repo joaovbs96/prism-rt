@@ -111,7 +111,9 @@ bool VulkanDevice::Impl::dispatchVolumes(GpuFrame const& work, uint32_t threads,
     else if (frame.counts.z != volumeView.counts.z) // another sample index
         volumeRanges.nextPass();
     volumeView = frame;
+    auto const* counters = static_cast<const uint32_t*>(volumeCounters.mapped);
     uint32_t submissions = 0, most = 0;
+    uint64_t lookups = 0;
     double longest = 0.0;
     for (ThreadRange range; range.first < threads; range.first = range.end) {
         if (range.first > 0 && stop()) return false;
@@ -125,14 +127,15 @@ bool VulkanDevice::Impl::dispatchVolumes(GpuFrame const& work, uint32_t threads,
         volumeRanges.note(size, seconds);
         ++submissions;
         most = std::max(most, size);
+        lookups += counters[kVolumeWordLookups];
         longest = std::max(longest, seconds);
     }
     volumeRanges.endDispatch();
     if (gpu::GpuVerbose())
         std::cerr << std::format("PrismRT Vulkan: {} threads through volumes in {} submissions of at most {}, "
-                                 "the longest {:.1f} ms\n", threads, submissions, most, longest * 1e3);
+                                 "{} lookups, the longest {:.1f} ms\n", threads, submissions, most, lookups,
+                                 longest * 1e3);
     // The counters since the upload, for the session's warnings.
-    auto const* counters = static_cast<const uint32_t*>(volumeCounters.mapped);
     data->volumes->stepCaps = counters[kVolumeWordStepCaps];
     data->volumes->majorantMisses = counters[kVolumeWordMajorantMisses];
     data->volumes->eventCaps = counters[kVolumeWordEventCaps];

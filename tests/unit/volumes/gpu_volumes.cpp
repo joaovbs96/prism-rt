@@ -6,6 +6,7 @@
 #include "device/gpu/shader_sources.h"
 #include "scene/volume_grid.h"
 #include "integrator/cpp/hlsl_math.h"
+#include "integrator/media.h"
 #include "shared/gpu_volumes.h"
 
 #include <algorithm>
@@ -147,6 +148,8 @@ void Ranges()
     constexpr double kTarget = 1.01 * VolumeRanges::kTargetSeconds;
     VolumeRanges cheap;
     Check(cheap.next() == VolumeRanges::kMinThreads, "the first range is the smallest");
+    // Nothing is known of its paths: a higher event cap needs a smaller one.
+    Check(uint64_t(VolumeRanges::kMinThreads) * kMaxVolumeEvents <= 1u << 20, "the events of the smallest range");
     Dispatch(cheap, 1u << 20, each(1e-9));
     cheap.nextPass();
     Dispatch(cheap, 1u << 20, each(1e-9));

@@ -26,5 +26,6 @@ static const uint kVolumeRecordTableSize = 35;  // the table's intervals, 0: non
 static const uint kVolumeRecordTableScale = 36; // intervals per unit field value
 static const uint kVolumeRecordTable = 37;      // word offset of the table: 6 floats per node
 
-// Threads add their lookups to kVolumeWordLookups in steps of this many.
+// Threads add their lookups to kVolumeWordLookups in steps of this many, and
+// the rest when their path ends.
 static const uint kVolumeLookupStep = 1024;

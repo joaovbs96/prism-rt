@@ -76,17 +76,28 @@ void gpu_volume_count(uint word)
     InterlockedAdd(b[word], 1u);
 }
 
+// Adds the thread's lookups to the submission's; returns the submission's before them.
+uint gpu_volume_report()
+{
+    RWStructuredBuffer<uint> b = volumeCountersBuffer();
+    uint before;
+    InterlockedAdd(b[kVolumeWordLookups], g_volumePending, before);
+    g_volumePending = 0u;
+    return before;
+}
+
+// The rest of a path's lookups: most paths end before their first step.
+void gpu_volume_end_path()
+{
+    if (g_volumePending > 0u) gpu_volume_report();
+}
+
 // Whether a walk may go on: the path sample has lookups left, and the
-// submission too. The submission's limit keeps it below the driver's
-// time-out, whatever the volumes.
+// submission too. The submission's limit bounds its work, whatever the volumes.
 bool gpu_volume_steps_left()
 {
     if (g_volumePending >= kVolumeLookupStep) {
-        RWStructuredBuffer<uint> b = volumeCountersBuffer();
-        uint before;
-        InterlockedAdd(b[kVolumeWordLookups], g_volumePending, before);
-        g_volumePending = 0u;
-        if (before >= gpu_volume_word(kVolumeWordSubmissionLimit)) g_volumeLookups = 0x7fffffffu;
+        if (gpu_volume_report() >= gpu_volume_word(kVolumeWordSubmissionLimit)) g_volumeLookups = 0x7fffffffu;
     }
     return g_volumeLookups <= gpu_volume_word(kVolumeWordStepLimit);
 }

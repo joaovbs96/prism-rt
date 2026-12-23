@@ -142,6 +142,9 @@ void renderThread(uint thread)
 #endif
         tracer.backend.rng.state = causticPathRng(pathSeed, frame.counts.z);
         tracer.traceCausticPath(camera, width, height, settings);
+#if PRISM_FEATURE_VOLUMES
+        gpu_volume_end_path();
+#endif
         return;
     }
 #endif
@@ -243,6 +246,9 @@ void renderThread(uint thread)
         gpu_volume_begin_path();
 #endif
         result = tracer.renderSample(camera, x, y, width, height, settings);
+#if PRISM_FEATURE_VOLUMES
+        gpu_volume_end_path();
+#endif
         PRISM_COST_END_SAMPLE(costSample);
     }
     PRISM_COST_STORE(!preview && mode == kModeImage && frame.counts.y == 0u, pixel);
