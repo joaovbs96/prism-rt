@@ -13,6 +13,7 @@
 //     and the light behind the volume against a separate random walk;
 //   - the volume depth: 0 only attenuates, 1 scatters once, more converge to
 //     the furnace's 1;
+//   - light scattered once in a volume is direct light for the clamps, whichever strategy finds it;
 //   - two instances of a volume share its grid; moving, hiding and removing
 //     them are volume edits, which share the acceleration structure; one that
 //     moves over the shutter is a warning;
@@ -33,7 +34,8 @@
 //   - on a GPU device: a grid beside a texture that is on the device already,
 //     and a pass stopped between its submissions.
 //   prism_volume_render_test [--write <prefix> | --device cpu|vulkan|metal | --fallback vulkan|metal <reason>]
-// --device renders the thick volumes, the volume materials, the scenes with media and the checks of a GPU device alone.
+// --device renders the thick volumes, the light classes, the volume materials, the scenes with media and the checks of
+// a GPU device alone.
 // --fallback: that device, which the automatic choice takes, cannot render the volumes for <reason>.
 #include <prism/io.h>
 #include <prism/renderer.h>
@@ -396,6 +398,45 @@ void VolumeDepth(prism::Renderer const& renderer)
         previous = r.mean(0);
     }
     Check(std::abs(previous - 1.0) < 0.01, "the full volume depth is the furnace's 1");
+}
+
+void LightClasses(prism::Renderer const& renderer)
+{
+    // Scattered once, by next-event estimation (the distant light) or by either strategy (the environment).
+    prism::Scene scene = renderer.createScene({});
+    const std::array<int, 3> dims{24, 24, 24};
+    prism::VolumeDesc volume;
+    volume.fields = {Field(dims, 0.1, Blob(dims))};
+    volume.extinction = Color3(3.0f);
+    volume.albedo = Color3(1.0f);
+    volume.anisotropy = 0.5f;
+    Place(scene, volume);
+    prism::LightDesc light;
+    light.shape = prism::LightDesc::Shape::Distant;
+    light.angle = 0.0f;
+    light.intensity = 10.0f;
+    scene.addLight(light);
+    scene.addEnvironment(WhiteEnvironment());
+    prism::CameraDesc camera;
+    camera.cameraToWorld = prism::Constant(Translated(1.15, 1.15, 5.0));
+    const prism::CameraId id = scene.addCamera(camera);
+    scene.commit();
+    auto render = [&](std::string const& name, std::function<void(prism::RenderSettings&)> const& adjust) {
+        return RenderScene(renderer, scene, id, 16, 64, true, name, false, [&](prism::RenderSettings& s) {
+            s.maxVolumeDepth = 1;
+            adjust(s);
+        });
+    };
+    const Render all = render("classes_all", [](prism::RenderSettings&) {});
+    const Render indirect = render("classes_indirect", [](prism::RenderSettings& s) { s.indirectClamp = 0.01f; });
+    const Render direct = render("classes_direct", [](prism::RenderSettings& s) { s.directClamp = 0.01f; });
+    const Render visible = render("classes_visible", [](prism::RenderSettings& s) { s.debugContributions = 1; });
+    std::printf("light scattered once: %.5f, clamped as indirect %.5f, as direct %.5f, met no surface %.5f\n",
+                all.mean(0), indirect.mean(0), direct.mean(0), visible.mean(0));
+    Check(indirect.rgb == all.rgb, "light scattered once in a volume is not clamped as indirect light");
+    // At most the light seen or three samples of the one event.
+    Check(direct.mean(0) <= 0.0301, "light scattered once in a volume is clamped as direct light");
+    Check(visible.rgb == all.rgb, "light that met volumes alone is of the class without surfaces");
 }
 
 void Instances(prism::Renderer const& renderer)
@@ -1112,6 +1153,7 @@ int main(int argc, char** argv)
     if (materials) {
         if (!std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) return 77;
         ThickAlbedoOne(renderer);
+        LightClasses(renderer);
         Materials(renderer);
         if (device != prism::DevicePreference::Cpu) {
             StoppedPass(renderer);
@@ -1124,6 +1166,7 @@ int main(int argc, char** argv)
     NeeAgainstPhaseSampling(renderer);
     ThickAlbedoOne(renderer);
     VolumeDepth(renderer);
+    LightClasses(renderer);
     Instances(renderer);
     Unreadable(renderer);
     if (std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) {

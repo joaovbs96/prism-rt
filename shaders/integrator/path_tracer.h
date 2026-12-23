@@ -2941,8 +2941,8 @@ struct PathTracer {
         shadow.footprint.exact = false;
         const float3 visibleLight = visible(shadow, shadowBit);
         if (!(maxComponent(visibleLight) > 0.0f)) return;
-        gatherDirect(contribution * visibleLight * contributionWeight(settings.contributions, path.depth + 1),
-                     contribution * visibleLight);
+        // path.volumeEvents counts this event already, as for light that phase sampling finds.
+        PRISM_GATHER(contribution * visibleLight * contributionWeight(settings.contributions, path.depth));
     }
 
     // A real collision in volume `index`, its field `value`, at distance t along the path's ray
