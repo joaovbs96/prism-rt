@@ -1596,6 +1596,18 @@ void DelegateState()
     Require(changed != initial, "A changed setting left GetRenderSettingsVersion");
     Require(same == changed, "An unchanged setting moved GetRenderSettingsVersion");
     Require(reset != same, "A reset setting left GetRenderSettingsVersion");
+    {
+        const TfToken depth("prism:paths:maxVolumeDepth");
+        const WarningCapture capture;
+        for (auto const &[value, used] : {std::pair(5000, 1024), std::pair(-3, 0)}) {
+            delegate->SetRenderSetting(depth, VtValue(value));
+            Require(delegate->GetRenderSetting(depth) == VtValue(used), "A volume depth out of range is not clamped");
+        }
+        const std::vector<std::string> warnings = capture.Warnings();
+        Require(std::count_if(warnings.begin(), warnings.end(), [&](std::string const &w) {
+            return w.find(depth.GetString()) != std::string::npos;
+        }) == 1, "Volume depths out of range are not warned about exactly once");
+    }
     Require(delegate->IsStopped(), "No render running, yet the delegate is not stopped");
     Require(!delegate->IsPaused(), "The delegate starts paused");
     delegate->Pause();

@@ -792,8 +792,16 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
     if (key == _samples) s.samples = std::max(1, _Get(value, s.samples));
     else if (key == _maxDepth) s.maxDepth = std::max(1, _Get(value, s.maxDepth));
     else if (key == _rouletteDepth) s.rouletteDepth = std::max(0, _Get(value, s.rouletteDepth));
-    else if (key == _maxVolumeDepth)
-        s.maxVolumeDepth = std::clamp(_Get(value, s.maxVolumeDepth), 0, prism::defaults::kMaxVolumeDepth);
+    else if (key == _maxVolumeDepth) {
+        const int depth = _Get(value, s.maxVolumeDepth);
+        s.maxVolumeDepth = std::clamp(depth, 0, prism::defaults::kMaxVolumeDepth);
+        static std::once_flag warned;
+        if (s.maxVolumeDepth != depth)
+            std::call_once(warned, [&] {
+                TF_WARN("PrismRT: %s takes 0 to %d, not %d; using %d", key.GetText(),
+                        prism::defaults::kMaxVolumeDepth, depth, s.maxVolumeDepth);
+            });
+    }
     else if (key == _seed) s.seed = _Get(value, s.seed);
     else if (key == _exposure) {
         const float stops = _Get(value, s.exposure);
