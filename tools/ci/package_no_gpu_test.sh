@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Tests a Linux package (tools/package_linux.py) on a machine without a GPU,
-# a GPU driver, a Vulkan loader or OpenGL: the package-test and
-# package-usdview-test stages of tools/ci/manylinux/Containerfile run it in
-# the clean manylinux image with those removed, and it runs on any such
-# machine as well.
+# a GPU driver, a Vulkan loader or OpenGL: the package-usdview-test stage of
+# tools/ci/manylinux/Containerfile runs it in the clean manylinux image with
+# those removed, and it runs on any such machine as well.
 #
 #   package_no_gpu_test.sh [--usdview] [--compare <prism_compare_images>] [--sdk <dir>]
 #                          <package archive> <work dir>

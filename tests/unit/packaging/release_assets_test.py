@@ -23,7 +23,6 @@ VERSION = "1.2.3"
 FILES = {
     "windows-x86_64.zip": ["bin/PrismRT.exe", "bin/openvdb.dll", "bin/prism_shaders.pack"],
     "linux-x86_64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.so.14.0", "lib/prism_shaders.pack"],
-    "linux-x86_64-cli.tar.gz": ["bin/PrismRT", "lib/libopenvdb.so.14.0", "lib/prism_shaders.pack"],
     "macos-arm64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.14.0.dylib"],
 }
 
@@ -93,7 +92,9 @@ def main() -> int:
                 ("Windows package without the shaders", lambda p, w: write_package(
                     p / f"prismrt-{VERSION}-windows-x86_64.zip", FILES["windows-x86_64.zip"][:2])),
                 ("Linux package without OpenVDB", lambda p, w: write_package(
-                    p / f"prismrt-{VERSION}-linux-x86_64-cli.tar.gz", FILES["linux-x86_64-cli.tar.gz"][::2])),
+                    p / f"prismrt-{VERSION}-linux-x86_64.tar.gz", FILES["linux-x86_64.tar.gz"][::2])),
+                ("command-line package", lambda p, w: write_package(
+                    p / f"prismrt-{VERSION}-linux-x86_64-cli.tar.gz", FILES["linux-x86_64.tar.gz"])),
                 ("cut-off package", lambda p, w: (p / f"prismrt-{VERSION}-macos-arm64.tar.gz").write_bytes(b"\x1f\x8b"))):
             case_dir = base / case.replace(" ", "_")
             case_dir.mkdir()

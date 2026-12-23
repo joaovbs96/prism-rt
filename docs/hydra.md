@@ -93,7 +93,7 @@ The packages do not include usdrecord. Its defaults differ from the `PrismRT` co
   <figcaption markdown="span">The Cornell box of `assets/scenes`, recorded by usdrecord with PrismRT on the CPU, 2048 samples per pixel, not denoised, 1280 x 1280. The camera light flattens the shadows.</figcaption>
 </figure>
 
-In a source build, if `run_usdview` stops with `No module named 'PySide6'`, point it at the Python that OpenUSD was built with: `PRISM_PYTHON` names the interpreter (`run_usdview.sh`), `PRISM_PYTHON_ROOT` its folder (both scripts). The Linux command-line package uses `PRISM_PYTHON` the same way ([Install](site/get-started/install.md#variables)).
+In a source build, if `run_usdview` stops with `No module named 'PySide6'`, point it at the Python that OpenUSD was built with: `PRISM_PYTHON` names the interpreter (`run_usdview.sh`), `PRISM_PYTHON_ROOT` its folder (both scripts).
 
 ## Render settings and products
 

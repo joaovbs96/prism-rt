@@ -4,7 +4,7 @@
 # manylinux image, with podman or docker (docs/python_build.md,
 # "manylinux"):
 #
-#   tools/build_wheels_manylinux.sh [--engine podman|docker] [--jobs N] [--logs DIR] [--package [--usdview]]
+#   tools/build_wheels_manylinux.sh [--engine podman|docker] [--jobs N] [--logs DIR] [--package]
 #       [--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO]
 #       --pbrt-source DIR --mitsuba-source DIR --core-source DIR <out dir>
 #
@@ -24,21 +24,17 @@
 # image; its failure fails the build and no
 # wheelhouse is written.
 #
-# --package builds the portable command-line package instead of the wheels
-# (docs/deployment.md, "Linux package"): the stages up to prism, then
-# package (tools/package_linux.py --no-usdview, with its own render checks)
-# and package-test, which tests the archive in the clean manylinux image
-# without OpenGL, X11 or a Vulkan loader (tools/ci/package_no_gpu_test.sh);
-# its failure fails the build. The archive goes to <out dir>/package; it is
-# then extracted and its files checked for the build machine's paths and the
-# container's source folders.
-# --package --usdview builds the package with usdview and the Hydra delegate
-# instead (tools/package_linux.py): the stages up to plugins, then cpython,
-# usd-gl, plugins-gl, prism-usdview, package-usdview and package-usdview-test
-# (the same test, the command line only); the archive goes to
-# <out dir>/package-usdview and is checked the same way. --until package (or
-# package-usdview) stops before the test.
-# The archive is named prismrt-<version>-linux-x86_64[-cli], its top-level
+# --package builds the package with usdview and the Hydra delegate instead of
+# the wheels (docs/deployment.md, "Linux package"): the stages up to plugins,
+# then cpython, usd-gl, plugins-gl, prism-usdview, package-usdview
+# (tools/package_linux.py, with its own render checks) and
+# package-usdview-test, which tests the package's command line in the clean
+# manylinux image without OpenGL, X11 or a Vulkan loader
+# (tools/ci/package_no_gpu_test.sh); its failure fails the build. The archive
+# goes to <out dir>/package-usdview; it is then extracted and its files
+# checked for the build machine's paths and the container's source folders.
+# --until package-usdview stops before the test.
+# The archive is named prismrt-<version>-linux-x86_64, its top-level
 # folder prismrt-<version>; tools/ci/package_version.py gives the
 # version on this machine, since the container's clone has no tags: --ref REF
 # (a CI run's github.ref) names a build of main or of the tag v<version> by
@@ -52,7 +48,7 @@
 # such as a registry, so that machines without the local layers share them.
 set -euo pipefail
 
-engine="" jobs=$(( $(nproc) > 2 ? $(nproc) - 2 : 1 )) logs="" pbrt="" mitsuba="" core="" package=0 usdview=0
+engine="" jobs=$(( $(nproc) > 2 ? $(nproc) - 2 : 1 )) logs="" pbrt="" mitsuba="" core="" package=0
 until="" cache_from="" cache_to="" ref=""
 while [ $# -gt 0 ]; do
     case $1 in
@@ -63,7 +59,6 @@ while [ $# -gt 0 ]; do
         --mitsuba-source) mitsuba=$2; shift 2 ;;
         --core-source) core=$2; shift 2 ;;
         --package) package=1; shift ;;
-        --usdview) usdview=1; shift ;;
         --until) until=$2; shift 2 ;;
         --ref) ref=$2; shift 2 ;;
         --cache-from) cache_from=$2; shift 2 ;;
@@ -72,8 +67,8 @@ while [ $# -gt 0 ]; do
         *) break ;;
     esac
 done
-if [ $# -ne 1 ] || [ -z "$pbrt" ] || [ -z "$mitsuba" ] || [ -z "$core" ] || { [ $usdview = 1 ] && [ $package = 0 ]; }; then
-    echo "usage: $0 [--engine podman|docker] [--jobs N] [--logs DIR] [--package [--usdview]]" \
+if [ $# -ne 1 ] || [ -z "$pbrt" ] || [ -z "$mitsuba" ] || [ -z "$core" ]; then
+    echo "usage: $0 [--engine podman|docker] [--jobs N] [--logs DIR] [--package]" \
          "[--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO]" \
          "--pbrt-source DIR --mitsuba-source DIR --core-source DIR <out dir>" >&2
     exit 2
@@ -239,15 +234,11 @@ build_paths="$repo:$out"
 
 # A failed build leaves no wheelhouse or package, not even an earlier run's.
 stages="image cpu osd-materialx usd mdl dxc python openvdb plugins prism wheels test"
-package_dir="$out/package" package_target=package-archive archive_name="prismrt-$package_version-linux-x86_64-cli"
-if [ $usdview = 1 ]; then
+package_dir="$out/package-usdview" package_target=package-usdview-archive
+archive_name="prismrt-$package_version-linux-x86_64"
+if [ $package = 1 ]; then
     stages="image cpu osd-materialx usd mdl dxc python openvdb plugins cpython usd-gl plugins-gl prism-usdview"
     stages="$stages package-usdview package-usdview-test"
-    package_dir="$out/package-usdview" package_target=package-usdview-archive
-    archive_name="prismrt-$package_version-linux-x86_64"
-    rm -rf "$package_dir"
-elif [ $package = 1 ]; then
-    stages="image cpu osd-materialx usd mdl dxc python openvdb plugins prism package package-test"
     rm -rf "$package_dir"
 else
     rm -rf "$out/wheelhouse"

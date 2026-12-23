@@ -4,10 +4,10 @@
     release_assets.py --version <version> --packages <dir> --wheels <dir> --out <dir>
 
 The assets, all named prismrt-<version>-...:
-- the four packages as built, already named by the version, each with the top-level folder
+- the three packages as built, already named by the version, each with the top-level folder
   prismrt-<version>:
-  prismrt-<version>-windows-x86_64.zip, prismrt-<version>-linux-x86_64.tar.gz,
-  prismrt-<version>-linux-x86_64-cli.tar.gz and prismrt-<version>-macos-arm64.tar.gz;
+  prismrt-<version>-windows-x86_64.zip, prismrt-<version>-linux-x86_64.tar.gz and
+  prismrt-<version>-macos-arm64.tar.gz;
 - the four wheels of each platform in one zip, prismrt-<version>-python-<os>-<arch>.zip, whose
   top-level folder, prismrt-<version> as in the packages, holds the wheels (their PyPI names
   unchanged);
@@ -27,13 +27,12 @@ import tarfile
 import zipfile
 from pathlib import Path
 
-PACKAGES = ("windows-x86_64.zip", "linux-x86_64.tar.gz", "linux-x86_64-cli.tar.gz", "macos-arm64.tar.gz")
+PACKAGES = ("windows-x86_64.zip", "linux-x86_64.tar.gz", "macos-arm64.tar.gz")
 # Files of build options in each package (regular expressions of the paths under its top-level
 # folder): with the option off, a package is made all the same and works without the feature.
 PACKAGE_FILES = {
     "windows-x86_64.zip": (r"bin/openvdb\.dll", r"bin/prism_shaders\.pack"),
     "linux-x86_64.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack"),
-    "linux-x86_64-cli.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack"),
     "macos-arm64.tar.gz": (r"lib/libopenvdb[^/]*\.dylib",),
 }
 # Bundle name: the wheel platform tag (tools/ci/check_dists.py PLATFORMS).

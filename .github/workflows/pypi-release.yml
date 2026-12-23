@@ -9,7 +9,7 @@ name: Release
 # It does not build: it takes the files of the CI run (ci.yml) that built and
 # tested the tag's commit on main. The commit must be on main, and a run of
 # ci.yml for a push of exactly that commit must have succeeded, with all
-# seven artifacts (the four packages and the wheels of the three platforms)
+# six artifacts (the packages and the wheels of the three platforms)
 # still kept (90 days on main). Before anything is published, every file is
 # checked against its build provenance: it must have been attested by the
 # platform workflow (windows.yml, linux.yml, macos.yml) of that run, on that
@@ -30,7 +30,7 @@ name: Release
 # uploads the wheels with attestations. The companions go first, since
 # prismrt pins them.
 #
-# The assets are named prismrt-<version>-<os>-<arch>[-<variant>]: the four
+# The assets are named prismrt-<version>-<os>-<arch>: the three
 # packages as main's run built them (a build of main or of the tag is named by
 # the version, top-level folder included; tools/ci/package_version.py), the
 # four wheels of each platform in one zip, prismrt-<version>-python-<os>-<arch>
@@ -188,7 +188,7 @@ jobs:
           names=$(gh api --paginate "repos/$GH_REPO/actions/runs/$run/artifacts?per_page=100" \
             --jq '.artifacts[] | select(.expired == false) | .name')
           missing=
-          for name in package-windows package-linux-cli package-linux-usdview package-macos wheels-windows wheels-linux wheels-macos; do
+          for name in package-windows package-linux-usdview package-macos wheels-windows wheels-linux wheels-macos; do
             grep -qx "$name" <<< "$names" || missing="$missing $name"
           done
           [ -z "$missing" ] || { echo "::error::run $run lacks these artifacts, missing or expired:$missing. Run ci.yml again for the commit, or use rebuild: true."; exit 1; }
@@ -301,10 +301,10 @@ jobs:
           merge-multiple: true
           run-id: ${{ needs.version.outputs.run-id }}
           github-token: ${{ github.token }}
-      - name: Four packages
+      - name: Three packages
         run: |
           ls -l packages
-          [ "$(find packages -type f | wc -l)" -eq 4 ] || { echo "::error::expected 4 packages"; exit 1; }
+          [ "$(find packages -type f | wc -l)" -eq 3 ] || { echo "::error::expected 3 packages"; exit 1; }
       - name: Build provenance of the packages and wheels
         env:
           GH_TOKEN: ${{ github.token }}

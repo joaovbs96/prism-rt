@@ -46,10 +46,7 @@ Explorer cannot extract long paths even with this setting. Use `tar -xf` or 7-Zi
 
 ## Linux
 
-| Package | Contents |
-| --- | --- |
-| `prismrt-<version>-linux-x86_64.tar.gz` | usdview, the command line, and a Python of its own with `prismrt` and `pxr` |
-| `prismrt-<version>-linux-x86_64-cli.tar.gz` | The command line, and the `prismrt` Python module for a Python 3.12 or later that you have. No usdview and no Python of its own |
+The package has usdview, the command line, and a Python of its own with `prismrt` and `pxr`:
 
 ```sh
 tar -xzf prismrt-<version>-linux-x86_64.tar.gz
@@ -57,14 +54,7 @@ cd prismrt-<version>
 ./prism_render.sh       # writes cornell_box.png
 ```
 
-The command-line package installs nothing into your Python, and needs no `pip`. Its `prism_python.sh` runs a Python 3.12 or later of your system with NumPy (`python3`, or the one `PRISM_PYTHON` names) with `PYTHONPATH` set to the package's `prismrt` module:
-
-```sh
-tar -xzf prismrt-<version>-linux-x86_64-cli.tar.gz
-cd prismrt-<version>
-./prism_render.sh       # writes cornell_box.png
-./prism_python.sh -c "import prismrt; print(prismrt.__version__)"
-```
+For the command line without usdview, or `prismrt` in a Python that you have, install the [Python wheel](#python-wheel): it also installs the `prismrt` command.
 
 The GPU device needs the Vulkan driver of your GPU.
 
@@ -120,7 +110,7 @@ The launchers are in the package's folder. They end in `.bat` on Windows and in 
 | --- | --- |
 | `usdview` | Opens a scene in usdview with PrismRT, or the Cornell box without arguments. On Windows you can drop a USD file on it |
 | `prism_render` | Runs the [command line](../cli.md) |
-| `prism_python` (`python.sh` on macOS) | Runs Python with `prismrt`, and `pxr` in the packages with usdview |
+| `prism_python` (`python.sh` on macOS) | Runs Python with `prismrt` and `pxr` |
 | `list_devices` | Lists the render devices |
 
 ### Variables
@@ -131,7 +121,6 @@ The launchers are in the package's folder. They end in `.bat` on Windows and in 
 | `PRISM_CACHE_DIR` | [Cache](../../caches.md) folder |
 | `PRISM_USDVIEW_COLOR_CORRECTION`, `PRISM_USDVIEW_OCIO_DISPLAY`, `PRISM_USDVIEW_OCIO_VIEW`, `PRISM_USDVIEW_DEFAULT_DOME_LIGHT` | Colour and default light of usdview at start. See [usdview](../../hydra.md#launcher-variables) |
 | `PRISM_HYDRA_SETTINGS` | `all` or `basic`: the settings the Hydra delegate lists to hosts. The usdview launchers set `basic`. See [usdview](../../hydra.md#launcher-variables) |
-| `PRISM_PYTHON` | The Python that `prism_python.sh` of the Linux command-line package runs |
 | `PRISM_METAL_IR_CONVERTER` | Path of Apple's `libmetalirconverter.dylib`, for source builds with the converter path |
 | `OCIO` | OpenColorIO config, default `ocio://studio-config-latest` |
 
