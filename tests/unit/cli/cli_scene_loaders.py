@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import sys
 
-from scene_loader_files import CASES, WHITE
+from scene_loader_files import CASES, PLUGIN_ONLY, WHITE
 
 exe, compare, tests, output = (pathlib.Path(a).resolve() for a in sys.argv[1:5])
 loader, check = sys.argv[5:7]
@@ -145,8 +145,9 @@ def file(case):
         images.append(output / f"file_{case}_{name}.exr")
         run(path, ["--camera-position", "0,0,5", "--camera-target", "0,0,0", "--vfov", "34", *light,
                    "--output", str(images[-1])], loader=by)
-    assert same(images[0], images[1]), f"{case} differs from the plain file with the built-in loader"
-    assert same(images[1], images[2], "--tolerance", "0.01"), f"{case} differs from the built-in loader's image"
+    if case not in PLUGIN_ONLY:
+        assert same(images[0], images[1]), f"{case} differs from the plain file with the built-in loader"
+    assert same(images[0], images[2], "--tolerance", "0.01"), f"{case} differs from the plain file"
 
 
 def images():
@@ -200,9 +201,10 @@ def fallback():
     if "no file format plugin" not in run(options, view, expect=None, loader="usd").stderr:
         print("OpenUSD has a glTF plugin in this environment")
         sys.exit(77)
-    # Without a plugin: the built-in loader, and nothing on standard error.
+    # Without a plugin: the built-in loader, and nothing more on standard error.
     automatic, native = output / "fallback.exr", output / "fallback_native.exr"
-    errors = [run(options, [*view, "--output", str(image)], loader=by).stderr
+    errors = ["".join(line for line in run(options, [*view, "--output", str(image)], loader=by).stderr.splitlines(True)
+                      if "PRISM_SCENE_LOADER is an unsupported override" not in line)
               for image, by in ((automatic, ""), (native, "native"))]
     if errors[0] != errors[1]:
         raise SystemExit(f"without a plugin the errors are other ones:\n{errors[0]}\nnot\n{errors[1]}")

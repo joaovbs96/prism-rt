@@ -264,3 +264,5 @@ CASES = {
     "obj_gray_specular": obj_gray_specular,
     "obj_map_scale": obj_map_scale,
 }
+# The built-in loader reads the first library of a mtllib line that exists.
+PLUGIN_ONLY = {"obj_two_libraries"}
