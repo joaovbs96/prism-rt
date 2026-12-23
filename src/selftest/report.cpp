@@ -284,8 +284,8 @@ Redactor Redactor::ForThisMachine()
     // Their values can be relative paths, which the messages repeat.
     for (char const* variable :
          {"OCIO", "MDL_SDK_ROOT", "PRISM_MDL_SDK_ROOT", "PRISM_MATERIALX_LIBRARY_PATH", "PRISM_MATERIALX_MDL",
-          "PRISM_MATERIALX_ROOT", "PXR_MTLX_STDLIB_SEARCH_PATHS", "PRISM_CACHE_DIR", "PRISM_ASSETS_DIR", "PRISM_DXC",
-          "PRISM_USD_ROOT", "VK_LAYER_PATH", "VK_DRIVER_FILES", "VK_ICD_FILENAMES"})
+          "PXR_MTLX_STDLIB_SEARCH_PATHS", "PRISM_CACHE_DIR", "PRISM_DXC",
+          "VK_LAYER_PATH", "VK_DRIVER_FILES", "VK_ICD_FILENAMES"})
         folders.push_back(environment(variable));
     std::error_code error;
     folders.push_back(utf8Path(std::filesystem::current_path(error)));
