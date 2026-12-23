@@ -18,7 +18,7 @@ Vulkan has been tested only on NVIDIA GPUs. AMD and Intel GPUs with `VK_KHR_ray_
 
 - Curves render as round tubes, with MaterialX hair BSDFs. Points and OpenVDB volumes do not render.
 - A scene with more images than the Vulkan device can bind fails on Vulkan, and the automatic fallback to the CPU does not always work. Use `--device cpu`.
-- The packaged usdview cannot open glTF and OBJ files: the packages include no OpenUSD file format plugin for them.
+- The usdview of the macOS and Linux packages cannot open glTF and OBJ files: they include no OpenUSD file format plugin for them.
 - [glTF](../gltf.md#known-gaps): no animation, skinning, morph targets, Draco or meshopt compression, or diffuse transmission.
 - [OBJ](../obj.md#known-gaps): some MTL statements and vertex colours are ignored.
 - [MaterialX](../materialx_compatibility.md#deliberate-non-repairs): some differences from the specifications remain.

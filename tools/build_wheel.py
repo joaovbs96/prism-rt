@@ -315,6 +315,56 @@ def check_scene_plugins(python: Path, render: Path) -> None:
                                  f"{run.stdout}{run.stderr}")
 
 
+# A small file for each format of the glTF and OBJ plugins (tools/build_usd_fileformats.py), with
+# textures: the .glb holds its own, the .obj names files.
+FILE_FORMAT_FIXTURES = ("tests/gltf/embedded.glb", "tests/obj/textured.obj")
+FILE_FORMAT_CHECK = """
+import sys
+from pxr import Ar, Sdf, Usd, UsdGeom, UsdShade
+import numpy
+import prismrt
+import prismrt.usd
+renderer = prismrt.Renderer(disable_vulkan=True, cache_directory=sys.argv[1])
+for path in sys.argv[2:]:
+    stage = Usd.Stage.Open(path)
+    assert stage, path
+    meshes = [UsdGeom.Mesh(p) for p in stage.Traverse() if p.IsA(UsdGeom.Mesh)]
+    assert meshes and all(mesh.GetPointsAttr().Get() for mesh in meshes), (path, len(meshes))
+    textures = {value.resolvedPath for p in stage.Traverse() if p.IsA(UsdShade.Shader)
+                for value in (i.Get() for i in UsdShade.Shader(p).GetInputs()) if isinstance(value, Sdf.AssetPath)}
+    assert textures and all(t and Ar.GetResolver().OpenAsset(Ar.ResolvedPath(t)) for t in textures), (path, textures)
+    scene = renderer.create_scene()
+    loaded = prismrt.usd.load(scene, path)
+    assert loaded.renderable_placements >= len(meshes), (path, loaded.renderable_placements)
+    scene.add_environment(color=(1, 1, 1), name="check_sky")
+    scene.add_camera(camera_to_world=prismrt.translate(0, 0, 6), focal_length=20, near_clip=0.1, far_clip=100,
+                     name="check_camera")
+    scene.commit()
+    problems = [str(d.message) for d in scene.diagnostics() if not str(d.level).endswith("Info")]
+    assert not problems, (path, problems)
+    session = renderer.create_session(scene, device="cpu", allow_fallback=False, width=16, height=16,
+                                      camera="check_camera", samples=4, adaptive_threshold=0.0, seed=1)
+    pixels = numpy.asarray(session.render().aovs["color"])
+    assert numpy.isfinite(pixels).all() and pixels.max() > 0, path
+    print(path, len(meshes), "meshes", len(textures), "textures")
+"""
+
+
+def check_file_formats(python: Path) -> None:
+    """Opens a .glb and an .obj file with a release package alone, as check_scene_plugins does:
+    through pxr's Usd.Stage.Open (meshes, readable textures) and prismrt.usd (a CPU render that is
+    not black)."""
+    with tempfile.TemporaryDirectory() as directory:
+        script = Path(directory) / "file_format_check.py"
+        script.write_text(FILE_FORMAT_CHECK, encoding="utf-8")
+        result = subprocess.run([str(python), str(script), str(Path(directory) / "cache"),
+                                 *(str(ROOT / file) for file in FILE_FORMAT_FIXTURES)],
+                                capture_output=True, text=True, errors="replace", timeout=600)
+    if result.returncode != 0:
+        raise SystemExit(f"the package does not open the glTF and OBJ fixtures:\n{result.stdout}{result.stderr}")
+    print(result.stdout.strip())
+
+
 # --- PE import tables -------------------------------------------------------
 
 def pe_imports(path: Path) -> list[str]:

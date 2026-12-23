@@ -53,3 +53,28 @@ inline float3 adaptShadingNormal(float3 n, float3 ng, float3 wo)
         (float3)lift * ng;
     return (float3)side * normalize(wo + lifted);
 }
+
+// A mapped normal adapted against the interpolated normal (`shading`) or the
+// triangle's (`ng`), whichever changes it less: a flat map keeps the smooth
+// surface's look, one that restores the faces of a smoothed mesh keeps theirs.
+// A loop, so that a GPU kernel, which inlines this at every lobe, holds one
+// copy of adaptShadingNormal per lobe.
+#ifndef PRISM_LOOP
+#define PRISM_LOOP [loop]
+#endif
+inline float3 adaptMappedNormal(float3 n, float3 shading, float3 ng, float3 wo)
+{
+    float3 result = n;
+    float least = 0.0f;
+    PRISM_LOOP for (int surface = 0; surface < 2; ++surface) {
+        const float3 adapted = adaptShadingNormal(n, surface == 0 ? shading : ng, wo);
+        const float3 difference = adapted - n;
+        const float change = dot(difference, difference);
+        if (surface == 0 || change < least) {
+            result = adapted;
+            least = change;
+        }
+        if (!(least > 0.0f)) break;
+    }
+    return result;
+}

@@ -186,7 +186,7 @@ Subsurface scattering, coloured glass and fog in a closed mesh come from the mat
 
 | Kind | Formats |
 | --- | --- |
-| Scenes | USD; [glTF](../gltf.md) and [OBJ](../obj.md) (not in usdview); [pbrt-v4 and Mitsuba 3](../scene_plugins.md) through plugins |
+| Scenes | USD; [glTF](../gltf.md) and [OBJ](../obj.md) (in usdview through plugins, which the Windows package includes); [pbrt-v4 and Mitsuba 3](../scene_plugins.md) through plugins |
 | Materials | `.mtlx`; `.mtl` for the [preview](../material_preview.md) |
 | Textures | EXR, PNG, JPEG, TIFF, HDR and the others OpenImageIO reads; KTX2 in builds with libktx. The OpenImageIO build of our packages and wheels reads no GIF, JPEG 2000, HEIF or JPEG XL; a source build with those libraries does |
 | Output | EXR with every AOV; PNG, JPEG and other formats with the colour, dithered by default in 8 bits. [OpenImageIO attributes](../hydra.md#product-settings) set compression and quality |
