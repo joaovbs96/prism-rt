@@ -60,6 +60,8 @@ int main()
     expect(rules(write), "1 of 1 image accesses", "an unmarked write");
     expect(rules(isNan), "1 OpIsNan and OpIsInf", "a NaN test without the mode");
     expect(rules(join(mode, isNan)), "", "a NaN test with the mode");
+    expect(rules({op(2, 17), 11}), "", "64-bit integers");
+    expect(rules({op(2, 17), 10}), "64-bit floats", "64-bit floats");
     expect(rules({op(9, 88), 1}), "truncated", "a truncated instruction");
     expect(SpirvRuleViolation("DXBC", 4), "not a SPIR-V module", "another format");
 
@@ -82,6 +84,13 @@ int main()
     std::string source;
     if (LoadShaderSource("gpu/vulkan/denoise.hlsl", &source)) expect(compiled(source), "", "the denoiser's shader");
     else expect("missing", "", "the denoiser's shader source");
+
+    // The preview's filter: the shared functions, then its entry point.
+    std::string entry;
+    if (LoadShaderSource("gpu/approximate_filter.hlsl", &source) &&
+        LoadShaderSource("gpu/vulkan/preview_filter.hlsl", &entry))
+        expect(compiled(source + "\n" + entry), "", "the preview filter's shader");
+    else expect("missing", "", "the preview filter's shader source");
 
     if (failures) return 1;
     std::cout << "SPIR-V rules: ok\n";

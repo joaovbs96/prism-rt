@@ -221,23 +221,26 @@ void FilterApproximateComponent(std::vector<float> &value, std::vector<float> &o
         return Flush(Flush(Flush(0.2126f * c[0]) + Flush(0.7152f * c[1])) + Flush(0.0722f * c[2]));
     };
     other.resize(count * 4);
-    // The noise: the luminance variance over each pixel's 3x3 neighbours.
+    // The noise: the luminance variance over each pixel's 3x3 neighbours, of
+    // the differences to its own: their squares keep it on bright, even areas.
     tbb::parallel_for(0, h, [&](int y) {
         const SubnormalFlush flush;
         for (int x = 0; x < w; ++x) {
-            double sum = 0.0, squares = 0.0;
+            const float centre = luminance(value.data() + (size_t(y) * w + x) * 4);
+            float sum = 0.0f, squares = 0.0f;
             int n = 0;
             for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx) {
                     const int sx = x + dx, sy = y + dy;
                     if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
-                    const double l = luminance(value.data() + (size_t(sy) * w + sx) * 4);
-                    sum += l;
-                    squares += l * l;
+                    const float l = Flush(luminance(value.data() + (size_t(sy) * w + sx) * 4) - centre);
+                    sum = Flush(sum + l);
+                    squares += Flush(l * l);
                     ++n;
                 }
-            const double mean = sum / n;
-            other[(size_t(y) * w + x) * 4 + 3] = Flush(float(std::max(0.0, squares / n - mean * mean)));
+            const float mean = Flush(std::abs(sum) / float(n));
+            other[(size_t(y) * w + x) * 4 + 3] =
+                std::max(0.0f, Flush(Flush(squares / float(n)) - Flush(mean * mean)));
         }
     });
     tbb::parallel_for(size_t(0), count, [&](size_t i) { value[i * 4 + 3] = other[i * 4 + 3]; });
@@ -341,7 +344,7 @@ void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides
     tbb::parallel_for(0, h, [&](int y) {
         const SubnormalFlush flush;
         for (int x = 0; x < w; ++x) {
-            double sum = 0.0;
+            float sum = 0.0f;
             int n = 0;
             for (int dy = -1; dy <= 1; ++dy)
                 for (int dx = -1; dx <= 1; ++dx) {
@@ -352,7 +355,7 @@ void FilterApproximatePreview(float *colour, ApproximateGuidePixel const *guides
                 }
             const size_t i = size_t(y) * w + x;
             const float l = luminance(i);
-            const float limit = n > 0 ? Flush(Flush(8.0f * Flush(float(sum / n))) + 1e-3f) : l;
+            const float limit = n > 0 ? Flush(Flush(8.0f * Flush(sum / float(n))) + 1e-3f) : l;
             work[i] = l > limit ? Flush(limit / l) : 1.0f;
         }
     });

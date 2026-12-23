@@ -189,7 +189,7 @@ bool VulkanPreviewFilter::Impl::initialize(PreviewFilterDevice const& device, st
     VkPhysicalDeviceProperties2 properties2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     properties2.pNext = &controls;
     vkGetPhysicalDeviceProperties2(d.physical, &properties2);
-    if (!controls.shaderSignedZeroInfNanPreserveFloat32 || !controls.shaderSignedZeroInfNanPreserveFloat64) {
+    if (!controls.shaderSignedZeroInfNanPreserveFloat32) {
         *error = "the device cannot preserve signed zeros, infinities and NaNs in shaders";
         return false;
     }

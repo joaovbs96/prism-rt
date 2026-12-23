@@ -81,21 +81,20 @@ void fireflyScale(uint i)
 {
     const int w = int(params.width), h = int(params.height);
     const int x = int(i % params.width), y = int(i / params.width);
-    precise double sum = 0.0;
+    precise float sum = 0.0f;
     int n = 0;
     for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx) {
             const int sx = x + dx, sy = y + dy;
             if ((dx == 0 && dy == 0) || sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
-            precise double s = sum + (double)fireflyLuminance(uint(sy * w + sx));
+            precise float s = filterFlush(sum + fireflyLuminance(uint(sy * w + sx)));
             sum = s;
             ++n;
         }
     const float l = fireflyLuminance(i);
     float limit = l;
     if (n > 0) {
-        precise double mean = sum / (double)n;
-        precise float scaled = filterFlush(8.0f * filterFlush((float)mean));
+        precise float scaled = filterFlush(8.0f * filterDivide(sum, float(n)));
         precise float biased = filterFlush(scaled + kFilterFireflyBias);
         limit = biased;
     }
@@ -115,26 +114,26 @@ void variance(uint i)
 {
     const int w = int(params.width), h = int(params.height);
     const int x = int(i % params.width), y = int(i / params.width);
-    precise double sum = 0.0, squares = 0.0;
+    const float4 c = loadPixel(params.source, i);
+    const float centre = filterLuminance(c.xyz);
+    precise float sum = 0.0f, squares = 0.0f;
     int n = 0;
     for (int dy = -1; dy <= 1; ++dy)
         for (int dx = -1; dx <= 1; ++dx) {
             const int sx = x + dx, sy = y + dy;
             if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
-            const double l = (double)filterLuminance(loadPixel(params.source, uint(sy * w + sx)).xyz);
-            precise double s = sum + l;
-            precise double l2 = l * l;
-            precise double q = squares + l2;
+            precise float l = filterFlush(filterLuminance(loadPixel(params.source, uint(sy * w + sx)).xyz) - centre);
+            precise float s = filterFlush(sum + l);
+            precise float l2 = filterFlush(l * l);
+            precise float q = filterFlush(squares + l2);
             sum = s;
             squares = q;
             ++n;
         }
-    precise double mean = sum / (double)n;
-    precise double meanSquare = squares / (double)n;
-    precise double square = mean * mean;
-    precise double v = meanSquare - square;
-    const float4 c = loadPixel(params.source, i);
-    storePixel(params.target, i, float4(c.xyz, filterFlush((float)filterMaxDouble(0.0, v))));
+    const float mean = filterDivide(abs(sum), float(n));
+    precise float square = filterFlush(mean * mean);
+    precise float v = filterFlush(filterDivide(squares, float(n)) - square);
+    storePixel(params.target, i, float4(c.xyz, filterMax(0.0f, v)));
 }
 
 void atrousPass(uint i)
@@ -204,7 +203,6 @@ void combine(uint i)
 void main(uint3 id : SV_DispatchThreadID)
 {
     vk::ext_execution_mode(4461, 32);
-    vk::ext_execution_mode(4461, 64);
     const uint i = id.x + id.y * params.rowThreads;
     if (i >= params.width * params.height) return;
     switch (params.mode) {

@@ -544,15 +544,14 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     features.features.samplerAnisotropy = VK_TRUE;
     features.pNext = &vulkan12;
     {
-        // The preview filter's 64-bit floats and integers
+        // The preview filter's 64-bit integers
         // (shaders/gpu/vulkan/preview_filter.hlsl); without them the host filters.
         VkPhysicalDeviceFeatures supported{};
         vkGetPhysicalDeviceFeatures(physical, &supported);
-        if (supported.shaderFloat64 && supported.shaderInt64) {
-            features.features.shaderFloat64 = VK_TRUE;
+        if (supported.shaderInt64) {
             features.features.shaderInt64 = VK_TRUE;
         } else {
-            previewFilterUnavailable = "the device lacks 64-bit floats or integers in shaders";
+            previewFilterUnavailable = "the device lacks 64-bit integers in shaders";
         }
     }
 #if PRISM_HAS_VK_OIDN
