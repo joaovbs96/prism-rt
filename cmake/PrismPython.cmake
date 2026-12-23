@@ -124,6 +124,14 @@ foreach(_prism_python_module IN ITEMS _prism _prism_usd)
     endforeach()
 endforeach()
 
+# The Python of the Windows package's launchers (tools/package/*.bat).
+if(WIN32)
+    add_executable(prism_python "${CMAKE_CURRENT_SOURCE_DIR}/tools/package/prism_python.cpp")
+    target_link_libraries(prism_python PRIVATE Python::SABIModule)
+    prism_enable_long_paths(prism_python)
+    set_target_properties(prism_python PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/python>")
+endif()
+
 # The pure-Python package beside the extensions.
 set(_prism_python_copied "")
 foreach(_source IN LISTS PRISM_PYTHON_SOURCES)

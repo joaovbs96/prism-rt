@@ -26,7 +26,7 @@ Other launchers
                        prism_render.bat --scene my.usd --camera /Camera --spp 256 --output out.png
                      Run prism_render.bat --help for all options.
   prism_python.bat   The package's Python with PrismRT's Python module (import
-                     prismrt) and OpenUSD's (import pxr); arguments go to python.exe, e.g.
+                     prismrt) and OpenUSD's (import pxr); arguments go to Python, e.g.
                        prism_python.bat -c "import prismrt; print(prismrt.__version__)"
   list_devices.bat   Lists the render devices PrismRT can use.
 
