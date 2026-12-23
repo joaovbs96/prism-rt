@@ -10,9 +10,11 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <format>
 #include <iostream>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -254,11 +256,25 @@ void TestSwap(prism::Renderer const& renderer)
     check(std::any_of(albedo.begin(), albedo.end(), [](float v) { return v > 0.0f; }), "the albedo is black");
 }
 
+// The material sets whose kernel is built: the device leaves a marker for each in PRISM_CACHE_DIR.
+size_t BuiltKernels()
+{
+    const char* cache = std::getenv("PRISM_CACHE_DIR");
+    size_t count = 0;
+    std::error_code failed;
+    for (std::filesystem::recursive_directory_iterator it(cache ? cache : "", failed), end; !failed && it != end;
+         it.increment(failed))
+        count += it->path().extension() == ".kernel-set";
+    return count;
+}
+
 // The kernel takes over in the middle of an accumulation, which continues.
 void TestSwapWhileAccumulating(prism::Renderer const& renderer, int kind, bool light)
 {
     const std::string what = std::format("swap while accumulating (material {}, light {})", kind, light);
     constexpr uint64_t kSamples = 4096;
+    // Then the passes wait for the kernel: one long glass path may round differently in the two layouts.
+    constexpr uint64_t kCallableSamples = 50;
     TestScene t = Build(renderer, kind, light);
     prism::SessionOptions options = Options(t);
     options.settings.samples = int(kSamples);
@@ -266,9 +282,12 @@ void TestSwapWhileAccumulating(prism::Renderer const& renderer, int kind, bool l
     uint64_t swapped = 0;
     {
         prism::Session session = renderer.createSession(t.scene, options);
+        const size_t kernels = BuiltKernels();
         session.start();
         // A few passes at a time until the kernel is there, so that samples are left for it.
-        for (const auto start = Clock::now(); swapped == 0 && Clock::now() - start < std::chrono::seconds(400);) {
+        const auto start = Clock::now();
+        auto inTime = [&] { return Clock::now() - start < std::chrono::seconds(400); };
+        while (swapped == 0 && inTime()) {
             const uint64_t before = session.status().samples;
             while (session.status().samples == before && session.status().state != prism::SessionState::Converged)
                 std::this_thread::sleep_for(std::chrono::microseconds(200));
@@ -277,7 +296,9 @@ void TestSwapWhileAccumulating(prism::Renderer const& renderer, int kind, bool l
             const prism::SessionStatus status = session.status();
             if (before == 0) check(status.materialPlan.layout == "callables", what + ": it began with the kernel");
             if (status.materialPlan.layout == "kernel") swapped = status.samples;
-            else std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            while (swapped == 0 && status.samples >= kCallableSamples && BuiltKernels() <= kernels && inTime())
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (swapped == 0) std::this_thread::sleep_for(std::chrono::milliseconds(100));
             session.resume();
         }
         image = Finish(session, what);
