@@ -129,16 +129,17 @@ static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage:
     view.type = DataType::Float32;
     desc.points = Constant(view);
     if (verbatim) return TriangleMesh(desc);
-    const mesh::MeshSource source = SourceOf(desc, conversion.counts);
+    mesh::MeshSource source = SourceOf(desc, conversion.counts);
+    // Faces are cut as the static mesh's: other triangles would change its vertices.
+    source.cutPoints = SourceOf(conversion.desc, conversion.counts).points;
     if (conversion.level > 0 || conversion.displacer)
         return mesh::ConvertMesh(source, conversion.subdivision, conversion.displacer.get(), conversion.level,
                                  conversion.tangentFree).mesh;
     std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> converted(new Mesh());
     std::vector<int> coarse;
-    // Faces are cut as the static mesh's: other triangles would change the vertices of a faceted mesh.
-    const mesh::PrimvarView cutPoints = SourceOf(conversion.desc, conversion.counts).points;
     if (!mesh::BuildPolygonMesh(source, conversion.flatten ? conversion.world : Matrix4d(), *converted, coarse,
-                                 mesh::SharesTangents(conversion.subdivision, conversion.tangentFree), &cutPoints))
+                                 mesh::SharesTangents(conversion.subdivision, conversion.tangentFree),
+                                 &source.cutPoints))
         return nullptr;
     return converted;
 }

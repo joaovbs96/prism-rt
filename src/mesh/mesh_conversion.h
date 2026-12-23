@@ -157,6 +157,9 @@ using TexcoordSetOfName = int (*)(std::string_view name);
 struct MeshSource {
     std::span<const int> faceVertexCounts, faceVertexIndices, holeIndices;
     PrimvarView points;   // 3 floats or doubles per point
+    // The points that decide how faces are cut and which are degenerate, when not `points` (as
+    // many): a motion step takes the frame's, as it is drawn with the frame mesh's triangles.
+    PrimvarView cutPoints;
     PrimvarView normals;  // primvars:normals over normals
     PrimvarView uvs;      // primvar st, else uv
     bool multipleUvSets = false;

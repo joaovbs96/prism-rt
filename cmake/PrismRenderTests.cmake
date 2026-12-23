@@ -961,8 +961,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # transforms (translation, rotation, an analytic sphere), the camera,
     # time-sampled points (and a refined subdivision surface), velocities and
     # accelerations, PointInstancer positions, velocities and angular
-    # velocities, UsdSkel skinning at each step, and transforms of curves.
-    foreach(_motion transform camera deform velocity instancer skel curves)
+    # velocities, UsdSkel skinning at each step, transforms of curves, and faces that collapse or
+    # turn concave at one step only.
+    foreach(_motion transform camera deform velocity instancer skel curves face_cuts)
         prism_add_parity_fixture(NAME motion_${_motion} SCENE tests/hydra/fixtures/motion_${_motion}.usda
             SPP 32 ARGS --time 1)
     endforeach()
