@@ -201,12 +201,13 @@ bool VulkanDevice::Impl::endCostProfile(unsigned width, unsigned height, std::st
     return ok;
 }
 
-bool VulkanDevice::Impl::dispatch(GpuFrame const& work, uint32_t threads, double* gpuSeconds, std::string* error)
+bool VulkanDevice::Impl::dispatch(GpuFrame const& work, uint32_t threads, double* gpuSeconds, std::string* error,
+                                  std::function<bool()> const& stop)
 {
     if (threads == 0) return true;
     // The frame is written from the host: no queued chunk may still read it.
     if (!drainChunks(error)) return false;
-    if (rendersVolumes()) return dispatchVolumes(work, threads, gpuSeconds, error);
+    if (rendersVolumes()) return dispatchVolumes(work, threads, gpuSeconds, error, stop);
     return run(work, threads, nullptr, 0, gpuSeconds, error);
 }
 

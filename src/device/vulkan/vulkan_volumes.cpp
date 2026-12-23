@@ -99,7 +99,7 @@ bool VulkanDevice::Impl::uploadVolumes(uint64_t others, std::string* error)
 }
 
 bool VulkanDevice::Impl::dispatchVolumes(GpuFrame const& work, uint32_t threads, double* gpuSeconds,
-                                         std::string* error)
+                                         std::string* error, std::function<bool()> const& stop)
 {
     GpuFrame frame = work;
     frame.work.w &= 0x7fffffffu; // no persistent threads: a range is its own threads
@@ -110,6 +110,7 @@ bool VulkanDevice::Impl::dispatchVolumes(GpuFrame const& work, uint32_t threads,
         volumeRanges.reset();
     volumeView = frame;
     for (ThreadRange range; range.first < threads; range.first = range.end) {
+        if (range.first > 0 && stop()) return false;
         range.end = range.first + std::min(volumeRanges.next(), threads - range.first);
         double seconds = 0.0;
         const auto start = Clock::now();

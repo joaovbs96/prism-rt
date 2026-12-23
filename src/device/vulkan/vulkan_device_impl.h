@@ -569,7 +569,8 @@ struct VulkanDevice::Impl {
     bool uploadVolumes(uint64_t others, std::string* error);
     bool copyToVolumes(uint64_t offset, const uint32_t* words, uint64_t count, std::string* error);
     void releaseVolumes();
-    bool dispatchVolumes(GpuFrame const& work, uint32_t threads, double* gpuSeconds, std::string* error);
+    bool dispatchVolumes(GpuFrame const& work, uint32_t threads, double* gpuSeconds, std::string* error,
+                         std::function<bool()> const& stop);
     bool bindCostBuffer(VkDeviceSize bytes, std::string* error);
     bool beginCostProfile(uint32_t pixels, std::string* error);
     bool endCostProfile(unsigned width, unsigned height, std::string* error);
@@ -744,7 +745,9 @@ struct VulkanDevice::Impl {
     // A slot in host memory needs no copy (Clear zeroes it in place).
     enum class Sync { Download, Upload, Clear };
     bool syncRenderBuffer(int slot, std::vector<VkBufferCopy> const& regions, Sync sync, std::string* error);
-    bool dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error);
+    // `stop`: polled between the submissions of a dispatch that has several; true ends it (false is returned).
+    bool dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error,
+                  std::function<bool()> const& stop);
     // The scene renders with the compute kernel (not callables).
     bool kernelLayout() const { return pipeline != VK_NULL_HANDLE && !callables; }
     // Records and submits a kernel run: waiting for it (chunk null), or

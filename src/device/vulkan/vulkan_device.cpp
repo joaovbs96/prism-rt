@@ -1889,7 +1889,7 @@ bool VulkanDevice::SampleBatches() const
 
 bool VulkanDevice::Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error)
 {
-    return m_impl->dispatch(frame, threads, gpuSeconds, error);
+    return m_impl->dispatch(frame, threads, gpuSeconds, error, [this] { return StopsDispatch(); });
 }
 int VulkanDevice::ChunksInFlight() const
 {
