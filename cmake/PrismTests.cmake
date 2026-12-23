@@ -1146,6 +1146,18 @@ if(PRISM_ENABLE_VULKAN)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_shader_failure.cmake)
     set_tests_properties(prism_cli_gpu_shader_failure_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    # A scene that does not fit in the device's memory (test hooks), in the CLI and in Hydra.
+    set(_prism_memory_hydra)
+    if(TARGET prism_hydra_render)
+        set(_prism_memory_hydra -DHYDRA_RENDER=$<TARGET_FILE:prism_hydra_render>)
+    endif()
+    add_test(NAME prism_cli_gpu_memory_exhaustion_vulkan
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_memory_hydra} -DDEVICE=vulkan
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_memory_exhaustion.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
+    set_tests_properties(prism_cli_gpu_memory_exhaustion_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
     add_test(NAME prism_cli_gpu_size_limit_vulkan
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
             -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
@@ -1238,6 +1250,18 @@ if(PRISM_ENABLE_METAL)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_kernel_failure.cmake)
     set_tests_properties(prism_cli_gpu_kernel_failure_metal PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    # As on Vulkan: a scene that does not fit in the device's memory.
+    set(_prism_memory_hydra)
+    if(TARGET prism_hydra_render)
+        set(_prism_memory_hydra -DHYDRA_RENDER=$<TARGET_FILE:prism_hydra_render>)
+    endif()
+    add_test(NAME prism_cli_gpu_memory_exhaustion_metal
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_memory_hydra} -DDEVICE=metal
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_memory_exhaustion_metal.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
+    set_tests_properties(prism_cli_gpu_memory_exhaustion_metal PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
     # As on Vulkan: a lost device (in the CLI and in Hydra, where the
     # automatic device is Metal), and a failed GPU denoise.
     set(_prism_metal_lost_compare)
