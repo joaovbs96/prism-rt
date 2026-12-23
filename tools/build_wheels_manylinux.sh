@@ -5,7 +5,7 @@
 # "manylinux"):
 #
 #   tools/build_wheels_manylinux.sh [--engine podman|docker] [--jobs N] [--logs DIR] [--package]
-#       [--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO]
+#       [--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO] [--bundle | --bundle-assets DIR]
 #       --pbrt-source DIR --mitsuba-source DIR --core-source DIR <out dir>
 #
 # The scene plugins build from local checkouts of usd-pbrt, usd-mitsuba and
@@ -46,10 +46,16 @@
 # starting from the layers of the one before. --cache-from REPO and --cache-to
 # REPO (podman only) read and write the layer cache in an image repository,
 # such as a registry, so that machines without the local layers share them.
+#
+# --bundle takes the dependencies from the bundles of prism-rt-deps that
+# tools/deps.lock.json names (docs/dependency_bundle.md) instead of building
+# them: the stages deps-bundle and, for the package, usdview-bundle replace
+# the dependency stages. --bundle-assets DIR takes an unreleased stack from
+# DIR, a folder with its manifest.json and archives.
 set -euo pipefail
 
 engine="" jobs=$(( $(nproc) > 2 ? $(nproc) - 2 : 1 )) logs="" pbrt="" mitsuba="" core="" package=0
-until="" cache_from="" cache_to="" ref=""
+until="" cache_from="" cache_to="" ref="" bundle="" bundle_assets=""
 while [ $# -gt 0 ]; do
     case $1 in
         --engine) engine=$2; shift 2 ;;
@@ -63,13 +69,15 @@ while [ $# -gt 0 ]; do
         --ref) ref=$2; shift 2 ;;
         --cache-from) cache_from=$2; shift 2 ;;
         --cache-to) cache_to=$2; shift 2 ;;
+        --bundle) bundle=1; shift ;;
+        --bundle-assets) bundle=1 bundle_assets=$2; shift 2 ;;
         -*) echo "unknown option $1" >&2; exit 2 ;;
         *) break ;;
     esac
 done
 if [ $# -ne 1 ] || [ -z "$pbrt" ] || [ -z "$mitsuba" ] || [ -z "$core" ]; then
     echo "usage: $0 [--engine podman|docker] [--jobs N] [--logs DIR] [--package]" \
-         "[--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO]" \
+         "[--ref REF] [--until STAGE] [--cache-from REPO] [--cache-to REPO] [--bundle | --bundle-assets DIR]" \
          "--pbrt-source DIR --mitsuba-source DIR --core-source DIR <out dir>" >&2
     exit 2
 fi
@@ -172,6 +180,15 @@ for script in build_image_deps_linux.sh build_tbb_embree_oidn_linux.sh build_osd
               build_usd_fileformats.py build_wheel.py build_python_linux.sh build_openvdb.sh; do
     cmp -s "$repo/tools/$script" "$context/tools/$script" || cp "$repo/tools/$script" "$context/tools/"
 done
+# What the bundle stages read, with fixed times so that the layers stay valid.
+rm -rf "$context/bundle"
+if [ -n "$bundle" ]; then
+    mkdir -p "$context/bundle"
+    cp "$repo/tools/deps.lock.json" "$repo/external/prism-rt-deps/pins.json" \
+        "$repo/external/prism-rt-deps/consume/fetch_deps.py" "$repo/tools/ci/manylinux/bundle_prefix.sh" "$context/bundle/"
+    [ -z "$bundle_assets" ] || cp -r "$bundle_assets" "$context/bundle/assets"
+    find "$context/bundle" -exec touch -d @0 {} +
+fi
 commit=$(git -C "$repo" rev-parse HEAD)
 package_version=$(python3 -I "$repo/tools/ci/package_version.py" --commit "$commit" ${ref:+--ref "$ref"})
 if [ "$(git -C "$context/source" rev-parse HEAD 2>/dev/null)" != "$commit" ]; then
@@ -235,11 +252,17 @@ build_paths="$repo:$out"
 [ -z "${HOME:-}" ] || build_paths="$build_paths:$HOME"
 
 # A failed build leaves no wheelhouse or package, not even an earlier run's.
-stages="image cpu osd-materialx usd mdl dxc python openvdb plugins file-formats prism wheels test"
+deps_stages="image cpu osd-materialx usd mdl dxc" openvdb_stage=openvdb usdview_stages="plugins cpython usd-gl"
+deps_arg=()
+if [ -n "$bundle" ]; then
+    deps_stages=deps-bundle openvdb_stage="" usdview_stages=usdview-bundle
+    deps_arg=(--build-arg DEPS=bundle)
+fi
+stages="$deps_stages python $openvdb_stage plugins file-formats prism wheels test"
 package_dir="$out/package-usdview" package_target=package-usdview-archive
 archive_name="prismrt-$package_version-linux-x86_64"
 if [ $package = 1 ]; then
-    stages="image cpu osd-materialx usd mdl dxc python openvdb plugins cpython usd-gl plugins-gl file-formats-gl"
+    stages="$deps_stages python $openvdb_stage $usdview_stages plugins-gl file-formats-gl"
     stages="$stages prism-usdview package-usdview package-usdview-test"
     rm -rf "$package_dir"
 else
@@ -263,7 +286,8 @@ for stage in $stages; do
     if ! "$engine" build ${cache_args[@]+"${cache_args[@]}"} --target "$stage" -t "prismrt-manylinux:$stage" \
         -f "$repo/tools/ci/manylinux/Containerfile" \
         --build-arg "JOBS=$jobs" --build-arg "SOURCE_DATE_EPOCH=$epoch" --build-arg "BUILD_PATHS=$build_paths" \
-        ${version_arg[@]+"${version_arg[@]}"} -v "$logs/inner:/logs" "$context" > "$logs/$stage.log" 2>&1; then
+        ${deps_arg[@]+"${deps_arg[@]}"} ${version_arg[@]+"${version_arg[@]}"} \
+        -v "$logs/inner:/logs" "$context" > "$logs/$stage.log" 2>&1; then
         echo "error: stage $stage failed; last lines of $logs/$stage.log:" >&2
         tail -30 "$logs/$stage.log" >&2
         exit 1
@@ -276,7 +300,8 @@ for stage in $stages; do
 done
 if [ $package = 1 ]; then
     "$engine" build ${cache_args[@]+"${cache_args[@]}"} --target "$package_target" -f "$repo/tools/ci/manylinux/Containerfile" \
-        --build-arg "JOBS=$jobs" --build-arg "SOURCE_DATE_EPOCH=$epoch" "${version_arg[@]}" -v "$logs/inner:/logs" \
+        --build-arg "JOBS=$jobs" --build-arg "SOURCE_DATE_EPOCH=$epoch" ${deps_arg[@]+"${deps_arg[@]}"} \
+        "${version_arg[@]}" -v "$logs/inner:/logs" \
         --output "type=local,dest=$package_dir" "$context" > "$logs/$package_target.log" 2>&1 ||
         { tail -30 "$logs/$package_target.log" >&2; exit 1; }
     archive="$package_dir/$archive_name.tar.gz"
@@ -312,7 +337,7 @@ if [ $package = 1 ]; then
     exit 0
 fi
 "$engine" build ${cache_args[@]+"${cache_args[@]}"} --target wheelhouse -f "$repo/tools/ci/manylinux/Containerfile" \
-    --build-arg "JOBS=$jobs" --build-arg "SOURCE_DATE_EPOCH=$epoch" -v "$logs/inner:/logs" \
+    --build-arg "JOBS=$jobs" --build-arg "SOURCE_DATE_EPOCH=$epoch" ${deps_arg[@]+"${deps_arg[@]}"} -v "$logs/inner:/logs" \
     --output "type=local,dest=$out/wheelhouse" "$context" > "$logs/wheelhouse.log" 2>&1 ||
     { tail -30 "$logs/wheelhouse.log" >&2; exit 1; }
 cat "$logs/inner/wheels/auditwheel.log" 2>/dev/null | grep -E '^prismrt.*MiB$' || true
