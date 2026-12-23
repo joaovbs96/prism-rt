@@ -1701,7 +1701,9 @@ void VulkanDevice::RenderPass(SceneManager& scene, PassRequest const& request)
     }
     // A failed pass returns early with part of its output: the frontend
     // starts the accumulation again (TakeAccumulationRestart), on the CPU.
-    if (traces && LostDuringWork(scene, lostBefore)) m_restartAccumulation.store(true);
+    // After a timeout too; a device that was asked for then throws.
+    if (traces && (LostDuringWork(scene, lostBefore) || m_impl->unusable(nullptr)))
+        m_restartAccumulation.store(true);
 }
 
 bool VulkanDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)

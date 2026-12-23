@@ -3063,7 +3063,9 @@ void MetalDevice::RenderPass(SceneManager& scene, PassRequest const& request)
     }
     // A failed pass returns early with part of its output: the frontend
     // starts the accumulation again (TakeAccumulationRestart), on the CPU.
-    if (traces && LostDuringWork(scene, lostBefore)) m_restartAccumulation.store(true);
+    // A device that was asked for then throws.
+    if (traces && (LostDuringWork(scene, lostBefore) || m_impl->lost.load()))
+        m_restartAccumulation.store(true);
 }
 
 bool MetalDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)

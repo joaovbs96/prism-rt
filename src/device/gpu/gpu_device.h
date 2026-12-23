@@ -172,8 +172,8 @@ protected:
     bool m_accumulationGuidesOnly = false;
     // The default SubmitChunk's GPU time, for WaitChunk.
     double m_chunkSeconds = 0.0;
-    // The last RenderPass lost the device or could not place its shutter
-    // instant (TakeAccumulationRestart); the device's RenderPass clears it.
+    // The last RenderPass lost the device, timed out or could not place its
+    // shutter instant (TakeAccumulationRestart); the device's RenderPass clears it.
     std::atomic<bool> m_restartAccumulation{false};
 
     // Throws when a buffer of a width x height render exceeds the device's
