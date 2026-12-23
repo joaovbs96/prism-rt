@@ -1094,7 +1094,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         # against the pass mode 3e-7, 4e-5, 1e-7, 0.0055, 0.0006 normalized
         # RMSE (two seeds of the pass mode: 0.023, 0.024, 0.076, 0.081,
         # 0.027); at 1024 samples against the per-sample CPU 0.0042, 0.0028,
-        # 0.024, 0.010, 0.0072.
+        # 0.024, 0.010, 0.0072. Curves: 1.2e-5 and 0.0046.
         foreach(_case IN ITEMS "transform|0.01|0.01" "deform|0.01|0.01" "emitter|0.02|0.05" "light|0.02|0.03"
                                "quad|0.01|0.02" "curves|0.02|0.02")
             string(REPLACE "|" ";" _fields "${_case}")
