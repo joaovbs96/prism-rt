@@ -137,14 +137,25 @@ namespace mx = MaterialX;
 struct UsdBindingCaches {
     std::map<TfToken, std::unique_ptr<UsdShadeMaterialBindingAPI::BindingsCache>> bindings;
     UsdShadeMaterialBindingAPI::CollectionQueryCache collections;
+    // The bound material (or the empty path) of each prim CollectBoundMaterials resolved.
+    std::unordered_map<SdfPath, SdfPath, SdfPath::Hash> resolved;
 
+    // Safe from several threads once each purpose has its cache.
     UsdShadeMaterialBindingAPI::BindingsCache* For(TfToken const& purpose)
     {
+        if (auto found = bindings.find(purpose); found != bindings.end()) return found->second.get();
         auto& cache = bindings[purpose];
         if (!cache) cache = std::make_unique<UsdShadeMaterialBindingAPI::BindingsCache>();
         return cache.get();
     }
 };
+
+// The purposes a list of binding purposes stands for: full, then allPurpose when empty.
+inline std::vector<TfToken> const& BindingPurposes(std::vector<TfToken> const& purposes)
+{
+    static const std::vector<TfToken> defaults{UsdShadeTokens->full, UsdShadeTokens->allPurpose};
+    return purposes.empty() ? defaults : purposes;
+}
 
 // The material bound for the first of `purposes` with a binding (the empty
 // token is allPurpose), as Hydra resolves UsdRenderSettings
@@ -154,8 +165,7 @@ inline UsdShadeMaterial ComputeBoundMaterialFor(UsdPrim const& prim,
                                                 std::vector<TfToken> const& purposes,
                                                 UsdBindingCaches* caches = nullptr)
 {
-    static const std::vector<TfToken> defaults{UsdShadeTokens->full, UsdShadeTokens->allPurpose};
-    for (TfToken const& purpose : purposes.empty() ? defaults : purposes) {
+    for (TfToken const& purpose : BindingPurposes(purposes)) {
         UsdRelationship binding;
         const UsdShadeMaterialBindingAPI api(prim);
         UsdShadeMaterial material = caches

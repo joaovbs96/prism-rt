@@ -7,6 +7,7 @@
 #include <pxr/usd/sdf/schema.h>
 #include <pxr/usd/usd/colorSpaceAPI.h>
 #include <pxr/usd/usdShade/utils.h>
+#include <tbb/parallel_for.h>
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -194,16 +195,33 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
     std::set<SdfPath> required;
     // The materials double-sided geometry binds (their back-surface variants).
     std::set<SdfPath> doubleSided;
+    std::vector<UsdPrim> geometries;
     const auto predicate = UsdTraverseInstanceProxies(prism::usd_detail::LoadedPrims());
     for (const UsdPrim& geometry : UsdPrimRange(stage->GetPseudoRoot(), predicate)) {
         if (!geometry.IsA<UsdGeomMesh>() && !geometry.IsA<UsdGeomSphere>() && !geometry.IsA<UsdGeomCube>() &&
             !geometry.IsA<UsdGeomCylinder>() && !geometry.IsA<UsdGeomCone>() && !geometry.IsA<UsdGeomCapsule>() &&
             !geometry.IsA<UsdGeomPlane>() && !geometry.IsA<UsdGeomSubset>() && !geometry.IsA<UsdGeomBasisCurves>())
             continue;
-        if (auto material = ComputeBoundMaterialFor(geometry, bindingPurposes, bindingCaches)) {
-            required.insert(material.GetPath());
-            if (ShadesBackFaces(geometry, time)) doubleSided.insert(material.GetPath());
-        }
+        geometries.push_back(geometry);
+    }
+    UsdBindingCaches localCaches;
+    UsdBindingCaches& caches = bindingCaches ? *bindingCaches : localCaches;
+    for (TfToken const& purpose : BindingPurposes(bindingPurposes)) caches.For(purpose);
+    struct Bound {
+        SdfPath material;
+        bool backFaces = false;
+    };
+    std::vector<Bound> bound(geometries.size());
+    tbb::parallel_for(size_t(0), geometries.size(), [&](size_t i) {
+        const UsdShadeMaterial material = ComputeBoundMaterialFor(geometries[i], bindingPurposes, &caches);
+        if (material) bound[i] = {material.GetPath(), ShadesBackFaces(geometries[i], time)};
+    });
+    caches.resolved.reserve(geometries.size());
+    for (size_t i = 0; i < geometries.size(); ++i) {
+        caches.resolved.emplace(geometries[i].GetPath(), bound[i].material);
+        if (bound[i].material.IsEmpty()) continue;
+        required.insert(bound[i].material);
+        if (bound[i].backFaces) doubleSided.insert(bound[i].material);
     }
     for (const SdfPath& materialPath : required) {
         const UsdPrim prim = stage->GetPrimAtPath(materialPath);
@@ -241,9 +259,12 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
 Material* USDMesh::boundMaterial(pxr::UsdPrim const& prim)
 {
     if (!m_materialJob && m_mdl_material_lookup.empty()) return nullptr;
-    pxr::UsdShadeMaterial bound = ComputeBoundMaterialFor(prim, m_bindingPurposes, &m_bindingCaches);
-    if (!bound) return nullptr;
-    const pxr::SdfPath path = bound.GetPrim().GetPath();
+    pxr::SdfPath path;
+    if (auto known = m_bindingCaches.resolved.find(prim.GetPath()); known != m_bindingCaches.resolved.end())
+        path = known->second;
+    else if (auto bound = ComputeBoundMaterialFor(prim, m_bindingPurposes, &m_bindingCaches))
+        path = bound.GetPrim().GetPath();
+    if (path.IsEmpty()) return nullptr;
     // Deferred materials: the bound material's placeholder.
     auto find = [&](pxr::SdfPath const& material) -> Material* {
         if (m_materialJob) return placeholder(material);
