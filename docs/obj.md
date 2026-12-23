@@ -17,7 +17,7 @@ OBJ files open through PrismRT's built-in loader or through a file format plugin
 
 - Maps and `mtllib` files outside the folder of the `.obj` file (paths with `..`, absolute paths) are dropped with a warning.
 - `-colorspace` is ignored, with a warning.
-- `map_Ks`, `map_Ns` and bump maps are converted to roughness and normal maps when the file loads.
+- `map_Ks`, `map_Ns` and bump maps are converted to roughness and normal maps when they are first read.
 - All files of an `mtllib` line are read. The built-in loader reads the first one that it finds.
 - A displaced quad is refined as one face. The built-in loader splits it into two triangles first.
 
