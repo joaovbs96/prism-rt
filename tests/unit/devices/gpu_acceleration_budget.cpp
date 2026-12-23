@@ -150,6 +150,23 @@ int main()
           "a slot over the range: " + slot);
     check(SceneBufferLimitError("x", 1ull << 40, 0).empty(), "no range known");
 
+    // A failed allocation.
+    const std::string failed = AllocationError("cannot allocate the buffers", 2500000000ull);
+    check(contains(failed, "out of device memory: cannot allocate the buffers (an allocation of 2.50 GB failed); "),
+          "the error maps to OutOfMemory and names the step and the size: " + failed);
+    check(contains(AllocationError("x", 48), "(an allocation of 48 bytes failed)"), "a small size in bytes");
+    check(contains(AllocationError("x", 0), "out of device memory: x; "), "no size known");
+    setEnv("PRISM_GPU_SIMULATE_ALLOCATION_FAILURE", nullptr);
+    check(!SimulateAllocationFailure() && !SimulateAllocationFailure(), "without the hook no allocation fails");
+    setEnv("PRISM_GPU_SIMULATE_ALLOCATION_FAILURE", "3");
+    check(!SimulateAllocationFailure() && !SimulateAllocationFailure(), "the allocations before the third are made");
+    check(SimulateAllocationFailure() && SimulateAllocationFailure(), "the third and every later one fail");
+    setEnv("PRISM_GPU_SIMULATE_ALLOCATION_FAILURE", nullptr);
+    check(!SimulateAllocationFailure(), "without the hook allocations are made again");
+    setEnv("PRISM_GPU_SIMULATE_ALLOCATION_FAILURE", "2");
+    check(!SimulateAllocationFailure() && SimulateAllocationFailure(), "and the count starts again");
+    setEnv("PRISM_GPU_SIMULATE_ALLOCATION_FAILURE", nullptr);
+
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

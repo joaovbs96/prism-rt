@@ -798,17 +798,19 @@ add_executable(prism_scene_incremental_test tests/unit/scene/scene_incremental_t
 target_link_libraries(prism_scene_incremental_test PRIVATE prism)
 add_test(NAME prism_scene_incremental_test COMMAND prism_scene_incremental_test)
 set_tests_properties(prism_scene_incremental_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 900)
-# Instance moves on one Vulkan session's device against fresh scenes.
+# Instance moves and random edits on one Vulkan session's device against fresh scenes.
 if(PRISM_ENABLE_VULKAN)
     add_test(NAME prism_scene_incremental_vulkan_test COMMAND prism_scene_incremental_test vulkan-moves)
-    set_tests_properties(prism_scene_incremental_vulkan_test PROPERTIES
+    add_test(NAME prism_scene_random_edits_vulkan_test COMMAND prism_scene_incremental_test vulkan-random-edits)
+    set_tests_properties(prism_scene_incremental_vulkan_test prism_scene_random_edits_vulkan_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/scene_incremental_vulkan_cache"
         TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
 endif()
 # The same on Metal.
 if(PRISM_ENABLE_METAL)
     add_test(NAME prism_scene_incremental_metal_test COMMAND prism_scene_incremental_test metal-moves)
-    set_tests_properties(prism_scene_incremental_metal_test PROPERTIES
+    add_test(NAME prism_scene_random_edits_metal_test COMMAND prism_scene_incremental_test metal-random-edits)
+    set_tests_properties(prism_scene_incremental_metal_test prism_scene_random_edits_metal_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/scene_incremental_metal_cache"
         TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
 endif()
@@ -1165,6 +1167,28 @@ if(PRISM_ENABLE_VULKAN)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_shader_failure.cmake)
     set_tests_properties(prism_cli_gpu_shader_failure_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    # A scene that does not fit in the device's memory (test hooks), in the CLI and in Hydra.
+    set(_prism_memory_hydra)
+    if(TARGET prism_hydra_render)
+        set(_prism_memory_hydra -DHYDRA_RENDER=$<TARGET_FILE:prism_hydra_render>)
+    endif()
+    add_test(NAME prism_cli_gpu_memory_exhaustion_vulkan
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_memory_hydra} -DDEVICE=vulkan
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_memory_exhaustion.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
+    set_tests_properties(prism_cli_gpu_memory_exhaustion_vulkan PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+        add_test(NAME prism_hydra_gpu_memory_motion_vulkan
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
+                -DCOMPARE=$<TARGET_FILE:prism_compare_images> -DDEVICE=vulkan
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_deform.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_memory_motion_vulkan
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_memory_motion.cmake)
+        set_tests_properties(prism_hydra_gpu_memory_motion_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    endif()
     add_test(NAME prism_cli_gpu_size_limit_vulkan
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
             -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
@@ -1257,6 +1281,28 @@ if(PRISM_ENABLE_METAL)
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_kernel_failure.cmake)
     set_tests_properties(prism_cli_gpu_kernel_failure_metal PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+    # As on Vulkan: a scene that does not fit in the device's memory.
+    set(_prism_memory_hydra)
+    if(TARGET prism_hydra_render)
+        set(_prism_memory_hydra -DHYDRA_RENDER=$<TARGET_FILE:prism_hydra_render>)
+    endif()
+    add_test(NAME prism_cli_gpu_memory_exhaustion_metal
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> ${_prism_memory_hydra} -DDEVICE=metal
+            -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_gpu_memory_exhaustion_metal.exr
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_gpu_memory_exhaustion.cmake)
+    set_tests_properties(prism_cli_gpu_memory_exhaustion_metal PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    if(TARGET prism_hydra_render AND TARGET prism_compare_images)
+        add_test(NAME prism_hydra_gpu_memory_motion_metal
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
+                -DCOMPARE=$<TARGET_FILE:prism_compare_images> -DDEVICE=metal
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_deform.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_memory_motion_metal
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_memory_motion.cmake)
+        set_tests_properties(prism_hydra_gpu_memory_motion_metal PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+    endif()
     # As on Vulkan: a lost device (in the CLI and in Hydra, where the
     # automatic device is Metal), and a failed GPU denoise.
     set(_prism_metal_lost_compare)

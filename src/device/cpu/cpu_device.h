@@ -10,7 +10,6 @@ namespace prism::motion { struct Layer; }
 
 namespace prism::device {
 
-class CpuPlacements;
 struct MneeGlassBounds;
 
 struct LightTable;
@@ -30,9 +29,6 @@ struct CpuSceneState {
     // The caustic pass runs (CausticPassSceneEnabled; `lights` holds its
     // alias table).
     bool caustic = false;
-    // Per-placement facts the integrator reads per hit (cpu_placements.h);
-    // they point into the scene and `lights`.
-    std::shared_ptr<const CpuPlacements> placements;
     // A blurring render's motion layer (its light table leaves the moving
     // emitters out); null: the static scene.
     std::shared_ptr<const prism::motion::Layer> motion;

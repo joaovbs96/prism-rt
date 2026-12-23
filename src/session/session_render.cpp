@@ -259,13 +259,11 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
         // triangle; spheres: none).
         auto resolveId = [&](output::AovKind kind, RayHit const& hit) -> int32_t {
             if (hit.geomid == int(RTC_INVALID_GEOMETRY_ID)) return -1;
-            auto const* ids = detail::SceneAccess::placement(scene, unsigned(hit.geomid));
+            auto const ids = detail::SceneAccess::placement(scene, unsigned(hit.geomid));
             if (!ids) return -1;
             if (kind == output::AovKind::PrimId) return ids->primId;
             if (kind == output::AovKind::InstanceId) return ids->instanceId;
-            if (ids->triangleList && ids->coarseFaces.size() == 0) return hit.primid;
-            return hit.primid >= 0 && size_t(hit.primid) < ids->coarseFaces.size()
-                ? int32_t(ids->coarseFaces[size_t(hit.primid)]) : -1;
+            return ids->element(hit.primid);
         };
         if (options.uvLayout) {
             // The texel centres' surface points (src/bake/surface_points.h):
@@ -274,14 +272,11 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             std::unique_ptr<bake::SurfacePointSource> source;
             if (layout.instance) {
                 const detail::CommittedRevision revision = detail::SceneAccess::committedRevision(scene);
-                int placement = -1;
+                const int placement = revision.placementOf(layout.instance);
                 bake::PlacementIds ids;
-                for (auto const& [id, info] : *revision.placements)
-                    if (info.instance == layout.instance) {
-                        placement = int(id);
-                        ids = {info.primId, info.instanceId, info.coarseFaces, info.triangleList};
-                        break;
-                    }
+                if (auto const info = revision.placement(unsigned(placement)))
+                    ids = {info->primId, info->instanceId,
+                           info->coarseFaces ? *info->coarseFaces : mesh::SharedFaceTable(), info->triangleList};
                 Check(placement >= 0, "the UV layout's instance is not placed in the committed scene "
                                       "(not committed, hidden or removed)");
                 source = std::make_unique<bake::MeshUvLayout>(manager, placement, std::move(ids), layout.uvSet,

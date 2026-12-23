@@ -247,6 +247,20 @@ if(PRISM_BUILD_HYDRA)
         set_tests_properties(${_name} PROPERTIES ENVIRONMENT "${_env}" LABELS python
             TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
     endforeach()
+    # A scene that does not fit in the GPU's memory (test hooks). The CPU
+    # fallback is part of it, so strict mode is off.
+    foreach(_prism_memory_device IN ITEMS vulkan metal)
+        string(TOUPPER "PRISM_ENABLE_${_prism_memory_device}" _prism_memory_enabled)
+        if(NOT ${_prism_memory_enabled})
+            continue()
+        endif()
+        add_test(NAME prism_python_gpu_memory_${_prism_memory_device}
+            COMMAND "${Python3_EXECUTABLE}" -m pytest -q -p no:cacheprovider -rs
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/python/test_gpu_memory.py")
+        set_tests_properties(prism_python_gpu_memory_${_prism_memory_device} PROPERTIES
+            ENVIRONMENT "${_prism_python_test_env};PRISM_TEST_GPU_DEVICE=${_prism_memory_device};PRISM_GPU_STRICT=0"
+            LABELS "python;gpu" TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
+    endforeach()
     # CLI-vs-Python parity: one test per case of test_parity_python.py (the
     # case names are read from its usd_case/gltf_case/obj_case entries), each
     # rendered bit-identically by the command line and through the package.

@@ -51,7 +51,7 @@ public:
         return geomid;
     }
 
-    // Placements bind the materials (SceneManager::placement_materials).
+    // Placements bind the materials (SceneManager::binding).
     Material* getMaterial(unsigned int, unsigned int) override { return material; }
 
     void applyTransform() override {}

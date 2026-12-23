@@ -974,7 +974,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # order lights differently, so the parity is within the noise (0.064 and
     # 0.016 normalized RMSE at 64 samples, 0.081 and 0.099 between two seeds)
     # and the mean agrees, as for the lights fixture.
-    foreach(_motion light emitter)
+    foreach(_motion light instanced_light emitter)
         prism_add_parity_fixture(NAME motion_${_motion} SCENE tests/hydra/fixtures/motion_${_motion}.usda NO_DOME
             SPP 64 TOLERANCE 0.1 MEAN_TOLERANCE 0.01 ARGS --time 1)
     endforeach()
@@ -2201,6 +2201,30 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME pointinstancer_unlisted SCENE tests/hydra/fixtures/pointinstancer_unlisted.usda)
     prism_add_parity_fixture(NAME subdivision_face_varying
         SCENE tests/hydra/fixtures/subdivision_face_varying.usda)
+    # Lights in instanced prototypes light once per visible instance: each
+    # scene in both loaders, and against a twin with the lamps placed one by one.
+    foreach(_scene instanced_lights instanced_lights_nested instanced_linking)
+        foreach(_twin "" _authored)
+            prism_add_parity_fixture(NAME ${_scene}${_twin} SCENE tests/hydra/fixtures/${_scene}${_twin}.usda
+                NO_DOME WIDTH 96 HEIGHT 64)
+        endforeach()
+        add_test(NAME prism_parity_${_scene}_as_authored
+            COMMAND prism_compare_images "${prism_parity_${_scene}_authored_dir}/cli/image.exr"
+                "${prism_parity_${_scene}_dir}/cli/image.exr" --tolerance 0.01)
+        set_tests_properties(prism_parity_${_scene}_as_authored PROPERTIES
+            FIXTURES_REQUIRED "prism_parity_${_scene};prism_parity_${_scene}_authored")
+    endforeach()
+    foreach(_device vulkan metal)
+        string(TOUPPER "${_device}" _upper)
+        if(PRISM_ENABLE_${_upper})
+            prism_add_parity_fixture(NAME instanced_lights_${_device} SCENE tests/hydra/fixtures/instanced_lights.usda
+                NO_DOME WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+            foreach(_scene instanced_lights_nested instanced_linking)
+                prism_add_parity_fixture(NAME ${_scene}_${_device} SCENE tests/hydra/fixtures/${_scene}.usda
+                    NO_DOME WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 HYDRA_DEVICE ${_device})
+            endforeach()
+        endif()
+    endforeach()
     # The prototype panel and its two instances overlap in one plane: which
     # surface wins there depends on each loader's geometry (the CLI keeps
     # uninstanced meshes in world space), so they differ at those pixels only.

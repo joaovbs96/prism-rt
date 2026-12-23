@@ -650,8 +650,7 @@ bool VulkanDevice::Impl::setInstant(SceneManager& scene, std::shared_ptr<const p
         allocated &= upload(kSlotPrimitiveMaterials, primitiveMaterials.data(),
                             primitiveMaterials.size() * sizeof(uint32_t));
         if (!allocated) {
-            if (error)
-                *error = "cannot allocate the scene's buffers: the device is out of memory or the allocation failed";
+            if (error) *error = "cannot allocate the scene's buffers";
             return false;
         }
         return flushUploads(error);

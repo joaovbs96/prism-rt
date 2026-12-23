@@ -8,6 +8,7 @@
 #include <pxr/imaging/hd/materialBindingsSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/utils.h>
+#include "integration_fixture.h"
 #include "hydra/scene_bridge.h"
 #include "hydra/render_buffer.h"
 #include "hydra/native_tasks.h"
@@ -467,7 +468,10 @@ bool PumpPrepare(prism::hydra::SceneBridge &bridge,
         changed |= bridge.Prepare(camera, bindings, renderTags, width, height);
     }
     VtDictionary const stats = bridge.GetStats();
-    return changed && !BoolStat(stats, "preparationPending") &&
+    const size_t misplaced = prism::hydra::test::PlacementCheck::Misplaced(bridge);
+    if (misplaced)
+        std::cerr << misplaced << " placements do not have their prototype's geometry\n";
+    return changed && !misplaced && !BoolStat(stats, "preparationPending") &&
         Stat(stats, "displayedGeneration") >= targetGeneration;
 }
 
@@ -522,7 +526,7 @@ Color3 TraceTriangle(bool instanced, bool mirrored, bool *zeroTangent)
     mesh->material_override = &material;
     if (!instanced) {
         const unsigned id = mesh->setupEmbree(device, scene.scene);
-        scene.geometry.emplace(id, mesh.get());
+        scene.place(int(id), mesh.get(), false);
     } else {
         RTCScene prototype = rtcNewScene(device);
         mesh->setupEmbree(device, prototype);
@@ -536,13 +540,12 @@ Color3 TraceTriangle(bool instanced, bool mirrored, bool *zeroTangent)
         rtcCommitGeometry(instance);
         const unsigned id = rtcAttachGeometry(scene.scene, instance);
         rtcReleaseGeometry(instance);
-        scene.geometry.emplace(id, mesh.get());
-        scene.intersection_geometry.emplace(id, mesh->geom);
+        scene.place(int(id), mesh.get(), true);
         SceneManager::PlacementTransform placement;
         placement.normal = {x,0,0, 0,1,0, 0,0,1};
         placement.tangent = placement.normal;
         placement.mirrored = mirrored;
-        scene.placement_transforms.emplace(id, placement);
+        scene.setPlacementTransform(int(id), placement);
         rtcReleaseScene(prototype);
     }
     rtcCommitScene(scene.scene);
@@ -566,9 +569,7 @@ Color3 TraceTriangle(bool instanced, bool mirrored, bool *zeroTangent)
     request.seed = 17;
     const std::vector<float> pixels = cpu.RenderImage(scene, request);
     const Color3 result(pixels[0], pixels[1], pixels[2]);
-    scene.geometry.clear();
-    scene.intersection_geometry.clear();
-    scene.placement_transforms.clear();
+    scene.clearPlacements();
     if (mesh->geom) rtcReleaseGeometry(mesh->geom);
     delete mesh->transform;
     mesh->transform = nullptr;
@@ -610,7 +611,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
     RTCScene prototype = nullptr;
     if (!instanced) {
         const unsigned id = mesh->setupEmbree(device, scene.scene);
-        scene.geometry.emplace(id, mesh.get());
+        scene.place(int(id), mesh.get(), false);
     } else {
         prototype = rtcNewScene(device);
         mesh->setupEmbree(device, prototype);
@@ -626,8 +627,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
         rtcCommitGeometry(instance);
         const unsigned id = rtcAttachGeometry(scene.scene, instance);
         rtcReleaseGeometry(instance);
-        scene.geometry.emplace(id, mesh.get());
-        scene.intersection_geometry.emplace(id, mesh->geom);
+        scene.place(int(id), mesh.get(), true);
         SceneManager::PlacementTransform placement;
         for (int row = 0; row < 3; ++row)
             for (int column = 0; column < 3; ++column) {
@@ -636,7 +636,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
                 placement.tangent[row * 3 + column] = float(world[row][column]);
             }
         placement.mirrored = mirrored;
-        scene.placement_transforms.emplace(id, placement);
+        scene.setPlacementTransform(int(id), placement);
     }
     rtcCommitScene(scene.scene);
     const GfVec3d a = world.Transform(local[0]);
@@ -652,9 +652,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
         Float3(float(-geometric[0]), float(-geometric[1]),
                float(-geometric[2]))));
     HitSignature result{hit.p, hit.n, hit.tangent, hit.front_face};
-    scene.geometry.clear();
-    scene.intersection_geometry.clear();
-    scene.placement_transforms.clear();
+    scene.clearPlacements();
     if (mesh->geom) rtcReleaseGeometry(mesh->geom);
     delete mesh->transform;
     mesh->transform = nullptr;
@@ -691,8 +689,7 @@ RayHit HitTransformedSphere(bool mirrored)
     rtcCommitGeometry(instance);
     const unsigned id = rtcAttachGeometry(scene.scene, instance);
     rtcReleaseGeometry(instance);
-    scene.geometry.emplace(id, &sphere);
-    scene.intersection_geometry.emplace(id, sphere.geom);
+    scene.place(int(id), &sphere, true);
     SceneManager::PlacementTransform placement;
     for (int row = 0; row < 3; ++row)
         for (int column = 0; column < 3; ++column) {
@@ -702,7 +699,7 @@ RayHit HitTransformedSphere(bool mirrored)
         }
     placement.mirrored = mirrored;
     placement.flipOrientation = false;
-    scene.placement_transforms.emplace(id, placement);
+    scene.setPlacementTransform(int(id), placement);
     rtcCommitScene(scene.scene);
 
     const GfVec3d surface = world.Transform(GfVec3d(1, 0, 0));
@@ -714,9 +711,7 @@ RayHit HitTransformedSphere(bool mirrored)
                float(surface[2] + 2 * outward[2])),
         Float3(float(-outward[0]), float(-outward[1]),
                float(-outward[2]))));
-    scene.geometry.clear();
-    scene.intersection_geometry.clear();
-    scene.placement_transforms.clear();
+    scene.clearPlacements();
     rtcReleaseGeometry(sphere.geom);
     sphere.geom = nullptr;
     delete sphere.transform;
@@ -2366,6 +2361,23 @@ int main(int argc, char **argv)
                         Stat(batchStats, "sphereBatchEntriesUpdated") ==
                             materialUpdates + 1,
                     "sphere material edit rebuilt geometry or touched siblings");
+        // An edit of one entry writes its batch's material table once, not
+        // once per entry.
+        for (const bool moved : {true, false}) {
+            const int64_t materialBytes = Stat(bridge.GetStats(), "sphereBatchMaterialBytes");
+            scene->AddPrims({{SdfPath("/Batch/S5"), HdPrimTypeTokens->sphere,
+                FixtureSphereData(0.05, GfVec3d(5.0, 0.0, 0.5),
+                                  moved ? GfVec3f(0.5f) : GfVec3f(0.8f, 0.1f, 0.2f))}});
+            bridge.MarkSceneDirty(moved ? prism::hydra::SceneDirtyKind::Prototype
+                                        : prism::hydra::SceneDirtyKind::Material,
+                                  SdfPath("/Batch/S5"));
+            ok &= Check(PumpPrepare(bridge, camera, aovs, geometryTags,
+                                    resolution, resolution),
+                        "edit of a full sphere batch did not prepare");
+            ok &= Check(Stat(bridge.GetStats(), "sphereBatchMaterialBytes") ==
+                            materialBytes + int64_t(1024 * sizeof(void *)),
+                        "an edit of one sphere copied its batch's materials more than once");
+        }
         ok &= Check(Stat(batchStats, "embreeLiveBytes") > 0 &&
                         Stat(batchStats, "embreePeakBytes") >=
                             Stat(batchStats, "embreeLiveBytes"),

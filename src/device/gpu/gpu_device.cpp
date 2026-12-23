@@ -216,16 +216,25 @@ std::string FailureHint(std::string const& error)
     return " Rerun with PRISM_GPU_VERBOSE=1 for details, or render with --device cpu.";
 }
 
+// Logs why a pass ends early. A shortage of device memory is thrown instead:
+// the caller would accumulate the pass as black.
+void ReportPassFailure(std::string const& message)
+{
+    if (message.find("out of device memory") != std::string::npos)
+        ThrowRenderFailure(message + "." + FailureHint(message), message);
+    std::cerr << message << '\n';
+}
+} // namespace
+
 // A failed render as an exception: the error codes clients can act on
 // (prism::ErrorCode::DeviceLost, OutOfMemory) when the device reported one.
-[[noreturn]] void ThrowRenderFailure(std::string const& message, std::string const& error)
+void ThrowRenderFailure(std::string const& message, std::string const& error)
 {
     if (error.find("device lost") != std::string::npos) throw prism::Error(prism::ErrorCode::DeviceLost, message);
     if (error.find("out of device memory") != std::string::npos)
         throw prism::Error(prism::ErrorCode::OutOfMemory, message);
     throw std::runtime_error(message);
 }
-} // namespace
 
 bool GpuRenderDevice::ClearRenderBuffer(int slot, size_t bytes, std::string* error)
 {
@@ -252,9 +261,9 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     // A failed render throws: returning the zeroed image would save a black
     // picture and report success.
     if (!PrepareScene(scene, &error))
-        throw std::runtime_error(std::string(LogPrefix()) + "cannot prepare the scene for the GPU: " + error);
+        ThrowRenderFailure(std::string(LogPrefix()) + "cannot prepare the scene for the GPU: " + error, error);
     if (lightAovs && !PrepareLightAovs(&error))
-        throw std::runtime_error(std::string(LogPrefix()) + "cannot build the light AOV kernel: " + error);
+        ThrowRenderFailure(std::string(LogPrefix()) + "cannot build the light AOV kernel: " + error, error);
     // Denoising alone needs only the guides (GuidesOnlyAovs).
     const bool guidesOnly = lightAovs && request.lightAovs == nullptr && GuidesOnlyAovs();
     const size_t aovEntries = guidesOnly ? kGuideEntries : kAovEntries;
@@ -305,7 +314,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     // (ApplyMotion), so pixels never take several samples per dispatch.
     const bool blurs = request.camera.motion.active;
     if (!ApplyMotion(scene, request.camera, 0, request.seed, frame, &error))
-        throw std::runtime_error(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " + error);
+        ThrowRenderFailure(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " + error, error);
     // Streamed textures settle first, so every sample sees the same levels.
     if (StreamsTextures()) {
         SettleWithFrame(frame, kModeImage, count);
@@ -390,7 +399,8 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
         if (sample == 0) f.settings.z |= kFrameSeedRng;
         if (caustic) CausticSettings(f, uint32_t(list.size()));
         if (blurs && sample > 0 && !ApplyMotion(scene, request.camera, sample, request.seed, f, &error))
-            throw std::runtime_error(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " + error);
+            ThrowRenderFailure(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " + error,
+                               error);
         const double gpuBefore = gpuSeconds;
         const bool dispatched = sample == failSample
             ? (error = "simulated dispatch failure (PRISM_GPU_FAIL_DISPATCH_AT)", false)
@@ -566,7 +576,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
             output = static_cast<float*>(RenderBuffer(kSlotOutput, outputBytes));
             std::memcpy(rng, request.rngStates, pixels * 4);
             if (!UploadRenderBuffer(kSlotRng, {{0, pixels * 4}}, &error)) {
-                std::cerr << LogPrefix() << "cannot write the random states: " << error << '\n';
+                ReportPassFailure(std::string(LogPrefix()) + "cannot write the random states: " + error);
                 return;
             }
         }
@@ -588,9 +598,11 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         if (guidesOnly) frame.settings.z |= kFrameGuidesOnly;
         frame.settings.w = request.seed;
         frame.counts.z = uint32_t(std::max(0, request.sample));
-        // Motion blur: the pass at its instant.
+        // Motion blur: the pass at its instant. Without it the scene renders
+        // on the CPU from now on (SetInstant), and this pass is no sample.
         if (!ApplyMotion(scene, request.camera, request.sample, request.seed, frame, &error)) {
             std::cerr << LogPrefix() << error << '\n';
+            m_restartAccumulation.store(true);
             return;
         }
         if (traceColor) BeginWork(kModePass, request.sample);
@@ -608,7 +620,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                 if (!TraceCausticRound(frame, uint32_t(std::max(0, request.sample)), paths,
                                        CausticPassSeed(request.seed, tile.y * width + tile.x), uint32_t(pixels),
                                        &causticColor, &seconds, &error)) {
-                    std::cerr << LogPrefix() << "the caustic pass failed: " << error << '\n';
+                    ReportPassFailure(std::string(LogPrefix()) + "the caustic pass failed: " + error);
                     return;
                 }
                 CausticSettings(frame, paths);
@@ -623,7 +635,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     const bool gpuWork = traceColor;
     const size_t depth = size_t(std::max(1, gpuWork ? ChunksInFlight() : 1));
     if (gpuWork && !BeginChunks(pixels, &error)) {
-        std::cerr << LogPrefix() << error << '\n';
+        ReportPassFailure(LogPrefix() + error);
         return;
     }
     // The pass's pixel list, chunk after chunk (at most every pixel).
@@ -719,7 +731,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                 GpuFrame f = frame;
                 f.work = {uint32_t(chunk.size), 0, traceColor ? kModePass : kModePrimary, 0};
                 if (!SubmitChunk(f, list.data() + chunk.offset, uint32_t(chunk.size), chunk.offset, &error)) {
-                    std::cerr << LogPrefix() << error << '\n';
+                    ReportPassFailure(LogPrefix() + error);
                     return;
                 }
                 chunk.submitted = true;
@@ -735,7 +747,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         auto const rayStart = Clock::now();
         if (chunk.submitted) {
             if (!WaitChunk(&passGpuSeconds, &error)) {
-                std::cerr << LogPrefix() << error << '\n';
+                ReportPassFailure(LogPrefix() + error);
                 return;
             }
             if (traceColor) passPixels += chunk.size;

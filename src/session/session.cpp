@@ -669,14 +669,12 @@ Pick Session::pick(unsigned x, unsigned y) const
     pick.position = hit.p;
     pick.normal = hit.n;
     output::ResolveGeometricAov(output::AovKind::Depth, hit, worldToView, projection, &pick.depth);
-    if (auto const* ids = revision.placement(unsigned(hit.geomid))) {
+    if (auto const ids = revision.placement(unsigned(hit.geomid))) {
         pick.instance = ids->instance;
         pick.primId = ids->primId;
         pick.instanceId = ids->instanceId;
         pick.userData = ids->userData;
-        if (ids->triangleList && ids->coarseFaces.size() == 0) pick.elementId = hit.primid;
-        else if (hit.primid >= 0 && size_t(hit.primid) < ids->coarseFaces.size())
-            pick.elementId = int32_t(ids->coarseFaces[size_t(hit.primid)]);
+        pick.elementId = ids->element(hit.primid);
     }
     return pick;
 }

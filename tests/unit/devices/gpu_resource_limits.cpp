@@ -115,6 +115,10 @@ int main()
         check(count.live() == 4 && count.acquire(), "a release makes room for one more");
         for (int i = 0; i < 10; ++i) count.release();
         check(count.live() == 0, "releases never go below zero");
+        count.setFailed(4096);
+        check(count.failed() == 4096 && count.failed() == 4096, "a failed allocation is noted until it is cleared");
+        count.setFailed(0);
+        check(count.failed() == 0, "and no longer after that");
 
         AllocationCount unlimited;
         for (int i = 0; i < 10000; ++i) check(unlimited.acquire(), "without a known limit nothing is refused");

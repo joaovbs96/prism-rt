@@ -278,8 +278,18 @@ struct Snapshot {
     std::unique_ptr<Environment> environment;
     // With several domes: each of them; `environment` is then their composite.
     std::vector<std::unique_ptr<Environment>> domeEnvironments;
-    // Light/shadow-link categories of the lights, as bits (SceneLight).
-    prism::revision::LinkCategories<TfToken, TfToken::HashFunctor> lightLinkBits, shadowLinkBits;
+    // Light/shadow-link categories of the lights, as bits (SceneLight), and
+    // their collections, which instanced prims and the lights of instances are
+    // matched with. A category is told apart by the native prototype its light
+    // lies in (prism::usd::LinkScope).
+    using LinkCategory = std::pair<TfToken, SdfPath>;
+    struct LinkCollection {
+        SdfPathExpression expression;  // of USD's paths
+        bool instancedLight = false;
+        bool operator==(LinkCollection const&) const = default;
+    };
+    prism::revision::LinkCategories<LinkCategory, TfHash> lightLinkBits, shadowLinkBits;
+    std::unordered_map<LinkCategory, LinkCollection, TfHash> linkCollections;
     std::unordered_map<unsigned int, int> geomToPrimId;
     std::unordered_map<unsigned int, SharedFaceTable> geomToCoarseFaces;
     std::unordered_map<unsigned int, int> geomToInstanceId;
@@ -323,8 +333,17 @@ struct Snapshot {
     // The application's default dome light (usdview's "Enable Default Dome
     // Light"), held back until the scene's own domes are known.
     SdfPath defaultDomePath;
-    // The prim of each of scene->lights (moving lights: _ComputeMotion).
-    std::vector<SdfPath> lightPaths;
+    // The prim and the instancing chain of each of scene->lights (moving
+    // lights: _ComputeMotion).
+    struct LightPlacement {
+        SdfPath path;
+        std::vector<InstanceLevel> chain;
+    };
+    std::vector<LightPlacement> lightPlacements;
+    // The instancers that place light prims, at every level (_MovesLights).
+    std::unordered_set<SdfPath, SdfPath::Hash> lightInstancers;
+    // The USD prims of the environment's domes that lie in instanced prototypes.
+    std::unordered_set<SdfPath, SdfPath::Hash> instancedDomes;
     std::unordered_set<std::string> warnedFeatures;
     std::unordered_set<SdfPath, SdfPath::Hash> warnedMotionPaths;
     std::unordered_map<SdfPath, Prototype, SdfPath::Hash> prototypes;
@@ -380,6 +399,7 @@ struct Snapshot {
     uint64_t lastStructuralPlacementsDetached = 0;
     uint64_t sphereBatchRebuilds = 0;
     uint64_t sphereBatchEntriesUpdated = 0;
+    uint64_t sphereBatchMaterialBytes = 0;  // written to the batches' material tables
     uint64_t sphereBatchConservativeFallbacks = 0;
     uint64_t pickingTopologyFailures = 0;
 
@@ -391,9 +411,7 @@ struct Snapshot {
             ++prototypePool->residencyClock;
         }
         if (scene) {
-            scene->geometry.clear();
-            scene->intersection_geometry.clear();
-            scene->placement_materials.clear();
+            scene->clearPlacements();
             if (scene->scene) rtcReleaseScene(scene->scene);
         }
         scene.reset();
@@ -583,12 +601,25 @@ bool _ChangedInstanceInputs(HdContainerDataSourceHandle const &oldSource,
     uint64_t *scanned);
 bool _PlacementTransformFromChain(HdSceneIndexBaseRefPtr const &index,
     SdfPath prototype, std::vector<InstanceLevel> const &chain, GfMatrix4d *result, float time = 0.0f);
+// The USD paths of a prim that `chain` instances (prism::usd::LinkPaths): in the
+// native prototypes it lies in, innermost first, then in the scene (an instance
+// proxy for native instances, which set `perInstance`).
+std::vector<SdfPathVector> _InstancePaths(HdSceneIndexBaseRefPtr const &index, SdfPath path,
+    std::vector<InstanceLevel> const &chain, bool *perInstance = nullptr);
+// The USD prim a prim of an instanced prototype copies (/__Prototype_<n>/...
+// for native instances).
+SdfPath _PrototypePrimPath(SdfPath const &path);
+// A path expression of the prim at `path` with USD's paths: UsdImaging's copies
+// of a prototype name the prims of the copy.
+SdfPathExpression _PrototypeExpression(SdfPath path, SdfPathExpression expression);
 void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, RenderSettings const &settings);
 
 // Spheres (spheres.cpp).
 bool _BatchableSphereTransform(GfMatrix4d const &world, Float3 *center,
                                float *scale);
 void _FlushSphereBatches(Snapshot *snapshot);
+// Binds the materials of the batch's entries to its placement.
+void _BindSphereBatch(Snapshot *snapshot, Snapshot::SphereBatch const &batch);
 void _BuildPickingInstanceTopologies(Snapshot *snapshot,
                                      PickingTable *picking,
                                      std::unordered_set<int> const *affected = nullptr);
@@ -644,6 +675,8 @@ bool _IsEngineLightPath(SdfPath const &path);
 void _ApplyDefaultDome(HdSceneIndexBaseRefPtr const &scene, Snapshot *snapshot);
 void _AddLight(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
                HdSceneIndexPrim const &prim, Snapshot *snapshot);
+// Whether a placement edit of `paths` (empty: of every prim) moves instanced lights.
+bool _MovesLights(Snapshot const &snapshot, std::unordered_set<SdfPath, SdfPath::Hash> const &paths);
 
 // Snapshot builds (build.cpp).
 void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,

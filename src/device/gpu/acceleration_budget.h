@@ -8,6 +8,7 @@
 // be tested without a device.
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
@@ -61,6 +62,28 @@ inline std::string AccelerationMemoryError(AccelerationMemory const& need, uint6
                        "with --device cpu",
                        MemorySize(need.total()), MemorySize(need.storage), MemorySize(need.scratch),
                        MemorySize(need.instances), MemorySize(available));
+}
+
+// The error of a step whose allocation of `bytes` (0: not known) failed. It
+// names "out of device memory", as AccelerationMemoryError does.
+inline std::string AllocationError(std::string const& step, uint64_t bytes)
+{
+    const std::string size = bytes < 1000000ull ? std::format("{} bytes", bytes) : MemorySize(bytes);
+    return std::format("out of device memory: {}{}; lower the texture budget (--gpu-texture-budget-mib), close "
+                       "other programs that use the GPU, or render with --device cpu",
+                       step, bytes ? " (an allocation of " + size + " failed)" : std::string());
+}
+
+// Test hook: with PRISM_GPU_SIMULATE_ALLOCATION_FAILURE=<n>, the n-th
+// allocation of GPU memory (1 the first) and every later one fail: true for
+// those, which are then not made. The count starts again when it is unset.
+inline bool SimulateAllocationFailure()
+{
+    static std::atomic<unsigned long long> allocations{0};
+    const char* hook = std::getenv("PRISM_GPU_SIMULATE_ALLOCATION_FAILURE");
+    const unsigned long long first = hook ? std::strtoull(hook, nullptr, 10) : 0;
+    if (!first) allocations = 0;
+    return first && ++allocations >= first;
 }
 
 // A run of consecutive bottom-level builds [begin, end) recorded in one

@@ -61,10 +61,10 @@ struct LightTable {
     // Triangles of varying emission, by placement: the selection density per
     // unit area of each primitive, negative when only its front face emits,
     // 0 for primitives next-event estimation does not sample.
-    std::unordered_map<int, std::vector<float>> varyingEmitters;
+    PlacementTable<std::vector<float>> varyingEmitters;
     // Emissive analytic spheres (kLightGeometric records), by placement: the
     // record of each primitive (kNoEmitterSphere: none).
-    std::unordered_map<int, std::vector<uint32_t>> sphereEmitters;
+    PlacementTable<std::vector<uint32_t>> sphereEmitters;
     size_t emitterSpheres = 0;
     bool emitterSpheresOverBudget = false;
     size_t varyingEmitterTriangles = 0;   // their records (part of emitterTriangles)
@@ -115,6 +115,8 @@ constexpr size_t kMaxEmitterSpheres = size_t(1) << 16;
 // Analytic lights and emissive spheres together up to this many: the spheres
 // join the analytic lights (PathTracer::kMaxSpatialLights).
 constexpr size_t kMaxAnalyticEmitterSpheres = 64;
+// Analytic lights beyond this many slow every ray down enough to warn about.
+constexpr uint32_t kManyAnalyticLights = 1000;
 // Triangles of varying emission beyond this many are left to BSDF sampling
 // (a record is 112 bytes). PRISM_MAX_VARYING_EMITTER_TRIANGLES lowers the
 // limit for tests of what counts against it.
@@ -186,9 +188,8 @@ inline bool MovingTriangle(SceneManager& scene, prism::motion::Layer const& laye
                            unsigned primitive, bool swapped, float time, Float3 local[3], Float3 world[3],
                            PlacementAtTime* cache = nullptr)
 {
-    auto found = scene.geometry.find(placement);
-    if (found == scene.geometry.end() || !found->second) return false;
-    auto* mesh = dynamic_cast<Mesh*>(found->second);
+    Geometry* geometry = scene.placedGeometry(placement);
+    auto* mesh = dynamic_cast<Mesh*>(geometry);
     if (!mesh || 3 * size_t(primitive) + 2 >= mesh->indices.size()) return false;
     prism::motion::MovingPlacement const* moving = layer.find(placement);
     unsigned const* idx = &mesh->indices[3 * size_t(primitive)];
@@ -206,8 +207,8 @@ inline bool MovingTriangle(SceneManager& scene, prism::motion::Layer const& laye
             local[c] = Float3(pa[0] + f * (pb[0] - pa[0]), pa[1] + f * (pb[1] - pa[1]), pa[2] + f * (pb[2] - pa[2]));
         }
     } else {
-        float const* v = found->second->geom ? static_cast<float const*>(
-            rtcGetGeometryBufferData(found->second->geom, RTC_BUFFER_TYPE_VERTEX, 0)) : nullptr;
+        float const* v = geometry->geom ? static_cast<float const*>(
+            rtcGetGeometryBufferData(geometry->geom, RTC_BUFFER_TYPE_VERTEX, 0)) : nullptr;
         for (int c = 0; c < 3; ++c)
             local[c] = v ? Float3(v[3 * size_t(idx[c])], v[3 * size_t(idx[c]) + 1], v[3 * size_t(idx[c]) + 2])
                          : mesh->vertices[idx[c]];

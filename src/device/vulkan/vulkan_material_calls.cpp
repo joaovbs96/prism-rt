@@ -4,6 +4,7 @@
 #include "vulkan_cost_profile.h"
 #include "shared_compiles.h"
 
+#include "device/gpu/acceleration_budget.h"
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/program_set_code.h"
 #include "device/gpu/hlsl_compiler.h"
@@ -1333,10 +1334,11 @@ bool MaterialCallPipeline::createBindingTable(uint32_t groups, std::string* erro
         if (error) *error = m_allocations->limitError();
         return false;
     }
-    if (type == ~0u || vkAllocateMemory(m_device, &allocation, nullptr, &m_tableMemory) != VK_SUCCESS) {
+    if (type == ~0u || gpu::SimulateAllocationFailure() ||
+        vkAllocateMemory(m_device, &allocation, nullptr, &m_tableMemory) != VK_SUCCESS) {
         m_tableMemory = VK_NULL_HANDLE;
         if (m_allocations) m_allocations->release();
-        if (error) *error = "cannot allocate the shader binding table";
+        if (error) *error = gpu::AllocationError("cannot allocate the shader binding table", allocation.allocationSize);
         return false;
     }
     vkBindBufferMemory(m_device, m_table, m_tableMemory, 0);

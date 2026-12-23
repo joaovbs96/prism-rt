@@ -65,13 +65,10 @@ public:
         if(raw.hit.geomID==RTC_INVALID_GEOMETRY_ID) return false;
         const unsigned int placementId=raw.hit.instID[0]!=RTC_INVALID_GEOMETRY_ID
             ? raw.hit.instID[0] : raw.hit.geomID;
-        auto geometry=snapshot->scene->geometry.find(placementId);
-        if(geometry==snapshot->scene->geometry.end()) return false;
-        Geometry* geom=geometry->second;
+        Geometry* geom=snapshot->scene->placedGeometry(int(placementId));
+        if(!geom) return false;
         RTCGeometry interpolation=geom->geom;
-        if(auto leaf=snapshot->scene->intersection_geometry.find(placementId);
-           leaf!=snapshot->scene->intersection_geometry.end()) interpolation=leaf->second;
-        const auto placement=snapshot->scene->placement_transforms.find(placementId);
+        auto const* placement=snapshot->scene->placementTransform(int(placementId));
         Float3 localAnalyticNormal;
         Float3 const* analyticNormal=nullptr;
         const auto transform=[](Float3 const& v,std::array<float,9> const& m) {
@@ -79,19 +76,19 @@ public:
                           v.x()*m[1]+v.y()*m[4]+v.z()*m[7],
                           v.x()*m[2]+v.y()*m[5]+v.z()*m[8]);
         };
-        if(placement!=snapshot->scene->placement_transforms.end()) {
+        if(placement) {
             Float3 normal(raw.hit.Ng_x,raw.hit.Ng_y,raw.hit.Ng_z);
             if(geom->type==RTC_GEOMETRY_TYPE_SPHERE_POINT) {
                 localAnalyticNormal=normal; analyticNormal=&localAnalyticNormal;
             }
-            normal=transform(normal,placement->second.normal);
+            normal=transform(normal,placement->normal);
             raw.hit.Ng_x=normal.x(); raw.hit.Ng_y=normal.y(); raw.hit.Ng_z=normal.z();
         }
         RayHit hit(raw,&interpolation,geom->type,analyticNormal);
         hit.geomid=static_cast<int>(placementId);
-        if(placement!=snapshot->scene->placement_transforms.end()) {
+        if(placement) {
             if(geom->type==RTC_GEOMETRY_TYPE_TRIANGLE)
-                hit.n=transform(hit.n,placement->second.normal).normalize();
+                hit.n=transform(hit.n,placement->normal).normalize();
         }
         result->primId=_PrimIdForHit(snapshot.get(),hit);
         result->instanceId=-1; result->elementId=-1;
@@ -1108,6 +1105,8 @@ VtDictionary SceneBridge::GetStats() const
         _impl->snapshot ? _impl->snapshot->sphereBatchRebuilds : 0));
     result["sphereBatchEntriesUpdated"] = VtValue(static_cast<int64_t>(
         _impl->snapshot ? _impl->snapshot->sphereBatchEntriesUpdated : 0));
+    result["sphereBatchMaterialBytes"] = VtValue(static_cast<int64_t>(
+        _impl->snapshot ? _impl->snapshot->sphereBatchMaterialBytes : 0));
     result["sphereBatchConservativeFallbacks"] = VtValue(
         static_cast<int64_t>(_impl->sphereBatchFallbacks));
     result["materialPrototypesVisited"] = VtValue(static_cast<int64_t>(

@@ -42,7 +42,7 @@ To turn motion blur off, use `--motion-blur false` on the command line, `prism:g
 | Velocities | `velocities` and `accelerations`, scaled by `motion:blurScale`. They take precedence over time samples |
 | Point instancers | Time samples, velocities and angular velocities |
 | Skeletons | UsdSkel animation |
-| Lights and emissive meshes | Their transform or deformation |
+| Lights and emissive meshes | Their transform or deformation, and that of the instances they lie in |
 
 These stay at the frame time: the deformation of curves, domes, other light attributes such as colour, and the camera's lens. `BasisCurves` blur with their transforms; when their points or `velocities` move them over the shutter, PrismRT warns once. glTF and OBJ files have no motion.
 

@@ -134,14 +134,31 @@ CommittedRevision SceneAccess::committedRevision(Scene const& scene)
     if (!revision) Throw(ErrorCode::InvalidArgument, "the scene has not been committed");
     CommittedRevision result;
     result.manager = std::shared_ptr<SceneManager>(revision, revision->manager.get());
-    result.placements = std::shared_ptr<const PlacementTable<PlacementInfo>>(revision, &revision->placements);
+    result.scene = revision;
     result.revision = scene.m_impl->revision.load();
     return result;
 }
 
-PlacementInfo const* CommittedRevision::placement(unsigned geometryId) const
+std::optional<PlacementInfo> CommittedRevision::placement(unsigned geometryId) const
 {
-    return placements ? placements->get(int(geometryId)) : nullptr;
+    return scene ? scene->placement(int(geometryId)) : std::nullopt;
+}
+
+int CommittedRevision::placementOf(InstanceId instance) const
+{
+    for (int id = 0; scene && id < scene->placed.size(); ++id) {
+        const uint32_t slot = scene->placed[id].instance;
+        if (scene->instances.handle(slot) == instance.v) return scene->instances.visible(slot) ? id : -1;
+    }
+    return -1;
+}
+
+Geometry const* CommittedRevision::prototypeGeometry(unsigned geometryId) const
+{
+    if (!scene || int(geometryId) >= scene->placed.size()) return nullptr;
+    const PlacedTable::Placed placed = scene->placed[int(geometryId)];
+    if (placed.shape) return placed.shape->mesh.get();
+    return placed.spheres ? placed.spheres->geometry.get() : nullptr;
 }
 
 RenderLock::RenderLock(Scene const& scene)
@@ -202,10 +219,10 @@ Material* SceneAccess::committedMaterial(Scene const& scene, MaterialId material
     Throw(ErrorCode::InvalidArgument, "the material is not committed (commit the scene after adding or editing it)");
 }
 
-PlacementInfo const* SceneAccess::placement(Scene const& scene, unsigned geometryId)
+std::optional<PlacementInfo> SceneAccess::placement(Scene const& scene, unsigned geometryId)
 {
     auto const& revision = scene.m_impl->committed;
-    return revision ? revision->placements.get(int(geometryId)) : nullptr;
+    return revision ? revision->placement(int(geometryId)) : std::nullopt;
 }
 
 } // namespace detail

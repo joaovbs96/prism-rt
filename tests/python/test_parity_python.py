@@ -50,13 +50,14 @@ def obj_case(name, scene, eye, target, fov, *, width=64, height=64, spp=16, **ex
 # (--env-color) and env_exposure (--env-exposure).
 CASES = [
     # Lights: UsdLux types (lights.usda), shaping, IES, area spotlight,
-    # emissive mesh, light and shadow linking.
+    # emissive mesh, light and shadow linking, lights in instanced prototypes.
     usd_case("lights", "lights.usda"),
     usd_case("spotlight", "spotlight.usda", width=512, height=128),
     usd_case("ies_light", "ies_light.usda", width=512, height=128),
     usd_case("spotlight_area", "spotlight_area.usda", width=96, height=64, spp=64),
     usd_case("emissive_mesh", "emissive.usda"),
     usd_case("linking", "linking.usda"),
+    usd_case("instanced_linking", "instanced_linking.usda", width=96, height=64),
     usd_case("rect_light_texture", "rect_light_texture.usda", working_space="lin_rec709"),
     # Domes.
     usd_case("dome_loose", "dome_assets/scene_loose.usda", width=96, height=96),

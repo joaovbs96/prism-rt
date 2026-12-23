@@ -53,7 +53,7 @@ void gpu_fill_texture_spaces(inout Shading_state_material state)
 }
 #endif
 
-// The object space of the hit's instance (SceneManager::placement_objects;
+// The object space of the hit's instance (SceneManager::placementTransform;
 // ~0u: none, world space): MDL's state::transform_*() matrices, rows for
 // column vectors. An instance's object space is its placement transform
 // (GpuInstance's columns, translations in w), after the object space of

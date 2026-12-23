@@ -95,11 +95,12 @@ Bounds SceneBounds(Scene const& scene)
     Scene::Impl& impl = detail::SceneAccess::impl(scene);
     Bounds bounds;
     const uint64_t backdrop = impl.backdrop ? impl.backdrop->instance : 0;
-    impl.instances.forEach([&](uint64_t handle, InstanceDesc& instance) {
-        if (!instance.visible || handle == backdrop || instance.transform.empty()) return;
-        const Matrix4d& transform = Nearest(instance.transform);
-        if (instance.prototype.kind() == PrototypeId::Kind::Mesh) {
-            MeshDesc const& desc = impl.meshes.get(instance.prototype.value(), "mesh").desc;
+    impl.instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
+        if (!instance.visible() || handle == backdrop) return;
+        const Matrix4d transform = instance.world();
+        const PrototypeId prototype = instance.prototype();
+        if (prototype.kind() == PrototypeId::Kind::Mesh) {
+            MeshDesc const& desc = impl.meshes.get(prototype.value(), "mesh").desc;
             if (desc.points.empty()) return;
             BufferView const& points = Nearest(desc.points);
             if (points.components < 3) return;
@@ -118,11 +119,11 @@ Bounds SceneBounds(Scene const& scene)
                     Extend(bounds, transform.transform(Vec3d((k & 1) ? local.max[0] : local.min[0],
                                                              (k & 2) ? local.max[1] : local.min[1],
                                                              (k & 4) ? local.max[2] : local.min[2])));
-        } else if (instance.prototype.kind() == PrototypeId::Kind::Curves) {
-            backdrop::ExtendByCurves(bounds, impl.curves.get(instance.prototype.value(), "curves").desc,
+        } else if (prototype.kind() == PrototypeId::Kind::Curves) {
+            backdrop::ExtendByCurves(bounds, impl.curves.get(prototype.value(), "curves").desc,
                                      impl.options.defaultCurveWidth, transform);
         } else {
-            SpheresDesc const& desc = impl.spheres.get(instance.prototype.value(), "spheres").desc;
+            SpheresDesc const& desc = impl.spheres.get(prototype.value(), "spheres").desc;
             if (desc.centers.empty()) return;
             BufferView const& centers = Nearest(desc.centers);
             for (size_t i = 0; i < centers.count; ++i) {

@@ -412,6 +412,53 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/curves_edit_test.cpp")
         endif()
     endforeach()
 endif()
+# Edits of instancers whose prototypes hold lights (moves, invisibleIds, added
+# instances, nested and native instances): the lights follow, and each update's
+# image equals a new delegate's of the same stage, bit for bit, on each device.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/instanced_light_edit_test.cpp")
+    add_executable(prism_hydra_instanced_light_edits tests/hydra/instanced_light_edit_test.cpp)
+    target_include_directories(prism_hydra_instanced_light_edits PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_instanced_light_edits PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    set_target_properties(prism_hydra_instanced_light_edits PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_test(NAME prism_hydra_instanced_light_edits_cpu COMMAND prism_hydra_instanced_light_edits cpu)
+    set_tests_properties(prism_hydra_instanced_light_edits_cpu PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/instanced_light_edits/cache_cpu"
+        TIMEOUT 900)
+    foreach(_device vulkan metal)
+        string(TOUPPER "${_device}" _upper)
+        if(PRISM_ENABLE_${_upper})
+            add_test(NAME prism_hydra_instanced_light_edits_${_device}
+                COMMAND prism_hydra_instanced_light_edits ${_device})
+            set_tests_properties(prism_hydra_instanced_light_edits_${_device} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/instanced_light_edits/cache_${_device}"
+                TIMEOUT 900)
+        endif()
+    endforeach()
+endif()
+# Random edits of many instances, some of which hold a light, and of linked lights: each update's
+# image equals a new delegate's of the same stage, bit for bit, on each device.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/instanced_edit_fuzz_test.cpp")
+    add_executable(prism_hydra_instanced_edit_fuzz tests/hydra/instanced_edit_fuzz_test.cpp)
+    target_include_directories(prism_hydra_instanced_edit_fuzz PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_instanced_edit_fuzz PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    set_target_properties(prism_hydra_instanced_edit_fuzz PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_test(NAME prism_hydra_instanced_edit_fuzz_cpu COMMAND prism_hydra_instanced_edit_fuzz cpu 1000 40)
+    set_tests_properties(prism_hydra_instanced_edit_fuzz_cpu PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/instanced_edit_fuzz/cache_cpu"
+        TIMEOUT 900)
+    foreach(_device vulkan metal)
+        string(TOUPPER "${_device}" _upper)
+        if(PRISM_ENABLE_${_upper})
+            add_test(NAME prism_hydra_instanced_edit_fuzz_${_device}
+                COMMAND prism_hydra_instanced_edit_fuzz ${_device} 1000 20)
+            set_tests_properties(prism_hydra_instanced_edit_fuzz_${_device} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/instanced_edit_fuzz/cache_${_device}"
+                TIMEOUT 900)
+        endif()
+    endforeach()
+endif()
 # Metal matches the CPU device on a scene with cutouts, a point light and a
 # dome (next-event estimation over every light). A kernel that ends paths
 # after the second light's connection darkens it far beyond the tolerance.
@@ -781,6 +828,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/progress_status_test.cpp
         tests/hydra/gpu_preparation_preview_test.cpp
         tests/hydra/host_thread_priority_test.cpp
+        tests/hydra/placement_check.cpp
         # The delegate's sources, as hdPrism compiled them (src/hydra/CMakeLists.txt).
         $<TARGET_OBJECTS:prism_hydra_objects>)
     target_sources(prism_hydra_scene_bridge_test PRIVATE

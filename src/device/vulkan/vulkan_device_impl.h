@@ -335,6 +335,9 @@ struct VulkanDevice::Impl {
     gpu::AllocationCount allocations;
     VkResult allocateMemory(VkMemoryAllocateInfo const& info, VkDeviceMemory* memory);
     void freeMemory(VkDeviceMemory memory);
+    // `reason`, a scene's failure, with the allocation that failed since
+    // allocations.setFailed(0), if one did (gpu::AllocationError).
+    std::string allocationFailure(std::string const& reason) const;
     // Fails, with the counts, when the scene alone needs more allocations
     // than the device allows (before anything of it is uploaded).
     bool checkSceneAllocations(GpuSceneData const& d, std::string* error) const;
