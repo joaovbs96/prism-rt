@@ -39,8 +39,7 @@
 
 // The materials of a placement's triangles that differ from its fallback: a
 // dense table indexed by primitive id, null where the fallback applies. The
-// placements of one prototype share the table; set() copies it first when
-// another binding still uses it.
+// placements of one prototype share the table.
 class TriangleMaterials
 {
 public:
@@ -48,7 +47,7 @@ public:
     explicit TriangleMaterials(std::vector<Material *> table)
     {
         if (std::any_of(table.begin(), table.end(), [](Material *m) { return m != nullptr; }))
-            m_table = std::make_shared<std::vector<Material *>>(std::move(table));
+            m_table = std::make_shared<const std::vector<Material *>>(std::move(table));
     }
 
     // The primitive's own material, or null (the binding's fallback applies).
@@ -61,16 +60,8 @@ public:
     // The table's length (primitives past it have no material of their own).
     size_t size() const { return m_table ? m_table->size() : 0; }
     // The table's storage: bindings that share it have equal tables (null
-    // when there is none). set() never writes to storage another binding uses.
+    // when there is none).
     const void *storage() const { return m_table.get(); }
-
-    void set(size_t primitive, Material *material)
-    {
-        if (!m_table) m_table = std::make_shared<std::vector<Material *>>();
-        else if (m_table.use_count() > 1) m_table = std::make_shared<std::vector<Material *>>(*m_table);
-        if (primitive >= m_table->size()) m_table->resize(primitive + 1, nullptr);
-        (*m_table)[primitive] = material;
-    }
 
     // Each material of the table once per run of equal entries.
     template <class F> void forEach(F const &visit) const
@@ -82,7 +73,7 @@ public:
     }
 
 private:
-    std::shared_ptr<std::vector<Material *>> m_table;
+    std::shared_ptr<const std::vector<Material *>> m_table;
 };
 
 // The load-time warning of a scene with media whose values auto media units
@@ -271,13 +262,6 @@ public:
     void bind(int id, PlacementMaterialBinding binding)
     {
         if (m_records.contains(id)) assign(m_bindings, &PlacementRecord::binding, id, std::move(binding));
-    }
-    void bindPrimitive(int id, size_t primitive, Material *material)
-    {
-        PlacementMaterialBinding changed;
-        if (auto const *bound = binding(id)) changed = *bound;
-        changed.triangles.set(primitive, material);
-        bind(id, std::move(changed));
     }
     // Null: none.
     void setInstancePrimvars(int id, std::shared_ptr<const InstancePrimvars> primvars)

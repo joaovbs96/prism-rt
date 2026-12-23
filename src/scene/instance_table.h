@@ -35,22 +35,24 @@ struct InstanceRecord {
 };
 static_assert(sizeof(InstanceRecord) == 128 && std::is_trivially_copyable_v<InstanceRecord>);
 
-// What few instances have.
-struct InstanceExtras {
-    Sampled<Matrix4d> transform;  // several samples, or a matrix the record cannot hold
+// What few instances have. A part is replaced, never written: an edit of one
+// leaves the other shared.
+struct InstanceAttributes {
     std::vector<Primvar> primvars;
     std::vector<std::string> lightLinkCategories, shadowLinkCategories;
-    bool empty() const
-    {
-        return transform.empty() && primvars.empty() && lightLinkCategories.empty() && shadowLinkCategories.empty();
-    }
+    bool empty() const { return primvars.empty() && lightLinkCategories.empty() && shadowLinkCategories.empty(); }
+};
+struct InstanceExtras {
+    std::shared_ptr<const Sampled<Matrix4d>> transform;  // several samples, or a matrix the record cannot hold
+    std::shared_ptr<const InstanceAttributes> attributes;
+    bool empty() const { return !transform && !attributes; }
 };
 
 // The records by slot, with the extras they index: what a revision keeps of
 // the descriptions it was made from.
 struct InstanceRecords {
     PlacementTable<InstanceRecord> bySlot;  // free slots keep their generation
-    PlacementTable<std::shared_ptr<const InstanceExtras>> extras;
+    PlacementTable<InstanceExtras> extras;
 
     static InstanceExtras const& None()
     {
@@ -60,13 +62,12 @@ struct InstanceRecords {
     InstanceExtras const& extrasOf(InstanceRecord const& record) const
     {
         const uint32_t index = record.state & InstanceRecord::kExtras;
-        return index ? *extras.at(int(index - 1u)) : None();
+        return index ? extras.at(int(index - 1u)) : None();
     }
     // At the frame time.
     Matrix4d world(InstanceRecord const& record) const
     {
-        Sampled<Matrix4d> const& samples = extrasOf(record).transform;
-        if (!samples.empty()) return samples[motion::NearestIndex(samples)].value;
+        if (auto const& samples = extrasOf(record).transform) return (*samples)[motion::NearestIndex(*samples)].value;
         Matrix4d world;
         for (int r = 0; r < 4; ++r) std::memcpy(world.m[r], record.world[r], sizeof(record.world[r]));
         return world;
@@ -101,22 +102,27 @@ public:
         int32_t primId() const { return m_record->primId; }
         int32_t instanceId() const { return m_record->instanceId; }
         uint64_t userData() const { return m_record->userData; }
-        std::vector<Primvar> const& primvars() const { return extras().primvars; }
-        std::vector<std::string> const& lightLinkCategories() const { return extras().lightLinkCategories; }
-        std::vector<std::string> const& shadowLinkCategories() const { return extras().shadowLinkCategories; }
+        std::vector<Primvar> const& primvars() const { return attributes().primvars; }
+        std::vector<std::string> const& lightLinkCategories() const { return attributes().lightLinkCategories; }
+        std::vector<std::string> const& shadowLinkCategories() const { return attributes().shadowLinkCategories; }
         // At the frame time.
         Matrix4d world() const { return m_table->m_records.world(*m_record); }
         // Its samples (empty: it does not move).
         Sampled<Matrix4d> motion() const
         {
-            Sampled<Matrix4d> const& samples = extras().transform;
-            return motion::Animated(samples) ? samples : Sampled<Matrix4d>{};
+            auto const& samples = m_table->m_records.extrasOf(*m_record).transform;
+            return samples && motion::Animated(*samples) ? *samples : Sampled<Matrix4d>{};
         }
 
     private:
         friend class InstanceTable;
         Instance(InstanceTable const* table, InstanceRecord const* record) : m_table(table), m_record(record) {}
-        InstanceExtras const& extras() const { return m_table->m_records.extrasOf(*m_record); }
+        InstanceAttributes const& attributes() const
+        {
+            static const InstanceAttributes none;
+            auto const& held = m_table->m_records.extrasOf(*m_record).attributes;
+            return held ? *held : none;
+        }
         InstanceTable const* m_table;
         InstanceRecord const* m_record;
     };
@@ -146,8 +152,9 @@ public:
     {
         InstanceRecord& record = writable(handle);
         InstanceExtras extras = m_records.extrasOf(record);
+        const bool held = extras.transform != nullptr;
         writeTransform(record, extras, transform);
-        writeExtras(record, std::move(extras));
+        if (held || extras.transform) writeExtras(record, std::move(extras));
     }
     void setVisible(uint64_t handle, bool visible)
     {
@@ -210,9 +217,9 @@ private:
         record.userData = desc.userData;
         record.state = (record.state & ~InstanceRecord::kVisible) | (desc.visible ? InstanceRecord::kVisible : 0u);
         InstanceExtras extras;
-        extras.primvars = std::move(desc.primvars);
-        extras.lightLinkCategories = std::move(desc.lightLinkCategories);
-        extras.shadowLinkCategories = std::move(desc.shadowLinkCategories);
+        InstanceAttributes attributes{std::move(desc.primvars), std::move(desc.lightLinkCategories),
+                                      std::move(desc.shadowLinkCategories)};
+        if (!attributes.empty()) extras.attributes = std::make_shared<const InstanceAttributes>(std::move(attributes));
         writeTransform(record, extras, desc.transform);
         writeExtras(record, std::move(extras));
     }
@@ -225,7 +232,7 @@ private:
             fits = fits && std::memcmp(&world.m[r][3], &kLastColumn[r], sizeof(double)) == 0;
             std::memcpy(record.world[r], world.m[r], sizeof(record.world[r]));
         }
-        extras.transform = fits ? Sampled<Matrix4d>{} : transform;
+        extras.transform = fits ? nullptr : std::make_shared<const Sampled<Matrix4d>>(transform);
     }
     void writeExtras(InstanceRecord& record, InstanceExtras extras)
     {
@@ -248,7 +255,7 @@ private:
             if (index > InstanceRecord::kExtras) throw Error(ErrorCode::InvalidArgument, "too many instances");
             record.state |= index;
         }
-        m_records.extras[int(index - 1u)] = std::make_shared<const InstanceExtras>(std::move(extras));
+        m_records.extras[int(index - 1u)] = std::move(extras);
     }
 
     InstanceRecords m_records;

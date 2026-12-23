@@ -399,6 +399,7 @@ struct Snapshot {
     uint64_t lastStructuralPlacementsDetached = 0;
     uint64_t sphereBatchRebuilds = 0;
     uint64_t sphereBatchEntriesUpdated = 0;
+    uint64_t sphereBatchMaterialBytes = 0;  // written to the batches' material tables
     uint64_t sphereBatchConservativeFallbacks = 0;
     uint64_t pickingTopologyFailures = 0;
 
@@ -617,6 +618,8 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
 bool _BatchableSphereTransform(GfMatrix4d const &world, Float3 *center,
                                float *scale);
 void _FlushSphereBatches(Snapshot *snapshot);
+// Binds the materials of the batch's entries to its placement.
+void _BindSphereBatch(Snapshot *snapshot, Snapshot::SphereBatch const &batch);
 void _BuildPickingInstanceTopologies(Snapshot *snapshot,
                                      PickingTable *picking,
                                      std::unordered_set<int> const *affected = nullptr);

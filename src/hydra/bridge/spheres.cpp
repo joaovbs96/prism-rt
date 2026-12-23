@@ -50,6 +50,15 @@ void _IndexSphereBatchDependency(Snapshot *snapshot, SdfPath path,
     }
 }
 
+void _BindSphereBatch(Snapshot *snapshot, Snapshot::SphereBatch const &batch)
+{
+    std::vector<Material *> table;
+    table.reserve(batch.geometry->entries.size());
+    for (auto const &entry : batch.geometry->entries) table.push_back(entry.material);
+    snapshot->sphereBatchMaterialBytes += table.size() * sizeof(Material *);
+    snapshot->scene->bind(int(batch.geomId), {nullptr, TriangleMaterials(std::move(table))});
+}
+
 void _FlushSphereBatches(Snapshot *snapshot)
 {
     constexpr size_t maxBatchSize = 1024;
@@ -77,14 +86,12 @@ void _FlushSphereBatches(Snapshot *snapshot)
         const size_t batchIndex = snapshot->sphereBatches.size();
         snapshot->scene->place(int(record.geomId), batch.get(), false);
         snapshot->sphereBatchPrimIds.emplace(record.geomId, record.primIds);
-        std::vector<Material *> table(batch->entries.size(), nullptr);
         for (size_t entry = 0; entry < batch->entries.size(); ++entry) {
-            table[entry] = batch->entries[entry].material;
             snapshot->sphereBatchLocations[record.paths[entry]] =
                 {batchIndex, entry};
             _IndexSphereBatchDependency(snapshot, record.paths[entry], batchIndex);
         }
-        snapshot->scene->bind(int(record.geomId), {nullptr, TriangleMaterials(std::move(table))});
+        _BindSphereBatch(snapshot, record);
         snapshot->estimatedGeometryBytes +=
             batch->entries.size() * 4 * sizeof(float);
         snapshot->geometries.emplace_back(batch);
@@ -240,9 +247,9 @@ bool _RefreshSphereBatches(
             // own by a full build (see _AppendSphere).
             if (material && material->readsObjectSpace()) return false;
             record.geometry->entries[entry] = {center, worldRadius, material};
-            snapshot->scene->bindPrimitive(int(record.geomId), entry, material);
             ++snapshot->sphereBatchEntriesUpdated;
         }
+        _BindSphereBatch(snapshot, record);
         float *vertices = static_cast<float *>(rtcGetGeometryBufferData(
             record.geometry->geom, RTC_BUFFER_TYPE_VERTEX, 0));
         if (!vertices) return false;
@@ -286,10 +293,7 @@ void _AttachSphereBatches(Snapshot *snapshot)
             snapshot->scene->scene, record.geometry->geom);
         snapshot->scene->place(int(record.geomId), record.geometry.get(), false);
         snapshot->sphereBatchPrimIds[record.geomId] = record.primIds;
-        std::vector<Material *> table(record.geometry->entries.size(), nullptr);
-        for (size_t entry = 0; entry < record.geometry->entries.size(); ++entry)
-            table[entry] = record.geometry->entries[entry].material;
-        snapshot->scene->bind(int(record.geomId), {nullptr, TriangleMaterials(std::move(table))});
+        _BindSphereBatch(snapshot, record);
     }
 }
 

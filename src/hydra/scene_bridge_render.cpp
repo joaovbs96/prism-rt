@@ -1105,6 +1105,8 @@ VtDictionary SceneBridge::GetStats() const
         _impl->snapshot ? _impl->snapshot->sphereBatchRebuilds : 0));
     result["sphereBatchEntriesUpdated"] = VtValue(static_cast<int64_t>(
         _impl->snapshot ? _impl->snapshot->sphereBatchEntriesUpdated : 0));
+    result["sphereBatchMaterialBytes"] = VtValue(static_cast<int64_t>(
+        _impl->snapshot ? _impl->snapshot->sphereBatchMaterialBytes : 0));
     result["sphereBatchConservativeFallbacks"] = VtValue(
         static_cast<int64_t>(_impl->sphereBatchFallbacks));
     result["materialPrototypesVisited"] = VtValue(static_cast<int64_t>(

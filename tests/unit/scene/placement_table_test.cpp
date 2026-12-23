@@ -1,17 +1,32 @@
 // PlacementTable against std::map, with copies that share chunks, and the
 // object space made from a placement's transform against its world's.
 // SharedValues: equal values share an entry until its last user goes.
-// InstanceTable: records hold every field of an InstanceDesc.
+// InstanceTable: records hold every field of an InstanceDesc, and a move
+// copies none of an instance's primvars, link categories or samples.
 #include "core/object_space.h"
 #include "scene/instance_table.h"
 #include "scene/placement_table.h"
 #include "scene/shared_values.h"
 
+#include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <map>
+#include <new>
 #include <random>
 #include <string>
+
+// Every allocation of the test is counted: what a copy of a vector or string takes.
+static std::atomic<size_t> allocatedBytes{0};
+void* operator new(size_t size)
+{
+    allocatedBytes += size;
+    if (void* memory = std::malloc(size ? size : 1)) return memory;
+    throw std::bad_alloc();
+}
+void operator delete(void* memory) noexcept { std::free(memory); }
+void operator delete(void* memory, size_t) noexcept { std::free(memory); }
 
 namespace {
 
@@ -191,12 +206,50 @@ void instanceTable()
     check(threw, "a stale handle throws");
 }
 
+// Moves of many instances with a primvar and link categories, by the bytes they allocate.
+void movedInstances()
+{
+    using prism::scene_detail::InstanceTable;
+    constexpr int kInstances = 100000;
+    prism::InstanceDesc desc;
+    desc.prototype = prism::MeshId{7};
+    desc.primvars.resize(1);
+    desc.primvars[0].name = "a primvar name of more than sixteen characters";
+    desc.lightLinkCategories = desc.shadowLinkCategories = {"/lights/key.collection:lightLink"};
+    InstanceTable table;
+    std::vector<uint64_t> handles;
+    for (int i = 0; i < kInstances; ++i) handles.push_back(table.add(desc));
+    const InstanceTable committed = table;  // a scene revision
+    auto move = [&](prism::Sampled<prism::Matrix4d> const& transform) {
+        const size_t before = allocatedBytes;
+        for (uint64_t handle : handles) table.setTransform(handle, transform);
+        return allocatedBytes - before;
+    };
+    auto shared = [&] {
+        for (uint64_t handle : handles)
+            if (table.get(handle).primvars().data() != committed.get(handle).primvars().data()) return false;
+        return true;
+    };
+    prism::Matrix4d a, b;
+    a[3][0] = 1.0, b[3][0] = 2.0;
+    const size_t records = kInstances * sizeof(prism::scene_detail::InstanceRecord);
+    check(move(prism::Constant(a)) < records + records / 50 && shared(), "the first move copies the records alone");
+    check(move(prism::Constant(b)) == 0, "a move of a table's own records copies nothing");
+    const prism::Sampled<prism::Matrix4d> samples = {{0.0, a}, {1.0, b}};
+    move(samples);
+    check(move(samples) <= kInstances * (2 * sizeof(samples[0]) + 128) && shared(), "samples replace samples alone");
+    check(move(prism::Constant(a)) == 0 && shared(), "a still instance drops its samples alone");
+    check(table.get(handles[0]).motion().empty() && table.get(handles[0]).primvars().size() == 1 &&
+              committed.get(handles[0]).world() == prism::Matrix4d(), "the moved instances and the revision");
+}
+
 } // namespace
 
 int main()
 {
     sharedValues();
     instanceTable();
+    movedInstances();
     sharing();
     againstMap();
     objectSpaces();

@@ -2357,6 +2357,23 @@ int main(int argc, char **argv)
                         Stat(batchStats, "sphereBatchEntriesUpdated") ==
                             materialUpdates + 1,
                     "sphere material edit rebuilt geometry or touched siblings");
+        // An edit of one entry writes its batch's material table once, not
+        // once per entry.
+        for (const bool moved : {true, false}) {
+            const int64_t materialBytes = Stat(bridge.GetStats(), "sphereBatchMaterialBytes");
+            scene->AddPrims({{SdfPath("/Batch/S5"), HdPrimTypeTokens->sphere,
+                FixtureSphereData(0.05, GfVec3d(5.0, 0.0, 0.5),
+                                  moved ? GfVec3f(0.5f) : GfVec3f(0.8f, 0.1f, 0.2f))}});
+            bridge.MarkSceneDirty(moved ? prism::hydra::SceneDirtyKind::Prototype
+                                        : prism::hydra::SceneDirtyKind::Material,
+                                  SdfPath("/Batch/S5"));
+            ok &= Check(PumpPrepare(bridge, camera, aovs, geometryTags,
+                                    resolution, resolution),
+                        "edit of a full sphere batch did not prepare");
+            ok &= Check(Stat(bridge.GetStats(), "sphereBatchMaterialBytes") ==
+                            materialBytes + int64_t(1024 * sizeof(void *)),
+                        "an edit of one sphere copied its batch's materials more than once");
+        }
         ok &= Check(Stat(batchStats, "embreeLiveBytes") > 0 &&
                         Stat(batchStats, "embreePeakBytes") >=
                             Stat(batchStats, "embreeLiveBytes"),
