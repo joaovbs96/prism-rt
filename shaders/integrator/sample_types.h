@@ -66,7 +66,7 @@ struct SampleSettings {
     bool separateDome;
     // Russian roulette (continuePath): 0 survival clamp(path weight, 0.05,
     // 0.95); 1 the same without the upper bound, so paths of weight 1 or more
-    // always survive.
+    // always survive. Scattering in media has no upper bound in either (walkSurvival).
     uint rouletteMode;
     // Sampler groups that are Sobol points (Sampler::sobolGroups).
     uint sobolGroups;

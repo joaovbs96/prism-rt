@@ -798,8 +798,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                 // streamed textures for this view first, as an offline
                 // render does before its first sample, instead of tracing
                 // the rest with the coarse levels its first passes find.
+                // If that fails, its passes load them as they go.
                 if (hasColor) {
-                    settleTextures(sample);
+                    try {
+                        settleTextures(sample);
+                    } catch (std::exception const &failure) {
+                        m_renderer->logger().warning("device", failure.what());
+                    }
                     if (target.StopRequested()) return Outcome::Stopped;
                 }
             } else {
@@ -964,17 +969,21 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         // Also propagates worker errors; never release worker-owned memory
         // while cancellation or an exception is still draining the TBB job.
         worker.get();
-        if (target.StopRequested()) return Outcome::Stopped;
+        // The device lost its GPU during the pass and renders on the CPU
+        // device from now on: this pass and the samples before it are
+        // discarded, and the frame renders again from sample 0, so the image
+        // is the CPU device's alone. After a stop the next Run does so.
+        const bool restart = passDevice->TakeAccumulationRestart();
+        if (target.StopRequested()) {
+            if (restart) samples.store(0);
+            return Outcome::Stopped;
+        }
         const auto commitStart = std::chrono::steady_clock::now();
         profiling::Scope filmTimer(profiling::Film);
         // Release previous raw image references so publication can recycle
         // their storage.
         if (presenting) target.EndPresentation();
-        // The device lost its GPU during the pass and renders on the CPU
-        // device from now on: this pass and the samples before it are
-        // discarded, and the frame renders again from sample 0, so the image
-        // is the CPU device's alone.
-        if (passDevice->TakeAccumulationRestart()) {
+        if (restart) {
             restartAccumulation();
             // The geometric outputs were published after the first pass and
             // its primary hits released; a failed first pass resolves them again.

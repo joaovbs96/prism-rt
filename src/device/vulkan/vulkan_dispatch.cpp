@@ -298,7 +298,7 @@ bool VulkanDevice::Impl::waitChunk(double* gpuSeconds, std::string* error)
 bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chunk, size_t offset,
                              double* gpuSeconds, std::string* error)
 {
-    if (unusable(error)) return false;
+    if (unusable(error) || gpu::SimulateSubmissionFailure(error)) return false;
     GpuFrame frame = work;
     // Persistent threads (work.w bit 31): enough threads to fill the GPU take
     // the pixels from the counter in the output buffer's first word.
@@ -318,8 +318,8 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
     }
     frame.dispatch = {calls ? grid.x : grid.x * 64u, 0u, 0u, 0u};
     // Texture streaming: finished images swap in now, and the dispatch
-    // records texture feedback into a free readback (none free: it stays in
-    // the device buffer for the next copy).
+    // records texture feedback into a free readback (none free, or
+    // KeepFeedback: it stays in the device buffer for the next copy).
     Streaming& s = streaming;
     int readback = -1;
     if (s.active && descriptorSet) {
@@ -331,7 +331,7 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         // The descriptors change only with no queued chunk using them.
         if (swaps && chunk && !drainChunks(error)) return false;
     }
-    if (s.active) applyStreaming(false);
+    if (s.active && !s.continues) applyStreaming(false);
     // Feedback is recorded while residency can still change in this
     // accumulation (PRISM_GPU_STREAMING_FEEDBACK=1: always, for measuring
     // its cost; 0: only while settling).
@@ -339,24 +339,26 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         const char* value = std::getenv("PRISM_GPU_STREAMING_FEEDBACK");
         return value && *value ? std::atoi(value) : -1;
     }();
-    bool feedback = false;
+    bool feedback = false, keep = false;
     if (s.active) {
         std::lock_guard lock(s.mutex);
         feedback = s.fullFeedback || feedbackMode == 1 ||
             (feedbackMode != 0 && !s.frozen);
+        keep = std::exchange(s.keepFeedback, false);
     }
     if (feedback) {
         std::lock_guard lock(s.mutex);
         frame.settings.z |= kFrameTextureFeedback;
-        frame.streaming = {s.feedbackImages, StreamingLodMargin(), uint32_t(s.phase++),
+        frame.streaming = {s.feedbackImages, StreamingLodMargin(), uint32_t(s.continues ? s.phase - 1 : s.phase++),
                            s.fullFeedback ? 1u : StreamingFeedbackStride()};
-        for (int k = 0; k < Streaming::kReadbacks && readback < 0; ++k)
+        for (int k = 0; k < Streaming::kReadbacks && readback < 0 && !keep; ++k)
             if (s.readbackState[k] == 0) {
                 readback = k;
                 s.readbackState[k] = 1;
                 s.readbackAccumulation[k] = s.accumulation;
             }
     }
+    s.continues = keep;
     const VkPipelineStageFlags shaderStages = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
         (rayTracing.pipeline ? VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR : 0);
     if (persistent) renderBuffer(kSlotOutput, 16);

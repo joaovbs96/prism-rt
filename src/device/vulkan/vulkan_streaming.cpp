@@ -457,6 +457,11 @@ void VulkanDevice::Impl::beginWork(uint32_t mode, int sample)
 {
     Streaming& s = streaming;
     if (!s.active) return;
+    {
+        // Left by work that a stop or an error ended between its parts.
+        std::lock_guard lock(s.mutex);
+        s.keepFeedback = s.continues = false;
+    }
     const bool preview = mode == kModePreview;
     const bool passes = mode == kModePass || mode == kModeImage;
     bool begins = preview || (passes && sample == 0);

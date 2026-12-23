@@ -13,6 +13,7 @@
 #include "material/program/program_producers.h"
 #include "scene/scene_manager.h"
 
+#include <atomic>
 #include <bit>
 #include <algorithm>
 #include <cstring>
@@ -540,7 +541,9 @@ bool SameGeometry(GpuSceneData const& a, GpuSceneData const& b)
 
 GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* previous)
 {
+    static std::atomic<uint64_t> builds{0};
     GpuSceneData data;
+    data.build = ++builds;
     Builder builder(data);
     data.maxDepth = scene.max_depth;
     data.rouletteDepth = scene.rr_min_depth;
@@ -903,6 +906,7 @@ void ApplyLightTable(LightTable const& lights, GpuLights target,
 
 void ApplyMdlShaderCode(GpuSceneData& data, MdlShaderCode const& code)
 {
+    data.mediumScattering = code.mediumScattering;
     for (auto& material : data.materials) {
         if (material.info.x != kMaterialMdl) continue;
         auto const& record = code.materials.at(material.info.y);

@@ -11,10 +11,10 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | GeomSubsets | Yes | Material bindings per subset |
 | Implicit shapes | Yes | Spheres are exact; cubes, cylinders, cones, capsules and planes become meshes |
 | `doubleSided` | Off by default | Every mesh is two-sided unless `prism:geometry:honorDoubleSided` is on |
-| Displacement | Yes | Applied when the scene loads |
+| Displacement | Yes | Applied when the scene loads, and in Hydra again when an edit changes it. The materials of GeomSubsets displace their own faces: next to a material without displacement the shared edge stays in place, and between two with it the edge moves by the mean of both |
 | Primvars | Yes | All interpolations. Materials read them with `geompropvalue` |
 | Texture coordinates | Yes | Any number of sets, by name |
-| Tangents | Partial | Computed from the UVs; authored tangents are not read |
+| Tangents | Partial | Computed from the UVs and averaged over the faces around a vertex; authored tangents are not read |
 | Curves | Partial | `BasisCurves`: linear and cubic (Bezier, B-spline, Catmull-Rom), every wrap, widths of every interpolation, primvars. They render as round tubes on every device, with MaterialX hair BSDFs (`chiang_hair_bsdf`). Ribbons (authored normals) render as tubes; Hermite and `NurbsCurves` are skipped. Without widths a curve is 1 scene unit wide (`prism:geometry:defaultCurveWidth`). Animated points are not motion-blurred |
 | Points | No | |
 | Volumes (`UsdVol`, OpenVDB) | No | Fog and smoke inside a closed mesh work as a [material](#media) |
@@ -71,7 +71,7 @@ A light in a `PointInstancer` prototype or in a native instance lights the scene
 - A dome light in a prototype lights the scene once, turned as where it is authored or else as in its first visible instance. With several instances, PrismRT logs a warning.
 - A distant light in a prototype lights the whole scene once per instance: a model placed 100 times makes it 100 times brighter.
 - All instances of a light share its link collections. A collection of a light in a prototype that names a prim of that prototype names it in every instance: when a lamp's light excludes the lamp's shade, it lights none of the lamps' shades. A collection that names a `PointInstancer` applies to its instances wherever the prototypes are.
-- Every ray tests every light, so render time grows with their number; above 1,000 lights PrismRT logs a warning. Emissive geometry does not have this cost.
+- Every ray tests every light, so render time grows with their number; above 1,000 lights PrismRT logs a warning, and a scene with more than 8,000 renders on the CPU by default ([Devices](../devices.md#time-limits)). Emissive geometry does not have this cost.
 
 ### Default dome
 

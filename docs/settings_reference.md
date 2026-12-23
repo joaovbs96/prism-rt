@@ -183,6 +183,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | `--profile` | terminal output |
 | `--render-settings` | selects the RenderSettings prim |
 | `--scene` | input file |
+| `--self-test` | command |
 | `--version` | command |
 | `--vfov` | explicit camera lens |
 | `-h` | command |

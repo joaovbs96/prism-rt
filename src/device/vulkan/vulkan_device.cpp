@@ -133,6 +133,7 @@ static std::string FallbackSummary(std::string const& error)
     if (error.starts_with("DXC failed") || error.starts_with("cannot run")) return "kernel compile failed";
     if (error.starts_with("too many images")) return "too many textures for the GPU";
     if (error.starts_with("too many GPU memory allocations")) return "too many GPU memory allocations";
+    if (error.starts_with("too many lights")) return "too many lights for the GPU";
     std::string first = error.substr(0, error.find_first_of("\r\n"));
     if (first.size() > 60) first = first.substr(0, 57) + "...";
     return first.empty() ? "scene not supported" : first;
@@ -1143,6 +1144,10 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     // kernel compile and any upload: its own images (textures, domes) and
     // the allocations they and its structures need, then again with the
     // images MDL code generation adds.
+    if (std::string limit = gpu::LightLimitError(data->analyticLights, data->maxDepth); !limit.empty()) {
+        if (error) *error = std::move(limit);
+        return fail();
+    }
     if (!checkImageLimit(false, error) || !checkSceneAllocations(*data, error)) return fail();
     if (!prepareMaterials(&code, &compile, error, mirrored)) return fail();
     if (!checkImageLimit(true, error) || !checkSceneAllocations(*data, error)) return fail();
@@ -1782,12 +1787,19 @@ void VulkanDevice::FullFeedback(bool full)
     // a stop ended before its pass does not freeze it.
     if (full) m_impl->streaming.hold = false;
 }
+void VulkanDevice::KeepFeedback()
+{
+    std::lock_guard lock(m_impl->streaming.mutex);
+    m_impl->streaming.keepFeedback = m_impl->streaming.active;
+}
 void VulkanDevice::HoldResidency(int sample)
 {
     std::lock_guard lock(m_impl->streaming.mutex);
     m_impl->streaming.hold = m_impl->streaming.active;
     m_impl->streaming.holdSample = sample;
 }
+
+bool VulkanDevice::Unusable() const { return m_impl->unusable(nullptr); }
 
 bool VulkanDevice::PrepareScene(SceneManager& scene, std::string* error) { return m_impl->ensureScene(scene, error); }
 bool VulkanDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer, double time,

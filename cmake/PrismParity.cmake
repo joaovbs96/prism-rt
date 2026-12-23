@@ -45,7 +45,7 @@ set(_prism_lit_parity_fixtures
     color_rendering_space_setting colorspace_open_pbr_acescg colorspace_open_pbr_lin_rec709
     cornell_box cutout_clear cutout_medium declaration_repairs default_sampling_dome_sun
     default_sampling_glass default_sampling_sss deferred_material_bindings denoise dispersion
-    displacement displacement_shared_tangents display_color_interpolation display_color_reader
+    displacement displacement_shared_tangents displacement_subsets display_color_interpolation display_color_reader
     dome_camera_visibility dome_color_temperature dome_loose dome_noise_Horizon dome_noise_Up dome_orientation_NegZ
     dome_orientation_PosZ dome_usdz double_sided empty_face_counts env_dome exposure exposure_base
     faceted_mesh facevarying_shared_tangents facevarying_shared_tangents_auto foliage_cards
@@ -68,7 +68,7 @@ set(_prism_lit_parity_fixtures
     hydra_gpu_motion hydra_gpu_sss untagged_colors untagged_tags backdrop culling_instances
     culling_instances_hardware double_sided_hardware_culling dome_orientation curves_instanced
     curves_instanced_hydra curves_linking curves_hair curves_hair_furnace curves_hair_albedo
-    curves_hair_cutout)
+    curves_hair_cutout averaged_tangents)
 function(prism_add_parity_fixture)
     cmake_parse_arguments(P "ADAPTIVE;NO_DOME" "NAME;SCENE;CAMERA;WIDTH;HEIGHT;SPP;TOLERANCE;MEAN_TOLERANCE;CLI_DEVICE;HYDRA_DEVICE"
         "ARGS;CLI_ARGS;HYDRA_ARGS;ENV;PRODUCTS;LAYERS;EXACT_LAYERS;RELABEL_LAYERS" ${ARGN})

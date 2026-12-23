@@ -1,0 +1,295 @@
+// A failed GPU pass is never a sample: the shared pass code of the GPU devices
+// (GpuRenderDevice) on a device without a GPU, in a progressive session. Every
+// device call of a pass fails once, with the GPU still in use and lost, with
+// and without a stop during the failure.
+//   prism_failed_passes_test
+#include "device/gpu/gpu_device.h"
+#include "renderer/renderer_context.h"
+#include "scene/scene_internal.h"
+#include "session/session_internal.h"
+
+#include <prism/renderer.h>
+#include <prism/session.h>
+
+#include <chrono>
+#include <cstring>
+#include <iostream>
+#include <map>
+#include <thread>
+
+namespace {
+
+using namespace prism::device;
+
+int failures = 0;
+void check(bool condition, std::string const& message)
+{
+    if (!condition) {
+        std::cerr << "FAILED: " << message << '\n';
+        ++failures;
+    }
+}
+
+// Every GPU sample is 1 and every sample of the CPU device it falls back to 2.
+class FakeGpu : public gpu::GpuRenderDevice {
+public:
+    int failAt = 0;        // the call that fails (1 the first of the render; 0: none)
+    int calls = 0;
+    bool losesGpu = false; // that failure loses the GPU
+    int prepareFailsAt = 0, prepares = 0;
+    bool streams = false, held = false;
+    std::function<void()> atFailure;
+
+    FakeGpu()
+    {
+        m_data.causticPass = true;  // a pass with every kind of call
+        m_data.causticAliasCount = 1;
+    }
+    DeviceInfo Info() const override { return {DeviceKind::Vulkan, "fake"}; }
+    void RenderPass(SceneManager& scene, PassRequest const& request) override
+    {
+        m_restartAccumulation.store(false);
+        if (m_onCpu) {
+            const size_t pixels = size_t(request.width) * request.height;
+            std::fill_n(request.colors, pixels, Color3(2.0f));
+            std::fill_n(request.coverage, pixels, 1.0f);
+            return;
+        }
+        GpuRenderDevice::RenderPass(scene, request);
+        if (m_lost) m_restartAccumulation.store(true);
+    }
+
+protected:
+    bool Unusable() const override { return m_lost; }
+    bool StreamsTextures() const override { return streams; }
+    void HoldResidency(int) override { held = true; }
+    bool PrepareScene(SceneManager&, std::string* error) override
+    {
+        if (++prepares != prepareFailsAt) return true;
+        *error = "fake preparation failure";
+        m_onCpu = true;
+        return false;
+    }
+    gpu::GpuSceneData const& Data() const override { return m_data; }
+    uint32_t MdlTextureCount() const override { return 0; }
+    void* RenderBuffer(int slot, size_t bytes) override
+    {
+        auto& view = m_views[slot];
+        if (view.size() < bytes) view.resize(bytes);
+        return view.data();
+    }
+    // The random states live on the device: the view is a copy.
+    bool DownloadRenderBuffer(int slot, std::vector<gpu::ByteRange> const& ranges, std::string* error) override
+    {
+        if (!Call(error)) return false;
+        for (auto const& range : ranges)
+            std::memcpy(m_views[slot].data() + range.offset, Memory(slot).data() + range.offset, range.bytes);
+        return true;
+    }
+    bool UploadRenderBuffer(int slot, std::vector<gpu::ByteRange> const& ranges, std::string* error) override
+    {
+        if (!Call(error)) return false;
+        for (auto const& range : ranges)
+            std::memcpy(Memory(slot).data() + range.offset, m_views[slot].data() + range.offset, range.bytes);
+        return true;
+    }
+    bool PrepareLightAovs(std::string*) override { return true; }
+    bool Dispatch(GpuFrame const&, uint32_t, double*, std::string* error) override { return Call(error); }
+    bool BeginChunks(size_t, std::string* error) override { return Call(error); }
+    // The random state of a pixel counts its samples; a pass that traces
+    // another sample than its state says gives 100.
+    bool SubmitChunk(GpuFrame const& frame, uint32_t const* list, uint32_t count, size_t,
+                     std::string* error) override
+    {
+        if (!Call(error)) return false;
+        auto* states = reinterpret_cast<uint32_t*>(Memory(kSlotRng).data());
+        auto* output = reinterpret_cast<float*>(m_views[kSlotOutput].data());
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t& state = states[list[i]];
+            if (frame.settings.z & kFrameSeedRng) state = 0;
+            std::fill_n(output + 4 * list[i], 4, state == frame.counts.z ? 1.0f : 100.0f);
+            ++state;
+        }
+        return true;
+    }
+    bool WaitChunk(double*, std::string* error) override { return Call(error); }
+    const char* LogPrefix() const override { return "fake: "; }
+
+private:
+    std::vector<uint8_t>& Memory(int slot)
+    {
+        auto& memory = m_memory[slot];
+        if (memory.size() < m_views[slot].size()) memory.resize(m_views[slot].size());
+        return memory;
+    }
+    bool Call(std::string* error)
+    {
+        if (++calls != failAt) return true;
+        *error = "fake failure";
+        m_onCpu = m_lost = losesGpu;
+        if (atFailure) atFailure();
+        return false;
+    }
+
+    gpu::GpuSceneData m_data;
+    std::map<int, std::vector<uint8_t>> m_views, m_memory;
+    bool m_lost = false, m_onCpu = false;
+};
+
+constexpr int kSamples = 4;
+// Of a pass: the random states and the caustic film up, the caustic kernel,
+// its film down, the chunks' begin, submit and wait, the random states down.
+constexpr int kCallsPerPass = 8;
+
+prism::Session createSession(prism::Scene const& scene, std::unique_ptr<FakeGpu>& device)
+{
+    prism::SessionOptions options;
+    options.width = options.height = 8;
+    options.cameraDesc = prism::CameraDesc();
+    options.settings.samples = kSamples;
+    options.settings.adaptiveThreshold = 0.0f;
+    options.progressive.previewEnabled = false;
+    options.progressive.gpuPreparationPreview = false;
+    auto context = prism::detail::SceneAccess::context(scene).shared_from_this();
+    return prism::detail::SessionAccess::createWithDevice(context, scene, options,
+                                                          [&](std::string*) { return std::move(device); });
+}
+
+// The image's value; -1 when it is not the same everywhere.
+float value(prism::Session const& session)
+{
+    const prism::Image image = session.aov(prism::Aov::Color);
+    if (image.empty()) return -1.0f;
+    for (size_t i = 0; i < image.valueCount(); i += 4)
+        for (size_t c = 0; c < 3; ++c)
+            if (image.floats()[i + c] != image.floats()[0]) return -1.0f;
+    return image.floats()[0];
+}
+
+std::string finish(prism::Session const& session)
+{
+    try {
+        session.wait(60.0);
+        return {};
+    } catch (std::exception const& error) {
+        return error.what();
+    }
+}
+
+void failedCall(prism::Scene const& scene, int sample, int call, bool losesGpu, bool stopped)
+{
+    const std::string what = "sample " + std::to_string(sample) + ", call " + std::to_string(call) +
+                             (losesGpu ? ", GPU lost" : "") + (stopped ? ", stopped" : "") + ": ";
+    auto device = std::make_unique<FakeGpu>();
+    FakeGpu& fake = *device;
+    fake.failAt = sample * kCallsPerPass + call;
+    fake.losesGpu = losesGpu;
+    prism::Session session = createSession(scene, device);
+    if (stopped) fake.atFailure = [&] { session.pause(); };
+    session.start();
+    if (stopped) {
+        for (int i = 0; i < 6000 && session.status().state == prism::SessionState::Running; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        const prism::SessionStatus status = session.status();
+        check(status.state == prism::SessionState::Paused, what + "the stop is no error");
+        check(status.samples == uint64_t(losesGpu ? 0 : sample), what + "samples after the stop");
+        session.resume();
+    }
+    const std::string error = finish(session);
+    const prism::SessionStatus status = session.status();
+    if (!losesGpu && !stopped) {
+        check(error.find("fake failure") != std::string::npos, what + "an error (\"" + error + "\")");
+        check(status.state == prism::SessionState::Failed && status.samples == uint64_t(sample),
+              what + "the failed pass is no sample");
+        return;
+    }
+    check(error.empty() && status.state == prism::SessionState::Converged && status.samples == kSamples,
+          what + "converges (\"" + error + "\")");
+    check(value(session) == (losesGpu ? 2.0f : 1.0f), what + "the image is one device's (" +
+          std::to_string(value(session)) + ")");
+}
+
+void failedPreparation(prism::Scene const& scene)
+{
+    auto device = std::make_unique<FakeGpu>();
+    device->prepareFailsAt = 4;  // the session's, then one per pass
+    prism::Session session = createSession(scene, device);
+    session.start();
+    check(finish(session).empty() && value(session) == 2.0f, "a scene that fails in a pass renders on the CPU");
+}
+
+void failedSettle(prism::Scene& scene)
+{
+    for (int mode = 0; mode < 3; ++mode) {  // in use, lost, stopped
+        FakeGpu fake;
+        fake.streams = true;
+        fake.failAt = 1;
+        fake.losesGpu = mode == 1;
+        bool stopped = false;
+        fake.atFailure = [&] { stopped = mode == 2; };
+        PassRequest request;
+        request.width = request.height = 8;
+        request.abandoned = [&] { return stopped; };
+        std::string error;
+        try {
+            fake.SettleTextures(prism::detail::SceneAccess::committed(scene), request);
+        } catch (std::exception const& failure) {
+            error = failure.what();
+        }
+        const std::string what = "settle failure " + std::to_string(mode);
+        check((error.find("cannot settle the streamed textures: fake failure") != std::string::npos) == (mode == 0),
+              what + ": \"" + error + "\"");
+        check(!fake.held, what + " holds no textures");
+    }
+    auto device = std::make_unique<FakeGpu>();
+    device->streams = true;
+    device->failAt = 1;
+    prism::Session session = createSession(scene, device);
+    std::string error;
+    try {
+        session.render();
+    } catch (std::exception const& failure) {
+        error = failure.what();
+    }
+    check(error.find("cannot settle the streamed textures: fake failure") != std::string::npos,
+          "a one-shot render that cannot settle fails (\"" + error + "\")");
+}
+
+} // namespace
+
+int main()
+{
+    try {
+        prism::RendererOptions options;
+        options.color.workingSpace = "lin_rec709";
+        prism::Renderer renderer(options);
+        prism::Scene scene = renderer.createScene();
+        prism::EnvironmentDesc environment;
+        environment.kind = prism::EnvironmentDesc::Kind::Constant;
+        scene.addEnvironment(environment);
+        scene.commit();
+
+        auto device = std::make_unique<FakeGpu>();
+        FakeGpu& fake = *device;
+        prism::Session session = createSession(scene, device);
+        session.start();
+        check(finish(session).empty() && value(session) == 1.0f, "a render without a failure");
+        check(fake.calls == kSamples * kCallsPerPass, "calls: " + std::to_string(fake.calls));
+
+        for (int sample : {0, 2})
+            for (int call = 1; call <= kCallsPerPass; ++call)
+                for (bool losesGpu : {false, true})
+                    for (bool stopped : {false, true}) failedCall(scene, sample, call, losesGpu, stopped);
+        failedPreparation(scene);
+        failedSettle(scene);
+    } catch (std::exception const& error) {
+        std::cerr << "FAILED: unexpected exception: " << error.what() << '\n';
+        return 1;
+    }
+    if (failures) {
+        std::cerr << failures << " check(s) failed\n";
+        return 1;
+    }
+    std::cout << "failed pass tests passed\n";
+    return 0;
+}

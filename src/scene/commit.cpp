@@ -130,11 +130,13 @@ static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage:
     desc.points = Constant(view);
     if (verbatim) return TriangleMesh(desc);
     mesh::MeshSource source = SourceOf(desc, conversion.counts);
+    source.deforms = true;
     // Faces are cut as the static mesh's: other triangles would change its vertices.
     source.cutPoints = SourceOf(conversion.desc, conversion.counts).points;
-    if (conversion.level > 0 || conversion.displacer)
-        return mesh::ConvertMesh(source, conversion.subdivision, conversion.displacer.get(), conversion.level,
-                                 conversion.tangentFree).mesh;
+    if (conversion.level > 0 || !conversion.slotMaterials.empty())
+        return mesh::ConvertMesh(source, conversion.subdivision,
+                                 SlotDisplacers(desc, source.faceVertexCounts.size(), conversion.slotMaterials),
+                                 conversion.level, conversion.tangentFree).mesh;
     std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> converted(new Mesh());
     std::vector<int> coarse;
     if (!mesh::BuildPolygonMesh(source, conversion.flatten ? conversion.world : Matrix4d(), *converted, coarse,
@@ -502,7 +504,7 @@ struct ConversionCounters {
 // commit plans it: a triangle list taken as given (with displacing slot materials), a
 // refined or displaced surface, or the polygon conversion. Throws on a failed conversion.
 void ConvertShape(MeshDesc const& desc, bool verbatim, std::vector<std::shared_ptr<Material>> const& slotMaterials,
-                  std::vector<int> const& counts, int level, Material* displacer, bool flatten, Matrix4d const& world,
+                  std::vector<int> const& counts, int level, bool flatten, Matrix4d const& world,
                   bool tangentFree, mesh::SubdivisionSettings const& subdivision, ShapeStorage& storage,
                   ConversionCounters& counters)
 {
@@ -526,9 +528,10 @@ void ConvertShape(MeshDesc const& desc, bool verbatim, std::vector<std::shared_p
     mesh::MeshSource source = SourceOf(desc, counts);
     // A deforming surface keeps its refinement for its steps.
     source.deforms = storage.conversion.has_value();
-    const std::string_view scheme = mesh::RefinementScheme(source.subdivisionScheme, displacer != nullptr);
-    if (level > 0 || displacer) {
-        mesh::MeshConversion conversion = mesh::ConvertMesh(source, subdivision, displacer, level, tangentFree);
+    const std::string_view scheme = mesh::RefinementScheme(source.subdivisionScheme, !slotMaterials.empty());
+    if (level > 0 || !slotMaterials.empty()) {
+        const mesh::Displacers displacers = SlotDisplacers(desc, source.faceVertexCounts.size(), slotMaterials);
+        mesh::MeshConversion conversion = mesh::ConvertMesh(source, subdivision, displacers, level, tangentFree);
         if (storage.conversion) storage.conversion->reevaluation = conversion.info.reevaluation;
         storage.coarseFaces = conversion.info.coarseFaces;
         storage.mesh = std::move(conversion.mesh);
@@ -538,7 +541,7 @@ void ConvertShape(MeshDesc const& desc, bool verbatim, std::vector<std::shared_p
         std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> converted(new Mesh());
         std::vector<int> coarse;
         if (mesh::BuildPolygonMesh(source, flatten ? world : Matrix4d(), *converted, coarse,
-                                    mesh::SharesTangents(subdivision, tangentFree))) {
+                                    mesh::SharesTangents(subdivision, tangentFree), nullptr, !tangentFree)) {
             storage.coarseFaces = mesh::SharedFaceTable(std::move(coarse));
             storage.mesh = std::move(converted);
         }
@@ -765,8 +768,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         uint64_t mesh = 0;
         MeshEntry const* entry = nullptr;
         bool verbatim = false;                 // a triangle list taken as given
-        std::shared_ptr<Material> displacer;   // polygon meshes: slot 0's displacement
-        std::vector<std::shared_ptr<Material>> slotMaterials;  // triangle lists with displacing slots
+        // Of a mesh with displacing slots; a polygon mesh's null where a slot does not displace.
+        std::vector<std::shared_ptr<Material>> slotMaterials;
         bool flatten = false;                  // baked into world space (one placement)
         Matrix4d world;
         std::vector<int> counts;               // a triangle list's faces (polygon conversion)
@@ -797,14 +800,13 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     subdivision.budgetFaces = size_t(options.subdivisionBudgetFaces);
     subdivision.displacementLevel = options.displacementLevel;
     subdivision.displacementMaxFaces = size_t(options.displacementMaxFaces);
-    subdivision.sharedTangents = options.sharedTangents;
+    subdivision.sharedTangents = mesh::ResolveSharedTangents(options.sharedTangents);
     subdivision.bvhQuality = ResolveBvhQuality(options.bvhQuality, false, false);
 
     // The shapes and placements with the materials `materialsOf` binds to the instances' material ids:
     // refinement levels within the scene's budget (`faceUse` collects the faces they came from), and
     // each shape's pool key.
-    auto planShapes = [&](auto const& materialsOf,
-                          std::map<std::tuple<uint64_t, uint64_t, bool>, std::vector<size_t>>* faceUse) {
+    auto planShapes = [&](auto const& materialsOf, decltype(refinementFaces)* faceUse) {
         ShapePlan plan;
         auto& shapes = plan.shapes;
         auto& placements = plan.placements;
@@ -813,7 +815,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             const PrototypeId prototype = instance.prototype();
             if (prototype.kind() == PrototypeId::Kind::Mesh) ++instanceCounts[prototype.value()];
         });
-        std::map<std::tuple<uint64_t, Material*, std::vector<Material*>>, size_t> shapeIndex;
+        std::map<std::pair<uint64_t, std::vector<Material*>>, size_t> shapeIndex;
         instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
             if (instance.prototype().kind() != PrototypeId::Kind::Mesh) return;
             const uint64_t meshHandle = instance.prototype().value();
@@ -823,24 +825,25 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             placement.instance = handle;
             placement.materials = materialsOf(instance.materials());
             const bool verbatim = VerbatimTriangles(desc);
-            std::shared_ptr<Material> displacer;
-            std::vector<std::shared_ptr<Material>> slotMaterials;
-            if (verbatim) {
-                bool displaces = false;
-                for (auto const& material : placement.materials) displaces |= material && material->hasDisplacement();
-                if (displaces) slotMaterials = placement.materials;
-            } else if (placement.materials[0]->hasDisplacement()) {
-                displacer = placement.materials[0];
+            std::vector<std::shared_ptr<Material>> slotMaterials = placement.materials;
+            if (!verbatim && desc.faceMaterialSlots.empty()) slotMaterials.resize(1);
+            bool displaces = false;
+            for (auto& material : slotMaterials) {
+                const bool moves = material && material->hasDisplacement();
+                displaces |= moves;
+                // As its faces bind it (BindingOf): a slot without a material takes slot 0's.
+                if (!verbatim && !moves)
+                    material = !material && placement.materials[0]->hasDisplacement() ? placement.materials[0] : nullptr;
             }
+            if (!displaces) slotMaterials.clear();
             const bool single = instanceCounts[meshHandle] == 1 && !desc.instanced;
-            auto key = std::make_tuple(meshHandle, displacer.get(), raw(slotMaterials));
+            auto key = std::make_pair(meshHandle, raw(slotMaterials));
             auto found = shapeIndex.find(key);
             if (found == shapeIndex.end() || single) {
                 auto shape = std::make_unique<Shape>();
                 shape->mesh = meshHandle;
                 shape->entry = &entry;
                 shape->verbatim = verbatim;
-                shape->displacer = displacer;
                 shape->slotMaterials = slotMaterials;
                 shape->flatten = single;
                 shape->world = instance.world();
@@ -867,12 +870,16 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         for (size_t i = 0; i < shapes.size(); ++i) {
             Shape const& shape = *shapes[i];
             if (shape.verbatim) continue;
-            const auto cacheKey = std::make_tuple(shape.mesh, shape.entry->version, shape.displacer != nullptr);
+            std::vector<bool> displacing;
+            for (auto const& material : shape.slotMaterials) displacing.push_back(bool(material));
+            const auto cacheKey = std::make_tuple(shape.mesh, shape.entry->version, displacing);
             auto cached = refinementFaces.find(cacheKey);
             if (cached == refinementFaces.end()) {
                 const mesh::MeshSource source = SourceOf(shape.entry->desc, shape.counts);
+                const mesh::Displacers displacers =
+                    SlotDisplacers(shape.entry->desc, source.faceVertexCounts.size(), shape.slotMaterials);
                 cached = refinementFaces.emplace(cacheKey, mesh::RefinementFaces(source.faceVertexCounts,
-                    source.subdivisionScheme, shape.displacer != nullptr, subdivision)).first;
+                    source.subdivisionScheme, !displacers.empty(), subdivision, displacers.faces)).first;
             }
             faces[i] = cached->second;
             if (faceUse) faceUse->emplace(cacheKey, cached->second);
@@ -884,7 +891,6 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             ShapeKey key;
             key.mesh = shape.mesh;
             key.version = shape.entry->version;
-            key.displacer = shape.displacer.get();
             key.tangentFree = shape.tangentFree;
             for (auto const& material : shape.slotMaterials) key.slotMaterials.push_back(material.get());
             if (shape.verbatim) {
@@ -894,7 +900,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 if (shape.entry->desc.subdivision.level >= 0)
                     shape.level = std::min(shape.level, shape.entry->desc.subdivision.level);
                 key.level = shape.level;
-                key.instanced = shape.level > 0 || shape.displacer || !shape.flatten;
+                key.instanced = shape.level > 0 || !shape.slotMaterials.empty() || !shape.flatten;
                 if (!key.instanced) {
                     key.baked = true;
                     key.world = Bits(shape.world);
@@ -961,7 +967,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             ShapeKey const& key = ahead.plan->keys[i];
             // Displacement evaluates materials, and deforming meshes keep their conversion's inputs: both
             // convert with the commit.
-            if (shape.displacer || !shape.slotMaterials.empty() || Deforms(shape.entry->desc)) continue;
+            if (!shape.slotMaterials.empty() || Deforms(shape.entry->desc)) continue;
             if (auto pooled = shapePool.find(key); pooled != shapePool.end() && !pooled->second.expired()) continue;
             if (ahead.byKey.count(key)) continue;
             AheadShape& item = ahead.shapes.emplace_back();
@@ -983,7 +989,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 Shape const& shape = *item.shape;
                 ShapeStorage& storage = *item.storage;
                 try {
-                    ConvertShape(shape.entry->desc, shape.verbatim, {}, shape.counts, shape.level, nullptr,
+                    ConvertShape(shape.entry->desc, shape.verbatim, {}, shape.counts, shape.level,
                                  shape.flatten, shape.world, shape.tangentFree, subdivision, storage, item.counters);
                 } catch (std::exception const& error) {
                     item.error = error.what();
@@ -1185,7 +1191,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         ahead.group.wait();
     }
     PlacedTable placed;
-    std::map<std::tuple<uint64_t, uint64_t, bool>, std::vector<size_t>> facesUsed;
+    decltype(refinementFaces) facesUsed;
     if (lightingOnly) {
         report("geometry", 0, 0);
         placed = committed->placed;
@@ -1223,9 +1229,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             shape.storage->verbatim = shape.verbatim;
             shape.storage->instanced = key.instanced;
             shape.storage->faceSlots = shape.entry->desc.faceMaterialSlots;
-            if (shape.displacer) shape.storage->keyMaterials.push_back(shape.displacer);
-            shape.storage->keyMaterials.insert(shape.storage->keyMaterials.end(), shape.slotMaterials.begin(),
-                                               shape.slotMaterials.end());
+            shape.storage->keyMaterials = shape.slotMaterials;
             shapePool[key] = shape.storage;
             shape.convert = true;
             // A deforming mesh keeps what it was converted from (a triangle
@@ -1235,7 +1239,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 conversion.desc = shape.entry->desc;
                 conversion.desc.points = Sorted(conversion.desc.points);
                 conversion.counts = shape.counts;
-                conversion.displacer = shape.displacer;
+                conversion.slotMaterials = shape.slotMaterials;
                 conversion.level = shape.level;
                 conversion.flatten = !key.instanced;
                 conversion.world = shape.world;
@@ -1258,8 +1262,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             Shape& shape = *pending[i];
             try {
                 ConvertShape(shape.entry->desc, shape.verbatim, shape.slotMaterials, shape.counts, shape.level,
-                             shape.displacer.get(), shape.flatten, shape.world, shape.tangentFree, subdivision,
-                             *shape.storage, counters);
+                             shape.flatten, shape.world, shape.tangentFree, subdivision, *shape.storage, counters);
             } catch (std::exception const& error) {
                 shape.error = error.what();
             }

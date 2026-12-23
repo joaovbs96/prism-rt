@@ -22,7 +22,7 @@ The packages install nothing and need no environment variables. They contain the
 | Disk space | 3 GB | 2 GB (1 GB without usdview) | 2 GB |
 | GPU (optional) | Vulkan 1.3 with `VK_KHR_ray_query` | Vulkan 1.3 with `VK_KHR_ray_query` | Apple silicon (tested on an M5) |
 
-PrismRT uses the CPU if there is no suitable GPU. Vulkan has been tested only on NVIDIA GPUs. [Render devices](../../devices.md) has more about GPUs and drivers.
+PrismRT uses the CPU if there is no suitable GPU. Vulkan has been tested on NVIDIA GPUs; results for AMD and Intel are welcome ([self-test](../../self_test.md)). [Render devices](../../devices.md) has more about GPUs and drivers.
 
 ## Windows
 
