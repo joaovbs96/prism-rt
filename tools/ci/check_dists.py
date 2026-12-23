@@ -36,6 +36,7 @@ SIZE_LIMIT = 100 * 2**20
 # the option off, a wheel is built all the same and works without the feature.
 OPTION_FILES = (
     ("prismrt-core", PLATFORMS, r"prismrt_core/bin/(lib)?openvdb[^/]*"),
+    ("prismrt-core", PLATFORMS, r"prismrt_core/bin/(lib)?fileformatUtils\.[a-z]+"),
     ("prismrt", ("win_amd64", "manylinux_2_28_x86_64"), r"prismrt/bin/prism_shaders\.pack"),
 )
 

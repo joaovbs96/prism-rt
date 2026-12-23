@@ -47,6 +47,11 @@ jobs:
   windows:
     needs: [paths]
     uses: ./.github/workflows/windows.yml
+    secrets: # PrismRT Viewer's sources
+      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
+      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
+      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       id-token: write # build provenance

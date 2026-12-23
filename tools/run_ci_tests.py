@@ -71,11 +71,12 @@ REQUIRED_COMMON: dict[str, str] = {
     "PRISM_ENABLE_KTX": "ON",
     # The volume tests.
     "PRISM_ENABLE_OPENVDB": "ON",
-    # The pbrt-v4 and Mitsuba 3 scene plugin tests, registered when
-    # PRISM_USD_PBRT_ROOT and PRISM_USD_MITSUBA_ROOT name installed plugins
-    # (cmake/PrismScenePluginTests.cmake).
+    # The tests of the pbrt-v4, Mitsuba 3, glTF and OBJ plugins, registered when
+    # PRISM_USD_PBRT_ROOT, PRISM_USD_MITSUBA_ROOT and PRISM_USD_FILEFORMATS_ROOT
+    # name installed plugins (cmake/PrismScenePluginTests.cmake, PrismSceneLoaderTests.cmake).
     "PRISM_SCENE_PLUGIN_TESTS_PBRT": "ON",
     "PRISM_SCENE_PLUGIN_TESTS_MITSUBA": "ON",
+    "PRISM_SCENE_PLUGIN_TESTS_FILEFORMATS": "ON",
 }
 REQUIRED_PLATFORM: dict[str, dict[str, str]] = {
     # With the shader pack, prism_shader_pack_test reads the built one too.
@@ -110,7 +111,7 @@ CONCURRENCY_TESTS: tuple[str, ...] = (
 # The fewest tests each system may select: CTest does not report a test whose
 # source file or CMake line is gone. As tests are added, raise a number to just
 # under the system's count (--list-only); lower it only when tests are removed.
-MINIMUM_TESTS: dict[str, int] = {"windows": 1835, "macos": 1820, "linux": 1820}
+MINIMUM_TESTS: dict[str, int] = {"windows": 1840, "macos": 1835, "linux": 1835}
 
 TIMEOUT_SECONDS = 1800
 TRUE_VALUES = {"1", "ON", "YES", "TRUE", "Y"}

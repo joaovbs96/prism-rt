@@ -31,10 +31,10 @@ OPTION_CASES = [
     ("prismrt", WINDOWS, ["prismrt/bin/prism.dll", "prismrt/bin/prism_shaders.pack"], 0),
     ("prismrt", LINUX, ["prismrt/bin/libprism.so", "prismrt/bin/prism_shaders.pack.txt"], 1),
     ("prismrt", MACOS, ["prismrt/bin/libprism.dylib"], 0),
-    ("prismrt-core", WINDOWS, ["prismrt_core/bin/openvdb.dll"], 0),
-    ("prismrt-core", LINUX, ["prismrt_core/bin/libopenvdb.so.14.0"], 0),
-    ("prismrt-core", MACOS, ["prismrt_core/bin/libopenvdb.14.0.dylib"], 0),
-    ("prismrt-core", LINUX, ["prismrt_core/licenses/OpenVDB-LICENSE", "prismrt_core/bin/libtbb.so.12"], 1),
+    ("prismrt-core", WINDOWS, ["prismrt_core/bin/openvdb.dll", "prismrt_core/bin/fileformatUtils.dll"], 0),
+    ("prismrt-core", LINUX, ["prismrt_core/bin/libopenvdb.so.14.0", "prismrt_core/bin/libfileformatUtils.so"], 0),
+    ("prismrt-core", MACOS, ["prismrt_core/bin/libopenvdb.14.0.dylib", "prismrt_core/bin/libfileformatUtils.dylib"], 0),
+    ("prismrt-core", LINUX, ["prismrt_core/licenses/OpenVDB-LICENSE", "prismrt_core/bin/libtbb.so.12"], 2),
     ("prismrt-mdl", LINUX, ["prismrt_mdl/mdl/lib/libmdl_sdk.so"], 0),
 ]
 

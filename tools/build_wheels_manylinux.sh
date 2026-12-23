@@ -26,10 +26,10 @@
 #
 # --package builds the package with usdview and the Hydra delegate instead of
 # the wheels (docs/deployment.md, "Linux package"): the stages up to plugins,
-# then cpython, usd-gl, plugins-gl, prism-usdview, package-usdview
-# (tools/package_linux.py, with its own render checks) and
-# package-usdview-test, which tests the package's command line in the clean
-# manylinux image without OpenGL, X11 or a Vulkan loader
+# then cpython, usd-gl, plugins-gl, file-formats-gl, prism-usdview,
+# package-usdview (tools/package_linux.py, with its own render checks)
+# and package-usdview-test, which tests the package's command line in the
+# clean manylinux image without OpenGL, X11 or a Vulkan loader
 # (tools/ci/package_no_gpu_test.sh); its failure fails the build. The archive
 # goes to <out dir>/package-usdview; it is then extracted and its files
 # checked for the build machine's paths and the container's source folders.
@@ -136,6 +136,8 @@ stages = {
     "plugins": ["scene_plugins.usd_pbrt.version", "scene_plugins.usd_pbrt.commit",
                 "scene_plugins.usd_mitsuba.version", "scene_plugins.usd_mitsuba.commit",
                 "scene_plugins.core_commit"],
+    "file-formats": ["usd_fileformats.repository", "usd_fileformats.version", "usd_fileformats.commit",
+                     "usd_fileformats.licences", "usd_fileformats.cpm"],
 }
 
 def pick(source, keys, target):
@@ -167,7 +169,7 @@ for stage, fields in stages.items():
 EOF
 for script in build_image_deps_linux.sh build_tbb_embree_oidn_linux.sh build_osd_materialx_linux.sh \
               build_usd_linux.sh fetch_clang_linux.sh build_mdl_sdk.sh build_dxc_linux.sh build_scene_plugins.py \
-              build_python_linux.sh build_openvdb.sh; do
+              build_usd_fileformats.py build_wheel.py build_python_linux.sh build_openvdb.sh; do
     cmp -s "$repo/tools/$script" "$context/tools/$script" || cp "$repo/tools/$script" "$context/tools/"
 done
 commit=$(git -C "$repo" rev-parse HEAD)
@@ -233,12 +235,12 @@ build_paths="$repo:$out"
 [ -z "${HOME:-}" ] || build_paths="$build_paths:$HOME"
 
 # A failed build leaves no wheelhouse or package, not even an earlier run's.
-stages="image cpu osd-materialx usd mdl dxc python openvdb plugins prism wheels test"
+stages="image cpu osd-materialx usd mdl dxc python openvdb plugins file-formats prism wheels test"
 package_dir="$out/package-usdview" package_target=package-usdview-archive
 archive_name="prismrt-$package_version-linux-x86_64"
 if [ $package = 1 ]; then
-    stages="image cpu osd-materialx usd mdl dxc python openvdb plugins cpython usd-gl plugins-gl prism-usdview"
-    stages="$stages package-usdview package-usdview-test"
+    stages="image cpu osd-materialx usd mdl dxc python openvdb plugins cpython usd-gl plugins-gl file-formats-gl"
+    stages="$stages prism-usdview package-usdview package-usdview-test"
     rm -rf "$package_dir"
 else
     rm -rf "$out/wheelhouse"

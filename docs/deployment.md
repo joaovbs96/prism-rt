@@ -48,12 +48,39 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 ```
 
 - The script finds the dependencies through the `PRISM_*` variables, `prism_local_env.ps1` and `build\prism-runtime.json`. Parameters such as `-UsdRoot` and `-MdlSdkRoot` replace them.
+- The package contains the [glTF and OBJ plugins](#gltf-and-obj-plugins) and [PrismRT Viewer](#prismrt-viewer), which you build first. `-SkipFileFormats` and `-SkipViewer` make a package without them.
 - `-Commit` sets the revision in the file name. `-SkipPip` and `-SkipZip` save time while you test.
 - The build must use the Python version of `tools/deps.json`.
 - The package contains a private Python with PySide6, PyOpenGL, numpy, PyOpenColorIO and `prismrt`, and DXC for the GPU kernels.
 - The launchers run `python\prism_python.exe` (`tools/package/prism_python.cpp`), which is `python.exe` with PrismRT's manifest. The manifest makes UTF-8 the code page of the process, so that the package and the scenes can be in folders with any characters.
 
-To check a package, extract it to a folder with a space in its name. Run `list_devices.bat`, `prism_render.bat` and `usdview.bat --quitAfterStartup` with a minimal `PATH`.
+To check a package, extract it to a folder with a space in its name. Run `list_devices.bat`, `prism_render.bat`, `prism_viewer.bat` and `usdview.bat --quitAfterStartup` with a minimal `PATH`.
+
+### glTF and OBJ plugins
+
+With these OpenUSD file format plugins, usdview and every other OpenUSD program in the package open `.gltf`, `.glb` and `.obj` files. They come from a [fork](https://github.com/joaovbs96/USD-Fileformat-plugins) of Adobe's USD-Fileformat-plugins, at the commit in `tools/deps.json` (`usd_fileformats`).
+
+```powershell
+python tools\build_usd_fileformats.py --root <dependency folder>
+```
+
+- The script downloads the source and the libraries that it needs. `--source <checkout>` uses your own checkout at that commit.
+- The dependencies come from the same variables as for the [scene plugins](scene_plugins.md#building-the-plugins).
+- The last line of the output is the value of `PRISM_USD_FILEFORMATS_ROOT` for the package script.
+
+### PrismRT Viewer
+
+The viewer is a preview. It has the version of PrismRT. It needs OpenGL 4.5, also to render on the CPU. `tools/deps.json` (`viewer`) has the commits of the viewer and of its Hydra host, and the Rust version. The sources of both are not public: without them, use `-SkipViewer`.
+
+```powershell
+python tools\build_viewer.py --prism-build build --root <dependency folder> --viewer-source <checkout> --host-source <checkout>
+```
+
+- The checkouts must be at these commits.
+- The build needs Rust (`rustup` selects the version). The host uses the dependencies of the PrismRT build.
+- The output of the compilers is in `output.log` in the work folder, not on the console. `--work-dir` sets the folder.
+- The last line of the output is the value of `PRISM_VIEWER_ROOT` for the package script.
+- The script stops if a crate has a licence that is not on the viewer's list, or no licence text.
 
 ### Path length
 

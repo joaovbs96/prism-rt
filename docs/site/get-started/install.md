@@ -30,6 +30,8 @@ PrismRT uses the CPU if there is no suitable GPU. Vulkan has been tested only on
 2. Extract it to a short folder, such as the root of a drive. The folder name can have any characters from Windows 10 version 1903 on.
 3. In the `prismrt-<version>` folder, run `prism_render.bat`. It writes `cornell_box.png`.
 
+To look at your own scenes, run `usdview.bat`, or `prism_viewer.bat` for PrismRT Viewer, a small viewer for USD, glTF, OBJ and MaterialX files. PrismRT Viewer is a preview, and needs a graphics driver with OpenGL 4.5, also to render on the CPU.
+
 Windows can warn about the programs, because they are not signed. Select **More info**, then **Run anyway**.
 
 ### Keep the path short
@@ -128,7 +130,7 @@ The launchers keep the variables in this table. They clear all other `PRISM_*` v
 
 ## Remove PrismRT
 
-Delete the package's folder and the [cache folder](../../caches.md#location). For the wheel, use `pip uninstall prismrt`.
+Delete the package's folder and the [cache folder](../../caches.md#location). If you used PrismRT Viewer, also delete its log folder, `%TEMP%\prismrt-viewer`. For the wheel, use `pip uninstall prismrt`.
 
 ## Problems
 

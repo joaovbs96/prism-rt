@@ -23,8 +23,8 @@ from them with the standard library only (docs/python_build.md, "Wheel"):
 - ``prismrt/usd/``: the USD build prism_usd links (its DLLs, lib/usd plug-in
   resources and plugin/usd, without Storm, GL, usdview and the execution
   system: USD_UNUSED), found only by ``prismrt.usd``; plugin/usd also holds
-  the pbrt-v4 and Mitsuba 3 scene plugins (SCENE_PLUGINS), which USD finds
-  there by itself;
+  the pbrt-v4, Mitsuba 3, glTF and OBJ plugins (SCENE_PLUGINS), which USD
+  finds there by itself;
 - ``prismrt/materialx/libraries``: the MaterialX data libraries;
 - ``prismrt/licenses/``: the licences of everything bundled.
 
@@ -207,53 +207,69 @@ def pe_dependencies(path: Path) -> list[str] | None:
     return pe_imports(path)
 
 
-# The pbrt-v4 and Mitsuba 3 scene plugins (OpenUSD file format plugins,
-# docs/scene_plugins.md) that ship beside USD: (CMake cache or environment
-# variable naming the prefix, plug-in name). tools/build_scene_plugins.py
-# installs each prefix with plugin/usd/<name>.<ext>, plugin/usd/<name>/resources
-# and share/licenses/<name>.
-SCENE_PLUGINS = (("PRISM_USD_PBRT_ROOT", "usdPbrt"), ("PRISM_USD_MITSUBA_ROOT", "usdMitsuba"))
+# The file format plugins that ship beside USD (docs/scene_plugins.md, docs/gltf.md): (CMake cache or
+# environment variable naming the prefix, plug-in name). tools/build_scene_plugins.py and
+# tools/build_usd_fileformats.py install plugin/usd, share/licenses and what the plug-ins link (bin or lib).
+SCENE_PLUGINS = (("PRISM_USD_PBRT_ROOT", "usdPbrt"), ("PRISM_USD_MITSUBA_ROOT", "usdMitsuba"),
+                 ("PRISM_USD_FILEFORMATS_ROOT", "usdGltf"), ("PRISM_USD_FILEFORMATS_ROOT", "usdObj"))
+FILE_FORMAT_PLUGINS = ("usdGltf", "usdObj")
 
 
 def scene_plugins(cache: dict[str, str], extension: str) -> list[tuple[str, Path]]:
-    """(plug-in name, prefix) of each scene plugin, from the build's CMake
-    cache or the environment. Every one is required: a wheel or package with
-    USD carries them all."""
+    """(plug-in name, its library) of each scene plugin, from the prefixes that
+    the build's CMake cache or the environment names. Every one is required: a
+    wheel or package with USD carries them all."""
     found, problems = [], []
     for variable, name in SCENE_PLUGINS:
         value = cache.get(variable) or os.environ.get(variable, "")
-        prefix = Path(value) if value else None
-        library = prefix / "plugin/usd" / f"{name}{extension}" if prefix else None
-        if not prefix:
-            problems.append(f"{name}: set {variable} (tools/build_scene_plugins.py)")
-        elif not (library.is_file() and (prefix / "plugin/usd" / name / "resources/plugInfo.json").is_file()):
-            problems.append(f"{name}: {prefix} has no plugin/usd/{name}{extension} and {name}/resources")
+        folder = Path(value) / "plugin/usd"
+        library = next((file for file in (folder / f"{name}{extension}", folder / f"lib{name}{extension}")
+                        if file.is_file()), None)
+        if not value:
+            script = "build_usd_fileformats.py" if name in FILE_FORMAT_PLUGINS else "build_scene_plugins.py"
+            problems.append(f"{name}: set {variable} (tools/{script})")
+        elif not (library and (folder / name / "resources/plugInfo.json").is_file()):
+            problems.append(f"{name}: {value} has no plugin/usd/[lib]{name}{extension} and {name}/resources")
         else:
-            found.append((name, prefix.resolve()))
+            found.append((name, library.resolve()))
     if problems:
         raise SystemExit("scene plugins missing:\n  " + "\n  ".join(problems))
     return found
 
 
+def scene_plugin_library_folders(plugins: list[tuple[str, Path]]) -> list[Path]:
+    """The folders of the libraries that the scene plugins link and USD does not have."""
+    prefixes = dict.fromkeys(library.parents[2] for _, library in plugins)
+    return [prefix / name for prefix in prefixes for name in ("bin", "lib") if (prefix / name).is_dir()]
+
+
 def copy_scene_plugin_resources(plugins: list[tuple[str, Path]], destination: Path) -> None:
     """Each scene plugin's plugInfo.json folder into `destination` (USD's
     plugin/usd, whose plugInfo.json includes */resources/)."""
-    for name, prefix in plugins:
-        copy_tree(prefix / "plugin/usd" / name, destination / name)
+    for name, library in plugins:
+        copy_tree(library.parent / name, destination / name)
+
+
+def file_format_components() -> list[str]:
+    """The share/licenses folders of the glTF and OBJ plugins: their own, and one for each library in them."""
+    pin = json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))["usd_fileformats"]
+    return ["usd-fileformats"] + [f"usd-fileformats-{package['name'].lower().replace('_', '-')}"
+                                  for package in pin["cpm"]["packages"]]
 
 
 def scene_plugin_licenses(plugins: list[tuple[str, Path]], out: Path) -> list[str]:
-    """Copies each scene plugin's licence files (share/licenses/<name>) to
-    `out` as <name>-<file>; returns the plugins without a LICENSE."""
+    """Copies the scene plugins' licence files (share/licenses/<component>) to
+    `out` as <component>-<file>; returns the components without a LICENSE."""
+    folders = {library.parents[2] / "share/licenses" / component: component for name, library in plugins
+               for component in (file_format_components() if name in FILE_FORMAT_PLUGINS else [name])}
     absent = []
-    for name, prefix in plugins:
-        folder = prefix / "share/licenses" / name
-        if not (folder / "LICENSE").is_file():
-            absent.append(name)
+    for folder, component in folders.items():
+        files = sorted(file for file in folder.iterdir() if file.is_file()) if folder.is_dir() else []
+        if not any(file.name.startswith("LICENSE") for file in files):
+            absent.append(component)
             continue
-        for found in sorted(folder.iterdir()):
-            if found.is_file():
-                copy(found, out / f"{name}-{found.name}")
+        for file in files:
+            copy(file, out / f"{component}-{file.name}")
     return absent
 
 
@@ -313,6 +329,63 @@ def check_scene_plugins(python: Path, render: Path) -> None:
             if run.returncode != 0 or not image.is_file():
                 raise SystemExit(f"the packaged command line failed on {file} ({run.returncode}):\n"
                                  f"{run.stdout}{run.stderr}")
+
+
+# A small file for each format of the glTF and OBJ plugins (tools/build_usd_fileformats.py), with
+# textures: the .glb holds its own, the .obj names files.
+FILE_FORMAT_FIXTURES = ("tests/gltf/embedded.glb", "tests/obj/textured.obj")
+FILE_FORMAT_CHECK = """
+import sys
+try:
+    from pxr import Ar, Sdf, Usd, UsdGeom, UsdShade
+except ImportError:
+    Usd = None   # the command-line package's OpenUSD has no Python bindings
+import numpy
+import prismrt
+import prismrt.usd
+renderer = prismrt.Renderer(disable_vulkan=True, cache_directory=sys.argv[1])
+for path in sys.argv[2:]:
+    meshes = textures = ()
+    if Usd:
+        stage = Usd.Stage.Open(path)
+        assert stage, path
+        meshes = [UsdGeom.Mesh(p) for p in stage.Traverse() if p.IsA(UsdGeom.Mesh)]
+        assert meshes and all(mesh.GetPointsAttr().Get() for mesh in meshes), (path, len(meshes))
+        textures = {value.resolvedPath for p in stage.Traverse() if p.IsA(UsdShade.Shader)
+                    for value in (i.Get() for i in UsdShade.Shader(p).GetInputs())
+                    if isinstance(value, Sdf.AssetPath)}
+        unread = [t for t in textures if not (t and Ar.GetResolver().OpenAsset(Ar.ResolvedPath(t)))]
+        assert textures and not unread, (path, textures)
+    scene = renderer.create_scene()
+    loaded = prismrt.usd.load(scene, path)
+    assert loaded.renderable_placements >= max(len(meshes), 1), (path, loaded.renderable_placements)
+    scene.add_environment(color=(1, 1, 1), name="check_sky")
+    scene.add_camera(camera_to_world=prismrt.translate(0, 0, 6), focal_length=20, near_clip=0.1, far_clip=100,
+                     name="check_camera")
+    scene.commit()
+    problems = [str(d.message) for d in scene.diagnostics() if not str(d.level).endswith("Info")]
+    assert not problems, (path, problems)
+    session = renderer.create_session(scene, device="cpu", allow_fallback=False, width=16, height=16,
+                                      camera="check_camera", samples=4, adaptive_threshold=0.0, seed=1)
+    pixels = numpy.asarray(session.render().aovs["color"])
+    assert numpy.isfinite(pixels).all() and pixels.max() > 0, path
+    print(path, loaded.renderable_placements, "placements", len(meshes), "meshes", len(textures), "textures")
+"""
+
+
+def check_file_formats(python: Path) -> None:
+    """Opens a .glb and an .obj file with a release package alone, as check_scene_plugins does:
+    through pxr's Usd.Stage.Open (meshes, readable textures), where the package has it, and
+    prismrt.usd (a CPU render that is not black)."""
+    with tempfile.TemporaryDirectory() as directory:
+        script = Path(directory) / "file_format_check.py"
+        script.write_text(FILE_FORMAT_CHECK, encoding="utf-8")
+        result = subprocess.run([str(python), str(script), str(Path(directory) / "cache"),
+                                 *(str(ROOT / file) for file in FILE_FORMAT_FIXTURES)],
+                                capture_output=True, text=True, errors="replace", timeout=600)
+    if result.returncode != 0:
+        raise SystemExit(f"the package does not open the glTF and OBJ fixtures:\n{result.stdout}{result.stderr}")
+    print(result.stdout.strip())
 
 
 # --- PE import tables -------------------------------------------------------
@@ -1063,6 +1136,8 @@ def main() -> int:
     oidn = Path(runtime["oidnRuntime"]) if runtime.get("oidnRuntime") else None
     dxc = Path(cache.get("PRISM_DXC_EXECUTABLE", ""))
     directories += [mdl_bin] + ([oidn] if oidn else []) + ([dxc.parent] if dxc.is_file() else [])
+    scene = scene_plugins(cache, ".dll") if with_usd else []
+    directories += scene_plugin_library_folders(scene)
     resolver = Resolver(directories, msvc_redist_directory())
     # The core first: everything it reaches goes to bin, and none of it may
     # come from the USD build (bin is all `import prismrt` adds).
@@ -1084,10 +1159,9 @@ def main() -> int:
         # not ours).
         usd_roots += sorted(p for p in usd_lib.glob("*.dll") if p.stem.lower() not in unused_usd)
         usd_roots += [plugins / f"{name}.dll" for name in USD_PLUGINS if (plugins / f"{name}.dll").is_file()]
-        # The pbrt-v4 and Mitsuba 3 scene plugins, placed beside USD's own (3.).
-        scene = scene_plugins(cache, ".dll")
-        usd_roots += [prefix / "plugin/usd" / f"{name}.dll" for name, prefix in scene]
-    scene_dirs = {(prefix / "plugin/usd").resolve() for name, prefix in (scene if with_usd else [])}
+        # The scene plugins, placed beside USD's own (3.).
+        usd_roots += [library for _, library in scene]
+    scene_dirs = {library.parent for _, library in scene}
 
     placed: dict[str, Path] = {}
 
@@ -1149,8 +1223,8 @@ def main() -> int:
                     copy_tree(plugins / name, package / "usd/plugin/usd" / name)
                 if (plugins / f"{name}.dll").is_file():
                     copy(plugins / f"{name}.dll", package / "usd/plugin/usd" / f"{name}.dll")
-        for name, prefix in scene:
-            copy(prefix / "plugin/usd" / f"{name}.dll", package / "usd/plugin/usd" / f"{name}.dll")
+        for _, library in scene:
+            copy(library, package / "usd/plugin/usd" / library.name)
         copy_scene_plugin_resources(scene, package / "usd/plugin/usd")
 
     # 4. Data.

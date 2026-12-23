@@ -3,7 +3,8 @@
 made-up prefixes: each prefix holds its licence files where its own install
 puts them (OWN_FOLDER, else its top level), or in share/licenses/<name>/ as
 prism-rt-deps installs them; both must be found. A component that two of the
-split wheels hold must have its licence in both (SPLIT).
+split wheels hold must have its licence in both (SPLIT). The scene plugins are
+found with and without a "lib" before their names, with every licence.
 
 usage: wheel_licenses_test.py
 """
@@ -57,10 +58,47 @@ def check(layout: str) -> list[str]:
         return problems
 
 
+def check_scene_plugins() -> list[str]:
+    components = build_wheel.file_format_components()
+    problems = [] if len(components) > 1 else ["the glTF and OBJ plugins have no licences but their own"]
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory).resolve()
+        cache = {}
+        for variable, name in build_wheel.SCENE_PLUGINS:
+            prefix = base / variable
+            cache[variable] = str(prefix)
+            ours = name in build_wheel.FILE_FORMAT_PLUGINS
+            for file in (f"plugin/usd/{'lib' if ours else ''}{name}.so", f"plugin/usd/{name}/resources/plugInfo.json",
+                         *(["lib/libfileformatUtils.so"] if ours else []),
+                         *(f"share/licenses/{c}/LICENSE.txt" for c in (components if ours else [name]))):
+                (prefix / file).parent.mkdir(parents=True, exist_ok=True)
+                (prefix / file).write_text(name, encoding="utf-8")
+        plugins = build_wheel.scene_plugins(cache, ".so")
+        names = [library.name for _, library in plugins]
+        if names != ["usdPbrt.so", "usdMitsuba.so", "libusdGltf.so", "libusdObj.so"]:
+            problems.append(f"scene plugins: found {names}")
+        folders = build_wheel.scene_plugin_library_folders(plugins)
+        if folders != [base / "PRISM_USD_FILEFORMATS_ROOT/lib"]:
+            problems.append(f"scene plugins: their libraries are searched in {folders}")
+        absent = build_wheel.scene_plugin_licenses(plugins, base / "licenses")
+        copied = sorted(file.name for file in (base / "licenses").iterdir())
+        if absent or copied != sorted(f"{c}-LICENSE.txt" for c in ["usdPbrt", "usdMitsuba", *components]):
+            problems.append(f"scene plugins: absent licences {absent}, copied {copied}")
+        for component in components:
+            licence = base / "PRISM_USD_FILEFORMATS_ROOT/share/licenses" / component / "LICENSE.txt"
+            licence.unlink()
+            absent = build_wheel.scene_plugin_licenses(plugins, base / "licenses")
+            if absent != [component]:
+                problems.append(f"scene plugins: without {component}'s licence, absent is {absent}")
+            licence.write_text("", encoding="utf-8")
+    return problems
+
+
 def main() -> int:
-    # No scene plugins in the made-up prefixes.
+    problems = check_scene_plugins()
+    # No scene plugins in the prefixes below.
     build_wheel.scene_plugins = lambda cache, extension: []
-    problems = check("own install") + check("share/licenses")
+    problems += check("own install") + check("share/licenses")
     for name in SPLIT:
         wheels = build_wheel.split_destination(Path("licenses") / name)
         if wheels != ["prismrt", "prismrt_core"]:
