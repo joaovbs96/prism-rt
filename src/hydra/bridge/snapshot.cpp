@@ -48,7 +48,7 @@ _SubdivisionSettings _SubdivisionSettingsFrom(RenderSettings const &settings)
     result.displacementLevel = prism::defaults::ClampSubdivisionLevel(settings.displacementLevel);
     result.displacementMaxFaces = size_t(prism::defaults::ClampFaces(settings.displacementMaxFaces));
     result.budgetFaces = size_t(prism::defaults::ClampFaces(settings.subdivisionBudgetFaces));
-    result.sharedTangents = settings.sharedTangents;
+    result.sharedTangents = prism::mesh::ResolveSharedTangents(settings.sharedTangents);
     result.bvhQuality = prism::ResolveBvhQuality(settings.bvhQuality, true, false);
     return result;
 }

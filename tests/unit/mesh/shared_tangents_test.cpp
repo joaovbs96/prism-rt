@@ -262,6 +262,24 @@ int main()
         }
     }
 
+    // A deforming polygon mesh converts to the same vertices whether it is flat (its corners are
+    // equal) or bent, faceted or smooth.
+    for (bool faceted : {false, true}) {
+        Source bent = Grid(4);
+        bent.deforms = true;
+        if (faceted) bent.normals.clear();
+        Source flat = bent;
+        for (size_t p = 2; p < flat.points.size(); p += 3) flat.points[p] = 0.0f;
+        for (size_t p = 0; p < flat.normals.size(); ++p) flat.normals[p] = p % 3 == 2 ? 1.0f : 0.0f;
+        for (bool shared : {false, true}) {
+            auto atRest = Convert(flat, shared), moved = Convert(bent, shared);
+            Expect(atRest.mesh && moved.mesh, "deforming grids convert");
+            if (!atRest.mesh || !moved.mesh) continue;
+            Expect(atRest.mesh->indices == moved.mesh->indices, "a deforming mesh has the same vertices, flat or bent");
+            if (shared && !faceted) Expect(atRest.mesh->vertices.size() == 25, "a smooth deforming mesh merges by point");
+        }
+    }
+
     if (failures) return 1;
     std::cout << "shared tangents ok\n";
     return 0;

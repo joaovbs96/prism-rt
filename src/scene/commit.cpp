@@ -130,6 +130,7 @@ static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage:
     desc.points = Constant(view);
     if (verbatim) return TriangleMesh(desc);
     mesh::MeshSource source = SourceOf(desc, conversion.counts);
+    source.deforms = true;
     // Faces are cut as the static mesh's: other triangles would change its vertices.
     source.cutPoints = SourceOf(conversion.desc, conversion.counts).points;
     if (conversion.level > 0 || conversion.displacer)
@@ -538,7 +539,7 @@ void ConvertShape(MeshDesc const& desc, bool verbatim, std::vector<std::shared_p
         std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> converted(new Mesh());
         std::vector<int> coarse;
         if (mesh::BuildPolygonMesh(source, flatten ? world : Matrix4d(), *converted, coarse,
-                                    mesh::SharesTangents(subdivision, tangentFree))) {
+                                    mesh::SharesTangents(subdivision, tangentFree), nullptr, !tangentFree)) {
             storage.coarseFaces = mesh::SharedFaceTable(std::move(coarse));
             storage.mesh = std::move(converted);
         }
@@ -797,7 +798,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     subdivision.budgetFaces = size_t(options.subdivisionBudgetFaces);
     subdivision.displacementLevel = options.displacementLevel;
     subdivision.displacementMaxFaces = size_t(options.displacementMaxFaces);
-    subdivision.sharedTangents = options.sharedTangents;
+    subdivision.sharedTangents = mesh::ResolveSharedTangents(options.sharedTangents);
     subdivision.bvhQuality = ResolveBvhQuality(options.bvhQuality, false, false);
 
     // The shapes and placements with the materials `materialsOf` binds to the instances' material ids:

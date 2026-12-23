@@ -46,7 +46,8 @@ struct SubdivisionSettings {
     // prism:geometry:sharedTangents. Off, tangents come from each triangle alone, so
     // corners rarely merge (three vertices per triangle). On, corners merge by
     // position, normal, UV and primvars (and the handedness of their UVs), and
-    // each merged vertex gets one tangent accumulated over its triangles.
+    // each merged vertex gets one tangent accumulated over its triangles. The front
+    // ends resolve Auto (ResolveSharedTangents).
     prism::SharedTangents sharedTangents = prism::SharedTangents::Auto;
     // prism:geometry:bvhQuality: the build quality of the CPU BVHs. Not read by
     // mesh conversion; carried here so that a change rebuilds the geometry.
@@ -179,7 +180,8 @@ struct MeshSource {
     std::string_view interpolateBoundary, faceVaryingLinearInterpolation, triangleSubdivisionRule;
     bool motionBlur = false;
     // The points vary over time (motion blur): a refined surface keeps its
-    // refinement (MeshConversionInfo::reevaluation).
+    // refinement (MeshConversionInfo::reevaluation), and a polygon mesh converts
+    // to the same vertices at any points.
     bool deforms = false;
 };
 
@@ -285,6 +287,13 @@ inline bool SharesTangents(SubdivisionSettings const &subdivision, bool tangentI
            (subdivision.sharedTangents == prism::SharedTangents::Auto && tangentIndependent);
 }
 
+// The mode the scenes convert their meshes with: Auto shares as On does. Corners that
+// are otherwise equal get equal tangents then, whether or not a material reads them.
+inline prism::SharedTangents ResolveSharedTangents(prism::SharedTangents mode)
+{
+    return mode == prism::SharedTangents::Auto ? prism::SharedTangents::On : mode;
+}
+
 // For a mesh whose triangles are 3 consecutive indices over vertices of their
 // own, or whose corners are shared within a face: per vertex, 1 when a triangle that
 // uses it has left-handed UVs (a mirrored layout); triangles with degenerate UVs do
@@ -299,8 +308,15 @@ PRISM_INTERNAL_API std::vector<uint8_t> CornerHandedness(Mesh const &mesh);
 // with the values of the kept vertices. `uniqueEstimate` sizes the storage.
 // With `leftHanded` (one flag per vertex: shared tangents) the mesh has no
 // tangents yet, the flag takes their place in the key and none are kept.
+// `identities` (one per vertex, of a mesh whose points move) take the position's
+// place, so that the same vertices merge wherever the points are.
 PRISM_INTERNAL_API void MergeVertices(Mesh &mesh, std::vector<unsigned> *points = nullptr, size_t uniqueEstimate = 0,
-                                      std::span<const uint8_t> leftHanded = {});
+                                      std::span<const uint8_t> leftHanded = {},
+                                      std::span<const uint64_t> identities = {});
+
+// Splits the vertices of an indexed mesh that triangles of both UV handednesses
+// share, so that their tangents do not cancel; the split vertices come last.
+void SplitMirroredVertices(Mesh &mesh);
 
 // The mesh a conversion with a reevaluation made (`mesh`: its result, for
 // the topology, texture coordinates and primvars) at other authored points

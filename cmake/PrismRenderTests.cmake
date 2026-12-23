@@ -1172,6 +1172,14 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             --output "${_prism_motion_off_dir}/steps_velocity.exr")
     set_tests_properties(prism_motion_steps_velocity_positions_only PROPERTIES ENVIRONMENT "${_prism_motion_off_env}"
         PASS_REGULAR_EXPRESSION "\\(1 with 2 steps, 1 with 8 steps\\), 2 deformed prototype\\(s\\), 0 moving light\\(s\\); steps hold transforms 0 B, vertices 480 B, normals 0 B, tangents 0 B")
+    # A sheet that is flat at the frame's time and bends over the shutter deforms, as the refined cube
+    # beside it does.
+    add_test(NAME prism_motion_steps_flat_sheet
+        COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_deform.usda" --camera /World/Camera
+            --width 16 --height 16 --spp 1 --device cpu --seed 0 --time 1 ${_prism_fixed_sampling}
+            --output "${_prism_motion_off_dir}/steps_flat_sheet.exr")
+    set_tests_properties(prism_motion_steps_flat_sheet PROPERTIES ENVIRONMENT "${_prism_motion_off_env}"
+        PASS_REGULAR_EXPRESSION "2 deformed prototype\\(s\\)")
 
     # The material preview (docs/material_preview.md). The shipped stage with
     # a .mtlx bound in USD renders alike in both loaders, and the CLI's
@@ -2081,8 +2089,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # The same with prism:geometry:sharedTangents on (--shared-tangents true in both).
     prism_add_parity_fixture(NAME displacement_shared_tangents SCENE tests/hydra/fixtures/displacement.usda
         ARGS --shared-tangents true)
-    # auto never holds more vertices, triangles or meshes than off: meshes that share geometry with
-    # different materials decide together.
+    # auto merges as on does, and never holds more vertices, triangles or meshes than off.
     add_test(NAME prism_shared_tangents_groups
         COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
             -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/shared_tangents_groups.usda
@@ -2101,6 +2108,10 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         ARGS --shared-tangents on)
     prism_add_parity_fixture(NAME facevarying_shared_tangents_auto SCENE tests/hydra/fixtures/shared_tangents_facevarying.usda
         ARGS --shared-tangents auto)
+    # Averaged tangents by default on smooth polygon meshes: UVs per point and per corner, mirrored
+    # ones, and polygons, under a material that shows the tangent.
+    prism_add_parity_fixture(NAME averaged_tangents SCENE tests/hydra/fixtures/averaged_tangents.usda
+        WIDTH 96 HEIGHT 64)
     prism_add_parity_fixture(NAME implicit_surfaces SCENE tests/hydra/fixtures/implicit_surfaces.usda)
     # A dome's lat-long map read through USD's asset system: inside a usdz package, like a map a
     # resolver plugin serves from memory, it gives the image of the same map as a loose file.

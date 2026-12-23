@@ -508,6 +508,10 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
     // A deforming refined surface: each vertex's refined point (Reevaluate).
     const bool reevaluated = refined.valid && refined.refinement;
     std::vector<unsigned> expandedPoints;
+    // A deforming polygon mesh: MergeVertices' identities, each vertex's point, or a
+    // value of its own where the normal is its triangle's.
+    const bool byPoint = source.deforms && !reevaluated;
+    std::vector<uint64_t> identities;
     // Reused across faces so ordinary faces allocate nothing.
     std::vector<Vec3d> facePoints;
     std::vector<std::array<int, 3>> triangles;
@@ -577,12 +581,14 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
                 const int pi = indices[ci];
                 const size_t ni = PrimvarIndex(normalPv.interpolation, pi, ci, coarseFace(face));
                 Vec3d n = geometric;
+                bool ownNormal = faceted;
                 if (ni < authoredNormalCount) {
                     Vec3d authored = authoredNormalAt(ni);
                     if (authored.lengthSq() > 1e-20 &&
                         std::isfinite(authored.lengthSq())) {
                         n = normalMatrix.transformDir(authored).normalized();
                         if (flip != mirrored) n = -n;
+                        ownNormal = false;
                     } else if (!faceted && generatedNormals[pi].lengthSq() > 1e-20 &&
                                std::isfinite(generatedNormals[pi].lengthSq())) {
                         n = generatedNormals[pi].normalized();
@@ -594,6 +600,7 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
                 mesh->normals.emplace_back(static_cast<float>(n[0]),
                                            static_cast<float>(n[1]),
                                            static_cast<float>(n[2]));
+                if (byPoint) identities.push_back(ownNormal ? ~uint64_t(first + v) : uint64_t(pi));
             }
             mesh->indices.push_back(static_cast<unsigned int>(first));
             mesh->indices.push_back(static_cast<unsigned int>(first + 1));
@@ -620,8 +627,10 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
     else mesh->ensureTangents();
     // Shared corners usually make the compact arrays far smaller than the
     // expanded ones; the authored point count is the closest cheap guess.
-    MergeVertices(*mesh, reevaluated ? &expandedPoints : nullptr, std::min(mesh->vertices.size(), pointCount),
-                  leftHanded);
+    // Tangents of their own depend on the points: those of a deforming mesh stay apart.
+    if (sharedTangents || !byPoint)
+        MergeVertices(*mesh, reevaluated ? &expandedPoints : nullptr, std::min(mesh->vertices.size(), pointCount),
+                      leftHanded, identities);
     if (reevaluated) {
         auto reevaluation = std::make_shared<Reevaluation>();
         reevaluation->refinement = refined.refinement;
