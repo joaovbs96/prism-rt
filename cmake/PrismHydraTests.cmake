@@ -257,7 +257,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/edit_promotion_test.cpp")
             set(_render_device metal)
             set(_layout ";PRISM_METAL_CALLABLES=1")
         endif()
-        foreach(_scenario edits refold time)
+        foreach(_scenario edits refold failure time)
             set(_test prism_hydra_edit_promotion_${_scenario}_${_device})
             add_test(NAME ${_test} COMMAND prism_hydra_edit_promotion ${_render_device} ${_scenario})
             set_tests_properties(${_test} PROPERTIES
@@ -473,6 +473,7 @@ add_executable(prism_hydra_host_contract_test tests/hydra/host_contract_test.cpp
     src/hydra/implicit_mesh_scene_index.cpp)
 prism_enable_long_paths(prism_hydra_host_contract_test)
 target_include_directories(prism_hydra_host_contract_test PRIVATE ${PXR_INCLUDE_DIRS})
+target_compile_definitions(prism_hydra_host_contract_test PRIVATE PRISM_EXPECTED_VERSION="${PRISM_VERSION_STRING}")
 target_link_libraries(prism_hydra_host_contract_test PRIVATE
     PrismRT::core hd hdx hdsi usdImaging ${PXR_LIBRARIES} OpenImageIO::OpenImageIO TBB::tbb
     $<$<PLATFORM_ID:Windows>:psapi>)
@@ -571,6 +572,10 @@ endforeach()
 add_test(NAME prism_hydra_host_tile_progress
     COMMAND prism_hydra_host_contract_test tile-progress "${_prism_host_scene}")
 set_tests_properties(prism_hydra_host_tile_progress PROPERTIES ENVIRONMENT "${_prism_host_env}")
+# The imageRevision statistic changes with every change of the mapped AOVs.
+add_test(NAME prism_hydra_host_image_revision
+    COMMAND prism_hydra_host_contract_test image-revision "${_prism_host_scene}")
+set_tests_properties(prism_hydra_host_image_revision PROPERTIES ENVIRONMENT "${_prism_host_env}")
 # The colour AOV a host maps is the denoised colour with the denoiser on.
 if(PRISM_ENABLE_OIDN)
     add_test(NAME prism_hydra_host_denoised_color

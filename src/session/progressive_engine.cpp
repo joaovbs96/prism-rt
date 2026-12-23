@@ -129,15 +129,19 @@ void ProgressiveEngine::NoteScene(device::RenderDevice &device, SceneManager &sc
     // changes do neither. A change of the integrator settings devices copy
     // must reach them like an edit.
     const auto deviceSettings = DeviceSettings(scene);
-    std::lock_guard lock(m_mutex);
-    if (m_deviceScene != &scene || m_deviceGeneration != generation || m_deviceSettings != deviceSettings) {
-        device.SceneChanged(scene);
-        m_renderer->progress().End(Phase::Rendering);
-        m_deviceScene = &scene;
-        m_deviceGeneration = generation;
-        m_deviceSettings = deviceSettings;
-        ++m_deviceSceneEpoch;
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_deviceScene == &scene && m_deviceGeneration == generation && m_deviceSettings == deviceSettings) return;
     }
+    // Outside the mutex, which Stats() takes: the device may wait for a
+    // superseded preparation.
+    device.SceneChanged(scene);
+    m_renderer->progress().End(Phase::Rendering);
+    std::lock_guard lock(m_mutex);
+    m_deviceScene = &scene;
+    m_deviceGeneration = generation;
+    m_deviceSettings = deviceSettings;
+    ++m_deviceSceneEpoch;
 }
 
 ProgressiveStats ProgressiveEngine::Stats() const
@@ -222,6 +226,8 @@ void ProgressiveEngine::ResetDenoise(size_t pixels, bool keep)
 void ProgressiveEngine::ReleasePassScratch()
 {
     m_passScratch = {};
+    std::lock_guard lock(m_mutex);
+    m_stats.passScratchBytes = 0;
 }
 
 ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, ProgressiveTarget &target)
@@ -646,6 +652,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         m_stats.colorPassScratchBytes = passColors.capacity() * sizeof(Color3) +
             passCoverage.capacity() * sizeof(float) +
             passLightAovs.capacity() * sizeof(device::LightAovPixel);
+        m_stats.passScratchBytes = !keepScratch ? 0 :
+            passColors.capacity() * sizeof(Color3) + passCoverage.capacity() * sizeof(float) +
+            passLightAovs.capacity() * sizeof(device::LightAovPixel) + rngStates.capacity() * sizeof(unsigned int);
         m_stats.colorRngStorageBytes = (rngStates.capacity() + m_committedRngStates.capacity()) * sizeof(unsigned int);
     }
     if (!hasColor && !hasGeometric) {

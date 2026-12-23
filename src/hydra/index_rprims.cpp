@@ -1,4 +1,5 @@
 #include "index_rprims.h"
+#include "render_drive.h"
 #include "scene_bridge.h"
 
 #include "pxr/imaging/hd/changeTracker.h"
@@ -14,11 +15,20 @@ TfTokenVector const &PrismRprimIds::SupportedTypes()
     return types;
 }
 
+PrismRprimIds::PrismRprimIds(std::shared_ptr<prism::hydra::RenderDrive> drive)
+    : _drive(std::move(drive)) {}
+
+void PrismRprimIds::_Changed()
+{
+    ++_revision;
+    if (_drive) _drive->NoteImageChange();
+}
+
 void PrismRprimIds::Add(HdRprim const *rprim)
 {
     std::lock_guard lock(_mutex);
     _rprims[rprim->GetId()] = rprim;
-    ++_revision;
+    _Changed();
 }
 
 void PrismRprimIds::Remove(HdRprim const *rprim)
@@ -26,13 +36,13 @@ void PrismRprimIds::Remove(HdRprim const *rprim)
     std::lock_guard lock(_mutex);
     auto found = _rprims.find(rprim->GetId());
     if (found != _rprims.end() && found->second == rprim) _rprims.erase(found);
-    ++_revision;
+    _Changed();
 }
 
 void PrismRprimIds::Invalidate()
 {
     std::lock_guard lock(_mutex);
-    ++_revision;
+    _Changed();
 }
 
 bool PrismRprimIds::Empty() const
