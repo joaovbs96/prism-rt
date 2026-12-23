@@ -4493,6 +4493,8 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     endif()
     if(PRISM_ENABLE_METAL)
         list(APPEND _devices metal)
+        target_link_libraries(prism_hydra_volume_edit PRIVATE PrismRT::core)
+        target_compile_definitions(prism_hydra_volume_edit PRIVATE PRISM_TEST_METAL=1)
     endif()
     foreach(_device IN LISTS _devices)
         add_test(NAME prism_hydra_volume_edit_${_device} COMMAND prism_hydra_volume_edit ${_device}
