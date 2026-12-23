@@ -594,8 +594,9 @@ target_link_libraries(prism_resolved_material_resource_test PRIVATE
     PrismRT::core ${PXR_LIBRARIES})
 add_test(NAME prism_resolved_material_resource_test
     COMMAND prism_resolved_material_resource_test)
+# Its loop needs three threads, also where USD's thread limit is set lower.
 set_tests_properties(prism_resolved_material_resource_test PROPERTIES
-    ENVIRONMENT "${_prism_test_environment}")
+    ENVIRONMENT "${_prism_test_environment};PXR_WORK_THREAD_LIMIT=0")
 # Images decoded through OpenUSD's HioImage: OpenEXR files of one to four
 # channels. The decoder writes into heap blocks sized from the image, so on
 # Linux the test runs with glibc's malloc checker, which aborts on a write past
