@@ -19,6 +19,7 @@
 
 #include <pxr/base/gf/frustum.h>
 #include <pxr/base/gf/rotation.h>
+#include <pxr/base/tf/diagnosticMgr.h>
 #include <pxr/imaging/hd/meshSchema.h>
 #include <pxr/imaging/hd/meshTopologySchema.h>
 #include <pxr/imaging/hd/sphereSchema.h>
@@ -42,10 +43,14 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <memory>
+#include <mutex>
 #include <thread>
+#include <utility>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -117,6 +122,52 @@ private:
     VtVec3fArray _values;
     std::thread::id _owner;
     std::atomic<bool> *_wrongThread;
+};
+
+// Holds the spare job of a scene with a nurbsCurves and a later tetMesh prim:
+// each conversion warns once about either type, on its own thread, so the
+// second nurbsCurves warning is the spare job's.
+class SpareJobHold final : public TfDiagnosticMgr::Delegate
+{
+public:
+    SpareJobHold() { TfDiagnosticMgr::GetInstance().AddDelegate(this); }
+    ~SpareJobHold() override { TfDiagnosticMgr::GetInstance().RemoveDelegate(this); }
+    void IssueError(TfError const &) override {}
+    void IssueFatalError(TfCallContext const &, std::string const &) override {}
+    void IssueStatus(TfStatus const &) override {}
+    void IssueWarning(TfWarning const &warning) override
+    {
+        std::string const &text = warning.GetCommentary();
+        std::unique_lock lock(_mutex);
+        if (text.find("'tetMesh'") != std::string::npos) ++_laterWarnings;
+        if (text.find("'nurbsCurves'") == std::string::npos || ++_firstWarnings != 2) return;
+        _holding = true;
+        // Ends by itself only for a teardown that waits for the job.
+        _released.wait_for(lock, std::chrono::seconds(60), [&] { return !_holding; });
+        _holding = false;
+    }
+    bool Holding() const
+    {
+        std::lock_guard lock(_mutex);
+        return _holding;
+    }
+    // False when the job was not held any more.
+    bool Release()
+    {
+        std::lock_guard lock(_mutex);
+        _released.notify_all();
+        return std::exchange(_holding, false);
+    }
+    int LaterWarnings() const
+    {
+        std::lock_guard lock(_mutex);
+        return _laterWarnings;
+    }
+private:
+    mutable std::mutex _mutex;
+    std::condition_variable _released;
+    int _firstWarnings = 0, _laterWarnings = 0;
+    bool _holding = false;
 };
 
 HdContainerDataSourceHandle FixtureMeshData(
@@ -1152,15 +1203,34 @@ bool RunSpareBankChecks(HdRenderThread &thread,
         }
 
         // E: tearing a bridge down while its spare job is pending must cancel
-        // and join it like any other build.
+        // it like any other build, and join it only if it ends soon. The test
+        // holds the job, through the teardown or until Shutdown cancelled it.
         if (runs('E'))
-        for (int repetition = 0; repetition < 5; ++repetition) {
+        for (bool const endsSoon : {false, true}) {
+            SpareJobHold hold;
             HdRetainedSceneIndexRefPtr scene = HdRetainedSceneIndex::New();
             AddConversionScene(scene);
-            prism::hydra::SceneBridge bridge(scene, &thread);
-            ok &= Check(prepareUntilDisplayed(bridge, {}) &&
-                            BoolStat(bridge.GetStats(), "preparationPending"),
+            scene->AddPrims({
+                {SdfPath("/Curves"), TfToken("nurbsCurves"), HdRetainedContainerDataSource::New()},
+                {SdfPath("/Tets"), TfToken("tetMesh"), HdRetainedContainerDataSource::New()}});
+            auto bridge = std::make_unique<prism::hydra::SceneBridge>(scene, &thread);
+            ok &= Check(prepareUntilDisplayed(*bridge, {}) &&
+                            WaitFor([&] { return hold.Holding(); }) &&
+                            BoolStat(bridge->GetStats(), "preparationPending"),
                         "spare job was not pending before teardown");
+            if (endsSoon) {
+                bridge->Shutdown();
+                hold.Release();
+            }
+            bridge.reset();
+            if (!endsSoon) ok &= Check(hold.Release(), "teardown waited for a spare job that does not end");
+            // A job the teardown did not wait for ends on its own thread.
+            prism::hydra::SceneBridge probe(HdRetainedSceneIndex::New(), &thread);
+            ok &= Check(WaitFor([&] {
+                return Stat(probe.GetStats(), "detachedBuildJobsRunning") == 0;
+            }), "spare job did not end after teardown");
+            ok &= Check(hold.LaterWarnings() == 1,
+                        "teardown did not cancel the spare job");
         }
     }
     return ok;
