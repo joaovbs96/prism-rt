@@ -882,7 +882,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_fault.cmake)
             set_tests_properties(${_name} PROPERTIES
                 ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0"
-                LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900 SKIP_REGULAR_EXPRESSION "; skipped")
+                LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900 SKIP_REGULAR_EXPRESSION "test not run")
         endforeach()
     endforeach()
     # Every PRISM_* name in the sources is classified (docs/environment.md).

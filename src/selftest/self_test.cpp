@@ -704,8 +704,8 @@ void denoise(Renderer const& renderer, Case const& test, DevicePreference device
         result.message = image.denoiser + (result.status == Status::Passed ? "" : "; " + result.message);
         if (result.status == Status::Failed) return;
     }
-    // A GPU denoiser that fails hands the image to the CPU's.
-    if (!image.denoiser.ends_with(" CPU")) return;
+    // A GPU denoiser that fails hands the image to the CPU's, whose name says so.
+    if (image.denoiser.find("CPU") == std::string::npos) return;
     result.status = Status::Warning;
     result.message = "the denoiser ran on the CPU, not on the GPU";
     std::lock_guard lock(log.mutex);
