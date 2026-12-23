@@ -978,12 +978,17 @@ void randomEdits(prism::Renderer const& renderer, bool moving)
                 } else if (kind < 15) {
                     add(shared());
                 } else if (kind < 16) {
-                    if (slot == 0) continue;
+                    if (slot == 0 || model.instances.size() < 280) continue;
                     edited.scene.remove(id);
                     model.instances.erase(uint32_t(slot));
                 } else if (kind < 17) {
                     if (slot == 0) continue;
-                    desc = describeInstance(shared());
+                    // Its primvars alone (often to none), all but its prototype, or all.
+                    prism::InstanceDesc other = describeInstance(shared());
+                    const int change = pick(3);
+                    if (change < 2) other.prototype = desc.prototype;
+                    if (change == 0) desc.primvars = other.primvars;
+                    else desc = std::move(other);
                     edited.scene.updateInstance(id, desc);
                 }
             }
