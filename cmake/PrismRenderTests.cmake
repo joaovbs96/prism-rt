@@ -440,6 +440,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME curves_bases SCENE tests/hydra/fixtures/curves_bases.usda WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_wrap SCENE tests/hydra/fixtures/curves_wrap.usda WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_widths SCENE tests/hydra/fixtures/curves_widths.usda WIDTH 96 HEIGHT 96)
+    prism_add_parity_fixture(NAME curves_tapers SCENE tests/hydra/fixtures/curves_tapers.usda WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_default_width SCENE tests/hydra/fixtures/curves_widths.usda
         WIDTH 96 HEIGHT 96 ARGS --default-curve-width 0.6)
     prism_add_parity_fixture(NAME curves_instanced SCENE tests/hydra/fixtures/curves_instanced.usda
@@ -456,7 +457,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         list(APPEND _prism_curves_gpu_devices metal)
     endif()
     foreach(_device IN LISTS _prism_curves_gpu_devices)
-        foreach(_curves IN ITEMS bases wrap widths instanced)
+        foreach(_curves IN ITEMS bases wrap widths tapers instanced)
             prism_add_parity_fixture(NAME curves_${_curves}_${_device} SCENE tests/hydra/fixtures/curves_${_curves}.usda
                 WIDTH 96 HEIGHT 96 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
         endforeach()

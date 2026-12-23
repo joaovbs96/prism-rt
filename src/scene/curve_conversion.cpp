@@ -295,6 +295,7 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
         if (hasWidths && widthsInterpolation == Interpolation::Constant) curveRadius = radius(0);
         if (hasWidths && widthsInterpolation == Interpolation::Uniform) curveRadius = radius(c);
         const bool varyingWidths = hasWidths && widthsInterpolation == Interpolation::Varying;
+        const bool vertexWidths = hasWidths && widthsInterpolation == Interpolation::Vertex;
         if (hasWidths && (widthsInterpolation == Interpolation::Constant || widthsInterpolation == Interpolation::Uniform))
             for (ControlPoint& cp : control) cp.r = curveRadius;
         bool wide = std::any_of(control.begin(), control.end(), [](ControlPoint const& cp) { return cp.r > 0.0; });
@@ -385,17 +386,28 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
                 ControlPoint const* cps = &wrapped[size_t(s) * layout.step];
                 for (int j = 0; j < 3; ++j) polygon += Length(cps[j + 1].p - cps[j].p);
                 const double tolerance = std::max(0.05 * thinnest, 1.0e-3 * polygon);
+                // Vertex widths are cubic as well: the pieces' radii stay
+                // within a fraction of the segment's widest radius.
+                double radiusTolerance = 0.0;
+                if (vertexWidths)
+                    for (double t : {0.0, 0.25, 0.5, 0.75, 1.0})
+                        radiusTolerance = std::max(radiusTolerance, 0.05 * evaluate(s, t).r);
                 for (pieces = 1; pieces < 16; ++pieces) {
-                    double deviation = 0.0;
-                    for (uint32_t k = 0; k < pieces && deviation <= tolerance; ++k) {
+                    double deviation = 0.0, radiusDeviation = 0.0;
+                    for (uint32_t k = 0;
+                         k < pieces && deviation <= tolerance && radiusDeviation <= radiusTolerance; ++k) {
                         const double t0 = double(k) / pieces, t1 = double(k + 1) / pieces;
-                        const Vec p0 = evaluate(s, t0).p, p1 = evaluate(s, t1).p;
+                        const Sample p0 = evaluate(s, t0), p1 = evaluate(s, t1);
                         for (double f : {0.25, 0.5, 0.75}) {
-                            const Vec chord = p0 * (1.0 - f) + p1 * f;
-                            deviation = std::max(deviation, Length(evaluate(s, t0 + f * (t1 - t0)).p - chord));
+                            const Sample exact = evaluate(s, t0 + f * (t1 - t0));
+                            const Vec chord = p0.p * (1.0 - f) + p1.p * f;
+                            deviation = std::max(deviation, Length(exact.p - chord));
+                            if (vertexWidths)
+                                radiusDeviation =
+                                    std::max(radiusDeviation, std::abs(exact.r - (p0.r * (1.0 - f) + p1.r * f)));
                         }
                     }
-                    if (deviation <= tolerance) break;
+                    if (deviation <= tolerance && radiusDeviation <= radiusTolerance) break;
                 }
             }
             for (uint32_t k = 0; k < pieces; ++k) {

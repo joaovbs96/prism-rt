@@ -205,6 +205,50 @@ void TestRefinement()
         check(std::abs(t[0] * f[0] + t[1] * f[1] + t[2] * f[2]) < 1e-3f, "bent: frame normal to the tangent");
     }
 
+    // Straight cubics of evenly spaced points: the pieces follow the width,
+    // cubic for vertex widths; a width that is linear along them needs one.
+    struct WidthCase {
+        const char* name;
+        std::vector<float> widths;
+        bool linear;
+    };
+    const WidthCase widthCases[] = {
+        {"0 w w 0", {0.0f, 0.3f, 0.3f, 0.0f}, false}, {"w w w 0", {0.3f, 0.3f, 0.3f, 0.0f}, false},
+        {"0 w w w", {0.0f, 0.3f, 0.3f, 0.3f}, false}, {"taper", {0.3f, 0.2f, 0.1f, 0.0f}, true},
+        {"constant", {0.3f, 0.3f, 0.3f, 0.3f}, true},
+    };
+    for (Basis basis : {Basis::Bezier, Basis::Bspline, Basis::CatmullRom})
+        for (WidthCase const& c : widthCases) {
+            Curves tube;
+            tube.points = {0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3};
+            tube.counts = {4};
+            tube.widths = c.widths;
+            tube.desc.basis = basis;
+            const auto r = prism::curves::Refine(tube.build(), 1.0);
+            const std::string name = std::string("width ") + c.name + ", basis " + std::to_string(int(basis));
+            check(r.curves == 1 && (c.linear ? r.pieces.size() == 1 : r.pieces.size() > 1 && r.pieces.size() <= 16),
+                  name + ": " + std::to_string(r.pieces.size()) + " pieces");
+            if (r.pieces.empty()) continue;
+            // The cone's radius against half the exact width at the same place.
+            const double from = basis == Basis::Bezier ? 0.0 : 1.0, length = basis == Basis::Bezier ? 3.0 : 1.0;
+            double error = 0.0, widest = 0.0;
+            for (int i = 0; i <= 100; ++i) {
+                const double t = 0.01 * i, z = from + length * t;
+                double w[4], d[4], exact = 0.0;
+                prism::curves::CubicWeights(basis, t, w, d);
+                for (int j = 0; j < 4; ++j) exact += 0.5 * w[j] * c.widths[size_t(j)];
+                exact = std::max(0.0, exact);
+                size_t a = r.pieces[0];
+                for (unsigned piece : r.pieces)
+                    if (r.vertices[4 * size_t(piece) + 2] <= z) a = piece;
+                const double z0 = r.vertices[4 * a + 2], z1 = r.vertices[4 * a + 6];
+                const double f = std::clamp((z - z0) / (z1 - z0), 0.0, 1.0);
+                error = std::max(error, std::abs(exact - ((1.0 - f) * r.vertices[4 * a + 3] + f * r.vertices[4 * a + 7])));
+                widest = std::max(widest, exact);
+            }
+            check(error <= 0.051 * widest, name + ": radius error " + std::to_string(error));
+        }
+
     // A straight linear curve: one piece, exactly.
     Curves line;
     line.points = {0, 0, 0, 0, 0, 3};
