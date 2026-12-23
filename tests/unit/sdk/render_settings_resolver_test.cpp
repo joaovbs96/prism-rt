@@ -71,6 +71,7 @@ def Scope "Render"
         token prism:geometry:sharedTangents = "on"
         token prism:geometry:backdrop = "dark"
         double prism:geometry:backdropAzimuth = 30
+        token prism:geometry:backdropLightBounce = "neutral"
         bool prism:materials:sssFallback = 1
         token prism:materials:mediaUnits = "auto"
         token prism:materials:untaggedColors = "working"
@@ -198,7 +199,9 @@ int main()
     Check(r.mnee == MneeMode::Off && r.causticPass == CausticPassMode::On, "MNEE and the caustic pass");
     Check(r.honorDoubleSided == true && r.domeCameraVisibility == false, "booleans");
     Check(r.subdivisionLevel == 0 && r.sharedTangents == SharedTangents::On, "geometry");
-    Check(r.backdrop == BackdropStyle::Dark && r.backdropAzimuth == 30.0, "the backdrop");
+    Check(r.backdrop == BackdropStyle::Dark && r.backdropAzimuth == 30.0 &&
+              r.backdropLightBounce == BackdropLightBounce::Neutral,
+          "the backdrop");
     Check(r.sssFallback == true && r.mediaUnits == std::string("auto") && r.untaggedColors == std::string("working"),
           "materials");
     Check(r.device == DevicePreference::Cpu && r.denoise == true && r.denoiseQuality == DenoiseQuality::Fast,
@@ -247,7 +250,9 @@ int main()
     {
         BackdropOptions options;
         r.ApplyTo(options);
-        Check(options.style == BackdropStyle::Dark && options.azimuth == 30.0, "backdrop options");
+        Check(options.style == BackdropStyle::Dark && options.azimuth == 30.0 &&
+                  options.lightBounce == BackdropLightBounce::Neutral,
+              "backdrop options");
         usd::LoadOptions load;
         r.ApplyTo(load);
         Check(load.includedPurposes.size() == 2 && load.bindingPurposes.size() == 2 &&

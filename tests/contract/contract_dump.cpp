@@ -192,6 +192,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["materialAovs"] = aovs + "]";
     d["backdrop"] = Quote(prism::BackdropStyleName(o.backdrop));
     d["backdropShape"] = Quote(prism::BackdropShapeName(o.backdropShape));
+    d["backdropLightBounce"] = Quote(prism::BackdropLightBounceName(o.backdropLightBounce));
     d["backdropUpAxis"] = o.backdropUpAxis ? Quote(prism::UpAxisName(*o.backdropUpAxis)) : "null";
     d["backdropAzimuth"] = Number(o.backdropAzimuth);
     d["backdropBounds"] = o.backdropBounds

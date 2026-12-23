@@ -64,6 +64,8 @@ def test_add_backdrop(renderer, source_dir):
         prism.add_backdrop(scene, up_axis="x")
     with pytest.raises(prism.InvalidArgumentError, match="backdrop shape"):
         prism.add_backdrop(scene, shape="curved")
+    with pytest.raises(prism.InvalidArgumentError, match="light bounce"):
+        prism.add_backdrop(scene, light_bounce="grey")
 
     backdrop = prism.add_backdrop(scene, "dark", aspect_ratio=2.0)
     assert backdrop.style == "dark" and backdrop.up_axis == "y" and backdrop.azimuth == 0.0
@@ -92,6 +94,10 @@ def test_add_backdrop(renderer, source_dir):
     walled = prism.add_backdrop(scene, shape="Wall")
     assert walled.shape == "wall"
     prism.remove_backdrop(scene, walled)
+    for bounce in ("color", "neutral"):
+        bounced = prism.add_backdrop(scene, light_bounce=bounce)
+        assert bounced.light_bounce == bounce
+        prism.remove_backdrop(scene, bounced)
     # A camera behind the wall's side (Z up: +Y): the open side turns to it, then the azimuth.
     facing = prism.add_backdrop(scene, bounds=((0, 0, 0), (1, 2, 3)), up_axis="z", azimuth=30, facing=(0.5, 50, 1))
     assert facing.azimuth == 210.0

@@ -23,12 +23,14 @@ def scene_bounds(scene):
 
 def add_backdrop(scene, style: str = "light", *, up_axis: str = "y", bounds=None, aspect_ratio: float = 1.5,
                  dome: bool = True, azimuth: float = 0.0, facing=None, shape: str = "cyclorama",
-                 name: str = "backdrop") -> _prism.Backdrop:
+                 light_bounce: str = "color", name: str = "backdrop") -> _prism.Backdrop:
     """Adds the studio backdrop under the scene's geometry. ``style``:
     "light" (light grey, cool key light) or "dark" (charcoal, warm key light).
     ``shape``: "cyclorama" (the default: the floor curves up into the wall) or
     "wall" (a flat vertical wall in a sharp corner, standing where the
     cyclorama's curve would start).
+    ``light_bounce``: "color" (light the subject bounces to the backdrop keeps
+    the subject's colour) or "neutral" (as bright, without that colour).
     ``up_axis``: "y" or "z", the scene's. ``bounds``: the subject's world
     bounds ``((x0, y0, z0), (x1, y1, z1))`` (default: scene_bounds). While it
     is on, only its key light and dome light the scene (``dome=False`` keeps
@@ -47,7 +49,7 @@ def add_backdrop(scene, style: str = "light", *, up_axis: str = "y", bounds=None
         scene._check_name(name + suffix)
     backdrop = _prism.add_backdrop(scene._native, style, up_axis, bounds, float(aspect_ratio), bool(dome),
                                    float(azimuth), None if facing is None else tuple(float(c) for c in facing),
-                                   shape)
+                                   shape, light_bounce)
     scene._register("mesh", backdrop.mesh, None, name)
     scene._register("instance", backdrop.instance, None, f"{name}.instance")
     scene._register("material", backdrop.material, None, f"{name}.material")
@@ -74,13 +76,13 @@ def remove_backdrop(scene, backdrop: _prism.Backdrop, *, name: str = "backdrop")
 
 def render_backdrop(path, style: str = "light", *, width: int = 768, height: int = 512, samples: int | None = None,
                     device=None, renderer=None, up_axis: str | None = None, bounds=None, azimuth: float = 0.0,
-                    shape: str = "cyclorama", aovs=("color",), progress=None, **kwargs):
+                    shape: str = "cyclorama", light_bounce: str = "color", aovs=("color",), progress=None, **kwargs):
     """Renders a scene file (USD, .gltf/.glb or .obj) on the studio backdrop
     from its framing camera and returns the RenderResult: ``PrismRT --scene
     <path> --backdrop <style>`` in Python, with the CLI's defaults. A USD
     stage loads without its domes and cameras, and stands on its upAxis;
-    glTF and OBJ on y. ``up_axis``, ``bounds``, ``azimuth`` and ``shape``: as for
-    add_backdrop. ``renderer``: a Renderer to reuse (default: a new one from
+    glTF and OBJ on y. ``up_axis``, ``bounds``, ``azimuth``, ``shape`` and
+    ``light_bounce``: as for add_backdrop. ``renderer``: a Renderer to reuse (default: a new one from
     the environment). Other keywords are create_session's
     (``seed=1, adaptive_threshold=0``, ...)."""
     from ._api import Renderer
@@ -100,7 +102,7 @@ def render_backdrop(path, style: str = "light", *, width: int = 768, height: int
         usd.load(scene, path, domes=False, cameras=False)
         axis = usd.stage_up_axis(path)
     add_backdrop(scene, style, up_axis=up_axis or axis, bounds=bounds, aspect_ratio=width / height, azimuth=azimuth,
-                 shape=shape)
+                 shape=shape, light_bounce=light_bounce)
     scene.commit()
     if samples is not None:
         kwargs["samples"] = samples

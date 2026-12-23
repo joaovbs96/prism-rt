@@ -108,6 +108,7 @@ TfToken const _pixelCenters(prism::settings::key::pixelCenters);
 TfToken const _motionBlur(prism::settings::key::motionBlur);
 TfToken const _backdrop(prism::settings::key::backdrop);
 TfToken const _backdropShape(prism::settings::key::backdropShape);
+TfToken const _backdropLightBounce(prism::settings::key::backdropLightBounce);
 TfToken const _backdropUpAxis(prism::settings::key::backdropUpAxis);
 TfToken const _backdropAzimuth(prism::settings::key::backdropAzimuth);
 TfToken const _hiddenGeometryBudget(prism::settings::key::hiddenGeometryBudgetMiB);
@@ -438,6 +439,7 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_motionBlur, VtValue(d.motionBlur)},
         {_backdrop, VtValue(std::string(prism::BackdropStyleName(d.backdrop)))},
         {_backdropShape, VtValue(std::string(prism::BackdropShapeName(d.backdropShape)))},
+        {_backdropLightBounce, VtValue(std::string(prism::BackdropLightBounceName(d.backdropLightBounce)))},
         {_backdropUpAxis, VtValue(std::string(prism::UpAxisName(d.backdropUpAxis)))},
         // float: usdview's settings panel has no editor for double.
         {_backdropAzimuth, VtValue(float(d.backdropAzimuth))},
@@ -637,6 +639,8 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _motionBlur) return VtValue(s.motionBlur);
     if (key == _backdrop) return VtValue(std::string(prism::BackdropStyleName(s.backdrop)));
     if (key == _backdropShape) return VtValue(std::string(prism::BackdropShapeName(s.backdropShape)));
+    if (key == _backdropLightBounce)
+        return VtValue(std::string(prism::BackdropLightBounceName(s.backdropLightBounce)));
     if (key == _backdropUpAxis) return VtValue(std::string(prism::UpAxisName(s.backdropUpAxis)));
     if (key == _backdropAzimuth) return VtValue(float(s.backdropAzimuth));
     if (key == _hiddenGeometryBudget) return VtValue(s.hiddenGeometryBudgetMiB);
@@ -1021,7 +1025,7 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
             TF_WARN("PrismRT: %s takes a number of degrees; retaining the previous azimuth",
                     prism::settings::key::backdropAzimuth);
     }
-    else if (key == _backdrop || key == _backdropUpAxis || key == _backdropShape) {
+    else if (key == _backdrop || key == _backdropUpAxis || key == _backdropShape || key == _backdropLightBounce) {
         std::string text;
         if (value.IsHolding<std::string>()) text = value.UncheckedGet<std::string>();
         else if (value.IsHolding<TfToken>()) text = value.UncheckedGet<TfToken>().GetString();
@@ -1033,6 +1037,10 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
             if (!prism::ParseBackdropShape(text, &s.backdropShape))
                 TF_WARN("PrismRT: %s takes cyclorama or wall, not '%s'; retaining the previous shape",
                         prism::settings::key::backdropShape, text.c_str());
+        } else if (key == _backdropLightBounce) {
+            if (!prism::ParseBackdropLightBounce(text, &s.backdropLightBounce))
+                TF_WARN("PrismRT: %s takes color or neutral, not '%s'; retaining the previous value",
+                        prism::settings::key::backdropLightBounce, text.c_str());
         } else {
             if (!prism::ParseUpAxis(text, &s.backdropUpAxis))
                 TF_WARN("PrismRT: %s takes y or z, not '%s'; retaining the previous axis",

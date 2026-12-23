@@ -367,6 +367,8 @@ void BindLoaders(nb::module_& m)
     nb::class_<Backdrop>(m, "Backdrop", "The studio backdrop added to a scene (add_backdrop).")
         .def_prop_ro("style", [](Backdrop const& b) { return std::string(BackdropStyleName(b.style)); })
         .def_prop_ro("shape", [](Backdrop const& b) { return std::string(BackdropShapeName(b.shape)); })
+        .def_prop_ro("light_bounce",
+                     [](Backdrop const& b) { return std::string(BackdropLightBounceName(b.lightBounce)); })
         .def_prop_ro("up_axis", [](Backdrop const& b) { return std::string(UpAxisName(b.upAxis)); })
         .def_ro("azimuth", &Backdrop::azimuth, "Degrees the backdrop turns about the up axis: the quarter turn towards the facing point, if any, plus the azimuth.")
         .def_prop_ro("bounds", [boundsTuple](Backdrop const& b) { return boundsTuple(b.bounds); },
@@ -393,12 +395,15 @@ void BindLoaders(nb::module_& m)
         "add_backdrop",
         [](PyScene& s, std::string const& style, std::string const& upAxis, std::optional<BoundsPair> const& bounds,
            double aspectRatio, bool dome, double azimuth, std::optional<std::array<double, 3>> const& facing,
-           std::string const& shape) {
+           std::string const& shape, std::string const& lightBounce) {
             BackdropOptions options;
             if (!ParseBackdropStyle(style, &options.style))
                 Throw(ErrorCode::InvalidArgument, "backdrop style must be none, light or dark, not '" + style + "'");
             if (!ParseBackdropShape(shape, &options.shape))
                 Throw(ErrorCode::InvalidArgument, "backdrop shape must be cyclorama or wall, not '" + shape + "'");
+            if (!ParseBackdropLightBounce(lightBounce, &options.lightBounce))
+                Throw(ErrorCode::InvalidArgument,
+                      "backdrop light bounce must be color or neutral, not '" + lightBounce + "'");
             if (!ParseUpAxis(upAxis, &options.upAxis))
                 Throw(ErrorCode::InvalidArgument, "up axis must be y or z, not '" + upAxis + "'");
             if (bounds) {
@@ -414,7 +419,8 @@ void BindLoaders(nb::module_& m)
             return AddBackdrop(s.get(), options);
         },
         "scene"_a, "style"_a = "light", "up_axis"_a = "y", "bounds"_a = nb::none(), "aspect_ratio"_a = 1.5,
-        "dome"_a = true, "azimuth"_a = 0.0, "facing"_a = nb::none(), "shape"_a = "cyclorama", "Adds the studio backdrop under the scene's geometry (prism::AddBackdrop).");
+        "dome"_a = true, "azimuth"_a = 0.0, "facing"_a = nb::none(), "shape"_a = "cyclorama",
+        "light_bounce"_a = BackdropLightBounceName(BackdropOptions{}.lightBounce), "Adds the studio backdrop under the scene's geometry (prism::AddBackdrop).");
     m.def("remove_backdrop", [](PyScene& s, Backdrop const& b) { RemoveBackdrop(s.get(), b); }, "scene"_a,
           "backdrop"_a, "Removes the backdrop; the scene's own lights render again.");
 }

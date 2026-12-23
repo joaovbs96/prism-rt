@@ -186,6 +186,18 @@
     }
 
     parm {
+	name	"xn__prismgeometrybackdropLightBounce_5sbi"
+	label	"Light bounced to the backdrop"
+	type	string
+	default	{ "color" }
+	menu	{ "color" "color" "neutral" "neutral" }
+	help	"Light bounced to the backdrop (color, neutral)"
+	parmtag	{ "spare_category" "Geometry" }
+	parmtag	{ "uiscope" "viewport toolbar" }
+	parmtag	{ "usdvaluetype" "string" }
+    }
+
+    parm {
 	name	"xn__prismmaterialstextureFiltering_wpbj"
 	label	"Texture filtering"
 	type	string

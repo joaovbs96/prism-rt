@@ -209,6 +209,8 @@ void help() {
         "                 not used; docs/site/cli.md)\n"
         "  --backdrop-shape cyclorama|wall (default cyclorama: the floor curves up into the wall; wall: a\n"
         "                 flat vertical wall in a sharp corner, standing where the curve would start)\n"
+        "  --backdrop-light-bounce color|neutral (default color: light the subject bounces to the backdrop\n"
+        "                 keeps the subject's colour; neutral: as bright, without the subject's colour)\n"
         "  --backdrop-up-axis y|z (default: the USD stage's upAxis; y for glTF and OBJ)\n"
         "  --backdrop-azimuth DEGREES (default 0: turns the backdrop, its key light and its camera about\n"
         "                 the up axis, counter-clockwise seen from above; 0 puts the wall at -Z, or +Y\n"
@@ -436,6 +438,10 @@ Options parse(int argc, char** argv) {
         else if (key == "--backdrop-shape") {
             if (!prism::ParseBackdropShape(value, &o.backdropShape))
                 throw std::runtime_error("--backdrop-shape takes cyclorama or wall");
+        }
+        else if (key == "--backdrop-light-bounce") {
+            if (!prism::ParseBackdropLightBounce(value, &o.backdropLightBounce))
+                throw std::runtime_error("--backdrop-light-bounce takes color or neutral");
         }
         else if (key == "--backdrop-up-axis") {
             prism::UpAxis axis;
@@ -698,6 +704,7 @@ const char* SettingFlag(std::string_view name) {
         {key::compileMode, "--compile-mode"}, {key::untaggedColors, "--untagged-colors"},
         {key::mediaUnits, "--media-units"}, {key::sharedTangents, "--shared-tangents"},
         {key::bvhQuality, "--bvh-quality"}, {key::backdrop, "--backdrop"}, {key::backdropShape, "--backdrop-shape"},
+        {key::backdropLightBounce, "--backdrop-light-bounce"},
         {key::backdropUpAxis, "--backdrop-up-axis"}, {key::backdropAzimuth, "--backdrop-azimuth"},
         {key::mediumGuiding, "--medium-guiding"}, {key::emissiveSphereNee, "--emissive-sphere-nee"},
         {key::separateDome, "--separate-dome"}, {key::domeFolding, "--dome-folding"}, {key::mnee, "--mnee"},
@@ -781,6 +788,7 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
     set(r.backdropShape, o.backdropShape);
     if (r.backdropUpAxis) o.backdropUpAxis = *r.backdropUpAxis;
     set(r.backdropAzimuth, o.backdropAzimuth);
+    set(r.backdropLightBounce, o.backdropLightBounce);
     set(r.mediumGuiding, o.nee.mediumGuiding);
     set(r.emissiveSphereNee, o.nee.emissiveSphereNee);
     set(r.separateDome, o.nee.separateDome);

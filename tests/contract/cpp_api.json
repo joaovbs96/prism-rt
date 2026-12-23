@@ -195,6 +195,13 @@
    "index": 6,
    "header": "prism/backdrop.h"
   },
+  "prism::Backdrop::lightBounce": {
+   "kind": "field",
+   "type": "BackdropLightBounce",
+   "default": "BackdropLightBounce::Color",
+   "index": 11,
+   "header": "prism/backdrop.h"
+  },
   "prism::Backdrop::lights": {
    "kind": "field",
    "type": "std::vector<LightId>",
@@ -273,6 +280,43 @@
    ],
    "header": "prism/backdrop.h"
   },
+  "prism::BackdropLightBounce": {
+   "kind": "enum",
+   "scoped": true,
+   "underlying": null,
+   "enumerators": [
+    [
+     "Color",
+     "0"
+    ],
+    [
+     "Neutral",
+     "1"
+    ]
+   ],
+   "header": "prism/backdrop.h"
+  },
+  "prism::BackdropLightBounceName": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "BackdropLightBounce",
+       "name": "bounce",
+       "default": null
+      }
+     ],
+     "returns": "const char*",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/backdrop.h"
+  },
   "prism::BackdropOptions": {
    "kind": "struct",
    "bases": [],
@@ -315,6 +359,13 @@
    "type": "std::optional<std::array<double, 3>>",
    "default": null,
    "index": 4,
+   "header": "prism/backdrop.h"
+  },
+  "prism::BackdropOptions::lightBounce": {
+   "kind": "field",
+   "type": "BackdropLightBounce",
+   "default": "BackdropLightBounce::Color",
+   "index": 8,
    "header": "prism/backdrop.h"
   },
   "prism::BackdropOptions::shape": {
@@ -6801,6 +6852,32 @@
    "default": "true",
    "index": 2,
    "header": "prism/settings.h"
+  },
+  "prism::ParseBackdropLightBounce": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "std::string_view",
+       "name": "name",
+       "default": null
+      },
+      {
+       "type": "BackdropLightBounce*",
+       "name": "bounce",
+       "default": null
+      }
+     ],
+     "returns": "bool",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/backdrop.h"
   },
   "prism::ParseBackdropShape": {
    "kind": "function",
@@ -13880,6 +13957,13 @@
    "index": 66,
    "header": "prism/usd_render_settings.h"
   },
+  "prism::usd::ResolvedRenderSettings::backdropLightBounce": {
+   "kind": "field",
+   "type": "std::optional<BackdropLightBounce>",
+   "default": null,
+   "index": 67,
+   "header": "prism/usd_render_settings.h"
+  },
   "prism::usd::ResolvedRenderSettings::backdropShape": {
    "kind": "field",
    "type": "std::optional<BackdropShape>",
@@ -13975,7 +14059,7 @@
    "kind": "field",
    "type": "std::optional<double>",
    "default": null,
-   "index": 69,
+   "index": 70,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::denoise": {
@@ -14094,7 +14178,7 @@
    "kind": "field",
    "type": "std::vector<std::string>",
    "default": null,
-   "index": 67,
+   "index": 68,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::includedPurposes": {
@@ -14339,7 +14423,7 @@
    "kind": "field",
    "type": "std::vector<std::string>",
    "default": null,
-   "index": 68,
+   "index": 69,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::WaitForBackgroundWork": {

@@ -47,6 +47,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Hidden geometry budget | none | `prism:geometry:hiddenGeometryBudgetMiB` | none | none | CLI flag: hidden geometry is a Hydra viewport edit cache; C++ field: hidden geometry is a Hydra viewport edit cache; Python: hidden geometry is a Hydra viewport edit cache |
 | Backdrop style | `--backdrop` | `prism:geometry:backdrop` | `BackdropOptions::style` | `Backdrop.style` |  |
 | Backdrop shape | `--backdrop-shape` | `prism:geometry:backdropShape` | `BackdropOptions::shape` | `Backdrop.shape` |  |
+| Backdrop light bounce | `--backdrop-light-bounce` | `prism:geometry:backdropLightBounce` | `BackdropOptions::lightBounce` | `Backdrop.light_bounce` |  |
 | Backdrop up axis | `--backdrop-up-axis` | `prism:geometry:backdropUpAxis` | `BackdropOptions::upAxis` | `Backdrop.up_axis` |  |
 | Backdrop azimuth | `--backdrop-azimuth` | `prism:geometry:backdropAzimuth` | `BackdropOptions::azimuth` | `Backdrop.azimuth` |  |
 | Backdrop bounds | `--backdrop-bounds` | none | `BackdropOptions::bounds` | `Backdrop.bounds` | prism: key: the bounds come from the scene, or from the CLI and SDK caller |

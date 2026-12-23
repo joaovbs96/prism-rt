@@ -76,6 +76,7 @@ inline constexpr char motionBlur[] = "prism:geometry:motionBlur";
 // axis it stands on (y or z; hosts pass the stage's).
 inline constexpr char backdrop[] = "prism:geometry:backdrop";
 inline constexpr char backdropShape[] = "prism:geometry:backdropShape";
+inline constexpr char backdropLightBounce[] = "prism:geometry:backdropLightBounce";
 inline constexpr char backdropUpAxis[] = "prism:geometry:backdropUpAxis";
 inline constexpr char backdropAzimuth[] = "prism:geometry:backdropAzimuth";
 
@@ -215,6 +216,7 @@ inline constexpr Entry kTable[] = {
     {2, key::motionBlur, "Motion blur (CPU, Vulkan and Metal)", List::everyday},
     {2, key::backdrop, "Studio backdrop (none, light, dark)", List::everyday, "none,light,dark"},
     {2, key::backdropShape, "Backdrop shape (cyclorama, wall)", List::everyday, "cyclorama,wall"},
+    {2, key::backdropLightBounce, "Light bounced to the backdrop (color, neutral)", List::everyday, "color,neutral"},
     {2, key::backdropUpAxis, "Backdrop up axis (y, z; hosts pass the stage's)", List::full, "y,z"},
     {2, key::backdropAzimuth, "Backdrop turn about the up axis, degrees"},
 

@@ -200,6 +200,12 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
         if (!ParseBackdropShape(shape, &parsed)) Invalid(std::string(key::backdropShape) + " takes cyclorama or wall");
         out.backdropShape = parsed;
     }
+    if (auto bounce = text(key::backdropLightBounce); !bounce.empty()) {
+        BackdropLightBounce parsed;
+        if (!ParseBackdropLightBounce(bounce, &parsed))
+            Invalid(std::string(key::backdropLightBounce) + " takes color or neutral");
+        out.backdropLightBounce = parsed;
+    }
     if (auto axis = text(key::backdropUpAxis); !axis.empty()) {
         UpAxis parsed;
         if (!ParseUpAxis(axis, &parsed)) Invalid(std::string(key::backdropUpAxis) + " takes y or z");
@@ -429,6 +435,7 @@ void ResolvedRenderSettings::ApplyTo(BackdropOptions& options) const
     if (backdropShape) options.shape = *backdropShape;
     if (backdropUpAxis) options.upAxis = *backdropUpAxis;
     if (backdropAzimuth) options.azimuth = *backdropAzimuth;
+    if (backdropLightBounce) options.lightBounce = *backdropLightBounce;
 }
 
 void ResolvedRenderSettings::ApplyTo(LoadOptions& options) const

@@ -58,6 +58,7 @@ PXR_NAMESPACE_USING_DIRECTIVE
 int RunAuthoredSettingsTests();
 int RunHostSettingsPrecedenceTests();
 int RunCoverageIntegrationTests();
+int RunBackdropLightBounceTests();
 int RunDefaultDomeTextureTests();
 int RunMultisampledPresentationTest();
 int RunPickingIntegrationTests();
@@ -1292,6 +1293,8 @@ int main(int argc, char **argv)
     // `default-dome-texture` runs only the failing default dome texture checks (CPU device).
     if (argc == 2 && std::string(argv[1]) == "default-dome-texture") return RunDefaultDomeTextureTests();
     if (argc == 2 && std::string(argv[1]) == "coverage") return RunCoverageIntegrationTests();
+    // `backdrop-light-bounce` runs only the checks of that setting changed live (CPU device).
+    if (argc == 2 && std::string(argv[1]) == "backdrop-light-bounce") return RunBackdropLightBounceTests();
     // `progressive` runs only the progressive display and cancellation checks (CPU device).
     if (argc == 2 && std::string(argv[1]) == "progressive") return RunProgressiveIntegrationTests();
     // `edit-previews` runs only the checks of which edits preview (CPU device).

@@ -159,6 +159,7 @@ struct ResolvedRenderSettings {
     std::optional<BackdropShape> backdropShape;          // prism:geometry:backdropShape
     std::optional<UpAxis> backdropUpAxis;                // prism:geometry:backdropUpAxis
     std::optional<double> backdropAzimuth;               // prism:geometry:backdropAzimuth
+    std::optional<BackdropLightBounce> backdropLightBounce;  // prism:geometry:backdropLightBounce
 
     // Authored cache policy settings, which a scene cannot set (the cache
     // policy is the host's; docs/caches.md): ignored.

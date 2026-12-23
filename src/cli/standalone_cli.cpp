@@ -567,6 +567,7 @@ int runStandaloneCli(int argc, char** argv) {
             prism::BackdropOptions backdropOptions;
             backdropOptions.style = o.backdrop;
             backdropOptions.shape = o.backdropShape;
+            backdropOptions.lightBounce = o.backdropLightBounce;
             backdropOptions.upAxis = o.backdropUpAxis.value_or(
                 stage && UsdGeomGetStageUpAxis(stage) == UsdGeomTokens->z ? prism::UpAxis::Z : prism::UpAxis::Y);
             backdropOptions.azimuth = o.backdropAzimuth;

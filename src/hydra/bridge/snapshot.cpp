@@ -1,6 +1,7 @@
 // Snapshot bookkeeping: prim ids, material users, placement enable state and transforms,
 // placement dependencies, and the hidden-geometry residency budget across banks.
 #include "hydra/bridge/snapshot.h"
+#include "hydra/backdrop_scene_index.h"
 #include "usd/gf_convert.h"
 
 #include "pxr/imaging/hd/geomSubsetSchema.h"
@@ -322,6 +323,7 @@ unsigned int _AttachPrototype(Snapshot *snapshot, SdfPath const &path,
     snapshot->scene->setPlacementTransform(int(id), prism::revision::PlacementTransformOf(
         matrix, prototype.geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE));
     snapshot->scene->bind(int(id), prototype.binding);
+    snapshot->scene->setBackdrop(int(id), PrismBackdropSceneIndex::IsBackdropPath(path));
     snapshot->scene->disabled_placements.erase(id);
     snapshot->placementEnabled[id] = true;
     snapshot->placementMatrices[id] = world;

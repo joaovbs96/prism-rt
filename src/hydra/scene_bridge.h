@@ -269,6 +269,7 @@ struct RenderSettings {
     prism::UpAxis backdropUpAxis = prism::UpAxis::Y;
     prism::BackdropShape backdropShape = prism::BackdropShape::Cyclorama;  // prism:geometry:backdropShape
     double backdropAzimuth = 0.0;
+    prism::BackdropLightBounce backdropLightBounce = prism::BackdropOptions{}.lightBounce;
     bool motionBlur = prism::defaults::kMotionBlur;
     bool disableMotionBlur = false;
     bool MotionBlur() const { return motionBlur && !disableMotionBlur; }
