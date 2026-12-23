@@ -165,6 +165,7 @@ void BindRendererOptions(nb::module_& m)
         .ro("name", &DeviceInfo::name)
         .ro("hardware_ray_tracing", &DeviceInfo::hardwareRayTracing)
         .ro("motion_blur", &DeviceInfo::motionBlur)
+        .ro("volumes", &DeviceInfo::volumes)
         .finish(false);
     Struct<ColorInfo>(m, "ColorInfo")
         .ro("config", &ColorInfo::config)

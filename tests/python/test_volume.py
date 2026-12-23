@@ -58,6 +58,11 @@ def test_add_volume_from_file(renderer):
     scene.remove(volume)
 
 
+def test_devices_that_render_volumes(renderer):
+    volumes = renderer.capabilities().volumes
+    assert all(d.volumes == (volumes and d.kind != prism.DeviceKind.Metal) for d in renderer.devices())
+
+
 def test_add_volume_dense(renderer):
     if not renderer.capabilities().volumes:
         pytest.skip("this build reads no volume grids")

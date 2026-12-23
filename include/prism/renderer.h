@@ -34,8 +34,10 @@ struct Capabilities {
     // Some device of this renderer renders motion blur (the CPU device;
     // DeviceInfo::motionBlur says which).
     bool motionBlur = false;
-    // The build reads volume grids (OpenVDB files, dense grids); otherwise
-    // a volume is an Error diagnostic at commit and is not rendered.
+    // The build reads volume grids (OpenVDB files, dense grids) and some
+    // device of this renderer renders them (the CPU device;
+    // DeviceInfo::volumes says which); otherwise a volume is an Error
+    // diagnostic at commit and is not rendered.
     bool volumes = false;
 };
 

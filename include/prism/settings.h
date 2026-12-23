@@ -23,6 +23,9 @@ struct DeviceInfo {
     // The device renders motion blur (docs/motion_blur.md); without it a
     // moving scene renders the frame time's instant.
     bool motionBlur = false;
+    // The device renders volumes. A GPU device without them leaves a scene
+    // with volumes to the CPU device, or fails where it was asked for.
+    bool volumes = false;
 };
 
 // How a camera's aperture is fitted to an image of another aspect ratio

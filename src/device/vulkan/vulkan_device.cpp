@@ -35,6 +35,7 @@
 #include "device/gpu/shader_failure.h"
 #include "core/progress.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 #include "texture/texture_service.h"
 #include "texture/gpu_file.h"
 #include "scene/varying_emitter_signal.h"
@@ -1612,6 +1613,7 @@ DeviceInfo VulkanDevice::Info() const
     info.hardwareRayTracing = !m_impl->softwareDevice;
     // One instant per pass (docs/motion_blur.md).
     info.motionBlur = true;
+    info.volumes = prism::volume::Supported();
     return info;
 }
 

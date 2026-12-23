@@ -17,6 +17,7 @@
 #include "core/rng.h"
 #include "renderer/logger.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 
 #include <tbb/blocked_range.h>
 #include <tbb/blocked_range2d.h>
@@ -229,6 +230,7 @@ DeviceInfo CpuDevice::Info() const
     DeviceInfo info;
     info.kind = DeviceKind::Cpu;
     info.motionBlur = true;
+    info.volumes = prism::volume::Supported();
     const unsigned threads = std::max(1u, std::thread::hardware_concurrency());
     info.name = "CPU (Embree, " + std::to_string(threads) + " threads)";
     info.hardwareRayTracing = false;
