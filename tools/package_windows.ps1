@@ -650,6 +650,11 @@ $checkScript = "import sys; sys.path.insert(0, sys.argv[1]); import build_wheel;
 & (Join-Path $PythonRoot "python.exe") -I -c $checkScript (Join-Path $root "tools") `
     (Join-Path $pkg "prism_python.bat") (Join-Path $pkg "prism_render.bat")
 if ($LASTEXITCODE) { throw "the package does not open the scene plugin fixtures ($LASTEXITCODE)" }
+#     The packaged library accepts the packaged shader pack.
+if (Test-Path -LiteralPath (Join-Path $pkg "bin\prism_shaders.pack")) {
+    & (Join-Path $pkg "prism_python.bat") (Join-Path $root "tests\python\wheel_shader_pack.py")
+    if ($LASTEXITCODE) { throw "the package does not use its shader pack ($LASTEXITCODE)" }
+}
 Get-ChildItem -LiteralPath $pkg -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 Get-ChildItem -LiteralPath $pkg -Recurse -File -Filter "*.pyc" | Remove-Item -Force
 

@@ -95,6 +95,29 @@ void CheckFile(fs::path const& scratch)
     check(!ShaderPack(scratch / "missing.pack").error().empty(), "a missing file is no pack");
 }
 
+// What the package checks read (ShaderPackStatus).
+void CheckStatus(fs::path const& scratch)
+{
+    const HlslStage library{"lib_6_6", ""};
+    const std::string source = "void main() {}\n", key = HlslPackKey(source, HlslTarget::Spirv, library);
+    const std::vector<char> bytes(1000, 'a');
+    const fs::path file = scratch / "status.pack";
+    std::string error;
+    auto status = [&](std::string const& compiler) {
+        check(WriteShaderPack(file, compiler, {{key, bytes}, {"other", bytes}}, &error), "the pack is written: " + error);
+        return ShaderPackStatus(file, source, library);
+    };
+    check(status(PackCompiler() + ".1").starts_with("not used"), "another version of DXC is refused");
+    check(status(PackCompiler()) == std::format("2 shaders ({})", PackCompiler()), "a pack of the build's compiler is accepted");
+    check(ShaderPackStatus(file, source + "// edited\n", library).starts_with("not used"), "a pack of other shaders is refused");
+    std::vector<char> damaged = ReadAll(file);
+    damaged.back() = char(damaged.back() ^ 0x55);
+    WriteAll(file, damaged);
+    check(ShaderPackStatus(file, source, library).starts_with("not used"), "a damaged pack is refused");
+    check(ShaderPackStatus(scratch / "missing.pack", source, library).starts_with("not used"), "a missing pack is refused");
+    check(ShaderPackStatus({}, source, library) == "none", "no pack");
+}
+
 void CheckKept(fs::path const& scratch)
 {
     const HlslStage library{"lib_6_6", ""};
@@ -244,6 +267,7 @@ int main(int argc, char** argv)
     const fs::path scratch = argv[1];
     fs::create_directories(scratch);
     CheckFile(scratch);
+    CheckStatus(scratch);
     CheckKept(scratch);
     CheckKey();
     CheckChoice(scratch);

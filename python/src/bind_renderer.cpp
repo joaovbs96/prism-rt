@@ -2,6 +2,8 @@
 // Renderer.
 #include "bindings.h"
 
+#include "renderer/shader_pack_status.h"
+
 namespace prism::python {
 
 void BindRendererOptions(nb::module_& m)
@@ -156,6 +158,7 @@ void BindRendererOptions(nb::module_& m)
         },
         "How the library was built: version, git commit (hash, dirty flag, date), build time (UTC), "
         "configuration, compiler, platform, compiled-in devices and the dependency versions.");
+    m.def("_shader_pack_status", &ShaderPackStatus);
     m.def("check_install_path_length", &CheckInstallPathLength, "include_all"_a = false,
           "An empty string, or the message saying that the install path is too long for Windows' 260-character limit.");
 

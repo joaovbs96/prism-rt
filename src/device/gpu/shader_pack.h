@@ -49,6 +49,8 @@ public:
     std::string const& error() const { return m_error; }
     // Why a device leaves the file alone: its error(), or another compiler. Empty: it is used.
     std::string problem() const;
+    // Reads every entry: none is damaged.
+    bool intact() const;
 
 private:
     struct Entry {
@@ -67,6 +69,14 @@ private:
 PRISM_INTERNAL_API std::filesystem::path ShaderPackFile(char const* setting, char const* dxcOverride,
                                                         char const* dxcPackaged, char const* dxcConfigured,
                                                         std::filesystem::path const& libraryDirectory);
+
+// The one of this process: its environment, library and build.
+PRISM_INTERNAL_API std::filesystem::path ShaderPackFile();
+
+// Whether devices can use the pack `file`, in a line: "<n> shaders (<compiler>)", "none", or "not used: <why>".
+// `source`: a shader it must hold.
+PRISM_INTERNAL_API std::string ShaderPackStatus(std::filesystem::path const& file, std::string const& source,
+                                                HlslStage const& stage);
 
 // The SPIR-V of `source` from the process's pack.
 PRISM_INTERNAL_API bool PackedShader(std::string const& source, HlslTarget target, HlslStage const& stage,
