@@ -14,6 +14,7 @@ struct MneeGlassBounds;
 
 struct LightTable;
 class OpaqueOccluders;
+struct CpuVolumes;
 
 // Per-scene state of the CPU device, rebuilt when the scene changes.
 struct CpuSceneState {
@@ -32,6 +33,8 @@ struct CpuSceneState {
     // A blurring render's motion layer (its light table leaves the moving
     // emitters out); null: the static scene.
     std::shared_ptr<const prism::motion::Layer> motion;
+    // The scene's volumes (cpu_volumes.h; null: none).
+    std::shared_ptr<const CpuVolumes> volumes;
 };
 
 // CPU rendering (Embree intersection, TBB parallelism, MDL native code): the

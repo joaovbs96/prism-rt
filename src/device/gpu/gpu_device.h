@@ -10,6 +10,7 @@
 #include "gpu_scene.h"
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -123,9 +124,17 @@ protected:
         (void)width;
         (void)height;
     }
-    // Runs the kernel over `threads` threads and waits for completion.
+    // Runs the kernel over `threads` threads and waits for completion. A device
+    // that cuts it into several submissions (Vulkan, for volumes) may end it
+    // between them, returning false, when StopsDispatch().
     virtual bool Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds,
                           std::string* error) = 0;
+    // Whether the running render call was asked to stop; stays true until the call ends.
+    bool StopsDispatch()
+    {
+        if (!m_dispatchStopped && m_stopRequested) m_dispatchStopped = m_stopRequested();
+        return m_dispatchStopped;
+    }
     // Image dispatches without listed pixels may run persistent threads
     // (work.w bit 31; kernel.hlsl renderThreads).
     virtual bool PersistentThreads() const { return false; }
@@ -175,6 +184,19 @@ protected:
     // The last RenderPass lost the device, timed out or could not place its
     // shutter instant (TakeAccumulationRestart); the device's RenderPass clears it.
     std::atomic<bool> m_restartAccumulation{false};
+    // The running call's stop (StopRequest; null: none), and whether a dispatch ended at it.
+    std::function<bool()> m_stopRequested;
+    bool m_dispatchStopped = false;
+    // Sets the stop for a render call; m_renderMutex held.
+    struct StopRequest {
+        GpuRenderDevice& device;
+        StopRequest(GpuRenderDevice& d, std::function<bool()> requested) : device(d)
+        {
+            device.m_stopRequested = std::move(requested);
+            device.m_dispatchStopped = false;
+        }
+        ~StopRequest() { device.m_stopRequested = nullptr; }
+    };
 
     // Throws when a buffer of a width x height render exceeds the device's
     // limit (MaxBufferBytes, lowered by PRISM_GPU_MAX_BUFFER_BYTES), before

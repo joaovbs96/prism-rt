@@ -2681,6 +2681,10 @@ bool MetalDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     buffersMirrored = false;
     ++totalScenePreparations;
     auto previous = std::move(data);
+    if (std::string reason = gpu::VolumeSupportError(scene, "Metal"); !reason.empty()) {
+        if (error) *error = std::move(reason);
+        return false;
+    }
     // Metal traces the caustic pass's light paths (kModeCaustic). The
     // previous build lends its geometry arrays when the prototypes are the
     // same (gpu::SameGeometry still compares it: by its keys). Curves are
@@ -3093,7 +3097,7 @@ void MetalDevice::PrepareAhead(SceneManager& scene)
     // Not RendersOnCpu: that would bind and upload this scene in place of the
     // one rendering, under the render mutex. Nothing of the rendering state
     // is touched here but the pipelines by digest.
-    if (m_onCpu.load()) return;
+    if (m_onCpu.load() || !gpu::VolumeSupportError(scene, "Metal").empty()) return;
     auto data = gpu::BuildGpuScene(scene, /*causticPass=*/true, nullptr);
     const auto code = m_impl->layoutCode(data.mdlMaterials, /*track=*/false, nullptr);
     if (!code->success) return;

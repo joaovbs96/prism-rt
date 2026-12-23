@@ -4,6 +4,7 @@
 
 #include "hydra/scene_bridge.h"
 #include "hydra/render_buffer.h"
+#include "scene/volume_grid.h"
 #include "camera/camera_rays.h"
 #include "core/ray.h"
 #include "output/aov.h"
@@ -134,6 +135,8 @@ struct PrototypePool {
     std::mutex mutex;
     std::unordered_map<size_t, std::vector<std::weak_ptr<PrototypeStorage>>> buckets;
     std::unordered_set<SdfPath, SdfPath::Hash> warnedPointPaths;
+    // The volume materials last resolved, for the spare bank's build (_AppendVolume).
+    std::unordered_map<SdfPath, std::shared_ptr<const prism::materials::VolumeMaterial>, SdfPath::Hash> volumeMaterials;
     // Meshes whose invalid topology or skipped faces were reported (_AppendMesh).
     std::unordered_set<SdfPath, SdfPath::Hash> warnedTopologyPaths;
     // Captured prim data sources are immutable, so an unchanged handle means
@@ -345,6 +348,12 @@ struct Snapshot {
     // The USD prims of the environment's domes that lie in instanced prototypes.
     std::unordered_set<SdfPath, SdfPath::Hash> instancedDomes;
     std::unordered_set<std::string> warnedFeatures;
+    // The volumes of the walk, set on the scene before its commit.
+    std::vector<prism::volume::Placed> volumes;
+    // Every volume prim of the walk, rendered or not.
+    std::vector<SdfPath> volumePaths;
+    // The materials bound to volume prims.
+    std::unordered_set<SdfPath, SdfPath::Hash> volumeMaterials;
     std::unordered_set<SdfPath, SdfPath::Hash> warnedMotionPaths;
     std::unordered_map<SdfPath, Prototype, SdfPath::Hash> prototypes;
     // Canonical prim identities survive eviction; resident Prototype records
@@ -632,6 +641,13 @@ bool _RefreshSphereBatches(
 // A batched sphere's material reads object space (a material edit made it
 // so): the snapshot is built again, which places such spheres on their own.
 bool _BatchedSphereReadsObjectSpace(Snapshot const &snapshot);
+// A volume prim: its fields placed under its volume material, or the density
+// field as the default volume (snapshot->volumes).
+void _AppendVolume(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path, HdSceneIndexPrim const &prim,
+                   MaterialService *materials, Snapshot *snapshot, GfMatrix4d const &world,
+                   TfTokenVector const &renderTags);
+// Whether an edit of the materials `paths` (empty: any) changes the volumes, which are placed at the build.
+bool _VolumesReadMaterials(Snapshot const &snapshot, std::unordered_set<SdfPath, SdfPath::Hash> const &paths);
 bool _AppendSphere(HdSceneIndexBaseRefPtr const &sceneIndex,
                    SdfPath const &path, HdSceneIndexPrim const &prim,
                    MaterialService *materials, Snapshot *snapshot,

@@ -20,10 +20,10 @@ namespace prism::python::usdstage {
 
 // prism::usd::LoadResult's counts.
 struct LoadCounts {
-    size_t meshPlacements = 0, spheres = 0;
+    size_t meshPlacements = 0, spheres = 0, volumes = 0;
     size_t lights = 0, domes = 0;
     size_t materials = 0;
-    size_t renderablePlacements() const { return meshPlacements + spheres; }
+    size_t renderablePlacements() const { return meshPlacements + spheres + volumes; }
 };
 
 // The stage a call reads: a USD file, a stage of UsdUtils.StageCache, or a

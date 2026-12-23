@@ -101,7 +101,8 @@ from ._prism import (  # noqa: E402
     MaterialPlanStatus, MeshDesc, MeshId, MneeMode, NeeSettings, Pick, PixelSampling, Primvar, ProgressInfo,
     ProgressiveOptions, Projection, RendererOptions, RendererStats, RenderResult,
     RenderSettings, SceneOptions, SessionOptions, SessionState, SessionStatus, SharedTangents, Shutter, SpheresDesc, SpheresId,
-    SubdivisionDesc, SubdivisionScheme, TextureFiltering, TextureOptions, UvLayout, Window,
+    SubdivisionDesc, SubdivisionScheme, TextureFiltering, TextureOptions, UvLayout, VolumeDesc, VolumeFieldDesc,
+    VolumeId, Window,
     aov_from_name, aov_name, build_info, constant_environment, default_cache_directory, environment_from_file)
 from ._prism import (CacheClearResult, CacheInfo, CachePoolInfo, CacheSessionInfo,  # noqa: E402
                      CacheTrimResult, release_cache)

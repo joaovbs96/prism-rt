@@ -818,6 +818,11 @@
    "readonly": true,
    "type": "bool"
   },
+  "prismrt.Capabilities.volumes": {
+   "kind": "property",
+   "readonly": true,
+   "type": "bool"
+  },
   "prismrt.ColorInfo": {
    "bases": [],
    "kind": "class"
@@ -1356,6 +1361,11 @@
    "readonly": true,
    "type": "str"
   },
+  "prismrt.DeviceInfo.volumes": {
+   "kind": "property",
+   "readonly": true,
+   "type": "bool"
+  },
   "prismrt.DeviceKind": {
    "bases": [
     "Enum"
@@ -1503,7 +1513,8 @@
     "Material": 4,
     "Placement": 1,
     "Prototype": 2,
-    "Structure": 32
+    "Structure": 32,
+    "Volume": 64
    }
   },
   "prismrt.EnvironmentDesc": {
@@ -2011,7 +2022,7 @@
    },
    "kind": "property",
    "readonly": false,
-   "type": "prismrt._prism.MeshId | prismrt._prism.SpheresId | prismrt._prism.CurvesId"
+   "type": "prismrt._prism.MeshId | prismrt._prism.SpheresId | prismrt._prism.CurvesId | prismrt._prism.VolumeId"
   },
   "prismrt.InstanceDesc.shadow_link_categories": {
    "default": [],
@@ -4095,6 +4106,12 @@
    "readonly": false,
    "type": "int"
   },
+  "prismrt.RenderSettings.max_volume_depth": {
+   "default": 1024,
+   "kind": "property",
+   "readonly": false,
+   "type": "int"
+  },
   "prismrt.RenderSettings.nee": {
    "default": {
     "__type__": "NeeSettings",
@@ -5270,6 +5287,70 @@
     }
    ]
   },
+  "prismrt.Scene.add_volume": {
+   "kind": "method",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": "str | None",
+       "default": {
+        "value": null
+       },
+       "kind": "positional_or_keyword",
+       "name": "file"
+      },
+      {
+       "annotation": "str",
+       "default": {
+        "value": "density"
+       },
+       "kind": "keyword_only",
+       "name": "grid_name"
+      },
+      {
+       "annotation": null,
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "values"
+      },
+      {
+       "annotation": null,
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "index_to_object"
+      },
+      {
+       "annotation": "_prism.VolumeDesc | None",
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "desc"
+      },
+      {
+       "annotation": "str | None",
+       "default": {
+        "value": null
+       },
+       "kind": "keyword_only",
+       "name": "name"
+      },
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "var_keyword",
+       "name": "fields"
+      }
+     ],
+     "returns": "_prism.VolumeId"
+    }
+   ]
+  },
   "prismrt.Scene.camera": {
    "kind": "method",
    "overloads": [
@@ -5734,6 +5815,28 @@
        "default": null,
        "kind": "positional_or_keyword",
        "name": "spheres"
+      },
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "var_keyword",
+       "name": "fields"
+      }
+     ],
+     "returns": "None"
+    }
+   ]
+  },
+  "prismrt.Scene.update_volume": {
+   "kind": "method",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "positional_or_keyword",
+       "name": "volume"
       },
       {
        "annotation": null,
@@ -6567,6 +6670,7 @@
     "honor_double_sided": false,
     "indirect_clamp": 0.0,
     "max_depth": 32,
+    "max_volume_depth": 1024,
     "nee": {
      "__type__": "NeeSettings",
      "all_lights": true,
@@ -7111,6 +7215,188 @@
    "kind": "property",
    "readonly": false,
    "type": "str"
+  },
+  "prismrt.VolumeDesc": {
+   "bases": [],
+   "kind": "class"
+  },
+  "prismrt.VolumeDesc.__init__": {
+   "kind": "method",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "var_keyword",
+       "name": "kwargs"
+      }
+     ],
+     "returns": "None"
+    }
+   ]
+  },
+  "prismrt.VolumeDesc.albedo": {
+   "default": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "kind": "property",
+   "readonly": false,
+   "type": "tuple[float, float, float]"
+  },
+  "prismrt.VolumeDesc.anisotropy": {
+   "default": 0.0,
+   "kind": "property",
+   "readonly": false,
+   "type": "float"
+  },
+  "prismrt.VolumeDesc.extinction": {
+   "default": [
+    1.0,
+    1.0,
+    1.0
+   ],
+   "kind": "property",
+   "readonly": false,
+   "type": "tuple[float, float, float]"
+  },
+  "prismrt.VolumeDesc.fields": {
+   "default": [],
+   "kind": "property",
+   "readonly": false,
+   "type": "list[prismrt._prism.VolumeFieldDesc]"
+  },
+  "prismrt.VolumeFieldDesc": {
+   "bases": [],
+   "kind": "class"
+  },
+  "prismrt.VolumeFieldDesc.__init__": {
+   "kind": "method",
+   "overloads": [
+    {
+     "params": [
+      {
+       "annotation": null,
+       "default": null,
+       "kind": "var_keyword",
+       "name": "kwargs"
+      }
+     ],
+     "returns": "None"
+    }
+   ]
+  },
+  "prismrt.VolumeFieldDesc.dims": {
+   "default": [
+    0,
+    0,
+    0
+   ],
+   "kind": "property",
+   "readonly": false,
+   "type": "list[int]"
+  },
+  "prismrt.VolumeFieldDesc.file": {
+   "default": "",
+   "kind": "property",
+   "readonly": false,
+   "type": "str"
+  },
+  "prismrt.VolumeFieldDesc.grid_index": {
+   "default": -1,
+   "kind": "property",
+   "readonly": false,
+   "type": "int"
+  },
+  "prismrt.VolumeFieldDesc.grid_name": {
+   "default": "",
+   "kind": "property",
+   "readonly": false,
+   "type": "str"
+  },
+  "prismrt.VolumeFieldDesc.index_to_object": {
+   "default": [
+    [
+     1.0,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     1.0,
+     0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     1.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.0,
+     0.0,
+     1.0
+    ]
+   ],
+   "kind": "property",
+   "readonly": false,
+   "type": "numpy.typing.ArrayLike"
+  },
+  "prismrt.VolumeFieldDesc.name": {
+   "default": "density",
+   "kind": "property",
+   "readonly": false,
+   "type": "str"
+  },
+  "prismrt.VolumeFieldDesc.values": {
+   "default": {
+    "__type__": "BufferView",
+    "address": 0,
+    "components": 1,
+    "count": 0,
+    "nbytes": 0,
+    "owned": false,
+    "stride_bytes": 0,
+    "type": "DataType.Float32"
+   },
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.BufferView"
+  },
+  "prismrt.VolumeId": {
+   "bases": [],
+   "kind": "class"
+  },
+  "prismrt.VolumeId.__init__": {
+   "kind": "method",
+   "overloads": [
+    {
+     "params": [],
+     "returns": "None"
+    },
+    {
+     "params": [
+      {
+       "annotation": "int",
+       "default": null,
+       "kind": "positional_or_keyword",
+       "name": "value"
+      }
+     ],
+     "returns": "None"
+    }
+   ]
+  },
+  "prismrt.VolumeId.value": {
+   "default": 0,
+   "kind": "property",
+   "readonly": true,
+   "type": "int"
   },
   "prismrt.Window": {
    "bases": [],
@@ -8885,6 +9171,11 @@
    "readonly": true,
    "type": "int"
   },
+  "prismrt.usd.LoadResult.volumes": {
+   "kind": "property",
+   "readonly": true,
+   "type": "int"
+  },
   "prismrt.usd.MaterialPreview": {
    "bases": [],
    "kind": "class"
@@ -9364,6 +9655,11 @@
    "type": "str | None"
   },
   "prismrt.usd.ResolvedRenderSettings.max_depth": {
+   "kind": "property",
+   "readonly": true,
+   "type": "int | None"
+  },
+  "prismrt.usd.ResolvedRenderSettings.max_volume_depth": {
    "kind": "property",
    "readonly": true,
    "type": "int | None"

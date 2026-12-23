@@ -61,7 +61,8 @@ In the CLI flag column, "Hydra" marks a setting that only exists in Hydra hosts.
 | --- | --- | --- | --- | --- | --- |
 | `prism:paths:maxDepth` | 32 | 1 and up (slider 1 to 64) | `--max-depth` | Restart | Maximum path length: 1 is emission only, 2 adds direct light, 3 adds the first indirect bounce. Cutouts and smooth thin walls do not count |
 | `prism:paths:rouletteDepth` | 4 | 0 and up (slider 0 to 16) | `--rr-min-depth` | Restart | Depth at which Russian roulette starts |
-| `prism:paths:rouletteMode` | `clamped` | | `--roulette-mode` | Restart | How likely a path is to continue. `clamped`: its weight, limited to 0.05 to 0.95. `unclamped`: no upper limit |
+| `prism:paths:maxVolumeDepth` | 1024 | 0 to 1024 | `--max-volume-depth` | Restart | Scattering events in volumes (density grids) per path, counted apart from `maxDepth`. 0: volumes only attenuate; 1: single scattering. A low value darkens thick volumes. The media of surfaces (subsurface scattering, coloured glass) are not limited by it |
+| `prism:paths:rouletteMode` | `clamped` | | `--roulette-mode` | Restart | How likely a path is to continue. `clamped`: its weight, limited to 0.05 to 0.95. `unclamped`: no upper limit. Scattering in volumes never has the upper limit |
 | `prism:paths:lightSelection` | `all` | | `--light-selection` | Restart | `all`: sample every light at the first hit in scenes with at most 3 analytic lights, else as `spatial`. `spatial`: one light, by its estimated contribution. `power`: one light, by its power |
 | `prism:paths:environmentSampling` | `mis` | | `--environment-sampling` | Restart | `mis`: sample the environment as a light. `bsdf`: material sampling only |
 | `prism:paths:neeMinProbability` | 0 | 0 to 1 (slider 0 to 1, step 0.01) | `--nee-probability-min` | Restart | Above 0, dim paths sample lights with a lower probability, at least this one. Faster samples, more noise |
@@ -70,11 +71,11 @@ In the CLI flag column, "Hydra" marks a setting that only exists in Hydra hosts.
 | `prism:paths:separateDome` | true | | `--separate-dome` | Restart | Samples the dome and one other light where a single light would be chosen. Less noise when both light the scene, for one more shadow ray |
 | `prism:paths:domeFolding` | false | | `--dome-folding` | Restart | Moves dome samples from below opaque surfaces to above them. Less noise under a dome |
 | `prism:paths:mediumGuiding` | true | | `--medium-guiding` | Restart | Samples lights through the surface of a scattering medium. Less noise in subsurface scattering and fog |
-| `prism:paths:mnee` | `auto` (`PRISM_MNEE`) | | `--mnee` | Restart | Finds small lights through smooth solid glass, such as a bulb in a globe. `auto`: when the scene has such a light and such glass. `on`: always. `off`: never. Not for dome, distant or point lights. Only glass that is a triangle mesh counts: analytic USD spheres of glass are skipped |
+| `prism:paths:mnee` | `auto` (`PRISM_MNEE`) | | `--mnee` | Restart | Finds small lights through smooth solid glass, such as a bulb in a globe. `auto`: when the scene has such a light and such glass. `on`: always. `off`: never. Not for dome, distant or point lights. Only glass that is a triangle mesh counts: analytic USD spheres of glass are skipped. Off in scenes with [volumes](site/usd_support.md#volumes) |
 | `prism:paths:causticPass` | `off` (`PRISM_CAUSTIC_PASS`) | | `--caustic-pass` | Restart | Traces [caustics](#caustic-pass) from the lights. `auto` and `on` do the same: use it when the scene has a small light and a smooth material |
 | `domeLightCameraVisibility` | true | | `--dome-camera-visibility` | Restart | Shows the dome to the camera. A hidden dome still lights the scene, and its pixels have alpha 0. On a `RenderSettings` prim, the attribute is `prism:domeLightCameraVisibility` |
 
-These settings change the noise and speed, not the converged image, except `maxDepth` and `domeLightCameraVisibility`. `mediumGuiding` can also change the image when a clamp is on.
+These settings change the noise and speed, not the converged image, except `maxDepth`, `maxVolumeDepth` and `domeLightCameraVisibility`. `mediumGuiding` can also change the image when a clamp is on.
 
 <figure class="pr-compare" markdown="span">
   ![Only the ceiling light is visible on black](images/guides/max_depth_1.jpg){ loading=lazy data-label="maxDepth 1" }
@@ -295,6 +296,7 @@ The pass is not used with:
 
 - light or shadow linking, or `inputs:diffuse` and `inputs:specular` multipliers;
 - light AOVs (denoising alone is fine);
+- [volumes](site/usd_support.md#volumes);
 - motion blur, orthographic cameras or pixel-centre sampling;
 - dispersive materials that are thin-walled or have cutouts.
 

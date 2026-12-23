@@ -105,6 +105,7 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
     integer(key::samples, &out.samples);
     integer(key::maxDepth, &out.maxDepth);
     integer(key::rouletteDepth, &out.rouletteDepth);
+    integer(key::maxVolumeDepth, &out.maxVolumeDepth);
     integer(key::seed, &out.seed);
     number(key::sampleClamp, &out.sampleClamp);
     if (number(key::exposure, &out.exposure); out.exposure && !std::isfinite(*out.exposure))
@@ -370,6 +371,7 @@ void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const
     if (pixelCenters) settings.pixelSampling = *pixelCenters ? PixelSampling::Center : PixelSampling::Random;
     if (maxDepth) settings.maxDepth = *maxDepth;
     if (rouletteDepth) settings.rouletteDepth = *rouletteDepth;
+    if (maxVolumeDepth) settings.maxVolumeDepth = *maxVolumeDepth;
     if (environmentMis) settings.environmentMis = *environmentMis;
     if (domeCameraVisibility) settings.domeCameraVisibility = *domeCameraVisibility;
     if (honorDoubleSided) settings.honorDoubleSided = *honorDoubleSided;

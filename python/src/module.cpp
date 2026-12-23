@@ -90,6 +90,7 @@ void BindModule(nb::module_& m)
             d["time_limit_seconds"] = defaults::kTimeLimitSeconds;
             d["max_depth"] = defaults::kMaxDepth;
             d["roulette_depth"] = defaults::kRouletteDepth;
+            d["max_volume_depth"] = defaults::kMaxVolumeDepth;
             d["seed"] = defaults::kSeed;
             d["indirect_clamp"] = defaults::kIndirectClamp;
             d["direct_clamp"] = defaults::kDirectClamp;

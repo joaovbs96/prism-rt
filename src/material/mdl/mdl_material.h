@@ -374,12 +374,12 @@ private:
     class OutputPrograms;
     std::unique_ptr<OutputPrograms> m_outputs;
 
-    // The document loader's set-up of every material (the constructor and
-    // CompileOutputs load a document alike).
+public:
+    // The document loader's set-up of every material (the constructor,
+    // CompileOutputs and volume shaders load a document alike).
     static void ConfigureLoader(DocumentLoader& doc_loader, const prism::MaterialSettings& settings,
                                 const std::string& mx_libraries_path, const std::string& mx_mdl_path,
                                 const std::string& log_label);
-public:
     PRISM_INTERNAL_API prism::MaterialOutputs const* outputs() const override;
     // Compile seconds of declared output k (tests and measurements).
     PRISM_INTERNAL_API double outputSeconds(size_t k) const;

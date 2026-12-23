@@ -1,0 +1,35 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# The camera and lights of the volume oracle scenes (volume_oracle_*.usda),
+# which sublayer it: a box two units across at the origin, seen from +z, lit
+# by a sphere light and a dim blue dome.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 50
+        float horizontalAperture = 20.955
+        float verticalAperture = 20.955
+        double3 xformOp:translate = (0, 0, 8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "Lamp"
+    {
+        float inputs:radius = 0.75
+        float inputs:intensity = 20
+        double3 xformOp:translate = (2.5, 2.2, 1.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        color3f inputs:color = (0.6, 0.7, 1)
+        float inputs:intensity = 0.2
+    }
+}

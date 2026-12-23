@@ -252,6 +252,9 @@ void GpuRenderDevice::RequireImageBuffers(unsigned width, unsigned height, std::
 std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageRequest const& request)
 {
     std::lock_guard lock(m_renderMutex);
+    const StopRequest stopRequest(*this, [&] {
+        return request.cancel && request.cancel->load(std::memory_order_relaxed);
+    });
     std::vector<float> pixels(size_t(request.width) * request.height * 3, 0.0f);
     if (request.meanSamples) *request.meanSamples = request.samples;
     std::string error;
@@ -407,6 +410,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
             : Dispatch(f, threads, &gpuSeconds, &error);
         if (dispatched && replicas == 1) secondsPerSample = (gpuSeconds - gpuBefore) / double(batch);
         ++dispatches;
+        if (!dispatched && m_dispatchStopped) return {};
         if (!dispatched)
             ThrowRenderFailure(std::string(LogPrefix()) + std::format(
                 "GPU render failed at sample {} of {} ({}x{}, {} threads, {:.1f} s of GPU time so far): {}.{}",
@@ -417,10 +421,12 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
             // the device; the other pixels' film is cleared when the list changes.
             if ((causticListChanged && !ClearCausticFilm(count, &error)) ||
                 !TraceCausticRound(f, uint32_t(sample), uint32_t(list.size()), request.seed, count, nullptr,
-                                   &gpuSeconds, &error))
+                                   &gpuSeconds, &error)) {
+                if (m_dispatchStopped) return {};
                 ThrowRenderFailure(std::string(LogPrefix()) + std::format(
                     "the caustic pass failed at sample {} of {}: {}.{}", sample + 1, request.samples, error,
                     FailureHint(error)), error);
+            }
             causticListChanged = false;
         }
         if (replicas > 1) {
@@ -538,6 +544,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     const bool tracePrimary = request.tracePrimary && request.resolvePrimary;
     auto abandoned = [&] { return request.abandoned && request.abandoned(); };
     auto paused = [&] { return request.paused && request.paused(); };
+    const StopRequest stopRequest(*this, abandoned);
     if (request.traceColor && request.lightAovs) ExpectLightAovs();
     const bool prepared = request.traceColor && PrepareScene(scene, &error);
     if (request.traceColor && !prepared) std::cerr << LogPrefix() << error << '\n';
@@ -620,7 +627,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                 if (!TraceCausticRound(frame, uint32_t(std::max(0, request.sample)), paths,
                                        CausticPassSeed(request.seed, tile.y * width + tile.x), uint32_t(pixels),
                                        &causticColor, &seconds, &error)) {
-                    ReportPassFailure(std::string(LogPrefix()) + "the caustic pass failed: " + error);
+                    if (!m_dispatchStopped) ReportPassFailure(std::string(LogPrefix()) + "the caustic pass failed: " + error);
                     return;
                 }
                 CausticSettings(frame, paths);
@@ -731,7 +738,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                 GpuFrame f = frame;
                 f.work = {uint32_t(chunk.size), 0, traceColor ? kModePass : kModePrimary, 0};
                 if (!SubmitChunk(f, list.data() + chunk.offset, uint32_t(chunk.size), chunk.offset, &error)) {
-                    ReportPassFailure(LogPrefix() + error);
+                    if (!m_dispatchStopped) ReportPassFailure(LogPrefix() + error);
                     return;
                 }
                 chunk.submitted = true;
@@ -831,7 +838,8 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
 {
     std::lock_guard lock(m_renderMutex);
     std::string error;
-    if (request.stopRequested && request.stopRequested()) return false;
+    const StopRequest stopRequest(*this, request.stopRequested);
+    if (StopsDispatch()) return false;
     if (!request.traceColor) {
         // Geometric outputs only: the pixel-centre hits on the host's scene
         // (PixelCenterHit), as the geometric-only pass resolves them, at the
@@ -917,7 +925,7 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     BeginWork(kModePreview, 0);
     double gpuSeconds = 0.0;
     if (!Dispatch(frame, count, &gpuSeconds, &error)) {
-        std::cerr << LogPrefix() << error << '\n';
+        if (!m_dispatchStopped) std::cerr << LogPrefix() << error << '\n';
         return false;
     }
     if (GpuVerbose())
@@ -992,7 +1000,8 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
         f.counts.z = uint32_t(rounds);
         if (rounds == 0) f.settings.z |= kFrameSeedRng;
         if (!Dispatch(f, pixels, nullptr, &error)) {
-            std::cerr << LogPrefix() << error << '\n';
+            stopped = m_dispatchStopped;
+            if (!stopped) std::cerr << LogPrefix() << error << '\n';
             break;
         }
         // PRISM_GPU_STREAMING_SETTLE_MIN_ROUNDS (diagnostics): rounds even without changes.
@@ -1015,6 +1024,7 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
 bool GpuRenderDevice::SettleTextures(SceneManager& scene, PassRequest const& request)
 {
     std::lock_guard lock(m_renderMutex);
+    const StopRequest stopRequest(*this, request.abandoned);
     std::string error;
     if (!PrepareScene(scene, &error) || !StreamsTextures()) return false;
     GpuFrame frame = BaseFrame(request.camera, request.width, request.height);

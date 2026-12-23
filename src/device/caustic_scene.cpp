@@ -4,6 +4,7 @@
 #include "integrator/caustic.h"
 #include "renderer/logger.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 
 #include <cstdlib>
 #include <string>
@@ -58,6 +59,8 @@ bool CausticSceneMaterialsEligible(SceneManager const& scene)
 char const* CausticPassSceneBlocker(SceneManager const& scene, LightTable const* lights)
 {
     if (scene.lightLinking) return "the scene uses light or shadow linking";
+    // Light paths are traced without the volumes' tracking.
+    if (prism::volume::HasVolumes(scene.volumes)) return "the scene has volumes";
     if (!lights) return "the scene has no light table";
     if (lights->lobes) return "a light has inputs:diffuse or inputs:specular other than 1";
     if (!AnyEligibleLight(*lights))

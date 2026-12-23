@@ -51,6 +51,7 @@ struct SceneOutlook {
     uint32_t blackDomes = 0;     // of domes, those of no radiance (black colour or zero intensity)
     bool motion = false;         // motion blur over motion samples
     bool textures = false;       // dome or light textures (images besides the materials')
+    bool volumes = false;        // density grids
     bool doubleSidedOnly = false; // known to have no single-sided geometry (nothing to cull)
     bool operator==(SceneOutlook const&) const = default;
 };

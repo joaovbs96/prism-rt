@@ -178,6 +178,7 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             request.denoiser = &result.denoiser;
         }
         std::vector<float> color = device->RenderImage(manager, request);
+        session::WarnVolumeLimits(manager);
         throwIfCancelled();
         // Applied after the sample clamp; adaptive sampling measures its
         // error relative to the image's brightness, so scaling afterwards is

@@ -6,6 +6,7 @@
 #include "motion/motion_layer.h"
 #include "motion/motion_render.h"
 #include "usd/gf_convert.h"
+#include "usd/usd_volume.h"
 
 #include "pxr/base/gf/quatd.h"
 #include "pxr/base/gf/quatf.h"
@@ -574,6 +575,14 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
             light.attached = prism::usd::ToMatrix4d(matrix);
             inputs->lights.emplace(i, std::move(light));
         }
+    }
+    // Volumes stay where they are at the frame time.
+    for (SdfPath const &path : snapshot->volumePaths) {
+        const GfMatrix4d world = _WorldTransform(index, path);
+        if (_WorldVisible(index, path) && std::any_of(times.begin(), times.end(), [&](float time) {
+                return _WorldTransform(index, path, time) != world;
+            }))
+            prism::usd::volumes::WarnMoving(path.GetString());
     }
     snapshot->scene->setMotion(std::move(inputs));
 }

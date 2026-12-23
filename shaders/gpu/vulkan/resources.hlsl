@@ -56,6 +56,14 @@ uint gpu_next_item()
 // count requires (vulkan_device_impl.h: kSamplerBinding, kImageBinding).
 [[vk::binding(kSlotImageBase, 0)]] SamplerState g_samplers[kSamplerCount];
 [[vk::binding(kSlotImageBase + 3, 0)]] Texture2D<float4> g_textures[];
+#if PRISM_FEATURE_VOLUMES
+// The volume buffer (shared/gpu_volumes.h; kVolumeSlot in
+// vulkan_device_impl.h), and the same buffer for its counters.
+[[vk::binding(kSlotImageBase + 1, 0)]] StructuredBuffer<uint> g_volumes;
+[[vk::binding(kSlotImageBase + 1, 0)]] RWStructuredBuffer<uint> g_volumeCounters;
+StructuredBuffer<uint> volumesBuffer() { return g_volumes; }
+RWStructuredBuffer<uint> volumeCountersBuffer() { return g_volumeCounters; }
+#endif
 
 // Vulkan drivers implement normalize, sqrt and division approximately (the
 // spec allows several ULP); NVIDIA's normalize of an interpolated constant

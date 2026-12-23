@@ -12,6 +12,7 @@
 #include "hydra/fallback_material.h"
 #include "material/program/program_producers.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 
 #include <bit>
 #include <algorithm>
@@ -542,6 +543,8 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
 {
     GpuSceneData data;
     Builder builder(data);
+    if (prism::volume::HasVolumes(scene.volumes)) data.volumes = scene.volumes;
+    data.maxVolumeDepth = scene.max_volume_depth;
     data.maxDepth = scene.max_depth;
     data.rouletteDepth = scene.rr_min_depth;
     data.environmentMis = scene.environmentSampling;
@@ -782,6 +785,12 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         if (auto const* material = builder.materialAt(i)) data.materialIndices.emplace(material, i);
     data.mdlTextures.resize(1);
     return data;
+}
+
+std::string VolumeSupportError(SceneManager const& scene, std::string_view device)
+{
+    if (!prism::volume::HasVolumes(scene.volumes)) return {};
+    return "volumes are not supported on " + std::string(device) + " yet";
 }
 
 std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data, std::vector<int> const& placements)

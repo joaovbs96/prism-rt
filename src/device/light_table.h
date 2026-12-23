@@ -336,7 +336,8 @@ inline float4 MovedAliasEntry(LightTable const& table, uint32_t i, float time, P
 
 // Whether some placement's material emits, so its own geometry lights the
 // scene: a constant radiance, or varying emission that is not zero at the
-// centres of some of its triangles (light_table_detail::GroupEmits).
+// centres of some of its triangles (light_table_detail::GroupEmits). A volume
+// that emits lights it too.
 PRISM_INTERNAL_API bool SceneHasEmitters(SceneManager& scene);
 
 namespace light_table_detail {

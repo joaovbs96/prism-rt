@@ -39,6 +39,7 @@ To keep a process off the GPU, set `PRISM_DISABLE_VULKAN=1` or `PRISM_DISABLE_ME
 | --- | --- | --- |
 | `auto`, and no GPU device can be created or its kernel does not compile | CPU, with a warning | CPU, with a warning |
 | A named device cannot be created, or its kernel does not compile | Error | CPU, with a warning |
+| A scene with volumes on Metal, which does not render them yet | `auto`: CPU, with a warning. `metal`: error | CPU, with a warning |
 | The GPU fails during the render | Error, no image | The render stops, with a warning |
 
 In C++ and Python, `allowFallback` (`allow_fallback=True`) selects the CPU instead of the error. The session's device note gives the reason.
@@ -77,6 +78,7 @@ Set `PRISM_GPU_STRICT=1` to make any of these, and any fallback from a GPU devic
 | Motion blur | Each sample has its own time | All pixels of a pass share one time | All pixels of a pass share one time |
 | Denoiser | Open Image Denoise on the CPU | vk_oidn (Open Image Denoise's network on Vulkan, see [Denoising](denoising.md#devices)), else the CPU | Open Image Denoise on the GPU, else the CPU |
 | Texture streaming | No | Yes | No |
+| Volumes (a build with OpenVDB) | Yes | Yes | Not yet: the CPU renders the scene, see [Fallback to the CPU](#fallback-to-the-cpu) |
 | Texture filter | PrismRT's own (`PRISM_TEXTURE_SAMPLER=oiio`: OpenImageIO's; both give the same values) | The GPU's sampler | The GPU's sampler |
 
 - Images from different devices agree within the sampling noise, not pixel by pixel.

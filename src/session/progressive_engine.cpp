@@ -12,6 +12,7 @@
 #include "core/render_profile.h"
 #include "renderer/renderer_context.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 
 #include <tbb/blocked_range.h>
 #include <tbb/blocked_range2d.h>
@@ -35,6 +36,24 @@ Color3 const &LightAovValue(device::LightAovPixel const &pixel, AovKind kind)
 {
     return kind == AovKind::Albedo ? pixel.albedo : kind == AovKind::Diffuse ? pixel.diffuse
         : kind == AovKind::Specular ? pixel.specular : pixel.emission;
+}
+
+void WarnVolumeLimits(SceneManager const &scene)
+{
+    if (!volume::HasVolumes(scene.volumes)) return;
+    volume::VolumeSet const &set = *scene.volumes;
+    auto const &log = logging::Current();
+    if (const uint64_t n = set.stepCaps.load(std::memory_order_relaxed))
+        log.warnOnce("volume", "stepCaps",
+                     std::to_string(n) + " volume walks reached the limit of density lookups and ended there; the "
+                                         "image is darker where they did");
+    if (const uint64_t n = set.eventCaps.load(std::memory_order_relaxed))
+        log.warnOnce("volume", "eventCaps",
+                     std::to_string(n) + " paths reached " + std::to_string(defaults::kMaxVolumeDepth) +
+                         " scattering events in volumes and media and ended there; the image is darker where they did");
+    if (const uint64_t n = set.majorantMisses.load(std::memory_order_relaxed))
+        log.warnOnce("volume", "majorantMisses",
+                     std::to_string(n) + " volume density lookups were above their majorant; the image is biased there");
 }
 
 ProgressiveEngine::ProgressiveEngine(std::shared_ptr<RendererContext> renderer) : m_renderer(std::move(renderer))
@@ -107,7 +126,7 @@ void ProgressiveEngine::DeviceReplaced()
 // device also keeps what it built for manifold NEE and the caustic pass.
 static auto DeviceSettings(SceneManager const &scene)
 {
-    return std::make_tuple(scene.max_depth, scene.rr_min_depth, scene.environmentSampling,
+    return std::make_tuple(scene.max_depth, scene.rr_min_depth, scene.max_volume_depth, scene.environmentSampling,
         int(scene.textureFiltering), scene.textureStreaming, scene.gpuTextureBudgetMiB, scene.gpuTexturePrecision, int(scene.gpuTextureFilter), scene.samplingOptions(),
         int(scene.mneeMode), int(scene.causticPassMode));
 }
@@ -901,6 +920,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             };
             try {
                 passDevice->RenderPass(scene, passRequest);
+                WarnVolumeLimits(scene);
             } catch (...) { finish(); throw; }
             finish();
         });

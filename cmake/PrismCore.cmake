@@ -20,13 +20,27 @@ file(GLOB PRISM_IO_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/io
 
 # GPU shader sources, embedded into the core library.
 file(GLOB_RECURSE PRISM_SHADER_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*")
+# With OpenVDB also PNanoVDB.h, which the volume kernels include. It sizes its
+# grid-type tables for 32 types and initializes 28; C zero-fills the rest, HLSL
+# rejects it, so the kernels get a copy whose tables are sized by their initializers.
+set(PRISM_PNANOVDB_HLSL "")
+set(_prism_embedded_nanovdb "")
+if(PRISM_ENABLE_OPENVDB)
+    find_file(PRISM_PNANOVDB_HEADER nanovdb/PNanoVDB.h PATHS "${OpenVDB_DIR}/../../../include" NO_DEFAULT_PATH
+        REQUIRED)
+    file(READ "${PRISM_PNANOVDB_HEADER}" _prism_pnanovdb)
+    string(REPLACE "[PNANOVDB_GRID_TYPE_CAP]" "[PNANOVDB_GRID_TYPE_END + 1]" _prism_pnanovdb "${_prism_pnanovdb}")
+    set(PRISM_PNANOVDB_HLSL "${CMAKE_BINARY_DIR}/pnanovdb_hlsl")
+    file(CONFIGURE OUTPUT "${PRISM_PNANOVDB_HLSL}/nanovdb/PNanoVDB.h" CONTENT "${_prism_pnanovdb}" @ONLY)
+    set(_prism_embedded_nanovdb "${PRISM_PNANOVDB_HLSL}/nanovdb/PNanoVDB.h")
+endif()
 set(PRISM_EMBEDDED_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/generated/prism_embedded_shaders.cpp")
 add_custom_command(
     OUTPUT "${PRISM_EMBEDDED_SHADERS}"
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/shaders
-            -DOUTPUT=${PRISM_EMBEDDED_SHADERS}
+            -DOUTPUT=${PRISM_EMBEDDED_SHADERS} -DEXTRA_ROOT=${PRISM_PNANOVDB_HLSL}
             -DHEADER=${CMAKE_CURRENT_SOURCE_DIR}/src/core/shader_text.h -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShaders.cmake
-    DEPENDS ${PRISM_SHADER_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShaders.cmake"
+    DEPENDS ${PRISM_SHADER_FILES} ${_prism_embedded_nanovdb} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShaders.cmake"
     COMMENT "Embedding GPU shader sources")
 
 # The core: renderer, scene, materials (MaterialX -> MDL), devices,
@@ -317,6 +331,7 @@ if(PRISM_ENABLE_VULKAN)
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_buffers.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_acceleration.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_dispatch.cpp"
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_volumes.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_dispatch_grid.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_program_pipeline.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_speculation.cpp"
@@ -423,6 +438,18 @@ if(PRISM_ENABLE_OIDN)
         target_link_libraries(prism PUBLIC OpenImageDenoise)
     endif()
     target_compile_definitions(prism PUBLIC PRISM_HAS_OIDN=1)
+endif()
+if(PRISM_ENABLE_OPENVDB)
+    # Volume grids: OpenVDB reads .vdb files (src/scene/volume_grid.cpp), the CPU backend samples
+    # them through PNanoVDB (shaders/integrator/volume_grid.h). Every source sees PRISM_HAS_OPENVDB,
+    # as the integrator's state differs with it. NanoVDB's C++ headers need the options of
+    # prism_openvdb, given to the one source that includes them.
+    target_link_libraries(prism PRIVATE OpenVDB::openvdb)
+    target_compile_definitions(prism PRIVATE PRISM_HAS_OPENVDB=1)
+    set_property(SOURCE src/scene/volume_grid.cpp APPEND PROPERTY COMPILE_DEFINITIONS NANOVDB_USE_OPENVDB)
+    if(MSVC)
+        set_property(SOURCE src/scene/volume_grid.cpp APPEND PROPERTY COMPILE_OPTIONS /Zc:__cplusplus)
+    endif()
 endif()
 # Delay-loaded: the Vulkan loader and OIDN load at their first use, not at
 # process start (src/core/delay_load.h; callers check delay_load::Load first).

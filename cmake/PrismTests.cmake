@@ -961,7 +961,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
         dispersion thin-walled-subsurface-color layer-split height-gradients rough-dielectric-reflection
         color-space-names matrix-primvar-readers declared-input-types connection-types
         standard-surface-conductor-clamp openpbr-length-units old-mdl-layers-over-mixes old-mdl-unit-ior-reflections
-        coat-layering coat-darkening specular-layering)
+        coat-layering coat-darkening specular-layering volume-shader volume-vdf-multiply)
     add_executable(prism_repair_probe_test tests/unit/materials/repair_probes.cpp)
     target_link_libraries(prism_repair_probe_test PRIVATE prism)
     foreach(_prism_probe IN LISTS _prism_repair_probes)
@@ -1917,3 +1917,133 @@ set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_tes
 add_executable(prism_utf8_path_test tests/unit/core/utf8_path.cpp)
 target_include_directories(prism_utf8_path_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 add_test(NAME prism_utf8_path_test COMMAND prism_utf8_path_test)
+
+# NanoVDB grids from OpenVDB grids, sampled (volume dependencies; PRISM_ENABLE_OPENVDB).
+if(PRISM_ENABLE_OPENVDB)
+    add_executable(prism_nanovdb_sampling_test tests/unit/volumes/nanovdb_sampling.cpp)
+    target_link_libraries(prism_nanovdb_sampling_test PRIVATE prism_openvdb)
+    add_test(NAME prism_nanovdb_sampling_test COMMAND prism_nanovdb_sampling_test)
+    set_tests_properties(prism_nanovdb_sampling_test PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${PRISM_OPENVDB_RUNTIME};PATH=path_list_prepend:${PRISM_TBB_REDIST}")
+
+    # The shared volume grid lookup (shaders/integrator/volume_grid.h, PNanoVDB) compiled as C++,
+    # against NanoVDB's own trilinear sampler.
+    add_executable(prism_volume_grid_sampling_test tests/unit/volumes/volume_grid_sampling.cpp)
+    target_include_directories(prism_volume_grid_sampling_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+    target_link_libraries(prism_volume_grid_sampling_test PRIVATE prism_openvdb)
+    add_test(NAME prism_volume_grid_sampling_test COMMAND prism_volume_grid_sampling_test)
+
+    # Delta and ratio tracking (shaders/integrator/volumes.h) against the analytic homogeneous
+    # medium, and the majorant grid's bound.
+    add_executable(prism_volume_tracking_test tests/unit/volumes/volume_tracking.cpp)
+    target_include_directories(prism_volume_tracking_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(prism_volume_tracking_test PRIVATE prism prism_openvdb)
+    add_test(NAME prism_volume_tracking_test COMMAND prism_volume_tracking_test)
+    set_tests_properties(prism_volume_tracking_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        TIMEOUT 600)
+
+    # The GPU kernels' volume buffer, its memory check, and the thread ranges of a dispatch.
+    add_executable(prism_gpu_volumes_test tests/unit/volumes/gpu_volumes.cpp)
+    target_include_directories(prism_gpu_volumes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(prism_gpu_volumes_test PRIVATE prism prism_openvdb)
+    add_test(NAME prism_gpu_volumes_test COMMAND prism_gpu_volumes_test)
+    set_tests_properties(prism_gpu_volumes_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
+    # OpenVDB files as the scene reads them: inactive and non-finite values, the majorant's bound,
+    # grid value types and level sets.
+    add_executable(prism_volume_grid_load_test tests/unit/volumes/volume_grid_load.cpp)
+    target_include_directories(prism_volume_grid_load_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(prism_volume_grid_load_test PRIVATE prism prism_openvdb)
+    add_test(NAME prism_volume_grid_load_test
+        COMMAND prism_volume_grid_load_test "${CMAKE_BINARY_DIR}/volume_grid_load")
+    set_tests_properties(prism_volume_grid_load_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
+    # MaterialX volume materials as functions of a volume field.
+    add_executable(prism_volume_shader_test tests/unit/volumes/volume_shader.cpp)
+    target_link_libraries(prism_volume_shader_test PRIVATE prism)
+    add_test(NAME prism_volume_shader_test COMMAND prism_volume_shader_test)
+    set_tests_properties(prism_volume_shader_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        SKIP_RETURN_CODE 77)
+
+    # Volumes rendered by the CPU device: an absorbing slab, a white furnace, NEE against phase sampling.
+    add_executable(prism_volume_render_test tests/unit/volumes/volume_render.cpp)
+    target_link_libraries(prism_volume_render_test PRIVATE PrismRT::core prism)
+    add_test(NAME prism_volume_render_test COMMAND prism_volume_render_test)
+    set_tests_properties(prism_volume_render_test PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        SKIP_RETURN_CODE 77 TIMEOUT 900)
+    if(PRISM_ENABLE_VULKAN)
+        add_test(NAME prism_volume_render_materials_vulkan_test COMMAND prism_volume_render_test --device vulkan)
+        set_tests_properties(prism_volume_render_materials_vulkan_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        # The Metal device leaves a scene with volumes to the CPU device: never strict.
+        add_test(NAME prism_volume_fallback_metal_test COMMAND prism_volume_render_test
+            --fallback metal "volumes are not supported on Metal yet")
+        set_tests_properties(prism_volume_fallback_metal_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0"
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+    add_executable(prism_volume_oracle_test tests/unit/volumes/volume_oracle.cpp)
+    target_link_libraries(prism_volume_oracle_test PRIVATE PrismRT::core prism)
+
+    # Analytic volume renders for every device that renders volumes: a slab of linearly varying
+    # density, two overlapping chromatic volumes in a white furnace.
+    set(_prism_volume_oracle_devices cpu)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_volume_oracle_devices vulkan)
+    endif()
+    foreach(_device IN LISTS _prism_volume_oracle_devices)
+        add_test(NAME prism_volume_oracle_${_device}_test COMMAND prism_volume_oracle_test --device ${_device})
+        set_tests_properties(prism_volume_oracle_${_device}_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900)
+        if(NOT _device STREQUAL "cpu")
+            set_tests_properties(prism_volume_oracle_${_device}_test PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
+        endif()
+    endforeach()
+
+    # The same lookup as HLSL: DXC to SPIR-V with the Vulkan device's options (unoptimized) and
+    # with the Metal SPIRV-Cross path's (-O3), and PRISM_PNANOVDB_HLSL (PrismCore.cmake).
+    if(PRISM_ENABLE_VULKAN AND PRISM_DXC_EXECUTABLE)
+        set(_prism_volume_kernel "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/volumes/volume_grid_kernel.hlsl")
+        set(_prism_volume_spirv)
+        foreach(_opt O0 O3)
+            set(_spv "${CMAKE_BINARY_DIR}/volume_grid_kernel_${_opt}.spv")
+            add_custom_command(OUTPUT "${_spv}"
+                COMMAND "${PRISM_DXC_EXECUTABLE}" -T cs_6_6 -E main -HV 2021 -spirv -fspv-target-env=vulkan1.3
+                    -${_opt} -fspv-max-id 268435455 -I "${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+                    -I "${PRISM_PNANOVDB_HLSL}" -Fo "${_spv}" "${_prism_volume_kernel}"
+                DEPENDS "${_prism_volume_kernel}" "${CMAKE_CURRENT_SOURCE_DIR}/shaders/integrator/volume_grid.h"
+                    "${PRISM_PNANOVDB_HLSL}/nanovdb/PNanoVDB.h"
+                COMMENT "Compiling the volume grid test kernel (-${_opt})" VERBATIM)
+            list(APPEND _prism_volume_spirv "${_spv}")
+        endforeach()
+        add_custom_target(prism_volume_grid_kernels ALL DEPENDS ${_prism_volume_spirv})
+
+        add_executable(prism_volume_grid_vulkan_test tests/unit/volumes/volume_grid_vulkan.cpp)
+        target_include_directories(prism_volume_grid_vulkan_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+        target_link_libraries(prism_volume_grid_vulkan_test PRIVATE prism_openvdb Vulkan::Vulkan)
+        add_dependencies(prism_volume_grid_vulkan_test prism_volume_grid_kernels)
+        # Under the validation layer with GPU-assisted validation where the Vulkan SDK has it.
+        set(_prism_volume_vulkan_env)
+        if(WIN32 AND DEFINED ENV{VULKAN_SDK} AND EXISTS "$ENV{VULKAN_SDK}/Bin/VkLayer_khronos_validation.json")
+            set(_prism_volume_vulkan_env "PRISM_TEST_VALIDATION=1")
+        endif()
+        add_test(NAME prism_volume_grid_vulkan_test COMMAND prism_volume_grid_vulkan_test ${_prism_volume_spirv})
+        set_tests_properties(prism_volume_grid_vulkan_test PROPERTIES ENVIRONMENT "${_prism_volume_vulkan_env}"
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu TIMEOUT 300)
+
+        # SPIRV-Cross translates the optimized kernel to MSL (the Metal device's SPIRV-Cross path;
+        # a translation check, no Metal compile).
+        find_program(PRISM_SPIRV_CROSS_EXECUTABLE spirv-cross HINTS "$ENV{VULKAN_SDK}/Bin" "$ENV{VULKAN_SDK}/bin")
+        if(PRISM_SPIRV_CROSS_EXECUTABLE)
+            add_test(NAME prism_volume_grid_msl_test
+                COMMAND "${PRISM_SPIRV_CROSS_EXECUTABLE}" "${CMAKE_BINARY_DIR}/volume_grid_kernel_O3.spv" --msl
+                    --msl-version 30100 --msl-argument-buffers --msl-argument-buffer-tier 1
+                    --output "${CMAKE_BINARY_DIR}/volume_grid_kernel.metal")
+        endif()
+    endif()
+endif()

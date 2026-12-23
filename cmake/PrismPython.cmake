@@ -145,7 +145,8 @@ endforeach()
 # The build tree's DLL directories and environment defaults (prismrt/_dll.py).
 set(_prism_python_dll_dirs "$<TARGET_FILE_DIR:prism>" "$<TARGET_FILE_DIR:prism_usd>" "$<TARGET_FILE_DIR:usd>")
 foreach(_dir IN ITEMS "${PRISM_IMAGE_DEPS_BIN}" "${PRISM_TBB_REDIST}" "${PRISM_EMBREE_RUNTIME_DIR}"
-        "${PRISM_EMBREE_BUILD_RUNTIME}" "${PRISM_OIDN_RUNTIME}" "${MDL_SDK_DIR}/bin" "${MDL_SDK_DIR}/nt-x86-64/lib"
+        "${PRISM_EMBREE_BUILD_RUNTIME}" "${PRISM_OIDN_RUNTIME}" "${PRISM_OPENVDB_RUNTIME}" "${MDL_SDK_DIR}/bin"
+        "${MDL_SDK_DIR}/nt-x86-64/lib"
         "${PRISM_USD_ROOT}/bin" "${PRISM_USD_ROOT}/lib" "${PRISM_OPENSUBDIV_ROOT}/bin"
         "${PRISM_MATERIALX_ROOT}/bin" "${PRISM_MATERIALX_ROOT}/lib")
     if(_dir AND EXISTS "${_dir}" AND NOT _dir MATCHES "^/")
@@ -229,7 +230,7 @@ if(PRISM_BUILD_HYDRA)
         "PRISM_TEST_SOURCE=${CMAKE_CURRENT_SOURCE_DIR}"
         "PRISM_TEST_VERSION=${PRISM_VERSION_STRING}"
         "PRISM_TEST_OUTPUT=${CMAKE_BINARY_DIR}/python_tests")
-    foreach(_prism_python_test IN ITEMS api defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout caustic caustic_settings exr_metadata cache_policy render_settings cli_equivalents curves non_ascii_folder platform vulkan)
+    foreach(_prism_python_test IN ITEMS api volume defaults camera_errors version denoise_hint render progress exit usd preview backdrop motion images output_attributes material_aovs uv_layout caustic caustic_settings exr_metadata cache_policy render_settings cli_equivalents curves non_ascii_folder platform vulkan)
         set(_name prism_python_${_prism_python_test})
         if(_prism_python_test STREQUAL "vulkan")
             if(NOT PRISM_ENABLE_VULKAN)
@@ -277,6 +278,10 @@ if(PRISM_BUILD_HYDRA)
             LABELS python TIMEOUT 900
             SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
     endforeach()
+    if(PRISM_ENABLE_OPENVDB)
+        set_tests_properties(prism_python_volume prism_python_non_ascii_folder prism_python_parity_volume_usd PROPERTIES
+            FIXTURES_REQUIRED prism_volume_fixture)
+    endif()
     # The caches start on first use: importing the package, loading the Hydra
     # plugin, PrismRT --version/--help/--list-devices and constructing a
     # Renderer leave the platform's default cache folder (here a scratch one

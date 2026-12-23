@@ -144,6 +144,8 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
             }
         }
     }
+    if (prim.primType == HdPrimTypeTokens->volume)
+        _AppendVolume(scene, path, prim, materials, snapshot, _WorldTransform(scene, path), renderTags);
     if (prim.primType == HdPrimTypeTokens->domeLight && _IsEngineLightPath(path))
         snapshot->defaultDomePath = path;
     else if (prim.primType == HdPrimTypeTokens->domeLight)
@@ -151,7 +153,7 @@ void _Walk(HdSceneIndexBaseRefPtr const &scene, SdfPath const &path,
     else if (HdPrimTypeIsLight(prim.primType) && HdLightSchema::GetFromParent(prim.dataSource))
         _AddLight(scene, path, prim, snapshot);
     static const std::unordered_set<std::string> unsupportedPrimTypes{
-        "nurbsCurves", "points", "volume", "tetMesh"};
+        "nurbsCurves", "points", "tetMesh"};
     std::string const type = prim.primType.GetString();
     if (unsupportedPrimTypes.count(type) &&
         snapshot->warnedFeatures.insert("primType:" + type).second) {
@@ -276,6 +278,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     ++result->prototypePool->topLevelSceneBuilds;
     result->scene->max_depth = settings.maxDepth;
     result->scene->rr_min_depth = settings.rouletteDepth;
+    result->scene->max_volume_depth = settings.maxVolumeDepth;
     result->scene->emissiveSphereNee = settings.emissiveSphereNee;
     result->scene->separateDome = settings.separateDome;
     result->scene->rouletteMode = settings.rouletteMode;
@@ -378,6 +381,11 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     walkProfile.reset();
     if (cancelled && cancelled()) return {};
     _ApplyDefaultDome(scene, result.get());
+    if (!result->volumes.empty()) {
+        auto set = std::make_shared<prism::volume::VolumeSet>();
+        set->volumes = std::move(result->volumes);
+        result->scene->volumes = std::move(set);
+    }
     _FlushSphereBatches(result.get());
     _ApplyLinkMasks(scene, result.get());
     _ApplyInstancePrimvars(scene, result.get());
@@ -396,23 +404,27 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     // Later refreshes of this bank resolve through their job's service.
     result->materialsSeeded = false;
     _RefreshCachedCounts(result.get());
-    // Auto media units convert media values with the metres per unit: one
-    // warning per value (the logger's once) when the scene has media and is
-    // not in metres, and one when the host passed no metres per unit (the
-    // scene index does not carry the stage's).
+    // Auto media units convert media values and volume densities with the
+    // metres per unit: one warning per value (the logger's once) when the
+    // scene has media or volumes and is not in metres, and one when the host
+    // passed no metres per unit (the scene index does not carry the stage's).
     const float metersPerUnit = result->scene->metersPerUnit;
-    if (settings.mediaUnits == prism::materials::MediaUnits::Auto &&
-        std::any_of(result->resolvedMaterials.begin(), result->resolvedMaterials.end(),
-                    [](auto const &entry) { return entry.second && entry.second->hasMedium(); })) {
-        if (metersPerUnit != 1.0f)
+    const bool media = std::any_of(result->resolvedMaterials.begin(), result->resolvedMaterials.end(),
+                                   [](auto const &entry) { return entry.second && entry.second->hasMedium(); });
+    const bool volumes = prism::volume::HasVolumes(result->scene->volumes);
+    if (settings.mediaUnits == prism::materials::MediaUnits::Auto && (media || volumes)) {
+        if (metersPerUnit != 1.0f && media)
             prism::logging::Current().warnOnce("material", "metersPerUnit|" + std::to_string(metersPerUnit),
                                                MetersPerUnitNote(metersPerUnit));
+        if (metersPerUnit != 1.0f && volumes)
+            prism::logging::Current().warnOnce("volume", "metersPerUnit|" + std::to_string(metersPerUnit),
+                                               VolumeMetersPerUnitNote(metersPerUnit));
         if (!(settings.metersPerUnit > 0.0f))
             prism::logging::Current().warnOnce(
                 "material", "metersPerUnit|fallback",
                 "auto media units: the host passed no prism:materials:metersPerUnit, so the stage is taken in "
                 "centimetres (USD's metersPerUnit for a stage that authors none); a stage in other units renders "
-                "its media at another density (docs/site/media_units.md)");
+                "its media and volumes at another density (docs/site/media_units.md)");
     }
     return result;
 }

@@ -196,6 +196,7 @@ void BindTypes(nb::module_& m)
         .value("Material", DirtyKind::Material)
         .value("Light", DirtyKind::Light)
         .value("Environment", DirtyKind::Environment)
+        .value("Volume", DirtyKind::Volume)
         .value("Structure", DirtyKind::Structure);
     nb::enum_<LightDesc::Shape>(m, "LightShape")
         .value("Sphere", LightDesc::Shape::Sphere)
@@ -249,6 +250,7 @@ void BindTypes(nb::module_& m)
     BindHandle<MaterialTag>(m, "MaterialId");
     BindHandle<LightTag>(m, "LightId");
     BindHandle<EnvironmentTag>(m, "EnvironmentId");
+    BindHandle<VolumeTag>(m, "VolumeId");
     BindHandle<CameraTag>(m, "CameraId");
 
     // ── BufferView

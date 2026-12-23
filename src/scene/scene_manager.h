@@ -37,6 +37,8 @@
 #include "prism/math/matrix4d.h"
 #include "motion/motion_layer.h"
 
+namespace prism::volume { struct VolumeSet; }
+
 // The materials of a placement's triangles that differ from its fallback: a
 // dense table indexed by primitive id, null where the fallback applies. The
 // placements of one prototype share the table.
@@ -86,6 +88,16 @@ inline std::string MetersPerUnitNote(double metersPerUnit)
                        "centimetres for OpenPBR's) and converted to scene units, so a coefficient per metre is "
                        "multiplied by {:g}; prism:materials:mediaUnits scene reads every value in scene units "
                        "(docs/site/media_units.md)",
+                       metersPerUnit, metersPerUnit);
+}
+
+// The same warning for a scene with volumes, whose density auto media units
+// read as an extinction per metre.
+inline std::string VolumeMetersPerUnitNote(double metersPerUnit)
+{
+    return std::format("the scene has volumes and {:g} metres per scene unit: with auto media units a volume's "
+                       "density is an extinction per metre, multiplied by {:g} per scene unit; "
+                       "prism:materials:mediaUnits scene reads it per scene unit (docs/site/media_units.md)",
                        metersPerUnit, metersPerUnit);
 }
 
@@ -778,8 +790,12 @@ public:
     std::vector<prism::SceneLight> lights;
     // Whether lights are linked (linkMasks).
     bool lightLinking = false;
+    // Heterogeneous volumes (scene/volume_grid.h); null or empty: none.
+    std::shared_ptr<const prism::volume::VolumeSet> volumes;
     int rr_min_depth = 4;
     int max_depth = 32;
+    // Scattering events in volumes per path (RenderSettings::maxVolumeDepth).
+    int max_volume_depth = prism::defaults::kMaxVolumeDepth;
     bool environmentSampling = true;
     // Emissive analytic spheres in the light table (prism:paths:emissiveSphereNee).
     bool emissiveSphereNee = prism::defaults::kEmissiveSphereNee;

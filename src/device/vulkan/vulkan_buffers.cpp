@@ -141,6 +141,14 @@ static bool DeviceRenderSlot(int slot)
     return slot == kSlotRng || slot == kSlotAccumulation;
 }
 
+uint64_t VulkanDevice::Impl::residentTextures()
+{
+    uint64_t bytes = 0;
+    for (auto const& [key, cached] : imageCache) bytes += cached.image.bytes;
+    std::lock_guard lock(earlyMutex);
+    return bytes + earlyBytes;
+}
+
 VulkanDevice::Impl::Placement VulkanDevice::Impl::choosePlacement(uint64_t bufferBytes, uint64_t structureBytes)
 {
     const SceneBuffers setting = SceneBuffersSetting();
@@ -158,14 +166,10 @@ VulkanDevice::Impl::Placement VulkanDevice::Impl::choosePlacement(uint64_t buffe
     vkGetPhysicalDeviceMemoryProperties2(physical, &properties);
     // The usage includes this device's current scene buffers (the upload
     // replaces them) and its resident images (part of the texture budget).
-    uint64_t own = 0, resident = 0;
+    uint64_t own = 0;
+    const uint64_t resident = residentTextures();
     for (Buffer const& buffer : buffers)
         if (buffer.deviceLocal) own += buffer.size;
-    for (auto const& [key, cached] : imageCache) resident += cached.image.bytes;
-    {
-        std::lock_guard lock(earlyMutex);
-        resident += earlyBytes;
-    }
     const uint64_t limit = budget.heapBudget[localHeap] + own;
     const uint64_t available = limit - std::min(limit, budget.heapUsage[localHeap]);
     const uint64_t textures = gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB);
@@ -210,16 +214,10 @@ bool VulkanDevice::Impl::renderBufferFits(uint64_t bytes)
     VkPhysicalDeviceMemoryProperties2 properties{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
     properties.pNext = &budget;
     vkGetPhysicalDeviceMemoryProperties2(physical, &properties);
-    uint64_t resident = 0;
-    for (auto const& [key, cached] : imageCache) resident += cached.image.bytes;
-    {
-        std::lock_guard lock(earlyMutex);
-        resident += earlyBytes;
-    }
     const uint64_t limit = budget.heapBudget[localHeap];
     const uint64_t available = limit - std::min(limit, budget.heapUsage[localHeap]);
     const uint64_t textures = gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB);
-    return gpu::SceneBuffersFit(available, textures, resident, bytes, 0);
+    return gpu::SceneBuffersFit(available, textures, residentTextures(), bytes, 0);
 }
 
 bool VulkanDevice::Impl::upload(int slot, const void* bytes, size_t size, const void* tail, size_t tailSize)
