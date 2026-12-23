@@ -1,6 +1,7 @@
 // USDMesh: a stage's gprims, instances, materials and motion, and their
 // placements in a prism::Scene (usd_stage_mesh.h).
 #include "usd/usd_stage_mesh.h"
+#include "usd/loaded_prims.h"
 
 #include "material/material_pipeline.h"
 #include "material/materialx/repairs/registry.h"
@@ -584,10 +585,12 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
     }
     std::vector<Instance> result;
     // Whether the prim also draws where it is authored (below a prototype outside its instancer).
-    bool inPlace = true;
+    // Nothing below an `over` or a class does, nor do the native instances there.
+    bool inPlace = prim.IsDefined() && !prim.IsAbstract();
+    entry.first = !inPlace;
     for (pxr::UsdPrim root = prim; root && !root.IsPseudoRoot(); root = root.GetParent()) {
-        // A PointInstancer's subtree draws only through the prototypes it lists.
-        if (root != prim && root.IsA<pxr::UsdGeomPointInstancer>()) {
+        // The subtree of a PointInstancer or an `over` draws only through prototypes listed in it.
+        if (root != prim && (root.IsA<pxr::UsdGeomPointInstancer>() || !root.HasDefiningSpecifier())) {
             entry.first = true;
             inPlace = false;
             break;
@@ -868,7 +871,7 @@ void USDMesh::skinMeshesAt(pxr::UsdStageRefPtr const& stage, pxr::UsdTimeCode ti
 {
     pxr::UsdSkelCache cache;
     bool warnedBlendShapes = false;
-    const auto predicate = pxr::UsdTraverseInstanceProxies();
+    const auto predicate = pxr::UsdTraverseInstanceProxies(prism::usd_detail::LoadedPrims());
     for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(stage->GetPseudoRoot(), predicate)) {
         if (!prim.IsA<pxr::UsdSkelRoot>()) continue;
         const pxr::UsdSkelRoot root(prim);
@@ -1010,7 +1013,7 @@ void USDMesh::collectGeometry(pxr::UsdStageRefPtr const& stage)
     std::vector<pxr::UsdPrim> roots{stage->GetPseudoRoot()};
     for (pxr::UsdPrim const& prototype : StablePrototypeOrder(*stage)) roots.push_back(prototype);
     for (pxr::UsdPrim const& root : roots) {
-        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root)) {
+        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root, prism::usd_detail::LoadedPrims())) {
             if (!prim.IsA<pxr::UsdGeomPointInstancer>()) continue;
             pxr::SdfPathVector targets;
             pxr::UsdGeomPointInstancer(prim).GetPrototypesRel().GetForwardedTargets(&targets);
@@ -1021,7 +1024,7 @@ void USDMesh::collectGeometry(pxr::UsdStageRefPtr const& stage)
     // Gprims in traversal order (the delegate numbers prims so), then the
     // prims of native prototypes.
     for (pxr::UsdPrim const& root : roots)
-        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root)) addGprim(prim);
+        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root, prism::usd_detail::LoadedPrims())) addGprim(prim);
     if (prism::motion::Open(m_options.shutter) && m_options.time.IsNumeric()) collectMotion(stage, roots);
 }
 
@@ -1038,7 +1041,7 @@ void USDMesh::transformPass(pxr::UsdTimeCode time, std::vector<pxr::UsdPrim> con
     m_xformCache = std::make_unique<pxr::UsdGeomXformCache>(time);
     m_motionPass = true;
     for (pxr::UsdPrim const& root : roots)
-        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root)) {
+        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(root, prism::usd_detail::LoadedPrims())) {
             if (!prim.IsA<pxr::UsdGeomMesh>() && !prim.IsA<pxr::UsdGeomSphere>() &&
                 !prim.IsA<pxr::UsdGeomBasisCurves>() && !prism::usd_detail::IsImplicitSurface(prim))
                 continue;

@@ -2272,6 +2272,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # included, has ids and motion of its own.
     prism_add_parity_fixture(NAME pointinstancer_in_place SCENE tests/hydra/fixtures/pointinstancer_in_place.usda
         PRODUCTS ids.exr EXACT_LAYERS ids.exr:InstanceId RELABEL_LAYERS ids.exr:PrimId ARGS --time 1)
+    # Prototypes below an `over` draw in both, only as copies.
+    prism_add_parity_fixture(NAME pointinstancer_over_prototypes
+        SCENE tests/hydra/fixtures/pointinstancer_over_prototypes.usda ARGS --time 1)
     # Light AOVs and world positions (docs/hydra.md, "Light AOVs"): each layer
     # of both loaders (and of the CLI on Vulkan) agrees; prism_scene_features_test
     # checks the sum (diffuse + specular + emission = colour), the lobes, the
