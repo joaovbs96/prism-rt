@@ -81,7 +81,7 @@ struct CommittedRevision {
     std::shared_ptr<const Revision> scene;
     uint64_t revision = 0;
     // What an Embree geometry id places (none: nothing).
-    std::optional<PlacementInfo> placement(unsigned geometryId) const;
+    PRISM_INTERNAL_API std::optional<PlacementInfo> placement(unsigned geometryId) const;
     // The geometry id `instance` is placed as (-1: it is not).
     PRISM_INTERNAL_API int placementOf(InstanceId instance) const;
 };
