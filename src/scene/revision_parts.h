@@ -108,6 +108,7 @@ public:
         m_bits.clear();
         overflowed = false;
     }
+    bool operator==(LinkCategories const&) const = default;
     bool overflowed = false;
 
 private:

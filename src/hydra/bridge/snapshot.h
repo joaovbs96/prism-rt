@@ -286,6 +286,7 @@ struct Snapshot {
     struct LinkCollection {
         SdfPathExpression expression;  // of USD's paths
         bool instancedLight = false;
+        bool operator==(LinkCollection const&) const = default;
     };
     prism::revision::LinkCategories<LinkCategory, TfHash> lightLinkBits, shadowLinkBits;
     std::unordered_map<LinkCategory, LinkCollection, TfHash> linkCollections;

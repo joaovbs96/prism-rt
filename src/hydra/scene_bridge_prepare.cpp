@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <new>
 #include <stdexcept>
+#include <tuple>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -1182,13 +1183,20 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 bank->lightPlacements.clear();
                                 bank->lightInstancers.clear();
                                 bank->instancedDomes.clear();
+                                auto const links = std::tuple(bank->lightLinkBits, bank->shadowLinkBits,
+                                                              bank->linkCollections);
                                 bank->lightLinkBits.clear();
                                 bank->shadowLinkBits.clear();
                                 bank->linkCollections.clear();
                                 _RefreshEnvironment(
                                     retained, SdfPath::AbsoluteRootPath(), bank.get());
                                 _ApplyDefaultDome(retained, bank.get());
-                                _ApplyLinkMasks(retained, bank.get());
+                                // The masks stay right while the placements and the links are the same.
+                                if (leafStructure || restoredPrototypes || placementTopologyChanged ||
+                                    sphereBatchTopologyChanged ||
+                                    links != std::tie(bank->lightLinkBits, bank->shadowLinkBits,
+                                                      bank->linkCollections))
+                                    _ApplyLinkMasks(retained, bank.get());
                             }
                             _ApplyInstancePrimvars(retained, bank.get());
                             result.residencyUnchanged =
