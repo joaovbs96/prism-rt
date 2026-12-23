@@ -539,6 +539,13 @@ add_executable(prism_gpu_resource_limits_test tests/unit/devices/gpu_resource_li
 target_link_libraries(prism_gpu_resource_limits_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_resource_limits_test COMMAND prism_gpu_resource_limits_test)
 
+# The rules of the Vulkan kernels DXC does not check (runs DXC, no device).
+if(PRISM_ENABLE_VULKAN)
+    add_executable(prism_gpu_spirv_rules_test tests/unit/devices/spirv_rules.cpp)
+    target_link_libraries(prism_gpu_spirv_rules_test PRIVATE PrismRT::core)
+    add_test(NAME prism_gpu_spirv_rules_test COMMAND prism_gpu_spirv_rules_test)
+endif()
+
 add_executable(prism_gpu_vertex_attributes_test tests/unit/devices/gpu_vertex_attributes.cpp)
 target_link_libraries(prism_gpu_vertex_attributes_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_vertex_attributes_test COMMAND prism_gpu_vertex_attributes_test)

@@ -31,6 +31,7 @@
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/metal_material_callable.h"
 #include "device/gpu/shader_sources.h"
+#include "device/gpu/spirv_rules.h"
 #include "material/program/gpu_program_code.h"
 #include "material/program/program_producers.h"
 #include "scene/volume_grid.h"
@@ -397,7 +398,7 @@ int main(int argc, char** argv)
     };
     auto okFile = [&](Variant const& variant) {
         return okDirectory / SourceDigest(variant.source + "|" + TargetName(variant.target) + "|" +
-                                          HlslCompilerSignature(variant.target, stageOf(variant)));
+                                          HlslCompilerSignature(variant.target, stageOf(variant)) + "|spirv rules 1");
     };
     if (jobs <= 0) jobs = int(std::clamp<unsigned>(std::thread::hardware_concurrency() / 2, 1u, 8u));
     std::mutex outputMutex;
@@ -414,8 +415,14 @@ int main(int argc, char** argv)
             }
             std::vector<char> binary;
             std::string error;
-            const bool done = CompileHlsl(variant.source, variant.target, work, &binary, &error, stageOf(variant)) &&
-                              !binary.empty();
+            bool done = CompileHlsl(variant.source, variant.target, work, &binary, &error, stageOf(variant)) &&
+                        !binary.empty();
+            // The rules of the Vulkan kernels DXC does not check (device/gpu/spirv_rules.h). The
+            // Metal device's SPIR-V (SpirvOptimized) only passes through SPIRV-Cross.
+            if (done && variant.target == HlslTarget::Spirv) {
+                error = SpirvRuleViolation(binary.data(), binary.size());
+                done = error.empty();
+            }
             if (done) {
                 ++compiled;
                 if (!injectError) std::ofstream(ok) << variant.name << '\n';
@@ -435,7 +442,7 @@ int main(int argc, char** argv)
     if (!failures.empty()) {
         std::sort(failures.begin(), failures.end());
         for (auto const& failure : failures) std::cerr << "prism_shader_check: FAILED " << failure << "\n";
-        std::cerr << std::format("prism_shader_check: {} of {} GPU shader variants failed to compile\n",
+        std::cerr << std::format("prism_shader_check: {} of {} GPU shader variants failed\n",
                                  failures.size(), selected.size());
         return 1;
     }
