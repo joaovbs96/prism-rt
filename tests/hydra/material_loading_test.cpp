@@ -115,7 +115,8 @@ HdContainerDataSourceHandle MakeUdimMaterial(const SdfPath& path,
 HdContainerDataSourceHandle MakeTwoImageMaterial(
     const SdfPath& path, const TfToken& colorNodeName,
     const TfToken& roughnessNodeName, const std::string& colorFile,
-    const std::string& roughnessFile, bool authoredDefaultThinWalled = false)
+    const std::string& roughnessFile, bool authoredDefault = false,
+    const char* surfaceType = "ND_standard_surface_surfaceshader", const char* floatInput = "specular_roughness")
 {
     HdMaterialNode color;
     color.path=path.AppendChild(colorNodeName);
@@ -127,15 +128,17 @@ HdContainerDataSourceHandle MakeTwoImageMaterial(
     roughness.parameters[TfToken("file")]=VtValue(SdfAssetPath(roughnessFile,roughnessFile));
     HdMaterialNode surface;
     surface.path=path.AppendChild(TfToken("Surface"));
-    surface.identifier=TfToken("ND_standard_surface_surfaceshader");
-    if (authoredDefaultThinWalled)
+    surface.identifier=TfToken(surfaceType);
+    if (authoredDefault && surface.identifier==TfToken("ND_gltf_pbr_surfaceshader"))
+        surface.parameters[TfToken("transmission")]=VtValue(0.0f);
+    else if (authoredDefault)
         surface.parameters[TfToken("thin_walled")]=VtValue(false);
     HdMaterialRelationship base;
     base.inputId=color.path; base.inputName=TfToken("out");
     base.outputId=surface.path; base.outputName=TfToken("base_color");
     HdMaterialRelationship specular;
     specular.inputId=roughness.path; specular.inputName=TfToken("out");
-    specular.outputId=surface.path; specular.outputName=TfToken("specular_roughness");
+    specular.outputId=surface.path; specular.outputName=TfToken(floatInput);
     HdMaterialNetwork network;
     network.nodes={color,roughness,surface};
     network.relationships={base,specular};
@@ -840,6 +843,35 @@ int main(int argc, char** argv)
             return 23;
         }
         for (const auto& path : {plainPath,previewPath,otherPath}) service.Invalidate(path);
+    }
+    // A texture that no lobe reads (gltf_pbr's occlusion) does not keep
+    // materials apart: one program for all, each with its own colour image.
+    {
+        const char* gltf="ND_gltf_pbr_surfaceshader";
+        const SdfPath pathA("/Looks/OcclusionA"), pathB("/Looks/OcclusionB"), pathR("/Looks/OcclusionReference");
+        const auto a=MakeTwoImageMaterial(pathA,TfToken("Color"),TfToken("Occlusion"),colorA,roughA,false,gltf,
+                                          "occlusion");
+        const auto b=MakeTwoImageMaterial(pathB,TfToken("Color"),TfToken("Occlusion"),colorB,roughB,false,gltf,
+                                          "occlusion");
+        // The authored default compiles the second material on its own.
+        const auto reference=MakeTwoImageMaterial(pathR,TfToken("Color"),TfToken("Occlusion"),colorB,roughB,true,gltf,
+                                                  "occlusion");
+        service.Prefetch({{a,pathA},{b,pathB}});
+        service.Prefetch({{reference,pathR}});
+        auto mdlA=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(a,pathA));
+        auto mdlB=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(b,pathB));
+        auto mdlR=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(reference,pathR));
+        if (!mdlA || !mdlB || !mdlR || mdlA->get_target_code().program!=mdlB->get_target_code().program ||
+            mdlR->get_target_code().program==mdlB->get_target_code().program) {
+            std::cerr << "an unread texture kept materials apart\n";
+            return 24;
+        }
+        std::string detail;
+        if (!SameShading(*mdlB,*mdlR,&detail) || SameShading(*mdlA,*mdlB,&detail)) {
+            std::cerr << "an unread texture changed the shading: " << detail << "\n";
+            return 25;
+        }
+        for (const auto& path : {pathA,pathB,pathR}) service.Invalidate(path);
     }
     const auto udimRoot=std::filesystem::temp_directory_path()/
         "prism_hydra_udim_material";

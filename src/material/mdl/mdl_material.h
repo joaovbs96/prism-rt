@@ -176,6 +176,8 @@ public:
     // True when some class parameters were baked into the program, so a
     // generated uniform missing from its parameters is a folded constant.
     bool has_folded_parameters() const { return m_foldedParameters; }
+    // Their names. Empty also when the material compiled without a class.
+    const std::vector<std::string>& folded_parameters() const { return m_compiled.folded_parameters; }
 
     // ----------------------------------------------------------------
     // PrismRT Material interface
