@@ -874,7 +874,12 @@ bool MaterialService::MayDisplace(const HdContainerDataSourceHandle& materialPri
         HdMaterialNetworkSchema network = material.GetMaterialNetwork(context);
         if (!network) continue;
         HdMaterialConnectionSchema terminal = network.GetTerminals().Get(TfToken("displacement"));
-        if (terminal) return true;
+        if (!terminal) continue;
+        // As DisplacementTerminalNode: UsdPreviewSurface does not displace.
+        HdTokenDataSourceHandle path = terminal.GetUpstreamNodePath();
+        HdMaterialNodeSchema node = network.GetNodes().Get(path ? path->GetTypedValue(0.0f) : TfToken());
+        HdTokenDataSourceHandle type = node ? node.GetNodeIdentifier() : nullptr;
+        if (!type || !prism::materialx::IsPreviewSurfaceType(type->GetTypedValue(0.0f))) return true;
     }
     return false;
 }

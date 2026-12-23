@@ -36,7 +36,16 @@ inline PXR_NS::TfToken SurfaceTerminalName(PXR_NS::HdMaterialNetworkInterface& n
     return {};
 }
 
-// The node a connected displacement terminal reads, or an empty token.
+// Whether a node type is UsdPreviewSurface, under its USD or its MaterialX name.
+inline bool IsPreviewSurfaceType(const PXR_NS::TfToken& type)
+{
+    return type == PXR_NS::TfToken("UsdPreviewSurface") ||
+        type == PXR_NS::TfToken("ND_UsdPreviewSurface_surfaceshader");
+}
+
+// The node a connected displacement terminal reads, or an empty token. A
+// UsdPreviewSurface node has no MaterialX displacement output: UsdShade gives
+// the universal context's displacement to a MaterialX material without its own.
 inline PXR_NS::TfToken DisplacementTerminalNode(PXR_NS::HdMaterialNetworkInterface& net)
 {
     PXR_NS::TfToken terminal;
@@ -44,7 +53,8 @@ inline PXR_NS::TfToken DisplacementTerminalNode(PXR_NS::HdMaterialNetworkInterfa
         if (name == PXR_NS::TfToken("displacement")) terminal = name;
     if (terminal.IsEmpty()) return {};
     const auto connection = net.GetTerminalConnection(terminal);
-    return connection.first ? connection.second.upstreamNodeName : PXR_NS::TfToken();
+    if (!connection.first || IsPreviewSurfaceType(net.GetNodeType(connection.second.upstreamNodeName))) return {};
+    return connection.second.upstreamNodeName;
 }
 
 // Merges a displacement terminal's document into the surface document and
@@ -94,14 +104,10 @@ inline bool IsPreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net)
     if (terminalName.IsEmpty()) return false;
     const auto terminal = net.GetTerminalConnection(terminalName);
     if (!terminal.first) return false;
-    const PXR_NS::TfToken surfaceType = net.GetNodeType(terminal.second.upstreamNodeName);
     // The universal USD context is supported when it is a Preview Surface
     // graph. hdMtlx supplies the installed UsdPreviewSurface/UsdUVTexture
     // definitions and performs graph conversion, including texture outputs.
-    if (surfaceType == PXR_NS::TfToken("UsdPreviewSurface") ||
-        surfaceType == PXR_NS::TfToken("ND_UsdPreviewSurface_surfaceshader"))
-        return true;
-    return false;
+    return IsPreviewSurfaceType(net.GetNodeType(terminal.second.upstreamNodeName));
 }
 
 inline bool RewritePreviewSurfaceNetwork(PXR_NS::HdMaterialNetworkInterface& net)
