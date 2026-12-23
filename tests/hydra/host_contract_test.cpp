@@ -2550,6 +2550,7 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
 
         // Picks.
         SdfPath cardRprim;
+        std::set<std::tuple<SdfPath, int, SdfPath>> left;
         for (PickTarget const &target : targets) {
             const int64_t nativeBefore = stat("nativeTaskRuns"), hostBefore = stat("hostTaskRuns");
             const HdxPickHitVector hits = pickAt(target.world);
@@ -2583,6 +2584,7 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             if (target.fullPath == SdfPath("/World/Cards/Prototypes/Card") && target.instanceId == 2)
                 cardRprim = hit.objectId;
             picked[native].emplace_back(hit.objectId, hit.instanceIndex, hit.instancerId);
+            if (target.world[0] < 2.5) left.insert(picked[native].back());
         }
         // A rectangle of pixels (20, 10) to (90, 100): all but the last card.
         const HdxPickHitVector inside = pickFrustum(
@@ -2592,7 +2594,7 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             enclosed[native].emplace(hit.objectId, hit.instanceIndex, hit.instancerId);
         std::cout << "pick-selection: " << label << ": rectangle: " << inside.size() << " hits on "
                   << enclosed[native].size() << " prims and instances\n";
-        Require(enclosed[native].size() == targets.size() - 1, label + ": the rectangle picks the wrong prims");
+        Require(enclosed[native] == left, label + ": the rectangle picks the wrong prims");
 
         // Selection: the stock tracker's encoding against the mapped id AOVs.
         HdRenderIndex *renderIndex = index();
