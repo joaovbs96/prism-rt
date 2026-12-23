@@ -509,12 +509,24 @@ jobs:
           echo "PRISM_USD_PBRT_ROOT=$(echo "$PLUGINS"/usd-pbrt-*)" >> "$GITHUB_ENV"
           echo "PRISM_USD_MITSUBA_ROOT=$(echo "$PLUGINS"/usd-mitsuba-*)" >> "$GITHUB_ENV"
 
-      # The wheels carry the scene plugins built against their OpenUSD.
-      - name: Build the scene plugins for the wheels
+      # The glTF and OBJ file format plugins at the commit tools/deps.json pins.
+      - name: Build the glTF and OBJ plugins
+        run: |
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS glTF and OBJ plugins" -- \
+            "$USD/venv/bin/python" tools/build_usd_fileformats.py --root "$PLUGINS" \
+            --work-dir "$WORK/file-formats" --python "$USD/venv/bin/python" --jobs "$JOBS"
+          echo "PRISM_USD_FILEFORMATS_ROOT=$(echo "$PLUGINS"/usd-fileformats-*)" >> "$GITHUB_ENV"
+
+      # The wheels carry the plugins built against their OpenUSD.
+      - name: Build the plugins for the wheels
         run: |
           python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS scene plugins of the wheels" -- \
             "$USD/venv/bin/python" tools/build_scene_plugins.py --fetch --root "$PLUGINS-wheel" \
             --work-dir "$WORK/plugins-wheel" --usd-root "$USD_WHEEL" --python "$USD/venv/bin/python" \
+            --jobs "$JOBS"
+          python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS glTF and OBJ plugins of the wheels" -- \
+            "$USD/venv/bin/python" tools/build_usd_fileformats.py --for-wheel --root "$PLUGINS-wheel" \
+            --work-dir "$WORK/file-formats-wheel" --usd-root "$USD_WHEEL" --python "$USD/venv/bin/python" \
             --jobs "$JOBS"
 
       # The release packages and wheels must not contain or load Apple's
@@ -572,6 +584,7 @@ jobs:
           PRISM_OPENUSD_ROOT=$USD_WHEEL PRISM_USD_ROOT=$USD_WHEEL \
           PRISM_USD_PBRT_ROOT=$(echo "$PLUGINS-wheel"/usd-pbrt-*) \
           PRISM_USD_MITSUBA_ROOT=$(echo "$PLUGINS-wheel"/usd-mitsuba-*) \
+          PRISM_USD_FILEFORMATS_ROOT=$(echo "$PLUGINS-wheel"/usd-fileformats-*) \
             cmake -S . -B build-wheel -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DPRISM_BUILD_HYDRA=OFF -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON \
             -DPRISM_METAL_SHADER_CONVERTER=OFF -DPRISM_ENABLE_OPENVDB=ON \

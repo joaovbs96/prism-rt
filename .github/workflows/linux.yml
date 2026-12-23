@@ -107,7 +107,7 @@ jobs:
           retention-days: 7
 
   # DXC (built from source: the SDK's binaries need a newer glibc), nanobind,
-  # OpenVDB and the scene plugins.
+  # OpenVDB and the scene, glTF and OBJ plugins.
   deps-plugins:
     name: Dependencies to the scene plugins
     needs: [deps-mdl]
@@ -120,7 +120,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/manylinux
         with:
-          args: --until plugins
+          args: --until file-formats
           retry-once: true
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
@@ -135,7 +135,7 @@ jobs:
           retention-days: 7
 
   # The usdview package's own dependencies: CPython, OpenSubdiv, MaterialX
-  # and OpenUSD with GL and usdview, and the scene plugins against them.
+  # and OpenUSD with GL and usdview, and the plugins against them.
   deps-usdview:
     name: Dependencies of the usdview package
     needs: [deps-plugins]
@@ -148,7 +148,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/manylinux
         with:
-          args: --package --usdview --until plugins-gl
+          args: --package --usdview --until file-formats-gl
           retry-once: true
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache

@@ -11,9 +11,9 @@
 #
 # One stage per dependency group, in a chain: a change rebuilds its stage and
 # the stages after it, and every earlier layer comes from the cache. Each
-# stage builds into /deps and removes its work tree; openvdb stands beside the
-# chain and is copied into it. The build logs of each stage go to
-# /logs/<stage> (a volume the driver mounts).
+# stage builds into /deps and removes its work tree; openvdb and file-formats
+# stand beside the chain and are copied into it. The build logs of each stage
+# go to /logs/<stage> (a volume the driver mounts).
 
 # By digest: a new image under the tag would rebuild every stage. Moving to a
 # newer one is a change of its own (the digest quay.io lists for the tag).
@@ -124,12 +124,28 @@ COPY deps/openvdb.json /src/tools/deps.json
 COPY tools/build_openvdb.sh /src/tools/
 RUN keep openvdb sh -c '/src/tools/build_openvdb.sh /work/openvdb /openvdb /deps/onetbb-* /deps/image-deps-* "$0"' "$JOBS"
 
+# 8c. The glTF and OBJ file format plugins (tools/build_usd_fileformats.py),
+#     cloned at the commit tools/deps.json pins, beside the chain in a root of
+#     their own (/file-formats) too.
+FROM python AS file-formats
+ARG JOBS=10
+COPY deps/file-formats.json /src/tools/deps.json
+COPY tools/build_scene_plugins.py tools/build_usd_fileformats.py tools/build_wheel.py /src/tools/
+RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(echo /deps/onetbb-*) \
+        PRISM_OPENSUBDIV_ROOT=$(echo /deps/opensubdiv-*) PRISM_MATERIALX_ROOT=$(echo /deps/materialx-*) \
+        PRISM_OPENUSD_ROOT=$(echo /deps/openusd-*) \
+    && mkdir -p /work/file-formats \
+    && keep file-formats sh -c 'python3 /src/tools/build_usd_fileformats.py --for-wheel --root /file-formats \
+        --work-dir /work/file-formats --jobs "$0" > /work/file-formats/build.log 2>&1 \
+        || { tail -n 60 /work/file-formats/build.log; exit 1; }' "$JOBS"
+
 # 9. PrismRT and the four split wheels (linux_x86_64, from tools/build_wheel.py).
 #    With Make (CMAKE_GENERATOR above): C++20 targets need Ninja 1.11 for module scanning.
 FROM plugins AS prism
 ARG JOBS=10
 ARG SOURCE_DATE_EPOCH
 COPY --from=openvdb /openvdb/ /deps/
+COPY --from=file-formats /file-formats/ /deps/
 COPY source/ /src/prismrt/
 RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmake/PrismLocalDependencies.cmake \
     && export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(echo /deps/onetbb-*) \
@@ -138,7 +154,7 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_OPENUSD_ROOT=$(echo /deps/openusd-*) PRISM_MDL_SDK_ROOT=$(echo /deps/mdl-sdk-*) \
         PRISM_NANOBIND_ROOT=$(echo /deps/nanobind-*) PRISM_DXC=$(echo /deps/dxc-*/bin/dxc) \
         PRISM_USD_PBRT_ROOT=$(echo /deps/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usd-mitsuba-*) \
-        PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
+        PRISM_USD_FILEFORMATS_ROOT=$(echo /deps/usd-fileformats-*) PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
     && mkdir -p /logs/prism \
     && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
         -DPython3_EXECUTABLE=/opt/python/cp312-cp312/bin/python3 -DPRISM_PYTHON_WHEEL_SPLIT=ON -DPRISM_SHADER_PACK=ON \
@@ -301,6 +317,20 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
         || { tail -n 60 /work/plugins-gl/build.log; exit 1; }' "$JOBS" \
     && rm -rf /src/plugins
 
+# The glTF and OBJ plugins against that OpenUSD, beside the chain as in 8c.
+FROM usd-gl AS file-formats-gl
+ARG JOBS=10
+COPY deps/file-formats.json /src/tools/deps.json
+COPY tools/build_scene_plugins.py tools/build_usd_fileformats.py tools/build_wheel.py /src/tools/
+RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(echo /deps/onetbb-*) \
+        PRISM_OPENSUBDIV_ROOT=$(echo /deps/usdview/opensubdiv-*) PRISM_MATERIALX_ROOT=$(echo /deps/usdview/materialx-*) \
+        PRISM_OPENUSD_ROOT=$(echo /deps/usdview/openusd-*) \
+    && mkdir -p /work/file-formats-gl \
+    && keep file-formats-gl sh -c 'python3 /src/tools/build_usd_fileformats.py --root /file-formats \
+        --work-dir /work/file-formats-gl --python $(echo /deps/usdview/python-*/bin/python3) \
+        --jobs "$0" > /work/file-formats-gl/build.log 2>&1 \
+        || { tail -n 60 /work/file-formats-gl/build.log; exit 1; }' "$JOBS"
+
 # PrismRT with the Hydra delegate (and prism_hydra_render, a test tool the
 # package leaves out) against these, with the private CPython first on PATH
 # (FindPython takes python3.12-config from PATH, which would otherwise be the
@@ -315,6 +345,7 @@ FROM plugins-gl AS prism-usdview
 ARG JOBS=10
 ARG SOURCE_DATE_EPOCH
 COPY --from=openvdb /openvdb/ /deps/
+COPY --from=file-formats-gl /file-formats/ /deps/usdview/
 COPY source/ /src/prismrt/
 RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmake/PrismLocalDependencies.cmake \
     && export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(echo /deps/onetbb-*) \
@@ -323,7 +354,7 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_OPENUSD_ROOT=$(echo /deps/usdview/openusd-*) PRISM_MDL_SDK_ROOT=$(echo /deps/mdl-sdk-*) \
         PRISM_NANOBIND_ROOT=$(echo /deps/nanobind-*) PRISM_DXC=$(echo /deps/dxc-*/bin/dxc) \
         PRISM_USD_PBRT_ROOT=$(echo /deps/usdview/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usdview/usd-mitsuba-*) \
-        PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
+        PRISM_USD_FILEFORMATS_ROOT=$(echo /deps/usdview/usd-fileformats-*) PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
     && mkdir -p /logs/prism-usdview \
     && export PATH=$(echo /deps/usdview/python-*/bin):$PATH \
     && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
