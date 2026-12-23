@@ -509,6 +509,8 @@ struct Run {
     bool finished = false;
     std::chrono::steady_clock::time_point const started = std::chrono::steady_clock::now();
 
+    std::chrono::steady_clock::time_point stepStarted;
+
     // Caller holds the mutex.
     void save() { writeFailed = !Write(file, Format(report, redact)); }
 
@@ -523,6 +525,16 @@ struct Run {
         result.device = std::move(device);
         const auto start = std::chrono::steady_clock::now();
         log->clear();
+        // Test hook: "<step>,<delay s>,<limit s>" delays one step and gives it that time limit.
+        std::chrono::seconds limit = kStepLimit, delay{0};
+        if (char const* hook = std::getenv("PRISM_TEST_SELF_TEST_SLOW_STEP")) {
+            const std::string text = hook;
+            const size_t first = text.find(','), second = text.find(',', first + 1);
+            if (second != std::string::npos && text.compare(0, first, result.name) == 0) {
+                delay = std::chrono::seconds(std::atoi(text.c_str() + first + 1));
+                limit = std::chrono::seconds(std::atoi(text.c_str() + second + 1));
+            }
+        }
         {
             std::lock_guard lock(mutex);
             report.tests.push_back(result);
@@ -532,7 +544,8 @@ struct Run {
                           "\nPrismRT self-test: the process crashed during \"%s %s\".\nThe report holds what was done "
                           "until then; please attach it to a GitHub issue:\n%s\n",
                           result.device.c_str(), result.name.c_str(), reinterpret_cast<char const*>(path.c_str()));
-            deadline = start + kStepLimit;
+            stepStarted = start;
+            deadline = start + limit;
         }
         wake.notify_all();
         out << "  " << result.device << ' ' << result.name << " ... " << std::flush;
@@ -543,6 +556,7 @@ struct Run {
             std::lock_guard lock(mutex);
             report.timedOut = true;
         } else try {
+            std::this_thread::sleep_for(delay);
             body(result);
         } catch (Error const& e) {
             result.status = Status::Failed;
@@ -581,8 +595,10 @@ struct Run {
             if (deadline == std::chrono::steady_clock::time_point::max()) wake.wait(lock);
             else if (wake.wait_until(lock, deadline) == std::cv_status::timeout &&
                      std::chrono::steady_clock::now() >= deadline) {
-                report.tests.back().status = Status::Failed;
+                // The status stays "did not finish", as after a crash.
                 report.tests.back().message = "no result within the time limit: the process was ended";
+                report.tests.back().seconds =
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - stepStarted).count();
                 {
                     std::lock_guard logged(log->mutex);
                     report.tests.back().log = log->lines;

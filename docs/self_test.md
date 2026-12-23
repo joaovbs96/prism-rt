@@ -27,7 +27,7 @@ Small scenes made in code, 128 x 96 at 48 samples: diffuse, a textured MaterialX
 
 A warning on `textured_materialx` alone is likely not a fault: GPUs filter textures each in their own way.
 
-A step that does not come back within 10 minutes ends the process. After 30 minutes no further test starts, and the result is "incomplete".
+A step that does not come back within 10 minutes ends the process, with that step marked "did not finish" in the report. After 30 minutes no further test starts, and the result is "incomplete".
 
 A failed test does not stop the others. If a GPU is lost or hangs, nothing more is sent to a GPU. The report is written before and after every test, so a crash still leaves a report, with the test in progress marked "did not finish".
 

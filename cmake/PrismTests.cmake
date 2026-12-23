@@ -863,6 +863,15 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
             -DOUTPUT=${CMAKE_BINARY_DIR}/cli_self_test_keeps_$<CONFIG>.usda
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_keeps_files.cmake)
     set_tests_properties(prism_cli_self_test_keeps_files PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+    foreach(_mode IN ITEMS hang slow)
+        set(_name prism_cli_self_test_watchdog_${_mode})
+        add_test(NAME ${_name}
+            COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DMODE=${_mode}
+                -DOUTPUT=${CMAKE_BINARY_DIR}/${_name}_$<CONFIG>.txt
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_watchdog.cmake)
+        set_tests_properties(${_name} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1" TIMEOUT 600)
+    endforeach()
     set(_prism_self_test_devices)
     if(PRISM_ENABLE_VULKAN)
         list(APPEND _prism_self_test_devices vulkan)
