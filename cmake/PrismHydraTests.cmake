@@ -380,12 +380,17 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/sphere_batch_object_space_tes
         TIMEOUT 600)
 endif()
 # Edits of single meshes, transforms, meshes and materials added: each update's
-# image equals a new delegate's of the same stage, bit for bit, on each device
+# image equals a new delegate's of the same stage, bit for bit, on each device,
+# up to rounding on Metal's shader converter path
 # (on a GPU device the incremental scene builds keep the other prototypes).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_edit_equivalence_test.cpp")
     add_executable(prism_hydra_gpu_edit_equivalence tests/hydra/gpu_edit_equivalence_test.cpp)
     target_include_directories(prism_hydra_gpu_edit_equivalence PRIVATE ${PXR_INCLUDE_DIRS})
     target_link_libraries(prism_hydra_gpu_edit_equivalence PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    if(PRISM_ENABLE_METAL)
+        target_link_libraries(prism_hydra_gpu_edit_equivalence PRIVATE PrismRT::core)
+        target_compile_definitions(prism_hydra_gpu_edit_equivalence PRIVATE PRISM_TEST_METAL=1)
+    endif()
     set_target_properties(prism_hydra_gpu_edit_equivalence PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
     add_test(NAME prism_hydra_gpu_edit_equivalence_cpu COMMAND prism_hydra_gpu_edit_equivalence cpu)
@@ -410,6 +415,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/curves_edit_test.cpp")
     add_executable(prism_hydra_curves_edit tests/hydra/curves_edit_test.cpp)
     target_include_directories(prism_hydra_curves_edit PRIVATE ${PXR_INCLUDE_DIRS})
     target_link_libraries(prism_hydra_curves_edit PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    if(PRISM_ENABLE_METAL)
+        target_link_libraries(prism_hydra_curves_edit PRIVATE PrismRT::core)
+        target_compile_definitions(prism_hydra_curves_edit PRIVATE PRISM_TEST_METAL=1)
+    endif()
     set_target_properties(prism_hydra_curves_edit PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
     add_test(NAME prism_hydra_curves_edit_cpu COMMAND prism_hydra_curves_edit cpu)

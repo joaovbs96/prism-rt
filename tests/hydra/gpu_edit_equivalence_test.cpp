@@ -11,6 +11,7 @@
 //   yet and the material defined afterwards, and a rebind to an existing one;
 // - edits that change only an instance's flags: a mesh bound to a cutout
 //   material and back, and doubleSided of a mesh facing away (honoured).
+// On Metal's shader converter path both may differ by rounding.
 // Each edit must also update a scene bank instead of rebuilding the scene.
 //   prism_hydra_gpu_edit_equivalence <cpu|vulkan|metal>
 #include <pxr/base/gf/matrix4d.h>
@@ -44,6 +45,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef PRISM_TEST_METAL
+#include "device/metal/metal_spirv_cross.h"
+#endif
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -224,6 +229,16 @@ std::vector<float> Render(UsdImagingGLEngine& engine, UsdStageRefPtr const& stag
     return rgba;
 }
 
+// The Metal shader converter's code may round differently once an edit left the
+// materials in another order than a new delegate's.
+bool RoundsAfterEdits()
+{
+#ifdef PRISM_TEST_METAL
+    if (g_device == "metal") return !prism::device::metal::UsesSpirvCrossPath();
+#endif
+    return false;
+}
+
 // A rebuilt scene (the bank to update was still held by a published frame)
 // may order its work differently from a new delegate's: rounding only.
 void Compare(std::string const& edit, std::vector<float> const& updated, std::vector<float> const& fresh, bool rebuilt)
@@ -240,8 +255,9 @@ void Compare(std::string const& edit, std::vector<float> const& updated, std::ve
     double mean = 0.0;
     for (size_t i = 0; i < fresh.size(); i += 4) mean += fresh[i] + fresh[i + 1] + fresh[i + 2];
     const double nrmse = reference > 0.0 ? std::sqrt(squared / reference) : 0.0;
-    if (mean > 0.0 && (differing == 0 || (rebuilt && nrmse <= 1e-5 && largest <= 1e-4))) {
-        std::printf("ok: %s%s\n", edit.c_str(), differing ? " (rebuilt, rounding only)" : "");
+    if (mean > 0.0 && (differing == 0 || ((rebuilt || RoundsAfterEdits()) && nrmse <= 1e-5 && largest <= 1e-4))) {
+        std::printf("ok: %s%s\n", edit.c_str(),
+                    !differing ? "" : rebuilt ? " (rebuilt, rounding only)" : " (rounding only)");
         return;
     }
     std::printf("FAILED: %s: %zu values differ from a new delegate's (largest %.3g, NRMSE %.3g, mean %.3g)\n",
