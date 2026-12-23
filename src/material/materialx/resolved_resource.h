@@ -86,8 +86,13 @@ inline MaterialResourceResult PrepareMaterialResource(
     const PXR_NS::ArResolverContext& resolverContext,
     const std::string& sourceVersion,
     const std::filesystem::path& cacheDir,
-    const std::string& extension)
+    std::string extension)
 {
+    // A package member's own extension: that of the bracketed path ends in "]".
+    if (const std::string& path = resolved.GetPathString(); PXR_NS::ArIsPackageRelativePath(path)) {
+        const std::string inner = PXR_NS::ArGetResolver().GetExtension(path);
+        extension = inner.empty() ? ".bin" : "." + inner;
+    }
     return PrepareMaterialResource(ArResourceReader(resolved, resolverContext), sourceVersion, cacheDir, extension);
 }
 

@@ -789,44 +789,46 @@ int main(int argc, char** argv)
     service.Invalidate(SdfPath("/Looks/MultiB"));
     service.Invalidate(SdfPath("/Looks/MultiReference"));
     // The same images as members of a package share a program too, and shade
-    // as the files do.
-    const auto package=(multiRoot/"images.usdz").string();
-    {
-        auto writer=SdfZipFileWriter::CreateNew(package);
-        bool written=true;
-        for (const auto& [file,name] : {std::pair(colorA,"color_a.png"),std::pair(roughA,"rough_a.png"),
-                                        std::pair(colorB,"color_b.png"),std::pair(roughB,"rough_b.png")}) {
-            const auto png=(multiRoot/name).string();
-            written=written && OIIO::ImageBuf(file).write(png) && !writer.AddFile(png,name).empty();
+    // as the files do, whatever their format.
+    for (const std::string extension : {".png",".tga",".bmp",".ppm"}) {
+        const auto package=(multiRoot/("images"+extension+".usdz")).string();
+        {
+            auto writer=SdfZipFileWriter::CreateNew(package);
+            bool written=true;
+            for (const auto& [file,name] : {std::pair(colorA,"color_a"),std::pair(roughA,"rough_a"),
+                                            std::pair(colorB,"color_b"),std::pair(roughB,"rough_b")}) {
+                const auto image=(multiRoot/("packed_"+(name+extension))).string();
+                written=written && OIIO::ImageBuf(file).write(image) && !writer.AddFile(image,name+extension).empty();
+            }
+            if (!written || !writer.Save()) { std::cerr << "cannot write " << package << "\n"; return 19; }
         }
-        if (!written || !writer.Save()) { std::cerr << "cannot write " << package << "\n"; return 19; }
+        auto member=[&](const char* name) { return ArJoinPackageRelativePath(package,name+extension); };
+        const auto packedA=MakeTwoImageMaterial(SdfPath("/Looks/PackedA"),
+            TfToken("BaseImage"),TfToken("RoughImage"),member("color_a"),member("rough_a"));
+        const auto packedB=MakeTwoImageMaterial(SdfPath("/Looks/PackedB"),
+            TfToken("BaseImage"),TfToken("RoughImage"),member("color_b"),member("rough_b"));
+        const auto packedBefore=service.GetStats();
+        service.Prefetch({{packedA,SdfPath("/Looks/PackedA")},{packedB,SdfPath("/Looks/PackedB")}});
+        const auto packedAfter=service.GetStats();
+        auto packedAMdl=std::dynamic_pointer_cast<MDLMaterial>(
+            service.Resolve(packedA,SdfPath("/Looks/PackedA")));
+        auto packedBMdl=std::dynamic_pointer_cast<MDLMaterial>(
+            service.Resolve(packedB,SdfPath("/Looks/PackedB")));
+        if (!packedAMdl||!packedBMdl||
+            packedAfter.conversionCalls>packedBefore.conversionCalls+1 ||
+            packedAMdl->get_target_code().program!=packedBMdl->get_target_code().program) {
+            std::cerr << "packaged " << extension << " images did not share a program: conversions="
+                      << packedAfter.conversionCalls-packedBefore.conversionCalls << "\n";
+            return 20;
+        }
+        if (evalDistance(packedAMdl->evaluate(multiHit,Float3(0.0f,1.0f,0.0f)),multiAEval)>1e-5f ||
+            evalDistance(packedBMdl->evaluate(multiHit,Float3(0.0f,1.0f,0.0f)),multiBEval)>1e-5f) {
+            std::cerr << "packaged " << extension << " images shade differently from the same files\n";
+            return 21;
+        }
+        service.Invalidate(SdfPath("/Looks/PackedA"));
+        service.Invalidate(SdfPath("/Looks/PackedB"));
     }
-    auto member=[&](const char* name) { return ArJoinPackageRelativePath(package,name); };
-    const auto packedA=MakeTwoImageMaterial(SdfPath("/Looks/PackedA"),
-        TfToken("BaseImage"),TfToken("RoughImage"),member("color_a.png"),member("rough_a.png"));
-    const auto packedB=MakeTwoImageMaterial(SdfPath("/Looks/PackedB"),
-        TfToken("BaseImage"),TfToken("RoughImage"),member("color_b.png"),member("rough_b.png"));
-    const auto packedBefore=service.GetStats();
-    service.Prefetch({{packedA,SdfPath("/Looks/PackedA")},{packedB,SdfPath("/Looks/PackedB")}});
-    const auto packedAfter=service.GetStats();
-    auto packedAMdl=std::dynamic_pointer_cast<MDLMaterial>(
-        service.Resolve(packedA,SdfPath("/Looks/PackedA")));
-    auto packedBMdl=std::dynamic_pointer_cast<MDLMaterial>(
-        service.Resolve(packedB,SdfPath("/Looks/PackedB")));
-    if (!packedAMdl||!packedBMdl||
-        packedAfter.conversionCalls>packedBefore.conversionCalls+1 ||
-        packedAMdl->get_target_code().program!=packedBMdl->get_target_code().program) {
-        std::cerr << "packaged images did not share a program: conversions="
-                  << packedAfter.conversionCalls-packedBefore.conversionCalls << "\n";
-        return 20;
-    }
-    if (evalDistance(packedAMdl->evaluate(multiHit,Float3(0.0f,1.0f,0.0f)),multiAEval)>1e-5f ||
-        evalDistance(packedBMdl->evaluate(multiHit,Float3(0.0f,1.0f,0.0f)),multiBEval)>1e-5f) {
-        std::cerr << "packaged images shade differently from the same files\n";
-        return 21;
-    }
-    service.Invalidate(SdfPath("/Looks/PackedA"));
-    service.Invalidate(SdfPath("/Looks/PackedB"));
     // A preview surface that only the displacement output reaches is no part
     // of the material: its values don't keep materials apart.
     {
