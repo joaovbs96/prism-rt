@@ -4,7 +4,8 @@ through OpenUSD's file format plugins (PRISM_SCENE_LOADER=native|usd; docs/gltf.
     cli_scene_loaders.py <PrismRT> <prism_compare_images> <tests dir> <output dir> <native|usd> <check>
 
 With usd the plugins must be on PXR_PLUGINPATH_NAME. The check `fallback` runs without them, and
-is skipped (exit status 77) where OpenUSD finds them anyway.
+is skipped (exit status 77) where OpenUSD finds them anyway. The checks file_<case> are the files
+of scene_loader_files.py.
 """
 import os
 import pathlib
@@ -12,11 +13,14 @@ import shutil
 import subprocess
 import sys
 
+from scene_loader_files import CASES, WHITE
+
 exe, compare, tests, output = (pathlib.Path(a).resolve() for a in sys.argv[1:5])
 loader, check = sys.argv[5:7]
 output.mkdir(parents=True, exist_ok=True)
 options = tests / "gltf" / "loader_scene_options.gltf"
 view = ["--camera-position", "0,0,8", "--camera-target", "0,0,0", "--vfov", "45.83662"]
+note = ": opened with OpenUSD's plugin usd"
 
 
 def run(scene, args, expect=0, loader=loader):
@@ -29,6 +33,9 @@ def run(scene, args, expect=0, loader=loader):
     result = subprocess.run(command, env=env, text=True, capture_output=True, encoding="utf-8", errors="replace")
     if expect is not None and result.returncode != expect:
         raise SystemExit(f"exit {result.returncode}, expected {expect}: {args}\n{result.stdout}\n{result.stderr}")
+    # A load through a plugin names it once.
+    if expect == 0 and loader and result.stdout.count(note) != (loader == "usd"):
+        raise SystemExit(f"{scene} did not load through the loader {loader}:\n{result.stdout}")
     return result
 
 
@@ -107,6 +114,41 @@ def errors():
     fails(tests / "obj" / "pbr.obj", ["--camera", "camera"], "--camera prim paths require a USD scene")
 
 
+def default():
+    # Without PRISM_SCENE_LOADER: one of the two loaders, which the note tells apart.
+    image = output / "default.exr"
+    route = "usd" if note in run(options, [*view, "--output", str(image)], loader="").stdout else "native"
+    assert same(image, render("explicit", view, loader=route), "--exact"), f"the default is not the loader {route}"
+
+
+def upper_case():
+    # .GLTF, .GLB and .OBJ as in lower case, with the options that need the loader.
+    (output / "pbr.mtl").write_bytes((tests / "obj" / "pbr.mtl").read_bytes())
+    shutil.copy(tests / "obj" / "roughness.png", output)
+    side = ["--camera", "side cam", "--gltf-variant", "Night look"]
+    for scene, args in ((options, side), (tests / "gltf" / "embedded.glb", [*view, "--env-color", "1,1,1"]),
+                        (tests / "obj" / "pbr.obj", [*view, "--env-color", "1,1,1"])):
+        renamed = output / f"UPPER_{loader}_{scene.stem}{scene.suffix.upper()}"
+        shutil.copy(scene, renamed)
+        pair = [output / f"upper_case_{loader}_{scene.stem}_{i}.exr" for i in range(2)]
+        for file, image in zip((scene, renamed), pair):
+            run(file, [*args, "--output", str(image)])
+        assert same(*pair), f"{renamed.name} differs from {scene.name}"
+
+
+def file(case):
+    # The file and its plain counterpart through the built-in loader, then the file through this one.
+    scene, plain, light = CASES[case](output / "files" / case)
+    light = ["--env-color", "1,1,1"] if light == WHITE else ["--env", str(tests / "gltf" / "studio_env.hdr")]
+    images = []
+    for name, path, by in (("plain", plain, "native"), ("native", scene, "native"), (loader, scene, loader)):
+        images.append(output / f"file_{case}_{name}.exr")
+        run(path, ["--camera-position", "0,0,5", "--camera-target", "0,0,0", "--vfov", "34", *light,
+                   "--output", str(images[-1])], loader=by)
+    assert same(images[0], images[1]), f"{case} differs from the plain file with the built-in loader"
+    assert same(images[1], images[2], "--tolerance", "0.01"), f"{case} differs from the built-in loader's image"
+
+
 def images():
     # The built-in loader's image, within a fraction of the noise between two seeds. A quad is
     # refined as one face here and as two triangles there: the displaced one is two triangles.
@@ -171,5 +213,8 @@ def fallback():
             raise SystemExit(f"PRISM_SCENE_LOADER={value} does not say: {message}")
 
 
-{"camera": camera, "variant": variant, "light_scale": light_scale, "errors": errors, "images": images,
- "malformed": malformed, "fallback": fallback}[check]()
+if check.startswith("file_"):
+    file(check[5:])
+else:
+    {"camera": camera, "variant": variant, "light_scale": light_scale, "errors": errors, "images": images,
+     "malformed": malformed, "fallback": fallback, "default": default, "upper_case": upper_case}[check]()

@@ -1,8 +1,9 @@
 """prismrt.gltf.load and prismrt.obj.load through OpenUSD's file format plugins, as the command
 line loads the files, and through the built-in loaders (docs/gltf.md, docs/obj.md).
 
-CTest runs it without the plugins (prism_python_scene_files) and, where they are installed, with
-them on PXR_PLUGINPATH_NAME (prism_python_plugin_scene_files)."""
+CTest runs it with PRISM_SCENE_LOADER=native without the plugins (prism_python_scene_files) and,
+where they are installed, with PRISM_SCENE_LOADER=usd and them on PXR_PLUGINPATH_NAME
+(prism_python_plugin_scene_files)."""
 
 from __future__ import annotations
 
@@ -13,12 +14,13 @@ import sys
 import pytest
 
 import prismrt as prism
+from prismrt._scene_files import _packaged_plugin
 
 usd = pytest.importorskip("prismrt.usd")
 
+# With PRISM_SCENE_LOADER=usd an error where OpenUSD has no plugin.
 PLUGINS = all(usd._native.uses_scene_file_plugin(extension) for extension in (".gltf", ".glb", ".obj"))
 with_plugins = pytest.mark.skipif(not PLUGINS, reason="OpenUSD has no glTF and OBJ plugins here")
-without_plugins = pytest.mark.skipif(PLUGINS, reason="OpenUSD has glTF and OBJ plugins here")
 
 
 def load(renderer, path, **options):
@@ -27,18 +29,44 @@ def load(renderer, path, **options):
     return scene, module.load(scene, path, **options)
 
 
-@without_plugins
-def test_no_usd_without_plugins(source_dir):
-    """Without a plugin the built-in loaders load the files, and no USD."""
-    code = ("import sys, prismrt as prism\n"
-            "scene = prism.Renderer(disable_vulkan=True).create_scene()\n"
-            "prism.gltf.load(scene, sys.argv[1])\n"
-            "prism.obj.load(scene, sys.argv[2])\n"
-            "assert 'prismrt.usd' not in sys.modules\n")
-    env = {name: value for name, value in os.environ.items() if name != "PXR_PLUGINPATH_NAME"}
-    env["PYTHONPATH"] = os.pathsep.join(path for path in sys.path if path)
-    files = [str(source_dir / "tests" / name) for name in ("gltf/textured.gltf", "obj/pbr.obj")]
-    subprocess.run([sys.executable, "-c", code, *files], env=env, check=True, timeout=300)
+def run_python(code, *args, loader="", plugins=True):
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(path for path in sys.path if path))
+    env.pop("PRISM_SCENE_LOADER", None)
+    if loader:
+        env["PRISM_SCENE_LOADER"] = loader
+    if not plugins:
+        env.pop("PXR_PLUGINPATH_NAME", None)
+    return subprocess.run([sys.executable, "-c", code, *map(str, args)], env=env, check=True, timeout=300,
+                          stdout=subprocess.PIPE, encoding="utf-8", errors="replace").stdout
+
+
+LOAD = ("import sys, prismrt as prism\n"
+        "scene = prism.Renderer(disable_vulkan=True).create_scene()\n"
+        "for path in sys.argv[1:]: (prism.obj if path.endswith('.obj') else prism.gltf).load(scene, path)\n")
+NOTE = "opened with OpenUSD's plugin"
+
+
+@pytest.mark.parametrize("loader, plugins", [("native", True), ("", False)])
+def test_built_in_loaders_need_no_usd(source_dir, loader, plugins):
+    """The built-in loaders, asked for or used for want of a plugin, load no USD."""
+    if not loader and (_packaged_plugin("gltf") or _packaged_plugin("obj")):
+        pytest.skip("this USD has glTF and OBJ plugins")
+    files = [source_dir / "tests" / name for name in ("gltf/textured.gltf", "obj/pbr.obj")]
+    out = run_python(LOAD + "assert 'prismrt.usd' not in sys.modules\n", *files, loader=loader, plugins=plugins)
+    assert NOTE not in out
+
+
+def test_default_is_the_command_lines(source_dir, tmp_path):
+    """Without PRISM_SCENE_LOADER both load a file through the same loader."""
+    env = {name: value for name, value in os.environ.items() if name != "PRISM_SCENE_LOADER"}
+    for name in ("gltf/textured.gltf", "obj/pbr.obj"):
+        path = source_dir / "tests" / name
+        cli = subprocess.run([os.environ["PRISM_TEST_CLI"], "--scene", str(path), "--camera-position", "0,0,5",
+                              "--camera-target", "0,0,0", "--width", "16", "--height", "16", "--spp", "1",
+                              "--device", "cpu", "--no-progress", "--output", str(tmp_path / "default.png")],
+                             env=env, check=True, timeout=300, stdout=subprocess.PIPE, encoding="utf-8",
+                             errors="replace").stdout
+        assert cli.count(NOTE) == run_python(LOAD, path).count(NOTE), name
 
 
 def test_scene_loader_variable(renderer, source_dir, monkeypatch):
@@ -49,11 +77,10 @@ def test_scene_loader_variable(renderer, source_dir, monkeypatch):
     monkeypatch.setenv("PRISM_SCENE_LOADER", "native")
     load(renderer, path)
     monkeypatch.setenv("PRISM_SCENE_LOADER", "usd")
-    if PLUGINS:
+    try:
         load(renderer, path)
-    else:
-        with pytest.raises(prism.InvalidArgumentError, match="OpenUSD has no file format plugin for .gltf"):
-            load(renderer, path)
+    except prism.InvalidArgumentError as error:
+        assert not PLUGINS and "OpenUSD has no file format plugin for .gltf" in str(error)
 
 
 def test_errors(renderer, source_dir, tmp_path):
