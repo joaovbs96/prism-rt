@@ -38,6 +38,7 @@ enum Extras : uint32_t {
     kLightAovs = 16,  // direct and indirect light apart, for the denoiser
     kVolumes = 32,    // density grids
     kVolumeMaterials = 64, // of them, with a table or an emission
+    kCurves = 128,    // cubic curves
 };
 
 struct SceneSet {
@@ -67,6 +68,9 @@ constexpr SceneSet kSceneSets[] = {
     {kEveryMode, kOpaque, kNoCutouts, kDomeOnly, kVolumes | kVolumeMaterials},
     {kEveryMode, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome,
      kTextured | kVolumes | kLightAovs},
+    {kEveryMode, kOpaque | kSubsurface, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kCurves},
+    {kEveryMode, kOpaque, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kCurves},
+    {kEveryMode, kOpaque, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kCurves | kLightAovs},
 };
 
 uint32_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t extras)
@@ -84,6 +88,7 @@ uint32_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t 
     if ((extras & kSpheres) != 0u) features |= kFeatureSpheres;
     if ((extras & kVolumes) != 0u) features |= kFeatureVolumes;
     if ((extras & kVolumeMaterials) != 0u) features |= kFeatureVolumeMaterials;
+    if ((extras & kCurves) != 0u) features |= kFeatureCurves | kFeatureCubicCurves;
     return features;
 }
 
