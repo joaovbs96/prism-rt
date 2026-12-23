@@ -13,7 +13,8 @@
 
   Dependency locations default from the PRISM_* variables used by
   prism_env.ps1, then from an ignored prism_local_env.ps1, then from the
-  prism-runtime.json written into the build directory.
+  prism-runtime.json written into the build directory. For a build on the
+  dependency bundle (tools/fetch_deps.py) they come from the bundle.
 #>
 param(
     [string] $BuildDir = "",
@@ -83,6 +84,25 @@ $runtime = if (Test-Path -LiteralPath $runtimeJson) {
     Get-Content -LiteralPath $runtimeJson -Raw | ConvertFrom-Json
 } else { [pscustomobject]@{} }
 
+function Cache-Value([string] $name) {
+    $match = Select-String -LiteralPath (Join-Path $BuildDir "CMakeCache.txt") -Pattern "^${name}:[A-Z]+=(.+)$" |
+        Select-Object -First 1 -ExpandProperty Matches
+    if ($match) { return $match.Groups[1].Value }
+    return ""
+}
+# A build on the dependency bundle (PRISM_DEPS_PREFIX) takes its dependencies from the folders the
+# bundle's description names; they replace this machine's PRISM_* settings.
+$bundleManifest = "share\prism-rt-deps\manifest.json"
+$bundle = Cache-Value "PRISM_DEPS_PREFIX"
+if ($bundle) {
+    $settings = & (Join-Path $bundle "python\python.exe") -I (Join-Path $PSScriptRoot "bundle_env.py") $bundle
+    if ($LASTEXITCODE -or -not $settings) { throw "cannot read the description of the dependency bundle $bundle" }
+    foreach ($setting in $settings) {
+        $name, $value = $setting -split "=", 2
+        Set-Item -LiteralPath "env:$name" -Value $value
+    }
+}
+
 function Pick([string] $explicit, [string[]] $envNames, $fromJson) {
     if ($explicit) { return $explicit }
     foreach ($name in $envNames) {
@@ -109,12 +129,6 @@ $buildHasVkOidn = [bool] $runtime.vkOidnRoot
 $ImageDepsBin = Pick $ImageDepsBin @("PRISM_IMAGE_DEPS_BIN") $runtime.imageDepsRuntime
 $PythonRoot = Pick $PythonRoot @("PRISM_PYTHON_ROOT") $runtime.pythonRoot
 # The scene plugins: parameters, the environment, then the build's CMake cache.
-function Cache-Value([string] $name) {
-    $match = Select-String -LiteralPath (Join-Path $BuildDir "CMakeCache.txt") -Pattern "^${name}:[A-Z]+=(.+)$" |
-        Select-Object -First 1 -ExpandProperty Matches
-    if ($match) { return $match.Groups[1].Value }
-    return ""
-}
 $UsdPbrtRoot = Pick $UsdPbrtRoot @("PRISM_USD_PBRT_ROOT") (Cache-Value "PRISM_USD_PBRT_ROOT")
 $UsdMitsubaRoot = Pick $UsdMitsubaRoot @("PRISM_USD_MITSUBA_ROOT") (Cache-Value "PRISM_USD_MITSUBA_ROOT")
 $UsdFileformatsRoot = Pick $UsdFileformatsRoot @("PRISM_USD_FILEFORMATS_ROOT") (Cache-Value "PRISM_USD_FILEFORMATS_ROOT")
@@ -233,17 +247,42 @@ function Copy-IfExists([string] $src, [string] $dstDir, [string] $newName = "") 
         Copy-Item -LiteralPath $src -Destination (Join-Path $dstDir $name) -Force
     }
 }
+# Copies the one DLL each pattern names (the versions in the names change).
+function Copy-NamedDlls([string] $srcDir, [string] $dst, [string[]] $patterns) {
+    foreach ($pattern in $patterns) {
+        $found = @(Get-ChildItem -LiteralPath $srcDir -Filter $pattern -File)
+        if ($found.Count -ne 1) { throw "Expected one $pattern in ${srcDir}, found: $($found.Name -join ', ')" }
+        Copy-Item -LiteralPath $found[0].FullName -Destination $dst -Force
+    }
+}
+# Where a prefix may hold a component's licence file: in share\licenses\<name>, then where the
+# component's own install puts it ($folders, by default the top level). A bundle has only the first:
+# its other folders hold files of several components.
+function Installed-License([string] $prefix, [string] $name, [string[]] $files, [string[]] $folders = @("")) {
+    if (-not $prefix) { return }
+    $own = Join-Path $prefix "share\licenses\$name"
+    foreach ($file in $files) { Join-Path $own $file }
+    if (Test-Path -LiteralPath (Join-Path $prefix $bundleManifest)) { return }
+    foreach ($folder in $folders) { foreach ($file in $files) { Join-Path $prefix (Join-Path $folder $file) } }
+}
 # A component's licence: the first candidate that exists, copied as $newName.
 # A package must not ship a component without its licence, so none found is an
-# error.
-function Copy-License([string] $component, [string[]] $candidates, [string] $dstDir, [string] $newName) {
+# error (unless it is a file only some installs have, -Optional); nor may two
+# components take the same file, since one of them would ship the other's text.
+$licenseOwners = @{}
+function Copy-License([string] $component, [string[]] $candidates, [string] $dstDir, [string] $newName, [switch] $Optional) {
     foreach ($candidate in $candidates) {
         if ($candidate -and (Test-Path -LiteralPath $candidate -PathType Leaf)) {
+            $source = (Get-Item -LiteralPath $candidate).FullName
+            if ($licenseOwners.ContainsKey($source) -and $licenseOwners[$source] -ne $component) {
+                throw "$source, taken as the licence of $component, is that of $($licenseOwners[$source])"
+            }
+            $licenseOwners[$source] = $component
             Copy-IfExists $candidate $dstDir $newName
             return
         }
     }
-    throw "Licence of $component not found; looked for: $($candidates -join ', ')"
+    if (-not $Optional) { throw "Licence of $component not found; looked for: $($candidates -join ', ')" }
 }
 
 # 1. PrismRT itself, through the project's install rules.
@@ -283,9 +322,10 @@ Copy-Dlls $TbbRuntime $binDir @($tbbDll, "tbbmalloc.dll")
 Copy-Dlls $EmbreeRuntime $binDir @($embreeDll)
 # The denoiser: OIDN's API, core (with the network weights) and CPU device
 # DLLs. Built against the oneTBB above (tools/ci/build_oidn.ps1), so they use
-# the package's tbb12.dll; a tbb DLL beside them would be a second oneTBB.
+# the package's tbb12.dll; a tbb DLL beside them would be a second oneTBB (the
+# bundle's one oneTBB is beside them).
 if ($buildHasOidn) {
-    if (Get-ChildItem -LiteralPath $OidnRuntime -Filter "tbb*.dll" -File) {
+    if (-not $bundle -and (Get-ChildItem -LiteralPath $OidnRuntime -Filter "tbb*.dll" -File)) {
         throw "$OidnRuntime contains a tbb DLL: use OIDN built against PrismRT's oneTBB (tools/ci/build_oidn.ps1)"
     }
     Copy-Dlls $OidnRuntime $binDir @("OpenImageDenoise*.dll")
@@ -296,17 +336,22 @@ if ($buildHasOidn) {
     Write-Host "The build has no denoiser (PRISM_ENABLE_OIDN off): no OIDN DLLs"
 }
 if ($buildHasOpenVdb) { Copy-Dlls $OpenVdbRuntime $binDir @("openvdb.dll") }
-Copy-Dlls $ImageDepsBin $binDir
+# OpenImageIO, OpenColorIO, libktx and the libraries they load.
+$imageDlls = @("OpenImageIO.dll", "OpenImageIO_Util.dll", "OpenColorIO_*.dll", "ktx.dll", "Imath-*.dll", "Iex-*.dll",
+    "IlmThread-*.dll", "OpenEXR-*.dll", "OpenEXRCore-*.dll", "OpenEXRUtil-*.dll", "openjph.*.dll", "deflate.dll", "fmt.dll",
+    "jpeg62.dll", "libexpat.dll", "libpng16.dll", "libsharpyuv.dll", "libwebp.dll", "libwebpdecoder.dll",
+    "libwebpdemux.dll", "libwebpmux.dll", "tiff.dll", "yaml-cpp.dll", "z.dll", "zstd.dll")
+Copy-NamedDlls $ImageDepsBin $binDir $imageDlls
 # Colour management links OpenColorIO directly; its built-in configs are
 # compiled into the DLL, so no config files ship.
 $ocioVersion = Get-PrismImageDepVersion opencolorio
 $ocioDll = "OpenColorIO_" + (($ocioVersion -split "\.")[0..1] -join "_") + ".dll"
 if (-not (Test-Path -LiteralPath (Join-Path $binDir $ocioDll))) { throw "$ocioDll missing from $ImageDepsBin" }
 if ($OpenSubdivRoot -and (Test-Path -LiteralPath (Join-Path $OpenSubdivRoot "bin"))) {
-    Copy-Dlls (Join-Path $OpenSubdivRoot "bin") $binDir
+    Copy-Dlls (Join-Path $OpenSubdivRoot "bin") $binDir @("osd*.dll")
 }
 if ($MaterialXRoot -and (Test-Path -LiteralPath (Join-Path $MaterialXRoot "bin"))) {
-    Copy-Dlls (Join-Path $MaterialXRoot "bin") $binDir
+    Copy-Dlls (Join-Path $MaterialXRoot "bin") $binDir @("MaterialX*.dll")
 }
 
 # MSVC runtime: Visual Studio's redistributable folder, else System32.
@@ -323,9 +368,14 @@ if (-not $crtDir) { $crtDir = Join-Path $env:SystemRoot "System32" }
 Copy-Dlls $crtDir $binDir @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140*.dll", "concrt140.dll", "vcomp140.dll")
 Write-Host "MSVC runtime from $crtDir"
 
-# OpenUSD: DLLs, Python modules, plugin resources. No .lib/.pdb/headers/tools.
+# OpenUSD: DLLs, Python modules, plugin resources. No .lib/.pdb/headers/tools, and
+# nothing else of a lib folder it shares with other components.
 $usdOut = Join-Path $pkg "usd"
-Copy-Tree (Join-Path $UsdRoot "lib") (Join-Path $usdOut "lib") @("*.lib", "*.pdb", "*.exp", "*.h", "*.cmake") @("__pycache__", "cmake")
+Copy-Dlls (Join-Path $UsdRoot "lib") (Join-Path $usdOut "lib") @("usd_*.dll")
+foreach ($folder in @("usd", "python")) {
+    Copy-Tree (Join-Path $UsdRoot "lib\$folder") (Join-Path $usdOut "lib\$folder") `
+        @("*.lib", "*.pdb", "*.exp", "*.h", "*.cmake") @("__pycache__", "cmake")
+}
 if (Test-Path -LiteralPath (Join-Path $UsdRoot "plugin")) {
     Copy-Tree (Join-Path $UsdRoot "plugin") (Join-Path $usdOut "plugin") @("*.lib", "*.pdb", "*.exp")
 }
@@ -374,7 +424,7 @@ New-Item -ItemType Directory -Path $pyOut | Out-Null
 foreach ($f in @("python.exe", "pythonw.exe", "python3.dll", "LICENSE.txt")) { Copy-IfExists (Join-Path $PythonRoot $f) $pyOut }
 Get-ChildItem -LiteralPath $PythonRoot -Filter "python3*.dll" -File | Copy-Item -Destination $pyOut -Force
 Get-ChildItem -LiteralPath $PythonRoot -Filter "vcruntime140*.dll" -File | Copy-Item -Destination $pyOut -Force
-Copy-Tree (Join-Path $PythonRoot "DLLs") (Join-Path $pyOut "DLLs") @("*.pdb", "*.lib", "_tkinter.pyd", "tcl*.dll", "tk*.dll") @()
+Copy-Tree (Join-Path $PythonRoot "DLLs") (Join-Path $pyOut "DLLs") @("*.pdb", "*.lib", "_tkinter.pyd", "tcl*.dll", "tk*.dll", "_test*.pyd", "_ctypes_test.pyd") @()
 Copy-Tree (Join-Path $PythonRoot "Lib") (Join-Path $pyOut "Lib") @("*.pdb") `
     @("site-packages", "__pycache__", "test", "tests", "idlelib", "tkinter", "turtledemo", "lib2to3", "ensurepip")
 New-Item -ItemType Directory -Path (Join-Path $pyOut "Lib\site-packages") -Force | Out-Null
@@ -537,8 +587,11 @@ Copy-License "PrismRT NOTICE" @((Join-Path $root "NOTICE")) $lic "PrismRT-NOTICE
 Copy-License "the third-party notices" @((Join-Path $root "THIRD_PARTY_NOTICES.md")) $lic "THIRD_PARTY_NOTICES.md"
 Copy-License "the Standard Shader Ball" @((Join-Path $root "resources\shaderball\LICENCE")) $lic "StandardShaderBall-LICENCE.txt"
 $usdSource = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $UsdviewScript))))
-Copy-License "OpenUSD" @((Join-Path $usdSource "LICENSE.txt"), (Join-Path $UsdRoot "LICENSE.txt")) $lic "OpenUSD-LICENSE.txt"
-Copy-License "OpenUSD NOTICE" @((Join-Path $usdSource "NOTICE.txt"), (Join-Path $UsdRoot "NOTICE.txt")) $lic "OpenUSD-NOTICE.txt"
+foreach ($n in @("LICENSE.txt", "NOTICE.txt")) {
+    $candidates = @(Installed-License $UsdRoot "openusd" $n)
+    if (-not $bundle) { $candidates += Join-Path $usdSource $n }
+    Copy-License "OpenUSD" $candidates $lic "OpenUSD-$n"
+}
 foreach ($plugin in $scenePlugins) {
     $pluginLicenses = Join-Path $plugin[1] "share\licenses\$($plugin[0])"
     Copy-License $plugin[0] @((Join-Path $pluginLicenses "LICENSE")) $lic "$($plugin[0])-LICENSE"
@@ -561,24 +614,25 @@ if (-not $SkipViewer) {
         Copy-License "PrismRT Viewer ($n)" @((Join-Path $viewerLicenses $n)) $lic $n
     }
 }
-Copy-License "MaterialX" @((Join-Path $MaterialXRoot "LICENSE")) $lic "MaterialX-LICENSE.txt"
-Copy-IfExists (Join-Path $MaterialXRoot "THIRD-PARTY.md") $lic "MaterialX-THIRD-PARTY.md"
+Copy-License "MaterialX" @(Installed-License $MaterialXRoot "materialx" "LICENSE") $lic "MaterialX-LICENSE.txt"
+Copy-License "MaterialX" @(Installed-License $MaterialXRoot "materialx" "THIRD-PARTY.md") $lic "MaterialX-THIRD-PARTY.md" -Optional
 # OpenSubdiv is linked statically; its install may not carry the licence.
-Copy-License "OpenSubdiv" @($(if ($OpenSubdivRoot) { Join-Path $OpenSubdivRoot "LICENSE.txt" }),
-    (Join-Path $trackedLicenses "OpenSubdiv-LICENSE.txt")) $lic "OpenSubdiv-LICENSE.txt"
-Copy-License "the MDL SDK" @((Join-Path $MdlSdkRoot "LICENSE.md"), (Join-Path $MdlSdkRoot "LICENSE.txt"), (Join-Path $MdlSdkRoot "LICENSE")) `
-    $lic "MDL-SDK-LICENSE.md"
-foreach ($n in @("LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md")) { Copy-IfExists (Join-Path $MdlSdkRoot $n) $lic "MDL-SDK-$n" }
-$embreeRoot = Split-Path -Parent $EmbreeRuntime
-Copy-License "Embree" @((Join-Path $embreeRoot "LICENSE.txt"), (Join-Path $embreeRoot "doc\LICENSE.txt")) $lic "Embree-LICENSE.txt"
-foreach ($n in @("third-party-programs.txt", "doc\third-party-programs.txt")) {
-    Copy-IfExists (Join-Path $embreeRoot $n) $lic ("Embree-" + (Split-Path -Leaf $n))
+Copy-License "OpenSubdiv" (@(Installed-License $OpenSubdivRoot "opensubdiv" "LICENSE.txt") +
+    @(Join-Path $trackedLicenses "OpenSubdiv-LICENSE.txt")) $lic "OpenSubdiv-LICENSE.txt"
+Copy-License "the MDL SDK" @(Installed-License $MdlSdkRoot "mdl-sdk" @("LICENSE.md", "LICENSE.txt", "LICENSE")) $lic "MDL-SDK-LICENSE.md"
+foreach ($n in @("LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md")) {
+    Copy-License "the MDL SDK" @(Installed-License $MdlSdkRoot "mdl-sdk" $n) $lic "MDL-SDK-$n" -Optional
 }
+$embreeRoot = Split-Path -Parent $EmbreeRuntime
+Copy-License "Embree" @(Installed-License $embreeRoot "embree" "LICENSE.txt" @("", "doc")) $lic "Embree-LICENSE.txt"
+Copy-License "Embree" @(Installed-License $embreeRoot "embree" "third-party-programs.txt" @("", "doc")) `
+    $lic "Embree-third-party-programs.txt" -Optional
 if ($buildHasOidn) {
-    $oidnDoc = Join-Path (Split-Path -Parent $OidnRuntime) "share\doc\OpenImageDenoise"
-    Copy-License "Open Image Denoise" @((Join-Path $oidnDoc "LICENSE.txt")) $lic "OpenImageDenoise-LICENSE.txt"
+    $oidnRoot = Split-Path -Parent $OidnRuntime
+    $oidnDoc = "share\doc\OpenImageDenoise"
+    Copy-License "Open Image Denoise" @(Installed-License $oidnRoot "oidn" "LICENSE.txt" $oidnDoc) $lic "OpenImageDenoise-LICENSE.txt"
     foreach ($n in @("third-party-programs.txt", "third-party-programs-oneTBB.txt")) {
-        Copy-IfExists (Join-Path $oidnDoc $n) $lic ("OpenImageDenoise-" + $n)
+        Copy-License "Open Image Denoise" @(Installed-License $oidnRoot "oidn" $n $oidnDoc) $lic "OpenImageDenoise-$n" -Optional
     }
 }
 # vk_oidn (Apache-2.0, derived from OIDN) and the OIDN weights packed for its prefilters.
@@ -589,18 +643,35 @@ if ($buildHasVkOidn) {
 }
 # OpenVDB's licence and those of the code it carries (Blosc, FastLZ, LZ4, Imath's half).
 if ($buildHasOpenVdb) {
-    $openVdbLicenses = @("share\doc\OpenVDB", "share\licenses\openvdb") |
-        ForEach-Object { Join-Path (Split-Path -Parent $OpenVdbRuntime) $_ }
-    Copy-License "OpenVDB" @($openVdbLicenses | ForEach-Object { Join-Path $_ "LICENSE" }) $lic "OpenVDB-LICENSE.txt"
-    Copy-License "the code OpenVDB carries" @($openVdbLicenses | ForEach-Object { Join-Path $_ "THIRD-PARTY.md" }) `
+    $openVdbRoot = Split-Path -Parent $OpenVdbRuntime
+    $openVdbDoc = "share\doc\OpenVDB"
+    Copy-License "OpenVDB" @(Installed-License $openVdbRoot "openvdb" "LICENSE" $openVdbDoc) $lic "OpenVDB-LICENSE.txt"
+    Copy-License "the code OpenVDB carries" @(Installed-License $openVdbRoot "openvdb" "THIRD-PARTY.md" $openVdbDoc) `
         $lic "OpenVDB-THIRD-PARTY.md"
 }
+# A oneTBB of its own has its DLLs in <root>\redist\intel64\vc14.
 $tbbRoot = $TbbRuntime
-for ($i = 0; $i -lt 3; $i++) { $tbbRoot = Split-Path -Parent $tbbRoot }
-Copy-License "oneTBB" @("LICENSE.txt", "licensing\LICENSE.txt", "share\doc\TBB\LICENSE.txt", "share\doc\tbb\LICENSE.txt" |
-    ForEach-Object { Join-Path $tbbRoot $_ }) $lic "oneTBB-LICENSE.txt"
-Copy-IfExists (Join-Path $tbbRoot "third-party-programs.txt") $lic "oneTBB-third-party-programs.txt"
+if ($bundle) { $tbbRoot = Split-Path -Parent $TbbRuntime }
+else { for ($i = 0; $i -lt 3; $i++) { $tbbRoot = Split-Path -Parent $tbbRoot } }
+Copy-License "oneTBB" @(Installed-License $tbbRoot "onetbb" "LICENSE.txt" @("", "licensing", "share\doc\TBB")) $lic "oneTBB-LICENSE.txt"
+Copy-License "oneTBB" @(Installed-License $tbbRoot "onetbb" "third-party-programs.txt") $lic "oneTBB-third-party-programs.txt" -Optional
 Copy-License "Python" @((Join-Path $PythonRoot "LICENSE.txt")) $lic "Python-LICENSE.txt"
+# What the private Python holds (OpenSSL, libffi, SQLite and others): the texts the stack's pins list, from
+# the bundle or fetched. In a process of its own, whose deps.psm1 does not replace this script's.
+$pythonTexts = $bundle
+if (-not $bundle) {
+    $pythonTexts = Join-Path $OutputDir "_python_licences"
+    if (Test-Path -LiteralPath $pythonTexts) { Remove-Item -LiteralPath $pythonTexts -Recurse -Force }
+    & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File `
+        (Join-Path $root "external\prism-rt-deps\scripts\windows\fetch_python_licences_windows.ps1") -Prefix $pythonTexts
+    if ($LASTEXITCODE) { throw "fetching the licences of the private Python's libraries failed: $LASTEXITCODE" }
+}
+$texts = (Get-Content -LiteralPath (Join-Path $root "external\prism-rt-deps\pins.json") -Raw | ConvertFrom-Json).python_licences.files
+if (-not $texts) { throw "external/prism-rt-deps/pins.json lists no python_licences" }
+foreach ($text in $texts) {
+    Copy-License "Python" @((Join-Path $pythonTexts "share\licenses\cpython\$($text.file)")) $lic "Python-$($text.file)"
+}
+if (-not $bundle) { Remove-Item -LiteralPath $pythonTexts -Recurse -Force }
 # nanobind (compiled into the prismrt extension modules).
 $nanobindDir = (Select-String -LiteralPath (Join-Path $BuildDir "CMakeCache.txt") -Pattern "^nanobind_DIR:[A-Z]+=(.+)$" |
     Select-Object -First 1).Matches.Groups[1].Value
@@ -624,15 +695,16 @@ Copy-License "embree-tinyobj-example" @((Join-Path $trackedLicenses "embree-tiny
 Copy-License "DXC" @((Join-Path $DxcDir "LICENSE.TXT"), (Join-Path $trackedLicenses "DXC-LICENSE.txt")) $lic "DXC-LICENSE.txt"
 Copy-License "the Vulkan loader" @((Join-Path $trackedLicenses "Vulkan-Loader-LICENSE.txt")) $lic "Vulkan-Loader-LICENSE.txt"
 Copy-IfExists (Join-Path (Split-Path -Parent (Split-Path -Parent $loader)) "VulkanRT-License.txt") $lic "VulkanRT-License.txt"
-# The image libraries' licences, installed per package by their build script.
+# The licences of the image libraries tools/deps.json names, which their build installs in
+# share\licenses\<name>; a prefix can hold those of other components beside them.
 $imageLicenses = Join-Path (Split-Path -Parent $ImageDepsBin) "share\licenses"
-if (-not (Test-Path -LiteralPath $imageLicenses)) { throw "The image libraries' licences not found: $imageLicenses" }
 New-Item -ItemType Directory -Force -Path (Join-Path $lic "image-libraries") | Out-Null
-Copy-Item -Path (Join-Path $imageLicenses "*") -Destination (Join-Path $lic "image-libraries") -Recurse -Force
-foreach ($package in @("openimageio", "opencolorio", "openexr", "imath", "zstd")) {
-    if (-not (Get-ChildItem -LiteralPath (Join-Path $lic "image-libraries\$package") -File -ErrorAction SilentlyContinue)) {
+foreach ($package in $deps.image_deps.packages.name) {
+    $folder = Join-Path $imageLicenses $package
+    if (-not (Get-ChildItem -LiteralPath $folder -File -ErrorAction SilentlyContinue)) {
         throw "The image library $package has no licence in $imageLicenses"
     }
+    Copy-Item -LiteralPath $folder -Destination (Join-Path $lic "image-libraries") -Recurse -Force
 }
 if (-not $SkipPip) {
     Get-ChildItem (Join-Path $pyOut "Lib\site-packages") -Directory -Filter "*.dist-info" | ForEach-Object {

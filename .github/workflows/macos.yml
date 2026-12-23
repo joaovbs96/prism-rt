@@ -5,7 +5,13 @@ name: macOS
 # both from a clean environment (docs/building.md, docs/deployment.md). The
 # GPU tests run on machines with a GPU.
 #
-# Every dependency is built from the sources tools/deps.json pins, in six
+# The dependencies are the prebuilt bundles of prism-rt-deps
+# (docs/dependency_bundle.md): the full profile for the build and the package,
+# the wheel profile (OpenUSD without Python) for the wheels. nanobind, the
+# Vulkan SDK (DXC) and the USD plugins are fetched or built here.
+#
+# With the input bundle false, every dependency is built here instead, as
+# before the bundles, from the sources tools/deps.json pins, in six
 # cached stacks (keys from tools/ci/cache_key.py): base (oneTBB, Embree, the
 # image libraries, SPIRV-Cross), usd (the private Python, OpenSubdiv,
 # MaterialX, OpenUSD with usdview), usd_wheel (OpenUSD without Python, for
@@ -41,6 +47,14 @@ on:
         description: Run the full test suite (the release checks only the wheels and packages it ships)
         type: boolean
         default: true
+      bundle:
+        description: Take the dependencies from the bundles of prism-rt-deps instead of building them here
+        type: boolean
+        default: true
+      deps-run:
+        description: A CI run of prism-rt-deps to take the bundles from instead of its release
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       test-jobs:
@@ -51,6 +65,14 @@ on:
         description: Run the full test suite (the release checks only the wheels and packages it ships)
         type: boolean
         default: true
+      bundle:
+        description: Take the dependencies from the bundles of prism-rt-deps instead of building them here
+        type: boolean
+        default: true
+      deps-run:
+        description: A CI run of prism-rt-deps to take the bundles from instead of its release
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -77,6 +99,7 @@ env:
 jobs:
   keys:
     name: Cache keys
+    if: ${{ !inputs.bundle }}
     runs-on: macos-26
     timeout-minutes: 10
     outputs:
@@ -95,6 +118,7 @@ jobs:
 
   base:
     name: oneTBB, Embree, image libraries, SPIRV-Cross
+    if: ${{ !inputs.bundle }}
     needs: [keys]
     runs-on: macos-26
     timeout-minutes: 300
@@ -143,6 +167,7 @@ jobs:
   # OpenUSD with usdview built against that venv.
   usd:
     name: Python and the OpenUSD stack
+    if: ${{ !inputs.bundle }}
     needs: [keys, base]
     runs-on: macos-26
     timeout-minutes: 340
@@ -200,6 +225,7 @@ jobs:
   # 3.12 on; it links the usd stack's OpenSubdiv and MaterialX.
   usd-wheel:
     name: OpenUSD without Python
+    if: ${{ !inputs.bundle }}
     needs: [keys, base, usd]
     runs-on: macos-26
     timeout-minutes: 240
@@ -256,6 +282,7 @@ jobs:
   # from LLVM's source release.
   mdl:
     name: MDL SDK
+    if: ${{ !inputs.bundle }}
     needs: [keys, base]
     runs-on: macos-26
     timeout-minutes: 340
@@ -303,6 +330,7 @@ jobs:
 
   oidn:
     name: Open Image Denoise (CPU and Metal)
+    if: ${{ !inputs.bundle }}
     needs: [keys, base]
     runs-on: macos-26
     timeout-minutes: 180
@@ -358,6 +386,7 @@ jobs:
   # oneTBB, zlib and Zstd.
   openvdb:
     name: OpenVDB
+    if: ${{ !inputs.bundle }}
     needs: [keys, base]
     runs-on: macos-26
     timeout-minutes: 120
@@ -401,6 +430,8 @@ jobs:
   build:
     name: Build, test and package
     needs: [keys, base, usd, usd-wheel, mdl, oidn, openvdb]
+    # Also when the dependency jobs are skipped (bundle).
+    if: ${{ !cancelled() && !failure() }}
     runs-on: macos-26
     timeout-minutes: 350
     permissions:
@@ -413,37 +444,60 @@ jobs:
           submodules: recursive
           fetch-depth: 0
           persist-credentials: false
+      # The full profile last: it is the one of PRISM_DEPS_PREFIX.
+      - name: Fetch the wheels' dependency bundle
+        id: wheel-bundle
+        if: inputs.bundle
+        uses: ./.github/actions/fetch-deps
+        with:
+          profile: wheel
+          run-id: ${{ inputs.deps-run }}
+          token: ${{ github.token }}
+      - name: Fetch the dependency bundle
+        id: bundle
+        if: inputs.bundle
+        uses: ./.github/actions/fetch-deps
+        with:
+          profile: full
+          run-id: ${{ inputs.deps-run }}
+          token: ${{ github.token }}
       - name: Restore the base stack
+        if: ${{ !inputs.bundle }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.BASE }}
           key: ${{ needs.keys.outputs.base }}
           fail-on-cache-miss: true
       - name: Restore Python and the OpenUSD stack
+        if: ${{ !inputs.bundle }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.USD }}
           key: ${{ needs.keys.outputs.usd }}
           fail-on-cache-miss: true
       - name: Restore OpenUSD without Python
+        if: ${{ !inputs.bundle }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.USD_WHEEL }}
           key: ${{ needs.keys.outputs.usd_wheel }}
           fail-on-cache-miss: true
       - name: Restore the MDL SDK
+        if: ${{ !inputs.bundle }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.MDL }}
           key: ${{ needs.keys.outputs.mdl }}
           fail-on-cache-miss: true
       - name: Restore Open Image Denoise
+        if: ${{ !inputs.bundle }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.OIDN }}
           key: ${{ needs.keys.outputs.oidn }}
           fail-on-cache-miss: true
       - name: Restore OpenVDB
+        if: ${{ !inputs.bundle }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.OPENVDB }}
@@ -479,12 +533,34 @@ jobs:
           echo "VULKAN_SDK=$HOME/VulkanSDK/$version/macOS" >> "$GITHUB_ENV"
           echo "PRISM_DXC=$dxc" >> "$GITHUB_ENV"
 
-      - name: Dependency roots and nanobind
+      # A venv of the bundle's Python (the one OpenUSD's bindings are built
+      # with) with the pip packages of tools/deps.json, and the bundle's roots.
+      - name: Python and dependency roots of the bundle
+        if: inputs.bundle
+        env:
+          BUNDLE: ${{ steps.bundle.outputs.prefix }}
+          WHEEL_BUNDLE: ${{ steps.wheel-bundle.outputs.prefix }}
+        run: |
+          "$BUNDLE/bin/python3" -m venv "$USD/venv"
+          requirements=$(python3 -I -c "import json
+          p = json.load(open('tools/deps.json'))['python']['packages']
+          print(' '.join(f'{k}=={p[k]}' for k in ('PySide6', 'PyOpenGL', 'numpy', 'opencolorio', 'pytest')))")
+          # shellcheck disable=SC2086
+          python3 -I tools/ci/retry.py -- "$USD/venv/bin/python" -m pip install --disable-pip-version-check $requirements
+          roots=$(python3 -I tools/bundle_env.py "$BUNDLE")
+          { echo "$roots"; echo "USD_WHEEL=$WHEEL_BUNDLE"; } >> "$GITHUB_ENV"
+
+      - name: nanobind
         run: |
           nanobind=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['nanobind']['version'])")
           python3 -I tools/ci/retry.py --remove "$NANOBIND" -- \
             "$USD/venv/bin/python" -m pip install --disable-pip-version-check --no-deps \
             --target "$NANOBIND" "nanobind==$nanobind"
+          echo "PRISM_NANOBIND_ROOT=$NANOBIND" >> "$GITHUB_ENV"
+
+      - name: Dependency roots
+        if: ${{ !inputs.bundle }}
+        run: |
           {
             echo "PRISM_OPENUSD_ROOT=$USD/usd"
             echo "PRISM_USD_ROOT=$USD/usd"
@@ -497,7 +573,6 @@ jobs:
             echo "PRISM_MDL_SDK_ROOT=$(echo "$MDL"/mdl-sdk-*)"
             echo "PRISM_OIDN_ROOT=$(echo "$OIDN"/oidn-*)"
             echo "PRISM_OPENVDB_ROOT=$(echo "$OPENVDB"/openvdb-*)"
-            echo "PRISM_NANOBIND_ROOT=$NANOBIND"
             echo "PRISM_PYTHON_PREFIX=$(echo "$USD"/python-*)"
           } >> "$GITHUB_ENV"
 
@@ -519,7 +594,13 @@ jobs:
 
       # The wheels carry the plugins built against their OpenUSD.
       - name: Build the plugins for the wheels
+        env:
+          WHEEL_BUNDLE: ${{ steps.wheel-bundle.outputs.prefix }}
         run: |
+          if [ -n "$WHEEL_BUNDLE" ]; then
+            roots=$(python3 -I tools/bundle_env.py "$WHEEL_BUNDLE")
+            while IFS= read -r root; do export "${root?}"; done <<< "$roots"
+          fi
           python3 -I tools/ci/retry.py --attempts 2 --delay 30 --summary "macOS scene plugins of the wheels" -- \
             "$USD/venv/bin/python" tools/build_scene_plugins.py --fetch --root "$PLUGINS-wheel" \
             --work-dir "$WORK/plugins-wheel" --usd-root "$USD_WHEEL" --python "$USD/venv/bin/python" \
@@ -580,7 +661,13 @@ jobs:
       # The wheels come from their own build against the OpenUSD without Python
       # and its scene plugins; they carry no Hydra delegate.
       - name: Wheels
+        env:
+          WHEEL_BUNDLE: ${{ steps.wheel-bundle.outputs.prefix }}
         run: |
+          if [ -n "$WHEEL_BUNDLE" ]; then
+            roots=$(python3 -I tools/bundle_env.py "$WHEEL_BUNDLE")
+            while IFS= read -r root; do export "${root?}"; done <<< "$roots"
+          fi
           PRISM_OPENUSD_ROOT=$USD_WHEEL PRISM_USD_ROOT=$USD_WHEEL \
           PRISM_USD_PBRT_ROOT=$(echo "$PLUGINS-wheel"/usd-pbrt-*) \
           PRISM_USD_MITSUBA_ROOT=$(echo "$PLUGINS-wheel"/usd-mitsuba-*) \

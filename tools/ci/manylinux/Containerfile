@@ -10,13 +10,19 @@
 #                       it; its sources are in no layer (build_viewer.sh)
 #   plugins/            the scene plugins at their pinned commits, each an
 #                       export (no git metadata) with its core in external/core
+#   bundle/             with DEPS=bundle: what fetches prism-rt-deps' bundles
 #
 # One stage per dependency group, in a chain: a change rebuilds its stage and
 # the stages after it, and every earlier layer comes from the cache. Each
 # stage builds into /deps and removes its work tree; openvdb and file-formats
 # stand beside the chain and are copied into it. The build logs of each stage
 # go to /logs/<stage> (a volume the driver mounts).
+#
+# DEPS=bundle takes the dependencies from the prebuilt bundles instead of
+# building them (stages 1 to 6, 8b, cpython and usd-gl): the stages
+# <name>-bundle replace <name>-built.
 
+ARG DEPS=built
 # By digest: a new image under the tag would rebuild every stage. Moving to a
 # newer one is a change of its own (the digest quay.io lists for the tag).
 ARG BASE_IMAGE=quay.io/pypa/manylinux_2_28_x86_64@sha256:a68affc83eb85ea2d53c3ae9a72166148da53633b0a0e78b09b4ada08d958f5e
@@ -86,11 +92,21 @@ COPY deps/dxc.json /src/tools/deps.json
 COPY tools/build_dxc_linux.sh /src/tools/
 RUN keep dxc /src/tools/build_dxc_linux.sh /work/dxc /deps "$JOBS" 2
 
+# 1 to 6 and 8b from the bundle's wheel profile (OpenUSD without Python). The
+# stages below find each component at its own name, a link to the one prefix.
+FROM dxc AS deps-built
+FROM base AS deps-bundle
+ENV CMAKE_GENERATOR="Unix Makefiles"
+RUN dnf install -y --setopt=install_weak_deps=False libXt-devel && dnf clean all && rm -rf /var/cache/dnf
+COPY bundle/ /src/bundle/
+RUN /src/bundle/bundle_prefix.sh wheel /deps /deps \
+        image-deps onetbb embree oidn opensubdiv materialx openusd mdl-sdk dxc openvdb
+
 # 7. nanobind and NumPy (the stub generator imports the package) for
 #    CPython 3.12; the Vulkan headers and the loader's development link (the
 #    library opens the loader at run time and links none), and the OpenGL
 #    headers PrismRT's configure looks for.
-FROM dxc AS python
+FROM deps-${DEPS} AS python
 COPY deps/python.json /src/tools/deps.json
 RUN dnf install -y --setopt=install_weak_deps=False vulkan-headers vulkan-loader-devel mesa-libGL-devel \
     && dnf clean all && rm -rf /var/cache/dnf
@@ -126,6 +142,11 @@ COPY deps/openvdb.json /src/tools/deps.json
 COPY tools/build_openvdb.sh /src/tools/
 RUN keep openvdb sh -c '/src/tools/build_openvdb.sh /work/openvdb /openvdb /deps/onetbb-* /deps/image-deps-* "$0"' "$JOBS"
 
+FROM openvdb AS openvdb-built
+FROM base AS openvdb-bundle
+RUN mkdir /openvdb
+FROM openvdb-${DEPS} AS openvdb-prefix
+
 # 8c. The glTF and OBJ file format plugins (tools/build_usd_fileformats.py),
 #     cloned at the commit tools/deps.json pins, beside the chain in a root of
 #     their own (/file-formats) too.
@@ -146,7 +167,7 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
 FROM plugins AS prism
 ARG JOBS=10
 ARG SOURCE_DATE_EPOCH
-COPY --from=openvdb /openvdb/ /deps/
+COPY --from=openvdb-prefix /openvdb/ /deps/
 COPY --from=file-formats /file-formats/ /deps/
 COPY source/ /src/prismrt/
 RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmake/PrismLocalDependencies.cmake \
@@ -157,6 +178,7 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_NANOBIND_ROOT=$(echo /deps/nanobind-*) PRISM_DXC=$(echo /deps/dxc-*/bin/dxc) \
         PRISM_USD_PBRT_ROOT=$(echo /deps/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usd-mitsuba-*) \
         PRISM_USD_FILEFORMATS_ROOT=$(echo /deps/usd-fileformats-*) PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
+    && if [ -e /deps/bundle ]; then roots=$(python3 -I /src/prismrt/tools/bundle_env.py /deps/bundle) && export $roots; fi \
     && mkdir -p /logs/prism \
     && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
         -DPython3_EXECUTABLE=/opt/python/cp312-cp312/bin/python3 -DPRISM_PYTHON_WHEEL_SPLIT=ON -DPRISM_SHADER_PACK=ON \
@@ -220,7 +242,9 @@ RUN dnf remove -y --disablerepo='*' --setopt=clean_requirements_on_remove=False 
 
 # prism_compare_images (tests/hydra/compare_images.cpp, a test tool no package
 # ships) for the package tests, with the image libraries it loads beside it.
-FROM image AS compare-tool
+FROM image AS image-built
+FROM deps-bundle AS image-bundle
+FROM image-${DEPS} AS compare-tool
 COPY source/tests/hydra/compare_images.cpp /src/compare/
 RUN prefix=$(echo /deps/image-deps-*) && mkdir -p /opt/compare/bin /opt/compare/lib \
     && g++ -std=c++20 -O2 /src/compare/compare_images.cpp -I "$prefix/include" -L "$prefix/lib" \
@@ -259,7 +283,17 @@ RUN cd /deps/usdview && ln -s ../onetbb-* ../image-deps-* . \
         && PRISM_PYTHON_ROOT=$(echo /deps/usdview/python-*) /src/tools/build_usd_linux.sh /work/usd-gl /deps/usdview "$0"' \
         "$JOBS"
 
-FROM usd-gl AS plugins-gl
+# The same from the bundle's full profile, with the pip packages added to its
+# CPython; every component then comes from this prefix.
+FROM usd-gl AS usdview-built
+FROM python AS usdview-bundle
+COPY deps/cpython.json /src/tools/deps.json
+COPY tools/build_python_linux.sh /src/tools/
+RUN /src/bundle/bundle_prefix.sh full /deps/usdview /deps/usdview python opensubdiv materialx openusd \
+    && /src/bundle/bundle_prefix.sh full /deps/usdview /deps image-deps onetbb embree oidn mdl-sdk dxc openvdb \
+    && /src/tools/build_python_linux.sh --packages-only /work/cpython /deps/bundle && rm -rf /work/cpython
+
+FROM usdview-${DEPS} AS plugins-gl
 ARG JOBS=10
 COPY deps/plugins.json /src/tools/deps.json
 COPY tools/build_scene_plugins.py /src/tools/
@@ -275,7 +309,7 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
     && rm -rf /src/plugins
 
 # The glTF and OBJ plugins against that OpenUSD, beside the chain as in 8c.
-FROM usd-gl AS file-formats-gl
+FROM usdview-${DEPS} AS file-formats-gl
 ARG JOBS=10
 COPY deps/file-formats.json /src/tools/deps.json
 COPY tools/build_scene_plugins.py tools/build_usd_fileformats.py tools/build_wheel.py /src/tools/
@@ -301,7 +335,7 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
 FROM plugins-gl AS prism-usdview
 ARG JOBS=10
 ARG SOURCE_DATE_EPOCH
-COPY --from=openvdb /openvdb/ /deps/
+COPY --from=openvdb-prefix /openvdb/ /deps/
 COPY --from=file-formats-gl /file-formats/ /deps/usdview/
 COPY source/ /src/prismrt/
 RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmake/PrismLocalDependencies.cmake \
@@ -312,6 +346,7 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_NANOBIND_ROOT=$(echo /deps/nanobind-*) PRISM_DXC=$(echo /deps/dxc-*/bin/dxc) \
         PRISM_USD_PBRT_ROOT=$(echo /deps/usdview/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usdview/usd-mitsuba-*) \
         PRISM_USD_FILEFORMATS_ROOT=$(echo /deps/usdview/usd-fileformats-*) PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
+    && if [ -e /deps/bundle ]; then roots=$(python3 -I /src/prismrt/tools/bundle_env.py /deps/bundle) && export $roots; fi \
     && mkdir -p /logs/prism-usdview \
     && export PATH=$(echo /deps/usdview/python-*/bin):$PATH \
     && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \

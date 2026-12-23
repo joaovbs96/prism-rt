@@ -125,6 +125,7 @@ The packages with usdview (Windows, macOS and Linux) also bundle a private Pytho
 | [PyOpenColorIO](https://pypi.org/project/opencolorio/) | BSD-3-Clause (Windows, macOS; Linux when included) |
 | Microsoft Visual C++ runtime | Redistributable under the Visual Studio licence terms (Windows) |
 | libffi, bzip2, xz (liblzma) | MIT, bzip2 licence, public domain or 0BSD (Linux: the system's libraries the Python's ctypes, bz2 and lzma modules link) |
+| OpenSSL, libffi, bzip2, xz (liblzma), SQLite, zlib, expat, mpdecimal, libuuid | Apache-2.0, MIT, bzip2 licence, 0BSD, public domain, zlib licence, MIT, BSD-2-Clause, BSD-3-Clause (Windows and macOS: inside the private Python; libuuid on macOS only) |
 
 ## Assets
 

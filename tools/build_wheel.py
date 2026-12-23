@@ -627,56 +627,186 @@ def usdview_licenses(out: Path, pyside_version: str, site_packages: str, qt_file
     (out / "PySide6-Qt-NOTICE.txt").write_text(notice, encoding="utf-8")
 
 
-def installed_license(root: Path, name: str, file: str) -> tuple[Path, Path]:
-    """Where a prefix holds a licence file: at its top level, or in
-    share/licenses/<name>/ (the prism-rt-deps layout)."""
-    return root / file, root / "share/licenses" / name / file
+# The description of a prism-rt-deps prefix, the dependency bundle.
+BUNDLE_MANIFEST = "share/prism-rt-deps/manifest.json"
 
 
-def openvdb_licenses(runtime: dict) -> list[tuple[Path, Path]]:
+def dependency_bundle(cache: dict) -> Path | None:
+    """The dependency bundle of the build (PRISM_DEPS_PREFIX): one prefix that
+    holds every component. None for a build on prefixes of their own."""
+    prefix = cache.get("PRISM_DEPS_PREFIX", "")
+    if not prefix:
+        return None
+    if not (Path(prefix) / BUNDLE_MANIFEST).is_file():
+        raise SystemExit(f"PRISM_DEPS_PREFIX {prefix} has no {BUNDLE_MANIFEST}")
+    return Path(prefix)
+
+
+def installed_license(root: Path | None, name: str, file: str, *folders: str) -> tuple[Path, ...]:
+    """Where a prefix may hold a component's licence file: in
+    share/licenses/<name>/, then where the component's own install puts it
+    (`folders`, by default the top level). A bundle has only the first: its
+    other folders hold files of several components."""
+    if root is None:
+        return ()
+    own = root / "share/licenses" / name / file
+    if (root / BUNDLE_MANIFEST).is_file():
+        return (own,)
+    return (own, *(root / folder / file for folder in folders or ("",)))
+
+
+def cmake_package_root(directory: str | None) -> Path | None:
+    """The prefix of a CMake package folder (<prefix>/lib/cmake/<name>)."""
+    if not directory or directory.endswith("-NOTFOUND"):
+        return None
+    root = Path(directory)
+    while root != root.parent and not (root / "lib").is_dir():
+        root = root.parent
+    return root
+
+
+def onetbb_root(runtime: dict, cache: dict) -> Path | None:
+    """oneTBB's prefix: the bundle, that of its CMake package, or that of the
+    runtime folder (<root>/redist/intel64/vc14)."""
+    folder = runtime.get("tbbRuntime")
+    return dependency_bundle(cache) or cmake_package_root(cache.get("TBB_DIR")) or \
+        (Path(folder).parents[2] if folder else None)
+
+
+def embree_root(runtime: dict, cache: dict) -> Path | None:
+    """Embree's prefix, found as oneTBB's (runtime folder: <root>/bin)."""
+    folder = runtime.get("embreeRuntime") or runtime.get("embreeBuildRuntime")
+    return dependency_bundle(cache) or cmake_package_root(cache.get("embree_DIR")) or \
+        (Path(folder).parent if folder else None)
+
+
+def prefix_entries(root: Path, folder: str, other_roots: list[Path], own: str) -> list[Path]:
+    """The entries of a component's folder a package copies: all of them in a
+    prefix of its own; in one merged prefix (its root is another component's
+    too), those whose name matches `own`."""
+    entries = sorted((root / folder).iterdir())
+    if root.resolve() not in {other.resolve() for other in other_roots}:
+        return entries
+    return [entry for entry in entries if re.fullmatch(own, entry.name)]
+
+
+def usd_library_entries(usd_root: Path, other_roots: list[Path]) -> list[Path]:
+    """What a package copies of USD's lib folder to usd/lib. The libraries of
+    other components in it are placed in lib like any other dependency."""
+    return prefix_entries(usd_root, "lib", other_roots, r"libusd_.*|usd|python")
+
+
+def python_entries(python_root: Path, other_roots: list[Path]) -> list[Path]:
+    """What a package copies of the bin and lib folders of its private Python."""
+    return (prefix_entries(python_root, "bin", other_roots, r"python3?(\.\d+)?")
+            + prefix_entries(python_root, "lib", other_roots, r"python3\.\d+|libpython3.*"))
+
+
+def python_license(python_root: Path, version_folder: str) -> tuple[Path, ...]:
+    """Where the private Python holds its licence."""
+    return tuple(path for name in ("LICENSE.txt", "LICENSE")
+                 for path in installed_license(python_root, "cpython", name, "", f"lib/{version_folder}"))
+
+
+def python_library_licenses(prefix: Path) -> list[Path]:
+    """The licences of what the private Python of macOS and Windows holds (OpenSSL, libffi, SQLite and others): the
+    texts the stack's pins list, all required, in a bundle or as the stack's fetch_python_licences scripts install them."""
+    pins = json.loads((ROOT / "external/prism-rt-deps/pins.json").read_text(encoding="utf-8"))
+    return [prefix / "share/licenses/cpython" / text["file"] for text in pins["python_licences"]["files"]]
+
+
+ONETBB_LICENSE_FOLDERS = ("", "licensing", "share/doc/TBB", "share/doc/tbb")
+EMBREE_LICENSE_FOLDERS = ("doc", "", "share/doc/embree4")
+
+
+class LicenseFolder:
+    """The licence files of a wheel or a package. A source file is the licence
+    of one component: taking it for a second one is an error, since that
+    component would ship another one's text. `absent` names the components
+    without a licence."""
+
+    def __init__(self, out: Path):
+        self.out = out
+        self.absent: list[str] = []
+        self.owners: dict[Path, str] = {}
+
+    def add(self, component: str, source: Path, name: str | None = None) -> None:
+        owner = self.owners.setdefault(source.resolve(), component)
+        if owner != component:
+            raise SystemExit(f"{source}, taken as the licence of {component}, is that of {owner}")
+        copy(source, self.out / (name or license_name(component, source)))
+
+    def take(self, component: str, *candidates, name: str | None = None, required: bool = True) -> None:
+        """Copies the first candidate that exists."""
+        for candidate in candidates:
+            if candidate and Path(candidate).is_file():
+                self.add(component, Path(candidate), name)
+                return
+        if required:
+            self.absent.append(f"{component} ({name})" if name else component)
+
+    def image_libraries(self, prefix: Path) -> None:
+        """The licences of the image libraries tools/deps.json names, which
+        their build installs in share/licenses/<name>/; a prefix can hold
+        those of other components beside them."""
+        deps = json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))
+        for package in deps["image_deps"]["packages"]:
+            folder = prefix / "share/licenses" / package["name"]
+            found = sorted(path for path in folder.rglob("*") if path.is_file())
+            for path in found:
+                self.add(f"image library {package['name']}", path,
+                         f"image-libraries/{package['name']}/{path.relative_to(folder).as_posix()}")
+            if not found:
+                self.absent.append(f"image library {package['name']}")
+
+    def check(self) -> None:
+        """Stops before a wheel or an archive that lacks a licence is written."""
+        if self.absent:
+            raise SystemExit("licences not found: " + ", ".join(self.absent))
+
+
+def openvdb_licenses(runtime: dict) -> list[tuple[Path, ...]]:
     """Where the build's OpenVDB holds its licence and those of the code it
-    carries (Blosc, FastLZ, LZ4, Imath's half): OpenVDB's own install, or the
-    prism-rt-deps layout. Empty for a build without OpenVDB."""
+    carries (Blosc, FastLZ, LZ4, Imath's half). Empty for a build without
+    OpenVDB."""
     if not runtime.get("openvdbRuntime"):
         return []
     root = Path(runtime["openvdbRuntime"]).parent
-    return [(root / "share/doc/OpenVDB" / name, root / "share/licenses/openvdb" / name)
-            for name in ("LICENSE", "THIRD-PARTY.md")]
+    return [installed_license(root, "openvdb", name, "share/doc/OpenVDB") for name in ("LICENSE", "THIRD-PARTY.md")]
 
 
-def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd: bool) -> list[str]:
-    """Copies the licence files of what the wheel bundles; returns the
-    components without one."""
-    out = stage / "prismrt/licenses"
-    absent = []
+def nanobind_licenses(cache: dict) -> list[Path]:
+    """Where the build's nanobind (<prefix>/nanobind/cmake) holds its licence."""
+    if not cache.get("nanobind_DIR"):
+        return []
+    prefix = Path(cache["nanobind_DIR"]).parent.parent
+    return [*sorted(prefix.glob("nanobind-*.dist-info/licenses/LICENSE")), prefix / "LICENSE"]
 
-    def take(component: str, *candidates) -> None:
-        for candidate in candidates:
-            if candidate and Path(candidate).is_file():
-                copy(Path(candidate), out / license_name(component, Path(candidate)))
-                return
-        absent.append(component)
 
+def oidn_licenses(folder: LicenseFolder, root: Path) -> None:
+    """Takes the licences of Open Image Denoise, installed in `root`."""
+    doc = "share/doc/OpenImageDenoise"
+    folder.take("OpenImageDenoise", *installed_license(root, "oidn", "LICENSE.txt", doc))
+    for name in ("third-party-programs.txt", "third-party-programs-oneTBB.txt"):
+        folder.take("OpenImageDenoise", *installed_license(root, "oidn", name, doc), required=False)
+
+
+def licenses(stage: Path, runtime: dict, cache: dict, image_prefix: Path, with_usd: bool) -> LicenseFolder:
+    """Copies the licence files of what the wheel bundles."""
+    folder = LicenseFolder(stage / "prismrt/licenses")
+    take = folder.take
     take("PrismRT", ROOT / "LICENSE")
     if (ROOT / "NOTICE").is_file():
         take("PrismRT-NOTICE", ROOT / "NOTICE")
     take("THIRD_PARTY_NOTICES", ROOT / "THIRD_PARTY_NOTICES.md")
-    tbb_root = Path(runtime["tbbRuntime"]).parents[2] if runtime.get("tbbRuntime") else None
-    take("oneTBB", *(installed_license(tbb_root, "onetbb", "LICENSE.txt") if tbb_root else ()))
-    for programs in installed_license(tbb_root, "onetbb", "third-party-programs.txt") if tbb_root else ():
-        if programs.is_file():
-            copy(programs, out / "oneTBB-third-party-programs.txt")
-            break
-    embree_root = Path(runtime.get("embreeRuntime") or runtime.get("embreeBuildRuntime")).parent
-    take("Embree", embree_root / "doc/LICENSE.txt", embree_root / "LICENSE.txt")
-    if (embree_root / "doc/third-party-programs.txt").is_file():
-        copy(embree_root / "doc/third-party-programs.txt", out / "Embree-third-party-programs.txt")
+    tbb_root = onetbb_root(runtime, cache)
+    take("oneTBB", *installed_license(tbb_root, "onetbb", "LICENSE.txt", *ONETBB_LICENSE_FOLDERS))
+    take("oneTBB", *installed_license(tbb_root, "onetbb", "third-party-programs.txt"), required=False)
+    embree = embree_root(runtime, cache)
+    take("Embree", *installed_license(embree, "embree", "LICENSE.txt", *EMBREE_LICENSE_FOLDERS))
+    take("Embree", *installed_license(embree, "embree", "third-party-programs.txt", "doc"), required=False)
     if runtime.get("oidnRuntime"):
-        doc = Path(runtime["oidnRuntime"]).parent / "share/doc/OpenImageDenoise"
-        take("OpenImageDenoise", doc / "LICENSE.txt")
-        for name in ("third-party-programs.txt", "third-party-programs-oneTBB.txt"):
-            if (doc / name).is_file():
-                copy(doc / name, out / f"OpenImageDenoise-{name}")
+        oidn_licenses(folder, Path(runtime["oidnRuntime"]).parent)
     if runtime.get("vkOidnRoot"):
         vk = Path(runtime["vkOidnRoot"])
         take("vk_oidn", vk / "LICENSE")
@@ -689,11 +819,8 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd:
         take(f"MDL-SDK-{Path(name).stem}", *installed_license(mdl, "mdl-sdk", name))
     materialx = Path(runtime["materialXRoot"])
     take("MaterialX", *installed_license(materialx, "materialx", "LICENSE"))
-    for third_party in installed_license(materialx, "materialx", "THIRD-PARTY.md"):
-        if third_party.is_file():
-            copy(third_party, out / "MaterialX-THIRD-PARTY.md")
-            break
-    subdiv = Path(runtime.get("openSubdivRoot") or "")
+    take("MaterialX", *installed_license(materialx, "materialx", "THIRD-PARTY.md"), required=False)
+    subdiv = Path(runtime["openSubdivRoot"]) if runtime.get("openSubdivRoot") else None
     take("OpenSubdiv", *installed_license(subdiv, "opensubdiv", "LICENSE.txt"),
          ROOT / "tools/licenses/OpenSubdiv-LICENSE.txt")
     if with_usd:
@@ -701,22 +828,18 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd:
         take("OpenUSD", *installed_license(usd, "openusd", "LICENSE.txt"))
         take("OpenUSD-NOTICE", *installed_license(usd, "openusd", "NOTICE.txt"))
         extension = {"win32": ".dll", "darwin": ".dylib"}.get(sys.platform, ".so")
-        absent += scene_plugin_licenses(scene_plugins(cache, extension), out)
+        folder.absent += scene_plugin_licenses(scene_plugins(cache, extension), folder.out)
     # DXC (NCSA) from the Vulkan SDK, whose licence file covers its components.
     dxc = Path(cache.get("PRISM_DXC_EXECUTABLE", ""))
     if dxc.is_file():
         take("DXC", ROOT / "tools/licenses/DXC-LICENSE.txt")
-        sdk_license = dxc.parent.parent / "Licenses/LICENSE.txt"
-        if sdk_license.is_file():
-            copy(sdk_license, out / "VulkanSDK-LICENSE.txt")
+        take("VulkanSDK", dxc.parent.parent / "Licenses/LICENSE.txt", required=False)
     if (stage / "prismrt/bin" / VULKAN_LOADER).is_file():
         take("Vulkan-Loader", ROOT / "tools/licenses/Vulkan-Loader-LICENSE.txt")
     # SPIRV-Cross (Apache-2.0), linked into libprism with the Metal device's SPIRV-Cross path.
     if cache.get("PRISM_METAL_SPIRV_CROSS", "OFF").upper() in ("ON", "1", "TRUE", "YES"):
         take("SPIRV-Cross", ROOT / "tools/licenses/SPIRV-Cross-LICENSE.txt")
-    nanobind = Path(cache.get("nanobind_DIR", "")).parent.parent
-    take("nanobind", *sorted(nanobind.glob("nanobind-*.dist-info/licenses/LICENSE")),
-         nanobind / "LICENSE")
+    take("nanobind", *nanobind_licenses(cache))
     take("tinygltf", ROOT / "external/tinygltf/LICENSE")
     # nlohmann/json, bundled by tinygltf and compiled into prism: its MIT notice is
     # the comment at the top of the single header.
@@ -724,22 +847,14 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd:
     notice = re.search(r"Licensed under the MIT License.*?SOFTWARE\.\n",
                        header.read_text(encoding="utf-8", errors="replace") if header.is_file() else "", re.S)
     if notice:
-        (out / "nlohmann-json-LICENSE.txt").write_text(notice.group(0), encoding="utf-8", newline="\n")
+        (folder.out / "nlohmann-json-LICENSE.txt").write_text(notice.group(0), encoding="utf-8", newline="\n")
     else:
-        absent.append("nlohmann/json")
+        folder.absent.append("nlohmann/json")
     take("tinyobjloader", ROOT / "external/tinyobj/LICENSE")
     take("NVIDIA-OptiX-samples", ROOT / "tools/licenses/NVIDIA-OptiX-samples-LICENSE.txt")
     take("embree-tinyobj-example", ROOT / "tools/licenses/embree-tinyobj-example-LICENSE.txt")
-    # OpenImageIO, OpenColorIO and their dependencies (the image libraries' build
-    # script installs each package's licences to share/licenses/<name>).
-    image_licenses = image_bin.parent / "share/licenses"
-    for found in sorted(image_licenses.rglob("*")) if image_licenses.is_dir() else []:
-        if found.is_file():
-            copy(found, out / "image-libraries" / found.relative_to(image_licenses))
-    for package in ("openimageio", "opencolorio", "openexr", "imath"):
-        if not (image_licenses / package).is_dir():
-            absent.append(f"image library {package}")
-    return absent
+    folder.image_libraries(image_prefix)
+    return folder
 
 
 def packaged_config(usd: bool, msvc_minimum, usd_version, split: bool = False, version: str = "") -> str:
@@ -1140,7 +1255,8 @@ def main() -> int:
     # come from the USD build (bin is all `import prismrt` adds).
     roots = [e for e in extensions if not e.name.startswith("_prism_usd")] + [mdl_bin / n for n in MDL_LIBRARIES]
     if oidn:
-        if list(oidn.glob("tbb*.dll")):
+        # In the bundle, the one oneTBB is beside every other library.
+        if not dependency_bundle(cache) and list(oidn.glob("tbb*.dll")):
             raise SystemExit(f"{oidn} holds a tbb DLL: use OIDN built against PrismRT's oneTBB (tools/ci/build_oidn.ps1)")
         roots += sorted(oidn.glob("OpenImageDenoise*.dll"))
     if dxc.is_file():
@@ -1235,7 +1351,7 @@ def main() -> int:
 
     # 6. Licences.
     image_bin = Path(cache.get("PRISM_IMAGE_DEPS_BIN") or runtime["imageDepsRuntime"])
-    absent = licenses(stage, runtime, cache, image_bin, with_usd)
+    licenses(stage, runtime, cache, image_bin.parent, with_usd).check()
     check_no_versioned_python(package, pe_dependencies)
 
     tag = wheel_tag("prismrt", TAG_PLATFORM)
@@ -1253,9 +1369,6 @@ def main() -> int:
         print(f"wheel: {wheel}")
         print(f"size: {size / 2**20:.1f} MiB (unpacked {unpacked / 2**20:.1f} MiB)")
     print("DLLs: " + ", ".join(sorted(p.relative_to(package).as_posix() for p in placed.values())))
-    if absent:
-        print("licences not found: " + ", ".join(absent), file=sys.stderr)
-        return 1
     return 0
 
 
