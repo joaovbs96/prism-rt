@@ -27,6 +27,7 @@ endforeach()
 if(STREAMING)
     set(settle "cannot settle the streamed textures: simulated submission failure")
     fails(1 "Render failed: [^\n]*${settle}" "${RENDER}" "${STREAMING}" /World/Camera "${image}" ${size})
-    fails(1 "${settle}" "${PRISMRT}" --scene "${STREAMING}" --camera /World/Camera --device ${DEVICE}
+    # The command line clears its sums first.
+    fails(2 "${settle}" "${PRISMRT}" --scene "${STREAMING}" --camera /World/Camera --device ${DEVICE}
         --width 32 --height 32 --spp 4 --adaptive-threshold 0 --output "${image}")
 endif()
