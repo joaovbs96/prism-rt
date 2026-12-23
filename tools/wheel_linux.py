@@ -55,7 +55,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 TAG_PLATFORM = "linux_x86_64"
@@ -545,42 +544,21 @@ def main(args, build_wheel) -> int:
         packaged_config(with_usd, config.get("USD_VERSION", ()), args.split, weights.is_dir(), version, build_wheel),
         encoding="utf-8")
 
-    # 8. Licences: the shared list, with the oneTBB and Embree installs the
-    #    CMake cache names (the runtime manifest names them on Windows only),
-    #    and those of the libraries taken from the system.
+    # 8. Licences: the shared list, and those of the libraries taken from the system.
     prefix = Path(cache.get("CMAKE_PREFIX_PATH", "").split(";")[0] or ".")
-    absent = build_wheel.licenses(stage, runtime, cache, prefix / "bin", with_usd)
-    for component, directory, names in (
-            ("oneTBB", cache.get("TBB_DIR"), ("LICENSE.txt", "share/doc/TBB/LICENSE.txt",
-                                               "share/licenses/onetbb/LICENSE.txt")),
-            ("Embree", cache.get("embree_DIR"), ("doc/LICENSE.txt", "LICENSE.txt",
-                                                 "share/doc/embree4/LICENSE.txt",
-                                                 "share/licenses/embree/LICENSE.txt"))):
-        if component not in absent or not directory:
-            continue
-        root = Path(directory)
-        while root != root.parent and not (root / "lib").is_dir():
-            root = root.parent
-        found = next((root / name for name in names if (root / name).is_file()), None)
-        if found:
-            build_wheel.copy(found, package / "licenses" / build_wheel.license_name(component, found))
-            absent.remove(component)
+    licenses = build_wheel.licenses(stage, runtime, cache, prefix, with_usd)
     # DXC's licence is in the shared list (build_wheel.licenses), wherever it comes from.
     system_sources = [real for real in placed if (real.is_relative_to("/usr") or real.is_relative_to("/lib"))
                       and real not in (dxc, dxc_compiler)]
     for prefix_name, component, candidates in SYSTEM_LICENSES:
         if not any(real.name.startswith(prefix_name) for real in system_sources):
             continue
-        paths = [Path(c) if Path(c).is_absolute() else build_wheel.ROOT / c for c in candidates]
-        found = next((c for c in paths if c.is_file()), None)
-        if found:
-            build_wheel.copy(found, package / "licenses" / build_wheel.license_name(component, found))
-        else:
-            absent.append(component)
+        licenses.take(component, *(Path(c) if Path(c).is_absolute() else build_wheel.ROOT / c for c in candidates))
     known = tuple(prefix_name for prefix_name, _, _ in SYSTEM_LICENSES)
     for real in system_sources:
         if not real.name.startswith(known):
-            absent.append(f"{real.name} (from the system)")
+            licenses.absent.append(f"{real.name} (from the system)")
+    licenses.check()
 
     # 9. The final layout (one site-packages tree), the ELF files copied
     #    into it and relinked, checked, and the wheel(s).
@@ -652,7 +630,4 @@ def main(args, build_wheel) -> int:
         print(f"wheel: {wheel}")
         print(f"size: {size / 2**20:.1f} MiB (unpacked {unpacked / 2**20:.1f} MiB)")
     print("libraries: " + ", ".join(sorted(r.as_posix() for r in placed.values())))
-    if absent:
-        print("licences not found: " + ", ".join(absent), file=sys.stderr)
-        return 1
     return 0

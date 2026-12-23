@@ -2,7 +2,8 @@
 """Tests tools/package_linux.py's licences of the dependencies installed in
 prefixes on made-up prefixes: each prefix holds its licence files at its top
 level, or in share/licenses/<name>/ as prism-rt-deps installs them; both must
-be found.
+be found. In one bundle that holds every component, only the second counts:
+the files at its top level are those of one of them.
 
 usage: package_licenses_test.py
 """
@@ -36,15 +37,26 @@ def check(layout: str) -> list[str]:
         entries = package_linux.prefix_licenses(base / "usd", base / "mtlx", base / "mdl", base / "tbb")
         problems = []
         for component, path in planted.items():
-            candidates = [c for comp, cands, _, required in entries if comp == component and required for c in cands]
+            candidates = [c for comp, cands, required in entries if comp == component and required for c in cands]
             found = next((c for c in candidates if c.is_file()), None)
             if found != path:
                 problems.append(f"{layout}: {component} found {found}, not {path}")
         return problems
 
 
+def check_bundle() -> list[str]:
+    with tempfile.TemporaryDirectory() as directory:
+        bundle = Path(directory)
+        for file in ("LICENSE.txt", "LICENSE", "LICENSE.md", "NOTICE.txt", "share/prism-rt-deps/manifest.json"):
+            (bundle / file).parent.mkdir(parents=True, exist_ok=True)
+            (bundle / file).write_text("another component\n", encoding="utf-8")
+        entries = package_linux.prefix_licenses(bundle, bundle, bundle, bundle)
+        return [f"bundle: {component} takes {path.relative_to(bundle)}"
+                for component, candidates, _ in entries for path in candidates if path.is_file()]
+
+
 def main() -> int:
-    problems = check("top level") + check("share/licenses")
+    problems = check("top level") + check("share/licenses") + check_bundle()
     for problem in problems:
         print(problem)
     if problems:

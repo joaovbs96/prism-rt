@@ -55,10 +55,13 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_wheel import (SCENE_PLUGIN_FIXTURES, SHADER_PACK, check_file_formats, check_no_embedded_build_paths,  # noqa: E402
-                         check_no_local_paths, check_scene_plugins, installed_license, license_name,
-                         openvdb_licenses, remove_bytecode, scene_plugin_library_folders, scene_plugin_licenses,
-                         scene_plugins, usdview_licenses)
+from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, SCENE_PLUGIN_FIXTURES, SHADER_PACK,  # noqa: E402
+                         LicenseFolder, check_file_formats, check_no_embedded_build_paths, check_no_local_paths,
+                         check_scene_plugins, dependency_bundle, embree_root, installed_license,
+                         nanobind_licenses, oidn_licenses, onetbb_root, openvdb_licenses, python_entries,
+                         python_license, remove_bytecode,
+                         scene_plugin_library_folders, scene_plugin_licenses, scene_plugins, usd_library_entries,
+                         usdview_licenses)
 import wheel_linux  # noqa: E402
 from wheel_linux import (MDL_LIBRARIES, SYSTEM_LICENSES, Dynamic, Walker, check, dxc_library, file_name,  # noqa: E402
                          is_elf, relink, run, strip_symbols)
@@ -144,6 +147,8 @@ PYTHON_UNUSED_MODULES = ("readline", "_gdbm", "_dbm", "_curses", "_curses_panel"
 # hashlib's BLAKE2 module stays (hashlib logs an error without it) unless it
 # links the system's libb2.
 PYTHON_LIBB2_MODULE = "_blake2"
+# Linked into the extension modules of the dependency bundle's Python.
+PYTHON_STATIC_LIBRARIES = ("libffi", "bzip2", "xz", "libuuid")
 OIDN_MODULE = "libOpenImageDenoise_device_*.so*"
 # The bundled image libraries a system may also load into usdview's process
 # (through Qt's freetype, fontconfig and image plug-ins): renamed in the
@@ -168,6 +173,15 @@ def copy_tree(source: Path, destination: Path, copied: dict[Path, Path], skip_di
         if path.is_dir() and not path.is_symlink():
             continue
         copy_tree_entry(path, destination / relative, copied)
+
+
+def copy_entries(entries: list[Path], destination: Path, copied: dict[Path, Path], skip_dirs=SKIP_DIRS) -> None:
+    """The files and trees `entries` into a folder, as copy_tree copies them."""
+    for entry in entries:
+        if not entry.is_dir() or entry.is_symlink():
+            copy_tree_entry(entry, destination / entry.name, copied)
+        elif entry.name not in skip_dirs:
+            copy_tree(entry, destination / entry.name, copied, skip_dirs)
 
 
 def copy_tree_entry(path: Path, target: Path, copied: dict[Path, Path]) -> None:
@@ -421,39 +435,20 @@ def nlohmann_json_license(header: Path) -> str | None:
     return match.group(0) if match else None
 
 
-def usd_library_entries(usd_root: Path, other_roots: list[Path]) -> list[Path]:
-    """The entries of USD's lib folder the package copies to usd/lib: all of
-    them in a prefix of its own; in one merged prefix (USD's root is another
-    component's too), USD's libraries and its usd and python folders only,
-    the rest placed in lib like any other dependency."""
-    lib = usd_root / "lib"
-    entries = sorted(lib.iterdir())
-    if usd_root.resolve() not in {root.resolve() for root in other_roots}:
-        return entries
-    return [entry for entry in entries if entry.name.startswith("libusd_") or entry.name in ("usd", "python")]
-
-
-def prefix_licenses(usd_root: Path, materialx: Path, mdl_root: Path, tbb_root: Path
-                    ) -> list[tuple[str, tuple[Path, ...], str | None, bool]]:
-    """The licences of the dependencies installed in prefixes, at a prefix's
-    top level or in share/licenses/<name>/ (the prism-rt-deps layout): each
-    (component, candidates, the package's file name or None, required)."""
-    mdl_extra = tuple((f"MDL-SDK-{Path(name).stem}", installed_license(mdl_root, "mdl-sdk", name), None, False)
-                      for name in ("LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md"))
-    tbb = tuple(tbb_root / name for name in ("LICENSE.txt", "licensing/LICENSE.txt", "share/doc/TBB/LICENSE.txt",
-                                            "share/doc/tbb/LICENSE.txt", "share/licenses/onetbb/LICENSE.txt"))
-    tbb_programs = tuple(tbb_root / name for name in ("third-party-programs.txt", "doc/third-party-programs.txt",
-                                                     "share/licenses/onetbb/third-party-programs.txt"))
-    return [("OpenUSD", installed_license(usd_root, "openusd", "LICENSE.txt"), None, True),
-            ("OpenUSD-NOTICE", installed_license(usd_root, "openusd", "NOTICE.txt"), None, True),
-            ("MaterialX", installed_license(materialx, "materialx", "LICENSE"), None, True),
-            ("MaterialX", installed_license(materialx, "materialx", "THIRD-PARTY.md"), "MaterialX-THIRD-PARTY.md",
-             False),
-            ("MDL-SDK", (*installed_license(mdl_root, "mdl-sdk", "LICENSE.md"), mdl_root / "LICENSE.txt",
-                         mdl_root / "LICENSE"), None, True),
-            *mdl_extra,
-            ("oneTBB", tbb, None, True),
-            ("oneTBB", tbb_programs, "oneTBB-third-party-programs.txt", False)]
+def prefix_licenses(usd_root: Path, materialx: Path, mdl_root: Path, tbb_root: Path | None
+                    ) -> list[tuple[str, tuple[Path, ...], bool]]:
+    """The licences of the dependencies installed in prefixes: each
+    (component, candidates, required)."""
+    return [("OpenUSD", installed_license(usd_root, "openusd", "LICENSE.txt"), True),
+            ("OpenUSD-NOTICE", installed_license(usd_root, "openusd", "NOTICE.txt"), True),
+            ("MaterialX", installed_license(materialx, "materialx", "LICENSE"), True),
+            ("MaterialX", installed_license(materialx, "materialx", "THIRD-PARTY.md"), False),
+            ("MDL-SDK", tuple(path for name in ("LICENSE.md", "LICENSE.txt", "LICENSE")
+                              for path in installed_license(mdl_root, "mdl-sdk", name)), True),
+            *((f"MDL-SDK-{Path(name).stem}", installed_license(mdl_root, "mdl-sdk", name), False)
+              for name in ("LICENSE_THIRDPARTY.md", "LICENSE_IMAGES.md")),
+            ("oneTBB", installed_license(tbb_root, "onetbb", "LICENSE.txt", *ONETBB_LICENSE_FOLDERS), True),
+            ("oneTBB", installed_license(tbb_root, "onetbb", "third-party-programs.txt", "", "doc"), False)]
 
 
 def main() -> int:
@@ -564,12 +559,7 @@ def main() -> int:
     # 2. OpenUSD (libraries, Python modules, plug-in resources, usdview),
     #    with the scene plugins beside USD's own plug-ins (USD's
     #    plugin/usd/plugInfo.json includes */resources/).
-    for entry in usd_library_entries(usd_root, [mdl_root, Path(runtime["materialXRoot"])]):
-        if entry.is_dir() and not entry.is_symlink():
-            if entry.name not in SKIP_DIRS:
-                copy_tree(entry, package / "usd/lib" / entry.name, copied)
-        else:
-            copy_tree_entry(entry, package / "usd/lib" / entry.name, copied)
+    copy_entries(usd_library_entries(usd_root, [mdl_root, Path(runtime["materialXRoot"])]), package / "usd/lib", copied)
     if (usd_root / "plugin").is_dir():
         copy_tree(usd_root / "plugin", package / "usd/plugin", copied)
     scene = scene_plugins(cache, ".so")
@@ -606,9 +596,8 @@ def main() -> int:
     #    command-line package).
     target_site = python_dir = None
     if usdview:
-        for name in ("bin", "lib"):
-            copy_tree(python_root / name, package / "python" / name, copied,
-                      skip_dirs=PYTHON_SKIP_DIRS)
+        for entry in python_entries(python_root, [usd_root]):
+            copy_entries([entry], package / "python" / entry.parent.name, copied, PYTHON_SKIP_DIRS)
         for name in sorted((package / "python/bin").iterdir()):
             if not re.fullmatch(r"python3?(\.\d+)?", name.name):
                 name.unlink()
@@ -762,78 +751,47 @@ def main() -> int:
         raise SystemExit(f"VERSION.txt would name {version!r}, not {package_version.version_at(args.commit)}")
 
     # 7. Licences where the dependencies ship them.
-    licenses = package / "licenses"
-    absent = []
-
-    def take(component: str, *candidates) -> None:
-        for candidate in candidates:
-            if candidate and Path(candidate).is_file():
-                licenses.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(candidate, licenses / license_name(component, Path(candidate)))
-                return
-        absent.append(component)
-
-    def take_as(component: str, name: str, *candidates) -> None:
-        for candidate in candidates:
-            if Path(candidate).is_file():
-                licenses.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(candidate, licenses / name)
-                return
-        absent.append(f"{component} ({name})")
-
-    def also(component: str, source: Path, name: str | None = None) -> None:
-        if source.is_file():
-            licenses.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, licenses / (name or license_name(component, source)))
-
+    folder = LicenseFolder(package / "licenses")
+    licenses, absent, take = folder.out, folder.absent, folder.take
+    licenses.mkdir(parents=True, exist_ok=True)
     take("PrismRT", ROOT / "LICENSE")
     take("PrismRT-NOTICE", ROOT / "NOTICE")
     take("THIRD_PARTY_NOTICES", ROOT / "THIRD_PARTY_NOTICES.md")
     take("StandardShaderBall", ROOT / "resources/shaderball/LICENCE")
-    licenses.mkdir(parents=True, exist_ok=True)
     absent += scene_plugin_licenses(scene, licenses)
-    tbb_root = Path(cache.get("TBB_DIR", "/"))
-    while tbb_root != tbb_root.parent and not (tbb_root / "lib").is_dir():
-        tbb_root = tbb_root.parent
-    for component, candidates, name, required in prefix_licenses(usd_root, Path(runtime["materialXRoot"]),
-                                                                  mdl_root, tbb_root):
-        if required:
-            take(component, *candidates)
-        else:
-            source = next((candidate for candidate in candidates if candidate.is_file()), None)
-            if source:
-                also(component, source, name)
-    subdiv = Path(runtime.get("openSubdivRoot") or "/nonexistent")
-    take("OpenSubdiv", subdiv / "LICENSE.txt", ROOT / "tools/licenses/OpenSubdiv-LICENSE.txt")
-    for component, key, names in (("Embree", "embree_DIR", ("doc/LICENSE.txt", "LICENSE.txt",
-                                                            "share/doc/embree4/LICENSE.txt")),):
-        root = Path(cache.get(key, "/"))
-        while root != root.parent and not (root / "lib").is_dir():
-            root = root.parent
-        take(component, *(root / name for name in names))
-        for extra in ("third-party-programs.txt", "doc/third-party-programs.txt"):
-            also(component, root / extra, f"{component}-third-party-programs.txt")
+    for component, candidates, required in prefix_licenses(usd_root, Path(runtime["materialXRoot"]), mdl_root,
+                                                           onetbb_root(runtime, cache)):
+        take(component, *candidates, required=required)
+    subdiv = Path(runtime["openSubdivRoot"]) if runtime.get("openSubdivRoot") else None
+    take("OpenSubdiv", *installed_license(subdiv, "opensubdiv", "LICENSE.txt"),
+         ROOT / "tools/licenses/OpenSubdiv-LICENSE.txt")
+    embree = embree_root(runtime, cache)
+    take("Embree", *installed_license(embree, "embree", "LICENSE.txt", *EMBREE_LICENSE_FOLDERS))
+    take("Embree", *installed_license(embree, "embree", "third-party-programs.txt", "", "doc"), required=False)
     if oidn:
-        doc = oidn.parent / "share/doc/OpenImageDenoise"
-        take("OpenImageDenoise", doc / "LICENSE.txt")
-        for name in ("third-party-programs.txt", "third-party-programs-oneTBB.txt"):
-            also("OpenImageDenoise", doc / name, f"OpenImageDenoise-{name}")
+        oidn_licenses(folder, oidn.parent)
     for candidates in openvdb_licenses(runtime):
         take("OpenVDB", *candidates)
     # Boost's headers are compiled into the MDL SDK (the Boost licence asks
     # for no notice with object code; it ships all the same).
-    also("Boost", mdl_root / "share/licenses/boost/LICENSE_1_0.txt", "Boost-LICENSE_1_0.txt")
+    take("Boost", mdl_root / "share/licenses/boost/LICENSE_1_0.txt", required=False)
     if usdview:
-        take("Python", python_root / "LICENSE.txt", python_root / "lib" / python_dir / "LICENSE.txt")
+        take("Python", *python_license(python_root, python_dir), name="Python-LICENSE.txt")
         # The licences of the software CPython incorporates (expat, libmpdec,
         # HACL* and others): tools/build_python_linux.sh installs the source's
         # Doc/license.rst.
-        incorporated = python_root / "share/licenses/python/license.rst"
-        if incorporated.is_file():
-            also("Python", incorporated, "Python-license-incorporated-software.rst")
-        else:
-            print(f"note: {incorporated} not found (a CPython not built by tools/build_python_linux.sh): "
+        incorporated = [python_root / "share/licenses" / name / "license.rst" for name in ("cpython", "python")]
+        take("Python", *incorporated, name="Python-license-incorporated-software.rst", required=False)
+        if not any(path.is_file() for path in incorporated):
+            print(f"note: {python_root} holds no license.rst (a CPython not built by tools/build_python_linux.sh): "
                   "the licences of the software CPython incorporates are not shipped")
+        # The bundle's Python links these into its modules; another's come from the system (below).
+        for name in PYTHON_STATIC_LIBRARIES if dependency_bundle(cache) else ():
+            files = sorted((python_root / "share/licenses" / name).glob("*"))
+            for file in files:
+                take(name, file)
+            if not files:
+                absent.append(name)
     take("tinygltf", ROOT / "external/tinygltf/LICENSE")
     json_notice = nlohmann_json_license(ROOT / "external/tinygltf/json.hpp")
     if json_notice:
@@ -843,17 +801,11 @@ def main() -> int:
     take("tinyobjloader", ROOT / "external/tinyobj/LICENSE")
     take("NVIDIA-OptiX-samples", ROOT / "tools/licenses/NVIDIA-OptiX-samples-LICENSE.txt")
     take("embree-tinyobj-example", ROOT / "tools/licenses/embree-tinyobj-example-LICENSE.txt")
-    nanobind = Path(cache.get("nanobind_DIR", "/nonexistent")).parent.parent
-    take("nanobind", *sorted(nanobind.glob("nanobind-*.dist-info/licenses/LICENSE")), nanobind / "LICENSE")
+    take("nanobind", *nanobind_licenses(cache))
     take("DXC", ROOT / "tools/licenses/DXC-LICENSE.txt")
-    also("VulkanSDK", dxc.parent.parent / "Licenses/LICENSE.txt", "VulkanSDK-LICENSE.txt")
+    take("VulkanSDK", dxc.parent.parent / "Licenses/LICENSE.txt", required=False)
     prefix = Path(cache.get("CMAKE_PREFIX_PATH", "").split(";")[0] or "/nonexistent")
-    # The image libraries' build script installs each package's licences to share/licenses/<name>.
-    if (prefix / "share/licenses").is_dir():
-        shutil.copytree(prefix / "share/licenses", licenses / "image-libraries", dirs_exist_ok=True)
-    for library in ("openimageio", "opencolorio", "openexr", "imath"):
-        if not (licenses / "image-libraries" / library).is_dir():
-            absent.append(f"image library {library}")
+    folder.image_libraries(prefix)
     # Qt, PySide6 and shiboken6 (LGPL-3.0; their wheels carry no licence
     # files), Qt's third-party code, the ICU libraries the Linux wheel ships
     # beside Qt, and PyOpenGL (whose wheel has no licence file). NumPy's wheel
@@ -868,7 +820,7 @@ def main() -> int:
                          "against the wheel's record of its hash).",
                          icu[0].name.split(".so.")[1].split(".")[0] if icu else None)
         if any(target_site.glob("numpy.libs/libquadmath*")):
-            take_as("NumPy libquadmath", "numpy-libquadmath-LGPL-2.1.txt", *LGPL21_TEXTS)
+            take("NumPy libquadmath", *LGPL21_TEXTS, name="numpy-libquadmath-LGPL-2.1.txt")
     # The Python distributions' licences.
     for dist_info in sorted(target_site.glob("*.dist-info")) if target_site else ():
         for sub in ("", "licenses"):
@@ -880,15 +832,15 @@ def main() -> int:
     known = tuple(prefix_name for prefix_name, _, _ in SYSTEM_LICENSES)
     for prefix_name, component, candidates in SYSTEM_LICENSES:
         if any(real.name.startswith(prefix_name) for real in system_sources):
-            paths = [Path(c) if Path(c).is_absolute() else ROOT / c for c in candidates]
-            take(component, *paths)
+            take(component, *(Path(c) if Path(c).is_absolute() else ROOT / c for c in candidates))
     for prefix_name, component, candidates in SYSTEM_LICENSES_OPTIONAL:
         if any(real.name.startswith(prefix_name) for real in system_sources):
             for candidate in candidates:
-                also(component, Path(candidate))
+                take(component, candidate, required=False)
     for real in system_sources:
         if not real.name.startswith(known):
             absent.append(f"{real.name} (from the system)")
+    folder.check()
     shutil.rmtree(stage)
     # The checks run the package's own Python, which would write __pycache__ folders naming the
     # staging folder into the package: none from Python run directly, and any the launchers'
@@ -916,9 +868,6 @@ def main() -> int:
         with tarfile.open(archive, "w:gz", compresslevel=6) as tar:
             tar.add(package, arcname=f"prismrt-{label}")
         print(f"archive: {archive} ({archive.stat().st_size / 2**20:.0f} MiB)")
-    if absent:
-        print("licences not found: " + ", ".join(absent), file=sys.stderr)
-        return 1
     return 0
 
 
