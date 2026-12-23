@@ -127,6 +127,12 @@ protected:
         (void)width;
         (void)height;
     }
+    // Whether the running render call was asked to stop; stays true until the call ends.
+    bool StopsDispatch()
+    {
+        if (!m_dispatchStopped && m_stopRequested) m_dispatchStopped = m_stopRequested();
+        return m_dispatchStopped;
+    }
     // Runs the kernel over `threads` threads and waits for completion.
     virtual bool Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds,
                           std::string* error) = 0;
@@ -176,6 +182,19 @@ protected:
     bool m_accumulationGuidesOnly = false;
     // The default SubmitChunk's GPU time, for WaitChunk.
     double m_chunkSeconds = 0.0;
+    // The running call's stop (StopRequest; null: none), and whether a dispatch ended at it.
+    std::function<bool()> m_stopRequested;
+    bool m_dispatchStopped = false;
+    // Sets the stop for a render call; m_renderMutex held.
+    struct StopRequest {
+        GpuRenderDevice& device;
+        StopRequest(GpuRenderDevice& d, std::function<bool()> requested) : device(d)
+        {
+            device.m_stopRequested = std::move(requested);
+            device.m_dispatchStopped = false;
+        }
+        ~StopRequest() { device.m_stopRequested = nullptr; }
+    };
 
     // Throws when a buffer of a width x height render exceeds the device's
     // limit (MaxBufferBytes, lowered by PRISM_GPU_MAX_BUFFER_BYTES), before
@@ -226,7 +245,7 @@ private:
     // Runs `frame` in parts over the `pixels` pixels of `list` (in
     // kSlotPixels), or a preview's without one, `replicas` threads each: the
     // image is that of one dispatch. `addReplicas` takes the pixels of each
-    // replicated part.
+    // replicated part. Ends between parts, returning false, when StopsDispatch().
     bool DispatchParts(GpuFrame frame, uint32_t const* list, size_t pixels, int replicas, PartSizes& sizes,
                        double* gpuSeconds, std::string* error,
                        std::function<void(uint32_t const* part, size_t size)> const& addReplicas = {});

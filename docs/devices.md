@@ -109,7 +109,7 @@ A source build compiles every built-in GPU shader variant with DXC (the `prism_s
 
 A display driver stops GPU work that runs too long, on Windows after about two seconds, and the render then fails with "device lost". PrismRT divides its work to stay below that limit:
 
-- **Images, passes and previews** are traced in parts, each a submission of its own. A part's size follows from the GPU time of the parts before it. A new view, image size or scene starts with a small part, whatever the last one cost; the next samples of the same view are whole on a fast GPU, and in several parts on a slow one or in a scene with long paths. The image does not depend on the parts.
+- **Images, passes and previews** are traced in parts, each a submission of its own. A part's size follows from the GPU time of the parts before it. A new view, image size or scene starts with a small part, whatever the last one cost; the next samples of the same view are whole on a fast GPU, and in several parts on a slow one or in a scene with long paths. The image does not depend on the parts. A cancelled image, an abandoned pass and a path-traced preview end after the part that runs.
 - **Denoising** on Vulkan runs each of its networks in a submission of its own.
 - **Lights.** Every ray tests each light of the scene, and one path cannot be divided. A scene with more than 20,000 lights at the default maximum depth of 32 (660,000 divided by the depth plus one) renders on the CPU, which is slow with that many lights, or fails with `--device vulkan` or `--device metal`, with both numbers in the message. Dome lights and emissive geometry do not count.
 
