@@ -367,6 +367,7 @@ bool VulkanDevice::Impl::syncRenderBuffer(int slot, std::vector<VkBufferCopy> co
         return true;
     }
     if (regions.empty()) return true;
+    if (gpu::SimulateSubmissionFailure(error)) return false;
     VkCommandBuffer commands = beginCommands();
     // After the work submitted before (kernels and queued chunks writing or
     // reading the slot; host writes to the view are visible at submission).

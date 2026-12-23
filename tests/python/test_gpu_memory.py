@@ -3,7 +3,8 @@
 was asked for, the CPU's image when fallback is allowed. No memory is taken:
 PRISM_GPU_SIMULATE_ALLOCATION_FAILURE=<n> fails the n-th GPU allocation and
 every later one, PRISM_GPU_FREE_MEMORY_MIB lowers the free memory a scene is
-checked against. PRISM_TEST_GPU_DEVICE names the device (vulkan or metal)."""
+checked against. Also a submission that fails while the GPU stays in use.
+PRISM_TEST_GPU_DEVICE names the device (vulkan or metal)."""
 
 from __future__ import annotations
 
@@ -99,3 +100,23 @@ def test_motion_blur_fallback(renderer, monkeypatch, samples):
     assert "out of device memory" in session.device_note
     assert images[1].mean() == pytest.approx(images[0].mean(), rel=1e-4)
     np.testing.assert_array_equal(images[1], images[0])
+
+
+@pytest.mark.parametrize("allow_fallback", [False, True])
+@pytest.mark.parametrize("submission", [1, 2, 3, 5])
+def test_failed_submission(renderer, monkeypatch, submission, allow_fallback):
+    # The GPU could fail it for ever: an error, not a black sample. A new start renders.
+    progressive = prism.ProgressiveOptions()
+    progressive.preview_enabled = False
+    session = gpu_session(renderer, quad_scene(renderer), allow_fallback=allow_fallback, samples=8,
+                          progressive=progressive)
+    render(session, True)
+    expected = np.array(session.aov("color"))
+    monkeypatch.setenv("PRISM_GPU_SIMULATE_SUBMISSION_FAILURE", str(submission))
+    session.restart()
+    with pytest.raises(RuntimeError, match="simulated submission failure"):
+        session.wait(120)
+    assert session.status().state == prism.SessionState.Failed and session.status().samples < 5
+    monkeypatch.delenv("PRISM_GPU_SIMULATE_SUBMISSION_FAILURE")
+    assert render(session, True).samples == 8
+    np.testing.assert_array_equal(np.array(session.aov("color")), expected)

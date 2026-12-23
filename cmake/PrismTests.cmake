@@ -804,6 +804,12 @@ add_executable(prism_session_progressive_test tests/unit/session/session_progres
 target_link_libraries(prism_session_progressive_test PRIVATE prism)
 add_test(NAME prism_session_progressive_test COMMAND prism_session_progressive_test)
 set_tests_properties(prism_session_progressive_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
+# A failed GPU pass is no sample, on a device without a GPU.
+add_executable(prism_failed_passes_test tests/unit/session/failed_passes_test.cpp)
+target_link_libraries(prism_failed_passes_test PRIVATE PrismRT::core)
+add_test(NAME prism_failed_passes_test COMMAND prism_failed_passes_test)
+set_tests_properties(prism_failed_passes_test PROPERTIES
+    ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1" TIMEOUT 300)
 add_executable(prism_adaptive_preview_test tests/unit/session/adaptive_preview_test.cpp)
 target_include_directories(prism_adaptive_preview_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(prism_adaptive_preview_test PRIVATE prism)
@@ -1223,6 +1229,14 @@ if(PRISM_ENABLE_VULKAN)
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_memory_motion.cmake)
         set_tests_properties(prism_hydra_gpu_memory_motion_vulkan PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+        add_test(NAME prism_hydra_gpu_submission_failure_vulkan
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render> -DDEVICE=vulkan
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DPRISMRT=$<TARGET_FILE:PrismRT> -DSTREAMING=${CMAKE_BINARY_DIR}/hydra/streaming/streaming.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_submission_failure_vulkan
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_submission_failure.cmake)
+        set_tests_properties(prism_hydra_gpu_submission_failure_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu FIXTURES_REQUIRED prism_streaming_fixture TIMEOUT 600)
     endif()
     add_test(NAME prism_cli_gpu_size_limit_vulkan
         COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
@@ -1336,6 +1350,13 @@ if(PRISM_ENABLE_METAL)
                 -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_memory_motion_metal
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_memory_motion.cmake)
         set_tests_properties(prism_hydra_gpu_memory_motion_metal PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
+        add_test(NAME prism_hydra_gpu_submission_failure_metal
+            COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render> -DDEVICE=metal
+                -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda
+                -DOUT=${CMAKE_BINARY_DIR}/hydra_gpu_submission_failure_metal
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_submission_failure.cmake)
+        set_tests_properties(prism_hydra_gpu_submission_failure_metal PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" LABELS gpu TIMEOUT 600)
     endif()
     # As on Vulkan: a lost device (in the CLI and in Hydra, where the
