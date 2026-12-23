@@ -8875,24 +8875,6 @@
   "prismrt.self_test": {
    "kind": "module"
   },
-  "prismrt.self_test.main": {
-   "kind": "function",
-   "overloads": [
-    {
-     "params": [
-      {
-       "annotation": null,
-       "default": {
-        "value": null
-       },
-       "kind": "positional_or_keyword",
-       "name": "argv"
-      }
-     ],
-     "returns": "int"
-    }
-   ]
-  },
   "prismrt.self_test.run": {
    "kind": "function",
    "overloads": [
