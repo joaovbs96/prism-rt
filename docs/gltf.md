@@ -1,6 +1,6 @@
 # glTF
 
-PrismRT loads glTF 2.0 files (`.gltf`, `.glb`) in the command line, the C++ SDK and Python. The usdview of the Windows package opens them too: the package includes an OpenUSD file format plugin for glTF. The macOS and Linux packages do not. Any OpenUSD build with such a plugin (for example a usdview you build yourself) opens them, and PrismRT's Hydra delegate (hdPrism) renders them.
+PrismRT loads glTF 2.0 files (`.gltf`, `.glb`) in the command line, the C++ SDK and Python. The usdview of the packages opens them too: each package includes an OpenUSD file format plugin for glTF. Any OpenUSD build with such a plugin (for example a usdview you build yourself) opens them, and PrismRT's Hydra delegate (hdPrism) renders them.
 
 ```
 PrismRT --scene model.glb --camera-position 0,1,3 --camera-target 0,0.5,0 --output out.png

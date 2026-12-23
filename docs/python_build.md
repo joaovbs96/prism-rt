@@ -132,7 +132,7 @@ The stages of `tools/ci/manylinux/Containerfile`, in order:
 | `wheels` | Checks the wheels with `auditwheel` and `abi3audit` | `tools/ci/manylinux/repair_wheels.py` |
 | `test` | Installs the wheels in a clean image and tests them with every CPython from 3.12 on | `tools/ci/manylinux/test_wheels.sh` |
 
-With `--package`, the stages after `plugins` (with `--bundle`, after `python`) build and test the [package with usdview](deployment.md#manylinux-container) instead.
+With `--package`, the stages after `plugins` (with `--bundle`, after `python`) build and test the [package with usdview](deployment.md#manylinux-container) instead. The package can have [PrismRT Viewer](deployment.md#manylinux-container), with two more options.
 
 Only x86_64 is supported.
 
