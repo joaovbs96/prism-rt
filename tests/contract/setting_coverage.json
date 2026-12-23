@@ -77,6 +77,7 @@
   {"setting": "Adaptive sampling minimum samples", "cli": "--adaptive-min-samples", "key": "prism:sampling:adaptiveMinSamples", "sdk": "RenderSettings::adaptiveMinSamples"},
   {"setting": "Time limit", "cli": "--time-limit", "key": "prism:sampling:timeLimitSeconds", "sdk": "RenderSettings::timeLimitSeconds"},
   {"setting": "Camera rays through pixel centres", "cli": "--pixel-centers", "key": "prism:sampling:pixelCenters", "sdk": "RenderSettings::pixelSampling"},
+  {"setting": "Pixel filter", "cli": "--pixel-filter", "key": "prism:sampling:pixelFilter", "sdk": "RenderSettings::pixelFilter"},
   {"setting": "Sobol sample groups", "cli": "--sobol-groups", "key": "prism:sampling:sobolGroups", "sdk": "NeeSettings::sobolGroups"},
   {"setting": "Debug contributions", "cli": "--debug-contributions", "key": null, "sdk": "RenderSettings::debugContributions", "na": {"key": "a developer aid for finding noise sources, not authored in scenes"}},
   {"setting": "Shutter", "cli": "--shutter", "key": null, "sdk": "RenderSettings::shutter", "na": {"key": "a RenderSettings prim reads its camera's shutter:open and shutter:close"}},

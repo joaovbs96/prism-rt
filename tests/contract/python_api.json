@@ -3597,6 +3597,16 @@
    "readonly": true,
    "type": "int"
   },
+  "prismrt.PixelFilter": {
+   "bases": [
+    "Enum"
+   ],
+   "kind": "enum",
+   "members": {
+    "BlackmanHarris": 0,
+    "Box": 1
+   }
+  },
   "prismrt.PixelSampling": {
    "bases": [
     "Enum"
@@ -4169,6 +4179,12 @@
    "kind": "property",
    "readonly": false,
    "type": "prismrt._prism.NeeSettings"
+  },
+  "prismrt.RenderSettings.pixel_filter": {
+   "default": "PixelFilter.BlackmanHarris",
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.PixelFilter"
   },
   "prismrt.RenderSettings.pixel_sampling": {
    "default": "PixelSampling.Random",
@@ -6756,6 +6772,7 @@
      "sobol_groups": 4,
      "spatial_lights": true
     },
+    "pixel_filter": "PixelFilter.BlackmanHarris",
     "pixel_sampling": "PixelSampling.Random",
     "roulette_depth": 4,
     "sample_clamp": 0.0,
@@ -9773,6 +9790,11 @@
    "kind": "property",
    "readonly": true,
    "type": "bool | None"
+  },
+  "prismrt.usd.ResolvedRenderSettings.pixel_filter": {
+   "kind": "property",
+   "readonly": true,
+   "type": "prismrt._prism.PixelFilter | None"
   },
   "prismrt.usd.ResolvedRenderSettings.products": {
    "kind": "property",
