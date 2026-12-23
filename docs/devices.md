@@ -105,6 +105,16 @@ A source build compiles every built-in GPU shader variant with DXC (the `prism_s
 - **Image size.** An image that is too large for the device stops with an error before the render. Render it in parts with `--data-window`, or use `--device cpu`.
 - **Textures and allocations.** On Vulkan, a scene can bind as many textures (each UDIM tile counts as one) as the driver's descriptor limits allow, and use as many GPU memory allocations as the driver allows (often 4096; each texture and each mesh's acceleration structure takes one). A scene over either limit renders on the CPU, or fails with `--device vulkan`, with the counts in the message, before its shaders compile. `PRISM_GPU_VERBOSE=1` prints both limits.
 
+## Time limits
+
+A display driver stops GPU work that runs too long, on Windows after about two seconds, and the render then fails with "device lost". PrismRT keeps clear of that limit:
+
+- **Images, passes and previews** are traced in parts, each a submission of its own. A part's size follows from the GPU time of the parts before it, so a fast GPU traces most samples in one part and a slow one, or a scene with long paths, in several. The image does not depend on the parts.
+- **Denoising** on Vulkan runs each of its networks in a submission of its own.
+- **Lights.** Every ray tests each light of the scene, so a scene with more than 100,000 lights renders on the CPU, or fails with `--device vulkan` or `--device metal`, with the count in the message. Dome lights and emissive geometry do not count.
+
+`PRISM_GPU_VERBOSE=1` prints how many dispatches each image, pass and preview took.
+
 ## Metal shader paths
 
 The Metal device compiles its shaders in one of two ways: through SPIRV-Cross, or through Apple's Metal shader converter. Both give the same image up to rounding. The release packages and wheels have the SPIRV-Cross path only and need no extra software. The converter path is a source-build option.
