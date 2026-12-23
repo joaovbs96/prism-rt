@@ -6,7 +6,6 @@
 #include "module_state.h"
 
 #include "material/builtin_materials.h"
-#include "material/materialx/cached_document.h"
 #include "material/materialx/material_resource.h"
 #include "progress.h"
 #include "resource_limits.h"
@@ -55,15 +54,6 @@ Registry& GetRegistry()
 {
     static auto* registry = new Registry;
     return *registry;
-}
-
-std::shared_ptr<void> LockPublication(const std::filesystem::path& path)
-{
-    try {
-        return std::make_shared<PublicationLock>(path);
-    } catch (const std::exception&) {
-        return {};
-    }
 }
 
 } // namespace materialx::resource_detail
