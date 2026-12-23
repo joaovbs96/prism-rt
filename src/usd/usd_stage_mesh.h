@@ -434,7 +434,8 @@ private:
     bool eligible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain) const;
 
     // The number of a chain of instancers: its outer levels' number (-1: none)
-    // and its innermost instancer or native prototype. Kept over motion passes.
+    // and its innermost instancer, listed prototype or native prototype. Kept
+    // over motion passes.
     int instancerChain(int outer, pxr::SdfPath const& instancer);
 
     // The prim id of a (prim, chain of instancers) pair: as the Hydra delegate
