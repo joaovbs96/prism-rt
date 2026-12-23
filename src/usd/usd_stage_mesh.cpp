@@ -617,7 +617,9 @@ std::vector<USDMesh::Instance> const& USDMesh::placementsOf(pxr::UsdPrim const& 
                     parents = {world};
                 }
                 for (Instance const& parent : parents) {
-                    const int instancers = instancerChain(parent.instancers, instancerPrim.GetPath());
+                    // An instancer can list the prim itself and a parent of it: a chain for each.
+                    const int instancers = instancerChain(
+                        instancerChain(parent.instancers, instancerPrim.GetPath()), root.GetPath());
                     for (size_t ordinal = 0; ordinal < sources.size(); ++ordinal) {
                         Instance placement;
                         placement.toWorld = (toRoot * instanceTransform(data, sources[ordinal])) * parent.toWorld;
