@@ -63,7 +63,15 @@ git clone --recursive https://github.com/joaovbs96/prism-rt.git
 
 ## 2. Build the dependencies
 
-Run the commands in this order. `<deps>` is the folder for the results. `<work>` is a temporary folder: OpenUSD needs about 20 GB there.
+You can download them instead: the prebuilt bundle has every library of the table above except vk_oidn and nanobind, and replaces this step and step 3. The script checks the files and prints their folder as its last line:
+
+```
+python tools/fetch_deps.py --profile full
+```
+
+Set the environment variable `PRISM_DEPS_PREFIX` to that folder and configure with the preset `bundle-windows`, `bundle-linux` or `bundle-macos` in step 4. See [Updating the dependency bundle](dependency_bundle.md).
+
+To build them yourself, run the commands in this order. `<deps>` is the folder for the results. `<work>` is a temporary folder: OpenUSD needs about 20 GB there.
 
 ### Windows
 
@@ -147,6 +155,7 @@ You can also pass the CMake variables directly: `pxr_DIR`, `MaterialX_DIR`, `Ope
 | `prism-hydra-linux` | Linux | `build-linux` |
 | `prism-hydra-mac` | macOS | `build-mac` |
 | `prism-standalone` | Windows, without the Hydra delegate | |
+| `bundle-windows`, `bundle-linux`, `bundle-macos` | The Hydra delegate with the prebuilt bundle | as the presets above |
 
 Run `prism_env.ps1` or `prism_env.sh` in each new terminal before you start a program from the build folder.
 

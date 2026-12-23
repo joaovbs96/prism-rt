@@ -1,0 +1,67 @@
+name: Dependency stack
+
+# Configures and builds PrismRT on the prefix the submodule pins, per platform, to test a stack
+# before the main jobs use it. With run-id the candidate of a deps repository CI run is used (the
+# submodule must be at that run's commit).
+
+on:
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: "Deps repository CI run to take the candidate from (empty: the published release)"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            runs-on: windows-2022
+            preset: bundle-windows
+            build: build
+          - name: linux
+            runs-on: ubuntu-24.04
+            preset: bundle-linux
+            build: build-linux
+          - name: macos
+            runs-on: macos-26
+            preset: bundle-macos
+            build: build-mac
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - id: deps
+        uses: ./.github/actions/fetch-deps
+        with:
+          profile: full
+          run-id: ${{ inputs.run-id }}
+          token: ${{ github.token }}
+      # The renderer without a GPU device: the runners have no Vulkan SDK, and the stack has a DXC only on Linux.
+      - name: Configure
+        shell: bash
+        run: cmake --preset ${{ matrix.preset }} -DPRISM_ENABLE_VULKAN=OFF
+      - name: Build the renderer
+        shell: bash
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          cmake --build "$BUILD" --config RelWithDebInfo --target PrismRT --parallel 4 > build-deps-stack.log 2>&1 ||
+            { grep -E " error |error MSB|fatal error" build-deps-stack.log | head -n 40; tail -n 60 build-deps-stack.log; exit 1; }
+      # The lock names a published release, not a candidate.
+      - name: Dependency consistency test
+        if: inputs.run-id == ''
+        shell: bash
+        env:
+          BUILD: ${{ matrix.build }}
+        run: ctest --test-dir "$BUILD" -C RelWithDebInfo --output-on-failure -R prism_deps_consistency_test

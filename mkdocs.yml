@@ -196,6 +196,7 @@ nav:
           - Build the Python package: python_build.md
           - Dependency options: dependencies.md
           - Packages and dependencies: deployment.md
+          - Update the dependency bundle: dependency_bundle.md
       - Develop:
           - Contribute and test: site/development.md
           - Hydra internals: hydra_internals.md

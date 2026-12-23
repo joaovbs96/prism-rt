@@ -123,6 +123,8 @@ Add `--usdview` to the command above. The container also builds Python, OpenUSD 
 
 To build the CI caches again without a version change, raise `stack_revision` in `tools/deps.json`.
 
+The prebuilt stack has the same versions in `external/prism-rt-deps/pins.json`, and `tools/check_deps.py` compares the two files. See [Updating the dependency bundle](dependency_bundle.md) for a new stack.
+
 ### Local dependency stack
 
 ```powershell
