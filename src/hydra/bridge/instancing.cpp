@@ -393,7 +393,7 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
         if (!value || !value->GetContributingSampleTimesForInterval(float(shutter.open), float(shutter.close),
                                                                    &sampleTimes) || sampleTimes.size() < 2)
             return nullptr;
-        prism::mesh::Displacers displacers;
+        MeshDisplacers const &displacers = snapshot->prototypes.at(path).displacers;
         bool tangentFree = false;
         int level = -1;
         std::shared_ptr<const prism::mesh::Reevaluation> reevaluation;
@@ -403,8 +403,8 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
         {
             std::lock_guard lock(snapshot->prototypePool->mutex);
             auto entry = snapshot->prototypePool->conversions.find(dataSource.get());
-            if (entry != snapshot->prototypePool->conversions.end()) {
-                displacers = entry->second.displacers;
+            // The entry of a mesh that an edit displaced again describes the conversion before it.
+            if (entry != snapshot->prototypePool->conversions.end() && entry->second.displacers == displacers) {
                 tangentFree = entry->second.tangentIndependent;
                 level = entry->second.info.subdivisionLevel;
                 reevaluation = entry->second.info.reevaluation;

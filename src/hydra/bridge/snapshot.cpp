@@ -225,6 +225,8 @@ std::shared_ptr<Material> _ResolveMaterial(
         ++snapshot->prototypePool->materialResolutions[materialPath];
     }
     snapshot->resolvedMaterials.emplace(materialPath, resolved);
+    snapshot->displacementDigests[materialPath] =
+        MaterialService::DisplacementDigest(materialPrim.dataSource, materialPath);
     return resolved;
 }
 
@@ -247,19 +249,25 @@ std::vector<MaterialFaceSet> _MaterialFaceSets(HdSceneIndexBaseRefPtr const &sce
 // The materials that displace a mesh (the geometry then depends on them): the
 // one bound to it and, on their faces, its subsets'. Serial: resolution fills
 // the snapshot's material table.
-prism::mesh::Displacers _Displacers(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
-                                    HdContainerDataSourceHandle const &ds,
-                                    MaterialService *materials, Snapshot *snapshot)
+MeshDisplacers _Displacers(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
+                           HdContainerDataSourceHandle const &ds,
+                           MaterialService *materials, Snapshot *snapshot)
 {
+    MeshDisplacers result;
+    auto add = [&](std::shared_ptr<Material> const &material) {
+        if (material && material->hasDisplacement()) result.owners.push_back(material);
+    };
     std::shared_ptr<Material> const own =
         _ResolveMaterial(sceneIndex, _MaterialPath(ds, snapshot->bindingPurposes), materials, snapshot);
     const bool ownDisplaces = own && own->hasDisplacement();
+    add(own);
     std::vector<Material const *> faceMaterials;  // per face, once a subset matters
     for (auto const &[materialPath, faces] : _MaterialFaceSets(sceneIndex, path, snapshot->bindingPurposes)) {
         if (!ownDisplaces && faceMaterials.empty() &&
             !MaterialService::MayDisplace(sceneIndex->GetPrim(materialPath).dataSource)) continue;
         std::shared_ptr<Material> const material = _ResolveMaterial(sceneIndex, materialPath, materials, snapshot);
         if (!material) continue;
+        add(material);
         if (faceMaterials.empty()) {
             VtIntArray counts;
             if (auto topology = HdMeshSchema::GetFromParent(ds).GetTopology())
@@ -269,7 +277,33 @@ prism::mesh::Displacers _Displacers(HdSceneIndexBaseRefPtr const &sceneIndex, Sd
         for (int const face : std::as_const(faces))
             if (face >= 0 && static_cast<size_t>(face) < faceMaterials.size()) faceMaterials[face] = material.get();
     }
-    return faceMaterials.empty() ? prism::mesh::Displacers(own.get()) : prism::mesh::Displacers(faceMaterials);
+    static_cast<prism::mesh::Displacers &>(result) =
+        faceMaterials.empty() ? prism::mesh::Displacers(own.get()) : prism::mesh::Displacers(faceMaterials);
+    return result;
+}
+
+// What displaces a mesh, as a number: the displacement networks of the materials bound to it and
+// to its subsets, and the subsets' faces (0: no such network). Two scenes that agree on it displace the
+// mesh alike. `materials` holds the networks' digests; the missing ones are read from the scene.
+size_t _DisplacementDigest(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
+                           HdContainerDataSourceHandle const &ds, TfTokenVector const &purposes,
+                           _DisplacementDigests *materials)
+{
+    auto network = [&](SdfPath const &material) {
+        if (material.IsEmpty()) return size_t(0);
+        auto const [found, missing] = materials->try_emplace(material);
+        if (missing)
+            found->second = MaterialService::DisplacementDigest(sceneIndex->GetPrim(material).dataSource, material);
+        return found->second;
+    };
+    size_t digest = network(_MaterialPath(ds, purposes));
+    bool displaces = digest != 0;
+    for (auto const &[material, faces] : _MaterialFaceSets(sceneIndex, path, purposes)) {
+        const size_t own = network(material);
+        displaces |= own != 0;
+        digest = TfHash::Combine(digest, own, faces);
+    }
+    return displaces ? digest : 0;
 }
 
 Float3 _ToFloat3(GfVec3f const &v) { return {v[0], v[1], v[2]}; }

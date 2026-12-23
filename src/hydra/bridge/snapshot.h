@@ -120,6 +120,14 @@ using prism::mesh::MeshConversionInfo;
 using prism::mesh::ConvertedMeshDeleter;
 using prism::mesh::MeshConversion;
 
+// The materials that displaced a mesh, kept alive: its steps are displaced again (motion blur),
+// and conversions compare them by address.
+struct MeshDisplacers : prism::mesh::Displacers {
+    std::vector<std::shared_ptr<Material>> owners;
+};
+// MaterialService::DisplacementDigest per material.
+using _DisplacementDigests = std::unordered_map<SdfPath, size_t, SdfPath::Hash>;
+
 struct PrototypePool {
     std::atomic<uint64_t> topLevelSceneBuilds{0};
     std::atomic<uint64_t> topLevelSceneCommits{0};
@@ -144,8 +152,7 @@ struct PrototypePool {
         std::weak_ptr<PrototypeStorage> storage;
         MeshConversionInfo info;
         uint64_t lastBuild = 0;
-        // The materials that displaced the geometry.
-        prism::mesh::Displacers displacers;
+        MeshDisplacers displacers;
         // prism:geometry:sharedTangents auto: every bound material was free of the tangent frame.
         bool tangentIndependent = false;
     };
@@ -195,6 +202,7 @@ struct PreparedMesh {
     // Null when conversion produced no triangles.
     std::shared_ptr<PrototypeStorage> storage;
     bool builtStorage = false;
+    MeshDisplacers displacers;
 };
 
 using _SubdivisionSettings = prism::mesh::SubdivisionSettings;
@@ -221,6 +229,8 @@ struct Snapshot {
         SceneManager::PlacementMaterialBinding binding;
         size_t geometryHash = 0;
         std::shared_ptr<PrototypeStorage> storage;
+        MeshDisplacers displacers;
+        size_t displacementDigest = 0;  // _DisplacementDigest of the materials it was displaced by
     };
     RTCDevice device = nullptr;
     std::unique_ptr<SceneManager> scene;
@@ -254,6 +264,7 @@ struct Snapshot {
     std::shared_ptr<PrototypePool> prototypePool = std::make_shared<PrototypePool>();
     std::unordered_map<SdfPath, std::shared_ptr<Material>, SdfPath::Hash>
         resolvedMaterials;
+    _DisplacementDigests displacementDigests;  // of the networks they were resolved from
     // Spare banks are built from the published snapshot's resolved
     // materials instead of a MaterialService; a path missing from that seed
     // is recorded rather than compiled.
@@ -508,9 +519,12 @@ struct MaterialFaceSet {
 };
 std::vector<MaterialFaceSet> _MaterialFaceSets(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &mesh,
                                                TfTokenVector const &purposes);
-prism::mesh::Displacers _Displacers(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
-                                    HdContainerDataSourceHandle const &ds,
-                                    MaterialService *materials, Snapshot *snapshot);
+MeshDisplacers _Displacers(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
+                           HdContainerDataSourceHandle const &ds,
+                           MaterialService *materials, Snapshot *snapshot);
+size_t _DisplacementDigest(HdSceneIndexBaseRefPtr const &sceneIndex, SdfPath const &path,
+                           HdContainerDataSourceHandle const &ds, TfTokenVector const &purposes,
+                           _DisplacementDigests *materials);
 unsigned int _AttachPrototype(Snapshot *snapshot, SdfPath const &path,
                               Snapshot::Prototype const &prototype,
                               GfMatrix4d const &world);
@@ -704,7 +718,7 @@ bool _RefreshPrototypes(HdSceneIndexBaseRefPtr const &index,
     std::unordered_set<SdfPath, SdfPath::Hash> const &paths, MaterialService *materials,
     Snapshot *snapshot, TfTokenVector const &renderTags,
     std::vector<std::shared_ptr<PrototypeStorage>> *displacedStorage);
-bool _ReconcileTangentsAfterMaterials(HdSceneIndexBaseRefPtr const &index, MaterialService *materials,
+bool _ReconvertAfterMaterials(HdSceneIndexBaseRefPtr const &index, MaterialService *materials,
     Snapshot *snapshot, TfTokenVector const &renderTags,
     std::unordered_set<SdfPath, SdfPath::Hash> const &materialPaths,
     std::vector<std::shared_ptr<PrototypeStorage>> *displacedStorage, bool *converted);

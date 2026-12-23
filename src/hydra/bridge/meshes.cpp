@@ -266,7 +266,8 @@ bool _AppendMesh(HdSceneIndexBaseRefPtr const &sceneIndex,
             _UpdateTangentDecisions(sceneIndex, snapshot, {path}, true);
         auto const tangentState = snapshot->tangentMeshes.find(path);
         const bool tangentFree = tangentState != snapshot->tangentMeshes.end() && tangentState->second.wanted;
-        const prism::mesh::Displacers displacers = _Displacers(sceneIndex, path, prim.dataSource, materials, snapshot);
+        inlineMesh.displacers = _Displacers(sceneIndex, path, prim.dataSource, materials, snapshot);
+        MeshDisplacers const &displacers = inlineMesh.displacers;
         PrototypePool &pool = *snapshot->prototypePool;
         // The other bank's conversion of this mesh as it is now (see
         // PrototypePool::editConversions). Displaced meshes depend on their
@@ -430,7 +431,10 @@ bool _AppendMesh(HdSceneIndexBaseRefPtr const &sceneIndex,
     RTCScene prototypeScene = storage->scene;
     Mesh* prototypeMesh = static_cast<Mesh*>(storage->geometry.get());
     Snapshot::Prototype prototype{prototypeScene, prototypeMesh, info.coarseFaces,
-                                  placementBinding, info.geometryHash, storage};
+                                  placementBinding, info.geometryHash, storage, prepared->displacers};
+    if (!prototype.displacers.empty())
+        prototype.displacementDigest = _DisplacementDigest(sceneIndex, path, prim.dataSource,
+                                                           snapshot->bindingPurposes, &snapshot->displacementDigests);
     snapshot->prototypes.emplace(path, prototype);
     if (std::find(bucket.begin(), bucket.end(), path) == bucket.end()) bucket.push_back(path);
     if (attachPlacement) {
@@ -856,7 +860,7 @@ MeshPreparation _PrepareMeshes(HdSceneIndexBaseRefPtr const &scene,
         }
     }
     // Displacing materials, resolved before the parallel conversion.
-    std::vector<prism::mesh::Displacers> displacers(candidates.size());
+    std::vector<MeshDisplacers> displacers(candidates.size());
     for (size_t i = 0; !speculative && i < candidates.size(); ++i)
         displacers[i] = _Displacers(scene, candidates[i].first, candidates[i].second, materials, snapshot);
     uint64_t build = 0;
@@ -1069,6 +1073,8 @@ MeshPreparation _PrepareMeshes(HdSceneIndexBaseRefPtr const &scene,
         }
         preparation.meshes[path] = std::move(prepared);
     }
+    for (size_t i = 0; i < candidates.size(); ++i)
+        if (!displacers[i].empty()) preparation.meshes[candidates[i].first].displacers = displacers[i];
 
     const RTCDevice device = snapshot->device;
     const auto commitStart = std::chrono::steady_clock::now();
