@@ -1,7 +1,7 @@
 #!/bin/bash
 # prism_package_env_settings: the macOS and Linux package launchers' env_setup.sh keep the user
 # settings their README documents, with a space in the value, and clear PRISM_DXC and inherited
-# PXR_* and PYTHON* settings (prism_package_environment_test checks every documented variable).
+# PXR_* and PYTHON* settings (prism_package_launcher_variables_test checks every documented variable).
 # There is one name per setting: PRISMRT_* names do nothing.
 # Sources each script in an empty environment (env -i).
 # Usage: package_env_settings.sh <source dir>

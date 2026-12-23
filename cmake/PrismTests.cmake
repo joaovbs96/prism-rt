@@ -677,9 +677,9 @@ endif()
 # The package launchers pass docs/environment.md's variables on, but those that name a part of an
 # installation.
 if(Python3_EXECUTABLE)
-    add_test(NAME prism_package_environment_test
+    add_test(NAME prism_package_launcher_variables_test
         COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/tests/unit/packaging/package_environment_test.py")
-    set_tests_properties(prism_package_environment_test PROPERTIES PASS_REGULAR_EXPRESSION "package environment: ok")
+    set_tests_properties(prism_package_launcher_variables_test PROPERTIES PASS_REGULAR_EXPRESSION "package environment: ok")
 endif()
 if(UNIX)
     add_test(NAME prism_package_env_settings
