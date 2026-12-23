@@ -613,10 +613,8 @@ void SceneBridge::Render()
     }
     if (!failure.empty()) {
         TF_WARN("PrismRT: the render failed: %s", failure.c_str());
-        _PublishNoImage(bindings);
-        // The cleared buffers hold no accumulation (nor the geometric AOVs
-        // that only the first sample writes): the next run starts over.
-        SessionAccess::restartAccumulation(_impl->session);
+        // The statistics report the failure before the buffers are cleared: a
+        // host that maps them empty reads why.
         {
             std::lock_guard lock(_impl->mutex);
             _impl->renderFailure = failure;
@@ -627,6 +625,10 @@ void SceneBridge::Render()
             _impl->renderSeconds = std::chrono::duration<double>(
                 std::chrono::steady_clock::now() - _impl->startTime).count();
         }
+        _PublishNoImage(bindings);
+        // The cleared buffers hold no accumulation (nor the geometric AOVs
+        // that only the first sample writes): the next run starts over.
+        SessionAccess::restartAccumulation(_impl->session);
         for (HdRenderPassAovBinding const &binding : bindings)
             if (auto *buffer = dynamic_cast<PrismRenderBuffer *>(binding.renderBuffer))
                 buffer->SetConverged(!preparing);
