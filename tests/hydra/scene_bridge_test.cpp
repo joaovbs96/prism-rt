@@ -728,6 +728,16 @@ RayHit HitTransformedSphere(bool mirrored)
     return result;
 }
 
+// Leaves all preparation to the test's Prepare calls. When a test pauses, the
+// background worker publishes and renders a snapshot, and the frame that keeps
+// it changes what later edits rebuild.
+void DisableBackgroundPreparation(prism::hydra::SceneBridge &bridge)
+{
+    auto settings = bridge.GetSettings();
+    settings.backgroundPreparation = prism::hydra::RenderSettings::BackgroundPreparation::Off;
+    bridge.SetSettings(settings);
+}
+
 // The spare-bank checks, cases A to H, on device. `only` names one case to
 // run alone; 0 runs them all.
 bool RunSpareBankChecks(HdRenderThread &thread,
@@ -754,6 +764,9 @@ bool RunSpareBankChecks(HdRenderThread &thread,
         settings.maxDepth = 2;
         settings.refinementDelayMs = 0;
         settings.device = device;
+        // Only Prepare installs a finished spare: the background worker would
+        // too, as soon as the test pauses.
+        settings.backgroundPreparation = prism::hydra::RenderSettings::BackgroundPreparation::Off;
         PrismRenderBuffer colorBuffer(SdfPath("/SpareColor"), &thread);
         PrismRenderBuffer primBuffer(SdfPath("/SparePrims"), &thread);
         colorBuffer.Allocate(GfVec3i(resolution, resolution, 1),
@@ -870,34 +883,40 @@ bool RunSpareBankChecks(HdRenderThread &thread,
                         "installing the spare bank counted as a snapshot build");
         }
 
-        // C: a transform edit right after publication, while the spare job
-        // may still run; the edit is displayed and a following edit reuses a
-        // bank. The cancel races the small spare job, so either ordering is
-        // legal:
-        // - the cancel lands first: the spare is discarded, the edit takes
-        //   the missing-bank path (a full build) and installs its own spare;
-        // - the spare finishes first: it is installed although the edit came
+        // C: a transform edit right after publication, while the test holds
+        // the spare job or after the job finished; the edit is displayed and
+        // a following edit reuses a bank:
+        // - the edit cancels the held job: the spare is discarded, the edit
+        //   takes the missing-bank path (a full build) and installs its own
+        //   spare;
+        // - the spare finished first: it is installed although the edit came
         //   after it (it matches the displayed generation), and the edit is
         //   replayed on it.
-        // The second pass waits for the spare to finish, forcing the second
-        // ordering; case H forces the first one on a larger scene.
         if (runs('C'))
         for (bool const spareFinished : {false, true}) {
+            SpareJobHold hold;
             HdRetainedSceneIndexRefPtr scene = HdRetainedSceneIndex::New();
             AddConversionScene(scene);
+            scene->AddPrims({
+                {SdfPath("/Curves"), TfToken("nurbsCurves"), HdRetainedContainerDataSource::New()},
+                {SdfPath("/Tets"), TfToken("tetMesh"), HdRetainedContainerDataSource::New()}});
             prism::hydra::SceneBridge bridge(scene, &thread);
             bridge.SetSettings(settings);
             ok &= Check(prepareUntilDisplayed(bridge, aovs) &&
+                            WaitFor([&] { return hold.Holding(); }) &&
                             BoolStat(bridge.GetStats(), "preparationPending"),
                         "spare job was not pending after publication");
-            if (spareFinished)
+            if (spareFinished) {
+                hold.Release();
                 ok &= Check(WaitFor([&] {
                     return BoolStat(bridge.GetStats(), "spareSnapshotReady");
                 }), "spare job did not finish before the forced edit");
+            }
             scene->AddPrims({{SdfPath("/Grid"), TfToken("xform"),
                               FixtureXformData(GfVec3d(100.0, 0.0, 0.0))}});
             bridge.MarkSceneDirty(prism::hydra::SceneDirtyKind::Placement,
                                   SdfPath("/Grid"));
+            if (!spareFinished) hold.Release();
             ok &= Check(PumpPrepare(bridge, camera, aovs, geometryTags,
                                     resolution, resolution),
                         "transform edit during the spare job did not prepare");
@@ -910,8 +929,7 @@ bool RunSpareBankChecks(HdRenderThread &thread,
                 builds == 2 && reused == 0;
             const bool finishedFirst = installed == 1 && discarded == 0 &&
                 builds == 1 && reused == 1;
-            ok &= Check((spareFinished ? finishedFirst
-                                       : interrupted || finishedFirst) &&
+            ok &= Check((spareFinished ? finishedFirst : interrupted) &&
                             Stat(moved, "retainedSnapshotCount") == 2 &&
                             Stat(moved, "primCount") == 69 &&
                             Stat(moved, "triangleCount") == 64 * 3 + 3 + 2 + 3,
@@ -1161,12 +1179,13 @@ bool RunSpareBankChecks(HdRenderThread &thread,
 
         // H: an edit while the spare job is still running cancels it before
         // it completes; that spare is discarded and the edit is displayed.
-        // Enough meshes keep the spare job running well past the edit.
+        // The test holds the job of a large scene until the edit is marked.
         if (runs('H')) {
             constexpr int meshCount = 10000;
+            SpareJobHold hold;
             HdRetainedSceneIndexRefPtr scene = HdRetainedSceneIndex::New();
             HdRetainedSceneIndex::AddedPrimEntries prims;
-            prims.reserve(meshCount + 1);
+            prims.reserve(meshCount + 3);
             prims.push_back({SdfPath("/Grid"), TfToken("xform"),
                              FixtureXformData(GfVec3d(0.0))});
             for (int i = 0; i < meshCount; ++i)
@@ -1175,17 +1194,20 @@ bool RunSpareBankChecks(HdRenderThread &thread,
                     FixtureMeshData(false, HdRenderTagTokens->geometry,
                                     GfVec3f(0.7f),
                                     0.00005f * static_cast<float>(i + 1))});
+            prims.push_back({SdfPath("/Curves"), TfToken("nurbsCurves"), HdRetainedContainerDataSource::New()});
+            prims.push_back({SdfPath("/Tets"), TfToken("tetMesh"), HdRetainedContainerDataSource::New()});
             scene->AddPrims(prims);
             prism::hydra::SceneBridge bridge(scene, &thread);
             bridge.SetSettings(settings);
             ok &= Check(prepareUntilDisplayed(bridge, aovs),
                         "large spare scene did not publish");
-            ok &= Check(!BoolStat(bridge.GetStats(), "spareSnapshotReady"),
+            ok &= Check(WaitFor([&] { return hold.Holding(); }),
                         "spare job finished before the edit could interrupt it");
             scene->AddPrims({{SdfPath("/Grid"), TfToken("xform"),
                               FixtureXformData(GfVec3d(100.0, 0.0, 0.0))}});
             bridge.MarkSceneDirty(prism::hydra::SceneDirtyKind::Placement,
                                   SdfPath("/Grid"));
+            hold.Release();
             ok &= Check(PumpPrepare(bridge, camera, aovs, geometryTags,
                                     resolution, resolution),
                         "edit during a running spare job did not prepare");
@@ -1438,6 +1460,7 @@ int main(int argc, char **argv)
             {SdfPath("/Move"), HdPrimTypeTokens->sphere, FixtureSphereData(0.5)},
             {SdfPath("/Paint"), HdPrimTypeTokens->mesh, FixtureMeshData(true)}});
         prism::hydra::SceneBridge bridge(mixedScene, &thread);
+        DisableBackgroundPreparation(bridge);
         activeBridge = &bridge;
         prism::hydra::CameraState camera;
         const TfTokenVector tags{HdRenderTagTokens->geometry};
@@ -1625,6 +1648,7 @@ int main(int argc, char **argv)
     }
     {
         prism::hydra::SceneBridge bridge(scene, &thread);
+        DisableBackgroundPreparation(bridge);
         activeBridge = &bridge;
         prism::hydra::CameraState camera;
         const TfTokenVector geometryTags{HdRenderTagTokens->geometry};
@@ -1910,6 +1934,7 @@ int main(int argc, char **argv)
         renderSettings.maxDepth = 1;
         renderSettings.previewMaxDimension = 16;
         renderSettings.refinementDelayMs = 0;
+        renderSettings.backgroundPreparation = prism::hydra::RenderSettings::BackgroundPreparation::Off;
         bridge.SetSettings(renderSettings);
         const int64_t previewsBeforeInitial = Stat(
             bridge.GetStats(), "previewPublishes");
