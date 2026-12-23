@@ -3,6 +3,7 @@
 #include "vulkan_preview_filter.h"
 
 #include "device/gpu/kernel_features.h"
+#include "scene/volume_grid.h"
 
 #include <format>
 #include <optional>
@@ -34,6 +35,8 @@ enum Extras : uint32_t {
     kSmoothGlass = 4, // manifold estimation
     kSpheres = 8,     // analytic spheres
     kLightAovs = 16,  // direct and indirect light apart, for the denoiser
+    kVolumes = 32,    // density grids
+    kVolumeMaterials = 64, // of them, with a table or an emission
 };
 
 struct SceneSet {
@@ -55,6 +58,13 @@ constexpr SceneSet kSceneSets[] = {
     {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kSpheres | kLightAovs},
     {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kTextured | kSpheres | kLightAovs},
     {kNoReorder, kOpaque | kGlass | kSubsurface, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights | kLightsAndDome,
+     kTextured | kVolumes},
+    {kReorder, kOpaque, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kVolumes},
+    {kReorder, kOpaque, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kVolumes | kVolumeMaterials},
+    {kReorder, kOpaque, kNoCutouts, kDomeOnly, kVolumes | kVolumeMaterials},
+    {kReorder, kOpaque, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kVolumes | kLightAovs},
+    {kNoReorder, kOpaque, kNoCutouts, kDomeOnly | kFewLights, kTextured | kVolumes},
 };
 
 uint32_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t extras)
@@ -70,6 +80,8 @@ uint32_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t 
     if (lights == kFewSpots || lights == kSpotsAndDome) features |= kFeatureShapedLights;
     if ((extras & kSmoothGlass) != 0u) features |= kFeatureMnee;
     if ((extras & kSpheres) != 0u) features |= kFeatureSpheres;
+    if ((extras & kVolumes) != 0u) features |= kFeatureVolumes;
+    if ((extras & kVolumeMaterials) != 0u) features |= kFeatureVolumeMaterials;
     return features;
 }
 
@@ -84,7 +96,8 @@ template<class Work> void ForEachBit(uint32_t bits, Work const& work)
 std::vector<RaygenVariant> PackedRaygens()
 {
     std::vector<RaygenVariant> variants;
-    for (SceneSet const& set : kSceneSets)
+    for (SceneSet const& set : kSceneSets) {
+        if ((set.extras & kVolumes) != 0u && !prism::volume::Supported()) continue;
         ForEachBit(set.modes, [&](uint32_t mode) {
             ForEachBit(set.surfaces, [&](uint32_t surface) {
                 ForEachBit(set.cutouts, [&](uint32_t cutouts) {
@@ -101,6 +114,7 @@ std::vector<RaygenVariant> PackedRaygens()
                 });
             });
         });
+    }
     return variants;
 }
 
