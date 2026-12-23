@@ -8,8 +8,9 @@
 # Light and shadow linking with instances: collections of lights inside
 # prototypes (they name the prims of every instance) and collections that name
 # an instancer (of prototypes below it or elsewhere), a native instance or a
-# prim in one, by targets and by expressions. The lantern also draws where it is
-# authored. The variant "authored" holds the same models without instances.
+# prim in one, by targets and by expressions. Lamps and posts hold curves too,
+# and the lantern also draws where it is authored. The variant "authored" holds
+# the same models without instances.
 class "Library"
 {
     def Xform "Lamp"
@@ -23,6 +24,15 @@ class "Library"
             uniform token subdivisionScheme = "none"
         }
 
+        def BasisCurves "Cord"
+        {
+            uniform token type = "linear"
+            int[] curveVertexCounts = [2]
+            point3f[] points = [(0.4, 0.4, 0.2), (0.4, -0.5, 0.2)]
+            float[] widths = [0.08] (interpolation = "constant")
+            color3f[] primvars:displayColor = [(0.7, 0.6, 0.5)] (interpolation = "constant")
+        }
+
         def SphereLight "Bulb" (
             prepend apiSchemas = ["CollectionAPI:lightLink", "CollectionAPI:shadowLink"]
         )
@@ -30,7 +40,7 @@ class "Library"
             float inputs:radius = 0.1
             float inputs:intensity = 40
             color3f inputs:color = (1, 0.8, 0.5)
-            rel collection:lightLink:excludes = </Library/Lamp/Shade>
+            rel collection:lightLink:excludes = [</Library/Lamp/Shade>, </Library/Lamp/Cord>]
             rel collection:shadowLink:excludes = </Library/Lamp/Shade>
         }
     }
@@ -53,6 +63,15 @@ class "Library"
             point3f[] points = [(-0.5, 0.2, -0.5), (0.5, 0.2, -0.5), (0.5, 0.9, -0.5), (-0.5, 0.9, -0.5)]
             color3f[] primvars:displayColor = [(0.6, 0.7, 0.6)]
             uniform token subdivisionScheme = "none"
+        }
+
+        def BasisCurves "Rod"
+        {
+            uniform token type = "linear"
+            int[] curveVertexCounts = [2]
+            point3f[] points = [(0.35, 0.1, 0.3), (0.35, 0.8, 0.3)]
+            float[] widths = [0.08] (interpolation = "constant")
+            color3f[] primvars:displayColor = [(0.5, 0.6, 0.8)] (interpolation = "constant")
         }
 
         def RectLight "Panel" (
@@ -255,7 +274,7 @@ def Xform "World" (
 
                     over "Bulb"
                     {
-                        rel collection:lightLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp1/Shade>]
+                        rel collection:lightLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp0/Cord>, </World/Lamps/Lamp1/Shade>, </World/Lamps/Lamp1/Cord>]
                         rel collection:shadowLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp1/Shade>]
                     }
                 }
@@ -269,7 +288,7 @@ def Xform "World" (
 
                     over "Bulb"
                     {
-                        rel collection:lightLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp1/Shade>]
+                        rel collection:lightLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp0/Cord>, </World/Lamps/Lamp1/Shade>, </World/Lamps/Lamp1/Cord>]
                         rel collection:shadowLink:excludes = [</World/Lamps/Lamp0/Shade>, </World/Lamps/Lamp1/Shade>]
                     }
                 }
