@@ -9,7 +9,9 @@
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/utils.h>
+#include <pxr/usd/ar/packageUtils.h>
 #include <pxr/usd/sdf/assetPath.h>
+#include <pxr/usd/sdf/zipFile.h>
 
 #include <algorithm>
 #include <cctype>
@@ -766,6 +768,45 @@ int main(int argc, char** argv)
     service.Invalidate(SdfPath("/Looks/MultiA"));
     service.Invalidate(SdfPath("/Looks/MultiB"));
     service.Invalidate(SdfPath("/Looks/MultiReference"));
+    // The same images as members of a package share a program too, and shade
+    // as the files do.
+    const auto package=(multiRoot/"images.usdz").string();
+    {
+        auto writer=SdfZipFileWriter::CreateNew(package);
+        bool written=true;
+        for (const auto& [file,name] : {std::pair(colorA,"color_a.png"),std::pair(roughA,"rough_a.png"),
+                                        std::pair(colorB,"color_b.png"),std::pair(roughB,"rough_b.png")}) {
+            const auto png=(multiRoot/name).string();
+            written=written && OIIO::ImageBuf(file).write(png) && !writer.AddFile(png,name).empty();
+        }
+        if (!written || !writer.Save()) { std::cerr << "cannot write " << package << "\n"; return 19; }
+    }
+    auto member=[&](const char* name) { return ArJoinPackageRelativePath(package,name); };
+    const auto packedA=MakeTwoImageMaterial(SdfPath("/Looks/PackedA"),
+        TfToken("BaseImage"),TfToken("RoughImage"),member("color_a.png"),member("rough_a.png"));
+    const auto packedB=MakeTwoImageMaterial(SdfPath("/Looks/PackedB"),
+        TfToken("BaseImage"),TfToken("RoughImage"),member("color_b.png"),member("rough_b.png"));
+    const auto packedBefore=service.GetStats();
+    service.Prefetch({{packedA,SdfPath("/Looks/PackedA")},{packedB,SdfPath("/Looks/PackedB")}});
+    const auto packedAfter=service.GetStats();
+    auto packedAMdl=std::dynamic_pointer_cast<MDLMaterial>(
+        service.Resolve(packedA,SdfPath("/Looks/PackedA")));
+    auto packedBMdl=std::dynamic_pointer_cast<MDLMaterial>(
+        service.Resolve(packedB,SdfPath("/Looks/PackedB")));
+    if (!packedAMdl||!packedBMdl||
+        packedAfter.conversionCalls>packedBefore.conversionCalls+1 ||
+        packedAMdl->get_target_code().program!=packedBMdl->get_target_code().program) {
+        std::cerr << "packaged images did not share a program: conversions="
+                  << packedAfter.conversionCalls-packedBefore.conversionCalls << "\n";
+        return 20;
+    }
+    if (evalDistance(packedAMdl->evaluate(multiHit,Float3(0.0f,1.0f,0.0f)),multiAEval)>1e-5f ||
+        evalDistance(packedBMdl->evaluate(multiHit,Float3(0.0f,1.0f,0.0f)),multiBEval)>1e-5f) {
+        std::cerr << "packaged images shade differently from the same files\n";
+        return 21;
+    }
+    service.Invalidate(SdfPath("/Looks/PackedA"));
+    service.Invalidate(SdfPath("/Looks/PackedB"));
     const auto udimRoot=std::filesystem::temp_directory_path()/
         "prism_hydra_udim_material";
     std::filesystem::create_directories(udimRoot);
