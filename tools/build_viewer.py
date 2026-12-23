@@ -38,6 +38,8 @@ from build_wheel import check_no_local_paths
 SUFFIX = ".exe" if sys.platform == "win32" else ""
 VIEWER, HOST = "prismrt-viewer" + SUFFIX, "hydra_viewport_host" + SUFFIX
 LICENSES = "share/licenses/prism-viewer"
+# macOS: the linker's debug map names the folders of the object files, which no prefix map changes.
+NO_DEBUG_MAP = "-Wl,-S"
 # The packages of the PrismRT build whose headers the host compiles.
 HOST_PACKAGES = "pxr|OpenImageIO|OpenColorIO|Imath|MaterialX|OpenSubdiv|TBB|embree"
 
@@ -92,6 +94,8 @@ def build_viewer(source: Path, rust: str, args) -> Path:
     flags = [f"--remap-path-prefix={folder}={name}" for folder, name in names.items()]
     if sys.platform == "win32":
         flags += ["-C", "link-arg=/PDBALTPATH:%_PDB%"]
+    elif sys.platform == "darwin":
+        flags += ["-C", f"link-arg={NO_DEBUG_MAP}"]
     environment = dict(os.environ, PRISM_VERSION=version, CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
     run_private("viewer build", ["cargo", "build", "--release", "--locked", "--target-dir", str(tree),
                                  "--jobs", str(args.jobs)], args.log, cwd=source, env=environment)
@@ -121,7 +125,7 @@ def build_host(source: Path, args) -> Path:
         command += ["-DCMAKE_SKIP_RPATH=ON"] + (["-G", "Ninja"] if shutil.which("ninja") else [])
     if sys.platform == "darwin":
         # OpenUSD's libraries leave Python's symbols to the program (CMakeLists.txt, PRISM_LINK_PYTHON_IN_EXECUTABLES).
-        command.append(f'-DCMAKE_EXE_LINKER_FLAGS="{python_library(args.prism_build)}"')
+        command.append(f'-DCMAKE_EXE_LINKER_FLAGS={NO_DEBUG_MAP} "{python_library(args.prism_build)}"')
     mapped = [(folder, folder.name) for folder in dependency_roots(args.prism_build)]
     mapped += [(source, "viewer-host"), (tree, "build"), (sdk, "prism-sdk")]
     environment = mapped_environment(mapped, args.jobs)
