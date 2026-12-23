@@ -17,7 +17,7 @@ The changes of 1.1 that you are likely to notice, grouped by what you do. If you
 
 | New | How to use it | Reference |
 | --- | --- | --- |
-| **The first GPU image comes sooner** on Vulkan: an interactive render starts while the main shader still compiles | Automatic. The packages and wheels for Windows and Linux carry common shaders already compiled. In C++ and Python, call `prepareDevice` or `prepare_device` before you load the scene | [The first GPU image](../gpu_startup.md) |
+| **The first GPU image comes sooner** on Vulkan: an interactive render starts while the main shader still compiles. Scenes with volumes or smooth glass gain little | Automatic. The packages and wheels for Windows and Linux carry common shaders already compiled. In C++ and Python, call `prepareDevice` or `prepare_device` before you load the scene | [The first GPU image](../gpu_startup.md) |
 | **Approximate previews.** While the camera moves in usdview, you see a short, filtered path trace that stays still when the camera does | Automatic. `prism:preview:mode` chooses `approximate`, `direct` or `pathTraced` | [Preview settings](../hydra_settings.md#preview-prismpreview) |
 | **The full render follows a camera move sooner** | Automatic. `prism:preview:refinementDelayMs` is now 30 | [Preview settings](../hydra_settings.md#preview-prismpreview) |
 | **Instance edits are faster** | Automatic | [Changelog](changelog.md) |

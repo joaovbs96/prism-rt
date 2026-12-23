@@ -9,7 +9,7 @@ The first render of a scene on a GPU takes longer than the next ones. This page 
 3. It compiles shaders for this set of materials and features, and the GPU driver builds them.
 4. The GPU renders.
 
-Steps 1 to 3 overlap where they can. PrismRT [caches](caches.md) what it compiled, so a later run with the same materials is much faster. The first run after you install PrismRT, change the GPU driver or clear the cache pays again.
+Steps 1 to 3 overlap where they can. PrismRT [caches](caches.md) what it compiled, so a later run with the same materials is much faster. The first run after you install PrismRT, change the GPU driver or clear the cache pays again. Scenes with volumes, and some with smooth glass, wait longest: the GPU driver builds much larger shaders for them.
 
 ## What you see
 
@@ -22,7 +22,7 @@ Steps 1 to 3 overlap where they can. PrismRT [caches](caches.md) what it compile
 
 The CPU preview is skipped for scenes with more geometry than `prism:device:gpuPreparationPreviewMaxMiB` (8192 MiB). `prism:device:gpuPreparationPreview` set to false turns it off.
 
-**Vulkan.** An interactive render of a scene whose main shader (the kernel) is not cached yet does not wait for it. It starts with *callables*, small shaders compiled one per material, while the kernel compiles in the background. The kernel takes over at the next pass after it is ready, and the image keeps accumulating. Such an image mixes samples of the two layouts, which differ only by rounding. A later edit that needs another kernel, such as adding the first light, does not stop the render either.
+**Vulkan.** An interactive render of a scene whose main shader (the kernel) is not cached yet does not wait for it. It starts with *callables*, small shaders compiled one per material, while the kernel compiles in the background. The kernel takes over at the next pass after it is ready, and the image keeps accumulating. If the kernel is ready before the callables, as it can be in a scene with volumes, the render starts with the kernel. Such an image mixes samples of the two layouts, which differ only by rounding. A later edit that needs another kernel, such as adding the first light, does not stop the render either.
 
 Offline renders (the command line, `render()`, `prism_hydra_render`) wait for the kernel, so the same command always gives the same image. Turning off `prism:device:gpuPreparationPreview` also makes interactive renders wait.
 
@@ -58,7 +58,7 @@ The command line does this itself, and so do `preview_material` and `render_back
 
 ## Shaders built ahead of time
 
-The packages and wheels for Windows and Linux carry the Vulkan shaders that common scenes use, and that hold no material code, already compiled. PrismRT takes them from the file beside its library. A shader that is not in the file compiles as before. The environment variable `PRISM_SHADER_PACK=0` turns the file off, but the launchers of the packages clear it. A source build makes the file with `PRISM_SHADER_PACK=ON` ([Build PrismRT](building.md#shader-pack)).
+The packages and wheels for Windows and Linux carry the Vulkan shaders that common scenes use, and that hold no material code, already compiled. PrismRT takes them from the file beside its library. The GPU driver still builds each of them for your GPU the first time, which the file does not shorten. A shader that is not in the file compiles as before. The environment variable `PRISM_SHADER_PACK=0` turns the file off, but the launchers of the packages clear it. A source build makes the file with `PRISM_SHADER_PACK=ON` ([Build PrismRT](building.md#shader-pack)).
 
 ## If the wait is a problem
 
