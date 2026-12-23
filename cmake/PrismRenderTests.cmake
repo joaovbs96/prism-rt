@@ -624,6 +624,23 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             "${_prism_pixel_centers_texels}" --tolerance 0.001)
     set_tests_properties(prism_pixel_centers_random_is_not_texels PROPERTIES
         FIXTURES_REQUIRED prism_pixel_centers_random_seed1 WILL_FAIL TRUE)
+    # The default pixel filter (prism:sampling:pixelFilter), which the other tests replace with
+    # the box: both loaders filter alike, with the caustic pass too, and ids stay the pixel
+    # centre's.
+    prism_add_parity_fixture(NAME pixel_filter SCENE tests/hydra/fixtures/id_aovs.usda PRODUCTS id_aovs.exr
+        EXACT_LAYERS id_aovs.exr:ElementId id_aovs.exr:InstanceId RELABEL_LAYERS id_aovs.exr:PrimId
+        ENV PRISM_PIXEL_FILTER=)
+    prism_add_parity_fixture(NAME pixel_filter_caustic SCENE tests/hydra/fixtures/caustic_mirror.usda
+        WIDTH 64 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 ARGS --caustic-pass on
+        CLI_ARGS --max-indirect-radiance 0 HYDRA_ARGS --indirect-clamp 0 ENV PRISM_PIXEL_FILTER=)
+    foreach(_device vulkan metal)
+        string(TOUPPER "PRISM_ENABLE_${_device}" _enabled)
+        if(${_enabled})
+            prism_add_parity_fixture(NAME pixel_filter_${_device} SCENE tests/hydra/fixtures/id_aovs.usda
+                PRODUCTS id_aovs.exr CLI_DEVICE ${_device} ENV PRISM_PIXEL_FILTER=
+                EXACT_LAYERS id_aovs.exr:ElementId id_aovs.exr:InstanceId RELABEL_LAYERS id_aovs.exr:PrimId)
+        endif()
+    endforeach()
     prism_add_parity_fixture(NAME cutout_medium SCENE tests/hydra/fixtures/cutout_medium.usda)
     # Overlapping alpha-cutout cards in front of an opaque wall (OpaqueOccluders,
     # MDLMaterial::cutoutOpacity).

@@ -65,6 +65,7 @@ def Scope "Render"
         bool prism:paths:mnee = 0
         token prism:paths:causticPass = "on"
         int prism:sampling:sobolGroups = 2
+        token prism:sampling:pixelFilter = "box"
         bool prism:geometry:honorDoubleSided = 1
         bool prism:domeLightCameraVisibility = 0
         int prism:geometry:subdivisionLevel = 0
@@ -196,6 +197,7 @@ int main()
           "numbers");
     Check(r.lightSelection == std::string("power") && r.environmentMis == false, "path modes");
     Check(r.mnee == MneeMode::Off && r.causticPass == CausticPassMode::On, "MNEE and the caustic pass");
+    Check(r.pixelFilter == PixelFilter::Box, "the pixel filter");
     Check(r.honorDoubleSided == true && r.domeCameraVisibility == false, "booleans");
     Check(r.subdivisionLevel == 0 && r.sharedTangents == SharedTangents::On, "geometry");
     Check(r.backdrop == BackdropStyle::Dark && r.backdropAzimuth == 30.0, "the backdrop");
