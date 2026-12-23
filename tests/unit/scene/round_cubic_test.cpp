@@ -1,7 +1,8 @@
 // Curves traced as cubic segments (cubic_curves.h, round_cubic.h): random curves
 // of every basis against the exact union of their spheres in double precision,
 // for rays from outside, far away, grazing, along the curve, at joints and from
-// inside, with and without exits; rays that leave a hit; and the hits' shading data.
+// inside, with and without exits; rays that leave a hit; the hits' shading data;
+// and instances of hairs whose boxes share Embree primitives.
 //   prism_round_cubic_test [-v]
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/types.h"
@@ -49,6 +50,7 @@ float3 ToF(D3 v) { return float3(float(v.x), float(v.y), float(v.z)); }
 
 struct Curves {
     std::shared_ptr<CubicCurves const> cubic;
+    std::vector<float> guards;
     std::vector<uint32_t> first;  // each curve's first segment, and the end
 };
 
@@ -272,18 +274,21 @@ Curves MakeCurves(Random& random, Shape const& shape, CurvesDesc::Basis basis, u
         if (!cubic->joinedBefore(s)) curves.first.push_back(uint32_t(s));
     curves.first.push_back(uint32_t(cubic->segments.size()));
     check(curves.first.size() == counts.size() + 1, "every curve has segments");
+    curves.guards.resize(4 * (cubic->segments.size() * boxes + counts.size()));
+    cubic->guards(curves.guards.data());
     curves.cubic = std::move(cubic);
     return curves;
 }
 
 int unguarded = 0;  // hits that roundCubicNear would drop
 
-// Every segment's boxes against the closest hit so far.
-Hit Trace(Curves const& curves, float3 o, float3 d, float tnear, float tfar, bool exits)
+// Every segment's boxes against the closest hit so far; `curve`: only its own.
+Hit Trace(Curves const& curves, float3 o, float3 d, float tnear, float tfar, bool exits, int curve = -1)
 {
     Hit best;
     CubicCurves const& c = *curves.cubic;
     for (size_t s = 0; s < c.segments.size(); ++s) {
+        if (curve >= 0 && c.curve(s) != size_t(curve)) continue;
         const bool left = c.joinedBefore(s), right = c.joinedAfter(s);
         const float3 before = left ? roundCubicXyz(Control(curves, s, 0) - Control(curves, s, -1)) : float3(0.0f);
         const float3 after = right ? roundCubicXyz(Control(curves, s, 4) - Control(curves, s, 3)) : float3(0.0f);
@@ -295,7 +300,7 @@ Hit Trace(Curves const& curves, float3 o, float3 d, float tnear, float tfar, boo
             if (h.t < 0.0f) continue;
             // The hit's own box must be one the quick test lets through.
             const uint32_t own = std::min(uint32_t(h.u * float(c.boxes)), c.boxes - 1);
-            float const* g = &c.guards[4 * (c.guard(s) + own)];
+            float const* g = &curves.guards[4 * (c.guard(s) + own)];
             if (!roundCubicNear(o, d, float4(g[0], g[1], g[2], g[3]), float4(g[4], g[5], g[6], g[7]), tnear, last))
                 ++unguarded;
             best = {true, unsigned(s), h.t, h.u, ToD(h.ng)};
@@ -307,9 +312,10 @@ Hit Trace(Curves const& curves, float3 o, float3 d, float tnear, float tfar, boo
 struct Embree {
     RTCDevice device = rtcNewDevice(nullptr);
     RTCScene scene = rtcNewScene(device);
-    explicit Embree(CubicCurves const& curves)
+    const prism::curves::CubicGroups groups;
+    explicit Embree(std::shared_ptr<CubicCurves const> curves) : groups(std::move(curves))
     {
-        RTCGeometry geometry = curves.embreeGeometry(device);
+        RTCGeometry geometry = groups.embreeGeometry(device);
         rtcCommitGeometry(geometry);
         rtcAttachGeometry(scene, geometry);
         rtcReleaseGeometry(geometry);
@@ -340,7 +346,7 @@ void Run(Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes, bool exits
     constexpr int kRays = 400;
     Random random{std::mt19937(7u + unsigned(basis))};
     const Curves curves = MakeCurves(random, shape, basis, boxes);
-    const Embree embree(*curves.cubic);
+    const Embree embree(curves.cubic);
     const size_t segments = curves.cubic->segments.size();
     for (int kind = 0; kind < 6; ++kind) {
         // This tube meets itself: a ray inside one part enters another.
@@ -509,6 +515,162 @@ void HitData(CurvesDesc::Basis basis, bool cubic)
     check(worstTangent < 1e-3, "tangents follow the authored curve");
 }
 
+// A shadow query that only one hair blocks.
+struct HairQuery {
+    RTCRayQueryContext context;
+    CubicCurves const* curves;
+    unsigned geometry, hair;
+};
+
+void OnlyHair(RTCFilterFunctionNArguments const* args)
+{
+    auto const* query = reinterpret_cast<HairQuery const*>(args->context);
+    auto const* hit = reinterpret_cast<RTCHit const*>(args->hit);
+    if (hit->geomID != query->geometry ||
+        query->curves->curve(hit->primID / query->curves->halves) != query->hair)
+        args->valid[0] = 0;
+}
+
+void HairOccluded(RTCOccludedFunctionNArguments const* args) { prism::curves::OccludedByCubic(args, OnlyHair); }
+
+// Hairs of two prims side by side, so that the groups mix them, in two instances
+// of which one moves: a hit names its own hair, prim and instance, and shadow
+// rays pass the other hairs of a group.
+void Groups(uint32_t boxes)
+{
+    constexpr int kHairs = 9, kSegments = 3;
+    const std::string label = "groups of " + std::to_string(boxes) + " boxes per segment: ";
+    Random random{std::mt19937(13u)};
+    RTCDevice device = rtcNewDevice(nullptr);
+    RTCScene prototype = rtcNewScene(device), top = rtcNewScene(device);
+    std::vector<Curves> curves(2);
+    std::vector<std::unique_ptr<CurveGeometry>> prims;
+    for (int prim = 0; prim < 2; ++prim) {
+        std::vector<float> points, names;
+        const std::vector<float> widths{0.005f};
+        const std::vector<int32_t> counts(kHairs, 3 * kSegments + 1);
+        for (int h = 0; h < kHairs; ++h) {
+            names.push_back(float(100 * prim + h));
+            for (int i = 0; i <= 3 * kSegments; ++i)
+                points.insert(points.end(), {float(0.01 * h + 0.005 * prim + 0.002 * random()), 0.03f * float(i),
+                                             float(0.004 * random())});
+        }
+        CurvesDesc desc;
+        desc.basis = CurvesDesc::Basis::Bezier;
+        desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+        desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+        desc.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+        desc.widthsInterpolation = prism::Interpolation::Constant;
+        prism::Primvar name;
+        name.name = "hair";
+        name.interpolation = prism::Interpolation::Uniform;
+        name.data = prism::BufferView::Of(names, 1, prism::DataType::Float32);
+        desc.primvars.push_back(name);
+        auto cubic = std::make_shared<CubicCurves>();
+        cubic->boxes = boxes;
+        prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 1.0, false, cubic.get());
+        curves[size_t(prim)].guards.resize(4 * (cubic->segments.size() * boxes + kHairs));
+        cubic->guards(curves[size_t(prim)].guards.data());
+        curves[size_t(prim)].cubic = cubic;
+        prims.push_back(std::make_unique<CurveGeometry>(std::move(refined), cubic));
+        check(prims.back()->setupEmbree(device, prototype) == unsigned(prim), label + "the prims' ids");
+        size_t mixed = 0;
+        auto const& groups = prims.back()->cubicGroups->groups;
+        for (auto const& group : groups) {
+            bool other = false;
+            for (const uint32_t box : group.box)
+                other = other || cubic->curve(box / boxes) != cubic->curve(group.box[0] / boxes);
+            mixed += other;
+        }
+        check(4 * mixed > groups.size(), label + "hairs share groups");
+        check(4 * groups.size() == cubic->segments.size() * boxes, label + "every box is in a group");
+    }
+    rtcCommitScene(prototype);
+    RTCGeometry instances[2];
+    for (RTCGeometry& instance : instances) {
+        instance = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_INSTANCE);
+        rtcSetGeometryInstancedScene(instance, prototype);
+        rtcAttachGeometry(top, instance);
+        rtcReleaseGeometry(instance);
+    }
+    int hits = 0, wrong = 0, blocked = 0, wronglyBlocked = 0;
+    for (const float moved : {0.5f, 0.75f}) {
+        const float shifts[2] = {0.0f, moved};
+        for (int i = 0; i < 2; ++i) {
+            const float transform[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, shifts[i], 0, 0};
+            rtcSetGeometryTransform(instances[i], 0, RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR, transform);
+            rtcCommitGeometry(instances[i]);
+        }
+        rtcCommitScene(top);
+        for (int i = 0; i < 3000; ++i) {
+            const unsigned at = random() < 0.5 ? 0u : 1u;
+            const size_t prim = random() < 0.5 ? 0 : 1;
+            const size_t segment = size_t(random() * double(curves[prim].cubic->segments.size()));
+            const std::array<float, 4> p = curves[prim].cubic->point(segment, float(random()));
+            const D3 target = D3{p[0], p[1], p[2]} + (0.9 * p[3] * random()) * random.direction();
+            // Every second ray runs along the row of hairs and meets many.
+            const D3 from = i % 2 ? Unit(D3{1.0, 0.1 * random(), 0.02 * random()}) : random.direction();
+            float3 o = ToF(target + 0.2 * from);
+            const float3 d = ToF(-1.0 * from);
+            RTCRayHit rh{};
+            rh.ray.org_x = o.x + shifts[at], rh.ray.org_y = o.y, rh.ray.org_z = o.z;
+            rh.ray.dir_x = d.x, rh.ray.dir_y = d.y, rh.ray.dir_z = d.z;
+            rh.ray.tfar = 0.4f;  // short of the other instance
+            rh.ray.mask = ~0u;
+            rh.hit.geomID = RTC_INVALID_GEOMETRY_ID;
+            const RTCRay shadow = rh.ray;
+            o.x = rh.ray.org_x - shifts[at];
+            Hit best;
+            size_t bestPrim = 0;
+            for (size_t k = 0; k < 2; ++k) {
+                const Hit found = Trace(curves[k], o, d, 0.0f, best.hit ? float(best.t) : 0.4f, false);
+                if (found.hit) best = found, bestPrim = k;
+            }
+            rtcIntersect1(top, &rh);
+            const bool hit = rh.hit.geomID != RTC_INVALID_GEOMETRY_ID;
+            hits += hit;
+            if (hit != best.hit) ++wrong;
+            else if (hit) {
+                RayHit found = At(rh.hit.primID, rh.hit.u);
+                float name = -1.0f;
+                // At a joint either segment has the hit.
+                bool same = rh.hit.geomID == bestPrim && rh.hit.instID[0] == at &&
+                    std::abs(double(rh.hit.primID) + rh.hit.u - best.segment - best.u) < 1e-3;
+                if (same) {
+                    prims[bestPrim]->prepareHit(found, Float3(rh.hit.Ng_x, rh.hit.Ng_y, rh.hit.Ng_z).normalize(), nullptr);
+                    same = prims[bestPrim]->primvarTable.interpolatePrimvar("hair", rh.hit.primID, found.bary_u,
+                                                                           found.bary_v, &name, 1) &&
+                        std::abs(name - float(100 * bestPrim + curves[bestPrim].cubic->curve(best.segment))) < 0.01f;
+                }
+                wrong += !same;
+            }
+            HairQuery query;
+            rtcInitRayQueryContext(&query.context);
+            query.curves = curves[prim].cubic.get();
+            query.geometry = unsigned(prim);
+            query.hair = unsigned(random() * kHairs);
+            RTCOccludedArguments args;
+            rtcInitOccludedArguments(&args);
+            args.flags = RTC_RAY_QUERY_FLAG_INVOKE_ARGUMENT_FILTER;
+            args.context = &query.context;
+            args.occluded = HairOccluded;
+            RTCRay ray = shadow;
+            rtcOccluded1(top, &ray, &args);
+            const bool expected = Trace(curves[prim], o, d, 0.0f, 0.4f, false, int(query.hair)).hit;
+            blocked += expected;
+            wronglyBlocked += (ray.tfar < 0.0f) != expected;
+        }
+    }
+    if (verbose) std::printf("%s%d hits, %d wrong; %d blocked, %d wrong\n", label.c_str(), hits, wrong, blocked, wronglyBlocked);
+    check(hits > 4000 && blocked > 500, label + "rays hit");
+    check(wrong == 0, label + std::to_string(wrong) + " hits name another hair");
+    check(wronglyBlocked == 0, label + std::to_string(wronglyBlocked) + " shadow rays are wrong");
+    prims.clear();
+    rtcReleaseScene(top);
+    rtcReleaseScene(prototype);
+    rtcReleaseDevice(device);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -539,6 +701,7 @@ int main(int argc, char** argv)
         HitData(basis, false);
         HitData(basis, true);
     }
+    for (uint32_t boxes : {4u, 16u}) Groups(boxes);
     check(unguarded == 0, std::to_string(unguarded) + " hits outside their box's capsule");
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::printf("round cubic curves match the reference\n");

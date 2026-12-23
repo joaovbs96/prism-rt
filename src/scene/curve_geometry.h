@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 class CurveGeometry final : public Geometry {
 public:
@@ -47,7 +48,8 @@ public:
     unsigned int setupEmbree(RTCDevice& device, RTCScene& scene) override
     {
         if (cubic) {
-            geom = cubic->embreeGeometry(device);
+            if (!cubicGroups) cubicGroups = std::make_unique<prism::curves::CubicGroups>(cubic);
+            geom = cubicGroups->embreeGeometry(device);
             vertex_count = int(cubic->controls.size() / 4);
             rtcCommitGeometry(geom);
             geomid = rtcAttachGeometry(scene, geom);
@@ -84,8 +86,8 @@ public:
             bounds.push_back(p - Float3(r));
             bounds.push_back(p + Float3(r));
         }
-        for (size_t i = 0; cubic && i < cubic->segments.size() * cubic->boxes; ++i) {
-            const std::array<float, 6> b = cubic->bounds(i);
+        for (size_t i = 0; cubic && i < cubic->segments.size(); ++i) {
+            const std::array<float, 6> b = prism::curves::CubicBounds(&cubic->controls[4 * size_t(cubic->segments[i])], 0, 1);
             bounds.push_back(Float3(b[0], b[1], b[2]));
             bounds.push_back(Float3(b[3], b[4], b[5]));
         }
@@ -110,7 +112,9 @@ public:
     // The bytes of the curves' own arrays that rendering needs.
     size_t bytes() const
     {
-        if (cubic) return 4 * (cubic->controls.size() + cubic->segments.size() + cubic->guards.size() + cubic->ends.size());
+        if (cubic)
+            return 4 * (cubic->controls.size() + cubic->segments.size() + cubic->ends.size()) +
+                (cubicGroups ? sizeof(prism::curves::CubicGroups::Group) * cubicGroups->groups.size() : 0);
         return 4 * (4 * data.curveU.size() + data.pieces.size());
     }
 
@@ -187,6 +191,7 @@ public:
     prism::curves::RefinedCurves data;
     // Set: the curves; `data` then has their lengths and the primvars' names.
     std::shared_ptr<prism::curves::CubicCurves const> cubic;
+    std::unique_ptr<prism::curves::CubicGroups const> cubicGroups;  // what Embree traces of them
     // Not attached anywhere: the triangles of the primvar lookups (Mesh::interpolatePrimvar).
     Mesh primvarTable;
     Material* material = nullptr;

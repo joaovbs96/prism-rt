@@ -304,6 +304,19 @@ int main(int argc, char** argv)
             tuft.GetDisplayColorPrimvar().Set(
                 VtVec3fArray{{0.1f, 0.8f, 0.8f}, {0.8f, 0.1f, 0.8f}, {0.8f, 0.8f, 0.8f}, {0.8f, 0.4f, 0.1f}});
         }, Update::InPlace);
+        step("one strand moves", [&] {
+            VtVec3fArray points = Strands(4, 4, 0.1f);
+            for (size_t k = 4; k < 8; ++k) points[k][0] += 0.1f;
+            tuft.GetPointsAttr().Set(points);
+        }, Update::InPlace);
+        step("one strand fewer", [&] {
+            VtVec3fArray points = Strands(4, 4, 0.1f);
+            points.erase(points.begin() + 4, points.begin() + 8);
+            tuft.GetPointsAttr().Set(points);
+            tuft.GetCurveVertexCountsAttr().Set(VtIntArray(3, 4));
+            tuft.GetDisplayColorPrimvar().Set(
+                VtVec3fArray{{0.1f, 0.8f, 0.8f}, {0.8f, 0.8f, 0.8f}, {0.8f, 0.4f, 0.1f}});
+        }, Update::InPlace);
         step("a material again", [&] { UsdShadeMaterialBindingAPI(tuft.GetPrim()).Bind(grey); }, Update::InPlace);
         step("no material on the mesh: the colours of its points", [&] {
             UsdShadeMaterialBindingAPI(stage->GetPrimAtPath(World("Ground"))).UnbindDirectBinding();

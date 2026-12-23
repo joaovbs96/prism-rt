@@ -307,7 +307,8 @@ public:
         prism::curves::CubicCurves const& cubic = *curve.cubic;
         const size_t segments = cubic.segments.size();
         auto& out = m_data.spheres;
-        out.reserve(out.size() + segments + (cubic.guards.size() + cubic.ends.size() + cubic.controls.size()) / 4);
+        const size_t guards = segments * cubic.boxes + curve.data.curveLengths.size();
+        out.reserve(out.size() + segments + guards + (cubic.ends.size() + cubic.controls.size()) / 4);
         record.info.w = uint32_t(segments * cubic.boxes);
         record.attributes.z = uint32_t(std::countr_zero(cubic.boxes)) | cubic.capsules << kCubicCapsulesShift |
             cubic.solves << kCubicSolvesShift | (cubic.halves == 2 ? kCubicQuadraticPrimvars : 0u);
@@ -317,7 +318,9 @@ public:
             out.push_back({std::bit_cast<float>(cubic.segments[s]), std::bit_cast<float>(flags),
                            curve.data.curveLengths[cubic.curve(s)], 0.0f});
         }
-        for (std::vector<float> const* values : {&cubic.guards, &cubic.ends, &cubic.controls})
+        out.resize(out.size() + guards);
+        if (guards > 0) cubic.guards(&out[out.size() - guards].x);
+        for (std::vector<float> const* values : {&cubic.ends, &cubic.controls})
             for (size_t i = 0; i + 3 < values->size(); i += 4)
                 out.push_back({(*values)[i], (*values)[i + 1], (*values)[i + 2], (*values)[i + 3]});
     }

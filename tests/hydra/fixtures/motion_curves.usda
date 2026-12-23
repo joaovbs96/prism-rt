@@ -62,9 +62,9 @@ def Xform "World"
 
     def PointInstancer "Rising"
     {
-        point3f[] positions = [(0, 0, 0), (0.6, 0, 0)]
-        int[] protoIndices = [0, 0]
-        rel prototypes = </World/Rising/Prototypes/Tuft>
+        point3f[] positions = [(0, 0, 0), (0.6, 0, 0), (0.3, 0, 0.2)]
+        int[] protoIndices = [0, 0, 1]
+        rel prototypes = [</World/Rising/Prototypes/Tuft>, </World/Rising/Prototypes/Curl>]
         double3 xformOp:translate.timeSamples = {
             0: (0.5, -0.8, 0.5),
             1: (0.5, -0.4, 0.5),
@@ -81,6 +81,16 @@ def Xform "World"
                 point3f[] points = [(-0.05, 0, 0), (-0.2, 0.4, 0), (0, 0, 0), (0, 0.5, 0), (0.05, 0, 0), (0.2, 0.4, 0)]
                 float[] widths = [0.05] (interpolation = "constant")
                 color3f[] primvars:displayColor = [(0.2, 0.3, 0.9)]
+            }
+
+            def BasisCurves "Curl"
+            {
+                uniform token type = "cubic"
+                uniform token basis = "bezier"
+                int[] curveVertexCounts = [4, 4, 4]
+                point3f[] points = [(-0.05, 0, 0), (-0.2, 0.2, 0.1), (0.05, 0.3, 0.1), (-0.1, 0.5, 0), (0, 0, 0), (-0.1, 0.2, 0), (0.15, 0.4, 0), (0, 0.6, 0), (0.05, 0, 0), (0.2, 0.2, -0.1), (-0.05, 0.3, 0), (0.1, 0.5, 0)]
+                float[] widths = [0.04] (interpolation = "constant")
+                color3f[] primvars:displayColor = [(0.9, 0.7, 0.2), (0.7, 0.2, 0.7), (0.2, 0.7, 0.7)] (interpolation = "uniform")
             }
         }
     }

@@ -3,6 +3,10 @@
 
 #include "integrator/cpp/hlsl_math.h"
 
+#include <OpenImageIO/simd.h>
+#include <tbb/parallel_for.h>
+#include <tbb/parallel_sort.h>
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -80,19 +84,36 @@ float ChordReach(float const* c, uint32_t part, uint32_t parts)
     return float(1.0001 * widest + (axis + radius) / (8.0 * parts * parts) + 1e-6 * size);
 }
 
-// Whether `ray` meets the part of the curve in box args.primID: ends it there
-// and fills `hit`.
-template <class Arguments>
-bool FindHit(Arguments const& args, RTCRay& ray, RTCHit& hit)
+// The boxes of a group whose capsule the ray meets, a bit each: roundCubicNear
+// for four.
+unsigned Near(CubicGroups::Group const& g, RTCRay const& ray)
 {
-    auto const& curves = *static_cast<CubicCurves const*>(args.geometryUserPtr);
-    const uint32_t s = args.primID / curves.boxes, box = args.primID % curves.boxes;
+    using OIIO::simd::vfloat4;
+    const float dd = ray.dir_x * ray.dir_x + ray.dir_y * ray.dir_y + ray.dir_z * ray.dir_z;
+    if (!(dd > 0.0f)) return 0u;
+    const vfloat4 dx(ray.dir_x), dy(ray.dir_y), dz(ray.dir_z), scale(1.0f / dd), length(std::sqrt(dd));
+    const vfloat4 bx(g.begin[0]), by(g.begin[1]), bz(g.begin[2]);
+    const vfloat4 sx = bx - vfloat4(ray.org_x), sy = by - vfloat4(ray.org_y), sz = bz - vfloat4(ray.org_z);
+    const vfloat4 cx = vfloat4(g.end[0]) - bx, cy = vfloat4(g.end[1]) - by, cz = vfloat4(g.end[2]) - bz;
+    const vfloat4 t0 = (sx * dx + sy * dy + sz * dz) * scale, t1 = (cx * dx + cy * dy + cz * dz) * scale;
+    const vfloat4 px = sx - t0 * dx, py = sy - t0 * dy, pz = sz - t0 * dz;
+    const vfloat4 qx = cx - t1 * dx, qy = cy - t1 * dy, qz = cz - t1 * dz;
+    const vfloat4 qq = max(qx * qx + qy * qy + qz * qz, vfloat4(1.0e-38f));
+    const vfloat4 s = min(max(-(px * qx + py * qy + pz * qz) / qq, vfloat4(0.0f)), vfloat4(1.0f));
+    const vfloat4 mx = px + s * qx, my = py + s * qy, mz = pz + s * qz;
+    const vfloat4 reach = vfloat4(g.reach) + vfloat4(1.0e-6f) * length * abs(t0);
+    return unsigned(((mx * mx + my * my + mz * mz < reach * reach) &
+                     ((max(t0, t0 + t1) - vfloat4(ray.tnear)) * length > -reach) &
+                     ((min(t0, t0 + t1) - vfloat4(ray.tfar)) * length < reach))
+                        .bitmask());
+}
+
+// Whether `ray` meets the part of the curve in box `primitive`: ends it there
+// and fills `hit`.
+bool FindHit(CubicCurves const& curves, uint32_t primitive, RTCRay& ray, RTCHit& hit)
+{
+    const uint32_t s = primitive / curves.boxes, box = primitive % curves.boxes;
     const float3 origin(ray.org_x, ray.org_y, ray.org_z), direction(ray.dir_x, ray.dir_y, ray.dir_z);
-    // Most boxes a ray enters hold the curve elsewhere.
-    float const* g = &curves.guards[4 * (curves.guard(s) + box)];
-    if (!roundCubicNear(origin, direction, float4(g[0], g[1], g[2], g[3]), float4(g[4], g[5], g[6], g[7]), ray.tnear,
-                        ray.tfar))
-        return false;
     float const* c = &curves.controls[4 * size_t(curves.segments[s])];
     uint ends = 0;
     float3 before(0.0f), after(0.0f);
@@ -117,27 +138,59 @@ bool FindHit(Arguments const& args, RTCRay& ray, RTCHit& hit)
     hit.u = at - float(half);
     hit.v = 0.0f;
     hit.primID = s * curves.halves + half;
-    hit.geomID = args.geomID;
-    hit.instID[0] = args.context->instID[0];
     return true;
+}
+
+// Every hit of `ray` in the group args.primID, until `found` returns true.
+template <class Arguments, class Found>
+void ForEachHit(Arguments const& args, RTCRay& ray, RTCHit& hit, Found const& found)
+{
+    auto const& groups = *static_cast<CubicGroups const*>(args.geometryUserPtr);
+    CubicGroups::Group const& group = groups.groups[args.primID];
+    // Most boxes a ray enters hold the curve elsewhere.
+    for (unsigned near = Near(group, ray); near != 0u; near &= near - 1u) {
+        if (!FindHit(*groups.curves, group.box[std::countr_zero(near)], ray, hit)) continue;
+        hit.geomID = args.geomID;
+        hit.instID[0] = args.context->instID[0];
+        if (found()) return;
+    }
 }
 
 void Bounds(RTCBoundsFunctionArguments const* args)
 {
-    const std::array<float, 6> b = static_cast<CubicCurves const*>(args->geometryUserPtr)->bounds(args->primID);
-    *args->bounds_o = {b[0], b[1], b[2], 0.0f, b[3], b[4], b[5], 0.0f};
+    auto const& groups = *static_cast<CubicGroups const*>(args->geometryUserPtr);
+    std::array<float, 6> all{INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY};
+    for (const uint32_t box : groups.groups[args->primID].box) {
+        const std::array<float, 6> b = groups.curves->bounds(box);
+        for (size_t i = 0; i < 3; ++i) {
+            all[i] = std::min(all[i], b[i]);
+            all[3 + i] = std::max(all[3 + i], b[3 + i]);
+        }
+    }
+    *args->bounds_o = {all[0], all[1], all[2], 0.0f, all[3], all[4], all[5], 0.0f};
 }
 
 void Intersected(RTCIntersectFunctionNArguments const* args)
 {
     if (args->valid[0] == 0) return;
     auto* rayhit = reinterpret_cast<RTCRayHit*>(args->rayhit);
-    FindHit(*args, rayhit->ray, rayhit->hit);
+    ForEachHit(*args, rayhit->ray, rayhit->hit, [] { return false; });
 }
 
 void Occluded(RTCOccludedFunctionNArguments const* args)
 {
     OccludedByCubic(args, nullptr);
+}
+
+// The lower 21 bits, two apart.
+uint64_t Spread(uint64_t v)
+{
+    v &= 0x1fffff;
+    v = (v | v << 32) & 0x1f00000000ffffull;
+    v = (v | v << 16) & 0x1f0000ff0000ffull;
+    v = (v | v << 8) & 0x100f00f00f00f00full;
+    v = (v | v << 4) & 0x10c30c30c30c30c3ull;
+    return (v | v << 2) & 0x1249249249249249ull;
 }
 
 } // namespace
@@ -148,12 +201,14 @@ void OccludedByCubic(RTCOccludedFunctionNArguments const* args, RTCFilterFunctio
     auto* ray = reinterpret_cast<RTCRay*>(args->ray);
     const float end = ray->tfar;
     RTCHit hit{};
-    if (!FindHit(*args, *ray, hit)) return;
-    int valid = -1;
-    const RTCFilterFunctionNArguments found{&valid, args->geometryUserPtr, args->context,
-                                            reinterpret_cast<RTCRayN*>(ray), reinterpret_cast<RTCHitN*>(&hit), 1};
-    if (filter) filter(&found);
-    ray->tfar = valid ? -INFINITY : end;
+    ForEachHit(*args, *ray, hit, [&] {
+        int valid = -1;
+        const RTCFilterFunctionNArguments found{&valid, args->geometryUserPtr, args->context,
+                                                reinterpret_cast<RTCRayN*>(ray), reinterpret_cast<RTCHitN*>(&hit), 1};
+        if (filter) filter(&found);
+        ray->tfar = valid ? -INFINITY : end;
+        return valid != 0;
+    });
 }
 
 CubicControls ToBezier(CurvesDesc::Basis basis, CubicControls const& p)
@@ -283,26 +338,77 @@ void CubicCurves::add(CubicControls const& segment, bool first)
     segments.push_back(uint32_t(controls.size() / 4 - 1));
     for (size_t j = 1; j < 4; ++j)
         for (double v : c[j]) controls.push_back(float(v));
-
-    const size_t s = segments.size() - 1;
-    auto guard = [&](uint32_t i, float reach) {
-        const std::array<float, 4> p = point(s, float(i) / float(boxes));
-        guards.insert(guards.end(), {p[0], p[1], p[2], reach});
-    };
-    if (first) guard(0, 0.0f);
-    for (uint32_t i = 0; i < boxes; ++i) {
-        // A guard serves the boxes at both its sides.
-        const float reach = ChordReach(&controls[4 * size_t(segments[s])], i, boxes);
-        guards.back() = std::max(guards.back(), reach);
-        guard(i + 1, reach);
-    }
 }
 
-RTCGeometry CubicCurves::embreeGeometry(RTCDevice device) const
+float CubicCurves::reach(size_t box) const
+{
+    return ChordReach(&controls[4 * size_t(segments[box / boxes])], uint32_t(box % boxes), boxes);
+}
+
+void CubicCurves::guards(float* out) const
+{
+    tbb::parallel_for(size_t(0), segments.size(), [&](size_t s) {
+        float* g = out + 4 * guard(s);
+        auto write = [&](uint32_t i, float radius) {
+            const std::array<float, 4> p = point(s, float(i) / float(boxes));
+            std::copy(p.begin(), p.begin() + 3, g + 4 * i);
+            g[4 * i + 3] = radius;
+        };
+        // A guard serves the boxes at both its sides.
+        float before = joinedBefore(s) ? reach(s * boxes - 1) : 0.0f;
+        for (uint32_t i = 0; i < boxes; ++i) {
+            const float own = reach(s * boxes + i);
+            write(i, std::max(before, own));
+            before = own;
+        }
+        if (!joinedAfter(s)) write(boxes, before);
+    });
+}
+
+CubicGroups::CubicGroups(std::shared_ptr<CubicCurves const> source) : curves(std::move(source))
+{
+    CubicCurves const& c = *curves;
+    const size_t boxes = c.segments.size() * c.boxes;
+    if (boxes == 0) return;
+    float low[3] = {INFINITY, INFINITY, INFINITY}, high[3] = {-INFINITY, -INFINITY, -INFINITY};
+    for (size_t i = 0; i < c.controls.size(); ++i)
+        if (i % 4 < 3) {
+            low[i % 4] = std::min(low[i % 4], c.controls[i]);
+            high[i % 4] = std::max(high[i % 4], c.controls[i]);
+        }
+    const float size = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2], 1.0e-30f});
+    // The boxes along a Morton curve.
+    std::vector<std::pair<uint64_t, uint32_t>> order(boxes);
+    tbb::parallel_for(size_t(0), boxes, [&](size_t box) {
+        const std::array<float, 4> p = c.point(box / c.boxes, (float(box % c.boxes) + 0.5f) / float(c.boxes));
+        uint64_t key = 0;
+        for (size_t i = 0; i < 3; ++i)
+            key |= Spread(uint64_t(std::clamp((p[i] - low[i]) / size, 0.0f, 1.0f) * float(0x1fffff))) << i;
+        order[box] = {key, uint32_t(box)};
+    });
+    tbb::parallel_sort(order.begin(), order.end());
+    groups.resize(boxes / 4);
+    tbb::parallel_for(size_t(0), groups.size(), [&](size_t g) {
+        Group& group = groups[g];
+        for (size_t k = 0; k < 4; ++k) {
+            const uint32_t box = order[4 * g + k].second;
+            const std::array<float, 4> begin = c.point(box / c.boxes, float(box % c.boxes) / float(c.boxes));
+            const std::array<float, 4> end = c.point(box / c.boxes, float(box % c.boxes + 1) / float(c.boxes));
+            for (size_t i = 0; i < 3; ++i) {
+                group.begin[i][k] = begin[i];
+                group.end[i][k] = end[i];
+            }
+            group.reach[k] = c.reach(box);
+            group.box[k] = box;
+        }
+    });
+}
+
+RTCGeometry CubicGroups::embreeGeometry(RTCDevice device) const
 {
     RTCGeometry geometry = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_USER);
-    rtcSetGeometryUserPrimitiveCount(geometry, unsigned(segments.size() * boxes));
-    rtcSetGeometryUserData(geometry, const_cast<CubicCurves*>(this));
+    rtcSetGeometryUserPrimitiveCount(geometry, unsigned(groups.size()));
+    rtcSetGeometryUserData(geometry, const_cast<CubicGroups*>(this));
     rtcSetGeometryBoundsFunction(geometry, Bounds, nullptr);
     rtcSetGeometryIntersectFunction(geometry, Intersected);
     rtcSetGeometryOccludedFunction(geometry, Occluded);
