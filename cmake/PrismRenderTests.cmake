@@ -735,10 +735,10 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         endforeach()
     endforeach()
     foreach(_box smoothed_box smoothed_box_coat_map)
-        # A coat near the averaged normals still mirrors some of the light below the faces.
+        # The rough coat's samples differ between the two meshes.
         set(_match_tolerances --tolerance 0.01 --mean-tolerance 0.002)
         if(_box STREQUAL "smoothed_box_coat_map")
-            set(_match_tolerances --tolerance 0.05 --mean-tolerance 0.017)
+            set(_match_tolerances --tolerance 0.02 --mean-tolerance 0.002)
         endif()
         add_test(NAME prism_${_box}_face_normals_render
             COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_box}_face_normals.usda"

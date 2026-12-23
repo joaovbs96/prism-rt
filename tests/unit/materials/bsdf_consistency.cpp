@@ -433,12 +433,14 @@ bool KeepsHit(MDLMaterial& material, double degrees)
            sampled[0].pdf == sampled[1].pdf && Mean(sampled[0].color) == Mean(sampled[1].color);
 }
 
-// A coated base with two normals: one tilted by gMapped, on the coat or the base, and one near the triangle's.
-std::string TwoMaps(bool tiltedCoat)
+// A base under a rough or a smooth coat with two normals: one tilted by gMapped, on the coat or the base, and one
+// near the triangle's.
+std::string TwoMaps(bool tiltedCoat, bool smooth)
 {
     const char* names[2] = {"geometry_normal", "geometry_coat_normal"};
     return "  <open_pbr_surface name=\"Surface\" type=\"surfaceshader\">\n" + Input("coat_weight", "float", "1") +
-           Input("coat_roughness", "float", "0.3") + MappedNormal(names[tiltedCoat ? 1 : 0]) +
+           Input("specular_weight", "float", smooth ? "0" : "1") +
+           Input("coat_roughness", "float", smooth ? "0" : "0.3") + MappedNormal(names[tiltedCoat ? 1 : 0]) +
            Input(names[tiltedCoat ? 0 : 1], "vector3", "-0.0348995, 0, 0.9993908") + "  </open_pbr_surface>\n";
 }
 
@@ -614,16 +616,19 @@ int main(int argc, char** argv)
                 }
             }
         }
-        // Two maps at a smoothed corner, with the ray or the light between the interpolated and the triangle's surface.
-        for (int tilted = 0; gMapped != 0.0 && !only && tilted < 2; ++tilted) {
-            const auto path = scratch.path() / ("two_maps_" + std::to_string(tilted) + ".mtlx");
-            { std::ofstream out(path); out << Document(TwoMaps(tilted == 1)); }
+        // Two maps at a smoothed corner, with the ray or the light between the interpolated and the triangle's surface,
+        // or both in front of the two, where a smooth coat must not mirror the ray below the triangle.
+        for (int i = 0; gMapped != 0.0 && !only && i < 4; ++i) {
+            const bool tilted = i % 2 == 1, smooth = i / 2 == 1;
+            const auto path = scratch.path() / ("two_maps_" + std::to_string(i) + ".mtlx");
+            { std::ofstream out(path); out << Document(TwoMaps(tilted, smooth)); }
             MDLMaterial material(path.string(), context, libraries, mdlPath, Settings(repairs));
             require(material.is_valid(), "compile failed: two maps");
             if (MatchesFlat(material, 80.0, Float3(0.5f, 0.2f, 0.8f).normalize()) &&
-                MatchesFlat(material, 0.0, Float3(-0.95f, 0.1f, 0.25f).normalize())) continue;
-            std::printf("  FAIL: two maps, the %s's near the interpolated normal, lose light at a smoothed corner\n",
-                        tilted ? "coat" : "base");
+                MatchesFlat(material, 0.0, Float3(-0.95f, 0.1f, 0.25f).normalize()) &&
+                MatchesFlat(material, 30.0, Float3(0.5f, 0.2f, 0.8f).normalize())) continue;
+            std::printf("  FAIL: two maps, the %s's near the interpolated normal, under a %s coat do not scatter at a "
+                        "smoothed corner as on a flat triangle\n", tilted ? "coat" : "base", smooth ? "smooth" : "rough");
             ++failures;
         }
         require(failures == 0, std::to_string(failures) + " cases are inconsistent");
