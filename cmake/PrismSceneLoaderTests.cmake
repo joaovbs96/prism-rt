@@ -1,6 +1,8 @@
 # glTF and OBJ scenes in the CLI through the built-in loaders and through OpenUSD's file format
 # plugins, whose install prefix is PRISM_USD_FILEFORMATS_ROOT (a cache or environment variable).
-# Without it only the built-in loaders' tests are registered.
+# Without it only the built-in loaders' tests are registered. PRISM_SCENE_PLUGIN_TESTS_FILEFORMATS
+# in the cache says whether the plugins' tests are: ON or OFF.
+set(PRISM_SCENE_PLUGIN_TESTS_FILEFORMATS OFF CACHE INTERNAL "The glTF and OBJ plugin tests are registered")
 if(NOT PRISM_BUILD_HYDRA OR NOT TARGET prism_compare_images OR NOT Python3_EXECUTABLE)
     return()
 endif()
@@ -100,3 +102,4 @@ foreach(_case "gltf_texture_missing:strict_gltf_texture_missing.gltf:panel:Image
     list(APPEND _tests prism_cli_plugin_strict_${_name})
 endforeach()
 prism_add_scene_plugins_to_tests(${_tests})
+set(PRISM_SCENE_PLUGIN_TESTS_FILEFORMATS ON CACHE INTERNAL "The glTF and OBJ plugin tests are registered")
