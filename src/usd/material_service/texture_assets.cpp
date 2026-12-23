@@ -193,12 +193,42 @@ std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
     return dependencyFingerprint;
 }
 
+namespace {
+
+// The nodes the network's terminals read. The occlusion of these surfaces is
+// an input without effect, so what only it reads is left out.
+std::unordered_set<TfToken, TfToken::HashFunctor> ReadNodes(const NetworkSnapshot& network)
+{
+    static const TfToken occlusion("occlusion");
+    static const std::array<TfToken, 3> surfaces{TfToken("UsdPreviewSurface"),
+        TfToken("ND_UsdPreviewSurface_surfaceshader"), TfToken("ND_gltf_pbr_surfaceshader")};
+    std::unordered_set<TfToken, TfToken::HashFunctor> read;
+    std::vector<TfToken> pending;
+    for (const auto& terminal : network.terminals) pending.push_back(terminal.second.upstreamNodeName);
+    while (!pending.empty()) {
+        const TfToken name = pending.back();
+        pending.pop_back();
+        if (!read.insert(name).second) continue;
+        for (const auto& node : network.nodes) {
+            if (node.name != name) continue;
+            const bool surface = std::find(surfaces.begin(), surfaces.end(), node.type) != surfaces.end();
+            for (const auto& connection : node.connections)
+                if (!surface || connection.input != occlusion)
+                    for (const auto& upstream : connection.connections) pending.push_back(upstream.upstreamNodeName);
+        }
+    }
+    return read;
+}
+
+} // namespace
+
 void CollectTextureWork(const NetworkSnapshot& network,
                         const ArResolverContext& resolverContext,
                         const std::string& sourceVersion,
                         std::unordered_set<std::string>* seen,
                         std::vector<TextureWork>* result)
 {
+    const auto read = ReadNodes(network);
     for (const auto& node : network.nodes) {
         for (const auto& parameter : node.parameters) {
             if (!IsTextureParameter(parameter.name, parameter.data.value)) continue;
@@ -224,6 +254,7 @@ void CollectTextureWork(const NetworkSnapshot& network,
             if (work.extension.empty()) work.extension = ".bin";
             work.resolverContext = resolverContext;
             work.sourceVersion = sourceVersion;
+            work.unread = !read.contains(node.name);
             const std::string type = node.type.GetString();
             // As MDLGenerator::predecodeSrgbImages: colour image nodes, and
             // UsdUVTextures whose r, g, b outputs nothing reads.
@@ -240,10 +271,11 @@ void CollectTextureWork(const NetworkSnapshot& network,
             };
             work.srgb = parameter.data.colorSpace == TfToken("srgb_texture") &&
                 (type.ends_with("_color3") || type.ends_with("_color4") ||
+                 type.starts_with("ND_gltf_image_color") ||
                  (prism::materialx::IsPreviewTextureType(node.type) && !readsChannel()));
             const std::string identity = work.authored + "\n" + work.preResolved + "\n" +
                 resolverContext.GetDebugString() + "\n" + sourceVersion + "\n" + work.extension +
-                (work.srgb ? "\nsrgb" : "");
+                (work.srgb ? "\nsrgb" : "") + (work.unread ? "\nunread" : "");
             if (seen->insert(identity).second) result->push_back(std::move(work));
         }
     }

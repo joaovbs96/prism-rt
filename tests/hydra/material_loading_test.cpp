@@ -116,12 +116,17 @@ HdContainerDataSourceHandle MakeTwoImageMaterial(
     const SdfPath& path, const TfToken& colorNodeName,
     const TfToken& roughnessNodeName, const std::string& colorFile,
     const std::string& roughnessFile, bool authoredDefault = false,
-    const char* surfaceType = "ND_standard_surface_surfaceshader", const char* floatInput = "specular_roughness")
+    const char* surfaceType = "ND_standard_surface_surfaceshader", const char* floatInput = "specular_roughness",
+    const char* srgbColorType = nullptr)
 {
     HdMaterialNode color;
     color.path=path.AppendChild(colorNodeName);
     color.identifier=TfToken("ND_image_color3");
     color.parameters[TfToken("file")]=VtValue(SdfAssetPath(colorFile,colorFile));
+    if (srgbColorType) {
+        color.identifier=TfToken(srgbColorType);
+        color.parameters[TfToken("colorSpace:file")]=VtValue(TfToken("srgb_texture"));
+    }
     HdMaterialNode roughness;
     roughness.path=path.AppendChild(roughnessNodeName);
     roughness.identifier=TfToken("ND_image_float");
@@ -1452,6 +1457,22 @@ int main(int argc, char** argv)
                     std::cerr << "pre-prepared materials did not keep their own textures\n";
                     return 46;
                 }
+        }
+        // glTF's image node, whose name ends in its version, is a colour image
+        // too, and an occlusion image is not prepared: nothing samples it.
+        const auto occluded=writePrefetchImages("occluded_","   ");
+        const SdfPath occludedPath("/Looks/PrefetchOccluded");
+        const auto occludedMaterial=MakeTwoImageMaterial(occludedPath,TfToken("Color"),TfToken("Occlusion"),
+            occluded[0],occluded[1],false,"ND_gltf_pbr_surfaceshader","occlusion","ND_gltf_image_color3_color3_1_0");
+        const auto occludedBefore=textures->stats();
+        service.Prefetch({{occludedMaterial,occludedPath}});
+        const auto occludedAfter=textures->stats();
+        if (!service.Resolve(occludedMaterial,occludedPath) ||
+            occludedAfter.aheadPreparations-occludedBefore.aheadPreparations!=1 ||
+            occludedAfter.coldPreparations-occludedBefore.coldPreparations!=1) {
+            std::cerr << "a material with one sampled texture prepared "
+                      << occludedAfter.coldPreparations-occludedBefore.coldPreparations << "\n";
+            return 47;
         }
         std::error_code prefetchCleanup;
         std::filesystem::remove_all(prefetchRoot,prefetchCleanup);

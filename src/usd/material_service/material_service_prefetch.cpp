@@ -145,7 +145,7 @@ private:
             work.resolverContext, work.sourceVersion, m_cacheDir, work.extension);
         *m_bytesRead += materialized.bytesRead;
         result.source = std::move(materialized.resource);
-        if (!result.source) return result;
+        if (!result.source || work.unread) return result;
         // What NativeTextureRuntime::prepareImage requests for the texture's
         // effective gamma: generated MDL declares sRGB colour images
         // tex::gamma_srgb (2.2) and every other file tex::gamma_linear, and
