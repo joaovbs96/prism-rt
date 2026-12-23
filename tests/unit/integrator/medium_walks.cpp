@@ -126,9 +126,9 @@ void Roulette()
     Check(walkSurvival(float3(0.2f, 0.5f, 0.3f), 9) == 0.5f, "the survival is not the largest weight");
     Check(walkSurvival(float3(0, 0, 0), 9) == 0.05f, "the survival's lower bound");
     double alive = 1.0;
-    for (int event = kLongWalkEvents + 1; event <= kMaxVolumeEvents; ++event) {
+    for (int event = kLongWalkEvents + 1; event <= kMaxMediumEvents; ++event) {
         alive *= walkSurvival(float3(1, 1, 1), event);
-        if (event % 1000 == 0 || event == kMaxVolumeEvents)
+        if (event % 1000 == 0 || event == kMaxMediumEvents)
             Check(std::abs(alive * event / kLongWalkEvents - 1.0) < 1e-3, "walks left after event " + std::to_string(event));
     }
 }

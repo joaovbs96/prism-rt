@@ -2696,7 +2696,7 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
         path.causticCandidate = false;
 #endif
-        if (++path.volumeEvents > kMaxVolumeEvents) {
+        if (++path.volumeEvents > kMaxMediumEvents) {
             path.active = false;
             return;
         }

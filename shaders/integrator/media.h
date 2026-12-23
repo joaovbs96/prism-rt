@@ -12,7 +12,7 @@ inline float component(float3 v, uint i) { return i == 0u ? v.x : (i == 1u ? v.y
 
 // Random walks end after this many scattering events; past kLongWalkEvents
 // roulette thins them out, so that few get there (walkSurvival).
-static const int kMaxVolumeEvents = 16384;
+static const int kMaxMediumEvents = 16384;
 static const int kLongWalkEvents = 1024;
 
 // The channels' shares, relative to the largest, in the choice of the one that
