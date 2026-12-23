@@ -372,8 +372,8 @@ void misuse(prism::Renderer const& renderer)
           "capabilities and devices (the CPU last)");
     const std::vector<prism::DeviceInfo> devices = renderer.devices();
     check(std::all_of(devices.begin(), devices.end(), [&](prism::DeviceInfo const& info) {
-        return info.volumes == (renderer.capabilities().volumes && info.kind != prism::DeviceKind::Metal);
-    }), "the CPU and Vulkan devices render volumes");
+        return info.volumes == renderer.capabilities().volumes;
+    }), "every device renders volumes");
     check(renderer.color().workingSpace.find("709") != std::string::npos, "the renderer's colour");
 }
 

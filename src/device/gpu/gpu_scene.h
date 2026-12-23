@@ -206,10 +206,6 @@ struct GpuSceneData {
 PRISM_INTERNAL_API GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass = false,
                                               GpuSceneData* previous = nullptr);
 
-// For a device without the volume buffer, named `device`: why it cannot render
-// `scene`, empty for a scene without volumes.
-PRISM_INTERNAL_API std::string VolumeSupportError(SceneManager const& scene, std::string_view device);
-
 // Updates `data` to what BuildGpuScene would make after only `placements` moved
 // (SceneManager::moves). Returns nothing, with `data` unchanged, for emitters,
 // flattened geometry, motion, MNEE and the caustic pass.

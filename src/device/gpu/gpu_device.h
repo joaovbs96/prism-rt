@@ -123,7 +123,7 @@ protected:
         (void)height;
     }
     // Runs the kernel over `threads` threads and waits for completion. A device
-    // that cuts it into several submissions (Vulkan, for volumes) may end it
+    // that cuts it into several submissions (for volumes) may end it
     // between them, returning false, when StopsDispatch().
     virtual bool Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds,
                           std::string* error) = 0;

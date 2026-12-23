@@ -17,7 +17,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | Tangents | Partial | Computed from the UVs; authored tangents are not read |
 | Curves | Partial | `BasisCurves`: linear and cubic (Bezier, B-spline, Catmull-Rom), every wrap, widths of every interpolation, primvars. They render as round tubes on every device, with MaterialX hair BSDFs (`chiang_hair_bsdf`). Ribbons (authored normals) render as tubes; Hermite and `NurbsCurves` are skipped. Without widths a curve is 1 scene unit wide (`prism:geometry:defaultCurveWidth`). Animated points are not motion-blurred |
 | Points | No | |
-| Volumes (`UsdVol`, OpenVDB) | Partial | A `Volume` of `OpenVDBAsset` fields renders on the CPU and Vulkan, with a MaterialX volume material or as a default volume ([below](#volumes)). Fog and smoke inside a closed mesh work as a [material](#media) |
+| Volumes (`UsdVol`, OpenVDB) | Partial | A `Volume` of `OpenVDBAsset` fields renders on every device, with a MaterialX volume material or as a default volume ([below](#volumes)). Fog and smoke inside a closed mesh work as a [material](#media) |
 
 ## Instancing
 
@@ -165,7 +165,7 @@ Subsurface scattering, coloured glass and fog in a closed mesh come from the mat
 
 ### Volumes
 
-A `UsdVolVolume` renders on the CPU and Vulkan, in a build with OpenVDB. Metal does not render volumes yet: such a scene [renders on the CPU](../devices.md#fallback-to-the-cpu) with a warning, or is an error when the Metal device was asked for. Its fields are `OpenVDBAsset` prims: `filePath` (resolved relative to its layer, at the render time; a file on disk), `fieldName` (the grid: float, double or half, not a level set; the file's first such grid when empty). The volume's transform places the grid; a transform on a field prim is ignored.
+A `UsdVolVolume` renders on every device, in a build with OpenVDB. Its fields are `OpenVDBAsset` prims: `filePath` (resolved relative to its layer, at the render time; a file on disk), `fieldName` (the grid: float, double or half, not a level set; the file's first such grid when empty). The volume's transform places the grid; a transform on a field prim is ignored.
 
 **Without a material** the `density` field renders as the default volume: the extinction is the density per scene unit (per metre with auto media units), the albedo 1 and the phase isotropic.
 
@@ -184,7 +184,7 @@ Where the camera sees nothing behind a volume (no dome, or a hidden one), alpha 
 
 These give a warning and the default volume: materials with only another render context's volume output (such as Karma's), nodes that are not in the MaterialX libraries, an extinction that reads more than one field, a vector field, the position or a texture, and an anisotropy that varies. An emission like that is left out and the rest of the material renders. A field the volume does not have reads as its `geompropvalue` `default`, with a warning.
 
-Fields the material does not read, instanced volumes, `fieldIndex` above 0 and motion while the shutter is open are ignored; each is a warning, as is a file that does not exist. On Vulkan the volumes' grids stay in the GPU's memory, at most 4 GB together; a scene whose grids do not fit renders on the CPU with a message, or stops with it when the Vulkan device was asked for.
+Fields the material does not read, instanced volumes, `fieldIndex` above 0 and motion while the shutter is open are ignored; each is a warning, as is a file that does not exist. On the GPU devices the volumes' grids stay in the GPU's memory, at most 4 GB together; a scene whose grids do not fit renders on the CPU with a message, or stops with it when the GPU device was asked for.
 
 A volume has no surface: the depth, normal, position and id AOVs hold what is behind it, and a click in a viewport selects that.
 

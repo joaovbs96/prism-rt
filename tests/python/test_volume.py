@@ -60,7 +60,7 @@ def test_add_volume_from_file(renderer):
 
 def test_devices_that_render_volumes(renderer):
     volumes = renderer.capabilities().volumes
-    assert all(d.volumes == (volumes and d.kind != prism.DeviceKind.Metal) for d in renderer.devices())
+    assert all(d.volumes == volumes for d in renderer.devices())
 
 
 def test_add_volume_dense(renderer):

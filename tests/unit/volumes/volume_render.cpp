@@ -1,4 +1,4 @@
-// Volumes rendered through the public scene on the CPU device (dense grids
+// Volumes rendered through the public scene on a chosen device (dense grids
 // made here, so no files):
 //   - an absorbing slab of chromatic extinction in front of a constant
 //     environment: every pixel is exp(-sigma_t L);
@@ -20,8 +20,6 @@
 //   - a mesh that moves beside a volume leaves the volume in place, whichever
 //     edits come before and after;
 //   - an unreadable field is an Error diagnostic and the volume is left out;
-//   - a device without volumes names them as the reason only while the scene
-//     has some;
 //   - MaterialX volume materials: a chromatic density multiplier and a squared
 //     density against Beer-Lambert, the white furnace of albedo 1 under both,
 //     a glowing slab with and without absorption, over black and over nothing
@@ -46,7 +44,6 @@
 
 #include "camera/camera_projection.h"
 #include "device/device.h"
-#include "device/gpu/gpu_scene.h"
 #include "renderer/renderer_context.h"
 #include "scene/scene_internal.h"
 #include "scene/scene_manager.h"
@@ -542,10 +539,6 @@ void Instances(prism::Renderer const& renderer)
     auto placed = [&]() -> std::vector<prism::volume::Placed> const& {
         return prism::detail::SceneAccess::committed(scene).volumes->volumes;
     };
-    auto reason = [&] {
-        return prism::device::gpu::VolumeSupportError(prism::detail::SceneAccess::committed(scene), "Metal");
-    };
-    Check(reason() == "volumes are not supported on Metal yet", "a device without volumes says so: " + reason());
     Check(placed().size() == 3 && placed()[1].grid == placed()[2].grid && placed()[0].grid != placed()[1].grid,
           "instances of a volume share its grid");
     auto expect = [&](int slabs, char const* what) {
@@ -570,7 +563,6 @@ void Instances(prism::Renderer const& renderer)
     expect(0, "removed");
     scene.setVisible(first, false);
     edit("none left");
-    Check(reason().empty(), "a scene whose volumes are hidden or removed renders on every device: " + reason());
     scene.setVisible(first, true);
     auto warned = [&] {
         for (auto const& d : scene.diagnostics())

@@ -4368,6 +4368,13 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     prism_add_parity_fixture(NAME volume_usd SCENE "${_prism_volume_fixture}/volume_cloud.usda" SPP 32)
     set_tests_properties(prism_parity_volume_usd_cli prism_parity_volume_usd_hydra PROPERTIES
         FIXTURES_REQUIRED prism_volume_fixture)
+    # The same volume on Metal against the CPU: the delegate on Metal, the CLI on the CPU.
+    if(PRISM_ENABLE_METAL)
+        prism_add_parity_fixture(NAME volume_usd_metal SCENE "${_prism_volume_fixture}/volume_cloud.usda"
+            SPP 256 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 HYDRA_DEVICE metal)
+        set_tests_properties(prism_parity_volume_usd_metal_cli prism_parity_volume_usd_metal_hydra PROPERTIES
+            FIXTURES_REQUIRED prism_volume_fixture)
+    endif()
 
     # The volume is in the image: the scene without it (a file that does not
     # exist) renders differently.
@@ -4387,6 +4394,9 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     set(_devices cpu)
     if(PRISM_ENABLE_VULKAN)
         list(APPEND _devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _devices metal)
     endif()
     foreach(_device IN LISTS _devices)
         add_test(NAME prism_hydra_volume_edit_${_device} COMMAND prism_hydra_volume_edit ${_device}
@@ -4533,6 +4543,9 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     set(_prism_volume_oracle_devices cpu)
     if(PRISM_ENABLE_VULKAN)
         list(APPEND _prism_volume_oracle_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_volume_oracle_devices metal)
     endif()
     set(_prism_volume_oracle_dir "${CMAKE_BINARY_DIR}/volume_oracle")
     # <case>:<volume scene>:<reference scene>:<samples>:<noise floor fraction>:<mean tolerance>. The

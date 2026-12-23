@@ -3,8 +3,9 @@
 // The Metal device's SPIRV-Cross shader path (PRISM_METAL_SHADER_PATH=
 // spirv-cross): the kernel's SPIR-V (shaders/gpu/metal_spirv/resources.hlsl)
 // translated to MSL. Descriptor set 0 becomes one argument buffer at
-// [[buffer(0)]] laid out as an array of 8-byte entries indexed by binding
-// (kSlot*, the samplers from kSlotImageBase, the images from SpirvImageBase()):
+// [[buffer(0)]] laid out as an array of 8-byte entries
+// (kSlot*, the samplers from kSlotImageBase, the volume buffer at
+// SpirvVolumeSlot(), the images from SpirvImageBase()):
 // buffers hold their GPU address, the acceleration structure, samplers and
 // textures their MTLResourceID.
 
@@ -16,7 +17,11 @@
 
 namespace prism::device::metal {
 
-// The first argument buffer entry of the image array (after the samplers).
+// The argument buffer entry of the volume buffer (after the samplers); only the
+// kernels of scenes with volumes read it.
+PRISM_INTERNAL_API uint32_t SpirvVolumeSlot();
+
+// The first argument buffer entry of the image array (after the volume buffer).
 PRISM_INTERNAL_API uint32_t SpirvImageBase();
 
 // The image array's declared size (SPIR-V's is unsized). Metal's API

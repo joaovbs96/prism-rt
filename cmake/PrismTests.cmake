@@ -56,7 +56,14 @@ if(PRISM_ENABLE_METAL AND PRISM_METAL_SPIRV_CROSS)
     # host's entries (DXC and SPIRV-Cross only: the shader compile parts' label).
     add_executable(prism_metal_spirv_cross_layout_test tests/unit/devices/metal_spirv_cross_layout.cpp)
     target_link_libraries(prism_metal_spirv_cross_layout_test PRIVATE PrismRT::core)
-    foreach(_case "spheres|assets/scenes/InOneWeekend.usda|spheres" "textures|tests/hydra/fixtures/texture_filtering.usda|"
+    # The kernels of scenes with volumes include NanoVDB's header.
+    set(_prism_msl_volume_cases)
+    if(PRISM_ENABLE_OPENVDB)
+        set(_prism_msl_volume_cases "volumes|assets/scenes/InOneWeekend.usda|volumes"
+            "volumes_callables|tests/hydra/fixtures/texture_filtering.usda|volumes_callables")
+    endif()
+    foreach(_case ${_prism_msl_volume_cases}
+                  "spheres|assets/scenes/InOneWeekend.usda|spheres" "textures|tests/hydra/fixtures/texture_filtering.usda|"
                   "callables|tests/hydra/fixtures/texture_filtering.usda|callables"
                   "callables_layering|tests/hydra/fixtures/specular_layering_combined.usda|callables"
                   "hair|tests/hydra/fixtures/curves_hair.usda|hair" "hair_callables|tests/hydra/fixtures/curves_hair.usda|callables")
@@ -1925,11 +1932,14 @@ if(PRISM_ENABLE_OPENVDB)
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
     endif()
     if(PRISM_ENABLE_METAL)
-        # The Metal device leaves a scene with volumes to the CPU device: never strict.
+        add_test(NAME prism_volume_render_materials_metal_test COMMAND prism_volume_render_test --device metal)
+        set_tests_properties(prism_volume_render_materials_metal_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
+        # Grids that do not fit in the GPU's memory leave the scene to the CPU device: never strict.
         add_test(NAME prism_volume_fallback_metal_test COMMAND prism_volume_render_test
-            --fallback metal "volumes are not supported on Metal yet")
+            --fallback metal "volume grids need")
         set_tests_properties(prism_volume_fallback_metal_test PROPERTIES
-            ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0"
+            ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0;PRISM_GPU_FREE_MEMORY_MIB=0"
             SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
     endif()
     add_executable(prism_volume_oracle_test tests/unit/volumes/volume_oracle.cpp)
@@ -1940,6 +1950,9 @@ if(PRISM_ENABLE_OPENVDB)
     set(_prism_volume_oracle_devices cpu)
     if(PRISM_ENABLE_VULKAN)
         list(APPEND _prism_volume_oracle_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_volume_oracle_devices metal)
     endif()
     foreach(_device IN LISTS _prism_volume_oracle_devices)
         add_test(NAME prism_volume_oracle_${_device}_test COMMAND prism_volume_oracle_test --device ${_device})

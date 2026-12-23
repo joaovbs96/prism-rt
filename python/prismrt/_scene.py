@@ -394,7 +394,7 @@ class Scene:
     def add_volume(self, file: str | None = None, *, grid_name: str = "density", values=None,
                    index_to_object=None, desc: _prism.VolumeDesc | None = None,
                    name: str | None = None, **fields) -> _prism.VolumeId:
-        """A heterogeneous volume rendered (CPU and Vulkan) under its
+        """A heterogeneous volume rendered under its
         instance's MaterialX ``volumematerial``, or as the default volume of
         its density field: an OpenVDB ``file`` (``grid_name``), or a
         dense float32 grid ``values`` of shape (z, y, x) placed by
