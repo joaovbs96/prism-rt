@@ -162,7 +162,8 @@ def images():
     white = ["--env-color", "1,1,1"]
     studio = ["--env", str(tests / "gltf" / "studio_env.hdr")]
     near = ["--camera-position", "0,0,2.6", "--camera-target", "0,0,0"]
-    obj = ["--camera-position", "0,0,6", "--camera-target", "0,0,0", "--vfov", "45"]
+    # The built-in OBJ loader gives each triangle its own tangents, whatever the option says.
+    obj = ["--camera-position", "0,0,6", "--camera-target", "0,0,0", "--vfov", "45", "--shared-tangents", "off"]
     wide = ["--camera-position", "2,1,10", "--camera-target", "2,1,0", "--vfov", "45"]
     for scene, args, tolerance in (("gltf/ktx2_only.gltf", [*near, *studio], 0.01),
                                    ("gltf/ktx2_basisu.gltf", [*near, *studio], 0.01),
