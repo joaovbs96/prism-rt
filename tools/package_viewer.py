@@ -53,7 +53,11 @@ def readme_without_viewer(text: str) -> str:
 
 def check_viewer(package: Path, version: str) -> None:
     """Without a window: the launcher starts the viewer, which has the package's version, and the
-    host, in the launchers' environment, finds the PrismRT delegate."""
+    host, in the launchers' environment, finds the PrismRT delegate. The viewer's About window
+    shows every licence file as text."""
+    binary = [str(file) for file in (package / "licenses").rglob("*") if file.is_file() and b"\0" in file.read_bytes()]
+    if binary:
+        raise SystemExit("licences that are not text files: " + ", ".join(binary))
     said = subprocess.run([str(package / LAUNCHER), "--version"], capture_output=True, text=True, errors="replace",
                           timeout=120)
     if said.returncode != 0 or said.stdout.strip() != f"PrismRT Viewer {version} (preview)":

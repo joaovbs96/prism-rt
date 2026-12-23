@@ -36,8 +36,9 @@ Other launchers
                      Drag a file with & in its path onto the window: Windows
                      cuts such a path when it starts a .bat file.
                      bin\prismrt-viewer.exe can also be started directly.
-                     It writes its log files, viewer.log and host.log, to the
-                     folder %TEMP%\prismrt-viewer.
+                     It writes its log files, viewer.log and host.log, to a
+                     folder for each run in %TEMP%\prismrt-viewer, and removes
+                     that folder when it closes, unless there was an error.
   list_devices.bat   Lists the render devices PrismRT can use.
 
 Requirements

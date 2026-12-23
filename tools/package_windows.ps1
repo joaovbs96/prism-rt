@@ -745,6 +745,10 @@ if (-not $SkipViewer) {
     if ($viewerVersion -cne "PrismRT Viewer $version (preview)") { throw "the packaged viewer is '$viewerVersion', expected version $version" }
     $renderers = & cmd /d /c "call `"$pkg\env_setup.bat`" && `"$binDir\hydra_viewport_host.exe`" --list-renderers" | Out-String
     if ($LASTEXITCODE -or $renderers -notmatch "PrismRT") { throw "the packaged viewer host does not list PrismRT ($LASTEXITCODE): $renderers" }
+    # Its About window shows every licence file as text.
+    foreach ($file in Get-ChildItem -LiteralPath $lic -Recurse -File) {
+        if ([Array]::IndexOf([IO.File]::ReadAllBytes($file.FullName), [byte]0) -ge 0) { throw "licenses\$($file.Name) is not a text file" }
+    }
 }
 
 # 5f. No file names the staging or the build folder of this machine (ASCII or

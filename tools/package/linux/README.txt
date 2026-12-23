@@ -32,8 +32,10 @@ Other launchers
                      PrismRT. Open a file with its Open button, drag one onto the
                      window, name one after the launcher, or start one of the
                      sample scenes.
-                     It writes its log files, viewer.log and host.log, to the
-                     folder prismrt-viewer of the temporary folder ($TMPDIR, else /tmp).
+                     It writes its log files, viewer.log and host.log, to a
+                     folder for each run in ~/.local/state/prismrt-viewer (or
+                     $XDG_STATE_HOME/prismrt-viewer), and removes that folder when
+                     it closes, unless there was an error.
   list_devices.sh    Lists the render devices PrismRT can use.
   prism_python.sh    The package's Python (3.12) with the prismrt module and
                      USD's pxr importable, e.g.
