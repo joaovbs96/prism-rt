@@ -1,7 +1,8 @@
 // Edits of a UsdVol volume rendered by the Hydra delegate on one device: the
-// field's grid, its file, the volume's transform, visibility and removal, and
-// a volume defined after the scene. Each edit must change the image, and the
-// delegate's image must equal a new delegate's of the same stage.
+// field's grid, its file, the volume's transform, visibility and removal, a
+// volume defined after the scene, and the volume depth setting. Each edit must
+// change the image, and the delegate's image must equal a new delegate's of the
+// same stage and settings.
 //   prism_hydra_volume_edit <cpu|vulkan|metal> <volume_cloud.usda> <other.vdb>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/rotation.h>
@@ -34,6 +35,7 @@ namespace {
 constexpr int kWidth = 48, kHeight = 48, kSamples = 16;
 
 std::string g_device;
+int g_volumeDepth = 1024;
 int failures = 0;
 
 double Stat(VtDictionary const& stats, const char* name)
@@ -57,6 +59,7 @@ std::unique_ptr<UsdImagingGLEngine> MakeEngine()
     set("prism:sampling:samples", VtValue(kSamples));
     set("prism:sampling:seed", VtValue(7));
     set("prism:sampling:adaptiveThreshold", VtValue(0.0f));
+    set("prism:paths:maxVolumeDepth", VtValue(g_volumeDepth));
     set("prism:denoise:enabled", VtValue(false));
     engine->SetEnablePresentation(false);
     engine->SetRendererAovs({HdAovTokens->color});
@@ -149,6 +152,11 @@ int main(int argc, char** argv)
         step("the volume's transform", [&] { place(cloud, GfVec3d(0.5, -0.3, 0.2), 1.4, 30.0); });
         step("its parent's transform", [&] { place(cloud.GetParentPath(), GfVec3d(-0.4, 0.3, 0.0), 0.8, 0.0); });
         step("the first grid again", [&] { field("fieldName").Set(TfToken("density")); });
+        for (int depth : {1, 1024})
+            step("the volume depth " + std::to_string(depth), [&] {
+                g_volumeDepth = depth;
+                engine->SetRendererSetting(TfToken("prism:paths:maxVolumeDepth"), VtValue(depth));
+            });
         step("another file", [&] { field("filePath").Set(SdfAssetPath(argv[3])); });
         step("grid, file and transform in one update", [&] {
             field("filePath").Set(file);
