@@ -2,6 +2,7 @@
 // as Hydra material data sources or referenced .mtlx files, and USDMesh's
 // per-prim material lookups (usd_stage_mesh.h).
 #include "usd/usd_stage_mesh.h"
+#include "usd/loaded_prims.h"
 
 #include <pxr/usd/sdf/schema.h>
 #include <pxr/usd/usd/colorSpaceAPI.h>
@@ -193,7 +194,8 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
     std::set<SdfPath> required;
     // The materials double-sided geometry binds (their back-surface variants).
     std::set<SdfPath> doubleSided;
-    for (const UsdPrim& geometry : UsdPrimRange(stage->GetPseudoRoot(), UsdTraverseInstanceProxies())) {
+    const auto predicate = UsdTraverseInstanceProxies(prism::usd_detail::LoadedPrims());
+    for (const UsdPrim& geometry : UsdPrimRange(stage->GetPseudoRoot(), predicate)) {
         if (!geometry.IsA<UsdGeomMesh>() && !geometry.IsA<UsdGeomSphere>() && !geometry.IsA<UsdGeomCube>() &&
             !geometry.IsA<UsdGeomCylinder>() && !geometry.IsA<UsdGeomCone>() && !geometry.IsA<UsdGeomCapsule>() &&
             !geometry.IsA<UsdGeomPlane>() && !geometry.IsA<UsdGeomSubset>()) continue;
