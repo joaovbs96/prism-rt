@@ -23,8 +23,6 @@ static const uint kCubicCapsulesShift = 8u;      // steps per box (roundCubicInt
 static const uint kCubicSolvesShift = 16u;
 static const uint kCurveLeft = 1u;   // the previous piece ends at this one's first vertex
 static const uint kCurveRight = 2u;  // the next piece starts at this one's last vertex
-static const uint kCurveCornerLeft = 4u;   // the cubic segments turn at their joint
-static const uint kCurveCornerRight = 8u;
 
 // Instance flags.
 static const uint kInstancePlacement = 1u;   // has a placement transform (normal/tangent matrices)

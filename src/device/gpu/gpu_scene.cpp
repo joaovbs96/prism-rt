@@ -308,13 +308,10 @@ public:
         record.attributes.z =
             cubic.boxes | cubic.capsules << kCubicCapsulesShift | cubic.solves << kCubicSolvesShift;
         auto& out = m_data.spheres;
-        const std::array<float, 3> smooth{};
         for (size_t i = 0; i < c.pieces.size(); ++i) {
             const size_t segment = i / cubic.boxes;
             const uint32_t flags = (cubic.joinedBefore(segment) ? kCurveLeft : 0u) |
-                (cubic.joinedAfter(segment) ? kCurveRight : 0u) |
-                (cubic.directionBefore(segment) != smooth ? kCurveCornerLeft : 0u) |
-                (cubic.directionAfter(segment) != smooth ? kCurveCornerRight : 0u);
+                (cubic.joinedAfter(segment) ? kCurveRight : 0u);
             out.push_back({std::bit_cast<float>(c.pieces[i]), std::bit_cast<float>(flags),
                            c.curveLengths[c.pieceCurve[i]], std::bit_cast<float>(cubic.segments[segment])});
         }

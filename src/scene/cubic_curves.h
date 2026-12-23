@@ -35,9 +35,6 @@ struct CubicCurves {
     // Whether another segment of the curve joins segment `s` at its start, its end.
     bool joinedBefore(size_t s) const { return s > 0 && segments[s - 1] + 3 == segments[s]; }
     bool joinedAfter(size_t s) const { return s + 1 < segments.size() && segments[s] + 3 == segments[s + 1]; }
-    // The joining segment's direction there; null where the curve is smooth.
-    PRISM_INTERNAL_API std::array<float, 3> directionBefore(size_t segment) const;
-    PRISM_INTERNAL_API std::array<float, 3> directionAfter(size_t segment) const;
     // The first of a box's two guards: each curve has one more than boxes.
     size_t guard(size_t box) const { return box + segments[box / boxes] - 3 * (box / boxes); }
     // The axis and radius at u, and their derivative.

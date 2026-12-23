@@ -97,8 +97,8 @@ RoundConeHit gpu_intersect_curve(GpuPrototype proto, uint primitive, float3 orig
         const uint controls = gpu_curve_controls(proto) + first;
         const RoundCubic segment = gpu_curve_segment(proto, first);
         float3 before = float3(0.0f, 0.0f, 0.0f), after = before;
-        if ((flags & kCurveCornerLeft) != 0u) before = segment.c0.xyz - gpu_sphere(controls - 1u).xyz;
-        if ((flags & kCurveCornerRight) != 0u) after = gpu_sphere(controls + 4u).xyz - segment.c3.xyz;
+        if ((flags & kCurveLeft) != 0u) before = segment.c0.xyz - gpu_sphere(controls - 1u).xyz;
+        if ((flags & kCurveRight) != 0u) after = gpu_sphere(controls + 4u).xyz - segment.c3.xyz;
         const RoundCubicHit cubic = roundCubicIntersect(
             origin, direction, segment, float(part) / float(boxes), float(part + 1u) / float(boxes),
             (proto.attributes.z >> kCubicCapsulesShift) & 0xffu, (proto.attributes.z >> kCubicSolvesShift) & 0xffu,

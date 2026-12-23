@@ -407,6 +407,7 @@ int main(int argc, char** argv)
         {"tapered", 0.4, 0.0, 0.004, true, false, 0.0},
         {"bent", 2.5, 0.001, 0.0012, false, false, 0.0},
         {"corners", 1.2, 0.004, 0.004, false, true, 0.0},
+        {"beads", 0.3, 0.002, 0.03, false, false, 0.0},
         {"off origin", 0.5, 0.002, 0.003, false, false, 10.0},
     };
     for (Shape const& shape : shapes)

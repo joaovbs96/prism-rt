@@ -58,15 +58,6 @@ RoundCubic Segment(CubicCurves const& curves, size_t segment)
     return c;
 }
 
-// The direction from a to b, null along the one from c to d.
-std::array<float, 3> CornerDirection(float const* a, float const* b, float const* c, float const* d)
-{
-    const float3 e(b[0] - a[0], b[1] - a[1], b[2] - a[2]), f(d[0] - c[0], d[1] - c[1], d[2] - c[2]);
-    const float3 n = cross(e, f);
-    if (dot(e, f) > 0.0f && dot(n, n) < 1e-6f * dot(e, e) * dot(f, f)) return {0.0f, 0.0f, 0.0f};
-    return {e.x, e.y, e.z};
-}
-
 void Bounds(RTCBoundsFunctionArguments const* args)
 {
     auto const& curves = *static_cast<CubicCurves const*>(args->geometryUserPtr);
@@ -86,13 +77,20 @@ RoundCubicHit Intersect(CubicCurves const& curves, unsigned box, RTCRay const& r
         none.t = -1.0f;
         return none;
     }
-    const std::array<float, 3> before = curves.directionBefore(segment), after = curves.directionAfter(segment);
-    const uint ends = (curves.joinedBefore(segment) ? kRoundCubicBefore : 0u) |
-        (curves.joinedAfter(segment) ? kRoundCubicAfter : 0u);
+    float const* c = &curves.controls[4 * size_t(curves.segments[segment])];
+    uint ends = 0;
+    float3 before(0.0f), after(0.0f);
+    if (curves.joinedBefore(segment)) {
+        ends |= kRoundCubicBefore;
+        before = float3(c[0] - c[-4], c[1] - c[-3], c[2] - c[-2]);
+    }
+    if (curves.joinedAfter(segment)) {
+        ends |= kRoundCubicAfter;
+        after = float3(c[16] - c[12], c[17] - c[13], c[18] - c[14]);
+    }
     return roundCubicIntersect(origin, direction, Segment(curves, segment), float(part) / float(curves.boxes),
-                               float(part + 1) / float(curves.boxes), curves.capsules, curves.solves, ends,
-                               float3(before[0], before[1], before[2]), float3(after[0], after[1], after[2]), ray.tnear,
-                               ray.tfar, false);
+                               float(part + 1) / float(curves.boxes), curves.capsules, curves.solves, ends, before, after,
+                               ray.tnear, ray.tfar, false);
 }
 
 // Whether `ray` meets the box's part of the curve: ends it there and fills `hit`.
@@ -143,18 +141,6 @@ void OccludedByCubic(RTCOccludedFunctionNArguments const* args, RTCFilterFunctio
                                             reinterpret_cast<RTCRayN*>(ray), reinterpret_cast<RTCHitN*>(&hit), 1};
     if (filter) filter(&found);
     ray->tfar = valid ? -INFINITY : end;
-}
-
-std::array<float, 3> CubicCurves::directionBefore(size_t segment) const
-{
-    float const* c = &controls[4 * size_t(segments[segment])];
-    return joinedBefore(segment) ? CornerDirection(c - 4, c, c, c + 4) : std::array<float, 3>{};
-}
-
-std::array<float, 3> CubicCurves::directionAfter(size_t segment) const
-{
-    float const* c = &controls[4 * size_t(segments[segment]) + 12];
-    return joinedAfter(segment) ? CornerDirection(c, c + 4, c - 4, c) : std::array<float, 3>{};
 }
 
 std::array<float, 4> CubicCurves::point(size_t segment, float u) const
