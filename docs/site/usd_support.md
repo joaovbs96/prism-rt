@@ -165,7 +165,7 @@ Subsurface scattering, coloured glass and fog in a closed mesh come from the mat
 
 ### Volumes
 
-A `UsdVolVolume` renders on the CPU and Vulkan, in a build with OpenVDB. Metal does not render volumes yet: such a scene [renders on the CPU](../devices.md#fallback-to-the-cpu) with a warning, or is an error when the Metal device was asked for. Its fields are `OpenVDBAsset` prims: `filePath` (resolved relative to its layer, at the render time; a file on disk), `fieldName` (the grid: float, double or half, not a level set; the file's first such grid when empty) and the volume's transform.
+A `UsdVolVolume` renders on the CPU and Vulkan, in a build with OpenVDB. Metal does not render volumes yet: such a scene [renders on the CPU](../devices.md#fallback-to-the-cpu) with a warning, or is an error when the Metal device was asked for. Its fields are `OpenVDBAsset` prims: `filePath` (resolved relative to its layer, at the render time; a file on disk), `fieldName` (the grid: float, double or half, not a level set; the file's first such grid when empty). The volume's transform places the grid; a transform on a field prim is ignored.
 
 **Without a material** the `density` field renders as the default volume: the extinction is the density per scene unit (per metre with auto media units), the albedo 1 and the phase isotropic.
 
@@ -190,7 +190,7 @@ A volume has no surface: the depth, normal, position and id AOVs hold what is be
 
 A path ends after 1024 scattering events in volumes and media. Thick volumes that absorb almost nothing, such as dense white clouds, come out too dark; a warning gives the number of paths that ended. A lower [`maxVolumeDepth`](../hydra_settings.md#paths-prismpaths) takes away more light.
 
-A scene with volumes renders without [manifold next-event estimation and the caustic pass](../hydra_settings.md#paths-prismpaths): light through smooth glass is noisier there.
+A scene with volumes renders without [manifold next-event estimation and the caustic pass](../hydra_settings.md#paths-prismpaths): light through smooth glass is noisier there. A volume inside a closed mesh whose fog only absorbs light (IOR 1, no scattering) gets no light samples: it is noisier, and lights without a size, such as distant lights with angle 0, do not light it.
 
 Open only volume files that you trust. The sizes in a file are not checked, so a damaged one can ask for any amount of memory.
 
