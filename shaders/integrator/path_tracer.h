@@ -3620,6 +3620,21 @@ struct PathTracer {
         return true;
     }
 
+    // Whether a reflection inside an interior leaves through the triangle: wi
+    // lies between the interpolated and the triangle's surface, where nothing
+    // blocks the shadow ray (grey specks at the edges of subsurface shadows).
+    bool reflectsOut(PRISM_IN(Hit) hit, float3 wi)
+    {
+#if PRISM_NESTED_DIELECTRICS
+        const bool inside = path.mediumCount > 0u;
+#else
+        const bool inside = path.inMedium;
+#endif
+        return inside && !hit.surface.front_face &&
+               dot(hit.surface.n, hit.surface.d) * dot(hit.surface.n, wi) < 0.0f &&
+               dot(hit.surface.n_g, hit.surface.d) * dot(hit.surface.n_g, wi) > 0.0f;
+    }
+
     // Next-event estimation: the light sample weighted against BSDF
     // sampling, if the shadow ray reaches the light.
     void connectLight(PRISM_IN(Hit) hit, LightConnection light, BsdfEvaluation f)
@@ -3628,7 +3643,7 @@ struct PathTracer {
         // Unless its straight shadow ray reaches the light, MNEE may connect it.
         mneeSeed = light.mneeCandidate;
 #endif
-        if (!light.valid) return;
+        if (!light.valid || reflectsOut(hit, light.wi)) return;
 #if PRISM_FEATURE_CAUSTIC_PASS
         // The caustic pass weighs this path between the path tracer's hit and
         // light tracing (causticNeeExcluded).
@@ -3675,10 +3690,15 @@ struct PathTracer {
     // Absorption, media, Russian roulette and the next segment.
     void continuePath(PRISM_IN(Hit) hit, SurfaceVertex vertex, MaterialResult material)
     {
-        const BsdfSample bs = material.sample;
+        BsdfSample bs = material.sample;
         if (!bs.scattered) {
             path.active = false;
             return;
+        }
+        // It stays inside, mirrored at the triangle: absorbing it darkens coarse glass.
+        if (!bs.transmitted && !bs.null_event && reflectsOut(hit, bs.wi)) {
+            const float3 ng = normalize(hit.surface.n_g);
+            bs.wi = bs.wi - ng * (2.0f * dot(ng, bs.wi));
         }
 #if PRISM_FEATURE_MNEE
         if (mneeOn) mneeAdvance(hit, vertex, bs);

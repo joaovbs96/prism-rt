@@ -246,7 +246,7 @@ struct GpuShadingGeometry {
     bool onShading;    // the outgoing direction is on the same side of `mapped` and the interpolated normal
     bool onGeometric;  // ... and the triangle's
     float3 shading;    // the interpolated normal
-    float3 mapped;
+    float3 mapped;     // the BSDFs' geometric normal
 };
 GpuShadingGeometry gpu_mdl_shading_geometry(SurfaceHit hit, GpuMaterial material, bool backface,
                                             inout Shading_state_material state, float3 k1, float3 ior1, float3 ior2)
@@ -277,7 +277,8 @@ GpuShadingGeometry gpu_mdl_shading_geometry(SurfaceHit hit, GpuMaterial material
     if (g_prism_captured_several) {
         g.overrides = g_prism_captured_triangle || dot(g.shading, k1) * dot(geometric, k1) < 0.0f;
         if (g.overrides)
-            state.geom_normal = g_prism_shading_normal = g_prism_captured_normal = g_prism_captured_input = geometric;
+            state.geom_normal = g.mapped = g_prism_shading_normal = g_prism_captured_normal = g_prism_captured_input =
+                geometric;
     } else if (dot(abs(n - g.shading), (float3)1.0f) > 1e-5f) {
         g.onShading = dot(g.shading, k1) * dot(n, k1) > 0.0f;
         g.onGeometric = dot(geometric, k1) * dot(n, k1) > 0.0f;
@@ -297,9 +298,11 @@ void gpu_mdl_restore_geometry(GpuShadingGeometry g, inout Shading_state_material
 }
 
 // k2 on the same side of the BSDFs' surface and of the interpolated or the
-// triangle's and, for a sampled event (`event`), on the side its kind needs.
-bool gpu_mdl_side_allowed(GpuShadingGeometry g, float3 k1, float3 k2, bool event, bool transmission)
+// triangle's and, for a sampled event (`event`), on the side its kind needs;
+// across the BSDFs' surface only across the triangle too.
+bool gpu_mdl_side_allowed(GpuShadingGeometry g, SurfaceHit hit, float3 k1, float3 k2, bool event, bool transmission)
 {
+    if (!transmissionCrossesTriangle(g.mapped, gpu_mdl_geometric_normal(hit), k1, k2)) return false;
     if (!g.flat) return true;
     const float side = dot(g.mapped, k2);
     if (!((g.onShading && side * dot(g.shading, k2) > 0.0f) ||
@@ -433,7 +436,7 @@ BsdfSample gpu_mdl_sample(SurfaceHit hit, GpuMaterial material, inout Shading_st
         gpu_bsdf_inputs_finite(state, wo);
     // A direction on the wrong side of the geometric surface: an absorption.
     if (data.event_type != 0 && !libbsdfNonFinite &&
-        gpu_mdl_side_allowed(geometry, wo, data.k2, true, (data.event_type & 16) != 0)) {
+        gpu_mdl_side_allowed(geometry, hit, wo, data.k2, true, (data.event_type & 16) != 0)) {
         s.scattered = true;
         s.wi = data.k2;
         s.color = data.bsdf_over_pdf;
@@ -482,7 +485,7 @@ BsdfEvaluation gpu_mdl_evaluate(SurfaceHit hit, GpuMaterial material, inout Shad
     const GpuShadingGeometry geometry = gpu_mdl_shading_geometry(hit, material, backface && thinWalled, state,
                                                                  data.k1, data.ior1, data.ior2);
     // A direction on the wrong side of the geometric surface: a zero BSDF.
-    if (!gpu_mdl_side_allowed(geometry, data.k1, data.k2, false, false)) {
+    if (!gpu_mdl_side_allowed(geometry, hit, data.k1, data.k2, false, false)) {
         gpu_mdl_restore_geometry(geometry, state);
         result.valid = true;
         return result;

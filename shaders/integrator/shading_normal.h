@@ -78,3 +78,11 @@ inline float3 adaptMappedNormal(float3 n, float3 shading, float3 ng, float3 wo)
     }
     return result;
 }
+
+// Whether a BSDF may pass light between k1 (the viewer) and k2: across its surface
+// (normal n) only where they also lie on two sides of the triangle (ng). Else a lamp
+// between the two surfaces shone, unshadowed, through the entry of subsurface media.
+inline bool transmissionCrossesTriangle(float3 n, float3 ng, float3 k1, float3 k2)
+{
+    return dot(n, k1) * dot(n, k2) >= 0.0f || dot(ng, k1) * dot(ng, k2) < 0.0f;
+}

@@ -110,6 +110,13 @@ bool SetsNormals(mi::neuraylib::ICompiled_material const* material)
     return false;
 }
 
+bool TransmissionCrossesTriangle(mi::Float32_3 const& n, mi::Float32_3 const& ng, mi::Float32_3 const& k1,
+                                 mi::Float32_3 const& k2)
+{
+    const auto vector = [](mi::Float32_3 const& v) { return float3(v.x, v.y, v.z); };
+    return transmissionCrossesTriangle(vector(n), vector(ng), vector(k1), vector(k2));
+}
+
 void NativeTextureRuntime::AdaptNormal(float out[3],
                                        mi::neuraylib::Shading_state_material_with_derivs const* state,
                                        float const normal[3])

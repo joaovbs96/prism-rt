@@ -4,6 +4,7 @@
 // evaluation, emission, cutout, media and displacement. Inline, as in the
 // class body: devices and the material's own uniform evaluations call it.
 
+#include "material/mdl/adapt_normal.h"
 #include "material/mdl/mdl_material.h"
 
 // The hit shaded next on this thread, as BSDF calls read it besides the state,
@@ -145,9 +146,11 @@ public:
     }
     ShadingGeometry(const ShadingGeometry&) = delete;
     ShadingGeometry& operator=(const ShadingGeometry&) = delete;
-    // k2 on the same side of the lobes' surface and of the interpolated or the triangle's.
+    // k2 on the same side of the lobes' surface and of the interpolated or the triangle's; across the
+    // BSDFs' surface, with or without a mapped normal, only across the triangle too.
     bool allows(const mi::Float32_3& k2) const
     {
+        if (!mdl::TransmissionCrossesTriangle(m_state.geom_normal, m_geometric, m_k1, k2)) return false;
         const float side = Dot(m_normal, k2);
         return !m_flat || (m_onShading && side * Dot(m_shading, k2) > 0.0f) ||
             (m_onGeometric && side * Dot(m_geometric, k2) > 0.0f);
@@ -155,7 +158,7 @@ public:
     // A sampled event: also on the side its kind needs.
     bool allows(const mi::Float32_3& k2, bool transmission) const
     {
-        return !m_flat || (allows(k2) && (Dot(m_normal, m_k1) * Dot(m_normal, k2) < 0.0f) == transmission);
+        return allows(k2) && (!m_flat || (Dot(m_normal, m_k1) * Dot(m_normal, k2) < 0.0f) == transmission);
     }
 
 private:

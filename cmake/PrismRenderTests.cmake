@@ -772,6 +772,41 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             "${prism_parity_smoothed_box_flat_map_dir}/cli/image.exr" --tolerance 0.02 --mean-tolerance 0.002)
     set_tests_properties(prism_smoothed_box_flat_map_matches_unmapped PROPERTIES
         FIXTURES_REQUIRED "prism_parity_smoothed_box_unmapped;prism_parity_smoothed_box_flat_map")
+    # A lamp in front of a card but behind its leaning vertex normals: subsurface and thin-walled
+    # materials pass no light there, neither through the surface nor by a reflection from inside.
+    # A leaf lit from behind keeps its light.
+    set(_prism_leaning_normals_devices cpu)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_leaning_normals_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_leaning_normals_devices metal)
+    endif()
+    foreach(_device IN LISTS _prism_leaning_normals_devices)
+        set(_suffix "")
+        if(NOT _device STREQUAL "cpu")
+            set(_suffix _${_device})
+        endif()
+        prism_add_parity_fixture(NAME leaning_normals${_suffix} SCENE tests/hydra/fixtures/leaning_normals.usda
+            WIDTH 80 HEIGHT 16 SPP 64 CLI_DEVICE ${_device} NO_DOME)
+        # Each card's columns and mean.
+        foreach(_cards "diffuse|3 13|0.0558|0.002" "subsurface|19 29|0.0026|0.004" "thin_walled|35 45|0|0.0005"
+                "mapped|51 61|0.005|0.005" "leaf|67 77|0.2879|0.005")
+            string(REPLACE "|" ";" _cards "${_cards}")
+            list(GET _cards 0 _name)
+            list(GET _cards 1 _columns)
+            list(GET _cards 2 _mean)
+            list(GET _cards 3 _tolerance)
+            string(REPLACE " " ";" _columns "${_columns}")
+            list(GET _columns 0 _first)
+            list(GET _columns 1 _last)
+            add_test(NAME prism_leaning_normals_${_name}${_suffix}
+                COMMAND prism_compare_images "${prism_parity_leaning_normals${_suffix}_dir}/cli/image.exr"
+                    --expect-mean ${_mean} --mean-tolerance ${_tolerance} --crop ${_first} 4 ${_last} 12)
+            set_tests_properties(prism_leaning_normals_${_name}${_suffix} PROPERTIES
+                FIXTURES_REQUIRED prism_parity_leaning_normals${_suffix})
+        endforeach()
+    endforeach()
     # gltf_pbr transmission with thickness 0 is thin-walled in both loaders;
     # the CLI's image shows the stripes behind the thin walls in place.
     prism_add_parity_fixture(NAME gltf_thin_walled SCENE tests/hydra/fixtures/gltf_thin_walled.usda
