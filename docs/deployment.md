@@ -47,7 +47,7 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 .\tools\package_windows.ps1 -OutputDir <folder>
 ```
 
-- The script finds the dependencies through the `PRISM_*` variables, `prism_local_env.ps1` and `build\prism-runtime.json`. Parameters such as `-UsdRoot` and `-MdlSdkRoot` replace them.
+- The script finds the dependencies through the `PRISM_*` variables, `prism_local_env.ps1` and `build\prism-runtime.json`. Parameters such as `-UsdRoot` and `-MdlSdkRoot` replace them. For a build on the [dependency bundle](dependency_bundle.md#packages-wheels-and-ci), it finds them in the bundle.
 - The package contains the [glTF and OBJ plugins](#gltf-and-obj-plugins) and [PrismRT Viewer](#prismrt-viewer), which you build first. `-SkipFileFormats` and `-SkipViewer` make a package without them.
 - `-Commit` sets the revision in the file name. `-SkipPip` and `-SkipZip` save time while you test.
 - The build must use the Python version of `tools/deps.json`.
@@ -186,8 +186,8 @@ The workflows run on GitHub's hosted runners, which have no GPU. `ci.yml` runs o
 
 | Workflow | Does |
 | --- | --- |
-| `windows.yml`, `macos.yml` | Build and cache the dependencies in separate jobs, then build PrismRT, run the CPU tests (`tools/run_ci_tests.py --tier full`), and make and test the package and the four split wheels |
-| `linux.yml` | Runs `tools/build_wheels_manylinux.sh` in parts. The image layers are the cache, kept in a registry with `--cache-from` and `--cache-to`. Makes the wheels and the package, and runs the CPU tests in the package's build (`tools/run_ci_tests.py --tier full`) |
+| `windows.yml`, `macos.yml` | Fetch the [dependency bundles](dependency_bundle.md#packages-wheels-and-ci) (or build and cache the dependencies in separate jobs, with the input `bundle` off), then build PrismRT, run the CPU tests (`tools/run_ci_tests.py --tier full`), and make and test the package and the four split wheels |
+| `linux.yml` | Runs `tools/build_wheels_manylinux.sh --bundle` (or without it and in parts, with the input `bundle` off). The image layers are the cache, kept in a registry with `--cache-from` and `--cache-to`. Makes the wheels and the package, and runs the CPU tests in the package's build (`tools/run_ci_tests.py --tier full`) |
 | `ci.yml` | Runs the three platform workflows with the full test suite on every push to `main` (never cancelled by a later push) and on request. The packages and wheels of a `main` run are kept for 90 days, those of other runs for 14. The platform workflows attest the build provenance of every package and wheel |
 | `pypi-release.yml` | Runs on a `vX.Y.Z` tag. Builds nothing: takes the packages and wheels of the `ci.yml` run of the tag's commit on `main` (see below), checks the twelve wheels (`tools/ci/check_dists.py`, `twine check`), uploads them to PyPI with trusted publishing and attaches the packages, the wheels and their checksums to a draft release (see below) |
 

@@ -28,6 +28,25 @@ The `full` profile has the CPython that OpenUSD's bindings were built with: in `
 Windows, in the prefix itself elsewhere. On Windows `prism-deps.cmake` selects it; with a preset, pass it
 as `-DPython3_ROOT_DIR` to build with it instead of an installed Python 3.12.
 
+## Packages, wheels and CI
+
+`tools/bundle_env.py <prefix>` prints the `PRISM_*` dependency roots of an extracted bundle, for a build that takes its
+dependencies from `cmake/PrismLocalDependencies.cmake.example`. All roots are the one prefix; the folders below it
+come from the bundle's description (`share/prism-rt-deps`).
+
+The package and wheel scripts recognise a build on a bundle by its `PRISM_DEPS_PREFIX`. They copy named
+files only, so the result has the same files as with separate prefixes. They take each licence from
+`share/licenses/<name>` in the bundle. A missing licence stops them, and so does one file that is taken for two
+components.
+
+`windows.yml`, `macos.yml` and `linux.yml` take the full profile for the build and the package, and the wheel
+profile for the wheels. The input `bundle` selects this. With `false`, the workflow builds the
+dependencies itself. To go back for every run, change the input's default. The input `deps-run` takes the bundles from
+a CI run of the deps repository instead of its release, to test a stack before its release.
+
+The bundle does not have vk_oidn, nanobind, the Vulkan SDK (Windows, macOS), the pip packages of the private Python or
+the USD plugins. The workflows still fetch or build them.
+
 ## Bump the stack
 
 1. In the deps repository, edit `pins.json`, merge, and have a `stack-<N>` release published (see its

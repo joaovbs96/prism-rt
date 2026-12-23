@@ -2048,8 +2048,8 @@ set_tests_properties(prism_package_licences_test PROPERTIES PASS_REGULAR_EXPRESS
 add_test(NAME prism_viewer_sources_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/viewer_sources_test.py")
 set_tests_properties(prism_viewer_sources_test PROPERTIES PASS_REGULAR_EXPRESSION "viewer sources: ok")
-# In one merged prefix the Linux package copies only USD's own entries of the
-# shared lib folder to usd/lib.
+# From one merged prefix the packages copy only OpenUSD's own entries of the
+# shared lib folder, and only CPython's of the others.
 add_test(NAME prism_package_usd_lib_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_usd_lib_test.py")
 set_tests_properties(prism_package_usd_lib_test PROPERTIES PASS_REGULAR_EXPRESSION "package usd lib: ok")
