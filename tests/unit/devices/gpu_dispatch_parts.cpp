@@ -7,6 +7,7 @@
 #include "session/refinement_tiles.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <deque>
 #include <functional>
 #include <iostream>
@@ -25,6 +26,15 @@ void check(bool condition, std::string const& what)
     if (condition) return;
     std::cerr << "FAILED: " << what << '\n';
     ++failures;
+}
+
+void setMaxLights(const char* value)
+{
+#ifdef _WIN32
+    _putenv_s("PRISM_GPU_MAX_LIGHTS", value);
+#else
+    setenv("PRISM_GPU_MAX_LIGHTS", value, 1);
+#endif
 }
 
 constexpr double kDriverLimit = 2.0, kPartSeconds = 0.24;
@@ -286,12 +296,23 @@ int main(int argc, char** argv)
 
     // Each path tests every light: more of them, smaller first parts.
     {
+        setMaxLights("");
         const uint32_t most = uint32_t(MaxAnalyticLights(32));
         const double cost = kLightCost * double(most);
         PartSizes sizes(kPartSeconds, cost);
         check(Trace(sizes, kPixels / 64, 1, 0.0, Uniform(3.0 * cost)).longest < kDriverLimit, "the most lights");
         check(LightLimitError(most, 32).empty() && !LightLimitError(most + 1, 32).empty(), "the limit on the lights");
         check(MaxAnalyticLights(64) < most && MaxAnalyticLights(4) > most, "the limit follows the depth");
+        check(LightLimitError(most + 1, 32).find("PRISM_GPU_MAX_LIGHTS") != std::string::npos, "the error names the variable");
+        setMaxLights("20000");
+        check(LightLimitError(20000, 32).empty() && !LightLimitError(20001, 32).empty(), "a raised limit");
+        setMaxLights("0");
+        check(LightLimitError(UINT32_MAX, 32).empty(), "no limit");
+        for (const char* text : {"junk", "-1", "5x", " 5"}) {
+            setMaxLights(text);
+            check(MaxAnalyticLights(32) == most, std::string("the default limit with \"") + text + '"');
+        }
+        setMaxLights("");
     }
 
     if (failures == 0) std::cout << "dispatch parts: all checks passed\n";

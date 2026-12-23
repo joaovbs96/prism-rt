@@ -111,7 +111,7 @@ A display driver stops GPU work that runs too long, on Windows after about two s
 
 - **Images, passes and previews** are traced in parts, each a submission of its own. A part's size follows from the GPU time of the parts before it. A new view, image size or scene starts with a small part, whatever the last one cost; the next samples of the same view are whole on a fast GPU, and in several parts on a slow one or in a scene with long paths. The image does not depend on the parts. A cancelled image, an abandoned pass and a path-traced preview end after the part that runs.
 - **Denoising** on Vulkan runs each of its networks in a submission of its own.
-- **Lights.** Every ray tests each light of the scene, and one path cannot be divided. A scene with more than 8,000 lights at the default maximum depth of 32 (264,000 divided by the depth plus one) renders on the CPU, which is slow with that many lights, or fails with `--device vulkan` or `--device metal`, with both numbers in the message. Dome lights and emissive geometry do not count.
+- **Lights.** Every ray tests each light of the scene, and one path cannot be divided. A scene with more than 8,000 lights at the default maximum depth of 32 (264,000 divided by the depth plus one) renders on the CPU, which is slow with that many lights, or fails with `--device vulkan` or `--device metal`, with both numbers in the message. `PRISM_GPU_MAX_LIGHTS` sets another limit; on a slow GPU, a path among more lights can outlast the driver's limit. Dome lights and emissive geometry do not count.
 
 `PRISM_GPU_VERBOSE=1` prints how many dispatches each image, pass and preview took, and the time of the longest.
 
@@ -134,6 +134,7 @@ Besides the variables above, these are for tuning and diagnosis. The images stay
 | --- | --- |
 | `PRISM_GPU_VERBOSE=1` | Prints the GPU device's setup steps |
 | `PRISM_GPU_TIMEOUT_SECONDS` | Seconds after which an unfinished GPU submission is an error; default 60 |
+| `PRISM_GPU_MAX_LIGHTS=<n>` | The most lights a scene may have on the GPU, instead of the limit [above](#time-limits); `0`: no limit. More lights can end in "device lost" on a slow GPU |
 | `PRISM_GPU_SAMPLE_BATCH=1` | Traces one sample per dispatch instead of several |
 | `PRISM_GPU_COST_PROFILE=1` or `=<file>.exr` | Writes the cost of each pixel to an EXR file |
 | `PRISM_GPU_MEDIUM_GUIDING=0` | Turns [medium guiding](hydra_settings.md#paths-prismpaths) off on the GPU |

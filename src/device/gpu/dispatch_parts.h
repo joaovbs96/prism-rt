@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <format>
 #include <numeric>
 #include <string>
@@ -120,8 +121,17 @@ inline constexpr double kLightCost = 1e-8;
 inline constexpr uint64_t kMaxLightTests = 264000;
 
 // The most analytic lights the GPU devices take with paths of up to `maxDepth`
-// bounces.
-inline uint64_t MaxAnalyticLights(int maxDepth) { return kMaxLightTests / uint64_t(std::max(maxDepth, 0) + 1); }
+// bounces, or PRISM_GPU_MAX_LIGHTS (0: no limit).
+inline uint64_t MaxAnalyticLights(int maxDepth)
+{
+    const char* value = std::getenv("PRISM_GPU_MAX_LIGHTS");
+    if (value && *value >= '0' && *value <= '9') {
+        char* end = nullptr;
+        const unsigned long long lights = std::strtoull(value, &end, 10);
+        if (*end == 0) return lights > 0 ? lights : UINT64_MAX;
+    }
+    return kMaxLightTests / uint64_t(std::max(maxDepth, 0) + 1);
+}
 
 // Empty when the GPU devices take a scene of `lights` analytic lights, else
 // the error.
@@ -129,7 +139,8 @@ inline std::string LightLimitError(uint32_t lights, int maxDepth)
 {
     if (lights <= MaxAnalyticLights(maxDepth)) return {};
     return std::format("too many lights for the GPU: every ray tests each of the scene's {} lights, and the GPU devices "
-                       "take at most {} with a maximum depth of {}; use emissive geometry for some, or a lower depth",
+                       "take at most {} with a maximum depth of {}; use emissive geometry for some or a lower depth, "
+                       "or raise PRISM_GPU_MAX_LIGHTS (0: no limit), at the risk that the driver resets a slow GPU",
                        lights, MaxAnalyticLights(maxDepth), maxDepth);
 }
 
