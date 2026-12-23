@@ -1,7 +1,7 @@
 #pragma once
 
 // The polygon conversion of meshes that neither refine nor displace, for the
-// public scene's commit (src/scene/commit.cpp): fan triangulation, a vertex
+// public scene's commit (src/scene/commit.cpp): faces cut as Hydra's, a vertex
 // per point unless a primvar varies per face or face corner (then one per
 // corner), positions and normals transformed by `world` (identity:
 // prototype space). Normals follow Hydra's conversion: generated ones face
@@ -31,7 +31,10 @@ namespace prism::mesh {
 // scene derives afterwards over the merged vertices, are shared between the faces
 // there. A mesh indexed by point has one vertex per point either way. Off (the
 // default) leaves every mesh as it was.
-bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out, std::vector<int>& coarseFaces,
-                      bool mergeCorners = false);
+//
+// `cutPoints`: the points faces are cut on, for a deforming mesh's steps to keep its static
+// triangles (same point count); null: the source's own.
+PRISM_INTERNAL_API bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out, std::vector<int>& coarseFaces,
+                      bool mergeCorners = false, PrimvarView const* cutPoints = nullptr);
 
 } // namespace prism::mesh

@@ -41,6 +41,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 
 - **Python: enum options take names.** `SceneOptions.bvh_quality` and `SceneOptions.shared_tangents` now accept strings such as `"low"`, as the other enum fields do, and still take numbers. The new `ProgressiveOptions.cpu_worker_priority` takes strings too. `prismrt` exports `CpuWorkerPriority`, `BvhQuality`, `SharedTangents`, `MneeMode`, `CausticPassMode` and `GpuTextureFilter`.
+- **Concave polygons in the command line, C++ SDK and Python.** A concave face of a mesh without subdivision refinement was cut into a fan from its first corner and filled across its notch; it is now cut inside its outline, as in Hydra. Convex faces give the same triangles as before.
 - **Fireflies in low-roughness glass.** A path sampled by a nearly smooth lobe no longer picks up the weight of the lobe's multiple-scattering part, which left rare, very bright pixels.
 - **Metal: SPIRV-Cross shaders with API validation.** The texture table the SPIRV-Cross path binds is allocated at the size its shaders declare, so renders no longer stop at a Metal validation assert; the table is bounded at one million textures per stage.
 - **USD colour space names with older OpenColorIO configs.** Where a config lacks USD's name for a space (`lin_ap1_scene`, `srgb_rec709_scene` and eight more) but has its older name, lights, light textures and display colours tagged with it are now converted; they used to be read as untagged. A tag the config does not know prints a warning, once per name.

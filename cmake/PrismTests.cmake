@@ -689,6 +689,10 @@ add_test(NAME prism_shared_tangents_test COMMAND prism_shared_tangents_test)
 add_executable(prism_vertex_merge_test tests/unit/mesh/vertex_merge_test.cpp)
 target_link_libraries(prism_vertex_merge_test PRIVATE PrismRT::core)
 add_test(NAME prism_vertex_merge_test COMMAND prism_vertex_merge_test)
+# The polygon conversion cuts concave faces inside their outline and fans convex ones.
+add_executable(prism_polygon_triangulation_test tests/unit/mesh/polygon_triangulation_test.cpp)
+target_link_libraries(prism_polygon_triangulation_test PRIVATE PrismRT::core)
+add_test(NAME prism_polygon_triangulation_test COMMAND prism_polygon_triangulation_test)
 # A displaced mesh prepared before its material is known and then displaced is the one-step conversion.
 add_executable(prism_prepare_displace_test tests/unit/mesh/prepare_displace_test.cpp)
 target_link_libraries(prism_prepare_displace_test PRIVATE PrismRT::core)
