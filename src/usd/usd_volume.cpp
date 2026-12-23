@@ -1,5 +1,6 @@
 #include "usd/usd_volume.h"
 
+#include "core/utf8_path.h"
 #include "renderer/logger.h"
 #include "scene/volume_grid.h"
 
@@ -54,7 +55,7 @@ std::optional<VolumeDesc> MakeVolumeDesc(std::string const& volumePath, std::vec
         if (source.file.GetAssetPath().empty()) return fail(what + " has no filePath");
         const std::string file = ResolveFile(source.file, context);
         std::error_code error;
-        if (file.empty() || !std::filesystem::is_regular_file(file, error))
+        if (file.empty() || !std::filesystem::is_regular_file(Utf8Path(file), error))
             return fail("the file '" + source.file.GetAssetPath() +
                         (file.empty() ? "' does not resolve" : "' is not a file on disk"));
         if (source.fieldIndex > 0)

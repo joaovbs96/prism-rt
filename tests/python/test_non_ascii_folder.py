@@ -1,4 +1,4 @@
-"""Scenes, the files they read, images, the caches, the OpenColorIO config and
+"""Scenes, the files they read, volumes, images, the caches, the OpenColorIO config and
 messages in a folder whose name has characters outside ASCII, some of them
 outside the Windows code page, which is the one of this Python: exactly the
 images of a folder with a plain name."""
@@ -6,6 +6,7 @@ images of a folder with a plain name."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +22,7 @@ sys.path.insert(0, str(SOURCE / "tests/unit/cli"))
 from non_ascii_folders import NAMES, make_scenes, write_color_config  # noqa: E402
 
 SCENES = {"usd": "scene.usda", "gltf": "scene.gltf", "obj": "textured.obj"}
+VOLUMES = Path(os.environ.get("PRISM_TEST_PACKAGE", "")).parent / "volume_fixture"
 
 
 @pytest.fixture(scope="module")
@@ -61,6 +63,53 @@ def test_scene_and_image(kind, folder_renderer, tmp_path):
         assert (folder / "image.exr").is_file()
         images.append(np.array(result.aovs["color"]))
     assert np.array_equal(*images)
+
+
+SMOKE = """<?xml version="1.0"?>
+<materialx version="1.39">
+  <absorption_vdf name="Vdf" type="VDF">
+    <input name="absorption" type="vector3" value="0.5, 1, 1.5" />
+  </absorption_vdf>
+  <volume name="Shader" type="volumeshader">
+    <input name="vdf" type="VDF" nodename="Vdf" />
+  </volume>
+  <volumematerial name="Smoke" type="material">
+    <input name="volumeshader" type="volumeshader" nodename="Shader" />
+  </volumematerial>
+</materialx>"""
+
+
+@pytest.mark.skipif(not (VOLUMES / "volume_material.usda").exists(),
+                    reason="needs the volume fixture (CTest, PRISM_ENABLE_OPENVDB)")
+@pytest.mark.parametrize("kind", ["usd", "scene"])
+def test_volume(kind, folder_renderer, tmp_path):
+    """An OpenVDB file and a volume material's document, from a stage and through the scene."""
+    images = []
+    for name in reversed(NAMES):
+        folder = tmp_path / name
+        folder.mkdir()
+        shutil.copy(VOLUMES / "volume_cloud.vdb", folder / f"{name}.vdb")
+        scene = folder_renderer.create_scene()
+        if kind == "usd":
+            loader = pytest.importorskip("prismrt.usd")
+            text = (VOLUMES / "volume_material.usda").read_text(encoding="utf-8")
+            (folder / "scene.usda").write_text(text.replace("volume_cloud.vdb", f"{name}.vdb"), encoding="utf-8")
+            assert loader.load(scene, folder / "scene.usda").volumes == 1
+        else:
+            (folder / f"{name}.mtlx").write_text(SMOKE, encoding="utf-8")
+            scene.add_environment(color=(0.5, 0.5, 0.5))
+            scene.add_material(mtlx_file=folder / f"{name}.mtlx", name="smoke")
+            scene.add_volume(str(folder / f"{name}.vdb"), name="cloud")
+            scene.add_instance("cloud", materials=["smoke"])
+        scene.commit()
+        problems = [d.message for d in scene.diagnostics() if d.level != prism.DiagnosticLevel.Info]
+        assert not problems
+        camera = prism.Camera.look_at((0, 0, 6), (0, 0, 0), vertical_fov=40, aspect=1.0)
+        result = folder_renderer.create_session(scene, device="cpu", allow_fallback=False, width=32, height=32,
+                                                camera=camera, samples=4, adaptive_threshold=0.0).render()
+        images.append(np.array(result.aovs["color"]))
+    assert np.array_equal(*images)
+    assert images[0].std() > 0.01  # the volume is in the image
 
 
 def test_errors_name_the_file(folder_renderer, tmp_path):

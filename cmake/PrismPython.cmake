@@ -265,7 +265,7 @@ if(PRISM_BUILD_HYDRA)
             SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
     endforeach()
     if(PRISM_ENABLE_OPENVDB)
-        set_tests_properties(prism_python_volume prism_python_parity_volume_usd PROPERTIES
+        set_tests_properties(prism_python_volume prism_python_non_ascii_folder prism_python_parity_volume_usd PROPERTIES
             FIXTURES_REQUIRED prism_volume_fixture)
     endif()
     # The caches start on first use: importing the package, loading the Hydra

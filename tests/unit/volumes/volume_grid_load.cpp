@@ -8,12 +8,15 @@
 //     unnamed field takes the first fog grid;
 //   - a level set is rejected, by name or as the only grid;
 //   - a grid in use is shared until its file changes;
+//   - a file whose name has characters outside ASCII is read by its UTF-8
+//     name, with the code page of the system;
 //   - a file that is cut short is an error that names it.
 //   prism_volume_grid_load_test <directory for the files>
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/types.h"
 #include "integrator/volume_grid.h"
 #include "integrator/volumes.h"
+#include "core/utf8_path.h"
 #include "device/cpu/cpu_volumes.h"
 
 #include <openvdb/openvdb.h>
@@ -263,6 +266,23 @@ void Sharing()
     Check(first->activeVoxels == 1, "a grid in use keeps its values");
 }
 
+void NonAsciiName()
+{
+    const std::string plain = Write("cloud.vdb", {Blob<openvdb::FloatGrid>("density")});
+    // Characters inside and outside the Windows code page.
+    const std::string name = "Wolke \xC3\xBC \xC3\xA9 \xE5\xA0\xB4\xE9\x9D\xA2.vdb";
+    const std::filesystem::path path = directory / prism::Utf8Path(name);
+    std::filesystem::copy_file(plain, path, std::filesystem::copy_options::overwrite_existing);
+    try {
+        const auto grid = prism::volume::LoadGrid(prism::Utf8(path), "density", -1);
+        const auto reference = prism::volume::LoadGrid(plain, "density", -1);
+        Check(grid->activeVoxels == reference->activeVoxels, "a file with another name has the same grid");
+        Check(prism::volume::LoadGrid(prism::Utf8(path), "density", -1) == grid, "its grid in use is shared");
+    } catch (std::exception const& e) {
+        Check(false, std::string("a file with a name outside ASCII loads: ") + e.what());
+    }
+}
+
 void CutShort()
 {
     const std::string path = Write("cut.vdb", {Blob<openvdb::FloatGrid>("density")});
@@ -295,6 +315,7 @@ int main(int argc, char** argv)
     NonFinite();
     GridTypes();
     Sharing();
+    NonAsciiName();
     CutShort();
     if (failures) return 1;
     std::printf("volume grid loading: ok\n");

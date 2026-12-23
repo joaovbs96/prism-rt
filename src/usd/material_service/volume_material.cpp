@@ -2,6 +2,7 @@
 // into a MaterialX document, and its compile for the Hydra delegate.
 #include "volume_material.h"
 
+#include "core/utf8_path.h"
 #include "material_service_impl.h"
 #include "material/materialx/cached_document.h"
 #include "material/volume_shader.h"
@@ -131,7 +132,7 @@ std::shared_ptr<const VolumeMaterial> MaterialService::ResolveVolume(HdContainer
         if (!m_impl->context || !m_impl->context->is_valid()) throw std::runtime_error("the MDL SDK is unavailable");
         prism::logging::ProblemScope problemScope(materialPath.GetString());
         result->shader = material::VolumeShader::Compile(
-            prism::materialx::PublishMaterialXDocument(document->document, m_impl->CacheDir(), "volume_").string(), "",
+            Utf8(prism::materialx::PublishMaterialXDocument(document->document, m_impl->CacheDir(), "volume_")), "",
             *m_impl->context, m_impl->libraries, m_impl->mdlPath, m_impl->materials, materialPath.GetString());
     } catch (std::exception const& error) {
         result->problem = std::string("it failed to load (") + error.what() + ")";

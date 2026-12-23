@@ -14,6 +14,8 @@
 #include <tbb/parallel_for.h>
 
 #include "core/fingerprint_records.h"
+#include "core/utf8_locale.h"
+#include "core/utf8_path.h"
 
 #include <algorithm>
 #include <cmath>
@@ -216,7 +218,10 @@ std::shared_ptr<const Grid> ReadGrid(std::string const& path, std::string const&
 {
     openvdb::GridBase::Ptr base;
     openvdb::io::File file(path);
-    file.open();
+    {
+        const ScopedUtf8Locale fileNames;
+        file.open();
+    }
     if (!name.empty()) {
         if (!file.hasGrid(name)) throw std::runtime_error("no such grid");
         base = file.readGrid(name);
@@ -251,7 +256,7 @@ std::shared_ptr<const Grid> LoadGrid(std::string const& path, std::string const&
         using Key = std::tuple<std::string, std::string, int, std::string>;
         static std::mutex mutex;
         static std::map<Key, std::weak_ptr<const Grid>> grids;
-        const Key key{path, name, index, fingerprint_records::FileStamp(path)};
+        const Key key{path, name, index, fingerprint_records::FileStamp(Utf8Path(path))};
         {
             std::lock_guard lock(mutex);
             std::erase_if(grids, [](auto const& entry) { return entry.second.expired(); });

@@ -1,6 +1,7 @@
 #include "material/volume_shader.h"
 
 #include "core/numeric_locale.h"
+#include "core/utf8_path.h"
 #include "material/mdl/backend_compiler.h"
 #include "material/mdl/context.h"
 #include "material/mdl/material_compiler.h"
@@ -196,7 +197,7 @@ bool VolumeShader::IsVolumeMaterial(std::string const& document, std::string con
 
 bool VolumeShader::IsVolumeMaterialFile(std::string const& path, std::string const& name)
 {
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(Utf8Path(path), std::ios::binary);
     return in && IsVolumeMaterial({std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()}, name);
 }
 
