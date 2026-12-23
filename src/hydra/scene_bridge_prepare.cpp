@@ -1167,9 +1167,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 placementRebuiltAll = true;
                                 if (!bank) return result;
                             }
-                            // prism:geometry:sharedTangents auto: a material edit can flip a mesh's (or its
-                            // geometry group's) decision, which converts those meshes again.
-                            bool tangentsReconverted = false;
+                            // A material edit can change how meshes are displaced or, with
+                            // prism:geometry:sharedTangents auto, flip a mesh's (or its geometry group's)
+                            // decision, which converts those meshes again.
+                            bool meshesReconverted = false;
                             if (jobDirtyKinds & static_cast<unsigned int>(
                                     SceneDirtyKind::Material)) {
                                 _RefreshMaterials(
@@ -1177,9 +1178,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     jobMaterialPaths);
                                 if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
                                     !cancel->load(std::memory_order_relaxed) &&
-                                    !_ReconcileTangentsAfterMaterials(retained, result.materialService.get(),
+                                    !_ReconvertAfterMaterials(retained, result.materialService.get(),
                                         bank.get(), tags, jobMaterialPaths, &displacedStorage,
-                                        &tangentsReconverted)) {
+                                        &meshesReconverted)) {
                                     if (cancel->load(std::memory_order_relaxed)) return result;
                                     bank = _BuildSnapshot(retained, result.materialService.get(),
                                         jobSettings, jobMaterials, tags, device, prototypePool, [cancel] {
@@ -1188,9 +1189,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     if (!bank) return result;
                                     batchNeedsFullSnapshot = true;
                                     placementRebuiltAll = true;
-                                    tangentsReconverted = false;
+                                    meshesReconverted = false;
                                     result.prototypeUpdateFallback = true;
-                                    result.updateFallbackReason = "tangent decision change requires full rebuild";
+                                    result.updateFallbackReason = "material edit that changes meshes requires full rebuild";
                                 }
                                 if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
                                     !cancel->load(std::memory_order_relaxed) &&
@@ -1202,7 +1203,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     if (!bank) return result;
                                     batchNeedsFullSnapshot = true;
                                     placementRebuiltAll = true;
-                                    tangentsReconverted = false;
+                                    meshesReconverted = false;
                                     result.prototypeUpdateFallback = true;
                                     result.updateFallbackReason = "a batched sphere's material reads object space";
                                 }
@@ -1256,7 +1257,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 _ApplyHiddenGeometryBudget(bank.get());
                             placementTopologyChanged |= restoredPrototypes || retentionDetached;
                             if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
-                                (retentionDetached || tangentsReconverted || (jobDirtyKinds & (static_cast<unsigned int>(SceneDirtyKind::Prototype) |
+                                (retentionDetached || meshesReconverted || (jobDirtyKinds & (static_cast<unsigned int>(SceneDirtyKind::Prototype) |
                                     static_cast<unsigned int>(SceneDirtyKind::Placement) |
                                     static_cast<unsigned int>(SceneDirtyKind::Structure))) != 0)) {
                                 if (cancel->load(std::memory_order_relaxed)) return result;
@@ -1272,7 +1273,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 batchNeedsFullSnapshot;
                             result.reusedBank = !rebuiltSnapshot;
                             if (result.reusedBank &&
-                                (tangentsReconverted || (jobDirtyKinds & (static_cast<unsigned int>(
+                                (meshesReconverted || (jobDirtyKinds & (static_cast<unsigned int>(
                                     SceneDirtyKind::Prototype) | static_cast<unsigned int>(SceneDirtyKind::Structure))) != 0))
                                 _RefreshCachedCounts(result.snapshot.get());
                             result.visibilityRecoveryRebuild =

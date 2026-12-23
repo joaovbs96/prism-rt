@@ -139,7 +139,7 @@ struct SubdivisionDesc {
 //   normals are authored a polygon mesh without subdivision is faceted
 //   (geometric normals) and a subdivision surface gets area-weighted ones;
 //   authored normals are normalised. Subdivision surfaces refine and
-//   displacing materials displace it at commit (SceneOptions limits).
+//   displacing materials displace their faces at commit (SceneOptions limits).
 // A triangle list with face-varying or uniform attributes is converted as a
 // polygon mesh of triangles.
 struct MeshDesc {

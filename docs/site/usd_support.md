@@ -11,7 +11,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | GeomSubsets | Yes | Material bindings per subset |
 | Implicit shapes | Yes | Spheres are exact; cubes, cylinders, cones, capsules and planes become meshes |
 | `doubleSided` | Off by default | Every mesh is two-sided unless `prism:geometry:honorDoubleSided` is on |
-| Displacement | Yes | Applied when the scene loads |
+| Displacement | Yes | Applied when the scene loads, and in Hydra again when an edit changes it. The materials of GeomSubsets displace their own faces: next to a material without displacement the shared edge stays in place, and between two with it the edge moves by the mean of both |
 | Primvars | Yes | All interpolations. Materials read them with `geompropvalue` |
 | Texture coordinates | Yes | Any number of sets, by name |
 | Tangents | Partial | Computed from the UVs and averaged over the faces around a vertex; authored tangents are not read |
