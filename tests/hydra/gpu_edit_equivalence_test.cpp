@@ -8,7 +8,10 @@
 //   visibility, and a transform with a geometry edit in one update;
 // - a mesh added and removed;
 // - a material added and bound, a mesh bound to a material that does not exist
-//   yet and the material defined afterwards, and a rebind to an existing one.
+//   yet and the material defined afterwards, and a rebind to an existing one;
+// - edits that change only an instance's flags: a mesh bound to a cutout
+//   material and back, and doubleSided of a mesh facing away (honoured).
+// On Metal's shader converter path both may differ by rounding.
 // Each edit must also update a scene bank instead of rebuilding the scene.
 //   prism_hydra_gpu_edit_equivalence <cpu|vulkan|metal>
 #include <pxr/base/gf/matrix4d.h>
@@ -43,6 +46,10 @@
 #include <thread>
 #include <vector>
 
+#ifdef PRISM_TEST_METAL
+#include "device/metal/metal_spirv_cross.h"
+#endif
+
 PXR_NAMESPACE_USING_DIRECTIVE
 
 namespace {
@@ -50,6 +57,7 @@ namespace {
 constexpr int kWidth = 64, kHeight = 48, kSamples = 16, kMaxDepth = 6, kSeed = 7;
 
 std::string g_device;
+bool g_honorDoubleSided = false;
 int failures = 0;
 
 double Stat(VtDictionary const& stats, const char* name)
@@ -185,6 +193,7 @@ std::unique_ptr<UsdImagingGLEngine> MakeEngine()
     set("prism:paths:maxDepth", VtValue(kMaxDepth));
     set("prism:sampling:seed", VtValue(kSeed));
     set("prism:sampling:adaptiveThreshold", VtValue(0.0f));
+    set("prism:geometry:honorDoubleSided", VtValue(g_honorDoubleSided));
     // No denoising: it would hide differences.
     set("prism:denoise:enabled", VtValue(false));
     engine->SetEnablePresentation(false);
@@ -220,6 +229,16 @@ std::vector<float> Render(UsdImagingGLEngine& engine, UsdStageRefPtr const& stag
     return rgba;
 }
 
+// The Metal shader converter's code may round differently once an edit left the
+// materials in another order than a new delegate's.
+bool RoundsAfterEdits()
+{
+#ifdef PRISM_TEST_METAL
+    if (g_device == "metal") return !prism::device::metal::UsesSpirvCrossPath();
+#endif
+    return false;
+}
+
 // A rebuilt scene (the bank to update was still held by a published frame)
 // may order its work differently from a new delegate's: rounding only.
 void Compare(std::string const& edit, std::vector<float> const& updated, std::vector<float> const& fresh, bool rebuilt)
@@ -236,8 +255,9 @@ void Compare(std::string const& edit, std::vector<float> const& updated, std::ve
     double mean = 0.0;
     for (size_t i = 0; i < fresh.size(); i += 4) mean += fresh[i] + fresh[i + 1] + fresh[i + 2];
     const double nrmse = reference > 0.0 ? std::sqrt(squared / reference) : 0.0;
-    if (mean > 0.0 && (differing == 0 || (rebuilt && nrmse <= 1e-5 && largest <= 1e-4))) {
-        std::printf("ok: %s%s\n", edit.c_str(), differing ? " (rebuilt, rounding only)" : "");
+    if (mean > 0.0 && (differing == 0 || ((rebuilt || RoundsAfterEdits()) && nrmse <= 1e-5 && largest <= 1e-4))) {
+        std::printf("ok: %s%s\n", edit.c_str(),
+                    !differing ? "" : rebuilt ? " (rebuilt, rounding only)" : " (rounding only)");
         return;
     }
     std::printf("FAILED: %s: %zu values differ from a new delegate's (largest %.3g, NRMSE %.3g, mean %.3g)\n",
@@ -257,14 +277,14 @@ int main(int argc, char** argv)
     try {
         UsdStageRefPtr stage = BuildStage();
         auto engine = MakeEngine();
-        (void)Render(*engine, stage);
+        std::vector<float> shown = Render(*engine, stage);
         // What a GPU device's acceleration structures must show for an edit:
         // a geometry edit of one mesh builds that mesh's structure and keeps
         // the others' (a silent full rebuild would still render the same);
         // a placement edit builds none.
         enum class Structures { Any, OneMeshBuilt, NoneBuilt };
         auto step = [&](std::string const& name, std::function<void()> const& edit,
-                        Structures structures = Structures::Any) {
+                        Structures structures = Structures::Any, bool visible = false) {
             const VtDictionary before = engine->GetRenderStats();
             edit();
             const std::vector<float> updated = Render(*engine, stage);
@@ -289,6 +309,11 @@ int main(int argc, char** argv)
                 std::printf("FAILED: %s rebuilt the whole scene instead of updating a bank\n", name.c_str());
                 ++failures;
             }
+            if (visible && updated == shown) {
+                std::printf("FAILED: %s did not change the image\n", name.c_str());
+                ++failures;
+            }
+            shown = updated;
             auto fresh = MakeEngine();
             Compare(name, updated, Render(*fresh, stage), rebuilt);
         };
@@ -349,6 +374,26 @@ int main(int argc, char** argv)
             UsdShadeMaterialBindingAPI(box0.GetPrim()).Bind(UsdShadeMaterial(stage->GetPrimAtPath(LookPath("Blue"))));
         });
         step("remove the added mesh", [&] { stage->RemovePrim(added); });
+        // Opaque or not, culled or not: the instance keeps its geometry and
+        // its transform, only the flags of its record change.
+        UsdShadeMaterial cutout = DefineMaterial(stage, "Cutout", GfVec3f(0.8f), 0.5f);
+        UsdShadeShader cutoutSurface(stage->GetPrimAtPath(LookPath("Cutout").AppendChild(TfToken("Surface"))));
+        cutoutSurface.CreateInput(TfToken("opacity"), SdfValueTypeNames->Float).Set(0.2f);
+        cutoutSurface.CreateInput(TfToken("opacityThreshold"), SdfValueTypeNames->Float).Set(0.5f);
+        step("bind a cutout material", [&] { UsdShadeMaterialBindingAPI(box0.GetPrim()).Bind(cutout); },
+             Structures::Any, true);
+        step("bind an opaque material again", [&] {
+            UsdShadeMaterialBindingAPI(box0.GetPrim()).Bind(UsdShadeMaterial(stage->GetPrimAtPath(LookPath("Red"))));
+        }, Structures::Any, true);
+        // A card above the boxes that shows the camera its back, without a
+        // material: back faces of one that may transmit are never culled.
+        UsdGeomMesh card = DefineMesh(stage, SdfPath("/World/Card"),
+                                      {{-1, 1.3f, -1}, {1, 1.3f, -1}, {1, 2.3f, -1}, {-1, 2.3f, -1}}, {0, 3, 2, 1});
+        g_honorDoubleSided = true;
+        engine = MakeEngine();
+        shown = Render(*engine, stage);
+        step("make a mesh doubleSided", [&] { card.CreateDoubleSidedAttr().Set(true); }, Structures::Any, true);
+        step("make it single-sided again", [&] { card.CreateDoubleSidedAttr().Set(false); }, Structures::Any, true);
     } catch (std::exception const& error) {
         std::cerr << "error: " << error.what() << '\n';
         return 1;

@@ -1157,6 +1157,19 @@ void deviceMoves(prism::Renderer const& renderer, prism::DevicePreference prefer
                   " scene preparations");
         check(sameRender(result, freshRender(state)), step.name + ": the render differs from a fresh scene's");
     }
+    // A commit whose moves end where they began moves nothing: Metal keeps
+    // the instance structure.
+    b.scene.setTransform(b.tri1, prism::Constant(translate(3, 3, 0)));
+    b.scene.setTransform(b.tri1, prism::Constant(state.tri1));
+    b.scene.commit();
+    const prism::device::AccelerationStats before = stats();
+    const prism::RenderResult result = session.render();
+    const prism::device::AccelerationStats after = stats();
+    check(after.scenePreparations == before.scenePreparations, "move and undo: the scene is not prepared again");
+    if (kind == prism::DeviceKind::Metal)
+        check(after.topLevelKept == before.topLevelKept + 1 && after.topLevelBuilt == before.topLevelBuilt,
+              "move and undo: the instance structure is kept");
+    check(sameRender(result, freshRender(state)), "move and undo: the render differs from a fresh scene's");
     curveMoves(renderer, preference);
 }
 
