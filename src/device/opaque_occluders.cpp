@@ -1,6 +1,7 @@
 #include "opaque_occluders.h"
 
 #include "scene/batched_spheres.h"
+#include "scene/curve_geometry.h"
 #include "hydra/fallback_material.h"
 #include "material/program/program_producers.h"
 #include "scene/scene_manager.h"
@@ -113,6 +114,9 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
         } else if (auto* batch = dynamic_cast<BatchedSpheres*>(geometry)) {
             for (auto const& entry : batch->entries) see(entry.material);
             primitives = batch->entries.size();
+        } else if (auto* curves = dynamic_cast<CurveGeometry*>(geometry)) {
+            if (curves->material) see(curves->material);
+            primitives = curves->pieceCount();
         } else {
             recognised = false; // unknown geometry: keep the general shadow loop
         }
