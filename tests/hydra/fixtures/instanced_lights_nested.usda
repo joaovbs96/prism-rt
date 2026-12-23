@@ -8,7 +8,8 @@
 # Lights in native instances (one invisible) that hold a PointInstancer, and in
 # nested PointInstancers whose prototype holds a native instance. The dome of
 # the native instances lights once, turned as the first visible one, and an
-# instance of scale 0 doesn't light. The variant "authored" places the same
+# instance of scale 0 doesn't light. The candle's prototype lies below an
+# `over`, which itself draws nothing. The variant "authored" places the same
 # models without those instances.
 class "Library"
 {
@@ -141,6 +142,22 @@ def Xform "World" (
             {
             }
 
+            over "Parts"
+            {
+                def Xform "Candle" (
+                    prepend references = </Library/Bulb>
+                )
+                {
+                }
+            }
+
+            def PointInstancer "Candles"
+            {
+                int[] protoIndices = [0]
+                point3f[] positions = [(-0.5, 0.5, 2.25)]
+                rel prototypes = </World/Parts/Candle>
+            }
+
             def PointInstancer "Field"
             {
                 int[] protoIndices = [0, 0]
@@ -150,6 +167,9 @@ def Xform "World" (
 
                 def Xform "Group"
                 {
+                    double3 xformOp:translate = (0.5, 0.25, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
                     def PointInstancer "Pair"
                     {
                         int[] protoIndices = [0, 0, 0]
@@ -185,12 +205,21 @@ def Xform "World" (
                 }
             }
 
+            def Xform "Candle" (
+                prepend references = </Library/Bulb>
+            )
+            {
+                double3 xformOp:translate = (-0.5, 0.5, 2.25)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
             def Xform "Field"
             {
                 def Xform "Group0"
                 {
                     double3 xformOp:translate = (-1.5, 0.5, -1)
-                    uniform token[] xformOpOrder = ["xformOp:translate"]
+                    double3 xformOp:translate:group = (0.5, 0.25, 0)
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:translate:group"]
 
                     def Xform "Pair0" (
                         prepend references = </Library/Bulb>
@@ -223,7 +252,7 @@ def Xform "World" (
                 {
                     double3 xformOp:translate = (1.5, 0.75, 1.5)
                     float3 xformOp:rotateXYZ = (0, 180, 0)
-                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+                    uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ", "xformOp:translate:group"]
                 }
             }
         }
