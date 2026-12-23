@@ -111,7 +111,7 @@ A display driver stops GPU work that runs too long, on Windows after about two s
 
 - **Images, passes and previews** are traced in parts, each a submission of its own. A part's size follows from the GPU time of the parts before it, so a fast GPU traces most samples in one part and a slow one, or a scene with long paths, in several. The image does not depend on the parts.
 - **Denoising** on Vulkan runs each of its networks in a submission of its own.
-- **Lights.** Every ray tests each light of the scene, so a scene with more than 100,000 lights renders on the CPU, or fails with `--device vulkan` or `--device metal`, with the count in the message. Dome lights and emissive geometry do not count.
+- **Lights.** Every ray tests each light of the scene, and one path cannot be divided. A scene with more than 20,000 lights at the default maximum depth of 32 (660,000 divided by the depth plus one) renders on the CPU, which is slow with that many lights, or fails with `--device vulkan` or `--device metal`, with both numbers in the message. Dome lights and emissive geometry do not count.
 
 `PRISM_GPU_VERBOSE=1` prints how many dispatches each image, pass and preview took.
 

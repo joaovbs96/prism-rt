@@ -2639,7 +2639,7 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     previous.reset();
     auto const t1 = Clock::now();
     for (auto const& warning : data->warnings) std::cerr << "PrismRT Metal: " << warning << '\n';
-    if (std::string limit = gpu::LightLimitError(data->analyticLights); !limit.empty()) {
+    if (std::string limit = gpu::LightLimitError(data->analyticLights, data->maxDepth); !limit.empty()) {
         if (error) *error = std::move(limit);
         return fail();
     }

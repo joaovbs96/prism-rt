@@ -97,19 +97,22 @@ inline std::vector<uint32_t> SpreadBlocks(size_t blocks, size_t first, size_t co
 }
 
 // Each path segment tests every analytic light: the GPU seconds assumed per
-// light and path, and the most lights whose smallest parts take well under
-// the driver's limit.
+// light and path, and the most tests of one path, which no part can divide.
 inline constexpr double kLightCost = 5e-9;
-inline constexpr uint32_t kMaxAnalyticLights = 100000;
+inline constexpr uint64_t kMaxLightTests = 660000;
+
+// The most analytic lights the GPU devices take with paths of up to `maxDepth`
+// bounces.
+inline uint64_t MaxAnalyticLights(int maxDepth) { return kMaxLightTests / uint64_t(std::max(maxDepth, 0) + 1); }
 
 // Empty when the GPU devices take a scene of `lights` analytic lights, else
 // the error.
-inline std::string LightLimitError(uint32_t lights)
+inline std::string LightLimitError(uint32_t lights, int maxDepth)
 {
-    if (lights <= kMaxAnalyticLights) return {};
-    return std::format("too many lights for the GPU: every ray tests each of the scene's {} lights and the GPU devices "
-                       "take at most {}; use emissive geometry for some or render with --device cpu",
-                       lights, kMaxAnalyticLights);
+    if (lights <= MaxAnalyticLights(maxDepth)) return {};
+    return std::format("too many lights for the GPU: every ray tests each of the scene's {} lights, and the GPU devices "
+                       "take at most {} with a maximum depth of {}; use emissive geometry for some, or a lower depth",
+                       lights, MaxAnalyticLights(maxDepth), maxDepth);
 }
 
 } // namespace prism::device::gpu

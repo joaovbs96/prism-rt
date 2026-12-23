@@ -158,11 +158,12 @@ int main()
     // Each path tests every light: more of them, smaller first parts.
     {
         using namespace prism::device::gpu;
-        const double cost = kLightCost * double(kMaxAnalyticLights);
+        const uint32_t most = uint32_t(MaxAnalyticLights(32));
+        const double cost = kLightCost * double(most);
         PartSizes sizes(kPartSeconds, cost);
         check(Trace(sizes, kPixels / 64, 1, 0.0, uniform(3.0 * cost)).longest < kDriverLimit, "the most lights");
-        check(LightLimitError(kMaxAnalyticLights).empty() && !LightLimitError(kMaxAnalyticLights + 1).empty(),
-              "the limit on the lights");
+        check(LightLimitError(most, 32).empty() && !LightLimitError(most + 1, 32).empty(), "the limit on the lights");
+        check(MaxAnalyticLights(64) < most && MaxAnalyticLights(4) > most, "the limit follows the depth");
     }
 
     if (failures == 0) std::cout << "dispatch parts: all checks passed\n";

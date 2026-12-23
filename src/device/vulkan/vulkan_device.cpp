@@ -1136,7 +1136,7 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     // kernel compile and any upload: its own images (textures, domes) and
     // the allocations they and its structures need, then again with the
     // images MDL code generation adds.
-    if (std::string limit = gpu::LightLimitError(data->analyticLights); !limit.empty()) {
+    if (std::string limit = gpu::LightLimitError(data->analyticLights, data->maxDepth); !limit.empty()) {
         if (error) *error = std::move(limit);
         return fail();
     }

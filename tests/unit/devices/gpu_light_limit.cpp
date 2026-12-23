@@ -35,8 +35,8 @@ int main(int argc, char** argv)
         prism::Scene scene = renderer.createScene();
         prism::LightDesc light;
         light.radius = 0.01f;
-        for (uint32_t i = 0; i <= prism::device::gpu::kMaxAnalyticLights; ++i) scene.addLight(light);
         prism::SessionOptions options;
+        for (uint64_t i = 0; i <= prism::device::gpu::MaxAnalyticLights(options.settings.maxDepth); ++i) scene.addLight(light);
         options.camera = scene.addCamera(prism::CameraDesc());
         scene.commit();
         options.width = options.height = 2;
