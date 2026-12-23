@@ -641,8 +641,12 @@ void moveContract(prism::Renderer const& renderer)
     check(moved.placementsUpdated == 1 && moved.placementsAttached == 0 && phase == "acceleration",
           "the cancelled move is committed with its progress (" + describe(moved) + ", phase '" + phase + "')");
     check(b.scene.diagnostics().empty(), "a commit of moves does not repeat the diagnostics of the one before");
-    check(moved.materials == loaded.materials, "a commit of moves counts the scene's materials alone (" +
-                                                   std::to_string(moved.materials) + ")");
+
+    b.scene.setTransform(b.tri1, prism::Constant(translate(0.6, 1.2, 0)));
+    const prism::CommitResult again = b.scene.commit();
+    check(again.placementsUpdated == 1 && again.materials == loaded.materials,
+          "a commit of moves counts the scene's materials alone (" + std::to_string(again.materials) + ", " +
+              describe(again) + ")");
 }
 
 // A triangle list's only instance is placed in world space at the identity and
