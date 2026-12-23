@@ -1,5 +1,5 @@
 {
-  "_comment": "The only list of PrismRT dependency versions. CI, the build scripts, CMake and the docs-drift test read it. See 'How to upgrade a dependency' in docs/deployment.md.",
+  "_comment": "PrismRT's own pins (minimums, nanobind, the Vulkan SDK, scene plugins, test data) and, until the old build scripts are removed, a mirror of the library sections of external/prism-rt-deps/pins.json, which is the source of those versions: tools/check_deps.py fails when the two differ. See docs/dependencies.md.",
   "stack_revision": 1,
   "minimums": {
     "_comment": "Per dependency, hard: the oldest version PrismRT can build against, below which configure fails (cmake/PrismDeps.cmake); tested: the oldest version the project is built and tested with, below which configure warns and continues. No hard entry: nothing below tested is known to fail to build. See docs/building.md, Minimum versions.",
@@ -18,9 +18,10 @@
     "vulkan_sdk": { "tested": "1.3.261" }
   },  "openusd": { "version": "26.11.1", "tag": "v26.11.1" },
   "materialx": {
-    "_comment": "library_digest: the installed data libraries (libraries/) the MaterialX repairs' probes check, with carriage returns removed (MaterialXLibraryDigest). prism_repair_probe_library_pin prints it; update it with the probes after a MaterialX update.",
+    "_comment": "library_digest: the installed data libraries (libraries/) the MaterialX repairs' probes check, with carriage returns removed (MaterialXLibraryDigest), for the MaterialX version in library_digest_version (tools/check_deps.py fails when that is not the stack's MaterialX). prism_repair_probe_library_pin prints it; update both with the probes after a MaterialX update.",
     "version": "1.39.6", "tag": "v1.39.6",
-    "library_digest": "8C507207B4766466CB9063CBE50BC7898ECF881F"
+    "library_digest": "8C507207B4766466CB9063CBE50BC7898ECF881F",
+    "library_digest_version": "1.39.6"
   },
   "materialx_testsuite": {
     "_comment": "MaterialX's TestSuite materials and the resources they read, at the MaterialX tag, for the material benchmark scenes (tools/bench/material_route_scenes.py). tools/build_deps_local.ps1 -TestSuite fetches these paths into <Root>/materialx-testsuite-<version>.",
@@ -169,8 +170,8 @@
   },
   "viewer": {
     "_comment": "PrismRT Viewer (preview) and its Hydra host, shipped in the release packages with PrismRT's version. tools/build_viewer.py builds both from checkouts at these commits, the viewer with this Rust version and the packages its Cargo.lock pins.",
-    "commit": "2cba55e7589799d52244c7af92d95c2b7fa31214",
-    "host_commit": "fdd4bf94af28c55fd7d50b0e91cfdd9ade05629a",
+    "commit": "1b208d1579677376282c5ade297bc6a3c7306b6f",
+    "host_commit": "e14b9ca38359ab8563fa4cfbda43daeb05f3f561",
     "rust": "1.99.1"
   },
   "spirv_cross": {

@@ -2,12 +2,15 @@
 """Tests tools/build_wheel.py's licences of the bundled dependencies on
 made-up prefixes: each prefix holds its licence files where its own install
 puts them (OWN_FOLDER, else its top level), or in share/licenses/<name>/ as
-prism-rt-deps installs them; both must be found. A component that two of the
-split wheels hold must have its licence in both (SPLIT). The scene plugins are
+prism-rt-deps installs them; both must be found. In one bundle that holds
+every component, the files at its top level are never taken, and no file is
+taken for two components. A component that two of the split wheels hold must
+have its licence in both (SPLIT). The scene plugins are
 found with and without a "lib" before their names, with every licence.
 
 usage: wheel_licenses_test.py
 """
+import json
 import sys
 import tempfile
 from pathlib import Path
@@ -32,6 +35,8 @@ FILES = [
     ("OpenVDB", "vdb", "openvdb", "THIRD-PARTY.md", "OpenVDB-THIRD-PARTY.md"),
 ]
 OWN_FOLDER = {"vdb": "share/doc/OpenVDB"}
+IMAGE_LIBRARIES = [package["name"] for package in
+                   json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))["image_deps"]["packages"]]
 # Compiled into the prism library, and in the core wheel: OpenVDB's library, OpenUSD's OpenSubdiv.
 SPLIT = ("OpenVDB-LICENSE", "OpenVDB-THIRD-PARTY.md", "OpenSubdiv-LICENSE.txt")
 
@@ -49,13 +54,72 @@ def check(layout: str) -> list[str]:
                    "openSubdivRoot": str(base / "osd"), "usdRoot": str(base / "usd"),
                    "openvdbRuntime": str(base / "vdb/lib")}
         stage = base / "stage"
-        absent = build_wheel.licenses(stage, runtime, {}, base / "image/bin", True)
+        absent = build_wheel.licenses(stage, runtime, {}, base / "image", True).absent
         problems = [f"{layout}: {c} not found" for c in dict.fromkeys(f[0] for f in FILES) if c in absent]
         for _, folder, _, file, wheel_name in FILES:
             copied = stage / "prismrt/licenses" / wheel_name
             if not copied.is_file() or copied.read_text(encoding="utf-8") != f"{folder} {file}\n":
                 problems.append(f"{layout}: {wheel_name} is not the prefix's {file}")
         return problems
+
+
+def plant(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def check_bundle() -> list[str]:
+    """One prefix for every component, with other components' files where each one's own install puts its licence."""
+    problems = []
+    with tempfile.TemporaryDirectory() as directory:
+        base = Path(directory)
+        bundle = base / "bundle"
+        files = [(name, file) for _, _, name, file, _ in FILES]
+        files += [("embree", "LICENSE.txt"), ("oidn", "LICENSE.txt"), *((name, "LICENSE") for name in IMAGE_LIBRARIES)]
+        for name, file in files:
+            plant(bundle / file, "another component\n")
+            plant(bundle / "share/licenses" / name / file, f"{name} {file}\n")
+        for folder in ("doc", "share/doc/OpenVDB", "share/doc/OpenImageDenoise"):
+            plant(bundle / folder / "LICENSE.txt", "another component\n")
+        plant(bundle / build_wheel.BUNDLE_MANIFEST, "{}")
+        root, library = str(bundle), str(bundle / "bin")
+        runtime = {"tbbRuntime": library, "embreeRuntime": library, "oidnRuntime": library, "openvdbRuntime": library,
+                   "mdlSdkRoot": root, "materialXRoot": root, "openSubdivRoot": root, "usdRoot": root}
+
+        def take(stage: str) -> build_wheel.LicenseFolder:
+            return build_wheel.licenses(base / stage, runtime, {"PRISM_DEPS_PREFIX": root}, bundle, True)
+
+        taken = take("complete")
+        if set(taken.absent) - {"nanobind"}:
+            problems.append(f"bundle: absent {taken.absent}")
+        for path in taken.out.rglob("*"):
+            if path.is_file() and path.read_text(encoding="utf-8") == "another component\n":
+                problems.append(f"bundle: {path.name} is another component's")
+        images = sorted(path.name for path in (taken.out / "image-libraries").iterdir())
+        if images != sorted(IMAGE_LIBRARIES):
+            problems.append(f"bundle: the image libraries' licences are those of {images}")
+        for name, component in (("openusd", "OpenUSD"), ("onetbb", "oneTBB"), ("embree", "Embree"),
+                                ("oidn", "OpenImageDenoise"), ("zstd", "image library zstd")):
+            folder = bundle / "share/licenses" / name
+            folder.rename(folder.with_name("moved"))
+            if component not in take("without").absent:
+                problems.append(f"bundle: without its licence, {component} is not absent")
+            folder.with_name("moved").rename(folder)
+    return problems
+
+
+def check_one_owner() -> list[str]:
+    with tempfile.TemporaryDirectory() as directory:
+        source = Path(directory) / "LICENSE.txt"
+        plant(source, "one\n")
+        folder = build_wheel.LicenseFolder(Path(directory) / "out")
+        folder.take("one", source)
+        folder.take("one", source, name="again.txt")
+        try:
+            folder.take("two", source)
+        except SystemExit:
+            return []
+        return ["a licence file is taken for two components"]
 
 
 def check_scene_plugins() -> list[str]:
@@ -98,7 +162,7 @@ def main() -> int:
     problems = check_scene_plugins()
     # No scene plugins in the prefixes below.
     build_wheel.scene_plugins = lambda cache, extension: []
-    problems += check("own install") + check("share/licenses")
+    problems += check("own install") + check("share/licenses") + check_bundle() + check_one_owner()
     for name in SPLIT:
         wheels = build_wheel.split_destination(Path("licenses") / name)
         if wheels != ["prismrt", "prismrt_core"]:

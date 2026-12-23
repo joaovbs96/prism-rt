@@ -6,6 +6,12 @@ name: Linux
 # usdview build. Hosted runners have no GPU: the GPU tests run on
 # machines with one.
 #
+# The dependencies are the prebuilt bundles of prism-rt-deps
+# (docs/dependency_bundle.md), which the image build fetches. nanobind and the
+# USD plugins are fetched or built in the image. With the input bundle false,
+# the jobs before wheels and package-usdview build the dependencies here
+# instead, as before the bundles.
+#
 # The Containerfile's stages form one chain whose image layers are the
 # dependency cache. They are kept in a registry repository (the layer cache of
 # podman build, --cache-from/--cache-to), not in the Actions cache: the
@@ -32,6 +38,14 @@ on:
         description: Run the full test suite (the release checks only the wheels and packages it ships)
         type: boolean
         default: true
+      bundle:
+        description: Take the dependencies from the bundles of prism-rt-deps instead of building them here
+        type: boolean
+        default: true
+      deps-run:
+        description: A CI run of prism-rt-deps to take the bundles from instead of its release
+        type: string
+        default: ""
   workflow_dispatch:
     inputs:
       test-jobs:
@@ -42,6 +56,14 @@ on:
         description: Run the full test suite (the release checks only the wheels and packages it ships)
         type: boolean
         default: true
+      bundle:
+        description: Take the dependencies from the bundles of prism-rt-deps instead of building them here
+        type: boolean
+        default: true
+      deps-run:
+        description: A CI run of prism-rt-deps to take the bundles from instead of its release
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -56,6 +78,7 @@ jobs:
   # The image libraries, oneTBB, Embree, OIDN, OpenSubdiv, MaterialX and OpenUSD.
   deps-usd:
     name: Dependencies to OpenUSD
+    if: ${{ !inputs.bundle }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     steps:
@@ -82,6 +105,7 @@ jobs:
   # The MDL SDK (with LLVM's clang 12 for its bitcode).
   deps-mdl:
     name: Dependencies to the MDL SDK
+    if: ${{ !inputs.bundle }}
     needs: [deps-usd]
     runs-on: ubuntu-24.04
     timeout-minutes: 340
@@ -110,6 +134,7 @@ jobs:
   # OpenVDB and the scene, glTF and OBJ plugins.
   deps-plugins:
     name: Dependencies to the scene plugins
+    if: ${{ !inputs.bundle }}
     needs: [deps-mdl]
     runs-on: ubuntu-24.04
     timeout-minutes: 340
@@ -138,6 +163,7 @@ jobs:
   # and OpenUSD with GL and usdview, and the plugins against them.
   deps-usdview:
     name: Dependencies of the usdview package
+    if: ${{ !inputs.bundle }}
     needs: [deps-plugins]
     runs-on: ubuntu-24.04
     timeout-minutes: 340
@@ -167,6 +193,8 @@ jobs:
   wheels:
     name: Wheels
     needs: [deps-plugins]
+    # Also when the dependency jobs are skipped (bundle).
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     permissions:
@@ -181,6 +209,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/manylinux
         with:
+          bundle: ${{ inputs.bundle }}
+          deps-run: ${{ inputs.deps-run }}
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
@@ -212,6 +242,8 @@ jobs:
   package-usdview:
     name: Package with usdview and CPU tests
     needs: [deps-usdview]
+    # Also when the dependency jobs are skipped (bundle).
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     permissions:
@@ -231,6 +263,8 @@ jobs:
       - uses: ./.github/actions/manylinux
         with:
           args: --package --ref ${{ github.ref }}
+          bundle: ${{ inputs.bundle }}
+          deps-run: ${{ inputs.deps-run }}
           out: ${{ env.OUT }}
           cache-repo: ghcr.io/${{ github.repository_owner }}/prismrt-manylinux-cache
           push-cache: ${{ env.PUSH_CACHE }}
