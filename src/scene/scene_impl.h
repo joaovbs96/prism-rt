@@ -157,6 +157,7 @@ mesh::Displacers SlotDisplacers(MeshDesc const& desc, size_t faces,
                                 std::vector<std::shared_ptr<Material>> const& slotMaterials);
 bool Deforms(MeshDesc const& desc);
 bool PointsAt(MeshDesc const& desc, double time, double timeCodesPerSecond, std::vector<float>& out);
+bool NormalsAt(MeshDesc const& desc, double time, std::vector<float>& out);
 
 struct GeometryDeleter {
     void operator()(Geometry* geometry) const

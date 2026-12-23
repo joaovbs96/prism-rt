@@ -209,7 +209,7 @@ An `InstanceDesc` has a transform, materials (`faceMaterialSlots` selects one pe
 
 A volume instance's first material is a MaterialX `volumematerial`; without one, `VolumeDesc`'s `extinction`, `albedo` and `anisotropy` describe the default volume of its `density` field ([volumes](site/usd_support.md#volumes)).
 
-Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or several time samples for [motion blur](motion_blur.md). `velocities` and `accelerations` also move points.
+Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or several time samples for [motion blur](motion_blur.md). `velocities` and `accelerations` also move points, and `normalSamples` holds the normals of a mesh whose points have several samples.
 
 ### Materials
 

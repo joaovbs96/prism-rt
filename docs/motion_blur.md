@@ -41,7 +41,7 @@ To turn motion blur off, use `--motion-blur false` on the command line, `prism:g
 | Deforming meshes | Time samples of `points`, also for subdivision surfaces and displaced meshes |
 | Velocities | `velocities` and `accelerations`, scaled by `motion:blurScale`. They take precedence over time samples |
 | Point instancers | Time samples, velocities and angular velocities |
-| Skeletons | UsdSkel animation |
+| Skeletons | UsdSkel animation: the points, and the authored normals except in Hydra |
 | Lights and emissive meshes | Their transform or deformation, and that of the instances they lie in |
 
 These stay at the frame time: the deformation of curves, domes, other light attributes such as colour, and the camera's lens. `BasisCurves` blur with their transforms; when their points or `velocities` move them over the shutter, PrismRT warns once. glTF and OBJ files have no motion.
@@ -118,6 +118,7 @@ Pass a list of time samples where a transform, mesh points or sphere centres are
 
 - Times are in time codes from the frame time, sorted and distinct.
 - Every sample of a mesh must have the same number of points.
+- `MeshDesc::normalSamples` (`normal_samples` in Python) gives the normals at the times of the points. Without it, `normals` hold at every time.
 - Velocities are per second and use `SceneOptions::timeCodesPerSecond`.
 
 ## Limitations

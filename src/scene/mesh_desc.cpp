@@ -57,6 +57,11 @@ MeshDesc RetainMesh(MeshDesc desc)
           "a triangle list needs three indices per triangle");
     desc.normals = Retain(std::move(desc.normals), "normals");
     CheckArray(desc.normals, "normals", 3, true, false);
+    for (auto& sample : desc.normalSamples) {
+        sample.value = Retain(std::move(sample.value), "normalSamples");
+        CheckArray(sample.value, "normalSamples", 3, true, false);
+        Check(sample.value.count == desc.normals.count, "normalSamples need as many elements as normals");
+    }
     desc.uvs = Retain(std::move(desc.uvs), "uvs");
     CheckArray(desc.uvs, "uvs", 2, true, false);
     desc.tangents = Retain(std::move(desc.tangents), "tangents");
@@ -511,6 +516,23 @@ bool Deforms(MeshDesc const& desc)
     return true;
 }
 
+// The vectors at `time` as 3 floats each, between the samples bracketing it;
+// false: those have different counts.
+static bool VectorsAt(Sampled<BufferView> const& samples, double time, std::vector<float>& out)
+{
+    const motion::Bracket b = motion::BracketOf(samples, time);
+    BufferView const& a = samples[b.lower].value;
+    BufferView const& c = samples[b.upper].value;
+    if (a.count != c.count) return false;
+    out.resize(3 * a.count);
+    const float w = float(b.weight);
+    for (size_t i = 0; i < 3 * a.count; ++i) {
+        const float x = FloatAt(a, i), y = FloatAt(c, i);
+        out[i] = b.lower == b.upper ? x : x + (y - x) * w;
+    }
+    return true;
+}
+
 // A mesh's points at `time` as 3 floats each: moved by its velocities (and
 // accelerations) from the last sample at or before the frame time (the
 // first after it when there is none), as UsdGeomPointBased::
@@ -541,17 +563,13 @@ bool PointsAt(MeshDesc const& desc, double time, double timeCodesPerSecond, std:
         }
         return true;
     }
-    const motion::Bracket b = motion::BracketOf(points, time);
-    BufferView const& a = points[b.lower].value;
-    BufferView const& c = points[b.upper].value;
-    if (a.count != c.count) return false;
-    out.resize(3 * a.count);
-    const float w = float(b.weight);
-    for (size_t i = 0; i < 3 * a.count; ++i) {
-        const float x = FloatAt(a, i), y = FloatAt(c, i);
-        out[i] = b.lower == b.upper ? x : x + (y - x) * w;
-    }
-    return true;
+    return VectorsAt(points, time, out);
+}
+
+// A mesh's normals at `time`; false: MeshDesc::normals hold at every time.
+bool NormalsAt(MeshDesc const& desc, double time, std::vector<float>& out)
+{
+    return !desc.normalSamples.empty() && VectorsAt(desc.normalSamples, time, out);
 }
 
 } // namespace prism::scene_detail

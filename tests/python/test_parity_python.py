@@ -104,6 +104,9 @@ CASES = [
     usd_case("motion_camera", "motion_camera.usda", spp=32, time=1),
     usd_case("motion_transform", "motion_transform.usda", spp=32, time=1),
     usd_case("motion_deform", "motion_deform.usda", spp=32, time=1),
+    # Skinned normals, at a time and under motion blur.
+    usd_case("skel_normals", "skel_normals.usda", time=1),
+    usd_case("motion_skel_normals", "motion_skel_normals.usda", spp=32, time=1),
     # Cameras: exposure, depth of field, clipping ranges.
     usd_case("camera_exposure", "camera_exposure.usda"),
     usd_case("clipping_inverted", "clipping_range_repair.usda", camera="/World/Inverted", width=32, height=32, spp=4),

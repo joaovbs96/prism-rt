@@ -177,6 +177,10 @@ struct MeshDesc {
     // (USD native and point instancing); otherwise a mesh with one instance
     // that does not refine is baked into world space.
     bool instanced = false;
+    // The normals of a mesh with several samples of `points`, at their times,
+    // each like `normals` (same count and interpolation); empty: `normals`
+    // at every time.
+    Sampled<BufferView> normalSamples;
 };
 
 // Analytic spheres in their own space.
