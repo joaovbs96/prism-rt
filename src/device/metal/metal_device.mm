@@ -54,6 +54,7 @@ inline uint32_t SpirvVolumeSlot() { return 0; }
 inline uint32_t SpirvImageBase() { return 0; }
 inline std::string SpirvToMslSignature() { return {}; }
 inline uint32_t MaterialFunctionTableSlot() { return 0; }
+PRISM_INTERNAL_API bool UsesSpirvCrossPath();
 inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* error)
 {
     if (error) *error = "built without SPIRV-Cross";
@@ -575,6 +576,8 @@ id<MTLComputePipelineState> ArchivedComputePipeline(id<MTLDevice> device, MTLCom
 }
 
 } // namespace
+
+bool metal::UsesSpirvCrossPath() { return SpirvCrossPath(); }
 
 struct MetalDevice::Impl {
     id<MTLDevice> device = nil;
@@ -2834,9 +2837,9 @@ bool MetalDevice::Impl::moveInstances(SceneManager& scene)
 
 void MetalDevice::Impl::releaseVolumes()
 {
-    // The resource list also holds the buffer: gone before free memory is
-    // measured (writeHeap makes the list again).
-    if (volumeBuffer) readResources = nil;
+    // The resource list also holds the buffer, and what the scene before used:
+    // gone before free memory is measured (writeHeap makes the list again).
+    readResources = nil;
     volumeBuffer = nil;
     volumeLayout = {};
     volumeRanges.reset();

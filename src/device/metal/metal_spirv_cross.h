@@ -29,6 +29,9 @@ PRISM_INTERNAL_API uint32_t SpirvImageBase();
 // length, so it holds SpirvImageBase() + SpirvImageArrayBound() entries.
 PRISM_INTERNAL_API uint32_t SpirvImageArrayBound();
 
+// Whether this process's Metal devices use this path, not the Metal shader converter.
+PRISM_INTERNAL_API bool UsesSpirvCrossPath();
+
 // Translates `spirv` (a compute kernel with entry point main) to MSL 3.1.
 PRISM_INTERNAL_API bool SpirvToMsl(std::vector<uint32_t> const& spirv, std::string* msl, std::string* error);
 
