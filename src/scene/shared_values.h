@@ -55,11 +55,6 @@ public:
     }
     T const& operator[](uint32_t index) const { return m_entries.known(int(index)).value; }
     size_t size() const { return m_entries.size(); }
-    template <class F>
-    void forEach(F const& visit) const
-    {
-        for (auto const& [index, entry] : m_entries) visit(entry.value);
-    }
 
 private:
     struct Entry {

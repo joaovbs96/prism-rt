@@ -89,8 +89,8 @@ inline std::string MetersPerUnitNote(double metersPerUnit)
                        metersPerUnit, metersPerUnit);
 }
 
-// What a hit needs of its placement, in two cache lines. Indices are into
-// SceneManager's shared values.
+// What a hit needs of its placement, in two cache lines. `binding` indexes
+// SceneManager's shared bindings.
 struct alignas(64) PlacementRecord {
     static constexpr uint32_t kNone = ~0u;
     enum Flags : uint32_t {
@@ -103,10 +103,9 @@ struct alignas(64) PlacementRecord {
     };
     prism::PlacementTransform transform;
     uint32_t flags = 0;
-    uint32_t prototype = kNone;
     uint32_t binding = kNone;
     uint32_t lightLinks = 0, shadowLinks = 0;
-    uint32_t reserved[2] = {0, 0};
+    Geometry *geometry = nullptr;
 };
 static_assert(sizeof(PlacementRecord) == 128 && std::is_trivially_copyable_v<PlacementRecord>);
 
@@ -171,24 +170,22 @@ public:
             using value_type = std::pair<int, Geometry *>;
             using difference_type = std::ptrdiff_t;
             const_iterator() = default;
-            const_iterator(SceneManager const *manager, prism::PlacementTable<PlacementRecord>::const_iterator at)
-                : m_manager(manager), m_at(at) {}
+            explicit const_iterator(prism::PlacementTable<PlacementRecord>::const_iterator at) : m_at(at) {}
             value_type operator*() const
             {
                 auto const placed = *m_at;
-                return {placed.first, m_manager->m_prototypes[placed.second.prototype].geometry};
+                return {placed.first, placed.second.geometry};
             }
             const_iterator& operator++() { ++m_at; return *this; }
             void operator++(int) { ++m_at; }
             bool operator==(const_iterator const& other) const { return m_at == other.m_at; }
 
         private:
-            SceneManager const *m_manager = nullptr;
             prism::PlacementTable<PlacementRecord>::const_iterator m_at;
         };
         explicit Placements(SceneManager const *manager) : m_manager(manager) {}
-        const_iterator begin() const { return {m_manager, m_manager->m_records.begin()}; }
-        const_iterator end() const { return {m_manager, m_manager->m_records.end()}; }
+        const_iterator begin() const { return const_iterator(m_manager->m_records.begin()); }
+        const_iterator end() const { return const_iterator(m_manager->m_records.end()); }
         size_t size() const { return m_manager->m_records.size(); }
 
     private:
@@ -199,7 +196,7 @@ public:
     Geometry *placedGeometry(int id) const
     {
         PlacementRecord const *record = m_records.get(id);
-        return record ? m_prototypes[record->prototype].geometry : nullptr;
+        return record ? record->geometry : nullptr;
     }
     // Whether it is an Embree instance rather than geometry of the top level.
     bool instanced(int id) const { return has(id, PlacementRecord::kInstanced); }
@@ -242,8 +239,7 @@ public:
     // that are not placed.
     void place(int id, Geometry *geometry, bool instance)
     {
-        m_records[id];
-        assign(m_prototypes, &PlacementRecord::prototype, id, {geometry});
+        m_records[id].geometry = geometry;
         uint32_t flags = instance ? PlacementRecord::kInstanced : 0u;
         if (geometry->type == RTC_GEOMETRY_TYPE_TRIANGLE) flags |= PlacementRecord::kTriangles;
         if (geometry->type == RTC_GEOMETRY_TYPE_SPHERE_POINT) flags |= PlacementRecord::kSpheres;
@@ -261,7 +257,11 @@ public:
     }
     void bind(int id, PlacementMaterialBinding binding)
     {
-        if (m_records.contains(id)) assign(m_bindings, &PlacementRecord::binding, id, std::move(binding));
+        if (!m_records.contains(id)) return;
+        const uint32_t before = m_records.at(id).binding;
+        const uint32_t index = m_bindings.acquire(std::move(binding));
+        if (before != PlacementRecord::kNone) m_bindings.release(before);
+        if (before != index) m_records[id].binding = index;
     }
     // Null: none.
     void setInstancePrimvars(int id, std::shared_ptr<const InstancePrimvars> primvars)
@@ -284,7 +284,6 @@ public:
     void removePlacement(int id)
     {
         if (PlacementRecord const *record = m_records.get(id)) {
-            m_prototypes.release(record->prototype);
             if (record->binding != PlacementRecord::kNone) m_bindings.release(record->binding);
             m_records.erase(id);
         }
@@ -293,7 +292,6 @@ public:
     void clearPlacements()
     {
         m_records.clear();
-        m_prototypes = {};
         m_bindings = {};
         m_primvars.clear();
     }
@@ -301,7 +299,6 @@ public:
     void sharePlacements(SceneManager const& other)
     {
         m_records = other.m_records;
-        m_prototypes = other.m_prototypes;
         m_bindings = other.m_bindings;
         m_primvars = other.m_primvars;
     }
@@ -345,7 +342,7 @@ public:
     {
         HitPlacement facts;
         PlacementRecord const& record = m_records.known(int(placementId));
-        facts.geometry = m_prototypes[record.prototype].geometry;
+        facts.geometry = record.geometry;
         facts.interpolation = facts.geometry->geom;
         if (record.flags & PlacementRecord::kTransform) facts.transform = &record.transform;
         facts.primvars = instancePrimvars(int(placementId));
@@ -737,7 +734,7 @@ public:
 
     // The placement a ray hit, read once for what a hit asks of it.
     PlacementRecord const &hitRecord(int id) const { return m_records.known(id); }
-    Geometry *geometryOf(PlacementRecord const &record) const { return m_prototypes[record.prototype].geometry; }
+    Geometry *geometryOf(PlacementRecord const &record) const { return record.geometry; }
     Material *materialOf(PlacementRecord const &record, unsigned int primitive, unsigned int instance) const
     {
         if (record.binding != PlacementRecord::kNone) {
@@ -763,13 +760,6 @@ public:
 
     void commitScene()
     {
-        // Bake any pending geometry transform into its vertices before the
-        // scene is committed. setPosition applies and resets its own, so
-        // this does nothing unless a geometry's transform was set directly;
-        // it is one transform per geometry, not one per time sample.
-        m_prototypes.forEach([](Prototype const& prototype) { prototype.geometry->applyTransform(); });
-
-        // finalize scene setup
         prism::CommitLargeScene(scene);
     }
 
@@ -933,19 +923,6 @@ public:
     } motionCache;
 
 private:
-    struct Prototype {
-        Geometry *geometry = nullptr;
-        std::tuple<Geometry *> key() const { return {geometry}; }
-    };
-    // Makes placement `id` a user of `value` in place of the one its field has.
-    template <class T>
-    void assign(prism::SharedValues<T>& values, uint32_t PlacementRecord::*field, int id, T value)
-    {
-        const uint32_t before = m_records.at(id).*field;
-        const uint32_t index = values.acquire(std::move(value));
-        if (before != PlacementRecord::kNone) values.release(before);
-        if (before != index) m_records[id].*field = index;
-    }
     bool has(int id, uint32_t flag) const
     {
         PlacementRecord const *record = m_records.get(id);
@@ -964,7 +941,6 @@ private:
     }
 
     prism::PlacementTable<PlacementRecord> m_records;
-    prism::SharedValues<Prototype> m_prototypes;
     prism::SharedValues<PlacementMaterialBinding> m_bindings;
     prism::PlacementTable<std::shared_ptr<const InstancePrimvars>> m_primvars;
 };

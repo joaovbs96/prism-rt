@@ -847,6 +847,14 @@ std::string difference(Committed const& a, Committed const& b)
     return {};
 }
 
+// The first placement whose geometry is not the one its prototype owns (-1: none).
+int misplaced(Committed const& c)
+{
+    for (auto const& [id, geometry] : c.revision.manager->placements())
+        if (!geometry || geometry != c.revision.prototypeGeometry(unsigned(id))) return id;
+    return -1;
+}
+
 // Every commit of random edits leaves the placements, the counts and the
 // render of a scene made from the edited descriptions; a held revision keeps
 // its own. `moving`: some instances have several transform samples and the
@@ -1022,9 +1030,12 @@ void randomEdits(prism::Renderer const& renderer, bool moving, int steps,
         if (held) {
             const std::string changed = difference(held->first, held->second);
             check(changed.empty(), what + " changes " + changed + " in a held revision");
+            check(misplaced(held->first) < 0, what + " changes a geometry in a held revision");
             if (pick(3) == 0) held.reset();
         }
         const Committed now = committed(edited), expected = committed(fresh);
+        check(misplaced(now) < 0, what + ": placement " + std::to_string(misplaced(now)) +
+                                      " does not have its prototype's geometry");
         const std::string differs = difference(now, expected);
         check(differs.empty(), what + ": " + differs + " is not a fresh scene's");
         if (!session) session.emplace(renderer.createSession(edited.scene, options));

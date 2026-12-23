@@ -153,6 +153,14 @@ int CommittedRevision::placementOf(InstanceId instance) const
     return -1;
 }
 
+Geometry const* CommittedRevision::prototypeGeometry(unsigned geometryId) const
+{
+    if (!scene || int(geometryId) >= scene->placed.size()) return nullptr;
+    const PlacedTable::Placed placed = scene->placed[int(geometryId)];
+    if (placed.shape) return placed.shape->mesh.get();
+    return placed.spheres ? placed.spheres->geometry.get() : nullptr;
+}
+
 RenderLock::RenderLock(Scene const& scene)
     : RenderLock(SceneAccess::renderMutex(scene), SceneAccess::renderWaiters(scene))
 {
