@@ -20,6 +20,8 @@ OBJ files open through PrismRT's built-in loader or through a file format plugin
 - `map_Ks`, `map_Ns` and bump maps are converted to roughness and normal maps when they are first read.
 - All files of an `mtllib` line are read. The built-in loader reads the first one that it finds.
 - A displaced quad is refined as one face. The built-in loader splits it into two triangles first.
+- The edge between faces with and without displacement stays closed. The built-in loader leaves a gap.
+- Bump maps, normal maps and `aniso` read one averaged tangent per vertex. The built-in loader gives each triangle its own tangents, as `--shared-tangents off` does with the plugin.
 
 <figure markdown="span">
   ![The Sponza atrium with coloured curtains, banners and plants, lit by a sunny sky](images/guides/obj_sponza.jpg){ loading=lazy }
