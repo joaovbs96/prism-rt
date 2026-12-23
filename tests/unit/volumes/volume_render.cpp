@@ -17,6 +17,8 @@
 //     them are volume edits, which share the acceleration structure; one that
 //     moves over the shutter is a warning;
 //   - an unreadable field is an Error diagnostic and the volume is left out;
+//   - a device without volumes names them as the reason only while the scene
+//     has some;
 //   - MaterialX volume materials: a chromatic density multiplier and a squared
 //     density against Beer-Lambert, the white furnace of albedo 1 under both,
 //     a glowing slab with and without absorption, over black and over nothing
@@ -30,8 +32,9 @@
 //     alone, does not change it;
 //   - on a GPU device: a grid beside a texture that is on the device already,
 //     and a pass stopped between its submissions.
-//   prism_volume_render_test [--write <prefix> | --device cpu|vulkan|metal]
+//   prism_volume_render_test [--write <prefix> | --device cpu|vulkan|metal | --fallback vulkan|metal <reason>]
 // --device renders the thick volumes, the volume materials, the scenes with media and the checks of a GPU device alone.
+// --fallback: that device, which the automatic choice takes, cannot render the volumes for <reason>.
 #include <prism/io.h>
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -39,6 +42,7 @@
 
 #include "camera/camera_projection.h"
 #include "device/device.h"
+#include "device/gpu/gpu_scene.h"
 #include "renderer/renderer_context.h"
 #include "scene/scene_internal.h"
 #include "scene/scene_manager.h"
@@ -421,6 +425,10 @@ void Instances(prism::Renderer const& renderer)
     auto placed = [&]() -> std::vector<prism::volume::Placed> const& {
         return prism::detail::SceneAccess::committed(scene).volumes->volumes;
     };
+    auto reason = [&] {
+        return prism::device::gpu::VolumeSupportError(prism::detail::SceneAccess::committed(scene), "Metal");
+    };
+    Check(reason() == "volumes are not supported on Metal yet", "a device without volumes says so: " + reason());
     Check(placed().size() == 3 && placed()[1].grid == placed()[2].grid && placed()[0].grid != placed()[1].grid,
           "instances of a volume share its grid");
     auto expect = [&](int slabs, char const* what) {
@@ -443,6 +451,7 @@ void Instances(prism::Renderer const& renderer)
     scene.remove(front);
     edit("removed");
     expect(0, "removed");
+    Check(reason().empty(), "a scene without volumes in view renders on every device: " + reason());
     auto warned = [&] {
         for (auto const& d : scene.diagnostics())
             if (d.message.find("without motion blur") != std::string::npos) return true;
@@ -453,6 +462,48 @@ void Instances(prism::Renderer const& renderer)
     edit("moving");
     Check(warned(), "a volume that moves is a warning");
     expect(1, "moving");
+}
+
+// A GPU device that cannot render the volumes: the automatic device renders the
+// CPU device's image and notes why, the device asked for is an error.
+void Fallback(prism::Renderer const& renderer, std::string const& reason)
+{
+    prism::Scene scene = renderer.createScene({});
+    prism::VolumeDesc volume;
+    volume.fields = {Field({24, 24, 24}, 0.1, Blob({24, 24, 24}))};
+    volume.extinction = Color3(3.0f);
+    Place(scene, volume);
+    scene.addEnvironment(WhiteEnvironment());
+    prism::CameraDesc camera;
+    camera.cameraToWorld = prism::Constant(Translated(1.15, 1.15, 5.0));
+    prism::SessionOptions options;
+    options.device = prism::DevicePreference::Cpu;
+    options.width = options.height = 16;
+    options.camera = scene.addCamera(camera);
+    options.settings.samples = 4;
+    options.settings.adaptiveThreshold = 0.0f;
+    scene.commit();
+    auto pixels = [](prism::Session& session) {
+        const prism::RenderResult result = session.render();
+        prism::Image const& color = result.aov(prism::Aov::Color);
+        return std::vector<float>(color.floats(), color.floats() + size_t(16 * 16) * color.channels());
+    };
+    prism::Session cpu = renderer.createSession(scene, options);
+    options.device = prism::DevicePreference::Auto;
+    prism::Session automatic = renderer.createSession(scene, options);
+    Check(pixels(automatic) == pixels(cpu), "the automatic device renders the CPU device's image");
+    Check(automatic.deviceNote().find(reason) != std::string::npos,
+          "the automatic device notes why: " + automatic.deviceNote());
+    options.device = device;
+    std::string message;
+    try {
+        prism::Session required = renderer.createSession(scene, options);
+        pixels(required);
+    } catch (std::exception const& error) {
+        message = error.what();
+    }
+    Check(message.find("device was requested") != std::string::npos && message.find(reason) != std::string::npos,
+          "the device asked for is an error that says why: " + message);
 }
 
 void Unreadable(prism::Renderer const& renderer)
@@ -1039,7 +1090,8 @@ int main(int argc, char** argv)
     ScopedCacheDir cache("volume-render");
     if (argc == 3 && std::string(argv[1]) == "--write") writePrefix = argv[2];
     const bool materials = argc == 3 && std::string(argv[1]) == "--device";
-    if (materials) {
+    const bool fallback = argc == 4 && std::string(argv[1]) == "--fallback";
+    if (materials || fallback) {
         const std::string name = argv[2];
         device = name == "vulkan" ? prism::DevicePreference::Vulkan
             : name == "metal" ? prism::DevicePreference::Metal : prism::DevicePreference::Cpu;
@@ -1049,6 +1101,14 @@ int main(int argc, char** argv)
         return 77;
     }
     prism::Renderer renderer(Options());
+    if (fallback) {
+        if (renderer.devices().size() == 1) {
+            std::printf("no GPU device: skipped\n");
+            return 77;
+        }
+        Fallback(renderer, argv[3]);
+        return failures ? 1 : 0;
+    }
     if (materials) {
         if (!std::getenv("PRISM_MATERIALX_LIBRARY_PATH")) return 77;
         ThickAlbedoOne(renderer);

@@ -782,11 +782,10 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
     return data;
 }
 
-void LeaveOutVolumes(GpuSceneData& data)
+std::string VolumeSupportError(SceneManager const& scene, std::string_view device)
 {
-    if (!data.volumes) return;
-    data.volumes.reset();
-    data.warnings.push_back("this device does not render volumes yet; they are left out (--device cpu renders them)");
+    if (!prism::volume::HasVolumes(scene.volumes)) return {};
+    return "volumes are not supported on " + std::string(device) + " yet";
 }
 
 std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data, std::vector<int> const& placements)

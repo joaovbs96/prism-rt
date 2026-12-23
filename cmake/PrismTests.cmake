@@ -1909,6 +1909,14 @@ if(PRISM_ENABLE_OPENVDB)
         set_tests_properties(prism_volume_render_materials_vulkan_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
     endif()
+    if(PRISM_ENABLE_METAL)
+        # The Metal device leaves a scene with volumes to the CPU device: never strict.
+        add_test(NAME prism_volume_fallback_metal_test COMMAND prism_volume_render_test
+            --fallback metal "volumes are not supported on Metal yet")
+        set_tests_properties(prism_volume_fallback_metal_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0"
+            SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
     add_executable(prism_volume_oracle_test tests/unit/volumes/volume_oracle.cpp)
     target_link_libraries(prism_volume_oracle_test PRIVATE PrismRT::core prism)
 

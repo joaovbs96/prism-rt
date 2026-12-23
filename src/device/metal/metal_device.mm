@@ -2623,13 +2623,16 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     buffersMirrored = false;
     ++totalScenePreparations;
     auto previous = std::move(data);
+    if (std::string reason = gpu::VolumeSupportError(scene, "Metal"); !reason.empty()) {
+        if (error) *error = std::move(reason);
+        return fail();
+    }
     // Metal traces the caustic pass's light paths (kModeCaustic). The
     // previous build lends its geometry arrays when the prototypes are the
     // same (gpu::SameGeometry still compares it: by its keys). Curves are
     // traced as procedural pieces.
     data = std::make_unique<GpuSceneData>(
         gpu::BuildGpuScene(scene, /*causticPass=*/true, previous.get()));
-    gpu::LeaveOutVolumes(*data);
     // Edits that keep the geometry (placements, materials) keep the geometry
     // buffers and the per-prototype acceleration structures, unless a
     // blurring render moved them (motion blur places the new scene again).
@@ -3027,9 +3030,8 @@ void MetalDevice::PrepareAhead(SceneManager& scene)
     // Not RendersOnCpu: that would bind and upload this scene in place of the
     // one rendering, under the render mutex. Nothing of the rendering state
     // is touched here but the pipelines by digest.
-    if (m_onCpu.load()) return;
+    if (m_onCpu.load() || !gpu::VolumeSupportError(scene, "Metal").empty()) return;
     auto data = gpu::BuildGpuScene(scene, /*causticPass=*/true, nullptr);
-    gpu::LeaveOutVolumes(data);
     const auto code = m_impl->layoutCode(data.mdlMaterials, /*track=*/false, nullptr);
     if (!code->success) return;
     gpu::ApplyMdlShaderCode(data, *code);

@@ -165,7 +165,7 @@ Subsurface scattering, coloured glass and fog in a closed mesh come from the mat
 
 ### Volumes
 
-A `UsdVolVolume` renders on the CPU and Vulkan (a build with OpenVDB; Metal leaves it out with a warning). Its fields are `OpenVDBAsset` prims: `filePath` (resolved relative to its layer, at the render time; a file on disk), `fieldName` (the grid: float, double or half, not a level set; the file's first such grid when empty) and the volume's transform.
+A `UsdVolVolume` renders on the CPU and Vulkan, in a build with OpenVDB. Metal does not render volumes yet: such a scene [renders on the CPU](../devices.md#fallback-to-the-cpu) with a warning, or is an error when the Metal device was asked for. Its fields are `OpenVDBAsset` prims: `filePath` (resolved relative to its layer, at the render time; a file on disk), `fieldName` (the grid: float, double or half, not a level set; the file's first such grid when empty) and the volume's transform.
 
 **Without a material** the `density` field renders as the default volume: the extinction is the density per scene unit (per metre with auto media units), the albedo 1 and the phase isotropic.
 

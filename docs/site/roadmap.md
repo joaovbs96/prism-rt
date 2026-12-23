@@ -28,7 +28,7 @@ Vulkan has been tested only on NVIDIA GPUs. AMD and Intel GPUs with `VK_KHR_ray_
 
 In no fixed order:
 
-- ribbons; volumes on Metal, volume materials;
+- ribbons; volumes on Metal;
 - a reliable fallback to the CPU for very large scenes on Vulkan;
 - macOS and Linux packages and wheels built in CI, as the Windows package is.
 
