@@ -6,6 +6,8 @@
 #   tools/              the dependency build scripts
 #   source/             PrismRT at the commit being built (a shallow clone,
 #                       with its submodules' files)
+#   viewer/             the built prefix of PrismRT Viewer, if the package has
+#                       it; its sources are in no layer (build_viewer.sh)
 #   plugins/            the scene plugins at their pinned commits, each an
 #                       export (no git metadata) with its core in external/core
 #
@@ -323,9 +325,16 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
 
 FROM prism-usdview AS package-usdview
 ARG PACKAGE_VERSION
-RUN mkdir -p /logs/package-usdview && VK_DRIVER_FILES=/nonexistent.json VK_ICD_FILENAMES=/nonexistent.json \
+# The OpenGL and EGL that the viewer's host links, for its check without a window.
+RUN dnf install -y --setopt=install_weak_deps=False libglvnd-egl libglvnd-opengl \
+    && dnf clean all && rm -rf /var/cache/dnf
+COPY viewer/ /viewer/
+RUN mkdir -p /logs/package-usdview \
+    && viewer=--skip-viewer \
+    && for prefix in /viewer/prism-viewer-*/; do [ ! -d "$prefix" ] || viewer="--viewer-root $prefix"; done \
+    && VK_DRIVER_FILES=/nonexistent.json VK_ICD_FILENAMES=/nonexistent.json \
         python3 -I /src/prismrt/tools/package_linux.py --build-dir /build --out /package \
-        --python $(echo /deps/usdview/python-*) --package-version "$PACKAGE_VERSION" > /logs/package-usdview/package.log 2>&1 \
+        --python $(echo /deps/usdview/python-*) --package-version "$PACKAGE_VERSION" $viewer > /logs/package-usdview/package.log 2>&1 \
     || { tail -n 60 /logs/package-usdview/package.log; exit 1; } \
     && rm -rf /package/PrismRT
 

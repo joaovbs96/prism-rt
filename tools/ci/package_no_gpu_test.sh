@@ -33,6 +33,7 @@
 #    and renders on the CPU, and the missing component's message.
 # 9. Moves the package to another folder, whose name has a space: the Cornell
 #    box again, the same pixels, and with --sdk-release step 8 again.
+# 10. If the package has PrismRT Viewer: its launcher, there, says the version.
 #
 # The logs of each step stay in <work dir>/logs.
 set -euo pipefail
@@ -236,4 +237,11 @@ run_package "$logs/render_moved.log" "$package/bin/PrismRT" "${render_args[@]}" 
     { cat "$logs/compare_moved.log" >&2; fail "the moved package renders another image (prism_compare_images --exact)"; }
 pass "the moved package renders the same image"
 [ -z "$sdk_release" ] || check_sdk_release "$logs/sdk_release_moved.log" "the moved package"
+
+# 10. The viewer opens Vulkan and the window system only for its window.
+if [ -f "$package/prism_viewer.sh" ]; then
+    "$package/prism_viewer.sh" --version > "$logs/viewer.log" 2>&1 && grep -qF "(preview)" "$logs/viewer.log" ||
+        { cat "$logs/viewer.log" >&2; fail "prism_viewer.sh --version does not say its version"; }
+    pass "$(cat "$logs/viewer.log")"
+fi
 echo "package test passed: $(basename "$archive")"
