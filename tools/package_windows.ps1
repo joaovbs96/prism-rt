@@ -115,7 +115,9 @@ if (-not $UsdviewScript -or -not (Test-Path -LiteralPath $UsdviewScript)) {
     if (Test-Path -LiteralPath $candidate) { $UsdviewScript = $candidate }
 }
 if (-not $DxcDir) {
-    $DxcDir = if ($env:PRISM_DXC) { Split-Path -Parent $env:PRISM_DXC }
+    # The build's DXC, which wrote its shader pack.
+    $dxc = Pick "" @("PRISM_DXC") (Cache-Value "PRISM_DXC_EXECUTABLE")
+    $DxcDir = if ($dxc) { Split-Path -Parent $dxc }
               elseif ($env:VULKAN_SDK) { Join-Path $env:VULKAN_SDK "Bin" } else { "" }
 }
 if (-not $OutputDir) { $OutputDir = Join-Path $root "local\package" }
