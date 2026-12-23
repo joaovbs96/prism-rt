@@ -48,7 +48,7 @@
 //   uint         volumeEmissionCount()                        emission records, after the volumes'
 // and, for the path tracer's scattering events in volumes (path_tracer.h):
 //   int          maxVolumeDepth()                             scattering events in volumes per path
-//   void         volumeEventCap()                             counts a path ended at kMaxVolumeEvents
+//   void         volumeEventCap()                             counts a path ended at kMaxVolumeScatters
 
 #include "types.h"
 
@@ -93,6 +93,9 @@ static const uint kVolumeMaxSteps = 1u << 20u;
 // Ratio tracking plays Russian roulette once the transmittance estimate
 // falls below this.
 static const float kVolumeRouletteThreshold = 0.1f;
+
+// The largest maxVolumeDepth(): the limit of a path's scattering events in volumes.
+static const int kMaxVolumeScatters = 1024;
 
 // A white-noise stream for one tracker (lowbias32 over a counter): integer
 // operations only, so every device draws the same numbers from a seed.
@@ -292,8 +295,6 @@ VolumeRecord volumeAt(PRISM_IN(Backend) backend, uint index, float value)
 inline float volumeChannel(float3 c, uint i) { return i == 0u ? c.x : (i == 1u ? c.y : c.z); }
 
 inline float3 volumePositive(float3 c) { return float3(max(c.x, 0.0f), max(c.y, 0.0f), max(c.z, 0.0f)); }
-
-inline float volumeAverage(float3 c) { return (c.x + c.y + c.z) * (1.0f / 3.0f); }
 
 // The channels' share of the hero choice, relative to the largest: the path's
 // weight, or all 1 when it is 0. Equal weights give the uniform choice.
@@ -545,12 +546,13 @@ bool volumeEmissionOverlaps(PRISM_IN(Backend) backend, float3 origin, float3 dir
 // [tmin, tmax]: one point per emitting majorant cell, uniform in the cell's
 // part of the segment, seen through every volume (ratio tracking between the
 // points, whose product is unbiased) and through a homogeneous medium of
-// extinction mediumSigmaT around them. With mediumScatters, tmax is a sampled
-// scattering distance in that medium, divided out by its survival probability.
+// extinction mediumSigmaT around them. With mediumShares above 0, tmax is a
+// scattering distance in that medium sampled by a channel of these shares,
+// divided out by its survival probability.
 // It is independent of the path's own free flight on the segment.
 template <typename Backend>
 float3 volumeEmission(PRISM_IN(Backend) backend, float3 origin, float3 direction, float tmin, float tmax, uint seed,
-                      float3 mediumSigmaT, bool mediumScatters, PRISM_INOUT(bool) capped)
+                      float3 mediumSigmaT, float3 mediumShares, PRISM_INOUT(bool) capped)
 {
     float3 sum = (float3)0.0f;
     const uint first = backend.volumeCount();
@@ -581,10 +583,7 @@ float3 volumeEmission(PRISM_IN(Backend) backend, float3 origin, float3 direction
                 if (v.tableSize == 0u) radiance = v.sigmaA * value;
                 else radiance = volumeTableAt(backend, i, v, value, 0u);
                 float3 medium = exp(-mediumSigmaT * t);
-                if (mediumScatters) {
-                    const float survival = volumeAverage(medium);
-                    if (survival > 0.0f) medium *= 1.0f / survival;
-                }
+                if (maxComponent(mediumShares) > 0.0f) medium = volumeBalanced(medium, medium, mediumShares);
                 sum += transmittance * medium * radiance * (length * s.scale);
             }
             volumeDdaAdvance(v, dda);

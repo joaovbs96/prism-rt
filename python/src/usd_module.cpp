@@ -15,6 +15,7 @@
 #include <nanobind/stl/vector.h>
 
 #include "usd_stage.h"
+#include "cli_program.h"
 
 #include <prism/backdrop.h>
 #include <prism/usd_render_settings.h>
@@ -309,6 +310,19 @@ NB_MODULE(_prism_usd, m)
         usdstage::WaitForBackgroundWork();
     }));
 
+    // The `prismrt` command (prismrt._cli): the PrismRT program, run with
+    // these arguments (the first is the program name), its exit status returned.
+    m.def(
+        "_cli_main",
+        [](std::vector<std::string> args) {
+            std::vector<char*> argv;
+            for (std::string& arg : args) argv.push_back(arg.data());
+            argv.push_back(nullptr);
+            return RunCliProgram(int(args.size()), argv.data());
+        },
+        "argv"_a, nb::call_guard<nb::gil_scoped_release>(),
+        "Runs the PrismRT command line with `argv` (program name first); returns its exit status.");
+
     nb::class_<UsdLoadResult>(m, "LoadResult")
         .def_prop_ro("mesh_placements", [](UsdLoadResult const& r) { return r.counts.meshPlacements; })
         .def_prop_ro("spheres", [](UsdLoadResult const& r) { return r.counts.spheres; })
@@ -340,6 +354,26 @@ NB_MODULE(_prism_usd, m)
         "included_purposes"_a = std::vector<std::string>(), "domes"_a = true, "cameras"_a = true,
         "shutter"_a = nb::none(), "camera_shutters"_a = true, "material_overrides"_a = MaterialOverrides(),
         "Opens a USD file and adds its gprims, materials, lights, domes and cameras to the scene.");
+    // prismrt.gltf.load and prismrt.obj.load through OpenUSD's plugins (_scene_files.py).
+    m.def("uses_scene_file_plugin", &usdstage::UsesSceneFilePlugin, "extension"_a,
+          "Whether .gltf, .glb or .obj files load through OpenUSD's file format plugin for the extension, as the "
+          "command line loads them, instead of the built-in loader.");
+    m.def(
+        "load_gltf",
+        [](PyScene& scene, std::string const& path, float lightScale, std::string const& variant, bool merge) {
+            return usdstage::LoadSceneFile(scene.get(), path, {lightScale, variant}, merge);
+        },
+        "scene"_a, "path"_a, "light_scale"_a = 1.0f, "variant"_a = std::string(), "merge"_a = true,
+        nb::call_guard<nb::gil_scoped_release>(), "prismrt._prism.load_gltf through OpenUSD's plugin.");
+    m.def(
+        "load_obj",
+        [](PyScene& scene, std::string const& path, bool merge) {
+            prism::gltf::LoadResult r = usdstage::LoadSceneFile(scene.get(), path, {}, merge);
+            return ObjLoadResult{std::move(r.meshes), std::move(r.instances), r.mesh, r.instance, r.triangles,
+                                 r.materials, r.failedMaterials};
+        },
+        "scene"_a, "path"_a, "merge"_a = true, nb::call_guard<nb::gil_scoped_release>(),
+        "prismrt._prism.load_obj through OpenUSD's plugin.");
     BindRenderSettings(m);
     m.def(
         "resolve_render_settings",

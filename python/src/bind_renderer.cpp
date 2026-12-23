@@ -1,6 +1,13 @@
 // prismrt._prism: renderer options and information, the cache functions and
 // Renderer.
 #include "bindings.h"
+#include "selftest/self_test.h"
+
+#include <nanobind/stl/pair.h>
+
+#include <iostream>
+
+#include "renderer/shader_pack_status.h"
 
 namespace prism::python {
 
@@ -78,6 +85,13 @@ void BindRendererOptions(nb::module_& m)
                                nb::call_guard<nb::gil_scoped_release>());
     }
     m.def("default_cache_directory", &DefaultCacheDirectory);
+    m.def(
+        "_self_test",
+        [](std::filesystem::path const& report) {
+            const selftest::Result result = selftest::RunSelfTest(report, std::cout);
+            return std::make_pair(result.exitCode, result.report);
+        },
+        "report"_a = std::filesystem::path(), nb::call_guard<nb::gil_scoped_release>());
     m.def("_finish_device_teardowns", &finishDeviceTeardowns, nb::call_guard<nb::gil_scoped_release>(),
           "Before exit: GPU device destructions still running end first.");
     Struct<CacheClearResult>(m, "CacheClearResult", "What clear_cache removed.")
@@ -156,6 +170,7 @@ void BindRendererOptions(nb::module_& m)
         },
         "How the library was built: version, git commit (hash, dirty flag, date), build time (UTC), "
         "configuration, compiler, platform, compiled-in devices and the dependency versions.");
+    m.def("_shader_pack_status", &ShaderPackStatus);
     m.def("check_install_path_length", &CheckInstallPathLength, "include_all"_a = false,
           "An empty string, or the message saying that the install path is too long for Windows' 260-character limit.");
 
@@ -245,6 +260,11 @@ void BindRenderer(nb::module_& m)
                 return scene.release();
             },
             "options"_a = SceneOptions(), nb::rv_policy::take_ownership)
+        .def("prepare_device",
+             [](PyRenderer& r, DevicePreference device, RenderSettings const& settings) {
+                 r.get().prepareDevice(device, settings);
+             },
+             "device"_a, "settings"_a = RenderSettings(), nb::call_guard<nb::gil_scoped_release>())
         .def(
             "create_session",
             [](PyRenderer& r, PyScene& scene, SessionOptions const& options) {

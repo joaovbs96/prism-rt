@@ -91,6 +91,8 @@ struct ImageProgress {
     // Fraction of pixels adaptive sampling still traces (1 without it).
     std::atomic<double> activeFraction{1.0};
     std::atomic<int> target{1};
+    // The scene and its shaders are prepared: samples follow.
+    std::atomic<bool> started{false};
 
     // Overall progress in [0, 1]: pixels adaptive sampling stopped count as
     // done, the others by their samples out of the target (the same measure
@@ -312,11 +314,12 @@ public:
     // the residency its feedback asked for is in place.
     virtual bool AccumulationOutdated(SceneManager& scene) { (void)scene; return false; }
     // After a RenderPass: true (once) when the device stopped using its GPU
-    // during that pass (a lost device, a timeout, a shutter instant it could
-    // not place) and renders on the CPU device from now on, or throws in the
-    // next pass when it was asked for. The pass's output is incomplete and the
-    // samples before it come from the GPU, so the frontend discards them and
-    // starts the accumulation again at sample 0.
+    // during that pass (a lost device, a timeout, a scene or shutter instant it
+    // could not prepare) and renders on the CPU device from now on, or throws
+    // in the next pass when it was asked for. The pass's output is incomplete
+    // and the samples before it come from the GPU, so the frontend discards
+    // them and starts the accumulation again at sample 0. A pass that fails on
+    // a GPU still in use throws instead.
     virtual bool TakeAccumulationRestart() { return false; }
     // Renders a few passes of `request` (camera, size, seed and shading; no
     // outputs) that only collect texture feedback, loads what they ask for,
@@ -350,13 +353,19 @@ public:
     virtual void PrepareAhead(SceneManager& scene) { (void)scene; }
     // Frames will ask for the light AOVs (or denoise, which reads their
     // guides): a device may build what they need alongside the scene's
-    // kernel when it prepares a scene. Any thread; optional.
-    virtual void ExpectLightAovs() {}
+    // kernel, and Prepare includes it (or leaves it pending, below).
+    // False when a scene prepared before lacks it: prepare it again. Any
+    // thread; optional.
+    virtual bool ExpectLightAovs() { return true; }
     // Whether what frames with the light AOVs need is still being built in
     // the background (ExpectLightAovs): such a frame would wait for it
     // inside its render call. A caller that must stay responsive (a viewport)
     // waits here first, where it can stop. Any thread; optional.
     virtual bool LightAovsPending() const { return false; }
+    // Whether other shaders may stand in for a kernel that compiles in the background, until
+    // it is ready. The last bits then depend on timing: off by default.
+    // False when the scene must be prepared again. Any thread.
+    virtual bool AllowInterimLayout(bool allow) { (void)allow; return true; }
     // Before the device is destroyed (a front end's teardown): ends running
     // preparation work early (shader compiles, uploads; a single driver call
     // already running finishes) and makes later preparation fail at once, so

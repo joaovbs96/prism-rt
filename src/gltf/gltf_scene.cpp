@@ -1,6 +1,7 @@
 // glTFMesh: a glTF file's nodes, materials, geometry, lights and cameras
 // (gltf_scene.h).
 #include "gltf/gltf_scene.h"
+#include "core/scene_file_loader.h"
 #include "material/program/texcoord_sets.h"
 
 #include <limits>
@@ -21,7 +22,7 @@ glTFMesh::glTFMesh(const std::filesystem::path &file_path, bool materialx,
         return true;
     }, nullptr);
     std::string err, warn;
-    const bool ret = file_path.extension() == ".glb"
+    const bool ret = prism::SceneFileExtension(file_path) == ".glb"
         ? loader.LoadBinaryFromFile(&m_model, &err, &warn, prism::Utf8(file_path))
         : loader.LoadASCIIFromFile(&m_model, &err, &warn, prism::Utf8(file_path));
     if (!warn.empty()) std::cout << "Warning: " << warn << std::endl;

@@ -311,14 +311,15 @@ void Emission()
         std::mt19937 random(11);
         std::uniform_real_distribution<float> unit(0.0f, 1.0f);
         const float3 around = kind == Medium::None ? float3(0.0f) : medium;
+        const float3 shares = kind == Medium::Scattering ? float3(1.0f, 0.6f, 0.3f) : float3(0.0f);
         Moments emitted;
         for (int i = 0; i < n; ++i) {
             float end = length;
             if (kind == Medium::Scattering)
-                end = min(end, -std::log(1.0f - unit(random)) / volumeChannel(medium, min(uint(unit(random) * 3.0f), 2u)));
+                end = min(end, -std::log(1.0f - unit(random)) / volumeChannel(medium, volumeHero(shares, unit(random))));
             bool capped = false;
             emitted.add(volumeEmission(backend, origin, direction, 0.0f, end, hashUint(uint(i) * 2654435761u + 3u), around,
-                                       kind == Medium::Scattering, capped));
+                                       shares, capped));
         }
         bool ok = true;
         for (int c = 0; c < 3; ++c) {
@@ -350,7 +351,7 @@ void HeroChoice()
         const float u = unit(random) * 0.99999994f;
         const float3 f(unit(random), unit(random), unit(random)), density(unit(random), unit(random), unit(random));
         const float3 equal = volumeSelection(float3(unit(random) + 0.01f));
-        const float3 a = volumeBalanced(f, density, equal), b = f / volumeAverage(density);
+        const float3 a = volumeBalanced(f, density, equal), b = f / ((density.x + density.y + density.z) * (1.0f / 3.0f));
         uniform = uniform && volumeHero(equal, u) == min(uint(u * 3.0f), 2u) && a.x == b.x && a.y == b.y && a.z == b.z;
         const float3 weight(i & 1 ? unit(random) : 0.0f, i & 2 ? unit(random) : 0.0f, i & 4 ? unit(random) : 0.0f);
         if (maxComponent(weight) > 0.0f)

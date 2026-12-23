@@ -163,6 +163,8 @@ endif()
 # wheel and the packages carry them, and CTest tests them.
 set(PRISM_USD_PBRT_ROOT "$ENV{PRISM_USD_PBRT_ROOT}" CACHE PATH "usd-pbrt install prefix")
 set(PRISM_USD_MITSUBA_ROOT "$ENV{PRISM_USD_MITSUBA_ROOT}" CACHE PATH "usd-mitsuba install prefix")
+# The glTF and OBJ file format plugins: CTest tests the CLI with them.
+set(PRISM_USD_FILEFORMATS_ROOT "$ENV{PRISM_USD_FILEFORMATS_ROOT}" CACHE PATH "glTF and OBJ file format plugins' install prefix")
 # Embree: PRISM_EMBREE_ROOT (the install prefix) finds embree_DIR here, so a
 # hints file, or a -C cache file that runs before the functions above exist,
 # only names the prefix. An explicit embree_DIR wins.
@@ -497,6 +499,7 @@ endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismCore.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismShaderCheck.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismShaderPack.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismModules.cmake")
 
@@ -596,9 +599,9 @@ if(PRISM_BUILD_HYDRA)
     if(MDL_SDK_DIR)
         list(APPEND _prism_test_environment "MDL_SDK_ROOT=${MDL_SDK_DIR}")
     endif()
-    # A build that does not embed the configured DXC finds it, as the packages do, through PRISM_DXC.
+    # A build that does not embed the configured DXC finds it, as the packages do, through PRISM_DXC_DEFAULT.
     if(NOT PRISM_EMBED_BUILD_PATHS AND PRISM_DXC_EXECUTABLE)
-        list(APPEND _prism_test_environment "PRISM_DXC=${PRISM_DXC_EXECUTABLE}")
+        list(APPEND _prism_test_environment "PRISM_DXC_DEFAULT=${PRISM_DXC_EXECUTABLE}")
     endif()
 
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismHydraTests.cmake")
@@ -634,6 +637,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismScenePluginTests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismMemtexTests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismLoaderTests.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismSceneLoaderTests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismGpuTests.cmake")
 # The Python package and its tests (docs/python.md).

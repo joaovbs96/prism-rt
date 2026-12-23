@@ -91,8 +91,7 @@ struct VolumeSet {
     // Density lookups above their cell's majorant (a biased walk; 0 unless
     // the majorant grid is wrong).
     mutable std::atomic<uint64_t> majorantMisses{0};
-    // Paths ended at the media's event cap by a scattering event in a
-    // volume (kMaxVolumeEvents).
+    // Paths ended at the limit of scattering events in volumes (kMaxVolumeScatters).
     mutable std::atomic<uint64_t> eventCaps{0};
 };
 

@@ -81,6 +81,7 @@ int RunHashOrderTests(std::string const &exe);
 int RunHashOrderMaterialChild(std::string const &prefix, std::string const &file);
 int RunTypeChangeTests(int rounds);
 int RunSharedTangentsEditTests();
+int RunSubsetDisplacementEditTests();
 int RunSharedTangentsEvictionTests();
 int RunGpuBufferLimitTests();
 int RunStaleBufferTests();
@@ -1314,6 +1315,9 @@ int main(int argc, char **argv)
     // `shared-tangents-edits` runs only the prism:geometry:sharedTangents auto edit checks (CPU device).
     if (argc == 2 && std::string(argv[1]) == "shared-tangents-edits")
         return RunSharedTangentsEditTests();
+    // `subset-displacement-edits` runs only the checks of edited meshes with displaced subsets (CPU device).
+    if (argc == 2 && std::string(argv[1]) == "subset-displacement-edits")
+        return RunSubsetDisplacementEditTests();
     // `shared-tangents-eviction` runs only the evicted-mesh decision checks (CPU device).
     if (argc == 2 && std::string(argv[1]) == "shared-tangents-eviction")
         return RunSharedTangentsEvictionTests();

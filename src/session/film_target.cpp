@@ -378,7 +378,8 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
             std::lock_guard controlLock(control);
             status = statusLocked();
         }
-        info.phase = "rendering";
+        info.phase = status.preparing ? "device" : "rendering";
+        if (status.preparing) info.detail = context->progress().Read().detail;
         info.samples = double(status.samples);
         info.targetSamples = status.targetSamples;
         info.activeFraction = status.activeFraction;

@@ -8,8 +8,8 @@ On the CPU with a fixed seed, sample count and no adaptive sampling: a scene
 from NumPy arrays plus a textured glTF file (MaterialX through MDL, image
 textures), with --denoise the same scene denoised (<name>.npy only), a
 textured OBJ file with its MTL materials (through MDL), and with --usd assets/scenes/CornellBox.usda through prismrt.usd, and with
---scene-plugins as well a pbrt-v4 and a Mitsuba 3 scene through their USD
-plugins.
+--scene-plugins as well a pbrt-v4, a Mitsuba 3, a glTF and an OBJ scene
+through their USD plugins.
 Writes <name>.exr and <name>.npy per render and prints one JSON line: the
 DLLs the process loaded (after `import prismrt`, after the renders), the
 default cache directory and the files written.
@@ -82,7 +82,7 @@ def main() -> int:
     parser.add_argument("--usd", action="store_true")
     parser.add_argument("--denoise", action="store_true", help="also a denoised render (OIDN's CPU device)")
     parser.add_argument("--scene-plugins", action="store_true",
-                        help="with --usd, also a pbrt-v4 and a Mitsuba 3 scene through their USD plugins")
+                        help="with --usd, also a pbrt-v4, a Mitsuba 3, a glTF and an OBJ scene through their USD plugins")
     args = parser.parse_args()
     for directory in reversed(args.package):
         sys.path.insert(0, directory)
@@ -201,6 +201,21 @@ def main() -> int:
             assert not errors, (file, errors)
             session = renderer.create_session(scene, device="cpu", allow_fallback=False, width=48, height=48,
                                               camera=camera, samples=8, adaptive_threshold=0.0, seed=11)
+            write(name, renderer, session.render())
+
+        # prismrt.usd opens glTF and OBJ files through the plugins, whatever prism.gltf.load and prism.obj.load use.
+        for name, file in (("scene_plugin_gltf", "tests/gltf/textured.gltf"),
+                           ("scene_plugin_obj", "tests/obj/textured.obj")):
+            scene = renderer.create_scene()
+            assert usd.load(scene, os.path.join(args.source, file)).renderable_placements > 0, f"{file}: no geometry"
+            scene.add_environment(color=(0.25, 0.5, 0.75), name="sky")
+            scene.add_camera(camera_to_world=prism.translate(0, 0, 6), focal_length=20, near_clip=0.1,
+                             far_clip=100, name="camera")
+            scene.commit()
+            errors = [d.message for d in scene.diagnostics() if str(d.level).endswith("Error")]
+            assert not errors, (file, errors)
+            session = renderer.create_session(scene, device="cpu", allow_fallback=False, width=48, height=48,
+                                              camera="camera", samples=8, adaptive_threshold=0.0, seed=17)
             write(name, renderer, session.render())
 
         # An infinite light with an .exr map, which the pbrt plugin reads

@@ -276,8 +276,10 @@ struct MaterialResourceResult {
 // The extension image readers know a file by: the authored one, unless the
 // file is a common image format behind another name (RenderMan .tex files
 // are OpenEXR or TIFF images).
-inline std::string ImageExtensionFor(const std::string& authored, const char* bytes, size_t size)
+inline std::string ImageExtensionFor(std::string authored, const char* bytes, size_t size)
 {
+    // The extension of a file inside a package ("model.glb[wood.webp]") ends with the bracket.
+    authored.erase(authored.find_last_not_of(']') + 1);
     std::string lower;
     for (char c : authored) lower += char(std::tolower(static_cast<unsigned char>(c)));
     static const char* const known[] = {".exr", ".tif", ".tiff", ".tx", ".png", ".jpg", ".jpeg",

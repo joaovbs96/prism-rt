@@ -55,6 +55,8 @@ struct Input {
     int level = 2;
     // Keep the refinement (Output::refinement) for EvaluateLimit.
     bool keepRefinement = false;
+    // Edges to follow (Output::edgePoints), each by the corner of faceVertexIndices it starts at.
+    std::span<const int> edges;
 };
 
 struct Output {
@@ -66,6 +68,8 @@ struct Output {
     std::vector<std::vector<float>> faceVaryingData; // per Input::faceVaryingData, per corner
     std::vector<float> pointData; // pointDataStride floats per refined point (limit values)
     std::vector<int> coarseFaces; // per refined face
+    // Per Input::edges: the refined points along it from its corner, (1 << level) + 1 each.
+    std::vector<int> edgePoints;
     bool valid = false;
     std::shared_ptr<const Refinement> refinement;  // with Input::keepRefinement
 };

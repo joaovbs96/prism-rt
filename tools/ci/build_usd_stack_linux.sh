@@ -93,6 +93,9 @@ run "configure OpenUSD" cmake -S "$src/openusd" -B "$src/openusd/build" "${commo
     -DPXR_ENABLE_MATERIALX_SUPPORT=ON -DPXR_BUILD_USD_TOOLS=ON \
     -DPXR_BUILD_OPENCOLORIO_PLUGIN=ON \
     -DOpenColorIO_DIR="$ocio/lib/cmake/OpenColorIO"
+# usdzip includes a header that usdUtilsValidators copies into the build tree, without
+# depending on it: that target first.
+run "build usdUtilsValidators" cmake --build "$src/openusd/build" --target usdUtilsValidators -j"$jobs"
 run "build OpenUSD" cmake --build "$src/openusd/build" --target install -j"$jobs"
 
 # usd_hdx links the OpenColorIO of --ocio (not a copy in the install), and no legacy TBB headers.

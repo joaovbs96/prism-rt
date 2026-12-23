@@ -170,6 +170,7 @@ void BindSessionResults(nb::module_& m)
         .ro("material_plan", &SessionStatus::materialPlan)
         .ro("error", &SessionStatus::error)
         .ro("pass_scratch_bytes", &SessionStatus::passScratchBytes)
+        .ro("preparing", &SessionStatus::preparing)
         .finish(false);
 
 }

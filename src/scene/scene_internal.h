@@ -153,6 +153,10 @@ struct PRISM_INTERNAL_API SceneAccess {
     // setRenderSettings), so sessions see another session's change.
     static SceneRenderSettings const& renderSettings(Scene const& scene);
     static uint64_t renderSettingsGeneration(Scene const& scene);
+    // The scene's instances and lights: what a loader added is the difference
+    // of the lists before and after it.
+    static std::vector<InstanceId> instances(Scene const& scene);
+    static std::vector<LightId> lights(Scene const& scene);
     // Held by the scene's sessions while they render: one at a time per
     // scene (the render settings above live on the committed revision).
     static std::mutex& renderMutex(Scene const& scene);

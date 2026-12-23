@@ -21,6 +21,7 @@ The environment variables are classified in [Environment variables](../environme
 - The binary interface of the C++ libraries.
 - Cache files. A new version ignores old entries and writes them again.
 - Log messages, the text of `--help`, and everything in `src/`.
+- The [self-test](../self_test.md)'s tests, limits and report format.
 
 ## OpenUSD
 

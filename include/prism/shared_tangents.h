@@ -2,8 +2,7 @@
 
 // prism:geometry:sharedTangents (docs/hydra_settings.md): whether mesh conversion merges corners
 // before it derives tangents (the default is Auto). Off: per-corner tangents (every corner keeps its
-// own triangle's). On: every mesh merges. Auto: a mesh merges only when every
-// material bound to it is free of the tangent frame (src/material/materialx/tangent_frame.h).
+// own triangle's). On: every mesh merges. Auto leaves the choice to PrismRT, which merges every mesh.
 
 #include <string_view>
 

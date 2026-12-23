@@ -106,7 +106,15 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
         if (type == HdPrimTypeTokens->rectLight && textured) {
             outlook.texturedLights = true;
             outlook.textures = true;
+        } else if (type == HdPrimTypeTokens->rectLight || type == HdPrimTypeTokens->diskLight ||
+                   (type == HdPrimTypeTokens->sphereLight &&
+                    !_ContainerValue(light, _LightTokens().treatAsPoint, false))) {
+            outlook.areaLights = true;
         }
+        const GfVec3f color = _ContainerValue(light, HdLightTokens->color, GfVec3f(1.0f));
+        if (_ContainerValue(light, HdLightTokens->intensity, 1.0f) > 0.0f &&
+            (color[0] > 0.0f || color[1] > 0.0f || color[2] > 0.0f))
+            ++outlook.litLights;
         const bool lightLink = !_ContainerValue(light, HdTokens->lightLink, TfToken()).IsEmpty();
         const bool shadowLink = !_ContainerValue(light, HdTokens->shadowLink, TfToken()).IsEmpty();
         outlook.lightLinking |= lightLink || shadowLink;
@@ -801,7 +809,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                                _impl->captureMotionOn && (_impl->captureMotion.times.size() > 1 ||
                                                                           _impl->captureMotion.nonlinear.load()));
             capturedSettings = prism::SettingsOutlook{_impl->settings.honorDoubleSided,
-                                                      _impl->settings.textureStreaming};
+                                                      _impl->settings.textureStreaming,
+                                                      _impl->settings.mnee != prism::MneeMode::Off};
             HdSceneIndexBaseRefPtr retained = _impl->captureScene;
             TfTokenVector tags = _impl->captureRenderTags;
             RenderSettings jobSettings = _impl->settings;
@@ -1171,9 +1180,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 placementRebuiltAll = true;
                                 if (!bank) return result;
                             }
-                            // prism:geometry:sharedTangents auto: a material edit can flip a mesh's (or its
-                            // geometry group's) decision, which converts those meshes again.
-                            bool tangentsReconverted = false;
+                            // A material edit can change how meshes are displaced or, with
+                            // prism:geometry:sharedTangents auto, flip a mesh's (or its geometry group's)
+                            // decision, which converts those meshes again.
+                            bool meshesReconverted = false;
                             if (jobDirtyKinds & static_cast<unsigned int>(
                                     SceneDirtyKind::Material)) {
                                 _RefreshMaterials(
@@ -1181,9 +1191,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     jobMaterialPaths);
                                 if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
                                     !cancel->load(std::memory_order_relaxed) &&
-                                    !_ReconcileTangentsAfterMaterials(retained, result.materialService.get(),
+                                    !_ReconvertAfterMaterials(retained, result.materialService.get(),
                                         bank.get(), tags, jobMaterialPaths, &displacedStorage,
-                                        &tangentsReconverted)) {
+                                        &meshesReconverted)) {
                                     if (cancel->load(std::memory_order_relaxed)) return result;
                                     bank = _BuildSnapshot(retained, result.materialService.get(),
                                         jobSettings, jobMaterials, tags, device, prototypePool, [cancel] {
@@ -1192,9 +1202,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     if (!bank) return result;
                                     batchNeedsFullSnapshot = true;
                                     placementRebuiltAll = true;
-                                    tangentsReconverted = false;
+                                    meshesReconverted = false;
                                     result.prototypeUpdateFallback = true;
-                                    result.updateFallbackReason = "tangent decision change requires full rebuild";
+                                    result.updateFallbackReason = "material edit that changes meshes requires full rebuild";
                                 }
                                 char const *const rebuildReason =
                                     _VolumesReadMaterials(*bank, jobMaterialPaths) ? "a volume's material changed"
@@ -1209,7 +1219,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     if (!bank) return result;
                                     batchNeedsFullSnapshot = true;
                                     placementRebuiltAll = true;
-                                    tangentsReconverted = false;
+                                    meshesReconverted = false;
                                     result.prototypeUpdateFallback = true;
                                     result.updateFallbackReason = rebuildReason;
                                 }
@@ -1263,7 +1273,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 _ApplyHiddenGeometryBudget(bank.get());
                             placementTopologyChanged |= restoredPrototypes || retentionDetached;
                             if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
-                                (retentionDetached || tangentsReconverted || (jobDirtyKinds & (static_cast<unsigned int>(SceneDirtyKind::Prototype) |
+                                (retentionDetached || meshesReconverted || (jobDirtyKinds & (static_cast<unsigned int>(SceneDirtyKind::Prototype) |
                                     static_cast<unsigned int>(SceneDirtyKind::Placement) |
                                     static_cast<unsigned int>(SceneDirtyKind::Structure))) != 0)) {
                                 if (cancel->load(std::memory_order_relaxed)) return result;
@@ -1279,7 +1289,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 batchNeedsFullSnapshot;
                             result.reusedBank = !rebuiltSnapshot;
                             if (result.reusedBank &&
-                                (tangentsReconverted || (jobDirtyKinds & (static_cast<unsigned int>(
+                                (meshesReconverted || (jobDirtyKinds & (static_cast<unsigned int>(
                                     SceneDirtyKind::Prototype) | static_cast<unsigned int>(SceneDirtyKind::Structure))) != 0))
                                 _RefreshCachedCounts(result.snapshot.get());
                             result.visibilityRecoveryRebuild =

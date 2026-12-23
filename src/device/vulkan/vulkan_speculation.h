@@ -6,6 +6,7 @@
 
 #include "vulkan_material_calls.h"
 
+#include "core/internal_export.h"
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/link_unit.h"
 #include "material/program/planner.h"
@@ -36,8 +37,8 @@ struct RaygenPrediction {
     bool operator==(RaygenPrediction const&) const = default;
 };
 
-RaygenPrediction PredictRaygen(prism::VaryingEmitterSignal::Outlook const& notes, uint32_t programs, bool media,
-                               bool scattering, bool images, bool reorderSupported);
+PRISM_INTERNAL_API RaygenPrediction PredictRaygen(prism::VaryingEmitterSignal::Outlook const& notes, uint32_t programs,
+                                                  bool media, bool scattering, bool images, bool reorderSupported);
 std::string DescribePrediction(RaygenPrediction const& p);
 
 // Callables compiled while the scene's materials still compile: every program

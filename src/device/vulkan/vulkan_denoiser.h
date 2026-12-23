@@ -82,4 +82,7 @@ private:
     std::unique_ptr<Impl> m_impl;
 };
 
+// The source of the denoiser's own passes.
+bool DenoiserPassSource(std::string* source, std::string* error);
+
 } // namespace prism::device::vulkan

@@ -104,6 +104,18 @@ The build needs ISPC. The scripts download the version that `tools/deps.json` pi
 
 `tools/ci/fetch_vk_oidn.ps1` downloads the prebuilt static library for Windows, and packs the albedo and normal networks of Open Image Denoise for it. Those networks must come from the same release as the CPU denoiser.
 
+## OpenVDB
+
+| Option | | Reason |
+| --- | --- | --- |
+| `OPENVDB_CORE_SHARED=ON`, `OPENVDB_CORE_STATIC=OFF` | R | One copy of each library |
+| `TBB_ROOT`: PrismRT's oneTBB | R | |
+| `USE_ZLIB` and `USE_ZSTD` on, with the zlib and Zstd of the image libraries | R | Compressed `.vdb` files |
+| `OPENVDB_BUILD_NANOVDB=ON` | R | PrismRT uses the headers |
+| `USE_EXR`, `NANOVDB_USE_CUDA`, `NANOVDB_BUILD_TOOLS`, the programs, AX and the Python module off | O | |
+
+OpenVDB contains the parts of Blosc that it needs.
+
 ## MDL SDK
 
 | Option | | Reason |

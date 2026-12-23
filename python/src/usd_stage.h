@@ -6,6 +6,7 @@
 // stable ABI (Py_LIMITED_API), so the pxr code is in usd_stage.cpp, compiled
 // apart from the module and without Python calls of its own.
 
+#include <prism/gltf.h>
 #include <prism/scene.h>
 #include <prism/usd_render_settings.h>
 
@@ -55,6 +56,14 @@ struct LoadOutput {
 
 // Loads the stage into the scene (prism::usd::Load); args.cameras adds the stage's cameras.
 LoadOutput Load(prism::Scene& scene, StageSource const& source, LoadArgs const& args);
+
+// Whether glTF and OBJ files of this extension (with its dot) load through
+// OpenUSD's plugin for it, as in the command line, or through the built-in loader.
+bool UsesSceneFilePlugin(std::string const& extension);
+// Such a file through the plugin, with the result of the built-in loader (`merge`:
+// its meshes placed once are one mesh in world space).
+gltf::LoadResult LoadSceneFile(prism::Scene& scene, std::string const& path, gltf::LoadOptions const& options,
+                               bool merge);
 
 // The stage's camera at `path` (prism::usd::LoadCamera).
 CameraDesc LoadCamera(StageSource const& source, std::string const& path, std::optional<double> time,

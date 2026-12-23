@@ -321,8 +321,9 @@ struct GpuFrame {
     uint4 size;                  // x: width, y: height, z: preview width, w: preview height
     uint4 settings;              // x: max depth, y: roulette depth, z: flags, w: seed
     uint4 work;                  // x: thread count, y: image mode: pixels traced in parallel
-                                 // (0: one sample per listed pixel), z: mode, w: image mode: samples
-                                 // of each pixel traced one after the other (0, 1: one)
+                                 // (0: one sample per listed pixel); preview: not 0: its pixels are
+                                 // listed; caustic pass: the first light path, z: mode, w: image mode:
+                                 // samples of each pixel traced one after the other (0, 1: one)
     uint4 counts;                // x: MDL texture count, y: debug view, z: sample number,
                                  // w: light contribution mask (0: all)
     uint4 lights;                // x: light records, y: analytic lights, z: domes, w: Sobol groups (0: kSobolGroups)

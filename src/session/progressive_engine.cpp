@@ -50,7 +50,7 @@ void WarnVolumeLimits(SceneManager const &scene)
     if (const uint64_t n = set.eventCaps.load(std::memory_order_relaxed))
         log.warnOnce("volume", "eventCaps",
                      std::to_string(n) + " paths reached " + std::to_string(defaults::kMaxVolumeDepth) +
-                         " scattering events in volumes and media and ended there; the image is darker where they did");
+                         " scattering events in volumes and ended there; the image is darker where they did");
     if (const uint64_t n = set.majorantMisses.load(std::memory_order_relaxed))
         log.warnOnce("volume", "majorantMisses",
                      std::to_string(n) + " volume density lookups were above their majorant; the image is biased there");
@@ -168,6 +168,8 @@ ProgressiveStats ProgressiveEngine::Stats() const
     std::lock_guard lock(m_mutex);
     ProgressiveStats stats = m_stats;
     stats.devicePreparing = m_devicePreparedEpoch != m_deviceSceneEpoch;
+    if (!stats.devicePreparing && m_lightAovs)
+        if (auto const device = m_preparingDevice.lock()) stats.devicePreparing = device->LightAovsPending();
     // Render progress timing. A front end that restarted the accumulation
     // (samples 0) before the next run sees it as not started.
     Timing const &t = m_timing;
@@ -317,7 +319,20 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // (activeDevice) and the loop below hands over once the GPU is ready.
     // The light AOVs (and denoising's guides) are asked for from the first
     // pass: the device may build their kernel alongside the scene's.
-    if (renderDevice && hasLight) renderDevice->ExpectLightAovs();
+    {
+        const bool prepared = !renderDevice || !hasLight || renderDevice->ExpectLightAovs();
+        std::lock_guard lock(m_mutex);
+        m_lightAovs = hasLight;
+        // A new epoch: a preparation that already ran, collected or not, lacks them.
+        if (!prepared) ++m_deviceSceneEpoch;
+    }
+    // Where a CPU preview may cover the preparation, the images already
+    // depend on its timing: the GPU may then start before its kernel is built.
+    if (renderDevice &&
+        !renderDevice->AllowInterimLayout(settings.gpuPreparationPreview && !settings.textureStreamingPrepass)) {
+        std::lock_guard lock(m_mutex);
+        ++m_deviceSceneEpoch;
+    }
     device::RenderDevice *activeDevice = renderDevice.get();
     bool previewingGpu = false;
     if (hasColor || hasGeometric) {
@@ -350,10 +365,22 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // load): a frame that reads them would wait for it inside its render
     // call, where a stop cannot end the wait. Wait here instead.
     auto lightAovsReady = [&] {
+        if (!activeDevice->LightAovsPending()) return true;
+        // Preparation, not rendering time.
+        auto setPreparing = [&](bool preparing) {
+            std::lock_guard lock(m_mutex);
+            auto const now = std::chrono::steady_clock::now();
+            if (preparing) m_timing.seconds += std::chrono::duration<double>(now - m_timing.since).count();
+            m_timing.since = now;
+            m_timing.preparing = preparing;
+            m_timing.rendering = !preparing;
+        };
+        setPreparing(true);
         while (activeDevice->LightAovsPending()) {
             if (target.StopRequested()) return false;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
+        setPreparing(false);
         return true;
     };
     const bool previewLightAovs = std::any_of(outputs.begin(), outputs.end(), [](ProgressiveOutput const &output) {
@@ -817,8 +844,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                 // streamed textures for this view first, as an offline
                 // render does before its first sample, instead of tracing
                 // the rest with the coarse levels its first passes find.
+                // If that fails, its passes load them as they go.
                 if (hasColor) {
-                    settleTextures(sample);
+                    try {
+                        settleTextures(sample);
+                    } catch (std::exception const &failure) {
+                        m_renderer->logger().warning("device", failure.what());
+                    }
                     if (target.StopRequested()) return Outcome::Stopped;
                 }
             } else {
@@ -984,17 +1016,21 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         // Also propagates worker errors; never release worker-owned memory
         // while cancellation or an exception is still draining the TBB job.
         worker.get();
-        if (target.StopRequested()) return Outcome::Stopped;
+        // The device lost its GPU during the pass and renders on the CPU
+        // device from now on: this pass and the samples before it are
+        // discarded, and the frame renders again from sample 0, so the image
+        // is the CPU device's alone. After a stop the next Run does so.
+        const bool restart = passDevice->TakeAccumulationRestart();
+        if (target.StopRequested()) {
+            if (restart) samples.store(0);
+            return Outcome::Stopped;
+        }
         const auto commitStart = std::chrono::steady_clock::now();
         profiling::Scope filmTimer(profiling::Film);
         // Release previous raw image references so publication can recycle
         // their storage.
         if (presenting) target.EndPresentation();
-        // The device lost its GPU during the pass and renders on the CPU
-        // device from now on: this pass and the samples before it are
-        // discarded, and the frame renders again from sample 0, so the image
-        // is the CPU device's alone.
-        if (passDevice->TakeAccumulationRestart()) {
+        if (restart) {
             restartAccumulation();
             // The geometric outputs were published after the first pass and
             // its primary hits released; a failed first pass resolves them again.

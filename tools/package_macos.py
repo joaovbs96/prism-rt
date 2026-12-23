@@ -8,7 +8,7 @@ The macOS counterpart of tools/package_windows.ps1, with the same layout and
 launchers (tools/package/macos): installs PrismRT from an existing build
 (the PrismRT command line, libprism, libprism_usd, the Hydra delegate and its
 usdview plug-in, the prismrt Python module on the same libraries), copies
-OpenUSD with usdview and the pbrt-v4 and Mitsuba 3 scene plugins
+OpenUSD with usdview and the pbrt-v4, Mitsuba 3, glTF and OBJ plugins
 (build_wheel.SCENE_PLUGINS), the MaterialX libraries, the MDL SDK, DXC, a private
 Python (a relocatable python-build-standalone
 install, ``--python``) with PySide6, PyOpenGL, NumPy and OpenColorIO
@@ -45,8 +45,10 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_wheel import (check_no_embedded_build_paths, check_no_local_paths, check_scene_plugins,  # noqa: E402
-                         license_name, remove_bytecode, scene_plugin_licenses, scene_plugins, usdview_licenses)
+from build_wheel import (check_file_formats, check_no_embedded_build_paths, check_no_local_paths,  # noqa: E402
+                         check_scene_plugins, license_name, openvdb_licenses, remove_bytecode,
+                         scene_plugin_library_folders, scene_plugin_licenses, scene_plugins,
+                         usdview_licenses)
 from wheel_macos import (CONVERTER, DXC_LIBRARY, MDL_LIBRARIES, LoadCommands, Walker, check, install_name, is_macho,  # noqa: E402
                          relink, strip_and_sign)
 
@@ -300,15 +302,15 @@ def main() -> int:
         copy_file(source, package / "lib/python/prismrt" / path.name, copied)
 
     # 2. OpenUSD (libraries, Python modules, plug-in resources, usdview),
-    #    with the pbrt-v4 and Mitsuba 3 scene plugins beside USD's own
-    #    plug-ins (USD's plugin/usd/plugInfo.json includes */resources/).
+    #    with the scene plugins beside USD's own plug-ins (USD's
+    #    plugin/usd/plugInfo.json includes */resources/).
     copy_tree(usd_root / "lib", package / "usd/lib", copied)
     if (usd_root / "plugin").is_dir():
         copy_tree(usd_root / "plugin", package / "usd/plugin", copied)
     scene = scene_plugins(cache, ".dylib")
-    for name, prefix in scene:
-        copy_file(prefix / "plugin/usd" / f"{name}.dylib", package / "usd/plugin/usd" / f"{name}.dylib", copied)
-        copy_tree(prefix / "plugin/usd" / name, package / "usd/plugin/usd" / name, copied)
+    for name, library in scene:
+        copy_file(library, package / "usd/plugin/usd" / library.name, copied)
+        copy_tree(library.parent / name, package / "usd/plugin/usd" / name, copied)
     copy_file(usd_root / "bin/usdview", package / "usd/bin/usdview", copied)
     # The script's interpreter line names the build's Python; the launchers run
     # it with the package's.
@@ -359,7 +361,8 @@ def main() -> int:
     # Installed binaries carry no absolute rpaths: their dependencies are
     # looked up in the directories the binaries link against, as prism_env.sh
     # puts them on DYLD_LIBRARY_PATH (prism-runtime.json's libraryDirs).
-    walker = Walker([d for d in runtime.get("libraryDirs", "").split(":") if d])
+    walker = Walker([d for d in runtime.get("libraryDirs", "").split(":") if d] +
+                    [str(folder) for folder in scene_plugin_library_folders(scene)])
     python_package = package / "python"
     roots = [source for source, target in copied.items()
              if not target.is_relative_to(python_package) and is_macho(target)]
@@ -418,7 +421,8 @@ def main() -> int:
         f"  OpenUSD {version_of('openusd')}, MaterialX {version_of('materialx')}, "
         f"OpenSubdiv {version_of('opensubdiv')}",
         f"  oneTBB {version_of('onetbb')}, Embree {version_of('embree')}, MDL SDK {version_of('mdl_sdk')}"
-        + (f", Open Image Denoise {version_of('oidn')}" if oidn else ""),
+        + (f", Open Image Denoise {version_of('oidn')}" if oidn else "")
+        + (f", OpenVDB {version_of('openvdb')}" if runtime.get("openvdbRuntime") else ""),
         f"  Python {python_dir[len('python'):]}, PySide6 {distribution_version(venv_python, 'PySide6')}"))
     if "{" in versions or "'" in versions:
         raise SystemExit("the README's dependency versions are not plain versions:\n" + versions)
@@ -445,7 +449,7 @@ ENVIRONMENT = {{
     "PXR_MTLX_STDLIB_SEARCH_PATHS": "../../../materialx/libraries",
     "PRISM_MATERIALX_MDL": "../../../materialx/libraries/mdl",
     "MDL_SDK_ROOT": "../../../mdl",
-    "PRISM_DXC": "../../../dxc/dxc",
+    "PRISM_DXC_DEFAULT": "../../../dxc/dxc",
 }}
 PRELOAD = []
 USD_DLL_DIRECTORIES = []
@@ -500,6 +504,8 @@ MSVC_RUNTIME_MINIMUM = None
         for name in ("third-party-programs.txt", "third-party-programs-oneTBB.txt"):
             if (doc / name).is_file():
                 shutil.copy2(doc / name, licenses / f"OpenImageDenoise-{name}")
+    for candidates in openvdb_licenses(runtime):
+        take("OpenVDB", *candidates)
     take("DXC", ROOT / "tools/licenses/DXC-LICENSE.txt")
     if cache.get("PRISM_METAL_SPIRV_CROSS", "OFF").upper() in ("ON", "1", "TRUE", "YES"):
         take("SPIRV-Cross", ROOT / "tools/licenses/SPIRV-Cross-LICENSE.txt")
@@ -541,6 +547,7 @@ MSVC_RUNTIME_MINIMUM = None
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     check_render(package)
     check_scene_plugins(package / "python.sh", package / "prism_render.sh")
+    check_file_formats(package / "python.sh")
     remove_bytecode(package)
     check_no_local_paths(package, (package, build), "package")
 

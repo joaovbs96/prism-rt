@@ -7,9 +7,9 @@ How to make the PrismRT packages, change a dependency version, and build with ol
 | Windows | `.\tools\package_windows.ps1 -OutputDir <folder>` |
 | macOS | `python3 tools/package_macos.py --build-dir build-mac --out <folder> --site-packages <folder>` |
 | Linux | `python3 tools/package_linux.py --build-dir build-linux --out <folder>` |
-| Linux, for glibc 2.28 and later | `tools/build_wheels_manylinux.sh --package --pbrt-source ... <folder>` ([below](#command-line-package-manylinux)) |
+| Linux, for glibc 2.28 and later | `tools/build_wheels_manylinux.sh --package --pbrt-source ... <folder>` ([below](#manylinux-container)) |
 
-Each script makes one archive from a finished build, named `prismrt-<version>-<os>-<arch>[-<variant>]`: `prismrt-<version>-windows-x86_64.zip`, `prismrt-<version>-linux-x86_64.tar.gz`, `prismrt-<version>-linux-x86_64-cli.tar.gz` and `prismrt-<version>-macos-arm64.tar.gz`. The archive's top-level folder is `prismrt-<version>` on every platform, which keeps Windows paths short. `<version>` is the version of `CMakeLists.txt` for a release build, and `<version>-dev-g<commit>` for any other (`tools/ci/package_version.py`). A local build is a release build when the tag `v<version>` points at the commit. In CI, the workflow passes the version (`-PackageVersion`, `--package-version`, or `--ref` for `tools/build_wheels_manylinux.sh`): builds of `main` and of the tag `v<version>` are release builds, because a release publishes the packages of `main`'s run.
+Each script makes one archive from a finished build, named `prismrt-<version>-<os>-<arch>`: `prismrt-<version>-windows-x86_64.zip`, `prismrt-<version>-linux-x86_64.tar.gz` and `prismrt-<version>-macos-arm64.tar.gz`. The archive's top-level folder is `prismrt-<version>` on every platform, which keeps Windows paths short. `<version>` is the version of `CMakeLists.txt` for a release build, and `<version>-dev-g<commit>` for any other (`tools/ci/package_version.py`). A local build is a release build when the tag `v<version>` points at the commit. In CI, the workflow passes the version (`-PackageVersion`, `--package-version`, or `--ref` for `tools/build_wheels_manylinux.sh`): builds of `main` and of the tag `v<version>` are release builds, because a release publishes the packages of `main`'s run.
 
 ## Redistributing PrismRT
 
@@ -48,12 +48,39 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 ```
 
 - The script finds the dependencies through the `PRISM_*` variables, `prism_local_env.ps1` and `build\prism-runtime.json`. Parameters such as `-UsdRoot` and `-MdlSdkRoot` replace them.
+- The package contains the [glTF and OBJ plugins](#gltf-and-obj-plugins) and [PrismRT Viewer](#prismrt-viewer), which you build first. `-SkipFileFormats` and `-SkipViewer` make a package without them.
 - `-Commit` sets the revision in the file name. `-SkipPip` and `-SkipZip` save time while you test.
 - The build must use the Python version of `tools/deps.json`.
 - The package contains a private Python with PySide6, PyOpenGL, numpy, PyOpenColorIO and `prismrt`, and DXC for the GPU kernels.
 - The launchers run `python\prism_python.exe` (`tools/package/prism_python.cpp`), which is `python.exe` with PrismRT's manifest. The manifest makes UTF-8 the code page of the process, so that the package and the scenes can be in folders with any characters.
 
-To check a package, extract it to a folder with a space in its name. Run `list_devices.bat`, `prism_render.bat` and `usdview.bat --quitAfterStartup` with a minimal `PATH`.
+To check a package, extract it to a folder with a space in its name. Run `list_devices.bat`, `prism_render.bat`, `prism_viewer.bat` and `usdview.bat --quitAfterStartup` with a minimal `PATH`.
+
+### glTF and OBJ plugins
+
+With these OpenUSD file format plugins, usdview and every other OpenUSD program in the package open `.gltf`, `.glb` and `.obj` files. They come from a [fork](https://github.com/joaovbs96/USD-Fileformat-plugins) of Adobe's USD-Fileformat-plugins, at the commit in `tools/deps.json` (`usd_fileformats`).
+
+```powershell
+python tools\build_usd_fileformats.py --root <dependency folder>
+```
+
+- The script downloads the source and the libraries that it needs. `--source <checkout>` uses your own checkout at that commit.
+- The dependencies come from the same variables as for the [scene plugins](scene_plugins.md#building-the-plugins).
+- The last line of the output is the value of `PRISM_USD_FILEFORMATS_ROOT` for the package script.
+
+### PrismRT Viewer
+
+The viewer is a preview. It has the version of PrismRT. It needs OpenGL 4.5, also to render on the CPU. `tools/deps.json` (`viewer`) has the commits of the viewer and of its Hydra host, and the Rust version. The sources of both are not public: without them, use `-SkipViewer`.
+
+```powershell
+python tools\build_viewer.py --prism-build build --root <dependency folder> --viewer-source <checkout> --host-source <checkout>
+```
+
+- The checkouts must be at these commits.
+- The build needs Rust (`rustup` selects the version). The host uses the dependencies of the PrismRT build.
+- The output of the compilers is in `output.log` in the work folder, not on the console. `--work-dir` sets the folder.
+- The last line of the output is the value of `PRISM_VIEWER_ROOT` for the package script.
+- The script stops if a crate has a licence that is not on the viewer's list, or no licence text.
 
 ### Path length
 
@@ -89,20 +116,16 @@ python3 tools/package_linux.py --build-dir build-linux --out <folder>
 
 Check a package as on macOS.
 
-### Command-line package (manylinux)
+### Manylinux container
 
 ```sh
 tools/build_wheels_manylinux.sh --package --pbrt-source <usd-pbrt> --mitsuba-source <usd-mitsuba> \
     --core-source <usd-scene-import-core> <folder>
 ```
 
-This builds the package without usdview in a container, for glibc 2.28 and later. It calls `package_linux.py --no-usdview`. The package has no private Python: `prism_python.sh` uses Python 3.12 or later of the system.
+This builds the package in a container, for glibc 2.28 and later, with its own Python, OpenUSD with usdview and the Hydra delegate. The private Python has no `ssl`, `sqlite3`, `readline`, `curses` or `dbm` modules, and the OCIO menu of its usdview is empty.
 
-The build then tests the package in a clean image without OpenGL, X11 or a Vulkan loader (`tools/ci/package_no_gpu_test.sh`): every library resolves, the Cornell box renders the same pixels twice on the CPU fallback, `--device vulkan` fails with the loader's message, and a program built against the public headers and `lib/` renders through the API. The script also runs outside the container, on a package archive.
-
-### Package with usdview (manylinux)
-
-Add `--usdview` to the command above. The container also builds Python, OpenUSD with usdview and the Hydra delegate. The test runs on its command line only; outside the command line's path, only the graphics and windowing libraries may be missing. The private Python of this package has no `ssl`, `sqlite3`, `readline`, `curses` or `dbm` modules, and the OCIO menu of its usdview is empty.
+The build then tests the package's command line in a clean image without OpenGL, X11 or a Vulkan loader (`tools/ci/package_no_gpu_test.sh`): the Cornell box renders the same pixels twice on the CPU fallback, `--device vulkan` fails with the loader's message, and a program built against the public headers and `lib/` renders through the API. Every library must resolve; outside the command line's path, only the graphics and windowing libraries may be missing. The script also runs outside the container, on a package archive.
 
 ## Dependency versions
 
@@ -116,7 +139,7 @@ Add `--usdview` to the command above. The container also builds Python, OpenUSD 
 
 ### How to upgrade a dependency
 
-1. Change the version and tag in `tools/deps.json`. For an image library, also change its `sha512`.
+1. Change the version and tag in `tools/deps.json`. For an image library, also change its `sha512`; for the Vulkan SDK, its three `sha256` values.
 2. Run `python tools/check_deps.py` and correct the documentation lines that it lists.
 3. Build the dependency again, into a new folder. After a new OpenColorIO, also build OpenUSD (`tools/build_deps_local.ps1 -UsdOnly` on Windows, `tools/ci/build_usd_stack_linux.sh` or `tools/ci/build_usd_stack_macos.sh`).
 4. Change `cmake/PrismLocalDependencies.cmake` and `prism_local_env.ps1` to the new folders.
@@ -161,8 +184,8 @@ The workflows run on GitHub's hosted runners, which have no GPU. `ci.yml` runs o
 
 | Workflow | Does |
 | --- | --- |
-| `windows.yml`, `macos.yml` | Build and cache the dependencies in separate jobs, then build PrismRT, run the CPU tests (`ctest -LE gpu`), and make and test the package and the four split wheels |
-| `linux.yml` | Runs `tools/build_wheels_manylinux.sh` in parts. The image layers are the cache, kept in a registry with `--cache-from` and `--cache-to`. Makes the wheels, both packages, and runs the CPU tests in the usdview build |
+| `windows.yml`, `macos.yml` | Build and cache the dependencies in separate jobs, then build PrismRT, run the CPU tests (`tools/run_ci_tests.py --tier full`), and make and test the package and the four split wheels |
+| `linux.yml` | Runs `tools/build_wheels_manylinux.sh` in parts. The image layers are the cache, kept in a registry with `--cache-from` and `--cache-to`. Makes the wheels and the package, and runs the CPU tests in the package's build (`tools/run_ci_tests.py --tier full`) |
 | `ci.yml` | Runs the three platform workflows with the full test suite on every push to `main` (never cancelled by a later push) and on request. The packages and wheels of a `main` run are kept for 90 days, those of other runs for 14. The platform workflows attest the build provenance of every package and wheel |
 | `pypi-release.yml` | Runs on a `vX.Y.Z` tag. Builds nothing: takes the packages and wheels of the `ci.yml` run of the tag's commit on `main` (see below), checks the twelve wheels (`tools/ci/check_dists.py`, `twine check`), uploads them to PyPI with trusted publishing and attaches the packages, the wheels and their checksums to a draft release (see below) |
 
@@ -174,11 +197,11 @@ The dependency caches of a run on the default branch serve the other branches an
 2. Optional rehearsal: run `pypi-release.yml` on `main` with `check-sha` set to the commit. It finds the run, verifies the provenance of every file and runs the wheel checks, and publishes nothing.
 3. Tag the commit `vX.Y.Z` (the version of `CMakeLists.txt`) and run `pypi-release.yml` on the tag with `publish-pypi` and `github-release`.
 
-The release looks for a successful `ci.yml` run for the push of exactly the tag's commit to `main`, whose seven artifacts (`package-windows`, `package-linux-cli`, `package-linux-usdview`, `package-macos` and `wheels-windows`, `wheels-linux`, `wheels-macos`) have not expired. It stops at once, before any upload, when there is none: the commit is not on `main` (a squash or rebase after the CI run gives a commit that never ran), the run failed or was never made, or its artifacts are older than 90 days.
+The release looks for a successful `ci.yml` run for the push of exactly the tag's commit to `main`, whose six artifacts (`package-windows`, `package-linux-usdview`, `package-macos` and `wheels-windows`, `wheels-linux`, `wheels-macos`) have not expired. It stops at once, before any upload, when there is none: the commit is not on `main` (a squash or rebase after the CI run gives a commit that never ran), the run failed or was never made, or its artifacts are older than 90 days. The summary of its first job names the flaky tests of that run (those that failed and passed on the retry): look at them before you publish.
 
 Before publishing, `tools/ci/verify_attestations.sh` runs `gh attestation verify` on every file: it must be attested by the platform workflow that built it (`windows.yml`, `linux.yml` or `macos.yml`; a reusable workflow signs as itself, not as `ci.yml`), on that commit and on `main`.
 
-`tools/ci/release_assets.py` makes the release's assets. The four packages are attached as `main`'s run built them, already named by the version. The four wheels of each platform go into one zip, `prismrt-<version>-python-<os>-<arch>.zip` (`windows-x86_64`, `linux-x86_64`, `macos-arm64`), whose top-level folder is `prismrt-<version>`; the wheels keep their own names, as on PyPI. `prismrt-<version>-SHA256SUMS.txt` lists the SHA-256 of every other asset (`sha256sum -c`). The checks make the same assets, so a rehearsal catches a misnamed package.
+`tools/ci/release_assets.py` makes the release's assets. The three packages are attached as `main`'s run built them, already named by the version. The four wheels of each platform go into one zip, `prismrt-<version>-python-<os>-<arch>.zip` (`windows-x86_64`, `linux-x86_64`, `macos-arm64`), whose top-level folder is `prismrt-<version>`; the wheels keep their own names, as on PyPI. `prismrt-<version>-SHA256SUMS.txt` lists the SHA-256 of every other asset (`sha256sum -c`). The checks make the same assets, so a rehearsal catches a misnamed package. A published release is never changed: a later run on its tag goes on only when the published checksum file is the same.
 
 Two other inputs cover the cases without a usable `main` run. `rebuild` builds everything on the tag and runs no tests. `from-run` publishes the files of an earlier `rebuild` run on the same tag (kept for 14 days). `check-sha`, `rebuild` and `from-run` exclude each other.
 

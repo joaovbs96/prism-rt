@@ -6,8 +6,10 @@
 #include "device/gpu/shader_sources.h"
 #include "scene/volume_grid.h"
 #include "integrator/cpp/hlsl_math.h"
-#include "integrator/media.h"
+#include "integrator/volumes.h"
 #include "shared/gpu_volumes.h"
+
+#include <prism/defaults.h>
 
 #include <algorithm>
 #include <bit>
@@ -149,7 +151,8 @@ void Ranges()
     VolumeRanges cheap;
     Check(cheap.next() == VolumeRanges::kMinThreads, "the first range is the smallest");
     // Nothing is known of its paths: a higher event cap needs a smaller one.
-    Check(uint64_t(VolumeRanges::kMinThreads) * kMaxVolumeEvents <= 1u << 20, "the events of the smallest range");
+    Check(uint64_t(VolumeRanges::kMinThreads) * kMaxVolumeScatters <= 1u << 20, "the events of the smallest range");
+    Check(kMaxVolumeScatters == prism::defaults::kMaxVolumeDepth, "the limit of a path's events in volumes");
     Dispatch(cheap, 1u << 20, each(1e-9));
     cheap.nextPass();
     Dispatch(cheap, 1u << 20, each(1e-9));

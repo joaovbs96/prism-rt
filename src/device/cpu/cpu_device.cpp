@@ -52,6 +52,8 @@ struct WorkCounter {
     }
 };
 
+std::atomic<int> gMotionPerPass{0};
+
 SampleMotion MotionOf(prism::CameraRayParameters const& camera, CpuSceneState const& state, unsigned seed)
 {
     static const bool perPass = [] {
@@ -62,7 +64,7 @@ SampleMotion MotionOf(prism::CameraRayParameters const& camera, CpuSceneState co
     if (camera.motion.active) {
         motion.camera = &camera;
         motion.layer = state.motion.get();
-        motion.perPass = perPass;
+        motion.perPass = perPass || gMotionPerPass.load(std::memory_order_relaxed) > 0;
         motion.seed = seed;
     }
     return motion;
@@ -216,6 +218,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     ImageProgress* const progress = request.progress;
     if (progress) {
         progress->target.store(std::max(1, request.samples), std::memory_order_relaxed);
+        progress->started.store(true, std::memory_order_relaxed);
         progress->samples.store(0.0, std::memory_order_relaxed);
         progress->activeFraction.store(1.0, std::memory_order_relaxed);
     }
@@ -391,6 +394,9 @@ struct CpuDevice::PassCache {
     CpuWorkerPriority priority = CpuWorkerPriority::Normal;
     std::unique_ptr<tbb::task_scheduler_observer> priorityObserver;
 };
+
+MotionTimePerPass::MotionTimePerPass() { ++gMotionPerPass; }
+MotionTimePerPass::~MotionTimePerPass() { --gMotionPerPass; }
 
 CpuDevice::CpuDevice() : m_pass(std::make_unique<PassCache>()) {}
 CpuDevice::~CpuDevice() = default;

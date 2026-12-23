@@ -687,15 +687,15 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     foreach(_loader cli hydra)
         if(_loader STREQUAL cli)
             set(_loader_exe $<TARGET_FILE:PrismRT>)
-            set(_loader_args "--scene;${_volume_position_scene};--camera;/World/Camera;--width;8;--height;8;--spp;1;--device;cpu;${_prism_fixed_sampling};--output;${CMAKE_BINARY_DIR}/volume_warnings/cli.exr")
+            set(_loader_args "--scene;${_volume_position_scene};--camera;/World/Camera;--width;8;--height;8;--spp;1;--device;cpu;${_prism_fixed_sampling};--output;${CMAKE_BINARY_DIR}/volume_warnings/cli/cli.exr")
         else()
             set(_loader_exe $<TARGET_FILE:prism_hydra_render>)
-            set(_loader_args "${_volume_position_scene};/World/Camera;${CMAKE_BINARY_DIR}/volume_warnings/hydra.exr;8;8;1;${_prism_fixed_sampling}")
+            set(_loader_args "${_volume_position_scene};/World/Camera;${CMAKE_BINARY_DIR}/volume_warnings/hydra/hydra.exr;8;8;1;${_prism_fixed_sampling}")
         endif()
         add_test(NAME prism_volume_warning_position_${_loader}
             COMMAND ${CMAKE_COMMAND} -DEXE=${_loader_exe} "-DARGS=${_loader_args}"
                 "-DNEEDLE=coefficient changes with the position" -DCOUNT=1
-                -DOUTPUT=${CMAKE_BINARY_DIR}/volume_warnings
+                -DOUTPUT=${CMAKE_BINARY_DIR}/volume_warnings/${_loader}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/count_log_text.cmake)
         set_tests_properties(prism_volume_warning_position_${_loader} PROPERTIES
             ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
@@ -1172,6 +1172,14 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             --output "${_prism_motion_off_dir}/steps_velocity.exr")
     set_tests_properties(prism_motion_steps_velocity_positions_only PROPERTIES ENVIRONMENT "${_prism_motion_off_env}"
         PASS_REGULAR_EXPRESSION "\\(1 with 2 steps, 1 with 8 steps\\), 2 deformed prototype\\(s\\), 0 moving light\\(s\\); steps hold transforms 0 B, vertices 480 B, normals 0 B, tangents 0 B")
+    # A sheet that is flat at the frame's time and bends over the shutter deforms, as the refined cube
+    # beside it does.
+    add_test(NAME prism_motion_steps_flat_sheet
+        COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_deform.usda" --camera /World/Camera
+            --width 16 --height 16 --spp 1 --device cpu --seed 0 --time 1 ${_prism_fixed_sampling}
+            --output "${_prism_motion_off_dir}/steps_flat_sheet.exr")
+    set_tests_properties(prism_motion_steps_flat_sheet PROPERTIES ENVIRONMENT "${_prism_motion_off_env}"
+        PASS_REGULAR_EXPRESSION "2 deformed prototype\\(s\\)")
 
     # The material preview (docs/material_preview.md). The shipped stage with
     # a .mtlx bound in USD renders alike in both loaders, and the CLI's
@@ -1214,24 +1222,24 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # Error cases: a missing document, a material the document does not
     # have, options that do not apply; a document with several materials
     # and no --material-name previews the first.
-    set(_prism_preview_quick --width 8 --height 8 --spp 1 ${_prism_fixed_sampling} --device cpu
-        --output "${_prism_preview_out}/quick.exr")
+    # Each test writes its own image: tests may run at the same time.
+    set(_prism_preview_quick --width 8 --height 8 --spp 1 ${_prism_fixed_sampling} --device cpu)
     add_test(NAME prism_material_preview_missing_file
-        COMMAND PrismRT --material "${_prism_preview_fixtures}/missing.mtlx" ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_fixtures}/missing.mtlx" ${_prism_preview_quick} --output "${_prism_preview_out}/missing_file.exr")
     set_tests_properties(prism_material_preview_missing_file PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "PrismRT: MaterialX document '.*missing.mtlx' does not exist")
     add_test(NAME prism_material_preview_unknown_name
         COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx" --material-name green
-            ${_prism_preview_quick})
+            ${_prism_preview_quick} --output "${_prism_preview_out}/unknown_name.exr")
     set_tests_properties(prism_material_preview_unknown_name PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "has no material 'green' \\(its materials: red, blue\\)")
     add_test(NAME prism_material_preview_scene_conflict
         COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx"
-            --scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" ${_prism_preview_quick})
+            --scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" ${_prism_preview_quick} --output "${_prism_preview_out}/scene_conflict.exr")
     set_tests_properties(prism_material_preview_scene_conflict PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "--scene does not apply")
     add_test(NAME prism_material_preview_first_material
-        COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx" ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx" ${_prism_preview_quick} --output "${_prism_preview_out}/first_material.exr")
     set_tests_properties(prism_material_preview_first_material PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "Material: red of .*two_materials.mtlx \\(the first of 2: red blue")
     # A material of a .mtl file: the exported MaterialX document renders the
@@ -1255,24 +1263,24 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set_tests_properties(prism_material_preview_mtl_export PROPERTIES
         FIXTURES_REQUIRED "prism_material_preview_mtl;prism_material_preview_mtl_export")
     add_test(NAME prism_material_preview_mtl_first_material
-        COMMAND PrismRT --material "${_prism_preview_mtl}" ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_mtl}" ${_prism_preview_quick} --output "${_prism_preview_out}/mtl_first_material.exr")
     set_tests_properties(prism_material_preview_mtl_first_material PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "Material: checker of .*textured.mtl \\(the first of 4: checker cutout bumped normal")
     add_test(NAME prism_material_preview_mtl_unknown_name
-        COMMAND PrismRT --material "${_prism_preview_mtl}" --material-name green ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_mtl}" --material-name green ${_prism_preview_quick} --output "${_prism_preview_out}/mtl_unknown_name.exr")
     set_tests_properties(prism_material_preview_mtl_unknown_name PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "has no material 'green' \\(its materials: checker, cutout, bumped, normal\\)")
     add_test(NAME prism_material_preview_mtl_missing_file
-        COMMAND PrismRT --material "${_prism_preview_fixtures}/missing.mtl" ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_fixtures}/missing.mtl" ${_prism_preview_quick} --output "${_prism_preview_out}/mtl_missing_file.exr")
     set_tests_properties(prism_material_preview_mtl_missing_file PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "PrismRT: MTL file '.*missing.mtl' does not exist")
     add_test(NAME prism_material_preview_mtl_export_of_mtlx
         COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx"
-            --export-mtlx "${_prism_preview_out}/unused.mtlx" ${_prism_preview_quick})
+            --export-mtlx "${_prism_preview_out}/unused.mtlx" ${_prism_preview_quick} --output "${_prism_preview_out}/mtl_export_of_mtlx.exr")
     set_tests_properties(prism_material_preview_mtl_export_of_mtlx PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "only the material of a .mtl file can be exported")
     add_test(NAME prism_material_preview_mtl_export_name
-        COMMAND PrismRT --material "${_prism_preview_out}/mtl/export.mtlx" --material-name checker ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_out}/mtl/export.mtlx" --material-name checker ${_prism_preview_quick} --output "${_prism_preview_out}/mtl_export_name.exr")
     set_tests_properties(prism_material_preview_mtl_export_name PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         FIXTURES_REQUIRED prism_material_preview_mtl PASS_REGULAR_EXPRESSION "Material: checker of .*export.mtlx")
 
@@ -1356,19 +1364,20 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     endforeach()
     # The environment's default (PRISM_BACKDROP), below the option; an
     # unknown style and --material are errors.
+    # Each test writes its own image: tests may run at the same time.
     set(_prism_backdrop_quick --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/obj/pbr.obj" --width 8 --height 8
-        --spp 1 ${_prism_fixed_sampling} --device cpu --output "${_prism_backdrop_out}/quick.exr")
-    add_test(NAME prism_backdrop_environment COMMAND PrismRT ${_prism_backdrop_quick})
+        --spp 1 ${_prism_fixed_sampling} --device cpu)
+    add_test(NAME prism_backdrop_environment COMMAND PrismRT ${_prism_backdrop_quick} --output "${_prism_backdrop_out}/environment.exr")
     set_tests_properties(prism_backdrop_environment PROPERTIES
         ENVIRONMENT "${_prism_backdrop_env};PRISM_BACKDROP=light" PASS_REGULAR_EXPRESSION "Backdrop: light, up axis y")
     add_test(NAME prism_backdrop_option_over_environment
-        COMMAND PrismRT ${_prism_backdrop_quick} --backdrop none --camera-position 2,2,4 --camera-target 0,0,0)
+        COMMAND PrismRT ${_prism_backdrop_quick} --output "${_prism_backdrop_out}/option_over_environment.exr" --backdrop none --camera-position 2,2,4 --camera-target 0,0,0)
     set_tests_properties(prism_backdrop_option_over_environment PROPERTIES
         ENVIRONMENT "${_prism_backdrop_env};PRISM_BACKDROP=light" FAIL_REGULAR_EXPRESSION "Backdrop:")
-    add_test(NAME prism_backdrop_unknown_style COMMAND PrismRT ${_prism_backdrop_quick} --backdrop grey)
+    add_test(NAME prism_backdrop_unknown_style COMMAND PrismRT ${_prism_backdrop_quick} --output "${_prism_backdrop_out}/unknown_style.exr" --backdrop grey)
     set_tests_properties(prism_backdrop_unknown_style PROPERTIES ENVIRONMENT "${_prism_backdrop_env}"
         PASS_REGULAR_EXPRESSION "--backdrop takes none, light or dark")
-    add_test(NAME prism_backdrop_unknown_shape COMMAND PrismRT ${_prism_backdrop_quick} --backdrop light
+    add_test(NAME prism_backdrop_unknown_shape COMMAND PrismRT ${_prism_backdrop_quick} --output "${_prism_backdrop_out}/unknown_shape.exr" --backdrop light
         --backdrop-shape curved)
     set_tests_properties(prism_backdrop_unknown_shape PROPERTIES ENVIRONMENT "${_prism_backdrop_env}"
         PASS_REGULAR_EXPRESSION "--backdrop-shape takes cyclorama or wall")
@@ -1381,7 +1390,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         PASS_REGULAR_EXPRESSION "Backdrop: light, wall, up axis y")
     add_test(NAME prism_backdrop_material_conflict
         COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx" --backdrop light
-            --width 8 --height 8 --spp 1 --device cpu --output "${_prism_backdrop_out}/quick.exr")
+            --width 8 --height 8 --spp 1 --device cpu --output "${_prism_backdrop_out}/material_conflict.exr")
     set_tests_properties(prism_backdrop_material_conflict PROPERTIES ENVIRONMENT "${_prism_backdrop_env}"
         PASS_REGULAR_EXPRESSION "--backdrop does not apply to --material")
     add_test(NAME prism_mtlx_texture_paths
@@ -2038,19 +2047,24 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     foreach(_loader cli hydra)
         if(_loader STREQUAL cli)
             set(_loader_exe $<TARGET_FILE:PrismRT>)
-            set(_loader_args "--scene;${_prism_invalid_subdivision};--camera;/World/Camera;--width;32;--height;32;--spp;4;--device;cpu;${_prism_fixed_sampling};--seed;0;--output;${CMAKE_BINARY_DIR}/subdivision_invalid_topology/cli.exr")
         else()
             set(_loader_exe $<TARGET_FILE:prism_hydra_render>)
-            set(_loader_args "${_prism_invalid_subdivision};/World/Camera;${CMAKE_BINARY_DIR}/subdivision_invalid_topology/hydra.exr;32;32;4;${_prism_fixed_sampling}")
         endif()
         foreach(_warning "topology|has invalid subdivision topology" "faces|</World/Cube> skipped 1 malformed faces")
             string(REPLACE "|" ";" _fields "${_warning}")
             list(GET _fields 0 _what)
             list(GET _fields 1 _needle)
             set(_test prism_${_loader}_subdivision_invalid_${_what})
+            # A folder per test: tests may run at the same time.
+            set(_out "${CMAKE_BINARY_DIR}/subdivision_invalid_topology/${_loader}_${_what}")
+            if(_loader STREQUAL cli)
+                set(_loader_args "--scene;${_prism_invalid_subdivision};--camera;/World/Camera;--width;32;--height;32;--spp;4;--device;cpu;${_prism_fixed_sampling};--seed;0;--output;${_out}/image.exr")
+            else()
+                set(_loader_args "${_prism_invalid_subdivision};/World/Camera;${_out}/image.exr;32;32;4;${_prism_fixed_sampling}")
+            endif()
             add_test(NAME ${_test}
                 COMMAND ${CMAKE_COMMAND} -DEXE=${_loader_exe} "-DARGS=${_loader_args}" "-DNEEDLE=${_needle}" -DCOUNT=1
-                    -DOUTPUT=${CMAKE_BINARY_DIR}/subdivision_invalid_topology
+                    -DOUTPUT=${_out}
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/count_log_text.cmake)
             set_tests_properties(${_test} PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
         endforeach()
@@ -2073,6 +2087,19 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # A face count beyond the face vertex indices: the face is skipped.
     prism_add_parity_fixture(NAME huge_face_count
         SCENE tests/hydra/fixtures/huge_face_count.usda WIDTH 64 HEIGHT 32 SPP 4)
+    # Displacement by the materials of geometry subsets, next to faces without it, ...
+    prism_add_parity_fixture(NAME displacement_subsets SCENE tests/hydra/fixtures/displacement_subsets.usda
+        WIDTH 96 HEIGHT 64)
+    # ... on black boxes with an emitter inside: they stay closed, so nothing is lit.
+    prism_add_parity_fixture(NAME displacement_subsets_closed SCENE tests/hydra/fixtures/displacement_subsets_closed.usda
+        NO_DOME WIDTH 144 HEIGHT 96)
+    foreach(_frontend IN ITEMS cli hydra)
+        add_test(NAME prism_parity_displacement_subsets_closed_${_frontend}_black
+            COMMAND prism_compare_images "${prism_parity_displacement_subsets_closed_dir}/${_frontend}/image.exr"
+                --expect-mean 0 --mean-tolerance 0 --max-value 0)
+        set_tests_properties(prism_parity_displacement_subsets_closed_${_frontend}_black PROPERTIES
+            FIXTURES_REQUIRED prism_parity_displacement_subsets_closed)
+    endforeach()
     # ... load-time displacement and implicit surfaces (refined), a UsdPreviewSurface
     # emitter on refined meshes, mesh holes, leftHanded and mirrored meshes,
     # GeomSubset bindings, uniform and constant normals, purposes (both
@@ -2081,8 +2108,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # The same with prism:geometry:sharedTangents on (--shared-tangents true in both).
     prism_add_parity_fixture(NAME displacement_shared_tangents SCENE tests/hydra/fixtures/displacement.usda
         ARGS --shared-tangents true)
-    # auto never holds more vertices, triangles or meshes than off: meshes that share geometry with
-    # different materials decide together.
+    # auto merges as on does, and never holds more vertices, triangles or meshes than off.
     add_test(NAME prism_shared_tangents_groups
         COMMAND ${CMAKE_COMMAND} -DRENDER=$<TARGET_FILE:prism_hydra_render>
             -DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/shared_tangents_groups.usda
@@ -2101,6 +2127,10 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         ARGS --shared-tangents on)
     prism_add_parity_fixture(NAME facevarying_shared_tangents_auto SCENE tests/hydra/fixtures/shared_tangents_facevarying.usda
         ARGS --shared-tangents auto)
+    # Averaged tangents by default on smooth polygon meshes: UVs per point and per corner, mirrored
+    # ones, and polygons, under a material that shows the tangent.
+    prism_add_parity_fixture(NAME averaged_tangents SCENE tests/hydra/fixtures/averaged_tangents.usda
+        WIDTH 96 HEIGHT 64)
     prism_add_parity_fixture(NAME implicit_surfaces SCENE tests/hydra/fixtures/implicit_surfaces.usda)
     # A dome's lat-long map read through USD's asset system: inside a usdz package, like a map a
     # resolver plugin serves from memory, it gives the image of the same map as a loose file.

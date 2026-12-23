@@ -145,7 +145,7 @@ struct SubdivisionDesc {
 //   normals are authored a polygon mesh without subdivision is faceted
 //   (geometric normals) and a subdivision surface gets area-weighted ones;
 //   authored normals are normalised. Subdivision surfaces refine and
-//   displacing materials displace it at commit (SceneOptions limits).
+//   displacing materials displace their faces at commit (SceneOptions limits).
 // A triangle list with face-varying or uniform attributes is converted as a
 // polygon mesh of triangles.
 struct MeshDesc {
@@ -340,7 +340,7 @@ struct SceneOptions {
     // Mesh conversion merges corners by position, normal, UV and primvars
     // first, then derives one tangent per merged vertex (prism:geometry:sharedTangents;
     // docs/hydra_settings.md). Off: each corner keeps its own triangle's tangent; Auto (the
-    // default): only meshes whose materials are free of the tangent frame merge.
+    // default) merges every mesh, as On does.
     SharedTangents sharedTangents = EnvironmentDefaults().sharedTangents;
     // Build quality of the CPU device's BVHs (prism:geometry:bvhQuality,
     // PRISM_BVH_QUALITY; bvh_quality.h). It never changes the image.

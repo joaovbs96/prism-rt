@@ -145,6 +145,7 @@ struct NeeSettings {
     bool separateDome = defaults::kSeparateDome;
     // Russian roulette: 0 survival clamp(path weight, 0.05, 0.95); 1 the same
     // without the upper bound (prism:paths:rouletteMode clamped, unclamped).
+    // Scattering in media has no upper bound in either.
     int rouletteMode = 0;
     // Sampler groups (4 numbers each) drawn from Sobol points; later ones are
     // hashed random points (prism:sampling:sobolGroups, at least 4).

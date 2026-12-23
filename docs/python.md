@@ -12,6 +12,16 @@ The wheels need CPython 3.12 or newer on Windows x64, Linux x86_64 (glibc 2.28 o
 
 To build the package yourself, see [Building the Python package](python_build.md).
 
+### The `prismrt` command
+
+The wheel also installs the `prismrt` command, the same command line as the `PrismRT` program of the packages. It takes the same options (`prismrt --help`) and writes the same images:
+
+```
+prismrt --scene scene.usda --output out.png --device cpu --spp 16
+```
+
+It runs in the environment's Python, so it renders only on the devices and with the denoiser of the installed wheels.
+
 ## Preview a material
 
 Render a MaterialX file on the built-in shaderball. This one is in the repository's [`assets/materials`](https://github.com/joaovbs96/prism-rt/tree/main/assets/materials); the wheel does not include it, but any `.mtlx` file works:
@@ -126,6 +136,7 @@ scene.commit()
 ```
 
 - `prism.gltf.load` takes `light_scale` and `variant`, as `--gltf-light-scale` and `--gltf-variant`. Its result lists the file's cameras in `cameras` (`name`, `index`, `desc`; not added to the scene). `prism.gltf.camera(gltf, "top", width, height)` picks one by name or index and gives it the image's aspect ratio, as `--camera` does: pass it as `create_session`'s `camera` or `SessionOptions.camera_desc`.
+- `prism.gltf.load` and `prism.obj.load` open a file with the same [loader](gltf.md#loaders) as the command line: the built-in one, or OpenUSD's file format plugin. The built-in loaders do not load OpenUSD (`create_scene` does when it can, for the texture of the default dome, unless `default_dome=False`). With both, the meshes placed once are one mesh in world space (`result.mesh`, prim id 0), and `result.meshes` and `result.instances` list everything the file added. If `prismrt.usd` cannot be imported, for example because another USD build is loaded, the built-in loader opens the file.
 - `prism.environment_from_file(path, exposure=0)` is the command line's `--env FILE --env-exposure STOPS`, and `prism.constant_environment(color, exposure=0)` is `--env-color`. Add the result with `scene.add_environment(desc=...)`. The command line uses them in place of the file's domes: pass `domes=False` to `prism.usd.load` and `dome=False` to `add_backdrop`.
 - File names are `str` or path objects and can have any characters. The names in the results and messages are `str`.
 
@@ -403,6 +414,8 @@ print(session.device, session.device_note)
 
 - `device` is `"auto"`, `"cpu"`, `"vulkan"` or `"metal"`.
 - A named device that is missing raises `UnsupportedError`, unless `allow_fallback=True` selects the CPU. `"auto"` falls back with a warning. `session.device_note` gives the reason, also when a GPU device renders the current scene on the CPU because its shaders failed (the `prismrt` logger has the error, see [GPU shader failures](devices.md#gpu-shader-failures)).
+- `r.prepare_device("vulkan")`, called before the scene loads, starts creating the device and returns at once. A GPU device then compiles shaders while the materials load, as the command line does. The next `create_session` with the same `device` takes it. Images are unchanged. Pass the session's render settings too, if they are not the defaults.
+- `session.status().preparing` is true while the device prepares the scene or compiles a shader the passes need, the one of the light AOVs and the denoiser's guides included. The progress phase is then `device`, not `rendering`.
 - `r.devices()` lists the available devices. `prism.Renderer(disable_vulkan=True)` keeps the process off a Vulkan GPU.
 
 ## Baking: the data mode
@@ -498,6 +511,10 @@ covered = np.asarray(mesh.aovs["elementId"])[..., 0] >= 0
 For exact texels on the UV plane, bake at the image's own size with MaterialX's default `linear` filter and power-of-two sizes. At other sizes, and with `filtertype closest`, values can differ from the source texels by up to about 2e-5.
 
 A bake that renders many small materials on Vulkan can run faster with `PRISM_VULKAN_CALLABLES=1`. For a few small unlit materials, use the CPU: it compiles no GPU programs.
+
+## Self-test
+
+`python -m prismrt.self_test [report file]` checks a machine and writes a report to attach to an issue ([Self-test](self_test.md)). From a program, `prismrt.self_test.run(report)` returns the exit code and the report's path.
 
 ## Errors and logging
 

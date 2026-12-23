@@ -350,6 +350,20 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/material_edit_test.cpp")
         set_tests_properties(prism_hydra_material_edit_callables_vulkan PROPERTIES
             ENVIRONMENT "${_prism_test_environment};PRISM_VULKAN_CALLABLES=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/material_edit/cache_callables"
             TIMEOUT 900)
+        # The interactive path from a cache that holds the scene's callables but no kernel.
+        set(_dir "${CMAKE_BINARY_DIR}/material_edit/cache_background_kernel")
+        add_test(NAME prism_hydra_background_kernel_vulkan_clear COMMAND ${CMAKE_COMMAND} -E rm -rf "${_dir}")
+        add_test(NAME prism_hydra_background_kernel_vulkan_callables COMMAND prism_hydra_material_edit --callables)
+        add_test(NAME prism_hydra_background_kernel_vulkan COMMAND prism_hydra_material_edit --background-kernel)
+        set_tests_properties(prism_hydra_background_kernel_vulkan_clear PROPERTIES
+            FIXTURES_SETUP prism_hydra_background_kernel_clear)
+        set_tests_properties(prism_hydra_background_kernel_vulkan_callables PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_dir};PRISM_VULKAN_CALLABLES=1"
+            FIXTURES_REQUIRED prism_hydra_background_kernel_clear FIXTURES_SETUP prism_hydra_background_kernel TIMEOUT 900)
+        # The CPU preview never starts: its samples would depend on timing.
+        set_tests_properties(prism_hydra_background_kernel_vulkan PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_dir};PRISM_GPU_PREPARATION_PREVIEW_DELAY_MS=600000"
+            FIXTURES_REQUIRED prism_hydra_background_kernel TIMEOUT 1800)
     endif()
 endif()
 # Sphere batching keeps spheres whose materials read object space out of its batches, also after edits of an
@@ -660,6 +674,10 @@ add_test(NAME prism_hydra_host_teardown_preparing_cpu
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/preview_parity.usda" /World/Camera cpu 600 1000)
 set_tests_properties(prism_hydra_host_teardown_preparing_cpu PROPERTIES ENVIRONMENT
     "${_prism_host_env};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/hydra/teardown_cache_cpu")
+# They measure the time a stop and a teardown take: alone, so that other
+# tests do not slow them.
+set_tests_properties(prism_hydra_host_stop_latency_cpu prism_hydra_host_teardown_preparing_cpu PROPERTIES
+    RUN_SERIAL TRUE)
 # A process that exits right after such a delete exits cleanly and soon
 # (src/core/exit_guard.h): while the material pre-warm runs (no materials),
 # and while a conversion job the teardown left running compiles a material.
@@ -814,6 +832,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/structural_updates_test.cpp
         tests/hydra/hash_order_test.cpp
         tests/hydra/shared_tangents_edit_test.cpp
+        tests/hydra/subset_displacement_edit_test.cpp
         tests/hydra/shared_tangents_eviction_test.cpp
         tests/hydra/gpu_buffer_limit_test.cpp
         tests/hydra/stale_buffers_test.cpp
@@ -935,6 +954,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     add_test(NAME prism_hydra_shared_tangents_edits
         COMMAND prism_hydra_scene_bridge_test shared-tangents-edits)
     set_tests_properties(prism_hydra_shared_tangents_edits PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+    # Displacement by a geometry subset's material: an edited subset or mesh converts as a fresh load
+    # of the edited scene does, on the CPU.
+    add_test(NAME prism_hydra_subset_displacement_edits
+        COMMAND prism_hydra_scene_bridge_test subset-displacement-edits)
+    set_tests_properties(prism_hydra_subset_displacement_edits PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
     # prism:geometry:sharedTangents auto: a mesh evicted by the hidden-geometry budget comes back
     # converted as a fresh load of the scene converts it, on the CPU.

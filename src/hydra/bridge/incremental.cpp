@@ -374,6 +374,7 @@ bool _RekeyStructuralRenames(HdSceneIndexBaseRefPtr const &index,
     rekeyMap(snapshot->enabledPrototypePlacements);
     rekeyMap(snapshot->displayMaterialsByPath);
     rekeyMap(snapshot->resolvedMaterials);
+    rekeyMap(snapshot->displacementDigests);
     rekeyMap(snapshot->prototypeMaterials);
     rekeyMap(snapshot->materialUsers);
     rekeyMap(snapshot->tangentMeshes);
@@ -406,6 +407,34 @@ bool _RekeyStructuralRenames(HdSceneIndexBaseRefPtr const &index,
     }
     snapshot->lastStructuralPathsUpdated += moves.size();
     return true;
+}
+
+// The meshes among `paths` (none given: all) that the scene as it is now does not displace as their
+// last conversion did.
+static std::vector<SdfPath> _DisplacedOtherwise(HdSceneIndexBaseRefPtr const &index, MaterialService *materials,
+                                                Snapshot *snapshot,
+                                                std::unordered_set<SdfPath, SdfPath::Hash> const &paths)
+{
+    std::vector<SdfPath> result;
+    _DisplacementDigests digests;  // as the scene has them now
+    auto check = [&](SdfPath const &path, Snapshot::Prototype const &prototype) {
+        HdSceneIndexPrim const prim = index->GetPrim(path);
+        if (prim.primType != HdPrimTypeTokens->mesh) return;
+        // A reload of every material: the files the networks read may have changed.
+        const bool reloaded = paths.empty() && !prototype.displacers.empty();
+        if (!reloaded && _DisplacementDigest(index, path, prim.dataSource, snapshot->bindingPurposes, &digests) ==
+                             prototype.displacementDigest) return;
+        // A displacement network may displace nothing: a preview surface's, or the constant 0.
+        if (prototype.displacers.empty() && _Displacers(index, path, prim.dataSource, materials, snapshot).empty())
+            return;
+        result.push_back(path);
+    };
+    if (paths.empty())
+        for (auto const &[path, prototype] : snapshot->prototypes) check(path, prototype);
+    for (SdfPath const &path : paths)
+        if (auto const found = snapshot->prototypes.find(path); found != snapshot->prototypes.end())
+            check(path, found->second);
+    return result;
 }
 
 bool _UpdateStructuralLeaves(HdSceneIndexBaseRefPtr const &retained,
@@ -470,12 +499,12 @@ bool _UpdateStructuralLeaves(HdSceneIndexBaseRefPtr const &retained,
     for (auto const &path : paths) externalPrototypes.erase(path);
     // prism:geometry:sharedTangents auto: the added, removed and re-bound prims decide as a full build
     // would; the meshes outside the edit whose group decision flips convert again at the end.
-    std::vector<SdfPath> tangentFlips;
+    std::vector<SdfPath> reconvert;
     if (snapshot->subdivision.sharedTangents == prism::SharedTangents::Auto) {
         std::unordered_set<SdfPath, SdfPath::Hash> edited = paths;
         edited.insert(subsetParents.begin(), subsetParents.end());
         for (SdfPath const &flipped : _UpdateTangentDecisions(retained, snapshot, edited, true))
-            if (!paths.contains(flipped)) tangentFlips.push_back(flipped);
+            if (!paths.contains(flipped)) reconvert.push_back(flipped);
     }
     for (auto const &path : _SortedPaths(paths)) {
         if (cancel && cancel()) return false;
@@ -567,10 +596,15 @@ bool _UpdateStructuralLeaves(HdSceneIndexBaseRefPtr const &retained,
         snapshot->lastStructuralPlacementsAttached += attached;
 
     }
-    if (!subsetParents.empty()) _RefreshMaterials(retained, materials, snapshot, subsetParents);
+    if (!subsetParents.empty()) {
+        _RefreshMaterials(retained, materials, snapshot, subsetParents);
+        // A subset that came or went may displace its faces.
+        for (SdfPath const &path : _DisplacedOtherwise(retained, materials, snapshot, subsetParents))
+            reconvert.push_back(path);
+    }
     _IndexPlacementDependencies(snapshot);
     _CachePlacementInputs(retained, snapshot);
-    if (!tangentFlips.empty() && !_ReconvertPrototypes(retained, {tangentFlips.begin(), tangentFlips.end()},
+    if (!reconvert.empty() && !_ReconvertPrototypes(retained, {reconvert.begin(), reconvert.end()},
             materials, snapshot, tags, retired)) return false;
     if (!externalPrototypes.empty() && !_UpdatePlacements(retained,snapshot,tags,
             externalPrototypes,cancel,nullptr,nullptr,nullptr,false,true)) return false;
@@ -702,26 +736,30 @@ bool _RefreshPrototypes(HdSceneIndexBaseRefPtr const &index,
     return _ReconvertPrototypes(index, paths, materials, snapshot, renderTags, displacedStorage);
 }
 
-// A material edit (a network, a binding, a geomSubset's binding): with prism:geometry:sharedTangents
-// auto, the prims that read the material (or whose binding changed) decide again, and the
-// meshes whose decision changed convert again. `converted` tells whether any did. False:
-// a conversion could not be applied in place (the caller rebuilds).
-bool _ReconcileTangentsAfterMaterials(HdSceneIndexBaseRefPtr const &index, MaterialService *materials,
+// A material edit (a network, a binding, a geomSubset's binding): the meshes it displaces otherwise
+// convert again. With prism:geometry:sharedTangents auto, the prims that read the material (or whose
+// binding changed) decide again, and the meshes whose decision changed convert again too.
+// `converted` tells whether any did. False: a conversion could not be applied in place (the
+// caller rebuilds).
+bool _ReconvertAfterMaterials(HdSceneIndexBaseRefPtr const &index, MaterialService *materials,
     Snapshot *snapshot, TfTokenVector const &renderTags,
     std::unordered_set<SdfPath, SdfPath::Hash> const &materialPaths,
     std::vector<std::shared_ptr<PrototypeStorage>> *displacedStorage, bool *converted)
 {
-    if (!snapshot || snapshot->subdivision.sharedTangents != prism::SharedTangents::Auto) return true;
+    if (!snapshot) return true;
     std::unordered_set<SdfPath, SdfPath::Hash> dirty;
     for (SdfPath const &path : materialPaths) {
         dirty.insert(path);
         if (auto users = snapshot->materialUsers.find(path); users != snapshot->materialUsers.end())
             dirty.insert(users->second.begin(), users->second.end());
     }
-    const std::vector<SdfPath> flipped = _UpdateTangentDecisions(index, snapshot, dirty, false, materialPaths.empty());
-    if (flipped.empty()) return true;
+    std::vector<SdfPath> changed = _DisplacedOtherwise(index, materials, snapshot, dirty);
+    if (snapshot->subdivision.sharedTangents == prism::SharedTangents::Auto)
+        for (SdfPath const &flipped : _UpdateTangentDecisions(index, snapshot, dirty, false, materialPaths.empty()))
+            changed.push_back(flipped);
+    if (changed.empty()) return true;
     *converted = true;
-    return _ReconvertPrototypes(index, {flipped.begin(), flipped.end()}, materials, snapshot, renderTags,
+    return _ReconvertPrototypes(index, {changed.begin(), changed.end()}, materials, snapshot, renderTags,
                                 displacedStorage);
 }
 
@@ -981,6 +1019,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
             const SdfPath subsetMaterialPath = _MaterialPath(child.dataSource, snapshot->bindingPurposes);
             if (!subsetMaterialPath.IsEmpty())
                 _RecordMaterialUser(snapshot, subsetMaterialPath, path);
+            if (backFaces) _ResolveMaterial(index, subsetMaterialPath, materials, snapshot);
             if (auto resolved = _ResolveMaterial(
                     index, subsetMaterialPath, materials, snapshot, backFaces))
                 for (int face : faces) if (face >= 0)

@@ -6,6 +6,7 @@
 
 #include <nanobind/nanobind.h>
 
+#include <prism/obj.h>
 #include <prism/renderer.h>
 
 #include "core/utf8_path.h"
@@ -128,6 +129,16 @@ struct PySession {
         });
     }
     prism::Session& get() { return *session; }
+};
+
+// prism::obj::LoadResult with all of the file's meshes and instances: loaded
+// through OpenUSD's plugin, the displaced ones are not part of the first mesh.
+struct ObjLoadResult {
+    std::vector<MeshId> meshes;
+    std::vector<InstanceId> instances;
+    MeshId mesh;
+    InstanceId instance;
+    size_t triangles = 0, materials = 0, failedMaterials = 0;
 };
 
 // A Python progress callable as a prism::ProgressCallback: it takes the GIL,

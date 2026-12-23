@@ -115,10 +115,20 @@ bool VulkanDevice::Impl::dispatchVolumes(GpuFrame const& work, uint32_t threads,
     uint32_t submissions = 0, most = 0;
     uint64_t lookups = 0;
     double longest = 0.0;
+    bool keepFeedback = false;
+    {
+        std::lock_guard lock(streaming.mutex);
+        keepFeedback = streaming.keepFeedback;
+    }
     for (ThreadRange range; range.first < threads; range.first = range.end) {
         if (range.first > 0 && stop()) return false;
         const uint32_t size = std::min(volumeRanges.next(), threads - range.first);
         range.end = range.first + size;
+        {
+            // The ranges are one dispatch for the streamed textures: its feedback is copied after the last.
+            std::lock_guard lock(streaming.mutex);
+            streaming.keepFeedback = streaming.active && (range.end < threads || keepFeedback);
+        }
         double seconds = 0.0;
         const auto start = Clock::now();
         if (!run(frame, threads, nullptr, 0, &seconds, error, &range)) return false;

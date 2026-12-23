@@ -1,6 +1,7 @@
 """Writes the texture streaming fixture: a 1024 x 1024 texture with detail at
 every scale and a scene with a textured plane receding from the camera, so
-its lookups ask for many mip levels, the finest ones near the camera.
+its lookups ask for many mip levels, the finest ones near the camera; also a
+scene with a cube of a scattering medium on a ground with that texture.
 
 usage: make_streaming_fixture.py <output directory>
 """
@@ -89,5 +90,29 @@ def Xform "World"
         float inputs:intensity = 1
     }
 }
+''')
+
+cube = (Path(__file__).resolve().parent / "fixtures" / "sss_glossy_cube.usda").as_posix()
+(out / "streaming_media.usda").write_text(f'''#usda 1.0
+(
+    defaultPrim = "World"
+    subLayers = [@{cube}@]
+    upAxis = "Y"
+)
+
+over "World"
+{{
+    def "Textured" (
+        references = @streaming.usda@</World/Mat>
+    )
+    {{
+    }}
+
+    over "Ground"
+    {{
+        texCoord2f[] primvars:st = [(0,0), (1,0), (1,1), (0,1)] (interpolation = "vertex")
+        rel material:binding = </World/Textured>
+    }}
+}}
 ''')
 print("wrote", out)
