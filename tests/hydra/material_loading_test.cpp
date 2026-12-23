@@ -397,7 +397,10 @@ int PrewarmChild(const std::string& mode, const std::string& run)
     struct Join { std::thread& thread; ~Join() { if (thread.joinable()) thread.join(); } } joinEarly{early};
     mdl::Context& context=SharedMdlContext();
     if (!context.is_valid()) return 3;
-    MaterialService service(&context, ServiceOptions(libraries), ServiceMaterials());
+    auto serviceOptions=ServiceOptions(libraries);
+    // As the CLI spells it.
+    if (mode=="early") serviceOptions.materials.materialxMdlPath=libraries.string()+"/mdl";
+    MaterialService service(&context, serviceOptions, ServiceMaterials());
     const auto batch=MakePrewarmBatch();
     if (mode=="early") {
         if (!early.joinable()) return 6;

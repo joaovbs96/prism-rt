@@ -288,7 +288,9 @@ MaterialService::Impl::Impl(mdl::Context* context, prism::RendererOptions const&
     identityKey = HashText(materialIdentity);
     if (this->mdlPath.empty() && !this->libraries.empty())
         this->mdlPath = (std::filesystem::path(this->libraries) / "mdl").string();
-    prewarmKey = PrewarmContextPrefix(context) + this->libraries + "\n" + this->mdlPath;
+    // The front ends spell the default MDL path with either separator.
+    prewarmKey = PrewarmContextPrefix(context) + this->libraries + "\n" +
+        std::filesystem::path(this->mdlPath).generic_string();
     std::lock_guard<std::mutex> cacheLock(gMaterialCacheMutex);
     ++gAssociationScopeUsers[associationScope];
 }
