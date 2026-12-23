@@ -9,6 +9,17 @@
 )
 
 # instanced_linking.usda with its lamps placed one by one.
+over "Parts"
+{
+    over "Lantern"
+    {
+        over "Flame"
+        {
+            rel collection:lightLink:excludes = [</Parts/Lantern/Hood>, </World/Lanterns/Lantern0/Hood>]
+        }
+    }
+}
+
 over "World" (
     variants = {
         string lamps = "authored"

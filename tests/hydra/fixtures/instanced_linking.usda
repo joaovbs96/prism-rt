@@ -8,8 +8,8 @@
 # Light and shadow linking with instances: collections of lights inside
 # prototypes (they name the prims of every instance) and collections that name
 # an instancer (of prototypes below it or elsewhere), a native instance or a
-# prim in one, by targets and by expressions. The variant "authored" holds the
-# same models without instances.
+# prim in one, by targets and by expressions. The lantern also draws where it is
+# authored. The variant "authored" holds the same models without instances.
 class "Library"
 {
     def Xform "Lamp"
@@ -94,6 +94,30 @@ def Scope "Parts"
         point3f[] points = [(-0.4, 0.1, 1.8), (0.4, 0.1, 1.8), (0.4, 0.1, 1), (-0.4, 0.1, 1)]
         color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
         uniform token subdivisionScheme = "none"
+    }
+
+    def Xform "Lantern"
+    {
+        def Mesh "Hood"
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-3.6, 0.2, -1), (-2.8, 0.2, -1), (-2.8, 0.2, -1.8), (-3.6, 0.2, -1.8)]
+            color3f[] primvars:displayColor = [(0.7, 0.7, 0.7)]
+            uniform token subdivisionScheme = "none"
+        }
+
+        def SphereLight "Flame" (
+            prepend apiSchemas = ["CollectionAPI:lightLink"]
+        )
+        {
+            float inputs:radius = 0.08
+            float inputs:intensity = 60
+            color3f inputs:color = (1, 0.5, 0.1)
+            double3 xformOp:translate = (-3.2, 0.8, -1.2)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel collection:lightLink:excludes = </Parts/Lantern/Hood>
+        }
     }
 }
 
@@ -200,6 +224,13 @@ def Xform "World" (
                 rel prototypes = </Parts/Crate>
             }
 
+            def PointInstancer "Lanterns"
+            {
+                int[] protoIndices = [0]
+                point3f[] positions = [(1.3, 0, -0.2)]
+                rel prototypes = </Parts/Lantern>
+            }
+
             over "PostA" (
                 instanceable = true
             )
@@ -260,6 +291,22 @@ def Xform "World" (
                 {
                     double3 xformOp:translate = (-1.3, 0, 0.8)
                     uniform token[] xformOpOrder = ["xformOp:translate"]
+                }
+            }
+
+            def Xform "Lanterns"
+            {
+                def "Lantern0" (
+                    prepend references = </Parts/Lantern>
+                )
+                {
+                    double3 xformOp:translate = (1.3, 0, -0.2)
+                    uniform token[] xformOpOrder = ["xformOp:translate"]
+
+                    over "Flame"
+                    {
+                        rel collection:lightLink:excludes = [</Parts/Lantern/Hood>, </World/Lanterns/Lantern0/Hood>]
+                    }
                 }
             }
 

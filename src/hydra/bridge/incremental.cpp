@@ -1,6 +1,7 @@
 // Incremental snapshot updates: placements, structural changes (renames, added and removed
 // leaves), prototype refreshes, light-link masks, instance primvars, environment, materials.
 #include "hydra/bridge/snapshot.h"
+#include "hydra/backdrop_scene_index.h"
 #include "scene/bvh_build_memory.h"
 #include "usd/gf_convert.h"
 #include "usd/light_instances.h"
@@ -710,17 +711,21 @@ bool _ReconcileTangentsAfterMaterials(HdSceneIndexBaseRefPtr const &index, Mater
 }
 
 // The light/shadow-link categories of every placement: the categories
-// HdsiLightLinkingSceneIndex gives geometry, which leaves out instanced prims;
-// those are matched with the lights' collections.
+// HdsiLightLinkingSceneIndex gives geometry. It leaves out instanced prims, and
+// UsdImaging changes the collections of instanced lights: those are matched here.
 void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
 {
     SceneManager &scene = *snapshot->scene;
     scene.placement_link_masks.clear();
     scene.lightLinking = !snapshot->lightLinkBits.empty() || !snapshot->shadowLinkBits.empty();
     if (!scene.lightLinking) return;
-    std::unordered_map<Snapshot::LinkCategory, HdCollectionExpressionEvaluator, TfHash> collections;
-    for (auto const &[category, expression] : snapshot->linkCollections)
-        collections.try_emplace(category, index, expression);
+    struct Collection {
+        HdCollectionExpressionEvaluator evaluator;
+        bool instancedLight = false;
+    };
+    std::unordered_map<Snapshot::LinkCategory, Collection, TfHash> collections;
+    for (auto const &[category, collection] : snapshot->linkCollections)
+        collections.try_emplace(category, Collection{{index, collection.expression}, collection.instancedLight});
     struct Masks {
         uint32_t light = 0, shadow = 0;
         bool perInstance = false;  // native instances: a collection can name one of them
@@ -732,25 +737,22 @@ void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
         auto cached = byPath.find(path);
         if (cached == byPath.end() || cached->second.perInstance) {
             Masks masks;
-            auto apply = [&](auto const &included) {
-                masks.light = snapshot->lightLinkBits.mask(included);
-                masks.shadow = snapshot->shadowLinkBits.mask(included);
-            };
             HdCategoriesSchema categories = HdCategoriesSchema::GetFromParent(index->GetPrim(path).dataSource);
             auto const chain = snapshot->geomToInstanceChain.find(id);
-            if (categories) {
-                apply([&](Snapshot::LinkCategory const &category) {
-                    return categories.IsIncludedInCategory(category.first);
-                });
-            } else if (chain != snapshot->geomToInstanceChain.end() && !chain->second.empty()) {
-                auto const scopes = _InstancePaths(index, path, chain->second, &masks.perInstance);
-                apply([&](Snapshot::LinkCategory const &category) {
-                    auto const collection = collections.find(category);
-                    return collection != collections.end() && prism::usd::LinkIncludes(
-                        [&](SdfPath const &p) { return bool(collection->second.Match(p)); },
-                        prism::usd::LinkScope(scopes, category.second));
-                });
-            }
+            const bool instanced = chain != snapshot->geomToInstanceChain.end() && !chain->second.empty();
+            const bool backdrop = PrismBackdropSceneIndex::IsBackdropPath(path);
+            auto const scopes = instanced ? _InstancePaths(index, path, chain->second, &masks.perInstance)
+                                          : std::vector<SdfPathVector>{SdfPathVector{path}};
+            auto included = [&](Snapshot::LinkCategory const &category) {
+                auto const collection = collections.find(category);
+                if (collection == collections.end() || backdrop || (!instanced && !collection->second.instancedLight))
+                    return categories && categories.IsIncludedInCategory(category.first);
+                return prism::usd::LinkIncludes(
+                    [&](SdfPath const &p) { return bool(collection->second.evaluator.Match(p)); },
+                    prism::usd::LinkScope(scopes, category.second));
+            };
+            masks.light = snapshot->lightLinkBits.mask(included);
+            masks.shadow = snapshot->shadowLinkBits.mask(included);
             cached = byPath.insert_or_assign(path, masks).first;
         }
         scene.placement_link_masks[int(id)] = {cached->second.light, cached->second.shadow};

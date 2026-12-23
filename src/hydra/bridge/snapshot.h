@@ -279,11 +279,16 @@ struct Snapshot {
     // With several domes: each of them; `environment` is then their composite.
     std::vector<std::unique_ptr<Environment>> domeEnvironments;
     // Light/shadow-link categories of the lights, as bits (SceneLight), and
-    // their collections, which instanced prims are matched with. A category is
-    // told apart by the native prototype its light lies in (prism::usd::LinkScope).
+    // their collections, which instanced prims and the lights of instances are
+    // matched with. A category is told apart by the native prototype its light
+    // lies in (prism::usd::LinkScope).
     using LinkCategory = std::pair<TfToken, SdfPath>;
+    struct LinkCollection {
+        SdfPathExpression expression;  // of USD's paths
+        bool instancedLight = false;
+    };
     prism::revision::LinkCategories<LinkCategory, TfHash> lightLinkBits, shadowLinkBits;
-    std::unordered_map<LinkCategory, SdfPathExpression, TfHash> linkCollections;
+    std::unordered_map<LinkCategory, LinkCollection, TfHash> linkCollections;
     std::unordered_map<unsigned int, int> geomToPrimId;
     std::unordered_map<unsigned int, SharedFaceTable> geomToCoarseFaces;
     std::unordered_map<unsigned int, int> geomToInstanceId;
@@ -604,6 +609,9 @@ std::vector<SdfPathVector> _InstancePaths(HdSceneIndexBaseRefPtr const &index, S
 // The USD prim a prim of an instanced prototype copies (/__Prototype_<n>/...
 // for native instances).
 SdfPath _PrototypePrimPath(SdfPath const &path);
+// A path expression of the prim at `path` with USD's paths: UsdImaging's copies
+// of a prototype name the prims of the copy.
+SdfPathExpression _PrototypeExpression(SdfPath path, SdfPathExpression expression);
 void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, RenderSettings const &settings);
 
 // Spheres (spheres.cpp).

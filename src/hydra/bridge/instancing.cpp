@@ -407,6 +407,14 @@ SdfPath _PrototypePrimPath(SdfPath const &path)
     return result;
 }
 
+SdfPathExpression _PrototypeExpression(SdfPath path, SdfPathExpression expression)
+{
+    for (; !path.IsEmpty() && path != SdfPath::AbsoluteRootPath(); path = path.GetParentPath())
+        if (SdfPath const prim = _PrototypePrimPath(path); prim != path)
+            expression = std::move(expression).ReplacePrefix(path, prim);
+    return expression;
+}
+
 // The snapshot's motion inputs (src/motion/motion_layer.h), from a capture
 // with motion samples (_MotionCapture; settings.motionShutter*): each
 // enabled placement's transform at uniform times over the shutter (kept

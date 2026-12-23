@@ -345,15 +345,22 @@ void _AddAnalyticLight(HdSceneIndexBaseRefPtr const &scene,
     params.shaping.focusTintColorSpace =
         _LightColorSpace(snapshot, tags.focusTint, prism::color::UntaggedColorInput::LightColor);
     // Light linking (HdsiLightLinkingSceneIndex): a category per non-trivial
-    // collection, at most 32 of each kind.
+    // collection, at most 32 of each kind. The copies of an instanced light
+    // share one: its name is their collection.
     SdfPath const prototype = prism::usd::NativePrototype(_PrototypePrimPath(path));
     auto categoryBit = [&](TfToken const &link, auto &bits) -> uint32_t {
-        Snapshot::LinkCategory const category{_ContainerValue(light, link, TfToken()), prototype};
-        const uint32_t bit = bits.bit(category, !category.first.IsEmpty());
+        Snapshot::LinkCategory category{_ContainerValue(light, link, TfToken()), prototype};
+        if (category.first.IsEmpty()) return 0u;
+        Snapshot::LinkCollection linked;
+        auto const collection = HdCollectionsSchema::GetFromParent(prim.dataSource).GetCollection(link).GetMembershipExpression();
+        if (collection) {
+            linked = {_PrototypeExpression(path, collection->GetTypedValue(0.0f)), !placements.front().chain.empty()};
+            if (linked.instancedLight) category.first = TfToken(linked.expression.GetText());
+        }
+        const uint32_t bit = bits.bit(category, true);
         if (bits.overflowed && snapshot->warnedFeatures.insert("linkCategories").second)
             TF_WARN("PrismRT: more than 32 light or shadow link collections; further ones are ignored");
-        auto const collection = HdCollectionsSchema::GetFromParent(prim.dataSource).GetCollection(link).GetMembershipExpression();
-        if (bit != 0 && collection) snapshot->linkCollections.try_emplace(category, collection->GetTypedValue(0.0f));
+        if (bit != 0 && collection) snapshot->linkCollections.try_emplace(category, std::move(linked));
         return bit;
     };
     const uint32_t lightLinkBit = categoryBit(HdTokens->lightLink, snapshot->lightLinkBits);
