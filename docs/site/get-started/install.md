@@ -30,7 +30,7 @@ PrismRT uses the CPU if there is no suitable GPU. Vulkan has been tested on NVID
 2. Extract it to a short folder, such as the root of a drive. The folder name can have any characters from Windows 10 version 1903 on.
 3. In the `prismrt-<version>` folder, run `prism_render.bat`. It writes `cornell_box.png`.
 
-To look at your own scenes, run `usdview.bat`, or `prism_viewer.bat` for PrismRT Viewer, a small viewer for USD, glTF, OBJ and MaterialX files. PrismRT Viewer is a preview, and needs a graphics driver with OpenGL 4.5, also to render on the CPU.
+To look at your own scenes, run `usdview.bat` or `prism_viewer.bat` ([PrismRT Viewer](#prismrt-viewer)).
 
 Windows can warn about the programs, because they are not signed. Select **More info**, then **Run anyway**.
 
@@ -48,7 +48,7 @@ Explorer cannot extract long paths even with this setting. Use `tar -xf` or 7-Zi
 
 ## Linux
 
-The package has usdview, the command line, and a Python of its own with `prismrt` and `pxr`:
+The package has usdview, [PrismRT Viewer](#prismrt-viewer), the command line, and a Python of its own with `prismrt` and `pxr`:
 
 ```sh
 tar -xzf prismrt-<version>-linux-x86_64.tar.gz
@@ -92,6 +92,8 @@ cd prismrt-<version>
 
 The `xattr` command is necessary because the programs are not notarized.
 
+To look at your own scenes, run `./usdview.sh` or `./prism_viewer.sh` ([PrismRT Viewer](#prismrt-viewer)).
+
 Metal works without more software: the package compiles its shaders with SPIRV-Cross. Apple's [Metal shader converter](https://developer.apple.com/metal/shader-converter/) is used only by PrismRT built from source with its headers. See [Metal shader paths](../../metal_shader_paths.md).
 
 ## Python wheel
@@ -104,6 +106,14 @@ The wheels need Python 3.12 or later, on Windows x86_64, Linux x86_64 (glibc 2.2
 
 Each release also has the four wheels of each platform in one zip, `prismrt-<version>-python-<os>-<arch>.zip`. To install them instead of the ones on PyPI, extract the zip and run `pip install prismrt --find-links prismrt-<version>`. pip still downloads NumPy unless it is installed.
 
+## PrismRT Viewer
+
+The packages have a small viewer for USD, glTF, OBJ and MaterialX files, `prism_viewer`. It is a preview. It needs, also to render on the CPU:
+
+- Windows: a graphics driver with OpenGL 4.5.
+- Linux: an X11 or Wayland session, `libxkbcommon`, and a graphics driver with Vulkan and with OpenGL 4.5 and EGL. The **Open** button needs a desktop portal (`xdg-desktop-portal`). Without one, name the file after the launcher.
+- macOS: nothing more.
+
 ## Launchers
 
 The launchers are in the package's folder. They end in `.bat` on Windows and in `.sh` on Linux and macOS.
@@ -111,6 +121,7 @@ The launchers are in the package's folder. They end in `.bat` on Windows and in 
 | Launcher | Use |
 | --- | --- |
 | `usdview` | Opens a scene in usdview with PrismRT, or the Cornell box without arguments. On Windows you can drop a USD file on it |
+| `prism_viewer` | Opens a scene in [PrismRT Viewer](#prismrt-viewer) |
 | `prism_render` | Runs the [command line](../cli.md) |
 | `prism_python` (`python.sh` on macOS) | Runs Python with `prismrt` and `pxr` |
 | `list_devices` | Lists the render devices |
@@ -126,11 +137,11 @@ The launchers are in the package's folder. They end in `.bat` on Windows and in 
 | `PRISM_METAL_IR_CONVERTER` | Path of Apple's `libmetalirconverter.dylib`, for source builds with the converter path |
 | `OCIO` | OpenColorIO config, default `ocio://studio-config-latest` |
 
-The launchers keep the variables in this table. They clear all other `PRISM_*` variables, and `PXR_*`, `PYTHON*` and `QT_*`, so the other `PRISM_*` variables on these pages have no effect through a launcher. Use the matching [command-line option](../cli.md) instead, or, in `prism_python`, set the variable in `os.environ` before you create the `Renderer`.
+The other `PRISM_*` variables on these pages work through a launcher too, except the [few that name a part of the installation](../../environment.md#in-the-packages). The launchers clear those, and `PXR_*`, `PYTHON*` and `QT_*`, because a package uses its own parts.
 
 ## Remove PrismRT
 
-Delete the package's folder and the [cache folder](../../caches.md#location). If you used PrismRT Viewer, also delete its log folder, `%TEMP%\prismrt-viewer`. For the wheel, use `pip uninstall prismrt`.
+Delete the package's folder and the [cache folder](../../caches.md#location). If you used PrismRT Viewer, also delete its log folder: `%TEMP%\prismrt-viewer` on Windows, `~/.local/state/prismrt-viewer` on Linux and macOS (on Linux in `$XDG_STATE_HOME`, if it is set). For the wheel, use `pip uninstall prismrt`.
 
 ## Problems
 

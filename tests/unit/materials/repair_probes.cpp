@@ -401,6 +401,16 @@ std::string ChildBody(std::string const& repair, Harness& h)
                "    <input name=\"in2\" type=\"color3\" nodegraph=\"G2\" output=\"out\" />\n"
                "  </add>\n" +
                Emitting("Sum");
+    if (repair == "multi-output-node-names")
+        return "  <texcoord name=\"St\" type=\"vector2\" />\n"
+               "  <separate2 name=\"_MainTex\" type=\"multioutput\">\n"
+               "    <input name=\"in\" type=\"vector2\" nodename=\"St\" />\n"
+               "  </separate2>\n"
+               "  <combine3 name=\"Sum\" type=\"color3\">\n"
+               "    <input name=\"in1\" type=\"float\" nodename=\"_MainTex\" output=\"outx\" />\n"
+               "    <input name=\"in2\" type=\"float\" nodename=\"_MainTex\" output=\"outy\" />\n"
+               "  </combine3>\n" +
+               Emitting("Sum");
     if (repair == "one-output-color-transform")
         return "  <triplanarprojection name=\"T\" type=\"color3\">\n"
                "    <input name=\"filex\" type=\"filename\" value=\"" + h.Texture("color_patch.ppm") +
@@ -459,6 +469,9 @@ std::vector<Probe> Probes(std::string const& self, std::string const& fixtures)
     std::vector<Probe> probes = {
         {"unique-graph-node-names", "MaterialX's MDL generator fails on nodes of one name in several node graphs",
          [=](Harness& h) { return ChildFails(h, self, "unique-graph-node-names", fixtures); }},
+        {"multi-output-node-names",
+         "MaterialX's MDL generator uses the name of a node with several outputs as it is, also when it is no identifier",
+         [=](Harness& h) { return ChildFails(h, self, "multi-output-node-names", fixtures); }},
         {"one-output-color-transform",
          "MaterialX's shader generator fails on a node with several colour-tagged filename inputs",
          [=](Harness& h) { return ChildFails(h, self, "one-output-color-transform", fixtures); },

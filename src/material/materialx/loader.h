@@ -22,6 +22,10 @@ public:
     // its own; the file's transform converts it).
     static constexpr const char* kFileSpaceDefaultAttribute = "prism_file_space_default";
 
+    // The name the multi-output-node-names repair gives a node: `name` when it
+    // is an MDL identifier. Underscores follow where another node has it.
+    static std::string MultiOutputNodeName(const std::string& name);
+
     // Takes the stdlib from MDLGenerator so both share the same instance
     // clamp: limit standard_surface base_color / specular_color to [0, 0.9999]
     // (upstream MaterialX conductor-IOR bug). Other shading models and inputs

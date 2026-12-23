@@ -1,0 +1,180 @@
+# Volumes
+
+PrismRT renders OpenVDB volumes: clouds, fog, smoke and fire. This page shows how to set one up. The [USD support page](site/usd_support.md) has the full rules.
+
+Fog or coloured glass inside a closed mesh does not need a volume: use a [material](site/usd_support.md#media).
+
+## What you need
+
+| | |
+| --- | --- |
+| Scene | A USD `Volume` prim with `OpenVDBAsset` fields |
+| Files | `.vdb` files on disk (not inside a `.usdz`) |
+| Grids | Scalar grids of `float`, `half` or `double` values. No level sets and no vector grids |
+| Devices | CPU, Vulkan (tested on NVIDIA GPUs) and Metal |
+| Build | The packages and wheels read OpenVDB files. A source build needs `PRISM_ENABLE_OPENVDB=ON`; without it PrismRT warns and leaves volumes out |
+| Front ends | usdview and other Hydra hosts, the command line, C++ and Python |
+
+## Fields and density
+
+Each `field:<name>` relationship of the `Volume` names a field. `filePath` names the file, relative to the USD layer. `fieldName` names the grid in the file; when empty, PrismRT reads the first scalar grid.
+
+Without a material, only the `density` field renders. The extinction is the density per scene unit (per metre with auto [media units](site/media_units.md)). The volume scatters all of it (albedo 1), equally in every direction.
+
+A small scene. Save it as `cloud.usda` beside your `cloud.vdb`:
+
+```usda
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        color3f inputs:color = (0.03, 0.06, 0.15)
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 4
+        bool inputs:normalize = true
+        float3 xformOp:rotateXYZ = (-35, 40, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def Volume "Cloud"
+    {
+        rel field:density = </World/Cloud/density>
+
+        def OpenVDBAsset "density"
+        {
+            asset filePath = @./cloud.vdb@
+            token fieldName = "density"
+        }
+    }
+}
+```
+
+```sh
+PrismRT --scene cloud.usda --camera /World/Camera --output cloud.png
+```
+
+The camera above looks down -Z from 6 units away. Move it to fit the size of your grid.
+
+## Materials
+
+A MaterialX `volumematerial` sets the look. Bind it to the `Volume`, through the `outputs:mtlx:volume` terminal. Its `geompropvalue` nodes read fields by name: `geomprop = "density"` reads `field:density`.
+
+This material scatters a bluish colour, scaled by the density, forward:
+
+```usda
+    def Material "Smoke"
+    {
+        token outputs:mtlx:volume.connect = </World/Smoke/Volume.outputs:out>
+
+        def Shader "Density"
+        {
+            uniform token info:id = "ND_geompropvalue_float"
+            string inputs:geomprop = "density"
+            float outputs:out
+        }
+
+        def Shader "Scattering"
+        {
+            uniform token info:id = "ND_multiply_vector3FA"
+            float3 inputs:in1 = (0.6, 0.9, 1.5)
+            float inputs:in2.connect = </World/Smoke/Density.outputs:out>
+            float3 outputs:out
+        }
+
+        def Shader "Vdf"
+        {
+            uniform token info:id = "ND_anisotropic_vdf"
+            float3 inputs:scattering.connect = </World/Smoke/Scattering.outputs:out>
+            float inputs:anisotropy = 0.4
+            token outputs:out
+        }
+
+        def Shader "Volume"
+        {
+            uniform token info:id = "ND_volume"
+            token inputs:vdf.connect = </World/Smoke/Vdf.outputs:out>
+            token outputs:out
+        }
+    }
+```
+
+Put it inside `World`, and add the binding to the volume:
+
+```usda
+    def Volume "Cloud" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Smoke>
+        # fields as before
+    }
+```
+
+For fire, add a `uniform_edf` to the `edf` input of `volume`, with a colour multiplied by a temperature or flame field. Emission is light per unit distance, and it is not multiplied by the density.
+
+A material that needs more than PrismRT supports gives a warning, and the volume renders as the default volume. [Volumes in the USD page](site/usd_support.md#volumes) lists what a material can read.
+
+## Settings
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `prism:paths:maxVolumeDepth` (`--max-volume-depth`) | 1024 | Scattering events per path in volumes, 0 to 1024. 0 only darkens what is behind; 1 is single scattering. `maxDepth` does not limit them |
+
+In C++ the field is `RenderSettings::maxVolumeDepth`, in Python `max_volume_depth`. Dense white clouds need many events: a low value makes them darker.
+
+## From Python
+
+`add_volume` takes an OpenVDB file, or a NumPy array of shape (z, y, x):
+
+```python
+import numpy as np
+import prismrt as prism
+
+r = prism.Renderer()
+if not r.capabilities().volumes:
+    raise SystemExit("this build reads no volume grids")
+scene = r.create_scene()
+
+z, y, x = np.mgrid[-1:1:32j, -1:1:32j, -1:1:32j]
+density = np.clip(1 - np.sqrt(x * x + y * y + z * z), 0, 1).astype(np.float32)
+# Voxel (i, j, k) sits at (i, j, k); this maps the grid onto a cube of side 2.
+step = 2 / 31
+index_to_object = [[step, 0, 0, 0], [0, step, 0, 0], [0, 0, step, 0], [-1, -1, -1, 1]]
+volume = scene.add_volume(values=density, index_to_object=index_to_object,
+                          extinction=(8, 8, 8), albedo=(0.8, 0.5, 0.2))
+scene.add_instance(volume)
+scene.add_environment(color=(0.8, 0.9, 1.0))
+camera = scene.add_camera(prism.Camera.look_at((0, 0, 4), (0, 0, 0), vertical_fov=35))
+scene.commit()
+
+session = r.create_session(scene, width=256, height=256, camera=camera, samples=64)
+prism.io.write("sphere.png", session.render(), r)
+```
+
+For a file, use `scene.add_volume("cloud.vdb", grid_name="density")`.
+
+## Limits
+
+- Not read: fields the material does not use, instanced volumes, `fieldIndex` above 0, and animation inside the shutter. Each gives a warning.
+- One extinction can depend on one float field, and the emission on one float field.
+- Emission lights the scene only where paths reach the volume. It is not sampled as a light.
+- Editing a volume, its field or its material in a Hydra host rebuilds the scene.
+- On a GPU the grids stay in its memory, at most 4 GB together. A larger scene renders on the CPU with a message, or stops with it when you asked for the GPU device.
+- Very long paths can reach an internal limit. PrismRT then warns, and the image is darker where it happened.
+- Volumes are for objects in the scene. There is no scene-wide atmosphere.

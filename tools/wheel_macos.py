@@ -46,7 +46,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 SYSTEM = ("/usr/lib/", "/System/")
@@ -444,16 +443,13 @@ def main(args, build_wheel) -> int:
     for real in walker.found:
         if real.suffix == ".so" and real.name.startswith("_prism"):
             relative = Path(real.name)
-        elif real.parent == mdl_lib:
-            relative = Path("mdl/lib") / real.name
         elif real.parent == plugins or real.parent in scene_dirs:
             relative = Path("usd/plugin/usd") / real.name
-        elif real.parent == usd_lib:
-            relative = Path("usd/lib") / install_name(walker, real)
         elif real == dxc:
             relative = Path("bin/dxc")
         else:
-            relative = Path("bin") / install_name(walker, real)
+            folder = build_wheel.library_folder(real, mdl_lib, usd_lib, MDL_LIBRARIES)
+            relative = Path(folder) / (real.name if folder == "mdl/lib" else install_name(walker, real))
         clash = next((other for other, r in placed.items() if r == relative), None)
         if clash:
             raise SystemExit(f"two libraries placed as {relative}: {clash} and {real}")
@@ -482,25 +478,9 @@ def main(args, build_wheel) -> int:
     (package / "_build_config.py").write_text(
         packaged_config(with_usd, config.get("USD_VERSION", ()), args.split, version, build_wheel), encoding="utf-8")
 
-    # 7. Licences: the shared list, with the oneTBB and Embree installs the
-    #    CMake cache names (the runtime manifest names them on Windows only).
+    # 7. Licences.
     prefix = Path(cache.get("CMAKE_PREFIX_PATH", "").split(";")[0] or ".")
-    absent = build_wheel.licenses(stage, runtime, cache, prefix / "bin", with_usd)
-    for component, directory, names in (
-            ("oneTBB", cache.get("TBB_DIR"), ("LICENSE.txt", "share/doc/TBB/LICENSE.txt",
-                                               "share/licenses/onetbb/LICENSE.txt")),
-            ("Embree", cache.get("embree_DIR"), ("doc/LICENSE.txt", "LICENSE.txt",
-                                                 "share/doc/embree4/LICENSE.txt",
-                                                 "share/licenses/embree/LICENSE.txt"))):
-        if component not in absent or not directory:
-            continue
-        root = Path(directory)
-        while root != root.parent and not (root / "lib").is_dir():
-            root = root.parent
-        found = next((root / name for name in names if (root / name).is_file()), None)
-        if found:
-            build_wheel.copy(found, package / "licenses" / f"{component}-{found.name}")
-            absent.remove(component)
+    build_wheel.licenses(stage, runtime, cache, prefix, with_usd).check()
 
     # 8. The final layout (one site-packages tree), the Mach-O files copied
     #    into it and relinked, checked, and the wheel(s).
@@ -570,7 +550,4 @@ def main(args, build_wheel) -> int:
         print(f"wheel: {wheel}")
         print(f"size: {size / 2**20:.1f} MiB (unpacked {unpacked / 2**20:.1f} MiB)")
     print("libraries: " + ", ".join(sorted(r.as_posix() for r in placed.values())))
-    if absent:
-        print("licences not found: " + ", ".join(absent), file=sys.stderr)
-        return 1
     return 0

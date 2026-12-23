@@ -271,6 +271,35 @@ int main()
                         "values that leave a repair on do not share a template");
             }
         }
+        // The values of nodes that the multi-output-node-names repair renames
+        // find their parameters, unless two nodes could have the same name.
+        {
+            using namespace prism::materialx;
+            auto bind=[](std::vector<std::string> const& names, std::vector<std::string> const& generated,
+                         std::vector<CompatibleBinding>& bindings) {
+                CapturedMaterialGraph graph;
+                for (size_t i=0;i<names.size();++i) {
+                    CapturedNode node;
+                    node.name=TfToken("n"+std::to_string(i));
+                    node.sourceName=TfToken("/Look/"+names[i]);
+                    node.type=TfToken("ND_UsdUVTexture_23");
+                    CapturedParameter file;
+                    file.name=TfToken("file");
+                    file.data.value=VtValue(SdfAssetPath(names[i]+".png"));
+                    node.parameters.push_back(file);
+                    graph.nodes.push_back(node);
+                }
+                std::vector<GeneratedUniform> uniforms;
+                for (auto const& name : generated) uniforms.push_back({name, name+"/file", "filename", nullptr});
+                return BuildCompatibleBindings(graph, uniforms, &bindings);
+            };
+            std::vector<CompatibleBinding> bindings;
+            require(bind({"_MainTex","_BumpMap"}, {"n_BumpMap","n_MainTex"}, bindings) && bindings.size()==2 &&
+                        bindings[0].uniform=="n_MainTex" && bindings[1].uniform=="n_BumpMap",
+                    "a renamed node's value does not find its parameter");
+            require(!bind({"_MainTex","n_MainTex"}, {"n_MainTex_","n_MainTex"}, bindings),
+                    "a renamed node takes the parameter of the node that has its name");
+        }
         std::cout << "captured material graph canonical identity passed\n";
         return 0;
     } catch (const std::exception& error) {

@@ -1,13 +1,15 @@
 # Shared by the package launchers (sourced). Everything is relative to this
-# file, so the folder can be extracted anywhere. Inherited PRISM_*, PXR_*,
-# PYTHON*, Qt and LD_LIBRARY_PATH settings are cleared so a developer machine cannot change
-# what the package loads. The user settings this package documents are kept:
-# PRISM_CACHE_DIR, PRISM_DEVICE, PRISM_HYDRA_NATIVE_TASKS, PRISM_HYDRA_SETTINGS and the
-# PRISM_USDVIEW_* settings below.
+# file, so the folder can be extracted anywhere. Inherited PXR_*, PYTHON*, Qt
+# and LD_LIBRARY_PATH settings, and the PRISM_* variables that name a part of
+# an installation, are cleared so a developer machine cannot change what the
+# package loads. The other PRISM_* variables are settings and stay
+# (docs/environment.md, In the packages).
 _prism_pkg="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for _prism_var in $(env | cut -d= -f1); do
-    case "$_prism_var" in PRISM_CACHE_DIR|PRISM_DEVICE|PRISM_HYDRA_NATIVE_TASKS|PRISM_HYDRA_SETTINGS|PRISM_USDVIEW_COLOR_CORRECTION|PRISM_USDVIEW_OCIO_DISPLAY|PRISM_USDVIEW_OCIO_VIEW|PRISM_USDVIEW_DEFAULT_DOME_LIGHT) ;; PRISM_*|PXR_*|PYTHON*|QT_*|LD_LIBRARY_PATH) unset "$_prism_var" ;; esac
+    case "$_prism_var" in PXR_*|PYTHON*|QT_*|LD_LIBRARY_PATH) unset "$_prism_var" ;; esac
 done
+unset PRISM_DLL_PATH PRISM_DXC PRISM_DXC_DEFAULT PRISM_MATERIALX_LIBRARY_PATH PRISM_MATERIALX_MDL \
+    PRISM_MDL_SDK_LIBRARY PRISM_MDL_SDK_ROOT PRISM_SHADER_DIR PRISM_SHADER_PACK PRISM_VK_OIDN_WEIGHTS
 unset MDL_SDK_ROOT _prism_var
 export PRISM_PKG="$_prism_pkg"
 unset _prism_pkg

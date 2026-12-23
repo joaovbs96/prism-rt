@@ -60,6 +60,11 @@ target_link_libraries(prism_inplace_edit_benchmark PRIVATE prism)
 add_executable(prism_texture_digest tests/unit/textures/texture_digest.cpp)
 target_link_libraries(prism_texture_digest PRIVATE PrismRT::core)
 
+# The file names of Metal's pipeline archives, without a device.
+add_executable(prism_pipeline_archive_target_test tests/unit/devices/pipeline_archive_target.cpp)
+target_link_libraries(prism_pipeline_archive_target_test PRIVATE PrismRT::core)
+add_test(NAME prism_pipeline_archive_target_test COMMAND prism_pipeline_archive_target_test)
+
 if(PRISM_ENABLE_METAL AND PRISM_METAL_SPIRV_CROSS)
     # The Metal kernel's sources, SPIR-V and MSL for a scene, without a GPU.
     add_executable(prism_metal_kernel_dump tools/diagnostics/metal_kernel_dump.cpp)
@@ -663,9 +668,19 @@ if(UNIX AND TARGET prism_compare_images)
     set_tests_properties(prism_installed_env_render PROPERTIES ENVIRONMENT "${_prism_test_environment}"
         PASS_REGULAR_EXPRESSION "installed render: ok" TIMEOUT 600)
 endif()
-# The macOS and Linux package launchers keep the documented user settings (PRISM_CACHE_DIR,
-# PRISM_DEVICE, PRISM_USDVIEW_*, PRISM_METAL_IR_CONVERTER on macOS) while clearing the other
-# inherited PRISM_*, PXR_* and PYTHON* settings.
+# prism_env.ps1 takes PRISM_BUILD_DIR in a checkout and ignores it in an install.
+if(WIN32 AND Python3_EXECUTABLE)
+    add_test(NAME prism_env_script_build_folder_test
+        COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/tests/unit/packaging/env_script_build_folder_test.py")
+    set_tests_properties(prism_env_script_build_folder_test PROPERTIES PASS_REGULAR_EXPRESSION "env script build folder: ok")
+endif()
+# The package launchers pass docs/environment.md's variables on, but those that name a part of an
+# installation.
+if(Python3_EXECUTABLE)
+    add_test(NAME prism_package_launcher_variables_test
+        COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/tests/unit/packaging/package_environment_test.py")
+    set_tests_properties(prism_package_launcher_variables_test PROPERTIES PASS_REGULAR_EXPRESSION "package environment: ok")
+endif()
 if(UNIX)
     add_test(NAME prism_package_env_settings
         COMMAND /bin/bash "${CMAKE_SOURCE_DIR}/tests/unit/packaging/package_env_settings.sh" "${CMAKE_SOURCE_DIR}")
@@ -685,6 +700,13 @@ endif()
 add_executable(prism_dxc_executable_test tests/unit/devices/dxc_executable_test.cpp)
 target_link_libraries(prism_dxc_executable_test PRIVATE PrismRT::core)
 add_test(NAME prism_dxc_executable_test COMMAND prism_dxc_executable_test)
+# DXC compiles in work directories of any name (runs DXC, no device).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND PRISM_ENABLE_VULKAN)
+    add_executable(prism_dxc_folder_names_test tests/unit/devices/dxc_folder_names.cpp)
+    target_link_libraries(prism_dxc_folder_names_test PRIVATE PrismRT::core)
+    add_test(NAME prism_dxc_folder_names_test COMMAND prism_dxc_folder_names_test)
+    set_tests_properties(prism_dxc_folder_names_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+endif()
 # The phase functions' densities and samplers (shaders/integrator/phase.h).
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/integrator/phase_functions.cpp")
     add_executable(prism_phase_functions_test tests/unit/integrator/phase_functions.cpp)
@@ -1036,6 +1058,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_media_units_test COMMAND prism_media_units_test)
     set_tests_properties(prism_media_units_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # Node names that are no MDL identifiers (the multi-output-node-names repair).
+    add_executable(prism_node_names_test tests/unit/materials/node_names_test.cpp)
+    target_link_libraries(prism_node_names_test PRIVATE PrismRT::core)
+    add_test(NAME prism_node_names_test COMMAND prism_node_names_test)
+    set_tests_properties(prism_node_names_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
     add_executable(prism_dielectric_albedo_test tests/unit/materials/dielectric_albedo.cpp)
     target_link_libraries(prism_dielectric_albedo_test PRIVATE prism)
     add_test(NAME prism_dielectric_albedo_test COMMAND prism_dielectric_albedo_test)
@@ -1100,7 +1128,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     # MaterialX repair works around is still there, so a dependency update
     # that fixes it fails the probe instead of leaving an obsolete repair.
     set(_prism_repair_probes
-        unique-graph-node-names one-output-color-transform empty-image-color-space layers-over-mixes
+        unique-graph-node-names multi-output-node-names one-output-color-transform empty-image-color-space layers-over-mixes
         geomprop-values remap-color4 splittb-axis hair-slot hair-cuticle-angle uniform-colors constant-address-defaults
         thin-walled gltf-pbr-unit-ior-specular gltf-pbr-volume gltf-pbr-thin-walled gltf-pbr-unit-ior transmission-fresnel
         usd-preview-transmission lama-dielectric lama-generalized-schlick black-bases oren-nayar-energy
@@ -2069,6 +2097,10 @@ set_tests_properties(prism_check_dists_licences_test PROPERTIES PASS_REGULAR_EXP
 add_test(NAME prism_wheel_licences_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/wheel_licenses_test.py")
 set_tests_properties(prism_wheel_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "wheel licences: ok")
+# A wheel's libraries go to the same folders from one dependency prefix as from several.
+add_test(NAME prism_wheel_library_folders_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/wheel_library_folders_test.py")
+set_tests_properties(prism_wheel_library_folders_test PROPERTIES PASS_REGULAR_EXPRESSION "wheel library folders: ok")
 # The wheel's data files are the repository's without its .gitattributes.
 add_test(NAME prism_wheel_resources_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/wheel_resources_test.py")
@@ -2077,13 +2109,17 @@ set_tests_properties(prism_wheel_resources_test PROPERTIES PASS_REGULAR_EXPRESSI
 add_test(NAME prism_package_licences_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_licenses_test.py")
 set_tests_properties(prism_package_licences_test PROPERTIES PASS_REGULAR_EXPRESSION "package licences: ok")
+# The viewer's part of the Linux and macOS packages, on a made-up prefix.
+add_test(NAME prism_package_viewer_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_viewer_test.py")
+set_tests_properties(prism_package_viewer_test PROPERTIES PASS_REGULAR_EXPRESSION "package viewer: ok")
 # The viewer's sources are not public and CI's log is: neither their builds nor
 # Git may print there, and no key stays on the disk.
 add_test(NAME prism_viewer_sources_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/viewer_sources_test.py")
 set_tests_properties(prism_viewer_sources_test PROPERTIES PASS_REGULAR_EXPRESSION "viewer sources: ok")
-# In one merged prefix the Linux package copies only USD's own entries of the
-# shared lib folder to usd/lib.
+# From one merged prefix the packages copy only OpenUSD's own entries of the
+# shared lib folder, and only CPython's of the others.
 add_test(NAME prism_package_usd_lib_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_usd_lib_test.py")
 set_tests_properties(prism_package_usd_lib_test PROPERTIES PASS_REGULAR_EXPRESSION "package usd lib: ok")
@@ -2196,8 +2232,9 @@ if(PRISM_ENABLE_OPENVDB)
         set_tests_properties(prism_volume_render_materials_metal_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
         # Grids that do not fit in the GPU's memory leave the scene to the CPU device: never strict.
+        # With no free memory Metal refuses the scene's buffers before it counts the grids.
         add_test(NAME prism_volume_fallback_metal_test COMMAND prism_volume_render_test
-            --fallback metal "volume grids need")
+            --fallback metal "volume grids need" "out of device memory")
         set_tests_properties(prism_volume_fallback_metal_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0;PRISM_GPU_FREE_MEMORY_MIB=0"
             SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)

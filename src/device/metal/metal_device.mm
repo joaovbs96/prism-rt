@@ -45,13 +45,15 @@
 #endif
 
 #include "metal_device.h"
-#if PRISM_HAS_METAL_SPIRV_CROSS
+#include "metal_archive_target.h"
 #include "metal_errors.h"
+#if PRISM_HAS_METAL_SPIRV_CROSS
 #include "metal_spirv_cross.h"
 #else
 namespace prism::device::metal {
 inline uint32_t SpirvVolumeSlot() { return 0; }
 inline uint32_t SpirvImageBase() { return 0; }
+inline uint32_t SpirvImageArrayBound() { return 0; }
 inline std::string SpirvToMslSignature() { return {}; }
 inline uint32_t MaterialFunctionTableSlot() { return 0; }
 PRISM_INTERNAL_API bool UsesSpirvCrossPath();
@@ -501,9 +503,9 @@ void WriteFileAtomically(std::filesystem::path const& path, const void* data, si
 // The SPIRV-Cross path compiles its kernel from MSL, and the GPU back end's
 // compile of a large kernel takes seconds whenever the system's shader cache
 // no longer holds it. A binary archive in the shader cache keeps that compiled
-// pipeline. Archives hold code for one GPU and OS: the file name carries both
-// and the math mode, and a pipeline the archive does not hold is compiled and
-// archived again. PRISM_METAL_BINARY_ARCHIVE=0 turns the archive off.
+// pipeline. Archives hold code for one GPU and OS: the file name carries both,
+// the math mode and Metal's validation, and a pipeline the archive does not
+// hold is compiled and archived again. PRISM_METAL_BINARY_ARCHIVE=0 turns the archive off.
 bool BinaryArchiveEnabled()
 {
     static const bool enabled = [] {
@@ -516,9 +518,9 @@ bool BinaryArchiveEnabled()
 std::filesystem::path BinaryArchivePath(id<MTLDevice> device, std::filesystem::path const& directory,
                                         std::string const& key, MTLMathMode mathMode)
 {
-    const std::string target = std::format("{} {} math {}", device.name.UTF8String,
-                                           NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String,
-                                           int(mathMode));
+    const std::string target = metal::BinaryArchiveTarget(
+        device.name.UTF8String, NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String, int(mathMode),
+        NSStringFromClass([device class]).UTF8String, metal::ValidationSettings());
     return directory / std::format("{}-{}.binarchive", key, gpu::SourceDigest(target).substr(0, 16));
 }
 

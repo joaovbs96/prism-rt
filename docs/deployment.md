@@ -47,7 +47,7 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 .\tools\package_windows.ps1 -OutputDir <folder>
 ```
 
-- The script finds the dependencies through the `PRISM_*` variables, `prism_local_env.ps1` and `build\prism-runtime.json`. Parameters such as `-UsdRoot` and `-MdlSdkRoot` replace them.
+- The script finds the dependencies through the `PRISM_*` variables, `prism_local_env.ps1` and `build\prism-runtime.json`. Parameters such as `-UsdRoot` and `-MdlSdkRoot` replace them. For a build on the [dependency bundle](dependency_bundle.md#packages-wheels-and-ci), it finds them in the bundle.
 - The package contains the [glTF and OBJ plugins](#gltf-and-obj-plugins) and [PrismRT Viewer](#prismrt-viewer), which you build first. `-SkipFileFormats` and `-SkipViewer` make a package without them.
 - `-Commit` sets the revision in the file name. `-SkipPip` and `-SkipZip` save time while you test.
 - The build must use the Python version of `tools/deps.json`.
@@ -64,22 +64,24 @@ With these OpenUSD file format plugins, usdview and every other OpenUSD program 
 python tools\build_usd_fileformats.py --root <dependency folder>
 ```
 
+- The command is the same on Linux and macOS.
 - The script downloads the source and the libraries that it needs. `--source <checkout>` uses your own checkout at that commit.
 - The dependencies come from the same variables as for the [scene plugins](scene_plugins.md#building-the-plugins).
 - The last line of the output is the value of `PRISM_USD_FILEFORMATS_ROOT` for the package script.
 
 ### PrismRT Viewer
 
-The viewer is a preview. It has the version of PrismRT. It needs OpenGL 4.5, also to render on the CPU. `tools/deps.json` (`viewer`) has the commits of the viewer and of its Hydra host, and the Rust version. The sources of both are not public: without them, use `-SkipViewer`.
+The viewer is a preview. It has the version of PrismRT. [Install](site/get-started/install.md#prismrt-viewer) lists what it needs. `tools/deps.json` (`viewer`) has the commits of the viewer and of its Hydra host, and the Rust version. The sources of both are not public: without them, use `-SkipViewer` (`--skip-viewer` on Linux and macOS).
 
 ```powershell
 python tools\build_viewer.py --prism-build build --root <dependency folder> --viewer-source <checkout> --host-source <checkout>
 ```
 
+- The command is the same on Linux and macOS. On Linux, the host needs the development files of OpenGL and EGL.
 - The checkouts must be at these commits.
 - The build needs Rust (`rustup` selects the version). The host uses the dependencies of the PrismRT build.
 - The output of the compilers is in `output.log` in the work folder, not on the console. `--work-dir` sets the folder.
-- The last line of the output is the value of `PRISM_VIEWER_ROOT` for the package script.
+- The last line of the output is the value of `PRISM_VIEWER_ROOT` for the package script. `--viewer-root` replaces it on Linux and macOS.
 - The script stops if a crate has a licence that is not on the viewer's list, or no licence text.
 
 ### Path length
@@ -98,10 +100,11 @@ python3 tools/package_macos.py --build-dir build-mac --out <folder> \
 ```
 
 - `--python` selects the private Python. It must be relocatable, such as python-build-standalone.
+- The package contains the [glTF and OBJ plugins](#gltf-and-obj-plugins) and [PrismRT Viewer](#prismrt-viewer), which you build first. `--skip-viewer` makes a package without the viewer.
 - `--commit` sets the revision in the file name. `--skip-archive` writes only the folder.
 - The script makes all libraries relative to the package, strips and signs them, and renders the Cornell box. It stops if a library loads a file from outside the package or the system.
 
-To check a package, run `list_devices.sh`, `prism_render.sh` and `usdview.sh --quitAfterStartup` with `env -i HOME=$HOME PATH=/usr/bin:/bin`.
+To check a package, run `list_devices.sh`, `prism_render.sh`, `prism_viewer.sh` and `usdview.sh --quitAfterStartup` with `env -i HOME=$HOME PATH=/usr/bin:/bin`.
 
 ## Linux package
 
@@ -111,7 +114,7 @@ python3 tools/package_linux.py --build-dir build-linux --out <folder>
 
 - Run it with the Python of the build, which must have a shared `libpython`, PySide6, PyOpenGL and numpy. Add `opencolorio` to fill usdview's OCIO menu.
 - It needs `patchelf`, `readelf` and `strip`.
-- `--python`, `--commit` and `--skip-archive` work as on macOS.
+- `--python`, `--commit`, `--skip-archive` and `--skip-viewer` work as on macOS. The [glTF and OBJ plugins](#gltf-and-obj-plugins) and [PrismRT Viewer](#prismrt-viewer) come first here too.
 - The C and C++ runtimes, the Vulkan loader and the graphics libraries that Qt loads come from the system.
 - The image libraries that Qt or Tk may also load from the system (libpng, zlib, libjpeg, FreeType and others) have names of their own (`libpng16-prism.so.16`), so the package never uses, or replaces, the system's copy. The other libraries keep their names, because programs built with the SDK link them.
 - A package can be moved to another folder. An install (`cmake --install`) cannot: install it again with the new `--prefix`.
@@ -126,6 +129,8 @@ tools/build_wheels_manylinux.sh --package --pbrt-source <usd-pbrt> --mitsuba-sou
 ```
 
 This builds the package in a container, for glibc 2.28 and later, with its own Python, OpenUSD with usdview and the Hydra delegate. The private Python has no `ssl`, `sqlite3`, `readline`, `curses` or `dbm` modules, and the OCIO menu of its usdview is empty.
+
+For [PrismRT Viewer](#prismrt-viewer), add `--viewer-source <checkout> --viewer-host-source <checkout>`. A container of its own then builds the viewer, so that no image layer contains the sources (`tools/ci/manylinux/build_viewer.sh`). The output of the compilers is in `<folder>/viewer/output.log`. Without these options the package has no viewer.
 
 The build then tests the package's command line in a clean image without OpenGL, X11 or a Vulkan loader (`tools/ci/package_no_gpu_test.sh`): the Cornell box renders the same pixels twice on the CPU fallback, `--device vulkan` fails with the loader's message, a program built against the public headers and `lib/` renders through the API, a program built with `find_package(Prism)` renders, and the command line still works after the package is moved to another folder. Every library must resolve; outside the command line's path, only the graphics and windowing libraries may be missing. The script also runs outside the container, on a package archive.
 
@@ -149,6 +154,8 @@ The build then tests the package's command line in a clean image without OpenGL,
 6. After a MaterialX or MDL SDK update, look at the `prism_repair_probe_*` tests. A failure means that a [repair](materialx_compatibility_details.md#regression-checks) is perhaps no longer needed. Set `materialx.library_digest` in `tools/deps.json` to the value that `prism_repair_probe_library_pin` prints.
 
 To build the CI caches again without a version change, raise `stack_revision` in `tools/deps.json`.
+
+The prebuilt stack has the same versions in `external/prism-rt-deps/pins.json`, and `tools/check_deps.py` compares the two files. See [Updating the dependency bundle](dependency_bundle.md) for a new stack.
 
 ### Local dependency stack
 
@@ -186,12 +193,12 @@ The workflows run on GitHub's hosted runners, which have no GPU. `ci.yml` runs o
 
 | Workflow | Does |
 | --- | --- |
-| `windows.yml`, `macos.yml` | Build and cache the dependencies in separate jobs, then build PrismRT, run the CPU tests (`tools/run_ci_tests.py --tier full`), and make and test the package and the four split wheels |
-| `linux.yml` | Runs `tools/build_wheels_manylinux.sh` in parts. The image layers are the cache, kept in a registry with `--cache-from` and `--cache-to`. Makes the wheels and the package, and runs the CPU tests in the package's build (`tools/run_ci_tests.py --tier full`) |
+| `windows.yml`, `macos.yml` | Fetch the [dependency bundles](dependency_bundle.md#packages-wheels-and-ci) (or build and cache the dependencies in separate jobs, with the input `bundle` off), then build PrismRT, run the CPU tests (`tools/run_ci_tests.py --tier full`), and make and test the package and the four split wheels |
+| `linux.yml` | Runs `tools/build_wheels_manylinux.sh --bundle` (or without it and in parts, with the input `bundle` off). The image layers are the cache, kept in a registry with `--cache-from` and `--cache-to`. Makes the wheels and the package, and runs the CPU tests in the package's build (`tools/run_ci_tests.py --tier full`) |
 | `ci.yml` | Runs the three platform workflows with the full test suite on every push to `main` (never cancelled by a later push) and on request. The packages and wheels of a `main` run are kept for 90 days, those of other runs for 14. The platform workflows attest the build provenance of every package and wheel |
 | `pypi-release.yml` | Runs on a `vX.Y.Z` tag. Builds nothing: takes the packages and wheels of the `ci.yml` run of the tag's commit on `main` (see below), checks the twelve wheels (`tools/ci/check_dists.py`, `twine check`), uploads them to PyPI with trusted publishing and attaches the packages, the wheels and their checksums to a draft release (see below) |
 
-The dependency caches of a run on the default branch serve the other branches and tags. The macOS cache keys come from `tools/ci/cache_key.py`, the Windows ones from `tools/ci/export_deps.ps1`.
+The dependency caches of a run on the default branch serve the other branches and tags. The macOS cache keys come from `tools/ci/cache_key.py`, the Windows ones from `tools/ci/export_deps.ps1`. The Windows workflow also keeps the compiled shaders of the [shader pack](building.md#shader-pack) between runs, but not for runs on `main` or on a tag, whose files a release publishes: these compile every shader.
 
 #### Releasing
 

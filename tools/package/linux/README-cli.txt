@@ -93,6 +93,10 @@ lists them all.
   - OpenSubdiv (Pixar), Modified Apache 2.0
   - NVIDIA MDL SDK, BSD 3-clause, with the Boost headers (Boost Software
     License 1.0) and the third-party notices in MDL-SDK-LICENSE_THIRDPARTY.md
+  - The glTF and OBJ plugins (usdGltf, usdObj), a fork of Adobe's
+    USD-Fileformat-plugins, Apache 2.0, with tinygltf, nlohmann/json and fmt
+    (MIT), fast_float (MIT or Apache 2.0) and stb_image and stb_image_write
+    (MIT or public domain)
   - Intel Embree, Apache 2.0
   - Intel Open Image Denoise (CPU device), Apache 2.0
   - Intel oneTBB, Apache 2.0

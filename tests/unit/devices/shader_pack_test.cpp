@@ -197,14 +197,14 @@ void CheckPackagedDxc(fs::path const& scratch)
 
 #ifdef PRISM_HAS_VULKAN
 // The raygen source a device predicts for a scene (PredictRaygen), or its light AOV variant; `more`: kernel
-// features known only once the materials have compiled.
+// features known only once the materials have compiled; `images`: some material samples an image.
 std::string PredictedSource(prism::SceneOutlook const& scene, prism::MaterialTraits const& material, uint32_t programs,
-                            bool reorders, bool lightAovs, uint32_t more = 0u)
+                            bool reorders, bool lightAovs, uint32_t more = 0u, bool images = true)
 {
     prism::VaryingEmitterSignal notes;
     notes.NoteScene(scene);
     notes.NoteMaterial(material);
-    const auto p = prism::device::PredictRaygen(notes.Current(), programs, false, false, true, reorders);
+    const auto p = prism::device::PredictRaygen(notes.Current(), programs, false, false, images, reorders);
     std::string source, error;
     check(prism::device::vulkan::RaygenSource(p.reorder, p.programs, p.varyingEmitters, &source, &error, lightAovs,
                                               p.nestedDielectrics, p.kernelFeatures | more),
@@ -275,6 +275,24 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
                                           programs, scene->domes, scene->litLights, material->interior, lightAovs,
                                           more != 0u));
         }
+
+    // In every reorder mode: no texture, light AOVs, and a volume without a texture under lights and a dome.
+    prism::SceneOutlook plain, plainSmoke = both;
+    plain.domes = 1;
+    plainSmoke.textures = false;
+    plainSmoke.volumes = true;
+    for (auto const& [reorders, programs] : {std::pair(false, 2u), std::pair(true, 2u), std::pair(true, 20u)}) {
+        std::vector<std::pair<std::string, std::string>> scenes{
+            {"without textures", PredictedSource(plain, opaque, programs, reorders, false, 0u, false)},
+            {"with light AOVs", PredictedSource(dome, opaque, programs, reorders, true)}};
+        if (prism::volume::Supported())
+            scenes.push_back({"with a volume, lights and a dome, without textures",
+                              PredictedSource(plainSmoke, opaque, programs, reorders, false, 0u, false)});
+        for (auto const& [name, source] : scenes)
+            check(keys.contains(HlslPackKey(source, HlslTarget::Spirv, library)),
+                  std::format("the list has the shader of a scene {}, {} programs, reordering {}", name, programs,
+                              reorders));
+    }
 
     // The process's lookup finds every one, with a DXC that cannot run.
     const fs::path file = NonAsciiFolder(scratch) / "sources.pack";

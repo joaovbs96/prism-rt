@@ -26,11 +26,12 @@
 - **Scenes**: USD in every front end; glTF 2.0 and OBJ from the command line, C++ and Python; pbrt-v4 and Mitsuba 3 through optional [OpenUSD plugins](https://joaovbs96.github.io/prism-rt/scene_plugins/).
 - **Materials**: MaterialX OpenPBR, Standard Surface, glTF PBR and UsdPreviewSurface, plus custom networks of MaterialX BSDF nodes, all [compiled through NVIDIA MDL](https://joaovbs96.github.io/prism-rt/materials/support/).
 - **Lights**: UsdLux sphere, rect, disk, cylinder, distant and dome lights, IES profiles, emissive meshes, light and shadow linking.
-- **Geometry**: subdivision, displacement, instancing, UsdSkel skinning, [motion blur](https://joaovbs96.github.io/prism-rt/motion_blur/) and a [studio backdrop](https://joaovbs96.github.io/prism-rt/backdrop/) for any scene.
+- **Geometry**: subdivision, displacement, instancing, UsdSkel skinning, [curves and hair](https://joaovbs96.github.io/prism-rt/curves/), [motion blur](https://joaovbs96.github.io/prism-rt/motion_blur/) and a [studio backdrop](https://joaovbs96.github.io/prism-rt/backdrop/) for any scene.
+- **Volumes**: OpenVDB [clouds, fog, smoke and fire](https://joaovbs96.github.io/prism-rt/volumes/) on every device.
 - **Light transport**: subsurface scattering, absorbing and nested dielectrics, caustics, dispersion, adaptive sampling.
 - **Output**: [denoising](https://joaovbs96.github.io/prism-rt/denoising/), AOVs, multi-part EXR, OpenColorIO [colour management](https://joaovbs96.github.io/prism-rt/color_management/).
 
-Curves and, in builds with OpenVDB, volumes render on the CPU, Vulkan and Metal. Points do not render yet. See the [known limitations](https://joaovbs96.github.io/prism-rt/roadmap/).
+Points do not render yet. See the [known limitations](https://joaovbs96.github.io/prism-rt/roadmap/).
 
 ## Try it with Python
 

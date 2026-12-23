@@ -237,6 +237,11 @@ jobs:
     needs: [version]
     if: needs.version.outputs.mode == 'rebuild'
     uses: ./.github/workflows/linux.yml
+    secrets: # PrismRT Viewer's sources
+      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
+      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
+      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       packages: write # the layer cache in the registry
@@ -249,6 +254,11 @@ jobs:
     needs: [version]
     if: needs.version.outputs.mode == 'rebuild'
     uses: ./.github/workflows/macos.yml
+    secrets: # PrismRT Viewer's sources
+      VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
+      VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
+      VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+      VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
     permissions:
       contents: read
       id-token: write # build provenance

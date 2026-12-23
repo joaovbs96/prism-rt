@@ -368,13 +368,18 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images AND (PRISM_ENABLE_VULKAN OR
         if(PRISM_ENABLE_${_option})
             add_test(NAME prism_gpu_stopped_parts_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
                 "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
-            add_test(NAME prism_gpu_stopped_parts_streaming_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
-                "${CMAKE_BINARY_DIR}/hydra/streaming/streaming_media.usda" streamed)
-            set_tests_properties(prism_gpu_stopped_parts_${_device} prism_gpu_stopped_parts_streaming_${_device} PROPERTIES
+            set(_stopped_parts_tests prism_gpu_stopped_parts_${_device})
+            # The Metal device keeps every texture resident: it has no streaming to stop.
+            if(_device STREQUAL "vulkan")
+                add_test(NAME prism_gpu_stopped_parts_streaming_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
+                    "${CMAKE_BINARY_DIR}/hydra/streaming/streaming_media.usda" streamed)
+                set_tests_properties(prism_gpu_stopped_parts_streaming_${_device} PROPERTIES
+                    FIXTURES_REQUIRED prism_streaming_fixture)
+                list(APPEND _stopped_parts_tests prism_gpu_stopped_parts_streaming_${_device})
+            endif()
+            set_tests_properties(${_stopped_parts_tests} PROPERTIES
                 ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache;PRISM_GPU_STREAMING_THRESHOLD=0"
                 LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900)
-            set_tests_properties(prism_gpu_stopped_parts_streaming_${_device} PROPERTIES
-                FIXTURES_REQUIRED prism_streaming_fixture)
             if(PRISM_ENABLE_OPENVDB)
                 add_test(NAME prism_gpu_stopped_parts_volumes_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
                     "${CMAKE_BINARY_DIR}/volume_fixture/volume_material.usda")

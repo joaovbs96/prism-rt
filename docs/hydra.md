@@ -11,7 +11,7 @@ PrismRT is a Hydra render delegate (hdPrism). It renders in usdview and usdrecor
 
 Without a scene, the package opens the Cornell box. On Windows you can also drop a file on `usdview.bat`.
 
-The packaged usdview opens USD files, and pbrt-v4 and Mitsuba 3 scenes through the included [scene plugins](scene_plugins.md). On Windows it also opens glTF and OBJ files. The macOS and Linux packages include no OpenUSD file format plugin for them: there, render those files from the [command line](site/cli.md), C++ or Python.
+The packaged usdview opens USD files, and through the included plugins [glTF](gltf.md) and [OBJ](obj.md) files, and [pbrt-v4 and Mitsuba 3 scenes](scene_plugins.md).
 
 To select PrismRT in a running usdview, use the viewport's **Renderer** menu.
 
@@ -78,7 +78,7 @@ Set these before you start usdview. usdview saves its colour correction mode and
 | `PRISM_USDVIEW_COLOR_CORRECTION` | `openColorIO` in the usdview launchers, else unset | Colour correction mode at start: `openColorIO` (`sRGB` when `OCIO` is not set), `sRGB` or `disabled`. Unset or `saved` keeps the last mode of usdview |
 | `PRISM_USDVIEW_OCIO_VIEW` | `Un-tone-mapped` when `OCIO` is not set, else the config's default view | OpenColorIO view. `default` selects the default view of the config |
 | `PRISM_USDVIEW_OCIO_DISPLAY` | `sRGB - Display` | OpenColorIO display |
-| `PRISM_USDVIEW_ENVIRONMENT_DIR` | | Folders whose HDR images **Prism > Environment...** offers. Source builds only: the package launchers clear it |
+| `PRISM_USDVIEW_ENVIRONMENT_DIR` | | Folders whose HDR images **Prism > Environment...** offers |
 
 ## usdrecord
 
@@ -240,8 +240,7 @@ With denoising on (the default), the `color` AOV that a host reads is the denois
 ## Known limitations
 
 - `BasisCurves` render as round tubes on every device. `NurbsCurves` and points are not rendered. Volume prims (UsdVol, OpenVDB) render under their MaterialX volume material, or from their `density` field with the default volume, on every device; an edit of a volume, its field or its material rebuilds the scene. Media inside closed meshes do render. See [USD support](site/usd_support.md).
-- The usdview of the macOS and Linux packages cannot open glTF or OBJ files (they include no file format plugin for them).
-- If the GPU fails during a render, the render stops with the warning `PrismRT: the render failed: <reason>`.
+- If the GPU device is lost during a render on the automatic device, the render starts again on the CPU ([Devices](devices.md#fallback-to-the-cpu)). Other GPU failures during a render stop it with the warning `PrismRT: the render failed: <reason>`.
 - The extra clip planes of a camera are ignored.
 - The Linux package has empty OpenColorIO menus in usdview. Use the [launcher variables](#launcher-variables).
 - On Windows, OpenUSD in a host whose code page is not UTF-8 finds neither plugins in a `PXR_PLUGINPATH_NAME` folder with non-ASCII characters nor `.mtlx` files that a stage references in such a folder. The packaged usdview has no such limit.

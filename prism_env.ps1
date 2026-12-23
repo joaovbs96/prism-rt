@@ -6,9 +6,11 @@
 # for example one for a different Python; default: prism_local_env.ps1.
 # -BuildDir (or PRISM_BUILD_DIR) names the build directory whose plugin, binaries
 # and resources are used, relative to this script or absolute; default: build.
+# An installed copy, with prism-runtime.json beside it, ignores PRISM_BUILD_DIR.
 param([string] $LocalEnv = "", [string] $BuildDir = "")
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-if (-not $BuildDir) { $BuildDir = $env:PRISM_BUILD_DIR }
+$runtimeConfig = Join-Path $projectRoot "prism-runtime.json"
+if (-not $BuildDir -and -not (Test-Path -LiteralPath $runtimeConfig)) { $BuildDir = $env:PRISM_BUILD_DIR }
 if (-not $BuildDir) { $BuildDir = "build" }
 $buildRoot = if ([IO.Path]::IsPathRooted($BuildDir)) { $BuildDir } else { Join-Path $projectRoot $BuildDir }
 if (-not $LocalEnv) { $LocalEnv = $env:PRISM_LOCAL_ENV }
@@ -24,7 +26,6 @@ if ($LocalEnv) {
 }
 if (Test-Path -LiteralPath $localEnv) { . $localEnv }
 
-$runtimeConfig = Join-Path $projectRoot "prism-runtime.json"
 if (-not (Test-Path -LiteralPath $runtimeConfig)) {
     $runtimeConfig = Join-Path $buildRoot "prism-runtime.json"
 }

@@ -188,7 +188,8 @@ def mapped_environment(mapped: list[tuple[Path, str]], jobs: int) -> dict[str, s
         trims = []
         for path, _ in mapped:
             native = str(path).replace("/", "\\").rstrip("\\")
-            trims.append(f"/d1trimfile:{native}\\")
+            # Quoted for a folder with a space; the backslash before the quote is then doubled.
+            trims.append(f'"/d1trimfile:{native}\\\\"' if " " in native else f"/d1trimfile:{native}\\")
         environment["CL"] = (" ".join(dict.fromkeys(trims)) + " " + environment.get("CL", "")).strip()
         environment["LINK"] = ("/PDBALTPATH:%_PDB% " + environment.get("LINK", "")).strip()
         # Files compile in parallel within each project; cl.exe appends _CL_ after the

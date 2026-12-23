@@ -1,0 +1,129 @@
+# PrismRT Viewer (preview)
+
+A small window that shows a USD scene or a MaterialX material rendered by PrismRT. Use it to look at a file, move around it, try a few settings and save a picture.
+
+It is a **preview**: controls and features can change in later releases.
+
+It renders with PrismRT's Hydra delegate, in a separate process. If that process stops, the viewer stays open and says why.
+
+## Start it
+
+In the folder of the package, run `prism_viewer.bat` on Windows, or `./prism_viewer.sh` on Linux and macOS. You can pass a file, and on Windows also drop one on the launcher:
+
+```sh
+./prism_viewer.sh scenes/teapot.usda
+```
+
+On Windows, `bin\prismrt-viewer.exe` starts it without the launcher's short console window. It finds the package from its own folder.
+
+[Install](site/get-started/install.md#prismrt-viewer) lists what the viewer needs on each system.
+
+## Open files
+
+Use **Open**, or drop a file on the window. An empty window also offers two sample scenes, InOneWeekend and CornellBox.
+
+| File | What you see |
+| --- | --- |
+| `.usd`, `.usda`, `.usdc`, `.usdz` | The scene, with its cameras |
+| `.mtlx` | The material on PrismRT's shader ball, with a **Material** list |
+| `.mtl` | Converted to MaterialX by the PrismRT command line first |
+| `.gltf`, `.glb`, `.obj` | The scene, with its cameras. Needs the glTF and OBJ plugins for OpenUSD, which the release packages include |
+| `.pbrt` | A pbrt-v4 scene, with the cameras of the file. Needs the usd-pbrt plugin, which the release packages include |
+| `.xml` | A Mitsuba 3 scene, with the cameras of the file. Needs the usd-mitsuba plugin, which the release packages include. Any other `.xml` file gives an error |
+
+[pbrt and Mitsuba scenes](scene_plugins.md) says what the two plugins convert. The render settings in a file, such as its resolution and path depth, are not used: set them in the viewer.
+
+The viewer never changes your files.
+
+## Move around
+
+| Input | Action |
+| --- | --- |
+| Left drag | Orbit |
+| Middle drag | Pan |
+| Right drag, mouse wheel | Zoom |
+| Left click | Select the object under the pointer |
+| `F` | Frame the scene with the free camera |
+| `Home` | Return to the view the file opened with |
+| `Esc` | Close a message or stop opening a file; else clear the selection and leave full screen |
+| `F11` | Full screen on and off |
+| `F1` | The **About** window |
+
+`F` and `Home` do nothing while a window or menu is open over the scene.
+
+The **Camera** list has the scene's cameras and a free camera. Dragging in a scene camera moves a copy of it, from its own pose. The reset button next to the list returns to the camera's own view.
+
+## The window
+
+| Control | What it does |
+| --- | --- |
+| **Material** or **Camera** list | Chooses the material of a `.mtlx` file, or the camera |
+| **AOV** list | Shows another output, such as normals or depth |
+| Sun button | The **Dome light** window: intensity, exposure, rotation, texture (`.exr`, `.hdr`, `.png`, `.jpg`, `.tif`, `.tx`). If the scene has none, you can add one |
+| **CPU** / **GPU** | Chooses the render device |
+| **Save image** | Saves the frame on screen as an 8-bit PNG at render resolution |
+| Sliders button | **Render settings** |
+| List button | **All render settings** |
+| Terminal button | The **Log** window, with **Copy all** |
+| Info button | The **About** window: versions, links and licences |
+| Full screen button | Full screen |
+
+The status bar shows the preparation stage while a file loads, then the samples and the rate, and the time when the render converges.
+
+## Devices
+
+**GPU** uses Vulkan, or Metal on macOS, and falls back to the CPU when it cannot. The status bar then says why. **CPU** does not use the GPU at all. Changing the device restarts the render process. After the GPU is lost, press **GPU** to try again.
+
+Start on the CPU with `--device cpu` or `PRISM_DEVICE=cpu`. Vulkan is tested on NVIDIA GPUs.
+
+The first render of a scene on a GPU takes longer ([The first GPU image](gpu_startup.md)).
+
+## Settings
+
+The **Render settings** menu:
+
+| Setting | Choices |
+| --- | --- |
+| Samples | 16, 64, 256, 1024, or the current value |
+| Denoise | On or off |
+| Preview while moving | `approximate`, `direct` or `pathTraced` ([preview settings](hydra_settings.md#preview-prismpreview)) |
+| Preview minimum size | 0.1 to 1 of the window |
+| Backdrop | On or off; style, shape and turn ([Studio backdrop](backdrop.md)) |
+| Theme | Follow the system, dark or light |
+
+**All render settings** lists every setting of the render delegate, in tabs, with a search box and a default button for each. Changes apply to the running render without loading the file again. See [Render settings](hydra_settings.md).
+
+The viewer does not save settings: each start uses the defaults.
+
+## Command-line options
+
+| Option | Meaning |
+| --- | --- |
+| `<file>` or `--open <file>` | The file to open |
+| `--device cpu` | Start on the CPU (else automatic) |
+| `--spp <n>` | Samples at start |
+| `--theme dark\|light` | Theme |
+| `--window WxH` | Window size |
+| `--log-dir <folder>` | Where the log files go. Default: a folder for each run, removed at exit unless there was an error, in `%TEMP%\prismrt-viewer` on Windows and `~/.local/state/prismrt-viewer` elsewhere |
+| `--help`, `--version` | |
+
+## When something goes wrong
+
+- **The render process stops three times in a row.** The window shows the last error lines and offers to try again. The full text is in the Log window and in `host.log`.
+- **Nothing happens for two minutes.** The viewer reports it but waits: a large scene or a shader compile can take that long. **Restart** opens the file again.
+- **The GPU is lost.** The render goes on on the CPU and the status bar says so.
+
+## About and licences
+
+The info button or `F1` opens the **About** window. It shows the version of the viewer, the PrismRT build, the versions of OpenUSD, MaterialX and the other main libraries, the device in use and the system.
+
+**Copy details** puts this information on the clipboard, with the compiler and the devices PrismRT was built for. Paste it into a problem report. It holds no file names or paths.
+
+**Licences** shows the viewer's licence and every file in the package's `licenses` folder.
+
+## Limits
+
+- The viewer is a preview. The packages include it, the wheels do not.
+- It renders one view of one file. It does not edit or save scenes.
+- There is no timeline: you see the stage's start time.
+- **Save image** writes 8-bit PNG only. For EXR, AOVs and animation, use the [command line](site/cli.md).

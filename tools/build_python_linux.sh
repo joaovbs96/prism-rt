@@ -11,7 +11,8 @@
 # shiboken6, PyOpenGL, NumPy: what usdview and prismrt import) are then
 # installed into it, each checked against its SHA-256. They are fetched from
 # PyPI by another Python's pip (this one is built without the ssl module), the
-# first python3 on PATH, or PRISM_DOWNLOAD_PYTHON.
+# first python3 on PATH, or PRISM_DOWNLOAD_PYTHON. --packages-only installs them
+# into an existing CPython, the dependency bundle's.
 #
 # Optional standard modules whose development files are not installed are not
 # built: the package needs ctypes (libffi), bz2, lzma, zlib and uuid, and none
@@ -20,6 +21,7 @@
 # ships) instead of the system's.
 #
 #   [PYTHON_SOURCE_ARCHIVE=<archive>] tools/build_python_linux.sh [--zlib <prefix>] [--packages] <work dir> <root> [jobs]
+#   tools/build_python_linux.sh --packages-only <work dir> <python prefix>
 #     PYTHON_SOURCE_ARCHIVE: a local copy of the source archive (checked
 #     against the same SHA-256) instead of the download.
 set -euo pipefail
@@ -29,6 +31,7 @@ while [ $# -gt 0 ]; do
     case $1 in
         --zlib) zlib=$2; shift 2 ;;
         --packages) packages=1; shift ;;
+        --packages-only) packages=only; shift ;;
         -*) echo "unknown option $1" >&2; exit 2 ;;
         *) break ;;
     esac
@@ -51,6 +54,35 @@ if not (c["version"] + ".").startswith(d["version"] + "."):
 print(d["version"], c["version"], c["archive"], c["sha256"])
 EOF
 )
+# The wheels, each pinned by file name and SHA-256: downloaded by another
+# Python's pip, installed offline into $prefix.
+install_packages() {
+wheels="$work/wheels"
+rm -rf "$wheels"
+mkdir -p "$wheels"
+"$prefix/bin/python3" -I - "$repo/tools/deps.json" "$wheels/requirements.txt" "$wheels/files.txt" <<'EOF'
+import json, sys
+wheels = json.load(open(sys.argv[1]))["python"]["linux_package"]["wheels"]
+with open(sys.argv[2], "w") as requirements, open(sys.argv[3], "w") as files:
+    for w in wheels:
+        requirements.write(f"{w['name']}=={w['version']} --hash=sha256:{w['sha256']}\n")
+        files.write(f"{w['file']}\n")
+EOF
+"${PRISM_DOWNLOAD_PYTHON:-python3}" -m pip download --disable-pip-version-check --no-cache-dir --no-deps \
+    --only-binary=:all: --require-hashes --python-version "$series" -r "$wheels/requirements.txt" -d "$wheels"
+while read -r file; do
+    [ -f "$wheels/$file" ] || { echo "error: pip did not fetch $file (tools/deps.json)" >&2; exit 1; }
+done < "$wheels/files.txt"
+"$prefix/bin/python3" -m pip install --disable-pip-version-check --no-cache-dir --no-index --no-deps \
+    --require-hashes --only-binary=:all: --find-links "$wheels" -r "$wheels/requirements.txt"
+rm -rf "$wheels"
+echo "installed the wheels of tools/deps.json into $prefix"
+}
+if [ "$packages" = only ]; then
+    prefix=$root
+    install_packages
+    exit 0
+fi
 prefix="$root/python-$version"
 [ ! -e "$prefix" ] || { echo "error: $prefix exists" >&2; exit 1; }
 if [ -n "$zlib" ]; then
@@ -101,26 +133,4 @@ cp "$src/Doc/license.rst" "$prefix/share/licenses/python/license.rst"
 grep -A12 -i -E 'necessary bits|failed to build|missing' "$work/python.build.log" || true
 echo "built $prefix in $(( $(date +%s) - start )) s"
 
-[ $packages = 1 ] || exit 0
-# The wheels, each pinned by file name and SHA-256: downloaded by another
-# Python's pip, installed offline.
-wheels="$work/wheels"
-rm -rf "$wheels"
-mkdir -p "$wheels"
-"$prefix/bin/python3" -I - "$repo/tools/deps.json" "$wheels/requirements.txt" "$wheels/files.txt" <<'EOF'
-import json, sys
-wheels = json.load(open(sys.argv[1]))["python"]["linux_package"]["wheels"]
-with open(sys.argv[2], "w") as requirements, open(sys.argv[3], "w") as files:
-    for w in wheels:
-        requirements.write(f"{w['name']}=={w['version']} --hash=sha256:{w['sha256']}\n")
-        files.write(f"{w['file']}\n")
-EOF
-"${PRISM_DOWNLOAD_PYTHON:-python3}" -m pip download --disable-pip-version-check --no-cache-dir --no-deps \
-    --only-binary=:all: --require-hashes --python-version "$series" -r "$wheels/requirements.txt" -d "$wheels"
-while read -r file; do
-    [ -f "$wheels/$file" ] || { echo "error: pip did not fetch $file (tools/deps.json)" >&2; exit 1; }
-done < "$wheels/files.txt"
-"$prefix/bin/python3" -m pip install --disable-pip-version-check --no-cache-dir --no-index --no-deps \
-    --require-hashes --only-binary=:all: --find-links "$wheels" -r "$wheels/requirements.txt"
-rm -rf "$wheels"
-echo "installed the wheels of tools/deps.json into $prefix"
+[ "$packages" = 0 ] || install_packages

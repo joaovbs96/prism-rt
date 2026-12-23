@@ -146,6 +146,8 @@ nav:
   - Home: site/index.md
   - Get started:
       - Install: site/get-started/install.md
+      - What's new in 1.1: site/whats-new.md
+      - Upgrading from 1.0: site/upgrading.md
       - Quickstart: site/quickstart.md
       - Concepts: site/tutorials/concepts.md
       - FAQ: site/faq.md
@@ -153,6 +155,10 @@ nav:
   - Guides:
       - Rendering:
           - Hydra render delegate: hydra.md
+          - PrismRT Viewer (preview): viewer.md
+          - The first GPU image: gpu_startup.md
+          - Curves and hair: curves.md
+          - Volumes: volumes.md
           - Faster renders: performance_tuning.md
           - Denoising: denoising.md
           - Motion blur: motion_blur.md
@@ -197,6 +203,7 @@ nav:
           - Build the Python package: python_build.md
           - Dependency options: dependencies.md
           - Packages and dependencies: deployment.md
+          - Update the dependency bundle: dependency_bundle.md
       - Develop:
           - Contribute and test: site/development.md
           - Hydra internals: hydra_internals.md

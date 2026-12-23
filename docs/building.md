@@ -64,7 +64,15 @@ git clone --recursive https://github.com/joaovbs96/prism-rt.git
 
 ## 2. Build the dependencies
 
-Run the commands in this order. `<deps>` is the folder for the results. `<work>` is a temporary folder: OpenUSD needs about 20 GB there.
+You can download them instead: the prebuilt bundle has every library of the table above except vk_oidn and nanobind, and replaces this step and step 3. The script checks the files and prints their folder as its last line:
+
+```
+python tools/fetch_deps.py --profile full
+```
+
+Set the environment variable `PRISM_DEPS_PREFIX` to that folder and configure with the preset `bundle-windows`, `bundle-linux` or `bundle-macos` in step 4. See [Updating the dependency bundle](dependency_bundle.md).
+
+To build them yourself, run the commands in this order. `<deps>` is the folder for the results. `<work>` is a temporary folder: OpenUSD needs about 20 GB there.
 
 ### Windows
 
@@ -156,8 +164,9 @@ You can also pass the CMake variables directly: `pxr_DIR`, `MaterialX_DIR`, `Ope
 | `prism-hydra-linux` | Linux | `build-linux` |
 | `prism-hydra-mac` | macOS | `build-mac` |
 | `prism-standalone` | Windows, without the Hydra delegate | |
+| `bundle-windows`, `bundle-linux`, `bundle-macos` | The Hydra delegate with the prebuilt bundle | as the presets above |
 
-Run `prism_env.ps1` or `prism_env.sh` in each new terminal before you start a program from the build folder.
+Run `prism_env.ps1` or `prism_env.sh` in each new terminal before you start a program from the build folder. For a build folder with another name, set `PRISM_BUILD_DIR` to it first (absolute, or relative to the script). In an installed copy, both scripts ignore the variable.
 
 CMake uses the first Python 3.12 it finds, and needs its development files (headers and library). To choose one, such as the Python that OpenUSD was built with, pass `-DPython3_ROOT_DIR=<Python prefix>`.
 
@@ -186,9 +195,9 @@ The sources of the variants that failed are in `<build folder>/shader_check/<con
 
 ### Shader pack
 
-The packages and wheels of Windows and Linux carry a shader pack; other builds leave it out by default, because every change to a shader compiles it again. With `PRISM_SHADER_PACK=ON` the build compiles the Vulkan shaders that hold no material code and that common scenes use into `prism_shaders.pack`, beside the core library. The Vulkan device then takes these shaders from the file and does not run DXC for them. The list is the table in `src/device/vulkan/packed_shaders.cpp`; `prism_shader_pack --list` prints it. A shader that is not in the file, or whose source or DXC options changed, is compiled at run time as before. A file that another version of DXC wrote is not used.
+The packages and wheels of Windows and Linux carry a shader pack; other builds leave it out by default, because every change to a shader compiles it again. With `PRISM_SHADER_PACK=ON` the build compiles the Vulkan shaders that hold no material code and that common scenes use into `prism_shaders.pack`, beside the core library. The Vulkan device then takes these shaders from the file and does not run DXC for them; the GPU driver still builds them once. The list is the table in `src/device/vulkan/packed_shaders.cpp`; `prism_shader_pack --list` prints it. A shader that is not in the file, or whose source or DXC options changed, is compiled at run time as before. A file that another version of DXC wrote is not used.
 
-The environment variable `PRISM_SHADER_PACK` names another file, and `PRISM_SHADER_PACK=0` turns the pack off. A `PRISM_DXC` other than the build's DXC, or than the DXC of the wheel (`PRISM_DXC_DEFAULT`), also turns it off. The launchers of the packages clear an inherited `PRISM_DXC` and always use the package's DXC.
+The environment variable `PRISM_SHADER_PACK` names another file, and `PRISM_SHADER_PACK=0` turns the pack off. A `PRISM_DXC` other than the build's DXC, or than the DXC of the wheel (`PRISM_DXC_DEFAULT`), also turns it off. The launchers of the packages clear both variables and always use the package's DXC and shaders.
 
 ### Several Python versions
 

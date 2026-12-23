@@ -39,7 +39,8 @@ To keep a process off the GPU, set `PRISM_DISABLE_VULKAN=1` or `PRISM_DISABLE_ME
 | --- | --- | --- |
 | `auto`, and no GPU device can be created or its kernel does not compile | CPU, with a warning | CPU, with a warning |
 | A named device cannot be created, or its kernel does not compile | Error | CPU, with a warning |
-| The GPU fails during the render | Error, no image | The render stops, with a warning |
+| `auto`, and the GPU device is lost during the render | The render starts again on the CPU, with a warning | The render starts again on the CPU, with a warning |
+| Another GPU failure during the render | Error, no image | The render stops, with a warning |
 
 In C++ and Python, `allowFallback` (`allow_fallback=True`) selects the CPU instead of the error. The session's device note gives the reason.
 
@@ -94,7 +95,7 @@ To match the CPU's texture filtering more closely, use these options. Both cost 
 
 A GPU device compiles shaders for each new set of materials, so the first render takes longer. The results are [cached](caches.md). In usdview, the CPU renders a preview meanwhile.
 
-On Vulkan, an interactive render (usdview, or a progressive session of the C++ and Python APIs) starts with the callables described below while the kernel compiles in the background. The kernel takes over at the first pass after it is ready, and the accumulation continues, so such an image mixes samples of the two layouts, which differ only by rounding. Offline renders (the CLI, `render()`, `prism_hydra_render`) wait for the kernel, so the same command always gives the same image. `PRISM_VULKAN_BACKGROUND_KERNEL=0` makes every render wait.
+On Vulkan, an interactive render (usdview, or a progressive session of the C++ and Python APIs) starts with the callables described below while the kernel compiles in the background, unless the kernel is ready first. The kernel takes over at the first pass after it is ready, and the accumulation continues, so such an image mixes samples of the two layouts, which differ only by rounding. Offline renders (the CLI, `render()`, `prism_hydra_render`) wait for the kernel, so the same command always gives the same image. `PRISM_VULKAN_BACKGROUND_KERNEL=0` makes every render wait.
 
 Scenes with many materials use *callables*: each material compiles on its own instead of into one kernel. They compile faster and render slightly slower. `PRISM_VULKAN_CALLABLES` and `PRISM_METAL_CALLABLES` override the choice: `0` never, `1` always, `auto` (the default).
 
@@ -110,7 +111,7 @@ A source build compiles every built-in GPU shader variant with DXC (the `prism_s
 
 ## Time limits
 
-A display driver stops GPU work that runs too long, on Windows after about two seconds, and the render then fails with "device lost". PrismRT divides its work to stay below that limit:
+A display driver stops GPU work that runs too long, on Windows after about two seconds, and the render then fails with "device lost" or, with `auto`, [starts again on the CPU](#fallback-to-the-cpu). PrismRT divides its work to stay below that limit:
 
 - **Images, passes and previews** are traced in parts, each a submission of its own. A part's size follows from the GPU time of the parts before it. A new view, image size or scene starts with a small part, whatever the last one cost; the next samples of the same view are whole on a fast GPU, and in several parts on a slow one or in a scene with long paths. The image does not depend on the parts. A cancelled image or an abandoned pass ends after the part that runs, on Vulkan after up to two parts of a pass. A path-traced preview that has begun is finished when the camera moves, or ends in the same way after a tenth of a second.
 - **Denoising** on Vulkan runs each of its networks in a submission of its own.

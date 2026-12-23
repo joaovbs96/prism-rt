@@ -112,6 +112,7 @@ The three sources are checkouts of the [scene plugin](scene_plugins.md) reposito
 - The scene plugin checkouts must be clean and at the commits that `scene_plugins` in `tools/deps.json` pins.
 - The wheels go to `<out dir>/wheelhouse/` after the tests pass.
 - Each stage is a cached image layer. Run the script again to resume after a failure. Logs are in `<logs>/<stage>.log`.
+- `--bundle` takes the dependencies from the [dependency bundle](dependency_bundle.md) that `tools/deps.lock.json` names. The stage `deps-bundle` then replaces `image` to `dxc` and `openvdb`. `--bundle-assets <dir>` takes an unreleased one from its archives.
 - `podman rmi` (or `docker rmi`) on the `prismrt-manylinux:<stage>` images frees the space.
 
 The stages of `tools/ci/manylinux/Containerfile`, in order:
@@ -131,7 +132,7 @@ The stages of `tools/ci/manylinux/Containerfile`, in order:
 | `wheels` | Checks the wheels with `auditwheel` and `abi3audit` | `tools/ci/manylinux/repair_wheels.py` |
 | `test` | Installs the wheels in a clean image and tests them with every CPython from 3.12 on | `tools/ci/manylinux/test_wheels.sh` |
 
-With `--package`, the stages after `plugins` build and test the [package with usdview](deployment.md#manylinux-container) instead.
+With `--package`, the stages after `plugins` (with `--bundle`, after `python`) build and test the [package with usdview](deployment.md#manylinux-container) instead. The package can have [PrismRT Viewer](deployment.md#manylinux-container), with two more options.
 
 Only x86_64 is supported.
 
