@@ -72,12 +72,14 @@ public:
     {
         m_spent += seconds;
         m_traced += double(paths);
+        m_longest = std::max(m_longest, seconds);
         ++m_dispatches;
     }
     // Every pixel was traced.
     void End() { m_sample = m_spent / m_paths; }
 
     int Dispatches() const { return m_dispatches; }
+    double Longest() const { return m_longest; } // the seconds of the longest part
 
 private:
     double m_seconds, m_worst, m_block;
@@ -85,6 +87,7 @@ private:
     // This dispatch: its pixels, the paths of each, and the seconds and paths
     // of its parts so far.
     double m_pixels = 1.0, m_paths = 1.0, m_spent = 0.0, m_traced = 0.0;
+    double m_longest = 0.0;
     int m_dispatches = 0;
 };
 

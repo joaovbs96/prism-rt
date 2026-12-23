@@ -546,8 +546,10 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     if (request.lightAovs) *request.lightAovs = std::move(aovs);
     if (request.coverage) *request.coverage = std::move(coverage);
     if (GpuVerbose())
-        std::cerr << LogPrefix() << std::format("{} samples, GPU {:.3f} s, {} dispatches\n", request.samples, gpuSeconds,
-                                                parts.Dispatches() + causticParts.Dispatches());
+        std::cerr << LogPrefix() << std::format("{} samples, GPU {:.3f} s, {} dispatches, longest {:.2f} ms\n",
+                                                request.samples, gpuSeconds,
+                                                parts.Dispatches() + causticParts.Dispatches(),
+                                                std::max(parts.Longest(), causticParts.Longest()) * 1e3);
     return pixels;
 }
 
@@ -815,10 +817,10 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         ~PassLog() {
             if (GpuVerbose())
                 std::cerr << std::format("PrismRT GPU pass: wall {:.2f} ms, dispatch {:.2f} ms (GPU {:.2f} ms), "
-                                         "readback {:.2f} ms, {} pixels, {} dispatches\n",
+                                         "readback {:.2f} ms, {} pixels, {} dispatches, longest {:.2f} ms\n",
                                          std::chrono::duration<double, std::milli>(Clock::now() - start).count(),
                                          dispatch * 1e3, gpu * 1e3, readback * 1e3, pixels,
-                                         sizes ? sizes->Dispatches() : 0);
+                                         sizes ? sizes->Dispatches() : 0, sizes ? sizes->Longest() * 1e3 : 0.0);
         }
     } passLog{passGpuSeconds, dispatchSeconds, readbackSeconds, passPixels, passStart, sizes};
     while (first < request.tiles.size() || !queued.empty()) {
@@ -1054,8 +1056,9 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     }
     KeepCost(kModePreview, parts);
     if (GpuVerbose())
-        std::cerr << std::format("PrismRT GPU preview: {}x{}, GPU {:.2f} ms, {} dispatches\n", request.previewWidth,
-                                 request.previewHeight, gpuSeconds * 1e3, parts.Dispatches());
+        std::cerr << std::format("PrismRT GPU preview: {}x{}, GPU {:.2f} ms, {} dispatches, longest {:.2f} ms\n",
+                                 request.previewWidth, request.previewHeight, gpuSeconds * 1e3, parts.Dispatches(),
+                                 parts.Longest() * 1e3);
     if (request.colorPixels) request.colorPixels->fetch_add(count, std::memory_order_relaxed);
     if (request.tracePrimary && !DownloadRenderBuffer(kSlotAccumulation, {{0, size_t(count) * 48}}, &error)) {
         std::cerr << LogPrefix() << "cannot read the primary hits back: " << error << '\n';
