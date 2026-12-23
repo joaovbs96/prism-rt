@@ -208,33 +208,6 @@ float DecodeGamma22(float v)
     return v < 0.0f ? -linear : linear;
 }
 
-// The names PrismRT's defaults and its USD colour-space mapping look up in a
-// built-in config: an OpenColorIO older than 2.5 (whose newest built-in
-// configs are ACES 1.3) lacks some of them, and what asks for them falls back
-// to the config's own choices. Said once per process.
-void WarnAboutMissingBuiltinNames(OCIO::ConstConfigRcPtr const &config)
-{
-    static std::once_flag once;
-    std::call_once(once, [&] {
-        std::string missing;
-        auto add = [&](std::string const &what) { missing += std::string(missing.empty() ? "" : ", ") + what; };
-        if (!FindSpace(config, "lin_ap1_scene")) add("colour space 'lin_ap1_scene'");
-        bool gamma22 = false, aces2 = false;
-        for (int d = 0; d < config->getNumDisplays(); ++d) {
-            const std::string display = config->getDisplay(d);
-            gamma22 |= display == "Gamma 2.2 Rec.709 - Display";
-            for (int v = 0; v < config->getNumViews(display.c_str()); ++v)
-                aces2 |= std::string(config->getView(display.c_str(), v)).rfind("ACES 2.0", 0) == 0;
-        }
-        if (!gamma22) add("display 'Gamma 2.2 Rec.709 - Display'");
-        if (!aces2) add("view 'ACES 2.0 - SDR 100 nits (Rec.709)'");
-        if (!missing.empty())
-            std::cerr << "PrismRT: the built-in OpenColorIO config of OpenColorIO " << OCIO::GetVersion()
-                      << " has no " << missing << "; requests for them fall back to the config's own choices"
-                      << " (OpenColorIO 2.5 or newer has them)" << std::endl;
-    });
-}
-
 std::string RenderingSpace(OCIO::ConstConfigRcPtr const &config, std::string const &token, std::string *warning)
 {
     if (warning) warning->clear();
@@ -329,6 +302,8 @@ struct ColorManagement::Impl {
     OCIO::ConstCPUProcessorRcPtr viewProcessor;
     // What Build changed from the request (config, display, view), for the caller to report.
     std::vector<std::string> notes;
+    // Informational lines about the load (the config the default name resolved to).
+    std::vector<std::string> infoNotes;
     // The config's linear Rec.709.
     std::string rec709Name = kLightColorSpace;
     bool passThrough = false;
@@ -350,6 +325,7 @@ std::shared_ptr<const ColorManagement> ColorManagement::Create(Options const &op
 {
     auto impl = Build(options, view);
     for (auto const &note : impl->notes) std::cerr << "PrismRT: " << note << std::endl;
+    for (auto const &note : impl->infoNotes) std::cerr << "PrismRT: " << note << std::endl;
     return std::make_shared<const ColorManagement>(std::move(impl));
 }
 
@@ -368,7 +344,8 @@ std::shared_ptr<const ColorManagement> ColorManagement::PassThrough(Options cons
 }
 
 std::shared_ptr<const ColorManagement> ColorManagement::CreateOrFallback(
-    Options const &options, bool view, std::function<void(std::string const &)> const &warn)
+    Options const &options, bool view, std::function<void(std::string const &)> const &warn,
+    std::function<void(std::string const &)> const &info)
 {
     // Diagnostic switch: the state a host without a usable OpenColorIO config
     // is in (tests and renders of pass-through colour management).
@@ -389,6 +366,10 @@ std::shared_ptr<const ColorManagement> ColorManagement::CreateOrFallback(
             impl->requested = options;
             if (warn)
                 for (auto const &note : impl->notes) warn(note);
+            for (auto const &note : impl->infoNotes) {
+                if (info) info(note);
+                else std::cerr << "PrismRT: " << note << std::endl;
+            }
             return std::make_shared<const ColorManagement>(std::move(impl));
         } catch (std::exception const &error) {
             if (warn) {
@@ -416,12 +397,11 @@ try {
     try {
         std::string note;
         impl->ocio = LoadConfig(impl->config, &impl->config, &note);
-        if (!note.empty()) impl->notes.push_back(note);
+        if (!note.empty()) impl->infoNotes.push_back(note);
     } catch (OCIO::Exception const &error) {
         throw std::runtime_error("cannot load the OpenColorIO config '" + impl->config + "': " + error.what());
     }
     auto const &config = impl->ocio;
-    if (impl->config.rfind("ocio://", 0) == 0) WarnAboutMissingBuiltinNames(config);
     impl->configName = config->getName() ? config->getName() : "";
 
     std::string working = options.workingSpace;
