@@ -10,6 +10,7 @@
 #ifdef PRISM_HAS_VULKAN
 #include "device/vulkan/packed_shaders.h"
 #include "device/vulkan/vulkan_speculation.h"
+#include "scene/volume_grid.h"
 #endif
 
 #include <cstdlib>
@@ -20,6 +21,7 @@
 #include <iterator>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -194,9 +196,10 @@ void CheckPackagedDxc(fs::path const& scratch)
 }
 
 #ifdef PRISM_HAS_VULKAN
-// The raygen source a device predicts for a scene (PredictRaygen), or its light AOV variant.
+// The raygen source a device predicts for a scene (PredictRaygen), or its light AOV variant; `more`: kernel
+// features known only once the materials have compiled.
 std::string PredictedSource(prism::SceneOutlook const& scene, prism::MaterialTraits const& material, uint32_t programs,
-                            bool reorders, bool lightAovs)
+                            bool reorders, bool lightAovs, uint32_t more = 0u)
 {
     prism::VaryingEmitterSignal notes;
     notes.NoteScene(scene);
@@ -204,7 +207,7 @@ std::string PredictedSource(prism::SceneOutlook const& scene, prism::MaterialTra
     const auto p = prism::device::PredictRaygen(notes.Current(), programs, false, false, true, reorders);
     std::string source, error;
     check(prism::device::vulkan::RaygenSource(p.reorder, p.programs, p.varyingEmitters, &source, &error, lightAovs,
-                                              p.nestedDielectrics, p.kernelFeatures),
+                                              p.nestedDielectrics, p.kernelFeatures | more),
           "a predicted raygen shader is assembled: " + error);
     return source;
 }
@@ -255,6 +258,22 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
                                                 HlslTarget::Spirv, library)),
                       std::format("the list has the light AOV shader of a scene of {} programs, {} domes, {} lights",
                                   programs, scene->domes, scene->litLights));
+        }
+
+    if (prism::volume::Supported())
+        for (auto const* scene : {&dome, &lights, &both}) {
+            prism::SceneOutlook smoke = *scene;
+            smoke.volumes = smoke.textures = true;
+            for (uint32_t programs : {2u, 20u})
+                for (auto const* material : {&opaque, &glass})
+                    for (auto const& [lightAovs, more] : {std::pair(false, 0u), std::pair(true, 0u),
+                                                          std::pair(false, uint32_t(kFeatureVolumeMaterials))})
+                        check(keys.contains(HlslPackKey(PredictedSource(smoke, *material, programs, true, lightAovs, more),
+                                                        HlslTarget::Spirv, library)),
+                              std::format("the list has the shader of a scene with volumes of {} programs, {} domes, "
+                                          "{} lights, interiors {}, light AOVs {}, volume materials {}",
+                                          programs, scene->domes, scene->litLights, material->interior, lightAovs,
+                                          more != 0u));
         }
 
     // The process's lookup finds every one, with a DXC that cannot run.

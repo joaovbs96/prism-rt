@@ -62,6 +62,8 @@ std::unique_ptr<UsdImagingGLEngine> MakeEngine()
     set("prism:sampling:adaptiveThreshold", VtValue(0.0f));
     set("prism:paths:maxVolumeDepth", VtValue(g_volumeDepth));
     set("prism:denoise:enabled", VtValue(false));
+    // The CPU preview renders while the GPU prepares: the image would be of either device.
+    set("prism:device:gpuPreparationPreview", VtValue(false));
     engine->SetEnablePresentation(false);
     engine->SetRendererAovs({HdAovTokens->color});
     return engine;

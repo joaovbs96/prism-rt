@@ -299,8 +299,12 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
     # Images are traced in parts of the pixel list: a tiny target time cuts
     # them into the smallest parts, a huge one into none. The images are
     # bit-identical, with adaptive lists, scattering media, texture streaming,
-    # the denoiser's guides, the caustic pass's light paths and motion blur.
-    foreach(_case surfaces media streaming guides caustic motion)
+    # the denoiser's guides, the caustic pass's light paths, motion blur and volumes.
+    set(_prism_part_cases surfaces media streaming guides caustic motion)
+    if(PRISM_ENABLE_OPENVDB)
+        list(APPEND _prism_part_cases volumes)
+    endif()
+    foreach(_case IN LISTS _prism_part_cases)
         set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/sss_glossy_cube.usda")
         set(_extra --denoise none)
         if(_case STREQUAL "surfaces")
@@ -315,6 +319,8 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
         elseif(_case STREQUAL "motion")
             set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/motion_transform.usda")
             list(APPEND _extra --time 1)
+        elseif(_case STREQUAL "volumes")
+            set(_scene "${CMAKE_BINARY_DIR}/volume_fixture/volume_material.usda")
         endif()
         foreach(_variant parts whole)
             set(_env "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache")
@@ -339,6 +345,10 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
     endforeach()
     set_tests_properties(${_prefix}_streaming_parts ${_prefix}_streaming_whole PROPERTIES
         FIXTURES_REQUIRED prism_streaming_fixture)
+    if(PRISM_ENABLE_OPENVDB)
+        set_tests_properties(${_prefix}_volumes_parts ${_prefix}_volumes_whole PROPERTIES
+            FIXTURES_REQUIRED prism_volume_fixture)
+    endif()
     if(PRISM_ENABLE_VK_OIDN)
         add_test(NAME ${_prefix}_guides_match_denoised
             COMMAND prism_compare_images "${_prism_kf}/dispatch_guides_whole.exr"
@@ -349,7 +359,7 @@ endif()
 
 # Work that is stopped between its parts leaves nothing behind: the image, the
 # passes and the preview after it are bit-identical to undisturbed ones, also
-# with streamed textures.
+# with streamed textures and with volumes.
 if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images AND (PRISM_ENABLE_VULKAN OR PRISM_ENABLE_METAL))
     add_executable(prism_gpu_stopped_parts_test tests/unit/devices/gpu_stopped_parts_test.cpp)
     target_link_libraries(prism_gpu_stopped_parts_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
@@ -365,6 +375,13 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images AND (PRISM_ENABLE_VULKAN OR
                 LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900)
             set_tests_properties(prism_gpu_stopped_parts_streaming_${_device} PROPERTIES
                 FIXTURES_REQUIRED prism_streaming_fixture)
+            if(PRISM_ENABLE_OPENVDB)
+                add_test(NAME prism_gpu_stopped_parts_volumes_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
+                    "${CMAKE_BINARY_DIR}/volume_fixture/volume_material.usda")
+                set_tests_properties(prism_gpu_stopped_parts_volumes_${_device} PROPERTIES
+                    ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache"
+                    LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900 FIXTURES_REQUIRED prism_volume_fixture)
+            endif()
         endif()
     endforeach()
 endif()
