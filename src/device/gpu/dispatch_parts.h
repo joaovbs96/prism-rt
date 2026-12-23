@@ -18,13 +18,22 @@ namespace prism::device::gpu {
 class PartSizes {
 public:
     static constexpr size_t kBlock = 64; // pixels, as a thread group
-    // The GPU seconds assumed per path before any was traced, and the fewest
-    // paths of a part.
-    static constexpr double kFirstCost = 1.5e-5, kFewestPaths = 1024.0;
+    // The GPU seconds that a path may take before any was traced, and the
+    // fewest paths of a part.
+    static constexpr double kWorstCost = 1.5e-5, kFewestPaths = 1024.0;
+    // n blocks spread over an image can all miss a region of about kUnseen / n
+    // of it.
+    static constexpr double kUnseen = 16.0;
 
-    // A part should take about `seconds`; the first one's paths are taken to
-    // cost `firstCost` each.
-    PartSizes(double seconds, double firstCost) : m_seconds(seconds), m_firstCost(firstCost) {}
+    // A part should take about `seconds`; where nothing is known yet a path
+    // may cost `worst`. `block`: the pixels that lie together in the image.
+    PartSizes(double seconds, double worst, size_t block = kBlock)
+        : m_seconds(seconds), m_worst(worst), m_block(double(block)) {}
+
+    // One path of every pixel took `seconds` before, in the same view (0: not
+    // known).
+    void Known(double seconds) { m_sample = seconds; }
+    double SampleSeconds() const { return m_sample; }
 
     // Starts a dispatch of `paths` paths for each of `pixels` pixels: those
     // of the dispatch before it, or some of them.
@@ -37,15 +46,19 @@ public:
     // The paths the next part may have.
     double Paths() const
     {
-        // The mean cost of the parts so far; before them the last sample's
-        // time, which is the most that some of its pixels can take.
-        double cost = m_firstCost;
-        if (m_traced > 0.0) cost = m_spent / m_traced;
-        else if (m_sample > 0.0) cost = m_sample / m_pixels;
+        double cost = m_worst;
+        if (m_traced > 0.0) {
+            // The mean of the parts so far, and in a new view the dearest
+            // paths over what they can have missed.
+            cost = m_spent / m_traced;
+            if (m_sample == 0.0) cost += m_worst * std::min(kUnseen * m_block * m_paths / m_traced, 1.0);
+        } else if (m_sample > 0.0) {
+            cost = m_sample / m_pixels; // the most that some of its pixels can take
+        }
         // A part may take twice as long once every pixel was traced, or where
         // it is small: none takes less than its longest path.
         const double paths = m_seconds / cost;
-        const double most = m_sample > 0.0 ? 2.0 * paths : std::clamp(m_seconds / kFirstCost, paths, 2.0 * paths);
+        const double most = m_sample > 0.0 ? 2.0 * paths : std::clamp(m_seconds / m_worst, paths, 2.0 * paths);
         return std::max(most, kFewestPaths);
     }
     // The blocks of the next part, of `rest` left, which go into equal parts.
@@ -59,26 +72,28 @@ public:
     {
         m_spent += seconds;
         m_traced += double(paths);
-        m_allSpent += seconds;
-        m_allTraced += double(paths);
         ++m_dispatches;
     }
     // Every pixel was traced.
     void End() { m_sample = m_spent / m_paths; }
 
-    // The mean seconds per path of all parts.
-    double PathSeconds() const { return m_allTraced > 0.0 ? m_allSpent / m_allTraced : 0.0; }
     int Dispatches() const { return m_dispatches; }
 
 private:
-    double m_seconds, m_firstCost;
+    double m_seconds, m_worst, m_block;
     double m_sample = 0.0; // the last dispatch's seconds for one path of every pixel (0: none yet)
     // This dispatch: its pixels, the paths of each, and the seconds and paths
-    // of its parts so far; then those of all parts.
+    // of its parts so far.
     double m_pixels = 1.0, m_paths = 1.0, m_spent = 0.0, m_traced = 0.0;
-    double m_allSpent = 0.0, m_allTraced = 0.0;
     int m_dispatches = 0;
 };
+
+// The time of a dispatch: `reported` by the GPU (0: its queue has no
+// timestamps), and no more than the host waited.
+inline double DispatchSeconds(double reported, double waited)
+{
+    return reported > 0.0 ? std::min(reported, waited) : waited;
+}
 
 // Blocks `first` to `first + count` of an order that spreads every run of them
 // over all `blocks`, ascending.

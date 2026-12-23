@@ -212,13 +212,17 @@ private:
     // residency is stable (at most a few rounds), held for the pass of
     // `holdSample`; m_renderMutex held. An `abandoned` settle stops between
     // rounds and holds nothing.
-    void SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint32_t pixels, int holdSample = 0,
-                         std::function<bool()> const& abandoned = {});
-    // The parts of the next dispatches of kernel mode `mode` (dispatch_parts.h),
-    // the first sized from what the scene's paths cost in that mode before
-    // (KeepCost).
-    PartSizes NewParts(uint32_t mode) const;
-    void KeepCost(uint32_t mode, PartSizes const& sizes);
+    void SettleWithFrame(SceneManager const& scene, GpuFrame const& frame, uint32_t mode, uint32_t pixels,
+                         int holdSample = 0, std::function<bool()> const& abandoned = {});
+    // The parts of the next dispatches of kernel mode `mode` (dispatch_parts.h):
+    // sized from what `frame`'s view cost in that mode before (KeepCost), or
+    // for the worst when the view, the size or the scene is another.
+    PartSizes NewParts(SceneManager const& scene, GpuFrame const& frame, uint32_t mode,
+                       size_t block = PartSizes::kBlock);
+    // Every pixel of the view was traced.
+    void KeepCost(uint32_t mode, PartSizes const& sizes) { m_viewCosts[mode].seconds = sizes.SampleSeconds(); }
+    // A part of `paths` paths took `seconds`.
+    void PartTraced(PartSizes& sizes, size_t paths, double seconds);
     // Runs `frame` in parts over the `pixels` pixels of `list` (in
     // kSlotPixels), or a preview's without one, `replicas` threads each: the
     // image is that of one dispatch. `addReplicas` takes the pixels of each
@@ -229,10 +233,16 @@ private:
     // Dispatches one part, of `paths` paths.
     bool DispatchPart(GpuFrame const& frame, size_t paths, PartSizes& sizes, double* gpuSeconds, std::string* error);
 
-    // The mean seconds per path of each kernel mode, in the scene of build
-    // m_costScene (GpuSceneData::build).
-    std::array<double, 6> m_pathCost{};
-    uint64_t m_costScene = 0;
+    // The view that each kernel mode traced last, and the seconds of one path
+    // of its every pixel (0: not known).
+    struct ViewCost {
+        uint64_t state = 0, build = 0; // SceneManager::state, GpuSceneData::build
+        GpuFrame view{};
+        double seconds = 0.0;
+    };
+    std::array<ViewCost, 6> m_viewCosts{};
+    // The most seconds per path that a part of this device took.
+    double m_worstCost = 0.0;
 };
 
 bool GpuVerbose();

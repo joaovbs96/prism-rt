@@ -70,6 +70,11 @@ static double BatchTargetSeconds()
     return ms > 0.0 ? std::min(ms, 10000.0) / 1000.0 : 0.03;
 }
 
+static double SecondsSince(std::chrono::steady_clock::time_point start)
+{
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
 GpuFrame GpuRenderDevice::BaseFrame(prism::CameraRayParameters const& camera, unsigned width,
                                     unsigned height) const
 {
@@ -155,7 +160,6 @@ bool GpuRenderDevice::TraceCausticRound(GpuFrame const& frame, uint32_t sample, 
         if (!DispatchPart(f, f.work.x, sizes, gpuSeconds, error)) return false;
     }
     sizes.End();
-    KeepCost(kModeCaustic, sizes);
     if (!color) {
         // The resolve: one thread per listed pixel, the same float additions
         // as the host's below (kModeCausticResolve, gpu_caustic_resolve).
@@ -329,7 +333,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
         throw std::runtime_error(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " + error);
     // Streamed textures settle first, so every sample sees the same levels.
     if (StreamsTextures()) {
-        SettleWithFrame(frame, kModeImage, count);
+        SettleWithFrame(scene, frame, kModeImage, count);
         sync(ClearRenderBuffer(kSlotAccumulation, accumulationBytes, &error), "clear");
     }
     if (lightAovs) frame.settings.z |= kFrameLightAovs;
@@ -361,7 +365,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     }();
     const double kBatchTargetSeconds = BatchTargetSeconds();
     double secondsPerSample = 0.0; // of the last dispatch (0: none yet)
-    PartSizes parts = NewParts(kModeImage), causticParts = NewParts(kModeCaustic);
+    PartSizes parts = NewParts(scene, frame, kModeImage), causticParts = NewParts(scene, frame, kModeCaustic, 1);
     bool listChanged = true;
     for (int sample = 0; sample < request.samples && !list.empty();) {
         // Cancelled (ImageRequest::cancel): stop at this sample boundary.
@@ -451,10 +455,12 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
                 }
             });
         };
+        if (blurs) parts.Known(0.0); // another instant shows another view
         const double gpuBefore = gpuSeconds;
         const bool dispatched = sample == failSample
             ? (error = "simulated dispatch failure (PRISM_GPU_FAIL_DISPATCH_AT)", false)
             : DispatchParts(f, list.data(), list.size(), replicas, parts, &gpuSeconds, &error, addReplicas);
+        if (dispatched && list.size() == count && !blurs) KeepCost(kModeImage, parts);
         if (dispatched && replicas == 1) secondsPerSample = (gpuSeconds - gpuBefore) / double(batch);
         if (!dispatched)
             ThrowRenderFailure(std::string(LogPrefix()) + std::format(
@@ -472,6 +478,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
                     "the caustic pass failed at sample {} of {}: {}.{}", sample + 1, request.samples, error,
                     FailureHint(error)), error);
             causticListChanged = false;
+            if (list.size() == count) KeepCost(kModeCaustic, causticParts);
         }
         sample += replicas * batch;
         for (uint32_t p : list) samples[p] = sample;
@@ -537,30 +544,31 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     return pixels;
 }
 
-namespace {
-// The time a dispatch took that the host started at `start`: `reported` by
-// the GPU (0: its queue has no timestamps), and no more than the host waited.
-double DispatchSeconds(double reported, std::chrono::steady_clock::time_point start)
-{
-    const double waited = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    return reported > 0.0 ? std::min(reported, waited) : waited;
-}
-} // namespace
-
-PartSizes GpuRenderDevice::NewParts(uint32_t mode) const
+PartSizes GpuRenderDevice::NewParts(SceneManager const& scene, GpuFrame const& frame, uint32_t mode, size_t block)
 {
     GpuSceneData const& data = Data();
-    double cost = std::max(PartSizes::kFirstCost, kLightCost * double(data.analyticLights));
-    // Another view of the scene may cost several times what the last one did.
-    if (m_costScene == data.build && m_pathCost[mode] > 0.0) cost = std::min(cost, 16.0 * m_pathCost[mode]);
-    return PartSizes(8.0 * BatchTargetSeconds(), cost);
+    // The frame without what differs between the samples of one view.
+    GpuFrame view = frame;
+    view.settings.z &= ~uint32_t(kFrameSeedRng | kFrameLightAovs | kFrameGuidesOnly);
+    view.settings.w = 0;
+    view.counts.z = 0;
+    view.work = view.streaming = view.dispatch = {};
+    view.motion = {frame.motion.x, 0.0f, 0.0f, 0.0f};
+    view.clamps.z = view.clamps.w = 0.0f;
+    ViewCost& known = m_viewCosts[mode];
+    if (known.state != scene.state || known.build != data.build || std::memcmp(&known.view, &view, sizeof(view)) != 0)
+        known = {scene.state, data.build, view, 0.0};
+    PartSizes sizes(8.0 * BatchTargetSeconds(),
+                    std::max({PartSizes::kWorstCost, m_worstCost, kLightCost * double(data.analyticLights)}), block);
+    sizes.Known(known.seconds);
+    return sizes;
 }
 
-void GpuRenderDevice::KeepCost(uint32_t mode, PartSizes const& sizes)
+void GpuRenderDevice::PartTraced(PartSizes& sizes, size_t paths, double seconds)
 {
-    if (m_costScene != Data().build) m_pathCost = {};
-    m_costScene = Data().build;
-    m_pathCost[mode] = sizes.PathSeconds();
+    sizes.Traced(paths, seconds);
+    // The time of a smaller part is that of its longest path.
+    if (paths >= size_t(1) << 14) m_worstCost = std::max(m_worstCost, seconds / double(paths));
 }
 
 bool GpuRenderDevice::DispatchPart(GpuFrame const& frame, size_t paths, PartSizes& sizes, double* gpuSeconds,
@@ -570,7 +578,7 @@ bool GpuRenderDevice::DispatchPart(GpuFrame const& frame, size_t paths, PartSize
     double seconds = 0.0;
     if (!Dispatch(frame, frame.work.x, &seconds, error)) return false;
     if (gpuSeconds) *gpuSeconds += seconds;
-    sizes.Traced(paths, DispatchSeconds(seconds, start));
+    PartTraced(sizes, paths, DispatchSeconds(seconds, SecondsSince(start)));
     return true;
 }
 
@@ -582,29 +590,37 @@ bool GpuRenderDevice::DispatchParts(GpuFrame frame, uint32_t const* list, size_t
     // Each pixel's replicas, or the consecutive samples of its thread.
     const size_t paths = size_t(replicas) * std::max(frame.work.w & 0x7fffffffu, 1u);
     const size_t blocks = (pixels + kBlock - 1) / kBlock;
-    std::vector<uint32_t> part;
+    std::vector<uint32_t> replicated;
+    bool divided = false;
     sizes.Begin(pixels, paths);
     for (size_t first = 0, taken = 0; first < blocks; first += taken) {
         taken = sizes.Next(blocks - first);
         const bool whole = taken == blocks;
+        size_t size = pixels;
         if (!whole) {
-            part.clear();
-            for (const size_t block : SpreadBlocks(blocks, first, taken))
-                for (size_t p = block * kBlock; p < std::min(pixels, (block + 1) * kBlock); ++p)
-                    part.push_back(list ? list[p] : uint32_t(p));
-            std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), part.data(), part.size() * 4);
+            divided = true;
+            // Only the image's last block can be short; it is the last here too.
+            const std::vector<uint32_t> part = SpreadBlocks(blocks, first, taken);
+            size = std::min(taken * kBlock, pixels - part.back() * kBlock + (taken - 1) * kBlock);
+            auto* const pixelList = static_cast<uint32_t*>(RenderBuffer(kSlotPixels, pixels * 4));
+            if (replicas > 1) replicated.resize(size);
+            uint32_t* const out = replicas > 1 ? replicated.data() : pixelList;
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, taken, 256), [&](tbb::blocked_range<size_t> const& range) {
+                for (size_t b = range.begin(); b != range.end(); ++b)
+                    for (size_t i = b * kBlock, p = part[b] * kBlock; i < std::min(size, (b + 1) * kBlock); ++i, ++p)
+                        out[i] = list ? list[p] : uint32_t(p);
+            });
+            if (replicas > 1) std::memcpy(pixelList, out, size * 4);
         }
-        const size_t size = whole ? pixels : part.size();
         frame.work.x = uint32_t(size * size_t(replicas));
         if (replicas > 1 || (!list && !whole)) frame.work.y = uint32_t(size);
         if (first + taken < blocks) KeepFeedback();
         if (!DispatchPart(frame, size * paths, sizes, gpuSeconds, error)) return false;
-        if (replicas > 1) addReplicas(whole ? list : part.data(), size);
+        if (replicas > 1) addReplicas(whole ? list : replicated.data(), size);
     }
     // The caustic pass and the next dispatch read the whole list.
-    if (list && !part.empty()) std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), list, pixels * 4);
+    if (list && divided) std::memcpy(RenderBuffer(kSlotPixels, pixels * 4), list, pixels * 4);
     sizes.End();
-    KeepCost(frame.work.z, sizes);
     return true;
 }
 
@@ -642,6 +658,19 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     uint32_t* rng = nullptr;
     float* output = nullptr;
     GpuFrame frame{};
+    // The pixels the pass traces.
+    uint32_t passSize = 0;
+    if (traceColor)
+        for (PixelTile const& tile : request.tiles) {
+            if (!request.activePixels) {
+                passSize += tile.width * tile.height;
+                continue;
+            }
+            for (unsigned y = tile.y; y < tile.y + tile.height; ++y) {
+                uint8_t const* const row = request.activePixels + size_t(y) * width + tile.x;
+                passSize += uint32_t(std::count_if(row, row + tile.width, [](uint8_t active) { return active != 0; }));
+            }
+        }
     // The caustic pass: one light path per pixel the pass traces, all traced
     // before the chunks and added to their pixels; its film follows the
     // random states (TraceCausticRound).
@@ -684,24 +713,20 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         }
         if (traceColor) BeginWork(kModePass, request.sample);
         if (caustic) {
-            uint32_t paths = 0;
-            for (PixelTile const& tile : request.tiles)
-                for (unsigned y = tile.y; y < tile.y + tile.height; ++y)
-                    for (unsigned x = tile.x; x < tile.x + tile.width; ++x)
-                        paths += !request.activePixels || request.activePixels[size_t(y) * width + x];
-            if (paths > 0) {
+            if (passSize > 0) {
                 // A sample index may be split between passes over different
                 // tiles: the first tile's position joins the seed.
                 PixelTile const& tile = request.tiles.front();
                 double seconds = 0.0;
-                PartSizes parts = NewParts(kModeCaustic);
-                if (!TraceCausticRound(frame, uint32_t(std::max(0, request.sample)), paths,
+                PartSizes parts = NewParts(scene, frame, kModeCaustic, 1);
+                if (!TraceCausticRound(frame, uint32_t(std::max(0, request.sample)), passSize,
                                        CausticPassSeed(request.seed, tile.y * width + tile.x), uint32_t(pixels),
                                        parts, &causticColor, &seconds, &error)) {
                     std::cerr << LogPrefix() << "the caustic pass failed: " << error << '\n';
                     return;
                 }
-                CausticSettings(frame, paths);
+                if (passSize == pixels) KeepCost(kModeCaustic, parts);
+                CausticSettings(frame, passSize);
             }
         }
     }
@@ -712,7 +737,11 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     // all over the image, so chunks are sized as an image's parts are.
     constexpr size_t kChunkPixels = 1u << 18;
     std::optional<PartSizes> sizes;
-    if (traceColor) sizes = NewParts(kModePass);
+    if (traceColor && !request.tiles.empty()) {
+        PixelTile const& tile = request.tiles.front();
+        sizes = NewParts(scene, frame, kModePass, std::max(size_t(tile.width) * tile.height, PartSizes::kBlock));
+        sizes->Begin(passSize, 1);
+    }
     const bool gpuWork = traceColor;
     const size_t depth = size_t(std::max(1, gpuWork ? ChunksInFlight() : 1));
     if (gpuWork && !BeginChunks(pixels, &error)) {
@@ -838,8 +867,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
             }
             passGpuSeconds += seconds;
             passPixels += chunk.size;
-            sizes->Traced(chunk.size, DispatchSeconds(seconds, chunk.start));
-            KeepCost(kModePass, *sizes);
+            PartTraced(*sizes, chunk.size, DispatchSeconds(seconds, SecondsSince(chunk.start)));
         }
         auto const dispatched = Clock::now();
         dispatchSeconds += std::chrono::duration<double>(dispatched - rayStart).count();
@@ -896,6 +924,10 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                 Clock::now() - primaryStart).count()), std::memory_order_relaxed);
         if (request.tileFinished)
             for (size_t t = chunk.first; t < chunk.last; ++t) request.tileFinished(t);
+    }
+    if (sizes && passSize == pixels) {
+        sizes->End();
+        KeepCost(kModePass, *sizes);
     }
 }
 
@@ -1011,11 +1043,12 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     }
     BeginWork(kModePreview, 0);
     double gpuSeconds = 0.0;
-    PartSizes parts = NewParts(kModePreview);
+    PartSizes parts = NewParts(scene, frame, kModePreview);
     if (!DispatchParts(frame, nullptr, count, 1, parts, &gpuSeconds, &error)) {
         std::cerr << LogPrefix() << error << '\n';
         return false;
     }
+    KeepCost(kModePreview, parts);
     if (GpuVerbose())
         std::cerr << std::format("PrismRT GPU preview: {}x{}, GPU {:.2f} ms, {} dispatches\n", request.previewWidth,
                                  request.previewHeight, gpuSeconds * 1e3, parts.Dispatches());
@@ -1060,8 +1093,8 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     return true;
 }
 
-void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint32_t pixels, int holdSample,
-                                      std::function<bool()> const& abandoned)
+void GpuRenderDevice::SettleWithFrame(SceneManager const& scene, GpuFrame const& frame, uint32_t mode, uint32_t pixels,
+                                      int holdSample, std::function<bool()> const& abandoned)
 {
     // The rounds trace the first samples of the accumulation that follows,
     // in its mode (its seeds and random numbers), so the feedback covers the
@@ -1074,7 +1107,7 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
     if (mode == kModePass) RenderBuffer(kSlotOutput, size_t(pixels) * 16);
     FullFeedback(true);
     BeginWork(mode, 0);
-    PartSizes parts = NewParts(mode);
+    PartSizes parts = NewParts(scene, frame, mode);
     std::string error;
     const auto start = std::chrono::steady_clock::now();
     int rounds = 0;
@@ -1102,6 +1135,7 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
             std::cerr << LogPrefix() << error << '\n';
             break;
         }
+        KeepCost(mode, parts);
         // PRISM_GPU_STREAMING_SETTLE_MIN_ROUNDS (diagnostics): rounds even without changes.
         static const int minRounds = [] {
             const char* value = std::getenv("PRISM_GPU_STREAMING_SETTLE_MIN_ROUNDS");
@@ -1139,7 +1173,7 @@ bool GpuRenderDevice::SettleTextures(SceneManager& scene, PassRequest const& req
     if (request.shading.pixelCenters) frame.settings.z |= kFramePixelCenters;
     frame.settings.w = request.seed;
     if (!ApplyMotion(scene, request.camera, request.sample, request.seed, frame, &error)) return false;
-    SettleWithFrame(frame, kModePass, request.width * request.height, request.sample, request.abandoned);
+    SettleWithFrame(scene, frame, kModePass, request.width * request.height, request.sample, request.abandoned);
     return true;
 }
 

@@ -1,22 +1,24 @@
 // The parts of a dispatch (src/device/gpu/dispatch_parts.h) on modelled GPUs:
-// each stays below the display driver's limit on slow ones too, wherever the
-// image shows what costs most, and a fast GPU traces its samples whole. No
-// GPU needed.
+// each stays below the display driver's limit on slow ones too, whatever was
+// traced before and wherever the image shows what costs most, and a fast GPU
+// traces its samples whole. No GPU needed. -v prints the parts.
 
 #include "device/gpu/dispatch_parts.h"
+#include "session/refinement_tiles.h"
 
 #include <algorithm>
+#include <deque>
 #include <functional>
 #include <iostream>
 #include <string>
 #include <vector>
 
-using prism::device::gpu::PartSizes;
-using prism::device::gpu::SpreadBlocks;
+using namespace prism::device::gpu;
 
 namespace {
 
 int failures = 0;
+bool verbose = false;
 
 void check(bool condition, std::string const& what)
 {
@@ -28,6 +30,8 @@ void check(bool condition, std::string const& what)
 constexpr double kDriverLimit = 2.0, kPartSeconds = 0.24;
 constexpr size_t kWidth = 1920, kPixels = 1920 * 1080, kBlock = PartSizes::kBlock;
 
+using Cost = std::function<double(size_t)>; // the seconds of a path of a pixel
+
 struct Sample {
     int parts = 0;
     double longest = 0.0, seconds = 0.0;
@@ -35,7 +39,7 @@ struct Sample {
 
 // One dispatch of `paths` paths for each of `pixels` pixels: a part takes
 // `walk` seconds (its longest path) and cost(pixel) seconds for each path.
-Sample Trace(PartSizes& sizes, size_t pixels, size_t paths, double walk, std::function<double(size_t)> const& cost)
+Sample Trace(PartSizes& sizes, size_t pixels, size_t paths, double walk, Cost const& cost)
 {
     Sample sample;
     const size_t blocks = (pixels + kBlock - 1) / kBlock;
@@ -61,7 +65,48 @@ Sample Trace(PartSizes& sizes, size_t pixels, size_t paths, double walk, std::fu
     return sample;
 }
 
-PartSizes NewSizes() { return PartSizes(kPartSeconds, PartSizes::kFirstCost); }
+// One pass in chunks of an interactive render's tiles, two of them submitted
+// ahead (GpuRenderDevice::RenderPass).
+Sample TracePass(PartSizes& sizes, unsigned width, unsigned height, double walk, Cost const& cost)
+{
+    struct Chunk {
+        size_t pixels;
+        double seconds;
+    };
+    Sample sample;
+    std::deque<Chunk> queued;
+    auto wait = [&] {
+        sizes.Traced(queued.front().pixels, queued.front().seconds);
+        queued.pop_front();
+    };
+    const auto tiles = prism::session::MakeRefinementTiles(width, height);
+    sizes.Begin(size_t(width) * height, 1);
+    for (size_t first = 0; first < tiles.size();) {
+        if (queued.size() == 2) wait();
+        const size_t most = std::min(size_t(1) << 18, size_t(sizes.Paths()));
+        Chunk chunk{0, walk};
+        for (; first < tiles.size() && chunk.pixels < most; ++first) {
+            auto const& tile = tiles[first];
+            for (size_t y = tile.y; y < tile.y + tile.height; ++y)
+                for (size_t x = tile.x; x < tile.x + tile.width; ++x) chunk.seconds += cost(y * width + x);
+            chunk.pixels += size_t(tile.width) * tile.height;
+        }
+        queued.push_back(chunk);
+        ++sample.parts;
+        sample.longest = std::max(sample.longest, chunk.seconds);
+        sample.seconds += chunk.seconds;
+    }
+    while (!queued.empty()) wait();
+    sizes.End();
+    return sample;
+}
+
+PartSizes NewSizes(size_t block = kBlock) { return PartSizes(kPartSeconds, PartSizes::kWorstCost, block); }
+
+Cost Uniform(double cost)
+{
+    return [cost](size_t) { return cost; };
+}
 
 // Every block is in one part, each part's blocks ascend, and a part meets
 // any region of the image in proportion to its size.
@@ -87,25 +132,84 @@ void Spread()
     }
 }
 
+// A view, pass or preview that nothing before it resembles: the sky, then a
+// dense medium at 1300 times its cost over all or some of an image.
+void NewViews()
+{
+    struct Size {
+        unsigned width, height;
+    };
+    struct Region {
+        const char* name;
+        std::function<bool(double x, double y)> medium;
+    };
+    const Region regions[] = {{"all of", [](double, double) { return true; }},
+                              {"the last rows of", [](double, double y) { return y >= 0.98; }},
+                              {"the lower half of", [](double, double y) { return y >= 0.5; }},
+                              {"a column of", [](double x, double) { return x >= 0.45 && x < 0.55; }},
+                              {"a tile of", [](double x, double y) { return x >= 0.61 && x < 0.71 && y >= 0.13 && y < 0.38; }}};
+    double longest = 0.0, longestPass = 0.0;
+    for (Size const& size : {Size{640, 360}, Size{960, 540}, Size{1920, 1080}, Size{2560, 1440}, Size{3440, 1440}, Size{3840, 2160}})
+        for (Region const& region : regions)
+            for (const double slower : {1.0, 3.0, 20.0}) {
+                const std::string what = std::string(region.name) + " a " + std::to_string(size.width) + "x" +
+                                         std::to_string(size.height) + " view, a GPU " + std::to_string(int(slower)) + " times slower";
+                const Cost cost = [&](size_t p) {
+                    const double x = (double(p % size.width) + 0.5) / size.width, y = (double(p / size.width) + 0.5) / size.height;
+                    return slower * (region.medium(x, y) ? 6.56e-7 : 5e-10);
+                };
+                const size_t pixels = size_t(size.width) * size.height;
+                PartSizes view = NewSizes(), pass = NewSizes(1024);
+                const Sample traced = Trace(view, pixels, 1, slower * 0.006, cost);
+                const Sample passed = TracePass(pass, size.width, size.height, slower * 0.006, cost);
+                check(traced.longest < 0.5 * kDriverLimit, "a medium over " + what + ": " + std::to_string(traced.longest) + " s");
+                check(passed.longest < 0.5 * kDriverLimit, "its pass over " + what + ": " + std::to_string(passed.longest) + " s");
+                if (slower == 20.0) {
+                    longest = std::max(longest, traced.longest);
+                    longestPass = std::max(longestPass, passed.longest);
+                }
+            }
+    // What a view cost, times what its dearest pixels may cost each: a pass
+    // over those only.
+    PartSizes known = NewSizes(1024);
+    known.Known(20.0 * (0.02 * kPixels * 6.56e-7 + kPixels * 5e-10));
+    check(TracePass(known, 256, 160, 0.12, Uniform(20.0 * 6.56e-7)).longest < 0.5 * kDriverLimit, "a pass over the medium only");
+    if (!verbose) return;
+    std::cout << "a GPU 20 times slower: longest part " << longest << " s, of a pass " << longestPass << " s\n";
+    for (Size const& size : {Size{960, 540}, Size{1280, 720}, Size{1920, 1080}, Size{2560, 1440}, Size{3840, 2160}}) {
+        PartSizes view = NewSizes(), pass = NewSizes(1024);
+        const size_t pixels = size_t(size.width) * size.height;
+        const int first = Trace(view, pixels, 1, 0.001, Uniform(5e-9)).parts, passes = TracePass(pass, size.width, size.height, 0.001, Uniform(5e-9)).parts;
+        std::cout << size.width << 'x' << size.height << ", 5 ns a path: " << first << " parts in a new view, "
+                  << Trace(view, pixels, 1, 0.001, Uniform(5e-9)).parts << " in the next sample; passes of " << passes << " and "
+                  << TracePass(pass, size.width, size.height, 0.001, Uniform(5e-9)).parts << " chunks\n";
+    }
+}
+
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
-    const auto uniform = [](double cost) { return [cost](size_t) { return cost; }; };
+    verbose = argc > 1 && std::string(argv[1]) == "-v";
     Spread();
+    NewViews();
 
-    // A fast GPU measures its first sample with a small part and traces the
-    // others whole, also several of each pixel at once.
+    // A fast GPU measures its first sample with a small part, one sized for
+    // what that may have missed, and the rest, and traces the others whole,
+    // also several of each pixel at once.
     {
         PartSizes sizes = NewSizes();
-        const Sample first = Trace(sizes, kPixels, 1, 0.001, uniform(2e-8));
-        check(first.parts == 2, "a fast GPU's first sample in " + std::to_string(first.parts) + " parts");
-        check(Trace(sizes, kPixels, 1, 0.001, uniform(2e-8)).parts == 1, "a fast GPU's second sample");
-        check(Trace(sizes, kPixels / 16, 16, 0.001, uniform(4e-8)).parts <= 2, "the pixels an adaptive check leaves");
-        check(Trace(sizes, kPixels / 16, 16, 0.001, uniform(4e-8)).parts == 1, "their next samples");
-        // The next image expects up to 16 times what this one's paths cost.
-        PartSizes next(kPartSeconds, 16.0 * sizes.PathSeconds());
-        check(Trace(next, kPixels / 16, 1, 0.001, uniform(2e-8)).parts == 1, "a fast GPU's preview");
+        const Sample first = Trace(sizes, kPixels, 1, 0.001, Uniform(2e-8));
+        check(first.parts == 3, "a fast GPU's first sample in " + std::to_string(first.parts) + " parts");
+        check(Trace(sizes, kPixels, 1, 0.001, Uniform(2e-8)).parts == 1, "a fast GPU's second sample");
+        check(Trace(sizes, kPixels / 16, 16, 0.001, Uniform(4e-8)).parts <= 2, "the pixels an adaptive check leaves");
+        check(Trace(sizes, kPixels / 16, 16, 0.001, Uniform(4e-8)).parts == 1, "their next samples");
+        // The view again, and another instant of it.
+        PartSizes again = NewSizes();
+        again.Known(sizes.SampleSeconds());
+        check(Trace(again, kPixels, 1, 0.001, Uniform(4e-8)).parts == 1, "the same view again");
+        again.Known(0.0);
+        check(Trace(again, kPixels, 1, 0.001, Uniform(2e-8)).parts == 3, "another instant");
     }
 
     // A dense medium, 66 times the cost of the rest, over a part of the image
@@ -135,33 +239,45 @@ int main()
             check(second.seconds < 1.08 * undivided && double(second.parts) < 2.5 * undivided / kPartSeconds + 1.0,
                   std::to_string(second.parts) + " parts of the second sample" + on);
             // Adaptive sampling leaves the medium, with several samples per pixel.
-            const auto medium = uniform(slower * 6.6e-7);
+            const auto medium = Uniform(slower * 6.6e-7);
             check(Trace(sizes, region.pixels / 4, 4, walk, medium).longest < 3.0 * kPartSeconds,
                   "the pixels an adaptive check leaves" + on);
             check(Trace(sizes, region.pixels / 4, 4, walk, medium).longest < 3.0 * kPartSeconds, "their next samples" + on);
-            // Another image of the scene, whose view the medium fills, after
-            // one that hardly shows it.
-            PartSizes next(kPartSeconds, std::min(PartSizes::kFirstCost, 16.0 * slower * 1e-8));
-            check(Trace(next, kPixels / 4, 1, walk, medium).longest < kDriverLimit, "a view full of the medium" + on);
         }
 
     // Where one long path takes most of a part's time, smaller parts don't
     // help: they stay near the first one's size.
     {
         PartSizes sizes = NewSizes();
-        Trace(sizes, kPixels, 1, 0.2, uniform(6.3e-6));
-        const Sample sample = Trace(sizes, kPixels, 1, 0.2, uniform(6.3e-6));
+        Trace(sizes, kPixels, 1, 0.2, Uniform(6.3e-6));
+        const Sample sample = Trace(sizes, kPixels, 1, 0.2, Uniform(6.3e-6));
         check(sample.longest < 3.0 * kPartSeconds, "parts with one long path");
-        check(sample.parts < 1.5 * double(kPixels) * PartSizes::kFirstCost / kPartSeconds, "parts smaller than saves time");
+        check(sample.parts < 1.5 * double(kPixels) * PartSizes::kWorstCost / kPartSeconds, "parts smaller than saves time");
+    }
+
+    // A queue without timestamps reports 0: the host's wait counts. Parts of
+    // no measurable time still grow only with what was traced.
+    {
+        check(DispatchSeconds(0.0, 0.3) == 0.3 && DispatchSeconds(0.2, 0.3) == 0.2 && DispatchSeconds(5.0, 0.3) == 0.3,
+              "the time of a dispatch");
+        PartSizes sizes = NewSizes();
+        for (int k = 0; k < 2; ++k) {
+            sizes.Begin(kPixels, 1);
+            size_t traced = sizes.Next(kPixels / kBlock) * kBlock;
+            check(double(traced) * PartSizes::kWorstCost <= 1.01 * kPartSeconds, "the first part without a time");
+            sizes.Traced(traced, 0.0);
+            check(sizes.Paths() <= 16.1 * double(traced), "the second part without a time");
+            sizes.Traced(kPixels - traced, 0.0);
+            sizes.End();
+        }
     }
 
     // Each path tests every light: more of them, smaller first parts.
     {
-        using namespace prism::device::gpu;
         const uint32_t most = uint32_t(MaxAnalyticLights(32));
         const double cost = kLightCost * double(most);
         PartSizes sizes(kPartSeconds, cost);
-        check(Trace(sizes, kPixels / 64, 1, 0.0, uniform(3.0 * cost)).longest < kDriverLimit, "the most lights");
+        check(Trace(sizes, kPixels / 64, 1, 0.0, Uniform(3.0 * cost)).longest < kDriverLimit, "the most lights");
         check(LightLimitError(most, 32).empty() && !LightLimitError(most + 1, 32).empty(), "the limit on the lights");
         check(MaxAnalyticLights(64) < most && MaxAnalyticLights(4) > most, "the limit follows the depth");
     }
