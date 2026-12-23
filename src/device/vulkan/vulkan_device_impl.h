@@ -690,6 +690,8 @@ struct VulkanDevice::Impl {
     // allocates for `d` and the planned instance split; structures it keeps
     // are not counted (choosePlacement's estimate).
     gpu::AccelerationMemory accelerationMemory(GpuSceneData const& d, bool keepBottomLevel);
+    // Device memory of the images held, the early uploads included.
+    uint64_t residentTextures();
     // The free device-local memory (gpu::FreeDeviceMemory) and the heap's
     // budget; false without VK_EXT_memory_budget.
     bool freeDeviceMemory(uint64_t* bytes, uint64_t* heapBudget = nullptr);

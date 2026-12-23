@@ -1218,9 +1218,12 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     uint64_t sceneBytes = 0;
     for (SlotData const& s : slots) sceneBytes += s.bytes;
     const uint64_t structureBytes = accelerationMemory(d, sameGeometry).total();
-    // The volumes first (device-local or not at all); the textures keep their budget.
+    // The volumes first (device-local or not at all); the textures keep the rest of their budget.
     const uint64_t textureBytes = d.volumes && !d.images.empty()
-        ? gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB) : 0u;
+        ? gpu::RemainingTextureBudget(
+              gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB),
+              residentTextures())
+        : 0u;
     if (!uploadVolumes(structureBytes + textureBytes, error)) return fail();
     placement = choosePlacement(sceneBytes, structureBytes);
     auto geometrySlot = [](int slot) {
