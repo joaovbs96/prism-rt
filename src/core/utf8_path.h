@@ -69,11 +69,14 @@ inline std::string Utf8Generic(std::filesystem::path const& path)
 #endif
 }
 
-// UTF-8 for text that may not be: names in an OBJ or MTL file, and the
-// system's error messages.
+// UTF-8 for text that may not be, such as the names in an OBJ or MTL file. Each
+// word is converted on its own: a message can have a UTF-8 folder beside one.
 inline std::string Utf8Text(std::string_view text)
 {
-    return Utf8(Utf8Path(text));
+    std::string result;
+    for (size_t space; (space = text.find(' ')) != std::string_view::npos; text.remove_prefix(space + 1))
+        result += Utf8(Utf8Path(text.substr(0, space))) + ' ';
+    return result + Utf8(Utf8Path(text));
 }
 
 // std::getenv for a variable that holds a path. The value stays valid.

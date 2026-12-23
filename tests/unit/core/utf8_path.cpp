@@ -32,6 +32,7 @@ int main()
     const std::string text = Utf8Text(old);
     check(text != old && text.starts_with("caf") && text.ends_with(".png"), "older text becomes UTF-8");
     check(Utf8Path(old) == Utf8Path(text), "older text names the same file as its UTF-8 text");
+    check(Utf8Text(old + " in " + name) == text + " in " + name, "older text beside UTF-8 text");
 #else
     check(Utf8(Utf8Path(old)) == old, "a path keeps its bytes");
 #endif
