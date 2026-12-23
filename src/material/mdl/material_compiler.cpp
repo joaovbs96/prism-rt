@@ -15,6 +15,7 @@
 #include <string_view>
 #include "core/resource_limits.h"
 #include "core/numeric_locale.h"
+#include "core/utf8_path.h"
 
 namespace mdl {
 
@@ -456,10 +457,10 @@ CompiledMaterial MaterialCompiler::compile(const GeneratedMDL& generated_mdl,
 
     // Register the .mtlx file's directory as a resource search path
     if (!mtlx_path.empty()) {
-        std::filesystem::path doc_dir = std::filesystem::path(mtlx_path).parent_path();
+        std::filesystem::path doc_dir = prism::Utf8Path(mtlx_path).parent_path();
         if (!doc_dir.empty() && std::filesystem::exists(doc_dir)) {
-            if (m_ctx.add_resource_path(doc_dir.string())) {
-                if (verbose_mdl()) std::cout << "[OK] Added document resource path: " << doc_dir.string() << "\n";
+            if (m_ctx.add_resource_path(prism::Utf8(doc_dir))) {
+                if (verbose_mdl()) std::cout << "[OK] Added document resource path: " << prism::Utf8(doc_dir) << "\n";
             }
             // MDL resolves an absolute MDL file path ("/<hash>.exr", a
             // texture published next to the document in the material cache)
@@ -467,8 +468,8 @@ CompiledMaterial MaterialCompiler::compile(const GeneratedMDL& generated_mdl,
             // resource paths is deprecated (C295). Register the directory as
             // an MDL search path too when the module refers to such paths.
             if (HasSearchPathTexture(generated_mdl.texture_paths) &&
-                m_ctx.add_mdl_path(doc_dir.string()) && verbose_mdl())
-                std::cout << "[OK] Added document MDL path: " << doc_dir.string() << "\n";
+                m_ctx.add_mdl_path(prism::Utf8(doc_dir)) && verbose_mdl())
+                std::cout << "[OK] Added document MDL path: " << prism::Utf8(doc_dir) << "\n";
         }
     }
 
@@ -482,7 +483,7 @@ CompiledMaterial MaterialCompiler::compile(const GeneratedMDL& generated_mdl,
             if (IsDroppedTexturePath(tex_path))
                 prism::logging::ReportProblem(tex_path, "texture file not found (or its name has no extension, "
                                                         "which is not supported)");
-            std::filesystem::path p(tex_path);
+            std::filesystem::path p = prism::Utf8Path(tex_path);
 
             // Skip root-relative paths like "/textures/foo.png" —
             // these are resolved via the document resource path above
@@ -492,7 +493,7 @@ CompiledMaterial MaterialCompiler::compile(const GeneratedMDL& generated_mdl,
 
             // For absolute paths, register the parent directory
             if (p.is_absolute()) {
-                std::string parent = p.parent_path().string();
+                std::string parent = prism::Utf8(p.parent_path());
                 if (!parent.empty() && registered_dirs.find(parent) == registered_dirs.end()) {
                     if (m_ctx.add_resource_path(parent)) {
                         if (verbose_mdl()) std::cout << "[OK] Added texture resource path: " << parent << "\n";
@@ -522,9 +523,9 @@ CompiledMaterial MaterialCompiler::compile(const GeneratedMDL& generated_mdl,
     std::string mdl_source = generated_mdl.mdl_source;
     std::string doc_dir_prefix;
     if (!mtlx_path.empty()) {
-        std::filesystem::path doc_dir = std::filesystem::path(mtlx_path).parent_path();
+        std::filesystem::path doc_dir = prism::Utf8Path(mtlx_path).parent_path();
         if (!doc_dir.empty()) {
-            std::string doc_dir_str = doc_dir.string();
+            std::string doc_dir_str = prism::Utf8(doc_dir);
             std::replace(doc_dir_str.begin(), doc_dir_str.end(), '\\', '/');
             doc_dir_prefix = doc_dir_str + "/";
         }
@@ -603,9 +604,9 @@ CompiledMaterial MaterialCompiler::compile(const GeneratedMDL& generated_mdl,
         std::ofstream f(dump_path);
         if (f) {
             f << mdl_source;
-            if (verbose_mdl()) std::cout << "[DEBUG] Dumped generated MDL to: " << dump_path.string() << "\n";
+            if (verbose_mdl()) std::cout << "[DEBUG] Dumped generated MDL to: " << prism::Utf8(dump_path) << "\n";
         } else {
-            std::cerr << "[WARN] Could not write MDL dump to: " << dump_path.string() << "\n";
+            std::cerr << "[WARN] Could not write MDL dump to: " << prism::Utf8(dump_path) << "\n";
         }
     }
 

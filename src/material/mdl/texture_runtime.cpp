@@ -1,4 +1,5 @@
 #include "texture_runtime.h"
+#include "core/utf8_path.h"
 #include "renderer/logger.h"
 #include "material/program/texcoord_sets.h"
 
@@ -142,7 +143,7 @@ bool NativeTextureRuntime::prepareImage(const mi::neuraylib::ITexture* texture,
     // The service bounds how many cold preparations run at once.
     auto prepareTile = [&](Tile& t) {
         try {
-            t.prepared = service->prepare(t.filename, t.options);
+            t.prepared = service->prepare(prism::Utf8Path(t.filename), t.options);
             if (!t.prepared) t.error = "texture preparation failed: " + t.filename;
         } catch (const std::exception& error) {
             t.error = error.what();

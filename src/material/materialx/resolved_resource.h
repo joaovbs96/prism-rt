@@ -40,7 +40,7 @@ inline std::string TimestampKey(double time)
 inline bool ServedFromMemory(const std::string& resolved)
 {
     std::error_code error;
-    return !resolved.empty() && !std::filesystem::is_regular_file(resolved, error) &&
+    return !resolved.empty() && !std::filesystem::is_regular_file(Utf8Path(resolved), error) &&
         !PXR_NS::ArIsPackageRelativePath(resolved);
 }
 

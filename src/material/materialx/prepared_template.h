@@ -389,7 +389,7 @@ inline CompatibleBindResult BindCompatibleTemplate(
                     const auto& asset=source.UncheckedGet<PXR_NS::SdfAssetPath>();
                     authored=asset.GetAssetPath(); resolvedPattern=asset.GetResolvedPath();
                 }
-                std::string extension=std::filesystem::path(authored).extension().string();
+                std::string extension=Utf8(Utf8Path(authored).extension());
                 auto family=PrepareMaterialUdimResource(authored,resolvedPattern,
                     resolverContext,sourceVersion,cacheDir,extension);
                 if (family.mdlPath.empty()) {
@@ -406,7 +406,7 @@ inline CompatibleBindResult BindCompatibleTemplate(
             }
             const auto resolved=PXR_NS::ArGetResolver().Resolve(path);
             if (resolved.empty()) { result.error="template texture did not resolve"; return result; }
-            std::string extension=std::filesystem::path(path).extension().string();
+            std::string extension=Utf8(Utf8Path(path).extension());
             if (extension.empty()) extension=".bin";
             MaterialResourceResult resource;
             try { resource=PrepareMaterialResource(
@@ -417,8 +417,8 @@ inline CompatibleBindResult BindCompatibleTemplate(
             // A texture served from memory keeps its session folder (cache::SessionDirectory).
             const std::filesystem::path& artifact=resource.resource->path;
             const std::string absolute="/"+(prism::cache::InSessionDirectory(artifact)
-                ? (artifact.parent_path().filename()/artifact.filename()).generic_string()
-                : artifact.filename().generic_string());
+                ? Utf8Generic(artifact.parent_path().filename()/artifact.filename())
+                : Utf8Generic(artifact.filename()));
             value=context.get_factory()->create_texture(transaction.get(),absolute.c_str(),
                 mi::neuraylib::IType_texture::TS_2D,gamma,nullptr,true,nullptr);
         } else { result.error="unsupported template parameter type"; return result; }

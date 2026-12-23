@@ -1,4 +1,5 @@
 #include "mdl_generator.h"
+#include "document_file.h"
 #include "loader.h"
 #include "repairs/specular_albedo.h"
 #include "renderer/logger.h"
@@ -44,14 +45,14 @@ bool VerboseMdl() { return prism::logging::Debug("mdl"); }
 MaterialX::DocumentPtr SharedStandardLibrary(const std::string& path) {
     static std::mutex mutex;
     static std::map<std::string, MaterialX::DocumentPtr> libraries;
-    const auto key = std::filesystem::weakly_canonical(path).generic_string();
+    const auto key = prism::Utf8Generic(std::filesystem::weakly_canonical(prism::Utf8Path(path)));
     std::lock_guard lock(mutex);
     auto& library = libraries[key];
     if (!library) {
         auto loaded = MaterialX::createDocument();
         MaterialX::FileSearchPath search;
         search.append(MaterialX::FilePath(path));
-        MaterialX::loadLibraries({}, search, loaded);
+        prism::materialx::LoadLibraryDocuments(search, loaded);
         prism::materialx::AddStandardColorSpaces(loaded);
         // Documents are immutable after publication. MaterialX protects its
         // internal lookup-cache construction; generator/GenContext stay local.
@@ -63,12 +64,12 @@ MaterialX::DocumentPtr SharedStandardLibrary(const std::string& path) {
 std::string SharedLibraryDigest(const std::string& path) {
     static std::mutex mutex;
     static std::map<std::string,std::string> digests;
-    const auto key=std::filesystem::weakly_canonical(path).generic_string();
+    const auto key=prism::Utf8Generic(std::filesystem::weakly_canonical(prism::Utf8Path(path)));
     std::lock_guard lock(mutex);
     auto& digest=digests[key];
     if(digest.empty()) {
         std::string text;
-        digest=prism::materialx::MaterialXLibraryDigest(path,&text);
+        digest=prism::materialx::MaterialXLibraryDigest(prism::Utf8Path(path),&text);
         // The MaterialX repairs (repairs/registry.cpp) work around behaviours
         // of the libraries this build's probes checked (tools/deps.json's
         // materialx.library_digest, prism_repair_probe_* tests). Other
@@ -767,7 +768,7 @@ bool MDLGenerator::reflectsAtUnitIor(const std::string& mx_mdl_path) {
     // it): its grazing reflectivity ignores the IOR. 1.39.5 writes
     // `normal_refl <= 0.0 ? 0.0 : ...` instead.
     bool reflects = false;
-    std::ifstream in(std::filesystem::path(mx_mdl_path) / "materialx" / "pbrlib_1_9.mdl", std::ios::binary);
+    std::ifstream in(prism::Utf8Path(mx_mdl_path) / "materialx" / "pbrlib_1_9.mdl", std::ios::binary);
     if (in) {
         const std::string source((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         reflects = source.find("float grazing_refl = math::max((1.0 - math::average(mxp_roughness)), 0.0);") !=
