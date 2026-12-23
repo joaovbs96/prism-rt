@@ -64,42 +64,78 @@ PRISM_INTERNAL_API std::string VolumeMemoryError(uint64_t bytes, uint64_t maxBuf
 // Cuts a dispatch into ranges of threads, one submission each, so that none
 // runs into the driver's time-out: few threads first, then up to twice as many
 // per range while they stay near kTargetSeconds, from the costliest range of
-// the last dispatch.
+// the last pass. A range lasts as long as its longest path, however few its
+// threads: where that takes the target, ranges of m_least and of twice as many
+// threads run in turn, and the larger size stays if its threads cost less.
 class VolumeRanges {
 public:
     static constexpr double kTargetSeconds = 0.05;
+    static constexpr double kLongestSeconds = 0.5;       // a longer range shrinks the next ones to the target
     static constexpr uint32_t kMinThreads = 1u << 10;
-    static constexpr uint32_t kFirstThreads = 1u << 13;  // at most, in the first dispatch
+    static constexpr uint32_t kFirstThreads = 1u << 13;  // for the target, at most, in the first dispatch
     static constexpr uint32_t kMaxThreads = 1u << 17;
 
     // A new view or scene: nothing is known of its cost.
     void reset() { *this = {}; }
     // Threads of the next range (a multiple of 64).
-    uint32_t next() const { return m_threads; }
-    // A range of next() threads took `seconds` (fewer at a dispatch's end).
-    void note(double seconds)
+    uint32_t next() const
     {
-        const double cost = seconds / double(m_threads);
-        m_highest = std::max(m_highest, cost);
-        resize(std::max(cost, m_previous));
+        if (inTurn()) return m_least << (m_tried % 2u);
+        const double most = m_known ? kMaxThreads : std::max(kFirstThreads, m_size);
+        return std::max(kMinThreads, uint32_t(std::min({m_fits, 2.0 * m_size, most})) / 64u * 64u);
     }
-    void endDispatch()
+    // A range of `threads` threads took `seconds`. Fewer threads than next()
+    // (a dispatch's end) tell nothing of the cost of one.
+    void note(uint32_t threads, double seconds)
     {
-        m_previous = m_highest;
-        m_highest = 0.0;
-        m_known = true;
-        resize(m_previous);
+        const uint32_t size = next();
+        if (threads < size && seconds <= kLongestSeconds) return;
+        const double cost = seconds / double(threads);
+        double& highest = size < kFirstThreads && seconds < 0.5 * kTargetSeconds ? m_short : m_highest;
+        highest = std::max(highest, cost);
+        if (seconds > kLongestSeconds) {
+            compare(0.0);
+        } else if (inTurn()) {
+            m_costs[m_tried++ % 2u] += cost;
+            if (seconds < 0.25 * kTargetSeconds) // a cheap region tells nothing of the others
+                compare(m_least);
+            else if (m_tried == 4u)
+                compare(m_costs[1] > 0.75 * m_costs[0]     ? 0.5 * m_least
+                        : seconds <= 0.5 * kLongestSeconds ? 2.0 * m_least
+                                                           : double(m_least));
+        }
+        m_size = size;
+        m_fits = kTargetSeconds / std::max({cost, m_previous, 1e-12});
+        if (!inTurn() && seconds >= 0.5 * kTargetSeconds && seconds <= 0.5 * kLongestSeconds)
+            compare(std::max({double(kMinThreads), double(m_least), 0.5 * size}));
+    }
+    void endDispatch() { m_known = true; }
+    // Another pass over the view, whose dispatches each trace a part of it.
+    void nextPass()
+    {
+        const double highest = m_highest > 0.0 ? m_highest : m_short;
+        if (highest == 0.0) return;
+        m_previous = highest;
+        m_highest = m_short = 0.0;
+        m_fits = kTargetSeconds / m_previous;
     }
 
 private:
-    void resize(double cost)
+    bool inTurn() const { return m_least > 0u && (m_tried > 0u || m_fits <= 2.0 * m_least); }
+    // Compares ranges of `least` threads with twice as many, twice each; the target alone below kMinThreads.
+    void compare(double least)
     {
-        const double fits = cost > 0.0 ? kTargetSeconds / cost : double(kMaxThreads);
-        const double limit = std::min({fits, 2.0 * m_threads, double(m_known ? kMaxThreads : kFirstThreads)});
-        m_threads = std::max(kMinThreads, uint32_t(limit) / 64u * 64u);
+        m_least = least < kMinThreads ? 0u : uint32_t(std::min(least, 0.5 * kMaxThreads)) / 64u * 64u;
+        m_tried = 0;
+        m_costs[0] = m_costs[1] = 0.0;
     }
-    uint32_t m_threads = kMinThreads;
-    double m_highest = 0.0, m_previous = 0.0;
+    uint32_t m_size = kMinThreads; // the last range's
+    double m_fits = kMinThreads;   // threads the target allows
+    uint32_t m_least = 0, m_tried = 0;
+    double m_costs[2] = {};        // seconds per thread of the two sizes, summed
+    // The highest cost of a thread in the last pass and in this one; m_short: in
+    // small short ranges, mostly their longest path, used when no other ran.
+    double m_previous = 0.0, m_highest = 0.0, m_short = 0.0;
     bool m_known = false;
 };
 

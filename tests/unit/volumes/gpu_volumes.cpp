@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstdio>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -116,46 +117,101 @@ void Memory()
     Check(!VolumeMemoryError(3 * gib, 2 * gib, 64 * gib, 0).empty(), "more than the device's largest buffer");
 }
 
-// Dispatches of `threads` threads at `cost` seconds each: the longest range.
-double Dispatch(VolumeRanges& ranges, uint32_t threads, double cost, uint32_t* count = nullptr)
-{
+struct Dispatched {
+    uint32_t ranges = 0, largest = 0;
     double longest = 0.0;
+};
+
+// A dispatch of `threads` threads whose ranges take seconds(first, count).
+Dispatched Dispatch(VolumeRanges& ranges, uint32_t threads, std::function<double(uint32_t, uint32_t)> const& seconds)
+{
+    Dispatched result;
     for (uint32_t first = 0; first < threads;) {
         const uint32_t n = std::min(ranges.next(), threads - first);
         Check(n > 0, "a range has threads");
-        longest = std::max(longest, n * cost);
-        ranges.note(n * cost);
+        const double s = seconds(first, n);
+        ranges.note(n, s);
         first += n;
-        if (count) ++*count;
+        ++result.ranges;
+        result.largest = std::max(result.largest, n);
+        result.longest = std::max(result.longest, s);
     }
     ranges.endDispatch();
-    return longest;
+    return result;
 }
 
 void Ranges()
 {
+    // Threads that take turns: each adds its cost.
+    auto each = [](double cost) { return [cost](uint32_t, uint32_t n) { return n * cost; }; };
+    constexpr double kTarget = 1.01 * VolumeRanges::kTargetSeconds;
     VolumeRanges cheap;
     Check(cheap.next() == VolumeRanges::kMinThreads, "the first range is the smallest");
-    Dispatch(cheap, 1u << 20, 1e-9);
-    Dispatch(cheap, 1u << 20, 1e-9);
+    Dispatch(cheap, 1u << 20, each(1e-9));
+    cheap.nextPass();
+    Dispatch(cheap, 1u << 20, each(1e-9));
     Check(cheap.next() == VolumeRanges::kMaxThreads, "cheap threads reach the largest range");
+    const uint32_t full = cheap.next();
+    cheap.note(64, 0.04);
+    Check(cheap.next() == full, "a dispatch's short last range tells nothing of the cost");
+    cheap.reset();
+    for (int i = 0; i < 4; ++i) Dispatch(cheap, 1u << 18, [](uint32_t, uint32_t n) { return 1e-3 + n * 1e-9; });
+    cheap.nextPass();
+    Check(cheap.next() == VolumeRanges::kMaxThreads, "the first small ranges do not shrink the next pass's");
 
     VolumeRanges costly;
     double longest = 0.0;
-    for (int i = 0; i < 4; ++i) longest = std::max(longest, Dispatch(costly, 1u << 18, 1e-5));
-    Check(longest <= 1.01 * VolumeRanges::kTargetSeconds, "costly threads stay within the target");
+    for (int i = 0; i < 4; ++i) {
+        longest = std::max(longest, Dispatch(costly, 1u << 18, each(1e-5)).longest);
+        costly.nextPass();
+    }
+    Check(longest <= kTarget, "costly threads stay within the target");
     Check(costly.next() % 64 == 0, "ranges are whole workgroups");
 
-    // A costly region: the range shrinks at once and stays small in the next dispatch.
+    // A costly region: the range shrinks at once and stays small in the next dispatch and pass.
     VolumeRanges mixed;
-    Dispatch(mixed, 1u << 20, 1e-7);
-    Dispatch(mixed, 1u << 20, 1e-7);
-    mixed.note(mixed.next() * 2e-5);
-    Check(mixed.next() * 2e-5 <= 1.01 * VolumeRanges::kTargetSeconds, "a costly range shrinks the next one");
+    Dispatch(mixed, 1u << 20, each(1e-7));
+    mixed.nextPass();
+    Dispatch(mixed, 1u << 20, each(1e-7));
+    mixed.nextPass();
+    mixed.note(mixed.next(), mixed.next() * 2e-5);
+    Check(mixed.next() * 2e-5 <= kTarget, "a costly range shrinks the next one");
     mixed.endDispatch();
-    Check(mixed.next() * 2e-5 <= 1.01 * VolumeRanges::kTargetSeconds, "the next dispatch remembers it");
+    Check(mixed.next() * 2e-5 <= kTarget, "the next dispatch remembers it");
+    Dispatch(mixed, 1u << 20, each(1e-7));
+    mixed.nextPass();
+    Check(mixed.next() * 2e-5 <= kTarget, "the next pass remembers it");
     mixed.reset();
     Check(mixed.next() == VolumeRanges::kMinThreads, "a reset starts small again");
+
+    // Threads side by side: a range takes its longest path, more than the target, and little per thread.
+    auto path = [](uint32_t, uint32_t n) { return 0.06 + n * 1e-7; };
+    VolumeRanges parallel;
+    const Dispatched first = Dispatch(parallel, 1u << 21, path);
+    Check(first.ranges < 64 && first.largest == VolumeRanges::kMaxThreads && first.longest < 0.1,
+          "ranges as long as one path grow while their threads cost less: " + std::to_string(first.ranges));
+    parallel.nextPass();
+    const Dispatched second = Dispatch(parallel, 1u << 21, path);
+    Check(second.ranges < 32, "the next pass keeps the size: " + std::to_string(second.ranges));
+
+    // The target is out of reach and more threads take longer in proportion: about the fewest threads.
+    VolumeRanges slow;
+    for (int i = 0; i < 3; ++i) {
+        const Dispatched d = Dispatch(slow, 1u << 16, each(1e-4));
+        Check(d.largest <= 2 * VolumeRanges::kMinThreads, "threads that take turns do not grow a long range");
+        slow.nextPass();
+    }
+
+    // Cheap rows above the long paths: the later passes keep the size that the long paths need.
+    auto rows = [](uint32_t at, uint32_t n) { return at + n <= (1u << 19) ? 1e-3 + n * 1e-9 : 0.06 + n * 1e-7; };
+    VolumeRanges image;
+    Dispatched last;
+    for (int i = 0; i < 4; ++i) {
+        last = Dispatch(image, 1u << 21, rows);
+        image.nextPass();
+    }
+    Check(last.ranges < 64 && last.longest <= VolumeRanges::kLongestSeconds,
+          "cheap rows do not shrink the ranges of the long paths: " + std::to_string(last.ranges));
 }
 
 void Feature()

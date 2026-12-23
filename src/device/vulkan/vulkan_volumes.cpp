@@ -108,17 +108,29 @@ bool VulkanDevice::Impl::dispatchVolumes(GpuFrame const& work, uint32_t threads,
         std::memcmp(frame.cameraToWorld, volumeView.cameraToWorld, sizeof(frame.cameraToWorld)) != 0 ||
         std::memcmp(&frame.size, &volumeView.size, sizeof(frame.size)) != 0 || frame.work.z != volumeView.work.z)
         volumeRanges.reset();
+    else if (frame.counts.z != volumeView.counts.z) // another sample index
+        volumeRanges.nextPass();
     volumeView = frame;
+    uint32_t submissions = 0, most = 0;
+    double longest = 0.0;
     for (ThreadRange range; range.first < threads; range.first = range.end) {
         if (range.first > 0 && stop()) return false;
-        range.end = range.first + std::min(volumeRanges.next(), threads - range.first);
+        const uint32_t size = std::min(volumeRanges.next(), threads - range.first);
+        range.end = range.first + size;
         double seconds = 0.0;
         const auto start = Clock::now();
         if (!run(frame, threads, nullptr, 0, &seconds, error, &range)) return false;
         if (gpuSeconds) *gpuSeconds += seconds;
-        volumeRanges.note(seconds > 0.0 ? seconds : SecondsSince(start));
+        if (!(seconds > 0.0)) seconds = SecondsSince(start);
+        volumeRanges.note(size, seconds);
+        ++submissions;
+        most = std::max(most, size);
+        longest = std::max(longest, seconds);
     }
     volumeRanges.endDispatch();
+    if (gpu::GpuVerbose())
+        std::cerr << std::format("PrismRT Vulkan: {} threads through volumes in {} submissions of at most {}, "
+                                 "the longest {:.1f} ms\n", threads, submissions, most, longest * 1e3);
     // The counters since the upload, for the session's warnings.
     auto const* counters = static_cast<const uint32_t*>(volumeCounters.mapped);
     data->volumes->stepCaps = counters[kVolumeWordStepCaps];
