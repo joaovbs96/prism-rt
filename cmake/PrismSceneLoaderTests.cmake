@@ -25,8 +25,8 @@ set_tests_properties(prism_cli_scene_loader_fallback_native PROPERTIES SKIP_RETU
 # Tests of the built-in loaders' own messages and programs, also with the plugins in the environment.
 foreach(_test IN ITEMS gltf_ktx2_png_cpu_render gltf_ktx2_basisu_cpu_render gltf_ktx2_only_cpu_render
         gltf_ktx2_only_unsupported_render gltf_error_material_render obj_displaced_render
-        obj_malformed_indices_render cli_strict_gltf_texture_missing cli_strict_obj_texture_missing
-        shared_programs_obj_pbr shared_programs_gltf_spheres)
+        obj_malformed_indices_render cli_strict_gltf_texture_missing cli_strict_gltf_texture_without_image
+        cli_strict_obj_texture_missing shared_programs_obj_pbr shared_programs_gltf_spheres)
     if(TEST prism_${_test})
         set_property(TEST prism_${_test} APPEND PROPERTY ENVIRONMENT PRISM_SCENE_LOADER=native)
     endif()
@@ -75,6 +75,7 @@ set_tests_properties(prism_cli_plugin_error_material_test PROPERTIES
     FIXTURES_REQUIRED prism_cli_plugin_error_material)
 # --strict through the plugins, as prism_cli_strict_*: <name>:<scene>:<texts the message has>.
 foreach(_case "gltf_texture_missing:strict_gltf_texture_missing.gltf:panel:Image 0"
+              "gltf_texture_without_image:strict_gltf_texture_without_image.gltf:panel:texture 0"
               "obj_texture_missing:strict_obj_texture_missing.obj:textures/missing.png:is missing and ignored"
               "gltf_ok:strict_gltf_ok.gltf::" "obj_ok:strict_obj_ok.obj::")
     string(REPLACE ":" ";" _parts "${_case}")

@@ -1523,6 +1523,7 @@ foreach(_case
         "usd_light_texture_missing:strict_light_texture_missing.usda:/World/PanelLight:./textures/missing_light.exr"
         "usd_udim_no_tiles:strict_udim_no_tiles.usda:/World/Looks/Mat:tile."
         "gltf_texture_missing:strict_gltf_texture_missing.gltf:panel:textures/missing.png"
+        "gltf_texture_without_image:strict_gltf_texture_without_image.gltf:panel:texture 0"
         "obj_texture_missing:strict_obj_texture_missing.obj:panel:textures/missing.png"
         "usd_ok:strict_ok.usda::"
         "gltf_ok:strict_gltf_ok.gltf::"

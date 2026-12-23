@@ -46,7 +46,7 @@ constexpr char kDefaultVariant[] = "__default__";
 constexpr const char* kLostData[] = {
     // Textures.
     "could not be loaded and is ignored", "is missing and ignored", "Failed to load image file", "Skipping unsafe",
-    "Rejected unsafe", "Invalid texture", "Invalid image index",
+    "Rejected unsafe", "Invalid texture", "Invalid image index", "has no image and is ignored",
     // Accessors and buffers.
     "does not fit its buffer view", "invalid buffer", "exceeds destination capacity", "accessor index",
     "has invalid type", "has invalid component type", "has invalid count", "sparse data outside", "does not match",
