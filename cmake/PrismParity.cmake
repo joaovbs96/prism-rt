@@ -46,7 +46,7 @@ set(_prism_lit_parity_fixtures
     cornell_box cutout_clear cutout_medium declaration_repairs default_sampling_dome_sun
     default_sampling_glass default_sampling_sss deferred_material_bindings denoise dispersion
     displacement displacement_shared_tangents display_color_interpolation display_color_reader
-    dome_camera_visibility dome_color_temperature dome_loose dome_orientation_NegZ
+    dome_camera_visibility dome_color_temperature dome_loose dome_noise_Horizon dome_noise_Up dome_orientation_NegZ
     dome_orientation_PosZ dome_usdz double_sided empty_face_counts env_dome exposure exposure_base
     faceted_mesh facevarying_shared_tangents facevarying_shared_tangents_auto foliage_cards
     glass_furnace gltf_thin_walled gltf_uniform_colorspace huge_face_count id_aovs ies_light
@@ -54,13 +54,13 @@ set(_prism_lit_parity_fixtures
     light_aovs light_aovs_adaptive light_aovs_albedo light_aovs_clamped light_camera_visibility
     light_color_tags light_lobes light_lobes_diffuse light_lobes_specular lights linking
     medium_units_cm medium_units_m mesh_features_default mesh_features_proxy material_preview mnee_globe
-    motion_camera motion_deform motion_instancer motion_skel motion_transform motion_velocity
+    motion_camera motion_curves motion_deform motion_instancer motion_skel motion_transform motion_velocity
     mtlx_document_colorspace native_instance_bindings nested_dielectrics output_attributes
-    overlapping_subsets parity pointinstancer_invisible_ids pointinstancer_unlisted preview_mtlx
-    primvar_names quad_test
+    overlapping_subsets parity pointinstancer_in_place pointinstancer_invisible_ids pointinstancer_over_prototypes
+    pointinstancer_unlisted preview_mtlx primvar_names quad_test
     rect_light_texture render_crop render_overscan render_products rough_diffuse_normal_incidence
     scene_plugin_mitsuba scene_plugin_pbrt skel_instanced skinned_1 skinned_2 spotlight
-    spotlight_area sss_fallback sss_furnace subdivision_default subdivision_hull
+    spotlight_area sss_fallback sss_furnace subdivision_default subdivision_face_varying subdivision_hull
     subdivision_invalid_topology subdivision_option texcoord_sets texcoord_sets_reference
     texture_filtering texture_filtering_primvar triplanar_colorspace untagged_colors_acescg
     untagged_colors_lin_rec709 untagged_colors_working_acescg untagged_tags_lin_rec709

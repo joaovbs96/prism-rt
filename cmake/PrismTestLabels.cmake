@@ -56,6 +56,7 @@ set(_prism_gpu_test_patterns
     "^prism_varying_glass_culling_(vulkan|metal)_((varying|uniform)_render|match)$"
     "^prism_nested_glass_in_water_varying_(vulkan|metal)_(kernel|callables)_(render|analytic)$"
     "^prism_cutout_grazing_emitter_(vulkan|metal)_((clear|open)_render|match|parity)$"
+    "^prism_cutout_two_lights_(vulkan|metal)_((clear|open)_render|match|parity)$"
     "^prism_mnee_(globe|ball|textured_bulb|textured_bulb_bilinear|textured_bulb_reference)_(vulkan|metal)_(kernel|callables)(_render|_parity|_repeat_render|_repeat)?$"
     "^prism_mnee_tumbling_(vulkan|metal)_(kernel|callables)(_render_(true|false))?$"
     "^prism_thin_glass_medium_(vulkan|metal)_(render|parity|(top|bottom)_(left|right))$"
@@ -64,7 +65,7 @@ set(_prism_gpu_test_patterns
     "^prism_nested_(glass_in_water|liquid_overlap|air_gap)_(vulkan|metal)_(kernel|callables)_(render|analytic)$"
     "^prism_mis_density_.*_(vulkan|metal)_(render|match)$"
     "^prism_hydra_material_edit(_callables)?_(vulkan|metal)$"
-    "^prism_hydra_gpu_edit_equivalence_(vulkan|metal)$"
+    "^prism_hydra_(gpu_edit_equivalence|curves_edit)_(vulkan|metal)$"
     "^prism_hydra_instanced_light_edits_(vulkan|metal)$"
     "^prism_hydra_determinism_(vulkan|metal)_clear_[ab]$"
     "^prism_python_render_vulkan$")

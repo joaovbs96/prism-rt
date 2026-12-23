@@ -1,6 +1,7 @@
 #pragma once
 
 #include <atomic>
+#include <cstdint>
 #include <mutex>
 
 namespace prism::hydra {
@@ -11,7 +12,7 @@ namespace prism::hydra {
 // allocation and removal, Stop): the worker cannot restart the render thread
 // in the middle of such a call. Recursive, as a host's notices can reach the
 // delegate from inside its own calls. One per delegate, shared by its
-// bridge and render buffers.
+// bridge, render buffers and rprim ids.
 class RenderDrive {
 public:
     // Held by a host call; the worker yields to waiting host calls.
@@ -34,9 +35,16 @@ public:
     std::unique_lock<std::recursive_mutex> WorkerLock() { return std::unique_lock(_mutex); }
     bool HostWaiting() const { return _hostWaiting.load() > 0; }
 
+    // The imageRevision statistic (docs/hydra_internals.md): noted after each
+    // change of the bytes Map() may return for a render buffer, under the mutex
+    // Map() reads them with: a host that sees a new number maps the new image.
+    void NoteImageChange() { _imageRevision.fetch_add(1); }
+    uint64_t ImageRevision() const { return _imageRevision.load(); }
+
 private:
     std::recursive_mutex _mutex;
     std::atomic<int> _hostWaiting{0};
+    std::atomic<uint64_t> _imageRevision{0};
 };
 
 } // namespace prism::hydra

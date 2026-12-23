@@ -141,8 +141,8 @@ class RayHit {
                     Float3 outward = localAnalyticNormal
                         ? localAnalyticNormal->normalize()
                         : (front_face ? n : -n);
-                    float theta = std::atan2f(outward.z(), outward.x());
-                    float phi = std::acosf(outward.y());
+                    float theta = std::atan2(outward.z(), outward.x());
+                    float phi = std::acos(outward.y());
 
                     u = 1.0 - ((theta + PI) / (2.0f * PI));
                     v = phi / PI;

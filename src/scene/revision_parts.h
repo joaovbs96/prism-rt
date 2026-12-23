@@ -27,14 +27,8 @@
 
 namespace prism::revision {
 
-// What devices shade a placement with: normals by the inverse transpose,
-// tangents by the matrix itself. A mirroring transform flips the winding of
-// triangles (flipWithMirror) but not of spheres, whose reflection changes
-// only their UV frame's handedness.
-inline SceneManager::PlacementTransform PlacementTransformOf(Matrix4d const& world, bool flipWithMirror)
-{
-    return SceneManager::PlacementTransformOf(world, flipWithMirror);
-}
+// What devices shade a placement with (core/object_space.h).
+using prism::PlacementTransformOf;
 
 // An instance's transform (row vectors) in Embree's column-major affine
 // convention.
