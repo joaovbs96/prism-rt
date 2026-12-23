@@ -111,7 +111,7 @@ CONCURRENCY_TESTS: tuple[str, ...] = (
 # The fewest tests each system may select: CTest does not report a test whose
 # source file or CMake line is gone. As tests are added, raise a number to just
 # under the system's count (--list-only); lower it only when tests are removed.
-MINIMUM_TESTS: dict[str, int] = {"windows": 1835, "macos": 1820, "linux": 1820}
+MINIMUM_TESTS: dict[str, int] = {"windows": 1840, "macos": 1835, "linux": 1835}
 
 TIMEOUT_SECONDS = 1800
 TRUE_VALUES = {"1", "ON", "YES", "TRUE", "Y"}
