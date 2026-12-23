@@ -25,7 +25,7 @@ build-linux/PrismRT --list-devices
 | Platform | Tools |
 | --- | --- |
 | Windows x64 | Visual Studio 2022, PowerShell 7, git |
-| Linux x86_64 | GCC or Clang with C++20, Ninja |
+| Linux x86_64 | GCC 14 or newer, or Clang with C++20; Ninja |
 | macOS 14, Apple silicon | Command Line Tools, Ninja. Xcode for Open Image Denoise |
 | All | CMake 3.24, Python 3.12 |
 
@@ -199,7 +199,7 @@ If CMake reports an old compiler after a Visual Studio update, delete `build\CMa
 
 ## Minimum versions
 
-Configure fails below the hard minimum, and warns below the tested minimum. These are minimums: the scripts build, and the packages use, the versions pinned in `tools/deps.json` ([supported versions](site/supported-versions.md)), such as MaterialX 1.39.6, the MDL SDK 2026.0.2, nanobind 3.1.0 and the Vulkan SDK 1.4.321.0.
+Configure fails below the hard minimum, and warns below the tested minimum. With `-DPRISM_STRICT_DEPENDENCY_VERSIONS=OFF`, the default on Linux and macOS, OpenEXR 3.1 and classic TBB 2020.3 are accepted below their hard minimums, with a warning (`relaxed` in `tools/deps.json`). These are minimums: the scripts build, and the packages use, the versions pinned in `tools/deps.json` ([supported versions](site/supported-versions.md)), such as MaterialX 1.39.6, the MDL SDK 2026.0.2, nanobind 3.1.0 and the Vulkan SDK 1.4.321.0.
 
 | Dependency | Hard | Tested | Reason for the hard minimum |
 | --- | --- | --- | --- |
@@ -208,11 +208,11 @@ Configure fails below the hard minimum, and warns below the tested minimum. Thes
 | MaterialX | 1.39.3 | 1.39.5 | First MDL 1.10 generator |
 | NVIDIA MDL SDK | 2026.0.0 | 2026.0.0 | BSDF data structures |
 | OpenSubdiv | 3.5.1 | 3.5.1 | CMake package |
-| oneTBB | 2021.3 | 2021.9 | Task API that OpenUSD uses |
+| oneTBB | 2021.3 | 2021.9 | Task API that OpenUSD uses. Classic TBB 2020.3 is accepted with `PRISM_STRICT_DEPENDENCY_VERSIONS=OFF` |
 | Embree | 4.0 | 4.0 | Embree 4 ray queries |
 | Open Image Denoise | none | 2.3.0 | |
 | OpenImageIO | 2.5 | 2.5 | Texture system API |
-| OpenEXR | 3.2 | 3.5.2 | Core API read of tiled texture files (`exr_get_tile_counts`, not in 3.1) |
+| OpenEXR | 3.2 | 3.5.2 | Core API read of tiled texture files. 3.1 has no `exr_get_tile_counts`; the code computes the counts there, and 3.1 is accepted with `PRISM_STRICT_DEPENDENCY_VERSIONS=OFF` |
 | OpenColorIO | 2.2 | 2.5 | Built-in configs. Before 2.5 there are no ACES 2.0 views |
 | nanobind | 2.4.0 | 2.4.0 | `nb::isinstance` |
 | Vulkan SDK | none | 1.3.261 | |

@@ -200,6 +200,18 @@
    "readonly": true,
    "type": "prismrt._prism.DataType"
   },
+  "prismrt.BvhQuality": {
+   "bases": [
+    "Enum"
+   ],
+   "kind": "enum",
+   "members": {
+    "Auto": 0,
+    "High": 3,
+    "Low": 1,
+    "Medium": 2
+   }
+  },
   "prismrt.CacheClearResult": {
    "bases": [],
    "kind": "class"
@@ -1046,6 +1058,16 @@
     "AdjustPixelAspectRatio": 4,
     "CropAperture": 1,
     "ExpandAperture": 0
+   }
+  },
+  "prismrt.CpuWorkerPriority": {
+   "bases": [
+    "Enum"
+   ],
+   "kind": "enum",
+   "members": {
+    "Below": 1,
+    "Normal": 0
    }
   },
   "prismrt.CurveBasis": {
@@ -6697,6 +6719,11 @@
    "readonly": true,
    "type": "prismrt._prism.MaterialPlanStatus"
   },
+  "prismrt.SessionStatus.pass_scratch_bytes": {
+   "kind": "property",
+   "readonly": true,
+   "type": "int"
+  },
   "prismrt.SessionStatus.preparing": {
    "kind": "property",
    "readonly": true,
@@ -6731,6 +6758,17 @@
    "kind": "property",
    "readonly": true,
    "type": "bool"
+  },
+  "prismrt.SharedTangents": {
+   "bases": [
+    "Enum"
+   ],
+   "kind": "enum",
+   "members": {
+    "Auto": 1,
+    "Off": 0,
+    "On": 2
+   }
   },
   "prismrt.Shutter": {
    "bases": [],

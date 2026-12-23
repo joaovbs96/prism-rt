@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
-#include <cstdio>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -130,15 +129,19 @@ void ProgressiveEngine::NoteScene(device::RenderDevice &device, SceneManager &sc
     // changes do neither. A change of the integrator settings devices copy
     // must reach them like an edit.
     const auto deviceSettings = DeviceSettings(scene);
-    std::lock_guard lock(m_mutex);
-    if (m_deviceScene != &scene || m_deviceGeneration != generation || m_deviceSettings != deviceSettings) {
-        device.SceneChanged(scene);
-        m_renderer->progress().End(Phase::Rendering);
-        m_deviceScene = &scene;
-        m_deviceGeneration = generation;
-        m_deviceSettings = deviceSettings;
-        ++m_deviceSceneEpoch;
+    {
+        std::lock_guard lock(m_mutex);
+        if (m_deviceScene == &scene && m_deviceGeneration == generation && m_deviceSettings == deviceSettings) return;
     }
+    // Outside the mutex, which Stats() takes: the device may wait for a
+    // superseded preparation.
+    device.SceneChanged(scene);
+    m_renderer->progress().End(Phase::Rendering);
+    std::lock_guard lock(m_mutex);
+    m_deviceScene = &scene;
+    m_deviceGeneration = generation;
+    m_deviceSettings = deviceSettings;
+    ++m_deviceSceneEpoch;
 }
 
 ProgressiveStats ProgressiveEngine::Stats() const
@@ -179,10 +182,6 @@ void ProgressiveEngine::CancelDenoise()
 {
     if (m_denoiseJob && !m_denoiseJob->done.load(std::memory_order_acquire)) {
         m_denoiseJob->cancel.store(true, std::memory_order_relaxed);
-        if (char const *log = std::getenv("PRISM_TMP_PREVIEW_LOG"); log && *log && *log != '0') // PRISM_TMP
-            std::fprintf(stderr, "PrismRT denoise cancel t=%.1f\n",
-                         std::chrono::duration<double, std::milli>(
-                             std::chrono::steady_clock::now().time_since_epoch()).count());
     }
 }
 
@@ -229,6 +228,8 @@ void ProgressiveEngine::ResetDenoise(size_t pixels, bool keep)
 void ProgressiveEngine::ReleasePassScratch()
 {
     m_passScratch = {};
+    std::lock_guard lock(m_mutex);
+    m_stats.passScratchBytes = 0;
 }
 
 ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, ProgressiveTarget &target)
@@ -422,7 +423,6 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         PreviewOptions previewOptions;
         previewOptions.direct = direct;
         previewOptions.approximate = approximate;
-        previewOptions.guidedUpsample = !gpuPreview;
         // Denoising needs the guides' kernel: until it is built the preview
         // stays raw rather than wait for it. An approximate preview has no
         // noise to remove.
@@ -430,9 +430,6 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             direct && !approximate && settings.previewDenoise && !activeDevice->LightAovsPending();
         if (!m_previewScratch) m_previewScratch = std::make_unique<PreviewScratch>();
         auto const previewStart = std::chrono::steady_clock::now();
-        if (char const *log = std::getenv("PRISM_TMP_PREVIEW_LOG"); log && *log && *log != '0') // PRISM_TMP
-            std::fprintf(stderr, "PrismRT preview start t=%.1f\n",
-                         std::chrono::duration<double, std::milli>(previewStart.time_since_epoch()).count());
         PreviewResult const preview = RenderPreview(scene, run.view, settings, previewMaxDimension, outputs, target,
                                                     frame, colorTracedPixels, *activeDevice, previewOptions,
                                                     m_previewScratch.get());
@@ -470,32 +467,6 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                 firstPreview = m_stats.previewPublishes++ == 0;
                 directPreviewShown = direct;
             }
-        }
-        // PRISM_TMP: one line per preview (PRISM_TMP_PREVIEW_LOG=1).
-        if (char const *log = std::getenv("PRISM_TMP_PREVIEW_LOG"); log && *log && *log != '0') {
-            char const *upsample = std::getenv("PRISM_TMP_PREVIEW_UPSAMPLE");
-            char const *cost = std::getenv("PRISM_TMP_PREVIEW_COST_FILTER");
-            char const *cap = std::getenv("PRISM_TMP_PREVIEW_CAP");
-            char const *firefly = std::getenv("PRISM_TMP_PREVIEW_FIREFLY");
-            char const *plane = std::getenv("PRISM_TMP_PREVIEW_PLANE");
-            char const *placement = std::getenv("PRISM_TMP_PREVIEW_PLACEMENT");
-            std::fprintf(stderr,
-                         "PrismRT preview: view %ux%u traced %ux%u scale %.3f mode %s device %s path %s%s "
-                         "(UPSAMPLE=%s COST_FILTER=%s CAP=%s FIREFLY=%s PLANE=%s PLACEMENT=%s) adaptive %d minScale %.2f maxDim %d target %d ms | trace %.1f "
-                         "filter %.1f upsample %.1f publish %.1f total %.1f ms (cost stat %.1f) published %d aovs %d (%.1f MB)\n",
-                         run.view.width, run.view.height, preview.width, preview.height,
-                         double(std::max(preview.width, preview.height)) /
-                             double(std::max(1u, std::max(run.view.width, run.view.height))),
-                         approximate ? "approximate" : direct ? "direct" : "pathtraced",
-                         gpuPreview ? "gpu" : previewingGpu ? "cpu(covering gpu)" : "cpu",
-                         approximate ? preview.filterPath : "-", preview.upsampled ? "+upsample" : "",
-                         upsample ? upsample : "unset", cost ? cost : "unset", cap ? cap : "0", firefly ? firefly : "1", plane ? plane : "0", placement ? placement : "0", int(settings.adaptivePreview),
-                         double(settings.previewMinScale), previewMaxDimension, settings.previewTargetMs,
-                         preview.traceMilliseconds, preview.filterMilliseconds,
-                         preview.upsampleMilliseconds, preview.publicationMilliseconds - preview.upsampleMilliseconds,
-                         1000.0 * std::chrono::duration<double>(std::chrono::steady_clock::now() - previewStart).count(),
-                         preview.traceMilliseconds + preview.publicationMilliseconds, int(preview.published),
-                         int(preview.boundAovCount), double(preview.publishedBytes) / 1.0e6);
         }
         if (preview.published) {
             if (firstPreview)
@@ -707,6 +678,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         m_stats.colorPassScratchBytes = passColors.capacity() * sizeof(Color3) +
             passCoverage.capacity() * sizeof(float) +
             passLightAovs.capacity() * sizeof(device::LightAovPixel);
+        m_stats.passScratchBytes = !keepScratch ? 0 :
+            passColors.capacity() * sizeof(Color3) + passCoverage.capacity() * sizeof(float) +
+            passLightAovs.capacity() * sizeof(device::LightAovPixel) + rngStates.capacity() * sizeof(unsigned int);
         m_stats.colorRngStorageBytes = (rngStates.capacity() + m_committedRngStates.capacity()) * sizeof(unsigned int);
     }
     if (!hasColor && !hasGeometric) {

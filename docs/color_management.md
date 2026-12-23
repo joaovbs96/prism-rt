@@ -38,7 +38,7 @@ PrismRT --scene scene.usda --camera /World/Cam --view Un-tone-mapped --output ou
 - Names are OCIO colour space names or aliases, and case does not matter: `acescg`, `lin_rec709`, `lin_displayp3`, `lin_rec2020`.
 - The working space must be scene-linear.
 - A display or view that the config does not have falls back to the config's default, with a warning.
-- OpenColorIO 2.2 has no `studio-config-latest`. PrismRT then uses the newest built-in studio config, with a warning.
+- OpenColorIO 2.2 has no `studio-config-latest`. PrismRT then uses the newest built-in studio config and says so in one informational line. That config lacks the `Gamma 2.2 Rec.709 - Display` display and the ACES 2.0 views. A request for one of them becomes the config's default, with a warning; a run that asks for none of them prints no warning. USD's colour space names that it lacks resolve through [older names of the same spaces](deployment.md#older-opencolorio).
 
 The built-in config has these displays and views, among others:
 
@@ -92,7 +92,7 @@ USD and MaterialX define untagged colours as linear Rec.709. Use `working` with 
 
 ### Light colours
 
-`inputs:color`, the focus tint and the texture files of UsdLux lights use their `colorSpace` metadata, then `UsdColorSpaceAPI`, then linear Rec.709. An unknown tag counts as untagged. An untagged 8-bit dome texture is not decoded from sRGB: tag it `srgb_rec709_scene` if it needs that.
+`inputs:color`, the focus tint and the texture files of UsdLux lights use their `colorSpace` metadata, then `UsdColorSpaceAPI`, then linear Rec.709. An unknown tag counts as untagged, and a warning names it. An untagged 8-bit dome texture is not decoded from sRGB: tag it `srgb_rec709_scene` if it needs that.
 
 <figure class="pr-compare" markdown="span">
   ![The tea set lit by a 2700 K light](images/guides/usd_temp_2700.jpg){ loading=lazy data-label="2700 K" }

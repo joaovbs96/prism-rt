@@ -365,17 +365,19 @@ float3 prism_adapt_normal(float3 normal, float3 shading, float3 geomNormal, floa
 }
 // The layer normals mdl_adapt_normal returned while g_prism_capture_normals is
 // set (gpu_mdl_shading_geometry): the first one other than the state's own,
-// what the material set there, and whether another one differed from it.
+// what the material set there, whether another one differed from it, and whether
+// one is nearer to the triangle's normal than to the interpolated one.
 static bool g_prism_capture_normals = false;
 static uint g_prism_captured_normals = 0u;
 static bool g_prism_captured_several = false;
+static bool g_prism_captured_triangle = false;
 static float3 g_prism_captured_normal = (float3)0.0f;
 static float3 g_prism_captured_input = (float3)0.0f;
 // The triangle's normal at the shaded point; the state's geometric normal is
 // the interpolated one.
 static float3 g_prism_geometry_normal = (float3)0.0f;
 // While set, gpu_mdl_shading_geometry overrides the state's geometric normal,
-// and the interpolated one is here.
+// and the one that mapped normals adapt to beside the triangle's is here.
 static bool g_prism_overrides_geometry = false;
 static float3 g_prism_shading_normal = (float3)0.0f;
 
@@ -400,6 +402,7 @@ float3 mdl_adapt_normal(Shading_state_material state, float3 normal)
             g_prism_captured_input = normal;
         } else if (dot(abs(g_prism_captured_normal - result), (float3)1.0f) > 1e-5f) g_prism_captured_several = true;
         ++g_prism_captured_normals;
+        if (dot(result, g_prism_geometry_normal - state.geom_normal) > 0.0f) g_prism_captured_triangle = true;
     }
     return result;
 }

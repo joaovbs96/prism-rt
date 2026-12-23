@@ -262,6 +262,7 @@ SessionStatus Session::Impl::statusLocked() const
     status.elapsedSeconds = stats.elapsedSeconds;
     status.samplesPerSecond = stats.samplesPerSecond;
     status.estimatedSecondsRemaining = stats.estimatedSecondsRemaining;
+    status.passScratchBytes = stats.passScratchBytes;
     status.preparing = state == SessionState::Running && stats.devicePreparing;
     status.samples = engine->samples.load();
     status.activeFraction = status.samples ? engine->activePixelFraction.load() : 1.0;

@@ -92,6 +92,9 @@ if(PRISM_BUILD_HYDRA)
             PATTERN "__pycache__" EXCLUDE
             PATTERN "*.pyc" EXCLUDE)
     endif()
+    # Houdini's render setting dialogs; HOUDINI_PATH names this folder.
+    install(DIRECTORY tools/houdini_plugins/
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/usd/plugins/prism/houdini_plugins")
 endif()
 
 # $ORIGIN-relative RUNPATHs of the installed binaries (Linux).

@@ -19,7 +19,9 @@
 
 // project libraries
 #include "core/math_types.h"
+#include "core/object_space.h"
 #include "scene/bvh_build_memory.h"
+#include "scene/placement_table.h"
 #include "core/ray.h"
 #include "core/sampling.h"
 #include "material/builtin_materials.h"
@@ -96,33 +98,10 @@ inline std::string MetersPerUnitNote(double metersPerUnit)
 class SceneManager
 {
 public:
-    struct PlacementTransform {
-        std::array<float, 9> normal{};
-        std::array<float, 9> tangent{};
-        // The placement's triangles, transformed, wind opposite to the
-        // prototype's (a mirroring transform). Shading is not affected (the
-        // normal's side is the front in either winding); code that builds
-        // world-space triangles swaps two vertices to keep the front side
-        // on their winding.
-        bool flipOrientation = false;
-        bool mirrored = false;
-    };
-    // What devices shade a placement with: normals by the inverse transpose,
-    // tangents by the matrix itself. A mirroring transform reverses the
-    // transformed winding of triangles (flipWithMirror) but not of spheres,
-    // whose reflection changes only their UV frame's handedness.
+    using PlacementTransform = prism::PlacementTransform;
     static PlacementTransform PlacementTransformOf(prism::Matrix4d const& world, bool flipWithMirror)
     {
-        PlacementTransform placement;
-        const prism::Matrix4d normal = world.inverse().transpose();
-        for (int r = 0; r < 3; ++r)
-            for (int c = 0; c < 3; ++c) {
-                placement.normal[size_t(r * 3 + c)] = float(normal[size_t(r)][c]);
-                placement.tangent[size_t(r * 3 + c)] = float(world[size_t(r)][c]);
-            }
-        placement.mirrored = world.determinant() < 0.0;
-        placement.flipOrientation = flipWithMirror && placement.mirrored;
-        return placement;
+        return prism::PlacementTransformOf(world, flipWithMirror);
     }
     // `color`: the colour management the scene was loaded with (its lights,
     // materials and textures are in its working space); devices read it.
@@ -189,23 +168,19 @@ public:
         RTCGeometry interpolation = nullptr;
         PlacementTransform const *transform = nullptr;
         InstancePrimvars const *primvars = nullptr;
-        prism::ObjectTransform const *object = nullptr;
+        PlacementTransform const *object = nullptr;
     };
     HitPlacement hitPlacement(unsigned int placementId) const
     {
         HitPlacement facts;
-        facts.geometry = geometry.at(int(placementId));
+        const int id = int(placementId);
+        facts.geometry = geometry.at(id);
         facts.interpolation = facts.geometry->geom;
-        auto leaf = intersection_geometry.find(int(placementId));
-        if (leaf != intersection_geometry.end()) facts.interpolation = leaf->second;
-        auto found = placement_transforms.find(int(placementId));
-        if (found != placement_transforms.end()) facts.transform = &found->second;
-        if (!placement_primvars.empty())
-            if (auto primvars = placement_primvars.find(int(placementId)); primvars != placement_primvars.end())
-                facts.primvars = primvars->second.get();
-        if (!placement_objects.empty())
-            if (auto object = placement_objects.find(int(placementId)); object != placement_objects.end())
-                facts.object = &object->second;
+        if (RTCGeometry const *leaf = intersection_geometry.get(id)) facts.interpolation = *leaf;
+        facts.transform = placement_transforms.get(id);
+        if (auto const *primvars = placement_primvars.get(id)) facts.primvars = primvars->get();
+        facts.object = facts.transform ? (facts.transform->object ? facts.transform : nullptr)
+                                       : placement_objects.get(id);
         return facts;
     }
 
@@ -640,20 +615,20 @@ public:
     std::shared_ptr<const prism::color::ColorManagement> colorManagement;
     RTCDevice *device;
     RTCScene scene;
-    std::unordered_map<int, Geometry *> geometry;
+    prism::PlacementTable<Geometry *> geometry;
     // Top-level placement id -> leaf geometry used for interpolation.  For
     // ordinary geometry the Geometry::geom handle is used directly.
-    std::unordered_map<int, RTCGeometry> intersection_geometry;
-    std::unordered_map<int, PlacementTransform> placement_transforms;
-    // The object space of placements whose prim's local space is not world
-    // space (MDL state::coordinate_object), instanced or flattened into world
-    // space alike. Placements missing here are in world space.
-    std::unordered_map<int, prism::ObjectTransform> placement_objects;
+    prism::PlacementTable<RTCGeometry> intersection_geometry;
+    prism::PlacementTable<PlacementTransform> placement_transforms;
+    // The object space (MDL state::coordinate_object) of geometry flattened
+    // into world space whose prim's local space is not world space; instances
+    // have it in placement_transforms. Other placements are in world space.
+    prism::PlacementTable<PlacementTransform> placement_objects;
     struct PlacementMaterialBinding {
         Material *fallback = nullptr;
         TriangleMaterials triangles;
     };
-    std::unordered_map<int, PlacementMaterialBinding> placement_materials;
+    prism::PlacementTable<PlacementMaterialBinding> placement_materials;
     // Placements disabled in the Embree scene (Hydra visibility). Embree
     // cannot be queried for this; GPU devices mirror the scene from here.
     std::unordered_set<int> disabled_placements;
@@ -666,7 +641,7 @@ public:
     std::vector<prism::SceneLight> lights;
     // Light/shadow-link categories of placements (bits, see SceneLight);
     // empty without linking. Placements missing here belong to none.
-    std::unordered_map<int, std::pair<uint32_t, uint32_t>> placement_link_masks;
+    prism::PlacementTable<std::pair<uint32_t, uint32_t>> placement_link_masks;
     bool lightLinking = false;
     int rr_min_depth = 4;
     int max_depth = 32;
@@ -714,7 +689,7 @@ public:
     bool honorDoubleSided = false;
     std::unordered_set<int> single_sided_placements;
     // Instance-rate primvars by placement (InstancePrimvars).
-    std::unordered_map<int, std::shared_ptr<const InstancePrimvars>> placement_primvars;
+    prism::PlacementTable<std::shared_ptr<const InstancePrimvars>> placement_primvars;
 
     // `state` names this content with these settings (0: unnamed). `moves`, when
     // set, lists the visible instances whose transforms are all that differs

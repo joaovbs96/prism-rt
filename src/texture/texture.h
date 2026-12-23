@@ -208,8 +208,8 @@ class ImageTexture : public Texture<T> {
         }
 
         T sample(float u, float v, const Float3& p) const override {
-            auto i = int(std::fabsf(std::fmodf(u, 1.0)) * (width - 1));
-            auto j = int(std::fabsf(std::fmodf(v, 1.0)) * (height - 1));
+            auto i = int(std::fabs(std::fmod(u, 1.0f)) * (width - 1));
+            auto j = int(std::fabs(std::fmod(v, 1.0f)) * (height - 1));
             float pixel[4] = {0.0f, 0.0f, 0.0f, 0.0f};
             if (resource) {
                 prism::TextureLookup options{};
@@ -223,8 +223,8 @@ class ImageTexture : public Texture<T> {
         }
 
         T sampleInterp(float u, float v, const Float3& p) const override {
-            auto i = std::fabsf(std::fmodf(u, 1.0)) * (width - 1);
-            auto j = std::fabsf(std::fmodf(v, 1.0)) * (height - 1);
+            auto i = std::fabs(std::fmod(u, 1.0f)) * (width - 1);
+            auto j = std::fabs(std::fmod(v, 1.0f)) * (height - 1);
             float pixel[4] = {0.0f, 0.0f, 0.0f, 0.0f};
             if (resource) {
                 prism::TextureLookup options{};

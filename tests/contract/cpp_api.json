@@ -10246,11 +10246,18 @@
    "index": 11,
    "header": "prism/session.h"
   },
+  "prism::SessionStatus::passScratchBytes": {
+   "kind": "field",
+   "type": "uint64_t",
+   "default": "0",
+   "index": 13,
+   "header": "prism/session.h"
+  },
   "prism::SessionStatus::preparing": {
    "kind": "field",
    "type": "bool",
    "default": "false",
-   "index": 13,
+   "index": 14,
    "header": "prism/session.h"
   },
   "prism::SessionStatus::revision": {

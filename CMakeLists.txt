@@ -15,7 +15,7 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS version")
 # The one version of PrismRT: the library (prism::Version()), the CLI banner,
 # prismrt.__version__ and the wheel (tools/build_wheel.py reads these two lines).
 # PRISM_VERSION_SUFFIX is the PEP 440 pre-release part ("a1" for a first alpha); empty for a final release.
-project(PrismRT VERSION 1.0.1 LANGUAGES CXX)
+project(PrismRT VERSION 1.1.0 LANGUAGES CXX)
 set(PRISM_VERSION_SUFFIX "")
 set(PRISM_VERSION_STRING "${PROJECT_VERSION}${PRISM_VERSION_SUFFIX}")
 

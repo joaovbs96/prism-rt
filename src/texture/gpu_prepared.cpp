@@ -1,5 +1,6 @@
 #include "gpu_prepared.h"
 
+#include <OpenEXRConfig.h>
 #include <openexr.h>
 #include <tbb/enumerable_thread_specific.h>
 #include <tbb/parallel_for.h>
@@ -19,6 +20,13 @@
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
+
+// exr_get_tile_counts came with OpenEXR 3.2.
+#if OPENEXR_VERSION_MAJOR > 3 || (OPENEXR_VERSION_MAJOR == 3 && OPENEXR_VERSION_MINOR >= 2)
+#define PRISM_EXR_HAS_TILE_COUNTS 1
+#else
+#define PRISM_EXR_HAS_TILE_COUNTS 0
 #endif
 
 namespace prism::gpu_texture {
@@ -224,10 +232,20 @@ PreparedLevel LevelZeroFromPrepared(std::filesystem::path const &path, Header *h
     const Header h = MakeHeader(uint32_t(width), uint32_t(height), uint32_t(channels), component,
                                 uint32_t(flagsValue), peak, 0);
     int32_t tileWidth = 0, tileHeight = 0, tilesX = 0, tilesY = 0;
+#if PRISM_EXR_HAS_TILE_COUNTS
     if (exr_get_tile_sizes(ctx, 0, 0, 0, &tileWidth, &tileHeight) != EXR_ERR_SUCCESS ||
         exr_get_tile_counts(ctx, 0, 0, 0, &tilesX, &tilesY) != EXR_ERR_SUCCESS || tileWidth <= 0 || tileHeight <= 0 ||
         int64_t(tilesX) * tileWidth < width || int64_t(tilesY) * tileHeight < height)
         return unavailable("prepared texture tiles");
+#else
+    // exr_get_tile_counts is missing from OpenEXR before 3.2. Level 0's counts
+    // are the ceilings of its size over the tile size.
+    if (exr_get_tile_sizes(ctx, 0, 0, 0, &tileWidth, &tileHeight) != EXR_ERR_SUCCESS || tileWidth <= 0 ||
+        tileHeight <= 0)
+        return unavailable("prepared texture tiles");
+    tilesX = int32_t((int64_t(width) + tileWidth - 1) / tileWidth);
+    tilesY = int32_t((int64_t(height) + tileHeight - 1) / tileHeight);
+#endif
 
     level0->resize(size_t(h.levels[0].bytes));
     const uint32_t componentBytes = ComponentBytes(component);
