@@ -830,6 +830,7 @@ std::string FallbackSummary(std::string const& error)
     if (error.find("device lost") != std::string::npos) return "GPU device lost";
     if (error.find("out of device memory") != std::string::npos) return "out of GPU memory";
     if (error.starts_with("DXC failed") || error.starts_with("cannot run")) return "kernel compile failed";
+    if (error.starts_with("too many lights")) return "too many lights for the GPU";
     std::string summary = error.substr(0, error.find_first_of("\r\n"));
     if (summary.size() > 60) summary = summary.substr(0, 57) + "...";
     return summary;
@@ -2638,6 +2639,10 @@ bool MetalDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     previous.reset();
     auto const t1 = Clock::now();
     for (auto const& warning : data->warnings) std::cerr << "PrismRT Metal: " << warning << '\n';
+    if (std::string limit = gpu::LightLimitError(data->analyticLights); !limit.empty()) {
+        if (error) *error = std::move(limit);
+        return fail();
+    }
     // The MDL link step patches materials and adds MDL textures and images,
     // so it runs before the upload.
     if (!buildPipeline(error, mirrored)) {

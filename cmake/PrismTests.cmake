@@ -472,6 +472,18 @@ add_test(NAME prism_gpu_instance_split_test COMMAND prism_gpu_instance_split_tes
 add_executable(prism_gpu_dispatch_parts_test tests/unit/devices/gpu_dispatch_parts.cpp)
 target_link_libraries(prism_gpu_dispatch_parts_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_dispatch_parts_test COMMAND prism_gpu_dispatch_parts_test)
+# A scene with more lights than the GPU devices take; it renders on the CPU,
+# which strict mode does not allow.
+add_executable(prism_gpu_light_limit_test tests/unit/devices/gpu_light_limit.cpp)
+target_link_libraries(prism_gpu_light_limit_test PRIVATE PrismRT::core)
+foreach(_device vulkan metal)
+    string(TOUPPER ${_device} _option)
+    if(PRISM_ENABLE_${_option})
+        add_test(NAME prism_gpu_light_limit_${_device} COMMAND prism_gpu_light_limit_test ${_device})
+        set_tests_properties(prism_gpu_light_limit_${_device} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0" LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+endforeach()
 
 add_executable(prism_gpu_acceleration_budget_test tests/unit/devices/gpu_acceleration_budget.cpp)
 target_link_libraries(prism_gpu_acceleration_budget_test PRIVATE PrismRT::core)
