@@ -120,7 +120,9 @@ float roundCubicStep(float4 q, float4 v, float4 w, float side)
     const float root = -side * sqrt(max(inside, 0.0f));
     const float g = side * v.z * sqrt(max(disc, 0.0f) / e);
     // The root in the form without cancellation.
-    const float s = f * g < 0.0f ? (f - g) / au : -(f * f - v.z * v.z * inside) / (e * (f + g));
+    float s = 0.0f;
+    if (f * g < 0.0f) s = (f - g) / au;
+    else if (f + g != 0.0f) s = -(f * f - v.z * v.z * inside) / (e * (f + g));
     return s * (e / max(e + bend + root * w.z, 0.1f * e));
 }
 
