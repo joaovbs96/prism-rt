@@ -3131,10 +3131,12 @@ struct PathTracer {
                 PRISM_COST_EXTEND_END(costExtend, inMedium);
                 return hit;
             }
-            float3 transmittance = exp(-(path.medium.sigmaA + path.medium.sigmaS) * hit.surface.t);
+            const float3 transmittance = exp(-(path.medium.sigmaA + path.medium.sigmaS) * hit.surface.t);
             const float factor = path.probePhase / (path.probePhase * average(transmittance) + path.probeDensity);
 #if PRISM_FEATURE_VOLUMES
-            transmittance *= volumeLightTransmittance(path.ray, hit.surface.t);
+            const float3 volumes = volumeLightTransmittance(path.ray, hit.surface.t);
+            path.weight *= volumes;
+            path.throughput *= volumes;
 #endif
             path.weight *= transmittance * factor;
             path.throughput *= transmittance * factor;
@@ -4225,13 +4227,7 @@ struct PathTracer {
                                          sampleSettings);
         SampleResult result;
         result.coverage = sampleSettings.transparentEscapes && traced.outcome == kPrimaryEscaped ? 0.0f : 1.0f;
-#if PRISM_FEATURE_VOLUMES
-        // A camera ray that leaves the scene still shows the emission of the volumes it crossed.
-        const float3 radiance = result.coverage == 0.0f ? path.volumeGlow : traced.radiance;
-#else
-        const float3 radiance = result.coverage == 0.0f ? (float3)0.0f : traced.radiance;
-#endif
-        float3 color = radiance;
+        float3 color = result.coverage == 0.0f ? (float3)0.0f : traced.radiance;
         if (sampleSettings.sampleClamp > 0.0f) {
             const float peak = maxComponent(color);
             if (peak > sampleSettings.sampleClamp) color *= sampleSettings.sampleClamp / peak;
@@ -4240,9 +4236,8 @@ struct PathTracer {
         result.guide = path.guide;
         if (approx) {
             // Scaled as the colour.
-            float scale = sampleSettings.exposureScale;
-            if (result.coverage == 0.0f) result.guide.direct = radiance;
-            const float peak = maxComponent(radiance);
+            float scale = result.coverage == 0.0f ? 0.0f : sampleSettings.exposureScale;
+            const float peak = maxComponent(traced.radiance);
             if (sampleSettings.sampleClamp > 0.0f && peak > sampleSettings.sampleClamp)
                 scale *= sampleSettings.sampleClamp / peak;
             result.guide.direct *= scale;
@@ -4253,23 +4248,33 @@ struct PathTracer {
         result.aovs.specular = (float3)0.0f;
         result.aovs.emission = (float3)0.0f;
         result.aovs.normal = (float3)0.0f;
-        if (aovs) {
+        if (aovs && result.coverage != 0.0f) {
             // The colour's scale: sample clamp and exposure (the contributions
             // were clamped as they were gathered).
             float scale = sampleSettings.exposureScale;
             if (sampleSettings.sampleClamp > 0.0f) {
-                const float peak = maxComponent(radiance);
+                const float peak = maxComponent(traced.radiance);
                 if (peak > sampleSettings.sampleClamp) scale *= sampleSettings.sampleClamp / peak;
             }
-            if (result.coverage == 0.0f) {
-                result.aovs.emission = radiance * scale;
-            } else {
-                result.aovs.albedo = path.aov.albedo;
-                result.aovs.normal = path.aov.normal;
-                result.aovs.diffuse = path.aov.diffuse * scale;
-                result.aovs.specular = path.aov.specular * scale;
-                result.aovs.emission = path.aov.emission * scale;
-            }
+            result.aovs.albedo = path.aov.albedo;
+            result.aovs.normal = path.aov.normal;
+            result.aovs.diffuse = path.aov.diffuse * scale;
+            result.aovs.specular = path.aov.specular * scale;
+            result.aovs.emission = path.aov.emission * scale;
+        }
+#endif
+#if PRISM_FEATURE_VOLUMES
+        if (result.coverage == 0.0f) {
+            // A camera ray that leaves the scene still shows the emission of the volumes it crossed.
+            float scale = sampleSettings.exposureScale;
+            const float peak = maxComponent(path.volumeGlow);
+            if (sampleSettings.sampleClamp > 0.0f && peak > sampleSettings.sampleClamp)
+                scale *= sampleSettings.sampleClamp / peak;
+            result.color = path.volumeGlow * scale;
+            if (approx) result.guide.direct = result.color;
+#if PRISM_LIGHT_AOVS
+            if (aovs) result.aovs.emission = result.color;
+#endif
         }
 #endif
         return result;
