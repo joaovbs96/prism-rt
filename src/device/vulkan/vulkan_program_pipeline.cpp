@@ -280,8 +280,7 @@ bool VulkanDevice::Impl::prepareMaterials(std::shared_ptr<const gpu::MdlShaderCo
         uploadedMaterialCode.reset();
         if (!upload(kSlotArgumentBlocks, code.argumentBlocks.data(), code.argumentBlocks.size()) ||
             !upload(kSlotRoData, code.roData.data(), code.roData.size())) {
-            if (error)
-                *error = "cannot allocate the materials' buffers: the device is out of memory or the allocation failed";
+            if (error) *error = "cannot allocate the materials' buffers";
             return false;
         }
         uploadedMaterialCode = shared;

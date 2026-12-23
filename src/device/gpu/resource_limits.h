@@ -110,6 +110,10 @@ public:
     }
     // An acquire() was refused since the last call (and clears it).
     bool takeRefused() { return m_refused.exchange(false); }
+    // The bytes of the last allocation that failed for lack of memory, since
+    // it was set to 0.
+    uint64_t failed() const { return m_failed.load(); }
+    void setFailed(uint64_t bytes) { m_failed.store(bytes); }
     // The error of a refused allocation.
     std::string limitError() const
     {
@@ -133,6 +137,7 @@ private:
     uint32_t m_limit = 0, m_reserved = 0;
     std::atomic<uint32_t> m_live{0};
     std::atomic<bool> m_refused{false};
+    std::atomic<uint64_t> m_failed{0};
 };
 
 // The allocations a scene's preparation needs at least: one per image, one

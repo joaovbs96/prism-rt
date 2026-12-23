@@ -212,4 +212,9 @@ private:
 
 bool GpuVerbose();
 
+// Throws `message` for a render that failed with the device's `error`, as the
+// prism::Error the error's text names: "device lost" (DeviceLost), "out of
+// device memory" (OutOfMemory); else as std::runtime_error.
+[[noreturn]] void ThrowRenderFailure(std::string const& message, std::string const& error);
+
 } // namespace prism::device::gpu
