@@ -391,7 +391,7 @@ class Scene:
         self._register("light", handle, d, name)
         return handle
 
-    def add_volume(self, file: str | None = None, *, grid_name: str = "density", values=None, dims=None,
+    def add_volume(self, file: str | None = None, *, grid_name: str = "density", values=None,
                    index_to_object=None, desc: _prism.VolumeDesc | None = None,
                    name: str | None = None, **fields) -> _prism.VolumeId:
         """A heterogeneous volume rendered (CPU and Vulkan) under its

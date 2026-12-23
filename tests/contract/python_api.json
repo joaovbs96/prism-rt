@@ -5295,14 +5295,6 @@
         "value": null
        },
        "kind": "keyword_only",
-       "name": "dims"
-      },
-      {
-       "annotation": null,
-       "default": {
-        "value": null
-       },
-       "kind": "keyword_only",
        "name": "index_to_object"
       },
       {
