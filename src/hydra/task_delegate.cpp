@@ -584,6 +584,12 @@ void PrismTaskDelegate::PrimsDirtied(HdSceneIndexBase const &sender,
                         kind = prism::hydra::SceneDirtyKind::Prototype;
                     else if (text.rfind("materialBindings", 0) == 0)
                         kind = prism::hydra::SceneDirtyKind::Material;
+                    else if (!prim.dataSource) {
+                        // UsdImaging also announces edits of class prims and
+                        // instance proxies, which the scene leaves out.
+                        marked = true;
+                        continue;
+                    }
                     notices.push_back({kind, std::move(dirtyPaths),
                         entry.primPath.GetString() + ": " + text});
                     marked = true;

@@ -227,8 +227,8 @@ int main(int argc, char** argv)
         if (!stage->GetRootLayer()->ImportFromString(kStage)) throw std::runtime_error("invalid test stage");
         auto engine = MakeEngine();
         std::vector<float> previous = Render(*engine, stage);
-        // `structural`: prims are added or removed, which may rebuild the scene.
-        auto step = [&](const char* name, std::function<void()> const& edit, bool structural = false) {
+        // `mayRebuild`: prims are added or removed, or link collections change (the categories of all prims).
+        auto step = [&](const char* name, std::function<void()> const& edit, bool mayRebuild = false) {
             const VtDictionary before = engine->GetRenderStats();
             edit();
             std::vector<float> updated = Render(*engine, stage);
@@ -243,7 +243,7 @@ int main(int argc, char** argv)
                 differing += updated[i] != fresh[i];
             }
             previous = std::move(updated);
-            if (moved != 0 && differing == 0 && (!rebuilt || pinned || structural)) {
+            if (moved != 0 && differing == 0 && (!rebuilt || pinned || mayRebuild)) {
                 std::printf("ok: %s\n", name);
                 return;
             }
@@ -280,7 +280,7 @@ int main(int argc, char** argv)
         step("move the light in its prototype", [&] { move("/World/Street/Lamps/Lamp/Bulb", GfVec3d(0, 0.5, 0)); });
         step("light its shade too", [&] {
             UsdLuxLightAPI(prim("/World/Street/Lamps/Lamp/Bulb")).GetLightLinkCollectionAPI().GetExcludesRel().SetTargets({});
-        });
+        }, true);
         step("move an outer instancer", [&] { move("/World/Outer", GfVec3d(0, 0.4, 0.5)); });
         step("move an outer instance", [&] {
             outer.GetPositionsAttr().Set(VtVec3fArray{{-2.5f, 0, -2}, {1.5f, 0, -1}});
