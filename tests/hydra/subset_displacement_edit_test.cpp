@@ -40,6 +40,7 @@ struct State {
     bool preview = false;  // /Raised is a preview surface, whose displacement moves nothing
     bool moving = false;  // the points bend further over the shutter
     bool glowing = false;  // double-sided, and /Raised has a back-surface variant (an emissive gltf_pbr)
+    bool faceless = false;  // the mesh has no faces yet
 };
 
 // Four quads around the origin; `bend` moves their middle point.
@@ -62,9 +63,10 @@ Entry Panel(State const &state)
     auto pointsPv = HdPrimvarSchema::Builder().SetPrimvarValue(points).SetInterpolation(
         HdPrimvarSchema::BuildInterpolationDataSource(HdPrimvarSchemaTokens->vertex)).Build();
     auto topology = HdMeshTopologySchema::Builder()
-        .SetFaceVertexCounts(HdRetainedTypedSampledDataSource<VtIntArray>::New({4, 4, 4, 4}))
+        .SetFaceVertexCounts(HdRetainedTypedSampledDataSource<VtIntArray>::New(
+            state.faceless ? VtIntArray{} : VtIntArray{4, 4, 4, 4}))
         .SetFaceVertexIndices(HdRetainedTypedSampledDataSource<VtIntArray>::New(
-            {0, 1, 4, 3, 1, 2, 5, 4, 3, 4, 7, 6, 4, 5, 8, 7})).Build();
+            state.faceless ? VtIntArray{} : VtIntArray{0, 1, 4, 3, 1, 2, 5, 4, 3, 4, 7, 6, 4, 5, 8, 7})).Build();
     auto xform = HdXformSchema::Builder().SetMatrix(
         HdRetainedTypedSampledDataSource<GfMatrix4d>::New(GfMatrix4d(1))).Build();
     return {SdfPath("/Panel"), HdPrimTypeTokens->mesh, BoundTo(state.meshMaterial, HdRetainedContainerDataSource::New(
@@ -281,18 +283,22 @@ int RunSubsetDisplacementEditTests()
         material(.35f, state.color, "another height of a moving mesh");
         material(.35f, {.4f, .4f, .8f}, "another colour of a moving mesh");
 
-        // A rebuilt scene keeps its second snapshot: that one finds the displacing material of a
-        // double-sided mesh's subset too, after an edit of it.
+        // A mesh that gets its faces rebuilds the scene, then the edited material refreshes. The second
+        // snapshot must still find what displaces the subset of a double-sided mesh.
         State glow;
-        glow.glowing = true;
+        glow.glowing = glow.faceless = true;
         Fixture rebuilt;
         Load(rebuilt, glow);
         const VtDictionary loaded = rebuilt.bridge->GetStats();
+        glow.faceless = false;
         glow.color = {.3f, .8f, .3f};
-        rebuilt.scene->AddPrims({Raised(glow)});
-        rebuilt.bridge->MarkSceneDirtyBatch({{SceneDirtyKind::Structure, {panel}}, {SceneDirtyKind::Material, {raised}}});
+        rebuilt.scene->AddPrims({Panel(glow), Raised(glow)});
+        rebuilt.bridge->MarkSceneDirtyBatch(
+            {{SceneDirtyKind::Prototype, {panel}}, {SceneDirtyKind::Material, {raised}}});
         rebuilt.Render();
         const VtDictionary stats = rebuilt.bridge->GetStats();
+        Require(Stat(stats, "prototypeUpdateFallbacks") > Stat(loaded, "prototypeUpdateFallbacks"),
+                "a mesh that gets its faces: the scene was not rebuilt");
         Require(Stat(stats, "spareSnapshotsInstalled") > Stat(loaded, "spareSnapshotsInstalled") &&
                 Stat(stats, "spareSnapshotsDiscarded") == Stat(loaded, "spareSnapshotsDiscarded"),
                 "a rebuilt scene lost its second snapshot");
