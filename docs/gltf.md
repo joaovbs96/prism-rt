@@ -31,7 +31,7 @@ PrismRT has a built-in loader for glTF files and one for OBJ files. OpenUSD open
 The command line and these Python functions use the plugin when OpenUSD has one for the file, and the built-in loader otherwise.
 
 - `PRISM_SCENE_LOADER=usd` asks for the plugin, and is an error where there is none. `PRISM_SCENE_LOADER=native` asks for the built-in loader. The variable is an [unsupported override](environment.md#class-c-unsupported-overrides).
-- When a plugin opens the file, one line of the output names it: `glTF: opened with OpenUSD's plugin usdGltf (<path of the plugin>)`. OpenUSD takes the first plugin that it finds for an extension, so a plugin on `PXR_PLUGINPATH_NAME` comes before a packaged one.
+- When a plugin opens the file, one line of the output names it: `glTF: opened with OpenUSD's plugin usdGltf_plugin (<path of the plugin>)`. OpenUSD takes the first plugin that it finds for an extension, so a plugin on `PXR_PLUGINPATH_NAME` comes before a packaged one.
 - The options in the table above, the [default dome](site/usd_support.md#default-dome) and the results of the Python functions are the same with both loaders. [`--strict`](hydra_settings.md#strict-mode) also fails when the plugin drops or replaces data of the file.
 
 The sections below describe the built-in loader. The [plugins that PrismRT is tested with](https://github.com/joaovbs96/USD-Fileformat-plugins) give the same images, with these differences:

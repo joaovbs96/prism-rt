@@ -1,0 +1,20 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    subLayers = [@./motion_curves_deform.usda@]
+    upAxis = "Y"
+    metersPerUnit = 1
+    startTimeCode = 0
+    endTimeCode = 2
+    timeCodesPerSecond = 24
+)
+
+# The strands with velocities of motion_curves_deform.usda alone.
+over "World"
+{
+    over "Bending" (
+        active = false
+    )
+    {
+    }
+}

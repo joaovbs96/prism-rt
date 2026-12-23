@@ -44,7 +44,7 @@ To apply a `RenderSettings` prim, right-click it in the prim browser and choose 
 
 usdview's default dome light, which the PrismRT usdview launchers turn on, lights every scene, as it does with every renderer: it adds to the stage's own lights and dome lights, and emissive geometry does not turn it off ([Default dome](site/usd_support.md#default-dome)). **Lights > Enable Default Dome Light** turns it off. `prism_hydra_render` acts as a host that supplies this dome, and applies it to every scene, lit or not; `--default-dome false` turns it off.
 
-**Prism > Environment...** lights the scene with an HDR image of your choice. It writes a dome light to the session layer only, never to your files.
+**Prism > Environment...** lights the scene with an HDR image of your choice. It writes a dome light to the session layer only, never to your files. The default dome is off while that light is on; **Off** in the dialog brings your setting back, and usdview never saves the temporary state.
 
 ### Colour
 
@@ -170,7 +170,7 @@ PNG, JPEG and other 8-bit colour outputs are dithered by default (`oiio:dither=1
 | `primvars:st`, or `st` with `sourceType` `primvar` | Texture coordinates | `<var>.U/V` |
 | `primId`, `instanceId`, `elementId` | Ids of the prim, instance and face | `<var>.id` |
 
-`<var>` is the name of the `RenderVar` prim. Depth, normal, position, texture coordinate and id AOVs are exact values at the pixel centre, without anti-aliasing. Spheres have no faces, so their `elementId` is -1. `primId` holds the Hydra render index's prim ids, which name no USD prim by themselves and depend on the order in which the host adds prims; `instanceId` holds Hydra's instance index.
+`<var>` is the name of the `RenderVar` prim. Depth, normal, position, texture coordinate and id AOVs are exact values at the pixel centre, without anti-aliasing. Spheres and curves have no faces, so their `elementId` is -1. `primId` holds the Hydra render index's prim ids, which name no USD prim by themselves and depend on the order in which the host adds prims; `instanceId` holds Hydra's instance index.
 
 <figure class="pr-compare" markdown="span">
   ![A bathroom, the denoised colour](images/guides/hydra_aov_color.jpg){ loading=lazy data-label="denoised" }
@@ -220,6 +220,8 @@ hdPrism uses only Hydra's render delegate API, so any Hydra application can use 
 An application loads hdPrism from its plugin folder through `PXR_PLUGINPATH_NAME`. The folder also holds hdPrismImaging, a small library that links only OpenUSD and gives Hydra the colour spaces of lights and MaterialX documents ([Colour-space adapters](hydra_internals.md#colour-space-adapters)). `prism_env.ps1` and `prism_env.sh` set it. [Third-party hosts](hydra_internals.md#third-party-hosts) describes what the delegate expects from a host.
 
 A host that saves images once the render converges should first check the `renderError` and `snapshotError` render statistics: a converged render can be a failed one, whose AOVs are then empty. The `displayedFrameCurrent` statistic says whether the image on show is of the current scene and camera. See [Converged images](hydra_internals.md#converged-images).
+
+A host that wants to draw only when there is something new to show reads the `imageRevision` statistic. See [Skipping an `Execute`](hydra_internals.md#skipping-an-execute).
 
 Hosts other than usdview get whole-prim selection highlights for instances, unless they supply complete selection data.
 

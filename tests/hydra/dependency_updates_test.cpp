@@ -49,6 +49,33 @@ HdContainerDataSourceHandle NestedInstances(VtIntArray indices,bool outer,float 
     return HdOverlayContainerDataSource::New(HdRetainedContainerDataSource::New(
         HdInstancerTopologySchemaTokens->instancerTopology,topology),data);
 }
+HdContainerDataSourceHandle InstancedBy(char const* instancer,char const* root) {
+    auto by=HdInstancedBySchema::Builder()
+        .SetPaths(HdRetainedTypedSampledDataSource<VtArray<SdfPath>>::New({SdfPath(instancer)}))
+        .SetPrototypeRoots(HdRetainedTypedSampledDataSource<VtArray<SdfPath>>::New({SdfPath(root)})).Build();
+    return HdRetainedContainerDataSource::New(HdInstancedBySchemaTokens->instancedBy,by);
+}
+HdContainerDataSourceHandle Xform(GfMatrix4d const& matrix) {
+    auto xform=HdXformSchema::Builder().SetMatrix(HdRetainedTypedSampledDataSource<GfMatrix4d>::New(matrix))
+        .SetResetXformStack(HdRetainedTypedSampledDataSource<bool>::New(true)).Build();
+    return HdRetainedContainerDataSource::New(HdXformSchemaTokens->xform,xform);
+}
+// A native instance listed as /Instancer's prototype, as UsdImaging delivers it: the instancer
+// inserted for it has no xform, and its instance transform is the prototype root's.
+HdContainerDataSourceHandle NativeInstancer(GfMatrix4d const& root) {
+    HdDataSourceBaseHandle arrays[]={HdRetainedTypedSampledDataSource<VtIntArray>::New({0})};
+    auto topology=HdInstancerTopologySchema::Builder()
+        .SetPrototypes(HdRetainedTypedSampledDataSource<VtArray<SdfPath>>::New({SdfPath("/Proto/Native/Card")}))
+        .SetInstanceIndices(HdRetainedSmallVectorDataSource::New(1,arrays))
+        .SetInstanceLocations(HdRetainedTypedSampledDataSource<VtArray<SdfPath>>::New({SdfPath("/Proto")})).Build();
+    auto transforms=HdPrimvarSchema::Builder().SetPrimvarValue(
+        HdRetainedTypedSampledDataSource<VtArray<GfMatrix4d>>::New({root}))
+        .SetInterpolation(HdPrimvarSchema::BuildInterpolationDataSource(HdPrimvarSchemaTokens->instance)).Build();
+    return HdOverlayContainerDataSource::New(HdRetainedContainerDataSource::New(
+        HdInstancerTopologySchemaTokens->instancerTopology,topology,
+        HdPrimvarsSchemaTokens->primvars,HdRetainedContainerDataSource::New(
+            HdInstancerTokens->instanceTransforms,transforms)),InstancedBy("/Instancer","/Proto"));
+}
 HdContainerDataSourceHandle ManyInstances(int count, int moved=-1) {
     VtIntArray indices; VtVec3fArray positions;
     for(int i=0;i<count;++i) {
@@ -278,6 +305,34 @@ int RunDependencyUpdateTests() {
             Require(oldFrame->pickScene->PickPixel(16,16,&retained)==hadOld &&
                     (!hadOld || retained.worldPoint==oldHit.worldPoint),
                     "Sparse placement edit modified a retained frame");
+        }
+        {
+            GfMatrix4d root(1); root.SetScale(GfVec3d(.5,.8,1)); root.SetTranslateOnly(GfVec3d(.2,.3,0));
+            // The same copies of a plain mesh with the root's transform.
+            auto expected=[&](float first) {
+                Fixture plain;
+                plain.scene->AddPrims({{SdfPath("/Proto"),HdPrimTypeTokens->mesh,HdOverlayContainerDataSource::New(
+                        InstancedBy("/Instancer","/Proto"),Xform(root),Plane())},
+                    {SdfPath("/Instancer"),HdPrimTypeTokens->instancer,Instances({0,1},first)},
+                    {SdfPath("/Dome"),HdPrimTypeTokens->domeLight,Dome()}});
+                plain.Render(); return Read<float>(plain.color);
+            };
+            Fixture fixture;
+            fixture.scene->AddPrims({{SdfPath("/Proto"),TfToken(),HdOverlayContainerDataSource::New(
+                    InstancedBy("/Instancer","/Proto"),Xform(root))},
+                {SdfPath("/Proto/Native"),HdPrimTypeTokens->instancer,NativeInstancer(root)},
+                {SdfPath("/Proto/Native/Card"),HdPrimTypeTokens->mesh,HdOverlayContainerDataSource::New(
+                    InstancedBy("/Proto/Native","/Proto/Native/Card"),Xform(GfMatrix4d(1)),Plane())},
+                {SdfPath("/Instancer"),HdPrimTypeTokens->instancer,Instances({0,1})},
+                {SdfPath("/Dome"),HdPrimTypeTokens->domeLight,Dome()}});
+            fixture.Render();
+            Require(Read<float>(fixture.color)==expected(-.5f),
+                    "A native instance listed as a prototype does not get its transform once");
+            fixture.scene->AddPrims({{SdfPath("/Instancer"),HdPrimTypeTokens->instancer,Instances({0,1},-.4f)}});
+            fixture.bridge->MarkSceneDirty(SceneDirtyKind::Placement,SdfPath("/Instancer")); fixture.Render();
+            Require(Stat(fixture.bridge->GetStats(),"lastPlacementRecordsVisited")==1 &&
+                    Read<float>(fixture.color)==expected(-.4f),
+                    "A moved copy of a native instance listed as a prototype differs from a fresh scene");
         }
         std::cout << "Dependency-local prototype and placement tests passed\n";
         return 0;

@@ -126,7 +126,7 @@ scene.commit()
 ```
 
 - `prism.gltf.load` takes `light_scale` and `variant`, as `--gltf-light-scale` and `--gltf-variant`. Its result lists the file's cameras in `cameras` (`name`, `index`, `desc`; not added to the scene). `prism.gltf.camera(gltf, "top", width, height)` picks one by name or index and gives it the image's aspect ratio, as `--camera` does: pass it as `create_session`'s `camera` or `SessionOptions.camera_desc`.
-- `prism.gltf.load` and `prism.obj.load` open a file with the same [loader](gltf.md#loaders) as the command line: the built-in one, or OpenUSD's file format plugin. The built-in loaders do not load OpenUSD. With both, the meshes placed once are one mesh in world space (`result.mesh`, prim id 0), and `result.meshes` and `result.instances` list everything the file added. If `prismrt.usd` cannot be imported, for example because another USD build is loaded, the built-in loader opens the file.
+- `prism.gltf.load` and `prism.obj.load` open a file with the same [loader](gltf.md#loaders) as the command line: the built-in one, or OpenUSD's file format plugin. The built-in loaders do not load OpenUSD (`create_scene` does when it can, for the texture of the default dome, unless `default_dome=False`). With both, the meshes placed once are one mesh in world space (`result.mesh`, prim id 0), and `result.meshes` and `result.instances` list everything the file added. If `prismrt.usd` cannot be imported, for example because another USD build is loaded, the built-in loader opens the file.
 - `prism.environment_from_file(path, exposure=0)` is the command line's `--env FILE --env-exposure STOPS`, and `prism.constant_environment(color, exposure=0)` is `--env-color`. Add the result with `scene.add_environment(desc=...)`. The command line uses them in place of the file's domes: pass `domes=False` to `prism.usd.load` and `dome=False` to `add_backdrop`.
 
 ### USD
@@ -246,7 +246,7 @@ See [In-memory textures](in_memory_textures.md).
 | `add_camera(prism.Camera.look_at(eye, target, vertical_fov=40))` | A camera |
 
 - **Names.** Each call takes `name=` and returns a handle. Other calls accept either. Names are unique across all kinds: a material and an instance cannot both be `"floor"`.
-- **Fields.** Keywords are the fields of the C++ descriptions in snake_case (`prism.LightDesc`, `prism.MeshDesc`). `add_material(diffuse=c)` and `emissive=c` are shortcuts: a Diffuse or Emissive material whose `color` field is `c`, so `update_material` takes `color=`. `desc=` takes a whole description. Enums accept strings, such as `"rect"` or `"face_varying"`.
+- **Fields.** Keywords are the fields of the C++ descriptions in snake_case (`prism.LightDesc`, `prism.MeshDesc`). `add_material(diffuse=c)` and `emissive=c` are shortcuts: a Diffuse or Emissive material whose `color` field is `c`, so `update_material` takes `color=`. `desc=` takes a whole description. Enums accept strings, such as `"rect"` or `"face_varying"`. Progressive rendering is configured with a `prism.ProgressiveOptions`, passed as `create_session(progressive=prism.ProgressiveOptions(cpu_worker_priority="below"))` or set as `SessionOptions.progressive`.
 - **Transforms.** Matrices are 4x4 in USD's layout: row vectors, translation in the last row, local to world. `prism.translate`, `scale`, `rotate`, `look_at` and `identity` return NumPy arrays. Combine them with `a @ b`.
 - **Arrays.** C-contiguous arrays of an accepted type (`float32` or `float64` points, `int32` or `uint32` indices) are read at `commit()` without a Python-side copy. Other arrays are converted. Such an array is read at the first `commit()`, so changes made to it before then are used; after that commit, changes to it take effect only through `update_mesh_points` and another commit.
 - **Light shaping.** `add_light(..., shaping=prism.LightShaping(cone_angle=30))` makes a spot light. Setting any shaping field turns shaping on; `active=False` turns it off.
@@ -361,7 +361,7 @@ scene = prism.Scene.from_dict(r, {
 })
 ```
 
-The entries are the keywords of the `add_*` calls. A section is a dictionary by name, or a list of entries with `name`. References are names or `{"ref": name}`, in any order. Errors name the key path, such as `scene.instances['floor'].materials[0]`. `scene.to_dict()` returns the same form.
+The sections are `materials`, `meshes`, `spheres`, `curves`, `instances`, `lights`, `environments` and `cameras`; `options` holds the scene's options. The entries are the keywords of the `add_*` calls. A section is a dictionary by name, or a list of entries with `name`. References are names or `{"ref": name}`, in any order. Errors name the key path, such as `scene.instances['floor'].materials[0]`. `scene.to_dict()` returns the same form.
 
 ## Sessions, progress and cancellation
 

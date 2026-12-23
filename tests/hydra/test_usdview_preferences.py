@@ -7,9 +7,10 @@ state; a usdview started without them keeps its saved state. The usdview
 launchers of the source tree and of the packages set both, so they start in
 openColorIO with the default dome light on.
 
-Runs the extension's start-up tests from test_usdview_selection_plugin.py and
-checks that every usdview launcher sets the two variables. No renderer or GPU
-device opens.
+Runs the extension's start-up and environment dialog tests from
+test_usdview_selection_plugin.py (the default dome is off under an environment
+and is not saved that way) and checks that every usdview launcher sets the two
+variables. No renderer or GPU device opens.
 
 Exit code 77: Qt or usdview's Python modules are unavailable (skipped).
 """
@@ -81,7 +82,8 @@ def suite():
     tests = unittest.TestSuite()
     for name in PREFERENCE_TESTS:
         tests.addTest(plugin_tests.UsdviewSelectionPluginTest(name))
-    tests.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(LauncherTest))
+    for case in (plugin_tests.UsdviewEnvironmentTest, LauncherTest):
+        tests.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(case))
     return tests
 
 

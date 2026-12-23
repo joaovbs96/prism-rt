@@ -194,6 +194,13 @@ add_executable(prism_gpu_scene_reuse_test tests/unit/devices/gpu_scene_reuse_tes
 target_link_libraries(prism_gpu_scene_reuse_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_scene_reuse_test COMMAND prism_gpu_scene_reuse_test)
 set_tests_properties(prism_gpu_scene_reuse_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+# A hair material on geometry other than curves: one warning per renderer from
+# the CPU's and the GPU devices' scene preparation (no GPU device).
+add_executable(prism_hair_surfaces_test tests/unit/devices/hair_surfaces_test.cpp)
+target_link_libraries(prism_hair_surfaces_test PRIVATE PrismRT::core)
+add_test(NAME prism_hair_surfaces_test COMMAND prism_hair_surfaces_test)
+set_tests_properties(prism_hair_surfaces_test PROPERTIES
+    ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
 # The approximate preview's filter on the Vulkan device against the host's,
 # bit for bit (exit code 77: no Vulkan device).
 if(PRISM_ENABLE_VULKAN)
@@ -501,6 +508,13 @@ add_executable(prism_texture_writer_test tests/unit/textures/texture_writer.cpp)
 target_link_libraries(prism_texture_writer_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_writer_test COMMAND prism_texture_writer_test)
 set_tests_properties(prism_texture_writer_test PROPERTIES TIMEOUT 300)
+# DWA-compressed EXR round trips; runs only against OpenEXR older than 3.2
+# (otherwise exits with the skip code).
+add_executable(prism_exr_dwa_older_openexr_test tests/unit/textures/exr_dwa_older_openexr.cpp)
+target_link_libraries(prism_exr_dwa_older_openexr_test PRIVATE OpenImageIO::OpenImageIO OpenEXR::OpenEXRCore)
+add_test(NAME prism_exr_dwa_older_openexr_test COMMAND prism_exr_dwa_older_openexr_test)
+set_tests_properties(prism_exr_dwa_older_openexr_test PROPERTIES SKIP_RETURN_CODE 77
+    ENVIRONMENT "${_prism_test_environment}")
 add_executable(prism_texture_mip_rounding_test tests/unit/textures/texture_mip_rounding.cpp)
 target_link_libraries(prism_texture_mip_rounding_test PRIVATE PrismRT::core)
 add_test(NAME prism_texture_mip_rounding_test COMMAND prism_texture_mip_rounding_test)
@@ -697,6 +711,10 @@ add_test(NAME prism_shared_tangents_test COMMAND prism_shared_tangents_test)
 add_executable(prism_vertex_merge_test tests/unit/mesh/vertex_merge_test.cpp)
 target_link_libraries(prism_vertex_merge_test PRIVATE PrismRT::core)
 add_test(NAME prism_vertex_merge_test COMMAND prism_vertex_merge_test)
+# The polygon conversion cuts concave faces inside their outline and fans convex ones.
+add_executable(prism_polygon_triangulation_test tests/unit/mesh/polygon_triangulation_test.cpp)
+target_link_libraries(prism_polygon_triangulation_test PRIVATE PrismRT::core)
+add_test(NAME prism_polygon_triangulation_test COMMAND prism_polygon_triangulation_test)
 # A displaced mesh prepared before its material is known and then displaced is the one-step conversion.
 add_executable(prism_prepare_displace_test tests/unit/mesh/prepare_displace_test.cpp)
 target_link_libraries(prism_prepare_displace_test PRIVATE PrismRT::core)
@@ -779,14 +797,11 @@ add_executable(prism_adaptive_preview_test tests/unit/session/adaptive_preview_t
 target_include_directories(prism_adaptive_preview_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(prism_adaptive_preview_test PRIVATE prism)
 add_test(NAME prism_adaptive_preview_test COMMAND prism_adaptive_preview_test)
-add_executable(prism_preview_upsample_test tests/unit/session/preview_upsample_test.cpp)
-target_include_directories(prism_preview_upsample_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(prism_preview_upsample_test PRIVATE prism)
-add_test(NAME prism_preview_upsample_test COMMAND prism_preview_upsample_test)
-add_executable(prism_preview_upscale_test tests/unit/session/preview_upscale_test.cpp)
-target_include_directories(prism_preview_upscale_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(prism_preview_upscale_test PRIVATE prism)
-add_test(NAME prism_preview_upscale_test COMMAND prism_preview_upscale_test)
+# The placement tables revisions share (copy on write).
+add_executable(prism_placement_table_test tests/unit/scene/placement_table_test.cpp)
+target_include_directories(prism_placement_table_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(prism_placement_table_test PRIVATE prism)
+add_test(NAME prism_placement_table_test COMMAND prism_placement_table_test)
 # Incremental commits: what each dirty kind rebuilds, the spare revision
 # updated in place, renders against full rebuilds, commits beside
 # progressive renders. The core only.

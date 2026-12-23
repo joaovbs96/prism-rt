@@ -1,5 +1,6 @@
 // Curves: USD's counts per type, basis and wrap, refinement against the cubic,
-// wraps, widths, primvars, invalid curves, PrototypeId, and SDK ray hits.
+// wraps, widths, primvars, invalid curves, PrototypeId, SDK ray hits, and the
+// warning about time-sampled points.
 //   prism_curves_test
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -13,6 +14,7 @@
 #include <cstring>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <variant>
 #include <vector>
@@ -117,6 +119,25 @@ void TestLayouts()
             check(layout.varyingCount == c.varying, name + ": varying " + std::to_string(layout.varyingCount));
         }
     }
+    // One point fewer than a curve needs: the warning says how many it takes.
+    for (Type type : {Type::Linear, Type::Cubic})
+        for (Basis basis : {Basis::Bezier, Basis::Bspline, Basis::CatmullRom})
+            for (Wrap wrap : {Wrap::Nonperiodic, Wrap::Periodic, Wrap::Pinned}) {
+                prism::curves::CurveLayout layout;
+                int least = 1;
+                while (!prism::curves::LayoutCurve(type, basis, wrap, uint32_t(least), &layout)) ++least;
+                Curves shorter;
+                shorter.points.assign(size_t(3 * (least - 1)), 0.0f);
+                shorter.counts = {least - 1};
+                shorter.desc.type = type;
+                shorter.desc.basis = basis;
+                shorter.desc.wrap = wrap;
+                const auto refined = prism::curves::Refine(shorter.build(), 1.0);
+                const std::string warning = refined.warnings.empty() ? "" : refined.warnings[0];
+                const size_t number = warning.find_first_of("0123456789", warning.find("need"));
+                check(number != std::string::npos && std::stoi(warning.substr(number)) == least,
+                      "a curve that needs " + std::to_string(least) + " points: '" + warning + "'");
+            }
     // The weights of every basis add up to one.
     for (Basis basis : {Basis::Bezier, Basis::Bspline, Basis::CatmullRom})
         for (double t : {0.0, 0.3, 1.0}) {
@@ -184,6 +205,50 @@ void TestRefinement()
         check(std::abs(t[0] * f[0] + t[1] * f[1] + t[2] * f[2]) < 1e-3f, "bent: frame normal to the tangent");
     }
 
+    // Straight cubics of evenly spaced points: the pieces follow the width,
+    // cubic for vertex widths; a width that is linear along them needs one.
+    struct WidthCase {
+        const char* name;
+        std::vector<float> widths;
+        bool linear;
+    };
+    const WidthCase widthCases[] = {
+        {"0 w w 0", {0.0f, 0.3f, 0.3f, 0.0f}, false}, {"w w w 0", {0.3f, 0.3f, 0.3f, 0.0f}, false},
+        {"0 w w w", {0.0f, 0.3f, 0.3f, 0.3f}, false}, {"taper", {0.3f, 0.2f, 0.1f, 0.0f}, true},
+        {"constant", {0.3f, 0.3f, 0.3f, 0.3f}, true},
+    };
+    for (Basis basis : {Basis::Bezier, Basis::Bspline, Basis::CatmullRom})
+        for (WidthCase const& c : widthCases) {
+            Curves tube;
+            tube.points = {0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3};
+            tube.counts = {4};
+            tube.widths = c.widths;
+            tube.desc.basis = basis;
+            const auto r = prism::curves::Refine(tube.build(), 1.0);
+            const std::string name = std::string("width ") + c.name + ", basis " + std::to_string(int(basis));
+            check(r.curves == 1 && (c.linear ? r.pieces.size() == 1 : r.pieces.size() > 1 && r.pieces.size() <= 16),
+                  name + ": " + std::to_string(r.pieces.size()) + " pieces");
+            if (r.pieces.empty()) continue;
+            // The cone's radius against half the exact width at the same place.
+            const double from = basis == Basis::Bezier ? 0.0 : 1.0, length = basis == Basis::Bezier ? 3.0 : 1.0;
+            double error = 0.0, widest = 0.0;
+            for (int i = 0; i <= 100; ++i) {
+                const double t = 0.01 * i, z = from + length * t;
+                double w[4], d[4], exact = 0.0;
+                prism::curves::CubicWeights(basis, t, w, d);
+                for (int j = 0; j < 4; ++j) exact += 0.5 * w[j] * c.widths[size_t(j)];
+                exact = std::max(0.0, exact);
+                size_t a = r.pieces[0];
+                for (unsigned piece : r.pieces)
+                    if (r.vertices[4 * size_t(piece) + 2] <= z) a = piece;
+                const double z0 = r.vertices[4 * a + 2], z1 = r.vertices[4 * a + 6];
+                const double f = std::clamp((z - z0) / (z1 - z0), 0.0, 1.0);
+                error = std::max(error, std::abs(exact - ((1.0 - f) * r.vertices[4 * a + 3] + f * r.vertices[4 * a + 7])));
+                widest = std::max(widest, exact);
+            }
+            check(error <= 0.051 * widest, name + ": radius error " + std::to_string(error));
+        }
+
     // A straight linear curve: one piece, exactly.
     Curves line;
     line.points = {0, 0, 0, 0, 0, 3};
@@ -240,6 +305,24 @@ void TestData()
     const auto b = prism::curves::Refine(indexed.build(), 1.0);
     check(a.vertices == b.vertices, "indices: the same curve");
 
+    // Of several time samples, the one nearest to time 0.
+    using Times = std::vector<double>;
+    for (Times const& times : {Times{-0.5, -0.25, 0.0, 0.25, 0.5}, Times{-1.0, 0.0, 0.5}}) {
+        Curves line;
+        line.points = {0, 0, 0, 0, 0, 1};
+        line.counts = {2};
+        line.desc.type = Type::Linear;
+        CurvesDesc desc = line.build();
+        std::vector<std::vector<float>> positions;
+        for (double time : times) positions.push_back({float(time), 0, 0, float(time), 0, 1});
+        desc.points.clear();
+        for (size_t i = 0; i < times.size(); ++i)
+            desc.points.push_back({times[i], View(positions[i], 3, prism::DataType::Float32)});
+        const auto nearest = prism::curves::Refine(desc, 1.0);
+        check(nearest.vertices.size() == 8 && nearest.vertices[0] == 0.0f,
+              std::to_string(times.size()) + " time samples: the one nearest to time 0");
+    }
+
     // Vertex widths and a vertex primvar follow the curve; a constant primvar
     // is everywhere.
     Curves varying;
@@ -266,6 +349,49 @@ void TestData()
     mixed.counts = {4, 5};
     const auto m = prism::curves::Refine(mixed.build(), 1.0);
     check(m.curves == 1 && m.droppedCurves == 1 && !m.warnings.empty(), "invalid count: dropped");
+
+    // Negative and non-finite widths count as 0, with one warning. A curve
+    // without any width above 0 is dropped; a tip of 0 is silent.
+    using prism::Interpolation;
+    const float nan = std::numeric_limits<float>::quiet_NaN(), infinite = std::numeric_limits<float>::infinity();
+    struct WidthCase {
+        const char* name;
+        Interpolation interpolation;
+        std::vector<float> widths;
+        size_t invalidWarnings, dropped;
+    };
+    const WidthCase widthCases[] = {
+        {"constant, negative", Interpolation::Constant, {-0.1f}, 1, 2},
+        {"constant, NaN", Interpolation::Constant, {nan}, 1, 2},
+        {"constant, infinite", Interpolation::Constant, {infinite}, 1, 2},
+        {"constant, 0", Interpolation::Constant, {0.0f}, 0, 2},
+        {"uniform, 0", Interpolation::Uniform, {0.0f, 0.1f}, 0, 1},
+        {"uniform, negative", Interpolation::Uniform, {0.1f, -0.1f}, 1, 1},
+        {"varying, 0", Interpolation::Varying, {0.0f, 0.0f, 0.1f, 0.0f}, 0, 1},
+        {"vertex, tips of 0", Interpolation::Vertex, {0.1f, 0.0f, 0.1f, 0.0f}, 0, 0},
+        {"vertex, two invalid", Interpolation::Vertex, {0.1f, nan, -0.1f, 0.1f}, 1, 0},
+    };
+    for (WidthCase const& c : widthCases) {
+        Curves two;
+        two.points = {0, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0, 1};
+        two.counts = {2, 2};
+        two.desc.type = Type::Linear;
+        two.widths = c.widths;
+        two.desc.widthsInterpolation = c.interpolation;
+        const auto r = prism::curves::Refine(two.build(), 1.0);
+        size_t invalid = 0, dropped = 0;
+        for (std::string const& warning : r.warnings) {
+            invalid += warning.find("widths count as 0") != std::string::npos ? 1 : 0;
+            dropped += warning.find("has no width above 0") != std::string::npos ? 1 : 0;
+        }
+        bool sized = true;
+        for (size_t i = 3; i < r.vertices.size(); i += 4)
+            sized = sized && std::isfinite(r.vertices[i]) && r.vertices[i] >= 0.0f;
+        check(invalid == c.invalidWarnings && dropped == c.dropped && r.warnings.size() == invalid + dropped,
+              std::string("widths: warnings (") + c.name + ")");
+        check(r.droppedCurves == c.dropped && r.curves == 2 - c.dropped && sized,
+              std::string("widths: curves (") + c.name + ")");
+    }
 
     // Inconsistent descriptions throw.
     Curves wrong;
@@ -400,6 +526,72 @@ void TestScene()
               scene.addCurves(wrong.build());
           }),
           "inconsistent curves throw when added");
+
+    // Curves without a valid width render nothing; diagnostics say why.
+    line.widths = {-0.1f};
+    line.desc.widthsInterpolation = prism::Interpolation::Constant;
+    instance.prototype = scene.addCurves(line.build());
+    scene.addInstance(instance);
+    scene.commit();
+    int reasons = 0;
+    for (prism::Diagnostic const& diagnostic : scene.diagnostics())
+        reasons += diagnostic.message.find("widths count as 0") != std::string::npos ||
+                           diagnostic.message.find("has no width above 0") != std::string::npos ? 1 : 0;
+    check(reasons == 2, "curves of a negative width: " + std::to_string(reasons) + " diagnostics");
+}
+
+// Time-sampled points render the sample nearest to time 0: a diagnostic once
+// the curves show, and one warning in the renderer's log. Time-sampled
+// transforms and hidden curves give neither.
+void TestDeformingCurves()
+{
+    int logged = 0;
+    prism::RendererOptions options = prism::RendererOptions::FromEnvironment();
+    options.log = [&](prism::LogLevel, std::string_view category, std::string_view) {
+        logged += category == "motion" ? 1 : 0;
+    };
+    prism::Renderer renderer(options);
+    prism::Scene scene = renderer.createScene();
+    const auto reported = [&] {
+        int count = 0;
+        for (prism::Diagnostic const& diagnostic : scene.diagnostics())
+            count += diagnostic.message.find("deformation of curves") != std::string::npos ? 1 : 0;
+        return count;
+    };
+    Curves line;
+    line.points = {0, 0, -1, 0, 0, 1};
+    line.counts = {2};
+    line.desc.type = Type::Linear;
+    prism::InstanceDesc instance;
+    instance.prototype = scene.addCurves(line.build());
+    prism::Matrix4d moved;
+    moved[3][0] = 1.0;
+    instance.transform = {{0.0, prism::Matrix4d()}, {1.0, moved}};
+    scene.addInstance(instance);
+    scene.commit();
+    check(reported() == 0 && logged == 0, "moving curves: no warning");
+
+    static const std::vector<float> later{0, 1, -1, 0, 1, 1};
+    for (int i = 1; i <= 2; ++i) {
+        prism::CurvesDesc desc = line.build();
+        desc.points.push_back({double(i), prism::BufferView::Of(later, 3, prism::DataType::Float32)});
+        instance.prototype = scene.addCurves(desc);
+        instance.visible = false;
+        const prism::InstanceId id = scene.addInstance(instance);
+        scene.commit();
+        check(reported() == 0 && logged == i - 1, "hidden time-sampled points: no warning");
+        scene.setVisible(id, true);
+        scene.commit();
+        check(reported() == 1, "time-sampled points: a diagnostic (" + std::to_string(reported()) + ")");
+        check(logged == 1, "time-sampled points: one warning (" + std::to_string(logged) + ")");
+        scene.setTransform(id, prism::Constant(moved));
+        scene.commit();
+        check(reported() == 0, "time-sampled points: one diagnostic");
+    }
+    SceneManager& manager = prism::detail::SceneAccess::committed(scene);
+    const RayHit hit = manager.cast_ray(initialize_ray(Float3(1.0f, -5.0f, 0.0f), Float3(0, 1, 0)));
+    check(hit.geomid != int(RTC_INVALID_GEOMETRY_ID) && std::abs(hit.t - 4.5f) < 1e-3f,
+          "the points nearest to time 0 render (t " + std::to_string(hit.t) + ")");
 }
 
 } // namespace
@@ -411,6 +603,7 @@ int main()
     TestData();
     TestPrototypeId();
     TestScene();
+    TestDeformingCurves();
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;
