@@ -1,6 +1,12 @@
 #include "material/materialx/resolved_resource.h"
 
+#include "../waiting_loop.h"
 #include "cache/store.h"
+
+#include <pxr/base/plug/registry.h>
+#include <pxr/usd/ar/defineResolver.h>
+#include <pxr/usd/ar/inMemoryAsset.h>
+#include <pxr/usd/ar/writableAsset.h>
 
 #include <chrono>
 #include <atomic>
@@ -8,10 +14,41 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
 #include <vector>
+
+PXR_NAMESPACE_OPEN_SCOPE
+
+// Serves "loops:" assets from memory, after what the test makes an open do.
+class PrismLoopResolver final : public ArResolver {
+public:
+    static inline std::function<void(std::string const &)> opening;
+
+protected:
+    std::string _CreateIdentifier(std::string const &path, ArResolvedPath const &) const override { return path; }
+    std::string _CreateIdentifierForNewAsset(std::string const &path, ArResolvedPath const &) const override
+    {
+        return path;
+    }
+    ArResolvedPath _Resolve(std::string const &path) const override { return ArResolvedPath(path); }
+    ArResolvedPath _ResolveForNewAsset(std::string const &path) const override { return ArResolvedPath(path); }
+    std::shared_ptr<ArAsset> _OpenAsset(ArResolvedPath const &path) const override
+    {
+        if (opening) opening(path.GetPathString());
+        auto bytes = std::make_shared<std::string>("bytes of " + path.GetPathString());
+        return ArInMemoryAsset::FromBuffer(std::shared_ptr<char const>(bytes, bytes->data()), bytes->size());
+    }
+    std::shared_ptr<ArWritableAsset> _OpenAssetForWrite(ArResolvedPath const &, WriteMode) const override
+    {
+        return nullptr;
+    }
+};
+AR_DEFINE_RESOLVER(PrismLoopResolver, ArResolver);
+
+PXR_NAMESPACE_CLOSE_SCOPE
 
 namespace {
 void require(bool condition, char const *message)
@@ -52,6 +89,16 @@ std::filesystem::path uniqueRoot(char const *stem)
 {
     return std::filesystem::temp_directory_path() /
         (stem + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+}
+
+// Must come before the first use of the resolver, which collects the URI schemes.
+void registerLoopResolver(std::filesystem::path const &folder)
+{
+    std::filesystem::create_directories(folder);
+    writeBytes(folder / "plugInfo.json", R"({"Plugins": [{"Name": "prismLoopResolver", "Type": "resource",
+        "Root": ".", "ResourcePath": ".",
+        "Info": {"Types": {"PrismLoopResolver": {"bases": ["ArResolver"], "uriSchemes": ["loops"]}}}}]})");
+    PXR_NS::PlugRegistry::GetInstance().RegisterPlugins(folder.generic_string());
 }
 
 // Threads that read the resolver timestamps of their own files at the same
@@ -136,6 +183,7 @@ int main(int argc, char **argv)
             ~RemoveRoot() { std::error_code ec; std::filesystem::remove_all(path, ec); }
         } removeRoot{root};
         setCacheEnvironment(root / "texture-cache");
+        registerLoopResolver(root / "resolver");
         const PXR_NS::ArResolverContext context;
         const std::string version = "asset-revision-1";
 
@@ -384,6 +432,29 @@ int main(int argc, char **argv)
             require(blue.resource && blue.bytesRead == std::string("blue-bytes").size() &&
                     readBytes(blue.resource->path) == "blue-bytes",
                     "memory resource with a newer timestamp kept its old content");
+        }
+
+        // A resolver may read in a parallel loop under its own lock: a thread waiting for
+        // that loop must not start another preparation, which could wait for the lock.
+        {
+            static thread_local bool reading = false;
+            std::atomic<int> nested{0};
+            WaitingLoop loop;
+            PXR_NS::PrismLoopResolver::opening = [&](std::string const &path) {
+                if (path != "loops:0.png") return;
+                reading = true;
+                loop.wait();
+                reading = false;
+            };
+            const bool joined = loop.run(8, [&](int image) {
+                if (reading) ++nested;
+                prism::materialx::PrepareMaterialResource(
+                    PXR_NS::ArResolvedPath("loops:" + std::to_string(image) + ".png"), PXR_NS::ArResolverContext(),
+                    version, root / "loop-cache", ".png");
+            });
+            PXR_NS::PrismLoopResolver::opening = nullptr;
+            require(joined, "no thread joined the resolver's loop");
+            require(nested == 0, "a thread waiting in a resolver's loop started another preparation");
         }
 
         std::cout << "resolved material resource registry checks passed\n";

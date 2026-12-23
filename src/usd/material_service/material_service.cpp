@@ -368,7 +368,8 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     // capture, so templates never share a program across decodes.
     prism::materialx::ApplyPreviewTextureColorSpaces(netInterface,
         prism::color::UntaggedColorSpace(prism::color::UntaggedColorInput::PreviewTexture, materials.untaggedColors),
-        EightBitColorImage);
+        // Isolated like ArResourceReader's reads: this may open the file through the resolver.
+        [](const VtValue& file) { return tbb::this_task_arena::isolate([&] { return EightBitColorImage(file); }); });
     result.network = CaptureNetwork(netInterface, contextName, materialPath);
     const bool backSurface = RequestsBackSurface(primDataSource);
     if (backSurface) {
