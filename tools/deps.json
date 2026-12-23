@@ -151,7 +151,7 @@
   "usd_fileformats": {
     "_comment": "OpenUSD file format plugins that open glTF (.gltf, .glb) and OBJ (.obj) files, from a fork of adobe/USD-Fileformat-plugins, shipped in the packages and the wheels. tools/build_usd_fileformats.py builds them from the repository at commit; version is its version.json's. cpm: what their CMake adds, each the GitHub archive of commit or the release file of tag, checked against sha512. Nothing in PrismRT links them.",
     "repository": "joaovbs96/USD-Fileformat-plugins", "version": "2026.12",
-    "commit": "a5705b1202d401f161e073bde1e9dc9734bc5386", "licences": ["LICENSE-2.0.txt"],
+    "commit": "d8712b97afb6cedd6e992288533bc855635d7095", "licences": ["LICENSE-2.0.txt"],
     "cpm": {
       "cpm_cmake": { "version": "0.40.2", "repository": "cpm-cmake/CPM.cmake", "tag": "v0.40.2", "file": "CPM.cmake",
         "sha512": "5cb650049473690466c9678ac5f1c42185429c0c12f95e2bab0577c34640fa80c1331b0f46af18ecae258a9eb3c6ed980df4f1cca07650f5ca2a084a88415ffc" },
