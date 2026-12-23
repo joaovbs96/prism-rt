@@ -63,7 +63,7 @@ The paths differ in how the GPU code reaches its resources, how it calls materia
 | Ray tracing | Inline ray queries in a compute kernel | Inline ray queries in a compute kernel; with callables, a ray generation kernel of the converter's ray tracing pipeline |
 | Callables (scenes with many MDL programs) | The compute kernel calls each program as a visible function through a function table in the argument buffer | Each program is a callable shader, compiled to a binary function and linked into the ray generation pipeline; called through the callable shader table |
 | Shader cache | MSL, keyed by the source and by SPIRV-Cross's version and options | metallib, keyed by the source |
-| Compiled pipelines | Kept in Metal binary archives per GPU, macOS version and math mode (`PRISM_METAL_BINARY_ARCHIVE=0` turns them off) | Kept by Metal's own shader cache |
+| Compiled pipelines | Kept in Metal binary archives per GPU, macOS version, math mode and Metal validation setting (`PRISM_METAL_BINARY_ARCHIVE=0` turns them off) | Kept by Metal's own shader cache |
 | Floating point | `PRISM_METAL_MATH_MODE=safe` by default, as strict as the converter's code. `relaxed` and `fast` change the image. `PRISM_METAL_FP_CONTRACT=on` allows fused multiply-add | As DXC's DXIL; the math mode and contraction settings do not apply |
 
 Both paths compile each material set once and cache the result. See [Caches](caches.md). After a change of DXC or its flags, run `PrismRT --clear-cache shaders`.

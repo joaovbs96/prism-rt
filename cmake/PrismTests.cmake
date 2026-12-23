@@ -60,6 +60,11 @@ target_link_libraries(prism_inplace_edit_benchmark PRIVATE prism)
 add_executable(prism_texture_digest tests/unit/textures/texture_digest.cpp)
 target_link_libraries(prism_texture_digest PRIVATE PrismRT::core)
 
+# The file names of Metal's pipeline archives, without a device.
+add_executable(prism_pipeline_archive_target_test tests/unit/devices/pipeline_archive_target.cpp)
+target_link_libraries(prism_pipeline_archive_target_test PRIVATE PrismRT::core)
+add_test(NAME prism_pipeline_archive_target_test COMMAND prism_pipeline_archive_target_test)
+
 if(PRISM_ENABLE_METAL AND PRISM_METAL_SPIRV_CROSS)
     # The Metal kernel's sources, SPIR-V and MSL for a scene, without a GPU.
     add_executable(prism_metal_kernel_dump tools/diagnostics/metal_kernel_dump.cpp)
