@@ -1,0 +1,85 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+    metersPerUnit = 1
+    startTimeCode = 1
+    endTimeCode = 2
+    timeCodesPerSecond = 24
+)
+
+# Polygon meshes whose faces change shape over the shutter, rendered at time 1 with the shutter
+# [0, 1]: the front of the closed box collapses to its lower edge, and the first quad of the strip
+# is concave at the end. Every step keeps the faces and the cut of the frame time.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 20
+        float verticalAperture = 20
+        float2 clippingRange = (0.1, 100)
+        double shutter:open = 0
+        double shutter:close = 1
+        double3 xformOp:translate = (0, 0.3, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "Box"
+    {
+        point3f[] points.timeSamples = {
+            1: [(-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, 0.5, 0.5), (-0.5, 0.5, 0.5), (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5)],
+            2: [(-0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (0.5, -0.5, 0.5), (-0.5, -0.5, 0.5), (-0.5, -0.5, -0.5), (0.5, -0.5, -0.5), (0.5, 0.5, -0.5), (-0.5, 0.5, -0.5)],
+        }
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 2, 3, 1, 5, 6, 2, 5, 4, 7, 6, 4, 0, 3, 7, 3, 2, 6, 7, 4, 5, 1, 0]
+        normal3f[] normals = [(-0.57735, -0.57735, 0.57735), (0.57735, -0.57735, 0.57735), (0.57735, 0.57735, 0.57735), (-0.57735, 0.57735, 0.57735), (-0.57735, -0.57735, -0.57735), (0.57735, -0.57735, -0.57735), (0.57735, 0.57735, -0.57735), (-0.57735, 0.57735, -0.57735)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        color3f[] primvars:displayColor = [(0.8, 0.4, 0.1)]
+        double3 xformOp:translate = (-0.7, 0.5, 0)
+        float3 xformOp:rotateXYZ = (25, -35, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+
+    def Mesh "Strip"
+    {
+        point3f[] points.timeSamples = {
+            1: [(-0.6, -0.3, 0), (-0.2, -0.3, 0), (0.2, -0.3, 0), (0.6, -0.3, 0), (-0.6, 0.5, 0), (-0.2, 0.5, 0), (0.2, 0.5, 0), (0.6, 0.5, 0)],
+            2: [(-0.6, -0.3, 0), (-0.2, -0.3, 0), (0.2, -0.3, 0), (0.6, -0.3, 0), (-0.6, 0.5, 0), (0.1, -0.1, 0.2), (0.2, 0.5, 0), (0.6, 0.5, 0)],
+        }
+        int[] faceVertexCounts = [4, 4, 4]
+        int[] faceVertexIndices = [1, 2, 6, 5, 0, 1, 5, 4, 2, 3, 7, 6]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+            interpolation = "vertex"
+        )
+        uniform token subdivisionScheme = "none"
+        uniform bool doubleSided = 1
+        color3f[] primvars:displayColor = [(0.2, 0.4, 0.9)]
+        double3 xformOp:translate = (0.8, 0.4, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "Ground"
+    {
+        point3f[] points = [(-4, -0.6, -3), (4, -0.6, -3), (4, -0.6, 3), (-4, -0.6, 3)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 3, 2, 1]
+        uniform token subdivisionScheme = "none"
+        color3f[] primvars:displayColor = [(0.5, 0.5, 0.5)]
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 0.6
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 2.5
+        float inputs:angle = 2
+        float3 xformOp:rotateXYZ = (-50, 30, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+}

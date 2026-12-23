@@ -700,6 +700,10 @@ add_test(NAME prism_vertex_merge_test COMMAND prism_vertex_merge_test)
 add_executable(prism_polygon_triangulation_test tests/unit/mesh/polygon_triangulation_test.cpp)
 target_link_libraries(prism_polygon_triangulation_test PRIVATE PrismRT::core)
 add_test(NAME prism_polygon_triangulation_test COMMAND prism_polygon_triangulation_test)
+# A motion step's mesh keeps the vertices of the frame's where faces collapse or turn concave at the step.
+add_executable(prism_motion_step_cuts_test tests/unit/mesh/motion_step_cuts_test.cpp)
+target_link_libraries(prism_motion_step_cuts_test PRIVATE PrismRT::core)
+add_test(NAME prism_motion_step_cuts_test COMMAND prism_motion_step_cuts_test)
 # A displaced mesh prepared before its material is known and then displaced is the one-step conversion.
 add_executable(prism_prepare_displace_test tests/unit/mesh/prepare_displace_test.cpp)
 target_link_libraries(prism_prepare_displace_test PRIVATE PrismRT::core)

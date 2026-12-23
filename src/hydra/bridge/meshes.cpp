@@ -53,6 +53,7 @@ std::optional<MeshSource> _MeshSource(HdContainerDataSourceHandle const &dataSou
         !_ReadArray(topology.GetFaceVertexIndices(), &source.faceVertexIndices)) return std::nullopt;
     _ReadArray(topology.GetHoleIndices(), &source.holeIndices);
     source.points = _Primvar(primvars, HdPrimvarsSchemaTokens->points, pointsTime);
+    if (pointsTime != 0.0f) source.cutPoints = _Primvar(primvars, HdPrimvarsSchemaTokens->points);
     source.normals = _Primvar(primvars, HdPrimvarsSchemaTokens->normals);
     source.uvs = _Primvar(primvars, TfToken("st"));
     PrimvarData const alternateUvs = _Primvar(primvars, TfToken("uv"));
@@ -148,7 +149,7 @@ bool _SameMeshSource(MeshSource const &a, MeshSource const &b)
     };
     // What edits change most often first: a miss usually stops at the points.
     if (a.motionBlur != b.motionBlur || a.deforms != b.deforms || a.primvars.size() != b.primvars.size() ||
-        !same(a.points, b.points) || a.faceVertexCounts != b.faceVertexCounts ||
+        !same(a.points, b.points) || !same(a.cutPoints, b.cutPoints) || a.faceVertexCounts != b.faceVertexCounts ||
         a.faceVertexIndices != b.faceVertexIndices || a.holeIndices != b.holeIndices)
         return false;
     for (size_t i = 0; i < a.primvars.size(); ++i)

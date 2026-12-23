@@ -376,6 +376,17 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
             info.subdivisionControlHull = true;
         }
     }
+    // The points that decide each face's triangles: MeshSource::cutPoints, refined as the faces are.
+    PrimvarView cutPoints = points;
+    std::vector<float> cutCoarse, cutLimit, cutNormals;
+    if ((source.cutPoints.floatArray(3) || source.cutPoints.doubleArray(3)) &&
+        source.cutPoints.size == source.points.size) {
+        int components = 0;
+        if (!refined.valid) cutPoints = source.cutPoints;
+        else if (refined.refinement && PrimvarFloats(source.cutPoints, &cutCoarse, &components) &&
+                 prism::subdivision::EvaluateLimit(*refined.refinement, cutCoarse, cutLimit, cutNormals))
+            cutPoints.data = cutLimit.data();
+    }
     std::span<const int> const counts =
         refined.valid ? std::span<const int>(refined.faceVertexCounts) : coarseCounts;
     std::span<const int> const indices =
@@ -517,7 +528,7 @@ MeshConversion PrepareMesh(MeshSource const &source, SubdivisionSettings const &
                 validFace = false;
                 break;
             }
-            facePoints.emplace_back(pointAt(pi));
+            facePoints.emplace_back(WidenedPoint(cutPoints, size_t(pi)));
         }
         if (!validFace) {
             ++info.malformedFaceCount;

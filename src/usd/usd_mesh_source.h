@@ -36,6 +36,7 @@ struct UsdPrimvarData {
 struct PRISM_USD_INTERNAL_API UsdMeshSource {
     pxr::VtIntArray faceVertexCounts, faceVertexIndices, holeIndices;
     UsdPrimvarData points;   // VtVec3fArray or VtVec3dArray
+    UsdPrimvarData cutPoints;  // prism::mesh::MeshSource::cutPoints
     UsdPrimvarData normals;  // primvars:normals over normals
     UsdPrimvarData uvs;      // primvar st, else uv
     bool multipleUvSets = false;
