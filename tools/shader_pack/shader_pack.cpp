@@ -108,9 +108,11 @@ int main(int argc, char** argv)
             ++compiled;
             fs::path partial = kept;
             partial += ".tmp";
-            std::ofstream(partial, std::ios::binary).write(bytes.data(), std::streamsize(bytes.size()));
+            std::ofstream out(partial, std::ios::binary);
+            out.write(bytes.data(), std::streamsize(bytes.size()));
+            out.close();
             std::error_code renamed;
-            fs::rename(partial, kept, renamed);
+            if (out) fs::rename(partial, kept, renamed); // a cut file (a full disk) is not kept
         }, tbb::simple_partitioner());
     });
     if (failed.load() > 0) return 1;
