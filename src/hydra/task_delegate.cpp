@@ -588,6 +588,11 @@ void PrismTaskDelegate::PrimsDirtied(HdSceneIndexBase const &sender,
                             : prism::hydra::SceneDirtyKind::Prototype;
                         dirtyPaths.push_back(entry.primPath.GetParentPath());
                     }
+                    else if (prim.primType == HdPrimTypeTokens->volume ||
+                             prim.primType == TfToken("openvdbAsset") ||
+                             prim.primType == TfToken("field3dAsset")) {
+                        // Volumes are read when the snapshot is built: any edit rebuilds it.
+                    }
                     else if (text.rfind("xform", 0) == 0 ||
                         text.rfind("visibility", 0) == 0 ||
                         text.rfind("purpose", 0) == 0 ||

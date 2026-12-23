@@ -323,7 +323,7 @@ void dirtyKinds(prism::Renderer const& renderer)
     }
     Built incremental = build(renderer, state);
     prism::CommitResult r = incremental.scene.commit();
-    check(r.revision == 1 && r.dirty == 63 && r.meshesConverted == 2 && r.meshesReused == 0 &&
+    check(r.revision == 1 && r.dirty == 127 && r.meshesConverted == 2 && r.meshesReused == 0 &&
               r.placementsAttached == 4 && r.materialsCompiled == 3 && r.lightingRebuilt,
           "the first commit builds everything (" + describe(r) + ")");
     check(r.instances == 4 && r.meshes == 2, "four placements of two meshes");

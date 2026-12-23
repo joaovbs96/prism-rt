@@ -62,6 +62,10 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
             outlook.curves = true;
             continue;
         }
+        if (type == HdPrimTypeTokens->volume) {
+            outlook.volumes = true;
+            continue;
+        }
         if (!HdPrimTypeIsLight(type)) continue;
         HdContainerDataSourceHandle light = HdLightSchema::GetFromParent(record.dataSource).GetContainer();
         if (!light) continue;
@@ -1189,9 +1193,12 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     result.prototypeUpdateFallback = true;
                                     result.updateFallbackReason = "tangent decision change requires full rebuild";
                                 }
+                                char const *const rebuildReason =
+                                    _VolumesReadMaterials(*bank, jobMaterialPaths) ? "a volume's material changed"
+                                    : _BatchedSphereReadsObjectSpace(*bank)
+                                        ? "a batched sphere's material reads object space" : nullptr;
                                 if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
-                                    !cancel->load(std::memory_order_relaxed) &&
-                                    _BatchedSphereReadsObjectSpace(*bank)) {
+                                    !cancel->load(std::memory_order_relaxed) && rebuildReason) {
                                     bank = _BuildSnapshot(retained, result.materialService.get(),
                                         jobSettings, jobMaterials, tags, device, prototypePool, [cancel] {
                                             return cancel->load(std::memory_order_relaxed);
@@ -1201,7 +1208,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     placementRebuiltAll = true;
                                     tangentsReconverted = false;
                                     result.prototypeUpdateFallback = true;
-                                    result.updateFallbackReason = "a batched sphere's material reads object space";
+                                    result.updateFallbackReason = rebuildReason;
                                 }
                             }
                             if (cancel->load(std::memory_order_relaxed))
@@ -1343,6 +1350,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 jobSettings.maxDepth;
                             result.snapshot->scene->rr_min_depth =
                                 jobSettings.rouletteDepth;
+                            result.snapshot->scene->max_volume_depth = jobSettings.maxVolumeDepth;
                             result.snapshot->scene->emissiveSphereNee =
                                 jobSettings.emissiveSphereNee;
                             result.snapshot->scene->separateDome = jobSettings.separateDome;
@@ -1412,6 +1420,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         _impl->snapshot->scene) {
         _impl->snapshot->scene->max_depth = _impl->settings.maxDepth;
         _impl->snapshot->scene->rr_min_depth = _impl->settings.rouletteDepth;
+        _impl->snapshot->scene->max_volume_depth = _impl->settings.maxVolumeDepth;
         _impl->snapshot->scene->emissiveSphereNee = _impl->settings.emissiveSphereNee;
         _impl->snapshot->scene->separateDome = _impl->settings.separateDome;
         _impl->snapshot->scene->rouletteMode = _impl->settings.rouletteMode;

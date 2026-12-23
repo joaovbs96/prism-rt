@@ -1,0 +1,57 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [@./volume_oracle_lights.usda@]
+    upAxis = "Y"
+)
+
+# The density box of volume_oracle_box.usda inside an index-matched box of
+# the same size whose medium absorbs 0.5 per unit. volume_oracle_medium_mixed.usda
+# is the sum as one homogeneous medium.
+def Xform "World"
+{
+    def Mesh "Box" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 1, 3, 2, 4, 6, 7, 5, 6, 2, 3, 7, 4, 5, 1, 0, 4, 0, 2, 6, 5, 7, 3, 1]
+        point3f[] points = [(-1, -1, 1), (1, -1, 1), (-1, 1, 1), (1, 1, 1), (-1, -1, -1), (1, -1, -1), (-1, 1, -1), (1, 1, -1)]
+        uniform token subdivisionScheme = "none"
+        float3 xformOp:rotateXYZ = (20, 30, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        rel material:binding = </World/Absorbing>
+    }
+
+    def Material "Absorbing"
+    {
+        token outputs:mtlx:surface.connect = </World/Absorbing/Surface.outputs:surface>
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+            float inputs:specular_ior = 1
+            float inputs:specular_weight = 0
+            float inputs:specular_roughness = 0
+            float inputs:transmission_weight = 1
+            float inputs:transmission_depth = 1
+            color3f inputs:transmission_color = (0.60653066, 0.60653066, 0.60653066)
+            color3f inputs:transmission_scatter = (0, 0, 0)
+            token outputs:surface
+        }
+    }
+
+    def Volume "Fog"
+    {
+        float3 xformOp:rotateXYZ = (20, 30, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+        rel field:density = </World/Fog/density>
+
+        def OpenVDBAsset "density"
+        {
+            asset filePath = @./volume_oracle_box.vdb@
+            token fieldName = "density"
+        }
+    }
+}

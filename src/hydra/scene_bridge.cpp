@@ -414,6 +414,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
         if (current.samples == settings.samples &&
             current.maxDepth == settings.maxDepth &&
             current.rouletteDepth == settings.rouletteDepth &&
+            current.maxVolumeDepth == settings.maxVolumeDepth &&
             current.seed == settings.seed &&
             current.sampleClamp == settings.sampleClamp &&
             current.exposure == settings.exposure &&
@@ -518,6 +519,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
         const bool outputChanged = !(_impl->output == output);
         imageChanged = current.maxDepth != settings.maxDepth ||
             current.rouletteDepth != settings.rouletteDepth ||
+            current.maxVolumeDepth != settings.maxVolumeDepth ||
             current.seed != settings.seed ||
             current.sampleClamp != settings.sampleClamp ||
             current.exposure != settings.exposure ||

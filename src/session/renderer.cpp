@@ -2,6 +2,7 @@
 // capabilities, statistics and session creation.
 
 #include "session_impl.h"
+#include "scene/volume_grid.h"
 
 namespace prism {
 
@@ -44,6 +45,7 @@ Capabilities Renderer::capabilities() const
     Capabilities capabilities;
     capabilities.denoising = device::DenoisingAvailable();
     capabilities.motionBlur = true;  // the CPU device (always available) and Vulkan blur
+    capabilities.volumes = volume::Supported();
     if (!capabilities.denoising) device::SharedCpuDenoiser(&capabilities.denoisingNote);
     return capabilities;
 }

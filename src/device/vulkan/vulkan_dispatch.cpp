@@ -4,6 +4,7 @@
 #include "vulkan_cost_profile.h"
 
 #include "shared/cost_profile.h"
+#include "shared/gpu_volumes.h"
 
 #include <algorithm>
 #include <cstring>
@@ -200,11 +201,13 @@ bool VulkanDevice::Impl::endCostProfile(unsigned width, unsigned height, std::st
     return ok;
 }
 
-bool VulkanDevice::Impl::dispatch(GpuFrame const& work, uint32_t threads, double* gpuSeconds, std::string* error)
+bool VulkanDevice::Impl::dispatch(GpuFrame const& work, uint32_t threads, double* gpuSeconds, std::string* error,
+                                  std::function<bool()> const& stop)
 {
     if (threads == 0) return true;
     // The frame is written from the host: no queued chunk may still read it.
     if (!drainChunks(error)) return false;
+    if (rendersVolumes()) return dispatchVolumes(work, threads, gpuSeconds, error, stop);
     return run(work, threads, nullptr, 0, gpuSeconds, error);
 }
 
@@ -295,9 +298,12 @@ bool VulkanDevice::Impl::waitChunk(double* gpuSeconds, std::string* error)
 }
 
 bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chunk, size_t offset,
-                             double* gpuSeconds, std::string* error)
+                             double* gpuSeconds, std::string* error, ThreadRange const* range)
 {
     if (unusable(error)) return false;
+    // The later ranges of a dispatch keep the first one's textures.
+    const bool continues = range && range->first > 0;
+    if (range) threads = range->end - range->first;
     GpuFrame frame = work;
     // Persistent threads (work.w bit 31): enough threads to fill the GPU take
     // the pixels from the counter in the output buffer's first word.
@@ -315,7 +321,7 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         if (error) *error = std::format("{} GPU threads exceed the device's dispatch limits", threads);
         return false;
     }
-    frame.dispatch = {calls ? grid.x : grid.x * 64u, 0u, 0u, 0u};
+    frame.dispatch = {calls ? grid.x : grid.x * 64u, range ? range->first : 0u, range ? range->end : 0u, 0u};
     // Texture streaming: finished images swap in now, and the dispatch
     // records texture feedback into a free readback (none free: it stays in
     // the device buffer for the next copy).
@@ -330,7 +336,7 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         // The descriptors change only with no queued chunk using them.
         if (swaps && chunk && !drainChunks(error)) return false;
     }
-    if (s.active) applyStreaming(false);
+    if (s.active && !continues) applyStreaming(false);
     // Feedback is recorded while residency can still change in this
     // accumulation (PRISM_GPU_STREAMING_FEEDBACK=1: always, for measuring
     // its cost; 0: only while settling).
@@ -347,7 +353,7 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
     if (feedback) {
         std::lock_guard lock(s.mutex);
         frame.settings.z |= kFrameTextureFeedback;
-        frame.streaming = {s.feedbackImages, StreamingLodMargin(), uint32_t(s.phase++),
+        frame.streaming = {s.feedbackImages, StreamingLodMargin(), uint32_t(continues ? s.phase - 1 : s.phase++),
                            s.fullFeedback ? 1u : StreamingFeedbackStride()};
         for (int k = 0; k < Streaming::kReadbacks && readback < 0; ++k)
             if (s.readbackState[k] == 0) {
@@ -371,6 +377,15 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         after.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         after.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
         vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, shaderStages, 0, 1, &after, 0, nullptr, 0,
+                             nullptr);
+    }
+    if (range) {
+        // The submission's lookups count from zero.
+        vkCmdFillBuffer(commands, volumeBuffer.buffer, kVolumeWordLookups * 4, 4, 0u);
+        VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, shaderStages, 0, 1, &barrier, 0, nullptr, 0,
                              nullptr);
     }
     if (!chunk) {
@@ -428,6 +443,20 @@ bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chun
         vkCmdDispatch(commands, grid.x, grid.y, 1);
     }
     vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, query + 1);
+    if (range) {
+        VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(commands, shaderStages, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &barrier, 0, nullptr, 0,
+                             nullptr);
+        const VkBufferCopy region{0, 0, kVolumeHeaderWords * 4};
+        vkCmdCopyBuffer(commands, volumeBuffer.buffer, volumeCounters.buffer, 1, &region);
+        VkMemoryBarrier copied{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        copied.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        copied.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &copied, 0,
+                             nullptr, 0, nullptr);
+    }
     if (readback >= 0) {
         Buffer const& feedback = buffers[kSlotTextureFeedback];
         const VkDeviceSize bytes = VkDeviceSize(s.feedbackImages) * gpu::kFeedbackLevels * 4;

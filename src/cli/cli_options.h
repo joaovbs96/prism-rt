@@ -67,7 +67,7 @@ struct Options {
     bool defaultDome = prism::defaults::kDefaultDome; // light scenes without lights like usdview's default dome
     int width = int(prism::defaults::kWidth), height = int(prism::defaults::kHeight);
     int samples = prism::defaults::kSamplesPerPixel, depth = prism::defaults::kMaxDepth,
-        roulette = prism::defaults::kRouletteDepth;
+        roulette = prism::defaults::kRouletteDepth, volumeDepth = prism::defaults::kMaxVolumeDepth;
     unsigned seed = prism::defaults::kSeed;
     // Render exposure in stops (--exposure, prism:color:exposure); `exposure`
     // is the environment's (--env-exposure).

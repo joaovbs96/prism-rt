@@ -49,6 +49,7 @@ struct PlacementInfo {
 struct SceneRenderSettings {
     int maxDepth = 32;
     int rouletteDepth = 4;
+    int maxVolumeDepth = prism::defaults::kMaxVolumeDepth;
     bool environmentSampling = true;
     bool emissiveSphereNee = prism::defaults::kEmissiveSphereNee;
     bool separateDome = prism::defaults::kSeparateDome;

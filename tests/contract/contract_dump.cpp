@@ -107,6 +107,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["height"] = std::to_string(o.height);
     d["samples"] = std::to_string(o.samples);
     d["maxDepth"] = std::to_string(o.depth);
+    d["maxVolumeDepth"] = std::to_string(o.volumeDepth);
     d["rouletteDepth"] = std::to_string(o.roulette);
     d["seed"] = std::to_string(o.seed);
     d["exposure"] = Number(o.exposure);

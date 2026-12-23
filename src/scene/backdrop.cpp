@@ -97,6 +97,8 @@ Bounds SceneBounds(Scene const& scene)
     const uint64_t backdrop = impl.backdrop ? impl.backdrop->instance : 0;
     impl.instances.forEach([&](uint64_t handle, InstanceDesc& instance) {
         if (!instance.visible || handle == backdrop || instance.transform.empty()) return;
+        // Volumes are not measured (their grids load at commit).
+        if (instance.prototype.kind() == PrototypeId::Kind::Volume) return;
         const Matrix4d& transform = Nearest(instance.transform);
         if (instance.prototype.kind() == PrototypeId::Kind::Mesh) {
             MeshDesc const& desc = impl.meshes.get(instance.prototype.value(), "mesh").desc;

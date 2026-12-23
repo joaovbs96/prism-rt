@@ -28,3 +28,5 @@ $env:PRISM_IMAGE_DEPS_BIN = Join-Path $env:PRISM_IMAGE_DEPS_PREFIX "bin"
 $env:PRISM_PYTHON_ROOT = Join-Path $env:LOCALAPPDATA "Programs\Python\Python312"
 # build_usd_stack.ps1 copies usdview's entry point into the install.
 $env:PRISM_USDVIEW = Join-Path $env:PRISM_USD_ROOT "lib\python\usdview.py"
+# Optional OpenVDB, built by tools/build_openvdb_windows.ps1 (PRISM_ENABLE_OPENVDB).
+$env:PRISM_OPENVDB_ROOT = "<deps>\openvdb-14.0.0"

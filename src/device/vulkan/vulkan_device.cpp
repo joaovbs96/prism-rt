@@ -35,6 +35,7 @@
 #include "device/gpu/shader_failure.h"
 #include "core/progress.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 #include "texture/texture_service.h"
 #include "texture/gpu_file.h"
 #include "scene/varying_emitter_signal.h"
@@ -263,6 +264,7 @@ VulkanDevice::Impl::~Impl()
     streaming.ready.clear();
     for (auto& readback : streaming.readback) destroyBuffer(readback);
     destroyBuffer(costBuffer);
+    releaseVolumes();
     if (streaming.fence) vkDestroyFence(device, streaming.fence, nullptr);
     if (streaming.pool) vkDestroyCommandPool(device, streaming.pool, nullptr);
     for (auto& [path, early] : earlyImages) destroyImage(early.image);
@@ -625,7 +627,7 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
         maxBufferBytes = std::min<uint64_t>(deviceProperties.limits.maxStorageBufferRange,
                                             maintenance3.maxMemoryAllocationSize);
         // The image array's capacity: the device's sampled image limits, less
-        // the set's other descriptors (the slots, the samplers, the cost profile).
+        // the set's other descriptors (the slots, the samplers, the volumes, the cost profile).
         VkPhysicalDeviceLimits const& limits = deviceProperties.limits;
         gpu::ImageLimits imageLimits;
         imageLimits.updateAfterBind = imagesUpdateAfterBind;
@@ -635,7 +637,7 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
             ? indexing.maxDescriptorSetUpdateAfterBindSampledImages : limits.maxDescriptorSetSampledImages;
         imageLimits.perStageResources = imagesUpdateAfterBind
             ? indexing.maxPerStageUpdateAfterBindResources : limits.maxPerStageResources;
-        imageLimits.otherResources = kSlotCount + kSamplerCount + 1u;
+        imageLimits.otherResources = kSlotCount + kSamplerCount + 2u;
         imageCapacity = std::max(1u, gpu::ImageCapacity(imageLimits));
         imageLimit = gpu::EffectiveImageLimit(imageCapacity);
         // Allocations: the driver's limit, less those kept for vk_oidn and the
@@ -706,9 +708,10 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
         binding.stageFlags = stages;
         bindings.push_back(binding);
     }
-    if (costProfile) {
+    for (uint32_t slot : {uint32_t(kVolumeSlot), uint32_t(kCostProfileSlot)}) {
+        if (slot == kCostProfileSlot && !costProfile) continue;
         VkDescriptorSetLayoutBinding binding{};
-        binding.binding = kCostProfileSlot;
+        binding.binding = slot;
         binding.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         binding.descriptorCount = 1;
         binding.stageFlags = stages;
@@ -830,7 +833,7 @@ bool VulkanDevice::Impl::createDescriptorPool(uint32_t images)
     poolImages = 0;
     images = std::max(1u, images);
     const VkDescriptorPoolSize sizes[] = {
-        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSlotCount + 1u + (costProfile ? 1u : 0u)},
+        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, kSlotCount + 2u + (costProfile ? 1u : 0u)},
         {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1},
         {VK_DESCRIPTOR_TYPE_SAMPLER, kSamplerCount},
         {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, images},
@@ -904,6 +907,17 @@ bool VulkanDevice::Impl::writeDescriptors(std::string* error)
         write.pBufferInfo = &bufferInfos[slot];
         writes.push_back(write);
     }
+    // Only the kernels of scenes with volumes read this binding.
+    const VkDescriptorBufferInfo volumeInfo{volumeBuffer.buffer, 0, VK_WHOLE_SIZE};
+    if (volumeBuffer.buffer) {
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = descriptorSet;
+        write.dstBinding = kVolumeSlot;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        write.pBufferInfo = &volumeInfo;
+        writes.push_back(write);
+    }
     VkWriteDescriptorSetAccelerationStructureKHR structureWrite{
         VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
     structureWrite.accelerationStructureCount = 1;
@@ -939,7 +953,7 @@ bool VulkanDevice::Impl::checkSceneAllocations(GpuSceneData const& d, std::strin
     gpu::SceneAllocations need;
     need.images = d.images.size();
     need.structures = d.prototypes.size() + 1;
-    need.buffers = kSlotCount;
+    need.buffers = kSlotCount + (d.volumes ? 2u : 0u);
     const std::string tooMany = gpu::SceneAllocationError(need, allocations.usable(), allocations.limit());
     if (tooMany.empty()) return true;
     if (error) *error = tooMany;
@@ -996,6 +1010,8 @@ void VulkanDevice::Impl::releaseScene()
         bufferBytes += buffers[slot].buffer ? buffers[slot].size : 0;
         destroyBuffer(buffers[slot]);
     }
+    bufferBytes += volumeBuffer.size;
+    releaseVolumes();
     for (auto& pending : pendingUploads) destroyBuffer(pending.staging);
     pendingUploads.clear();
     // The set names the freed resources: a new one is written for the next scene.
@@ -1220,7 +1236,15 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     // (storage, scratch, instances).
     uint64_t sceneBytes = 0;
     for (SlotData const& s : slots) sceneBytes += s.bytes;
-    placement = choosePlacement(sceneBytes, accelerationMemory(d, sameGeometry).total());
+    const uint64_t structureBytes = accelerationMemory(d, sameGeometry).total();
+    // The volumes first (device-local or not at all); the textures keep the rest of their budget.
+    const uint64_t textureBytes = d.volumes && !d.images.empty()
+        ? gpu::RemainingTextureBudget(
+              gpu::TextureBudget(memoryProperties.memoryHeaps[localHeap].size, sceneTextureBudgetMiB),
+              residentTextures())
+        : 0u;
+    if (!uploadVolumes(structureBytes + textureBytes, error)) return fail();
+    placement = choosePlacement(sceneBytes, structureBytes);
     auto geometrySlot = [](int slot) {
         return slot == kSlotPositions || slot == kSlotNormals || slot == kSlotTexcoords || slot == kSlotTangents ||
                slot == kSlotIndices || slot == kSlotPrototypes || slot == kSlotSpheres;
@@ -1613,6 +1637,7 @@ DeviceInfo VulkanDevice::Info() const
     info.hardwareRayTracing = !m_impl->softwareDevice;
     // One instant per pass (docs/motion_blur.md).
     info.motionBlur = true;
+    info.volumes = prism::volume::Supported();
     return info;
 }
 
@@ -1879,15 +1904,18 @@ bool VulkanDevice::PersistentThreads() const
 
 bool VulkanDevice::SampleBatches() const
 {
+    if (m_impl->rendersVolumes()) return false;
     return m_impl->kernelLayout() || (m_impl->callables && vulkan::CallableSampleBatchesSetting());
 }
 
 bool VulkanDevice::Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error)
 {
-    return m_impl->dispatch(frame, threads, gpuSeconds, error);
+    return m_impl->dispatch(frame, threads, gpuSeconds, error, [this] { return StopsDispatch(); });
 }
 int VulkanDevice::ChunksInFlight() const
 {
+    // Scenes with volumes run each chunk at its submission, in ranges.
+    if (m_impl->rendersVolumes()) return 1;
     // Two: one traced while the host reads the other back. Each more one
     // delays a stop (an abandoned pass waits for its submitted chunks).
     // PRISM_GPU_PASS_CHUNKS_IN_FLIGHT=1 (diagnostics): one at a time, as before.
@@ -1897,16 +1925,25 @@ int VulkanDevice::ChunksInFlight() const
     }();
     return chunks;
 }
-bool VulkanDevice::BeginChunks(size_t entries, std::string* error) { return m_impl->beginChunks(entries, error); }
+bool VulkanDevice::BeginChunks(size_t entries, std::string* error)
+{
+    return m_impl->rendersVolumes() ? GpuRenderDevice::BeginChunks(entries, error)
+                                    : m_impl->beginChunks(entries, error);
+}
 bool VulkanDevice::SubmitChunk(GpuFrame const& frame, uint32_t const* list, uint32_t count, size_t offset,
                                std::string* error)
 {
     if (count == 0) return true;
+    if (m_impl->rendersVolumes()) return GpuRenderDevice::SubmitChunk(frame, list, count, offset, error);
     // Host-coherent: written before the submission that copies it.
     std::memcpy(static_cast<uint32_t*>(m_impl->passList.mapped) + offset, list, size_t(count) * 4);
     return m_impl->submitChunk(frame, count, offset, error);
 }
-bool VulkanDevice::WaitChunk(double* gpuSeconds, std::string* error) { return m_impl->waitChunk(gpuSeconds, error); }
+bool VulkanDevice::WaitChunk(double* gpuSeconds, std::string* error)
+{
+    return m_impl->rendersVolumes() ? GpuRenderDevice::WaitChunk(gpuSeconds, error)
+                                    : m_impl->waitChunk(gpuSeconds, error);
+}
 
 vulkan::VulkanPreviewFilter* VulkanDevice::Impl::gpuPreviewFilter()
 {

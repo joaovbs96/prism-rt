@@ -139,6 +139,17 @@
     }
 
     parm {
+	name	"xn__prismpathsmaxVolumeDepth_4fbf"
+	label	"Maximum volume depth"
+	type	integer
+	default	{ "1024" }
+	range	{ 0! 1024! }
+	help	"Maximum volume depth (scattering events in volumes)"
+	parmtag	{ "spare_category" "Paths" }
+	parmtag	{ "usdvaluetype" "int" }
+    }
+
+    parm {
 	name	"xn__prismpathsneeMinProbability_0kbf"
 	label	"Minimum NEE probability"
 	type	float

@@ -19,6 +19,7 @@
 #include "device/gpu/link_unit.h"
 #include "device/gpu/program_set_cache.h"
 #include "device/gpu/gpu_motion.h"
+#include "device/gpu/gpu_volumes.h"
 #include "device/gpu/instance_split.h"
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/resource_limits.h"
@@ -56,11 +57,13 @@ namespace prism::device {
 using prism::device::gpu::GpuSceneData;
 
 using Clock = std::chrono::steady_clock;
-// Descriptor bindings after the slots: the samplers, the cost profile
-// (kCostProfileSlot, 34) and the image array, which has a variable
+// Descriptor bindings after the slots: the samplers, the volume buffer
+// (shaders/shared/gpu_volumes.h), the cost profile (kCostProfileSlot, 34) and
+// the image array, which has a variable
 // descriptor count and so must be the set's highest binding
 // (shaders/gpu/vulkan/resources.hlsl declares the same numbers).
 constexpr uint32_t kSamplerBinding = kSlotImageBase;
+constexpr uint32_t kVolumeSlot = kSlotImageBase + 1;
 constexpr uint32_t kImageBinding = kSlotImageBase + 3;
 // Device memory allocations kept for users of the device the device does not
 // count (vk_oidn's own, the driver's).
@@ -547,6 +550,26 @@ struct VulkanDevice::Impl {
     // renders clear them first (beginCostProfile) and write them out after.
     bool costProfile = false;
     Buffer costBuffer;
+    // Volumes (vulkan_volumes.cpp): the buffer of the scene's grids and
+    // records (device-local only), its layout, the host's copy of its
+    // counters after each submission, and the thread ranges of the dispatches.
+    Buffer volumeBuffer, volumeCounters;
+    gpu::VolumeLayout volumeLayout;
+    gpu::VolumeRanges volumeRanges;
+    GpuFrame volumeView{}; // the view volumeRanges was measured with
+    // The threads [first, end) of a dispatch that one submission runs.
+    struct ThreadRange {
+        uint32_t first = 0, end = 0;
+    };
+    // The scene has volumes and its kernels the code for them.
+    bool rendersVolumes() const { return volumeBuffer.buffer && data && data->volumes; }
+    // Uploads the scene's volumes (nothing when their grids are held already,
+    // but the records); `others`: device memory the rest of the scene needs.
+    bool uploadVolumes(uint64_t others, std::string* error);
+    bool copyToVolumes(uint64_t offset, const uint32_t* words, uint64_t count, std::string* error);
+    void releaseVolumes();
+    bool dispatchVolumes(GpuFrame const& work, uint32_t threads, double* gpuSeconds, std::string* error,
+                         std::function<bool()> const& stop);
     bool bindCostBuffer(VkDeviceSize bytes, std::string* error);
     bool beginCostProfile(uint32_t pixels, std::string* error);
     bool endCostProfile(unsigned width, unsigned height, std::string* error);
@@ -669,6 +692,8 @@ struct VulkanDevice::Impl {
     // allocates for `d` and the planned instance split; structures it keeps
     // are not counted (choosePlacement's estimate).
     gpu::AccelerationMemory accelerationMemory(GpuSceneData const& d, bool keepBottomLevel);
+    // Device memory of the images held, the early uploads included.
+    uint64_t residentTextures();
     // The free device-local memory (gpu::FreeDeviceMemory) and the heap's
     // budget; false without VK_EXT_memory_budget.
     bool freeDeviceMemory(uint64_t* bytes, uint64_t* heapBudget = nullptr);
@@ -721,13 +746,16 @@ struct VulkanDevice::Impl {
     // A slot in host memory needs no copy (Clear zeroes it in place).
     enum class Sync { Download, Upload, Clear };
     bool syncRenderBuffer(int slot, std::vector<VkBufferCopy> const& regions, Sync sync, std::string* error);
-    bool dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error);
+    // `stop`: polled between the submissions of a dispatch that has several; true ends it (false is returned).
+    bool dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error,
+                  std::function<bool()> const& stop);
     // The scene renders with the compute kernel (not callables).
     bool kernelLayout() const { return pipeline != VK_NULL_HANDLE && !callables; }
     // Records and submits a kernel run: waiting for it (chunk null), or
     // queued as chunk, which then reads the pass list from entry `offset`.
+    // `range`: only those threads (scenes with volumes).
     bool run(GpuFrame const& frame, uint32_t threads, Chunk* chunk, size_t offset, double* gpuSeconds,
-             std::string* error);
+             std::string* error, ThreadRange const* range = nullptr);
     bool beginChunks(size_t entries, std::string* error);
     bool submitChunk(GpuFrame const& frame, uint32_t threads, size_t offset, std::string* error);
     bool waitChunk(double* gpuSeconds, std::string* error);

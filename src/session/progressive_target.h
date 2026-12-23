@@ -78,7 +78,7 @@ struct ProgressiveSettings {
     int adaptiveMinSamples = 1;
     double timeLimitSeconds = 0.0;
     device::NeeSettings nee;
-    // Escaped primary rays get zero colour and coverage (no visible dome).
+    // Escaped primary rays get zero coverage and no colour but volume emission (no visible dome).
     bool transparentEscapes = false;
     // Preview: sized to previewTargetMs (adaptivePreview) up to
     // previewMaxDimension (0: 96 on the CPU, 256 for the CPU preview that

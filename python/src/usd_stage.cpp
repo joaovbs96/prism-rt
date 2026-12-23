@@ -31,6 +31,7 @@ LoadCounts Counts(usd::LoadResult const& result)
     LoadCounts counts;
     counts.meshPlacements = result.meshPlacements;
     counts.spheres = result.spheres;
+    counts.volumes = result.volumes;
     counts.lights = result.lights;
     counts.domes = result.domes;
     counts.materials = result.materials;

@@ -70,6 +70,8 @@ A * marks a repair without which the affected documents do not compile.
 | `coat-darkening` | Coat darkening depends on the roughness of the base, as OpenPBR specifies. For `open_pbr_surface` |
 | `hair-slot` | `chiang_hair_bsdf` reaches the material. MaterialX's MDL library otherwise drops it, and hair renders black |
 | `hair-cuticle-angle` | `chiang_hair_bsdf` `cuticle_angle` is read in [0, 1], 0.5 for no tilt, as the specification defines it |
+| `volume-shader` | `volume` shaders keep the anisotropy of their VDF, and emit the radiance per distance of their EDF, as the specification defines it. `volumematerial` compiles |
+| `volume-vdf-multiply` | A VDF multiplied by a weight under a `volume` shader scales its absorption by the weight |
 
 ### Glass and thin walls
 

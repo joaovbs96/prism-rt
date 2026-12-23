@@ -180,17 +180,6 @@ std::vector<std::string> ResolvedTexturePaths(const NetworkSnapshot& network)
     return result;
 }
 
-// Material conversions run on several workers. They read hdMtlx's shared
-// standard library (HdMtlxStdLibraries), which hdMtlx extends itself when a
-// network uses a node definition the library lacks (an Sdr-registered
-// asset implementation, or a v1.38 swizzle). Readers share this lock; a
-// network that may extend the library converts alone.
-std::shared_mutex& HdMtlxLibraryMutex()
-{
-    static std::shared_mutex mutex;
-    return mutex;
-}
-
 // Call with HdMtlxLibraryMutex held at least shared.
 bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, const mx::DocumentPtr& library,
                             std::string* why = nullptr)
@@ -212,10 +201,9 @@ bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, const mx::DocumentP
 // "hdmtlx" converts with hdMtlx alone, "check" with both and warns where the
 // documents differ (the conversion test runs the fixtures this way).
 enum class NetworkConversion { Direct, HdMtlx, Check };
-// Whether a node feeds itself through its connections, from any terminal. Both
-// conversions (NetworkDocument, hdMtlx's) walk upstream connections
-// recursively and would not end on a cycle.
-bool HasConnectionCycle(HdMaterialNetworkInterface const& net)
+} // namespace
+
+bool service_detail::HasConnectionCycle(HdMaterialNetworkInterface const& net)
 {
     enum class Mark { InProgress, Done };
     std::unordered_map<TfToken, Mark, TfToken::HashFunctor> marks;
@@ -253,6 +241,8 @@ bool HasConnectionCycle(HdMaterialNetworkInterface const& net)
     }
     return false;
 }
+
+namespace {
 
 NetworkConversion NetworkConversionMode()
 {
@@ -1187,6 +1177,10 @@ void MaterialService::InvalidateAll()
             TF_WARN("Material resource invalidation failed for '%s': %s",
                     Utf8(resource).c_str(), error.what());
         }
+    }
+    {
+        std::lock_guard lock(m_impl->volumeMutex);
+        m_impl->volumeShaders.clear();
     }
     std::lock_guard<std::mutex> cacheLock(gMaterialCacheMutex);
     gEarlyCacheReloadGeneration.fetch_add(1, std::memory_order_acq_rel);

@@ -74,7 +74,7 @@ struct SampleShading {
     float directClamp = 0.0f;
     float indirectClamp = 0.0f;
     float exposureScale = 1.0f;
-    // Escaped primary rays get zero color and zero coverage.
+    // Escaped primary rays get zero coverage and no color but volume emission.
     bool transparentEscapes = false;
     // Camera rays go through the pixel centre (RenderSettings::pixelSampling).
     bool pixelCenters = false;
@@ -118,8 +118,8 @@ struct ImageRequest {
     float indirectClamp = 0.0f;
     // Camera rays go through the pixel centre (RenderSettings::pixelSampling).
     bool pixelCenters = false;
-    // Escaped primary rays get zero colour and zero coverage (a scene with no
-    // environment, as the Hydra delegate's passes without a visible dome).
+    // Escaped primary rays get zero coverage and no colour but volume emission (a
+    // scene with no environment, as the Hydra delegate's passes without a visible dome).
     bool transparentEscapes = false;
     // When non-null, receives width*height coverage means (the share of a
     // pixel's samples whose primary ray did not escape transparently), top

@@ -34,6 +34,8 @@
 #include "renderer/logger.h"
 #include "renderer/renderer_context.h"
 #include "scene_manager.h"
+#include "volume_material.h"
+#include "material/volume_shader.h"
 
 #include <algorithm>
 #include <atomic>
@@ -141,6 +143,7 @@ MeshDesc RetainMesh(MeshDesc desc);
 SpheresDesc RetainSpheres(SpheresDesc desc);
 CurvesDesc RetainCurves(CurvesDesc desc);
 InstanceDesc RetainInstance(InstanceDesc desc);
+VolumeDesc RetainVolume(VolumeDesc desc);
 float FloatAt(BufferView const& v, size_t i);
 int IntAt(BufferView const& v, size_t i);
 mesh::MeshSource SourceOf(MeshDesc const& desc, std::vector<int> const& counts);
@@ -304,6 +307,7 @@ struct Revision {
     std::shared_ptr<EnvironmentStorage> environment;
     std::shared_ptr<LightStorage> lights;
     std::shared_ptr<DefaultDomeStorage> defaultDome;
+    std::shared_ptr<const volume::VolumeSet> volumes;
     PlacementTable<detail::PlacementInfo> placements;
 };
 
@@ -316,6 +320,12 @@ struct Scene::Impl {
     std::optional<double> fileMetersPerUnit;
     // The value the metres-per-unit warning was given for (1: none yet).
     double warnedMetersPerUnit = 1.0;
+    // The same for the volumes' warning.
+    double warnedVolumeMetersPerUnit = 1.0;
+    // The (volume, material) pairs reported as no volume material.
+    std::set<std::pair<uint64_t, uint64_t>> volumeWarnedMaterials;
+    // Instances of volumes warned about their motion.
+    std::set<uint64_t> volumeWarnedMotion;
     // The scale of media: 1 in scene media units (every value in scene
     // units), else the scene's metres per unit.
     double metersPerUnit() const
@@ -344,10 +354,19 @@ struct Scene::Impl {
     scene_detail::Slots<CurvesEntry> curves;
     // The prototype's description exists (Error(InvalidArgument) otherwise).
     void checkPrototype(PrototypeId prototype);
+    // The kinds an edit of an instance dirties: `kinds`, or Volume alone for a
+    // volume's (it is no geometry of the acceleration structure).
+    static uint32_t instanceEdit(InstanceDesc const& instance, uint32_t kinds)
+    {
+        return instance.prototype.kind() == PrototypeId::Kind::Volume ? uint32_t(DirtyKind::Volume) : kinds;
+    }
     scene_detail::Slots<InstanceDesc> instances;
     struct MaterialEntry {
         MaterialDesc desc;
         std::shared_ptr<Material> compiled;  // null: not compiled yet
+        // A volume material: what volumes render (surfaces take `compiled`, a grey).
+        std::shared_ptr<const material::VolumeShader> volume;
+        bool surfaceWarned = false;  // a surface with a volume material was reported
         bool prebuilt = false;
         bool converted = false; // SceneAccess::addConvertedMaterial
         // What is wrong with the material (strict mode): it failed to load, or
@@ -394,6 +413,20 @@ struct Scene::Impl {
     bool mentionsImage(MaterialEntry const& entry, std::set<std::string> const& names) const;
     scene_detail::Slots<LightDesc> lights;
     scene_detail::Slots<EnvironmentDesc> environments;
+    struct VolumeEntry {
+        // The volume under a material, untransformed, kept while an instance uses it.
+        struct Applied {
+            std::shared_ptr<const material::VolumeShader> shader;
+            float unit = 1.0f;
+            volume::MaterialVolumes volumes;
+            bool used = false;
+        };
+        VolumeDesc desc;
+        // The fields' grids loaded so far, by name; its instances share them.
+        std::map<std::string, std::shared_ptr<const volume::Grid>> grids;
+        std::vector<Applied> applied;
+    };
+    scene_detail::Slots<VolumeEntry> volumes;
     // Sessions read cameras when a render starts, on their own threads, while
     // the scene's writer may edit them: the table has its own lock.
     mutable std::mutex camerasMutex;
@@ -482,6 +515,10 @@ struct Scene::Impl {
         std::string failure;             // set: failed before or while compiling
         std::exception_ptr notFound;      // an Error(NotFound) to rethrow
         std::shared_ptr<Material> material;
+        // A volume material: compiled into `volume`, with `grey` as its material.
+        bool isVolume = false;
+        std::shared_ptr<const material::VolumeShader> volume;
+        std::shared_ptr<Material> grey;
     };
     std::shared_ptr<Material> prepareCompile(MaterialEntry& entry, CompileJob& job);
     static void runCompile(CompileJob& job) noexcept;
@@ -493,6 +530,7 @@ struct Scene::Impl {
     CommitResult commit(ProgressCallback const& progress);
     std::shared_ptr<EnvironmentStorage> buildEnvironment(std::shared_ptr<const color::ColorManagement> const& color);
     std::shared_ptr<LightStorage> buildLights(color::ColorManagement const& color);
+    std::shared_ptr<const volume::VolumeSet> buildVolumes();
     void attach(Revision& revision, unsigned id, RTCDevice device);
     void detach(Revision& revision, unsigned id);
     std::shared_ptr<Revision> copyRevision(Revision const& from, RTCDevice& device, BvhQuality quality);

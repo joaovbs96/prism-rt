@@ -59,7 +59,7 @@ void BindDescriptions(nb::module_& m)
         .rw("normals", &CurvesDesc::normals)
         .rw("primvars", &CurvesDesc::primvars)
         .finish();
-    Struct<InstanceDesc>(m, "InstanceDesc", "A placement of a mesh, spheres or curves.")
+    Struct<InstanceDesc>(m, "InstanceDesc", "A placement of a mesh, spheres, curves or a volume.")
         .rw("prototype", &InstanceDesc::prototype)
         .transform("transform", &InstanceDesc::transform, "Local to world (row vectors, translation in row 3).")
         .rw("materials", &InstanceDesc::materials)
@@ -104,6 +104,27 @@ void BindDescriptions(nb::module_& m)
         .rw("texture_color_space", &LightDesc::textureColorSpace)
         .rw("light_link_category", &LightDesc::lightLinkCategory)
         .rw("shadow_link_category", &LightDesc::shadowLinkCategory)
+        .finish();
+    Struct<VolumeFieldDesc>(m, "VolumeFieldDesc",
+                            "A volume's field: a grid of an OpenVDB file (`file`, `grid_name`, else `grid_index`) or a "
+                            "dense Float32 grid (`dims`, `values`, `index_to_object`).")
+        .rw("name", &VolumeFieldDesc::name)
+        .rw("file", &VolumeFieldDesc::file)
+        .rw("grid_name", &VolumeFieldDesc::gridName)
+        .rw("grid_index", &VolumeFieldDesc::gridIndex)
+        .rw("dims", &VolumeFieldDesc::dims)
+        .rw("values", &VolumeFieldDesc::values)
+        .rw("index_to_object", &VolumeFieldDesc::indexToObject)
+        .finish();
+    Struct<VolumeDesc>(m, "VolumeDesc",
+                       "A heterogeneous volume in its own space (add_instance places it, with a MaterialX "
+                       "volumematerial or without one), else rendered as the default volume of its density field: extinction "
+                       "= density * `extinction` per scene unit, single-scattering `albedo`, Henyey-Greenstein "
+                       "`anisotropy`. Rendered by the CPU and Vulkan devices.")
+        .rw("fields", &VolumeDesc::fields)
+        .rw("extinction", &VolumeDesc::extinction)
+        .rw("albedo", &VolumeDesc::albedo)
+        .rw("anisotropy", &VolumeDesc::anisotropy)
         .finish();
     Struct<EnvironmentDesc>(m, "EnvironmentDesc", "A dome, a lat-long image or a constant radiance.")
         .en("kind", &EnvironmentDesc::kind)
@@ -305,6 +326,10 @@ void BindScene(nb::module_& m)
              nb::call_guard<nb::gil_scoped_release>())
         .def("update_light", [](PyScene& s, LightId id, LightDesc const& d) { s.get().updateLight(id, d); }, "id"_a,
              "desc"_a, nb::call_guard<nb::gil_scoped_release>())
+        .def("add_volume", [](PyScene& s, VolumeDesc const& d) { return s.get().addVolume(d); }, "desc"_a,
+             nb::call_guard<nb::gil_scoped_release>())
+        .def("update_volume", [](PyScene& s, VolumeId id, VolumeDesc const& d) { s.get().updateVolume(id, d); },
+             "id"_a, "desc"_a, nb::call_guard<nb::gil_scoped_release>())
         .def("add_environment", [](PyScene& s, EnvironmentDesc const& d) { return s.get().addEnvironment(d); },
              "desc"_a, nb::call_guard<nb::gil_scoped_release>())
         .def("update_environment",
@@ -329,6 +354,8 @@ void BindScene(nb::module_& m)
         .def("remove", [](PyScene& s, LightId id) { s.get().remove(id); }, "id"_a,
              nb::call_guard<nb::gil_scoped_release>())
         .def("remove", [](PyScene& s, EnvironmentId id) { s.get().remove(id); }, "id"_a,
+             nb::call_guard<nb::gil_scoped_release>())
+        .def("remove", [](PyScene& s, VolumeId id) { s.get().remove(id); }, "id"_a,
              nb::call_guard<nb::gil_scoped_release>())
         .def("remove", [](PyScene& s, CameraId id) { s.get().remove(id); }, "id"_a,
              nb::call_guard<nb::gil_scoped_release>())

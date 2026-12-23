@@ -11,6 +11,7 @@ object's id) or a list of specs (``name`` optional inside)::
         "meshes": {"floor": {"points": P, "indices": I, "uvs": UV}},
         "spheres": {"ball": {"centers": C, "radii": R}},
         "curves": {"hair": {"points": P, "counts": N, "widths": W}},
+        "volumes": {"smoke": {"file": "smoke.vdb", "extinction": (2, 2, 2)}},
         "instances": {"floor": {"prototype": "floor", "materials": ["red"]},
                       "ball": {"prototype": "ball", "transform": translate(0, 0.5, 0),
                                "materials": [{"ref": "gold"}]}},
@@ -39,8 +40,10 @@ from .transforms import Camera
 
 __all__ = ["from_dict", "to_dict"]
 
-SECTIONS = ("materials", "meshes", "spheres", "curves", "instances", "lights", "environments", "cameras")
+SECTIONS = ("materials", "meshes", "spheres", "curves", "volumes", "instances", "lights", "environments",
+            "cameras")
 _KIND_SECTIONS = {"material": "materials", "mesh": "meshes", "spheres": "spheres", "curves": "curves",
+                  "volume": "volumes",
                   "instance": "instances", "light": "lights", "environment": "environments", "camera": "cameras"}
 
 
@@ -110,6 +113,11 @@ def from_dict(renderer: Renderer, description: Mapping, **scene_options) -> Scen
     for path, name, spec in _items(description, "curves"):
         try:
             scene.add_curves(name=name, **dict(spec))
+        except Exception as error:  # noqa: BLE001
+            _rethrow(path, error)
+    for path, name, spec in _items(description, "volumes"):
+        try:
+            scene.add_volume(name=name, **dict(spec))
         except Exception as error:  # noqa: BLE001
             _rethrow(path, error)
     for path, name, spec in _items(description, "instances"):
@@ -227,6 +235,8 @@ def to_dict(scene: Scene) -> dict:
         if entry.kind == "material":
             spec.pop("name", None) if spec.get("name") == entry.name else None
             spec = _material_spec(spec)
+        elif entry.kind == "volume":
+            spec = _volume_spec(spec, entry.arrays)
         section[entry.name] = spec
     return out
 
@@ -244,3 +254,24 @@ def _material_spec(spec: dict) -> dict:
     else:
         spec["diffuse"] = color if color is not None else _prism.MaterialDesc().color
     return spec
+
+
+def _volume_spec(spec: dict, arrays: Mapping) -> dict:
+    """VolumeDesc fields as add_volume keywords: a density field alone by its
+    file or its values; other fields stay a list of VolumeFieldDesc."""
+    fields = spec.get("fields", ())
+    if len(fields) != 1 or fields[0].name != "density" or fields[0].grid_index >= 0:
+        return spec
+    field = fields[0]
+    if field.file:
+        own = {"file": field.file}
+        if field.grid_name != "density":
+            own["grid_name"] = field.grid_name
+    elif "values" in arrays:
+        own = {"values": arrays["values"]}
+        if not _equal(field.index_to_object, _prism.VolumeFieldDesc().index_to_object):
+            own["index_to_object"] = field.index_to_object
+    else:
+        return spec
+    del spec["fields"]
+    return {**own, **spec}

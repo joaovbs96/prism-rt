@@ -50,6 +50,7 @@ def expected_versions(deps):
         "OpenImageIO": image_version(deps, "openimageio"),
         "OpenColorIO": image_version(deps, "opencolorio"),
         "zstd": image_version(deps, "zstd"),
+        "OpenVDB": deps["openvdb"]["version"],
         "KTX-Software": image_version(deps, "ktx"),
         "libktx": image_version(deps, "ktx"),
     }
