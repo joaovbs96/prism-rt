@@ -697,8 +697,9 @@ def main(args, build_wheel) -> int:
         raise SystemExit("bundle check failed:\n  " + "\n  ".join(problems))
     for name in names:
         root = site / name
-        absent += [f"{name}/{problem}" for problem in libraries_without_licence(
+        licenses.absent += [f"{name}/{problem}" for problem in libraries_without_licence(
             path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())]
+    licenses.check()
 
     epoch = build_wheel.source_date_epoch()
     wheels = []
