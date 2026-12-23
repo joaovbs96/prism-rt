@@ -554,7 +554,7 @@ MSVC_RUNTIME_MINIMUM = None
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     check_render(package)
     check_scene_plugins(package / "python.sh", package / "prism_render.sh")
-    check_file_formats(package / "python.sh")
+    check_file_formats(package / "python.sh", package / "prism_render.sh")
     remove_bytecode(package)
     check_no_local_paths(package, (package, build), "package")
 

@@ -727,8 +727,9 @@ if ($LASTEXITCODE) { throw "the package does not open the scene plugin fixtures 
 # A small .glb and .obj file too (build_wheel.py's check_file_formats).
 if (-not $SkipFileFormats) {
     $checkScript = "import sys; sys.path.insert(0, sys.argv[1]); import build_wheel; " +
-        "build_wheel.check_file_formats(build_wheel.Path(sys.argv[2]))"
-    & (Join-Path $PythonRoot "python.exe") -I -c $checkScript (Join-Path $root "tools") (Join-Path $pkg "prism_python.bat")
+        "build_wheel.check_file_formats(build_wheel.Path(sys.argv[2]), build_wheel.Path(sys.argv[3]))"
+    & (Join-Path $PythonRoot "python.exe") -I -c $checkScript (Join-Path $root "tools") `
+        (Join-Path $pkg "prism_python.bat") (Join-Path $pkg "prism_render.bat")
     if ($LASTEXITCODE) { throw "the package does not open the glTF and OBJ fixtures ($LASTEXITCODE)" }
 }
 # The packaged library accepts the packaged shader pack.

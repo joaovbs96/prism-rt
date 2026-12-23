@@ -372,19 +372,31 @@ for path in sys.argv[2:]:
 """
 
 
-def check_file_formats(python: Path) -> None:
+def check_file_formats(python: Path, render: Path) -> None:
     """Opens a .glb and an .obj file with a release package alone, as check_scene_plugins does:
-    through pxr's Usd.Stage.Open (meshes, readable textures), where the package has it, and
-    prismrt.usd (a CPU render that is not black)."""
+    through pxr's Usd.Stage.Open (meshes, readable textures), where the package has it,
+    prismrt.usd (a CPU render that is not black) and the command line, whose default loader is
+    the plugin."""
     with tempfile.TemporaryDirectory() as directory:
         script = Path(directory) / "file_format_check.py"
         script.write_text(FILE_FORMAT_CHECK, encoding="utf-8")
         result = subprocess.run([str(python), str(script), str(Path(directory) / "cache"),
                                  *(str(ROOT / file) for file in FILE_FORMAT_FIXTURES)],
                                 capture_output=True, text=True, errors="replace", timeout=600)
-    if result.returncode != 0:
-        raise SystemExit(f"the package does not open the glTF and OBJ fixtures:\n{result.stdout}{result.stderr}")
-    print(result.stdout.strip())
+        if result.returncode != 0:
+            raise SystemExit(f"the package does not open the glTF and OBJ fixtures:\n{result.stdout}{result.stderr}")
+        print(result.stdout.strip())
+        env = {name: value for name, value in os.environ.items() if name != "PRISM_SCENE_LOADER"}
+        env["PRISM_CACHE_DIR"] = str(Path(directory) / "cache")
+        for file in FILE_FORMAT_FIXTURES:
+            run = subprocess.run(
+                [str(render), "--scene", str(ROOT / file), "--camera-position", "0,0,6", "--camera-target", "0,0,0",
+                 "--device", "cpu", "--width", "16", "--height", "16", "--spp", "1", "--denoise", "none",
+                 "--output", str(Path(directory) / "image.exr")],
+                env=env, capture_output=True, text=True, errors="replace", timeout=300)
+            if run.returncode != 0 or "opened with OpenUSD's plugin" not in run.stdout:
+                raise SystemExit(f"the packaged command line does not open {file} through its plugin "
+                                 f"({run.returncode}):\n{run.stdout}{run.stderr}")
 
 
 # --- PE import tables -------------------------------------------------------
