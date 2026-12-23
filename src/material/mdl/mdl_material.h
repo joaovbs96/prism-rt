@@ -229,10 +229,9 @@ public:
     bool supportsNee(const RayHit&) const override { return m_valid; }
     bool hairBsdf() const override { return hairIndex() != ~mi::Size(0); }
 
-    // A shadow ray's crossing: the cutout's own init and function when the
-    // program has them (mdl::MaterialFunctions::cutout_init_function_index),
-    // which compute the same value from the same lookups without the shared
-    // init's other texture results.
+    // The cutout at the hit, with textures at their finest level: its own init
+    // and function when the program has them
+    // (mdl::MaterialFunctions::cutout_init_function_index).
     float cutoutOpacity(const RayHit& ray_hit) override;
     bool reflectionOnly() const override { return m_valid && m_target.program && m_target.program->reflection_only; }
     bool dispersive() const override { return m_valid && m_target.program && m_target.program->dispersive; }

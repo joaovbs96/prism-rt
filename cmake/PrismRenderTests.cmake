@@ -3192,6 +3192,37 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 FIXTURES_REQUIRED "prism_small_texture_cpu_texture;${_prefix}_texture")
         endif()
     endforeach()
+    # Leaves smaller than a pixel, cut close around the opaque part of their
+    # texture, block as much light as the area they cover, also in shadows.
+    set(_prism_leaves_dir "${CMAKE_BINARY_DIR}/cutout_leaves")
+    foreach(_device IN LISTS _prism_thin_shadow_devices)
+        set(_prefix prism_cutout_leaves_${_device})
+        foreach(_case "constant;_constant" "texture;")
+            list(GET _case 0 _name)
+            list(GET _case 1 _suffix)
+            add_test(NAME ${_prefix}_${_name}_render
+                COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/cutout_leaves${_suffix}.usda"
+                    --camera /World/Camera --width 16 --height 4 --spp 4096 --seed 1 ${_prism_fixed_sampling}
+                    --default-dome false --no-progress --device ${_device}
+                    --output "${_prism_leaves_dir}/${_device}_${_name}.exr")
+            set_tests_properties(${_prefix}_${_name}_render PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_leaves_dir}/cache_${_device}"
+                FIXTURES_SETUP ${_prefix}_${_name}
+                FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
+        endforeach()
+        add_test(NAME ${_prefix}_match
+            COMMAND prism_compare_images "${_prism_leaves_dir}/${_device}_constant.exr"
+                "${_prism_leaves_dir}/${_device}_texture.exr" --tolerance 0.05 --mean-tolerance 0.005)
+        set_tests_properties(${_prefix}_match PROPERTIES
+            FIXTURES_REQUIRED "${_prefix}_constant;${_prefix}_texture")
+        if(NOT _device STREQUAL "cpu")
+            add_test(NAME ${_prefix}_parity
+                COMMAND prism_compare_images "${_prism_leaves_dir}/cpu_texture.exr"
+                    "${_prism_leaves_dir}/${_device}_texture.exr" --tolerance 0.05 --mean-tolerance 0.005)
+            set_tests_properties(${_prefix}_parity PROPERTIES
+                FIXTURES_REQUIRED "prism_cutout_leaves_cpu_texture;${_prefix}_texture")
+        endif()
+    endforeach()
     # Manifold next-event estimation (shaders/integrator/mnee.h): a sphere
     # light inside a glass globe (two refractions) and inside a solid glass
     # ball (one), and a textured emissive sphere (varying emission through a

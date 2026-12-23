@@ -129,7 +129,7 @@ These settings change the noise and speed, not the converged image, except `maxD
 
 | Setting | Default | Range | CLI flag | Change | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| `prism:materials:textureFiltering` | `filtered` | | `--texture-filtering` | Restart | `filtered`: mipmapped, anisotropic. `bilinear`: always full resolution |
+| `prism:materials:textureFiltering` | `filtered` | | `--texture-filtering` | Restart | `filtered`: mipmapped, anisotropic; the opacity of cutouts is always read at full resolution. `bilinear`: everything at full resolution |
 | `prism:materials:compileMode` | `auto` (`PRISM_MDL_COMPILE_MODE`) | | `--compile-mode` | Materials | How materials share programs. `auto`: smallest, fastest code. `class`: fewest programs, for many variants of one shader. `shared`: one program per shader, without the parts no material uses |
 | `prism:materials:materialxRepairs` | `all` (`PRISM_MATERIALX_REPAIRS`) | | `--materialx-repairs` | Materials | The [MaterialX repairs](materialx_compatibility.md#switching-repairs-off) to apply: `all`, `none`, or a list such as `-thin-walled` |
 | `prism:materials:sssFallback` | false (`PRISM_SSS_FALLBACK`) | | `--sss-fallback` | Materials | Renders subsurface scattering as diffuse |
