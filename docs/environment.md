@@ -39,6 +39,6 @@ Diagnostics, profiling, performance tuning and test hooks. They are not part of 
 
 The launchers of the packages, and PrismRT Viewer, pass these variables on, except those that name a part of PrismRT's installation. A package uses its own parts, so the launchers clear or replace:
 
-`PRISM_DLL_PATH`, `PRISM_DXC`, `PRISM_DXC_DEFAULT`, `PRISM_MATERIALX_LIBRARY_PATH`, `PRISM_MATERIALX_MDL`, `PRISM_MDL_SDK_LIBRARY`, `PRISM_MDL_SDK_ROOT`, `PRISM_SHADER_DIR`, `PRISM_VK_OIDN_WEIGHTS`
+`PRISM_DLL_PATH`, `PRISM_DXC`, `PRISM_DXC_DEFAULT`, `PRISM_MATERIALX_LIBRARY_PATH`, `PRISM_MATERIALX_MDL`, `PRISM_MDL_SDK_LIBRARY`, `PRISM_MDL_SDK_ROOT`, `PRISM_SHADER_DIR`, `PRISM_SHADER_PACK`, `PRISM_VK_OIDN_WEIGHTS`
 
 They do the same with `PXR_*`, `PYTHON*` and `QT_*`, and on Linux with `LD_LIBRARY_PATH`.

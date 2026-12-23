@@ -58,7 +58,7 @@ The command line does this itself, and so do `preview_material` and `render_back
 
 ## Shaders built ahead of time
 
-The packages and wheels for Windows and Linux carry the Vulkan shaders that common scenes use, and that hold no material code, already compiled. PrismRT takes them from the file beside its library. A shader that is not in the file compiles as before. The environment variable `PRISM_SHADER_PACK=0` turns the file off. A source build makes the file with `PRISM_SHADER_PACK=ON` ([Build PrismRT](building.md#shader-pack)).
+The packages and wheels for Windows and Linux carry the Vulkan shaders that common scenes use, and that hold no material code, already compiled. PrismRT takes them from the file beside its library. A shader that is not in the file compiles as before. The environment variable `PRISM_SHADER_PACK=0` turns the file off, but the launchers of the packages clear it. A source build makes the file with `PRISM_SHADER_PACK=ON` ([Build PrismRT](building.md#shader-pack)).
 
 ## If the wait is a problem
 

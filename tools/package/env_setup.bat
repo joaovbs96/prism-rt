@@ -5,7 +5,8 @@ rem of an installation, are cleared so a developer machine cannot change what
 rem the package loads. The other PRISM_* variables are settings and stay
 rem (docs/environment.md, In the packages).
 for %%V in (PRISM_DLL_PATH PRISM_DXC PRISM_DXC_DEFAULT PRISM_MATERIALX_LIBRARY_PATH PRISM_MATERIALX_MDL
-            PRISM_MDL_SDK_LIBRARY PRISM_MDL_SDK_ROOT PRISM_SHADER_DIR PRISM_VK_OIDN_WEIGHTS) do set "%%V="
+            PRISM_MDL_SDK_LIBRARY PRISM_MDL_SDK_ROOT PRISM_SHADER_DIR PRISM_SHADER_PACK
+            PRISM_VK_OIDN_WEIGHTS) do set "%%V="
 for /f "delims==" %%V in ('set PXR_ 2^>nul') do set "%%V="
 for /f "delims==" %%V in ('set PYTHON 2^>nul') do set "%%V="
 for /f "delims==" %%V in ('set QT_ 2^>nul') do set "%%V="
