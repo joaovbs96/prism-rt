@@ -45,7 +45,6 @@ public:
     std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) override;
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
     bool RenderPreview(SceneManager& scene, PreviewRequest const& request) override;
-    void RenderPrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request) override;
     RTCRayHit Intersect(SceneManager& scene, prism::PathRay const& ray) override;
     void SceneChanged(SceneManager& scene) override;
     void Prepare(SceneManager& scene) override { (void)PreparedScene(scene); }

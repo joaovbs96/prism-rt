@@ -243,6 +243,7 @@ struct SphereStorage {
     std::unique_ptr<Geometry, scene_detail::GeometryDeleter> geometry;
     RTCScene scene = nullptr;
     std::shared_ptr<const motion::Deformer> deformer;  // centres with samples
+    bool deformationReported = false;                  // curves: their samples gave a diagnostic
     ~SphereStorage()
     {
         if (scene) rtcReleaseScene(scene);

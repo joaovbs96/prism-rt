@@ -519,14 +519,6 @@ struct CpuBackend {
     }
 
     bool lightLobes() { return lobes; }
-    // The approximate preview (PathTracer::approx).
-    bool approximate = false;
-    bool approximatePreview() { return approximate; }
-    // PRISM_TMP: comparison switches (PRISM_TMP_PREVIEW_*, cpu_device.cpp).
-    uint32_t approximateShadows = 1u;
-    bool approximatePastSharp = false;
-    uint32_t approximateShadowSamples() { return approximateShadows; }
-    bool approximateGuidePastSharp() { return approximatePastSharp; }
     EnvironmentLobes environmentLobes(float3 direction, float angular)
     {
         profiling::Scope timer(profiling::Environment);

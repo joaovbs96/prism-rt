@@ -1,0 +1,42 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    upAxis = "Y"
+)
+
+# White noise seen directly by 120-degree cameras: at 16 x 16 pixels the image
+# shows the mip level each lookup reads. "Horizon" sees nearly round
+# footprints, "Up" those that stretch towards the pole.
+def Xform "World"
+{
+    def DomeLight "Dome"
+    {
+        asset inputs:texture:file = @./dome_noise.ppm@
+        token inputs:texture:format = "latlong"
+        float inputs:intensity = 1
+    }
+
+    # Behind both cameras: the command line needs some geometry.
+    def Sphere "Hidden"
+    {
+        double radius = 0.1
+        double3 xformOp:translate = (0, -5, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Camera "Horizon"
+    {
+        float focalLength = 10
+        float horizontalAperture = 34.641
+        float verticalAperture = 34.641
+    }
+
+    def Camera "Up"
+    {
+        float focalLength = 10
+        float horizontalAperture = 34.641
+        float verticalAperture = 34.641
+        float xformOp:rotateX = 90
+        uniform token[] xformOpOrder = ["xformOp:rotateX"]
+    }
+}

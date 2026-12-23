@@ -118,7 +118,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
     # dome against the path-traced render of the same run: a rough metal
     # sphere, a diffuse one, and a coloured diffuse one on a black ground
     # (shadows from below); the RMSE allows the filter's residual noise. The
-    # preview is traced at the view's size (no upsample: tested on its own).
+    # preview is traced at the view's size.
     # The rough metal's first filtered frame keeps a low-frequency residual
     # where the normal guide stops the filter across the sphere's quickly
     # turning normals, hence its looser RMSE; its mean must stay within 2%.
@@ -257,7 +257,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/edit_promotion_test.cpp")
             set(_render_device metal)
             set(_layout ";PRISM_METAL_CALLABLES=1")
         endif()
-        foreach(_scenario edits refold time)
+        foreach(_scenario edits refold failure time)
             set(_test prism_hydra_edit_promotion_${_scenario}_${_device})
             add_test(NAME ${_test} COMMAND prism_hydra_edit_promotion ${_render_device} ${_scenario})
             set_tests_properties(${_test} PROPERTIES
@@ -388,6 +388,29 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/gpu_edit_equivalence_test.cpp
         endif()
     endforeach()
 endif()
+# The same for curves: points, widths, topology, display colours, transforms,
+# visibility, materials, curves that become valid, and prims that become or
+# stop being curves.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/curves_edit_test.cpp")
+    add_executable(prism_hydra_curves_edit tests/hydra/curves_edit_test.cpp)
+    target_include_directories(prism_hydra_curves_edit PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_curves_edit PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    set_target_properties(prism_hydra_curves_edit PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_test(NAME prism_hydra_curves_edit_cpu COMMAND prism_hydra_curves_edit cpu)
+    set_tests_properties(prism_hydra_curves_edit_cpu PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/curves_edit/cache_cpu"
+        TIMEOUT 900)
+    foreach(_device vulkan metal)
+        string(TOUPPER "${_device}" _upper)
+        if(PRISM_ENABLE_${_upper})
+            add_test(NAME prism_hydra_curves_edit_${_device} COMMAND prism_hydra_curves_edit ${_device})
+            set_tests_properties(prism_hydra_curves_edit_${_device} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/curves_edit/cache_${_device}"
+                TIMEOUT 900)
+        endif()
+    endforeach()
+endif()
 # Metal matches the CPU device on a scene with cutouts, a point light and a
 # dome (next-event estimation over every light). A kernel that ends paths
 # after the second light's connection darkens it far beyond the tolerance.
@@ -473,6 +496,7 @@ add_executable(prism_hydra_host_contract_test tests/hydra/host_contract_test.cpp
     src/hydra/implicit_mesh_scene_index.cpp)
 prism_enable_long_paths(prism_hydra_host_contract_test)
 target_include_directories(prism_hydra_host_contract_test PRIVATE ${PXR_INCLUDE_DIRS})
+target_compile_definitions(prism_hydra_host_contract_test PRIVATE PRISM_EXPECTED_VERSION="${PRISM_VERSION_STRING}")
 target_link_libraries(prism_hydra_host_contract_test PRIVATE
     PrismRT::core hd hdx hdsi usdImaging ${PXR_LIBRARIES} OpenImageIO::OpenImageIO TBB::tbb
     $<$<PLATFORM_ID:Windows>:psapi>)
@@ -571,6 +595,10 @@ endforeach()
 add_test(NAME prism_hydra_host_tile_progress
     COMMAND prism_hydra_host_contract_test tile-progress "${_prism_host_scene}")
 set_tests_properties(prism_hydra_host_tile_progress PROPERTIES ENVIRONMENT "${_prism_host_env}")
+# The imageRevision statistic changes with every change of the mapped AOVs.
+add_test(NAME prism_hydra_host_image_revision
+    COMMAND prism_hydra_host_contract_test image-revision "${_prism_host_scene}")
+set_tests_properties(prism_hydra_host_image_revision PROPERTIES ENVIRONMENT "${_prism_host_env}")
 # The colour AOV a host maps is the denoised colour with the denoiser on.
 if(PRISM_ENABLE_OIDN)
     add_test(NAME prism_hydra_host_denoised_color

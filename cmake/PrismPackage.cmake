@@ -82,6 +82,12 @@ foreach(_prism_package IN ITEMS pxr OpenImageIO MaterialX embree TBB OpenSubdiv 
         endif()
     endif()
 endforeach()
+# The classic TBB config (cmake/compat/classic-tbb) finds nothing without its root.
+if(PRISM_CLASSIC_TBB_ROOT)
+    file(TO_CMAKE_PATH "${PRISM_CLASSIC_TBB_ROOT}" _prism_classic_tbb_root)
+    string(APPEND PRISM_PINNED_DEPENDENCIES
+        "if(NOT PRISM_CLASSIC_TBB_ROOT)\n    set(PRISM_CLASSIC_TBB_ROOT \"${_prism_classic_tbb_root}\")\nendif()\n")
+endif()
 # OpenUSD built with Python (its config tests for it): its package needs the build's Python, as a
 # root (which FindPython honours for the Development lookup).
 set(_prism_pxr_python FALSE)

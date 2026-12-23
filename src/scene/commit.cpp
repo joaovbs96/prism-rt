@@ -8,6 +8,7 @@
 
 #include "core/load_profile.h"
 #include "device/light_table.h"
+#include "motion/motion_render.h"
 
 #include <tbb/parallel_for.h>
 #include <tbb/task_group.h>
@@ -133,8 +134,10 @@ static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage:
                                  conversion.tangentFree).mesh;
     std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> converted(new Mesh());
     std::vector<int> coarse;
+    // Faces are cut as the static mesh's: other triangles would change the vertices of a faceted mesh.
+    const mesh::PrimvarView cutPoints = SourceOf(conversion.desc, conversion.counts).points;
     if (!mesh::BuildPolygonMesh(source, conversion.flatten ? conversion.world : Matrix4d(), *converted, coarse,
-                                 mesh::SharesTangents(conversion.subdivision, conversion.tangentFree)))
+                                 mesh::SharesTangents(conversion.subdivision, conversion.tangentFree), &cutPoints))
         return nullptr;
     return converted;
 }
@@ -1319,6 +1322,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         // Curves: a prototype per curves description (refined into round
         // linear pieces), placed like spheres.
         size_t defaultWidthCurves = 0, curvesWithNormals = 0;
+        bool deformingCurves = false;
         instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
             if (instance.prototype().kind() != PrototypeId::Kind::Curves) return;
             const uint64_t curvesHandle = instance.prototype().value();
@@ -1343,6 +1347,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 rtcCommitScene(prototype->scene);
                 curvePool[key] = prototype;
             }
+            // When the curves first show.
+            if (instance.visible() && !prototype->deformationReported && motion::Animated(entry.desc.points))
+                deformingCurves = prototype->deformationReported = true;
             placed.set(placed.size(), {uint32_t(handle), nullptr, prototype, {resolve(instance.materials())[0].get()},
                                        instancePrimvars(instance)});
         });
@@ -1357,6 +1364,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                      std::to_string(curvesWithNormals) + " curves description(s) with normals render as tubes "
                                                          "(ribbons are not supported yet)",
                      false);
+        if (deformingCurves)
+            diagnose(DiagnosticLevel::Warning, "geometry", motion::WarnDeformingCurves(), false);
     }
     if (greyUsed) used.push_back(grey);
 

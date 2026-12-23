@@ -284,6 +284,7 @@ Renderer::Renderer(std::shared_ptr<RendererContext> context) : m_context(std::mo
 
 Scene Renderer::createScene(SceneOptions const& options) const
 {
+    Check(defaults::ValidCurveWidth(options.defaultCurveWidth), "SceneOptions::defaultCurveWidth must be positive");
     auto impl = std::make_shared<Scene::Impl>();
     impl->context = m_context;
     impl->options = options;
