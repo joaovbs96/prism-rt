@@ -159,7 +159,7 @@ Besides the variables above, these are for tuning and diagnosis. The images stay
 
 ### The device is listed, but the scene renders on the CPU
 
-The kernel did not compile, usually because DXC is missing. PrismRT logs the compiler's error once; in Hydra hosts, `prismDevice` reads `cpu (Vulkan fallback: ...)` and `prismGpuShaderFailures` counts the failure. Set `PRISM_DXC` to a DXC executable; version 1.8 from the Vulkan SDK works. To make sure a script or test never measures the CPU by mistake, set `PRISM_GPU_STRICT=1`.
+The kernel did not compile, usually because DXC is missing. PrismRT logs the compiler's error once; in Hydra hosts, `prismDevice` reads `cpu (Vulkan fallback: ...)` and `prismGpuShaderFailures` counts the failure. Set `PRISM_DXC` to a DXC executable; version 1.8 from the Vulkan SDK works. The launchers of the packages clear this variable and use the package's DXC. To make sure a script or test never measures the CPU by mistake, set `PRISM_GPU_STRICT=1`.
 
 ### A large scene compiles slowly or fails to compile
 
