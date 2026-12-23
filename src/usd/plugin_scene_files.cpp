@@ -190,6 +190,18 @@ void ReportPlugin(std::string const& extension)
                   << " (" << plugin->GetPath() << ")\n";
 }
 
+// Says once per extension that OpenUSD lists a plugin for it but cannot load it. OpenUSD has
+// printed the reason.
+void WarnBrokenPlugin(std::string const& extension)
+{
+    static std::mutex mutex;
+    static std::set<std::string> warned;
+    const std::lock_guard lock(mutex);
+    if (warned.insert(extension).second)
+        logging::Current().warning("usd", "OpenUSD cannot load its file format plugin for " + extension +
+                                   "; the built-in loader opens the file");
+}
+
 // The ids of `now` that `before` does not have.
 template <class Id>
 std::vector<Id> Added(std::vector<Id> now, std::vector<Id> const& before)
@@ -205,11 +217,21 @@ bool UsesSceneFilePlugin(std::string const& extension)
 {
     const SceneFileLoader loader = ChosenSceneFileLoader();
     if (loader == SceneFileLoader::Native) return false;
-    if (SdfFileFormat::FindByExtension(extension.substr(1))) return true;
+    const std::string name = extension.substr(1);
+    if (SdfFileFormat::FindByExtension(name)) return true;
+    const bool broken = SdfFileFormat::FindAllFileFormatExtensions().count(name) != 0;
     if (loader == SceneFileLoader::Plugin)
-        throw Error(ErrorCode::InvalidArgument,
-                    "PRISM_SCENE_LOADER is usd, but OpenUSD has no file format plugin for " + extension);
+        throw Error(ErrorCode::InvalidArgument, std::string("PRISM_SCENE_LOADER is usd, but OpenUSD ") +
+                    (broken ? "cannot load its" : "has no") + " file format plugin for " + extension);
+    if (broken) WarnBrokenPlugin(extension);
     return false;
+}
+
+bool EnableSceneFilePlugins()
+{
+    static constexpr SceneFilePlugins plugins{&UsesSceneFilePlugin, &LoadSceneFile};
+    SetSceneFilePlugins(plugins);
+    return true;
 }
 
 UsdStageRefPtr OpenSceneFile(std::filesystem::path const& path, std::string const& variant, bool strict)

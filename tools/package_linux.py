@@ -873,7 +873,7 @@ def main() -> int:
             package_viewer.check_viewer(package, version)
     else:
         check_scene_plugins_no_pxr(package / "prism_python.sh", package / "prism_render.sh")
-    check_file_formats(package / "prism_python.sh")
+    check_file_formats(package / "prism_python.sh", package / "prism_render.sh")
     remove_bytecode(package)
     check_no_local_paths(package, (package, build), "package")
 

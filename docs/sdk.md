@@ -254,10 +254,11 @@ scene.commit();
 | `prism::usd::LoadMaterialPreview` | One material on the [preview scene](material_preview.md) | |
 | `prism::usd::LoadWithBackdrop` | A USD file on the [studio backdrop](backdrop.md) | Without its domes. `BackdropOptions::shape` (`Cyclorama`, `Wall`) picks the form; `BackdropOptions::azimuth` turns it about the up axis; `BackdropOptions::facing` turns its open side to your camera first. For glTF and OBJ, load the file, then call `prism::AddBackdrop` (`prism/backdrop.h`) |
 | `prism::gltf::Load` | Geometry, materials, lights | `LoadResult::cameras` has the cameras; `FindCamera(cameras, "top")` picks one by name or index and `CameraForImage(camera, width, height)` gives it the image's aspect ratio, as `--camera` does. See [glTF](gltf.md) |
-| `prism::obj::Load` | Geometry, materials | See [OBJ](obj.md) |
+| `prism::obj::Load` | Geometry, materials | `LoadResult::meshes` and `LoadResult::instances` list all that the file added. See [OBJ](obj.md) |
 | `prism::obj::LoadMtlMaterial` | One MTL material | |
 
 - The loaders add to the scene. Call `commit()` after them.
+- Programs that include `prism/usd.h` open glTF and OBJ files through OpenUSD's plugins where it finds them, as the command line does; a program without OpenUSD keeps the built-in loaders. [Loaders](gltf.md#loaders) says how to choose.
 - With a numeric time, the USD loader reads motion over the shutters of the cameras. Set `LoadOptions::cameraShutters` to `false` to load one instant. For a moving camera, pass `MotionShutter(stage, options)` to `LoadCamera`.
 - Your code must use the same OpenUSD build as `prism_usd`.
 

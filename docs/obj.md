@@ -13,7 +13,7 @@ prism.obj.load(scene, "model.obj")
 
 The second command shows one MTL material on the [material preview](material_preview.md) scene.
 
-OBJ files open through PrismRT's built-in loader or through a file format plugin of OpenUSD. [Loaders](gltf.md#loaders) says which program uses which, and how to choose. The sections below describe the built-in loader. The plugin gives the same images, with these differences:
+OBJ files open through PrismRT's built-in loader or through a file format plugin of OpenUSD. [Loaders](gltf.md#loaders) says which program uses which, and how to choose: by default it is the plugin where OpenUSD finds one. The sections below describe the built-in loader. The plugin gives the same images, with these differences:
 
 - Maps and `mtllib` files outside the folder of the `.obj` file (paths with `..`, absolute paths) are dropped with a warning.
 - `-colorspace` is ignored, with a warning.

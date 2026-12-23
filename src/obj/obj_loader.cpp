@@ -1,5 +1,6 @@
 #include <prism/obj.h>
 
+#include "core/scene_file_loader.h"
 #include "obj/obj_scene.h"
 #include "material/material_environment.h"
 #include "renderer/renderer_context.h"
@@ -12,6 +13,9 @@ namespace prism::obj {
 LoadResult Load(Scene& scene, std::filesystem::path const& path)
 {
     if (!std::filesystem::exists(path)) throw Error(ErrorCode::NotFound, "OBJ file not found: " + Utf8(path));
+    if (std::optional<gltf::LoadResult> loaded = LoadThroughPlugin(scene, path, {".obj"}))
+        return {loaded->mesh, loaded->instance, loaded->triangles, loaded->materials, loaded->failedMaterials,
+                std::move(loaded->meshes), std::move(loaded->instances)};
     RendererContext& renderer = detail::SceneAccess::context(scene);
     // Material problems of the load go to the scene's renderer (strict mode).
     prism::logging::Bind logBinding(&renderer.logger());
@@ -94,6 +98,8 @@ LoadResult Load(Scene& scene, std::filesystem::path const& path)
     instance.primId = 0;
     result.instance = scene.addInstance(instance);
     result.triangles = triangles;
+    result.meshes = {result.mesh};
+    result.instances = {result.instance};
     return result;
 }
 

@@ -45,6 +45,7 @@ LOAD = ("import sys, prismrt as prism\n"
         "scene = prism.Renderer(disable_vulkan=True).create_scene(default_dome=False)\n"  # else USD's texture
         "for path in sys.argv[1:]: (prism.obj if path.endswith('.obj') else prism.gltf).load(scene, path)\n")
 NOTE = "opened with OpenUSD's plugin"
+BUILT_IN = "opened with the built-in loader"
 
 
 @pytest.mark.parametrize("loader, plugins", [("native", True), ("", False)])
@@ -54,11 +55,11 @@ def test_built_in_loaders_need_no_usd(source_dir, loader, plugins):
         pytest.skip("this USD has glTF and OBJ plugins")
     files = [source_dir / "tests" / name for name in ("gltf/textured.gltf", "obj/pbr.obj")]
     out = run_python(LOAD + "assert 'prismrt.usd' not in sys.modules\n", *files, loader=loader, plugins=plugins)
-    assert NOTE not in out
+    assert NOTE not in out and out.count(BUILT_IN) == len(files)
 
 
 def test_default_is_the_command_lines(source_dir, tmp_path):
-    """Without PRISM_SCENE_LOADER both load a file through the same loader."""
+    """Without PRISM_SCENE_LOADER both load a file through the plugin where there is one."""
     env = {name: value for name, value in os.environ.items() if name != "PRISM_SCENE_LOADER"}
     for name in ("gltf/textured.gltf", "obj/pbr.obj"):
         path = source_dir / "tests" / name
@@ -67,7 +68,9 @@ def test_default_is_the_command_lines(source_dir, tmp_path):
                               "--device", "cpu", "--no-progress", "--output", str(tmp_path / "default.png")],
                              env=env, check=True, timeout=300, stdout=subprocess.PIPE, encoding="utf-8",
                              errors="replace").stdout
-        assert cli.count(NOTE) == run_python(LOAD, path).count(NOTE), name
+        expected = (1, 0) if PLUGINS else (0, 1)
+        for out in (cli, run_python(LOAD, path)):
+            assert (out.count(NOTE), out.count(BUILT_IN)) == expected, name
 
 
 def test_scene_loader_variable(renderer, source_dir, monkeypatch):
