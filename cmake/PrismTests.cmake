@@ -782,6 +782,11 @@ add_executable(prism_adaptive_preview_test tests/unit/session/adaptive_preview_t
 target_include_directories(prism_adaptive_preview_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(prism_adaptive_preview_test PRIVATE prism)
 add_test(NAME prism_adaptive_preview_test COMMAND prism_adaptive_preview_test)
+# The placement tables revisions share (copy on write).
+add_executable(prism_placement_table_test tests/unit/scene/placement_table_test.cpp)
+target_include_directories(prism_placement_table_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(prism_placement_table_test PRIVATE prism)
+add_test(NAME prism_placement_table_test COMMAND prism_placement_table_test)
 # Incremental commits: what each dirty kind rebuilds, the spare revision
 # updated in place, renders against full rebuilds, commits beside
 # progressive renders. The core only.

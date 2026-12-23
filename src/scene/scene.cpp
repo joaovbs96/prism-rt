@@ -104,7 +104,8 @@ void Scene::setTransform(InstanceId id, Sampled<Matrix4d> const& transform)
 {
     Check(!transform.empty(), "an instance needs a transform");
     m_impl->instances.get(id.v, "instance").transform = transform;
-    m_impl->edited(DirtyKind::Placement);
+    if (!m_impl->editedBesidesMoves) m_impl->movedInstances.push_back(id.v);
+    m_impl->dirty |= uint32_t(DirtyKind::Placement);
 }
 void Scene::setVisible(InstanceId id, bool visible)
 {
