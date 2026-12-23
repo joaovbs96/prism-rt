@@ -8,6 +8,7 @@ where they are installed, with PRISM_SCENE_LOADER=usd and them on PXR_PLUGINPATH
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 
@@ -41,7 +42,7 @@ def run_python(code, *args, loader="", plugins=True):
 
 
 LOAD = ("import sys, prismrt as prism\n"
-        "scene = prism.Renderer(disable_vulkan=True).create_scene()\n"
+        "scene = prism.Renderer(disable_vulkan=True).create_scene(default_dome=False)\n"  # else USD's texture
         "for path in sys.argv[1:]: (prism.obj if path.endswith('.obj') else prism.gltf).load(scene, path)\n")
 NOTE = "opened with OpenUSD's plugin"
 
@@ -134,10 +135,16 @@ def test_merged_mesh(renderer, source_dir):
 
 
 @with_plugins
-def test_displaced_obj(renderer, source_dir):
+def test_displaced_obj(renderer, source_dir, tmp_path):
     """A displaced OBJ mesh stays one of its own, which the commit refines."""
-    scene, result = load(renderer, source_dir / "tests" / "obj" / "displaced.obj")
-    assert len(result.meshes) == len(result.instances) > 1
+    shutil.copy(source_dir / "tests" / "obj" / "height.png", tmp_path)
+    (tmp_path / "two.mtl").write_text("newmtl flat\nillum 1\nnewmtl ridged\nillum 1\ndisp -mm 0 0.3 height.png\n")
+    path = tmp_path / "two.obj"
+    path.write_text("mtllib two.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 2 0 0\nv 3 0 0\nv 3 1 0\n"
+                    "vt 0 0\nvt 1 0\nvt 1 1\nvn 0 0 1\no flat\nusemtl flat\nf 1/1/1 2/2/1 3/3/1\n"
+                    "o ridged\nusemtl ridged\nf 4/1/1 5/2/1 6/3/1\n")
+    scene, result = load(renderer, path)
+    assert len(result.meshes) == len(result.instances) == 2
     assert scene.commit().triangles > result.triangles
 
 
