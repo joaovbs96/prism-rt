@@ -1932,6 +1932,7 @@ if(PRISM_ENABLE_OPENVDB)
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
     endif()
     if(PRISM_ENABLE_METAL)
+        target_compile_definitions(prism_volume_render_test PRIVATE PRISM_TEST_METAL=1)
         add_test(NAME prism_volume_render_materials_metal_test COMMAND prism_volume_render_test --device metal)
         set_tests_properties(prism_volume_render_materials_metal_test PROPERTIES
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 900 LABELS gpu RESOURCE_LOCK gpu)
