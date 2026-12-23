@@ -1,9 +1,6 @@
-# A scene that does not fit in the GPU's memory. Whichever allocation fails,
-# an explicitly chosen device ends the render with an out-of-memory error
-# (exit code 1, no image); auto warns and renders on the CPU, as Hydra does.
-# No memory is taken: PRISM_GPU_SIMULATE_ALLOCATION_FAILURE=<n> fails the n-th
-# GPU allocation and every later one, PRISM_GPU_FREE_MEMORY_MIB lowers the
-# free memory a scene is checked against.
+# Whichever GPU allocation of a scene fails, a chosen device ends the render with
+# an out-of-memory error (exit code 1, no image); auto and Hydra use the CPU.
+# The two hooks only simulate the shortage.
 # -DPRISMRT=<exe> -DSCENE=<usda> -DOUTPUT=<image> -DDEVICE=<vulkan|metal> [-DHYDRA_RENDER=<exe>]
 unset(ENV{PRISM_DEVICE})
 unset(ENV{PRISM_GPU_FREE_MEMORY_MIB})
