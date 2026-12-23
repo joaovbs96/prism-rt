@@ -50,9 +50,10 @@ runs:
         GH_TOKEN: ${{ inputs.token }}
         PRISM_DEPS_DIR: ${{ steps.key.outputs.dir }}
       run: |
+        # Only the release's archives have the attestation of its workflow.
         args=(--profile "$PROFILE")
-        [ -z "$RUN_ID" ] || args+=(--run "$RUN_ID")
-        prefix=$(python tools/fetch_deps.py "${args[@]}" --verify-attestations | tail -n 1)
+        if [ -n "$RUN_ID" ]; then args+=(--run "$RUN_ID"); else args+=(--verify-attestations); fi
+        prefix=$(python tools/fetch_deps.py "${args[@]}" | tail -n 1)
         echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
         echo "PRISM_DEPS_PREFIX=$prefix" >> "$GITHUB_ENV"
 
