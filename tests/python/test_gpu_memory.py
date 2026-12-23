@@ -51,7 +51,7 @@ def test_scene(renderer, monkeypatch, hook, value):
     session = gpu_session(renderer, scene, allow_fallback=True)
     color = np.asarray(session.render().aovs["color"])
     assert np.isfinite(color).all() and color.max() > 0
-    assert "out of GPU memory" in session.device_note
+    assert "renders on the CPU device: out of device memory" in session.device_note
 
 
 @pytest.mark.parametrize("progressive", [False, True])
