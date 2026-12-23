@@ -568,7 +568,9 @@ PartSizes GpuRenderDevice::NewParts(SceneManager const& scene, GpuFrame const& f
     if (known.state != scene.state || known.build != data.build || std::memcmp(&known.view, &view, sizeof(view)) != 0)
         known = {scene.state, data.build, view, 0.0};
     const double worst = data.mediumScattering ? PartSizes::kWorstMediumCost : PartSizes::kWorstCost;
-    PartSizes sizes(8.0 * BatchTargetSeconds(),
+    // A part can take twice its target. 10 s a batch: undivided, for tests.
+    const double target = BatchTargetSeconds();
+    PartSizes sizes(target < 10.0 ? std::min(8.0 * target, 0.8) : 8.0 * target,
                     std::max({worst, m_worstCost, kLightCost * double(data.analyticLights)}), block);
     sizes.Known(known.seconds);
     return sizes;
@@ -577,8 +579,7 @@ PartSizes GpuRenderDevice::NewParts(SceneManager const& scene, GpuFrame const& f
 void GpuRenderDevice::PartTraced(PartSizes& sizes, size_t paths, double seconds)
 {
     sizes.Traced(paths, seconds);
-    // The time of a smaller part is that of its longest path.
-    if (paths >= size_t(1) << 14) m_worstCost = std::max(m_worstCost, seconds / double(paths));
+    m_worstCost = std::max(m_worstCost, sizes.ShownCost());
 }
 
 bool GpuRenderDevice::DispatchPart(GpuFrame const& frame, size_t paths, PartSizes& sizes, double* gpuSeconds,

@@ -304,6 +304,24 @@ int main(int argc, char** argv)
         check(sample.parts < 1.5 * double(kPixels) * PartSizes::kWorstCost / kPartSeconds, "parts smaller than saves time");
     }
 
+    // A GPU that is slower than assumed shows it with its first view, and the
+    // parts of the next one start smaller. A long path in a small part is no
+    // such sign.
+    for (const double cost : {2e-5, 3e-5, 6e-5, 1e-4}) {
+        PartSizes sizes = NewSizes();
+        Trace(sizes, kPixels, 1, Uniform(cost, 0.0));
+        PartSizes next = NewSizes(kBlock, std::max(PartSizes::kWorstCost, sizes.ShownCost()));
+        next.Begin(kPixels, 1);
+        const double seconds = cost * double(next.Next(kPixels / kBlock) * kBlock);
+        check(seconds < 1.1 * kPartSeconds, "the next view on a slow GPU starts with " + std::to_string(seconds) + " s");
+    }
+    {
+        PartSizes sizes = NewSizes();
+        sizes.Begin(kPixels, 1);
+        sizes.Traced(1024, 0.2);
+        check(sizes.ShownCost() < PartSizes::kWorstCost, "a small part's longest path");
+    }
+
     // A queue without timestamps reports 0: the host's wait counts. Parts of
     // no measurable time still grow only with what was traced.
     {

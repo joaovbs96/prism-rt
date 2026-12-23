@@ -25,6 +25,8 @@ public:
     // n blocks spread over an image can all miss a region of about kUnseen / n
     // of it, n tiles of a pass one of kUnseenTiles / n.
     static constexpr double kUnseen = 16.0, kUnseenTiles = 32.0;
+    // A smaller part can take the time of its longest path alone.
+    static constexpr double kManyPaths = 16384.0;
 
     // A part should take about `seconds`; where nothing is known yet a path
     // may cost `worst`. `block`: the pixels that lie together in the image.
@@ -74,6 +76,7 @@ public:
         m_spent += seconds;
         m_traced += double(paths);
         m_longest = std::max(m_longest, seconds);
+        m_shown = std::max(m_shown, seconds / std::max(double(paths), kManyPaths));
         ++m_dispatches;
     }
     // Every pixel was traced.
@@ -81,6 +84,9 @@ public:
 
     int Dispatches() const { return m_dispatches; }
     double Longest() const { return m_longest; } // the seconds of the longest part
+    // What a path cost at least in the dearest part: the least to assume of
+    // another view (`worst`).
+    double ShownCost() const { return m_shown; }
 
 private:
     double m_seconds, m_worst, m_block, m_unseen;
@@ -88,7 +94,7 @@ private:
     // This dispatch: its pixels, the paths of each, and the seconds and paths
     // of its parts so far.
     double m_pixels = 1.0, m_paths = 1.0, m_spent = 0.0, m_traced = 0.0;
-    double m_longest = 0.0;
+    double m_longest = 0.0, m_shown = 0.0;
     int m_dispatches = 0;
 };
 

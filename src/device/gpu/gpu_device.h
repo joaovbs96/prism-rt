@@ -260,7 +260,7 @@ private:
         double seconds = 0.0;
     };
     std::array<ViewCost, 6> m_viewCosts{};
-    // The most seconds per path that a part of this device took.
+    // The most that a path cost in the parts of this device (PartSizes::ShownCost).
     double m_worstCost = 0.0;
 };
 
