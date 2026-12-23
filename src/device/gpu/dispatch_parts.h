@@ -5,13 +5,16 @@
 // over the image, so the parts before it tell what it will take.
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <format>
+#include <functional>
 #include <numeric>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace prism::device::gpu {
@@ -103,6 +106,17 @@ private:
 inline double DispatchSeconds(double reported, double waited)
 {
     return reported > 0.0 ? std::min(reported, waited) : waited;
+}
+
+// `stop`, but never within `seconds` from now: short work that has begun is
+// finished.
+inline std::function<bool()> StopAfter(double seconds, std::function<bool()> stop)
+{
+    if (!stop) return stop;
+    const auto start = std::chrono::steady_clock::now();
+    return [=, stop = std::move(stop)] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() >= seconds && stop();
+    };
 }
 
 // Blocks `first` to `first + count` of an order that spreads every run of them

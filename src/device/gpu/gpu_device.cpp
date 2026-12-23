@@ -1050,6 +1050,9 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
         return false;
     }
     BeginWork(kModePreview, 0);
+    // Hosts move the camera about as often as a preview takes: one that has
+    // begun is shown, unless it is slow.
+    m_stopRequested = StopAfter(0.1, std::move(m_stopRequested));
     double gpuSeconds = 0.0;
     PartSizes parts = NewParts(scene, frame, kModePreview);
     if (!DispatchParts(frame, nullptr, count, 1, parts, &gpuSeconds, &error)) {

@@ -7,11 +7,13 @@
 #include "session/refinement_tiles.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <deque>
 #include <functional>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace prism::device::gpu;
@@ -320,6 +322,19 @@ int main(int argc, char** argv)
         sizes.Begin(kPixels, 1);
         sizes.Traced(1024, 0.2);
         check(sizes.ShownCost() < PartSizes::kWorstCost, "a small part's longest path");
+    }
+
+    // What has begun is not stopped before its time, and then by its stop only.
+    {
+        using namespace std::chrono_literals;
+        bool stop = true;
+        const auto later = StopAfter(3600.0, [&] { return stop; }), soon = StopAfter(0.001, [&] { return stop; });
+        std::this_thread::sleep_for(5ms);
+        check(!later(), "no stop before its time");
+        check(soon(), "a stop after its time");
+        stop = false;
+        check(!soon(), "no stop without a request");
+        check(!StopAfter(0.0, nullptr), "nothing that stops");
     }
 
     // A queue without timestamps reports 0: the host's wait counts. Parts of
