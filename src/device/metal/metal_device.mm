@@ -712,9 +712,10 @@ struct MetalDevice::Impl {
     std::shared_ptr<const GpuSceneData::EnvironmentTables> uploadedEnvironmentTables;
     // What a lighting-only edit compares to keep buffers and the instance
     // structure, as on Vulkan; invalid once a blurring render writes them.
+    // The instance records are compared with their buffer itself.
+    // topLevelMirrored: the instance structure holds `data`'s instances.
     std::array<std::vector<uint8_t>, kSlotCount> uploadedBytes;
     std::shared_ptr<const gpu::MdlShaderCode> uploadedMaterialCode;
-    std::vector<MTLAccelerationStructureInstanceDescriptor> topLevelInstances;
     bool buffersMirrored = false, topLevelMirrored = false;
     // The last build kept its instance structure; the scene buffers it
     // uploaded, uploaded for lighting (the lights, the domes and their
@@ -761,8 +762,10 @@ struct MetalDevice::Impl {
     void uploadImages();
     // With `motionMode` (a blurring render, motion.overlay set) the deforming
     // prototypes' structures and the instance structure allow refits, and
-    // keep what their refits need (motion).
-    bool buildAccelerationStructures(bool keepPrimitives, std::string* error, bool motionMode = false);
+    // keep what their refits need (motion). `sameInstances`: the instance
+    // structure was built from the same instances (SameTopLevel, or none moved).
+    bool buildAccelerationStructures(bool keepPrimitives, std::string* error, bool motionMode = false,
+                                     bool sameInstances = false);
 
     // Motion blur (docs/motion_blur.md), as on Vulkan: a blurring render binds
     // the motion overlay's light data in place of the static scene's, and
@@ -996,6 +999,20 @@ id<MTLBuffer> MetalDevice::Impl::renderBuffer(int slot, size_t size)
 template <class T>
 static size_t Bytes(std::vector<T> const& v) { return v.size() * sizeof(T); }
 
+// Whether `d` has the instance structure of these instances (over the same
+// primitive structures): equal transforms, prototypes, opacity and culling.
+static bool SameTopLevel(std::vector<GpuInstance> const& instances,
+                         std::vector<std::array<float, 12>> const& transforms, GpuSceneData const& d)
+{
+    constexpr uint32_t flags = kInstanceOpaque | kInstanceCullBackFaces;
+    return instances.size() == d.instances.size() && transforms.size() == d.instanceTransforms.size() &&
+        (transforms.empty() || std::memcmp(transforms.data(), d.instanceTransforms.data(), Bytes(transforms)) == 0) &&
+        std::equal(instances.begin(), instances.end(), d.instances.begin(),
+                   [](GpuInstance const& x, GpuInstance const& y) {
+                       return x.info.x == y.info.x && ((x.info.y ^ y.info.y) & flags) == 0u;
+                   });
+}
+
 void MetalDevice::Impl::uploadBuffers(bool keepGeometry, bool mirrored)
 {
     GpuSceneData const& d = *data;
@@ -1023,7 +1040,20 @@ void MetalDevice::Impl::uploadBuffers(bool keepGeometry, bool mirrored)
         setBuffer(kSlotSpheres, buffer(d.spheres.data(), Bytes(d.spheres)));
         uploadedBuffers += 7;
     }
-    upload(kSlotInstances, d.instances.data(), Bytes(d.instances), false);
+    // The instance records, against the buffer in shared storage. Preparations
+    // and dispatches run one at a time (m_renderMutex) and a dispatch returns
+    // once its command buffer completed, so the GPU does not use it here.
+    {
+        const size_t size = Bytes(d.instances);
+        id<MTLBuffer> bound = buffers[kSlotInstances];
+        if (mirrored && bound && bound.length == std::max<size_t>(16, size) &&
+            (size == 0 || std::memcmp(bound.contents, d.instances.data(), size) == 0)) {
+            ++keptBuffers;
+        } else {
+            setBuffer(kSlotInstances, buffer(d.instances.data(), size));
+            ++uploadedBuffers;
+        }
+    }
     upload(kSlotPrimitiveMaterials, d.primitiveMaterials.data(), Bytes(d.primitiveMaterials), false);
     upload(kSlotMaterials, d.materials.data(), Bytes(d.materials), false);
     upload(kSlotLegacyTextures, d.legacyTextures.data(), Bytes(d.legacyTextures), false);
@@ -1412,7 +1442,8 @@ static id<MTLAccelerationStructure> BuildStructure(MetalDevice::Impl& impl,
     return nil;
 }
 
-bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::string* error, bool motionMode)
+bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::string* error, bool motionMode,
+                                                    bool sameInstances)
 {
     GpuSceneData const& d = *data;
     // A blurring render's deforming prototypes (refit per pass).
@@ -1588,34 +1619,38 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
         }
     }
 
+    // The same instances over the same structures (an edit of lights only, a
+    // commit that moved none) keep the instance structure and its header: they
+    // would be built the same.
+    if (sameInstances && keepPrimitives && !motionMode && descriptors.empty() && instanceStructure) {
+        topLevelMirrored = true;
+        keptTopLevel = true;
+        ++totalTopLevelKept;
+        return true;
+    }
+    topLevelMirrored = false;
     const size_t count = d.instances.size();
-    std::vector<MTLAccelerationStructureInstanceDescriptor> instances(count);
+    id<MTLBuffer> instanceBuffer = buffer(nullptr, std::max<size_t>(1, count) * sizeof(MTLAccelerationStructureInstanceDescriptor));
+    if (!instanceBuffer) {
+        if (error) *error = "out of device memory: the acceleration structure's instances could not be allocated";
+        return false;
+    }
+    auto* instances = static_cast<MTLAccelerationStructureInstanceDescriptor*>(instanceBuffer.contents);
     for (size_t i = 0; i < count; ++i) {
-        auto& instance = instances[i];
+        MTLAccelerationStructureInstanceDescriptor instance;
         std::memset(&instance, 0, sizeof(instance));
         auto const& m = d.instanceTransforms[i]; // row-major 3x4
         for (int c = 0; c < 4; ++c)
             instance.transformationMatrix.columns[c] = MTLPackedFloat3Make(m[c], m[4 + c], m[8 + c]);
+        // What this reads of a record, SameTopLevel compares.
         instance.options = MTLAccelerationStructureInstanceOptionDisableTriangleCulling;
         // prism:geometry:honorDoubleSided: the trace skips culled back faces itself.
         if ((d.instances[i].info.y & kInstanceCullBackFaces) != 0u)
             instance.options |= MTLAccelerationStructureInstanceOptionNonOpaque;
         instance.mask = (d.instances[i].info.y & kInstanceOpaque) != 0u ? kMaskOpaque : kMaskNonOpaque;
         instance.accelerationStructureIndex = structureOfPrototype[d.instances[i].info.x];
+        instances[i] = instance;
     }
-    // The same instances over the same structures (an edit of lights only)
-    // keep the instance structure and its header: they would be built the same.
-    if (keepPrimitives && !motionMode && descriptors.empty() && topLevelMirrored && instanceStructure &&
-        instances.size() == topLevelInstances.size() &&
-        (count == 0 || std::memcmp(instances.data(), topLevelInstances.data(), Bytes(instances)) == 0)) {
-        keptTopLevel = true;
-        ++totalTopLevelKept;
-        return true;
-    }
-    topLevelMirrored = false;
-    topLevelInstances.clear();
-    id<MTLBuffer> instanceBuffer = buffer(nullptr, std::max<size_t>(1, count) * sizeof(MTLAccelerationStructureInstanceDescriptor));
-    if (count) std::memcpy(instanceBuffer.contents, instances.data(), Bytes(instances));
     NSMutableArray<id<MTLAccelerationStructure>>* structures = [NSMutableArray array];
     for (id<MTLAccelerationStructure> s : primitiveStructures) [structures addObject:s];
     auto* descriptor = [MTLInstanceAccelerationStructureDescriptor descriptor];
@@ -1664,10 +1699,7 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
     ++totalTopLevelBuilt;
     // A blurring render refits its instance structure per pass: only a
     // static one can be kept by the next build.
-    if (!motionMode) {
-        topLevelInstances = std::move(instances);
-        topLevelMirrored = true;
-    }
+    if (!motionMode) topLevelMirrored = true;
     return true;
 }
 
@@ -2733,6 +2765,17 @@ bool MetalDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     // blurring render moved them (motion blur places the new scene again).
     const bool sameGeometry =
         previous && !primitiveStructures.empty() && !motion.bound && gpu::SameGeometry(*previous, *data);
+    // What the instance structure was built from, compared below. Until it is
+    // built or kept it is not this scene's: a preparation that fails leaves
+    // it unmarked.
+    const bool compareTopLevel = previous && topLevelMirrored;
+    std::vector<GpuInstance> previousInstances;
+    std::vector<std::array<float, 12>> previousTransforms;
+    if (compareTopLevel) {
+        previousInstances = std::move(previous->instances);
+        previousTransforms = std::move(previous->instanceTransforms);
+    }
+    topLevelMirrored = false;
     releaseMotion();
     previous.reset();
     auto const t1 = Clock::now();
@@ -2747,6 +2790,10 @@ bool MetalDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
         failedShaders = true;
         return false;
     }
+    // After the link step, which marks the opaque instances.
+    const bool sameInstances = compareTopLevel && SameTopLevel(previousInstances, previousTransforms, *data);
+    previousInstances = {};
+    previousTransforms = {};
     auto const t2 = Clock::now();
     uploadBuffers(sameGeometry, mirrored);
     totalBufferUploads += uploadedBuffers;
@@ -2766,7 +2813,7 @@ bool MetalDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
         }
     if (!uploadVolumes(error)) return false;
     auto const t4 = Clock::now();
-    if (!buildAccelerationStructures(sameGeometry, error)) return false;
+    if (!buildAccelerationStructures(sameGeometry, error, false, sameInstances)) return false;
     totalKeptStructures += keptStructures;
     totalBuiltStructures += builtStructures;
     auto const t5 = Clock::now();
@@ -2807,16 +2854,13 @@ bool MetalDevice::Impl::moveInstances(SceneManager& scene)
     dirty = false;
     boundScene = &scene;
     boundState = 0;
-    buffersMirrored = false;
+    buffersMirrored = topLevelMirrored = false;
     // Every dispatch waits for its command buffer, so none reads the records
     // written in place here.
     GpuSceneData const& d = *data;
-    std::vector<uint8_t>& kept = uploadedBytes[kSlotInstances];
-    for (uint32_t record : moved->records) {
-        const size_t offset = size_t(record) * sizeof(GpuInstance);
-        WriteEntries(buffers[kSlotInstances], offset, &d.instances[record], sizeof(GpuInstance));
-        std::memcpy(kept.data() + offset, &d.instances[record], sizeof(GpuInstance));
-    }
+    for (uint32_t record : moved->records)
+        WriteEntries(buffers[kSlotInstances], size_t(record) * sizeof(GpuInstance), &d.instances[record],
+                     sizeof(GpuInstance));
     if (moved->lights) {
         // Light records and alias table weighed with the new bounds.
         auto upload = [&](int slot, const void* bytes, size_t size) {
@@ -2827,7 +2871,8 @@ bool MetalDevice::Impl::moveInstances(SceneManager& scene)
         upload(kSlotLightAlias, d.lightAlias.data(), Bytes(d.lightAlias));
     }
     std::string error;
-    if (!buildAccelerationStructures(true, &error)) {
+    // Nothing moved in the end (away and back): the instance structure stays.
+    if (!buildAccelerationStructures(true, &error, false, moved->records.empty())) {
         if (Verbose()) std::cerr << "PrismRT Metal: moving instances failed (" << error << ")\n";
         return false;
     }
@@ -2836,8 +2881,8 @@ bool MetalDevice::Impl::moveInstances(SceneManager& scene)
     boundState = scene.state;
     ++totalInstanceMoves;
     if (Verbose())
-        std::cerr << std::format("PrismRT Metal: moved {} instances in {:.3f} s (instance structure rebuilt{})\n",
-                                 moved->records.size(), SecondsSince(start),
+        std::cerr << std::format("PrismRT Metal: moved {} instances in {:.3f} s (instance structure {}{})\n",
+                                 moved->records.size(), SecondsSince(start), keptTopLevel ? "kept" : "rebuilt",
                                  moved->lights ? ", lights weighed again" : "");
     return true;
 }
