@@ -71,7 +71,7 @@ A light in a `PointInstancer` prototype or in a native instance lights the scene
 - A dome light in a prototype lights the scene once, turned as where it is authored or else as in its first visible instance. With several instances, PrismRT logs a warning.
 - A distant light in a prototype lights the whole scene once per instance: a model placed 100 times makes it 100 times brighter.
 - All instances of a light share its link collections. A collection of a light in a prototype that names a prim of that prototype names it in every instance: when a lamp's light excludes the lamp's shade, it lights none of the lamps' shades. A collection that names a `PointInstancer` applies to its instances wherever the prototypes are.
-- Every ray tests every light, so render time grows with their number; above 1,000 lights PrismRT logs a warning. Emissive geometry does not have this cost.
+- Every ray tests every light, so render time grows with their number; above 1,000 lights PrismRT logs a warning, and a scene with more than 8,000 renders on the CPU by default ([Devices](../devices.md#time-limits)). Emissive geometry does not have this cost.
 
 ### Default dome
 
