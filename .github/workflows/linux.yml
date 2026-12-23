@@ -46,6 +46,17 @@ on:
         description: A CI run of prism-rt-deps to take the bundles from instead of its release
         type: string
         default: ""
+    # PrismRT Viewer's sources are not public: the names of the two repositories
+    # and their read-only deploy keys. Without them the package has no viewer.
+    secrets:
+      VIEWER_REPOSITORY:
+        required: false
+      VIEWER_HOST_REPOSITORY:
+        required: false
+      VIEWER_KEY:
+        required: false
+      VIEWER_HOST_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       test-jobs:
@@ -251,18 +262,35 @@ jobs:
       packages: write # the layer cache in the registry
       id-token: write # the build provenance of the packages and wheels
       attestations: write
+    env:
+      WITH_VIEWER: ${{ secrets.VIEWER_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
           persist-credentials: false
+      - name: Get PrismRT Viewer's sources
+        if: env.WITH_VIEWER == 'true'
+        env:
+          VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
+          VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+          VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
+        run: >-
+          python3 -I tools/ci/retry.py --summary "fetch of the viewer" --
+          python3 -I tools/ci/fetch_viewer.py viewer-src
+      - name: Say that the package has no viewer
+        if: env.WITH_VIEWER != 'true'
+        run: echo "::warning::This run cannot read PrismRT Viewer's sources, so the package has no viewer"
       # Through the package-usdview-test stage: the package's command line and
       # a program built against its libprism, without OpenGL, X11 or a Vulkan
       # loader (tools/ci/package_no_gpu_test.sh), then the archive written and
       # scanned for build-machine paths.
       - uses: ./.github/actions/manylinux
         with:
-          args: --package --ref ${{ github.ref }}
+          args: >-
+            --package --ref ${{ github.ref }}
+            ${{ env.WITH_VIEWER == 'true' && '--viewer-source viewer-src/viewer --viewer-host-source viewer-src/host' || '' }}
           bundle: ${{ inputs.bundle }}
           deps-run: ${{ inputs.deps-run }}
           out: ${{ env.OUT }}

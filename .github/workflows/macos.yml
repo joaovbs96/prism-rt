@@ -55,6 +55,17 @@ on:
         description: A CI run of prism-rt-deps to take the bundles from instead of its release
         type: string
         default: ""
+    # PrismRT Viewer's sources are not public: the names of the two repositories
+    # and their read-only deploy keys. Without them the package has no viewer.
+    secrets:
+      VIEWER_REPOSITORY:
+        required: false
+      VIEWER_HOST_REPOSITORY:
+        required: false
+      VIEWER_KEY:
+        required: false
+      VIEWER_HOST_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       test-jobs:
@@ -438,6 +449,8 @@ jobs:
       contents: read
       id-token: write # the build provenance of the packages and wheels
       attestations: write
+    env:
+      WITH_VIEWER: ${{ secrets.VIEWER_KEY != '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -514,6 +527,17 @@ jobs:
 
       - name: Check the docs against tools/deps.json
         run: python3 tools/check_deps.py
+
+      - name: Get PrismRT Viewer's sources
+        if: env.WITH_VIEWER == 'true'
+        env:
+          VIEWER_REPOSITORY: ${{ secrets.VIEWER_REPOSITORY }}
+          VIEWER_HOST_REPOSITORY: ${{ secrets.VIEWER_HOST_REPOSITORY }}
+          VIEWER_KEY: ${{ secrets.VIEWER_KEY }}
+          VIEWER_HOST_KEY: ${{ secrets.VIEWER_HOST_KEY }}
+        run: >-
+          python3 -I tools/ci/retry.py --summary "fetch of the viewer" --
+          python3 -I tools/ci/fetch_viewer.py viewer-src
 
       # DXC (HLSL to SPIR-V, for the Metal device through SPIRV-Cross) from
       # the Vulkan SDK of tools/deps.json.
@@ -705,6 +729,16 @@ jobs:
           # shellcheck disable=SC2086
           sh tools/ci/test_wheels_macos.sh "$OUT/wheels" "$RUNNER_TEMP/wheel-versions" $pythons
 
+      # PrismRT Viewer and its Hydra host, against this build and its OpenUSD.
+      - name: Build PrismRT Viewer
+        if: env.WITH_VIEWER == 'true'
+        run: |
+          rust=$(python3 -I -c "import json; print(json.load(open('tools/deps.json'))['viewer']['rust'])")
+          python3 -I tools/ci/retry.py -- rustup toolchain install "$rust" --profile minimal --no-self-update
+          "$USD/venv/bin/python" tools/build_viewer.py --viewer-source viewer-src/viewer --host-source viewer-src/host \
+            --prism-build build-mac --root "$PLUGINS" --work-dir "$WORK/viewer" --jobs "$JOBS"
+          echo "PRISM_VIEWER_ROOT=$(echo "$PLUGINS"/prism-viewer-*)" >> "$GITHUB_ENV"
+
       # The version in the package's name comes from the ref: the version for
       # main and the release tag, <version>-dev-g<commit> elsewhere
       # (tools/ci/package_version.py).
@@ -713,9 +747,14 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           version=$(python3 -I tools/ci/package_version.py --ref "$REF")
+          viewer=""
+          if [ -z "${PRISM_VIEWER_ROOT:-}" ]; then
+            echo "::warning::This run cannot read PrismRT Viewer's sources, so the package has no viewer"
+            viewer=--skip-viewer
+          fi
           "$USD/venv/bin/python" tools/package_macos.py --build-dir build-mac --out "$OUT/package" \
             --python "$PRISM_PYTHON_PREFIX" --site-packages "$USD/venv/lib/python3.12/site-packages" \
-            --package-version "$version"
+            --package-version "$version" ${viewer:+"$viewer"}
           ls -l "$OUT/package"
           {
             echo "PACKAGE=$OUT/package/prismrt-$version-macos-arm64.tar.gz"
@@ -735,6 +774,9 @@ jobs:
             "./$top/prism_render.sh" --scene "$dir/$top/bin/assets/scenes/CornellBox.usda" --camera /World/Camera \
             --spp 4 --adaptive-threshold 0 --width 128 --height 128 --output "$dir/smoke.png"
           test -s "$dir/smoke.png"
+          if [ -n "${PRISM_VIEWER_ROOT:-}" ]; then
+            env -i HOME="$HOME" PATH=/usr/bin:/bin "./$top/prism_viewer.sh" --version | grep -F "(preview)"
+          fi
           # VERSION.txt names the commit and the version (no dev suffix).
           printf '%s\nversion %s\n' "$(git -C "$GITHUB_WORKSPACE" rev-parse --short=7 HEAD)" \
             "$(python3 -I "$GITHUB_WORKSPACE/tools/ci/package_version.py" --version-only)" | cmp - "$dir/$top/VERSION.txt"
