@@ -42,6 +42,7 @@ A * marks a repair without which the affected documents do not compile.
 | --- | --- |
 | `color-space-names` | Colour space aliases such as `srgb_tx`, `ACEScg` and `Raw` become MaterialX names. See [Colour space names](#colour-space-names) |
 | `unique-graph-node-names` * | Nodes with the same name in different graphs get unique names |
+| `multi-output-node-names` * | Nodes with several outputs, such as `UsdUVTexture`, can have names like `_MainTex` or `2nd` |
 | `one-output-color-transform` * | A node with several tagged images, such as `triplanarprojection`, uses the colour space of the first |
 | `matrix-primvar-readers` * | `UsdPrimvarReader_matrix` returns its fallback value. Matrix primvars are not supported |
 | `declared-input-types` * | Inputs get the type and name that the node definition declares. Unknown inputs are removed, with a warning |

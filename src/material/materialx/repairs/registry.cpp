@@ -31,6 +31,10 @@ constexpr Repair kRegistry[] = {
     {"unique-graph-node-names",
      "nodes of one name in several node graphs are renamed apart (the MDL generator crashes on the repeat)",
      RepairStage::Authored, true, [](RepairContext& c) { MakeGraphNodeNamesUnique(c.doc); }},
+    {"multi-output-node-names",
+     "nodes with several outputs whose names are no MDL identifiers (_MainTex) are renamed (the MDL generator uses "
+     "those names as they are)",
+     RepairStage::Authored, true, [](RepairContext& c) { RenameMultiOutputNodes(c.doc); }},
     {"one-output-color-transform",
      "a node with several colour-tagged filename inputs keeps one output colour transform (the generator crashes "
      "on several)",
