@@ -2844,6 +2844,9 @@ bool MetalDevice::Impl::dispatchVolumes(GpuFrame const& frame, uint32_t threads,
         volumeRanges.nextPass();
     volumeView = frame;
     auto* words = static_cast<uint32_t*>(volumeBuffer.contents);
+    uint32_t submissions = 0, most = 0;
+    uint64_t lookups = 0;
+    double longest = 0.0;
     for (ThreadRange range; range.first < threads; range.first = range.end) {
         if (range.first > 0 && stop()) return false;
         const uint32_t size = std::min(volumeRanges.next(), threads - range.first);
@@ -2853,9 +2856,18 @@ bool MetalDevice::Impl::dispatchVolumes(GpuFrame const& frame, uint32_t threads,
         const auto start = Clock::now();
         if (!run(frame, threads, &seconds, error, &range)) return false;
         if (gpuSeconds) *gpuSeconds += seconds;
-        volumeRanges.note(size, seconds > 0.0 ? seconds : SecondsSince(start));
+        if (!(seconds > 0.0)) seconds = SecondsSince(start);
+        volumeRanges.note(size, seconds);
+        ++submissions;
+        most = std::max(most, size);
+        lookups += words[kVolumeWordLookups];
+        longest = std::max(longest, seconds);
     }
     volumeRanges.endDispatch();
+    if (gpu::GpuVerbose())
+        std::cerr << std::format("PrismRT Metal: {} threads through volumes in {} submissions of at most {}, "
+                                 "{} lookups, the longest {:.1f} ms\n", threads, submissions, most, lookups,
+                                 longest * 1e3);
     // The counters since the upload, for the session's warnings.
     data->volumes->stepCaps = words[kVolumeWordStepCaps];
     data->volumes->majorantMisses = words[kVolumeWordMajorantMisses];
