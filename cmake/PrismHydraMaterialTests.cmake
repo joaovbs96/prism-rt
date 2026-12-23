@@ -28,7 +28,7 @@ if(TARGET prism_hydra_render)
     # hdMtlx's: PRISM_MATERIAL_CONVERSION=check converts with both and
     # warns where the serialized documents differ. The load profile names
     # each conversion: one left to hdMtlx (hdmtlx_ms) fails the test too.
-    foreach(_fixture parity displacement declaration_repairs preview_parity preview_mtlx_parity
+    foreach(_fixture parity displacement preview_displacement declaration_repairs preview_parity preview_mtlx_parity
                      mtlx_emission mtlx_document_colorspace triplanar_colorspace
                      textured_emitter sss_fallback thin_walled_glass nested_glass_in_water mesh_features)
         add_test(NAME prism_material_conversion_${_fixture}

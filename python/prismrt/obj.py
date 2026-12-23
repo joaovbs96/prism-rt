@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from . import _prism
+from ._scene_files import usd_loader
 from .gltf import _register
 
 __all__ = ["load", "load_material"]
@@ -14,10 +15,22 @@ def load(scene, path, *, name: str | None = None) -> _prism.ObjLoadResult:
     """Adds an OBJ file: one mesh of its triangles (``name``, default
     ``obj<N>``), an instance of it (``<name>.instance``) and its MTL
     materials (compiled at commit; faces their MTL disp displaces are
-    displaced at commit). Raises NotFoundError or InvalidArgumentError."""
-    result = _prism.load_obj(scene._native, os.fspath(path))
+    displaced at commit). As in the command line, the file loads through
+    OpenUSD's plugin for OBJ when there is one, else through the built-in loader
+    (docs/obj.md); the plugin's displaced meshes are further ones, listed in the
+    result's ``meshes`` and ``instances`` and not registered by name here. Raises
+    NotFoundError or InvalidArgumentError."""
+    result = _load(scene, path)
     _register(scene, "obj", result, name)
     return result
+
+
+def _load(scene, path, merge=True):
+    path = os.fspath(path)
+    usd = usd_loader(path, (".obj",))
+    if usd is not None:
+        return usd.load_obj(scene._native, path, merge)
+    return _prism.load_obj(scene._native, path)
 
 
 def load_material(scene, path, *, name: str | None = None, search_path=None, export_mtlx=None) -> _prism.MtlMaterial:

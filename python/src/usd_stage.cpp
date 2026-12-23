@@ -2,6 +2,8 @@
 // Py_LIMITED_API, apart from the stable-ABI extension module.
 #include "usd_stage.h"
 
+#include "usd/plugin_scene_files.h"
+
 #include <prism/usd.h>
 
 #include <pxr/base/tf/diagnosticMgr.h>
@@ -144,6 +146,14 @@ LoadOutput Load(prism::Scene& scene, StageSource const& source, LoadArgs const& 
     result.counts = Counts(loaded);
     result.cameras = loaded.cameras;
     return result;
+}
+
+bool UsesSceneFilePlugin(std::string const& extension) { return usd::UsesSceneFilePlugin(extension); }
+
+gltf::LoadResult LoadSceneFile(prism::Scene& scene, std::string const& path, gltf::LoadOptions const& options,
+                               bool merge)
+{
+    return usd::LoadSceneFile(scene, std::u8string(path.begin(), path.end()), options, merge);
 }
 
 CameraDesc LoadCamera(StageSource const& source, std::string const& path, std::optional<double> time,

@@ -1,0 +1,121 @@
+"""prismrt.gltf.load and prismrt.obj.load through OpenUSD's file format plugins, as the command
+line loads the files, and through the built-in loaders (docs/gltf.md, docs/obj.md).
+
+CTest runs it without the plugins (prism_python_scene_files) and, where they are installed, with
+them on PXR_PLUGINPATH_NAME (prism_python_plugin_scene_files)."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+
+import pytest
+
+import prismrt as prism
+
+usd = pytest.importorskip("prismrt.usd")
+
+PLUGINS = all(usd._native.uses_scene_file_plugin(extension) for extension in (".gltf", ".glb", ".obj"))
+with_plugins = pytest.mark.skipif(not PLUGINS, reason="OpenUSD has no glTF and OBJ plugins here")
+without_plugins = pytest.mark.skipif(PLUGINS, reason="OpenUSD has glTF and OBJ plugins here")
+
+
+def load(renderer, path, **options):
+    scene = renderer.create_scene()
+    module = prism.obj if path.suffix == ".obj" else prism.gltf
+    return scene, module.load(scene, path, **options)
+
+
+@without_plugins
+def test_no_usd_without_plugins(source_dir):
+    """Without a plugin the built-in loaders load the files, and no USD."""
+    code = ("import sys, prismrt as prism\n"
+            "scene = prism.Renderer(disable_vulkan=True).create_scene()\n"
+            "prism.gltf.load(scene, sys.argv[1])\n"
+            "prism.obj.load(scene, sys.argv[2])\n"
+            "assert 'prismrt.usd' not in sys.modules\n")
+    env = {name: value for name, value in os.environ.items() if name != "PXR_PLUGINPATH_NAME"}
+    env["PYTHONPATH"] = os.pathsep.join(path for path in sys.path if path)
+    files = [str(source_dir / "tests" / name) for name in ("gltf/textured.gltf", "obj/pbr.obj")]
+    subprocess.run([sys.executable, "-c", code, *files], env=env, check=True, timeout=300)
+
+
+def test_scene_loader_variable(renderer, source_dir, monkeypatch):
+    path = source_dir / "tests" / "gltf" / "textured.gltf"
+    monkeypatch.setenv("PRISM_SCENE_LOADER", "other")
+    with pytest.raises(prism.InvalidArgumentError, match="PRISM_SCENE_LOADER must be native or usd"):
+        load(renderer, path)
+    monkeypatch.setenv("PRISM_SCENE_LOADER", "native")
+    load(renderer, path)
+    monkeypatch.setenv("PRISM_SCENE_LOADER", "usd")
+    if PLUGINS:
+        load(renderer, path)
+    else:
+        with pytest.raises(prism.InvalidArgumentError, match="OpenUSD has no file format plugin for .gltf"):
+            load(renderer, path)
+
+
+def test_errors(renderer, source_dir, tmp_path):
+    """The same through both; a failed load adds no geometry."""
+    for name in ("broken.gltf", "broken.glb", "broken.obj"):
+        (tmp_path / name).write_text("{ broken\nf broken\n", encoding="ascii")
+    scene = renderer.create_scene()
+    for path, kind, error, message in (
+            (tmp_path / "missing.gltf", prism.gltf, prism.NotFoundError, "glTF file not found: "),
+            (tmp_path / "missing.obj", prism.obj, prism.NotFoundError, "OBJ file not found: "),
+            (tmp_path / "broken.gltf", prism.gltf, prism.InvalidArgumentError, "Failed to parse glTF file: "),
+            (tmp_path / "broken.glb", prism.gltf, prism.InvalidArgumentError, "Failed to parse glTF file: "),
+            (tmp_path / "broken.obj", prism.obj, prism.InvalidArgumentError, "no renderable geometry")):
+        with pytest.raises(error, match=message):
+            kind.load(scene, path)
+    with pytest.raises(prism.InvalidArgumentError, match="available variants: 'green_variant', 'blue_variant'"):
+        prism.gltf.load(scene, source_dir / "tests" / "gltf" / "variants.gltf", variant="nope")
+    assert prism.scene_bounds(scene) is None
+
+
+@with_plugins
+def test_result(renderer, source_dir, monkeypatch):
+    """The result lists what the built-in loader's does."""
+    for name in ("gltf/features.gltf", "gltf/loader_scene_options.gltf", "gltf/metal_rough_spheres.gltf",
+                 "gltf/loader_floor.gltf", "obj/pbr.obj"):
+        results = []
+        for loader in ("native", "usd"):
+            monkeypatch.setenv("PRISM_SCENE_LOADER", loader)
+            scene, result = load(renderer, source_dir / "tests" / name, name="model")
+            assert scene["model"].value == result.mesh.value and result.mesh.value == result.meshes[0].value
+            assert scene["model.instance"].value == result.instance.value == result.instances[0].value
+            cameras = [(c.name, c.index) for c in getattr(result, "cameras", [])]
+            results.append((len(result.meshes), len(result.instances), result.triangles, result.failed_materials,
+                            len(getattr(result, "lights", [])), sorted(cameras, key=lambda c: c[1])))
+        assert results[0] == results[1], name
+
+
+@with_plugins
+def test_merged_mesh(renderer, source_dir):
+    """The mesh of the nodes placed once takes one material, or moves, as a whole."""
+    scene, result = load(renderer, source_dir / "tests" / "gltf" / "metal_rough_spheres.gltf")
+    assert len(result.meshes) == 1 and result.materials > 1
+    low, high = prism.scene_bounds(scene)
+    scene.add_material(diffuse=(0.8, 0.8, 0.8), name="white")
+    scene.set_materials(result.instance, ["white"])
+    scene.set_transform(result.instance, prism.translate(1, 0, 0))
+    moved = prism.scene_bounds(scene)
+    assert moved[0] == pytest.approx((low[0] + 1, low[1], low[2]), abs=1e-5)
+    assert moved[1] == pytest.approx((high[0] + 1, high[1], high[2]), abs=1e-5)
+    assert scene.commit().meshes == 1
+
+
+@with_plugins
+def test_displaced_obj(renderer, source_dir):
+    """A displaced OBJ mesh stays one of its own, which the commit refines."""
+    scene, result = load(renderer, source_dir / "tests" / "obj" / "displaced.obj")
+    assert len(result.meshes) == len(result.instances) > 1
+    assert scene.commit().triangles > result.triangles
+
+
+@with_plugins
+def test_strict(renderer, source_dir):
+    scene = renderer.create_scene(strict=True)
+    with pytest.raises(prism.InvalidArgumentError, match="strict mode: .* in the file"):
+        prism.gltf.load(scene, source_dir / "tests" / "gltf" / "loader_malformed_accessor.gltf")

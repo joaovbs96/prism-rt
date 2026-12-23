@@ -27,7 +27,7 @@ A class B variable is the default of a renderer option (colour configuration, ca
 
 A class C variable overrides a deep behaviour that changes images, and has no setting. It is unsupported and outside the compatibility contract: it can change or disappear in any release, and results with it set are not covered by the parity guarantee. PrismRT prints a warning once per process for each class C variable that is set (an embedded delegate inherits the host's environment, so a stray value would otherwise change images silently).
 
-`PRISM_COLOR_PASS_THROUGH`, `PRISM_DF_TABLE_FILTER`, `PRISM_ENVIRONMENT_LOOKUP`, `PRISM_GPU_MEDIUM_GUIDING`, `PRISM_GPU_SAMPLE_BATCH`, `PRISM_MATERIALX_PRUNE`, `PRISM_MAX_VARYING_EMITTER_TRIANGLES`, `PRISM_MDL_FOLD`, `PRISM_MOTION_LIGHTS`, `PRISM_MOTION_TIME`
+`PRISM_COLOR_PASS_THROUGH`, `PRISM_DF_TABLE_FILTER`, `PRISM_ENVIRONMENT_LOOKUP`, `PRISM_GPU_MEDIUM_GUIDING`, `PRISM_GPU_SAMPLE_BATCH`, `PRISM_MATERIALX_PRUNE`, `PRISM_MAX_VARYING_EMITTER_TRIANGLES`, `PRISM_MDL_FOLD`, `PRISM_MOTION_LIGHTS`, `PRISM_MOTION_TIME`, `PRISM_SCENE_LOADER`
 
 ## Class D: diagnostics and tuning
 

@@ -285,12 +285,14 @@ void BindLoaders(nb::module_& m)
         .ro("materials", &gltf::LoadResult::materials)
         .ro("failed_materials", &gltf::LoadResult::failedMaterials)
         .finish(false);
-    Struct<obj::LoadResult>(m, "ObjLoadResult")
-        .ro("mesh", &obj::LoadResult::mesh)
-        .ro("instance", &obj::LoadResult::instance)
-        .ro("triangles", &obj::LoadResult::triangles)
-        .ro("materials", &obj::LoadResult::materials)
-        .ro("failed_materials", &obj::LoadResult::failedMaterials)
+    Struct<ObjLoadResult>(m, "ObjLoadResult")
+        .ro("meshes", &ObjLoadResult::meshes)
+        .ro("instances", &ObjLoadResult::instances)
+        .ro("mesh", &ObjLoadResult::mesh)
+        .ro("instance", &ObjLoadResult::instance)
+        .ro("triangles", &ObjLoadResult::triangles)
+        .ro("materials", &ObjLoadResult::materials)
+        .ro("failed_materials", &ObjLoadResult::failedMaterials)
         .finish(false);
     m.def(
         "load_gltf",
@@ -332,7 +334,12 @@ void BindLoaders(nb::module_& m)
           "scene"_a, "path"_a, "name"_a = std::string(), "search_path"_a = std::filesystem::path(),
           "export_mtlx"_a = std::filesystem::path(), nb::call_guard<nb::gil_scoped_release>(),
           "One material of a .mtl file, converted to MaterialX.");
-    m.def("load_obj", [](PyScene& s, std::filesystem::path const& path) { return obj::Load(s.get(), path); },
+    m.def("load_obj",
+          [](PyScene& s, std::filesystem::path const& path) {
+              const obj::LoadResult r = obj::Load(s.get(), path);
+              return ObjLoadResult{{r.mesh}, {r.instance}, r.mesh, r.instance, r.triangles, r.materials,
+                                   r.failedMaterials};
+          },
           "scene"_a, "path"_a, nb::call_guard<nb::gil_scoped_release>(),
           "Adds an OBJ file: one mesh, one instance and its MTL materials.");
 
