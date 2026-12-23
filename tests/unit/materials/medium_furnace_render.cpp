@@ -4,8 +4,9 @@
 // grey medium of that channel's coefficients shows; and no pixel holds the
 // light of many in one rare walk. Index-matched and refracting boundaries,
 // media compiled from MDL. On the GPU devices a preview and passes traced in
-// parts hold the values of single dispatches.
-//   prism_medium_furnace_render_test <cpu|vulkan|metal>
+// parts hold the values of single dispatches, and a view that turns from the
+// empty dome to a dense medium starts with a small part.
+//   prism_medium_furnace_render_test <cpu|vulkan|metal> [width: only that turn]
 #include <prism/renderer.h>
 #include <prism/scene.h>
 #include <prism/session.h>
@@ -26,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -70,6 +72,19 @@ std::shared_ptr<MDLMaterial> Medium(mdl::Context& context, std::string const& md
     return material;
 }
 
+// From `z` on the axis: every camera ray meets the sphere, within 0.6 of its
+// centre, or behind it (z < -1) none.
+prism::CameraDesc View(double z, float focalLength = 100)
+{
+    prism::CameraDesc camera;
+    prism::Matrix4d cameraToWorld;
+    cameraToWorld[3][2] = z;
+    camera.cameraToWorld = prism::Constant(cameraToWorld);
+    camera.focalLength = focalLength;
+    camera.horizontalAperture = camera.verticalAperture = 20;
+    return camera;
+}
+
 // A sphere of `material` under the dome, and the options that render it on `device`.
 prism::Scene Furnace(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const& material,
                      prism::DevicePreference device, prism::SessionOptions& options)
@@ -87,15 +102,8 @@ prism::Scene Furnace(prism::Renderer const& renderer, std::shared_ptr<MDLMateria
     environment.kind = prism::EnvironmentDesc::Kind::Constant;
     environment.color = Color3(1, 1, 1);
     scene.addEnvironment(environment);
-    // Every camera ray meets the sphere, within 0.6 of its centre.
-    prism::CameraDesc camera;
-    prism::Matrix4d cameraToWorld;
-    cameraToWorld[3][2] = 4;
-    camera.cameraToWorld = prism::Constant(cameraToWorld);
-    camera.focalLength = 100;
-    camera.horizontalAperture = camera.verticalAperture = 20;
     options.device = device;
-    options.camera = scene.addCamera(camera);
+    options.camera = scene.addCamera(View(4));
     options.settings.adaptiveThreshold = 0.0f;
     scene.commit();
     return scene;
@@ -147,17 +155,22 @@ Light Render(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const
     return light;
 }
 
+void SetTarget(const char* milliseconds)
+{
+#ifdef _WIN32
+    _putenv_s("PRISM_GPU_BATCH_TARGET_MS", milliseconds);
+#else
+    setenv("PRISM_GPU_BATCH_TARGET_MS", milliseconds, 1);
+#endif
+}
+
 // The colour, normals and albedo of a session's preview at full size, then of
 // its two passes, with the GPU time that dispatches aim at
 // (PRISM_GPU_BATCH_TARGET_MS); `dispatches` is the number of each.
 std::vector<float> Progressive(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const& material,
                                prism::DevicePreference device, const char* targetMs, std::vector<int>& dispatches)
 {
-#ifdef _WIN32
-    _putenv_s("PRISM_GPU_BATCH_TARGET_MS", targetMs);
-#else
-    setenv("PRISM_GPU_BATCH_TARGET_MS", targetMs, 1);
-#endif
+    SetTarget(targetMs);
     prism::SessionOptions options;
     const prism::Scene scene = Furnace(renderer, material, device, options);
     options.width = options.height = 128;
@@ -192,9 +205,45 @@ std::vector<float> Progressive(prism::Renderer const& renderer, std::shared_ptr<
     published();
     keep();
     const std::string log = capture.End();
-    for (size_t at = log.find(" dispatches\n"); at != std::string::npos; at = log.find(" dispatches\n", at + 1))
+    for (size_t at = log.find(" dispatches,"); at != std::string::npos; at = log.find(" dispatches,", at + 1))
         dispatches.push_back(std::atoi(log.c_str() + log.rfind(' ', at - 1)));
     return values;
+}
+
+// A session looks away from the sphere until its previews have the full size,
+// then at it: the cheapest paths, then the dearest.
+void Turn(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const& material, prism::DevicePreference device,
+          unsigned width)
+{
+    SetTarget("");
+    prism::SessionOptions options;
+    const prism::Scene scene = Furnace(renderer, material, device, options);
+    options.width = options.height = width;
+    options.aovs = {prism::Aov::Color};
+    options.progressive.gpuPreparationPreview = false;
+    options.progressive.previewTargetMs = 1000;
+    options.settings.samples = 1;
+    prism::Session session = OpenSession(renderer, scene, options);
+    session.prepare();
+    std::string preview;
+    int dispatches = 0;
+    // Runs the preview and the pass of a view; `preview` is the preview's size.
+    const auto show = [&](const char* view, prism::CameraDesc const& camera) {
+        prism_test::ScopedCerrCapture capture;
+        session.setCamera(camera);
+        session.start();
+        session.wait();
+        const std::string log = capture.End();
+        std::cerr << view << ":\n" << log;
+        const size_t at = log.find("GPU preview: "), end = log.find(',', at), parts = log.find(" dispatches,", at);
+        preview = at == std::string::npos ? "" : log.substr(at + 13, end - at - 13);
+        dispatches = at == std::string::npos ? 0 : std::atoi(log.c_str() + log.rfind(' ', parts - 1));
+    };
+    show("dome", View(-4));
+    const std::string full = std::to_string(width) + "x" + std::to_string(width);
+    for (int turn = 1; turn < 16 && preview != full; ++turn) show("dome", View(-4, 100.0f + float(turn)));
+    show("medium", View(4));
+    Check(preview == full && dispatches > 1, "the first view of the medium is not traced in parts");
 }
 
 } // namespace
@@ -223,6 +272,11 @@ int main(int argc, char** argv)
             double tolerance; // beside the noise: the light the longest walks lose
         };
         const Color3 none(0.0f);
+        const auto dense = [&] { return Medium(context, mdlPath, false, {200, 200, 200}, none); };
+        if (argc > 2) {
+            Turn(renderer, dense(), device, unsigned(std::atoi(argv[2])));
+            return failures ? 1 : 0;
+        }
         const Case cases[] = {
             {"white", true, false, {10, 25, 50}, none, 16, 0.002},
             {"white, refracting", true, true, {10, 25, 50}, none, 16, 0.002},
@@ -265,6 +319,7 @@ int main(int argc, char** argv)
             Check(whole.size() == size_t(128) * 128 * 20 && inParts.size() == whole.size() &&
                       std::memcmp(inParts.data(), whole.data(), whole.size() * sizeof(float)) == 0,
                   "a preview or a pass traced in parts differs");
+            Turn(renderer, dense(), device, 512);
         }
     } catch (std::exception const& e) {
         std::fprintf(stderr, "FAILED: %s\n", e.what());
