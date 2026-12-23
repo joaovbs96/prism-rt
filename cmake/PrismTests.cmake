@@ -1007,13 +1007,22 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
         list(APPEND _prism_self_test_devices metal)
     endif()
     foreach(_device IN LISTS _prism_self_test_devices)
+        # Without a GPU denoiser, the CPU's is the expected one and none can fail.
+        set(_gpu_denoiser OFF)
+        if((_device STREQUAL "vulkan" AND PRISM_ENABLE_VK_OIDN) OR (_device STREQUAL "metal" AND PRISM_ENABLE_OIDN))
+            set(_gpu_denoiser ON)
+        endif()
         foreach(_mode IN ITEMS healthy timeout lost shader denoise denoise_lost)
+            if(_mode MATCHES "^denoise" AND NOT _gpu_denoiser)
+                continue()
+            endif()
             if(_mode STREQUAL "timeout" AND NOT _device STREQUAL "vulkan")
                 continue()  # the hook is the Vulkan device's
             endif()
             set(_name prism_cli_self_test_${_mode}_${_device})
             add_test(NAME ${_name}
                 COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DDEVICE=${_device} -DMODE=${_mode}
+                    -DGPU_DENOISER=${_gpu_denoiser}
                     -DOUTPUT=${CMAKE_BINARY_DIR}/${_name}_$<CONFIG>.txt
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_fault.cmake)
             set_tests_properties(${_name} PROPERTIES

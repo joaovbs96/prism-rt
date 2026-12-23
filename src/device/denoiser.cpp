@@ -223,4 +223,16 @@ std::shared_ptr<Denoiser> SharedCpuDenoiser(std::string* error)
 
 #endif
 
+bool HasGpuDenoiser(DeviceKind kind)
+{
+#if PRISM_HAS_VK_OIDN
+    if (kind == DeviceKind::Vulkan) return true;
+#endif
+#if PRISM_HAS_METAL_OIDN
+    if (kind == DeviceKind::Metal) return true;
+#endif
+    (void)kind;
+    return false;
+}
+
 } // namespace prism::device
