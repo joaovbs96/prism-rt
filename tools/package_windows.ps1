@@ -263,7 +263,7 @@ function Installed-License([string] $prefix, [string] $name, [string[]] $files, 
     $own = Join-Path $prefix "share\licenses\$name"
     foreach ($file in $files) { Join-Path $own $file }
     if (Test-Path -LiteralPath (Join-Path $prefix $bundleManifest)) { return }
-    foreach ($folder in $folders) { foreach ($file in $files) { Join-Path $prefix (Join-Path $folder $file) } }
+    foreach ($folder in $folders) { foreach ($file in $files) { Join-Path (Join-Path $prefix $folder) $file } }
 }
 # A component's licence: the first candidate that exists, copied as $newName.
 # A package must not ship a component without its licence, so none found is an

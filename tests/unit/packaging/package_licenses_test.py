@@ -4,10 +4,13 @@ prefixes on made-up prefixes: each prefix holds its licence files at its top
 level, or in share/licenses/<name>/ as prism-rt-deps installs them; both must
 be found. In one bundle that holds every component, only the second counts:
 the files at its top level are those of one of them. The texts of the
-libraries inside the private Python are the ones the stack pins.
+libraries inside the private Python are the ones the stack pins. On Windows,
+the same layouts with tools/package_windows.ps1's function.
 
 usage: package_licenses_test.py
 """
+import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -57,6 +60,26 @@ def check_bundle() -> list[str]:
                 for component, candidates, _ in entries for path in candidates if path.is_file()]
 
 
+def check_windows() -> list[str]:
+    script = (ROOT / "tools/package_windows.ps1").read_text(encoding="utf-8")
+    function = re.search(r"^function Installed-License.*?^\}", script, re.MULTILINE | re.DOTALL)[0]
+    manifest = re.search(r"^\$bundleManifest = .*$", script, re.MULTILINE)[0]
+    problems = []
+    for planted, bundle in (("LICENSE.txt", False), ("doc/LICENSE.txt", False), ("share/licenses/embree/LICENSE.txt", True),
+                            ("LICENSE.txt", True)):
+        with tempfile.TemporaryDirectory() as directory:
+            for file in (planted, "share/prism-rt-deps/manifest.json") if bundle else (planted,):
+                (Path(directory) / file).parent.mkdir(parents=True, exist_ok=True)
+                (Path(directory) / file).write_text("licence\n", encoding="utf-8")
+            command = (f"$ErrorActionPreference = 'Stop'\n{manifest}\n{function}\n"
+                       f"Installed-License '{directory}' 'embree' 'LICENSE.txt' @('', 'doc') | Where-Object {{ Test-Path -LiteralPath $_ }}")
+            result = subprocess.run(["powershell", "-NoProfile", "-Command", command], capture_output=True, text=True)
+            found, own = result.stdout.splitlines(), planted.startswith("share/")
+            if result.returncode or len(found) != (1 if own or not bundle else 0):
+                problems.append(f"package_windows.ps1, {planted}{', bundle' if bundle else ''}: {found} {result.stderr}")
+    return problems
+
+
 def check_python_libraries() -> list[str]:
     names = [path.name for path in python_library_licenses(Path("prefix"))]
     return [f"the private Python has no licence text for {library}"
@@ -66,6 +89,8 @@ def check_python_libraries() -> list[str]:
 
 def main() -> int:
     problems = check("top level") + check("share/licenses") + check_bundle() + check_python_libraries()
+    if sys.platform == "win32":
+        problems += check_windows()
     for problem in problems:
         print(problem)
     if problems:
