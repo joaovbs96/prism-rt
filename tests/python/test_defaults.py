@@ -221,3 +221,17 @@ def test_a_named_device_that_is_missing_raises(renderer):
         renderer.create_session(scene, device="vulkan", camera="camera")
     session = renderer.create_session(scene, device="vulkan", allow_fallback=True, camera="camera")
     assert session.device.kind == prism.DeviceKind.Cpu and "vulkan" in session.device_note
+
+
+def test_prepare_device_reports_at_the_session(renderer):
+    renderer.prepare_device("vulkan", samples=4)
+    scene = quad_scene(renderer)
+    scene.commit()
+    with pytest.raises(prism.UnsupportedError, match="the vulkan device was requested"):
+        renderer.create_session(scene, device="vulkan", camera="camera")
+    renderer.prepare_device("vulkan")
+    session = renderer.create_session(scene, device="vulkan", allow_fallback=True, camera="camera")
+    assert session.device.kind == prism.DeviceKind.Cpu and "vulkan" in session.device_note
+    renderer.prepare_device("cpu")
+    with pytest.raises(TypeError):
+        renderer.prepare_device("cpu", no_such_setting=1)

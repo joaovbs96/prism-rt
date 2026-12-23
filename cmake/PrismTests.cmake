@@ -224,6 +224,18 @@ add_executable(prism_gpu_scene_material_tables_test tests/unit/devices/gpu_scene
 target_link_libraries(prism_gpu_scene_material_tables_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_scene_material_tables_test COMMAND prism_gpu_scene_material_tables_test)
 set_tests_properties(prism_gpu_scene_material_tables_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+add_executable(prism_shader_pack_test tests/unit/devices/shader_pack_test.cpp)
+target_link_libraries(prism_shader_pack_test PRIVATE PrismRT::core)
+if(PRISM_ENABLE_VULKAN)
+    target_compile_definitions(prism_shader_pack_test PRIVATE PRISM_HAS_VULKAN=1)
+endif()
+set(_prism_shader_pack_built "")
+if(TARGET prism_shader_pack)
+    set(_prism_shader_pack_built "$<TARGET_FILE_DIR:prism>/prism_shaders.pack")
+endif()
+add_test(NAME prism_shader_pack_test COMMAND prism_shader_pack_test
+    "${CMAKE_BINARY_DIR}/shader_pack_test" ${_prism_shader_pack_built})
+set_tests_properties(prism_shader_pack_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 add_executable(prism_raygen_prewarm_test tests/unit/devices/raygen_prewarm.cpp)
 target_link_libraries(prism_raygen_prewarm_test PRIVATE PrismRT::core)
 add_test(NAME prism_raygen_prewarm_test COMMAND prism_raygen_prewarm_test
@@ -238,6 +250,11 @@ add_test(NAME prism_raygen_prewarm_test COMMAND prism_raygen_prewarm_test
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/env_dome.usda"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/gltf/loader_light_spot.gltf"
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/gltf/textured.gltf"
+    --sampling "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/dispersion.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/mnee_ball.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/mnee_textured_bulb.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/two_lights.usda"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/thin_walled_glass.usda"
     --dome-emitters "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/mis_rough_metal.usda")
 set_tests_properties(prism_raygen_prewarm_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 
@@ -769,6 +786,11 @@ add_executable(prism_session_test tests/unit/session/session_test.cpp)
 target_link_libraries(prism_session_test PRIVATE prism prism_io)
 add_test(NAME prism_session_test COMMAND prism_session_test "${CMAKE_BINARY_DIR}/session_test")
 set_tests_properties(prism_session_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
+# Renderer::prepareDevice: taken once, by the session of the same device.
+add_executable(prism_prepared_device_test tests/unit/session/prepared_device_test.cpp)
+target_link_libraries(prism_prepared_device_test PRIVATE PrismRT::core)
+add_test(NAME prism_prepared_device_test COMMAND prism_prepared_device_test)
+set_tests_properties(prism_prepared_device_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" TIMEOUT 300)
 # The clipping range repair and the strict default, through the public headers.
 add_executable(prism_session_camera_errors_test tests/unit/session/session_camera_errors_test.cpp)
 target_link_libraries(prism_session_camera_errors_test PRIVATE prism)

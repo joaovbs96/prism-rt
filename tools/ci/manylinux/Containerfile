@@ -192,7 +192,7 @@ ARG BUILD_PATHS=
 COPY deps/wheel-checks.json /src/deps.json
 COPY --from=wheels /wheelhouse/ /wheelhouse/
 COPY source/tests/python/wheel_install_test.py source/tests/python/wheel_render.py \
-     source/tests/python/wheel_default_dome.py /src/prismrt/tests/python/
+     source/tests/python/wheel_default_dome.py source/tests/python/wheel_shader_pack.py /src/prismrt/tests/python/
 COPY source/tests/gltf/ /src/prismrt/tests/gltf/
 COPY source/tests/obj/ /src/prismrt/tests/obj/
 COPY source/tests/hydra/fixtures/scene_plugins/ /src/prismrt/tests/hydra/fixtures/scene_plugins/

@@ -13,12 +13,11 @@ MDL SDK; USD for prismrt.usd) are added with os.add_dll_directory:
 
 _build_config.py also names defaults for environment variables the renderer
 reads (the MaterialX libraries, the MDL SDK root, DXC); variables already
-set win. PRISM_SHADER_PACK, the shaders compiled with the packaged DXC, is
-left unset when PRISM_DXC was set. A wheel's config also lists DLLs to load
-by full path first (the MDL SDK and its image plugin, which the renderer
-loads by name with LoadLibrary, which does not search
-os.add_dll_directory's directories) and the directories of its private USD
-(added by prismrt.usd only, so that ``import prismrt`` loads no USD).
+set win. A wheel's config also lists DLLs to load by full path first (the
+MDL SDK and its image plugin, which the renderer loads by name with
+LoadLibrary, which does not search os.add_dll_directory's directories) and
+the directories of its private USD (added by prismrt.usd only, so that
+``import prismrt`` loads no USD).
 
 The split wheels (``build_wheel.py --split``) put the native libraries in
 companion packages: ``prismrt_core`` (USD, MaterialX data, Embree, oneTBB,
@@ -121,13 +120,10 @@ def _configure() -> None:
         PACKAGED = bool(getattr(config, "PACKAGED", False))
         _check_companions(config)
         directories += list(config.DLL_DIRECTORIES)
-        other_dxc = bool(os.environ.get("PRISM_DXC"))
         for name, value in config.ENVIRONMENT.items():
             path = package_path(value) if value else ""
             if path:
                 DEFAULTS[name] = path
-                if name == "PRISM_SHADER_PACK" and other_dxc:
-                    continue
                 if not os.environ.get(name):
                     os.environ[name] = path
     directories.append(PACKAGE)

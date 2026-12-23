@@ -95,12 +95,11 @@ struct PRISM_INTERNAL_API SessionAccess {
     static Session createHosted(std::shared_ptr<RendererContext> context,
                                 std::atomic<int64_t> const* embreeLiveBytes);
     // Renderer::createSession with the device `device` returns (with the
-    // note of a fallback), after the same checks: Renderer::createSession
-    // creates it there (device::CreateDevice); the standalone CLI waits for
-    // the one it started creating before the scene loaded.
+    // note of a fallback), after the same checks: the one Renderer::prepareDevice
+    // started, else one created there (device::CreateDevice).
     static Session createWithDevice(
         std::shared_ptr<RendererContext> context, Scene const& scene, SessionOptions const& options,
-        std::function<std::unique_ptr<device::RenderDevice>(std::string* note)> const& device);
+        std::function<std::shared_ptr<device::RenderDevice>(std::string* note)> const& device);
     // The render device for `preference`: the current one, else created (on
     // first use or when the preference changed) by a job the calling thread
     // waits on, returning a null device as soon as stopRequested() holds

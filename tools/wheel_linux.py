@@ -314,8 +314,7 @@ def check(root: Path) -> list[str]:
     return problems
 
 
-def packaged_config(usd: bool, usd_version, split: bool, weights: bool, version: str, build_wheel,
-                    shader_pack: bool = False) -> str:
+def packaged_config(usd: bool, usd_version, split: bool, weights: bool, version: str, build_wheel) -> str:
     core, mdl, denoiser = (f"@{build_wheel.SPLIT_CORE[0]}/", f"@{build_wheel.SPLIT_MDL[0]}/",
                            f"@{build_wheel.SPLIT_DENOISER[0]}/") if split else ("", "", "")
     environment = {
@@ -324,13 +323,11 @@ def packaged_config(usd: bool, usd_version, split: bool, weights: bool, version:
         "PXR_MTLX_STDLIB_SEARCH_PATHS": core + "materialx/libraries",
         "PRISM_MATERIALX_MDL": core + "materialx/libraries/mdl",
         "MDL_SDK_ROOT": mdl + "mdl",
-        "PRISM_DXC": core + "bin/dxc",
+        "PRISM_DXC_DEFAULT": core + "bin/dxc",
     }
     if split and weights:
         # Beside libprism.so in the single wheel; elsewhere it needs the variable.
         environment["PRISM_VK_OIDN_WEIGHTS"] = denoiser + "bin/vk_oidn"
-    if shader_pack:
-        environment["PRISM_SHADER_PACK"] = f"bin/{build_wheel.SHADER_PACK}"
     companions = {}
     if split:
         companions = {name: (requirement, True) for name, requirement, _ in
@@ -545,8 +542,7 @@ def main(args, build_wheel) -> int:
 
     # 7. The packaged configuration.
     (package / "_build_config.py").write_text(
-        packaged_config(with_usd, config.get("USD_VERSION", ()), args.split, weights.is_dir(), version, build_wheel,
-                        shader_pack.is_file()),
+        packaged_config(with_usd, config.get("USD_VERSION", ()), args.split, weights.is_dir(), version, build_wheel),
         encoding="utf-8")
 
     # 8. Licences: the shared list, with the oneTBB and Embree installs the

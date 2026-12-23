@@ -553,8 +553,7 @@ def main() -> int:
         "    'PXR_MTLX_STDLIB_SEARCH_PATHS': '../../../materialx/libraries',\n"
         "    'PRISM_MATERIALX_MDL': '../../../materialx/libraries/mdl',\n"
         "    'MDL_SDK_ROOT': '../../../mdl',\n"
-        "    'PRISM_DXC': '../../../dxc/dxc',\n"
-        + (f"    'PRISM_SHADER_PACK': '../../../lib/{SHADER_PACK}',\n" if shader_pack.is_file() else "") +
+        "    'PRISM_DXC_DEFAULT': '../../../dxc/dxc',\n"
         "}\n"
         "PRELOAD = []\n"
         "USD_DLL_DIRECTORIES = []\n"
@@ -896,6 +895,8 @@ def main() -> int:
     # Python writes are removed before the archive.
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     check_render(package)
+    if (package / "lib" / "prism_shaders.pack").is_file():
+        subprocess.run([package / "prism_python.sh", ROOT / "tests/python/wheel_shader_pack.py"], check=True)
     if usdview:
         check_scene_plugins(package / "prism_python.sh", package / "prism_render.sh")
         check_usdview(package)

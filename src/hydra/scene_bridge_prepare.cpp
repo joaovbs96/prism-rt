@@ -102,7 +102,15 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
         if (type == HdPrimTypeTokens->rectLight && textured) {
             outlook.texturedLights = true;
             outlook.textures = true;
+        } else if (type == HdPrimTypeTokens->rectLight || type == HdPrimTypeTokens->diskLight ||
+                   (type == HdPrimTypeTokens->sphereLight &&
+                    !_ContainerValue(light, _LightTokens().treatAsPoint, false))) {
+            outlook.areaLights = true;
         }
+        const GfVec3f color = _ContainerValue(light, HdLightTokens->color, GfVec3f(1.0f));
+        if (_ContainerValue(light, HdLightTokens->intensity, 1.0f) > 0.0f &&
+            (color[0] > 0.0f || color[1] > 0.0f || color[2] > 0.0f))
+            ++outlook.litLights;
         const bool lightLink = !_ContainerValue(light, HdTokens->lightLink, TfToken()).IsEmpty();
         const bool shadowLink = !_ContainerValue(light, HdTokens->shadowLink, TfToken()).IsEmpty();
         outlook.lightLinking |= lightLink || shadowLink;
@@ -797,7 +805,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                                _impl->captureMotionOn && (_impl->captureMotion.times.size() > 1 ||
                                                                           _impl->captureMotion.nonlinear.load()));
             capturedSettings = prism::SettingsOutlook{_impl->settings.honorDoubleSided,
-                                                      _impl->settings.textureStreaming};
+                                                      _impl->settings.textureStreaming,
+                                                      _impl->settings.mnee != prism::MneeMode::Off};
             HdSceneIndexBaseRefPtr retained = _impl->captureScene;
             TfTokenVector tags = _impl->captureRenderTags;
             RenderSettings jobSettings = _impl->settings;

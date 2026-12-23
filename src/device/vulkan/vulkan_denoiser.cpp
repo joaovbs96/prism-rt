@@ -7,6 +7,7 @@
 #include "core/utf8_path.h"
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/hlsl_compiler.h"
+#include "device/gpu/shader_pack.h"
 #include "device/gpu/shader_sources.h"
 #include "device/gpu/shader_failure.h"
 
@@ -322,10 +323,8 @@ std::vector<uint64_t> ReadPrefilterWeights(std::string const& model, size_t* byt
 bool PassSpirv(std::vector<char>* bytes, std::string* error)
 {
     std::string source;
-    if (!gpu::LoadShaderSource("gpu/vulkan/denoise.hlsl", &source)) {
-        *error = "the denoiser's shader source is missing";
-        return false;
-    }
+    if (!DenoiserPassSource(&source, error)) return false;
+    if (gpu::PackedShader(source, gpu::HlslTarget::Spirv, {}, bytes) && PlausibleSpirv(*bytes)) return true;
     const auto directory = gpu::ShaderCacheDirectory("vulkan");
     const auto cached = directory /
         (gpu::SourceDigest(source + gpu::HlslCompilerSignature(gpu::HlslTarget::Spirv)) + ".spv");
@@ -341,6 +340,13 @@ bool PassSpirv(std::vector<char>* bytes, std::string* error)
 }
 
 } // namespace
+
+bool DenoiserPassSource(std::string* source, std::string* error)
+{
+    if (gpu::LoadShaderSource("gpu/vulkan/denoise.hlsl", source)) return true;
+    *error = "the denoiser's shader source is missing";
+    return false;
+}
 
 uint32_t VulkanDenoiser::Impl::memoryType(uint32_t bits, VkMemoryPropertyFlags flags) const
 {

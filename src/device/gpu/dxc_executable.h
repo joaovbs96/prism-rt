@@ -43,17 +43,19 @@ inline std::string FindOnPath(std::string_view name, char const* path)
     }
 }
 
-// `override` (PRISM_DXC) when set; else the compiler found when the build was configured
-// (`configured`, PRISM_DXC_EXECUTABLE) if that file exists; else the first "dxc" in an absolute
+// `override` (PRISM_DXC) when set; else the first of the compiler a package brings along
+// (`packaged`, PRISM_DXC_DEFAULT) and the one found when the build was configured
+// (`configured`, PRISM_DXC_EXECUTABLE) that exists; else the first "dxc" in an absolute
 // directory of `path` (PATH), as an absolute path. A build moved to another machine (an install, a
 // package without its environment script) then still finds a DXC on PATH instead of failing on the
 // build machine's path. Empty when there is none.
-inline std::string ResolveDxcExecutable(char const* override, char const* configured, char const* path)
+inline std::string ResolveDxcExecutable(char const* override, char const* packaged, char const* configured,
+                                        char const* path)
 {
     if (override && *override) return override;
-    if (configured && *configured) {
+    for (char const* known : {packaged, configured}) {
         std::error_code error;
-        if (std::filesystem::is_regular_file(Utf8Path(configured), error)) return configured;
+        if (known && *known && std::filesystem::is_regular_file(Utf8Path(known), error)) return known;
     }
     return FindOnPath("dxc", path);
 }

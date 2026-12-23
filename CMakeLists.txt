@@ -464,6 +464,7 @@ endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismCore.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismShaderCheck.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismShaderPack.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismModules.cmake")
 
@@ -563,9 +564,9 @@ if(PRISM_BUILD_HYDRA)
     if(MDL_SDK_DIR)
         list(APPEND _prism_test_environment "MDL_SDK_ROOT=${MDL_SDK_DIR}")
     endif()
-    # A build that does not embed the configured DXC finds it, as the packages do, through PRISM_DXC.
+    # A build that does not embed the configured DXC finds it, as the packages do, through PRISM_DXC_DEFAULT.
     if(NOT PRISM_EMBED_BUILD_PATHS AND PRISM_DXC_EXECUTABLE)
-        list(APPEND _prism_test_environment "PRISM_DXC=${PRISM_DXC_EXECUTABLE}")
+        list(APPEND _prism_test_environment "PRISM_DXC_DEFAULT=${PRISM_DXC_EXECUTABLE}")
     endif()
 
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismHydraTests.cmake")

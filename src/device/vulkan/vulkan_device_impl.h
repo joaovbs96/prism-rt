@@ -347,6 +347,9 @@ struct VulkanDevice::Impl {
     // pipelines and render buffers stay.
     void releaseScene();
     VkPipeline pipeline = VK_NULL_HANDLE;
+    // The compute pipelines by the digest of their SPIR-V (pipelinesMutex: a
+    // kernel compiling in the background adds its own).
+    std::mutex pipelinesMutex;
     std::unordered_map<std::string, VkPipeline> pipelines;
     // Identifies this driver's pipeline-cache data (see PipelineCacheTag).
     std::string pipelineCacheTag;
@@ -393,9 +396,46 @@ struct VulkanDevice::Impl {
     // shader: prepareLightAovs then links it at once.
     std::shared_ptr<const gpu::MdlShaderCode> callableBase, aovWarmBase;
     std::shared_future<std::shared_ptr<const vulkan::ShaderBuild>> aovWarm;
+    // Starts compiling the raygen shader of `code`'s callables, as MaterialCallShaders::warmRaygen.
+    std::shared_future<std::shared_ptr<const vulkan::ShaderBuild>> warmRaygen(gpu::MdlShaderCode const& code,
+                                                                              bool lightAovs);
     void warmLightAovs(std::shared_ptr<const gpu::MdlShaderCode> const& base);
     bool lightAovsPending();
     void joinAovSpirv(std::shared_ptr<const gpu::MdlShaderCode> const* base);
+    // Interim callables (interimAllowed, AllowInterimLayout): they render a scene whose kernel is not
+    // cached while a worker compiles it. The kernel replaces them before the next pass
+    // (takeBackgroundKernel), which continues the accumulation: both trace the same paths.
+    struct KernelJob {
+        std::shared_ptr<const gpu::MdlShaderCode> code;
+        bool lightAovs = false;           // the light AOV variant too
+        std::atomic<bool> cancel{false};  // CancelPreparation, or an edit made the kernel useless
+        std::atomic<bool> done{false};    // the fields below are written
+        bool ok = false;
+        std::atomic<bool> tooLarge{false}; // for the driver's compile budget: not a failure
+        bool reported = false;            // its failure (render thread)
+        std::string error;
+        VkPipeline kernel = VK_NULL_HANDLE, aovKernel = VK_NULL_HANDLE; // owned by `pipelines`
+    };
+    std::atomic<bool> interimAllowed{false};
+    std::atomic<bool> interim{false};     // `callables` stand in for kernelCode's kernel
+    std::shared_ptr<const gpu::MdlShaderCode> kernelCode;
+    std::mutex kernelJobMutex;            // guards kernelJob for CancelPreparation
+    std::shared_ptr<KernelJob> kernelJob;
+    KeyedWorkers<std::shared_ptr<KernelJob>> kernelWorkers;
+    void startKernelJob(std::shared_ptr<const gpu::MdlShaderCode> const& code);
+    void cancelKernelJob();
+    // Waits for the running job when it compiles `code`; false once cancelled.
+    bool waitKernelJob(gpu::MdlShaderCode const& code);
+    // Compiles the raygen shader of `code`'s callables beside the job; false when the kernel is ready first.
+    bool raygenBeforeKernel(gpu::MdlShaderCode const& code);
+    void takeBackgroundKernel();
+    // The kernel's SPIR-V and driver pipeline are in the caches.
+    bool kernelCached(gpu::MdlShaderCode const& code, bool lightAovs);
+    // The compute pipeline of `spirv`, from `pipelines` or the driver.
+    // `cancel`: ends the wait, as `cancelled` does.
+    bool createKernelPipeline(std::vector<uint32_t> spirv, std::atomic<bool> const* cancel, VkPipeline* result,
+                              std::string* error);
+    std::filesystem::path kernelPipelineCacheFile(std::string const& key) const;
     // The material set's plan (prepareMaterials); its layout reason is why the
     // scene's materials use the per-program layout (callables), for the log.
     prism::material::ProgramSetPlan programPlan;
@@ -621,13 +661,13 @@ struct VulkanDevice::Impl {
     // The material set's KernelSetMarker (empty: none), set by prepareMaterials.
     std::filesystem::path kernelSetMarker;
     // Writes it once the set's compute kernel is ready.
-    void noteKernelBuilt()
+    static void noteKernelBuilt(std::filesystem::path const& marker)
     {
-        if (kernelSetMarker.empty()) return;
+        if (marker.empty()) return;
         std::error_code ignored;
-        if (!std::filesystem::exists(kernelSetMarker, ignored)) {
-            std::filesystem::create_directories(kernelSetMarker.parent_path(), ignored);
-            std::ofstream(kernelSetMarker) << "compute kernel built\n";
+        if (!std::filesystem::exists(marker, ignored)) {
+            std::filesystem::create_directories(marker.parent_path(), ignored);
+            std::ofstream(marker) << "compute kernel built\n";
         }
     }
     bool prepareLightAovs(std::string* error);

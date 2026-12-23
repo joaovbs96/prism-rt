@@ -2,6 +2,8 @@
 // Renderer.
 #include "bindings.h"
 
+#include "renderer/shader_pack_status.h"
+
 namespace prism::python {
 
 void BindRendererOptions(nb::module_& m)
@@ -156,6 +158,7 @@ void BindRendererOptions(nb::module_& m)
         },
         "How the library was built: version, git commit (hash, dirty flag, date), build time (UTC), "
         "configuration, compiler, platform, compiled-in devices and the dependency versions.");
+    m.def("_shader_pack_status", &ShaderPackStatus);
     m.def("check_install_path_length", &CheckInstallPathLength, "include_all"_a = false,
           "An empty string, or the message saying that the install path is too long for Windows' 260-character limit.");
 
@@ -243,6 +246,11 @@ void BindRenderer(nb::module_& m)
                 return scene.release();
             },
             "options"_a = SceneOptions(), nb::rv_policy::take_ownership)
+        .def("prepare_device",
+             [](PyRenderer& r, DevicePreference device, RenderSettings const& settings) {
+                 r.get().prepareDevice(device, settings);
+             },
+             "device"_a, "settings"_a = RenderSettings(), nb::call_guard<nb::gil_scoped_release>())
         .def(
             "create_session",
             [](PyRenderer& r, PyScene& scene, SessionOptions const& options) {

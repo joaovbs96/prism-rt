@@ -115,7 +115,8 @@ bool AssembleShader(std::string_view top, std::vector<std::string> const& search
     }
     *source = std::move(assembler.out);
     // Tests of shader failures: PRISM_TEST_BROKEN_SHADER=<n> breaks the
-    // kernels (shaders/gpu/kernel.hlsl: 1 every one, 2 the light AOV variants).
+    // kernels (shaders/gpu/kernel.hlsl: 1 every one, 2 the light AOV variants,
+    // 3 those that hold their materials).
     if (const char* broken = std::getenv("PRISM_TEST_BROKEN_SHADER");
         broken && *broken && std::string_view(broken).find_first_not_of("0123456789") == std::string_view::npos)
         *source = "#define PRISM_TEST_BROKEN_SHADER " + std::string(broken) + "\n" + *source;

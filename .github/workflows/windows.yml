@@ -737,6 +737,7 @@ jobs:
           cmd /c $smoke
           if ($LASTEXITCODE) { throw "package smoke test failed" }
           if (-not (Test-Path "$dir\smoke.png")) { throw "no image rendered" }
+          if (-not (Test-Path "$pkg\bin\prism_shaders.pack")) { throw "no shader pack in the package" }
           # VERSION.txt names the commit and the version (no dev suffix).
           $expected = "$(git rev-parse --short=7 HEAD)`r`nversion $(python -I tools/ci/package_version.py --version-only)`r`n"
           $actual = [IO.File]::ReadAllText("$pkg\VERSION.txt")

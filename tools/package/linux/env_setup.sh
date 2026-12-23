@@ -23,11 +23,7 @@ export PRISM_MATERIALX_MDL="$PRISM_PKG/materialx/libraries/mdl"
 export PRISM_MATERIALX_MDL_LIBRARIES="$PRISM_PKG/materialx/libraries/mdl"
 export MDL_SDK_ROOT="$PRISM_PKG/mdl"
 export PRISM_MDL_SDK_ROOT="$PRISM_PKG/mdl"
-export PRISM_DXC="$PRISM_PKG/dxc/dxc"
-# The Vulkan shaders compiled with this DXC.
-if [ -f "$PRISM_PKG/lib/prism_shaders.pack" ]; then
-    export PRISM_SHADER_PACK="$PRISM_PKG/lib/prism_shaders.pack"
-fi
+export PRISM_DXC_DEFAULT="$PRISM_PKG/dxc/dxc"
 
 # Shader and material caches persist between runs (and between versions of
 # this package) in the per-user cache folder. Set PRISM_CACHE_DIR before

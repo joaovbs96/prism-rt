@@ -175,12 +175,19 @@ CMake uses the first Python 3.12 it finds, and needs its development files (head
 | `PRISM_CPU_AVX2` | Windows (MSVC) only: compile PrismRT for AVX2 (`/arch:AVX2`). Off by default. Other compilers ignore it |
 | `PRISM_STRICT_DEPENDENCY_VERSIONS` | Fail if a version differs from `tools/deps.json`. On by default on Windows |
 | `PRISM_CHECK_SHADERS` | Compile every GPU shader variant with DXC during the build (below). On by default |
+| `PRISM_SHADER_PACK` | Compile the common Vulkan shaders into `prism_shaders.pack` (below). Off by default |
 
 ### GPU shader check
 
 The GPU devices compile their shaders with DXC at run time. So that a shader error fails the build and not a render, the build compiles every built-in shader variant with the configured DXC: the kernels for each set of kernel features, with and without light AOVs, the callable and raygen variants, the per-material callables and the denoiser, for Vulkan (SPIR-V) and for both Metal paths (DXIL and SPIR-V). The check (`prism_shader_check`, target `prism_shader_check_run`) runs again only when a shader or the core library changed, and then compiles only the variants whose source changed. It checks DXC's front end (`-fcgl`); `prism_shader_check --full` compiles with the devices' own options, which takes much longer. The steps after DXC on macOS (Apple's converter, SPIRV-Cross, Metal's compiler) and each scene's material code are not part of it.
 
 The sources of the variants that failed are in `<build folder>/shader_check/<config>`. `prism_shader_check --list` lists the variants, `--only <text>` compiles some of them and `--dump` writes their sources.
+
+### Shader pack
+
+The packages and wheels of Windows and Linux carry a shader pack; other builds leave it out by default, because every change to a shader compiles it again. With `PRISM_SHADER_PACK=ON` the build compiles the Vulkan shaders that hold no material code and that common scenes use into `prism_shaders.pack`, beside the core library. The Vulkan device then takes these shaders from the file and does not run DXC for them. The list is the table in `src/device/vulkan/packed_shaders.cpp`; `prism_shader_pack --list` prints it. A shader that is not in the file, or whose source or DXC options changed, is compiled at run time as before. A file that another version of DXC wrote is not used.
+
+The environment variable `PRISM_SHADER_PACK` names another file, and `PRISM_SHADER_PACK=0` turns the pack off. A `PRISM_DXC` other than the build's DXC, or than the DXC of the wheel (`PRISM_DXC_DEFAULT`), also turns it off. The launchers of the packages clear an inherited `PRISM_DXC` and always use the package's DXC.
 
 ### Several Python versions
 

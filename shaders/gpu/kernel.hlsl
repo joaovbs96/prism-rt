@@ -26,10 +26,12 @@
 typedef PathTracer<GpuBackend, GpuHit, GpuShading> GpuPathTracer;
 
 // Tests of shader failures (PRISM_TEST_BROKEN_SHADER, AssembleShader):
-// a name that is not defined, in every kernel (1) or in the light AOV
-// variants only (2). Never defined otherwise.
+// a name that is not defined, in every kernel (1), in the light AOV
+// variants only (2) or in the kernels that hold their materials (3). Never
+// defined otherwise.
 #if defined(PRISM_TEST_BROKEN_SHADER)
-#if PRISM_TEST_BROKEN_SHADER == 1 || (PRISM_TEST_BROKEN_SHADER == 2 && PRISM_LIGHT_AOVS)
+#if PRISM_TEST_BROKEN_SHADER == 1 || (PRISM_TEST_BROKEN_SHADER == 2 && PRISM_LIGHT_AOVS) || \
+    (PRISM_TEST_BROKEN_SHADER == 3 && !defined(PRISM_CALL_MATERIALS))
 static const uint prismTestBrokenShader = kPrismTestUndefinedName;
 #endif
 #endif

@@ -132,7 +132,9 @@ if (-not $UsdviewScript -or -not (Test-Path -LiteralPath $UsdviewScript)) {
     if (Test-Path -LiteralPath $candidate) { $UsdviewScript = $candidate }
 }
 if (-not $DxcDir) {
-    $DxcDir = if ($env:PRISM_DXC) { Split-Path -Parent $env:PRISM_DXC }
+    # The build's DXC, which wrote its shader pack.
+    $dxc = Pick "" @("PRISM_DXC") (Cache-Value "PRISM_DXC_EXECUTABLE")
+    $DxcDir = if ($dxc) { Split-Path -Parent $dxc }
               elseif ($env:VULKAN_SDK) { Join-Path $env:VULKAN_SDK "Bin" } else { "" }
 }
 if (-not $OutputDir) { $OutputDir = Join-Path $root "local\package" }
@@ -463,9 +465,6 @@ function Config-Line([string] $name) {
     return $m.Groups[1].Value.TrimEnd()
 }
 $toRoot = "../../../.."   # from python\Lib\site-packages\prismrt to the package
-$shaderPackLine = if (Test-Path -LiteralPath (Join-Path $pkg "bin\prism_shaders.pack")) {
-    "`n    `"PRISM_SHADER_PACK`": `"$toRoot/bin/prism_shaders.pack`","
-} else { "" }
 $packagedConfig = @"
 """The package's own configuration (written by tools/package_windows.ps1):
 paths relative to this directory (prismrt/_dll.py)."""
@@ -477,7 +476,7 @@ ENVIRONMENT = {
     "PXR_MTLX_STDLIB_SEARCH_PATHS": "$toRoot/materialx/libraries",
     "PRISM_MATERIALX_MDL": "$toRoot/materialx/libraries/mdl",
     "MDL_SDK_ROOT": "$toRoot/mdl",
-    "PRISM_DXC": "$toRoot/dxc/dxc.exe",$shaderPackLine
+    "PRISM_DXC_DEFAULT": "$toRoot/dxc/dxc.exe",
 }
 PRELOAD = ["$toRoot/mdl/bin/libmdl_sdk.dll", "$toRoot/mdl/bin/nv_openimageio.dll"]
 USD_DLL_DIRECTORIES = ["$toRoot/usd/lib"]
@@ -724,6 +723,11 @@ if (-not $SkipFileFormats) {
         "build_wheel.check_file_formats(build_wheel.Path(sys.argv[2]))"
     & (Join-Path $PythonRoot "python.exe") -I -c $checkScript (Join-Path $root "tools") (Join-Path $pkg "prism_python.bat")
     if ($LASTEXITCODE) { throw "the package does not open the glTF and OBJ fixtures ($LASTEXITCODE)" }
+}
+# The packaged library accepts the packaged shader pack.
+if (Test-Path -LiteralPath (Join-Path $pkg "bin\prism_shaders.pack")) {
+    & (Join-Path $pkg "prism_python.bat") (Join-Path $root "tests\python\wheel_shader_pack.py")
+    if ($LASTEXITCODE) { throw "the package does not use its shader pack ($LASTEXITCODE)" }
 }
 Get-ChildItem -LiteralPath $pkg -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 Get-ChildItem -LiteralPath $pkg -Recurse -File -Filter "*.pyc" | Remove-Item -Force

@@ -28,6 +28,7 @@ src/device/gpu/gpu_device.cpp -> src/renderer/logger.h  # device_gpu includes th
 src/device/gpu/gpu_scene.cpp -> src/hydra/fallback_material.h  # device_gpu includes the higher layer hydra
 src/device/gpu/hlsl_compiler.cpp -> src/renderer/runtime.h  # device_gpu includes the higher layer session
 src/device/gpu/shader_failure.cpp -> src/renderer/logger.h  # device_gpu includes the higher layer session
+src/device/gpu/shader_pack.cpp -> src/renderer/logger.h  # device_gpu includes the higher layer session
 src/device/gpu/texture_budget.h -> src/renderer/render_defaults.h  # device_gpu includes the higher layer session
 src/device/hair_surfaces.cpp -> src/renderer/logger.h  # device includes the higher layer session
 src/device/light_table.h -> src/renderer/logger.h  # device includes the higher layer session

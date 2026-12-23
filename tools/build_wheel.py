@@ -102,8 +102,7 @@ USD_UNUSED_RESOURCES = {
 # (or PRISM_VK_OIDN_WEIGHTS; src/device/vulkan/vulkan_denoiser.cpp).
 VK_OIDN_WEIGHTS = ("rt_alb", "rt_alb_large", "rt_nrm", "rt_nrm_large")
 # The compiled Vulkan shaders beside the prism library (a build with
-# PRISM_SHADER_PACK). With PRISM_DXC set, the renderer reads them only from the
-# file PRISM_SHADER_PACK names (src/device/gpu/shader_pack.cpp).
+# PRISM_SHADER_PACK), where the renderer finds them.
 SHADER_PACK = "prism_shaders.pack"
 OIDN_LIBRARY = re.compile(r"^OpenImageDenoise.*\.dll$", re.I)
 # The stable ABI (nanobind's STABLE_ABI, Python 3.12 and later): one prismrt
@@ -742,8 +741,7 @@ def licenses(stage: Path, runtime: dict, cache: dict, image_bin: Path, with_usd:
     return absent
 
 
-def packaged_config(usd: bool, msvc_minimum, usd_version, split: bool = False, version: str = "",
-                    shader_pack: bool = False) -> str:
+def packaged_config(usd: bool, msvc_minimum, usd_version, split: bool = False, version: str = "") -> str:
     """The wheel's _build_config.py. Split, the native libraries are in the
     companion packages, named as ``@<package>/<path>`` (prismrt/_dll.py)."""
     core, mdl, denoiser = (f"@{SPLIT_CORE[0]}/", f"@{SPLIT_MDL[0]}/", f"@{SPLIT_DENOISER[0]}/") if split \
@@ -754,13 +752,11 @@ def packaged_config(usd: bool, msvc_minimum, usd_version, split: bool = False, v
         # OpenUSD's MaterialX plugin (usdMtlx) otherwise looks in the build machine's MaterialX.
         "PXR_MTLX_STDLIB_SEARCH_PATHS": core + "materialx/libraries",
         "PRISM_MATERIALX_MDL": core + "materialx/libraries/mdl",
-        "PRISM_DXC": core + "bin/dxc.exe",
+        "PRISM_DXC_DEFAULT": core + "bin/dxc.exe",
     }
     if split:
         # Beside prism.dll in the single wheel; elsewhere it needs the variable.
         environment["PRISM_VK_OIDN_WEIGHTS"] = denoiser + "bin/vk_oidn"
-    if shader_pack:
-        environment["PRISM_SHADER_PACK"] = f"bin/{SHADER_PACK}"
     companions = {}
     if split:
         # import name: (pip requirement, required). prismrt requires all three;
@@ -1233,8 +1229,8 @@ def main() -> int:
 
     # 5. The packaged configuration.
     (package / "_build_config.py").write_text(
-        packaged_config(with_usd, config.get("MSVC_RUNTIME_MINIMUM"), usd_version, args.split, version,
-                        (package / "bin" / SHADER_PACK).is_file()), encoding="utf-8")
+        packaged_config(with_usd, config.get("MSVC_RUNTIME_MINIMUM"), usd_version, args.split, version),
+        encoding="utf-8")
 
     # 6. Licences.
     image_bin = Path(cache.get("PRISM_IMAGE_DEPS_BIN") or runtime["imageDepsRuntime"])

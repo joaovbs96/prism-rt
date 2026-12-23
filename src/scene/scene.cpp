@@ -277,13 +277,6 @@ SceneOptions const& Scene::options() const { return m_impl->options; }
 // core library, which exports them (prism/types.h).
 Error::~Error() = default;
 
-Renderer::Renderer() : Renderer(RendererOptions::FromEnvironment()) {}
-Renderer::Renderer(RendererOptions const& options) : m_context(std::make_shared<RendererContext>(options)) {}
-Renderer::Renderer(std::shared_ptr<RendererContext> context) : m_context(std::move(context))
-{
-    if (!m_context) Throw(ErrorCode::InvalidArgument, "a renderer needs a context");
-}
-
 Scene Renderer::createScene(SceneOptions const& options) const
 {
     Check(defaults::ValidCurveWidth(options.defaultCurveWidth), "SceneOptions::defaultCurveWidth must be positive");
