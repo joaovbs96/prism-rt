@@ -148,16 +148,14 @@ CommittedRevision SceneAccess::committedRevision(Scene const& scene)
     if (!revision) Throw(ErrorCode::InvalidArgument, "the scene has not been committed");
     CommittedRevision result;
     result.manager = std::shared_ptr<SceneManager>(revision, revision->manager.get());
-    result.placements = std::shared_ptr<const std::unordered_map<unsigned, PlacementInfo>>(revision, &revision->placements);
+    result.placements = std::shared_ptr<const PlacementTable<PlacementInfo>>(revision, &revision->placements);
     result.revision = scene.m_impl->revision.load();
     return result;
 }
 
 PlacementInfo const* CommittedRevision::placement(unsigned geometryId) const
 {
-    if (!placements) return nullptr;
-    auto found = placements->find(geometryId);
-    return found == placements->end() ? nullptr : &found->second;
+    return placements ? placements->get(int(geometryId)) : nullptr;
 }
 
 RenderLock::RenderLock(Scene const& scene)
@@ -221,9 +219,7 @@ Material* SceneAccess::committedMaterial(Scene const& scene, MaterialId material
 PlacementInfo const* SceneAccess::placement(Scene const& scene, unsigned geometryId)
 {
     auto const& revision = scene.m_impl->committed;
-    if (!revision) return nullptr;
-    auto found = revision->placements.find(geometryId);
-    return found == revision->placements.end() ? nullptr : &found->second;
+    return revision ? revision->placements.get(int(geometryId)) : nullptr;
 }
 
 } // namespace detail

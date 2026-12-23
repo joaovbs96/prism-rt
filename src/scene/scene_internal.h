@@ -11,6 +11,7 @@
 #include <prism/scene.h>
 
 #include "mesh/mesh_conversion.h"
+#include "scene/placement_table.h"
 #include "texture/texture.h"
 
 #include <atomic>
@@ -69,7 +70,7 @@ struct SceneRenderSettings {
 // renders it while the scene commits the next one.
 struct CommittedRevision {
     std::shared_ptr<SceneManager> manager;
-    std::shared_ptr<const std::unordered_map<unsigned, PlacementInfo>> placements;
+    std::shared_ptr<const PlacementTable<PlacementInfo>> placements;
     uint64_t revision = 0;
     // The placement of an Embree geometry id, or null.
     PlacementInfo const* placement(unsigned geometryId) const;

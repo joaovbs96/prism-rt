@@ -408,6 +408,11 @@ class _HudView(_FakeStageView):
         return self.converged
 
 
+def _hud_x(view, label):
+    # usdview's top-right group, further left for text too wide for it (the fonts differ).
+    return min(view.width() - 160, view.width() - label.width() - 2)
+
+
 class UsdviewSampleHudTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -628,7 +633,7 @@ class UsdviewSampleHudTest(unittest.TestCase):
         self.assertEqual([text for text, _ in label.lines()],
                          ["Samples: 512 / 2048", "  State: refining"])
         # Below usdview's Hydra line, aligned with its top-right group.
-        self.assertEqual(label.geometry().x(), view.width() - 160)
+        self.assertEqual(label.geometry().x(), _hud_x(view, label))
         self.assertGreater(label.geometry().y(), 14 + 15)
         self.assertTrue(label.testAttribute(
             prismUsdview._enum(prismUsdview.QtCore.Qt, "WidgetAttribute",
@@ -677,7 +682,7 @@ class UsdviewSampleHudTest(unittest.TestCase):
         label = hud._labels[view]
         view.resize(640, 300)
         hud.eventFilter(view, QtCore_event("Resize"))
-        self.assertEqual(label.geometry().x(), 640 - 160)
+        self.assertEqual(label.geometry().x(), _hud_x(view, label))
         window.close()
 
 
@@ -784,6 +789,71 @@ class UsdviewEnvironmentTest(unittest.TestCase):
         self.assertFalse(stage.GetPrimAtPath("/World/StageDome").IsActive())
         environment.set_environment(stage, self.hdr, replace_stage_domes=False)
         self.assertTrue(stage.GetPrimAtPath("/World/StageDome").IsActive())
+
+    def test_default_dome_is_off_while_the_environment_is_on(self):
+        stage = self._stage("Y")
+        environment = prismUsdview.environment
+        for dome in (True, False):
+            hold = environment.DefaultDomeHold()
+            settings = type("ViewSettings", (), {"domeLightEnabled": dome})()
+            environment.set_environment(stage, self.hdr)
+            hold.update(settings, stage)
+            self.assertFalse(settings.domeLightEnabled)
+            environment.remove_environment(stage)
+            hold.update(settings, stage)
+            self.assertEqual(settings.domeLightEnabled, dome)
+        # Turned on by hand under an environment: it stays on.
+        environment.set_environment(stage, self.hdr)
+        hold.update(settings, stage)
+        settings.domeLightEnabled = True
+        hold.update(settings, stage)
+        self.assertTrue(settings.domeLightEnabled)
+        environment.remove_environment(stage)
+        hold.update(settings, stage)
+        self.assertTrue(settings.domeLightEnabled)
+
+    def test_held_default_dome_is_not_saved(self):
+        from pxr.Usdviewq.settings import Settings, StateSource
+
+        class ViewSettings(StateSource):
+            def __init__(self, parent):
+                super().__init__(parent, "view")
+                self.domeLightEnabled = self.stateProperty("domeLightEnabled", default=False)
+
+            def onSaveState(self, state):
+                state["domeLightEnabled"] = self.domeLightEnabled
+
+        path = os.path.join(self.dir.name, "state.json")
+        preferences = Settings("1", path)
+        settings = ViewSettings(preferences)
+        settings.domeLightEnabled = True
+        stage = self._stage("Y")
+        prismUsdview.environment.set_environment(stage, self.hdr)
+        prismUsdview.environment.DefaultDomeHold().update(settings, stage)
+        self.assertFalse(settings.domeLightEnabled)
+        preferences.save()
+        self.assertTrue(ViewSettings(Settings("1", path)).domeLightEnabled)
+
+    def test_bridge_and_dialog_hold_the_default_dome(self):
+        environment = prismUsdview.environment
+        window = QtWidgets.QWidget()
+        self.addCleanup(window.close)
+        api = _Api(window, {})
+        settings = api.dataModel.viewSettings = type("ViewSettings", (), {"domeLightEnabled": True})()
+        api.stage = self._stage("Y")
+        with mock.patch.object(environment, "default_dome", environment.DefaultDomeHold()):
+            environment.set_environment(api.stage, self.hdr)
+            bridge = prismUsdview._SelectionBridge(api)  # syncs once
+            bridge._timer.stop()
+            self.assertFalse(settings.domeLightEnabled)
+            api.stage = self._stage("Z")  # another stage, without an environment
+            bridge.sync()
+            self.assertTrue(settings.domeLightEnabled)
+            dialog = environment.dialog_class()(api)
+            dialog._select(self.hdr)
+            self.assertFalse(settings.domeLightEnabled)
+            dialog.source.setCurrentIndex(0)  # Off
+            self.assertTrue(settings.domeLightEnabled)
 
     def test_choices_list_usd_default_and_environment_dir_files(self):
         environment = prismUsdview.environment

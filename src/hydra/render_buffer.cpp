@@ -79,6 +79,7 @@ bool PrismRenderBuffer::Allocate(GfVec3i const &d, HdFormat format, bool ms)
     _initialCleared = false;
     _converged.store(false);
     _allocationRevision.fetch_add(1);
+    _ImageChanged();
     return true;
 }
 
@@ -105,6 +106,12 @@ void PrismRenderBuffer::_Deallocate()
     _hasPublished = false;
     _initialCleared = false;
     _converged.store(false);
+    _ImageChanged();
+}
+
+void PrismRenderBuffer::_ImageChanged()
+{
+    if (_drive) _drive->NoteImageChange();
 }
 
 void PrismRenderBuffer::_PinPublished()
@@ -167,6 +174,7 @@ void PrismRenderBuffer::SetPrimIdTranslation(std::shared_ptr<PrismRprimIds> ids)
     if (ids == _primIds) return;
     _primIds = std::move(ids);
     _translatedPixels.reset();
+    _ImageChanged();
 }
 
 std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::_TranslatedIds(
@@ -327,6 +335,7 @@ void PrismRenderBuffer::SetDenoisedPresentation(
     _denoisedPixels = std::move(pixels);
     _denoisedFrame = std::move(frame);
     _presentationSource.reset(); _presentationPixels.reset();
+    _ImageChanged();
 }
 
 bool PrismRenderBuffer::HasDenoisedPresentation(Frame const &frame) const
@@ -337,10 +346,13 @@ bool PrismRenderBuffer::HasDenoisedPresentation(Frame const &frame) const
 
 void PrismRenderBuffer::_ClearRefinement()
 {
+    // Map returned the tiles, unless a denoise was on show instead of them.
+    const bool tilesShown = _presentationSnapshot && !HasDenoisedPresentation(_frame);
     _refinementPixels.reset(); _refinementFrame.reset();
     _presentationSnapshot.reset();
     _materializedSnapshot.reset(); _materializedPixels.reset();
     _presentationSource.reset(); _presentationPixels.reset();
+    if (tilesShown) _ImageChanged();
 }
 
 void PrismRenderBuffer::SetPresentationSnapshot(
@@ -366,6 +378,7 @@ void PrismRenderBuffer::SetPresentationSnapshot(
           snapshot->revision <= _presentationSnapshot->revision))) return;
     _ClearRefinement();
     _presentationSnapshot = std::move(snapshot);
+    if (!HasDenoisedPresentation(_frame)) _ImageChanged();
 }
 
 PrismRenderBuffer::PresentationState PrismRenderBuffer::CapturePresentationState() const
@@ -758,6 +771,7 @@ void PrismRenderBuffer::_PublishDeferred(unsigned int previewWidth, unsigned int
         previousPresentation = std::move(_presentationSnapshot);
         _ClearRefinement();
         _hasPublished = true;
+        _ImageChanged();
     }
 }
 
@@ -806,10 +820,19 @@ bool PrismRenderBuffer::_RepublishUnchanged(unsigned int previewWidth, unsigned 
             // Only while those pixels are still the publication.
             auto const pixels = last.pixels.lock();
             if (pixels && pixels == _pixels && !_deferred) {
+                const bool wasDenoised = HasDenoisedPresentation(_frame);
+                auto const previousPicking = _frame ? _frame->picking : nullptr;
                 _frame = std::move(frame);
                 previousPresentation = std::move(_presentationSnapshot);
                 _ClearRefinement();
                 _unchangedPreviews.fetch_add(1, std::memory_order_relaxed);
+                // Map returns other bytes only when tiles or a denoise were or
+                // are on show, or the ids translate through another table.
+                const bool denoised = HasDenoisedPresentation(_frame);
+                if (denoised != wasDenoised || (previousPresentation && !denoised) ||
+                    (_primIds && _format == HdFormatInt32 &&
+                     previousPicking != (_frame ? _frame->picking : nullptr)))
+                    _ImageChanged();
                 return true;
             }
         }
@@ -945,6 +968,7 @@ void PrismRenderBuffer::Clear(VtValue const &value)
     _ClearRefinement();
     _denoisedPixels.reset(); _denoisedFrame.reset();
     _hasPublished = true;
+    _ImageChanged();
 }
 
 void PrismRenderBuffer::_FillWorking(VtValue const &value)
@@ -995,7 +1019,9 @@ void PrismRenderBuffer::BeginFrame(VtValue const &value, bool clearWorking)
     _ClearRefinement();
     // The denoised display belongs to the accumulation that ends here (a
     // texture streaming restart keeps the frame).
+    const bool denoised = HasDenoisedPresentation(_frame);
     _denoisedPixels.reset(); _denoisedFrame.reset();
+    if (denoised) _ImageChanged();
     // Cleared in parallel: on one thread a full-resolution accumulation
     // delays the first pass.
     tbb::this_task_arena::isolate([&] {
@@ -1017,8 +1043,10 @@ void PrismRenderBuffer::BeginFrame(VtValue const &value, bool clearWorking)
         _workingPixels = *_pixels;
     else
         _FillWorking(value);
-    if (!_hasPublished)
+    if (!_hasPublished) {
         _pixels = std::make_shared<std::vector<uint8_t>>(_workingPixels);
+        _ImageChanged();
+    }
 }
 
 bool PrismRenderBuffer::NeedsInitialClear() const
@@ -1036,6 +1064,7 @@ bool PrismRenderBuffer::ApplyInitialClear(VtValue const &value)
     if (value.IsEmpty()) return false;
     _FillWorking(value);
     _pixels = std::make_shared<std::vector<uint8_t>>(_workingPixels);
+    _ImageChanged();
     return true;
 }
 
@@ -1055,6 +1084,7 @@ void PrismRenderBuffer::PublishCleared(VtValue const &value)
         _ClearRefinement();
         _denoisedPixels.reset(); _denoisedFrame.reset();
         _hasPublished = true;
+        _ImageChanged();
     }
 }
 
@@ -1076,6 +1106,9 @@ void PrismRenderBuffer::_PublishWorking(Frame frame)
     std::shared_ptr<const PresentationSnapshot> previousPresentation;
     {
         std::lock_guard lock(_mutex);
+        // Under a denoise of the same accumulation, which stays on show, Map
+        // returns the same bytes.
+        const bool denoised = HasDenoisedPresentation(frame);
         previous = std::exchange(_pixels, std::move(next));
         // A deferred preview nobody read is replaced unmagnified.
         _deferred.reset();
@@ -1086,6 +1119,7 @@ void PrismRenderBuffer::_PublishWorking(Frame frame)
         previousPresentation = std::move(_presentationSnapshot);
         _ClearRefinement();
         _hasPublished = true;
+        if (!denoised) _ImageChanged();
     }
     previousPresentation.reset();
     if (previous && previous.use_count() == 1)

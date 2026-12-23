@@ -1,5 +1,7 @@
 #pragma once
 
+#include "renderer/render_defaults.h"
+
 #include <prism/backdrop.h>
 
 #include <pxr/imaging/hd/filteringSceneIndex.h>
@@ -18,9 +20,10 @@ PXR_NAMESPACE_OPEN_SCOPE
 // prims under /__PrismBackdrop: the backdrop mesh (its displayColor, no
 // material: the delegate's fallback Diffuse renders it), its key rect light
 // and its dome light, built from the world bounds of the input's visible
-// meshes and spheres (default and render purpose) as the CLI's SceneBounds
-// reads them: each point of a mesh that is not instanced, the corners of the
-// point bounds of an instanced one, at shutter offset 0. While no style is set,
+// meshes, spheres and curves (default and render purpose) as the CLI's
+// SceneBounds reads them: each point of a mesh that is not instanced, the
+// corners of the point bounds of an instanced one, the control points of
+// curves with their widest radius, at shutter offset 0. While no style is set,
 // or the input has no such geometry, the filter adds nothing.
 //
 // The bounds are kept per prim and updated on the notice thread from the
@@ -37,10 +40,12 @@ public:
     // True for the backdrop's prims (the root and below).
     static bool IsBackdropPath(SdfPath const& path);
 
-    // Sets the style, up axis, azimuth (degrees) and shape and sends the notices of the prims
-    // that appear, go or change.
+    // Sets the style, up axis, azimuth (degrees), shape and the diameter of
+    // curves without widths, and sends the notices of the prims that appear,
+    // go or change.
     void SetBackdrop(prism::BackdropStyle style, prism::UpAxis upAxis, double azimuth = 0.0,
-                     prism::BackdropShape shape = prism::BackdropShape::Cyclorama);
+                     prism::BackdropShape shape = prism::BackdropShape::Cyclorama,
+                     double defaultCurveWidth = prism::defaults::kDefaultCurveWidth);
     // The render camera's position (SceneBridge::Prepare, every pass): the
     // backdrop takes the quarter turn whose open side faces it, plus the
     // azimuth (BackdropOptions::facing). Sends the notices of the prims only
@@ -74,6 +79,7 @@ private:
     std::shared_ptr<const State> _state;
     std::optional<GfVec3d> _facing;
     std::unordered_map<SdfPath, prism::Bounds, SdfPath::Hash> _bounds;
+    double _defaultCurveWidth = prism::defaults::kDefaultCurveWidth;
     bool _measured = false;
 };
 

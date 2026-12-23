@@ -52,10 +52,10 @@ struct RefinedCurves {
     int primvarStride = 0;
     std::vector<float> primvarValues;
     size_t curves = 0;          // curves converted
-    size_t droppedCurves = 0;   // with an invalid vertex count, index or point
+    size_t droppedCurves = 0;   // with an invalid vertex count, index or point, or no width
     bool defaultWidths = false; // no widths: every curve is the default width
     bool normalsIgnored = false;
-    std::vector<std::string> warnings;  // dropped curves and primvars
+    std::vector<std::string> warnings;  // dropped curves and primvars, invalid widths
 };
 
 // Throws prism::Error(InvalidArgument) for a description that is not

@@ -225,7 +225,6 @@ void renderThread(uint thread)
     if (!preview && frame.counts.y != 0u) {
         result.color = debugView(tracer, camera, x, y, width, height, frame.counts.y);
         result.coverage = 1.0f;
-        result.guide = noApproximateGuide();
 #if PRISM_LIGHT_AOVS
         result.aovs.albedo = (float3)0.0f;
         result.aovs.diffuse = (float3)0.0f;
@@ -259,18 +258,6 @@ void renderThread(uint thread)
     if ((preview || mode == kModePass) && (flags & kFramePrimaryHits) != 0u)
         gpu_store_primary_hit(preview ? thread : pixel, preview ? frame.size.z * frame.size.w : width * height,
                               tracer.backend.intersect(pixelCenterRay(camera, x, y, width, height)).surface);
-    // The approximate preview's guides: after the colour and the light AOVs.
-    if (preview && (flags & kFrameApproximate) != 0u) {
-        const uint count = frame.size.z * frame.size.w;
-        // The light AOV variant (the host's kFrameLightAovs) holds four AOV
-        // entries per pixel after the colour, as gpu_device.cpp sizes them.
-#if PRISM_LIGHT_AOVS
-        const uint planes = 5u;
-#else
-        const uint planes = 1u;
-#endif
-        gpu_store_approximate_guide(count * planes, thread, count, result.guide);
-    }
     if (preview) return;
 #ifdef PRISM_SAMPLE_BATCHES
     if (batchSample + 1u == batch) gpu_store_rng(pixel, tracer.backend.rng.state);

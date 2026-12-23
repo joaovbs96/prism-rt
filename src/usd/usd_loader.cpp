@@ -30,6 +30,7 @@
 #include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/imageable.h>
 #include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/pointInstancer.h>
 #include <pxr/usd/usdGeom/xformCache.h>
 #include <pxr/usd/usdLux/blackbody.h>
 #include <pxr/usd/usdLux/cylinderLight.h>
@@ -58,6 +59,22 @@ namespace {
 std::string ResolvedLightTexture(SdfAssetPath const& asset, ArResolverContext const& context)
 {
     return prism::materialx::ResolveLightTextureFile(asset, context);
+}
+
+// Whether the prim is under a PointInstancer that lists no prototype with it: such a light is not drawn.
+bool UnlistedUnderInstancer(UsdPrim const& prim)
+{
+    for (UsdPrim parent = prim.GetParent(); parent && !parent.IsPseudoRoot(); parent = parent.GetParent()) {
+        const UsdGeomPointInstancer instancer(parent);
+        if (!instancer) continue;
+        SdfPathVector targets;
+        instancer.GetPrototypesRel().GetForwardedTargets(&targets);
+        if (std::none_of(targets.begin(), targets.end(), [&](SdfPath const& target) {
+                return target.HasPrefix(parent.GetPath()) && prim.GetPath().HasPrefix(target);
+            }))
+            return true;
+    }
+    return false;
 }
 
 // UsdLuxShapingAPI inputs, as the Hydra delegate reads them
@@ -212,7 +229,7 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
         std::vector<UsdGeomXformCache> motionTransforms;
         for (double offset : motionTimes) motionTransforms.emplace_back(UsdTimeCode(time.GetValue() + offset));
         for (const auto& prim : stage->Traverse()) {
-            if (!prim.HasAPI<UsdLuxLightAPI>()) continue;
+            if (!prim.HasAPI<UsdLuxLightAPI>() || UnlistedUnderInstancer(prim)) continue;
             if (UsdGeomImageable(prim).ComputeVisibility(time) == UsdGeomTokens->invisible) continue;
             UsdLuxLightAPI light(prim);
             // The space of the colour and the texture: the tag when the colour
