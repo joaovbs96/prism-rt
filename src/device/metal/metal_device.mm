@@ -2776,9 +2776,9 @@ bool MetalDevice::Impl::moveInstances(SceneManager& scene)
 
 void MetalDevice::Impl::releaseVolumes()
 {
-    // The resource list also holds the buffer: gone before free memory is
-    // measured (writeHeap makes the list again).
-    if (volumeBuffer) readResources = nil;
+    // The resource list also holds the buffer, and what the scene before used:
+    // gone before free memory is measured (writeHeap makes the list again).
+    readResources = nil;
     volumeBuffer = nil;
     volumeLayout = {};
     volumeRanges.reset();
