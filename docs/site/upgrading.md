@@ -60,6 +60,7 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 | `gltf_pbr` with IOR 1 and no `specular` input has no white grazing reflection. A double-sided emissive USD mesh with `gltf_pbr` also emits from its back | Fixes, to match the glTF loader | No switch ([details](../materialx_compatibility.md#gltf_pbr-at-ior-1)) |
 | Some textured GPU renders differ slightly | GPU mip levels now keep their mean | No switch |
 | Rare very bright pixels in smooth glass are gone | Fix | No switch |
+| Skin, thin walls and glass on coarse meshes with smooth normals no longer show grey patches at the edges of shadows | Fix: no light passes between the interpolated and the triangle's surface | No switch |
 
 Do not expect bit-identical images between versions ([Versioning](versioning.md#not-stable)).
 
