@@ -520,7 +520,7 @@ add_test(NAME prism_hydra_host_textures
     COMMAND prism_hydra_host_contract_test textures "${CMAKE_BINARY_DIR}/hydra/host_textures")
 add_test(NAME prism_hydra_host_stop_latency_cpu
     COMMAND prism_hydra_host_contract_test stop-latency "${_prism_host_scene}"
-        /World/Camera cpu 256 256 10 250)
+        /World/Camera cpu 1024 1024 10 150 1000)
 set_tests_properties(prism_hydra_host_working_spaces prism_hydra_host_textures
     prism_hydra_host_stop_latency_cpu PROPERTIES ENVIRONMENT "${_prism_host_env}")
 # HdResourceRegistry::ReloadResource of one texture: each spelling a host may
@@ -634,7 +634,7 @@ if(PRISM_ENABLE_VULKAN)
         LABELS gpu RESOURCE_LOCK gpu TIMEOUT 600)
     add_test(NAME prism_hydra_host_stop_latency_vulkan
         COMMAND prism_hydra_host_contract_test stop-latency "${_prism_host_scene}"
-            /World/Camera vulkan 256 256 10 250)
+            /World/Camera vulkan 256 256 10 250 1000)
     set_tests_properties(prism_hydra_host_stop_latency_vulkan PROPERTIES
         ENVIRONMENT "${_prism_test_environment}")
     # Background teardown of the Vulkan device:

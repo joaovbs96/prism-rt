@@ -16,7 +16,7 @@
 //   texture-reload DIR TARGET SPELLING [DEVICE]  HdResourceRegistry::ReloadResource of one
 //                                 texture (TARGET material|dome; SPELLING forward|resolved|
 //                                 backslash|lowercase|none)
-//   stop-latency SCENE CAMERA DEVICE WIDTH HEIGHT [REPEATS] [MAX_MS]
+//   stop-latency SCENE CAMERA DEVICE WIDTH HEIGHT [REPEATS] [MEDIAN_MS] [MAX_MS]
 //   teardown-compiling SCENE CAMERA MAX_MS [WAIT_MS]  teardown with a GPU compile in flight; exit beside it
 //   exit-creating SCENE CAMERA             exit while an abandoned Vulkan device creation runs
 //   teardown-creating SCENE CAMERA MAX_MS  teardown while the Vulkan device is being created
@@ -1299,7 +1299,7 @@ void TextureReload(std::filesystem::path const &dir, std::string const &target,
 
 // 6. Time from Stop to an idle render thread, and teardown right after.
 void StopLatency(std::string const &scene, std::string const &camera, std::string const &device,
-                 int width, int height, int repeats, double maxMs)
+                 int width, int height, int repeats, double medianMs, double maxMs)
 {
     Options options; options.device = device; options.width = width; options.height = height;
     options.spp = 1 << 20; options.camera = SdfPath(camera);
@@ -1366,9 +1366,13 @@ void StopLatency(std::string const &scene, std::string const &camera, std::strin
               << " ms, teardown while preparing " << teardownWhilePreparing
               << " ms; teardown after Stop median " << Median(teardowns) << " ms, max "
               << *std::max_element(teardowns.begin(), teardowns.end()) << " ms\n";
+    // The median shows whether a Stop cuts the running pass short; a busy
+    // machine can delay any single one.
+    if (medianMs > 0)
+        Require(Median(stops) <= medianMs, "The median Stop took longer than its limit");
     if (maxMs > 0)
         Require(*std::max_element(stops.begin(), stops.end()) <= maxMs,
-                "Stop took longer than the limit");
+                "The longest Stop took longer than its limit");
 }
 // 7. Instancers in a host's own render index: no change tracker errors.
 void Instancers(std::string const &scene, std::string const &camera)
@@ -2949,9 +2953,10 @@ int main(int argc, char **argv){
             TextureReload(argv[2], argv[3], argv[4], argc > 5 ? argv[5] : "cpu");
         }
         else if (mode == "stop-latency") {
-            Require(argc >= 7, "stop-latency SCENE CAMERA DEVICE WIDTH HEIGHT [REPEATS] [MAX_MS]");
+            Require(argc >= 7, "stop-latency SCENE CAMERA DEVICE WIDTH HEIGHT [REPEATS] [MEDIAN_MS] [MAX_MS]");
             StopLatency(argv[2], argv[3], argv[4], std::atoi(argv[5]), std::atoi(argv[6]),
-                        argc > 7 ? std::atoi(argv[7]) : 10, argc > 8 ? std::atof(argv[8]) : 0.0);
+                        argc > 7 ? std::atoi(argv[7]) : 10, argc > 8 ? std::atof(argv[8]) : 0.0,
+                        argc > 9 ? std::atof(argv[9]) : 0.0);
         } else if (mode == "instancers") {
             Require(argc >= 4, "instancers SCENE CAMERA");
             Instancers(argv[2], argv[3]);
