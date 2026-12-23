@@ -39,6 +39,7 @@ struct State {
     float height = .3f, bend = 0.f;
     bool preview = false;  // /Raised is a preview surface, whose displacement moves nothing
     bool moving = false;  // the points bend further over the shutter
+    bool glowing = false;  // double-sided, and /Raised has a back-surface variant (an emissive gltf_pbr)
 };
 
 // Four quads around the origin; `bend` moves their middle point.
@@ -68,7 +69,8 @@ Entry Panel(State const &state)
         HdRetainedTypedSampledDataSource<GfMatrix4d>::New(GfMatrix4d(1))).Build();
     return {SdfPath("/Panel"), HdPrimTypeTokens->mesh, BoundTo(state.meshMaterial, HdRetainedContainerDataSource::New(
         HdPrimvarsSchemaTokens->primvars, HdRetainedContainerDataSource::New(TfToken("points"), pointsPv),
-        HdMeshSchemaTokens->mesh, HdMeshSchema::Builder().SetTopology(topology).Build(),
+        HdMeshSchemaTokens->mesh, HdMeshSchema::Builder().SetTopology(topology)
+            .SetDoubleSided(HdRetainedTypedSampledDataSource<bool>::New(state.glowing)).Build(),
         HdXformSchemaTokens->xform, xform))};
 }
 
@@ -80,8 +82,8 @@ Entry Subset(State const &state)
             .SetIndices(HdRetainedTypedSampledDataSource<VtIntArray>::New(state.raised)).Build()))};
 }
 
-// A diffuse material that moves the surface by `height`.
-HdContainerDataSourceHandle Diffuse(SdfPath const &path, GfVec3f const &color, float height)
+// A diffuse material, or an emissive one (`glowing`), that moves the surface by `height`.
+HdContainerDataSourceHandle Diffuse(SdfPath const &path, GfVec3f const &color, float height, bool glowing = false)
 {
     HdMaterialNetworkMap networks;
     HdMaterialNode surface;
@@ -89,6 +91,10 @@ HdContainerDataSourceHandle Diffuse(SdfPath const &path, GfVec3f const &color, f
     surface.identifier = TfToken("ND_standard_surface_surfaceshader");
     surface.parameters[TfToken("base_color")] = VtValue(color);
     surface.parameters[TfToken("specular")] = VtValue(0.f);
+    if (glowing) {
+        surface.identifier = TfToken("ND_gltf_pbr_surfaceshader");
+        surface.parameters = {{TfToken("emissive"), VtValue(color)}};
+    }
     networks.map[TfToken("surface")].nodes = {surface};
     if (height != 0.f) {
         HdMaterialNode displace;
@@ -125,7 +131,7 @@ Entry Raised(State const &state)
 {
     SdfPath const path("/Raised");
     return {path, HdPrimTypeTokens->material, state.preview ? Preview(path, state.color, state.height)
-                                                            : Diffuse(path, state.color, state.height)};
+                                                            : Diffuse(path, state.color, state.height, state.glowing)};
 }
 
 std::vector<Entry> Prims(State const &state)
@@ -274,6 +280,22 @@ int RunSubsetDisplacementEditTests()
         both(.1f, .25f, "moving points");
         material(.35f, state.color, "another height of a moving mesh");
         material(.35f, {.4f, .4f, .8f}, "another colour of a moving mesh");
+
+        // A rebuilt scene keeps its second snapshot: that one finds the displacing material of a
+        // double-sided mesh's subset too, after an edit of it.
+        State glow;
+        glow.glowing = true;
+        Fixture rebuilt;
+        Load(rebuilt, glow);
+        const VtDictionary loaded = rebuilt.bridge->GetStats();
+        glow.color = {.3f, .8f, .3f};
+        rebuilt.scene->AddPrims({Raised(glow)});
+        rebuilt.bridge->MarkSceneDirtyBatch({{SceneDirtyKind::Structure, {panel}}, {SceneDirtyKind::Material, {raised}}});
+        rebuilt.Render();
+        const VtDictionary stats = rebuilt.bridge->GetStats();
+        Require(Stat(stats, "spareSnapshotsInstalled") > Stat(loaded, "spareSnapshotsInstalled") &&
+                Stat(stats, "spareSnapshotsDiscarded") == Stat(loaded, "spareSnapshotsDiscarded"),
+                "a rebuilt scene lost its second snapshot");
         std::cout << "Subset displacement edit tests passed\n";
         return 0;
     } catch (std::exception const &error) {

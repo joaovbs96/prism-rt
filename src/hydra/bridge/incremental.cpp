@@ -990,6 +990,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
             const SdfPath subsetMaterialPath = _MaterialPath(child.dataSource, snapshot->bindingPurposes);
             if (!subsetMaterialPath.IsEmpty())
                 _RecordMaterialUser(snapshot, subsetMaterialPath, path);
+            if (backFaces) _ResolveMaterial(index, subsetMaterialPath, materials, snapshot);
             if (auto resolved = _ResolveMaterial(
                     index, subsetMaterialPath, materials, snapshot, backFaces))
                 for (int face : faces) if (face >= 0)
