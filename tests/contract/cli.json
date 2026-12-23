@@ -49,6 +49,7 @@
     "compileMode": "auto",
     "cpuReservedThreads": 2,
     "cpuWorkerPriority": "normal",
+    "curveAcceleration": "balanced",
     "dataWindow": null,
     "debugContributions": 7,
     "defaultCurveWidth": 1,
@@ -171,6 +172,7 @@
     "compileMode": "auto",
     "cpuReservedThreads": 2,
     "cpuWorkerPriority": "normal",
+    "curveAcceleration": "balanced",
     "dataWindow": null,
     "debugContributions": 7,
     "defaultCurveWidth": 1,
@@ -295,6 +297,7 @@
     "compileMode": "auto",
     "cpuReservedThreads": 2,
     "cpuWorkerPriority": "normal",
+    "curveAcceleration": "balanced",
     "dataWindow": null,
     "debugContributions": 7,
     "defaultCurveWidth": 1,
@@ -903,6 +906,49 @@
     "normal"
    ],
    "effects": {}
+  },
+  "--curve-acceleration balanced": {
+   "flag": "--curve-acceleration",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--curve-acceleration",
+    "balanced"
+   ],
+   "effects": {}
+  },
+  "--curve-acceleration compact": {
+   "flag": "--curve-acceleration",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--curve-acceleration",
+    "compact"
+   ],
+   "effects": {
+    "curveAcceleration": "compact"
+   }
+  },
+  "--curve-acceleration fast": {
+   "flag": "--curve-acceleration",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--curve-acceleration",
+    "fast"
+   ],
+   "effects": {
+    "curveAcceleration": "fast"
+   }
   },
   "--data-window 0,0,1,1": {
    "flag": "--data-window",

@@ -202,6 +202,7 @@ void BindRenderSettings(nb::module_& m)
     PRISM_RESOLVED_FIELD("displacement_level", displacementLevel);
     PRISM_RESOLVED_FIELD("displacement_max_faces", displacementMaxFaces);
     PRISM_RESOLVED_FIELD("default_curve_width", defaultCurveWidth);
+    PRISM_RESOLVED_FIELD("curve_acceleration", curveAcceleration);
     PRISM_RESOLVED_FIELD("shared_tangents", sharedTangents);
     PRISM_RESOLVED_FIELD("bvh_quality", bvhQuality);
     PRISM_RESOLVED_FIELD("meters_per_unit", metersPerUnit);

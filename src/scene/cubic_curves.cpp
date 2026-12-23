@@ -106,11 +106,10 @@ unsigned Near(CubicGroups::Group const& g, RTCRay const& ray)
                         .bitmask());
 }
 
-// Whether `ray` meets the part of the curve in box `primitive`: ends it there
-// and fills `hit`.
-bool FindHit(CubicCurves const& curves, uint32_t primitive, RTCRay& ray, RTCHit& hit)
+// Whether `ray` meets part `part` of `parts` of segment `s`: ends it there and
+// fills `hit`.
+bool FindHit(CubicCurves const& curves, uint32_t s, uint32_t part, uint32_t parts, RTCRay& ray, RTCHit& hit)
 {
-    const uint32_t s = primitive / curves.boxes, box = primitive % curves.boxes;
     const float3 origin(ray.org_x, ray.org_y, ray.org_z), direction(ray.dir_x, ray.dir_y, ray.dir_z);
     float const* c = &curves.controls[4 * size_t(curves.segments[s])];
     uint ends = 0;
@@ -124,8 +123,8 @@ bool FindHit(CubicCurves const& curves, uint32_t primitive, RTCRay& ray, RTCHit&
         after = float3(c[16] - c[12], c[17] - c[13], c[18] - c[14]);
     }
     const RoundCubicHit found = roundCubicIntersect(
-        origin, direction, Segment(curves, s), float(box) / float(curves.boxes), float(box + 1) / float(curves.boxes),
-        ends, before, after, ray.tnear, ray.tfar, false);
+        origin, direction, Segment(curves, s), float(part) / float(parts), float(part + 1) / float(parts), ends, before,
+        after, ray.tnear, ray.tfar, false);
     if (found.t < 0.0f) return false;
     const float at = found.u * float(curves.halves);
     const uint32_t half = std::min(uint32_t(at), curves.halves - 1);
@@ -147,7 +146,8 @@ void ForEachHit(Arguments const& args, RTCRay& ray, RTCHit& hit, Found const& fo
     CubicGroups::Group const& group = groups.groups[args.primID];
     // Most boxes a ray enters hold the curve elsewhere.
     for (unsigned near = Near(group, ray); near != 0u; near &= near - 1u) {
-        if (!FindHit(*groups.curves, group.box[std::countr_zero(near)], ray, hit)) continue;
+        const uint32_t box = group.box[std::countr_zero(near)];
+        if (!FindHit(*groups.curves, box / groups.boxes, box % groups.boxes, groups.boxes, ray, hit)) continue;
         hit.geomID = args.geomID;
         hit.instID[0] = args.context->instID[0];
         if (found()) return;
@@ -159,7 +159,9 @@ void Bounds(RTCBoundsFunctionArguments const* args)
     auto const& groups = *static_cast<CubicGroups const*>(args->geometryUserPtr);
     std::array<float, 6> all{INFINITY, INFINITY, INFINITY, -INFINITY, -INFINITY, -INFINITY};
     for (const uint32_t box : groups.groups[args->primID].box) {
-        const std::array<float, 6> b = groups.curves->bounds(box);
+        CubicCurves const& c = *groups.curves;
+        const std::array<float, 6> b =
+            CubicBounds(&c.controls[4 * size_t(c.segments[box / groups.boxes])], box % groups.boxes, groups.boxes);
         for (size_t i = 0; i < 3; ++i) {
             all[i] = std::min(all[i], b[i]);
             all[3 + i] = std::max(all[3 + i], b[3 + i]);
@@ -338,9 +340,9 @@ void CubicCurves::add(CubicControls const& segment, bool first)
         for (double v : c[j]) controls.push_back(float(v));
 }
 
-float CubicCurves::reach(size_t box) const
+float CubicCurves::reach(size_t segment, uint32_t part, uint32_t parts) const
 {
-    return ChordReach(&controls[4 * size_t(segments[box / boxes])], uint32_t(box % boxes), boxes);
+    return ChordReach(&controls[4 * size_t(segments[segment])], part, parts);
 }
 
 void CubicCurves::guards(float* out) const
@@ -353,9 +355,9 @@ void CubicCurves::guards(float* out) const
             g[4 * i + 3] = radius;
         };
         // A guard serves the boxes at both its sides.
-        float before = joinedBefore(s) ? reach(s * boxes - 1) : 0.0f;
+        float before = joinedBefore(s) ? reach(s - 1, boxes - 1, boxes) : 0.0f;
         for (uint32_t i = 0; i < boxes; ++i) {
-            const float own = reach(s * boxes + i);
+            const float own = reach(s, i, boxes);
             write(i, std::max(before, own));
             before = own;
         }
@@ -363,11 +365,12 @@ void CubicCurves::guards(float* out) const
     });
 }
 
-CubicGroups::CubicGroups(std::shared_ptr<CubicCurves const> source) : curves(std::move(source))
+CubicGroups::CubicGroups(std::shared_ptr<CubicCurves const> source)
+    : curves(std::move(source)), boxes(std::min(curves->boxes, kMostBoxes))
 {
     CubicCurves const& c = *curves;
-    const size_t boxes = c.segments.size() * c.boxes;
-    if (boxes == 0) return;
+    const size_t count = c.segments.size() * boxes;
+    if (count == 0) return;
     float low[3] = {INFINITY, INFINITY, INFINITY}, high[3] = {-INFINITY, -INFINITY, -INFINITY};
     for (size_t i = 0; i < c.controls.size(); ++i)
         if (i % 4 < 3) {
@@ -376,27 +379,27 @@ CubicGroups::CubicGroups(std::shared_ptr<CubicCurves const> source) : curves(std
         }
     const float size = std::max({high[0] - low[0], high[1] - low[1], high[2] - low[2], 1.0e-30f});
     // The boxes along a Morton curve.
-    std::vector<std::pair<uint64_t, uint32_t>> order(boxes);
-    tbb::parallel_for(size_t(0), boxes, [&](size_t box) {
-        const std::array<float, 4> p = c.point(box / c.boxes, (float(box % c.boxes) + 0.5f) / float(c.boxes));
+    std::vector<std::pair<uint64_t, uint32_t>> order(count);
+    tbb::parallel_for(size_t(0), count, [&](size_t box) {
+        const std::array<float, 4> p = c.point(box / boxes, (float(box % boxes) + 0.5f) / float(boxes));
         uint64_t key = 0;
         for (size_t i = 0; i < 3; ++i)
             key |= Spread(uint64_t(std::clamp((p[i] - low[i]) / size, 0.0f, 1.0f) * float(0x1fffff))) << i;
         order[box] = {key, uint32_t(box)};
     });
     tbb::parallel_sort(order.begin(), order.end());
-    groups.resize(boxes / 4);
+    groups.resize(count / 4);
     tbb::parallel_for(size_t(0), groups.size(), [&](size_t g) {
         Group& group = groups[g];
         for (size_t k = 0; k < 4; ++k) {
             const uint32_t box = order[4 * g + k].second;
-            const std::array<float, 4> begin = c.point(box / c.boxes, float(box % c.boxes) / float(c.boxes));
-            const std::array<float, 4> end = c.point(box / c.boxes, float(box % c.boxes + 1) / float(c.boxes));
+            const std::array<float, 4> begin = c.point(box / boxes, float(box % boxes) / float(boxes));
+            const std::array<float, 4> end = c.point(box / boxes, float(box % boxes + 1) / float(boxes));
             for (size_t i = 0; i < 3; ++i) {
                 group.begin[i][k] = begin[i];
                 group.end[i][k] = end[i];
             }
-            group.reach[k] = c.reach(box);
+            group.reach[k] = c.reach(box / boxes, box % boxes, boxes);
             group.box[k] = box;
         }
     });

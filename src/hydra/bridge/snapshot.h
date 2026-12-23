@@ -316,6 +316,7 @@ struct Snapshot {
     bool sphereBatching = false;
     // The diameter of curves without widths (prism:geometry:defaultCurveWidth).
     double defaultCurveWidth = prism::defaults::kDefaultCurveWidth;
+    prism::CurveAcceleration curveAcceleration = prism::CurveAcceleration::Balanced;
     // Subdivision and displacement levels its meshes convert with.
     _SubdivisionSettings subdivision;
     std::vector<PendingSphere> pendingSpheres;

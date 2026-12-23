@@ -12,6 +12,7 @@
 #include "material/materialx/media_units.h"
 
 #include <prism/bvh_quality.h>
+#include <prism/curve_acceleration.h>
 #include <prism/settings.h>
 #include <prism/shared_tangents.h>
 
@@ -136,6 +137,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["displacementLevel"] = std::to_string(o.displacementLevel);
     d["displacementMaxFaces"] = std::to_string(o.displacementMaxFaces);
     d["defaultCurveWidth"] = Number(o.defaultCurveWidth);
+    d["curveAcceleration"] = Quote(prism::CurveAccelerationName(o.curveAcceleration));
     d["time"] = o.time ? Number(*o.time) : "null";
     d["shutter"] = o.shutter ? "[" + Number(o.shutter->open) + ", " + Number(o.shutter->close) + "]" : "null";
     d["motionBlur"] = Bool(o.motionBlur);

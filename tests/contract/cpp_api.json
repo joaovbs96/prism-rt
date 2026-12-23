@@ -1647,6 +1647,47 @@
    ],
    "header": "prism/settings.h"
   },
+  "prism::CurveAcceleration": {
+   "kind": "enum",
+   "scoped": true,
+   "underlying": null,
+   "enumerators": [
+    [
+     "Compact",
+     "0"
+    ],
+    [
+     "Balanced",
+     "1"
+    ],
+    [
+     "Fast",
+     "2"
+    ]
+   ],
+   "header": "prism/curve_acceleration.h"
+  },
+  "prism::CurveAccelerationName": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "CurveAcceleration",
+       "name": "acceleration",
+       "default": null
+      }
+     ],
+     "returns": "const char*",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/curve_acceleration.h"
+  },
   "prism::CurvesDesc": {
    "kind": "struct",
    "bases": [],
@@ -2212,6 +2253,13 @@
    "type": "CpuWorkerPriority",
    "default": "CpuWorkerPriority::Normal",
    "index": 15,
+   "header": "prism/environment_defaults.h"
+  },
+  "prism::EnvironmentDefaultValues::curveAcceleration": {
+   "kind": "field",
+   "type": "CurveAcceleration",
+   "default": "CurveAcceleration::Balanced",
+   "index": 19,
    "header": "prism/environment_defaults.h"
   },
   "prism::EnvironmentDefaultValues::defaultCurveWidth": {
@@ -6932,6 +6980,32 @@
    ],
    "header": "prism/settings.h"
   },
+  "prism::ParseCurveAcceleration": {
+   "kind": "function",
+   "overloads": [
+    {
+     "params": [
+      {
+       "type": "std::string_view",
+       "name": "text",
+       "default": null
+      },
+      {
+       "type": "CurveAcceleration*",
+       "name": "out",
+       "default": null
+      }
+     ],
+     "returns": "bool",
+     "qualifiers": [],
+     "static": false,
+     "explicit": false,
+     "constexpr": false,
+     "template": null
+    }
+   ],
+   "header": "prism/curve_acceleration.h"
+  },
   "prism::ParseMneeMode": {
    "kind": "function",
    "overloads": [
@@ -9489,6 +9563,13 @@
    "index": 6,
    "header": "prism/scene.h"
   },
+  "prism::SceneOptions::curveAcceleration": {
+   "kind": "field",
+   "type": "CurveAcceleration",
+   "default": "EnvironmentDefaults().curveAcceleration",
+   "index": 14,
+   "header": "prism/scene.h"
+  },
   "prism::SceneOptions::defaultCurveWidth": {
    "kind": "field",
    "type": "double",
@@ -11722,6 +11803,13 @@
    "kind": "variable",
    "type": "int",
    "value": "2",
+   "constexpr": true,
+   "header": "prism/defaults.h"
+  },
+  "prism::defaults::kCurveAcceleration": {
+   "kind": "variable",
+   "type": "const char*",
+   "value": "\"balanced\"",
    "constexpr": true,
    "header": "prism/defaults.h"
   },
@@ -13969,6 +14057,13 @@
    "type": "std::optional<CpuWorkerPriority>",
    "default": null,
    "index": 42,
+   "header": "prism/usd_render_settings.h"
+  },
+  "prism::usd::ResolvedRenderSettings::curveAcceleration": {
+   "kind": "field",
+   "type": "std::optional<CurveAcceleration>",
+   "default": null,
+   "index": 70,
    "header": "prism/usd_render_settings.h"
   },
   "prism::usd::ResolvedRenderSettings::defaultCurveWidth": {

@@ -443,6 +443,10 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME curves_tapers SCENE tests/hydra/fixtures/curves_tapers.usda WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_default_width SCENE tests/hydra/fixtures/curves_widths.usda
         WIDTH 96 HEIGHT 96 ARGS --default-curve-width 0.6)
+    prism_add_parity_fixture(NAME curves_compact SCENE tests/hydra/fixtures/curves_bases.usda
+        WIDTH 96 HEIGHT 96 ARGS --curve-acceleration compact)
+    prism_add_parity_fixture(NAME curves_fast SCENE tests/hydra/fixtures/curves_bases.usda
+        WIDTH 96 HEIGHT 96 ARGS --curve-acceleration fast)
     prism_add_parity_fixture(NAME curves_instanced SCENE tests/hydra/fixtures/curves_instanced.usda
         WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_linking SCENE tests/hydra/fixtures/curves_linking.usda

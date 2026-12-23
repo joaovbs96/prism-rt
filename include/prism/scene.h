@@ -16,6 +16,7 @@
 #include "environment_defaults.h"
 #include "material.h"
 #include "bvh_quality.h"
+#include "curve_acceleration.h"
 #include "shared_tangents.h"
 #include "types.h"
 
@@ -388,11 +389,16 @@ struct SceneOptions {
     // The width of curves without widths, in scene units: positive and finite
     // (prism:geometry:defaultCurveWidth, PRISM_DEFAULT_CURVE_WIDTH).
     double defaultCurveWidth = EnvironmentDefaults().defaultCurveWidth;
+    // How finely cubic curves are divided for tracing: memory against speed, the
+    // same shape (prism:curves:acceleration, PRISM_CURVE_ACCELERATION;
+    // curve_acceleration.h).
+    CurveAcceleration curveAcceleration = EnvironmentDefaults().curveAcceleration;
 
     // The mesh conversion fields start from the environment variables every
     // front end reads (PRISM_SUBDIVISION_LEVEL, PRISM_SUBDIVISION_MAX_FACES,
     // PRISM_SUBDIVISION_BUDGET_FACES, PRISM_DISPLACEMENT_LEVEL,
-    // PRISM_DISPLACEMENT_MAX_FACES, PRISM_SHARED_TANGENTS, PRISM_BVH_QUALITY; environment_defaults.h,
+    // PRISM_DISPLACEMENT_MAX_FACES, PRISM_SHARED_TANGENTS, PRISM_BVH_QUALITY, PRISM_CURVE_ACCELERATION;
+    // environment_defaults.h,
     // docs/sdk.md, "Defaults"). FromEnvironment() is the default-constructed
     // options; BuiltIn() the built-in defaults alone.
     PRISM_API static SceneOptions FromEnvironment();

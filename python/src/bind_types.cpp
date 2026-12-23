@@ -134,6 +134,10 @@ void BindTypes(nb::module_& m)
     nb::enum_<CpuWorkerPriority>(m, "CpuWorkerPriority")
         .value("Normal", CpuWorkerPriority::Normal)
         .value("Below", CpuWorkerPriority::Below);
+    nb::enum_<CurveAcceleration>(m, "CurveAcceleration")
+        .value("Compact", CurveAcceleration::Compact)
+        .value("Balanced", CurveAcceleration::Balanced)
+        .value("Fast", CurveAcceleration::Fast);
     nb::enum_<BvhQuality>(m, "BvhQuality")
         .value("Auto", BvhQuality::Auto)
         .value("Low", BvhQuality::Low)

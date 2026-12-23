@@ -341,6 +341,24 @@ int main(int argc, char** argv)
         step("valid points for them", [&] { broken.GetPointsAttr().Set(Strands(2, 4, 0.3f)); });
         step("add curves", [&] { DefineCurves(stage, "Added", -0.8, 2, 4); });
         step("remove curves", [&] { stage->RemovePrim(World("Added")); });
+        // The acceleration setting rebuilds the curves with other boxes. Their shape
+        // is the same: only rounding changes. The CPU divides for fast as for balanced.
+        for (const char* name : {"compact", "fast", "balanced"}) {
+            const TfToken key("prism:curves:acceleration");
+            const VtValue value{TfToken(name)};
+            engine->SetRendererSetting(key, value);
+            std::vector<float> updated = Render(*engine, stage);
+            size_t apart = 0;
+            for (size_t i = 0; i < updated.size(); ++i) apart += std::abs(updated[i] - shown[i]) > 1e-3f;
+            if ((updated == shown) != (g_device == "cpu" && std::string_view(name) == "balanced"))
+                Fail(std::string(name) + " built the wrong boxes");
+            if (apart > updated.size() / 200)
+                Fail(std::string(name) + " changed " + std::to_string(apart) + " values of the image");
+            auto fresh = MakeEngine();
+            fresh->SetRendererSetting(key, value);
+            Compare(std::string(name) + " curves", updated, Render(*fresh, stage), true);
+            shown = std::move(updated);
+        }
         step("curves that become a camera", [&] { stage->DefinePrim(World("Tuft"), TfToken("Camera")); });
         step("and curves again", [&] { stage->DefinePrim(World("Tuft"), TfToken("BasisCurves")); });
     } catch (std::exception const& error) {

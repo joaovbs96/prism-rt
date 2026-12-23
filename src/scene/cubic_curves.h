@@ -2,6 +2,7 @@
 
 // Cubic curve segments, traced as curves (shaders/integrator/round_cubic.h):
 // Bezier control points with a radius, and a fixed number of boxes per segment.
+// The devices divide the same curves in their own number of boxes.
 
 #include "core/internal_export.h"
 #include <prism/scene.h>
@@ -30,7 +31,7 @@ struct CubicCurves {
     // Per segment end: a unit vector normal to the curve (rotation minimising)
     // and the curve parameter, 0 to 1.
     std::vector<float> ends;
-    uint32_t boxes = 8;              // per segment, each with an equal part of the parameter: 4, 8 or 16
+    uint32_t boxes = 8;              // per segment on a GPU, each with an equal part of the parameter: 4, 8 or 16
     // The pieces (hits' primitives) of a segment. 1: primvars are linear along it,
     // with values at its ends. 2: quadratic along each half, with the values at its
     // start and of its middle control point, and the last end's.
@@ -50,13 +51,9 @@ struct CubicCurves {
     // Per box end x, y, z and a radius, (boxes * segments + curves) * 4 floats: the
     // capsule between two holds the box's part of the curve (roundCubicNear).
     PRISM_INTERNAL_API void guards(float* out) const;
-    // The radius of box `box`'s capsule, which joins the points at its ends.
-    float reach(size_t box) const;
-    // The bounds of box `box` (segment * boxes + part).
-    std::array<float, 6> bounds(size_t box) const
-    {
-        return CubicBounds(&controls[4 * size_t(segments[box / boxes])], uint32_t(box % boxes), boxes);
-    }
+    // The radius of the capsule of part `part` of a segment's `parts`, which joins
+    // the points at its ends.
+    float reach(size_t segment, uint32_t part, uint32_t parts) const;
 
     // Adds a segment, joined to the last one unless it starts a curve.
     void add(CubicControls const& segment, bool first);
@@ -70,8 +67,11 @@ public:
         float begin[3][4];  // the capsules' ends, x of all four first
         float end[3][4];
         float reach[4];
-        uint32_t box[4];
+        uint32_t box[4];    // segment * boxes + part
     };
+
+    // More boxes per segment take memory and rarely save time on the CPU.
+    static constexpr uint32_t kMostBoxes = 8;
 
     PRISM_INTERNAL_API explicit CubicGroups(std::shared_ptr<CubicCurves const> curves);
     // Uncommitted; hits carry the piece and the parameter within it. The groups
@@ -79,6 +79,7 @@ public:
     PRISM_INTERNAL_API RTCGeometry embreeGeometry(RTCDevice device) const;
 
     std::shared_ptr<CubicCurves const> curves;
+    uint32_t boxes;  // per segment: the curves', at most kMostBoxes
     std::vector<Group> groups;
 };
 

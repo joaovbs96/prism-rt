@@ -94,7 +94,7 @@ del _path_problem
 
 from ._prism import (  # noqa: E402
     Aov, BufferView, BvhQuality, CameraDesc, CameraId, Capabilities, CausticPassMode, ColorInfo, ColorOptions, CommitResult, CompileMode,
-    ConformPolicy, CpuWorkerPriority, CurveBasis, CurvesDesc, CurvesId, CurveType, CurveWrap, DataType, DenoiseQuality, DenoiseSettings, DeviceInfo, DeviceKind, DeviceOptions,
+    ConformPolicy, CpuWorkerPriority, CurveBasis, CurveAcceleration, CurvesDesc, CurvesId, CurveType, CurveWrap, DataType, DenoiseQuality, DenoiseSettings, DeviceInfo, DeviceKind, DeviceOptions,
     DevicePreference, Diagnostic, DiagnosticLevel, DirtyKind, EnvironmentDesc, EnvironmentId, EnvironmentKind,
     GpuTextureFilter, Image, InstanceDesc, InstanceId, Interpolation, LightDesc, LightId, LightShape, LightShaping, Limits,
     LogLevel, MaterialDesc, MaterialId, MaterialKind, MaterialOptions,

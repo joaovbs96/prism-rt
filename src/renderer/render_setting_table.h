@@ -66,6 +66,7 @@ inline constexpr char subdivisionBudgetFaces[] = "prism:geometry:subdivisionBudg
 inline constexpr char displacementLevel[] = "prism:geometry:displacementLevel";
 inline constexpr char displacementMaxFaces[] = "prism:geometry:displacementMaxFaces";
 inline constexpr char defaultCurveWidth[] = "prism:geometry:defaultCurveWidth";
+inline constexpr char curveAcceleration[] = "prism:curves:acceleration";
 inline constexpr char sharedTangents[] = "prism:geometry:sharedTangents";
 inline constexpr char bvhQuality[] = "prism:geometry:bvhQuality";
 inline constexpr char honorDoubleSided[] = "prism:geometry:honorDoubleSided";
@@ -207,6 +208,7 @@ inline constexpr Entry kTable[] = {
     {2, key::displacementLevel, "Displacement subdivision level"},
     {2, key::displacementMaxFaces, "Displacement faces per mesh"},
     {2, key::defaultCurveWidth, "Diameter of curves without widths"},
+    {2, key::curveAcceleration, "Curve acceleration structure (compact, balanced, fast)", List::full, "compact,balanced,fast"},
     {2, key::sharedTangents, "Share tangents between mesh corners (off, auto, on)", List::full, "off,auto,on"},
     {2, key::bvhQuality, "CPU BVH build quality (auto, low, medium, high)", List::full, "auto,low,medium,high"},
     {2, key::honorDoubleSided, "Honor doubleSided (cull back faces)"},

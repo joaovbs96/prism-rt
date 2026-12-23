@@ -1467,7 +1467,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             std::shared_ptr<SphereStorage> prototype;
             if (auto found = curvePool.find(key); found != curvePool.end()) prototype = found->second.lock();
             if (!prototype) {
-                curves::ConvertedCurves converted = curves::Convert(entry.desc, options.defaultCurveWidth);
+                curves::ConvertedCurves converted = curves::Convert(entry.desc, options.defaultCurveWidth, false,
+                                                                  options.curveAcceleration);
                 for (std::string const& warning : converted.warnings)
                     diagnose(DiagnosticLevel::Warning, "geometry", "curves: " + warning);
                 if (converted.droppedCurves > 16)

@@ -189,6 +189,8 @@ void help() {
         "                 Defaults: $PRISM_SUBDIVISION_LEVEL etc. (docs/hydra_settings.md)\n"
         "  --default-curve-width W (default 1 scene unit, $PRISM_DEFAULT_CURVE_WIDTH): the diameter of\n"
         "                 curves that author no widths\n"
+        "  --curve-acceleration compact|balanced|fast (default balanced, $PRISM_CURVE_ACCELERATION):\n"
+        "                 how finely cubic curves are divided for tracing: memory against speed, the same shape\n"
         "  --shared-tangents off|auto|on (default auto, the same as on: merges the corners of every mesh by\n"
         "                 position, normal, UV and primvars first, then derives one tangent per merged vertex;\n"
         "                 off keeps per-corner tangents; default $PRISM_SHARED_TANGENTS)\n"
@@ -570,6 +572,10 @@ Options parse(int argc, char** argv) {
         else if (key == "--displacement-level") o.displacementLevel = integer(value);
         else if (key == "--displacement-max-faces") o.displacementMaxFaces = integer(value);
         else if (key == "--default-curve-width") o.defaultCurveWidth = number(value);
+        else if (key == "--curve-acceleration") {
+            if (!prism::ParseCurveAcceleration(value, &o.curveAcceleration))
+                throw std::runtime_error("--curve-acceleration takes compact, balanced or fast");
+        }
         else if (key == "--shutter") {
             const auto comma = value.find(',');
             if (comma == std::string::npos) throw std::runtime_error("--shutter takes OPEN,CLOSE time code offsets");
@@ -708,7 +714,7 @@ const char* SettingFlag(std::string_view name) {
         {key::subdivisionLevel, "--subdivision-level"}, {key::subdivisionMaxFaces, "--subdivision-max-faces"},
         {key::subdivisionBudgetFaces, "--subdivision-budget-faces"},
         {key::displacementLevel, "--displacement-level"}, {key::displacementMaxFaces, "--displacement-max-faces"},
-        {key::defaultCurveWidth, "--default-curve-width"},
+        {key::defaultCurveWidth, "--default-curve-width"}, {key::curveAcceleration, "--curve-acceleration"},
         {key::deviceType, "--device"}, {key::cpuWorkerPriority, "--cpu-worker-priority"},
         {key::cpuReservedThreads, "--cpu-reserved-threads"}, {key::colorConfig, "--ocio-config"},
         {key::colorWorkingSpace, "--working-space"}, {key::colorDisplay, "--display"}, {key::colorView, "--view"},
@@ -798,6 +804,7 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
     set(r.displacementLevel, o.displacementLevel);
     set(r.displacementMaxFaces, o.displacementMaxFaces);
     set(r.defaultCurveWidth, o.defaultCurveWidth);
+    set(r.curveAcceleration, o.curveAcceleration);
     set(r.device, o.device);
     set(r.cpuWorkerPriority, o.cpuWorkerPriority);
     set(r.cpuReservedThreads, o.cpuReservedThreads);

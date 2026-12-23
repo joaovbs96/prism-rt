@@ -18,6 +18,19 @@ Instances work: native instances and `PointInstancer`. So do light and shadow li
 
 **Widths.** Without widths, a curve is 1 scene unit wide, and the log says so. In a stage in metres that is very thick. Author `widths`, or change the default with `--default-curve-width`, `prism:geometry:defaultCurveWidth`, or `defaultCurveWidth` in C++ (`default_curve_width` in Python).
 
+**Shape.** Cubic curves are traced as curves, not as straight pieces: they stay smooth at any distance.
+
+**Memory and speed.** `--curve-acceleration`, `prism:curves:acceleration`, or `curveAcceleration` in C++ (`curve_acceleration` in Python) sets the acceleration structure of cubic curves. The curves keep their shape: the picture is the same up to rounding.
+
+| Against `balanced` | `compact` | `balanced` (default) | `fast` |
+| --- | --- | --- | --- |
+| Memory on a GPU | About 0.6 times | 1 | About 1.8 times |
+| Memory on the CPU | About 0.6 times | 1 | The same |
+| Rays on a GPU | Slower | 1 | Faster |
+| Rays on the CPU | Slower | 1 | The same |
+
+With `balanced`, a cubic segment takes 0.5 to 0.6 KB, so ten million segments take 5 to 6 GB.
+
 **Texture coordinates.** A material reads the `st` primvar when the curves have one. Else `u` runs along the curve and `v` around it.
 
 ## Materials

@@ -66,8 +66,8 @@ struct ConvertedCurves {
 
 // Throws prism::Error(InvalidArgument) for a description that is not
 // consistent (counts and points of different sizes, widths of the wrong size).
-// `checkOnly`: only these checks, nothing converted. `boxes`: CubicCurves::boxes.
+// `checkOnly`: only these checks, nothing converted.
 PRISM_INTERNAL_API ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkOnly = false,
-                                           uint32_t boxes = 8);
+                                           CurveAcceleration acceleration = CurveAcceleration::Balanced);
 
 } // namespace prism::curves

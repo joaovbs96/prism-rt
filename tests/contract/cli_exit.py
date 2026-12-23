@@ -77,6 +77,7 @@ def main() -> int:
         ("--output-oiio-attrib without an '='", ["--scene", str(scene), *RENDER, "--output-oiio-attrib", "compression"], 1),
         ("--output-oiio-attrib with an empty name", ["--scene", str(scene), *RENDER, "--output-oiio-attrib", "=zip"], 1),
         ("--backdrop-shape with an unknown shape", ["--scene", str(scene), *RENDER, "--backdrop-shape", "dome"], 1),
+        ("--curve-acceleration with an unknown level", ["--scene", str(scene), *RENDER, "--curve-acceleration", "exact"], 1),
         ("--material-name without --material", ["--scene", str(scene), *RENDER, "--material-name", "x"], 1),
         ("a cache command with a render option", ["--cache-info", "--spp", "4"], 1),
         ("--self-test with a render option", ["--self-test", "report.txt", "--spp"], 1),

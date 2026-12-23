@@ -71,6 +71,7 @@ TfToken const _subdivisionBudgetFaces(prism::settings::key::subdivisionBudgetFac
 TfToken const _displacementLevel(prism::settings::key::displacementLevel);
 TfToken const _displacementMaxFaces(prism::settings::key::displacementMaxFaces);
 TfToken const _defaultCurveWidth(prism::settings::key::defaultCurveWidth);
+TfToken const _curveAcceleration(prism::settings::key::curveAcceleration);
 TfToken const _gpuTextureBudgetMiB(prism::settings::key::gpuTextureBudgetMiB);
 TfToken const _gpuTexturePrecision(prism::settings::key::gpuTexturePrecision);
 TfToken const _gpuTextureFilter(prism::settings::key::gpuTextureFilter);
@@ -430,6 +431,7 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_displacementLevel, VtValue(d.displacementLevel)},
         {_displacementMaxFaces, VtValue(d.displacementMaxFaces)},
         {_defaultCurveWidth, VtValue(float(d.defaultCurveWidth))},
+        {_curveAcceleration, VtValue(std::string(prism::CurveAccelerationName(d.curveAcceleration)))},
         {_sharedTangents, VtValue(std::string(prism::SharedTangentsName(d.sharedTangents)))},
         {_bvhQuality, VtValue(std::string(prism::BvhQualityName(d.bvhQuality)))},
         {_honorDoubleSided, VtValue(d.honorDoubleSided)},
@@ -598,6 +600,7 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _displacementLevel) return VtValue(s.displacementLevel);
     if (key == _displacementMaxFaces) return VtValue(s.displacementMaxFaces);
     if (key == _defaultCurveWidth) return VtValue(float(s.defaultCurveWidth));
+    if (key == _curveAcceleration) return VtValue(std::string(prism::CurveAccelerationName(s.curveAcceleration)));
     if (key == _gpuTextureBudgetMiB) return VtValue(s.gpuTextureBudgetMiB);
     if (key == _gpuTexturePrecision) return VtValue(s.gpuTexturePrecision);
     if (key == _gpuTextureFilter) return VtValue(std::string(prism::defaults::GpuTextureFilterName(s.gpuTextureFilter)));
@@ -891,6 +894,14 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         else
             TF_WARN("PrismRT: %s takes auto, low, medium or high, not '%s'; retaining the previous quality",
                     prism::settings::key::bvhQuality, text.c_str());
+    }
+    else if (key == _curveAcceleration) {
+        std::string text;
+        if (value.IsHolding<std::string>()) text = value.UncheckedGet<std::string>();
+        else if (value.IsHolding<TfToken>()) text = value.UncheckedGet<TfToken>().GetString();
+        if (!prism::ParseCurveAcceleration(text, &s.curveAcceleration))
+            TF_WARN("PrismRT: %s takes compact, balanced or fast, not '%s'; retaining the previous value",
+                    prism::settings::key::curveAcceleration, text.c_str());
     }
     else if (key == _mediumGuiding)
         s.mediumGuiding = _Get(value, s.mediumGuiding);

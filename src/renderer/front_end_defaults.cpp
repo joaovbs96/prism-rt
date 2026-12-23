@@ -53,6 +53,7 @@ EnvironmentDefaultValues const& EnvironmentDefaults()
         result.cpuReservedThreads = environment.cpuReservedThreads;
         result.keepPassScratch = environment.keepPassScratch == 1;
         result.defaultCurveWidth = environment.defaultCurveWidth;
+        result.curveAcceleration = environment.curveAcceleration;
         return result;
     }();
     return values;
@@ -97,6 +98,7 @@ SceneOptions SceneOptions::BuiltIn()
     options.sharedTangents = SharedTangents::Auto;
     options.bvhQuality = BvhQuality::Auto;
     options.defaultCurveWidth = defaults::kDefaultCurveWidth;
+    options.curveAcceleration = CurveAcceleration::Balanced;
     return options;
 }
 

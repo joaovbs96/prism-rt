@@ -98,7 +98,7 @@ bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
     if (!ok) return false;
     prism::curves::ConvertedCurves converted;
     try {
-        converted = prism::curves::Convert(desc, snapshot->defaultCurveWidth);
+        converted = prism::curves::Convert(desc, snapshot->defaultCurveWidth, false, snapshot->curveAcceleration);
     } catch (std::exception const &error) {
         _WarnOnce("curves <" + path.GetString() + "> are skipped: " + error.what());
         return false;

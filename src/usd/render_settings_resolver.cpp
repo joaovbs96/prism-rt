@@ -245,6 +245,12 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
         out.warnings.push_back(std::string(key::defaultCurveWidth) + " must be positive; ignored");
         out.defaultCurveWidth.reset();
     }
+    if (auto acceleration = text(key::curveAcceleration); !acceleration.empty()) {
+        CurveAcceleration parsed;
+        if (!ParseCurveAcceleration(acceleration, &parsed))
+            Invalid(std::string(key::curveAcceleration) + " takes compact, balanced or fast");
+        out.curveAcceleration = parsed;
+    }
     if (auto name = text(key::deviceType); !name.empty()) {
         DevicePreference parsed;
         if (!prism::device::ParseDevicePreference(name, &parsed)) {
@@ -355,6 +361,7 @@ void ResolvedRenderSettings::ApplyTo(SceneOptions& options) const
     if (bvhQuality) options.bvhQuality = *bvhQuality;
     if (metersPerUnit) options.metersPerUnit = double(*metersPerUnit);
     if (defaultCurveWidth) options.defaultCurveWidth = *defaultCurveWidth;
+    if (curveAcceleration) options.curveAcceleration = *curveAcceleration;
 }
 
 void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const

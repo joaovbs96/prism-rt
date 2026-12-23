@@ -91,6 +91,9 @@ inline constexpr int kDisplacementLevel = 4;
 inline constexpr int kDisplacementMaxFaces = 1 << 18;
 // The width of curves without widths, in scene units (PRISM_DEFAULT_CURVE_WIDTH).
 inline constexpr double kDefaultCurveWidth = 1.0;
+// How finely cubic curves are divided for tracing (PRISM_CURVE_ACCELERATION,
+// prism:curves:acceleration; compact, balanced, fast; curve_acceleration.h).
+inline constexpr const char* kCurveAcceleration = "balanced";
 
 // GPU textures: the budget in MiB (0: automatic, PRISM_GPU_TEXTURE_BUDGET_MIB)
 // and the bits per component of 8-bit mip-mapped images (8 or 16,

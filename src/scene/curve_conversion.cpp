@@ -163,7 +163,7 @@ bool LayoutCurve(Type type, Basis basis, Wrap wrap, uint32_t count, CurveLayout*
     return true;
 }
 
-ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkOnly, uint32_t boxes)
+ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkOnly, CurveAcceleration acceleration)
 {
     ConvertedCurves out;
     if (desc.points.empty()) Invalid("curves need points");
@@ -262,7 +262,7 @@ ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkO
     std::shared_ptr<CubicCurves> cubic;
     if (!linear) {
         cubic = std::make_shared<CubicCurves>();
-        cubic->boxes = boxes;
+        cubic->boxes = acceleration == CurveAcceleration::Compact ? 4 : acceleration == CurveAcceleration::Fast ? 16 : 8;
         if (std::any_of(sources.begin(), sources.end(),
                         [](Source const& s) { return s.interpolation == Interpolation::Vertex; }))
             cubic->halves = 2;

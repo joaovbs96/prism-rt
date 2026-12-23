@@ -18,6 +18,7 @@
 #include <prism/settings.h>
 #include <prism/backdrop.h>
 #include <prism/bvh_quality.h>
+#include <prism/curve_acceleration.h>
 #include <prism/shared_tangents.h>
 
 #include "color/untagged_color.h"
@@ -35,6 +36,7 @@ struct EnvironmentSettings {
     int displacementLevel = kDisplacementLevel;          // PRISM_DISPLACEMENT_LEVEL, 0-6
     int displacementMaxFaces = kDisplacementMaxFaces;    // PRISM_DISPLACEMENT_MAX_FACES
     double defaultCurveWidth = kDefaultCurveWidth;       // PRISM_DEFAULT_CURVE_WIDTH, > 0
+    CurveAcceleration curveAcceleration = CurveAcceleration::Balanced;  // PRISM_CURVE_ACCELERATION: compact, balanced, fast
     int subdivisionBudgetFaces = kSubdivisionBudgetFaces;  // PRISM_SUBDIVISION_BUDGET_FACES
     int gpuTextureBudgetMiB = kGpuTextureBudgetMiB;      // PRISM_GPU_TEXTURE_BUDGET_MIB; 0: automatic
     int gpuTexturePrecision = kGpuTexturePrecision;      // PRISM_GPU_TEXTURE_PRECISION: 8 or 16
@@ -161,6 +163,9 @@ inline EnvironmentSettings const& FromEnvironment()
             else std::fprintf(stderr, "PrismRT: PRISM_DEFAULT_CURVE_WIDTH must be a positive width; using %g\n",
                               kDefaultCurveWidth);
         }
+        if (const char* v = text("PRISM_CURVE_ACCELERATION"); v && !ParseCurveAcceleration(v, &result.curveAcceleration))
+            std::fprintf(stderr, "PrismRT: PRISM_CURVE_ACCELERATION must be compact, balanced or fast; using %s\n",
+                         CurveAccelerationName(result.curveAcceleration));
         if (const char* v = text("PRISM_SUBDIVISION_BUDGET_FACES")) result.subdivisionBudgetFaces = ClampFaces(std::atoll(v));
         if (const char* v = text("PRISM_GPU_TEXTURE_BUDGET_MIB")) result.gpuTextureBudgetMiB = ClampGpuTextureBudgetMiB(std::atoll(v));
         if (const char* v = text("PRISM_GPU_TEXTURE_PRECISION")) {

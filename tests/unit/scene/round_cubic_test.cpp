@@ -21,6 +21,7 @@
 
 namespace {
 
+using prism::CurveAcceleration;
 using prism::CurvesDesc;
 using prism::curves::CubicCurves;
 
@@ -238,7 +239,7 @@ struct Shape {
     double unit = 1.0;  // scales everything
 };
 
-Curves MakeCurves(Random& random, Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes)
+Curves MakeCurves(Random& random, Shape const& shape, CurvesDesc::Basis basis, CurveAcceleration acceleration)
 {
     std::vector<int32_t> counts;
     std::vector<float> points, widths;
@@ -266,14 +267,14 @@ Curves MakeCurves(Random& random, Shape const& shape, CurvesDesc::Basis basis, u
     desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
     desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
     desc.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
-    const prism::curves::ConvertedCurves converted = prism::curves::Convert(desc, 0.01, false, boxes);
+    const prism::curves::ConvertedCurves converted = prism::curves::Convert(desc, 0.01, false, acceleration);
     check(converted.droppedCurves == 0 && converted.curves == counts.size(), "the curves convert");
     auto cubic = converted.cubic;
     for (size_t s = 1; s < cubic->segments.size(); ++s)
         if (!cubic->joinedBefore(s)) curves.first.push_back(uint32_t(s));
     curves.first.push_back(uint32_t(cubic->segments.size()));
     check(curves.first.size() == counts.size() + 1, "every curve has segments");
-    curves.guards.resize(4 * (cubic->segments.size() * boxes + counts.size()));
+    curves.guards.resize(4 * (cubic->segments.size() * cubic->boxes + counts.size()));
     cubic->guards(curves.guards.data());
     curves.cubic = std::move(cubic);
     return curves;
@@ -338,13 +339,13 @@ struct Embree {
     }
 };
 
-void Run(Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes, bool exits)
+void Run(Shape const& shape, CurvesDesc::Basis basis, CurveAcceleration acceleration, bool exits)
 {
     static const char* const bases[] = {"bezier", "bspline", "catmullRom"};
     static const char* const kinds[] = {"outside", "far", "grazing", "along", "joint", "inside"};
     constexpr int kRays = 400;
     Random random{std::mt19937(7u + unsigned(basis))};
-    const Curves curves = MakeCurves(random, shape, basis, boxes);
+    const Curves curves = MakeCurves(random, shape, basis, acceleration);
     const Embree embree(curves.cubic);
     const size_t segments = curves.cubic->segments.size();
     for (int kind = 0; kind < 6; ++kind) {
@@ -384,7 +385,8 @@ void Run(Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes, bool exits
                 ++edges;
                 continue;
             }
-            if (!exits) {
+            // Rays along an edge depend on the number of boxes.
+            if (!exits && embree.groups.boxes == curves.cubic->boxes) {
                 const float t = embree.trace(of, df, tnear, tfar);
                 differ += (t >= 0.0f) != found.hit || (found.hit && std::abs(t - float(found.t)) > 1e-5f * t);
             }
@@ -400,8 +402,8 @@ void Run(Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes, bool exits
                 largestAngle = std::max(largestAngle, std::atan2(Length(Cross(found.ng, truth.ng)), Dot(found.ng, truth.ng)));
             }
         }
-        const std::string label = std::string(shape.name) + " " + bases[int(basis)] + " " + std::to_string(boxes) +
-            " boxes" + (exits ? " +exits " : " ") + kinds[kind];
+        const std::string label = std::string(shape.name) + " " + bases[int(basis)] + " " +
+            prism::CurveAccelerationName(acceleration) + (exits ? " +exits " : " ") + kinds[kind];
         if (verbose)
             std::printf("%-44s hits %3d edges %3d off %2d largest %.1e radii, %.1e rad\n", label.c_str(), hits, edges, off,
                         largest, largestAngle);
@@ -416,7 +418,7 @@ void Leave(Shape shape, double unit)
 {
     shape.unit = unit;
     Random random{std::mt19937(11u)};
-    const Curves curves = MakeCurves(random, shape, CurvesDesc::Basis::Bspline, 8);
+    const Curves curves = MakeCurves(random, shape, CurvesDesc::Basis::Bspline, CurveAcceleration::Balanced);
     const size_t segments = curves.cubic->segments.size();
     int hits = 0, again = 0;
     for (int i = 0; i < 4000; ++i) {
@@ -532,11 +534,11 @@ void HairOccluded(RTCOccludedFunctionNArguments const* args) { prism::curves::Oc
 
 // Hairs of two prims side by side, so that the groups mix them, in two instances
 // of which one moves: a hit names its own hair, prim and instance, and shadow
-// rays pass the other hairs of a group.
-void Groups(uint32_t boxes)
+// rays pass the other hairs of a group. Returns the prims' bytes on the CPU.
+size_t Groups(CurveAcceleration acceleration)
 {
     constexpr int kHairs = 9, kSegments = 3;
-    const std::string label = "groups of " + std::to_string(boxes) + " boxes per segment: ";
+    const std::string label = std::string("groups of ") + prism::CurveAccelerationName(acceleration) + " curves: ";
     Random random{std::mt19937(13u)};
     RTCDevice device = rtcNewDevice(nullptr);
     RTCScene prototype = rtcNewScene(device), top = rtcNewScene(device);
@@ -563,14 +565,15 @@ void Groups(uint32_t boxes)
         name.interpolation = prism::Interpolation::Uniform;
         name.data = prism::BufferView::Of(names, 1, prism::DataType::Float32);
         desc.primvars.push_back(name);
-        prims.push_back(std::make_unique<CurveGeometry>(prism::curves::Convert(desc, 1.0, false, boxes)));
+        prims.push_back(std::make_unique<CurveGeometry>(prism::curves::Convert(desc, 1.0, false, acceleration)));
         auto const& cubic = prims.back()->cubic;
-        curves[size_t(prim)].guards.resize(4 * (cubic->segments.size() * boxes + kHairs));
+        curves[size_t(prim)].guards.resize(4 * (cubic->segments.size() * cubic->boxes + kHairs));
         cubic->guards(curves[size_t(prim)].guards.data());
         curves[size_t(prim)].cubic = cubic;
         check(prims.back()->setupEmbree(device, prototype) == unsigned(prim), label + "the prims' ids");
         size_t mixed = 0;
         auto const& groups = prims.back()->cubicGroups->groups;
+        const uint32_t boxes = prims.back()->cubicGroups->boxes;
         for (auto const& group : groups) {
             bool other = false;
             for (const uint32_t box : group.box)
@@ -660,10 +663,12 @@ void Groups(uint32_t boxes)
     check(hits > 4000 && blocked > 500, label + "rays hit");
     check(wrong == 0, label + std::to_string(wrong) + " hits name another hair");
     check(wronglyBlocked == 0, label + std::to_string(wronglyBlocked) + " shadow rays are wrong");
+    const size_t bytes = prims[0]->bytes() + prims[1]->bytes();
     prims.clear();
     rtcReleaseScene(top);
     rtcReleaseScene(prototype);
     rtcReleaseDevice(device);
+    return bytes;
 }
 
 } // namespace
@@ -684,9 +689,9 @@ int main(int argc, char** argv)
     };
     for (Shape const& shape : shapes)
         for (CurvesDesc::Basis basis : {CurvesDesc::Basis::Bezier, CurvesDesc::Basis::Bspline, CurvesDesc::Basis::CatmullRom}) {
-            Run(shape, basis, 4, false);
-            Run(shape, basis, 8, false);
-            if (basis == CurvesDesc::Basis::Bezier) Run(shape, basis, 8, true);
+            for (CurveAcceleration a : {CurveAcceleration::Compact, CurveAcceleration::Balanced, CurveAcceleration::Fast})
+                Run(shape, basis, a, false);
+            if (basis == CurvesDesc::Basis::Bezier) Run(shape, basis, CurveAcceleration::Balanced, true);
         }
     for (double unit : {0.001, 0.01, 1.0, 100.0}) {
         Leave(shapes[0], unit);
@@ -696,7 +701,9 @@ int main(int argc, char** argv)
         HitData(basis, false);
         HitData(basis, true);
     }
-    for (uint32_t boxes : {4u, 16u}) Groups(boxes);
+    const size_t balanced = Groups(CurveAcceleration::Balanced);
+    check(Groups(CurveAcceleration::Compact) < balanced, "compact curves take less memory");
+    check(Groups(CurveAcceleration::Fast) == balanced, "fast curves take the memory of balanced ones on the CPU");
     check(unguarded == 0, std::to_string(unguarded) + " hits outside their box's capsule");
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::printf("round cubic curves match the reference\n");
