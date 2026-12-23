@@ -869,7 +869,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
             std::memcpy(staging[k].mapped, prepared[k].staging.data.get(), prepared[k].staging.size);
             Bytes().swap(prepared[k].staging);
             if (!record(commands, prepared[k], staging[k], &images[k])) {
-                if (error) *error = "out of memory for images";
+                if (error) *error = "cannot allocate an image";
                 recorded = false;
             }
         }
@@ -989,7 +989,9 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
         if (gpu::GpuVerbose()) std::cerr << "PrismRT Vulkan: " << summary << '\n';
         prism::load_profile::Mark("vulkan.images", summary);
     }
-    return upload(kSlotImages, info.data(), info.size() * sizeof(GpuImage));
+    if (upload(kSlotImages, info.data(), info.size() * sizeof(GpuImage))) return true;
+    if (error) *error = "cannot allocate the image records";
+    return false;
 }
 
 } // namespace prism::device

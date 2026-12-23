@@ -149,7 +149,7 @@ bool VulkanDevice::Impl::createStreamedImages(std::vector<StreamJob> const& jobs
             allocation.memoryTypeIndex = memoryType(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
             if (allocation.memoryTypeIndex == ~0u || allocateMemory(allocation, &image.memory) != VK_SUCCESS) {
                 errors.push_back(allocations.takeRefused() ? allocations.limitError()
-                                                           : std::string("out of memory for streamed images"));
+                                                           : std::string("cannot allocate a streamed image"));
                 ok = false;
                 break;
             }

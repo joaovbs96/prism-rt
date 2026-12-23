@@ -23,7 +23,7 @@ endmacro()
 
 # 1 is the code of an error; a crash has another one, or a signal's name.
 function(check_error what)
-    if(NOT result STREQUAL "1" OR NOT log MATCHES "PrismRT: [^\n]*out of device memory: " OR EXISTS "${OUTPUT}")
+    if(NOT result STREQUAL "1" OR NOT log MATCHES "PrismRT: [^\n]*out of device memory: [a-z]" OR EXISTS "${OUTPUT}")
         message(FATAL_ERROR "${what}: not an out-of-memory error without an image (${result}):\n${log}")
     endif()
 endfunction()
