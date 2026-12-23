@@ -160,7 +160,9 @@ def caches(prism, compare, source, work):
         cold, warm = written
         if not cold:
             raise SystemExit(f"no cache entries in {home!a}")
-        entries.append((sorted(cold), sorted(f for f in warm if warm[f] != cold.get(f))))
+        # A digest record is named after the full path of its file.
+        names = sorted(f.rsplit("/", 1)[0] if "/fingerprints/" in f else f for f in cold)
+        entries.append((names, sorted(f for f in warm if warm[f] != cold.get(f))))
         if str(home) not in run([prism, "--cache-info"], work, env):
             raise SystemExit("--cache-info does not name the cache folder")
         run([compare, work / NAMES[0] / "cold.exr", home / "cold.exr", "--exact"], work, os.environ)
