@@ -436,6 +436,29 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/instanced_light_edit_test.cpp
         endif()
     endforeach()
 endif()
+# Random edits of many instances, some of which hold a light, and of linked lights: each update's
+# image equals a new delegate's of the same stage, bit for bit, on each device.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/instanced_edit_fuzz_test.cpp")
+    add_executable(prism_hydra_instanced_edit_fuzz tests/hydra/instanced_edit_fuzz_test.cpp)
+    target_include_directories(prism_hydra_instanced_edit_fuzz PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_instanced_edit_fuzz PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    set_target_properties(prism_hydra_instanced_edit_fuzz PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_test(NAME prism_hydra_instanced_edit_fuzz_cpu COMMAND prism_hydra_instanced_edit_fuzz cpu 1000 40)
+    set_tests_properties(prism_hydra_instanced_edit_fuzz_cpu PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/instanced_edit_fuzz/cache_cpu"
+        TIMEOUT 900)
+    foreach(_device vulkan metal)
+        string(TOUPPER "${_device}" _upper)
+        if(PRISM_ENABLE_${_upper})
+            add_test(NAME prism_hydra_instanced_edit_fuzz_${_device}
+                COMMAND prism_hydra_instanced_edit_fuzz ${_device} 1000 20)
+            set_tests_properties(prism_hydra_instanced_edit_fuzz_${_device} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/instanced_edit_fuzz/cache_${_device}"
+                TIMEOUT 900)
+        endif()
+    endforeach()
+endif()
 # Metal matches the CPU device on a scene with cutouts, a point light and a
 # dome (next-event estimation over every light). A kernel that ends paths
 # after the second light's connection darkens it far beyond the tolerance.

@@ -67,6 +67,7 @@ set(_prism_gpu_test_patterns
     "^prism_hydra_material_edit(_callables)?_(vulkan|metal)$"
     "^prism_hydra_(gpu_edit_equivalence|curves_edit)_(vulkan|metal)$"
     "^prism_hydra_instanced_light_edits_(vulkan|metal)$"
+    "^prism_hydra_instanced_edit_fuzz_(vulkan|metal)$"
     "^prism_hydra_determinism_(vulkan|metal)_clear_[ab]$"
     "^prism_python_render_vulkan$")
 get_property(_prism_tests DIRECTORY PROPERTY TESTS)
