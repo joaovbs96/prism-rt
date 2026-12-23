@@ -79,7 +79,7 @@ bool EightBitColorImage(const VtValue& value)
     if (path.empty() || path.find("<UDIM>") != std::string::npos)
         path = resolver.Resolve(udim(path.empty() ? authored : path)).GetPathString();
     std::unique_ptr<OIIO::ImageInput> input;
-    std::shared_ptr<const char> buffer;
+    prism::materialx::MaterialResourceReader::Bytes bytes;
     std::unique_ptr<OIIO::Filesystem::IOMemReader> reader;
     std::error_code error;
     if (!path.empty() && std::filesystem::is_regular_file(path, error)) {
@@ -87,9 +87,9 @@ bool EightBitColorImage(const VtValue& value)
     } else if (!path.empty()) {
         // A file inside a package (usdz): its bytes through Ar.
         if (std::shared_ptr<ArAsset> asset = resolver.OpenAsset(ArResolvedPath(path))) {
-            buffer = asset->GetBuffer();
-            if (buffer) {
-                reader = std::make_unique<OIIO::Filesystem::IOMemReader>(buffer.get(), asset->GetSize());
+            bytes = prism::materialx::AssetBytes(asset);
+            if (bytes.first) {
+                reader = std::make_unique<OIIO::Filesystem::IOMemReader>(bytes.first.get(), bytes.second);
                 input = OIIO::ImageInput::open(path, nullptr, reader.get());
             }
         }
