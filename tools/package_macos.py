@@ -36,6 +36,7 @@ prism-runtime.json and CMake cache.
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -469,7 +470,12 @@ def main() -> int:
         raise SystemExit(f"VERSION.txt would name {version!r}, not {package_version.version_at(args.commit)}")
     # prismrt's configuration: paths relative to lib/python/prismrt
     # (prismrt/_dll.py); env_setup.sh sets the same variables first.
-    usd_version = tuple(int(v) for v in re.findall(r"\d+", f"0.{deps['openusd']['version']}"))
+    # The version pxr reports, from the build: tools/deps.json's may have a
+    # part more (26.11.1 reports 26.11).
+    usd_version = re.search(r"^USD_VERSION = (.*)$", (python_build / "_build_config.py").read_text(encoding="utf-8"), re.M)
+    if not usd_version:
+        raise SystemExit(f"{python_build / '_build_config.py'} names no USD_VERSION")
+    usd_version = ast.literal_eval(usd_version.group(1))
     (package / "lib/python/prismrt/_build_config.py").write_text(f'''"""Written by tools/package_macos.py: paths relative to the package
 (prismrt/_dll.py). The libraries are found through their rpaths."""
 PACKAGED = True
