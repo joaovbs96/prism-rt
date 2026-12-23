@@ -466,7 +466,7 @@ void _ComputeMotion(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, Ren
     };
     static const std::vector<InstanceLevel> noChain;
     for (auto const &[id, world] : snapshot->placementMatrices) {
-        if (!snapshot->scene->geometry.contains(int(id))) continue;
+        if (!snapshot->scene->placedGeometry(int(id))) continue;
         auto primId = snapshot->geomToPrimId.find(id);
         if (primId == snapshot->geomToPrimId.end() || primId->second < 0 ||
             size_t(primId->second) >= snapshot->primPaths.size()) continue;

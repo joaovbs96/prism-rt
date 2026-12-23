@@ -55,7 +55,7 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
 {
     OpaqueOccluders result;
     int maxId = -1;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (id < 0) return result; // unsupported: per-hit path
         maxId = std::max(maxId, id);
     }
@@ -161,12 +161,10 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
     };
 
     bool allOpaque = true, cutouts = false;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         Placement& placement = result.m_placements[size_t(id)];
-        auto binding = scene.placement_materials.find(id);
-        auto const* bound = binding != scene.placement_materials.end() ? &binding->second : nullptr;
-        const unsigned instance = scene.intersection_geometry.contains(id) ? unsigned(id)
-                                                                           : RTC_INVALID_GEOMETRY_ID;
+        auto const* bound = scene.binding(id);
+        const unsigned instance = scene.instanced(id) ? unsigned(id) : RTC_INVALID_GEOMETRY_ID;
         const ClassKey classKey{geometry, bound ? bound->fallback : nullptr,
                                 bound ? bound->triangles.storage() : nullptr,
                                 instance != RTC_INVALID_GEOMETRY_ID};
@@ -176,8 +174,7 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
         placement.primitives = known->second.primitives;
 
         if (shadowBits != 0u && placement.kind != Kind::NotOpaque) {
-            auto masks = scene.placement_link_masks.find(id);
-            const uint32_t casts = masks != scene.placement_link_masks.end() ? masks->second.second : 0u;
+            const uint32_t casts = scene.linkMasks(id).second;
             if ((casts & shadowBits) != shadowBits) placement.kind = Kind::NotOpaque;
         }
 
@@ -190,8 +187,8 @@ OpaqueOccluders OpaqueOccluders::Build(SceneManager& scene, bool culling)
             if (single) {
                 placement.cull = true;
                 NormalTransform transform;
-                if (auto found = scene.placement_transforms.find(id); found != scene.placement_transforms.end()) {
-                    transform.normal = found->second.normal;
+                if (auto const* placed = scene.placementTransform(id)) {
+                    transform.normal = placed->normal;
                 } else {
                     transform.normal = {1, 0, 0, 0, 1, 0, 0, 0, 1};
                 }

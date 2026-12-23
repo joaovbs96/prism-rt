@@ -522,7 +522,7 @@ Color3 TraceTriangle(bool instanced, bool mirrored, bool *zeroTangent)
     mesh->material_override = &material;
     if (!instanced) {
         const unsigned id = mesh->setupEmbree(device, scene.scene);
-        scene.geometry.emplace(id, mesh.get());
+        scene.place(int(id), mesh.get(), false);
     } else {
         RTCScene prototype = rtcNewScene(device);
         mesh->setupEmbree(device, prototype);
@@ -536,13 +536,12 @@ Color3 TraceTriangle(bool instanced, bool mirrored, bool *zeroTangent)
         rtcCommitGeometry(instance);
         const unsigned id = rtcAttachGeometry(scene.scene, instance);
         rtcReleaseGeometry(instance);
-        scene.geometry.emplace(id, mesh.get());
-        scene.intersection_geometry.emplace(id, mesh->geom);
+        scene.place(int(id), mesh.get(), true);
         SceneManager::PlacementTransform placement;
         placement.normal = {x,0,0, 0,1,0, 0,0,1};
         placement.tangent = placement.normal;
         placement.mirrored = mirrored;
-        scene.placement_transforms.emplace(id, placement);
+        scene.setPlacementTransform(int(id), placement);
         rtcReleaseScene(prototype);
     }
     rtcCommitScene(scene.scene);
@@ -566,9 +565,7 @@ Color3 TraceTriangle(bool instanced, bool mirrored, bool *zeroTangent)
     request.seed = 17;
     const std::vector<float> pixels = cpu.RenderImage(scene, request);
     const Color3 result(pixels[0], pixels[1], pixels[2]);
-    scene.geometry.clear();
-    scene.intersection_geometry.clear();
-    scene.placement_transforms.clear();
+    scene.clearPlacements();
     if (mesh->geom) rtcReleaseGeometry(mesh->geom);
     delete mesh->transform;
     mesh->transform = nullptr;
@@ -610,7 +607,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
     RTCScene prototype = nullptr;
     if (!instanced) {
         const unsigned id = mesh->setupEmbree(device, scene.scene);
-        scene.geometry.emplace(id, mesh.get());
+        scene.place(int(id), mesh.get(), false);
     } else {
         prototype = rtcNewScene(device);
         mesh->setupEmbree(device, prototype);
@@ -626,8 +623,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
         rtcCommitGeometry(instance);
         const unsigned id = rtcAttachGeometry(scene.scene, instance);
         rtcReleaseGeometry(instance);
-        scene.geometry.emplace(id, mesh.get());
-        scene.intersection_geometry.emplace(id, mesh->geom);
+        scene.place(int(id), mesh.get(), true);
         SceneManager::PlacementTransform placement;
         for (int row = 0; row < 3; ++row)
             for (int column = 0; column < 3; ++column) {
@@ -636,7 +632,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
                 placement.tangent[row * 3 + column] = float(world[row][column]);
             }
         placement.mirrored = mirrored;
-        scene.placement_transforms.emplace(id, placement);
+        scene.setPlacementTransform(int(id), placement);
     }
     rtcCommitScene(scene.scene);
     const GfVec3d a = world.Transform(local[0]);
@@ -652,9 +648,7 @@ HitSignature HitTransformedTriangle(bool instanced, bool mirrored)
         Float3(float(-geometric[0]), float(-geometric[1]),
                float(-geometric[2]))));
     HitSignature result{hit.p, hit.n, hit.tangent, hit.front_face};
-    scene.geometry.clear();
-    scene.intersection_geometry.clear();
-    scene.placement_transforms.clear();
+    scene.clearPlacements();
     if (mesh->geom) rtcReleaseGeometry(mesh->geom);
     delete mesh->transform;
     mesh->transform = nullptr;
@@ -691,8 +685,7 @@ RayHit HitTransformedSphere(bool mirrored)
     rtcCommitGeometry(instance);
     const unsigned id = rtcAttachGeometry(scene.scene, instance);
     rtcReleaseGeometry(instance);
-    scene.geometry.emplace(id, &sphere);
-    scene.intersection_geometry.emplace(id, sphere.geom);
+    scene.place(int(id), &sphere, true);
     SceneManager::PlacementTransform placement;
     for (int row = 0; row < 3; ++row)
         for (int column = 0; column < 3; ++column) {
@@ -702,7 +695,7 @@ RayHit HitTransformedSphere(bool mirrored)
         }
     placement.mirrored = mirrored;
     placement.flipOrientation = false;
-    scene.placement_transforms.emplace(id, placement);
+    scene.setPlacementTransform(int(id), placement);
     rtcCommitScene(scene.scene);
 
     const GfVec3d surface = world.Transform(GfVec3d(1, 0, 0));
@@ -714,9 +707,7 @@ RayHit HitTransformedSphere(bool mirrored)
                float(surface[2] + 2 * outward[2])),
         Float3(float(-outward[0]), float(-outward[1]),
                float(-outward[2]))));
-    scene.geometry.clear();
-    scene.intersection_geometry.clear();
-    scene.placement_transforms.clear();
+    scene.clearPlacements();
     rtcReleaseGeometry(sphere.geom);
     sphere.geom = nullptr;
     delete sphere.transform;

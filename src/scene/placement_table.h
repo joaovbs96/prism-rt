@@ -64,6 +64,8 @@ public:
         return &m_chunks[c]->values[i % kChunk];
     }
     bool contains(int id) const { return get(id) != nullptr; }
+    // The value of an id known to have one.
+    T const& known(int id) const { return m_chunks[size_t(id) / kChunk]->values[size_t(id) % kChunk]; }
     size_t count(int id) const { return contains(id) ? 1 : 0; }
     T const& at(int id) const
     {

@@ -200,11 +200,7 @@ bool _UpdatePlacements(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot,
             snapshot->changedPickingPrims.insert(snapshot->geomToPrimId.at(id));
             _IndexPlacementDependency(snapshot, id, false);
             rtcDetachGeometry(snapshot->scene->scene, id);
-            snapshot->scene->geometry.erase(id);
-            snapshot->scene->intersection_geometry.erase(id);
-            snapshot->scene->placement_transforms.erase(id);
-            snapshot->scene->placement_objects.erase(id);
-            snapshot->scene->placement_materials.erase(id);
+            snapshot->scene->removePlacement(int(id));
             snapshot->geomToPrimId.erase(id);
             snapshot->geomToCoarseFaces.erase(id);
             snapshot->geomToInstanceId.erase(id);
@@ -496,8 +492,7 @@ bool _UpdateStructuralLeaves(HdSceneIndexBaseRefPtr const &retained,
                 --snapshot->enabledPlacementCount;
                 _TrackPrototypeEnabled(snapshot, id, false);
             }
-            snapshot->scene->geometry.erase(id); snapshot->scene->intersection_geometry.erase(id);
-            snapshot->scene->placement_materials.erase(id); snapshot->scene->placement_transforms.erase(id); snapshot->scene->placement_objects.erase(id);
+            snapshot->scene->removePlacement(int(id));
             snapshot->geomToPrimId.erase(id); snapshot->geomToCoarseFaces.erase(id);
             snapshot->geomToInstanceId.erase(id); snapshot->geomToInstanceChain.erase(id);
             snapshot->placementEnabled.erase(id); snapshot->placementMatrices.erase(id);
@@ -668,9 +663,8 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
             if (!instance) return false;
             rtcSetGeometryInstancedScene(instance, replacement->second.scene);
             rtcCommitGeometry(instance);
-            snapshot->scene->geometry[id] = replacement->second.geometry;
-            snapshot->scene->intersection_geometry[id] = replacement->second.geometry->geom;
-            snapshot->scene->placement_materials[id] = replacement->second.binding;
+            snapshot->scene->place(int(id), replacement->second.geometry, true);
+            snapshot->scene->bind(int(id), replacement->second.binding);
             snapshot->geomToCoarseFaces[id] = replacement->second.coarseFaces;
             ++snapshot->lastPrototypePlacementsRepointed;
         }
@@ -724,7 +718,7 @@ bool _ReconcileTangentsAfterMaterials(HdSceneIndexBaseRefPtr const &index, Mater
 void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
 {
     SceneManager &scene = *snapshot->scene;
-    scene.placement_link_masks.clear();
+    scene.clearLinkMasks();
     scene.lightLinking = !snapshot->lightLinkBits.empty() || !snapshot->shadowLinkBits.empty();
     if (!scene.lightLinking) return;
     std::unordered_map<SdfPath, std::pair<uint32_t, uint32_t>, SdfPath::Hash> byPath;
@@ -742,7 +736,7 @@ void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
             }
             cached = byPath.emplace(path, masks).first;
         }
-        scene.placement_link_masks[int(id)] = cached->second;
+        scene.setLinkMasks(int(id), cached->second);
     }
 }
 
@@ -758,7 +752,7 @@ void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
 void _ApplyInstancePrimvars(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
 {
     SceneManager &scene = *snapshot->scene;
-    scene.placement_primvars.clear();
+    scene.clearInstancePrimvars();
     // The constant display primvars of each mesh prim, shared by its
     // placements (null: none).
     std::unordered_map<SdfPath, std::shared_ptr<const InstancePrimvars>, SdfPath::Hash> display;
@@ -792,7 +786,7 @@ void _ApplyInstancePrimvars(HdSceneIndexBaseRefPtr const &index, Snapshot *snaps
     };
     for (auto const &[geomId, primId] : snapshot->geomToPrimId) {
         if (snapshot->geomToInstanceChain.contains(geomId)) continue;
-        if (auto values = displayOf(geomId)) scene.placement_primvars[int(geomId)] = std::move(values);
+        if (auto values = displayOf(geomId)) scene.setInstancePrimvars(int(geomId), std::move(values));
     }
     if (snapshot->geomToInstanceChain.empty()) return;
     struct Column {
@@ -837,7 +831,7 @@ void _ApplyInstancePrimvars(HdSceneIndexBaseRefPtr const &index, Snapshot *snaps
         }
         if (auto own = displayOf(geomId)) {
             if (values->values.empty()) {
-                scene.placement_primvars[int(geomId)] = std::move(own);
+                scene.setInstancePrimvars(int(geomId), std::move(own));
                 continue;
             }
             for (auto const &value : own->values)
@@ -845,7 +839,7 @@ void _ApplyInstancePrimvars(HdSceneIndexBaseRefPtr const &index, Snapshot *snaps
                                  [&](auto const &v) { return v.name == value.name; }))
                     values->values.push_back(value);
         }
-        if (!values->values.empty()) scene.placement_primvars[int(geomId)] = std::move(values);
+        if (!values->values.empty()) scene.setInstancePrimvars(int(geomId), std::move(values));
     }
 }
 
@@ -911,8 +905,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
             _RecordMaterialUser(snapshot, materialPath, path);
         Material *material = _BaseMaterial(index, path, prim, materials, snapshot);
         batch.geometry->entries[location->second.entry].material = material;
-        snapshot->scene->placement_materials[batch.geomId].triangles.set(
-            location->second.entry, material);
+        snapshot->scene->bindPrimitive(int(batch.geomId), location->second.entry, material);
         ++snapshot->materialBindingsUpdated;
         ++snapshot->sphereBatchEntriesUpdated;
     };
@@ -986,8 +979,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
             auto prototype = snapshot->prototypes.find(
                 snapshot->primPaths[primId]);
             if (prototype != snapshot->prototypes.end()) {
-                snapshot->scene->placement_materials[geomId] =
-                    prototype->second.binding;
+                snapshot->scene->bind(int(geomId), prototype->second.binding);
                 ++snapshot->materialBindingsUpdated;
             }
         }
@@ -1003,8 +995,7 @@ void _RefreshMaterials(HdSceneIndexBaseRefPtr const &index,
                     static_cast<size_t>(prim->second) >=
                         snapshot->primPaths.size() ||
                     snapshot->primPaths[prim->second] != path) continue;
-                snapshot->scene->placement_materials[geomId] =
-                    prototype->second.binding;
+                snapshot->scene->bind(int(geomId), prototype->second.binding);
                 ++snapshot->materialBindingsUpdated;
             }
         }

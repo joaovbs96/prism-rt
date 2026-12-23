@@ -1,9 +1,10 @@
 // Incremental Scene::commit (include/prism/scene.h): each dirty kind rebuilds
 // only what it should (CommitResult counters), the spare revision is updated
 // in place only when nothing holds it, edits then a render match a full
-// rebuild bit for bit, a progressive render sees one revision at a time while
-// commits run, a stress of rapid edits, and no deadlock between commits,
-// batch renders and progressive sessions of one scene. CPU, the core only;
+// rebuild bit for bit, also random ones of some hundred instances, a
+// progressive render sees one revision at a time while commits run, a stress
+// of rapid edits, and no deadlock between commits, batch renders and
+// progressive sessions of one scene. CPU, the core only;
 // `vulkan-moves` and `metal-moves`, named alone, check the device's instance moves.
 //   prism_scene_incremental_test [test]
 #include <prism/renderer.h>
@@ -22,6 +23,7 @@
 #include <functional>
 #include <future>
 #include <iostream>
+#include <map>
 #include <random>
 #include <string>
 #include <thread>
@@ -425,7 +427,7 @@ void pinnedSpare(prism::Renderer const& renderer)
     prism::CommitResult r = b.scene.commit();
     check(!r.revisionReused && r.placementsAttached == 0 && r.placementsUpdated == 1,
           "a revision a session holds is not updated in place: a copy of the committed one is (" + describe(r) + ")");
-    check(pinned.manager->placement_transforms.size() == 3 && pinned.revision == 1,
+    check(pinned.manager->placements().size() == 4 && pinned.revision == 1,
           "the held revision keeps its placements");
     const RayHit hit = pinned.manager->cast_ray(initialize_ray(Float3(0, 1, 5), Float3(0, 0, -1)));
     check(hit.geomid != int(RTC_INVALID_GEOMETRY_ID), "the held revision still renders its own placement");
@@ -686,6 +688,391 @@ void moveToIdentity(prism::Renderer const& renderer)
               "a lone triangle list moved to x = " + std::to_string(world[3][0]) + " renders as a fresh scene (" +
                   describe(r) + ")");
     }
+}
+
+// ── Random edits of some hundred instances: more than one chunk of the
+// instance and placement tables.
+
+template <class T>
+prism::BufferView owned(std::vector<T> values, uint32_t components, prism::DataType type)
+{
+    return prism::BufferView::Of(std::make_shared<const std::vector<T>>(std::move(values)), components, type);
+}
+
+// A bumpy patch of n x n quads: a triangle list with normals, or a polygon
+// mesh with two material slots and a constant display colour.
+prism::MeshDesc patch(bool triangles, int n, float size)
+{
+    std::vector<float> points, normals, uvs;
+    std::vector<int32_t> indices, counts, slots;
+    for (int y = 0; y <= n; ++y)
+        for (int x = 0; x <= n; ++x) {
+            const float u = float(x) / float(n), v = float(y) / float(n);
+            points.insert(points.end(), {(2 * u - 1) * size, (2 * v - 1) * size, 0.3f * size * float((x * 7 + y * 5) % 4)});
+            normals.insert(normals.end(), {0.5f - u, 0.4f * v, 1.0f});
+            uvs.insert(uvs.end(), {u, v});
+        }
+    for (int y = 0; y < n; ++y)
+        for (int x = 0; x < n; ++x) {
+            const int a = y * (n + 1) + x, b = a + 1, c = b + n + 1, d = a + n + 1;
+            if (triangles) indices.insert(indices.end(), {a, b, c, a, c, d});
+            else indices.insert(indices.end(), {a, b, c, d});
+            counts.push_back(4);
+            slots.push_back((x + y) % 2);
+        }
+    prism::MeshDesc mesh;
+    mesh.points = prism::Constant(owned(std::move(points), 3, prism::DataType::Float32));
+    mesh.faceVertexIndices = owned(std::move(indices), 1, prism::DataType::Int32);
+    mesh.uvs = owned(std::move(uvs), 2, prism::DataType::Float32);
+    mesh.uvsInterpolation = prism::Interpolation::Vertex;
+    if (triangles) {
+        mesh.normals = owned(std::move(normals), 3, prism::DataType::Float32);
+        return mesh;
+    }
+    mesh.faceVertexCounts = owned(std::move(counts), 1, prism::DataType::Int32);
+    mesh.faceMaterialSlots = owned(std::move(slots), 1, prism::DataType::Int32);
+    mesh.primvars.push_back({"displayColor", prism::Interpolation::Constant,
+                             owned(std::vector<float>{0.2f, 0.4f, size}, 3, prism::DataType::Float32)});
+    return mesh;
+}
+
+// The descriptions of a scene. Scenes made from one add them in the same
+// order, so the handles of one are the handles of all.
+struct Model {
+    std::vector<prism::MeshDesc> meshes;
+    std::vector<prism::SpheresDesc> spheres;
+    std::vector<prism::CurvesDesc> curves;
+    std::vector<prism::MaterialDesc> materials;
+    std::vector<prism::LightDesc> lights;
+    prism::EnvironmentDesc environment;
+    std::map<uint32_t, std::pair<prism::InstanceId, prism::InstanceDesc>> instances;  // by slot
+};
+
+struct Crowd {
+    prism::Scene scene;
+    std::vector<prism::PrototypeId> prototypes;
+    std::vector<prism::MaterialId> materials;
+    std::vector<prism::LightId> lights;
+    prism::EnvironmentId environment;
+    prism::CameraId camera;
+};
+
+Crowd crowd(prism::Renderer const& renderer, Model const& model)
+{
+    Crowd c{renderer.createScene()};
+    for (auto const& mesh : model.meshes) c.prototypes.push_back(c.scene.addMesh(mesh));
+    for (auto const& spheres : model.spheres) c.prototypes.push_back(c.scene.addSpheres(spheres));
+    for (auto const& curves : model.curves) c.prototypes.push_back(c.scene.addCurves(curves));
+    for (auto const& material : model.materials) c.materials.push_back(c.scene.addMaterial(material));
+    for (auto const& light : model.lights) c.lights.push_back(c.scene.addLight(light));
+    c.environment = c.scene.addEnvironment(model.environment);
+    prism::CameraDesc camera;
+    camera.cameraToWorld = prism::Constant(translate(0, 0, 14));
+    camera.focalLength = 20;
+    c.camera = c.scene.addCamera(camera);
+    for (auto const& [slot, instance] : model.instances) c.scene.addInstance(instance.second);
+    return c;
+}
+
+// A committed revision and the numbers of its materials.
+struct Committed {
+    prism::detail::CommittedRevision revision;
+    std::map<Material const*, int> materials;
+};
+
+Committed committed(Crowd const& c)
+{
+    Committed result{prism::detail::SceneAccess::committedRevision(c.scene), {}};
+    for (size_t i = 0; i < c.materials.size(); ++i)
+        result.materials.emplace(prism::detail::SceneAccess::committedMaterial(c.scene, c.materials[i]), int(i));
+    return result;
+}
+
+// What the placements of two revisions differ in (empty: nothing).
+std::string difference(Committed const& a, Committed const& b)
+{
+    SceneManager const &x = *a.revision.manager, &y = *b.revision.manager;
+    if (x.placements().size() != y.placements().size()) return "the number of placements";
+    if (x.lightLinking != y.lightLinking || x.hasMotion() != y.hasMotion()) return "the use of linking or motion";
+    auto sameTransform = [](prism::PlacementTransform const* p, prism::PlacementTransform const* q) {
+        return !p == !q && (!p || (p->normal == q->normal && p->tangent == q->tangent &&
+                                   p->flipOrientation == q->flipOrientation && p->mirrored == q->mirrored &&
+                                   p->object == q->object && p->toWorldOrigin == q->toWorldOrigin &&
+                                   p->toObjectOrigin == q->toObjectOrigin));
+    };
+    auto embreeTransform = [](SceneManager const& scene, int id) {
+        std::array<float, 12> m{};
+        rtcGetGeometryTransform(rtcGetGeometry(scene.scene, unsigned(id)), 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR,
+                                m.data());
+        return m;
+    };
+    auto materials = [](Committed const& c, int id) {
+        std::vector<int> numbers;  // -1: none, -2: the built-in grey
+        auto add = [&](Material const* material) {
+            auto found = c.materials.find(material);
+            numbers.push_back(!material ? -1 : found == c.materials.end() ? -2 : found->second);
+        };
+        if (auto const* binding = c.revision.manager->binding(id)) {
+            add(binding->fallback);
+            for (size_t t = 0; t < binding->triangles.size(); ++t) add(binding->triangles.at(t));
+        }
+        return numbers;
+    };
+    auto samePrimvars = [](InstancePrimvars const* p, InstancePrimvars const* q) {
+        return !p == !q && (!p || std::equal(p->values.begin(), p->values.end(), q->values.begin(), q->values.end(),
+                                             [](auto const& v, auto const& w) {
+                                                 return v.name == w.name && v.components == w.components &&
+                                                     v.value == w.value;
+                                             }));
+    };
+    std::map<Geometry const*, int> ofX, ofY;  // the first placement of each geometry
+    for (auto const& [id, geometry] : x.placements()) {
+        const std::string of = " of placement " + std::to_string(id);
+        Geometry const* other = y.placedGeometry(id);
+        if (!other || geometry->type != other->type || x.instanced(id) != y.instanced(id) ||
+            ofX.emplace(geometry, id).first->second != ofY.emplace(other, id).first->second)
+            return "the geometry" + of;
+        if (!sameTransform(x.placementTransform(id), y.placementTransform(id)) ||
+            !sameTransform(x.flattenedObject(id), y.flattenedObject(id)))
+            return "the transform" + of;
+        if (x.instanced(id) && embreeTransform(x, id) != embreeTransform(y, id)) return "the Embree transform" + of;
+        if (materials(a, id) != materials(b, id)) return "the materials" + of;
+        if (!samePrimvars(x.instancePrimvars(id), y.instancePrimvars(id))) return "the primvars" + of;
+        if (x.linkMasks(id) != y.linkMasks(id)) return "the link masks" + of;
+        auto const p = a.revision.placement(unsigned(id)), q = b.revision.placement(unsigned(id));
+        if (!p || !q || p->primId != q->primId || p->instanceId != q->instanceId || p->userData != q->userData ||
+            p->element(5) != q->element(5))
+            return "the ids" + of;
+    }
+    return {};
+}
+
+// Every commit of random edits leaves the placements, the counts and the
+// render of a scene made from the edited descriptions; a held revision keeps
+// its own. `moving`: some instances have several transform samples and the
+// shutter is open, else most commits only move instances. One session renders
+// all the edited revisions; `steps` commits follow the first.
+void randomEdits(prism::Renderer const& renderer, bool moving, int steps,
+                 prism::DevicePreference preference = prism::DevicePreference::Cpu)
+{
+    std::mt19937 random(moving ? 11 : 5);
+    auto pick = [&](int n) { return int(random() % unsigned(n)); };
+    auto uniform = [&](double a, double b) { return a + (b - a) * (double(random()) / 4294967296.0); };
+    // Sheared, mirrored in half the cases, and now and then with a w other than 1.
+    auto world = [&] {
+        prism::Matrix4d m;
+        for (size_t r = 0; r < 3; ++r)
+            for (size_t c = 0; c < 3; ++c)
+                m[r][c] = r == c ? (pick(2) ? 1 : -1) * uniform(0.5, 1.2) : uniform(-0.35, 0.35);
+        for (size_t c = 0; c < 3; ++c) m[3][c] = c == 0 ? uniform(-7, 7) : c == 1 ? uniform(-4.5, 4.5) : uniform(-5, 2);
+        if (pick(40) == 0) m[3][3] = 1.25;
+        return m;
+    };
+    auto transform = [&] {
+        prism::Sampled<prism::Matrix4d> samples = prism::Constant(world());
+        if (!moving || pick(4)) return samples;
+        prism::Matrix4d later = samples[0].value;
+        later[3][0] += 0.4;
+        later[3][1] -= 0.2;
+        samples.push_back({0.5, later});
+        samples[0].time = -0.25;
+        return samples;
+    };
+    const char* const categories[] = {"", "a", "b"};
+    auto names = [&] {
+        std::vector<std::string> list;
+        for (int i = 1; i < 3; ++i)
+            if (pick(4) == 0) list.push_back(categories[i]);
+        return list;
+    };
+
+    Model model;
+    for (int i = 0; i < 5; ++i) model.meshes.push_back(patch(i % 2 == 0, 2 + i, 0.3f + 0.05f * float(i)));
+    constexpr int kLone = 4;  // the first instance's mesh, which no other has
+    model.spheres.push_back(spheres(0.25f));
+    model.spheres.push_back({prism::Constant(owned(std::vector<float>{0, 0, 0, 0.5f, 0.1f, 0, 0.9f, 0.4f, 0.2f}, 3,
+                                                   prism::DataType::Float32)),
+                             owned(std::vector<float>{0.2f, 0.15f, 0.25f}, 1, prism::DataType::Float32)});
+    prism::CurvesDesc strands;
+    strands.type = prism::CurvesDesc::Type::Linear;
+    strands.points = prism::Constant(owned(std::vector<float>{-0.4f, -0.4f, 0, 0, 0.1f, 0.1f, 0.4f, 0.4f, 0,
+                                                              0.4f, -0.4f, 0.2f, 0.1f, 0.5f, 0},
+                                           3, prism::DataType::Float32));
+    strands.curveVertexCounts = owned(std::vector<int32_t>{3, 2}, 1, prism::DataType::Int32);
+    strands.widths = owned(std::vector<float>{0.2f, 0.1f, 0.15f, 0.1f, 0.2f}, 1, prism::DataType::Float32);
+    model.curves.push_back(strands);
+    const int prototypes = int(model.meshes.size() + model.spheres.size() + model.curves.size());
+    for (Color3 color : {Color3(0.8f, 0.1f, 0.1f), Color3(0.1f, 0.8f, 0.2f), Color3(0.2f, 0.3f, 0.9f), Color3(0.6f)})
+        model.materials.push_back(diffuse(color));
+    model.materials.push_back(diffuse(Color3(2.0f, 1.5f, 0.5f)));
+    model.materials.back().kind = prism::MaterialDesc::Kind::Emissive;
+    for (int i = 0; i < 3; ++i) {
+        prism::LightDesc desc = light(20.0f);
+        desc.transform = prism::Constant(translate(4.0 * (i - 1), i == 1 ? 4 : 0, 6));
+        desc.lightLinkCategory = categories[i];
+        desc.shadowLinkCategory = categories[(i + 1) % 3];
+        model.lights.push_back(desc);
+    }
+    model.environment = environment(Color3(0.2f, 0.25f, 0.3f));
+
+    Crowd edited = crowd(renderer, model);
+    auto materials = [&] {
+        std::vector<prism::MaterialId> list;
+        for (int i = pick(4); i > 0; --i)
+            list.push_back(pick(6) == 0 ? prism::MaterialId{} : edited.materials[size_t(pick(30) ? pick(4) : 4)]);
+        return list;
+    };
+    int added = 0;
+    auto describeInstance = [&](int prototype) {
+        prism::InstanceDesc desc;
+        desc.prototype = edited.prototypes[size_t(prototype)];
+        desc.transform = transform();
+        desc.materials = materials();
+        if (pick(4) == 0)
+            for (const char* name : {"displayColor", "wear"})
+                if (pick(3))
+                    desc.primvars.push_back({name, prism::Interpolation::Constant,
+                                             owned(std::vector<float>{float(uniform(0, 1)), float(uniform(0, 1)), 0.5f}, 3,
+                                                   prism::DataType::Float32)});
+        desc.visible = pick(12) != 0;
+        desc.lightLinkCategories = names();
+        desc.shadowLinkCategories = names();
+        desc.primId = added;
+        desc.instanceId = 1000 + added;
+        desc.userData = uint64_t(added++) << 33;
+        return desc;
+    };
+    auto shared = [&] { const int i = pick(prototypes - 1); return i < kLone ? i : i + 1; };
+    auto add = [&](int prototype) {
+        const prism::InstanceDesc desc = describeInstance(prototype);
+        const prism::InstanceId id = edited.scene.addInstance(desc);
+        model.instances[uint32_t(id.v)] = {id, desc};
+    };
+    auto any = [&]() -> auto& {
+        auto found = model.instances.lower_bound(random() % (model.instances.rbegin()->first + 1));
+        return *found;
+    };
+    add(kLone);
+    for (int i = 1; i < 300; ++i) add(shared());
+
+    prism::SessionOptions options = batchOptions(edited.camera);
+    if (moving) options.settings.shutter = {-0.25, 0.25};
+    options.device = preference;
+    std::optional<prism::Session> session;
+    std::optional<std::pair<Committed, Committed>> held;  // an edited revision, and the fresh one it equalled
+    int placementsAlone = 0, inPlace = 0;
+    for (int step = 0; step <= steps; ++step) {
+        std::string what = "random edits " + std::to_string(step) + ":";
+        for (int kinds = step ? 1 + (pick(3) == 0) : 0; kinds > 0; --kinds) {
+            const int kind = pick(20), amount = 1 + pick(pick(4) ? 12 : 120);
+            for (int i = 0; i < amount; ++i) {
+                auto& [slot, instance] = any();
+                auto& [id, desc] = instance;
+                if (kind < 11) {
+                    desc.transform = transform();
+                    if (slot == 0 && pick(2)) desc.transform = prism::Constant(prism::Matrix4d());
+                    edited.scene.setTransform(id, desc.transform);
+                } else if (kind < 12) {
+                    desc.visible = !desc.visible;
+                    edited.scene.setVisible(id, desc.visible);
+                } else if (kind < 13) {
+                    desc.materials = materials();
+                    edited.scene.setMaterials(id, desc.materials);
+                } else if (kind < 15) {
+                    add(shared());
+                } else if (kind < 16) {
+                    if (slot == 0 || model.instances.size() < 280) continue;
+                    edited.scene.remove(id);
+                    model.instances.erase(uint32_t(slot));
+                } else if (kind < 17) {
+                    if (slot == 0) continue;
+                    // Its primvars alone (often to none), all but its prototype, or all.
+                    prism::InstanceDesc other = describeInstance(shared());
+                    const int change = pick(3);
+                    if (change < 2) other.prototype = desc.prototype;
+                    if (change == 0) desc.primvars = other.primvars;
+                    else desc = std::move(other);
+                    edited.scene.updateInstance(id, desc);
+                }
+            }
+            if (kind == 17) {
+                const size_t i = size_t(pick(3));
+                model.lights[i].lightLinkCategory = categories[pick(3)];
+                model.lights[i].shadowLinkCategory = categories[pick(3)];
+                edited.scene.updateLight(edited.lights[i], model.lights[i]);
+            } else if (kind == 18) {
+                const size_t i = size_t(pick(5));
+                model.meshes[i] = patch(i % 2 == 0, 2 + pick(4), float(uniform(0.25, 0.5)));
+                edited.scene.updateMesh(edited.prototypes[i].mesh(), model.meshes[i]);
+            } else if (kind == 19) {
+                model.materials[0] = diffuse(Color3(float(uniform(0, 1)), 0.3f, 0.6f));
+                edited.scene.updateMaterial(edited.materials[0], model.materials[0]);
+            }
+            what += " " + std::to_string(kind) + " x " + std::to_string(amount);
+        }
+        const prism::CommitResult r = edited.scene.commit();
+        what += " (" + describe(r) + ")";
+        placementsAlone += r.dirty == uint32_t(prism::DirtyKind::Placement);
+        inPlace += r.revisionReused;
+        Crowd fresh = crowd(renderer, model);
+        const prism::CommitResult f = fresh.scene.commit();
+        check(r.meshes == f.meshes && r.instances == f.instances && r.triangles == f.triangles &&
+                  r.vertices == f.vertices && r.materials == f.materials && r.lights == f.lights,
+              what + " counts what a fresh scene does");
+        if (held) {
+            const std::string changed = difference(held->first, held->second);
+            check(changed.empty(), what + " changes " + changed + " in a held revision");
+            if (pick(3) == 0) held.reset();
+        }
+        const Committed now = committed(edited), expected = committed(fresh);
+        const std::string differs = difference(now, expected);
+        check(differs.empty(), what + ": " + differs + " is not a fresh scene's");
+        if (!session) session.emplace(renderer.createSession(edited.scene, options));
+        check(sameRender(session->render(), renderer.createSession(fresh.scene, options).render()),
+              what + " renders as a fresh scene");
+        for (auto const& [id, geometry] : now.revision.manager->placements()) {
+            auto const placed = now.revision.placement(unsigned(id));
+            auto const found = model.instances.find(uint32_t(placed ? placed->instance.v : 0));
+            if (placed && found != model.instances.end() && found->second.first == placed->instance &&
+                found->second.second.userData == placed->userData)
+                continue;
+            check(false, what + ": placement " + std::to_string(id) + " does not name its instance");
+            break;
+        }
+        if (failures) return;
+        if (!held && pick(4) == 0) held.emplace(now, expected);
+    }
+    note("  " + std::to_string(model.instances.size()) + " instances, " + std::to_string(placementsAlone) +
+         " commits of placements alone, " + std::to_string(inPlace) + " in place");
+    check(model.instances.size() > 256, "the instances fill more than one chunk of the tables");
+}
+
+void randomMoves(prism::Renderer const& renderer) { randomEdits(renderer, false, 90); }
+void randomMotion(prism::Renderer const& renderer) { randomEdits(renderer, true, 30); }
+
+void deviceRandomEdits(prism::Renderer const& renderer, prism::DevicePreference preference, prism::DeviceKind kind)
+{
+    State state;
+    Built b = build(renderer, state);
+    b.scene.commit();
+    prism::SessionOptions options = batchOptions(b.camera);
+    options.device = preference;
+    if (prism::Session session = renderer.createSession(b.scene, options); session.device().kind != kind) {
+        note("  no such device: skipped (" + session.deviceNote() + ")");
+        return;
+    }
+    randomEdits(renderer, false, 40, preference);
+    randomEdits(renderer, true, 15, preference);
+}
+
+void vulkanRandomEdits(prism::Renderer const& renderer)
+{
+    deviceRandomEdits(renderer, prism::DevicePreference::Vulkan, prism::DeviceKind::Vulkan);
+}
+
+void metalRandomEdits(prism::Renderer const& renderer)
+{
+    deviceRandomEdits(renderer, prism::DevicePreference::Metal, prism::DeviceKind::Metal);
 }
 
 // One GPU session across commits: instance moves alone update its scene in
@@ -961,8 +1348,12 @@ int main(int argc, char** argv)
         run("alternating-moves", alternatingMoves);
         run("move-contract", moveContract);
         run("move-to-identity", moveToIdentity);
+        run("random-edits", randomMoves);
+        run("random-motion", randomMotion);
         run("vulkan-moves", vulkanMoves, true);
         run("metal-moves", metalMoves, true);
+        run("vulkan-random-edits", vulkanRandomEdits, true);
+        run("metal-random-edits", metalRandomEdits, true);
         run("consistent-revision", consistentRevision);
         run("stress", stress);
         run("no-deadlock", noDeadlock);

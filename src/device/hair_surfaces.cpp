@@ -8,7 +8,7 @@ namespace prism::device {
 
 void WarnHairOnSurfaces(SceneManager& scene)
 {
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || geometry->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE ||
             scene.disabled_placements.contains(id))
             continue;

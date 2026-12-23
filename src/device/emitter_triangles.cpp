@@ -14,7 +14,7 @@ void ForEachEmitterTriangle(SceneManager& scene, Accept const& emits, Visit cons
                             std::unordered_set<int> const* excluded = nullptr)
 {
     std::vector<int> placements;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || scene.disabled_placements.contains(id)) continue;
         if (excluded && excluded->contains(id)) continue;
         if (geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE) continue;
@@ -26,10 +26,10 @@ void ForEachEmitterTriangle(SceneManager& scene, Accept const& emits, Visit cons
     }
     std::sort(placements.begin(), placements.end());
     for (int id : placements) {
-        Geometry* geometry = scene.geometry.at(id);
+        Geometry* geometry = scene.placedGeometry(id);
         auto* mesh = dynamic_cast<Mesh*>(geometry);
         if (!mesh) continue;
-        const bool instanced = scene.intersection_geometry.contains(id);
+        const bool instanced = scene.instanced(id);
         std::array<float, 12> transform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
         if (instanced && scene.scene)
             if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
@@ -40,8 +40,7 @@ void ForEachEmitterTriangle(SceneManager& scene, Accept const& emits, Visit cons
                           transform[8] * v[0] + transform[9] * v[1] + transform[10] * v[2] + transform[11]);
         };
         bool flip = false;
-        if (auto placement = scene.placement_transforms.find(id); placement != scene.placement_transforms.end())
-            flip = placement->second.flipOrientation;
+        if (auto const* placed = scene.placementTransform(id)) flip = placed->flipOrientation;
         float const* vertices = geometry->geom ? static_cast<float const*>(
             rtcGetGeometryBufferData(geometry->geom, RTC_BUFFER_TYPE_VERTEX, 0)) : nullptr;
         std::vector<float> local;
@@ -162,7 +161,7 @@ void AddVaryingEmitters(SceneManager& scene, LightTable& table, std::vector<doub
 {
     constexpr float pi = 3.14159265358979323846f;
     bool any = false;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || scene.disabled_placements.contains(id) || geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE)
             continue;
         if (excluded && excluded->contains(id)) continue;

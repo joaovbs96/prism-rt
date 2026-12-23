@@ -75,7 +75,7 @@ void _FlushSphereBatches(Snapshot *snapshot)
         record.geomId = batch->setupEmbree(
             *snapshot->scene->device, snapshot->scene->scene);
         const size_t batchIndex = snapshot->sphereBatches.size();
-        snapshot->scene->geometry.emplace(record.geomId, batch.get());
+        snapshot->scene->place(int(record.geomId), batch.get(), false);
         snapshot->sphereBatchPrimIds.emplace(record.geomId, record.primIds);
         std::vector<Material *> table(batch->entries.size(), nullptr);
         for (size_t entry = 0; entry < batch->entries.size(); ++entry) {
@@ -84,8 +84,7 @@ void _FlushSphereBatches(Snapshot *snapshot)
                 {batchIndex, entry};
             _IndexSphereBatchDependency(snapshot, record.paths[entry], batchIndex);
         }
-        snapshot->scene->placement_materials[record.geomId].triangles =
-            TriangleMaterials(std::move(table));
+        snapshot->scene->bind(int(record.geomId), {nullptr, TriangleMaterials(std::move(table))});
         snapshot->estimatedGeometryBytes +=
             batch->entries.size() * 4 * sizeof(float);
         snapshot->geometries.emplace_back(batch);
@@ -241,7 +240,7 @@ bool _RefreshSphereBatches(
             // own by a full build (see _AppendSphere).
             if (material && material->readsObjectSpace()) return false;
             record.geometry->entries[entry] = {center, worldRadius, material};
-            snapshot->scene->placement_materials[record.geomId].triangles.set(entry, material);
+            snapshot->scene->bindPrimitive(int(record.geomId), entry, material);
             ++snapshot->sphereBatchEntriesUpdated;
         }
         float *vertices = static_cast<float *>(rtcGetGeometryBufferData(
@@ -285,13 +284,12 @@ void _AttachSphereBatches(Snapshot *snapshot)
         if (!record.geometry || !record.geometry->geom) continue;
         record.geomId = rtcAttachGeometry(
             snapshot->scene->scene, record.geometry->geom);
-        snapshot->scene->geometry[record.geomId] = record.geometry.get();
+        snapshot->scene->place(int(record.geomId), record.geometry.get(), false);
         snapshot->sphereBatchPrimIds[record.geomId] = record.primIds;
         std::vector<Material *> table(record.geometry->entries.size(), nullptr);
         for (size_t entry = 0; entry < record.geometry->entries.size(); ++entry)
             table[entry] = record.geometry->entries[entry].material;
-        snapshot->scene->placement_materials[record.geomId].triangles =
-            TriangleMaterials(std::move(table));
+        snapshot->scene->bind(int(record.geomId), {nullptr, TriangleMaterials(std::move(table))});
     }
 }
 

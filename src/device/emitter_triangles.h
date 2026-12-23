@@ -15,9 +15,9 @@ namespace prism::device::light_table_detail {
 template <class F>
 void ForEachPlacementMaterial(SceneManager& scene, int id, Geometry* geometry, F const& visit)
 {
-    if (auto binding = scene.placement_materials.find(id); binding != scene.placement_materials.end()) {
-        if (binding->second.fallback) visit(binding->second.fallback);
-        binding->second.triangles.forEach(visit);
+    if (auto const* binding = scene.binding(id)) {
+        if (binding->fallback) visit(binding->fallback);
+        binding->triangles.forEach(visit);
     }
     if (auto* mesh = dynamic_cast<Mesh*>(geometry)) {
         if (mesh->material_override) visit(mesh->material_override);
@@ -28,9 +28,9 @@ void ForEachPlacementMaterial(SceneManager& scene, int id, Geometry* geometry, F
 inline Material* PrimitiveMaterial(SceneManager& scene, int id, Geometry* geometry, unsigned primitive,
                                    bool instanced)
 {
-    if (auto binding = scene.placement_materials.find(id); binding != scene.placement_materials.end()) {
-        if (Material* triangle = binding->second.triangles.at(size_t(primitive))) return triangle;
-        if (binding->second.fallback) return binding->second.fallback;
+    if (auto const* binding = scene.binding(id)) {
+        if (Material* triangle = binding->triangles.at(size_t(primitive))) return triangle;
+        if (binding->fallback) return binding->fallback;
     }
     try {
         return geometry->getMaterial(int(primitive), instanced ? unsigned(id) : RTC_INVALID_GEOMETRY_ID);

@@ -48,7 +48,6 @@ SampleResult TraceWith(SceneManager& scene, CpuSceneState const& state, CameraPa
     tracer.backend.scene = &scene;
     tracer.backend.occluders = state.occluders.get();
     tracer.backend.lights = state.lights.get();
-    tracer.backend.placements = state.placements.get();
     tracer.backend.lobes = state.lights && state.lights->lobes;
     tracer.backend.culling = state.culling;
     tracer.backend.mnee = state.mnee && !overrides.noMnee;
@@ -90,7 +89,6 @@ inline void TraceCausticPath(SceneManager& scene, CpuSceneState const& state, Ca
     tracer.backend.scene = &scene;
     tracer.backend.occluders = state.occluders.get();
     tracer.backend.lights = state.lights.get();
-    tracer.backend.placements = state.placements.get();
     tracer.backend.lobes = state.lights && state.lights->lobes;
     tracer.backend.culling = state.culling;
     tracer.backend.mnee = state.mnee;

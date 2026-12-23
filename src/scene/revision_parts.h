@@ -68,7 +68,7 @@ inline bool MoveInstance(RTCScene top, unsigned id, Matrix4d const& world)
 
 // Light and shadow link categories (UsdLux light linking): a bit per
 // distinct category, in the order the lights name them, at most 32 of each
-// kind (SceneLight::lightLinkBit, SceneManager::placement_link_masks).
+// kind (SceneLight::lightLinkBit, SceneManager::linkMasks).
 template <class Name, class Hash = std::hash<Name>>
 class LinkCategories {
 public:

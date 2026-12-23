@@ -26,7 +26,7 @@ bool SceneHasEmitters(SceneManager& scene)
 {
     using namespace light_table_detail;
     bool varying = false;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || scene.disabled_placements.contains(id)) continue;
         bool emits = false;
         ForEachPlacementMaterial(scene, id, geometry, [&](Material* material) {
@@ -82,12 +82,12 @@ inline void AddEmitterSpheres(SceneManager& scene, LightTable& table, std::vecto
     constexpr float pi = 3.14159265358979323846f;
     // By the world centre of the placement's first sphere and its sphere count.
     std::vector<std::pair<CanonicalLightKey, int>> keyed;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || scene.disabled_placements.contains(id) || geometry->type != RTC_GEOMETRY_TYPE_SPHERE_POINT)
             continue;
         if ((excluded && excluded->contains(id)) || moves(id)) continue;
         std::array<float, 12> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-        if (scene.intersection_geometry.contains(id) && scene.scene)
+        if (scene.instanced(id) && scene.scene)
             if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
                 rtcGetGeometryTransform(embree, 0.0f, RTC_FORMAT_FLOAT3X4_ROW_MAJOR, m.data());
         float const* vertices = geometry->geom && geometry->vertex_count > 0 ? static_cast<float const*>(
@@ -105,11 +105,9 @@ inline void AddEmitterSpheres(SceneManager& scene, LightTable& table, std::vecto
     const size_t first = table.records.size();
     const size_t firstWeight = weights.size();
     for (int id : placements) {
-        Geometry* geometry = scene.geometry.at(id);
-        if (auto placement = scene.placement_transforms.find(id);
-            placement != scene.placement_transforms.end() && placement->second.flipOrientation)
-            continue;
-        const bool instanced = scene.intersection_geometry.contains(id);
+        Geometry* geometry = scene.placedGeometry(id);
+        if (auto const* placed = scene.placementTransform(id); placed && placed->flipOrientation) continue;
+        const bool instanced = scene.instanced(id);
         std::array<float, 12> m{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
         if (instanced && scene.scene)
             if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
@@ -456,7 +454,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
     // world position of their first emitting triangle's first vertex and
     // their emitting triangle count).
     std::vector<int> placements;
-    for (auto const& [id, geometry] : scene.geometry) {
+    for (auto const& [id, geometry] : scene.placements()) {
         if (!geometry || scene.disabled_placements.contains(id)) continue;
         if (excluded && excluded->contains(id)) continue;
         if (geometry->type != RTC_GEOMETRY_TYPE_TRIANGLE) continue;
@@ -478,8 +476,8 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
     };
     std::vector<ConstantTriangle> triangles;
     for (int id : placements) {
-        Geometry* geometry = scene.geometry.at(id);
-        const bool instanced = scene.intersection_geometry.contains(id);
+        Geometry* geometry = scene.placedGeometry(id);
+        const bool instanced = scene.instanced(id);
         std::array<float, 12> transform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
         if (instanced && scene.scene)
             if (RTCGeometry embree = rtcGetGeometry(scene.scene, unsigned(id)))
@@ -490,8 +488,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
                           transform[8] * v[0] + transform[9] * v[1] + transform[10] * v[2] + transform[11]);
         };
         bool flip = false;
-        if (auto placement = scene.placement_transforms.find(id); placement != scene.placement_transforms.end())
-            flip = placement->second.flipOrientation;
+        if (auto const* placed = scene.placementTransform(id)) flip = placed->flipOrientation;
         float const* vertices = geometry->geom ? static_cast<float const*>(
             rtcGetGeometryBufferData(geometry->geom, RTC_BUFFER_TYPE_VERTEX, 0)) : nullptr;
         auto add = [&](unsigned primitive, float const* a, float const* b, float const* c) {
@@ -614,7 +611,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
         if (moves(int(asuint(record.p0.w)))) continue;  // movingEmitters
         auto& densities = table.varyingEmitters[int(asuint(record.p0.w))];
         if (densities.empty()) {
-            Geometry* geometry = scene.geometry.at(int(asuint(record.p0.w)));
+            Geometry* geometry = scene.placedGeometry(int(asuint(record.p0.w)));
             auto* mesh = dynamic_cast<Mesh*>(geometry);
             densities.assign(mesh ? mesh->indices.size() / 3 : 0, 0.0f);
         }
@@ -655,7 +652,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
             if (moving.placement < 0) continue;
             auto& records = table.movingEmitters[moving.placement];
             if (records.empty()) {
-                auto* mesh = dynamic_cast<Mesh*>(scene.geometry.at(moving.placement));
+                auto* mesh = dynamic_cast<Mesh*>(scene.placedGeometry(moving.placement));
                 records.assign(mesh ? mesh->indices.size() / 3 : 0, ~0u);
             }
             if (moving.primitive < records.size()) records[moving.primitive] = moving.record;
