@@ -12,6 +12,7 @@
 #include "vulkan_device.h"
 #include "vulkan_device_impl.h"
 #include "vulkan_material_calls.h"
+#include "vulkan_memory_heaps.h"
 #include "vulkan_speculation.h"
 #if PRISM_HAS_VK_OIDN
 #include "vulkan_denoiser.h"
@@ -594,20 +595,10 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     }
     vkGetDeviceQueue(device, queueFamily, 0, &queue);
     vkGetPhysicalDeviceMemoryProperties(physical, &memoryProperties);
-    for (uint32_t h = 0; h < memoryProperties.memoryHeapCount; ++h)
-        if ((memoryProperties.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) &&
-            memoryProperties.memoryHeaps[h].size > memoryProperties.memoryHeaps[localHeap].size)
-            localHeap = h;
+    localHeap = vulkan::LargestDeviceLocalHeap(memoryProperties);
     // ReBAR: a host-visible type covering the device-local heap (not the
     // 256 MiB BAR window, which drivers expose as a heap of its own).
-    for (uint32_t i = 0; i < memoryProperties.memoryTypeCount && rebarType == ~0u; ++i) {
-        const VkMemoryPropertyFlags needed = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-        if ((memoryProperties.memoryTypes[i].propertyFlags & needed) == needed &&
-            memoryProperties.memoryTypes[i].heapIndex == localHeap &&
-            (memoryProperties.memoryHeaps[localHeap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
-            rebarType = i;
-    }
+    rebarType = vulkan::MappedDeviceLocalType(memoryProperties);
     accelerationProperties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR;
     VkPhysicalDeviceProperties2 properties2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
     properties2.pNext = &accelerationProperties;
@@ -814,10 +805,8 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     // streaming is disabled.
     const char* early = std::getenv("PRISM_VULKAN_EARLY_IMAGES");
     if (GpuCopiesEnabled() && !StreamingExpected() && !(early && std::string_view(early) == "0")) {
-        uint64_t deviceLocal = 0;
-        for (uint32_t h = 0; h < memoryProperties.memoryHeapCount; ++h)
-            if (memoryProperties.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
-                deviceLocal = std::max<uint64_t>(deviceLocal, memoryProperties.memoryHeaps[h].size);
+        const uint64_t deviceLocal =
+            memoryProperties.memoryHeaps[vulkan::LargestDeviceLocalHeap(memoryProperties)].size;
         earlyBudget = gpu::TextureBudget(deviceLocal, initialTextureBudgetMiB);
         vkCreateCommandPool(device, &poolInfo, nullptr, &earlyPool);
         vkCreateFence(device, &fenceInfo, nullptr, &earlyFence);

@@ -546,6 +546,13 @@ if(PRISM_ENABLE_VULKAN)
     add_test(NAME prism_gpu_spirv_rules_test COMMAND prism_gpu_spirv_rules_test)
 endif()
 
+# The heap and memory type the Vulkan device picks, on property tables (no device).
+if(PRISM_ENABLE_VULKAN)
+    add_executable(prism_gpu_memory_heaps_test tests/unit/devices/vulkan_memory_heaps.cpp)
+    target_link_libraries(prism_gpu_memory_heaps_test PRIVATE PrismRT::core)
+    add_test(NAME prism_gpu_memory_heaps_test COMMAND prism_gpu_memory_heaps_test)
+endif()
+
 add_executable(prism_gpu_vertex_attributes_test tests/unit/devices/gpu_vertex_attributes.cpp)
 target_link_libraries(prism_gpu_vertex_attributes_test PRIVATE PrismRT::core)
 add_test(NAME prism_gpu_vertex_attributes_test COMMAND prism_gpu_vertex_attributes_test)
