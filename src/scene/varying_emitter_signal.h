@@ -8,13 +8,14 @@
 //   noted as soon as the material is classified (Note);
 // - a material's traits that select raygen variants: it may bound an
 //   interior (nested dielectrics) or let shadow rays through (a cutout),
-//   or emit (lights beside a dome: kernel features), noted as each material
+//   or emit (lights beside a dome: kernel features), refract with dispersion
+//   or be smooth glass, noted as each material
 //   is made (NoteMaterial), and each distinct MDL
 //   program compiled (NoteProgram: their number decides the reorder mode);
 // - what a front end knows of the scene before its materials compile
 //   (SceneOutlook: lights, domes, spheres; NoteScene);
 // - the render settings that select kernel features (SettingsOutlook:
-//   culled back faces, texture streaming; NoteSettings).
+//   culled back faces, texture streaming, manifold estimation; NoteSettings).
 // The notes outlive the scene: a later scene of the renderer at worst costs a
 // variant that goes unused; they never change an image. Each renderer has its
 // own (RendererContext::varyingEmitters); materials note on the one in their
@@ -45,12 +46,15 @@ struct SceneOutlook {
     bool lightLinking = false;   // light or shadow link collections
     bool lightLobes = false;     // a light or dome whose diffuse or specular is not 1
     bool analyticLights = false; // UsdLux lights other than domes
+    uint32_t litLights = 0;      // of them, those of some radiance
+    bool areaLights = false;     // of them, a sphere, disk or rect light without a texture
     bool shapedLights = false;   // UsdLuxShapingAPI (or IES) on a light that is not distant
     bool texturedLights = false; // a rect light with a texture
     uint32_t domes = 0;
     uint32_t blackDomes = 0;     // of domes, those of no radiance (black colour or zero intensity)
     bool motion = false;         // motion blur over motion samples
     bool textures = false;       // dome or light textures (images besides the materials')
+    bool volumes = false;        // density grids
     bool doubleSidedOnly = false; // known to have no single-sided geometry (nothing to cull)
     bool operator==(SceneOutlook const&) const = default;
 };
@@ -61,7 +65,19 @@ struct SceneOutlook {
 struct SettingsOutlook {
     bool honorDoubleSided = false; // prism:geometry:honorDoubleSided (back faces of single-sided geometry culled)
     bool textureStreaming = true;  // prism:materials:textureStreaming
+    bool mnee = true;              // prism:paths:mnee (manifold next-event estimation)
     bool operator==(SettingsOutlook const&) const = default;
+};
+
+// A made material's traits that select raygen variants.
+struct MaterialTraits {
+    bool interior = false;          // may bound an interior (MDLMaterial::mayEnterInterior)
+    bool cutout = false;            // may let shadow rays through (not proven opaque)
+    bool thinWall = false;          // a thin wall shadow rays cross (Material::thinTransmissive)
+    bool emits = false;             // constant or varying emission: its triangles join the light table
+    bool connectedEmission = false; // of them, emission that manifold estimation connects (MneeLightsEligible)
+    bool dispersive = false;        // Material::dispersive
+    bool smoothGlass = false;       // Material::smoothGlassIor
 };
 
 class VaryingEmitterSignal {
@@ -77,19 +93,17 @@ public:
         notify();
     }
 
-    // Called for each material made: whether it may bound an interior
-    // (MDLMaterial::mayEnterInterior) and whether it may let shadow rays
-    // through (not proven opaque), and whether it is a thin wall shadow rays
-    // cross (Material::thinTransmissive), and whether it may emit (constant
-    // or varying emission: its triangles join the light table). Listeners run
-    // when a trait is first seen.
-    void NoteMaterial(bool mayEnterInterior, bool mayCutOut, bool thinWall = false, bool emits = false)
+    // Called for each material made. Listeners run when a trait is first seen.
+    void NoteMaterial(MaterialTraits const& traits)
     {
         bool changed = false;
-        if (mayEnterInterior) changed |= !m_interiors.exchange(true);
-        if (mayCutOut) changed |= !m_cutouts.exchange(true);
-        if (thinWall) changed |= !m_thinWalls.exchange(true);
-        if (emits) changed |= !m_emitters.exchange(true);
+        if (traits.interior) changed |= !m_interiors.exchange(true);
+        if (traits.cutout) changed |= !m_cutouts.exchange(true);
+        if (traits.thinWall) changed |= !m_thinWalls.exchange(true);
+        if (traits.emits) changed |= !m_emitters.exchange(true);
+        if (traits.connectedEmission) changed |= !m_connectedEmission.exchange(true);
+        if (traits.dispersive) changed |= !m_dispersive.exchange(true);
+        if (traits.smoothGlass) changed |= !m_smoothGlass.exchange(true);
         if (changed) notify();
     }
 
@@ -137,6 +151,9 @@ public:
         bool cutouts = false;              // some material may let shadow rays through
         bool thinWalls = false;            // some material is a thin wall shadow rays cross
         bool emitters = false;             // some material may emit
+        bool connectedEmission = false;    // some material's emission, by manifold estimation
+        bool dispersive = false;           // some material refracts with dispersion
+        bool smoothGlass = false;          // some material is smooth glass
         uint64_t varyingEmitters = 0;      // Notes()
         uint32_t programs = 0;             // distinct programs noted (NoteProgram)
     };
@@ -153,6 +170,9 @@ public:
         result.cutouts = m_cutouts.load();
         result.thinWalls = m_thinWalls.load();
         result.emitters = m_emitters.load();
+        result.connectedEmission = m_connectedEmission.load();
+        result.dispersive = m_dispersive.load();
+        result.smoothGlass = m_smoothGlass.load();
         result.varyingEmitters = m_notes.load();
         return result;
     }
@@ -186,6 +206,7 @@ private:
 
     std::atomic<uint64_t> m_notes{0};
     std::atomic<bool> m_interiors{false}, m_cutouts{false}, m_thinWalls{false}, m_emitters{false};
+    std::atomic<bool> m_connectedEmission{false}, m_dispersive{false}, m_smoothGlass{false};
     mutable std::mutex m_mutex;
     std::optional<SceneOutlook> m_scene;
     std::optional<SettingsOutlook> m_settings;

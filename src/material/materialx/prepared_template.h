@@ -28,6 +28,9 @@ struct CompatibleBinding {
     // serves only materials whose captured value equals foldedValue.
     bool folded = false;
     PXR_NS::VtValue foldedValue;
+    // A texture that the prototype's program does not read (a surface input
+    // without effect, such as an occlusion): it is resolved, but not bound.
+    bool unread = false;
     // A texture the prototype declares tex::gamma_srgb (GeneratedUniform::srgb):
     // bound files are sRGB-encoded too, as the structure has the same colour
     // spaces.
@@ -261,15 +264,23 @@ inline const CapturedParameter* FindCapturedParameter(
 
 // A folded program has baked in every generated uniform that is not one of its
 // runtime parameters. Record the prototype's captured value for those bindings
-// so a material with a different value can never reuse the program.
+// so a material with a different value can never reuse the program. Textures
+// always stay arguments (CompileSpecification): one that is neither a parameter
+// nor in foldedParameters is unread in every material with these folded values.
 inline bool RecordFoldedBindings(const CapturedMaterialGraph& graph,
                                  const std::vector<mdl::CompiledProgram::Parameter>& parameters,
+                                 const std::vector<std::string>& foldedParameters,
                                  std::vector<CompatibleBinding>* bindings) {
     if (!bindings) return false;
     for (auto& binding : *bindings) {
         if (std::any_of(parameters.begin(),parameters.end(),
                 [&](const auto& parameter) { return parameter.name==binding.uniform; }))
             continue;
+        if (binding.type=="filename" && !foldedParameters.empty() &&
+            std::find(foldedParameters.begin(),foldedParameters.end(),binding.uniform)==foldedParameters.end()) {
+            binding.unread=true;
+            continue;
+        }
         std::string error;
         const CapturedParameter* parameter=FindCapturedParameter(graph,binding,nullptr,&error);
         if (!parameter || parameter->data.value.IsEmpty()) return false;
@@ -399,7 +410,8 @@ inline CompatibleBindResult BindCompatibleTemplate(
                 value=context.get_factory()->create_texture(transaction.get(),
                     family.mdlPath.c_str(),mi::neuraylib::IType_texture::TS_2D,
                     gamma,nullptr,true,nullptr);
-                if (!value || overrides->add_value(binding.uniform.c_str(),value.get())!=0) {
+                if (!value ||
+                    (!binding.unread && overrides->add_value(binding.uniform.c_str(),value.get())!=0)) {
                     result.error="cannot create template UDIM argument override"; return result;
                 }
                 continue;
@@ -422,7 +434,7 @@ inline CompatibleBindResult BindCompatibleTemplate(
             value=context.get_factory()->create_texture(transaction.get(),absolute.c_str(),
                 mi::neuraylib::IType_texture::TS_2D,gamma,nullptr,true,nullptr);
         } else { result.error="unsupported template parameter type"; return result; }
-        if (!value || overrides->add_value(binding.uniform.c_str(),value.get())!=0) {
+        if (!value || (!binding.unread && overrides->add_value(binding.uniform.c_str(),value.get())!=0)) {
             result.error="cannot create template argument override"; return result;
         }
     }
@@ -473,13 +485,14 @@ public:
         const auto& target=entry.prototype->get_target_code();
         if (!target.binding || !target.program || !target.program->target_code) return false;
         const bool bindsArguments=std::any_of(entry.bindings.begin(),entry.bindings.end(),
-            [](const CompatibleBinding& binding) { return !binding.folded; });
+            [](const CompatibleBinding& binding) { return !binding.folded && !binding.unread; });
         if (bindsArguments && (!target.binding->argument_block ||
             target.program->target_code->get_argument_block_count()==0)) return false;
         const auto& parameters=target.program->parameters;
         return std::all_of(entry.bindings.begin(),entry.bindings.end(),
             [&](const CompatibleBinding& binding) {
                 if (binding.folded) return !binding.foldedValue.IsEmpty();
+                if (binding.unread) return true;
                 return std::any_of(parameters.begin(),parameters.end(),
                     [&](const auto& parameter) { return parameter.name==binding.uniform; });
             });

@@ -203,11 +203,9 @@ static const uint kSlotPrimvarValues = 29;     // float, named primvars per vert
 static const uint kSlotPrimvarDirectory = 30;  // uint4 per named primvar of a prototype
 static const uint kSlotTextureFeedback = 31;   // uint per image and level (16): weighted requests
 static const uint kSlotCount = 32;
-// Images follow the fixed slots: in the Metal shader converter's heap; on
-// SPIRV-Cross (Metal) the samplers at kSlotImageBase and the images after
-// them. Vulkan: the samplers at kSlotImageBase, the cost profile at 34
-// (cost_profile.h) and the image array at 35, the highest binding (its
-// count varies with the scene).
+// Metal shader converter's heap: the images from kSlotImageBase, then the volume buffer.
+// SPIRV-Cross (Metal): the samplers from kSlotImageBase, the volume buffer, the images.
+// Vulkan: the samplers at 32, volumes 33, cost profile 34, images 35 (the last: their count varies).
 static const uint kSlotImageBase = 32;
 
 // Sampler slots: anisotropic, mipmapped; index = wrapS * 3 + wrapT with
@@ -348,7 +346,9 @@ struct GpuFrame {
                                  // they are known (0: every seed segment may meet glass)
     uint4 dispatch;              // x: threads per row of a compute dispatch whose groups exceed the
                                  // device's group count in x (the kernel's thread is id.x + id.y * x;
-                                 // one-row dispatches have id.y = 0)
+                                 // one-row dispatches have id.y = 0); scenes with volumes: y, z the
+                                 // first thread and the end of the submission's range, w the volume
+                                 // buffer's heap entry (Metal shader converter)
 };
 
 

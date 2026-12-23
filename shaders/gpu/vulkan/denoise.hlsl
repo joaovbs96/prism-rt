@@ -32,9 +32,11 @@ struct Params {
 
 [[vk::push_constant]] Params params;
 
+// NaN and infinity by their bits, as in integrator/finite.h (this file is
+// compiled without resolving includes).
 float4 Finite(float3 v)
 {
-    return float4(select(isfinite(v), v, float3(0.0f, 0.0f, 0.0f)), 1.0f);
+    return float4(select((asuint(v) & 0x7fffffffu) < 0x7f800000u, v, float3(0.0f, 0.0f, 0.0f)), 1.0f);
 }
 
 [numthreads(64, 1, 1)]
@@ -68,7 +70,7 @@ void main(uint3 id : SV_DispatchThreadID)
     const uint64_t address = params.source + 16ull * i;
     float3 v = vk::RawBufferLoad<float4>(address).xyz;
     if (params.mode == 1) {
-        v = select(isnan(v), float3(0.0f, 0.0f, 0.0f), v);
+        v = select((asuint(v) & 0x7fffffffu) > 0x7f800000u, float3(0.0f, 0.0f, 0.0f), v);
         v = clamp(v, -1.0f, 1.0f) * 0.5f + 0.5f;
     } else {
         v = max(v * 2.0f - 1.0f, -1.0f);

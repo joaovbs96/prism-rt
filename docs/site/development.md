@@ -35,6 +35,29 @@ ctest --test-dir build -C RelWithDebInfo -j 1
 
 Run one GPU test at a time. A test that renders must set `--adaptive-threshold 0`, the number of samples and the seed.
 
+### The tests CI runs
+
+CI runs its CPU tests through one script, and a local run of the same script picks the same tests:
+
+```
+python tools/run_ci_tests.py --build-dir build --tier full --jobs 1
+```
+
+- Configure the build folder with the `ci-windows`, `ci-macos` or `ci-linux` preset: the script checks the options and optional components that change which tests exist (the Vulkan device, OIDN, KTX2, OpenVDB, the Python package, the Hydra delegate, no embedded build paths, the pbrt-v4 and Mitsuba 3 scene plugins named by `PRISM_USD_PBRT_ROOT` and `PRISM_USD_MITSUBA_ROOT`, the shader pack on Windows and Linux, readelf on Linux) and stops on a difference. `--allow-config-drift` runs anyway; CI never passes it.
+- It prints the number of tests and a SHA-256 of their sorted names. When the line matches a CI run's, the run had the same tests.
+- Fewer tests than the system's `MINIMUM_TESTS` in the script are an error: a test whose source file or CMake line is gone is not registered, and CTest does not report it. Raise the number as tests are added, to a little under the count the script prints.
+- Some tests skip where something they need is missing, and a skip does not fail CTest. `prism_python_wheel_install` skips without the scene plugin folders, or without patchelf on Linux: on macOS and Linux the script fails when it did not run (`REQUIRED_TESTS`). CI's Windows build always skips it, because its OpenUSD has Python; there CI runs the same script on the wheels it ships.
+- `--list-only` prints that line and runs nothing. The durations of the tests go to `ci-test-durations.json` in the build folder (`--durations` names another file).
+- `--retry-failed`, which CI passes and a local run does not by default, runs the failed tests once more (`ctest --rerun-failed`). A test that passes on that retry does not fail the run, but it is flaky: it is listed in `flaky.txt` in the build folder (`--flaky` names another file), and CI shows it as a warning and in the job summary. A failed test that is skipped or missing on the retry still fails the run, and so does any failure of a test about concurrent use (`CONCURRENCY_TESTS` in the script), because a failure that comes and goes is the bug such a test looks for. Fix a flaky test rather than leaving it to the retry.
+- `--jobs N` is safe: tests that may run at the same time write different files. Each test names its own output; tests that share a warm cache folder of their own hold a lock named after it (`cache:<folder>`), and the build tree's shared `test-cache` is made for concurrent use. `prism_test_isolation_test` (`tools/check_test_isolation.py`) fails when two tests that are neither locked nor ordered by a fixture write the same output or cache folder. `--schedule-random` runs the tests in a random order, to find tests that depend on others.
+- Tests whose result depends on timing (a sleep standing in for synchronisation, a limit on elapsed time) are made deterministic, or run alone (`RUN_SERIAL`) when they measure time.
+
+To look for flaky tests, run the full tier's tests three times each; one failure fails the test:
+
+```
+ctest --test-dir build -C RelWithDebInfo -j 1 --timeout 1800 --repeat until-fail:3 -LE "gpu|ci_duplicate" -E "_vulkan|_metal"
+```
+
 ### Tests by area
 
 | Area | `-R` | What the tests check |

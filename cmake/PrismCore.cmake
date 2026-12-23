@@ -20,13 +20,27 @@ file(GLOB PRISM_IO_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/io
 
 # GPU shader sources, embedded into the core library.
 file(GLOB_RECURSE PRISM_SHADER_FILES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/*")
+# With OpenVDB also PNanoVDB.h, which the volume kernels include. It sizes its
+# grid-type tables for 32 types and initializes 28; C zero-fills the rest, HLSL
+# rejects it, so the kernels get a copy whose tables are sized by their initializers.
+set(PRISM_PNANOVDB_HLSL "")
+set(_prism_embedded_nanovdb "")
+if(PRISM_ENABLE_OPENVDB)
+    find_file(PRISM_PNANOVDB_HEADER nanovdb/PNanoVDB.h PATHS "${OpenVDB_DIR}/../../../include" NO_DEFAULT_PATH
+        REQUIRED)
+    file(READ "${PRISM_PNANOVDB_HEADER}" _prism_pnanovdb)
+    string(REPLACE "[PNANOVDB_GRID_TYPE_CAP]" "[PNANOVDB_GRID_TYPE_END + 1]" _prism_pnanovdb "${_prism_pnanovdb}")
+    set(PRISM_PNANOVDB_HLSL "${CMAKE_BINARY_DIR}/pnanovdb_hlsl")
+    file(CONFIGURE OUTPUT "${PRISM_PNANOVDB_HLSL}/nanovdb/PNanoVDB.h" CONTENT "${_prism_pnanovdb}" @ONLY)
+    set(_prism_embedded_nanovdb "${PRISM_PNANOVDB_HLSL}/nanovdb/PNanoVDB.h")
+endif()
 set(PRISM_EMBEDDED_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/generated/prism_embedded_shaders.cpp")
 add_custom_command(
     OUTPUT "${PRISM_EMBEDDED_SHADERS}"
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR}/shaders
-            -DOUTPUT=${PRISM_EMBEDDED_SHADERS}
+            -DOUTPUT=${PRISM_EMBEDDED_SHADERS} -DEXTRA_ROOT=${PRISM_PNANOVDB_HLSL}
             -DHEADER=${CMAKE_CURRENT_SOURCE_DIR}/src/core/shader_text.h -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShaders.cmake
-    DEPENDS ${PRISM_SHADER_FILES} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShaders.cmake"
+    DEPENDS ${PRISM_SHADER_FILES} ${_prism_embedded_nanovdb} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedShaders.cmake"
     COMMENT "Embedding GPU shader sources")
 
 # The core: renderer, scene, materials (MaterialX -> MDL), devices,
@@ -112,10 +126,19 @@ find_program(PRISM_DXC_EXECUTABLE dxc DOC "DXC compiler for the GPU devices")
 # A development build falls back to the DXC it was configured with when PRISM_DXC is unset. A build
 # for distribution (the wheels, the packages) sets PRISM_EMBED_BUILD_PATHS=OFF: the library then names
 # no folder of the build machine, and the GPU devices run the DXC the package's environment names
-# (PRISM_DXC), else the one on the PATH.
+# (PRISM_DXC_DEFAULT), else the one on the PATH.
 option(PRISM_EMBED_BUILD_PATHS "Compile the configured DXC path into the library as its default" ON)
 if(PRISM_DXC_EXECUTABLE)
     message(STATUS "PrismRT: DXC ${PRISM_DXC_EXECUTABLE}")
+    # Its version, which a shader pack must name (src/device/gpu/shader_pack.cpp).
+    execute_process(COMMAND "${PRISM_DXC_EXECUTABLE}" --version OUTPUT_VARIABLE _prism_dxc_version ERROR_QUIET)
+    string(REGEX REPLACE "[^A-Za-z0-9._-]+" " " _prism_dxc_version "${_prism_dxc_version}")
+    string(STRIP "${_prism_dxc_version}" _prism_dxc_version)
+    get_filename_component(_prism_dxc_dir "${PRISM_DXC_EXECUTABLE}" DIRECTORY)
+    file(GLOB _prism_dxc_library "${_prism_dxc_dir}/dxcompiler.dll" "${_prism_dxc_dir}/../lib/libdxcompiler.*")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${PRISM_DXC_EXECUTABLE}" ${_prism_dxc_library})
+    set_property(SOURCE src/device/gpu/shader_pack.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        "PRISM_DXC_VERSION=\"${_prism_dxc_version}\"")
     if(PRISM_EMBED_BUILD_PATHS)
         target_compile_definitions(prism PRIVATE PRISM_DXC_EXECUTABLE="${PRISM_DXC_EXECUTABLE}")
     endif()
@@ -318,6 +341,7 @@ if(PRISM_ENABLE_VULKAN)
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_buffers.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_acceleration.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_dispatch.cpp"
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_volumes.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_dispatch_grid.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_program_pipeline.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_speculation.cpp"
@@ -326,7 +350,8 @@ if(PRISM_ENABLE_VULKAN)
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_compile_budget.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/link_unit_trimmer.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_cost_profile.cpp"
-                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_preview_filter.cpp")
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_preview_filter.cpp"
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/packed_shaders.cpp")
     target_compile_definitions(prism PRIVATE PRISM_HAS_VULKAN=1)
     if(WIN32)
         target_link_libraries(prism PUBLIC Vulkan::Vulkan)
@@ -424,6 +449,18 @@ if(PRISM_ENABLE_OIDN)
         target_link_libraries(prism PUBLIC OpenImageDenoise)
     endif()
     target_compile_definitions(prism PUBLIC PRISM_HAS_OIDN=1)
+endif()
+if(PRISM_ENABLE_OPENVDB)
+    # Volume grids: OpenVDB reads .vdb files (src/scene/volume_grid.cpp), the CPU backend samples
+    # them through PNanoVDB (shaders/integrator/volume_grid.h). Every source sees PRISM_HAS_OPENVDB,
+    # as the integrator's state differs with it. NanoVDB's C++ headers need the options of
+    # prism_openvdb, given to the one source that includes them.
+    target_link_libraries(prism PRIVATE OpenVDB::openvdb)
+    target_compile_definitions(prism PRIVATE PRISM_HAS_OPENVDB=1)
+    set_property(SOURCE src/scene/volume_grid.cpp APPEND PROPERTY COMPILE_DEFINITIONS NANOVDB_USE_OPENVDB)
+    if(MSVC)
+        set_property(SOURCE src/scene/volume_grid.cpp APPEND PROPERTY COMPILE_OPTIONS /Zc:__cplusplus)
+    endif()
 endif()
 # Delay-loaded: the Vulkan loader and OIDN load at their first use, not at
 # process start (src/core/delay_load.h; callers check delay_load::Load first).

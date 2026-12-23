@@ -8,6 +8,7 @@
 // noted (culled back faces, texture streaming). CPU only, no device.
 //   prism_raygen_prewarm_test <textured_emitter.usda> <scene without varying emitters.usda>
 //                             [light scenes (.usda) or glTF scenes with lights (.gltf)...]
+//                             [--sampling <scenes of dispersion, smooth glass and two or three lights (.usda)...>]
 //                             [--dome-emitters <scene of a dome and emitting triangles (.usda)>]
 #include "device/gpu/gpu_scene.h"
 #include "device/gpu/program_set_code.h"
@@ -23,6 +24,7 @@
 #include <string_view>
 #include <format>
 #include <iostream>
+#include <vector>
 
 namespace {
 int failures = 0;
@@ -137,13 +139,47 @@ void CheckEmittersBesideDome(const char* path)
     check(signal->Current().emitters, std::string(path) + ": the emitting material was noted");
     check(predicted == features, std::string(path) + ": the notes predict the dome's own table");
 }
+
+// Dispersion, manifold next-event estimation and fused light samples: the
+// notes predict what the committed scene gets. Returns those it gets.
+uint32_t CheckSampling(const char* path)
+{
+    using namespace prism;
+    using namespace prism::device;
+    constexpr uint32_t kSampling = kFeatureDispersion | kFeatureMnee | kFeatureFusedLights;
+    // A renderer of its own: the notes outlive scenes.
+    Renderer renderer(prism::test::TestRendererOptions());
+    auto const& signal = renderer.context()->varyingEmitters();
+    prism::Scene api = renderer.createScene();
+    SceneManager& scene = prism::test::LoadUsd(api, path);
+    const gpu::GpuSceneData data = gpu::BuildGpuScene(scene);
+    uint32_t features = gpu::SceneKernelFeatures(data, gpu::MdlShaderCode{}, false) & kSampling;
+    for (auto const* material : data.mdlMaterials)
+        if (material->dispersive()) features |= kFeatureDispersion;
+    const uint32_t predicted = gpu::PredictedKernelFeatures(signal->Current(), false, false, false, false) & kSampling;
+    std::cout << std::format("{}: sampling features absent {}, predicted absent {}\n", path,
+                             AbsentKernelFeatures(features | ~kSampling), AbsentKernelFeatures(predicted | ~kSampling));
+    check(predicted == features, std::string(path) + ": the notes predict its sampling features");
+    if ((features & kFeatureMnee) != 0u) {
+        signal->NoteSettings({false, true, /*mnee=*/false});
+        check((gpu::PredictedKernelFeatures(signal->Current(), false, false, false, false) & kFeatureMnee) == 0u,
+              "no manifold estimation is predicted with the setting off");
+        signal->NoteSettings({false, true});
+        prism::SceneOutlook outlook = *signal->Current().scene;
+        outlook.volumes = true;
+        signal->NoteScene(outlook);
+        check((gpu::PredictedKernelFeatures(signal->Current(), false, false, false, false) & kFeatureMnee) == 0u,
+              "no manifold estimation is predicted in a scene with volumes");
+    }
+    return features;
+}
 } // namespace
 
 int main(int argc, char** argv)
 {
     if (argc < 3) {
         std::cerr << "usage: prism_raygen_prewarm_test <textured emitter scene> <scene without them> "
-                     "[light scenes...] [--dome-emitters <scene of a dome and emitting triangles>]\n";
+                     "[light scenes...] [--sampling <scenes...>] [--dome-emitters <scene of a dome and emitting triangles>]\n";
         return 2;
     }
     // --dome-emitters <scene> (last): a dome beside emitting triangles.
@@ -152,6 +188,12 @@ int main(int argc, char** argv)
         domeEmitters = argv[argc - 1];
         argc -= 2;
     }
+    std::vector<const char*> sampling;
+    for (int i = 3; i < argc; ++i)
+        if (std::string_view(argv[i]) == "--sampling") {
+            sampling.assign(argv + i + 1, argv + argc);
+            argc = i;
+        }
     gRenderer = std::make_unique<prism::Renderer>(prism::test::TestRendererOptions());
     auto const& gSignal = gRenderer->context()->varyingEmitters();
 
@@ -197,6 +239,10 @@ int main(int argc, char** argv)
     gSignal->Unsubscribe(token);
     gRenderer.reset();
     if (domeEmitters) CheckEmittersBesideDome(domeEmitters);
+    uint32_t seen = 0;
+    for (const char* path : sampling) seen |= CheckSampling(path);
+    if (!sampling.empty())
+        check(seen == (kFeatureDispersion | kFeatureMnee | kFeatureFusedLights), "the scenes have every sampling feature");
     if (failures) return 1;
     std::cout << "raygen prediction notes: all checks passed\n";
     return 0;

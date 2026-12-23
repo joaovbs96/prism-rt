@@ -42,6 +42,10 @@ namespace prism::session {
 
 Color3 const &LightAovValue(device::LightAovPixel const &pixel, AovKind kind);
 
+// Warns once per kind about volume walks the last render cut short or found
+// above their majorant (the scene's counters, CPU device).
+void WarnVolumeLimits(SceneManager const &scene);
+
 struct ProgressiveRun {
     // The device rendering the accumulation (once prepared).
     std::shared_ptr<device::RenderDevice> device;
@@ -153,7 +157,7 @@ private:
     uint64_t m_deviceGeneration = 0;
     // NoteScene's integrator settings; the bool: an opt-in sampling setting
     // is on; the last two: the manifold NEE and caustic pass modes.
-    std::tuple<int, int, bool, int, bool, int, int, int, bool, int, int> m_deviceSettings{};
+    std::tuple<int, int, int, bool, int, bool, int, int, int, bool, int, int> m_deviceSettings{};
     // Advanced (under m_mutex) whenever the device or its view of the scene
     // changes; m_devicePreparedEpoch records the last epoch fully prepared.
     uint64_t m_deviceSceneEpoch = 1;
@@ -161,6 +165,7 @@ private:
     std::future<void> m_devicePreparation;
     // The device m_devicePreparation prepares (under m_mutex).
     std::weak_ptr<device::RenderDevice> m_preparingDevice;
+    bool m_lightAovs = false; // the last run's passes write the light AOVs
     uint64_t m_devicePreparationEpoch = 0;
     std::chrono::steady_clock::time_point m_devicePreparationStart;
     std::shared_ptr<device::RenderDevice> m_previewDevice;

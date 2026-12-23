@@ -55,7 +55,7 @@ protected:
     void* RenderBuffer(int slot, size_t bytes) override;
     uint64_t MaxBufferBytes() const override;
     bool PrepareLightAovs(std::string* error) override;
-    void ExpectLightAovs() override;
+    bool ExpectLightAovs() override;
     bool Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds,
                   std::string* error) override;
     const char* LogPrefix() const override { return "PrismRT Metal: "; }

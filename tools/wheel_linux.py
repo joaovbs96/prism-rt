@@ -11,13 +11,14 @@ writer). The layout follows the Windows and macOS wheels:
   DT_RUNPATH, the ld.so cache, the default directories) from the extension
   modules and from what the renderer loads at run time (OIDN's device
   modules, DXC and libdxcompiler); the libraries every Linux system provides
-  (SYSTEM) stay out; ``vk_oidn/`` (the Vulkan denoiser's weights) beside
+  (SYSTEM) stay out; ``vk_oidn/`` (the Vulkan denoiser's weights) and, when
+  the build has it, prism_shaders.pack (the compiled Vulkan shaders) beside
   libprism.so, where the renderer looks for them;
 - ``prismrt/mdl/lib/``: the MDL SDK (libmdl_sdk.so, nv_openimageio.so), in
   the MDL_SDK_ROOT layout the renderer searches;
 - ``prismrt/usd/``: the USD build prism_usd links (lib, lib/usd plug-in
   resources, plugin/usd), without the libraries build_wheel.USD_UNUSED lists;
-  plugin/usd also holds the pbrt-v4 and Mitsuba 3 scene plugins
+  plugin/usd also holds the pbrt-v4, Mitsuba 3, glTF and OBJ plugins
   (build_wheel.SCENE_PLUGINS);
 - ``prismrt/materialx/libraries``, ``prismrt/resources``, ``prismrt/licenses``.
 
@@ -25,9 +26,11 @@ Every bundled ELF file is rewritten with patchelf: each bundled dependency is
 named by the file name it is placed under, and its DT_RUNPATH becomes the
 ``$ORIGIN``-relative directories of the wheel that hold its dependencies
 (DT_RUNPATH applies to a file's own dependencies only, so every file gets
-its own). A check then walks the staged files again: every dependency
-resolves inside the wheel or is a SYSTEM library, and no run path names a
-directory outside it.
+its own). The dependencies in bin have names of their own
+(``libpng16-prism.so.16``, private_name): the wheel never binds to another
+copy already loaded in the process, nor lends its own to one. A check then
+walks the staged files again: every dependency resolves inside the wheel or
+is a SYSTEM library, and no run path names a directory outside it.
 
 Not bundled, by design: the C and C++ runtimes and the Vulkan loader
 (SYSTEM: the renderer loads libvulkan.so.1 at run time and falls back to the
@@ -69,9 +72,11 @@ SYSTEM = re.compile(
 MDL_LIBRARIES = ("libmdl_sdk.so", "nv_openimageio.so")
 OIDN_LIBRARY = re.compile(r"^libOpenImageDenoise.*\.so(\.\d+)*$")
 DEFAULT_DIRECTORIES = ("/lib64", "/usr/lib64", "/lib", "/usr/lib")
-# Of build_wheel.USD_UNUSED, the libraries USD's core needs on Linux (sdf and
-# the Python bindings library link them as shared libraries).
-USD_NEEDED_HERE = {"usd_boost", "usd_pegtl"}
+# In bin, the libraries that keep their names: PrismRT's own.
+OWN_LIBRARY = re.compile(r"^libprism(_usd)?\.so$")
+# Of build_wheel.USD_UNUSED, the libraries others link as shared libraries on
+# Linux: sdf and the Python bindings library (boost, pegtl), usdImaging (usdHydra).
+USD_NEEDED_HERE = {"usd_boost", "usd_pegtl", "usd_usdHydra"}
 
 
 def run(*command: str) -> str:
@@ -228,6 +233,29 @@ def file_name(walker: Walker, real: Path) -> str:
     return next(iter(names)) if names else real.name
 
 
+def private_name(name: str) -> str:
+    """The name of a bundled library no other software uses:
+    lib<name>-prism.so.<version> for lib<name>.so.<version>. The dynamic loader
+    reuses a library already loaded under the same name. Under its usual name,
+    a library that needs a function of the bundled copy would bind to an older
+    copy without it (a system libpng loaded by Qt or Tk, another package's
+    oneTBB) and fail to load, and a later module of the process would bind to
+    the bundled copy instead of its own."""
+    stem, suffix, version = name.partition(".so")
+    if not suffix or not (version == "" or version.startswith(".")):
+        raise ValueError(f"{name}: not a shared library name")
+    return f"{stem}-prism{suffix}{version}"
+
+
+def usual_names(folder: Path) -> list[str]:
+    """The third-party shared libraries of a bin folder that kept their usual
+    names (private_name): all but PrismRT's own, and DXC's and OIDN's, which
+    are loaded by name."""
+    return [f"{file.name}: bundled under its usual name" for file in sorted(folder.glob("*.so*"))
+            if is_elf(file) and "-prism.so" not in file.name and not OWN_LIBRARY.match(file.name)
+            and file.name != "libdxcompiler.so" and not file.name.startswith("libOpenImageDenoise_device_")]
+
+
 def dxc_library(dxc: Path, walker: Walker) -> Path | None:
     """The libdxcompiler.so DXC loads at run time (dlopen by that name, not a
     DT_NEEDED entry): searched as the dynamic loader does for the executable."""
@@ -257,11 +285,16 @@ def relink(file: Path, source: Path, final: dict[Path, Path], walker: Walker, pa
            loaded: tuple[Path, ...] = ()) -> None:
     """Rewrites one staged ELF file (`source`: where it came from; `final`:
     each bundled source's staged path): bundled dependencies named by their
-    staged file names, the run path the $ORIGIN-relative directories that
-    hold them and the bundled files in `loaded` (sources the file loads by
-    name at run time, such as DXC's libdxcompiler.so)."""
+    staged file names, a library placed under another name than its dependents
+    use (private_name) with that name as its soname, the run path the
+    $ORIGIN-relative directories that hold the dependencies and the bundled
+    files in `loaded` (sources the file loads by name at run time, such as
+    DXC's libdxcompiler.so)."""
     directories: list[Path] = [final[real].parent for real in loaded]
     arguments: list[str] = []
+    names = walker.names.get(source)
+    if names and file.name not in names:
+        arguments += ["--set-soname", file.name]
     for name, target in walker.dependencies(source):
         if target not in final:
             raise SystemExit(f"{source}: {name} is not bundled")
@@ -322,7 +355,7 @@ def packaged_config(usd: bool, usd_version, split: bool, weights: bool, version:
         "PXR_MTLX_STDLIB_SEARCH_PATHS": core + "materialx/libraries",
         "PRISM_MATERIALX_MDL": core + "materialx/libraries/mdl",
         "MDL_SDK_ROOT": mdl + "mdl",
-        "PRISM_DXC": core + "bin/dxc",
+        "PRISM_DXC_DEFAULT": core + "bin/dxc",
     }
     if split and weights:
         # Beside libprism.so in the single wheel; elsewhere it needs the variable.
@@ -359,7 +392,7 @@ def split_package(relative: Path, build_wheel) -> str:
     """The split distribution a file of the single wheel's prismrt/ goes to."""
     parts = relative.parts
     if parts[0] == "bin":
-        if parts[1] in ("libprism.so", "libprism_usd.so"):
+        if parts[1] in ("libprism.so", "libprism_usd.so", build_wheel.SHADER_PACK):
             return "prismrt"
         if parts[1] == "vk_oidn" or OIDN_LIBRARY.match(parts[1]):
             return build_wheel.SPLIT_DENOISER[0]
@@ -379,9 +412,72 @@ SYSTEM_LICENSES = (
                                 "/usr/share/licenses/libgcc/RUNTIME.LIBRARY.EXCEPTION",
                                 "/usr/share/licenses/gcc/COPYING.RUNTIME",
                                 "/usr/share/doc/libgomp1/copyright")),
+    # libgomp is GPL-3.0 with the GCC Runtime Library Exception: the
+    # exception's text (above) and the GPL it amends.
+    ("libgomp", "GCC-runtime", ("/usr/share/licenses/gcc/COPYING3", "/usr/share/licenses/spdx/GPL-3.0-or-later.txt",
+                                "/usr/share/common-licenses/GPL-3")),
     ("libz-ng", "zlib-ng", ("/usr/share/licenses/zlib-ng/LICENSE.md", "/usr/share/doc/libz-ng2/copyright")),
     ("libzstd", "zstd", ("/usr/share/licenses/zstd/LICENSE", "/usr/share/doc/libzstd1/copyright")),
 )
+
+
+# The licence file of each bundled library and program: (its name without
+# "-prism" and ".so.<version>", the start of the licence's path in licenses/;
+# a second one for a library that may also come from the system).
+LIBRARY_LICENSES = tuple((re.compile(name), tuple(f"licenses/{start}" for start in starts)) for name, *starts in (
+    (r"libprism(_usd)?|_prism(_usd)?|hdPrism(Imaging)?|PrismRT", "PrismRT-LICENSE"),
+    (r"libusd_\w+|usdShaders|sdrGlslfx|hio\w+|hdStorm|hdEmbree|usd\w*Validators", "OpenUSD-LICENSE"),
+    (r"usdPbrt", "usdPbrt-LICENSE"),
+    (r"usdMitsuba", "usdMitsuba-LICENSE"),
+    (r"usdGltf|usdObj|libfileformatUtils", "usd-fileformats-LICENSE"),
+    (r"libopenvdb", "OpenVDB-LICENSE"),
+    (r"libMaterialX\w+", "MaterialX-LICENSE"),
+    (r"libosd[CG]PU", "OpenSubdiv-LICENSE"),
+    (r"libtbb\w*", "oneTBB-LICENSE"),
+    (r"libembree\d+", "Embree-LICENSE"),
+    (r"libOpenImageDenoise\w*", "OpenImageDenoise-LICENSE"),
+    (r"libmdl_sdk|nv_openimageio", "MDL-SDK-LICENSE"),
+    (r"dxc|libdxcompiler", "DXC-LICENSE"),
+    (r"libgomp", "GCC-runtime-"),
+    (r"libOpenImageIO(_Util)?", "image-libraries/openimageio/"),
+    (r"libOpenColorIO", "image-libraries/opencolorio/"),
+    (r"lib(OpenEXR(Core|Util)?|Iex|IlmThread)(-[\d_]+)?", "image-libraries/openexr/"),
+    (r"libImath(-[\d_]+)?", "image-libraries/imath/"),
+    (r"libktx", "image-libraries/ktx/"),
+    (r"libpng\d*", "image-libraries/libpng/"),
+    (r"libz", "image-libraries/zlib/"),
+    (r"libz-ng", "zlib-ng-"),
+    (r"libzstd", "image-libraries/zstd/", "zstd-"),
+    (r"libexpat", "image-libraries/expat/"),
+    (r"lib(turbo)?jpeg", "image-libraries/libjpeg-turbo/"),
+    (r"libtiff", "image-libraries/tiff/"),
+    (r"libwebp\w*|libsharpyuv", "image-libraries/libwebp/"),
+    (r"libdeflate", "image-libraries/libdeflate/"),
+    (r"libopenjph", "image-libraries/openjph/"),
+    (r"libfmt", "image-libraries/fmt/"),
+    (r"libminizip(-ng)?", "image-libraries/minizip-ng/"),
+    (r"libpystring", "image-libraries/pystring/"),
+    (r"libyaml-cpp", "image-libraries/yaml-cpp/"),
+))
+
+
+def libraries_without_licence(files) -> list[str]:
+    """The libraries (and DXC) among `files`, the paths in a wheel's package
+    folder, that come without their licence file, or that LIBRARY_LICENSES
+    does not know."""
+    files = sorted(files)
+    problems = []
+    for file in files:
+        match = re.fullmatch(r"(.+?)(-prism)?(\.abi3)?\.so(\.\d+)*", file.rsplit("/", 1)[-1])
+        name = match.group(1) if match else "dxc" if file.endswith("/dxc") else None
+        if name is None:
+            continue
+        licences = next((starts for pattern, starts in LIBRARY_LICENSES if pattern.fullmatch(name)), None)
+        if licences is None:
+            problems.append(f"{file}: no licence known (LIBRARY_LICENSES)")
+        elif not any(other.startswith(licences) for other in files):
+            problems.append(f"{file}: no {' or '.join(licences)}*")
+    return problems
 
 
 def main(args, build_wheel) -> int:
@@ -458,12 +554,13 @@ def main(args, build_wheel) -> int:
         for name in build_wheel.USD_PLUGINS:
             if (plugins / f"{name}.so").is_file():
                 walker.walk(plugins / f"{name}.so")
-    # The pbrt-v4 and Mitsuba 3 scene plugins: installed without run paths,
-    # they resolve against the USD libraries walked above.
+    # The scene plugins: without a run path to USD, they resolve against the
+    # USD libraries walked above.
     scene = build_wheel.scene_plugins(cache, ".so") if with_usd else []
-    scene_dirs = {(prefix / "plugin/usd").resolve() for _, prefix in scene}
-    for name, prefix in scene:
-        walker.walk(prefix / "plugin/usd" / f"{name}.so")
+    scene_dirs = {library.parent for _, library in scene}
+    walker.library_path += [str(folder) for folder in build_wheel.scene_plugin_library_folders(scene)]
+    for _, library in scene:
+        walker.walk(library)
     if walker.missing:
         details = ", ".join(f"{name} (needed by {loader})" for name, loader in sorted(walker.missing.items()))
         raise SystemExit(f"unresolved dependencies: {details}")
@@ -495,21 +592,23 @@ def main(args, build_wheel) -> int:
             relative = Path("bin/libdxcompiler.so")   # loaded by this name
         elif oidn and real.parent == oidn and real.name.startswith("libOpenImageDenoise_device_"):
             relative = Path("bin") / real.name   # loaded by this name
+        elif OWN_LIBRARY.match(real.name):
+            relative = Path("bin") / real.name
         else:
-            relative = Path("bin") / file_name(walker, real)
+            relative = Path("bin") / private_name(file_name(walker, real))
         clash = next((other for other, r in placed.items() if r == relative), None)
         if clash:
             raise SystemExit(f"two libraries placed as {relative}: {clash} and {real}")
         placed[real] = relative
-    tbb = [r.name for r in placed.values() if r.name.startswith("libtbb.")]
+    tbb = [real for real in placed if file_name(walker, real).startswith("libtbb.")]
     if len(tbb) != 1:
         raise SystemExit(f"expected one oneTBB library, found {tbb}")
     prism_library = next((real for real in walker.found if real.name == "libprism.so"), None)
     if prism_library is None:
         raise SystemExit("libprism.so is not reached from the extension modules")
 
-    # 4. Beside libprism.so: vk_oidn's prefilter weights, which the renderer
-    #    looks for there.
+    # 4. Beside libprism.so: vk_oidn's prefilter weights and the compiled
+    #    Vulkan shaders, which the renderer looks for there.
     weights = prism_library.parent / "vk_oidn"
     if weights.is_dir():
         for model in build_wheel.VK_OIDN_WEIGHTS:
@@ -518,12 +617,15 @@ def main(args, build_wheel) -> int:
             build_wheel.copy(weights / f"{model}.vkoidnw", package / "bin/vk_oidn" / f"{model}.vkoidnw")
     elif runtime.get("vkOidnRoot"):
         raise SystemExit(f"no vk_oidn weights beside {prism_library}: rebuild the prism target")
+    shader_pack = prism_library.parent / build_wheel.SHADER_PACK
+    if shader_pack.is_file():
+        build_wheel.copy(shader_pack, package / "bin" / build_wheel.SHADER_PACK)
 
     # 5. USD's plug-in resources and plug-ins, beside its libraries (USD
     #    finds lib/usd and plugin/usd relative to libusd_plug.so).
     if with_usd:
         build_wheel.copy_tree(usd_lib / "usd", package / "usd/lib/usd",
-                              skip_dirs=build_wheel.USD_UNUSED_RESOURCES)
+                              skip_dirs=build_wheel.USD_UNUSED_RESOURCES - {n.removeprefix("usd_") for n in USD_NEEDED_HERE})
         if (plugins / "plugInfo.json").is_file():
             build_wheel.copy(plugins / "plugInfo.json", package / "usd/plugin/usd/plugInfo.json")
         for name in build_wheel.USD_PLUGINS:
@@ -612,9 +714,13 @@ def main(args, build_wheel) -> int:
         relink(file, real, final, walker, patchelf, (dxc_compiler,) if real == dxc else ())
     if args.split:
         build_wheel.add_prism_library_licenses([site / name for name in names], package / "licenses")
-    problems = check(site)
+    problems = check(site) + [problem for name in names for problem in usual_names(site / name / "bin")]
     if problems:
         raise SystemExit("bundle check failed:\n  " + "\n  ".join(problems))
+    for name in names:
+        root = site / name
+        absent += [f"{name}/{problem}" for problem in libraries_without_licence(
+            path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())]
 
     epoch = build_wheel.source_date_epoch()
     wheels = []

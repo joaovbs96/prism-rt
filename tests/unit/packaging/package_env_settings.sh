@@ -31,12 +31,12 @@ for platform in macos linux; do
     converter=$([ $platform = macos ] && echo "/x/libmetalirconverter.dylib" || echo "<unset>")
     expect "$platform: PRISM_METAL_IR_CONVERTER" "$converter" \
         "$(value_of "$script" PRISM_METAL_IR_CONVERTER PRISM_METAL_IR_CONVERTER=/x/libmetalirconverter.dylib)"
-    for variable in PRISM_WORKING_SPACE PRISM_MDL_COMPILE_MODE PXR_PLUGINPATH_DEBUG PYTHONSTARTUP; do
+    for variable in PRISM_WORKING_SPACE PRISM_MDL_COMPILE_MODE PRISM_DXC PXR_PLUGINPATH_DEBUG PYTHONSTARTUP; do
         expect "$platform: $variable cleared" "<unset>" "$(value_of "$script" $variable $variable=x)"
     done
     # The package's own settings replace inherited ones.
-    expect "$platform: PRISM_DXC is the package's" "pkg" \
-        "$(value_of "$script" PRISM_DXC PRISM_DXC=/elsewhere/dxc | sed "s|^$source_dir/tools/package/$platform/dxc/dxc\$|pkg|")"
+    expect "$platform: PRISM_DXC_DEFAULT is the package's" "pkg" \
+        "$(value_of "$script" PRISM_DXC_DEFAULT PRISM_DXC_DEFAULT=/elsewhere/dxc | sed "s|^$source_dir/tools/package/$platform/dxc/dxc\$|pkg|")"
     # No PRISMRT_* layer.
     expect "$platform: PRISMRT_DEVICE does nothing" "<unset>" "$(value_of "$script" PRISM_DEVICE PRISMRT_DEVICE=cpu)"
     expect "$platform: PRISMRT_CACHE_DIR does nothing" "<unset>" \

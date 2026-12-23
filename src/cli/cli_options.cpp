@@ -147,6 +147,8 @@ void help() {
         "\n"
         "Paths (prism:paths:*):\n"
         "  --max-depth 32 --rr-min-depth 4\n"
+        "  --max-volume-depth 1024 (scattering events in volumes per path, 0 to 1024, besides\n"
+        "                 --max-depth; 0: volumes only attenuate, 1: single scattering)\n"
         "  --nee-probability-min 0 --nee-from-depth 2 (from that depth on, lights are\n"
         "                 sampled with probability clamp(path weight, min, 1); min 0 always samples)\n"
         "  --light-selection all|spatial|power (default all: light tables of 2 or 3 analytic lights\n"
@@ -494,6 +496,7 @@ Options parse(int argc, char** argv) {
         else if (key == "--spp") o.samples = integer(value);
         else if (key == "--max-depth") o.depth = integer(value);
         else if (key == "--rr-min-depth") o.roulette = integer(value);
+        else if (key == "--max-volume-depth") o.volumeDepth = integer(value);
         else if (key == "--seed") {
             auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), o.seed);
             if (error != std::errc() || end != value.data() + value.size())
@@ -644,6 +647,8 @@ void validate(Options const& o) {
     if (o.width <= 0 || o.height <= 0 || o.samples <= 0 || o.depth <= 0 || o.roulette < 0 || o.clamp < 0 ||
         o.indirectClamp < 0 || o.directClamp < 0)
         throw std::runtime_error("Dimensions, spp and depth must be positive; roulette depth and clamps must be nonnegative");
+    if (o.volumeDepth < 0 || o.volumeDepth > prism::defaults::kMaxVolumeDepth)
+        throw std::runtime_error("--max-volume-depth must be in [0, 1024]");
     if (!(o.nee.probabilityMin >= 0 && o.nee.probabilityMin <= 1) || o.nee.fromDepth < 0)
         throw std::runtime_error("--nee-probability-min must be in [0, 1] and --nee-from-depth nonnegative");
     if (o.adaptiveThreshold < 0 || o.adaptiveMinSamples < 1)
@@ -676,6 +681,7 @@ const char* SettingFlag(std::string_view name) {
     namespace key = prism::settings::key;
     static const std::pair<std::string_view, const char*> flags[] = {
         {key::samples, "--spp"}, {key::maxDepth, "--max-depth"}, {key::rouletteDepth, "--rr-min-depth"},
+        {key::maxVolumeDepth, "--max-volume-depth"},
         {key::seed, "--seed"}, {key::sampleClamp, "--max-sample-radiance"}, {key::exposure, "--exposure"},
         {key::indirectClamp, "--max-indirect-radiance"}, {key::directClamp, "--max-direct-radiance"},
         {key::adaptiveThreshold, "--adaptive-threshold"}, {key::adaptiveMinSamples, "--adaptive-min-samples"},
@@ -732,6 +738,7 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
     set(r.samples, o.samples);
     set(r.maxDepth, o.depth);
     set(r.rouletteDepth, o.roulette);
+    set(r.maxVolumeDepth, o.volumeDepth);
     set(r.seed, o.seed);
     set(r.sampleClamp, o.clamp);
     set(r.exposure, o.renderExposure);

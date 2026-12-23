@@ -91,6 +91,7 @@ int RunPreviewPublicationTests();
 int RunMediaUnitsSettingTests();
 int RunDefaultsDriftTests();
 int RunHostThreadPriorityTests();
+int RunVolumeUpdateTests(std::string const &file);
 int RunContractDump(int argc, char **argv);
 
 namespace {
@@ -1307,6 +1308,8 @@ int main(int argc, char **argv)
     if (argc == 2 && std::string(argv[1]) == "host-thread-priority") return RunHostThreadPriorityTests();
     // `contract-dump settings|cli PROBES`: the live side of the compatibility checks (tools/contract/).
     if (argc >= 3 && std::string(argv[1]) == "contract-dump") return RunContractDump(argc, argv);
+    // `volume-updates FILE` runs only the edits of a scene with a volume of FILE (CPU device).
+    if (argc == 3 && std::string(argv[1]) == "volume-updates") return RunVolumeUpdateTests(argv[2]);
     // `media-units-setting` runs only the prism:materials:mediaUnits checks (no device).
     if (argc == 2 && std::string(argv[1]) == "media-units-setting") return RunMediaUnitsSettingTests();
     // `shared-tangents-edits` runs only the prism:geometry:sharedTangents auto edit checks (CPU device).

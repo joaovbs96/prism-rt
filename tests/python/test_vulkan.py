@@ -71,3 +71,21 @@ def test_failed_only_pass(hook, message):
     result = [line for line in completed.stdout.splitlines() if line.startswith(("ended:", "error:"))]
     log = completed.stdout + completed.stderr
     assert len(result) == 1 and result[0].startswith("error:") and message in result[0], log
+
+
+def test_prepared_device_gives_the_same_image():
+    if os.environ.get("PRISM_DISABLE_VULKAN"):
+        pytest.skip("PRISM_DISABLE_VULKAN is set")
+    images = []
+    for prepared in (False, True):
+        renderer = prism.Renderer(working_space="lin_rec709")
+        if not any(d.kind == prism.DeviceKind.Vulkan for d in renderer.devices()):
+            pytest.skip("no Vulkan device")
+        if prepared:
+            renderer.prepare_device("vulkan", samples=16)
+        scene = quad_scene(renderer)
+        scene.commit()
+        session = renderer.create_session(scene, device="vulkan", allow_fallback=False, width=32, height=24,
+                                          camera="camera", samples=16, adaptive_threshold=0.0)
+        images.append(np.asarray(session.render().aovs["color"]).copy())
+    assert np.array_equal(*images)

@@ -16,6 +16,7 @@
 
 #include "core/rng.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 
 #include <tbb/blocked_range.h>
 #include <tbb/blocked_range2d.h>
@@ -169,6 +170,9 @@ std::shared_ptr<const CpuSceneState> CpuDevice::PreparedScene(SceneManager& scen
         state->caustic = CausticPassSceneEnabled(scene, lights.get()) && BuildCausticAlias(*lights);
         state->lights = std::move(lights);
         WarnHairOnSurfaces(scene);
+#if PRISM_FEATURE_VOLUMES
+        if (prism::volume::HasVolumes(scene.volumes)) state->volumes = CpuVolumes::Build(scene.volumes);
+#endif
         beginPart("cpu.scene.mnee");
         state->mnee = MneeSceneEnabled(scene, state->lights.get());
         if (state->mnee) state->mneeGlass = std::make_shared<const MneeGlassBounds>(MneeGlassBoxes(scene));
@@ -198,6 +202,7 @@ DeviceInfo CpuDevice::Info() const
     DeviceInfo info;
     info.kind = DeviceKind::Cpu;
     info.motionBlur = true;
+    info.volumes = prism::volume::Supported();
     const unsigned threads = std::max(1u, std::thread::hardware_concurrency());
     info.name = "CPU (Embree, " + std::to_string(threads) + " threads)";
     info.hardwareRayTracing = false;
@@ -213,6 +218,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     ImageProgress* const progress = request.progress;
     if (progress) {
         progress->target.store(std::max(1, request.samples), std::memory_order_relaxed);
+        progress->started.store(true, std::memory_order_relaxed);
         progress->samples.store(0.0, std::memory_order_relaxed);
         progress->activeFraction.store(1.0, std::memory_order_relaxed);
     }

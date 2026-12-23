@@ -119,6 +119,7 @@ int main()
         {SdfPath("/World/Buffer"), HdPrimTypeTokens->renderBuffer, empty},
         {SdfPath("/World/Task"), TfToken("task"), MakeTaskPrim(factory, authored)},
         {SdfPath("/World/Mesh"), HdPrimTypeTokens->mesh, meshData},
+        {SdfPath("/World/Volume"), HdPrimTypeTokens->volume, empty},
         {SdfPath("/World/Material"), HdPrimTypeTokens->material, empty},
         {SdfPath("/World/Instancer"), HdPrimTypeTokens->instancer, empty},
         {SdfPath("/World/Instancer/Child"), HdPrimTypeTokens->mesh, empty},
@@ -139,8 +140,8 @@ int main()
                "legacy task should pass through"))
         return 1;
 
-    // Meshes and instancers reach the render index as data-free rprims and
-    // instancers for Hydra's pick and selection tasks; materials do not.
+    // Meshes, volumes and instancers reach the render index as data-free rprims
+    // and instancers for Hydra's pick and selection tasks; materials do not.
     const HdSceneIndexPrim mesh = filter->GetPrim(SdfPath("/World/Mesh"));
     if (!Check(mesh.primType == HdPrimTypeTokens->mesh && mesh.dataSource,
                "a mesh should reach the render index as an rprim") ||
@@ -148,6 +149,8 @@ int main()
                "a mesh's geometry should be stripped") ||
         !Check(bool(mesh.dataSource->Get(HdPurposeSchema::GetSchemaToken())),
                "a mesh's purpose should pass through") ||
+        !Check(filter->GetPrim(SdfPath("/World/Volume")).primType == HdPrimTypeTokens->volume,
+               "a volume should reach the render index as an rprim") ||
         !Check(!filter->GetPrim(SdfPath("/World/Material")), "a material should be stripped") ||
         !Check(filter->GetPrim(SdfPath("/World/Instancer")).primType == HdPrimTypeTokens->instancer,
                "an instancer should reach the render index"))

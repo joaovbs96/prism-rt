@@ -11,8 +11,9 @@
 #
 # One stage per dependency group, in a chain: a change rebuilds its stage and
 # the stages after it, and every earlier layer comes from the cache. Each
-# stage builds into /deps and removes its work tree. The build logs of each
-# stage go to /logs/<stage> (a volume the driver mounts).
+# stage builds into /deps and removes its work tree; openvdb and file-formats
+# stand beside the chain and are copied into it. The build logs of each stage
+# go to /logs/<stage> (a volume the driver mounts).
 
 # By digest: a new image under the tag would rebuild every stage. Moving to a
 # newer one is a change of its own (the digest quay.io lists for the tag).
@@ -115,11 +116,36 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
         || { tail -n 60 /work/plugins/build.log; exit 1; }' "$JOBS" \
     && rm -rf /src/plugins
 
+# 8b. OpenVDB with the NanoVDB headers, beside the chain in a root of its own
+#     (/openvdb), so a new version rebuilds none of the stages above.
+FROM cpu AS openvdb
+ARG JOBS=10
+COPY deps/openvdb.json /src/tools/deps.json
+COPY tools/build_openvdb.sh /src/tools/
+RUN keep openvdb sh -c '/src/tools/build_openvdb.sh /work/openvdb /openvdb /deps/onetbb-* /deps/image-deps-* "$0"' "$JOBS"
+
+# 8c. The glTF and OBJ file format plugins (tools/build_usd_fileformats.py),
+#     cloned at the commit tools/deps.json pins, beside the chain in a root of
+#     their own (/file-formats) too.
+FROM python AS file-formats
+ARG JOBS=10
+COPY deps/file-formats.json /src/tools/deps.json
+COPY tools/build_scene_plugins.py tools/build_usd_fileformats.py tools/build_wheel.py /src/tools/
+RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(echo /deps/onetbb-*) \
+        PRISM_OPENSUBDIV_ROOT=$(echo /deps/opensubdiv-*) PRISM_MATERIALX_ROOT=$(echo /deps/materialx-*) \
+        PRISM_OPENUSD_ROOT=$(echo /deps/openusd-*) \
+    && mkdir -p /work/file-formats \
+    && keep file-formats sh -c 'python3 /src/tools/build_usd_fileformats.py --for-wheel --root /file-formats \
+        --work-dir /work/file-formats --jobs "$0" > /work/file-formats/build.log 2>&1 \
+        || { tail -n 60 /work/file-formats/build.log; exit 1; }' "$JOBS"
+
 # 9. PrismRT and the four split wheels (linux_x86_64, from tools/build_wheel.py).
 #    With Make (CMAKE_GENERATOR above): C++20 targets need Ninja 1.11 for module scanning.
 FROM plugins AS prism
 ARG JOBS=10
 ARG SOURCE_DATE_EPOCH
+COPY --from=openvdb /openvdb/ /deps/
+COPY --from=file-formats /file-formats/ /deps/
 COPY source/ /src/prismrt/
 RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmake/PrismLocalDependencies.cmake \
     && export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(echo /deps/onetbb-*) \
@@ -128,10 +154,12 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_OPENUSD_ROOT=$(echo /deps/openusd-*) PRISM_MDL_SDK_ROOT=$(echo /deps/mdl-sdk-*) \
         PRISM_NANOBIND_ROOT=$(echo /deps/nanobind-*) PRISM_DXC=$(echo /deps/dxc-*/bin/dxc) \
         PRISM_USD_PBRT_ROOT=$(echo /deps/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usd-mitsuba-*) \
+        PRISM_USD_FILEFORMATS_ROOT=$(echo /deps/usd-fileformats-*) PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
     && mkdir -p /logs/prism \
     && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-        -DPython3_EXECUTABLE=/opt/python/cp312-cp312/bin/python3 -DPRISM_PYTHON_WHEEL_SPLIT=ON \
-        -DPRISM_ENABLE_VULKAN=ON -DPRISM_ENABLE_OIDN=ON -DPRISM_EMBED_BUILD_PATHS=OFF > /logs/prism/configure.log 2>&1 \
+        -DPython3_EXECUTABLE=/opt/python/cp312-cp312/bin/python3 -DPRISM_PYTHON_WHEEL_SPLIT=ON -DPRISM_SHADER_PACK=ON \
+        -DPRISM_ENABLE_VULKAN=ON -DPRISM_ENABLE_OIDN=ON -DPRISM_ENABLE_OPENVDB=ON -DPRISM_EMBED_BUILD_PATHS=OFF \
+        > /logs/prism/configure.log 2>&1 \
     && cmake --build /build --target prismrt_wheel -j "$JOBS" > /logs/prism/build.log 2>&1 \
     || { tail -n 60 /logs/prism/configure.log /logs/prism/build.log; exit 1; }
 
@@ -164,7 +192,7 @@ ARG BUILD_PATHS=
 COPY deps/wheel-checks.json /src/deps.json
 COPY --from=wheels /wheelhouse/ /wheelhouse/
 COPY source/tests/python/wheel_install_test.py source/tests/python/wheel_render.py \
-     source/tests/python/wheel_default_dome.py /src/prismrt/tests/python/
+     source/tests/python/wheel_default_dome.py source/tests/python/wheel_shader_pack.py /src/prismrt/tests/python/
 COPY source/tests/gltf/ /src/prismrt/tests/gltf/
 COPY source/tests/obj/ /src/prismrt/tests/obj/
 COPY source/tests/hydra/fixtures/scene_plugins/ /src/prismrt/tests/hydra/fixtures/scene_plugins/
@@ -179,34 +207,7 @@ RUN numpy=$(/opt/python/cp312-cp312/bin/python3 -I -c \
 FROM scratch AS wheelhouse
 COPY --from=wheels /wheelhouse/ /
 
-# 12. The portable command-line package (tools/package_linux.py --no-usdview,
-#     docs/deployment.md): the PrismRT command line, the prismrt package for a
-#     CPython 3.12 or later of the system, the scene plugins and the
-#     libraries they load, relocatable and with their licences. No usdview,
-#     Hydra delegate or private Python: this OpenUSD has neither GL nor Python
-#     bindings. The script's own checks (the Cornell box and the scene plugin
-#     fixtures, through the command line and prismrt on the image's CPython
-#     3.12 with NumPy) run on the CPU, with no Vulkan driver reachable.
-FROM prism AS package
-ARG JOBS=10
-# The version in the archive's name (tools/ci/package_version.py, given by
-# tools/build_wheels_manylinux.sh: this clone has no tags).
-ARG PACKAGE_VERSION
-# Every default target (PrismRT, and tinyobjloader, which cmake --install
-# installs too); this configuration adds no tests.
-RUN mkdir -p /logs/package \
-    && cmake --build /build -j "$JOBS" > /logs/package/build.log 2>&1 \
-    || { tail -n 60 /logs/package/build.log; exit 1; }
-RUN VK_DRIVER_FILES=/nonexistent.json VK_ICD_FILENAMES=/nonexistent.json \
-        PRISM_PYTHON=/opt/python/cp312-cp312/bin/python3 python3 -I /src/prismrt/tools/package_linux.py --no-usdview --build-dir /build --out /package \
-        --package-version "$PACKAGE_VERSION" > /logs/package/package.log 2>&1 \
-    || { tail -n 60 /logs/package/package.log; exit 1; } \
-    && rm -rf /package/PrismRT
-
-FROM scratch AS package-archive
-COPY --from=package /package/ /
-
-# The package tests on a machine without a GPU (tools/ci/package_no_gpu_test.sh):
+# 12. The package tests on a machine without a GPU (tools/ci/package_no_gpu_test.sh):
 # the clean manylinux image without its OpenGL and X11 libraries (it has no
 # Vulkan loader), so nothing a GPU or a display needs is installed. The
 # image's own C++ compiler (gcc-toolset-14) stays for the public API program.
@@ -226,34 +227,16 @@ RUN prefix=$(echo /deps/image-deps-*) && mkdir -p /opt/compare/bin /opt/compare/
     && /opt/compare/bin/prism_compare_images 2>&1 | grep -q usage \
     && rm -rf /src/compare
 
-# 12b. The command-line package without a GPU: unpacked in the no-gpu image,
-#      every ELF file's libraries found (ldd), the Cornell box rendered twice
-#      on --device auto (the same pixels, the CPU fallback and its reason in
-#      the log), --device vulkan refused for the missing loader, and a program
-#      built against the public headers and the package's libprism rendering
-#      through the public API. Its failure fails the build; the logs go to
-#      /logs/package-test.
-FROM no-gpu AS package-test
-COPY --from=compare-tool /opt/compare/ /opt/compare/
-COPY source/include/prism/ /src/sdk/include/prism/
-COPY source/tests/sdk_consumer/consumer.cpp source/tests/sdk_consumer/render.cpp /src/sdk/
-COPY source/tools/ci/package_no_gpu_test.sh /src/
-COPY --from=package /package/ /archive/
-RUN mkdir -p /logs/package-test \
-    && { /src/package_no_gpu_test.sh --compare /opt/compare/bin/prism_compare_images --sdk /src/sdk \
-            /archive/prismrt-*-linux-x86_64-cli.tar.gz /work/package-test > /logs/package-test/test.log 2>&1; \
-         status=$?; cp -r /work/package-test/logs/. /logs/package-test/ 2>/dev/null; \
-         cat /logs/package-test/test.log; rm -rf /work; exit $status; }
-
 # 13. The Linux package with usdview (tools/package_linux.py, docs/deployment.md):
-#     the command-line package's parts, the Hydra delegate and usdview on a
-#     private CPython. Its dependencies that differ from the command-line
-#     package's go to a root of their own, /deps/usdview: CPython with the
-#     wheels usdview and prismrt import; OpenSubdiv and MaterialX with
+#     the PrismRT command line, prismrt, the scene plugins, the Hydra delegate
+#     and usdview on a private CPython, with the libraries they load,
+#     relocatable and with their licences. Its dependencies that differ from
+#     the wheels' go to a root of their own, /deps/usdview: CPython with the
+#     packages usdview and prismrt import; OpenSubdiv and MaterialX with
 #     MaterialXRender (Storm's MaterialX shaders need it); OpenUSD with GL,
 #     Python bindings and usdview; the scene plugins built against that
-#     OpenUSD. oneTBB and the image libraries are the command-line package's
-#     (linked into the root, where tools/build_usd_linux.sh looks for them).
+#     OpenUSD. oneTBB and the image libraries are the wheels' (linked into the
+#     root, where tools/build_usd_linux.sh looks for them).
 #     The development files of the standard modules the package keeps: ctypes
 #     (libffi), bz2, lzma and uuid.
 FROM plugins AS cpython
@@ -289,6 +272,20 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
         || { tail -n 60 /work/plugins-gl/build.log; exit 1; }' "$JOBS" \
     && rm -rf /src/plugins
 
+# The glTF and OBJ plugins against that OpenUSD, beside the chain as in 8c.
+FROM usd-gl AS file-formats-gl
+ARG JOBS=10
+COPY deps/file-formats.json /src/tools/deps.json
+COPY tools/build_scene_plugins.py tools/build_usd_fileformats.py tools/build_wheel.py /src/tools/
+RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(echo /deps/onetbb-*) \
+        PRISM_OPENSUBDIV_ROOT=$(echo /deps/usdview/opensubdiv-*) PRISM_MATERIALX_ROOT=$(echo /deps/usdview/materialx-*) \
+        PRISM_OPENUSD_ROOT=$(echo /deps/usdview/openusd-*) \
+    && mkdir -p /work/file-formats-gl \
+    && keep file-formats-gl sh -c 'python3 /src/tools/build_usd_fileformats.py --root /file-formats \
+        --work-dir /work/file-formats-gl --python $(echo /deps/usdview/python-*/bin/python3) \
+        --jobs "$0" > /work/file-formats-gl/build.log 2>&1 \
+        || { tail -n 60 /work/file-formats-gl/build.log; exit 1; }' "$JOBS"
+
 # PrismRT with the Hydra delegate (and prism_hydra_render, a test tool the
 # package leaves out) against these, with the private CPython first on PATH
 # (FindPython takes python3.12-config from PATH, which would otherwise be the
@@ -302,6 +299,8 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
 FROM plugins-gl AS prism-usdview
 ARG JOBS=10
 ARG SOURCE_DATE_EPOCH
+COPY --from=openvdb /openvdb/ /deps/
+COPY --from=file-formats-gl /file-formats/ /deps/usdview/
 COPY source/ /src/prismrt/
 RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmake/PrismLocalDependencies.cmake \
     && export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(echo /deps/onetbb-*) \
@@ -310,11 +309,12 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_OPENUSD_ROOT=$(echo /deps/usdview/openusd-*) PRISM_MDL_SDK_ROOT=$(echo /deps/mdl-sdk-*) \
         PRISM_NANOBIND_ROOT=$(echo /deps/nanobind-*) PRISM_DXC=$(echo /deps/dxc-*/bin/dxc) \
         PRISM_USD_PBRT_ROOT=$(echo /deps/usdview/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usdview/usd-mitsuba-*) \
+        PRISM_USD_FILEFORMATS_ROOT=$(echo /deps/usdview/usd-fileformats-*) PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
     && mkdir -p /logs/prism-usdview \
     && export PATH=$(echo /deps/usdview/python-*/bin):$PATH \
     && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-        -DPython3_EXECUTABLE=$(echo /deps/usdview/python-*/bin/python3) -DPRISM_BUILD_HYDRA=ON \
-        -DPRISM_ENABLE_VULKAN=ON -DPRISM_ENABLE_OIDN=ON -DPRISM_EMBED_BUILD_PATHS=OFF \
+        -DPython3_EXECUTABLE=$(echo /deps/usdview/python-*/bin/python3) -DPRISM_BUILD_HYDRA=ON -DPRISM_SHADER_PACK=ON \
+        -DPRISM_ENABLE_VULKAN=ON -DPRISM_ENABLE_OIDN=ON -DPRISM_ENABLE_OPENVDB=ON -DPRISM_EMBED_BUILD_PATHS=OFF \
         "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--as-needed" "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--as-needed" \
         "-DCMAKE_MODULE_LINKER_FLAGS=-Wl,--as-needed" \
         > /logs/prism-usdview/configure.log 2>&1 \
@@ -332,17 +332,28 @@ RUN mkdir -p /logs/package-usdview && VK_DRIVER_FILES=/nonexistent.json VK_ICD_F
 FROM scratch AS package-usdview-archive
 COPY --from=package-usdview /package/ /
 
-# 13b. The package with usdview without a GPU, its command line only (as 12b,
-#      without the public API program): the files outside the command line's
-#      path may miss only the graphics and windowing libraries the package
-#      leaves to the system, so --as-needed must keep libGL out of PrismRT,
-#      libprism and libprism_usd. The logs go to /logs/package-usdview-test.
+# 13b. The package with usdview without a GPU, its command line only: unpacked
+#      in the no-gpu image, every ELF file's libraries found (ldd), the Cornell
+#      box rendered twice on --device auto (the same pixels, the CPU fallback
+#      and its reason in the log), --device vulkan refused for the missing
+#      loader, a program built against the public headers and the package's
+#      libprism rendering through the public API, and one built with
+#      find_package(Prism) on the package alone (tests/sdk_release). The files outside
+#      the command line's path may miss only the graphics and windowing
+#      libraries the package leaves to the system, so --as-needed must keep
+#      libGL out of PrismRT, libprism and libprism_usd. Its failure fails the
+#      build; the logs go to /logs/package-usdview-test.
 FROM no-gpu AS package-usdview-test
 COPY --from=compare-tool /opt/compare/ /opt/compare/
+COPY source/include/prism/ /src/sdk/include/prism/
+COPY source/tests/sdk_consumer/consumer.cpp source/tests/sdk_consumer/render.cpp /src/sdk/
+COPY source/tests/sdk_release/ /src/tests/sdk_release/
+COPY source/tests/sdk_package/core.cpp /src/tests/sdk_package/
 COPY source/tools/ci/package_no_gpu_test.sh /src/
 COPY --from=package-usdview /package/ /archive/
 RUN mkdir -p /logs/package-usdview-test \
-    && { /src/package_no_gpu_test.sh --usdview --compare /opt/compare/bin/prism_compare_images \
+    && { /src/package_no_gpu_test.sh --usdview --compare /opt/compare/bin/prism_compare_images --sdk /src/sdk \
+            --sdk-release /src/tests/sdk_release \
             /archive/prismrt-*-linux-x86_64.tar.gz /work/package-usdview-test > /logs/package-usdview-test/test.log 2>&1; \
          status=$?; cp -r /work/package-usdview-test/logs/. /logs/package-usdview-test/ 2>/dev/null; \
          cat /logs/package-usdview-test/test.log; rm -rf /work; exit $status; }

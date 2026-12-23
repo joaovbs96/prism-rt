@@ -112,14 +112,16 @@ std::shared_ptr<const InstancePrimvars> ConstantDisplayPrimvars(MeshDesc const& 
 }
 
 constexpr uint32_t kAllKinds = DirtyKind::Placement | DirtyKind::Prototype | DirtyKind::Material |
-                               DirtyKind::Light | DirtyKind::Environment | DirtyKind::Structure;
+                               DirtyKind::Light | DirtyKind::Environment | DirtyKind::Structure |
+                               DirtyKind::Volume;
 
 } // namespace
 
 // The conversion of a deforming mesh again, with other points (the same
-// topology, so the same vertex count).
+// topology, so the same vertex count) and normals (empty: the same).
 static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage::Conversion const& conversion,
-                                                                  bool verbatim, std::vector<float> const& points)
+                                                                  bool verbatim, std::vector<float> const& points,
+                                                                  std::vector<float> const& normals)
 {
     MeshDesc desc = conversion.desc;
     BufferView view;
@@ -128,6 +130,11 @@ static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage:
     view.components = 3;
     view.type = DataType::Float32;
     desc.points = Constant(view);
+    if (!normals.empty()) {
+        view.data = normals.data();
+        view.count = normals.size() / 3;
+        desc.normals = view;
+    }
     if (verbatim) return TriangleMesh(desc);
     mesh::MeshSource source = SourceOf(desc, conversion.counts);
     source.deforms = true;
@@ -158,12 +165,13 @@ static std::shared_ptr<const motion::Deformer> MeshDeformer(ShapeStorage const& 
     const bool verbatim = storage.verbatim;
     Mesh const* converted = storage.mesh.get();
     deformer->evaluate = [conversion, verbatim, timeCodesPerSecond, converted](double time, motion::GeometryAt& out) {
-        std::vector<float> points;
+        std::vector<float> points, normals;
         if (!PointsAt(conversion->desc, time, timeCodesPerSecond, points)) return false;
         if (conversion->reevaluation)
             return mesh::Reevaluate(*conversion->reevaluation, *converted, points, out.vertices, out.normals,
                                     out.tangents);
-        auto mesh = ConvertAt(*conversion, verbatim, points);
+        NormalsAt(conversion->desc, time, normals);
+        auto mesh = ConvertAt(*conversion, verbatim, points, normals);
         if (!mesh) return false;
         mesh->ensureTangents();
         out.vertices = std::move(mesh->vertices);
@@ -313,6 +321,108 @@ std::shared_ptr<EnvironmentStorage> Scene::Impl::buildEnvironment(
     return storage;
 }
 
+// The visible volume instances: each under its volume material (slot 0), or as
+// the default volume of its density field, in scene units. Grids load once;
+// one that cannot be read is an Error diagnostic and its volume is left out.
+std::shared_ptr<const volume::VolumeSet> Scene::Impl::buildVolumes()
+{
+    auto set = std::make_shared<volume::VolumeSet>();
+    const float unit = float(metersPerUnit());
+    std::set<std::pair<uint64_t, std::string>> failed;  // fields reported this commit
+    volumes.forEach([](uint64_t, VolumeEntry& entry) {
+        for (VolumeEntry::Applied& applied : entry.applied) applied.used = false;
+    });
+    instances.forEach([&](uint64_t instanceHandle, InstanceTable::Instance const& instance) {
+        if (instance.prototype().kind() != PrototypeId::Kind::Volume || !instance.visible()) return;
+        const Sampled<Matrix4d> motion = instance.motion();
+        if (std::any_of(motion.begin(), motion.end(), [&](auto const& sample) {
+                return !(sample.value == motion.front().value);
+            }) && volumeWarnedMotion.insert(instanceHandle).second)
+            diagnose(DiagnosticLevel::Warning, "volume", "a volume moves; it renders without motion blur, at its "
+                     "transform nearest the frame time");
+        const uint64_t handle = instance.prototype().value();
+        VolumeEntry& entry = volumes.get(handle, "volume (of an instance)");
+        VolumeDesc const& desc = entry.desc;
+        auto load = [&](VolumeFieldDesc const& field) -> std::shared_ptr<const volume::Grid> {
+            if (failed.count({handle, field.name})) return nullptr;
+            std::shared_ptr<const volume::Grid>& grid = entry.grids[field.name];
+            if (grid) return grid;
+            try {
+                grid = field.file.empty()
+                           ? volume::DenseGrid(field.dims, static_cast<float const*>(field.values.data),
+                                               field.indexToObject)
+                           : volume::LoadGrid(field.file, field.gridName, field.gridIndex);
+            } catch (std::exception const& e) {
+                diagnose(DiagnosticLevel::Error, "volume", std::string(e.what()) + "; the volume is not rendered");
+                failed.insert({handle, field.name});
+                return nullptr;
+            }
+            if (grid->nonFiniteValues > 0)
+                diagnose(DiagnosticLevel::Warning, "volume", volume::NonFiniteNote(*grid, field.file));
+            return grid;
+        };
+        VolumeFieldDesc const* density = nullptr;
+        for (VolumeFieldDesc const& field : desc.fields)
+            if (field.name == "density") density = &field;
+        if (!density && desc.fields.size() == 1) density = &desc.fields.front();
+
+        const MaterialId id = instance.materials().empty() ? MaterialId{} : instance.materials().front();
+        MaterialEntry const* material = id ? &materials.get(id.v, "material") : nullptr;
+        if (material && !material->volume && material->problems.empty() &&
+            volumeWarnedMaterials.insert({handle, id.v}).second)
+            diagnose(DiagnosticLevel::Warning, "volume", "material " + material->label() +
+                     " of a volume is not a MaterialX volume material; the default volume renders");
+        if (material && material->volume && !desc.fields.empty()) {
+            auto found = std::find_if(entry.applied.begin(), entry.applied.end(), [&](VolumeEntry::Applied const& a) {
+                return a.shader == material->volume && a.unit == unit;
+            });
+            if (found == entry.applied.end()) {
+                volume::MaterialFields fields;
+                fields.domain = load(density ? *density : desc.fields.front());
+                if (!fields.domain) return;
+                bool readable = true;
+                fields.find = [&](std::string const& name) -> std::shared_ptr<const volume::Grid> {
+                    for (VolumeFieldDesc const& field : desc.fields)
+                        if (field.name == name) {
+                            auto grid = load(field);
+                            readable = readable && grid;
+                            return grid;
+                        }
+                    return nullptr;
+                };
+                volume::MaterialVolumes applied = volume::ApplyMaterial(*material->volume, fields, unit);
+                if (!readable) return;
+                for (std::string const& note : applied.notes)
+                    diagnose(DiagnosticLevel::Warning, "volume", "volume material " + material->label() + ": " + note);
+                entry.applied.push_back({material->volume, unit, std::move(applied)});
+                found = std::prev(entry.applied.end());
+            }
+            found->used = true;
+            if (found->volumes.supported) {
+                for (volume::Placed placed : found->volumes.placed) {
+                    placed.worldToIndex = volume::WorldToIndex(*placed.grid, instance.world());
+                    set->volumes.push_back(std::move(placed));
+                }
+                return;
+            }
+        }
+        if (!density) {
+            if (failed.insert({handle, ""}).second)
+                diagnose(DiagnosticLevel::Error, "volume", "a volume has no density field; it is not rendered");
+            return;
+        }
+        const std::shared_ptr<const volume::Grid> grid = load(*density);
+        if (!grid || grid->activeVoxels == 0) return;
+        set->volumes.push_back(volume::PlaceDefault(
+            grid, instance.world(), {desc.extinction[0], desc.extinction[1], desc.extinction[2]},
+            {desc.albedo[0], desc.albedo[1], desc.albedo[2]}, desc.anisotropy, unit));
+    });
+    volumes.forEach([](uint64_t, VolumeEntry& entry) {
+        std::erase_if(entry.applied, [](VolumeEntry::Applied const& applied) { return !applied.used; });
+    });
+    return set;
+}
+
 // Lights, and the light and shadow link categories: a category bit per
 // distinct category of the lights (at most 32 of each kind), in light order.
 std::shared_ptr<LightStorage> Scene::Impl::buildLights(color::ColorManagement const& colorManagement)
@@ -412,6 +522,23 @@ std::optional<detail::PlacementInfo> Revision::placement(int id) const
     return info;
 }
 
+// The Embree geometry of a converted shape, and its prototype scene when it
+// is instanced.
+static void BuildEmbree(ShapeStorage& shape, RTCDevice device, BvhQuality quality)
+{
+    Mesh* mesh = shape.mesh.get();
+    mesh->bvhQuality = quality;
+    if (!shape.instanced) {
+        mesh->createEmbreeGeometry(device);
+    } else {
+        shape.scene = rtcNewScene(device);
+        SetSceneBvhQuality(shape.scene, quality);
+        mesh->setupEmbree(device, shape.scene);
+        rtcCommitScene(shape.scene);
+    }
+    shape.embree = true;
+}
+
 // Places revision.placed[id] (visible) as Embree geometry `id` of the
 // revision's top-level scene, with its maps.
 void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
@@ -424,19 +551,8 @@ void Scene::Impl::attach(Revision& revision, unsigned id, RTCDevice device)
     if (placed.shape) {
         ShapeStorage& shape = *placed.shape;
         Mesh* mesh = shape.mesh.get();
-        if (!shape.embree) {
-            const BvhQuality quality = ResolveBvhQuality(options.bvhQuality, false, bool(shape.conversion));
-            mesh->bvhQuality = quality;
-            if (!shape.instanced) {
-                mesh->createEmbreeGeometry(device);
-            } else {
-                shape.scene = rtcNewScene(device);
-                SetSceneBvhQuality(shape.scene, quality);
-                mesh->setupEmbree(device, shape.scene);
-                rtcCommitScene(shape.scene);
-            }
-            shape.embree = true;
-        }
+        if (!shape.embree)
+            BuildEmbree(shape, device, ResolveBvhQuality(options.bvhQuality, false, bool(shape.conversion)));
         manager.place(key, mesh, shape.instanced);
         if (!shape.instanced) {
             rtcAttachGeometryByID(top, mesh->geom, id);
@@ -628,11 +744,13 @@ std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vec
     next->environment = committed->environment;
     next->lights = committed->lights;
     next->defaultDome = committed->defaultDome;
+    next->volumes = committed->volumes;
     manager.colorManagement = previous.colorManagement;
     manager.metersPerUnit = previous.metersPerUnit;
     manager.environment = previous.environment;
     manager.noEnvironment = previous.noEnvironment;
     manager.lights = previous.lights;
+    manager.volumes = previous.volumes;
     manager.lightLinking = previous.lightLinking;
     auto still = std::make_shared<motion::Inputs>();
     still->timeCodesPerSecond = options.timeCodesPerSecond;
@@ -663,6 +781,7 @@ void Scene::Impl::publish(std::shared_ptr<Revision> next, std::optional<std::vec
         }
         manager.max_depth = renderSettings.maxDepth;
         manager.rr_min_depth = renderSettings.rouletteDepth;
+        manager.max_volume_depth = renderSettings.maxVolumeDepth;
         manager.environmentSampling = renderSettings.environmentSampling;
         manager.emissiveSphereNee = renderSettings.emissiveSphereNee;
         manager.separateDome = renderSettings.separateDome;
@@ -929,7 +1048,9 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         // Last: destroyed first, it waits for its tasks (a cancelled commit unwinds past the wait).
         tbb::task_group group;
     } ahead;
-    const bool lightingOnly = committed && (edits & ~(DirtyKind::Light | DirtyKind::Environment)) == 0;
+    // Volumes are no geometry of the acceleration structure (volume boxes are clipped by the integrator).
+    const bool lightingOnly =
+        committed && (edits & ~(DirtyKind::Light | DirtyKind::Environment | DirtyKind::Volume)) == 0;
     auto convertAhead = [&] {
         if (ahead.plan) return;
         try {
@@ -995,19 +1116,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                     item.error = error.what();
                     return;
                 }
-                // As attach() builds it.
-                if (Mesh* mesh = storage.mesh.get()) {
-                    mesh->bvhQuality = subdivision.bvhQuality;
-                    if (!storage.instanced) {
-                        mesh->createEmbreeGeometry(device);
-                    } else {
-                        storage.scene = rtcNewScene(device);
-                        SetSceneBvhQuality(storage.scene, subdivision.bvhQuality);
-                        mesh->setupEmbree(device, storage.scene);
-                        rtcCommitScene(storage.scene);
-                    }
-                    storage.embree = true;
-                }
+                if (storage.mesh) BuildEmbree(storage, device, subdivision.bvhQuality);
             });
         }
     };
@@ -1081,6 +1190,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                     [&](uint64_t, EnvironmentDesc& environment) { AddEnvironmentOutlook(outlook, environment); });
                 spheres.forEach([&](uint64_t, SpheresEntry&) { outlook.spheres = true; });
                 curves.forEach([&](uint64_t, CurvesEntry&) { outlook.curves = true; });
+                volumes.forEach([&](uint64_t, VolumeEntry&) { outlook.volumes = true; });
                 bool singleSided = false;
                 meshes.forEach([&](uint64_t, MeshEntry& mesh) {
                     singleSided = singleSided || !mesh.desc.doubleSided || mesh.desc.singleSidedFaces.count > 0;
@@ -1094,6 +1204,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         for (size_t i = 0; i < jobs.size(); ++i) {
             const bool compiledOk = bool(jobs[i].material);
             pending[i]->compiled = finishCompile(jobs[i]);
+            pending[i]->volume = std::move(jobs[i].volume);
             if (!compiledOk)
                 pending[i]->problems.push_back({jobs[i].label, "", "failed to load (" +
                     (jobs[i].failure.empty() ? std::string("unknown error") : jobs[i].failure) + ")"});
@@ -1119,6 +1230,17 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     if (images) images->collect();
     inspectMaterials(entries);
     checkStrict();
+    if (std::any_of(entries.begin(), entries.end(), [](MaterialEntry* entry) { return bool(entry->volume); }))
+        instances.forEach([&](uint64_t, InstanceTable::Instance const& instance) {
+            if (instance.prototype().kind() == PrototypeId::Kind::Volume) return;
+            for (MaterialId id : instance.materials()) {
+                if (!id) continue;
+                MaterialEntry& entry = materials.get(id.v, "material");
+                if (!entry.volume || std::exchange(entry.surfaceWarned, true)) continue;
+                diagnose(DiagnosticLevel::Warning, "material", "volume material " + entry.label() +
+                         " is bound to a surface, which renders with the default grey material");
+            }
+        });
     std::vector<std::shared_ptr<Material>> used;
     used.reserve(entries.size());
     detail::SceneAccess::MaterialOutputTable usedOutputs;
@@ -1238,6 +1360,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 ShapeStorage::Conversion conversion;
                 conversion.desc = shape.entry->desc;
                 conversion.desc.points = Sorted(conversion.desc.points);
+                conversion.desc.normalSamples = Sorted(conversion.desc.normalSamples);
                 conversion.counts = shape.counts;
                 conversion.slotMaterials = shape.slotMaterials;
                 conversion.level = shape.level;
@@ -1380,6 +1503,20 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                      false);
         if (deformingCurves)
             diagnose(DiagnosticLevel::Warning, "geometry", motion::WarnDeformingCurves(), false);
+        // The Embree geometry of the shapes placed for the first time, which
+        // attach() would build one after the other.
+        std::vector<ShapeStorage*> unbuilt;
+        for (int id = 0; id < placed.size(); ++id) {
+            const PlacedTable::Placed entry = placed[id];
+            if (entry.shape && !entry.shape->embree && instances.records().visible(entry.instance))
+                unbuilt.push_back(entry.shape.get());
+        }
+        std::sort(unbuilt.begin(), unbuilt.end());
+        unbuilt.erase(std::unique(unbuilt.begin(), unbuilt.end()), unbuilt.end());
+        tbb::parallel_for(size_t(0), unbuilt.size(), [&](size_t i) {
+            BuildEmbree(*unbuilt[i], device,
+                        ResolveBvhQuality(options.bvhQuality, false, bool(unbuilt[i]->conversion)));
+        });
     }
     if (greyUsed) used.push_back(grey);
 
@@ -1521,6 +1658,13 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
     manager.environment = environment->environment;
     manager.noEnvironment = environment->black;
     manager.lights = lightStorage->lights;
+    next->volumes = buildVolumes();
+    manager.volumes = next->volumes;
+    if (manager.metersPerUnit != 1.0f && warnedVolumeMetersPerUnit != metersPerUnit() &&
+        volume::HasVolumes(next->volumes)) {
+        warnedVolumeMetersPerUnit = metersPerUnit();
+        diagnose(DiagnosticLevel::Warning, "volume", VolumeMetersPerUnitNote(metersPerUnit()));
+    }
     manager.lightLinking = !lightStorage->lightCategories.empty() || !lightStorage->shadowCategories.empty();
     if (manager.lightLinking) {
         auto mask = [](revision::LinkCategories<std::string> const& categories, std::vector<std::string> const& names) {
@@ -1545,7 +1689,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
 
     // A scene with no lights, emissive geometry or environment would render
     // black: usdview's default dome. Here, where it is added unasked, emissive
-    // geometry stands in for the lights; the Hydra delegate applies the host's
+    // geometry (or a volume) stands in for the lights; the Hydra delegate applies the host's
     // dome whatever the scene emits (scene_bridge.cpp _ApplyDefaultDome).
     next->defaultDome.reset();
     const bool domeCandidate = options.defaultDome && environment->black && manager.lights.empty();

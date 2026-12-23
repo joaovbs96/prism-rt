@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # Tests a Linux package (tools/package_linux.py) on a machine without a GPU,
-# a GPU driver, a Vulkan loader or OpenGL: the package-test and
-# package-usdview-test stages of tools/ci/manylinux/Containerfile run it in
-# the clean manylinux image with those removed, and it runs on any such
-# machine as well.
+# a GPU driver, a Vulkan loader or OpenGL: the package-usdview-test stage of
+# tools/ci/manylinux/Containerfile runs it in the clean manylinux image with
+# those removed, and it runs on any such machine as well.
 #
 #   package_no_gpu_test.sh [--usdview] [--compare <prism_compare_images>] [--sdk <dir>]
-#                          <package archive> <work dir>
+#                          [--sdk-release <dir>] <package archive> <work dir>
 #
 # 1. Unpacks the archive into <work dir>/package.
 # 2. Fails if the system has libvulkan.so.1 or libGL.so.1 (ldconfig -p, and
@@ -28,29 +27,37 @@
 #    headers and the package's lib/ with the system's C++ compiler, runs them
 #    (render.cpp renders 16x16 through the public API on the CPU fallback),
 #    then checks again that no Vulkan loader or libGL is installed.
+# 8. With --sdk-release <dir> (tests/sdk_release, beside tests/sdk_package):
+#    its run_release_test.cmake on the unpacked package (-DPACKAGE_DIR): a
+#    project that finds the package's CMake package alone, links Prism::prism
+#    and renders on the CPU, and the missing component's message.
+# 9. Moves the package to another folder, whose name has a space: the Cornell
+#    box again, the same pixels, and with --sdk-release step 8 again.
 #
 # The logs of each step stay in <work dir>/logs.
 set -euo pipefail
 
-usdview=0 compare=prism_compare_images sdk=""
+usdview=0 compare=prism_compare_images sdk="" sdk_release=""
 while [ $# -gt 0 ]; do
     case $1 in
         --usdview) usdview=1; shift ;;
         --compare) compare=$2; shift 2 ;;
         --sdk) sdk=$2; shift 2 ;;
+        --sdk-release) sdk_release=$2; shift 2 ;;
         -*) echo "unknown option $1" >&2; exit 2 ;;
         *) break ;;
     esac
 done
 if [ $# -ne 2 ]; then
-    echo "usage: $0 [--usdview] [--compare <prism_compare_images>] [--sdk <dir>] <package archive> <work dir>" >&2
+    echo "usage: $0 [--usdview] [--compare <prism_compare_images>] [--sdk <dir>] [--sdk-release <dir>]" \
+         "<package archive> <work dir>" >&2
     exit 2
 fi
 archive=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 mkdir -p "$2"
 work=$(cd "$2" && pwd)
 logs=$work/logs
-rm -rf "$work/package" "$work/renders" "$work/sdk" "$logs"
+rm -rf "$work/package" "$work/moved package" "$work/renders" "$work/sdk" "$work/sdk-release" "$logs"
 mkdir -p "$work/package" "$work/renders" "$work/cache" "$work/home" "$logs"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -77,14 +84,15 @@ check_no_gpu_libraries() {  # check_no_gpu_libraries <when>
     pass "$1: no libvulkan.so.1 or libGL.so.1 on the system"
 }
 
-# 1. Unpack.
-tar -xzf "$archive" -C "$work/package"
+# 1. Unpack. A root without the archive's user ids (a user namespace) cannot restore its owners.
+tar --no-same-owner -xzf "$archive" -C "$work/package"
 # The top-level folder is prismrt-<version>, the archive holds nothing else.
 top=$(ls "$work/package")
 [ "$(printf '%s\n' "$top" | wc -l)" -eq 1 ] && case $top in prismrt-*) true ;; *) false ;; esac ||
     fail "$(basename "$archive") does not hold one prismrt-<version> folder: $top"
 package=$work/package/$top
 [ -x "$package/bin/PrismRT" ] || fail "$(basename "$archive") has no $top/bin/PrismRT"
+[ -f "$package/lib/prism_shaders.pack" ] || fail "$(basename "$archive") has no $top/lib/prism_shaders.pack"
 pass "unpacked $(basename "$archive") ($(du -sm "$package" | cut -f1) MiB)"
 
 check_no_gpu_libraries "before the tests"
@@ -193,4 +201,39 @@ if [ -n "$sdk" ]; then
     pass "public API ($("$compiler" --version | head -n 1)): $(grep '^rendered' "$logs/sdk_render.log")"
     check_no_gpu_libraries "after the compiler and the programs"
 fi
+
+# 8. The package's CMake package: a project that finds it alone and renders
+#    on the CPU. The program finds libprism through its run path, without the
+#    launchers' environment. Unix Makefiles: the image has no Ninja.
+check_sdk_release() {  # check_sdk_release <log> <what>
+    local log=$1
+    ( export PRISM_CACHE_DIR="$work/cache" XDG_CACHE_HOME="$work/cache" HOME="$work/home"
+      cmake -DPACKAGE_DIR="$package" -DCONFIG=RelWithDebInfo -DSOURCE="$sdk_release" -DWORK="$work/sdk-release" \
+          -DGENERATOR="Unix Makefiles" -P "$sdk_release/run_release_test.cmake" ) > "$log" 2>&1 ||
+        { tail -n 40 "$log" >&2; fail "the program built with find_package(Prism) on $2 failed"; }
+    grep -q "sdk release: ok" "$log" ||
+        { tail -n 40 "$log" >&2; fail "$(basename "$log") does not end with its ok line"; }
+    pass "find_package(Prism) on $2: $(grep '^centre' "$log")"
+}
+if [ -n "$sdk_release" ]; then
+    sdk_release=$(cd "$sdk_release" && pwd)
+    [ -f "$sdk_release/run_release_test.cmake" ] || fail "$sdk_release has no run_release_test.cmake"
+    check_sdk_release "$logs/sdk_release.log" "the package"
+fi
+
+# 9. The package moved: nothing in it names the folder it was in.
+moved="$work/moved package/tools/$top"
+rm -rf "$work/moved package"
+mkdir -p "$(dirname "$moved")"
+mv "$package" "$moved"
+package=$moved
+scene=$package/bin/assets/scenes/CornellBox.usda
+render_args[1]=$scene
+run_package "$logs/render_moved.log" "$package/bin/PrismRT" "${render_args[@]}" --device auto \
+        --output "$work/renders/moved.exr" ||
+    { tail -n 40 "$logs/render_moved.log" >&2; fail "the render of the moved package failed"; }
+"$compare" "$work/renders/a.exr" "$work/renders/moved.exr" --exact > "$logs/compare_moved.log" 2>&1 ||
+    { cat "$logs/compare_moved.log" >&2; fail "the moved package renders another image (prism_compare_images --exact)"; }
+pass "the moved package renders the same image"
+[ -z "$sdk_release" ] || check_sdk_release "$logs/sdk_release_moved.log" "the moved package"
 echo "package test passed: $(basename "$archive")"

@@ -54,6 +54,7 @@
 #include <pxr/usd/usdSkel/root.h>
 #include <pxr/usd/usdSkel/skeletonQuery.h>
 #include <pxr/usd/usdSkel/skinningQuery.h>
+#include <pxr/usd/usdSkel/utils.h>
 #include "mesh/implicit_mesh.h"
 #include <pxr/imaging/geomUtil/capsuleMeshGenerator.h>
 #include <pxr/imaging/geomUtil/coneMeshGenerator.h>
@@ -140,14 +141,25 @@ namespace mx = MaterialX;
 struct UsdBindingCaches {
     std::map<TfToken, std::unique_ptr<UsdShadeMaterialBindingAPI::BindingsCache>> bindings;
     UsdShadeMaterialBindingAPI::CollectionQueryCache collections;
+    // The bound material (or the empty path) of each prim CollectBoundMaterials resolved.
+    std::unordered_map<SdfPath, SdfPath, SdfPath::Hash> resolved;
 
+    // Safe from several threads once each purpose has its cache.
     UsdShadeMaterialBindingAPI::BindingsCache* For(TfToken const& purpose)
     {
+        if (auto found = bindings.find(purpose); found != bindings.end()) return found->second.get();
         auto& cache = bindings[purpose];
         if (!cache) cache = std::make_unique<UsdShadeMaterialBindingAPI::BindingsCache>();
         return cache.get();
     }
 };
+
+// The purposes a list of binding purposes stands for: full, then allPurpose when empty.
+inline std::vector<TfToken> const& BindingPurposes(std::vector<TfToken> const& purposes)
+{
+    static const std::vector<TfToken> defaults{UsdShadeTokens->full, UsdShadeTokens->allPurpose};
+    return purposes.empty() ? defaults : purposes;
+}
 
 // The material bound for the first of `purposes` with a binding (the empty
 // token is allPurpose), as Hydra resolves UsdRenderSettings
@@ -157,8 +169,7 @@ inline UsdShadeMaterial ComputeBoundMaterialFor(UsdPrim const& prim,
                                                 std::vector<TfToken> const& purposes,
                                                 UsdBindingCaches* caches = nullptr)
 {
-    static const std::vector<TfToken> defaults{UsdShadeTokens->full, UsdShadeTokens->allPurpose};
-    for (TfToken const& purpose : purposes.empty() ? defaults : purposes) {
+    for (TfToken const& purpose : BindingPurposes(purposes)) {
         UsdRelationship binding;
         const UsdShadeMaterialBindingAPI api(prim);
         UsdShadeMaterial material = caches
@@ -199,10 +210,23 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
                       UsdTimeCode time = UsdTimeCode::Default(),
                       UsdBindingCaches* bindingCaches = nullptr);
 
+// The material prim data source of a volume material's network
+// (materials::ReadVolumeMaterial), or null: it has no MaterialX volume output.
+HdContainerDataSourceHandle UsdVolumeMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time);
+
 // Mesh sources of gprims for the shared conversion (usd_primvars.cpp).
 namespace prism::usd_detail {
+// What UsdSkel moves of a mesh, in the mesh's own space.
+struct SkinnedMesh {
+    pxr::VtVec3fArray points;
+    prism::usd::UsdPrimvarData normals;  // the authored ones; empty: none, or none that UsdSkel can skin
+};
+using SkinnedMeshes = std::unordered_map<pxr::SdfPath, SkinnedMesh, pxr::SdfPath::Hash>;
+
+// A mesh's authored normals: primvars:normals takes precedence over normals (UsdGeomPointBased).
+prism::usd::UsdPrimvarData ReadNormals(pxr::UsdGeomMesh const& mesh, pxr::UsdTimeCode time);
 std::optional<prism::usd::UsdMeshSource> MeshSourceFromUsd(pxr::UsdGeomMesh const& mesh, pxr::UsdTimeCode time,
-                                                          pxr::VtVec3fArray const* skinnedPoints = nullptr);
+                                                          SkinnedMesh const* skinned = nullptr);
 bool IsImplicitSurface(pxr::UsdPrim const& prim);
 std::optional<prism::usd::UsdMeshSource> ImplicitMeshSource(pxr::UsdPrim const& prim, pxr::UsdTimeCode time);
 } // namespace prism::usd_detail
@@ -381,8 +405,9 @@ private:
         // Hydra delegate.
         std::vector<int32_t> faceSlots;
         std::vector<std::vector<int>> coverSets;
-        // Deforming meshes: the points at each motion time (collectMotion).
-        std::shared_ptr<const std::vector<pxr::VtVec3fArray>> pointSamples;
+        // Deforming meshes: the points at each motion time (collectMotion), and
+        // the normals of the skinned ones that have them.
+        std::shared_ptr<const std::vector<pxr::VtVec3fArray>> pointSamples, normalSamples;
     };
     struct MeshPlacement {
         size_t shape = 0;
@@ -489,23 +514,24 @@ private:
     std::vector<Material*> subsetMaterials(pxr::UsdPrim const& prim);
 
     size_t shapeFor(pxr::UsdPrim const& prim, bool instanced);
+    void readShape(Shape& shape);
 
     // A shape's mesh for the scene: views of its Vt arrays, which the scene
     // holds through the shared source.
     static prism::MeshDesc MeshDescOf(Shape const& shape, std::vector<double> const& motionTimes = {});
 
-    // Skinned points of a mesh bound to a skeleton (UsdSkel), at the load
-    // time; null for other meshes.
-    pxr::VtVec3fArray const* skinnedPoints(pxr::UsdPrim const& prim);
+    // The skinned points and normals of a mesh bound to a skeleton (UsdSkel),
+    // at the load time; null for other meshes.
+    prism::usd_detail::SkinnedMesh const* skinnedMesh(pxr::UsdPrim const& prim);
 
-    // UsdSkel linear blend skinning of the meshes under each SkelRoot at the
-    // load time (UsdSkelCache; the stage is not edited). Skinned points are
+    // UsdSkel skinning of the meshes under each SkelRoot at the load time
+    // (UsdSkelCache; the stage is not edited). Skinned points and normals are
     // computed in skeleton space and brought into each mesh's own space, so
     // the mesh keeps its transform. Blend shapes are not applied.
     void skinMeshes(pxr::UsdStageRefPtr const& stage);
 
     void skinMeshesAt(pxr::UsdStageRefPtr const& stage, pxr::UsdTimeCode time, pxr::UsdGeomXformCache& xformCache,
-                      std::unordered_map<pxr::SdfPath, pxr::VtVec3fArray, pxr::SdfPath::Hash>* skinned);
+                      prism::usd_detail::SkinnedMeshes* skinned);
 
     void addGprim(pxr::UsdPrim const& prim);
 
@@ -585,7 +611,7 @@ private:
     std::unordered_map<pxr::SdfPath, std::pair<bool, std::vector<Instance>>, pxr::SdfPath::Hash> m_placementCache;
     std::map<std::pair<int, pxr::SdfPath>, int> m_instancerChains;
     std::map<std::pair<pxr::SdfPath, int>, int> m_primIds;
-    std::unordered_map<pxr::SdfPath, pxr::VtVec3fArray, pxr::SdfPath::Hash> m_skinnedPoints;
+    prism::usd_detail::SkinnedMeshes m_skinnedMeshes;
     // Motion: the sample times (offsets from the load time; empty: none),
     // a transform pass running, and the frame time it samples from.
     std::vector<double> m_motionTimes;

@@ -14,6 +14,7 @@ struct MneeGlassBounds;
 
 struct LightTable;
 class OpaqueOccluders;
+struct CpuVolumes;
 
 // While one lives, blurring CPU renders take one instant per pass, as the GPU
 // devices do (PRISM_MOTION_TIME=pass).
@@ -40,6 +41,8 @@ struct CpuSceneState {
     // A blurring render's motion layer (its light table leaves the moving
     // emitters out); null: the static scene.
     std::shared_ptr<const prism::motion::Layer> motion;
+    // The scene's volumes (cpu_volumes.h; null: none).
+    std::shared_ptr<const CpuVolumes> volumes;
 };
 
 // CPU rendering (Embree intersection, TBB parallelism, MDL native code): the

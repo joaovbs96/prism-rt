@@ -50,9 +50,11 @@
 #include "metal_spirv_cross.h"
 #else
 namespace prism::device::metal {
+inline uint32_t SpirvVolumeSlot() { return 0; }
 inline uint32_t SpirvImageBase() { return 0; }
 inline std::string SpirvToMslSignature() { return {}; }
 inline uint32_t MaterialFunctionTableSlot() { return 0; }
+PRISM_INTERNAL_API bool UsesSpirvCrossPath();
 inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* error)
 {
     if (error) *error = "built without SPIRV-Cross";
@@ -69,6 +71,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include "device/gpu/acceleration_budget.h"
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/gpu_motion.h"
+#include "device/gpu/gpu_volumes.h"
 #include "device/gpu/program_set_cache.h"
 #include "device/gpu/program_set_code.h"
 #include "device/gpu/gpu_scene.h"
@@ -82,6 +85,8 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include "material/program/layout_rules.h"
 #include "material/program/texcoord_sets.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
+#include "shared/gpu_volumes.h"
 #include "core/progress.h"
 #include "core/system_utils.h"
 #include "texture/gpu_file.h"
@@ -572,6 +577,8 @@ id<MTLComputePipelineState> ArchivedComputePipeline(id<MTLDevice> device, MTLCom
 
 } // namespace
 
+bool metal::UsesSpirvCrossPath() { return SpirvCrossPath(); }
+
 struct MetalDevice::Impl {
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> queue = nil;
@@ -789,7 +796,34 @@ struct MetalDevice::Impl {
     void setBuffer(int slot, id<MTLBuffer> buffer);
     // Resizes a per-render buffer slot to at least `size` bytes.
     id<MTLBuffer> renderBuffer(int slot, size_t size);
-    bool dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error);
+    // `stop`: ends a dispatch cut into several command buffers between them (false, no error).
+    bool dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error,
+                  std::function<bool()> const& stop);
+
+    // Volumes (gpu_volumes.h), as on Vulkan: the buffer of the scene's grids,
+    // tables and records, its layout, its entry in the shader converter's descriptor
+    // heap (after the images), and the thread ranges of the dispatches.
+    id<MTLBuffer> volumeBuffer = nil;
+    gpu::VolumeLayout volumeLayout;
+    uint32_t volumeHeapEntry = 0;
+    gpu::VolumeRanges volumeRanges;
+    GpuFrame volumeView{}; // the view volumeRanges was measured with
+    // The threads [first, end) of a dispatch that one command buffer runs.
+    struct ThreadRange {
+        uint32_t first = 0, end = 0;
+    };
+    // The scene has volumes and its kernels the code for them.
+    bool rendersVolumes() const { return volumeBuffer && data && data->volumes; }
+    // Uploads the scene's volumes (nothing when their grids are held already,
+    // but the records).
+    bool uploadVolumes(std::string* error);
+    void releaseVolumes();
+    bool dispatchVolumes(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error,
+                         std::function<bool()> const& stop);
+    // Runs the kernel in one command buffer and waits for it. `range`: only
+    // those threads (scenes with volumes).
+    bool run(GpuFrame const& work, uint32_t threads, double* gpuSeconds, std::string* error,
+             ThreadRange const* range = nullptr);
 
     // A command buffer failed in a way that loses the device (a watchdog
     // timeout, revoked access, a removed GPU: metal::LosesDevice), or a
@@ -1795,7 +1829,8 @@ bool MetalDevice::Impl::setInstant(SceneManager& scene, std::shared_ptr<const pr
 void MetalDevice::Impl::writeHeap()
 {
 #if PRISM_HAS_METAL_IRCONVERTER
-    const size_t entries = kSlotImageBase + std::max<size_t>(1, images.size());
+    volumeHeapEntry = uint32_t(kSlotImageBase + std::max<size_t>(1, images.size()));
+    const size_t entries = volumeHeapEntry + (volumeBuffer ? 1u : 0u);
     if (!resourceHeap || resourceHeap.length < entries * sizeof(IRDescriptorTableEntry))
         resourceHeap = buffer(nullptr, entries * sizeof(IRDescriptorTableEntry));
     auto* heap = static_cast<IRDescriptorTableEntry*>(resourceHeap.contents);
@@ -1807,6 +1842,7 @@ void MetalDevice::Impl::writeHeap()
     if (accelerationHeader) IRDescriptorTableSetAccelerationStructure(&heap[kSlotAccel], accelerationHeader.gpuAddress);
     for (size_t i = 0; i < images.size(); ++i)
         IRDescriptorTableSetTexture(&heap[kSlotImageBase + i], images[i], 0.0f, 0);
+    if (volumeBuffer) IRDescriptorTableSetBuffer(&heap[volumeHeapEntry], volumeBuffer.gpuAddress, volumeBuffer.length);
 #endif
     if (SpirvCrossPath()) {
         // One 8-byte entry per binding (metal_spirv_cross.h), allocated for the
@@ -1824,6 +1860,7 @@ void MetalDevice::Impl::writeHeap()
             if (slot != kSlotAccel && buffers[slot]) table[slot] = buffers[slot].gpuAddress;
         if (instanceStructure) table[kSlotAccel] = ResourceId(instanceStructure.gpuResourceID);
         for (size_t i = 0; i < samplers.size(); ++i) table[kSlotImageBase + i] = ResourceId(samplers[i].gpuResourceID);
+        if (volumeBuffer) table[metal::SpirvVolumeSlot()] = volumeBuffer.gpuAddress;
         for (size_t i = 0; i < written; ++i)
             table[metal::SpirvImageBase() + i] = ResourceId(images[i].gpuResourceID);
     }
@@ -1831,6 +1868,7 @@ void MetalDevice::Impl::writeHeap()
     readResources = [NSMutableArray array];
     for (int slot = 0; slot < kSlotCount; ++slot)
         if (buffers[slot]) [readResources addObject:buffers[slot]];
+    if (volumeBuffer) [readResources addObject:volumeBuffer];
     for (id<MTLTexture> t : images) [readResources addObject:t];
     for (id<MTLAccelerationStructure> s : primitiveStructures) [readResources addObject:s];
     if (instanceStructure) [readResources addObject:instanceStructure];
@@ -2724,6 +2762,7 @@ bool MetalDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
                                                           data->images[i]->width(), data->images[i]->height()), 0);
             return false;
         }
+    if (!uploadVolumes(error)) return false;
     auto const t4 = Clock::now();
     if (!buildAccelerationStructures(sameGeometry, error)) return false;
     totalKeptStructures += keptStructures;
@@ -2801,14 +2840,122 @@ bool MetalDevice::Impl::moveInstances(SceneManager& scene)
     return true;
 }
 
-bool MetalDevice::Impl::dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error)
+void MetalDevice::Impl::releaseVolumes()
+{
+    // The resource list also holds the buffer, and what the scene before used:
+    // gone before free memory is measured (writeHeap makes the list again).
+    readResources = nil;
+    volumeBuffer = nil;
+    volumeLayout = {};
+    volumeRanges.reset();
+}
+
+bool MetalDevice::Impl::uploadVolumes(std::string* error)
+{
+    if (!data->volumes) {
+        releaseVolumes();
+        return true;
+    }
+    gpu::VolumeLayout layout = gpu::PlanVolumes(*data->volumes);
+    const bool kept = volumeBuffer && gpu::SameVolumeGrids(volumeLayout, layout);
+    volumeRanges.reset();
+    if (!kept) {
+        releaseVolumes();
+        // The scene's buffers and images are allocated already, and the
+        // acceleration structures check what is left after the volumes.
+        if (std::string reason =
+                gpu::VolumeMemoryError(layout.bytes(), uint64_t(device.maxBufferLength), freeDeviceMemory(), 0);
+            !reason.empty()) {
+            if (error) *error = std::move(reason);
+            return false;
+        }
+        volumeBuffer = buffer(nullptr, size_t(layout.bytes()), "cannot allocate the scene's volume grids");
+    }
+    // Shared storage, and no dispatch in flight: the host writes in place.
+    auto* words = static_cast<uint32_t*>(volumeBuffer.contents);
+    const std::vector<uint32_t> header = gpu::VolumeHeader(*data->volumes, layout, data->maxVolumeDepth);
+    std::memcpy(words, header.data(), Bytes(header));
+    if (!kept) {
+        for (auto const& placed : layout.grids) {
+            std::memcpy(words + placed.words, placed.grid->words.data(), Bytes(placed.grid->words));
+            std::memcpy(words + placed.majorants, placed.grid->majorant.data(), Bytes(placed.grid->majorant));
+        }
+        for (auto const& placed : layout.tables) {
+            std::memcpy(words + placed.values, placed.table->values.data(), Bytes(placed.table->values));
+            std::memcpy(words + placed.majorants, placed.table->majorant.data(), Bytes(placed.table->majorant));
+        }
+    }
+    if (gpu::GpuVerbose())
+        std::cerr << std::format("PrismRT Metal: {} volumes, {} grids ({}{})\n", data->volumes->volumes.size(),
+                                 layout.grids.size(), gpu::MemorySize(layout.bytes()), kept ? ", kept" : "");
+    volumeLayout = std::move(layout);
+    return true;
+}
+
+bool MetalDevice::Impl::dispatchVolumes(GpuFrame const& frame, uint32_t threads, double* gpuSeconds,
+                                        std::string* error, std::function<bool()> const& stop)
+{
+    // Another view may cost far more per thread.
+    if (std::memcmp(frame.inverseProjection, volumeView.inverseProjection, sizeof(frame.inverseProjection)) != 0 ||
+        std::memcmp(frame.cameraToWorld, volumeView.cameraToWorld, sizeof(frame.cameraToWorld)) != 0 ||
+        std::memcmp(&frame.size, &volumeView.size, sizeof(frame.size)) != 0 || frame.work.z != volumeView.work.z)
+        volumeRanges.reset();
+    else if (frame.counts.z != volumeView.counts.z) // another sample index
+        volumeRanges.nextPass();
+    volumeView = frame;
+    auto* words = static_cast<uint32_t*>(volumeBuffer.contents);
+    uint32_t submissions = 0, most = 0;
+    uint64_t lookups = 0;
+    double longest = 0.0;
+    for (ThreadRange range; range.first < threads; range.first = range.end) {
+        if (range.first > 0 && stop()) return false;
+        const uint32_t size = std::min(volumeRanges.next(), threads - range.first);
+        range.end = range.first + size;
+        words[kVolumeWordLookups] = 0; // counted per command buffer
+        double seconds = 0.0;
+        const auto start = Clock::now();
+        if (!run(frame, threads, &seconds, error, &range)) return false;
+        if (gpuSeconds) *gpuSeconds += seconds;
+        if (!(seconds > 0.0)) seconds = SecondsSince(start);
+        volumeRanges.note(size, seconds);
+        ++submissions;
+        most = std::max(most, size);
+        lookups += words[kVolumeWordLookups];
+        longest = std::max(longest, seconds);
+    }
+    volumeRanges.endDispatch();
+    if (gpu::GpuVerbose())
+        std::cerr << std::format("PrismRT Metal: {} threads through volumes in {} submissions of at most {}, "
+                                 "{} lookups, the longest {:.1f} ms\n", threads, submissions, most, lookups,
+                                 longest * 1e3);
+    // The counters since the upload, for the session's warnings.
+    data->volumes->stepCaps = words[kVolumeWordStepCaps];
+    data->volumes->majorantMisses = words[kVolumeWordMajorantMisses];
+    data->volumes->eventCaps = words[kVolumeWordEventCaps];
+    return true;
+}
+
+bool MetalDevice::Impl::dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error,
+                                 std::function<bool()> const& stop)
 {
     if (threads == 0) return true;
+    if (rendersVolumes()) return dispatchVolumes(frame, threads, gpuSeconds, error, stop);
+    return run(frame, threads, gpuSeconds, error);
+}
+
+bool MetalDevice::Impl::run(GpuFrame const& work, uint32_t threads, double* gpuSeconds, std::string* error,
+                            ThreadRange const* range)
+{
     if (lost.load()) {
         if (error) *error = DeviceLostError();
         return false;
     }
     if (gpu::SimulateSubmissionFailure(error)) return false;
+    GpuFrame frame = work;
+    if (range) {
+        threads = range->end - range->first;
+        frame.dispatch = {0u, range->first, range->end, volumeHeapEntry};
+    }
     std::memcpy(buffers[kSlotFrame].contents, &frame, sizeof(frame));
     @autoreleasepool {
         // The light AOV variant (prepareLightAovs) for frames that ask for it.
@@ -2988,6 +3135,7 @@ DeviceInfo MetalDevice::Info() const
     info.hardwareRayTracing = [m_impl->device supportsFamily:MTLGPUFamilyApple9];
     // One instant per pass, as on Vulkan (docs/motion_blur.md).
     info.motionBlur = true;
+    info.volumes = prism::volume::Supported();
     return info;
 }
 
@@ -3091,7 +3239,14 @@ bool MetalDevice::RenderPreview(SceneManager& scene, PreviewRequest const& reque
 
 void MetalDevice::Prepare(SceneManager& scene)
 {
-    if (RendersOnCpu(scene)) m_cpu->Prepare(scene);
+    if (RendersOnCpu(scene)) {
+        m_cpu->Prepare(scene);
+        return;
+    }
+    if (!m_impl->expectAovs.load()) return;
+    std::lock_guard lock(m_renderMutex);
+    std::string ignored; // reported by the frame that needs the variant
+    (void)m_impl->prepareLightAovs(&ignored);
 }
 
 void MetalDevice::PrepareAhead(SceneManager& scene)
@@ -3166,9 +3321,9 @@ bool MetalDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::m
 }
 
 bool MetalDevice::PrepareLightAovs(std::string* error) { return m_impl->prepareLightAovs(error); }
-void MetalDevice::ExpectLightAovs()
+bool MetalDevice::ExpectLightAovs()
 {
-    if (m_impl->expectAovs.exchange(true)) return;
+    if (m_impl->expectAovs.exchange(true)) return true;
     std::shared_ptr<const gpu::MdlShaderCode> compiling;
     uint32_t features = 0;
     {
@@ -3177,6 +3332,7 @@ void MetalDevice::ExpectLightAovs()
         features = m_impl->kernelCompilingFeatures;
     }
     if (compiling) m_impl->startAovCompile(compiling, features);
+    return false;
 }
 
 GpuSceneData const& MetalDevice::Data() const { return *m_impl->data; }
@@ -3187,7 +3343,7 @@ uint64_t MetalDevice::MaxBufferBytes() const { return uint64_t(m_impl->device.ma
 
 bool MetalDevice::Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds, std::string* error)
 {
-    return m_impl->dispatch(frame, threads, gpuSeconds, error);
+    return m_impl->dispatch(frame, threads, gpuSeconds, error, [this] { return StopsDispatch(); });
 }
 
 std::shared_ptr<Denoiser> MetalDevice::CreateDenoiser(std::string* error)

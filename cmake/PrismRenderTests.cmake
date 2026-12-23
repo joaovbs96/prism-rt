@@ -687,15 +687,15 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     foreach(_loader cli hydra)
         if(_loader STREQUAL cli)
             set(_loader_exe $<TARGET_FILE:PrismRT>)
-            set(_loader_args "--scene;${_volume_position_scene};--camera;/World/Camera;--width;8;--height;8;--spp;1;--device;cpu;${_prism_fixed_sampling};--output;${CMAKE_BINARY_DIR}/volume_warnings/cli.exr")
+            set(_loader_args "--scene;${_volume_position_scene};--camera;/World/Camera;--width;8;--height;8;--spp;1;--device;cpu;${_prism_fixed_sampling};--output;${CMAKE_BINARY_DIR}/volume_warnings/cli/cli.exr")
         else()
             set(_loader_exe $<TARGET_FILE:prism_hydra_render>)
-            set(_loader_args "${_volume_position_scene};/World/Camera;${CMAKE_BINARY_DIR}/volume_warnings/hydra.exr;8;8;1;${_prism_fixed_sampling}")
+            set(_loader_args "${_volume_position_scene};/World/Camera;${CMAKE_BINARY_DIR}/volume_warnings/hydra/hydra.exr;8;8;1;${_prism_fixed_sampling}")
         endif()
         add_test(NAME prism_volume_warning_position_${_loader}
             COMMAND ${CMAKE_COMMAND} -DEXE=${_loader_exe} "-DARGS=${_loader_args}"
                 "-DNEEDLE=coefficient changes with the position" -DCOUNT=1
-                -DOUTPUT=${CMAKE_BINARY_DIR}/volume_warnings
+                -DOUTPUT=${CMAKE_BINARY_DIR}/volume_warnings/${_loader}
                 -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/count_log_text.cmake)
         set_tests_properties(prism_volume_warning_position_${_loader} PROPERTIES
             ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
@@ -1222,24 +1222,24 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # Error cases: a missing document, a material the document does not
     # have, options that do not apply; a document with several materials
     # and no --material-name previews the first.
-    set(_prism_preview_quick --width 8 --height 8 --spp 1 ${_prism_fixed_sampling} --device cpu
-        --output "${_prism_preview_out}/quick.exr")
+    # Each test writes its own image: tests may run at the same time.
+    set(_prism_preview_quick --width 8 --height 8 --spp 1 ${_prism_fixed_sampling} --device cpu)
     add_test(NAME prism_material_preview_missing_file
-        COMMAND PrismRT --material "${_prism_preview_fixtures}/missing.mtlx" ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_fixtures}/missing.mtlx" ${_prism_preview_quick} --output "${_prism_preview_out}/missing_file.exr")
     set_tests_properties(prism_material_preview_missing_file PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "PrismRT: MaterialX document '.*missing.mtlx' does not exist")
     add_test(NAME prism_material_preview_unknown_name
         COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx" --material-name green
-            ${_prism_preview_quick})
+            ${_prism_preview_quick} --output "${_prism_preview_out}/unknown_name.exr")
     set_tests_properties(prism_material_preview_unknown_name PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "has no material 'green' \\(its materials: red, blue\\)")
     add_test(NAME prism_material_preview_scene_conflict
         COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx"
-            --scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" ${_prism_preview_quick})
+            --scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda" ${_prism_preview_quick} --output "${_prism_preview_out}/scene_conflict.exr")
     set_tests_properties(prism_material_preview_scene_conflict PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "--scene does not apply")
     add_test(NAME prism_material_preview_first_material
-        COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx" ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx" ${_prism_preview_quick} --output "${_prism_preview_out}/first_material.exr")
     set_tests_properties(prism_material_preview_first_material PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "Material: red of .*two_materials.mtlx \\(the first of 2: red blue")
     # A material of a .mtl file: the exported MaterialX document renders the
@@ -1263,24 +1263,24 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set_tests_properties(prism_material_preview_mtl_export PROPERTIES
         FIXTURES_REQUIRED "prism_material_preview_mtl;prism_material_preview_mtl_export")
     add_test(NAME prism_material_preview_mtl_first_material
-        COMMAND PrismRT --material "${_prism_preview_mtl}" ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_mtl}" ${_prism_preview_quick} --output "${_prism_preview_out}/mtl_first_material.exr")
     set_tests_properties(prism_material_preview_mtl_first_material PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "Material: checker of .*textured.mtl \\(the first of 4: checker cutout bumped normal")
     add_test(NAME prism_material_preview_mtl_unknown_name
-        COMMAND PrismRT --material "${_prism_preview_mtl}" --material-name green ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_mtl}" --material-name green ${_prism_preview_quick} --output "${_prism_preview_out}/mtl_unknown_name.exr")
     set_tests_properties(prism_material_preview_mtl_unknown_name PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "has no material 'green' \\(its materials: checker, cutout, bumped, normal\\)")
     add_test(NAME prism_material_preview_mtl_missing_file
-        COMMAND PrismRT --material "${_prism_preview_fixtures}/missing.mtl" ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_fixtures}/missing.mtl" ${_prism_preview_quick} --output "${_prism_preview_out}/mtl_missing_file.exr")
     set_tests_properties(prism_material_preview_mtl_missing_file PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "PrismRT: MTL file '.*missing.mtl' does not exist")
     add_test(NAME prism_material_preview_mtl_export_of_mtlx
         COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx"
-            --export-mtlx "${_prism_preview_out}/unused.mtlx" ${_prism_preview_quick})
+            --export-mtlx "${_prism_preview_out}/unused.mtlx" ${_prism_preview_quick} --output "${_prism_preview_out}/mtl_export_of_mtlx.exr")
     set_tests_properties(prism_material_preview_mtl_export_of_mtlx PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         PASS_REGULAR_EXPRESSION "only the material of a .mtl file can be exported")
     add_test(NAME prism_material_preview_mtl_export_name
-        COMMAND PrismRT --material "${_prism_preview_out}/mtl/export.mtlx" --material-name checker ${_prism_preview_quick})
+        COMMAND PrismRT --material "${_prism_preview_out}/mtl/export.mtlx" --material-name checker ${_prism_preview_quick} --output "${_prism_preview_out}/mtl_export_name.exr")
     set_tests_properties(prism_material_preview_mtl_export_name PROPERTIES ENVIRONMENT "${_prism_preview_env}"
         FIXTURES_REQUIRED prism_material_preview_mtl PASS_REGULAR_EXPRESSION "Material: checker of .*export.mtlx")
 
@@ -1364,19 +1364,20 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     endforeach()
     # The environment's default (PRISM_BACKDROP), below the option; an
     # unknown style and --material are errors.
+    # Each test writes its own image: tests may run at the same time.
     set(_prism_backdrop_quick --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/obj/pbr.obj" --width 8 --height 8
-        --spp 1 ${_prism_fixed_sampling} --device cpu --output "${_prism_backdrop_out}/quick.exr")
-    add_test(NAME prism_backdrop_environment COMMAND PrismRT ${_prism_backdrop_quick})
+        --spp 1 ${_prism_fixed_sampling} --device cpu)
+    add_test(NAME prism_backdrop_environment COMMAND PrismRT ${_prism_backdrop_quick} --output "${_prism_backdrop_out}/environment.exr")
     set_tests_properties(prism_backdrop_environment PROPERTIES
         ENVIRONMENT "${_prism_backdrop_env};PRISM_BACKDROP=light" PASS_REGULAR_EXPRESSION "Backdrop: light, up axis y")
     add_test(NAME prism_backdrop_option_over_environment
-        COMMAND PrismRT ${_prism_backdrop_quick} --backdrop none --camera-position 2,2,4 --camera-target 0,0,0)
+        COMMAND PrismRT ${_prism_backdrop_quick} --output "${_prism_backdrop_out}/option_over_environment.exr" --backdrop none --camera-position 2,2,4 --camera-target 0,0,0)
     set_tests_properties(prism_backdrop_option_over_environment PROPERTIES
         ENVIRONMENT "${_prism_backdrop_env};PRISM_BACKDROP=light" FAIL_REGULAR_EXPRESSION "Backdrop:")
-    add_test(NAME prism_backdrop_unknown_style COMMAND PrismRT ${_prism_backdrop_quick} --backdrop grey)
+    add_test(NAME prism_backdrop_unknown_style COMMAND PrismRT ${_prism_backdrop_quick} --output "${_prism_backdrop_out}/unknown_style.exr" --backdrop grey)
     set_tests_properties(prism_backdrop_unknown_style PROPERTIES ENVIRONMENT "${_prism_backdrop_env}"
         PASS_REGULAR_EXPRESSION "--backdrop takes none, light or dark")
-    add_test(NAME prism_backdrop_unknown_shape COMMAND PrismRT ${_prism_backdrop_quick} --backdrop light
+    add_test(NAME prism_backdrop_unknown_shape COMMAND PrismRT ${_prism_backdrop_quick} --output "${_prism_backdrop_out}/unknown_shape.exr" --backdrop light
         --backdrop-shape curved)
     set_tests_properties(prism_backdrop_unknown_shape PROPERTIES ENVIRONMENT "${_prism_backdrop_env}"
         PASS_REGULAR_EXPRESSION "--backdrop-shape takes cyclorama or wall")
@@ -1389,7 +1390,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         PASS_REGULAR_EXPRESSION "Backdrop: light, wall, up axis y")
     add_test(NAME prism_backdrop_material_conflict
         COMMAND PrismRT --material "${_prism_preview_fixtures}/two_materials.mtlx" --backdrop light
-            --width 8 --height 8 --spp 1 --device cpu --output "${_prism_backdrop_out}/quick.exr")
+            --width 8 --height 8 --spp 1 --device cpu --output "${_prism_backdrop_out}/material_conflict.exr")
     set_tests_properties(prism_backdrop_material_conflict PROPERTIES ENVIRONMENT "${_prism_backdrop_env}"
         PASS_REGULAR_EXPRESSION "--backdrop does not apply to --material")
     add_test(NAME prism_mtlx_texture_paths
@@ -1940,6 +1941,17 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME triplanar_colorspace SCENE tests/hydra/fixtures/triplanar_colorspace.usda)
     set_tests_properties(prism_parity_triplanar_colorspace_cli prism_parity_triplanar_colorspace_hydra
         PROPERTIES FAIL_REGULAR_EXPRESSION "magenta error material;MDL generation failed")
+    # The same scene on Vulkan against the CPU. The default hardware sampler
+    # filters differently from OpenImageIO at sharp texture edges, which the
+    # object-space projection makes crisp; the reference filter is the CPU's
+    # filter in software, so the lookups agree and the tolerance stays tight.
+    if(PRISM_ENABLE_VULKAN)
+        prism_add_parity_fixture(NAME triplanar_colorspace_vulkan SCENE tests/hydra/fixtures/triplanar_colorspace.usda
+            WIDTH 128 HEIGHT 96 SPP 64 CLI_DEVICE vulkan CLI_ARGS --gpu-texture-filter reference
+            TOLERANCE 0.0005 MEAN_TOLERANCE 0.0001)
+        set_tests_properties(prism_parity_triplanar_colorspace_vulkan_cli PROPERTIES
+            FAIL_REGULAR_EXPRESSION "magenta error material;MDL generation failed;cannot render the scene on the GPU")
+    endif()
     # Networks whose MaterialX documents do not match MaterialX's definitions
     # (DocumentLoader's declaration repairs) compile in both loaders.
     prism_add_parity_fixture(NAME declaration_repairs SCENE tests/hydra/fixtures/declaration_repairs.usda)
@@ -2046,19 +2058,24 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     foreach(_loader cli hydra)
         if(_loader STREQUAL cli)
             set(_loader_exe $<TARGET_FILE:PrismRT>)
-            set(_loader_args "--scene;${_prism_invalid_subdivision};--camera;/World/Camera;--width;32;--height;32;--spp;4;--device;cpu;${_prism_fixed_sampling};--seed;0;--output;${CMAKE_BINARY_DIR}/subdivision_invalid_topology/cli.exr")
         else()
             set(_loader_exe $<TARGET_FILE:prism_hydra_render>)
-            set(_loader_args "${_prism_invalid_subdivision};/World/Camera;${CMAKE_BINARY_DIR}/subdivision_invalid_topology/hydra.exr;32;32;4;${_prism_fixed_sampling}")
         endif()
         foreach(_warning "topology|has invalid subdivision topology" "faces|</World/Cube> skipped 1 malformed faces")
             string(REPLACE "|" ";" _fields "${_warning}")
             list(GET _fields 0 _what)
             list(GET _fields 1 _needle)
             set(_test prism_${_loader}_subdivision_invalid_${_what})
+            # A folder per test: tests may run at the same time.
+            set(_out "${CMAKE_BINARY_DIR}/subdivision_invalid_topology/${_loader}_${_what}")
+            if(_loader STREQUAL cli)
+                set(_loader_args "--scene;${_prism_invalid_subdivision};--camera;/World/Camera;--width;32;--height;32;--spp;4;--device;cpu;${_prism_fixed_sampling};--seed;0;--output;${_out}/image.exr")
+            else()
+                set(_loader_args "${_prism_invalid_subdivision};/World/Camera;${_out}/image.exr;32;32;4;${_prism_fixed_sampling}")
+            endif()
             add_test(NAME ${_test}
                 COMMAND ${CMAKE_COMMAND} -DEXE=${_loader_exe} "-DARGS=${_loader_args}" "-DNEEDLE=${_needle}" -DCOUNT=1
-                    -DOUTPUT=${CMAKE_BINARY_DIR}/subdivision_invalid_topology
+                    -DOUTPUT=${_out}
                     -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/count_log_text.cmake)
             set_tests_properties(${_test} PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
         endforeach()
@@ -2391,6 +2408,36 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     foreach(_time 1 2)
         prism_add_parity_fixture(NAME skinned_${_time} SCENE tests/hydra/fixtures/skinned.usda ARGS --time ${_time})
     endforeach()
+    # Skinned normals: Hydra gets them only when OpenUSD computes them, which is off by default.
+    prism_add_parity_fixture(NAME skel_normals SCENE tests/hydra/fixtures/skel_normals.usda
+        ENV USDSKELIMAGING_ENABLE_NORMAL_COMPUTATIONS=1)
+    # The same meshes without a skeleton, already posed (or turned by their transform), render alike.
+    set(_prism_skel_normals_dir "${CMAKE_BINARY_DIR}/skel_normals")
+    foreach(_pair skel_normals:posed skel_normals_per_face:posed motion_skel_normals:xform)
+        string(REPLACE ":" ";" _parts "${_pair}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _reference)
+        foreach(_scene ${_name} ${_name}_${_reference})
+            add_test(NAME prism_${_scene}_render
+                COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda"
+                    --camera /World/Camera --width 64 --height 64 --spp 16 ${_prism_fixed_sampling} --seed 0 --time 1
+                    --device cpu --output "${_prism_skel_normals_dir}/${_scene}.exr")
+            set_tests_properties(prism_${_scene}_render PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+                FIXTURES_SETUP prism_${_name}_${_reference})
+        endforeach()
+        add_test(NAME prism_${_name}_${_reference}_match
+            COMMAND prism_compare_images "${_prism_skel_normals_dir}/${_name}.exr"
+                "${_prism_skel_normals_dir}/${_name}_${_reference}.exr" --tolerance 0.01)
+        set_tests_properties(prism_${_name}_${_reference}_match PROPERTIES
+            FIXTURES_REQUIRED prism_${_name}_${_reference})
+    endforeach()
+    # Two meshes of skel_normals_per_face.usda have normals that UsdSkel cannot skin: one warning.
+    add_test(NAME prism_skel_normals_warning
+        COMMAND ${CMAKE_COMMAND} -DEXE=$<TARGET_FILE:PrismRT>
+            "-DARGS=--scene;${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/skel_normals_per_face.usda;--camera;/World/Camera;--width;8;--height;8;--spp;1;--device;cpu;--output;${_prism_skel_normals_dir}/warning.exr"
+            "-DNEEDLE=UsdSkel cannot skin" -DCOUNT=1
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/count_log_text.cmake)
+    set_tests_properties(prism_skel_normals_warning PROPERTIES ENVIRONMENT "${_prism_test_environment}")
     # Camera exposure, and prim, element and instance ids.
     prism_add_parity_fixture(NAME camera_exposure SCENE tests/hydra/fixtures/camera_exposure.usda)
     prism_add_parity_fixture(NAME id_aovs SCENE tests/hydra/fixtures/id_aovs.usda PRODUCTS id_aovs.exr
@@ -4399,4 +4446,270 @@ if(TARGET PrismRT AND TARGET prism_compare_images)
         set_tests_properties(prism_direct_depth_${_scene}_exact PROPERTIES
             FIXTURES_REQUIRED prism_direct_depth_${_scene})
     endforeach()
+endif()
+
+# UsdVol volumes (OpenVDB files): the CLI and the Hydra delegate read the
+# same volume prim. The OpenVDB file is written at test time beside the
+# scene (no binary in the tree).
+if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_images)
+    add_executable(prism_make_volume_fixture tests/unit/volumes/make_volume_fixture.cpp)
+    target_link_libraries(prism_make_volume_fixture PRIVATE prism_openvdb)
+    set(_prism_volume_fixture "${CMAKE_BINARY_DIR}/volume_fixture")
+    configure_file(tests/hydra/fixtures/volume_cloud.usda.in "${_prism_volume_fixture}/volume_cloud.usda" COPYONLY)
+    add_test(NAME prism_volume_usd_fixture
+        COMMAND prism_make_volume_fixture "${_prism_volume_fixture}/volume_cloud.vdb")
+    set_tests_properties(prism_volume_usd_fixture PROPERTIES FIXTURES_SETUP prism_volume_fixture
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${PRISM_OPENVDB_RUNTIME};PATH=path_list_prepend:${PRISM_TBB_REDIST}")
+
+    prism_add_parity_fixture(NAME volume_usd SCENE "${_prism_volume_fixture}/volume_cloud.usda" SPP 32)
+    set_tests_properties(prism_parity_volume_usd_cli prism_parity_volume_usd_hydra PROPERTIES
+        FIXTURES_REQUIRED prism_volume_fixture)
+    # The same volume on Metal against the CPU: the delegate on Metal, the CLI on the CPU.
+    if(PRISM_ENABLE_METAL)
+        prism_add_parity_fixture(NAME volume_usd_metal SCENE "${_prism_volume_fixture}/volume_cloud.usda"
+            SPP 256 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 HYDRA_DEVICE metal)
+        set_tests_properties(prism_parity_volume_usd_metal_cli prism_parity_volume_usd_metal_hydra PROPERTIES
+            FIXTURES_REQUIRED prism_volume_fixture)
+    endif()
+
+    # The volume is in the image: the scene without it (a file that does not
+    # exist) renders differently.
+    prism_add_parity_fixture(NAME volume_missing_file SCENE tests/hydra/fixtures/volume_missing_file.usda SPP 32)
+    add_test(NAME prism_volume_usd_differs
+        COMMAND prism_compare_images "${prism_parity_volume_usd_dir}/cli/image.exr"
+            "${prism_parity_volume_missing_file_dir}/cli/image.exr" --tolerance 0.005 --mean-tolerance 0.005)
+    set_tests_properties(prism_volume_usd_differs PROPERTIES WILL_FAIL TRUE
+        FIXTURES_REQUIRED "prism_parity_volume_usd;prism_parity_volume_missing_file")
+
+    # Volume edits through the delegate against a new delegate of the edited stage.
+    add_executable(prism_hydra_volume_edit tests/hydra/volume_edit_test.cpp)
+    target_include_directories(prism_hydra_volume_edit PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_volume_edit PRIVATE usdImagingGL hd ${PXR_LIBRARIES})
+    set_target_properties(prism_hydra_volume_edit PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    set(_devices cpu)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _devices metal)
+    endif()
+    foreach(_device IN LISTS _devices)
+        add_test(NAME prism_hydra_volume_edit_${_device} COMMAND prism_hydra_volume_edit ${_device}
+            "${_prism_volume_fixture}/volume_cloud.usda" "${_prism_volume_fixture}/volume_oracle_box.vdb")
+        set_tests_properties(prism_hydra_volume_edit_${_device} PROPERTIES TIMEOUT 900
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_device};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/volume_edit/cache_${_device}"
+            FIXTURES_REQUIRED prism_volume_fixture)
+    endforeach()
+
+    # Edits of a scene with a volume: which ones build it again, and their images.
+    add_test(NAME prism_hydra_volume_updates
+        COMMAND prism_hydra_scene_bridge_test volume-updates "${_prism_volume_fixture}/volume_cloud.vdb")
+    set_tests_properties(prism_hydra_volume_updates PROPERTIES FIXTURES_REQUIRED prism_volume_fixture
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
+
+    # Warnings of both front ends: a missing file, an ignored field, motion while the shutter is open.
+    configure_file(tests/hydra/fixtures/volume_moving.usda.in "${_prism_volume_fixture}/volume_moving.usda" COPYONLY)
+    foreach(_case "missing_file:volume_missing_file.usda:does not resolve"
+                  "ignored_field:volume_cloud.usda:field 'temperature' is ignored"
+                  "moving:volume_moving.usda:volume /World/Parent/Cloud moves while the shutter is open")
+        string(REPLACE ":" ";" _parts "${_case}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _file)
+        list(GET _parts 2 _message)
+        if(_name STREQUAL "missing_file")
+            set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_file}")
+        else()
+            set(_scene "${_prism_volume_fixture}/${_file}")
+        endif()
+        set(_time)
+        if(_name STREQUAL "moving")
+            set(_time --time 1)
+        endif()
+        add_test(NAME prism_volume_usd_${_name}_cli
+            COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 8 --height 8 --spp 1 ${_time}
+                --device cpu ${_prism_fixed_sampling} --output "${_prism_volume_fixture}/${_name}_cli.exr")
+        add_test(NAME prism_volume_usd_${_name}_hydra
+            COMMAND prism_hydra_render "${_scene}" /World/Camera "${_prism_volume_fixture}/${_name}_hydra.exr"
+                8 8 1 ${_time} ${_prism_fixed_sampling})
+        foreach(_frontend cli hydra)
+            set_tests_properties(prism_volume_usd_${_name}_${_frontend} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
+                PASS_REGULAR_EXPRESSION "${_message}" FIXTURES_REQUIRED prism_volume_fixture)
+        endforeach()
+    endforeach()
+
+    # The same volume under a MaterialX volume material (a chromatic density
+    # multiplier, an anisotropy, an emission curve of another field), and the
+    # warnings for materials that render otherwise.
+    foreach(_scene IN ITEMS volume_material volume_material_warnings)
+        configure_file(tests/hydra/fixtures/${_scene}.usda.in "${_prism_volume_fixture}/${_scene}.usda" COPYONLY)
+    endforeach()
+    prism_add_parity_fixture(NAME volume_material SCENE "${_prism_volume_fixture}/volume_material.usda" SPP 32)
+    set_tests_properties(prism_parity_volume_material_cli prism_parity_volume_material_hydra PROPERTIES
+        FIXTURES_REQUIRED prism_volume_fixture)
+    # Each front end on the GPU against the other on the CPU.
+    foreach(_device vulkan metal)
+        string(TOUPPER "${_device}" _upper)
+        if(PRISM_ENABLE_${_upper})
+            prism_add_parity_fixture(NAME volume_material_${_device} SCENE "${_prism_volume_fixture}/volume_material.usda"
+                SPP 256 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+            prism_add_parity_fixture(NAME volume_material_hydra_${_device}
+                SCENE "${_prism_volume_fixture}/volume_material.usda"
+                SPP 256 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 HYDRA_DEVICE ${_device})
+            set_tests_properties(prism_parity_volume_material_${_device}_cli prism_parity_volume_material_${_device}_hydra
+                prism_parity_volume_material_hydra_${_device}_cli prism_parity_volume_material_hydra_${_device}_hydra
+                PROPERTIES FIXTURES_REQUIRED prism_volume_fixture)
+        endif()
+    endforeach()
+    add_test(NAME prism_volume_material_differs
+        COMMAND prism_compare_images "${prism_parity_volume_material_dir}/cli/image.exr"
+            "${prism_parity_volume_usd_dir}/cli/image.exr" --tolerance 0.005 --mean-tolerance 0.005)
+    set_tests_properties(prism_volume_material_differs PROPERTIES WILL_FAIL TRUE
+        FIXTURES_REQUIRED "prism_parity_volume_material;prism_parity_volume_usd")
+    foreach(_case "context:its volume output is for the render context 'kma' only"
+                  "node:kma_pyroshader. is not in the MaterialX libraries"
+                  "two_fields:more than one field"
+                  "missing_field:reads field 'flame', which the volume does not have")
+        string(REPLACE ":" ";" _parts "${_case}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _message)
+        add_test(NAME prism_volume_material_${_name}_cli
+            COMMAND PrismRT --scene "${_prism_volume_fixture}/volume_material_warnings.usda" --camera /World/Camera
+                --width 8 --height 8 --spp 1 --device cpu ${_prism_fixed_sampling}
+                --output "${_prism_volume_fixture}/material_${_name}_cli.exr")
+        add_test(NAME prism_volume_material_${_name}_hydra
+            COMMAND prism_hydra_render "${_prism_volume_fixture}/volume_material_warnings.usda" /World/Camera
+                "${_prism_volume_fixture}/material_${_name}_hydra.exr" 8 8 1 ${_prism_fixed_sampling})
+        foreach(_frontend cli hydra)
+            set_tests_properties(prism_volume_material_${_name}_${_frontend} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
+                PASS_REGULAR_EXPRESSION "${_message}" FIXTURES_REQUIRED prism_volume_fixture)
+        endforeach()
+    endforeach()
+
+    # Units (docs/site/media_units.md): with auto media units the density is
+    # an extinction per metre. The same volume in a metre stage and, scaled
+    # by 100, in a centimetre stage renders the same image on both loaders
+    # (the delegate through prism:materials:metersPerUnit, which
+    # prism_hydra_render sets from the stage); both warn about the units.
+    foreach(_units IN ITEMS cm m)
+        configure_file(tests/hydra/fixtures/volume_units_${_units}.usda.in
+            "${_prism_volume_fixture}/volume_units_${_units}.usda" COPYONLY)
+        prism_add_parity_fixture(NAME volume_units_${_units} SCENE "${_prism_volume_fixture}/volume_units_${_units}.usda"
+            SPP 32 ARGS --media-units auto)
+        set_tests_properties(prism_parity_volume_units_${_units}_cli prism_parity_volume_units_${_units}_hydra
+            PROPERTIES FIXTURES_REQUIRED prism_volume_fixture)
+    endforeach()
+    add_test(NAME prism_volume_units_cm_m_match
+        COMMAND prism_compare_images "${prism_parity_volume_units_m_dir}/cli/image.exr"
+            "${prism_parity_volume_units_cm_dir}/cli/image.exr" --tolerance 0.005 --mean-tolerance 0.005)
+    set_tests_properties(prism_volume_units_cm_m_match PROPERTIES
+        FIXTURES_REQUIRED "prism_parity_volume_units_cm;prism_parity_volume_units_m")
+    set(_scene "${_prism_volume_fixture}/volume_units_cm.usda")
+    add_test(NAME prism_volume_units_warning_cli
+        COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 8 --height 8 --spp 1 --device cpu
+            ${_prism_fixed_sampling} --media-units auto --output "${_prism_volume_fixture}/units_warning_cli.exr")
+    add_test(NAME prism_volume_units_warning_hydra
+        COMMAND prism_hydra_render "${_scene}" /World/Camera "${_prism_volume_fixture}/units_warning_hydra.exr"
+            8 8 1 ${_prism_fixed_sampling} --media-units auto)
+    foreach(_frontend cli hydra)
+        set_tests_properties(prism_volume_units_warning_${_frontend} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
+            PASS_REGULAR_EXPRESSION "volumes and 0\\.01 metres per scene unit" FIXTURES_REQUIRED prism_volume_fixture)
+    endforeach()
+
+    # Oracles for the volume tracking, to be rendered on every device that
+    # renders volumes against CPU references (fixed samples, a noise floor):
+    # a box of constant density from a .vdb against the same medium as a
+    # homogeneous medium behind an index-matched boundary; the box inside an
+    # index-matched absorbing medium against one medium with both
+    # coefficients; the box inside smooth glass against the glass holding
+    # the medium. The scenes sit beside the .vdb files.
+    add_test(NAME prism_volume_box_fixture
+        COMMAND prism_make_volume_fixture "${_prism_volume_fixture}/volume_oracle_box.vdb" --box)
+    add_test(NAME prism_volume_box_inside_fixture
+        COMMAND prism_make_volume_fixture "${_prism_volume_fixture}/volume_oracle_box_inside.vdb" --box-inside)
+    set_tests_properties(prism_volume_box_fixture prism_volume_box_inside_fixture PROPERTIES
+        FIXTURES_SETUP prism_volume_fixture
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${PRISM_OPENVDB_RUNTIME};PATH=path_list_prepend:${PRISM_TBB_REDIST}")
+    configure_file(tests/hydra/fixtures/volume_oracle_lights.usda "${_prism_volume_fixture}/volume_oracle_lights.usda"
+        COPYONLY)
+    foreach(_scene box medium in_medium medium_mixed in_glass medium_glass)
+        configure_file(tests/hydra/fixtures/volume_oracle_${_scene}.usda.in
+            "${_prism_volume_fixture}/volume_oracle_${_scene}.usda" COPYONLY)
+    endforeach()
+    set(_prism_volume_oracle_devices cpu)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_volume_oracle_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_volume_oracle_devices metal)
+    endif()
+    set(_prism_volume_oracle_dir "${CMAKE_BINARY_DIR}/volume_oracle")
+    # <case>:<volume scene>:<reference scene>:<samples>:<noise floor fraction>:<mean tolerance>. The
+    # floor is the reference's own noise; inside the absorbing medium the volume has no next-event
+    # estimation (phase sampling finds the light) and is that much noisier than its reference. Behind
+    # glass a rare path of a very large weight can outweigh the mean tolerance, so contributions are
+    # clamped alike in all three renders, far above the lamp's radiance (20).
+    foreach(_case "box:box:medium:256:1.5:0.01" "in_medium:in_medium:medium_mixed:2048:12:0.01"
+                  "in_glass:in_glass:medium_glass:2048:1.5:0.01")
+        string(REPLACE ":" ";" _parts "${_case}")
+        list(GET _parts 0 _name)
+        list(GET _parts 1 _volume)
+        list(GET _parts 2 _reference)
+        list(GET _parts 3 _spp)
+        list(GET _parts 4 _fraction)
+        list(GET _parts 5 _mean)
+        set(_renders "reference_1:${_reference}:cpu:1" "reference_2:${_reference}:cpu:2")
+        set(_clamps "")
+        if(_name STREQUAL "in_glass")
+            set(_clamps --max-direct-radiance 500 --max-indirect-radiance 500)
+        endif()
+        foreach(_device IN LISTS _prism_volume_oracle_devices)
+            list(APPEND _renders "volume_${_device}:${_volume}:${_device}:1")
+        endforeach()
+        foreach(_render IN LISTS _renders)
+            string(REPLACE ":" ";" _r "${_render}")
+            list(GET _r 0 _label)
+            list(GET _r 1 _scene)
+            list(GET _r 2 _device)
+            list(GET _r 3 _seed)
+            add_test(NAME prism_volume_oracle_${_name}_${_label}
+                COMMAND PrismRT --scene "${_prism_volume_fixture}/volume_oracle_${_scene}.usda" --camera /World/Camera
+                    --width 64 --height 64 --spp ${_spp} --seed ${_seed} ${_prism_fixed_sampling} --caustic-pass off
+                    --mnee off ${_clamps} --device ${_device}
+                    --output "${_prism_volume_oracle_dir}/${_name}_${_label}.exr")
+            set_tests_properties(prism_volume_oracle_${_name}_${_label} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_device}"
+                FIXTURES_REQUIRED prism_volume_fixture FIXTURES_SETUP prism_volume_oracle_${_name}_${_label}
+                FAIL_REGULAR_EXPRESSION "magenta error material;is not rendered;cannot render the scene on the GPU")
+            if(NOT _device STREQUAL "cpu")
+                set_tests_properties(prism_volume_oracle_${_name}_${_label} PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
+            endif()
+        endforeach()
+        foreach(_device IN LISTS _prism_volume_oracle_devices)
+            add_test(NAME prism_volume_oracle_${_name}_${_device}
+                COMMAND prism_compare_images "${_prism_volume_oracle_dir}/${_name}_reference_1.exr"
+                    "${_prism_volume_oracle_dir}/${_name}_volume_${_device}.exr"
+                    --floor "${_prism_volume_oracle_dir}/${_name}_reference_2.exr" ${_fraction} --mean-tolerance ${_mean})
+            set_tests_properties(prism_volume_oracle_${_name}_${_device} PROPERTIES FIXTURES_REQUIRED
+                "prism_volume_oracle_${_name}_reference_1;prism_volume_oracle_${_name}_reference_2;prism_volume_oracle_${_name}_volume_${_device}")
+        endforeach()
+    endforeach()
+endif()
+
+# A build without OpenVDB skips volumes with a warning on both front ends.
+if(NOT PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render)
+    set(_prism_volume_off_dir "${CMAKE_BINARY_DIR}/volume_off")
+    set(_prism_volume_off_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/volume_missing_file.usda")
+    add_test(NAME prism_volume_off_warning_cli
+        COMMAND PrismRT --scene "${_prism_volume_off_scene}" --camera /World/Camera --width 8 --height 8 --spp 1
+            --device cpu ${_prism_fixed_sampling} --output "${_prism_volume_off_dir}/cli.exr")
+    add_test(NAME prism_volume_off_warning_hydra
+        COMMAND prism_hydra_render "${_prism_volume_off_scene}" /World/Camera "${_prism_volume_off_dir}/hydra.exr"
+            8 8 1 ${_prism_fixed_sampling})
+    set_tests_properties(prism_volume_off_warning_cli prism_volume_off_warning_hydra PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
+        PASS_REGULAR_EXPRESSION "reads no OpenVDB files")
 endif()

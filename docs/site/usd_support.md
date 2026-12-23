@@ -17,7 +17,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | Tangents | Partial | Computed from the UVs and averaged over the faces around a vertex; authored tangents are not read |
 | Curves | Partial | `BasisCurves`: linear and cubic (Bezier, B-spline, Catmull-Rom), every wrap, widths of every interpolation, primvars. They render as round tubes on every device, with MaterialX hair BSDFs (`chiang_hair_bsdf`). Ribbons (authored normals) render as tubes; Hermite and `NurbsCurves` are skipped. Without widths a curve is 1 scene unit wide (`prism:geometry:defaultCurveWidth`). Animated points are not motion-blurred |
 | Points | No | |
-| Volumes (`UsdVol`, OpenVDB) | No | Fog and smoke inside a closed mesh work as a [material](#media) |
+| Volumes (`UsdVol`, OpenVDB) | Partial | A `Volume` of `OpenVDBAsset` fields renders on every device, with a MaterialX volume material or as a default volume ([below](#volumes)). Fog and smoke inside a closed mesh work as a [material](#media) |
 
 ## Instancing
 
@@ -59,7 +59,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | `diffuse` and `specular` multipliers | Yes | |
 | Colour space of `inputs:color` and textures | Yes | `colorSpace` metadata or `UsdColorSpaceAPI` |
 | Visible to the camera | Yes | `bool cameraVisibility` on the light; default false. Domes use [their own setting](../hydra_settings.md#paths-prismpaths) |
-| Light and shadow linking | Yes | Up to 32 light and 32 shadow collections |
+| Light and shadow linking | Yes | Up to 32 light and 32 shadow collections. [Volumes](#volumes) are outside them: every light lights them and is dimmed by them |
 | Lights in instances | Yes | Once per visible instance; a dome once. See [Lights in instances](#lights-in-instances) |
 | Emissive geometry | Yes | Lights the scene and is sampled as a light |
 | Portal lights, `MeshLightAPI`, light filters | No | |
@@ -75,13 +75,13 @@ A light in a `PointInstancer` prototype or in a native instance lights the scene
 
 ### Default dome
 
-A scene with no lights, no dome light and no emissive geometry gets a default dome:
+A scene with no lights, no dome light and no emissive geometry or volume gets a default dome:
 
 - on the command line, in C++ and in Python, a dome with USD's default dome texture. `--default-dome false` (C++ `SceneOptions::defaultDome`, Python `default_dome=False`) leaves the scene black;
 - standalone tools (the command line, the SDK and Python) add the default dome to unlit scenes; inside a host application (and in `prism_hydra_render`, which acts as one), the host's default-light setting decides, and the dome is applied to every scene;
 - in usdview, usdview's own default dome light, which PrismRT's usdview plugin (`prismUsdview`) turns on. **Lights > Enable Default Dome Light** turns it off. As with every Hydra renderer, the light is applied to every scene: it adds to the scene's lights and dome lights, and emissive geometry does not turn it off, because you asked for the light.
 
-The command line, the SDK and Python add their dome on their own, so they skip it when the scene has emissive geometry, and log a warning that names the emissive materials. Pass `--env`, `--env-color` or a dome light to light such a scene.
+The command line, the SDK and Python add their dome on their own, so they skip it when the scene has emissive geometry or an emissive volume, and log a warning that names the emissive materials. Pass `--env`, `--env-color` or a dome light to light such a scene.
 
 <figure class="pr-compare" markdown="span">
   ![The tea set under a small sphere light: sharp shadows](../images/guides/usd_light_sphere.jpg){ loading=lazy data-label="SphereLight" }
@@ -158,7 +158,7 @@ Applying `ShapingAPI` without values also applies USD's default cone of 90 degre
 
 ### Media
 
-Subsurface scattering, coloured glass and fog in a closed mesh come from the material. Their lengths follow [Units of media](media_units.md). Volume prims and scene-wide atmosphere are not supported.
+Subsurface scattering, coloured glass and fog in a closed mesh come from the material. Their lengths follow [Units of media](media_units.md). Scene-wide atmosphere is not supported.
 
 <figure class="pr-compare" markdown="span">
   ![A statue of a horse filled with white fog](../images/guides/media_horse_fog.jpg){ loading=lazy width="1280" height="800" data-label="fog" }
@@ -173,14 +173,56 @@ Subsurface scattering, coloured glass and fog in a closed mesh come from the mat
   </figcaption>
 </figure>
 
+### Volumes
+
+A `UsdVolVolume` renders on every device, in a build with OpenVDB. Its fields are `OpenVDBAsset` prims: `filePath` (resolved relative to its layer, at the render time; a file on disk), `fieldName` (the grid: float, double or half, not a level set; the file's first such grid when empty). The volume's transform places the grid; a transform on a field prim is ignored.
+
+**Without a material** the `density` field renders as the default volume: the extinction is the density per scene unit (per metre with auto media units), the albedo 1 and the phase isotropic.
+
+**With a volume material** (the `outputs:mtlx:volume` terminal, or a `.mtlx` `volumematerial`) the MaterialX `volume` shader gives the look:
+
+| Input | Meaning |
+|---|---|
+| `geompropvalue` (float) | Reads the field whose relationship is `field:<geomprop>`, for example `density` or `temperature`. Outside the field's voxels the value is 0 |
+| `anisotropic_vdf` `absorption`, `scattering` | Coefficients per channel, usually a colour times the density. Their sum is the extinction, their ratio the albedo |
+| `anisotropic_vdf` `anisotropy` | Henyey-Greenstein anisotropy, constant. Two VDFs added or mixed scatter with their mean cosine |
+| `volume` `edf` (`uniform_edf`) | Emitted radiance per unit distance. It is not multiplied by the density; multiply its colour by a field to shape it |
+
+The extinction can be any function of one float field, and the emission any function of one float field, the same or another. Coefficients without a field fill the box of the volume's active voxels. `blackbody` also returns light at 0 kelvin, so multiply it by a field or the whole box glows. Emission lights the scene only where paths meet the volume; it is not sampled as a light.
+
+Where the camera sees nothing behind a volume (no dome, or a hidden one), alpha is the share of light the volume stops: 0 for a glow without extinction. The glow itself is in the premultiplied colour, so an EXR keeps it and a viewer adds it to its background. An 8-bit file with alpha stores straight colour, which cannot hold it: write an EXR, or the colour without alpha.
+
+These give a warning and the default volume: materials with only another render context's volume output (such as Karma's), nodes that are not in the MaterialX libraries, an extinction that reads more than one field, a vector field, the position or a texture, and an anisotropy that varies. An emission like that is left out and the rest of the material renders. A field the volume does not have reads as its `geompropvalue` `default`, with a warning.
+
+Fields the material does not read, instanced volumes, `fieldIndex` above 0 and motion while the shutter is open are ignored; each is a warning, as is a file that does not exist. On the GPU devices the volumes' grids stay in the GPU's memory, at most 4 GB together; a scene whose grids do not fit renders on the CPU with a message, or stops with it when the GPU device was asked for.
+
+A volume has no surface: the depth, normal, position and id AOVs hold what is behind it, and a click in a viewport selects that.
+
+A path ends after 1024 scattering events in volumes. Thick volumes that absorb almost nothing, such as dense white clouds, come out too dark; a warning gives the number of paths that ended. A lower [`maxVolumeDepth`](../hydra_settings.md#paths-prismpaths) takes away more light.
+
+A scene with volumes renders without [manifold next-event estimation and the caustic pass](../hydra_settings.md#paths-prismpaths): light through smooth glass is noisier there. A volume inside a closed mesh whose fog only absorbs light (IOR 1, no scattering) gets no light samples: it is noisier, and lights without a size, such as distant lights with angle 0, do not light it.
+
+Open only volume files that you trust. The sizes in a file are not checked, so a damaged one can ask for any amount of memory.
+
 ## Motion
 
 | Feature | Support | Notes |
 | --- | --- | --- |
 | Time samples | Yes | `--time` on the command line |
 | Motion blur | Yes | Except the deformation of curves. See [Motion blur](../motion_blur.md) |
-| UsdSkel skinning | Yes | Linear blend skinning |
+| UsdSkel skinning | Yes | Points and authored normals, by OpenUSD's own functions (linear blend or dual quaternion). In Hydra, OpenUSD does not skin normals by default. See [Skinned normals](#skinned-normals) |
 | UsdSkel blend shapes | Hydra only | The command line, C++ and Python skip them; the command line warns |
+
+### Skinned normals
+
+The command line, C++ and Python move the authored normals of a skinned mesh with its points, at every step of the shutter.
+
+- **What UsdSkel can skin.** Normals per point or per face corner, indexed or not. On a mesh bound rigidly (constant joint influences), every interpolation.
+- **What it cannot.** Normals per face or for the whole mesh, when the joint weights are per point. The mesh then renders as if it had none, faceted, and the log says so once.
+- **Subdivided meshes.** Their normals come from the refined surface, as without a skeleton.
+- **Other vector primvars.** UsdSkel moves only points and normals. A primvar that a material reads, `primvars:tangents` for example, keeps its values from the bind pose. The tangents of normal maps come from the UVs and the skinned points.
+
+In Hydra, OpenUSD removes the authored normals of skinned meshes unless `USDSKELIMAGING_ENABLE_NORMAL_COMPUTATIONS=1` is set, so a mesh without subdivision looks faceted there. See [Skinned meshes](../hydra.md#skinned-meshes).
 
 ## Composition, purpose and render settings
 
@@ -196,7 +238,7 @@ Subsurface scattering, coloured glass and fog in a closed mesh come from the mat
 
 | Kind | Formats |
 | --- | --- |
-| Scenes | USD; [glTF](../gltf.md) and [OBJ](../obj.md) (not in usdview); [pbrt-v4 and Mitsuba 3](../scene_plugins.md) through plugins |
+| Scenes | USD; [glTF](../gltf.md) and [OBJ](../obj.md) (in usdview through plugins, which the Windows package includes); [pbrt-v4 and Mitsuba 3](../scene_plugins.md) through plugins |
 | Materials | `.mtlx`; `.mtl` for the [preview](../material_preview.md) |
 | Textures | EXR, PNG, JPEG, TIFF, HDR and the others OpenImageIO reads; KTX2 in builds with libktx. The OpenImageIO build of our packages and wheels reads no GIF, JPEG 2000, HEIF or JPEG XL; a source build with those libraries does |
 | Output | EXR with every AOV; PNG, JPEG and other formats with the colour, dithered by default in 8 bits. [OpenImageIO attributes](../hydra.md#product-settings) set compression and quality |

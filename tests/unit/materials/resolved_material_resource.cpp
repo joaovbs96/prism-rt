@@ -1,8 +1,14 @@
 #include "material/materialx/cached_document.h"
 #include "material/materialx/resolved_resource.h"
 
+#include "../waiting_loop.h"
 #include "cache/store.h"
 #include "core/internal_export.h"
+
+#include <pxr/base/plug/registry.h>
+#include <pxr/usd/ar/defineResolver.h>
+#include <pxr/usd/ar/inMemoryAsset.h>
+#include <pxr/usd/ar/writableAsset.h>
 
 #include <chrono>
 #include <atomic>
@@ -24,6 +30,36 @@ PRISM_USD_INTERNAL_API bool PublishImmutableText(std::filesystem::path const &ca
                                                  std::string const &text, std::filesystem::path *published);
 }
 #endif
+
+PXR_NAMESPACE_OPEN_SCOPE
+
+// Serves "loops:" assets from memory, after what the test makes an open do.
+class PrismLoopResolver final : public ArResolver {
+public:
+    static inline std::function<void(std::string const &)> opening;
+
+protected:
+    std::string _CreateIdentifier(std::string const &path, ArResolvedPath const &) const override { return path; }
+    std::string _CreateIdentifierForNewAsset(std::string const &path, ArResolvedPath const &) const override
+    {
+        return path;
+    }
+    ArResolvedPath _Resolve(std::string const &path) const override { return ArResolvedPath(path); }
+    ArResolvedPath _ResolveForNewAsset(std::string const &path) const override { return ArResolvedPath(path); }
+    std::shared_ptr<ArAsset> _OpenAsset(ArResolvedPath const &path) const override
+    {
+        if (opening) opening(path.GetPathString());
+        auto bytes = std::make_shared<std::string>("bytes of " + path.GetPathString());
+        return ArInMemoryAsset::FromBuffer(std::shared_ptr<char const>(bytes, bytes->data()), bytes->size());
+    }
+    std::shared_ptr<ArWritableAsset> _OpenAssetForWrite(ArResolvedPath const &, WriteMode) const override
+    {
+        return nullptr;
+    }
+};
+AR_DEFINE_RESOLVER(PrismLoopResolver, ArResolver);
+
+PXR_NAMESPACE_CLOSE_SCOPE
 
 namespace {
 void require(bool condition, char const *message)
@@ -87,6 +123,16 @@ bool publishersOverlap(std::function<std::filesystem::path()> const &publish)
     return overlap;
 }
 #endif
+
+// Must come before the first use of the resolver, which collects the URI schemes.
+void registerLoopResolver(std::filesystem::path const &folder)
+{
+    std::filesystem::create_directories(folder);
+    writeBytes(folder / "plugInfo.json", R"({"Plugins": [{"Name": "prismLoopResolver", "Type": "resource",
+        "Root": ".", "ResourcePath": ".",
+        "Info": {"Types": {"PrismLoopResolver": {"bases": ["ArResolver"], "uriSchemes": ["loops"]}}}}]})");
+    PXR_NS::PlugRegistry::GetInstance().RegisterPlugins(folder.generic_string());
+}
 
 // Threads that read the resolver timestamps of their own files at the same
 // moment, as the first time stamps are read in the process (texture prefetch
@@ -170,6 +216,7 @@ int main(int argc, char **argv)
             ~RemoveRoot() { std::error_code ec; std::filesystem::remove_all(path, ec); }
         } removeRoot{root};
         setCacheEnvironment(root / "texture-cache");
+        registerLoopResolver(root / "resolver");
         const PXR_NS::ArResolverContext context;
         const std::string version = "asset-revision-1";
 
@@ -218,6 +265,49 @@ int main(int argc, char **argv)
                 prism::materialx::FileResourceReader(root / "missing.png"), "", cache, ".png");
         } catch (std::exception const &) { missingThrew = true; }
         require(missingThrew, "a missing plain file did not fail");
+
+        // A file inside a package: its extension comes without the bracket, so
+        // that image readers find it, also in nested packages.
+        {
+            using prism::materialx::ImageExtensionFor;
+            const std::string webp("RIFF\0\0\0\0WEBP", 12);
+            require(ImageExtensionFor(".webp]", webp.data(), webp.size()) == ".webp" &&
+                        ImageExtensionFor(".TGA]]", webp.data(), webp.size()) == ".TGA" &&
+                        ImageExtensionFor(".bmp", webp.data(), webp.size()) == ".bmp" &&
+                        ImageExtensionFor("]", webp.data(), webp.size()).empty(),
+                    "a packaged image kept the package's bracket in its extension");
+            const auto packaged = prism::materialx::PublishMaterialResourceBytes(
+                webp.data(), webp.size(), ".webp]", cache);
+            require(packaged->path.extension() == ".webp", "a packaged image was published under another extension");
+        }
+
+        // The bytes of an asset keep it alive: a resolver's buffer may point
+        // into the asset without owning it.
+        {
+            struct Asset final : PXR_NS::ArAsset {
+                std::string data;
+                bool readable = true;
+                size_t GetSize() const override { return data.size(); }
+                std::shared_ptr<const char> GetBuffer() const override
+                {
+                    return readable ? std::shared_ptr<const char>(data.data(), [](const char*) {}) : nullptr;
+                }
+                size_t Read(void*, size_t, size_t) const override { return 0; }
+                std::pair<FILE*, size_t> GetFileUnsafe() const override { return {nullptr, 0}; }
+            };
+            auto asset = std::make_shared<Asset>();
+            asset->data = "pixels";
+            const std::weak_ptr<Asset> watch = asset;
+            auto bytes = prism::materialx::AssetBytes(asset);
+            asset.reset();
+            require(!watch.expired() && bytes.first && std::string(bytes.first.get(), bytes.second) == "pixels",
+                    "the asset was freed while its bytes were in use");
+            bytes = {};
+            require(watch.expired(), "the asset outlived its bytes");
+            asset = std::make_shared<Asset>();
+            asset->readable = false;
+            require(!prism::materialx::AssetBytes(asset).first, "an asset without a buffer gave one");
+        }
 
         // A published resource the cache already holds is listed before it is
         // looked at: a trim between the look and the listing could otherwise
@@ -436,6 +526,29 @@ int main(int argc, char **argv)
             require(blue.resource && blue.bytesRead == std::string("blue-bytes").size() &&
                     readBytes(blue.resource->path) == "blue-bytes",
                     "memory resource with a newer timestamp kept its old content");
+        }
+
+        // A resolver may read in a parallel loop under its own lock: a thread waiting for
+        // that loop must not start another preparation, which could wait for the lock.
+        {
+            static thread_local bool reading = false;
+            std::atomic<int> nested{0};
+            WaitingLoop loop;
+            PXR_NS::PrismLoopResolver::opening = [&](std::string const &path) {
+                if (path != "loops:0.png") return;
+                reading = true;
+                loop.wait();
+                reading = false;
+            };
+            const bool joined = loop.run(8, [&](int image) {
+                if (reading) ++nested;
+                prism::materialx::PrepareMaterialResource(
+                    PXR_NS::ArResolvedPath("loops:" + std::to_string(image) + ".png"), PXR_NS::ArResolverContext(),
+                    version, root / "loop-cache", ".png");
+            });
+            PXR_NS::PrismLoopResolver::opening = nullptr;
+            require(joined, "no thread joined the resolver's loop");
+            require(nested == 0, "a thread waiting in a resolver's loop started another preparation");
         }
 
         std::cout << "resolved material resource registry checks passed\n";

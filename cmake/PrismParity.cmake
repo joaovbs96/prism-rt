@@ -59,7 +59,7 @@ set(_prism_lit_parity_fixtures
     overlapping_subsets parity pointinstancer_in_place pointinstancer_invisible_ids pointinstancer_over_prototypes
     pointinstancer_unlisted preview_mtlx primvar_names quad_test
     rect_light_texture render_crop render_overscan render_products rough_diffuse_normal_incidence
-    scene_plugin_mitsuba scene_plugin_pbrt skel_instanced skinned_1 skinned_2 spotlight
+    scene_plugin_mitsuba scene_plugin_pbrt skel_instanced skel_normals skinned_1 skinned_2 spotlight
     spotlight_area sss_fallback sss_furnace subdivision_default subdivision_face_varying subdivision_hull
     subdivision_invalid_topology subdivision_option texcoord_sets texcoord_sets_reference
     texture_filtering texture_filtering_primvar triplanar_colorspace untagged_colors_acescg
@@ -68,7 +68,8 @@ set(_prism_lit_parity_fixtures
     hydra_gpu_motion hydra_gpu_sss untagged_colors untagged_tags backdrop culling_instances
     culling_instances_hardware double_sided_hardware_culling dome_orientation curves_instanced
     curves_instanced_hydra curves_linking curves_hair curves_hair_furnace curves_hair_albedo
-    curves_hair_cutout averaged_tangents)
+    curves_hair_cutout averaged_tangents
+    volume_usd volume_material volume_material_hydra volume_missing_file volume_units_cm volume_units_m)
 function(prism_add_parity_fixture)
     cmake_parse_arguments(P "ADAPTIVE;NO_DOME" "NAME;SCENE;CAMERA;WIDTH;HEIGHT;SPP;TOLERANCE;MEAN_TOLERANCE;CLI_DEVICE;HYDRA_DEVICE"
         "ARGS;CLI_ARGS;HYDRA_ARGS;ENV;PRODUCTS;LAYERS;EXACT_LAYERS;RELABEL_LAYERS" ${ARGN})

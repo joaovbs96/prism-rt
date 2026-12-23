@@ -4,11 +4,12 @@
 
 .DESCRIPTION
   Installs PrismRT from an existing build, copies the runtime dependencies
-  (OpenUSD with the pbrt-v4 and Mitsuba 3 scene plugins, MaterialX libraries,
-  oneTBB, Embree, Open Image Denoise, MDL SDK, the image libraries' DLLs, DXC,
-  the MSVC runtime), bundles a private Python with PySide6, PyOpenGL and numpy
-  (versions from tools/deps.json), writes the launcher .bat files and README,
-  and zips the result.
+  (OpenUSD with the pbrt-v4 and Mitsuba 3 scene plugins and the glTF and OBJ
+  plugins, MaterialX libraries, oneTBB, Embree, Open Image Denoise, MDL SDK,
+  the image libraries' DLLs, DXC, the MSVC runtime) and PrismRT Viewer
+  (tools/build_viewer.py), bundles a private Python with PySide6, PyOpenGL and
+  numpy (versions from tools/deps.json), writes the launcher .bat files and
+  README, and zips the result.
 
   Dependency locations default from the PRISM_* variables used by
   prism_env.ps1, then from an ignored prism_local_env.ps1, then from the
@@ -26,6 +27,8 @@ param(
     [string] $EmbreeRuntime = "",
     # Open Image Denoise's bin (the denoiser); required when the build has it.
     [string] $OidnRuntime = "",
+    # OpenVDB's bin (volumes); required when the build has it.
+    [string] $OpenVdbRuntime = "",
     # vk_oidn's install (the Vulkan denoiser, linked statically: its licenses ship; its
     # prefilter weights come with the install rules, in bin\vk_oidn).
     [string] $VkOidnRoot = "",
@@ -38,6 +41,13 @@ param(
     # (tools/build_scene_plugins.ps1 or .py); both are required.
     [string] $UsdPbrtRoot = "",
     [string] $UsdMitsubaRoot = "",
+    # The glTF and OBJ plugins' prefix (tools/build_usd_fileformats.py); -SkipFileFormats makes a
+    # test package without them.
+    [string] $UsdFileformatsRoot = "",
+    [switch] $SkipFileFormats,
+    # PrismRT Viewer's prefix (tools/build_viewer.py); -SkipViewer makes a test package without it.
+    [string] $ViewerRoot = "",
+    [switch] $SkipViewer,
     # The commit the zip and VERSION.txt name (any revision git rev-parse
     # accepts); default HEAD. The package is always built from the working tree
     # and the existing build: pass the commit that build corresponds to, e.g.
@@ -92,6 +102,8 @@ $MdlSdkRoot = Pick $MdlSdkRoot @("PRISM_MDL_SDK_ROOT") $runtime.mdlSdkRoot
 $OidnRuntime = Pick $OidnRuntime @("PRISM_OIDN_RUNTIME") $runtime.oidnRuntime
 # The build links OIDN when its runtime description names it.
 $buildHasOidn = [bool] $runtime.oidnRuntime
+$OpenVdbRuntime = Pick $OpenVdbRuntime @("PRISM_OPENVDB_RUNTIME") $runtime.openvdbRuntime
+$buildHasOpenVdb = [bool] $runtime.openvdbRuntime
 $VkOidnRoot = Pick $VkOidnRoot @("PRISM_VK_OIDN_ROOT") $runtime.vkOidnRoot
 $buildHasVkOidn = [bool] $runtime.vkOidnRoot
 $ImageDepsBin = Pick $ImageDepsBin @("PRISM_IMAGE_DEPS_BIN") $runtime.imageDepsRuntime
@@ -105,7 +117,12 @@ function Cache-Value([string] $name) {
 }
 $UsdPbrtRoot = Pick $UsdPbrtRoot @("PRISM_USD_PBRT_ROOT") (Cache-Value "PRISM_USD_PBRT_ROOT")
 $UsdMitsubaRoot = Pick $UsdMitsubaRoot @("PRISM_USD_MITSUBA_ROOT") (Cache-Value "PRISM_USD_MITSUBA_ROOT")
+$UsdFileformatsRoot = Pick $UsdFileformatsRoot @("PRISM_USD_FILEFORMATS_ROOT") (Cache-Value "PRISM_USD_FILEFORMATS_ROOT")
+$ViewerRoot = Pick $ViewerRoot @("PRISM_VIEWER_ROOT") ""
+$viewerPrograms = @("prismrt-viewer.exe", "hydra_viewport_host.exe")
 $scenePlugins = @(@("usdPbrt", $UsdPbrtRoot), @("usdMitsuba", $UsdMitsubaRoot))
+$fileFormats = @(@("usdGltf", $UsdFileformatsRoot), @("usdObj", $UsdFileformatsRoot))
+if ($SkipFileFormats) { $fileFormats = @() }
 $UsdviewScript = Pick $UsdviewScript @("PRISM_USDVIEW") ""
 if (-not $UsdviewScript -and $env:PRISM_USD_SOURCE_ROOT) {
     $UsdviewScript = Join-Path $env:PRISM_USD_SOURCE_ROOT "pxr\usdImaging\bin\usdview\usdview.py"
@@ -115,7 +132,9 @@ if (-not $UsdviewScript -or -not (Test-Path -LiteralPath $UsdviewScript)) {
     if (Test-Path -LiteralPath $candidate) { $UsdviewScript = $candidate }
 }
 if (-not $DxcDir) {
-    $DxcDir = if ($env:PRISM_DXC) { Split-Path -Parent $env:PRISM_DXC }
+    # The build's DXC, which wrote its shader pack.
+    $dxc = Pick "" @("PRISM_DXC") (Cache-Value "PRISM_DXC_EXECUTABLE")
+    $DxcDir = if ($dxc) { Split-Path -Parent $dxc }
               elseif ($env:VULKAN_SDK) { Join-Path $env:VULKAN_SDK "Bin" } else { "" }
 }
 if (-not $OutputDir) { $OutputDir = Join-Path $root "local\package" }
@@ -133,11 +152,22 @@ Require-Path "MaterialX libraries (-MaterialXRoot)" (Join-Path $MaterialXRoot "l
 Require-Path "oneTBB runtime (-TbbRuntime)" (Join-Path $TbbRuntime $tbbDll)
 Require-Path "Embree runtime (-EmbreeRuntime)" (Join-Path $EmbreeRuntime $embreeDll)
 if ($buildHasOidn) { Require-Path "Open Image Denoise runtime (-OidnRuntime)" (Join-Path $OidnRuntime "OpenImageDenoise.dll") }
+if ($buildHasOpenVdb) { Require-Path "OpenVDB runtime (-OpenVdbRuntime)" (Join-Path $OpenVdbRuntime "openvdb.dll") }
 Require-Path "image libraries runtime (-ImageDepsBin)" $ImageDepsBin
 Require-Path "Python (-PythonRoot)" (Join-Path $PythonRoot "python.exe")
 Require-Path "DXC (-DxcDir)" (Join-Path $DxcDir "dxc.exe")
 Require-Path "usd-pbrt (-UsdPbrtRoot, tools/build_scene_plugins.ps1)" (Join-Path $UsdPbrtRoot "plugin\usd\usdPbrt.dll")
 Require-Path "usd-mitsuba (-UsdMitsubaRoot, tools/build_scene_plugins.ps1)" (Join-Path $UsdMitsubaRoot "plugin\usd\usdMitsuba.dll")
+if (-not $SkipFileFormats) {
+    Require-Path "the glTF and OBJ plugins (-UsdFileformatsRoot, tools/build_usd_fileformats.py; -SkipFileFormats: without them)" $UsdFileformatsRoot
+    foreach ($file in @("plugin\usd\usdGltf.dll", "plugin\usd\usdObj.dll", "bin\fileformatUtils.dll")) {
+        Require-Path "the glTF and OBJ plugins' $file" (Join-Path $UsdFileformatsRoot $file)
+    }
+}
+if (-not $SkipViewer) {
+    Require-Path "PrismRT Viewer (-ViewerRoot, tools/build_viewer.py; -SkipViewer: without it)" $ViewerRoot
+    foreach ($program in $viewerPrograms) { Require-Path "PrismRT Viewer's $program" (Join-Path $ViewerRoot "bin\$program") }
+}
 $embedPaths = Select-String -LiteralPath (Join-Path $BuildDir "CMakeCache.txt") -Pattern "^PRISM_EMBED_BUILD_PATHS:[A-Z]+=(.+)$" |
     Select-Object -First 1 -ExpandProperty Matches
 if ($embedPaths -and $embedPaths.Groups[1].Value -notin @("OFF", "FALSE", "NO", "0")) {
@@ -231,11 +261,20 @@ foreach ($dll in @("prism.dll", "prism_usd.dll")) {
 if (Test-Path -LiteralPath (Join-Path $stage "bin\vk_oidn")) {
     Copy-Tree (Join-Path $stage "bin\vk_oidn") (Join-Path $pkg "bin\vk_oidn")
 }
+# The compiled Vulkan shaders, when the build has them (PRISM_SHADER_PACK).
+Copy-IfExists (Join-Path $stage "bin\prism_shaders.pack") (Join-Path $pkg "bin")
 Copy-Tree (Join-Path $stage "bin\assets") (Join-Path $pkg "bin\assets")
 # The material preview's stage, beside prism_usd.dll (docs/material_preview.md).
 Copy-Tree (Join-Path $stage "bin\resources") (Join-Path $pkg "bin\resources")
 Copy-Tree (Join-Path $stage "lib\usd\plugins") (Join-Path $pkg "lib\usd\plugins") @("*.pdb", "*.lib", "*.exp")
 Remove-Item -LiteralPath $stage -Recurse -Force
+# The C++ SDK (docs/sdk.md): the public headers, the import libraries of prism.dll and prism_usd.dll and
+# their CMake package (find_package(Prism CONFIG)), which name the DLLs in bin.
+& cmake --install $BuildDir --config $Configuration --component prism_sdk --prefix $pkg | Out-Null
+if ($LASTEXITCODE) { throw "cmake --install of the SDK failed: $LASTEXITCODE" }
+foreach ($sdkFile in @("include\prism\renderer.h", "lib\prism.lib", "lib\prism_usd.lib", "lib\cmake\Prism\PrismConfig.cmake", "lib\cmake\Prism\PrismTargets.cmake")) {
+    if (-not (Test-Path -LiteralPath (Join-Path $pkg $sdkFile))) { throw "The SDK install has no $sdkFile" }
+}
 
 # 2. Runtime dependencies. Every plain DLL goes beside PrismRT.exe (bin), which
 #    is also on PATH for hdPrism.dll.
@@ -256,6 +295,7 @@ if ($buildHasOidn) {
 } else {
     Write-Host "The build has no denoiser (PRISM_ENABLE_OIDN off): no OIDN DLLs"
 }
+if ($buildHasOpenVdb) { Copy-Dlls $OpenVdbRuntime $binDir @("openvdb.dll") }
 Copy-Dlls $ImageDepsBin $binDir
 # Colour management links OpenColorIO directly; its built-in configs are
 # compiled into the DLL, so no config files ship.
@@ -289,14 +329,20 @@ Copy-Tree (Join-Path $UsdRoot "lib") (Join-Path $usdOut "lib") @("*.lib", "*.pdb
 if (Test-Path -LiteralPath (Join-Path $UsdRoot "plugin")) {
     Copy-Tree (Join-Path $UsdRoot "plugin") (Join-Path $usdOut "plugin") @("*.lib", "*.pdb", "*.exp")
 }
-# The pbrt-v4 and Mitsuba 3 scene plugins, beside USD's own plug-ins: USD's
-# plugin\usd\plugInfo.json includes */resources/, so no PXR_PLUGINPATH_NAME.
-foreach ($plugin in $scenePlugins) {
+# The pbrt-v4 and Mitsuba 3 scene plugins and the glTF and OBJ plugins, beside USD's own plug-ins:
+# USD's plugin\usd\plugInfo.json includes */resources/, so no PXR_PLUGINPATH_NAME.
+foreach ($plugin in $scenePlugins + $fileFormats) {
     $pluginDir = Join-Path $plugin[1] "plugin\usd"
     Copy-Item -LiteralPath (Join-Path $pluginDir "$($plugin[0]).dll") -Destination (Join-Path $usdOut "plugin\usd") -Force
     Copy-Tree (Join-Path $pluginDir $plugin[0]) (Join-Path $usdOut "plugin\usd\$($plugin[0])")
 }
+# The library that usdGltf.dll and usdObj.dll link.
+if (-not $SkipFileFormats) { Copy-Item -LiteralPath (Join-Path $UsdFileformatsRoot "bin\fileformatUtils.dll") -Destination $binDir }
 Copy-IfExists $UsdviewScript $pkg "usdview.py"
+# PrismRT Viewer and its Hydra host: the viewer finds the package and the host from its own folder.
+if (-not $SkipViewer) {
+    foreach ($program in $viewerPrograms) { Copy-Item -LiteralPath (Join-Path $ViewerRoot "bin\$program") -Destination $binDir }
+}
 
 # MaterialX standard libraries (incl. libraries\mdl).
 Copy-Tree (Join-Path $MaterialXRoot "libraries") (Join-Path $pkg "materialx\libraries") @("*.pdb")
@@ -437,7 +483,7 @@ ENVIRONMENT = {
     "PXR_MTLX_STDLIB_SEARCH_PATHS": "$toRoot/materialx/libraries",
     "PRISM_MATERIALX_MDL": "$toRoot/materialx/libraries/mdl",
     "MDL_SDK_ROOT": "$toRoot/mdl",
-    "PRISM_DXC": "$toRoot/dxc/dxc.exe",
+    "PRISM_DXC_DEFAULT": "$toRoot/dxc/dxc.exe",
 }
 PRELOAD = ["$toRoot/mdl/bin/libmdl_sdk.dll", "$toRoot/mdl/bin/nv_openimageio.dll"]
 USD_DLL_DIRECTORIES = ["$toRoot/usd/lib"]
@@ -462,16 +508,21 @@ if ($tbbCopies.Count -ne 1) {
 }
 
 # 4. Launchers and README (CRLF so cmd.exe is happy whatever the checkout's EOLs).
-foreach ($name in @("usdview.bat", "prism_render.bat", "prism_python.bat", "list_devices.bat", "env_setup.bat", "README.txt")) {
+$templateNames = @("usdview.bat", "prism_render.bat", "prism_python.bat", "list_devices.bat", "env_setup.bat", "README.txt")
+if (-not $SkipViewer) { $templateNames += "prism_viewer.bat" }
+foreach ($name in $templateNames) {
     $text = [IO.File]::ReadAllText((Join-Path $templates $name))
     $versions = @(
         "  OpenUSD $($deps.openusd.version), MaterialX $($deps.materialx.version), OpenSubdiv $($deps.opensubdiv.version)",
         ("  oneTBB $($deps.onetbb.version), Embree $($deps.embree.version), MDL SDK $($deps.mdl_sdk.version)" +
             $(if ($buildHasOidn) { ", Open Image Denoise $($deps.oidn.version)" } else { "" }) +
-            $(if ($buildHasVkOidn) { ", vk_oidn $($deps.vk_oidn.version)" } else { "" })),
+            $(if ($buildHasVkOidn) { ", vk_oidn $($deps.vk_oidn.version)" } else { "" }) +
+            $(if ($buildHasOpenVdb) { ", OpenVDB $($deps.openvdb.version)" } else { "" })),
         "  OpenImageIO $(Get-PrismImageDepVersion openimageio), OpenColorIO $ocioVersion, Python $($deps.python.version), PySide6 $PySideVersion"
     ) -join "`n"
     $text = $text.Replace("@PRISM_DEPENDENCY_VERSIONS@", $versions) -replace "`r?`n", "`r`n"
+    # The README's list items about the viewer.
+    if ($SkipViewer) { $text = $text -replace "(?m)^  (- PrismRT Viewer|prism_viewer\.bat) .*\n(    .*\n)*", "" }
     [IO.File]::WriteAllText((Join-Path $pkg $name), $text, (New-Object Text.UTF8Encoding($false)))
 }
 "$sha`r`nversion $version`r`n" | Set-Content -LiteralPath (Join-Path $pkg "VERSION.txt") -NoNewline -Encoding ascii
@@ -493,6 +544,21 @@ foreach ($plugin in $scenePlugins) {
     Copy-License $plugin[0] @((Join-Path $pluginLicenses "LICENSE")) $lic "$($plugin[0])-LICENSE"
     Get-ChildItem -LiteralPath $pluginLicenses -File | Where-Object Name -ne "LICENSE" | ForEach-Object {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $lic "$($plugin[0])-$($_.Name)") -Force
+    }
+}
+if (-not $SkipFileFormats) {
+    foreach ($name in @("usd-fileformats", "usd-fileformats-fmt", "usd-fileformats-fastfloat",
+            "usd-fileformats-nlohmann-json", "usd-fileformats-tinygltf")) {
+        $files = @(Get-ChildItem -Path (Join-Path $UsdFileformatsRoot "share\licenses\$name\LICENSE*") -File)
+        if (-not $files) { throw "Licence of $name not found in $UsdFileformatsRoot" }
+        foreach ($file in $files) { Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $lic "$name-$($file.Name)") }
+    }
+}
+if (-not $SkipViewer) {
+    $viewerLicenses = Join-Path $ViewerRoot "share\licenses\prism-viewer"
+    foreach ($n in @("PrismRT-Viewer-LICENSE.txt", "PrismRT-Viewer-NOTICE.txt", "PrismRT-Viewer-third-party-notices.txt",
+            "PrismRT-Viewer-Rust-COPYRIGHT-library.html", "PrismRT-Viewer-host-LICENSE.txt", "PrismRT-Viewer-host-NOTICE.txt")) {
+        Copy-License "PrismRT Viewer ($n)" @((Join-Path $viewerLicenses $n)) $lic $n
     }
 }
 Copy-License "MaterialX" @((Join-Path $MaterialXRoot "LICENSE")) $lic "MaterialX-LICENSE.txt"
@@ -520,6 +586,14 @@ if ($buildHasVkOidn) {
     Copy-License "vk_oidn" @((Join-Path $VkOidnRoot "LICENSE")) $lic "vk_oidn-LICENSE.txt"
     Copy-License "vk_oidn NOTICE" @((Join-Path $VkOidnRoot "NOTICE")) $lic "vk_oidn-NOTICE.txt"
     Copy-IfExists (Join-Path $VkOidnRoot "prefilter\LICENSE-oidn-weights.txt") $lic "oidn-weights-LICENSE.txt"
+}
+# OpenVDB's licence and those of the code it carries (Blosc, FastLZ, LZ4, Imath's half).
+if ($buildHasOpenVdb) {
+    $openVdbLicenses = @("share\doc\OpenVDB", "share\licenses\openvdb") |
+        ForEach-Object { Join-Path (Split-Path -Parent $OpenVdbRuntime) $_ }
+    Copy-License "OpenVDB" @($openVdbLicenses | ForEach-Object { Join-Path $_ "LICENSE" }) $lic "OpenVDB-LICENSE.txt"
+    Copy-License "the code OpenVDB carries" @($openVdbLicenses | ForEach-Object { Join-Path $_ "THIRD-PARTY.md" }) `
+        $lic "OpenVDB-THIRD-PARTY.md"
 }
 $tbbRoot = $TbbRuntime
 for ($i = 0; $i -lt 3; $i++) { $tbbRoot = Split-Path -Parent $tbbRoot }
@@ -650,10 +724,30 @@ $checkScript = "import sys; sys.path.insert(0, sys.argv[1]); import build_wheel;
 & (Join-Path $PythonRoot "python.exe") -I -c $checkScript (Join-Path $root "tools") `
     (Join-Path $pkg "prism_python.bat") (Join-Path $pkg "prism_render.bat")
 if ($LASTEXITCODE) { throw "the package does not open the scene plugin fixtures ($LASTEXITCODE)" }
+# A small .glb and .obj file too (build_wheel.py's check_file_formats).
+if (-not $SkipFileFormats) {
+    $checkScript = "import sys; sys.path.insert(0, sys.argv[1]); import build_wheel; " +
+        "build_wheel.check_file_formats(build_wheel.Path(sys.argv[2]))"
+    & (Join-Path $PythonRoot "python.exe") -I -c $checkScript (Join-Path $root "tools") (Join-Path $pkg "prism_python.bat")
+    if ($LASTEXITCODE) { throw "the package does not open the glTF and OBJ fixtures ($LASTEXITCODE)" }
+}
+# The packaged library accepts the packaged shader pack.
+if (Test-Path -LiteralPath (Join-Path $pkg "bin\prism_shaders.pack")) {
+    & (Join-Path $pkg "prism_python.bat") (Join-Path $root "tests\python\wheel_shader_pack.py")
+    if ($LASTEXITCODE) { throw "the package does not use its shader pack ($LASTEXITCODE)" }
+}
 Get-ChildItem -LiteralPath $pkg -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 Get-ChildItem -LiteralPath $pkg -Recurse -File -Filter "*.pyc" | Remove-Item -Force
 
-# 5e. No file names the staging or the build folder of this machine (ASCII or
+# 5e. The viewer has this version, and its host loads the package's libraries and lists PrismRT.
+if (-not $SkipViewer) {
+    $viewerVersion = (& (Join-Path $binDir "prismrt-viewer.exe") --version | Out-String).Trim()
+    if ($viewerVersion -cne "PrismRT Viewer $version (preview)") { throw "the packaged viewer is '$viewerVersion', expected version $version" }
+    $renderers = & cmd /d /c "call `"$pkg\env_setup.bat`" && `"$binDir\hydra_viewport_host.exe`" --list-renderers" | Out-String
+    if ($LASTEXITCODE -or $renderers -notmatch "PrismRT") { throw "the packaged viewer host does not list PrismRT ($LASTEXITCODE): $renderers" }
+}
+
+# 5f. No file names the staging or the build folder of this machine (ASCII or
 #     UTF-16, either slash): the zip would ship that path.
 $latin1 = [Text.Encoding]::GetEncoding(28591)
 $needles = @()
@@ -675,11 +769,11 @@ if ($leaks.Count) {
         "$($leaks.Count) files:`n  " + (($leaks | Select-Object -First 20) -join "`n  "))
 }
 
-# 6. Zip. tar handles archives above 2 GB, unlike Compress-Archive.
+# 6. Zip. Windows' tar (Git's writes no zip) handles archives above 2 GB, unlike Compress-Archive.
 $size = (Get-ChildItem -LiteralPath $pkg -Recurse -File | Measure-Object Length -Sum).Sum
 Write-Host ("Package folder: {0:N0} MiB" -f ($size / 1MB))
 if (-not $SkipZip) {
-    & tar -a -c -f $zip -C $OutputDir $topFolder
+    & "$env:SystemRoot\System32\tar.exe" -a -c -f $zip -C $OutputDir $topFolder
     if ($LASTEXITCODE) { throw "tar failed: $LASTEXITCODE" }
     Write-Host ("Zip: {0} ({1:N0} MiB)" -f $zip, ((Get-Item -LiteralPath $zip).Length / 1MB))
 }

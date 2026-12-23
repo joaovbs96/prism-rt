@@ -163,6 +163,8 @@ endif()
 # wheel and the packages carry them, and CTest tests them.
 set(PRISM_USD_PBRT_ROOT "$ENV{PRISM_USD_PBRT_ROOT}" CACHE PATH "usd-pbrt install prefix")
 set(PRISM_USD_MITSUBA_ROOT "$ENV{PRISM_USD_MITSUBA_ROOT}" CACHE PATH "usd-mitsuba install prefix")
+# The glTF and OBJ file format plugins: CTest tests the CLI with them.
+set(PRISM_USD_FILEFORMATS_ROOT "$ENV{PRISM_USD_FILEFORMATS_ROOT}" CACHE PATH "glTF and OBJ file format plugins' install prefix")
 # Embree: PRISM_EMBREE_ROOT (the install prefix) finds embree_DIR here, so a
 # hints file, or a -C cache file that runs before the functions above exist,
 # only names the prefix. An explicit embree_DIR wins.
@@ -346,6 +348,41 @@ if(PRISM_ENABLE_VK_OIDN)
     find_package(vk_oidn 0.2 CONFIG REQUIRED)
     get_filename_component(PRISM_VK_OIDN_ROOT "${vk_oidn_DIR}/../../.." ABSOLUTE)
 endif()
+# OpenVDB (.vdb reading) and the NanoVDB headers: tools/build_openvdb_windows.ps1, tools/deps.json
+# openvdb. Off by default; ON defines the target prism_openvdb for the code that reads volumes.
+option(PRISM_ENABLE_OPENVDB "Build with OpenVDB and NanoVDB (volume grids)" OFF)
+if(PRISM_ENABLE_OPENVDB)
+    # OpenVDB's shared target lists ZLIB::ZLIB without its package config finding it.
+    find_package(ZLIB REQUIRED)
+    find_package(OpenVDB CONFIG REQUIRED COMPONENTS openvdb)
+    # NanoVDB's own target also defines NANOVDB_USE_BLOSC and _ZIP (file I/O), which need libraries
+    # this build does not link; only its headers (beside OpenVDB's) are used.
+    add_library(prism_openvdb INTERFACE)
+    target_link_libraries(prism_openvdb INTERFACE OpenVDB::openvdb)
+    # NanoVDB's headers test __cplusplus, which MSVC reports as 199711 without this.
+    target_compile_options(prism_openvdb INTERFACE $<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus>)
+    # Enables NanoVDB's conversion from OpenVDB grids.
+    target_compile_definitions(prism_openvdb INTERFACE NANOVDB_USE_OPENVDB)
+    # The runtime library's directory, from the imported target (the DLL in bin on Windows, the
+    # shared library in lib or lib64 elsewhere); else the prefix's bin or library directory.
+    set(PRISM_OPENVDB_RUNTIME "")
+    foreach(_prism_openvdb_property IMPORTED_LOCATION_RELEASE IMPORTED_LOCATION_RELWITHDEBINFO
+                                    IMPORTED_LOCATION_NOCONFIG IMPORTED_LOCATION)
+        get_target_property(_prism_openvdb_location OpenVDB::openvdb ${_prism_openvdb_property})
+        if(_prism_openvdb_location AND NOT PRISM_OPENVDB_RUNTIME)
+            get_filename_component(PRISM_OPENVDB_RUNTIME "${_prism_openvdb_location}" DIRECTORY)
+        endif()
+    endforeach()
+    if(NOT PRISM_OPENVDB_RUNTIME)
+        if(WIN32)
+            get_filename_component(PRISM_OPENVDB_RUNTIME "${OpenVDB_DIR}/../../../bin" ABSOLUTE)
+        else()
+            get_filename_component(PRISM_OPENVDB_RUNTIME "${OpenVDB_DIR}/../.." ABSOLUTE)
+        endif()
+    endif()
+else()
+    set(PRISM_OPENVDB_RUNTIME "")
+endif()
 prism_check_dependency_versions()
 
 # OpenUSD built against a Python whose interpreter statically links libpython
@@ -442,7 +479,7 @@ if(NOT PRISM_PYTHON_ROOT AND Python3_EXECUTABLE)
         endif()
     endif()
 endif()
-foreach(_runtime_path IN ITEMS PRISM_USD_ROOT PRISM_OPENSUBDIV_ROOT PRISM_MATERIALX_ROOT PRISM_MATERIALX_LIBRARY_PATH PRISM_MATERIALX_MDL MDL_SDK_DIR PRISM_TBB_REDIST PRISM_EMBREE_RUNTIME_DIR PRISM_EMBREE_BUILD_RUNTIME PRISM_IMAGE_DEPS_BIN PRISM_PYTHON_ROOT PRISM_OIDN_RUNTIME PRISM_VK_OIDN_ROOT)
+foreach(_runtime_path IN ITEMS PRISM_USD_ROOT PRISM_OPENSUBDIV_ROOT PRISM_MATERIALX_ROOT PRISM_MATERIALX_LIBRARY_PATH PRISM_MATERIALX_MDL MDL_SDK_DIR PRISM_TBB_REDIST PRISM_EMBREE_RUNTIME_DIR PRISM_EMBREE_BUILD_RUNTIME PRISM_IMAGE_DEPS_BIN PRISM_PYTHON_ROOT PRISM_OIDN_RUNTIME PRISM_VK_OIDN_ROOT PRISM_OPENVDB_RUNTIME)
     file(TO_CMAKE_PATH "${${_runtime_path}}" ${_runtime_path}_JSON)
 endforeach()
 # prism-runtime.json is written after the targets (below), which its libraryDirs come from.
@@ -462,6 +499,7 @@ endif()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismCore.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismShaderCheck.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismShaderPack.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismModules.cmake")
 
@@ -520,6 +558,17 @@ if(PRISM_BUILD_HYDRA)
             list(APPEND _prism_package_dirs "${_package}=${${_package}_DIR}")
         endif()
     endforeach()
+    # The SDK of a release package (the prism_sdk component, which the packaging scripts add): a project
+    # that finds it alone and renders on the CPU through Prism::prism.
+    add_test(NAME prism_sdk_release_test
+        COMMAND "${CMAKE_COMMAND}" -DBUILD_DIR=${CMAKE_BINARY_DIR} -DCONFIG=$<CONFIG>
+                -DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk_release
+                -DWORK=${CMAKE_BINARY_DIR}/sdk_release
+                "-DGENERATOR=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+                "-DTOOLSET=${CMAKE_GENERATOR_TOOLSET}"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk_release/run_release_test.cmake")
+    set_tests_properties(prism_sdk_release_test PROPERTIES TIMEOUT 1200
+        PASS_REGULAR_EXPRESSION "sdk release: ok")
     # macOS: the Python this build used (interpreter and root), for OpenUSD's Python dependency, which
     # the default search there often misses.
     set(_prism_package_python "")
@@ -561,9 +610,9 @@ if(PRISM_BUILD_HYDRA)
     if(MDL_SDK_DIR)
         list(APPEND _prism_test_environment "MDL_SDK_ROOT=${MDL_SDK_DIR}")
     endif()
-    # A build that does not embed the configured DXC finds it, as the packages do, through PRISM_DXC.
+    # A build that does not embed the configured DXC finds it, as the packages do, through PRISM_DXC_DEFAULT.
     if(NOT PRISM_EMBED_BUILD_PATHS AND PRISM_DXC_EXECUTABLE)
-        list(APPEND _prism_test_environment "PRISM_DXC=${PRISM_DXC_EXECUTABLE}")
+        list(APPEND _prism_test_environment "PRISM_DXC_DEFAULT=${PRISM_DXC_EXECUTABLE}")
     endif()
 
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismHydraTests.cmake")
@@ -599,6 +648,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismScenePluginTests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismMemtexTests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismLoaderTests.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismSceneLoaderTests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismGpuTests.cmake")
 # The Python package and its tests (docs/python.md).

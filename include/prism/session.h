@@ -85,6 +85,9 @@ struct RenderSettings {
     // preparation (0: none). Every pixel gets at least one sample.
     double timeLimitSeconds = defaults::kTimeLimitSeconds;
     int maxDepth = defaults::kMaxDepth, rouletteDepth = defaults::kRouletteDepth;
+    // Scattering events in volumes (density grids) per path, besides
+    // maxDepth (0: volumes only attenuate; 1: single scattering); at most 1024.
+    int maxVolumeDepth = defaults::kMaxVolumeDepth;
     uint32_t seed = defaults::kSeed;
     // Radiance clamps (0: off). Each light contribution reaching the camera
     // after two or more scattering events (indirect: through a bounce) or at
@@ -407,6 +410,10 @@ struct SessionStatus {
     // Bytes of render storage held between runs (ProgressiveOptions::
     // keepPassScratch); 0 when it is not kept.
     uint64_t passScratchBytes = 0;
+    // Running, but the device still prepares the scene or compiles a shader
+    // its passes need. The CPU may render samples meanwhile
+    // (ProgressiveOptions::gpuPreparationPreview).
+    bool preparing = false;
 };
 
 namespace detail { struct SessionAccess; }

@@ -97,8 +97,10 @@ Bounds SceneBounds(Scene const& scene)
     const uint64_t backdrop = impl.backdrop ? impl.backdrop->instance : 0;
     impl.instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
         if (!instance.visible() || handle == backdrop) return;
-        const Matrix4d transform = instance.world();
         const PrototypeId prototype = instance.prototype();
+        // Volumes are not measured (their grids load at commit).
+        if (prototype.kind() == PrototypeId::Kind::Volume) return;
+        const Matrix4d transform = instance.world();
         if (prototype.kind() == PrototypeId::Kind::Mesh) {
             MeshDesc const& desc = impl.meshes.get(prototype.value(), "mesh").desc;
             if (desc.points.empty()) return;

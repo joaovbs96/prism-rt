@@ -91,6 +91,7 @@ void SceneAccess::setRenderSettings(Scene& scene, SceneRenderSettings const& set
         manager.moves.reset();
         manager.max_depth = settings.maxDepth;
         manager.rr_min_depth = settings.rouletteDepth;
+        manager.max_volume_depth = settings.maxVolumeDepth;
         manager.environmentSampling = settings.environmentSampling;
         manager.emissiveSphereNee = settings.emissiveSphereNee;
         manager.separateDome = settings.separateDome;
@@ -119,6 +120,20 @@ double SceneAccess::metersPerUnit(Scene const& scene) { return scene.m_impl->met
 SceneRenderSettings const& SceneAccess::renderSettings(Scene const& scene) { return scene.m_impl->renderSettings; }
 uint64_t SceneAccess::renderSettingsGeneration(Scene const& scene) { return scene.m_impl->renderSettingsGeneration; }
 std::mutex& SceneAccess::renderMutex(Scene const& scene) { return scene.m_impl->renderMutex; }
+
+std::vector<InstanceId> SceneAccess::instances(Scene const& scene)
+{
+    std::vector<InstanceId> ids;
+    scene.m_impl->instances.forEach([&](uint64_t id, InstanceTable::Instance const&) { ids.push_back(InstanceId{id}); });
+    return ids;
+}
+
+std::vector<LightId> SceneAccess::lights(Scene const& scene)
+{
+    std::vector<LightId> ids;
+    scene.m_impl->lights.forEach([&](uint64_t id, LightDesc&) { ids.push_back(LightId{id}); });
+    return ids;
+}
 
 SceneManager& SceneAccess::committed(Scene& scene)
 {

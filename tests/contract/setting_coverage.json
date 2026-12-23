@@ -83,6 +83,7 @@
   {"setting": "Motion blur on or off", "cli": "--motion-blur", "key": "prism:geometry:motionBlur", "sdk": null, "na": {"sdk": "motion blur is the open shutter of RenderSettings or the camera; a closed shutter is off", "python": "motion blur is the open shutter of RenderSettings or the camera; a closed shutter is off"}},
   {"setting": "Maximum depth", "cli": "--max-depth", "key": "prism:paths:maxDepth", "sdk": "RenderSettings::maxDepth"},
   {"setting": "Roulette depth", "cli": "--rr-min-depth", "key": "prism:paths:rouletteDepth", "sdk": "RenderSettings::rouletteDepth"},
+  {"setting": "Maximum volume depth", "cli": "--max-volume-depth", "key": "prism:paths:maxVolumeDepth", "sdk": "RenderSettings::maxVolumeDepth"},
   {"setting": "Minimum NEE probability", "cli": "--nee-probability-min", "key": "prism:paths:neeMinProbability", "sdk": "NeeSettings::probabilityMin"},
   {"setting": "Probabilistic NEE from depth", "cli": "--nee-from-depth", "key": "prism:paths:neeFromDepth", "sdk": "NeeSettings::fromDepth"},
   {"setting": "Light selection", "cli": "--light-selection", "key": "prism:paths:lightSelection", "sdk": ["NeeSettings::allLights", "NeeSettings::spatialLights"]},

@@ -139,7 +139,9 @@ protected:
         if (!m_dispatchStopped && m_stopRequested) m_dispatchStopped = m_stopRequested();
         return m_dispatchStopped;
     }
-    // Runs the kernel over `threads` threads and waits for completion.
+    // Runs the kernel over `threads` threads and waits for completion. A device
+    // that cuts it into several submissions (for volumes) may end it
+    // between them, returning false, when StopsDispatch().
     virtual bool Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds,
                           std::string* error) = 0;
     // Image dispatches without listed pixels may run persistent threads

@@ -24,6 +24,8 @@ namespace prism { class MaterialOutputs; }
 
 namespace prism::materials {
 
+struct VolumeMaterial;
+
 // SharedMdlContext(), the process-lifetime MDL runtime, is the core's
 // (shared_mdl_context.h).
 
@@ -112,6 +114,13 @@ public:
         const pxr::HdContainerDataSourceHandle& materialPrimDataSource,
         const pxr::SdfPath& materialPath);
 
+    // The volume material of a material prim (volume_material.h), compiled
+    // once per document. Null when it has no volume output; one that cannot
+    // be used has a problem and no shader.
+    std::shared_ptr<const VolumeMaterial> ResolveVolume(
+        const pxr::HdContainerDataSourceHandle& materialPrimDataSource,
+        const pxr::SdfPath& materialPath);
+
     // Starts, on a std::async thread, the scene-independent initialization the
     // first material would otherwise pay: the MaterialX libraries of USD's
     // converter and of the generator, idle worker generators, MDL search
@@ -126,7 +135,8 @@ public:
     void WaitForPrewarm();
 
     // Whether a material prim can displace geometry: only a network with a
-    // connected displacement terminal can. Reads the network; compiles nothing.
+    // connected displacement terminal can, unless UsdPreviewSurface feeds it.
+    // Reads the network; compiles nothing.
     static bool MayDisplace(const pxr::HdContainerDataSourceHandle& materialPrimDataSource);
 
     // A digest of what the material prim's displacement terminal reads (nodes, values and

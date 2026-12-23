@@ -21,6 +21,9 @@ inline constexpr int kAdaptiveMinSamples = 64;
 inline constexpr double kTimeLimitSeconds = 0.0;
 inline constexpr int kMaxDepth = 32;
 inline constexpr int kRouletteDepth = 4;
+// Scattering events in volumes per path (density grids, not the media of
+// surfaces).
+inline constexpr int kMaxVolumeDepth = 1024;
 inline constexpr unsigned kSeed = 0;
 // Radiance clamps (0: off, the default for all three; docs/hydra_settings.md,
 // "Clamps"). Light that reaches the camera after two or more scattering

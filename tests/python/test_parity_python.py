@@ -26,7 +26,9 @@ FIXTURES = "tests/hydra/fixtures/"
 
 
 def usd_case(name, scene, *, camera="/World/Camera", width=64, height=64, spp=16, **extra):
-    return dict(name=name, kind="usd", scene=scene if scene.startswith("tests/") else FIXTURES + scene, camera=camera,
+    if not (scene.startswith("tests/") or os.path.isabs(scene)):
+        scene = FIXTURES + scene
+    return dict(name=name, kind="usd", scene=scene, camera=camera,
                 width=width, height=height, spp=spp, **extra)
 
 
@@ -48,7 +50,11 @@ def obj_case(name, scene, eye, target, fov, *, width=64, height=64, spp=16, **ex
 # RenderSettings prim's products: no --output, each product file compared part
 # by part), env_map (--env, a path under the source tree), env_color
 # (--env-color) and env_exposure (--env-exposure).
+# The volume fixture CTest writes beside the package (prism_volume_usd_fixture).
+VOLUME_SCENE = str(Path(os.environ.get("PRISM_TEST_PACKAGE", "")).parent / "volume_fixture" / "volume_cloud.usda")
 CASES = [
+    # A UsdVol volume of an OpenVDB file.
+    usd_case("volume_usd", VOLUME_SCENE, spp=32),
     # Lights: UsdLux types (lights.usda), shaping, IES, area spotlight,
     # emissive mesh, light and shadow linking, lights in instanced prototypes.
     usd_case("lights", "lights.usda"),
@@ -98,6 +104,9 @@ CASES = [
     usd_case("motion_camera", "motion_camera.usda", spp=32, time=1),
     usd_case("motion_transform", "motion_transform.usda", spp=32, time=1),
     usd_case("motion_deform", "motion_deform.usda", spp=32, time=1),
+    # Skinned normals, at a time and under motion blur.
+    usd_case("skel_normals", "skel_normals.usda", time=1),
+    usd_case("motion_skel_normals", "motion_skel_normals.usda", spp=32, time=1),
     # Cameras: exposure, depth of field, clipping ranges.
     usd_case("camera_exposure", "camera_exposure.usda"),
     usd_case("clipping_inverted", "clipping_range_repair.usda", camera="/World/Inverted", width=32, height=32, spp=4),
@@ -244,6 +253,7 @@ def render_python(case, path, output, source_dir):
             load["domes"] = False  # --env and --env-color replace the stage's domes
         loaded = usd.load(scene, path, **load)
         assert loaded.renderable_placements > 0
+        assert loaded.volumes == (1 if case["name"] == "volume_usd" else 0)
     elif kind == "gltf":
         loaded = prism.gltf.load(scene, path)
         if case.get("camera"):
@@ -296,6 +306,8 @@ def render_python(case, path, output, source_dir):
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
 def test_python_matches_cli(case, source_dir, output_dir, monkeypatch):
     path = str(Path(source_dir) / case["scene"])
+    if not Path(path).exists():
+        pytest.skip(f"{path} is not built (volumes need PRISM_ENABLE_OPENVDB)")
     if case.get("products"):
         # Each side writes the products into its own folder.
         cli_output = output_dir / f"parity_{case['name']}_cli"

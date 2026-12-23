@@ -176,6 +176,8 @@ public:
     // True when some class parameters were baked into the program, so a
     // generated uniform missing from its parameters is a folded constant.
     bool has_folded_parameters() const { return m_foldedParameters; }
+    // Their names. Empty also when the material compiled without a class.
+    const std::vector<std::string>& folded_parameters() const { return m_compiled.folded_parameters; }
 
     // ----------------------------------------------------------------
     // PrismRT Material interface
@@ -234,6 +236,9 @@ public:
     float cutoutOpacity(const RayHit& ray_hit) override;
     bool reflectionOnly() const override { return m_valid && m_target.program && m_target.program->reflection_only; }
     bool dispersive() const override { return m_valid && m_target.program && m_target.program->dispersive; }
+    // What selects raygen variants (VaryingEmitterSignal::NoteMaterial).
+    prism::MaterialTraits traits() const;
+    PRISM_INTERNAL_API void noteTraits(prism::VaryingEmitterSignal& signal) const;
 
     bool provenOpaque() const override {
         const auto constant = constant_cutout();
@@ -374,12 +379,12 @@ private:
     class OutputPrograms;
     std::unique_ptr<OutputPrograms> m_outputs;
 
-    // The document loader's set-up of every material (the constructor and
-    // CompileOutputs load a document alike).
+public:
+    // The document loader's set-up of every material (the constructor,
+    // CompileOutputs and volume shaders load a document alike).
     static void ConfigureLoader(DocumentLoader& doc_loader, const prism::MaterialSettings& settings,
                                 const std::string& mx_libraries_path, const std::string& mx_mdl_path,
                                 const std::string& log_label);
-public:
     PRISM_INTERNAL_API prism::MaterialOutputs const* outputs() const override;
     // Compile seconds of declared output k (tests and measurements).
     PRISM_INTERNAL_API double outputSeconds(size_t k) const;

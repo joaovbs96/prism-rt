@@ -244,7 +244,9 @@ void TextureService::removePreparedObserver(int token)
 std::shared_ptr<const TextureResource> TextureService::prepare(
     std::filesystem::path const &source, TexturePrepareOptions const &options)
 {
-    return published(prepareImpl(source, options, {}));
+    // Isolated, as every call of prepareImpl: it holds the image's lock and its share of the
+    // memory budget while its loops run, and a task taken meanwhile could wait for either.
+    return published(tbb::this_task_arena::isolate([&] { return prepareImpl(source, options, {}); }));
 }
 
 std::shared_ptr<const TextureResource> TextureService::prepareTrusted(
@@ -256,13 +258,13 @@ std::shared_ptr<const TextureResource> TextureService::prepareTrusted(
         throw std::invalid_argument("trusted texture fingerprint requires algorithm, version, and digest");
     registerTrustedSource(source, fingerprint);
     const std::string token = trustedFingerprintToken(fingerprint);
-    return published(prepareImpl(source, options, token));
+    return published(tbb::this_task_arena::isolate([&] { return prepareImpl(source, options, token); }));
 }
 
 std::shared_ptr<const TextureResource> TextureService::prepareAhead(
     std::filesystem::path const &source, TexturePrepareOptions const &options)
 {
-    return published(prepareImpl(source, options, {}, true));
+    return published(tbb::this_task_arena::isolate([&] { return prepareImpl(source, options, {}, true); }));
 }
 
 void TextureService::registerTrustedSource(std::filesystem::path const &source,
@@ -886,7 +888,7 @@ std::shared_ptr<const TextureResource> TextureService::prepare(
         throw std::runtime_error("cannot materialize in-memory texture: " + materializeError);
     }
     try {
-        auto resource = prepareImpl(materialized, options, key);
+        auto resource = tbb::this_task_arena::isolate([&] { return prepareImpl(materialized, options, key); });
         std::error_code ec;
         std::filesystem::remove(materialized, ec);
         return resource;

@@ -1,7 +1,9 @@
 #include "kernel_features.h"
 
 #include "gpu_scene.h"
+#include "gpu_volumes.h"
 #include "integrator/sample_types.h"
+#include "scene/volume_grid.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -52,7 +54,7 @@ constexpr FeatureName kKernelFeatures[] = {
 // (KernelFeatureDefines), so these checks cover it.
 namespace feature_bits {
 constexpr uint32_t kBits[] = {
-    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves,
+    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes, kFeatureVolumeMaterials,
 };
 constexpr bool Disjoint(uint32_t const* bits, size_t count, uint32_t mask)
 {
@@ -66,6 +68,7 @@ constexpr bool Disjoint(uint32_t const* bits, size_t count, uint32_t mask)
 static_assert(Disjoint(kBits, std::size(kBits), kFeatureTextureSpaces),
               "kernel feature bits must be single bits, pairwise distinct, and outside kFeatureTextureSpaces");
 static_assert(kFeatureTextureSpaces == (3u << kFeatureTextureSpacesShift), "texture spaces occupy two bits");
+static_assert(MdlShaderCode::kAllFeatures == kAllKernelFeatures, "material code starts with the full kernel's features");
 
 // The flag bits of GpuMaterial::info.w (shaders/shared/prism_gpu_types.h,
 // shared with the shaders).
@@ -154,11 +157,14 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
     absent(kFeatureReferenceTextures, data.referenceTextures);
     // The most texture coordinate sets a program reads: one for most scenes.
     features = WithKernelTextureSpaces(features, code.textureSpaces);
+    if (data.volumes) features |= kFeatureVolumes;
+    if (data.volumes && HasVolumeMaterials(*data.volumes)) features |= kFeatureVolumeMaterials;
     return features;
 }
 
 uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene, bool media, bool materialCutouts,
-                                 bool images, bool streaming, bool scattering, bool thinWalls, bool emitters)
+                                 bool images, bool streaming, bool scattering, bool thinWalls, bool emitters,
+                                 bool dispersive, bool mnee)
 {
     const prism::SceneOutlook outlook = scene.value_or(prism::SceneOutlook{});
     uint32_t features = kAllKernelFeatures;
@@ -185,21 +191,23 @@ uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene
     // emissive spheres beside a dome are only known once the scene is built.
     const bool besideDome = outlook.domes > outlook.blackDomes && (outlook.analyticLights || emitters);
     absent(kFeatureSamplingOptions, besideDome);
-    absent(kFeatureFusedLights, besideDome);
-    // Dispersive materials are rare: a scene with one compiles its kernel again.
-    absent(kFeatureDispersion, false);
-    // So are scattering media behind index-matched boundaries.
+    // A few analytic lights alone are all sampled at a vertex (SceneKernelFeatures, everyLight).
+    const bool everyLight = !emitters && outlook.litLights >= 2 && outlook.litLights <= kMaxAllLights;
+    absent(kFeatureFusedLights, besideDome || everyLight);
+    absent(kFeatureDispersion, dispersive);
+    // Scattering media behind index-matched boundaries are rare: a scene with one compiles its kernel again.
     absent(kFeatureMatchedBoundary, false);
     // So are media of two phase lobes.
     absent(kFeaturePhaseLobes, false);
-    // And smooth solid glass beside small lights (manifold next-event estimation).
-    absent(kFeatureMnee, false);
+    absent(kFeatureMnee, mnee);
     // And the caustic pass (off by default).
     absent(kFeatureCausticPass, false);
     // And the reference texture filter, a setting for tests and comparisons.
     absent(kFeatureReferenceTextures, false);
     // Texture coordinate sets beyond the first are rare too.
     features = WithKernelTextureSpaces(features, 1u);
+    // Whether a volume's material has a table or an emission is known once it has compiled.
+    if (outlook.volumes && prism::volume::Supported()) features |= kFeatureVolumes;
     return features;
 }
 
@@ -215,8 +223,11 @@ uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& not
         scene->culling = true;
     }
     if (notes.settings && !notes.settings->textureStreaming) streaming = false;
+    // As MneeSceneEnabled decides it for the built scene.
+    const bool mnee = notes.smoothGlass && !(notes.settings && !notes.settings->mnee) &&
+        !(scene && (scene->lightLinking || scene->volumes)) && (notes.connectedEmission || (scene && scene->areaLights));
     return PredictedKernelFeatures(scene, media, notes.cutouts, images, streaming, scattering, notes.thinWalls,
-                                   notes.emitters || notes.varyingEmitters > 0);
+                                   notes.emitters || notes.varyingEmitters > 0, notes.dispersive, mnee);
 }
 
 uint32_t MediaKernelFeatures(bool media, bool scattering, bool guiding)
@@ -256,6 +267,8 @@ std::string KernelFeatureDefines(uint32_t features)
     std::string defines;
     for (auto const& feature : kKernelFeatures)
         if ((features & feature.bit) == 0u) defines += std::string("#define ") + feature.define + " 0\n";
+    if ((features & kFeatureVolumes) != 0u) defines += "#define PRISM_FEATURE_VOLUMES 1\n";
+    if ((features & kFeatureVolumeMaterials) != 0u) defines += "#define PRISM_FEATURE_VOLUME_MATERIALS 1\n";
     if (const uint32_t spaces = KernelTextureSpaces(features); spaces < 4u)
         defines += "#define PRISM_FEATURE_TEXTURE_SPACES " + std::to_string(spaces) + "\n";
     return defines;

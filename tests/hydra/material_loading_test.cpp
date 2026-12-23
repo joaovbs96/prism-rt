@@ -9,7 +9,9 @@
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/retainedDataSource.h>
 #include <pxr/imaging/hd/utils.h>
+#include <pxr/usd/ar/packageUtils.h>
 #include <pxr/usd/sdf/assetPath.h>
+#include <pxr/usd/sdf/zipFile.h>
 
 #include <algorithm>
 #include <cctype>
@@ -53,7 +55,8 @@ struct IsolatedCache {
 
 HdContainerDataSourceHandle MakeColorMaterial(const SdfPath& path,
                                                const GfVec3f& color,
-                                               float coat = -1.0f)
+                                               float coat = -1.0f,
+                                               float previewRoughness = -1.0f)
 {
     HdMaterialNode surface;
     surface.path = path.AppendChild(TfToken("Surface"));
@@ -66,6 +69,14 @@ HdContainerDataSourceHandle MakeColorMaterial(const SdfPath& path,
     network.nodes.push_back(surface);
     HdMaterialNetworkMap map;
     map.map[TfToken("surface")] = network;
+    // The displacement output of the material's preview surface.
+    if (previewRoughness >= 0.0f) {
+        HdMaterialNode preview;
+        preview.path = path.AppendChild(TfToken("Preview"));
+        preview.identifier = TfToken("UsdPreviewSurface");
+        preview.parameters[TfToken("roughness")] = VtValue(previewRoughness);
+        map.map[TfToken("displacement")].nodes.push_back(preview);
+    }
     HdContainerDataSourceHandle networkData =
         HdUtils::ConvertHdMaterialNetworkToHdMaterialNetworkSchema(map);
     HdDataSourceBaseHandle networkBase = networkData;
@@ -104,27 +115,35 @@ HdContainerDataSourceHandle MakeUdimMaterial(const SdfPath& path,
 HdContainerDataSourceHandle MakeTwoImageMaterial(
     const SdfPath& path, const TfToken& colorNodeName,
     const TfToken& roughnessNodeName, const std::string& colorFile,
-    const std::string& roughnessFile, bool authoredDefaultThinWalled = false)
+    const std::string& roughnessFile, bool authoredDefault = false,
+    const char* surfaceType = "ND_standard_surface_surfaceshader", const char* floatInput = "specular_roughness",
+    const char* srgbColorType = nullptr)
 {
     HdMaterialNode color;
     color.path=path.AppendChild(colorNodeName);
     color.identifier=TfToken("ND_image_color3");
     color.parameters[TfToken("file")]=VtValue(SdfAssetPath(colorFile,colorFile));
+    if (srgbColorType) {
+        color.identifier=TfToken(srgbColorType);
+        color.parameters[TfToken("colorSpace:file")]=VtValue(TfToken("srgb_texture"));
+    }
     HdMaterialNode roughness;
     roughness.path=path.AppendChild(roughnessNodeName);
     roughness.identifier=TfToken("ND_image_float");
     roughness.parameters[TfToken("file")]=VtValue(SdfAssetPath(roughnessFile,roughnessFile));
     HdMaterialNode surface;
     surface.path=path.AppendChild(TfToken("Surface"));
-    surface.identifier=TfToken("ND_standard_surface_surfaceshader");
-    if (authoredDefaultThinWalled)
+    surface.identifier=TfToken(surfaceType);
+    if (authoredDefault && surface.identifier==TfToken("ND_gltf_pbr_surfaceshader"))
+        surface.parameters[TfToken("transmission")]=VtValue(0.0f);
+    else if (authoredDefault)
         surface.parameters[TfToken("thin_walled")]=VtValue(false);
     HdMaterialRelationship base;
     base.inputId=color.path; base.inputName=TfToken("out");
     base.outputId=surface.path; base.outputName=TfToken("base_color");
     HdMaterialRelationship specular;
     specular.inputId=roughness.path; specular.inputName=TfToken("out");
-    specular.outputId=surface.path; specular.outputName=TfToken("specular_roughness");
+    specular.outputId=surface.path; specular.outputName=TfToken(floatInput);
     HdMaterialNetwork network;
     network.nodes={color,roughness,surface};
     network.relationships={base,specular};
@@ -378,7 +397,10 @@ int PrewarmChild(const std::string& mode, const std::string& run)
     struct Join { std::thread& thread; ~Join() { if (thread.joinable()) thread.join(); } } joinEarly{early};
     mdl::Context& context=SharedMdlContext();
     if (!context.is_valid()) return 3;
-    MaterialService service(&context, ServiceOptions(libraries), ServiceMaterials());
+    auto serviceOptions=ServiceOptions(libraries);
+    // As the CLI spells it.
+    if (mode=="early") serviceOptions.materials.materialxMdlPath=libraries.string()+"/mdl";
+    MaterialService service(&context, serviceOptions, ServiceMaterials());
     const auto batch=MakePrewarmBatch();
     if (mode=="early") {
         if (!early.joinable()) return 6;
@@ -766,6 +788,140 @@ int main(int argc, char** argv)
     service.Invalidate(SdfPath("/Looks/MultiA"));
     service.Invalidate(SdfPath("/Looks/MultiB"));
     service.Invalidate(SdfPath("/Looks/MultiReference"));
+    // The same images as members of a package share a program too, and shade
+    // as the files do, whatever their format.
+    for (const std::string extension : {".png",".tga",".bmp",".ppm"}) {
+        const auto package=(multiRoot/("images"+extension+".usdz")).string();
+        {
+            auto writer=SdfZipFileWriter::CreateNew(package);
+            bool written=true;
+            for (const auto& [file,name] : {std::pair(colorA,"color_a"),std::pair(roughA,"rough_a"),
+                                            std::pair(colorB,"color_b"),std::pair(roughB,"rough_b")}) {
+                const auto image=(multiRoot/("packed_"+(name+extension))).string();
+                written=written && OIIO::ImageBuf(file).write(image) && !writer.AddFile(image,name+extension).empty();
+            }
+            if (!written || !writer.Save()) { std::cerr << "cannot write " << package << "\n"; return 19; }
+        }
+        auto member=[&](const char* name) { return ArJoinPackageRelativePath(package,name+extension); };
+        const auto packedA=MakeTwoImageMaterial(SdfPath("/Looks/PackedA"),
+            TfToken("BaseImage"),TfToken("RoughImage"),member("color_a"),member("rough_a"));
+        const auto packedB=MakeTwoImageMaterial(SdfPath("/Looks/PackedB"),
+            TfToken("BaseImage"),TfToken("RoughImage"),member("color_b"),member("rough_b"));
+        const auto packedBefore=service.GetStats();
+        service.Prefetch({{packedA,SdfPath("/Looks/PackedA")},{packedB,SdfPath("/Looks/PackedB")}});
+        const auto packedAfter=service.GetStats();
+        auto packedAMdl=std::dynamic_pointer_cast<MDLMaterial>(
+            service.Resolve(packedA,SdfPath("/Looks/PackedA")));
+        auto packedBMdl=std::dynamic_pointer_cast<MDLMaterial>(
+            service.Resolve(packedB,SdfPath("/Looks/PackedB")));
+        if (!packedAMdl||!packedBMdl||
+            packedAfter.conversionCalls>packedBefore.conversionCalls+1 ||
+            packedAMdl->get_target_code().program!=packedBMdl->get_target_code().program) {
+            std::cerr << "packaged " << extension << " images did not share a program: conversions="
+                      << packedAfter.conversionCalls-packedBefore.conversionCalls << "\n";
+            return 20;
+        }
+        if (evalDistance(packedAMdl->evaluate(multiHit,Float3(0.0f,1.0f,0.0f)),multiAEval)>1e-5f ||
+            evalDistance(packedBMdl->evaluate(multiHit,Float3(0.0f,1.0f,0.0f)),multiBEval)>1e-5f) {
+            std::cerr << "packaged " << extension << " images shade differently from the same files\n";
+            return 21;
+        }
+        service.Invalidate(SdfPath("/Looks/PackedA"));
+        service.Invalidate(SdfPath("/Looks/PackedB"));
+    }
+    // A texture that resolves but cannot be read is dropped, with its colour
+    // transform: the first material of a group then shares nothing with the
+    // others, which keep theirs.
+    {
+        const auto package=(multiRoot/"unreadable.usdz").string();
+        {
+            auto writer=SdfZipFileWriter::CreateNew(package);
+            if (writer.AddFile(colorA,"bad.ppm").empty() || writer.AddFile(colorB,"good.ppm").empty() ||
+                !writer.Save()) { std::cerr << "cannot write " << package << "\n"; return 26; }
+            std::string bytes;
+            { std::ifstream in(package,std::ios::binary); bytes.assign(std::istreambuf_iterator<char>(in),{}); }
+            // The entry's compression method (deflate, which packages don't allow), 22 bytes before its
+            // name in the local header and 36 before it in the central directory.
+            const size_t local=bytes.find("bad.ppm"), central=bytes.rfind("bad.ppm");
+            if (local<22 || central==std::string::npos || central<local+36) return 26;
+            bytes[local-22]=8; bytes[central-36]=8;
+            std::ofstream(package,std::ios::binary|std::ios::trunc).write(bytes.data(),std::streamsize(bytes.size()));
+        }
+        const SdfPath badPath("/Looks/UnreadableFirst"), goodPath("/Looks/ReadableSecond"),
+                      pathR("/Looks/ReadableReference");
+        auto make=[&](const SdfPath& path,const char* color,bool reference) {
+            return MakeTwoImageMaterial(path,TfToken("BaseImage"),TfToken("RoughImage"),
+                ArJoinPackageRelativePath(package,color),roughB,reference,"ND_standard_surface_surfaceshader",
+                "diffuse_roughness","ND_image_color3");
+        };
+        const auto bad=make(badPath,"bad.ppm",false), good=make(goodPath,"good.ppm",false),
+                   reference=make(pathR,"good.ppm",true);
+        service.Prefetch({{bad,badPath},{good,goodPath}});
+        service.Prefetch({{reference,pathR}});
+        auto badMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(bad,badPath));
+        auto goodMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(good,goodPath));
+        auto referenceMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(reference,pathR));
+        std::string detail;
+        if (!badMdl || !goodMdl || !referenceMdl || !SameShading(*goodMdl,*referenceMdl,&detail)) {
+            std::cerr << "an unreadable texture changed another material's colours: " << detail << "\n";
+            return 27;
+        }
+        for (const auto& path : {badPath,goodPath,pathR}) service.Invalidate(path);
+    }
+    // A preview surface that only the displacement output reaches is no part
+    // of the material: its values don't keep materials apart.
+    {
+        const GfVec3f color(0.31f,0.17f,0.59f);
+        const SdfPath plainPath("/Looks/NoPreview"), previewPath("/Looks/PreviewA"), otherPath("/Looks/PreviewB");
+        const auto plain=MakeColorMaterial(plainPath,color,0.15f);
+        const auto preview=MakeColorMaterial(previewPath,color,0.15f,0.2f);
+        const auto other=MakeColorMaterial(otherPath,GfVec3f(0.6f,0.2f,0.1f),0.15f,0.7f);
+        service.Prefetch({{plain,plainPath},{preview,previewPath},{other,otherPath}});
+        auto plainMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(plain,plainPath));
+        auto previewMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(preview,previewPath));
+        auto otherMdl=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(other,otherPath));
+        if (!plainMdl || !previewMdl || !otherMdl ||
+            plainMdl->get_target_code().program!=previewMdl->get_target_code().program ||
+            plainMdl->get_target_code().program!=otherMdl->get_target_code().program) {
+            std::cerr << "a preview surface's displacement output kept materials apart\n";
+            return 22;
+        }
+        std::string detail;
+        if (!SameShading(*plainMdl,*previewMdl,&detail)) {
+            std::cerr << "a preview surface's displacement output changed the shading: " << detail << "\n";
+            return 23;
+        }
+        for (const auto& path : {plainPath,previewPath,otherPath}) service.Invalidate(path);
+    }
+    // A texture that no lobe reads (gltf_pbr's occlusion) does not keep
+    // materials apart: one program for all, each with its own colour image.
+    {
+        const char* gltf="ND_gltf_pbr_surfaceshader";
+        const SdfPath pathA("/Looks/OcclusionA"), pathB("/Looks/OcclusionB"), pathR("/Looks/OcclusionReference");
+        const auto a=MakeTwoImageMaterial(pathA,TfToken("Color"),TfToken("Occlusion"),colorA,roughA,false,gltf,
+                                          "occlusion");
+        const auto b=MakeTwoImageMaterial(pathB,TfToken("Color"),TfToken("Occlusion"),colorB,roughB,false,gltf,
+                                          "occlusion");
+        // The authored default compiles the second material on its own.
+        const auto reference=MakeTwoImageMaterial(pathR,TfToken("Color"),TfToken("Occlusion"),colorB,roughB,true,gltf,
+                                                  "occlusion");
+        service.Prefetch({{a,pathA},{b,pathB}});
+        service.Prefetch({{reference,pathR}});
+        auto mdlA=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(a,pathA));
+        auto mdlB=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(b,pathB));
+        auto mdlR=std::dynamic_pointer_cast<MDLMaterial>(service.Resolve(reference,pathR));
+        if (!mdlA || !mdlB || !mdlR || mdlA->get_target_code().program!=mdlB->get_target_code().program ||
+            mdlR->get_target_code().program==mdlB->get_target_code().program) {
+            std::cerr << "an unread texture kept materials apart\n";
+            return 24;
+        }
+        std::string detail;
+        if (!SameShading(*mdlB,*mdlR,&detail) || SameShading(*mdlA,*mdlB,&detail)) {
+            std::cerr << "an unread texture changed the shading: " << detail << "\n";
+            return 25;
+        }
+        for (const auto& path : {pathA,pathB,pathR}) service.Invalidate(path);
+    }
     const auto udimRoot=std::filesystem::temp_directory_path()/
         "prism_hydra_udim_material";
     std::filesystem::create_directories(udimRoot);
@@ -1345,6 +1501,22 @@ int main(int argc, char** argv)
                     std::cerr << "pre-prepared materials did not keep their own textures\n";
                     return 46;
                 }
+        }
+        // glTF's image node, whose name ends in its version, is a colour image
+        // too, and an occlusion image is not prepared: nothing samples it.
+        const auto occluded=writePrefetchImages("occluded_","   ");
+        const SdfPath occludedPath("/Looks/PrefetchOccluded");
+        const auto occludedMaterial=MakeTwoImageMaterial(occludedPath,TfToken("Color"),TfToken("Occlusion"),
+            occluded[0],occluded[1],false,"ND_gltf_pbr_surfaceshader","occlusion","ND_gltf_image_color3_color3_1_0");
+        const auto occludedBefore=textures->stats();
+        service.Prefetch({{occludedMaterial,occludedPath}});
+        const auto occludedAfter=textures->stats();
+        if (!service.Resolve(occludedMaterial,occludedPath) ||
+            occludedAfter.aheadPreparations-occludedBefore.aheadPreparations!=1 ||
+            occludedAfter.coldPreparations-occludedBefore.coldPreparations!=1) {
+            std::cerr << "a material with one sampled texture prepared "
+                      << occludedAfter.coldPreparations-occludedBefore.coldPreparations << "\n";
+            return 47;
         }
         std::error_code prefetchCleanup;
         std::filesystem::remove_all(prefetchRoot,prefetchCleanup);

@@ -1,0 +1,170 @@
+#!/usr/bin/env python3
+"""Builds PrismRT Viewer and its Hydra host for the packages, against a
+finished PrismRT build.
+
+    python tools/build_viewer.py --prism-build <build folder> --root <deps root>
+        --viewer-source <checkout> --host-source <checkout> [--work-dir <dir>]
+
+The package scripts (tools/package_*) copy the prefix it installs, which
+PRISM_VIEWER_ROOT names; the layout is the same on every platform:
+
+    <root>/prism-viewer-<viewer commit prefix>-<host commit prefix>
+        bin/                          prismrt-viewer and hydra_viewport_host
+        share/licenses/prism-viewer/  the licences of both and of what they contain
+
+The checkouts must be at the commits of tools/deps.json ("viewer"), which also
+has the Rust version. The host is built with the packages of the PrismRT build,
+which its CMake package records (cmake/PrismConfig.cmake.in); that OpenUSD
+needs GPU imaging. The viewer gets PrismRT's version.
+
+The sources are not public and CI's log is: the output of their builds goes to
+<work dir>/output.log, also when one fails.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from build_scene_plugins import ROOT, git_head, mapped_environment, run
+from build_wheel import check_no_local_paths
+
+SUFFIX = ".exe" if sys.platform == "win32" else ""
+VIEWER, HOST = "prismrt-viewer" + SUFFIX, "hydra_viewport_host" + SUFFIX
+LICENSES = "share/licenses/prism-viewer"
+# The packages of the PrismRT build whose headers the host compiles.
+HOST_PACKAGES = "pxr|OpenImageIO|OpenColorIO|Imath|MaterialX|OpenSubdiv|TBB|embree"
+
+
+def output_of(command: list[str], **kwargs) -> str:
+    return subprocess.run(command, check=True, capture_output=True, text=True, **kwargs).stdout
+
+
+def run_private(what: str, command: list[str], log: Path, **kwargs) -> None:
+    """Runs a step on the private sources; prints only its exit status and where its output is."""
+    with log.open("ab") as file:
+        file.write(f"+ {' '.join(command)}\n".encode())
+        file.flush()
+        status = subprocess.run(command, stdout=file, stderr=subprocess.STDOUT, **kwargs).returncode
+    result = f"{what}: exit {status}, output in {log}"
+    if status:
+        raise SystemExit(result)
+    print(result, flush=True)
+
+
+def dependency_roots(build: Path) -> list[Path]:
+    """The install folders of HOST_PACKAGES, without the system's."""
+    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace")
+    folders = re.findall(rf"^(?:{HOST_PACKAGES})_DIR:PATH=(.+)$", cache, re.MULTILINE)
+    roots = {re.split(r"/lib(?:64)?/", folder)[0] for folder in folders if Path(folder).is_dir()}
+    return [Path(root) for root in sorted(roots - {"", "/usr", "/usr/local"})]
+
+
+def rust_folders() -> list[Path]:
+    """Cargo's and rustup's folders: the sources of the crates and, if installed, of the standard library."""
+    return [Path(os.environ.get(name) or Path.home() / folder)
+            for name, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"))]
+
+
+def build_viewer(source: Path, rust: str, args) -> Path:
+    tree = args.work_dir / "build/viewer"
+    compiler = dict(line.split(": ", 1) for line in output_of(["rustc", "-vV"], cwd=source).splitlines() if ": " in line)
+    if compiler["release"] != rust:
+        raise SystemExit(f"rustc is {compiler['release']}; tools/deps.json pins {rust}")
+    version = output_of([sys.executable, "-I", str(ROOT / "tools/ci/package_version.py"), "--version-only"]).strip()
+    # No build machine paths in panic messages and debug information.
+    names = {**{folder: folder.name for folder in rust_folders()}, source: "viewer", tree: "build"}
+    flags = [f"--remap-path-prefix={folder}={name}" for folder, name in names.items()]
+    if sys.platform == "win32":
+        flags += ["-C", "link-arg=/PDBALTPATH:%_PDB%"]
+    environment = dict(os.environ, PRISM_VERSION=version, CARGO_ENCODED_RUSTFLAGS="\x1f".join(flags))
+    run_private("viewer build", ["cargo", "build", "--release", "--locked", "--target-dir", str(tree),
+                                 "--jobs", str(args.jobs)], args.log, cwd=source, env=environment)
+    # Rust strings have no separators, so any occurrence counts (check_no_local_paths looks for whole paths).
+    program = (tree / "release" / VIEWER).read_bytes()
+    left = [str(folder) for folder in names
+            if any(os.fsencode(form) in program for form in (str(folder), folder.as_posix()))]
+    if left:
+        raise SystemExit(f"{VIEWER} names folders of the build machine: {', '.join(left)}")
+    run_private("viewer licences", [sys.executable, "tools/third_party_notices.py", "--target", compiler["host"],
+                                    "--output", str(tree / "notices")], args.log, cwd=source)
+    return tree
+
+
+def build_host(source: Path, args) -> Path:
+    tree, sdk = args.work_dir / "build/host", args.work_dir / "prism-sdk"
+    if sdk.exists():
+        shutil.rmtree(sdk)
+    run(["cmake", "--install", str(args.prism_build), "--config", args.config, "--prefix", str(sdk)],
+        stdout=subprocess.DEVNULL)
+    command = ["cmake", "-S", str(source / "hydra-host"), "-B", str(tree), f"-DCMAKE_BUILD_TYPE={args.config}",
+               f"-DPrism_DIR={(sdk / 'lib/cmake/Prism').as_posix()}"]
+    if sys.platform == "win32":
+        command += ["-G", "Visual Studio 17 2022", "-A", "x64"]
+    elif shutil.which("ninja"):
+        command += ["-G", "Ninja"]
+    mapped = [(folder, folder.name) for folder in dependency_roots(args.prism_build)]
+    mapped += [(source, "viewer-host"), (tree, "build"), (sdk, "prism-sdk")]
+    environment = mapped_environment(mapped, args.jobs)
+    run_private("host configure", command, args.log, env=environment)
+    run_private("host build", ["cmake", "--build", str(tree), "--config", args.config, "--target",
+                               "hydra_viewport_host", "--parallel", str(args.jobs)], args.log, env=environment)
+    return next(path for path in (tree / args.config / HOST, tree / HOST) if path.is_file())
+
+
+def install(viewer: Path, host: Path, viewer_tree: Path, host_program: Path, prefix: Path) -> None:
+    if prefix.exists():
+        shutil.rmtree(prefix)
+    licenses = prefix / LICENSES
+    licenses.mkdir(parents=True)
+    (prefix / "bin").mkdir()
+    shutil.copy2(viewer_tree / "release" / VIEWER, prefix / "bin")
+    shutil.copy2(host_program, prefix / "bin")
+    for source, name in ((viewer, "PrismRT-Viewer"), (host, "PrismRT-Viewer-host")):
+        for file in ("LICENSE", "NOTICE"):
+            shutil.copyfile(source / file, licenses / f"{name}-{file}.txt")
+    for path in (viewer_tree / "notices").iterdir():
+        shutil.copyfile(path, licenses / f"PrismRT-Viewer-{path.name}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--prism-build", type=Path, required=True, help="the finished PrismRT build")
+    parser.add_argument("--root", type=Path, required=True, help="where the prefix goes")
+    parser.add_argument("--viewer-source", type=Path, required=True, help="checkout of the viewer")
+    parser.add_argument("--host-source", type=Path, required=True, help="checkout of its Hydra host")
+    parser.add_argument("--work-dir", type=Path, help="build trees (default <root>/build/viewer)")
+    parser.add_argument("--config", default="RelWithDebInfo")
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 8)
+    parser.add_argument("--allow-other-commit", action="store_true", help="skip the pinned commit check")
+    args = parser.parse_args()
+    args.prism_build, args.root = args.prism_build.resolve(), args.root.resolve()
+    args.work_dir = (args.work_dir or args.root / "build/viewer").resolve()
+    args.work_dir.mkdir(parents=True, exist_ok=True)
+    args.log = args.work_dir / "output.log"
+    args.log.write_bytes(b"")
+    pins = json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))["viewer"]
+    os.environ["RUSTUP_TOOLCHAIN"] = pins["rust"]
+    viewer, host = args.viewer_source.resolve(), args.host_source.resolve()
+    commits = []
+    for source, key in ((viewer, "commit"), (host, "host_commit")):
+        head = git_head(source)
+        if head != pins[key] and not args.allow_other_commit:
+            raise SystemExit(f"{source} is at {head}; tools/deps.json pins the viewer's {key} {pins[key]}")
+        commits.append(head[:7])
+    prefix = args.root / "-".join(["prism-viewer", *commits])
+    install(viewer, host, build_viewer(viewer, pins["rust"], args), build_host(host, args), prefix)
+    check_no_local_paths(prefix, (viewer, host, args.work_dir, args.prism_build, *rust_folders(),
+                                  *dependency_roots(args.prism_build)), "viewer")
+    print(f"PRISM_VIEWER_ROOT={prefix}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

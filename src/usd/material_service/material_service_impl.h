@@ -5,6 +5,7 @@
 // (texture_assets.cpp), the pre-warms (prewarm.cpp) and MaterialService::Impl,
 // whose conversion is in material_service.cpp and its compile in the cache's.
 #include "material_service.h"
+#include "volume_material.h"
 
 #include "material/mdl/context.h"
 #include "material/materialx/usd_network.h"
@@ -100,6 +101,22 @@ using CompatibleBinding = prism::materialx::CompatibleBinding;
 
 using TemplateValueKey = std::pair<TfToken, TfToken>;
 
+// Material conversions run on several workers. They read hdMtlx's shared
+// standard library (HdMtlxStdLibraries), which hdMtlx extends itself when a
+// network uses a node definition the library lacks (an Sdr-registered
+// asset implementation, or a v1.38 swizzle). Readers share this lock; a
+// network that may extend the library converts alone.
+inline std::shared_mutex& HdMtlxLibraryMutex()
+{
+    static std::shared_mutex mutex;
+    return mutex;
+}
+
+// Whether a node feeds itself through its connections, from any terminal. Both
+// conversions (NetworkDocument, hdMtlx's) walk upstream connections
+// recursively and would not end on a cycle.
+bool HasConnectionCycle(HdMaterialNetworkInterface const& net);
+
 struct SharedCacheEntry {
     std::string xml;
     std::shared_ptr<Material> material;
@@ -143,6 +160,8 @@ struct TextureWork {
     // An srgb_texture file of a colour image node, which the texture runtime
     // prepares decoded (MDLGenerator::predecodeSrgbImages).
     bool srgb = false;
+    // No lobe reads it: the document names it, but nothing samples it.
+    bool unread = false;
 };
 
 struct PrewarmResult {
@@ -189,12 +208,14 @@ PRISM_USD_INTERNAL_API bool PublishImmutableText(const std::filesystem::path& ca
                                                  const std::string& key, const std::string& text,
                                                  std::filesystem::path* published);
 
-// A network's textures (texture_assets.cpp).
+// A network's textures (texture_assets.cpp). `dropped` is set when one cannot
+// be found or read: its image node then uses its default.
 std::string ResolveTextureAssets(HdMaterialNetworkInterface& net,
                                  const std::filesystem::path& cacheDir,
                                  const ArResolverContext& resolverContext,
                                  const std::string& sourceVersion,
-                                 uint64_t* bytesRead);
+                                 uint64_t* bytesRead,
+                                 bool* dropped);
 void CollectTextureWork(const NetworkSnapshot& network,
                         const ArResolverContext& resolverContext,
                         const std::string& sourceVersion,
@@ -356,6 +377,9 @@ public:
     unsigned materialWorkers = 1;
     unsigned textureThreads = 1;
     std::mutex mutex;
+    // The compiled volume materials by document (ResolveVolume).
+    std::mutex volumeMutex;
+    std::unordered_map<std::string, std::shared_ptr<const material::VolumeShader>> volumeShaders;
     struct PathEntry {
         HdContainerDataSourceHandle source;
         std::shared_ptr<Material> material;

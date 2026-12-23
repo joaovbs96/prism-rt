@@ -43,4 +43,7 @@ private:
     std::unique_ptr<Impl> m_impl;
 };
 
+// The filter's shader source.
+bool PreviewFilterSource(std::string* source, std::string* error);
+
 } // namespace prism::device::vulkan

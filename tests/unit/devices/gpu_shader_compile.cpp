@@ -13,6 +13,7 @@
 #include "device/gpu/shader_sources.h"
 #include "device/gpu/hlsl_fp32_rewrite.h"
 #include "device/gpu/kernel_features.h"
+#include "device/gpu/spirv_rules.h"
 #include "../scene_api_test_util.h"
 #include "scene/scene_manager.h"
 #ifdef PRISM_HAS_VULKAN
@@ -35,6 +36,14 @@ void check(bool condition, std::string const& message)
         std::cerr << "FAILED: " << message << '\n';
         ++failures;
     }
+}
+// The rules of device/gpu/spirv_rules.h, on a module as the device gets it.
+template<class Words> void checkRules(Words const& spirv, std::string const& what)
+{
+    if (spirv.empty()) return; // the compile failed: reported already
+    const std::string violation =
+        prism::device::gpu::SpirvRuleViolation(spirv.data(), spirv.size() * sizeof(spirv[0]));
+    check(violation.empty(), what + ": " + violation);
 }
 } // namespace
 
@@ -172,6 +181,7 @@ int main(int argc, char** argv)
                 check(prism::device::CompileVulkanKernel(code.code, &spirv, &error) && spirv.size() > 1000 &&
                           spirv[0] == 0x07230203u,
                       "Vulkan kernel compiles to SPIR-V: " + error);
+                checkRules(spirv, "Vulkan kernel");
             }
             return spirv;
         };
@@ -191,6 +201,7 @@ int main(int argc, char** argv)
                                                          false, nullptr, kAllKernelFeatures, programs->form) &&
                       fromPrograms.size() > 1000 && fromPrograms[0] == 0x07230203u,
                   "Vulkan kernel from programs translated alone compiles to SPIR-V: " + error);
+            checkRules(fromPrograms, "Vulkan kernel from programs translated alone");
         }
         // Its light AOV variant (PRISM_LIGHT_AOVS), and the raygen shader's.
         if (want("kernel")) {
@@ -198,6 +209,7 @@ int main(int argc, char** argv)
             check(prism::device::CompileVulkanKernel(code.code, &aovSpirv, &error, 0, true) && aovSpirv.size() > 1000 &&
                       aovSpirv != baseSpirv(),
                   "Vulkan light AOV kernel compiles to SPIR-V: " + error);
+            checkRules(aovSpirv, "Vulkan light AOV kernel");
         }
         if (want("raygen_aov")) {
             MdlShaderCode aovCode = code;
@@ -210,6 +222,7 @@ int main(int argc, char** argv)
                                   HlslStage{prism::device::vulkan::kMaterialCallProfile, ""}) &&
                       raygen.size() > 1000,
                   "light AOV raygen shader compiles to SPIR-V: " + error);
+            checkRules(raygen, "light AOV raygen shader");
         }
         // Kernel features (kernel_features.h): the kernel without any, and
         // the raygen shader without each one and without all.
@@ -218,6 +231,7 @@ int main(int argc, char** argv)
             check(prism::device::CompileVulkanKernel(code.code, &bare, &error, 0, false, nullptr, 0u) &&
                       bare.size() > 1000 && bare != baseSpirv(),
                   "Vulkan kernel without kernel features compiles to SPIR-V: " + error);
+            checkRules(bare, "Vulkan kernel without kernel features");
         }
         {
             check(KernelFeatureDefines(kAllKernelFeatures).empty(), "every feature adds no define");
@@ -237,6 +251,7 @@ int main(int argc, char** argv)
                                       HlslStage{prism::device::vulkan::kMaterialCallProfile, ""}) &&
                           raygen.size() > 1000,
                       "raygen shader without " + AbsentKernelFeatures(features) + " compiles to SPIR-V: " + error);
+                checkRules(raygen, "raygen shader without " + AbsentKernelFeatures(features));
             }
         }
         // The raygen shader with compacting reorder (PRISM_VULKAN_REORDER=compact).
@@ -250,6 +265,7 @@ int main(int argc, char** argv)
                                   HlslStage{prism::device::vulkan::kMaterialCallProfile, ""}) &&
                       raygen.size() > 1000,
                   "compacting raygen shader compiles to SPIR-V: " + error);
+            checkRules(raygen, "compacting raygen shader");
         }
         // The settings and the reorder choices need no compile.
         if (want("logic")) {
@@ -383,6 +399,7 @@ int main(int argc, char** argv)
                           library.size() > 1000,
                       (i == 0 ? std::string("raygen shader") : "callable " + std::to_string(i - 1)) + mode +
                           " compiles to SPIR-V: " + error);
+                checkRules(library, (i == 0 ? std::string("raygen shader") : "callable " + std::to_string(i - 1)) + mode);
             }
         }
 #endif

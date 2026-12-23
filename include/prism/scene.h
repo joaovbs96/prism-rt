@@ -49,17 +49,19 @@ using MaterialId = Handle<struct MaterialTag>;
 using LightId = Handle<struct LightTag>;
 using EnvironmentId = Handle<struct EnvironmentTag>;
 using CameraId = Handle<struct CameraTag>;
+using VolumeId = Handle<struct VolumeTag>;
 
-// The prototype of an instance (mesh, spheres or curves), built from their
-// handles. Laid out like std::variant<MeshId, SpheresId> (handle, then kind
+// The prototype of an instance (mesh, spheres, curves or volume), built from
+// their handles. Laid out like std::variant<MeshId, SpheresId> (handle, then kind
 // index), so code built against 1.0 keeps passing InstanceDesc.
 class PrototypeId {
 public:
-    enum class Kind : uint8_t { Mesh = 0, Spheres = 1, Curves = 2 };
+    enum class Kind : uint8_t { Mesh = 0, Spheres = 1, Curves = 2, Volume = 3 };
     constexpr PrototypeId() = default;  // no mesh
     constexpr PrototypeId(MeshId id) : m_value(id.v), m_kind(Kind::Mesh) {}
     constexpr PrototypeId(SpheresId id) : m_value(id.v), m_kind(Kind::Spheres) {}
     constexpr PrototypeId(CurvesId id) : m_value(id.v), m_kind(Kind::Curves) {}
+    constexpr PrototypeId(VolumeId id) : m_value(id.v), m_kind(Kind::Volume) {}
     [[deprecated("use PrototypeId(MeshId) or PrototypeId(SpheresId); removed in 2.0")]]
     PrototypeId(std::variant<MeshId, SpheresId> const& id)
         : m_value(id.index() == 0 ? std::get<0>(id).v : std::get<1>(id).v),
@@ -73,12 +75,16 @@ public:
     MeshId mesh() const { return MeshId{expect(Kind::Mesh)}; }
     SpheresId spheres() const { return SpheresId{expect(Kind::Spheres)}; }
     CurvesId curves() const { return CurvesId{expect(Kind::Curves)}; }
+    VolumeId volume() const { return VolumeId{expect(Kind::Volume)}; }
     static constexpr char const* KindName(Kind kind)
     {
-        return kind == Kind::Mesh ? "mesh" : kind == Kind::Spheres ? "spheres" : "curves";
+        return kind == Kind::Mesh      ? "mesh"
+               : kind == Kind::Spheres ? "spheres"
+               : kind == Kind::Curves  ? "curves"
+                                       : "volume";
     }
 
-    [[deprecated("use kind() and mesh(), spheres() or curves(); removed in 2.0")]]
+    [[deprecated("use kind() and mesh(), spheres(), curves() or volume(); removed in 2.0")]]
     operator std::variant<MeshId, SpheresId>() const
     {
         if (m_kind == Kind::Spheres) return SpheresId{m_value};
@@ -171,6 +177,10 @@ struct MeshDesc {
     // (USD native and point instancing); otherwise a mesh with one instance
     // that does not refine is baked into world space.
     bool instanced = false;
+    // The normals of a mesh with several samples of `points`, at their times,
+    // each like `normals` (same count and interpolation); empty: `normals`
+    // at every time.
+    Sampled<BufferView> normalSamples;
 };
 
 // Analytic spheres in their own space.
@@ -209,12 +219,14 @@ struct InstanceDesc {
     PrototypeId prototype;
     Sampled<Matrix4d> transform = Constant(Matrix4d());  // local to world
     // Material slots; slot 0 is the default (and the fallback of empty slots).
-    // Spheres use slot 0. No material: a grey Diffuse.
+    // Spheres use slot 0. No material: a grey Diffuse. Volumes read slot 0:
+    // a MaterialX volumematerial (VolumeDesc).
     std::vector<MaterialId> materials;
     std::vector<Primvar> primvars;  // instance-rate (constant interpolation)
     bool visible = true;
     // Light and shadow linking: the categories (LightDesc::lightLinkCategory
-    // and shadowLinkCategory) this instance belongs to.
+    // and shadowLinkCategory) this instance belongs to. Volumes are not linked:
+    // every light reaches them and they attenuate every shadow ray.
     std::vector<std::string> lightLinkCategories, shadowLinkCategories;
     // The front end's numbering, reported by the id AOVs (Hydra prim ids).
     int32_t primId = -1, instanceId = -1;
@@ -252,6 +264,42 @@ struct LightDesc {
     Shaping shaping;
     std::string texture, textureColorSpace = "lin_rec709";  // rect lights
     std::string lightLinkCategory, shadowLinkCategory;      // empty: every surface
+};
+
+// A field of a volume: an OpenVDB file's float, double or half grid (not a
+// level set), or a dense grid.
+struct VolumeFieldDesc {
+    std::string name = "density";  // the field's name (the default volume reads "density")
+    // An OpenVDB file (.vdb): the grid `gridName`, else the `gridIndex`th
+    // grid of the file (-1: its first such grid).
+    std::string file, gridName;
+    int gridIndex = -1;
+    // Without a file: dims[0] * dims[1] * dims[2] Float32 values, x fastest;
+    // voxel (i, j, k) sits at the point (i, j, k) of index space, which
+    // indexToObject maps into the volume's own space.
+    std::array<int, 3> dims{0, 0, 0};
+    BufferView values;
+    Matrix4d indexToObject;
+};
+
+// A heterogeneous volume in its own (prototype) space, placed by instances.
+// Its instance's material, a MaterialX volumematerial over the volume node,
+// gives its absorption, scattering and anisotropy as a function of one float
+// field and its emission as one of another (geompropvalue names a field);
+// constant coefficients fill the box of the density's active voxels. A
+// material that needs more is a Warning diagnostic. Without a material, or
+// under one that cannot be used, it renders as the default volume of its
+// "density" field: extinction density * `extinction` (per unit density, per
+// scene unit; per metre with auto media units, as media coefficients),
+// single-scattering `albedo` and Henyey-Greenstein `anisotropy`. Negative
+// field values read as 0.
+// Rendered by every device; builds without volume support (or a field that
+// cannot be read) report an Error diagnostic at commit and skip the volume.
+struct VolumeDesc {
+    std::vector<VolumeFieldDesc> fields;
+    Color3 extinction{1.0f};
+    Color3 albedo{1.0f};
+    float anisotropy = 0.0f;
 };
 
 struct EnvironmentDesc {
@@ -388,6 +436,7 @@ enum class DirtyKind : uint32_t {
     Light = 1u << 3,        // lights
     Environment = 1u << 4,  // environments
     Structure = 1u << 5,    // added or removed meshes, spheres and instances; instance updates
+    Volume = 1u << 6,       // volumes and their instances
 };
 constexpr uint32_t operator|(DirtyKind a, DirtyKind b) { return uint32_t(a) | uint32_t(b); }
 constexpr uint32_t operator|(uint32_t a, DirtyKind b) { return a | uint32_t(b); }
@@ -462,6 +511,8 @@ public:
     CameraId addCamera(CameraDesc const&);
     void updateCamera(CameraId, CameraDesc const&);
     CameraDesc camera(CameraId) const;
+    VolumeId addVolume(VolumeDesc const&);
+    void updateVolume(VolumeId, VolumeDesc const&);
 
     void remove(MeshId);
     void remove(SpheresId);
@@ -471,6 +522,7 @@ public:
     void remove(LightId);
     void remove(EnvironmentId);
     void remove(CameraId);
+    void remove(VolumeId);
 
     // Publishes the edits as a new revision: compiles new materials, converts
     // the meshes whose conversion changed (subdivision, displacement), loads

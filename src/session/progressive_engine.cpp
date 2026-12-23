@@ -12,6 +12,7 @@
 #include "core/render_profile.h"
 #include "renderer/renderer_context.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 
 #include <tbb/blocked_range.h>
 #include <tbb/blocked_range2d.h>
@@ -35,6 +36,24 @@ Color3 const &LightAovValue(device::LightAovPixel const &pixel, AovKind kind)
 {
     return kind == AovKind::Albedo ? pixel.albedo : kind == AovKind::Diffuse ? pixel.diffuse
         : kind == AovKind::Specular ? pixel.specular : pixel.emission;
+}
+
+void WarnVolumeLimits(SceneManager const &scene)
+{
+    if (!volume::HasVolumes(scene.volumes)) return;
+    volume::VolumeSet const &set = *scene.volumes;
+    auto const &log = logging::Current();
+    if (const uint64_t n = set.stepCaps.load(std::memory_order_relaxed))
+        log.warnOnce("volume", "stepCaps",
+                     std::to_string(n) + " volume walks reached the limit of density lookups and ended there; the "
+                                         "image is darker where they did");
+    if (const uint64_t n = set.eventCaps.load(std::memory_order_relaxed))
+        log.warnOnce("volume", "eventCaps",
+                     std::to_string(n) + " paths reached " + std::to_string(defaults::kMaxVolumeDepth) +
+                         " scattering events in volumes and ended there; the image is darker where they did");
+    if (const uint64_t n = set.majorantMisses.load(std::memory_order_relaxed))
+        log.warnOnce("volume", "majorantMisses",
+                     std::to_string(n) + " volume density lookups were above their majorant; the image is biased there");
 }
 
 ProgressiveEngine::ProgressiveEngine(std::shared_ptr<RendererContext> renderer) : m_renderer(std::move(renderer))
@@ -107,7 +126,7 @@ void ProgressiveEngine::DeviceReplaced()
 // device also keeps what it built for manifold NEE and the caustic pass.
 static auto DeviceSettings(SceneManager const &scene)
 {
-    return std::make_tuple(scene.max_depth, scene.rr_min_depth, scene.environmentSampling,
+    return std::make_tuple(scene.max_depth, scene.rr_min_depth, scene.max_volume_depth, scene.environmentSampling,
         int(scene.textureFiltering), scene.textureStreaming, scene.gpuTextureBudgetMiB, scene.gpuTexturePrecision, int(scene.gpuTextureFilter), scene.samplingOptions(),
         int(scene.mneeMode), int(scene.causticPassMode));
 }
@@ -149,6 +168,8 @@ ProgressiveStats ProgressiveEngine::Stats() const
     std::lock_guard lock(m_mutex);
     ProgressiveStats stats = m_stats;
     stats.devicePreparing = m_devicePreparedEpoch != m_deviceSceneEpoch;
+    if (!stats.devicePreparing && m_lightAovs)
+        if (auto const device = m_preparingDevice.lock()) stats.devicePreparing = device->LightAovsPending();
     // Render progress timing. A front end that restarted the accumulation
     // (samples 0) before the next run sees it as not started.
     Timing const &t = m_timing;
@@ -298,7 +319,20 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // (activeDevice) and the loop below hands over once the GPU is ready.
     // The light AOVs (and denoising's guides) are asked for from the first
     // pass: the device may build their kernel alongside the scene's.
-    if (renderDevice && hasLight) renderDevice->ExpectLightAovs();
+    {
+        const bool prepared = !renderDevice || !hasLight || renderDevice->ExpectLightAovs();
+        std::lock_guard lock(m_mutex);
+        m_lightAovs = hasLight;
+        // A new epoch: a preparation that already ran, collected or not, lacks them.
+        if (!prepared) ++m_deviceSceneEpoch;
+    }
+    // Where a CPU preview may cover the preparation, the images already
+    // depend on its timing: the GPU may then start before its kernel is built.
+    if (renderDevice &&
+        !renderDevice->AllowInterimLayout(settings.gpuPreparationPreview && !settings.textureStreamingPrepass)) {
+        std::lock_guard lock(m_mutex);
+        ++m_deviceSceneEpoch;
+    }
     device::RenderDevice *activeDevice = renderDevice.get();
     bool previewingGpu = false;
     if (hasColor || hasGeometric) {
@@ -331,10 +365,22 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // load): a frame that reads them would wait for it inside its render
     // call, where a stop cannot end the wait. Wait here instead.
     auto lightAovsReady = [&] {
+        if (!activeDevice->LightAovsPending()) return true;
+        // Preparation, not rendering time.
+        auto setPreparing = [&](bool preparing) {
+            std::lock_guard lock(m_mutex);
+            auto const now = std::chrono::steady_clock::now();
+            if (preparing) m_timing.seconds += std::chrono::duration<double>(now - m_timing.since).count();
+            m_timing.since = now;
+            m_timing.preparing = preparing;
+            m_timing.rendering = !preparing;
+        };
+        setPreparing(true);
         while (activeDevice->LightAovsPending()) {
             if (target.StopRequested()) return false;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
+        setPreparing(false);
         return true;
     };
     const bool previewLightAovs = std::any_of(outputs.begin(), outputs.end(), [](ProgressiveOutput const &output) {
@@ -906,6 +952,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             };
             try {
                 passDevice->RenderPass(scene, passRequest);
+                WarnVolumeLimits(scene);
             } catch (...) { finish(); throw; }
             finish();
         });

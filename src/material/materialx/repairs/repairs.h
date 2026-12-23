@@ -184,6 +184,8 @@ void SampleHeightGradients(const MaterialX::DocumentPtr& doc);
 void SplitTopBottomOnV(const MaterialX::DocumentPtr& doc);
 void KeepHairSlot(const MaterialX::DocumentPtr& doc);
 void RemapHairCuticleAngle(const MaterialX::DocumentPtr& doc);
+void KeepVolumeShader(const MaterialX::DocumentPtr& doc);
+void ScaleVolumeAbsorption(const MaterialX::DocumentPtr& doc);
 void SplitCurveLayers(const MaterialX::DocumentPtr& doc);
 void CorrectRoughDielectricReflection(const MaterialX::DocumentPtr& doc);
 void LayerCoatsBySpecification(const MaterialX::DocumentPtr& doc);

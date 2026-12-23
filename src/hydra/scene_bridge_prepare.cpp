@@ -63,6 +63,10 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
             outlook.curves = true;
             continue;
         }
+        if (type == HdPrimTypeTokens->volume) {
+            outlook.volumes = true;
+            continue;
+        }
         if (!HdPrimTypeIsLight(type)) continue;
         HdContainerDataSourceHandle light = HdLightSchema::GetFromParent(record.dataSource).GetContainer();
         if (!light) continue;
@@ -102,7 +106,15 @@ prism::SceneOutlook _CapturedOutlook(Prims const &prims, bool honorDoubleSided, 
         if (type == HdPrimTypeTokens->rectLight && textured) {
             outlook.texturedLights = true;
             outlook.textures = true;
+        } else if (type == HdPrimTypeTokens->rectLight || type == HdPrimTypeTokens->diskLight ||
+                   (type == HdPrimTypeTokens->sphereLight &&
+                    !_ContainerValue(light, _LightTokens().treatAsPoint, false))) {
+            outlook.areaLights = true;
         }
+        const GfVec3f color = _ContainerValue(light, HdLightTokens->color, GfVec3f(1.0f));
+        if (_ContainerValue(light, HdLightTokens->intensity, 1.0f) > 0.0f &&
+            (color[0] > 0.0f || color[1] > 0.0f || color[2] > 0.0f))
+            ++outlook.litLights;
         const bool lightLink = !_ContainerValue(light, HdTokens->lightLink, TfToken()).IsEmpty();
         const bool shadowLink = !_ContainerValue(light, HdTokens->shadowLink, TfToken()).IsEmpty();
         outlook.lightLinking |= lightLink || shadowLink;
@@ -797,7 +809,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                                _impl->captureMotionOn && (_impl->captureMotion.times.size() > 1 ||
                                                                           _impl->captureMotion.nonlinear.load()));
             capturedSettings = prism::SettingsOutlook{_impl->settings.honorDoubleSided,
-                                                      _impl->settings.textureStreaming};
+                                                      _impl->settings.textureStreaming,
+                                                      _impl->settings.mnee != prism::MneeMode::Off};
             HdSceneIndexBaseRefPtr retained = _impl->captureScene;
             TfTokenVector tags = _impl->captureRenderTags;
             RenderSettings jobSettings = _impl->settings;
@@ -1193,9 +1206,12 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     result.prototypeUpdateFallback = true;
                                     result.updateFallbackReason = "material edit that changes meshes requires full rebuild";
                                 }
+                                char const *const rebuildReason =
+                                    _VolumesReadMaterials(*bank, jobMaterialPaths) ? "a volume's material changed"
+                                    : _BatchedSphereReadsObjectSpace(*bank)
+                                        ? "a batched sphere's material reads object space" : nullptr;
                                 if (!batchNeedsFullSnapshot && !placementNeedsFullSnapshot &&
-                                    !cancel->load(std::memory_order_relaxed) &&
-                                    _BatchedSphereReadsObjectSpace(*bank)) {
+                                    !cancel->load(std::memory_order_relaxed) && rebuildReason) {
                                     bank = _BuildSnapshot(retained, result.materialService.get(),
                                         jobSettings, jobMaterials, tags, device, prototypePool, [cancel] {
                                             return cancel->load(std::memory_order_relaxed);
@@ -1205,7 +1221,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                     placementRebuiltAll = true;
                                     meshesReconverted = false;
                                     result.prototypeUpdateFallback = true;
-                                    result.updateFallbackReason = "a batched sphere's material reads object space";
+                                    result.updateFallbackReason = rebuildReason;
                                 }
                             }
                             if (cancel->load(std::memory_order_relaxed))
@@ -1357,6 +1373,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 jobSettings.maxDepth;
                             result.snapshot->scene->rr_min_depth =
                                 jobSettings.rouletteDepth;
+                            result.snapshot->scene->max_volume_depth = jobSettings.maxVolumeDepth;
                             result.snapshot->scene->emissiveSphereNee =
                                 jobSettings.emissiveSphereNee;
                             result.snapshot->scene->separateDome = jobSettings.separateDome;
@@ -1426,6 +1443,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         _impl->snapshot->scene) {
         _impl->snapshot->scene->max_depth = _impl->settings.maxDepth;
         _impl->snapshot->scene->rr_min_depth = _impl->settings.rouletteDepth;
+        _impl->snapshot->scene->max_volume_depth = _impl->settings.maxVolumeDepth;
         _impl->snapshot->scene->emissiveSphereNee = _impl->settings.emissiveSphereNee;
         _impl->snapshot->scene->separateDome = _impl->settings.separateDome;
         _impl->snapshot->scene->rouletteMode = _impl->settings.rouletteMode;

@@ -20,6 +20,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -29,6 +30,7 @@ class Material;
 namespace prism::device {
 struct LightTable;
 }
+namespace prism::volume { struct VolumeSet; }
 
 namespace prism::device::gpu {
 
@@ -190,6 +192,11 @@ struct GpuSceneData {
     bool mediumScattering = false;
     // Host only: the number of this build (BuildGpuScene), of no other.
     uint64_t build = 0;
+
+    // Heterogeneous volumes (null: none), and the scattering events in them
+    // per path (kFeatureVolumes; gpu_volumes.h).
+    std::shared_ptr<const prism::volume::VolumeSet> volumes;
+    int maxVolumeDepth = 0;
 
     std::vector<std::string> warnings;
     size_t triangleCount() const { return indices.size() / 3; }

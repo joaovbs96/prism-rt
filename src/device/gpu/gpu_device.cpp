@@ -364,6 +364,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     ImageProgress* const progress = request.progress;
     if (progress) {
         progress->target.store(std::max(1, request.samples), std::memory_order_relaxed);
+        progress->started.store(true, std::memory_order_relaxed);
         progress->samples.store(0.0, std::memory_order_relaxed);
         progress->activeFraction.store(1.0, std::memory_order_relaxed);
     }

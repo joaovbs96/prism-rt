@@ -55,7 +55,7 @@ set "PRISM_MATERIALX_MDL=%PRISM_PKG%materialx\libraries\mdl"
 set "PRISM_MATERIALX_MDL_LIBRARIES=%PRISM_PKG%materialx\libraries\mdl"
 set "MDL_SDK_ROOT=%PRISM_PKG%mdl"
 set "PRISM_MDL_SDK_ROOT=%PRISM_PKG%mdl"
-set "PRISM_DXC=%PRISM_PKG%dxc\dxc.exe"
+set "PRISM_DXC_DEFAULT=%PRISM_PKG%dxc\dxc.exe"
 
 rem Shader and material caches persist between runs (and between versions of
 rem this package) under the user profile. Set PRISM_CACHE_DIR before running

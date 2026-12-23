@@ -130,6 +130,15 @@ size_t Compare(pxr::UsdStageRefPtr const& stage, std::string const& label)
                             " with the caches, " + expected.GetPath().GetString() + " without");
                 bound += pass == 0 && bool(expected);
             }
+        // The bindings the material collection resolves in parallel, which the placements reuse.
+        UsdBindingCaches collected;
+        CollectBoundMaterials(stage, purposes, pxr::UsdTimeCode::Default(), &collected);
+        for (auto const& [path, material] : collected.resolved)
+            require(material == ComputeBoundMaterialFor(stage->GetPrimAtPath(path), purposes).GetPath(),
+                    label + ": " + path.GetString() + " collected " + material.GetString());
+        for (pxr::UsdPrim const& prim : pxr::UsdPrimRange(stage->GetPseudoRoot(), pxr::UsdTraverseInstanceProxies()))
+            require(!prim.IsA<pxr::UsdGeomMesh>() || collected.resolved.count(prim.GetPath()),
+                    label + ": " + prim.GetPath().GetString() + " was not collected");
     }
     return bound;
 }

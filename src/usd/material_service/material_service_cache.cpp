@@ -231,7 +231,7 @@ void MaterialService::Impl::PublishTemplate(const Prepared& prepared, const std:
     // An editable class may lack a parameter that nothing reads.
     if (compatible && (material->has_folded_parameters() || prepared.foldParameters || prepared.editable))
         compatible = target.program && prism::materialx::RecordFoldedBindings(
-            prepared.network, target.program->parameters, &bindings);
+            prepared.network, target.program->parameters, material->folded_parameters(), &bindings);
     if (compatible && !bindings.empty()) {
         prism::materialx::CompatibleTemplateRegistry::Shared().publish(
             {context, libraries, mdlPath, std::move(structure),
@@ -297,6 +297,10 @@ std::shared_ptr<Material> MaterialService::Impl::CompileImpl(Prepared const& pre
     if (!prepared.valid) return nullptr;
     prism::logging::ProblemScope problemScope(prepared.path.GetString());
     if (prepared.cached) {
+        // A material another renderer of the process made: this one's notes miss it.
+        if (materials.varyingEmitters)
+            if (auto const* mdl = dynamic_cast<MDLMaterial const*>(prepared.cached.get()))
+                mdl->noteTraits(*materials.varyingEmitters);
         std::lock_guard<std::mutex> lock(mutex);
         pathCache[prepared.path] = {prepared.source, prepared.cached,
             prepared.reloadGeneration, prepared.associationReloadGeneration,

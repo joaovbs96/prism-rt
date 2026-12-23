@@ -40,9 +40,10 @@ PrismRT's usdview plugin (`prismUsdview`) and `prism_hydra_render` set the stage
 | --- | --- |
 | OpenPBR `subsurface_radius`, `transmission_depth` | Centimetres |
 | MaterialX inputs with a `unit` attribute | That unit |
-| MaterialX and MDL volume coefficients | Per metre |
+| MaterialX and MDL volume coefficients, and a volume's emission | Per metre |
 | Standard Surface `subsurface_radius`, `subsurface_scale`, `transmission_depth` | Metres |
 | glTF `attenuationDistance` | Metres |
+| Volume `density` (OpenVDB grids, the default volume's extinction) | Per metre |
 
 ## Examples
 
@@ -82,7 +83,7 @@ PrismRT's usdview plugin (`prismUsdview`) and `prism_hydra_render` set the stage
   </figcaption>
 </figure>
 
-**glTF glass in a centimetre stage.** Referencing a `.gltf` file from a USD stage needs a glTF file format plug-in for USD, such as `usdGltf` from Adobe's [USD-Fileformat-plugins](https://github.com/adobe/USD-Fileformat-plugins). PrismRT's packages do not include one, so this case applies only when such a plug-in is installed. The file has an `attenuationDistance` of 0.05, which means 5 cm. Loaded on its own, the file renders the same in both modes. Referenced into a centimetre stage and scaled by 100:
+**glTF glass in a centimetre stage.** Referencing a `.gltf` file from a USD stage needs a glTF file format plug-in for USD, such as `usdGltf` from Adobe's [USD-Fileformat-plugins](https://github.com/adobe/USD-Fileformat-plugins). PrismRT's Windows package includes one. The macOS and Linux packages do not, so there this case applies only when such a plug-in is installed. The file has an `attenuationDistance` of 0.05, which means 5 cm. Loaded on its own, the file renders the same in both modes. Referenced into a centimetre stage and scaled by 100:
 
 | Mode | Distance |
 | --- | --- |

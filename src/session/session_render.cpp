@@ -79,7 +79,9 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
     std::exception_ptr callbackError;
     auto snapshot = [&] {
         ProgressInfo info;
-        info.phase = phase;
+        const bool preparing = phase == "rendering" && !imageProgress.started.load(std::memory_order_relaxed);
+        info.phase = preparing ? "device" : phase;
+        if (preparing) info.detail = context->progress().Read().detail;
         info.samples = imageProgress.samples.load(std::memory_order_relaxed);
         info.targetSamples = imageProgress.target.load(std::memory_order_relaxed);
         info.activeFraction = imageProgress.activeFraction.load(std::memory_order_relaxed);
@@ -178,6 +180,7 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             request.denoiser = &result.denoiser;
         }
         std::vector<float> color = device->RenderImage(manager, request);
+        session::WarnVolumeLimits(manager);
         throwIfCancelled();
         // Applied after the sample clamp; adaptive sampling measures its
         // error relative to the image's brightness, so scaling afterwards is

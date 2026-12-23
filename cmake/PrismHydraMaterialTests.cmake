@@ -28,7 +28,7 @@ if(TARGET prism_hydra_render)
     # hdMtlx's: PRISM_MATERIAL_CONVERSION=check converts with both and
     # warns where the serialized documents differ. The load profile names
     # each conversion: one left to hdMtlx (hdmtlx_ms) fails the test too.
-    foreach(_fixture parity displacement declaration_repairs preview_parity preview_mtlx_parity
+    foreach(_fixture parity displacement preview_displacement declaration_repairs preview_parity preview_mtlx_parity
                      mtlx_emission mtlx_document_colorspace triplanar_colorspace
                      textured_emitter sss_fallback thin_walled_glass nested_glass_in_water mesh_features)
         add_test(NAME prism_material_conversion_${_fixture}
@@ -39,6 +39,14 @@ if(TARGET prism_hydra_render)
             ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu;PRISM_DISABLE_VULKAN=1;PRISM_MATERIAL_CONVERSION=check;PRISM_LOAD_PROFILE=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/hydra/material_conversion_cache"
             FAIL_REGULAR_EXPRESSION "conversion differs from hdMtlx;hdmtlx_ms=")
     endforeach()
+    # Only the command line's networks hold the displacement of the universal context.
+    add_test(NAME prism_material_conversion_preview_displacement_cli
+        COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/preview_displacement.usda"
+            --camera /World/Camera --width 32 --height 32 --spp 1 --adaptive-threshold 0 --device cpu
+            --output "${CMAKE_BINARY_DIR}/hydra/material_conversion_preview_displacement_cli.exr")
+    set_tests_properties(prism_material_conversion_preview_displacement_cli PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_MATERIAL_CONVERSION=check;PRISM_LOAD_PROFILE=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/hydra/material_conversion_cache"
+        FAIL_REGULAR_EXPRESSION "conversion differs from hdMtlx;hdmtlx_ms=;NodeDef not found")
     # declaration_repairs has a node hdMtlx alone converts (a matrix
     # primvar reader the library does not define).
     set_tests_properties(prism_material_conversion_declaration_repairs PROPERTIES

@@ -1,0 +1,64 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# A UsdVol volume of an OpenVDB file written by make_volume_fixture, under a
+# dark blue dome and a distant light, placed by a translated and rotated
+# parent, with a sphere beside it. The "temperature" field is ignored (a warning). The file sits beside this
+# scene; the field's filePath is relative to this layer.
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        double3 xformOp:translate = (0, 0, 6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        color3f inputs:color = (0.03, 0.06, 0.15)
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 4
+        bool inputs:normalize = true
+        double3 xformOp:rotateXYZ = (-35, 40, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def Sphere "Ball"
+    {
+        double radius = 0.4
+        double3 xformOp:translate = (-1.3, -0.9, 0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Xform "Group"
+    {
+        double3 xformOp:translate = (0.2, 0.1, 0)
+        float3 xformOp:rotateXYZ = (10, 35, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+
+        def Volume "Cloud"
+        {
+            rel field:density = </World/Group/Cloud/density>
+            rel field:temperature = </World/Group/Cloud/temperature>
+
+            def OpenVDBAsset "density"
+            {
+                asset filePath = @./volume_cloud.vdb@
+                token fieldName = "density"
+            }
+
+            def OpenVDBAsset "temperature"
+            {
+                asset filePath = @./volume_cloud.vdb@
+                token fieldName = "temperature"
+            }
+        }
+    }
+}

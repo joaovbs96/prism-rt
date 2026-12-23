@@ -9,6 +9,7 @@
 #include "device/gpu/program_set_code.h"
 #include "device/gpu/hlsl_compiler.h"
 #include "device/gpu/kernel_features.h"
+#include "device/gpu/shader_pack.h"
 #include "device/gpu/shader_sources.h"
 #include "device/gpu/shader_failure.h"
 #include "material/program/program_producers.h"
@@ -198,7 +199,7 @@ bool RaygenSource(ReorderMode reorder, uint32_t programs, bool varyingEmitters, 
     // The cost profile (vulkan_cost_profile.h) is the raygen shader's: the callables
     // never contain it, and their time is seen from here.
     if (!gpu::AssembleShader("gpu/kernel.hlsl", {"gpu/vulkan"}, std::string(), source, error,
-                             CostProfileActive()))
+                             CostProfileActive(), (kernelFeatures & gpu::kFeatureVolumes) != 0u))
         return false;
     *source = defines + *source;
     return true;
@@ -704,7 +705,8 @@ void MaterialCallShaders::prefetch(std::string source, ProgramForm form)
     m_queueReady.notify_one();
 }
 
-std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warmRaygen(std::string source)
+std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warmRaygen(std::string source,
+                                                                                       bool lightAovs)
 {
     if (!m_libraries) return {};
     std::lock_guard lock(m_requestMutex);
@@ -713,10 +715,13 @@ std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warm
         return request.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     });
     // No progress binding: the compile runs while the device renders, and
-    // its line stays on the render. The destructor waits for it.
-    auto result = std::async(std::launch::async, [this, source = std::move(source),
+    // its line stays on the render, unless passes wait for it (the light
+    // AOVs). The destructor waits for it.
+    auto result = std::async(std::launch::async, [this, source = std::move(source), lightAovs,
                                                   log = &prism::logging::Current()] {
         prism::logging::Bind logBinding(log);
+        prism::progress::Scope phase(lightAovs ? m_progress : nullptr, Phase::Kernel);
+        if (lightAovs && m_progress) m_progress->SetDetail(Phase::Kernel, "light AOV shader");
         return request(source, true, ProgramForm::HlslSource, &m_cancel);
     }).share();
     m_requests.push_back(result);
@@ -839,7 +844,10 @@ std::shared_ptr<ShaderBuild> MaterialCallShaders::compile(std::string const& sou
     (void)form; // every program form compiles as HLSL
     const auto cached = directory /
         (gpu::SourceDigest(source + gpu::HlslCompilerSignature(gpu::HlslTarget::Spirv, kLibraryStage)) + ".spv");
-    std::vector<char> bytes = ReadCacheFile(cached);
+    std::vector<char> bytes;
+    // The pack first: it needs no compile and no cache file.
+    if (!raygen || !gpu::PackedShader(source, gpu::HlslTarget::Spirv, kLibraryStage, &bytes) || !PlausibleSpirv(bytes))
+        bytes = ReadCacheFile(cached);
     if (!PlausibleSpirv(bytes)) {
         if (cancel->load()) {
             built->error = "cancelled";

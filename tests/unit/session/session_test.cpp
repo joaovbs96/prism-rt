@@ -370,6 +370,10 @@ void misuse(prism::Renderer const& renderer)
     check(renderer.capabilities().motionBlur && !renderer.devices().empty() &&
               renderer.devices().back().kind == prism::DeviceKind::Cpu && renderer.devices().back().motionBlur,
           "capabilities and devices (the CPU last)");
+    const std::vector<prism::DeviceInfo> devices = renderer.devices();
+    check(std::all_of(devices.begin(), devices.end(), [&](prism::DeviceInfo const& info) {
+        return info.volumes == renderer.capabilities().volumes;
+    }), "every device renders volumes");
     check(renderer.color().workingSpace.find("709") != std::string::npos, "the renderer's colour");
 }
 

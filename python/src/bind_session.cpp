@@ -54,6 +54,7 @@ void BindSessionSettings(nb::module_& m)
         .rw("time_limit_seconds", &RenderSettings::timeLimitSeconds)
         .rw("max_depth", &RenderSettings::maxDepth)
         .rw("roulette_depth", &RenderSettings::rouletteDepth)
+        .rw("max_volume_depth", &RenderSettings::maxVolumeDepth)
         .rw("seed", &RenderSettings::seed)
         .rw("indirect_clamp", &RenderSettings::indirectClamp)
         .rw("direct_clamp", &RenderSettings::directClamp)
@@ -169,6 +170,7 @@ void BindSessionResults(nb::module_& m)
         .ro("material_plan", &SessionStatus::materialPlan)
         .ro("error", &SessionStatus::error)
         .ro("pass_scratch_bytes", &SessionStatus::passScratchBytes)
+        .ro("preparing", &SessionStatus::preparing)
         .finish(false);
 
 }

@@ -3,6 +3,7 @@
 #include "core/internal_export.h"
 #include "device/cpu/cpu_device.h"
 #include "device/gpu/gpu_device.h"
+#include "device/gpu/kernel_features.h"
 #include "material/program/material_program.h"
 
 #include <atomic>
@@ -38,6 +39,7 @@ public:
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
     bool RenderPreview(SceneManager& scene, PreviewRequest const& request) override;
     void Prepare(SceneManager& scene) override;
+    bool AllowInterimLayout(bool allow) override;
     void CancelPreparation() override;
     bool AccumulationOutdated(SceneManager& scene) override;
     bool SettleTextures(SceneManager& scene, PassRequest const& request) override;
@@ -74,7 +76,7 @@ protected:
     bool ClearRenderBuffer(int slot, size_t bytes, std::string* error) override;
     uint64_t MaxBufferBytes() const override;
     bool PrepareLightAovs(std::string* error) override;
-    void ExpectLightAovs() override;
+    bool ExpectLightAovs() override;
     bool LightAovsPending() const override;
     bool GuidesOnlyAovs() const override;
     void BeginCostProfile(uint32_t pixels) override;
@@ -94,6 +96,8 @@ protected:
 
 private:
     explicit VulkanDevice(std::unique_ptr<Impl> impl);
+    // Before a pass: the kernel compiled in the background, if ready, replaces the interim callables.
+    void TakeBackgroundKernel();
     // Prepares the scene; on failure reports it (once per reason) and
     // returns true: the scene is then rendered by m_cpu.
     bool RendersOnCpu(SceneManager& scene);
@@ -115,7 +119,7 @@ private:
 // build's shader check): with lightAovs the light AOV variant, the kernel
 // features compiled in, the cost profile variant, and the code's form.
 PRISM_INTERNAL_API bool AssembleVulkanKernel(std::string const& mdlCode, std::string* source, std::string* error,
-                                             bool lightAovs = false, uint32_t kernelFeatures = 0xffffffffu,
+                                             bool lightAovs = false, uint32_t kernelFeatures = gpu::kAllKernelFeatures,
                                              bool costProfile = false,
                                              prism::material::ProgramForm form =
                                                  prism::material::ProgramForm::HlslSource);
@@ -125,7 +129,7 @@ PRISM_INTERNAL_API bool AssembleVulkanKernel(std::string const& mdlCode, std::st
 // kernelFeatures: the kernel features compiled in (gpu/kernel_features.h).
 PRISM_INTERNAL_API bool CompileVulkanKernel(std::string const& mdlCode, std::vector<uint32_t>* spirv, std::string* error,
                          uint32_t programCount = 0, bool lightAovs = false,
-                         std::atomic<bool> const* cancel = nullptr, uint32_t kernelFeatures = 0xffffffffu,
+                         std::atomic<bool> const* cancel = nullptr, uint32_t kernelFeatures = gpu::kAllKernelFeatures,
                          prism::material::ProgramForm form = prism::material::ProgramForm::HlslSource);
 
 // Diagnostics without a Vulkan device: the GPU programs of the scene's materials and their SPIR-V sizes.

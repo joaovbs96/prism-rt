@@ -11,7 +11,7 @@ PrismRT is a Hydra render delegate (hdPrism). It renders in usdview and usdrecor
 
 Without a scene, the package opens the Cornell box. On Windows you can also drop a file on `usdview.bat`.
 
-The packaged usdview opens USD files, and pbrt-v4 and Mitsuba 3 scenes through the included [scene plugins](scene_plugins.md). The packages include no OpenUSD file format plugin for glTF or OBJ: render those files from the [command line](site/cli.md), C++ or Python.
+The packaged usdview opens USD files, and pbrt-v4 and Mitsuba 3 scenes through the included [scene plugins](scene_plugins.md). On Windows it also opens glTF and OBJ files. The macOS and Linux packages include no OpenUSD file format plugin for them: there, render those files from the [command line](site/cli.md), C++ or Python.
 
 To select PrismRT in a running usdview, use the viewport's **Renderer** menu.
 
@@ -55,6 +55,16 @@ The launchers start usdview with the OpenColorIO colour correction and the `Un-t
 - **Renderer > Hydra AOVs** shows another [AOV](#aovs) in the viewport.
 - Click to select a prim. Prim, instance and face picking work; edge, vertex and deep picking do not.
 
+### Skinned meshes
+
+OpenUSD skins the points of a mesh for Hydra, and removes its authored normals, which would otherwise be those of the bind pose. A mesh with `subdivisionScheme = "none"` then has no normals and renders faceted, in PrismRT as in Storm. Subdivided meshes are not affected.
+
+Set `USDSKELIMAGING_ENABLE_NORMAL_COMPUTATIONS=1` before the application starts to have OpenUSD skin the normals too. It is a setting of OpenUSD, since 26.03, for every renderer, off by default. PrismRT and its launchers do not change it. The normals then match those of the command line, C++ and Python, which always skin them ([Skinned normals](site/usd_support.md#skinned-normals)), except for:
+
+- Indexed normals (`primvars:normals` with indices). OpenUSD 26.11 does not skin them, and the mesh stays faceted.
+- Normals per face or for the whole mesh, when the joint weights are per point. OpenUSD 26.11 warns and leaves them in the bind pose, so the shading is wrong; without the setting the mesh is faceted.
+- Motion blur. The normals stay at the frame time while the points move.
+
 ### Launcher variables
 
 Set these before you start usdview. usdview saves its colour correction mode and the default dome light toggle between sessions; PrismRT's usdview plugin (`prismUsdview`) changes them at start-up only when a variable below names a state, which the usdview launchers (`run_usdview`, the packages' `usdview`) do. A `usdview` started another way, with the plugin on its plug-in path, keeps its saved state, whatever the renderer.
@@ -93,7 +103,7 @@ The packages do not include usdrecord. Its defaults differ from the `PrismRT` co
   <figcaption markdown="span">The Cornell box of `assets/scenes`, recorded by usdrecord with PrismRT on the CPU, 2048 samples per pixel, not denoised, 1280 x 1280. The camera light flattens the shadows.</figcaption>
 </figure>
 
-In a source build, if `run_usdview` stops with `No module named 'PySide6'`, point it at the Python that OpenUSD was built with: `PRISM_PYTHON` names the interpreter (`run_usdview.sh`), `PRISM_PYTHON_ROOT` its folder (both scripts). The Linux command-line package uses `PRISM_PYTHON` the same way ([Install](site/get-started/install.md#variables)).
+In a source build, if `run_usdview` stops with `No module named 'PySide6'`, point it at the Python that OpenUSD was built with: `PRISM_PYTHON` names the interpreter (`run_usdview.sh`), `PRISM_PYTHON_ROOT` its folder (both scripts).
 
 ## Render settings and products
 
@@ -229,8 +239,8 @@ With denoising on (the default), the `color` AOV that a host reads is the denois
 
 ## Known limitations
 
-- `BasisCurves` render as round tubes on every device. `NurbsCurves`, points and volume prims (UsdVol, OpenVDB) are not rendered. Media inside closed meshes do render. See [USD support](site/usd_support.md).
-- The packaged usdview cannot open glTF or OBJ files (no file format plugin for them is included).
+- `BasisCurves` render as round tubes on every device. `NurbsCurves` and points are not rendered. Volume prims (UsdVol, OpenVDB) render under their MaterialX volume material, or from their `density` field with the default volume, on every device; an edit of a volume, its field or its material rebuilds the scene. Media inside closed meshes do render. See [USD support](site/usd_support.md).
+- The usdview of the macOS and Linux packages cannot open glTF or OBJ files (they include no file format plugin for them).
 - If the GPU fails during a render, the render stops with the warning `PrismRT: the render failed: <reason>`.
 - The extra clip planes of a camera are ignored.
 - The Linux package has empty OpenColorIO menus in usdview. Use the [launcher variables](#launcher-variables).

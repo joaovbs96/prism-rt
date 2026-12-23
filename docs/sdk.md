@@ -37,6 +37,18 @@ Configure with `-DCMAKE_PREFIX_PATH=<prefix>`. The core library needs no other p
 - Source `prism_env.ps1` (`. <prefix>\bin\prism_env.ps1`, Windows) or `prism_env.sh` (`. <prefix>/bin/prism_env.sh`) from the `bin` folder of the install before you start a program. It sets the library paths and the OCIO, MaterialX and MDL locations.
 - Inside the PrismRT project, the targets have no `Prism::` prefix.
 
+## Use it from a release package
+
+Each release package (Windows, Linux and macOS) carries the SDK: the headers in `include/prism`, the import libraries on Windows (`lib\prism.lib`, `lib\prism_usd.lib`) and the CMake package in `lib/cmake/Prism`. The libraries it names are the package's own (`bin\prism.dll` on Windows, `lib/libprism.so` and `lib/libprism.dylib` elsewhere), so a program built against the package runs with the package's dependencies and nothing else.
+
+```
+cmake -S my_tool -B build -DCMAKE_PREFIX_PATH=<extracted package folder>
+```
+
+- The package has the core, `Prism::prism`, which needs no other package. The `usd` component, `Prism::prism_usd`, is there too, but `prism/usd.h` includes OpenUSD headers, which the package does not carry: for that component, add an OpenUSD install of the same version (the package's `usd` folder holds its libraries only) to `CMAKE_PREFIX_PATH`.
+- The `io`, `gltf` and `obj` components are static libraries that use the headers of OpenImageIO, MaterialX and Embree. A package does not carry them: build PrismRT from source for those (above).
+- Windows: build in the same configuration as PrismRT (`RelWithDebInfo` or `Release`), and put the package's `bin` folder on `PATH` when you run the program. Linux: the program finds the package's `lib` folder through its run path. macOS: the program finds the package's `lib` folder through its run path too; source the package's `env_setup.sh` before you run it, as the package's launchers do, for the package's MDL SDK and MaterialX libraries.
+
 ## A complete program
 
 This program renders a sphere over a quad and writes an EXR and a PNG file. It needs the `io` component.
@@ -181,7 +193,7 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 
 ### Geometry
 
-`MeshDesc`, `SpheresDesc` and `CurvesDesc` describe geometry, and `InstanceDesc` places it. Several instances can share one mesh.
+`MeshDesc`, `SpheresDesc`, `CurvesDesc` and `VolumeDesc` describe prototypes, and `InstanceDesc` places them. Several instances can share one mesh.
 
 - **Triangles:** set `faceVertexIndices` and leave `faceVertexCounts` empty. Normals, UVs, tangents and primvars are per vertex.
 - **Polygons:** also set `faceVertexCounts`. `SubdivisionDesc` adds Catmull-Clark, Loop or bilinear subdivision.
@@ -193,9 +205,11 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 
 An `InstanceDesc` has a transform, materials (`faceMaterialSlots` selects one per face), visibility, light link categories, and ids for the id AOVs. Geometry without a material is grey ([per format](site/materials/support.md#sources)).
 
-`InstanceDesc::prototype` is a `PrototypeId`: a `MeshId`, `SpheresId` or `CurvesId` converts to it, and `kind()` with `mesh()`, `spheres()` or `curves()` reads it back (the call for another kind throws `InvalidArgument`). Code that read it as a `std::variant<MeshId, SpheresId>` keeps compiling through a deprecated conversion, removed in 2.0; `std::get` and `std::visit` on the field itself no longer compile.
+`InstanceDesc::prototype` is a `PrototypeId`: a `MeshId`, `SpheresId`, `CurvesId` or `VolumeId` converts to it, and `kind()` with `mesh()`, `spheres()`, `curves()` or `volume()` reads it back (the call for another kind throws `InvalidArgument`). Code that read it as a `std::variant<MeshId, SpheresId>` keeps compiling through a deprecated conversion, removed in 2.0; `std::get` and `std::visit` on the field itself no longer compile.
 
-Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or several time samples for [motion blur](motion_blur.md). `velocities` and `accelerations` also move points.
+A volume instance's first material is a MaterialX `volumematerial`; without one, `VolumeDesc`'s `extinction`, `albedo` and `anisotropy` describe the default volume of its `density` field ([volumes](site/usd_support.md#volumes)).
+
+Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or several time samples for [motion blur](motion_blur.md). `velocities` and `accelerations` also move points, and `normalSamples` holds the normals of a mesh whose points have several samples.
 
 ### Materials
 
@@ -304,6 +318,8 @@ for (prism::usd::RenderProductSpec const& product : file.products) {
 - `device` is `Auto`, `Cpu`, `Vulkan` or `Metal`. `Auto` uses the GPU if it can, else the CPU.
 - A device that is not available throws `Unsupported`. With `allowFallback`, the CPU replaces it and `deviceNote()` gives the reason. `deviceNote()` also says when a GPU device renders the current scene on the CPU because its shaders failed; the failure itself goes to the log sink (category `gpu`, see [GPU shader failures](devices.md#gpu-shader-failures)).
 - `Renderer::devices()` lists the devices. See [Render devices](devices.md).
+- `Renderer::prepareDevice(device)` starts creating the device and returns at once. Call it before you load the scene: a GPU device then compiles shaders while the materials load, as the command line does. The next `createSession` with the same `device` takes it. Images are unchanged.
+- `SessionStatus::preparing` is true while a progressive render's device prepares the scene or compiles a shader the passes need, the one of the light AOVs and the denoiser's guides included. The progress phase is then `device`, not `rendering`. The CPU may show samples meanwhile.
 - `setSettings`, `setCamera`, `resize`, `setAovs`, `setMaterialAovs`, `setUvLayout` and `setDenoise` apply to the next render.
 - For repeatable images, set `adaptiveThreshold` to 0 and fix `samples`.
 

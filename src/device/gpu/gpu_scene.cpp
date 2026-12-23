@@ -12,6 +12,7 @@
 #include "hydra/fallback_material.h"
 #include "material/program/program_producers.h"
 #include "scene/scene_manager.h"
+#include "scene/volume_grid.h"
 
 #include <atomic>
 #include <bit>
@@ -545,6 +546,8 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
     GpuSceneData data;
     data.build = ++builds;
     Builder builder(data);
+    if (prism::volume::HasVolumes(scene.volumes)) data.volumes = scene.volumes;
+    data.maxVolumeDepth = scene.max_volume_depth;
     data.maxDepth = scene.max_depth;
     data.rouletteDepth = scene.rr_min_depth;
     data.environmentMis = scene.environmentSampling;

@@ -366,6 +366,7 @@ def preview_material(material, *, material_name: str | None = None, width: int =
     (``seed=1, adaptive_threshold=0``, ...)."""
     from ._api import Renderer
     renderer = renderer if renderer is not None else Renderer()
+    renderer.prepare_device(device)
     scene = renderer.create_scene()
     preview = load_material_preview(scene, material, material_name=material_name, search_path=search_path,
                                     export_mtlx=export_mtlx)
