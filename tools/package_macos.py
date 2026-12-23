@@ -520,7 +520,12 @@ MSVC_RUNTIME_MINIMUM = None
     # Compiled into prismrt's extension modules.
     take("nanobind", *nanobind_licenses(cache))
     take("Python", *python_license(python_root, python_dir), name="Python-LICENSE.txt")
-    for text in python_library_licenses(python_root) if dependency_bundle(cache) else ():
+    python_texts = dependency_bundle(cache)
+    if not python_texts:
+        python_texts = stage / "python-licences"
+        subprocess.run(["bash", str(ROOT / "external/prism-rt-deps/scripts/macos/fetch_python_licences_macos.sh"),
+                        str(python_texts)], check=True)
+    for text in python_library_licenses(python_texts):
         take("Python", text, name=f"Python-{text.name}")
     # Qt, PySide6 and shiboken6 (LGPL-3.0; their wheels carry no licence
     # files), Qt's third-party code and PyOpenGL (whose wheel has no licence

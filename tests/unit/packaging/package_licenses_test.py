@@ -4,7 +4,7 @@ prefixes on made-up prefixes: each prefix holds its licence files at its top
 level, or in share/licenses/<name>/ as prism-rt-deps installs them; both must
 be found. In one bundle that holds every component, only the second counts:
 the files at its top level are those of one of them. The texts of the
-libraries inside a bundle's Python are the ones its stack pins.
+libraries inside the private Python are the ones the stack pins.
 
 usage: package_licenses_test.py
 """
@@ -58,8 +58,8 @@ def check_bundle() -> list[str]:
 
 
 def check_python_libraries() -> list[str]:
-    names = [path.name for path in python_library_licenses(Path("bundle"))]
-    return [f"bundle: the Python has no licence text for {library}"
+    names = [path.name for path in python_library_licenses(Path("prefix"))]
+    return [f"the private Python has no licence text for {library}"
             for library in ("openssl", "libffi", "sqlite", "liblzma", "mpdecimal", "expat", "zlib", "bzip2")
             if not any(library in name for name in names)]
 
