@@ -1941,6 +1941,17 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME triplanar_colorspace SCENE tests/hydra/fixtures/triplanar_colorspace.usda)
     set_tests_properties(prism_parity_triplanar_colorspace_cli prism_parity_triplanar_colorspace_hydra
         PROPERTIES FAIL_REGULAR_EXPRESSION "magenta error material;MDL generation failed")
+    # The same scene on Vulkan against the CPU. The default hardware sampler
+    # filters differently from OpenImageIO at sharp texture edges, which the
+    # object-space projection makes crisp; the reference filter is the CPU's
+    # filter in software, so the lookups agree and the tolerance stays tight.
+    if(PRISM_ENABLE_VULKAN)
+        prism_add_parity_fixture(NAME triplanar_colorspace_vulkan SCENE tests/hydra/fixtures/triplanar_colorspace.usda
+            WIDTH 128 HEIGHT 96 SPP 64 CLI_DEVICE vulkan CLI_ARGS --gpu-texture-filter reference
+            TOLERANCE 0.0005 MEAN_TOLERANCE 0.0001)
+        set_tests_properties(prism_parity_triplanar_colorspace_vulkan_cli PROPERTIES
+            FAIL_REGULAR_EXPRESSION "magenta error material;MDL generation failed;cannot render the scene on the GPU")
+    endif()
     # Networks whose MaterialX documents do not match MaterialX's definitions
     # (DocumentLoader's declaration repairs) compile in both loaders.
     prism_add_parity_fixture(NAME declaration_repairs SCENE tests/hydra/fixtures/declaration_repairs.usda)
