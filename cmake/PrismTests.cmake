@@ -274,7 +274,7 @@ target_link_libraries(prism_renderer_options_test PRIVATE PrismRT::core)
 add_test(NAME prism_renderer_options_test COMMAND prism_renderer_options_test)
 
 # Windows' 260-character path limit: the start-up check's decision, and
-# the longPathAware manifest of the shipped executables.
+# the manifest of the shipped executables (long paths, the UTF-8 code page).
 add_executable(prism_install_paths_test tests/unit/sdk/install_paths.cpp)
 target_link_libraries(prism_install_paths_test PRIVATE PrismRT::core)
 add_test(NAME prism_install_paths_test COMMAND prism_install_paths_test)

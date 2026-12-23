@@ -4,6 +4,7 @@
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/compare_images.cpp")
     add_executable(prism_compare_images tests/hydra/compare_images.cpp)
+    prism_enable_long_paths(prism_compare_images)
     target_link_libraries(prism_compare_images PRIVATE OpenImageIO::OpenImageIO)
     set_target_properties(prism_compare_images PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
