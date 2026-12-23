@@ -1,11 +1,11 @@
 #include "shader_pack.h"
+#include "core/utf8_path.h"
 #include "gpu_device.h"
 #include "renderer/logger.h"
 
 #include <zstd.h>
 
 #include <algorithm>
-#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -124,13 +124,13 @@ bool WriteShaderPack(std::filesystem::path const& file, std::string const& note,
         out.write(head.data(), std::streamsize(head.size()));
         for (auto const& bytes : packed) out.write(bytes.data(), std::streamsize(bytes.size()));
         if (!out.flush()) {
-            *error = "cannot write " + partial.string();
+            *error = "cannot write " + Utf8(partial);
             return false;
         }
     }
     std::error_code failed;
     std::filesystem::rename(partial, file, failed);
-    if (failed) *error = "cannot write " + file.string() + ": " + failed.message();
+    if (failed) *error = "cannot write " + Utf8(file) + ": " + failed.message();
     return !failed;
 }
 
@@ -190,12 +190,12 @@ std::filesystem::path ShaderPackFile(char const* setting, char const* dxcOverrid
 {
     if (setting && *setting) {
         if (std::string_view(setting) == "0") return {};
-        return setting;
+        return Utf8Path(setting);
     }
     if (dxcOverride && *dxcOverride) {
         auto same = [&](char const* known) {
             std::error_code ignored;
-            return known && *known && std::filesystem::equivalent(dxcOverride, known, ignored);
+            return known && *known && std::filesystem::equivalent(Utf8Path(dxcOverride), Utf8Path(known), ignored);
         };
         if (!same(dxcPackaged) && !same(dxcConfigured)) return {};
     }
@@ -213,8 +213,8 @@ bool PackedShader(std::string const& source, HlslTarget target, HlslStage const&
 #else
         const char* configured = nullptr;
 #endif
-        const auto file = ShaderPackFile(std::getenv("PRISM_SHADER_PACK"), std::getenv("PRISM_DXC"),
-                                         std::getenv("PRISM_DXC_DEFAULT"), configured, LibraryDirectory());
+        const auto file = ShaderPackFile(Utf8Getenv("PRISM_SHADER_PACK"), Utf8Getenv("PRISM_DXC"),
+                                         Utf8Getenv("PRISM_DXC_DEFAULT"), configured, LibraryDirectory());
         if (file.empty()) return nullptr;
         return new ShaderPack(file); // for the process's lifetime
     }();

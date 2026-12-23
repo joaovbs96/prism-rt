@@ -4,6 +4,7 @@
 // the device's own raygen sources for common scenes are in the pack's list
 // (src/device/vulkan/packed_shaders.h) and are found without DXC. No device.
 //   prism_shader_pack_test <scratch directory> [<pack of the build>]
+#include "core/utf8_path.h"
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/shader_pack.h"
 #ifdef PRISM_HAS_VULKAN
@@ -37,7 +38,7 @@ void check(bool condition, std::string const& message)
 void SetVariable(const char* name, const char* value)
 {
 #ifdef _WIN32
-    _putenv_s(name, value);
+    _wputenv_s(prism::Utf8Path(name).c_str(), prism::Utf8Path(value).c_str());
 #else
     setenv(name, value, 1);
 #endif
@@ -114,11 +115,19 @@ void CheckKey()
     SetVariable("PRISM_DXC_MEMORY_MIB", "");
 }
 
+// With characters inside and outside the Windows code page.
+fs::path NonAsciiFolder(fs::path const& scratch)
+{
+    const fs::path folder = scratch / u8"paquet \u00e9 \u5834\u9762";
+    fs::create_directories(folder);
+    return folder;
+}
+
 void CheckChoice(fs::path const& scratch)
 {
-    const std::string dxc = (scratch / "dxc").string(), users = (scratch / "users_dxc").string();
-    WriteAll(dxc, Bytes("dxc"));
-    WriteAll(users, Bytes("another"));
+    const std::string dxc = prism::Utf8(scratch / "dxc"), users = prism::Utf8(scratch / "users_dxc");
+    WriteAll(scratch / "dxc", Bytes("dxc"));
+    WriteAll(scratch / "users_dxc", Bytes("another"));
     const fs::path directory = scratch / "library";
     fs::create_directories(directory);
     std::error_code ignored;
@@ -139,6 +148,17 @@ void CheckChoice(fs::path const& scratch)
     check(ShaderPackFile("0", nullptr, nullptr, dxc.c_str(), directory).empty(), "PRISM_SHADER_PACK=0 turns it off");
     check(ShaderPackFile("named.pack", users.c_str(), nullptr, nullptr, directory) == fs::path("named.pack"),
           "PRISM_SHADER_PACK names a file");
+}
+
+// A package's DXC, which PRISM_DXC_DEFAULT names in the environment.
+void CheckPackagedDxc(fs::path const& scratch)
+{
+    const std::string dxc = prism::Utf8(NonAsciiFolder(scratch) / "dxc");
+    WriteAll(NonAsciiFolder(scratch) / "dxc", Bytes("dxc"));
+    SetVariable("PRISM_DXC", "");
+    SetVariable("PRISM_DXC_DEFAULT", dxc.c_str());
+    check(HlslCompilerSignature(HlslTarget::Spirv).starts_with(dxc + " "), "a package's DXC in a non-ASCII folder is run");
+    SetVariable("PRISM_DXC_DEFAULT", "");
 }
 
 #ifdef PRISM_HAS_VULKAN
@@ -206,10 +226,11 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
         }
 
     // The process's lookup finds every one, with a DXC that cannot run.
-    const fs::path file = scratch / "sources.pack";
+    const fs::path file = NonAsciiFolder(scratch) / "sources.pack";
     check(WriteShaderPack(file, PackCompiler(), entries, &error), "the list's pack is written: " + error);
+    if (buildPack) fs::copy_file(buildPack, file, fs::copy_options::overwrite_existing);
     SetVariable("PRISM_DXC", "no/such/dxc");
-    SetVariable("PRISM_SHADER_PACK", buildPack ? buildPack : file.string().c_str());
+    SetVariable("PRISM_SHADER_PACK", prism::Utf8(file).c_str());
     std::vector<char> bytes;
     for (auto const& shader : sources) {
         check(PackedShader(shader.source, HlslTarget::Spirv, shader.stage, &bytes), shader.name + " is found");
@@ -236,7 +257,8 @@ int main(int argc, char** argv)
     fs::create_directories(scratch);
     CheckFile(scratch);
     CheckKey();
-    CheckChoice(scratch);
+    CheckChoice(NonAsciiFolder(scratch));
+    CheckPackagedDxc(scratch);
 #ifdef PRISM_HAS_VULKAN
     CheckSources(scratch, argc > 2 ? argv[2] : nullptr);
 #endif

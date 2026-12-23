@@ -318,10 +318,10 @@ int PCloseProcess(FILE* pipe) { return pclose(pipe); }
 std::string DxcExecutable()
 {
 #ifdef PRISM_DXC_EXECUTABLE
-    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), std::getenv("PRISM_DXC_DEFAULT"), PRISM_DXC_EXECUTABLE,
+    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), Utf8Getenv("PRISM_DXC_DEFAULT"), PRISM_DXC_EXECUTABLE,
                                 Utf8Getenv("PATH"));
 #else
-    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), std::getenv("PRISM_DXC_DEFAULT"), nullptr, Utf8Getenv("PATH"));
+    return ResolveDxcExecutable(Utf8Getenv("PRISM_DXC"), Utf8Getenv("PRISM_DXC_DEFAULT"), nullptr, Utf8Getenv("PATH"));
 #endif
 }
 

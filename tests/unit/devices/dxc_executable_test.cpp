@@ -71,8 +71,20 @@ int main()
     check(ResolveDxcExecutable(nullptr, nullptr, nullptr, relativeOnly.c_str()), "",
           "relative and empty PATH entries (the current directory) are never searched");
     check(ResolveDxcExecutable(nullptr, nullptr, nullptr, nullptr), "", "no PATH: no compiler");
+    // A folder with characters inside and outside the Windows code page.
+    const fs::path nonAscii = fs::temp_directory_path() / u8"prism_dxc_executable_test_\u00e9_\u5834\u9762";
+    fs::create_directories(nonAscii);
+    { std::ofstream(nonAscii / file) << "#!/bin/sh\n"; }
+    const std::string utf8 = prism::Utf8(nonAscii / file);
+    check(ResolveDxcExecutable(nullptr, utf8.c_str(), existing.c_str(), path.c_str()), utf8,
+          "PRISM_DXC_DEFAULT in a non-ASCII folder");
+    check(ResolveDxcExecutable(nullptr, nullptr, utf8.c_str(), path.c_str()), utf8,
+          "the configured compiler in a non-ASCII folder");
+    check(ResolveDxcExecutable(nullptr, nullptr, nullptr, prism::Utf8(nonAscii).c_str()), utf8,
+          "a non-ASCII PATH directory");
     fs::remove(present);
     fs::remove_all(onPath);
+    fs::remove_all(nonAscii);
     fs::remove_all(fs::current_path() / relative);
     if (failures) return EXIT_FAILURE;
     std::printf("dxc executable resolution: ok\n");
