@@ -537,7 +537,7 @@ void ConvertShape(MeshDesc const& desc, bool verbatim, std::vector<std::shared_p
         std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> converted(new Mesh());
         std::vector<int> coarse;
         if (mesh::BuildPolygonMesh(source, flatten ? world : Matrix4d(), *converted, coarse,
-                                    mesh::SharesTangents(subdivision, tangentFree))) {
+                                    mesh::SharesTangents(subdivision, tangentFree), !tangentFree)) {
             storage.coarseFaces = mesh::SharedFaceTable(std::move(coarse));
             storage.mesh = std::move(converted);
         }

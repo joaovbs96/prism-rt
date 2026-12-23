@@ -31,7 +31,10 @@ namespace prism::mesh {
 // scene derives afterwards over the merged vertices, are shared between the faces
 // there. A mesh indexed by point has one vertex per point, two between mirrored UVs. Off (the
 // default) leaves every mesh as it was.
+//
+// `mergePoints` (with `mergeCorners`, for materials that read the tangents): equal points merge
+// too, so that faces with points of their own share tangents. A deforming mesh keeps its points.
 bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out, std::vector<int>& coarseFaces,
-                      bool mergeCorners = false);
+                      bool mergeCorners = false, bool mergePoints = false);
 
 } // namespace prism::mesh

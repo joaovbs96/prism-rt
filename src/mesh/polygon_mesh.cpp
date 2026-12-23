@@ -80,7 +80,7 @@ void Triangulate(std::vector<unsigned int>& out, std::vector<unsigned int> const
 } // namespace
 
 bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out, std::vector<int>& coarseFaces,
-                      bool mergeCorners)
+                      bool mergeCorners, bool mergePoints)
 {
     const std::vector<float> pointData = FloatArray(source.points, 3);
     const size_t pointCount = pointData.size() / 3;
@@ -299,6 +299,8 @@ bool BuildPolygonMesh(MeshSource const& source, Matrix4d const& world, Mesh& out
         }
         // As the merge above: a point between mirrored UVs gets a vertex per handedness.
         if (mergeCorners) SplitMirroredVertices(out);
+        if (mergeCorners && mergePoints && !source.deforms)
+            MergeVertices(out, nullptr, out.vertices.size(), CornerHandedness(out));
     }
     out.single_sided_all = source.doubleSided ? !*source.doubleSided : true;
     return !out.indices.empty();
