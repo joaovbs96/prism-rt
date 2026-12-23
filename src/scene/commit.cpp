@@ -1456,8 +1456,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             placed.set(placed.size(), {uint32_t(handle), nullptr, prototype, {resolve(instance.materials())[0].get()},
                                        instancePrimvars(instance)});
         });
-        // Curves: a prototype per curves description (refined into round
-        // linear pieces), placed like spheres.
+        // Curves: a prototype per curves description, placed like spheres.
         size_t defaultWidthCurves = 0, curvesWithNormals = 0;
         bool deformingCurves = false;
         instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
@@ -1468,17 +1467,16 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             std::shared_ptr<SphereStorage> prototype;
             if (auto found = curvePool.find(key); found != curvePool.end()) prototype = found->second.lock();
             if (!prototype) {
-                auto cubics = curves::ExactCurves(entry.desc);
-                curves::RefinedCurves refined = curves::Refine(entry.desc, options.defaultCurveWidth, false, cubics.get());
-                for (std::string const& warning : refined.warnings)
+                curves::ConvertedCurves converted = curves::Convert(entry.desc, options.defaultCurveWidth);
+                for (std::string const& warning : converted.warnings)
                     diagnose(DiagnosticLevel::Warning, "geometry", "curves: " + warning);
-                if (refined.droppedCurves > 16)
+                if (converted.droppedCurves > 16)
                     diagnose(DiagnosticLevel::Warning, "geometry",
-                             "curves: " + std::to_string(refined.droppedCurves) + " curves skipped in all");
-                defaultWidthCurves += refined.defaultWidths ? 1 : 0;
-                curvesWithNormals += refined.normalsIgnored ? 1 : 0;
+                             "curves: " + std::to_string(converted.droppedCurves) + " curves skipped in all");
+                defaultWidthCurves += converted.defaultWidths ? 1 : 0;
+                curvesWithNormals += converted.normalsIgnored ? 1 : 0;
                 prototype = std::make_shared<SphereStorage>();
-                prototype->geometry.reset(new CurveGeometry(std::move(refined), std::move(cubics)));
+                prototype->geometry.reset(new CurveGeometry(std::move(converted)));
                 prototype->scene = rtcNewScene(device);
                 SetSceneBvhQuality(prototype->scene, subdivision.bvhQuality);
                 prototype->geometry->setupEmbree(device, prototype->scene);

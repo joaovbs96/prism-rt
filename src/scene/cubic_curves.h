@@ -1,8 +1,7 @@
 #pragma once
 
-// Cubic curve segments traced as curves (shaders/integrator/round_cubic.h)
-// instead of refined into straight pieces: Bezier control points with a
-// radius, and a fixed number of boxes per segment.
+// Cubic curve segments, traced as curves (shaders/integrator/round_cubic.h):
+// Bezier control points with a radius, and a fixed number of boxes per segment.
 
 #include "core/internal_export.h"
 #include <prism/scene.h>
@@ -32,8 +31,6 @@ struct CubicCurves {
     // and the curve parameter, 0 to 1.
     std::vector<float> ends;
     uint32_t boxes = 8;              // per segment, each with an equal part of the parameter: 4, 8 or 16
-    uint32_t capsules = 1;           // roundCubicIntersect's steps per box
-    uint32_t solves = 12;
     // The pieces (hits' primitives) of a segment. 1: primvars are linear along it,
     // with values at its ends. 2: quadratic along each half, with the values at its
     // start and of its middle control point, and the last end's.
@@ -97,9 +94,5 @@ std::array<double, 4> CubicDerivative(CubicControls const& segment, double u);
 // The occlusion callback of CubicGroups' geometry, for queries with an argument
 // filter: Embree leaves calling it to the callback.
 PRISM_INTERNAL_API void OccludedByCubic(RTCOccludedFunctionNArguments const* args, RTCFilterFunctionN filter);
-
-// Curves for Refine to fill, where PRISM_EXACT_CURVES asks for them
-// ("capsules", with optional ",boxes,capsules,solves") and `desc` is cubic, else null.
-PRISM_INTERNAL_API std::shared_ptr<CubicCurves> ExactCurves(CurvesDesc const& desc);
 
 } // namespace prism::curves

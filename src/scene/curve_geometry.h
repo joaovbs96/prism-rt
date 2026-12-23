@@ -1,8 +1,7 @@
 #pragma once
 
-// Curves as Embree round linear curves (rounded cones between the refined
-// vertices of curve_conversion.h) or as cubic segments (cubic_curves.h), with
-// what hit preparation reads of them.
+// Curves (curve_conversion.h) as Embree round linear curves, or as cubic segments
+// (cubic_curves.h), with what hit preparation reads of them.
 
 #include "scene/cubic_curves.h"
 #include "scene/curve_conversion.h"
@@ -15,10 +14,7 @@
 
 class CurveGeometry final : public Geometry {
 public:
-    // `cubics`: what Refine filled beside `curves`, else null.
-    explicit CurveGeometry(prism::curves::RefinedCurves curves,
-                           std::shared_ptr<prism::curves::CubicCurves const> cubics = nullptr)
-        : data(std::move(curves)), cubic(std::move(cubics))
+    explicit CurveGeometry(prism::curves::ConvertedCurves curves) : data(std::move(curves)), cubic(data.cubic)
     {
         type = RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE;
         // The primvar lookups of the shading code read triangles: one (a, b, b)
@@ -188,7 +184,7 @@ public:
         }
     }
 
-    prism::curves::RefinedCurves data;
+    prism::curves::ConvertedCurves data;
     // Set: the curves; `data` then has their lengths and the primvars' names.
     std::shared_ptr<prism::curves::CubicCurves const> cubic;
     std::unique_ptr<prism::curves::CubicGroups const> cubicGroups;  // what Embree traces of them

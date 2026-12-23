@@ -1,13 +1,14 @@
 #pragma once
 
-// Curves as linear rounded cones, shared by every front end: de-indexed,
-// wrapped, and cubic segments refined into linear pieces within a tolerance
-// of the cubic; widths and primvars are evaluated at the pieces' ends.
+// Curves as the devices trace them, shared by every front end: de-indexed and
+// wrapped, linear ones as rounded cones, cubic ones as Bezier segments
+// (cubic_curves.h), with the widths and primvars at the ends of both.
 
 #include "core/internal_export.h"
 #include <prism/scene.h>
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -34,17 +35,20 @@ struct CurveLayout {
 PRISM_INTERNAL_API bool LayoutCurve(CurvesDesc::Type type, CurvesDesc::Basis basis, CurvesDesc::Wrap wrap,
                                     uint32_t count, CurveLayout* layout);
 
-// The refined curves in prototype space: vertices with a radius, and pieces
+// Curves in prototype space. Linear ones: vertices with a radius, and pieces
 // between consecutive vertices of one curve.
-struct RefinedCurves {
+struct ConvertedCurves {
     std::vector<float> vertices;      // x, y, z, radius per vertex
     std::vector<uint32_t> pieces;     // the first vertex of each piece (the second follows it)
     std::vector<uint32_t> pieceCurve; // the curve of each piece
     std::vector<float> tangents;      // per vertex: the unit direction along the curve
     std::vector<float> frames;        // per vertex: a unit vector normal to it (rotation minimising)
     std::vector<float> curveU;        // per vertex: the curve parameter, 0 to 1
+    // Set: cubic curves, without vertices and pieces.
+    std::shared_ptr<CubicCurves const> cubic;
     std::vector<float> curveLengths;  // per curve
-    // Primvars per vertex: `stride` floats per vertex, each primvar at its offset.
+    // Primvars per vertex (cubic curves: as CubicCurves::halves says), `stride`
+    // floats each, each primvar at its offset.
     struct Primvar {
         std::string name;
         int components = 0;
@@ -62,10 +66,8 @@ struct RefinedCurves {
 
 // Throws prism::Error(InvalidArgument) for a description that is not
 // consistent (counts and points of different sizes, widths of the wrong size).
-// `checkOnly`: only these checks, nothing converted. `cubic`: cubic segments go
-// there unrefined; the result keeps the curves' lengths and the primvars (their
-// values as CubicCurves::halves says).
-PRISM_INTERNAL_API RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly = false,
-                                        CubicCurves* cubic = nullptr);
+// `checkOnly`: only these checks, nothing converted. `boxes`: CubicCurves::boxes.
+PRISM_INTERNAL_API ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkOnly = false,
+                                           uint32_t boxes = 8);
 
 } // namespace prism::curves

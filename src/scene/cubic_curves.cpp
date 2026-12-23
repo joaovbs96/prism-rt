@@ -1,4 +1,4 @@
-// Cubic curve segments traced as curves (cubic_curves.h).
+// Cubic curve segments (cubic_curves.h).
 #include "scene/cubic_curves.h"
 
 #include "integrator/cpp/hlsl_math.h"
@@ -10,8 +10,6 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 #include <cstring>
 
 namespace prism::curves {
@@ -127,7 +125,7 @@ bool FindHit(CubicCurves const& curves, uint32_t primitive, RTCRay& ray, RTCHit&
     }
     const RoundCubicHit found = roundCubicIntersect(
         origin, direction, Segment(curves, s), float(box) / float(curves.boxes), float(box + 1) / float(curves.boxes),
-        curves.capsules, curves.solves, ends, before, after, ray.tnear, ray.tfar, false);
+        ends, before, after, ray.tnear, ray.tfar, false);
     if (found.t < 0.0f) return false;
     const float at = found.u * float(curves.halves);
     const uint32_t half = std::min(uint32_t(at), curves.halves - 1);
@@ -413,19 +411,6 @@ RTCGeometry CubicGroups::embreeGeometry(RTCDevice device) const
     rtcSetGeometryIntersectFunction(geometry, Intersected);
     rtcSetGeometryOccludedFunction(geometry, Occluded);
     return geometry;
-}
-
-std::shared_ptr<CubicCurves> ExactCurves(CurvesDesc const& desc)
-{
-    char const* value = std::getenv("PRISM_EXACT_CURVES");
-    if (!value || std::strncmp(value, "capsules", 8) != 0 || desc.type == CurvesDesc::Type::Linear) return nullptr;
-    auto out = std::make_shared<CubicCurves>();
-    unsigned boxes = out->boxes, capsules = out->capsules, solves = out->solves;
-    if (char const* numbers = std::strchr(value, ',')) std::sscanf(numbers, ",%u,%u,%u", &boxes, &capsules, &solves);
-    out->boxes = std::bit_floor(std::clamp(boxes, 1u, 16u));
-    out->capsules = std::clamp(capsules, 1u, 64u);
-    out->solves = std::min(solves, 32u);
-    return out;
 }
 
 } // namespace prism::curves

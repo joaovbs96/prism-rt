@@ -19,10 +19,8 @@ static const uint kProtoCurves = 3u;
 // curve length), then per box end (centre, reach: roundCubicNear), per segment end
 // (frame, curve u), and the Bezier control points (centre, radius). A curve has a
 // value more than its segments or boxes of each, as in CubicCurves.
-static const uint kCubicBoxBits = 0xffu;         // attributes.z: log2 of the boxes per segment
-static const uint kCubicCapsulesShift = 8u;      // steps per box (roundCubicIntersect)
-static const uint kCubicSolvesShift = 16u;
-static const uint kCubicQuadraticPrimvars = 0x1000000u;  // CubicCurves::halves is 2
+static const uint kCubicBoxBits = 0xffu;           // attributes.z: log2 of the boxes per segment
+static const uint kCubicQuadraticPrimvars = 0x100u;  // CubicCurves::halves is 2
 static const uint kCurveLeft = 1u;   // the previous piece ends at this one's first vertex
 static const uint kCurveRight = 2u;  // the next piece starts at this one's last vertex
 

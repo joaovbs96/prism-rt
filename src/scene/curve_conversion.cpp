@@ -1,4 +1,4 @@
-// Curves refined into linear rounded cones (curve_conversion.h).
+// Curves as rounded cones and Bezier segments (curve_conversion.h).
 #include "scene/curve_conversion.h"
 #include "motion/motion.h"
 #include "scene/cubic_curves.h"
@@ -163,9 +163,9 @@ bool LayoutCurve(Type type, Basis basis, Wrap wrap, uint32_t count, CurveLayout*
     return true;
 }
 
-RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly, CubicCurves* cubic)
+ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkOnly, uint32_t boxes)
 {
-    RefinedCurves out;
+    ConvertedCurves out;
     if (desc.points.empty()) Invalid("curves need points");
     BufferView const& points = desc.points[motion::NearestIndex(desc.points)].value;
     if (!points.empty() && (points.components != 3 || (points.type != DataType::Float32 &&
@@ -258,12 +258,18 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
         out.primvars.push_back({source.name, source.components, source.offset});
     }
     out.primvarStride = stride;
-    if (cubic && std::any_of(sources.begin(), sources.end(),
-                             [](Source const& s) { return s.interpolation == Interpolation::Vertex; }))
-        cubic->halves = 2;
+    const bool linear = desc.type == Type::Linear;
+    std::shared_ptr<CubicCurves> cubic;
+    if (!linear) {
+        cubic = std::make_shared<CubicCurves>();
+        cubic->boxes = boxes;
+        if (std::any_of(sources.begin(), sources.end(),
+                        [](Source const& s) { return s.interpolation == Interpolation::Vertex; }))
+            cubic->halves = 2;
+        out.cubic = cubic;
+    }
 
     size_t pointBase = 0, varyingBase = 0;
-    const bool linear = desc.type == Type::Linear;
     for (size_t c = 0; c < curveCount; ++c) {
         const size_t count = size_t(Integer(counts, c));
         const size_t first = pointBase, varyingFirst = varyingBase;
@@ -311,7 +317,6 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
         if (hasWidths && widthsInterpolation == Interpolation::Constant) curveRadius = radius(0);
         if (hasWidths && widthsInterpolation == Interpolation::Uniform) curveRadius = radius(c);
         const bool varyingWidths = hasWidths && widthsInterpolation == Interpolation::Varying;
-        const bool vertexWidths = hasWidths && widthsInterpolation == Interpolation::Vertex;
         if (hasWidths && (widthsInterpolation == Interpolation::Constant || widthsInterpolation == Interpolation::Uniform))
             for (ControlPoint& cp : control) cp.r = curveRadius;
         bool wide = std::any_of(control.begin(), control.end(), [](ControlPoint const& cp) { return cp.r > 0.0; });
@@ -339,9 +344,9 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
         wrapped.reserve(layout.points.size());
         for (int64_t index : layout.points) wrapped.push_back(controlAt(index));
 
-        // Evaluation of segment s at t: position, radius, derivative, vertex primvars.
+        // Evaluation of segment s at t: position, radius, vertex primvars.
         struct Sample {
-            Vec p, d;
+            Vec p;
             double r = 0;
             std::vector<double> primvars;
         };
@@ -351,16 +356,14 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
             ControlPoint const* cps = &wrapped[size_t(s) * layout.step];
             if (linear) {
                 sample.p = cps[0].p * (1.0 - t) + cps[1].p * t;
-                sample.d = cps[1].p - cps[0].p;
                 sample.r = cps[0].r * (1.0 - t) + cps[1].r * t;
                 for (size_t k = 0; k < size_t(stride); ++k)
                     sample.primvars[k] = cps[0].primvars[k] * (1.0 - t) + cps[1].primvars[k] * t;
             } else {
-                double w[4], dw[4];
-                CubicWeights(desc.basis, t, w, dw);
+                double w[4], unused[4];
+                CubicWeights(desc.basis, t, w, unused);
                 for (int j = 0; j < 4; ++j) {
                     sample.p = sample.p + cps[j].p * w[j];
-                    sample.d = sample.d + cps[j].p * dw[j];
                     sample.r += cps[j].r * w[j];
                     for (size_t k = 0; k < size_t(stride); ++k) sample.primvars[k] += cps[j].primvars[k] * w[j];
                 }
@@ -387,7 +390,7 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
             return sample;
         };
 
-        if (cubic && !linear) {
+        if (cubic) {
             // The segments as they are, in the parts they are traced in.
             struct Part {
                 CubicControls controls;
@@ -472,54 +475,16 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
             continue;
         }
 
-        // The curve's vertices: each segment's start, its inner refinement
-        // points, and the curve's end.
+        // The curve's vertices: its segments' ends.
         std::vector<Sample> samples;
         std::vector<double> params;
         for (uint32_t s = 0; s < layout.segments; ++s) {
-            uint32_t pieces = 1;
-            if (!linear) {
-                // The fewest pieces (1 to 16) whose chords stay within the
-                // tolerance of the cubic: a fraction of the thinnest radius,
-                // or of the segment's length for thin curves.
-                const Sample a = evaluate(s, 0.0), b = evaluate(s, 1.0);
-                double polygon = 0.0, thinnest = std::min(a.r, b.r);
-                ControlPoint const* cps = &wrapped[size_t(s) * layout.step];
-                for (int j = 0; j < 3; ++j) polygon += Length(cps[j + 1].p - cps[j].p);
-                const double tolerance = std::max(0.05 * thinnest, 1.0e-3 * polygon);
-                // Vertex widths are cubic as well: the pieces' radii stay
-                // within a fraction of the segment's widest radius.
-                double radiusTolerance = 0.0;
-                if (vertexWidths)
-                    for (double t : {0.0, 0.25, 0.5, 0.75, 1.0})
-                        radiusTolerance = std::max(radiusTolerance, 0.05 * evaluate(s, t).r);
-                for (pieces = 1; pieces < 16; ++pieces) {
-                    double deviation = 0.0, radiusDeviation = 0.0;
-                    for (uint32_t k = 0;
-                         k < pieces && deviation <= tolerance && radiusDeviation <= radiusTolerance; ++k) {
-                        const double t0 = double(k) / pieces, t1 = double(k + 1) / pieces;
-                        const Sample p0 = evaluate(s, t0), p1 = evaluate(s, t1);
-                        for (double f : {0.25, 0.5, 0.75}) {
-                            const Sample exact = evaluate(s, t0 + f * (t1 - t0));
-                            const Vec chord = p0.p * (1.0 - f) + p1.p * f;
-                            deviation = std::max(deviation, Length(exact.p - chord));
-                            if (vertexWidths)
-                                radiusDeviation =
-                                    std::max(radiusDeviation, std::abs(exact.r - (p0.r * (1.0 - f) + p1.r * f)));
-                        }
-                    }
-                    if (deviation <= tolerance && radiusDeviation <= radiusTolerance) break;
-                }
-            }
-            for (uint32_t k = 0; k < pieces; ++k) {
-                const double t = double(k) / pieces;
-                samples.push_back(evaluate(s, t));
-                params.push_back((double(s) + t) / layout.segments);
-            }
+            samples.push_back(evaluate(s, 0.0));
+            params.push_back(double(s) / layout.segments);
         }
         samples.push_back(evaluate(layout.segments - 1, 1.0));
         params.push_back(1.0);
-        if (linear && desc.wrap == Wrap::Periodic) samples.back().p = samples.front().p;
+        if (desc.wrap == Wrap::Periodic) samples.back().p = samples.front().p;
 
         // Coincident consecutive vertices make no piece.
         std::vector<size_t> kept;
@@ -530,8 +495,7 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
             continue;
         }
 
-        // Tangents (the derivative; the chord where it vanishes) and a
-        // rotation-minimising frame (double reflection).
+        // Tangents and a rotation-minimising frame (double reflection).
         const uint32_t base = uint32_t(out.vertices.size() / 4);
         const uint32_t curve = uint32_t(out.curves);
         Vec frame;
@@ -541,7 +505,7 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
             Sample const& sample = samples[kept[n]];
             const Vec chord = n + 1 < kept.size() ? samples[kept[n + 1]].p - sample.p
                                                   : sample.p - samples[kept[n - 1]].p;
-            const Vec tangent = Normalized(linear ? chord : sample.d, Normalized(chord, Vec{0, 0, 1}));
+            const Vec tangent = Normalized(chord, Vec{0, 0, 1});
             if (n == 0) {
                 frame = AnyNormal(tangent);
             } else {

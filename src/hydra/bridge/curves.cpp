@@ -1,5 +1,5 @@
-// BasisCurves prims: a curve prototype (round linear pieces, src/scene/
-// curve_geometry.h) per prim, placed like standalone spheres.
+// BasisCurves prims: a curve prototype (src/scene/curve_geometry.h) per prim,
+// placed like standalone spheres.
 #include "hydra/bridge/snapshot.h"
 #include "scene/curve_conversion.h"
 #include "scene/curve_geometry.h"
@@ -96,17 +96,16 @@ bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
     const bool ok = _CurvesDescOf(prim, path, &desc, &warnings);
     for (std::string const &warning : warnings) _WarnOnce(warning);
     if (!ok) return false;
-    prism::curves::RefinedCurves refined;
-    auto cubics = prism::curves::ExactCurves(desc);
+    prism::curves::ConvertedCurves converted;
     try {
-        refined = prism::curves::Refine(desc, snapshot->defaultCurveWidth, false, cubics.get());
+        converted = prism::curves::Convert(desc, snapshot->defaultCurveWidth);
     } catch (std::exception const &error) {
         _WarnOnce("curves <" + path.GetString() + "> are skipped: " + error.what());
         return false;
     }
-    for (std::string const &warning : refined.warnings)
+    for (std::string const &warning : converted.warnings)
         _WarnOnce("curves <" + path.GetString() + ">: " + warning);
-    if (refined.curves == 0) return false;
+    if (converted.curves == 0) return false;
 
     const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
     if (!materialPath.IsEmpty())
@@ -117,7 +116,7 @@ bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
 
     // Not pooled: curves are rebuilt with each scene build.
     auto storage = std::make_shared<PrototypeStorage>();
-    auto curves = std::make_unique<CurveGeometry>(std::move(refined), std::move(cubics));
+    auto curves = std::make_unique<CurveGeometry>(std::move(converted));
     storage->scene = rtcNewScene(snapshot->device);
     prism::SetSceneBvhQuality(storage->scene, snapshot->subdivision.bvhQuality);
     curves->setupEmbree(*snapshot->scene->device, storage->scene);

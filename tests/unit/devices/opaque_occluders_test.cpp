@@ -251,10 +251,9 @@ int main()
         require(!Occluded(occluders, scene, 0.0f, 5.0f, 0.5f), "nothing blocks before the wall");
     }
 
-    // Hair: an opaque curve blocks and a cutout one doesn't, as straight
-    // pieces and as cubic segments.
+    // Hair: an opaque curve blocks and a cutout one doesn't, linear and cubic.
     for (const bool cubic : {false, true}) {
-        const std::string kind = cubic ? "cubic " : "refined ";
+        const std::string kind = cubic ? "cubic " : "linear ";
         Diffuse opaque(nullptr);
         prism::hydra::FallbackMaterial cutout(nullptr, 0.5f);
         prism::hydra::FallbackMaterial varying(nullptr, 1.0f, false, true); // displayOpacity per curve or point
@@ -268,9 +267,8 @@ int main()
             desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
             desc.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
             desc.widthsInterpolation = prism::Interpolation::Constant;
-            const auto segments = cubic ? std::make_shared<prism::curves::CubicCurves>() : nullptr;
-            prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 1.0, false, segments.get());
-            auto curves = std::make_unique<CurveGeometry>(std::move(refined), segments);
+            if (!cubic) desc.type = prism::CurvesDesc::Type::Linear;
+            auto curves = std::make_unique<CurveGeometry>(prism::curves::Convert(desc, 1.0));
             curves->material = material;
             scene.place(int(curves->setupEmbree(device, scene.scene)), curves.get(), false);
             return curves;

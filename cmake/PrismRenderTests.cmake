@@ -447,8 +447,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_linking SCENE tests/hydra/fixtures/curves_linking.usda
         WIDTH 96 HEIGHT 64)
-    # The same curves on each GPU device (procedural round-cone pieces) against
-    # the CPU's Embree curves: the CLI on the GPU, and the delegate on it once.
+    # The same curves on each GPU device (procedural boxes) against the CPU's:
+    # the CLI on the GPU, and the delegate on it once.
     set(_prism_curves_gpu_devices "")
     if(PRISM_ENABLE_VULKAN)
         list(APPEND _prism_curves_gpu_devices vulkan)

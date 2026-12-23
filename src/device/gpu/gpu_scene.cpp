@@ -310,8 +310,8 @@ public:
         const size_t guards = segments * cubic.boxes + curve.data.curveLengths.size();
         out.reserve(out.size() + segments + guards + (cubic.ends.size() + cubic.controls.size()) / 4);
         record.info.w = uint32_t(segments * cubic.boxes);
-        record.attributes.z = uint32_t(std::countr_zero(cubic.boxes)) | cubic.capsules << kCubicCapsulesShift |
-            cubic.solves << kCubicSolvesShift | (cubic.halves == 2 ? kCubicQuadraticPrimvars : 0u);
+        record.attributes.z =
+            uint32_t(std::countr_zero(cubic.boxes)) | (cubic.halves == 2 ? kCubicQuadraticPrimvars : 0u);
         record.attributes.w = uint32_t(curve.data.curveLengths.size());
         for (size_t s = 0; s < segments; ++s) {
             const uint32_t flags = (cubic.joinedBefore(s) ? kCurveLeft : 0u) | (cubic.joinedAfter(s) ? kCurveRight : 0u);

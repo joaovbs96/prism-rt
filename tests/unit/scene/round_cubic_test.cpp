@@ -266,10 +266,9 @@ Curves MakeCurves(Random& random, Shape const& shape, CurvesDesc::Basis basis, u
     desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
     desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
     desc.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
-    auto cubic = std::make_shared<CubicCurves>();
-    cubic->boxes = boxes;
-    const prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 0.01, false, cubic.get());
-    check(refined.droppedCurves == 0 && refined.curves == counts.size(), "the curves convert");
+    const prism::curves::ConvertedCurves converted = prism::curves::Convert(desc, 0.01, false, boxes);
+    check(converted.droppedCurves == 0 && converted.curves == counts.size(), "the curves convert");
+    auto cubic = converted.cubic;
     for (size_t s = 1; s < cubic->segments.size(); ++s)
         if (!cubic->joinedBefore(s)) curves.first.push_back(uint32_t(s));
     curves.first.push_back(uint32_t(cubic->segments.size()));
@@ -295,7 +294,7 @@ Hit Trace(Curves const& curves, float3 o, float3 d, float tnear, float tfar, boo
         for (uint32_t k = 0; k < c.boxes; ++k) {
             const float last = best.hit ? float(best.t) : tfar;
             const RoundCubicHit h = roundCubicIntersect(
-                o, d, Segment(curves, s), float(k) / float(c.boxes), float(k + 1) / float(c.boxes), c.capsules, c.solves,
+                o, d, Segment(curves, s), float(k) / float(c.boxes), float(k + 1) / float(c.boxes),
                 (left ? kRoundCubicBefore : 0u) | (right ? kRoundCubicAfter : 0u), before, after, tnear, last, exits);
             if (h.t < 0.0f) continue;
             // The hit's own box must be one the quick test lets through.
@@ -480,10 +479,8 @@ void HitData(CurvesDesc::Basis basis, bool cubic)
     primvar.interpolation = prism::Interpolation::Vertex;
     primvar.data = prism::BufferView::Of(vertex, 1, prism::DataType::Float32);
     if (cubic) desc.primvars.push_back(primvar);
-    auto curves = std::make_shared<CubicCurves>();
-    prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 0.02, false, curves.get());
-    check(curves->segments.size() > size_t(segments), "strongly bent segments are split");
-    const CurveGeometry geometry(std::move(refined), curves);
+    const CurveGeometry geometry(prism::curves::Convert(desc, 0.02));
+    check(geometry.cubic->segments.size() > size_t(segments), "strongly bent segments are split");
     double worstVertex = 0.0, worstVarying = 0.0, worstTangent = 0.0;
     for (size_t piece = 0; piece < geometry.pieceCount(); ++piece)
         for (float t : {0.0f, 0.2f, 0.5f, 0.9f}) {
@@ -566,13 +563,11 @@ void Groups(uint32_t boxes)
         name.interpolation = prism::Interpolation::Uniform;
         name.data = prism::BufferView::Of(names, 1, prism::DataType::Float32);
         desc.primvars.push_back(name);
-        auto cubic = std::make_shared<CubicCurves>();
-        cubic->boxes = boxes;
-        prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 1.0, false, cubic.get());
+        prims.push_back(std::make_unique<CurveGeometry>(prism::curves::Convert(desc, 1.0, false, boxes)));
+        auto const& cubic = prims.back()->cubic;
         curves[size_t(prim)].guards.resize(4 * (cubic->segments.size() * boxes + kHairs));
         cubic->guards(curves[size_t(prim)].guards.data());
         curves[size_t(prim)].cubic = cubic;
-        prims.push_back(std::make_unique<CurveGeometry>(std::move(refined), cubic));
         check(prims.back()->setupEmbree(device, prototype) == unsigned(prim), label + "the prims' ids");
         size_t mixed = 0;
         auto const& groups = prims.back()->cubicGroups->groups;

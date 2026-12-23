@@ -210,6 +210,8 @@ uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene
     features = WithKernelTextureSpaces(features, 1u);
     // Whether a volume's material has a table or an emission is known once it has compiled.
     if (outlook.volumes && prism::volume::Supported()) features |= kFeatureVolumes;
+    // Most curves are cubic: a scene of linear ones compiles its kernel again.
+    if (outlook.curves) features |= kFeatureCubicCurves;
     return features;
 }
 

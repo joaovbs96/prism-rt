@@ -1,14 +1,17 @@
-// Curves: USD's counts per type, basis and wrap, refinement against the cubic,
-// wraps, widths, primvars, invalid curves, PrototypeId, SDK ray hits, and the
+// Curves: USD's counts per type, basis and wrap, the converted segments against
+// the cubic, wraps, widths, primvars, invalid curves, PrototypeId, SDK ray hits, and the
 // warning about time-sampled points.
 //   prism_curves_test
 #include <prism/renderer.h>
 #include <prism/scene.h>
 
+#include "scene/cubic_curves.h"
 #include "scene/curve_conversion.h"
 #include "scene/scene_internal.h"
 #include "scene/scene_manager.h"
 
+#include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -132,8 +135,8 @@ void TestLayouts()
                 shorter.desc.type = type;
                 shorter.desc.basis = basis;
                 shorter.desc.wrap = wrap;
-                const auto refined = prism::curves::Refine(shorter.build(), 1.0);
-                const std::string warning = refined.warnings.empty() ? "" : refined.warnings[0];
+                const auto converted = prism::curves::Convert(shorter.build(), 1.0);
+                const std::string warning = converted.warnings.empty() ? "" : converted.warnings[0];
                 const size_t number = warning.find_first_of("0123456789", warning.find("need"));
                 check(number != std::string::npos && std::stoi(warning.substr(number)) == least,
                       "a curve that needs " + std::to_string(least) + " points: '" + warning + "'");
@@ -160,93 +163,66 @@ void Bezier(std::vector<float> const& p, double s, double out[3])
     }
 }
 
-void TestRefinement()
+// The first and last point of a cubic curve's segments, with the radius.
+std::array<float, 4> First(prism::curves::ConvertedCurves const& r) { return r.cubic->point(0, 0.0f); }
+std::array<float, 4> Last(prism::curves::ConvertedCurves const& r)
 {
-    // A bent Bezier of two segments: the pieces stay within the tolerance of
-    // the cubic, and its ends are its first and last control points.
+    return r.cubic->point(r.cubic->segments.size() - 1, 1.0f);
+}
+
+void TestConversion()
+{
+    // A bent Bezier of two segments: the parts it is traced in lie on it, and its
+    // ends are its first and last control points.
     Curves bent;
     bent.points = {0, 0, 0, 1, 2, 0, 2, -2, 0, 3, 0, 0, 4, 2, 1, 5, -1, 2, 6, 0, 0};
     bent.counts = {7};
     bent.widths = {0.1f};
     bent.desc.widthsInterpolation = prism::Interpolation::Constant;
-    const auto refined = prism::curves::Refine(bent.build(), 1.0);
-    check(refined.curves == 1 && refined.droppedCurves == 0, "bent: one curve");
-    const size_t n = refined.vertices.size() / 4;
-    check(n >= 3 && refined.pieces.size() == n - 1, "bent: pieces between consecutive vertices");
-    check(Distance(&refined.vertices[0], &bent.points[0]) < 1e-5f, "bent: starts at P0");
-    check(Distance(&refined.vertices[4 * (n - 1)], &bent.points[18]) < 1e-5f, "bent: ends at P6");
-    check(std::abs(refined.vertices[3] - 0.05f) < 1e-6f, "bent: radius is half the width");
-    // Every refined vertex lies on the cubic at its parameter.
+    const auto r = prism::curves::Convert(bent.build(), 1.0);
+    check(r.curves == 1 && r.droppedCurves == 0 && r.cubic && r.vertices.empty(), "bent: one curve");
+    prism::curves::CubicCurves const& curve = *r.cubic;
+    check(curve.segments.size() > 2, "bent: sharp turns are split");
+    check(Distance(First(r).data(), &bent.points[0]) < 1e-5f, "bent: starts at P0");
+    check(Distance(Last(r).data(), &bent.points[18]) < 1e-5f, "bent: ends at P6");
+    check(std::abs(First(r)[3] - 0.05f) < 1e-6f, "bent: radius is half the width");
     double worst = 0;
-    for (size_t i = 0; i < n; ++i) {
-        double c[3];
-        Bezier(bent.points, refined.curveU[i] * 2.0, c);
-        const float cf[3] = {float(c[0]), float(c[1]), float(c[2])};
-        worst = std::max(worst, double(Distance(&refined.vertices[4 * i], cf)));
+    for (size_t k = 0; k < curve.segments.size(); ++k) {
+        float const* end = &curve.ends[4 * curve.end(k)];  // frame, u at the part's start; then its end's
+        check(end[3] < end[7], "bent: u increases");
+        for (float t : {0.0f, 0.3f, 1.0f}) {
+            double c[3];
+            Bezier(bent.points, 2.0 * ((1.0 - t) * end[3] + t * end[7]), c);
+            const float cf[3] = {float(c[0]), float(c[1]), float(c[2])};
+            worst = std::max(worst, double(Distance(curve.point(k, t).data(), cf)));
+        }
+        // At a joint the frame is the one of the part that ends there.
+        const std::array<float, 4> d = curve.derivative(k, 1.0f);
+        const float size = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        check(std::abs(d[0] * end[4] + d[1] * end[5] + d[2] * end[6]) < 1e-3f * size, "bent: frame normal to the tangent");
     }
-    check(worst < 1e-4, "bent: vertices on the cubic (" + std::to_string(worst) + ")");
-    // Midpoints of pieces stay near the cubic (the tolerance: 5% of the
-    // radius or 0.1% of the control polygon).
-    double chordWorst = 0;
-    for (size_t i = 0; i + 1 < n; ++i) {
-        const double u = 0.5 * (refined.curveU[i] + refined.curveU[i + 1]);
-        double c[3];
-        Bezier(bent.points, u * 2.0, c);
-        float mid[3];
-        for (int k = 0; k < 3; ++k) mid[k] = 0.5f * (refined.vertices[4 * i + k] + refined.vertices[4 * (i + 1) + k]);
-        const float cf[3] = {float(c[0]), float(c[1]), float(c[2])};
-        chordWorst = std::max(chordWorst, double(Distance(mid, cf)));
-    }
-    check(chordWorst < 0.05, "bent: chords within tolerance (" + std::to_string(chordWorst) + ")");
-    for (size_t i = 0; i + 1 < n; ++i) check(refined.curveU[i] < refined.curveU[i + 1], "bent: u increases");
-    for (size_t i = 0; i < n; ++i) {
-        float const* t = &refined.tangents[3 * i];
-        float const* f = &refined.frames[3 * i];
-        check(std::abs(t[0] * f[0] + t[1] * f[1] + t[2] * f[2]) < 1e-3f, "bent: frame normal to the tangent");
-    }
+    check(worst < 1e-5, "bent: parts on the cubic (" + std::to_string(worst) + ")");
 
-    // Straight cubics of evenly spaced points: the pieces follow the width,
-    // cubic for vertex widths; a width that is linear along them needs one.
-    struct WidthCase {
-        const char* name;
-        std::vector<float> widths;
-        bool linear;
-    };
-    const WidthCase widthCases[] = {
-        {"0 w w 0", {0.0f, 0.3f, 0.3f, 0.0f}, false}, {"w w w 0", {0.3f, 0.3f, 0.3f, 0.0f}, false},
-        {"0 w w w", {0.0f, 0.3f, 0.3f, 0.3f}, false}, {"taper", {0.3f, 0.2f, 0.1f, 0.0f}, true},
-        {"constant", {0.3f, 0.3f, 0.3f, 0.3f}, true},
-    };
+    // The radius is half the width all along, cubic for vertex widths.
+    const std::vector<float> widthCases[] = {
+        {0.0f, 0.3f, 0.3f, 0.0f}, {0.3f, 0.3f, 0.3f, 0.0f}, {0.0f, 0.3f, 0.3f, 0.3f}, {0.3f, 0.2f, 0.1f, 0.0f}};
     for (Basis basis : {Basis::Bezier, Basis::Bspline, Basis::CatmullRom})
-        for (WidthCase const& c : widthCases) {
+        for (std::vector<float> const& widths : widthCases) {
             Curves tube;
             tube.points = {0, 0, 0, 0, 0, 1, 0, 0, 2, 0, 0, 3};
             tube.counts = {4};
-            tube.widths = c.widths;
+            tube.widths = widths;
             tube.desc.basis = basis;
-            const auto r = prism::curves::Refine(tube.build(), 1.0);
-            const std::string name = std::string("width ") + c.name + ", basis " + std::to_string(int(basis));
-            check(r.curves == 1 && (c.linear ? r.pieces.size() == 1 : r.pieces.size() > 1 && r.pieces.size() <= 16),
-                  name + ": " + std::to_string(r.pieces.size()) + " pieces");
-            if (r.pieces.empty()) continue;
-            // The cone's radius against half the exact width at the same place.
-            const double from = basis == Basis::Bezier ? 0.0 : 1.0, length = basis == Basis::Bezier ? 3.0 : 1.0;
-            double error = 0.0, widest = 0.0;
+            const auto t = prism::curves::Convert(tube.build(), 1.0);
+            check(t.curves == 1 && t.cubic->segments.size() == 1, "tube: one segment");
+            double error = 0.0;
             for (int i = 0; i <= 100; ++i) {
-                const double t = 0.01 * i, z = from + length * t;
                 double w[4], d[4], exact = 0.0;
-                prism::curves::CubicWeights(basis, t, w, d);
-                for (int j = 0; j < 4; ++j) exact += 0.5 * w[j] * c.widths[size_t(j)];
-                exact = std::max(0.0, exact);
-                size_t a = r.pieces[0];
-                for (unsigned piece : r.pieces)
-                    if (r.vertices[4 * size_t(piece) + 2] <= z) a = piece;
-                const double z0 = r.vertices[4 * a + 2], z1 = r.vertices[4 * a + 6];
-                const double f = std::clamp((z - z0) / (z1 - z0), 0.0, 1.0);
-                error = std::max(error, std::abs(exact - ((1.0 - f) * r.vertices[4 * a + 3] + f * r.vertices[4 * a + 7])));
-                widest = std::max(widest, exact);
+                prism::curves::CubicWeights(basis, 0.01 * i, w, d);
+                for (int j = 0; j < 4; ++j) exact += 0.5 * w[j] * widths[size_t(j)];
+                error = std::max(error, std::abs(std::max(0.0, exact) - t.cubic->point(0, 0.01f * float(i))[3]));
             }
-            check(error <= 0.051 * widest, name + ": radius error " + std::to_string(error));
+            check(error < 1e-6, "tube, basis " + std::to_string(int(basis)) + ": radius error " + std::to_string(error));
         }
 
     // A straight linear curve: one piece, exactly.
@@ -254,7 +230,7 @@ void TestRefinement()
     line.points = {0, 0, 0, 0, 0, 3};
     line.counts = {2};
     line.desc.type = Type::Linear;
-    const auto straight = prism::curves::Refine(line.build(), 0.5);
+    const auto straight = prism::curves::Convert(line.build(), 0.5);
     check(straight.pieces.size() == 1 && straight.vertices.size() == 8, "line: one piece");
     check(straight.defaultWidths && std::abs(straight.vertices[3] - 0.25f) < 1e-6f,
           "line: no widths: half the default width");
@@ -266,7 +242,7 @@ void TestRefinement()
     square.counts = {4};
     square.desc.type = Type::Linear;
     square.desc.wrap = Wrap::Periodic;
-    const auto closed = prism::curves::Refine(square.build(), 1.0);
+    const auto closed = prism::curves::Convert(square.build(), 1.0);
     const size_t sn = closed.vertices.size() / 4;
     check(closed.pieces.size() == 4 && sn == 5, "square: four pieces");
     check(Distance(&closed.vertices[0], &closed.vertices[4 * (sn - 1)]) < 1e-6f, "square: closed");
@@ -279,17 +255,16 @@ void TestRefinement()
         pinned.counts = {4};
         pinned.desc.basis = basis;
         pinned.desc.wrap = Wrap::Pinned;
-        const auto r = prism::curves::Refine(pinned.build(), 1.0);
-        const size_t m = r.vertices.size() / 4;
-        check(Distance(&r.vertices[0], &pinned.points[0]) < 1e-5f, "pinned: starts at P0");
-        check(Distance(&r.vertices[4 * (m - 1)], &pinned.points[9]) < 1e-5f, "pinned: ends at P3");
+        const auto p = prism::curves::Convert(pinned.build(), 1.0);
+        check(Distance(First(p).data(), &pinned.points[0]) < 1e-5f, "pinned: starts at P0");
+        check(Distance(Last(p).data(), &pinned.points[9]) < 1e-5f, "pinned: ends at P3");
     }
     Curves open;
     open.points = {0, 0, 0, 1, 1, 0, 2, -1, 0, 3, 0, 0};
     open.counts = {4};
     open.desc.basis = Basis::Bspline;
-    const auto r = prism::curves::Refine(open.build(), 1.0);
-    check(Distance(&r.vertices[0], &open.points[0]) > 0.1f, "nonperiodic B-spline: not at P0");
+    check(Distance(First(prism::curves::Convert(open.build(), 1.0)).data(), &open.points[0]) > 0.1f,
+          "nonperiodic B-spline: not at P0");
 }
 
 void TestData()
@@ -301,9 +276,9 @@ void TestData()
     indexed.points = {3, 0, 0, 2, 1, 0, 1, 1, 0, 0, 0, 0};
     indexed.indices = {3, 2, 1, 0};
     indexed.counts = {4};
-    const auto a = prism::curves::Refine(direct.build(), 1.0);
-    const auto b = prism::curves::Refine(indexed.build(), 1.0);
-    check(a.vertices == b.vertices, "indices: the same curve");
+    const auto a = prism::curves::Convert(direct.build(), 1.0);
+    const auto b = prism::curves::Convert(indexed.build(), 1.0);
+    check(a.cubic->controls == b.cubic->controls, "indices: the same curve");
 
     // Of several time samples, the one nearest to time 0.
     using Times = std::vector<double>;
@@ -318,7 +293,7 @@ void TestData()
         desc.points.clear();
         for (size_t i = 0; i < times.size(); ++i)
             desc.points.push_back({times[i], View(positions[i], 3, prism::DataType::Float32)});
-        const auto nearest = prism::curves::Refine(desc, 1.0);
+        const auto nearest = prism::curves::Convert(desc, 1.0);
         check(nearest.vertices.size() == 8 && nearest.vertices[0] == 0.0f,
               std::to_string(times.size()) + " time samples: the one nearest to time 0");
     }
@@ -332,10 +307,9 @@ void TestData()
     std::vector<float> heat = {0, 1, 2, 3}, tint = {0.5f, 0.25f, 1.0f};
     varying.desc.primvars.push_back({"heat", prism::Interpolation::Vertex, View(heat, 1, prism::DataType::Float32)});
     varying.desc.primvars.push_back({"tint", prism::Interpolation::Constant, View(tint, 3, prism::DataType::Float32)});
-    const auto v = prism::curves::Refine(varying.build(), 1.0);
-    const size_t n = v.vertices.size() / 4;
-    check(std::abs(v.vertices[3] - 0.1f) < 1e-6f && std::abs(v.vertices[4 * (n - 1) + 3] - 0.2f) < 1e-6f,
-          "widths: radius from 0.1 to 0.2");
+    const auto v = prism::curves::Convert(varying.build(), 1.0);
+    const size_t n = v.cubic->value(v.cubic->segments.size() - 1) + 5;  // the values' count: one more than 4 per segment
+    check(std::abs(First(v)[3] - 0.1f) < 1e-6f && std::abs(Last(v)[3] - 0.2f) < 1e-6f, "widths: radius from 0.1 to 0.2");
     check(v.primvars.size() == 2 && v.primvars[0].name == "heat" && v.primvarStride == 4, "primvars: by name");
     check(std::abs(v.primvarValues[0]) < 1e-6f &&
               std::abs(v.primvarValues[size_t(v.primvarStride) * (n - 1)] - 3.0f) < 1e-5f,
@@ -347,7 +321,7 @@ void TestData()
     Curves mixed;
     mixed.points = {0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0, 0, 1, 0, 1, 1, 0, 2, 1, 0, 3, 1, 0, 4, 1, 0};
     mixed.counts = {4, 5};
-    const auto m = prism::curves::Refine(mixed.build(), 1.0);
+    const auto m = prism::curves::Convert(mixed.build(), 1.0);
     check(m.curves == 1 && m.droppedCurves == 1 && !m.warnings.empty(), "invalid count: dropped");
 
     // Negative and non-finite widths count as 0, with one warning. A curve
@@ -378,7 +352,7 @@ void TestData()
         two.desc.type = Type::Linear;
         two.widths = c.widths;
         two.desc.widthsInterpolation = c.interpolation;
-        const auto r = prism::curves::Refine(two.build(), 1.0);
+        const auto r = prism::curves::Convert(two.build(), 1.0);
         size_t invalid = 0, dropped = 0;
         for (std::string const& warning : r.warnings) {
             invalid += warning.find("widths count as 0") != std::string::npos ? 1 : 0;
@@ -398,14 +372,14 @@ void TestData()
     wrong.points = {0, 0, 0, 1, 0, 0, 2, 0, 0};
     wrong.counts = {4};
     std::string message;
-    check(throws([&] { prism::curves::Refine(wrong.build(), 1.0); }, &message) &&
+    check(throws([&] { prism::curves::Convert(wrong.build(), 1.0); }, &message) &&
               message.find("curveVertexCounts") != std::string::npos,
           "counts and points of different sizes throw");
     Curves widths;
     widths.points = {0, 0, 0, 1, 0, 0, 2, 0, 0, 3, 0, 0};
     widths.counts = {4};
     widths.widths = {1, 2, 3};
-    check(throws([&] { prism::curves::Refine(widths.build(), 1.0); }), "widths of the wrong size throw");
+    check(throws([&] { prism::curves::Convert(widths.build(), 1.0); }), "widths of the wrong size throw");
 }
 
 void TestPrototypeId()
@@ -599,7 +573,7 @@ void TestDeformingCurves()
 int main()
 {
     TestLayouts();
-    TestRefinement();
+    TestConversion();
     TestData();
     TestPrototypeId();
     TestScene();

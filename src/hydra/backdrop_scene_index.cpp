@@ -83,7 +83,7 @@ prism::CurvesDesc CurvesOf(SdfPath const& path, HdSceneIndexPrim const& prim)
     std::vector<std::string> warnings;
     if (!_CurvesDescOf(prim, path, &desc, &warnings)) return {};
     try {
-        prism::curves::Refine(desc, 1.0, true);
+        prism::curves::Convert(desc, 1.0, true);
     } catch (prism::Error const&) {
         return {};
     }

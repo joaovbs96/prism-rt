@@ -29,6 +29,8 @@ struct RoundCubicHit {
 // roundCubicIntersect's `ends`: another segment joins at u = 0, at u = 1.
 static const uint kRoundCubicBefore = 1u;
 static const uint kRoundCubicAfter = 2u;
+// The most steps from the capsule to the curve's own spheres; two or three are usual.
+static const uint kRoundCubicSolves = 12u;
 
 // The segment in the ray's frame, z along the ray, as a polynomial of u.
 struct RoundCubicPolynomial {
@@ -161,15 +163,13 @@ bool roundCubicSeparated(float4 q0, float4 q1, float4 q2, float4 q3)
         nx * q3.x + ny * q3.y > q3.w;
 }
 
-// The part [begin, end] of a segment against a ray, in `steps` capsules; each
-// hit then moves to the curve's own spheres in at most `solves` steps (0: the
-// capsules are the surface).
+// The part [begin, end] of a segment against a ray: the hit on the capsule
+// between its ends moves to the curve's own spheres.
 // `before`, `after`: the joining segments' directions at the joints, null
 // where the curve is smooth. `exits`: report where the ray leaves the tube;
 // without, a ray from inside leaves it without a hit.
 RoundCubicHit roundCubicIntersect(float3 origin, float3 direction, RoundCubic curve, float begin, float end,
-                                  uint steps, uint solves, uint ends, float3 before, float3 after,
-                                  float tnear, float tfar, bool exits)
+                                  uint ends, float3 before, float3 after, float tnear, float tfar, bool exits)
 {
     RoundCubicHit hit;
     hit.t = -1.0f;
@@ -195,74 +195,66 @@ RoundCubicHit roundCubicIntersect(float3 origin, float3 direction, RoundCubic cu
     if (roundCubicSeparated(q0, q0 + d0, q0 + d0 + d1, q0 + d0 + d1 + d2)) return hit;
     const RoundCubicPolynomial p = roundCubicPolynomial(q0, d0, d1, d2);
 
-    const float h = (end - begin) / float(steps);
-    // The axis stays this near a capsule's, radii included.
+    const float h = end - begin;
+    // The axis stays this near the capsule's, radii included.
     const float4 w0 = roundCubicAcceleration(p, begin), w1 = roundCubicAcceleration(p, end);
     const float bend = 0.125f * h * h *
         (sqrt(max(w0.x * w0.x + w0.y * w0.y, w1.x * w1.x + w1.y * w1.y)) + max(abs(w0.w), abs(w1.w)));
+    const float4 a = roundCubicPosition(p, begin), b = roundCubicPosition(p, end);
+    const float ax = b.x - a.x, ay = b.y - a.y;
+    const float aa = ax * ax + ay * ay;
+    const float s = aa > 0.0f ? clamp(-(a.x * ax + a.y * ay) / aa, 0.0f, 1.0f) : 0.0f;
+    const float mx = a.x + s * ax, my = a.y + s * ay;
+    const float reach = max(a.w, b.w) + bend;
+    if (!(mx * mx + my * my < reach * reach)) return hit;
     // The interval in lengths along the ray, from `base`.
     const float first = tnear / scale - shift;
     float last = tfar / scale - shift;
-    float4 b = roundCubicPosition(p, begin);
-    float u1 = begin;
-    PRISM_LOOP for (uint k = 0u; k < steps; ++k) {
-        const float4 a = b;
-        const float u0 = u1;
-        u1 = k + 1u == steps ? end : begin + float(k + 1u) * h;
-        b = roundCubicPosition(p, u1);
-        const float ax = b.x - a.x, ay = b.y - a.y;
-        const float aa = ax * ax + ay * ay;
-        const float s = aa > 0.0f ? clamp(-(a.x * ax + a.y * ay) / aa, 0.0f, 1.0f) : 0.0f;
-        const float mx = a.x + s * ax, my = a.y + s * ay;
-        const float reach = max(a.w, b.w) + bend;
-        if (!(mx * mx + my * my < reach * reach)) continue;
-        // The swept spheres' first entry has d/du (distance to the sphere at u)
-        // = 0; the last exit likewise.
-        for (int side = -1; side <= (exits ? 1 : -1); side += 2) {
-            const float sign = float(side);
-            const float lo = max(u0 - h, 0.0f), hi = min(u1 + h, 1.0f);
-            const float along = roundCubicCapsule(a, b, sign);
-            float u = u0 + (u1 - u0) * along;
-            float4 q = solves > 0u ? roundCubicPosition(p, u) : a + roundCubicScale(along, b - a);
-            float next = u;
-            // Spheres that pointed on and back: the step stays between them, also where
-            // the curve nearly stops and the steps swing.
-            float below = lo - 1.0f, above = hi + 1.0f;
-            PRISM_LOOP for (uint n = 0u; n < solves; ++n) {
-                const float du = roundCubicStep(q, roundCubicVelocity(p, u), roundCubicAcceleration(p, u), sign);
-                if (du > 0.0f) below = u;
-                else above = u;
-                next = u + du;
-                if (!(next >= below && next <= above)) next = 0.5f * (below + above);
-                const float to = clamp(next, lo, hi);
-                const float moved = abs(to - u);
-                u = to;
-                q = roundCubicPosition(p, u);
-                if (moved < 1.0e-5f) break;
-            }
-            const float inside = q.w * q.w - q.x * q.x - q.y * q.y;
-            if (!(inside > 0.0f) || !(q.w > 0.0f)) continue;
-            const float root = sign * sqrt(inside);
-            const float t = q.z + root;
-            if (!(t >= first) || !(t <= last)) continue;
-            // Past a joint the next segment has the hit, except in the outer
-            // wedge of a corner; past this capsule another one has it.
-            const float slack = 1.0e-3f;
-            const float3 ng = float3(-q.x, -q.y, root);
-            if (next < u - slack) {
-                if (u > 0.0f) continue;
-                if ((ends & kRoundCubicBefore) != 0u &&
-                    !(dot(ng.x * x + ng.y * y + ng.z * z, before) > 0.0f)) continue;
-            } else if (next > u + slack) {
-                if (u < 1.0f) continue;
-                if ((ends & kRoundCubicAfter) != 0u &&
-                    !(dot(ng.x * x + ng.y * y + ng.z * z, after) < 0.0f)) continue;
-            }
-            last = t;
-            hit.t = (t + shift) * scale;
-            hit.u = u;
-            hit.ng = ng.x * x + ng.y * y + ng.z * z;
+    // The swept spheres' first entry has d/du (distance to the sphere at u) = 0;
+    // the last exit likewise.
+    for (int side = -1; side <= (exits ? 1 : -1); side += 2) {
+        const float sign = float(side);
+        const float lo = max(begin - h, 0.0f), hi = min(end + h, 1.0f);
+        float u = begin + h * roundCubicCapsule(a, b, sign);
+        float4 q = roundCubicPosition(p, u);
+        float next = u;
+        // Spheres that pointed on and back: the step stays between them, also where
+        // the curve nearly stops and the steps swing.
+        float below = lo - 1.0f, above = hi + 1.0f;
+        PRISM_LOOP for (uint n = 0u; n < kRoundCubicSolves; ++n) {
+            const float du = roundCubicStep(q, roundCubicVelocity(p, u), roundCubicAcceleration(p, u), sign);
+            if (du > 0.0f) below = u;
+            else above = u;
+            next = u + du;
+            if (!(next >= below && next <= above)) next = 0.5f * (below + above);
+            const float to = clamp(next, lo, hi);
+            const float moved = abs(to - u);
+            u = to;
+            q = roundCubicPosition(p, u);
+            if (moved < 1.0e-5f) break;
         }
+        const float inside = q.w * q.w - q.x * q.x - q.y * q.y;
+        if (!(inside > 0.0f) || !(q.w > 0.0f)) continue;
+        const float root = sign * sqrt(inside);
+        const float t = q.z + root;
+        if (!(t >= first) || !(t <= last)) continue;
+        // Past a joint the next segment has the hit, except in the outer wedge of
+        // a corner; past this part another one has it.
+        const float slack = 1.0e-3f;
+        const float3 ng = float3(-q.x, -q.y, root);
+        if (next < u - slack) {
+            if (u > 0.0f) continue;
+            if ((ends & kRoundCubicBefore) != 0u &&
+                !(dot(ng.x * x + ng.y * y + ng.z * z, before) > 0.0f)) continue;
+        } else if (next > u + slack) {
+            if (u < 1.0f) continue;
+            if ((ends & kRoundCubicAfter) != 0u &&
+                !(dot(ng.x * x + ng.y * y + ng.z * z, after) < 0.0f)) continue;
+        }
+        last = t;
+        hit.t = (t + shift) * scale;
+        hit.u = u;
+        hit.ng = ng.x * x + ng.y * y + ng.z * z;
     }
     return hit;
 }
