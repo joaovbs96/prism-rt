@@ -14,7 +14,7 @@ Tick what applies. [CONTRIBUTING.md](../CONTRIBUTING.md) has the rules.
 - [ ] A scene feature changes both loaders (`src/hydra/`, and `src/usd/` with `src/mesh/`) and adds a parity test.
 - [ ] The CPU and the GPU give the same image, within noise (`prism_compare_images`).
 - [ ] If images must not change, they are identical to the previous build (`prism_compare_images --exact`).
-- [ ] Tests set `--adaptive-threshold 0`, `--spp` and the seed.
+- [ ] Tests set `--adaptive-threshold 0`, `--spp` and the seed (CTest sets the `box` pixel filter for them).
 - [ ] No `.mtlx` or USD asset is changed to work around a problem.
 - [ ] The code uses `Float2`/`Float3`/`Float4` and `tbb::parallel_for`, not glm, Eigen, `std::thread` or OpenMP.
 - [ ] A change to code shared with Metal is named above.
