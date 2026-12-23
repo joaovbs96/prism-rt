@@ -798,8 +798,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                 // streamed textures for this view first, as an offline
                 // render does before its first sample, instead of tracing
                 // the rest with the coarse levels its first passes find.
+                // If that fails, its passes load them as they go.
                 if (hasColor) {
-                    settleTextures(sample);
+                    try {
+                        settleTextures(sample);
+                    } catch (std::exception const &failure) {
+                        m_renderer->logger().warning("device", failure.what());
+                    }
                     if (target.StopRequested()) return Outcome::Stopped;
                 }
             } else {

@@ -28,6 +28,7 @@
 #include <numeric>
 #include <stdexcept>
 #include <thread>
+#include <utility>
 
 namespace prism::device::gpu {
 
@@ -216,14 +217,6 @@ std::string FailureHint(std::string const& error)
     return " Rerun with PRISM_GPU_VERBOSE=1 for details, or render with --device cpu.";
 }
 
-// Logs why a pass ends early. A shortage of device memory is thrown instead:
-// the caller would accumulate the pass as black.
-void ReportPassFailure(std::string const& message)
-{
-    if (message.find("out of device memory") != std::string::npos)
-        ThrowRenderFailure(message + "." + FailureHint(message), message);
-    std::cerr << message << '\n';
-}
 } // namespace
 
 // A failed render as an exception: the error codes clients can act on
@@ -234,6 +227,14 @@ void ThrowRenderFailure(std::string const& message, std::string const& error)
     if (error.find("out of device memory") != std::string::npos)
         throw prism::Error(prism::ErrorCode::OutOfMemory, message);
     throw std::runtime_error(message);
+}
+
+void GpuRenderDevice::FailPass(PassRequest const& request, std::string const& message) const
+{
+    if (Unusable())
+        std::cerr << message << '\n';
+    else if (!request.abandoned || !request.abandoned())
+        ThrowRenderFailure(message + "." + FailureHint(message), message);
 }
 
 bool GpuRenderDevice::ClearRenderBuffer(int slot, size_t bytes, std::string* error)
@@ -317,7 +318,9 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
         ThrowRenderFailure(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " + error, error);
     // Streamed textures settle first, so every sample sees the same levels.
     if (StreamsTextures()) {
-        SettleWithFrame(frame, kModeImage, count);
+        if (!SettleWithFrame(frame, kModeImage, count, &error))
+            ThrowRenderFailure(std::string(LogPrefix()) + "cannot settle the streamed textures: " + error + "." +
+                                   FailureHint(error), error);
         sync(ClearRenderBuffer(kSlotAccumulation, accumulationBytes, &error), "clear");
     }
     if (lightAovs) frame.settings.z |= kFrameLightAovs;
@@ -540,7 +543,12 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     auto paused = [&] { return request.paused && request.paused(); };
     if (request.traceColor && request.lightAovs) ExpectLightAovs();
     const bool prepared = request.traceColor && PrepareScene(scene, &error);
-    if (request.traceColor && !prepared) std::cerr << LogPrefix() << error << '\n';
+    if (request.traceColor && !prepared) {
+        // The scene renders on the CPU from now on: this pass is no sample.
+        std::cerr << LogPrefix() << error << '\n';
+        m_restartAccumulation.store(true);
+        return;
+    }
     const bool traceColor = request.traceColor && prepared;
     bool lightAovs = traceColor && request.lightAovs;
     if (lightAovs && !PrepareLightAovs(&error)) {
@@ -576,7 +584,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
             output = static_cast<float*>(RenderBuffer(kSlotOutput, outputBytes));
             std::memcpy(rng, request.rngStates, pixels * 4);
             if (!UploadRenderBuffer(kSlotRng, {{0, pixels * 4}}, &error)) {
-                ReportPassFailure(std::string(LogPrefix()) + "cannot write the random states: " + error);
+                FailPass(request, std::string(LogPrefix()) + "cannot write the random states: " + error);
                 return;
             }
         }
@@ -620,7 +628,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                 if (!TraceCausticRound(frame, uint32_t(std::max(0, request.sample)), paths,
                                        CausticPassSeed(request.seed, tile.y * width + tile.x), uint32_t(pixels),
                                        &causticColor, &seconds, &error)) {
-                    ReportPassFailure(std::string(LogPrefix()) + "the caustic pass failed: " + error);
+                    FailPass(request, std::string(LogPrefix()) + "the caustic pass failed: " + error);
                     return;
                 }
                 CausticSettings(frame, paths);
@@ -635,7 +643,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     const bool gpuWork = traceColor;
     const size_t depth = size_t(std::max(1, gpuWork ? ChunksInFlight() : 1));
     if (gpuWork && !BeginChunks(pixels, &error)) {
-        ReportPassFailure(LogPrefix() + error);
+        FailPass(request, LogPrefix() + error);
         return;
     }
     // The pass's pixel list, chunk after chunk (at most every pixel).
@@ -643,8 +651,8 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
     list.reserve(pixels);
     // The random states of the chunks read back (entries [0, rngEntries) of
     // the list) return to request.rngStates once the pass's chunks are done,
-    // in one copy (the caller uses them for its next pass), also when the
-    // pass ends early; not on an exception.
+    // in one copy (the caller uses them for its next pass): a pass without
+    // them fails. Also when the pass ends early; not on an exception.
     size_t rngEntries = 0;
     struct RngReadback {
         GpuRenderDevice& device;
@@ -652,18 +660,22 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         std::vector<uint32_t> const& list;
         size_t const& entries;
         size_t pixels;
-        ~RngReadback() {
-            if (!entries || std::uncaught_exceptions()) return;
+        bool done = false;
+        bool Copy(std::string* error) {
+            if (!entries || std::exchange(done, true)) return true;
             const auto [lo, hi] = std::minmax_element(list.begin(), list.begin() + ptrdiff_t(entries));
-            std::string error;
-            if (!device.DownloadRenderBuffer(kSlotRng, {{size_t(*lo) * 4, (size_t(*hi) - *lo + 1) * 4}}, &error)) {
-                std::cerr << device.LogPrefix() << "cannot read the random states back: " << error << '\n';
-                return;
-            }
+            if (!device.DownloadRenderBuffer(kSlotRng, {{size_t(*lo) * 4, (size_t(*hi) - *lo + 1) * 4}}, error))
+                return false;
             auto const* rng = static_cast<const uint32_t*>(device.RenderBuffer(kSlotRng, pixels * 4));
             tbb::parallel_for(tbb::blocked_range<size_t>(0, entries, 4096), [&](tbb::blocked_range<size_t> const& range) {
                 for (size_t i = range.begin(); i != range.end(); ++i) request.rngStates[list[i]] = rng[list[i]];
             });
+            return true;
+        }
+        ~RngReadback() {
+            std::string error;
+            if (!std::uncaught_exceptions() && !Copy(&error))
+                std::cerr << device.LogPrefix() << "cannot read the random states back: " << error << '\n';
         }
     } rngReadback{*this, request, list, rngEntries, pixels};
     struct Chunk {
@@ -731,7 +743,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
                 GpuFrame f = frame;
                 f.work = {uint32_t(chunk.size), 0, traceColor ? kModePass : kModePrimary, 0};
                 if (!SubmitChunk(f, list.data() + chunk.offset, uint32_t(chunk.size), chunk.offset, &error)) {
-                    ReportPassFailure(LogPrefix() + error);
+                    FailPass(request, LogPrefix() + error);
                     return;
                 }
                 chunk.submitted = true;
@@ -747,7 +759,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         auto const rayStart = Clock::now();
         if (chunk.submitted) {
             if (!WaitChunk(&passGpuSeconds, &error)) {
-                ReportPassFailure(LogPrefix() + error);
+                FailPass(request, LogPrefix() + error);
                 return;
             }
             if (traceColor) passPixels += chunk.size;
@@ -808,6 +820,8 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         if (request.tileFinished)
             for (size_t t = chunk.first; t < chunk.last; ++t) request.tileFinished(t);
     }
+    if (!rngReadback.Copy(&error))
+        FailPass(request, std::string(LogPrefix()) + "cannot read the random states back: " + error);
 }
 
 bool GpuRenderDevice::SubmitChunk(GpuFrame const& frame, uint32_t const* list, uint32_t count, size_t offset,
@@ -954,8 +968,8 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     return true;
 }
 
-void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint32_t pixels, int holdSample,
-                                      std::function<bool()> const& abandoned)
+bool GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint32_t pixels, std::string* error,
+                                      int holdSample, std::function<bool()> const& abandoned)
 {
     // The rounds trace the first samples of the accumulation that follows,
     // in its mode (its seeds and random numbers), so the feedback covers the
@@ -968,7 +982,6 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
     if (mode == kModePass) RenderBuffer(kSlotOutput, size_t(pixels) * 16);
     FullFeedback(true);
     BeginWork(mode, 0);
-    std::string error;
     const auto start = std::chrono::steady_clock::now();
     int rounds = 0;
     // Each round's levels can change what later lookups ask for (paths
@@ -991,9 +1004,9 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
         f.work = {pixels, 0, mode, 0};
         f.counts.z = uint32_t(rounds);
         if (rounds == 0) f.settings.z |= kFrameSeedRng;
-        if (!Dispatch(f, pixels, nullptr, &error)) {
-            std::cerr << LogPrefix() << error << '\n';
-            break;
+        if (!Dispatch(f, pixels, nullptr, error)) {
+            FullFeedback(false);
+            return false;
         }
         // PRISM_GPU_STREAMING_SETTLE_MIN_ROUNDS (diagnostics): rounds even without changes.
         static const int minRounds = [] {
@@ -1003,13 +1016,14 @@ void GpuRenderDevice::SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint
         if (!SettleResidency() && rounds + 1 >= minRounds) break;
     }
     FullFeedback(false);
-    if (stopped) return;
+    if (stopped) return true;
     HoldResidency(holdSample);
     if (GpuVerbose())
         std::cerr << LogPrefix() << std::format("textures settled in {} feedback round{}, {:.2f} s\n",
                                                 std::min(rounds + 1, maxRounds), rounds ? "s" : "",
                                                 std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                                                               start).count());
+    return true;
 }
 
 bool GpuRenderDevice::SettleTextures(SceneManager& scene, PassRequest const& request)
@@ -1032,7 +1046,9 @@ bool GpuRenderDevice::SettleTextures(SceneManager& scene, PassRequest const& req
     if (request.shading.pixelCenters) frame.settings.z |= kFramePixelCenters;
     frame.settings.w = request.seed;
     if (!ApplyMotion(scene, request.camera, request.sample, request.seed, frame, &error)) return false;
-    SettleWithFrame(frame, kModePass, request.width * request.height, request.sample, request.abandoned);
+    if (!SettleWithFrame(frame, kModePass, request.width * request.height, &error, request.sample,
+                         request.abandoned))
+        FailPass(request, std::string(LogPrefix()) + "cannot settle the streamed textures: " + error);
     return true;
 }
 

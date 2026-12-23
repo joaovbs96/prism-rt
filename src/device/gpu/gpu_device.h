@@ -26,7 +26,7 @@ struct ByteRange {
     size_t offset = 0, bytes = 0;
 };
 
-class GpuRenderDevice : public RenderDevice {
+class PRISM_INTERNAL_API GpuRenderDevice : public RenderDevice {
 public:
     std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) override;
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
@@ -52,6 +52,10 @@ protected:
     // if it has sample index `sample` (its first sample, or the sample a CPU
     // preview handed over at); a pass of another index starts a new one.
     virtual void HoldResidency(int sample) { (void)sample; }
+
+    // The GPU takes no more work (lost, or a submission that timed out): the
+    // scene renders on the CPU, or the device that was asked for throws.
+    virtual bool Unusable() const { return false; }
 
     // Makes the device's copy of the scene current; data() is valid after.
     virtual bool PrepareScene(SceneManager& scene, std::string* error) = 0;
@@ -172,8 +176,9 @@ protected:
     bool m_accumulationGuidesOnly = false;
     // The default SubmitChunk's GPU time, for WaitChunk.
     double m_chunkSeconds = 0.0;
-    // The last RenderPass lost the device, timed out or could not place its
-    // shutter instant (TakeAccumulationRestart); the device's RenderPass clears it.
+    // The last RenderPass lost the device, timed out or could not prepare the
+    // scene or its shutter instant (TakeAccumulationRestart); the device's
+    // RenderPass clears it.
     std::atomic<bool> m_restartAccumulation{false};
 
     // Throws when a buffer of a width x height render exceeds the device's
@@ -182,6 +187,12 @@ protected:
     void RequireImageBuffers(unsigned width, unsigned height, std::vector<BufferNeed> const& needs) const;
 
 private:
+    // Ends a pass that failed, which is no sample: a GPU still in use could
+    // fail it for ever, so this throws. An unusable one logs it, and the
+    // device's RenderPass asks for a restart. A stopped pass, whose output
+    // the caller discards, is no error.
+    void FailPass(PassRequest const& request, std::string const& message) const;
+
     // The caustic pass (shaders/integrator/caustic.h) on a device whose
     // scene data runs it (GpuSceneData::causticPass): whether a frame uses
     // it (a perspective camera without motion blur, jittered pixel samples,
@@ -210,9 +221,9 @@ private:
     // Feedback passes of `frame` over every pixel, then SettleResidency, until
     // residency is stable (at most a few rounds), held for the pass of
     // `holdSample`; m_renderMutex held. An `abandoned` settle stops between
-    // rounds and holds nothing.
-    void SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint32_t pixels, int holdSample = 0,
-                         std::function<bool()> const& abandoned = {});
+    // rounds and holds nothing; nor does one that fails (false, with the reason).
+    bool SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint32_t pixels, std::string* error,
+                         int holdSample = 0, std::function<bool()> const& abandoned = {});
 };
 
 bool GpuVerbose();

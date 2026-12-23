@@ -86,6 +86,21 @@ inline bool SimulateAllocationFailure()
     return first && ++allocations >= first;
 }
 
+// Test hook: with PRISM_GPU_SIMULATE_SUBMISSION_FAILURE=<n>, the n-th
+// submission of a render (1 the first; a kernel, or a copy of its random
+// states or sums) fails without losing the device: true for it, with the
+// error; it is then not made. The count starts again when it is unset.
+inline bool SimulateSubmissionFailure(std::string* error)
+{
+    static std::atomic<unsigned long long> submissions{0};
+    const char* hook = std::getenv("PRISM_GPU_SIMULATE_SUBMISSION_FAILURE");
+    const unsigned long long failing = hook ? std::strtoull(hook, nullptr, 10) : 0;
+    if (!failing) submissions = 0;
+    if (!failing || ++submissions != failing) return false;
+    if (error) *error = "simulated submission failure (PRISM_GPU_SIMULATE_SUBMISSION_FAILURE)";
+    return true;
+}
+
 // A run of consecutive bottom-level builds [begin, end) recorded in one
 // submission, and the scratch and primitives they take together.
 struct BuildChunk {

@@ -298,7 +298,7 @@ bool VulkanDevice::Impl::waitChunk(double* gpuSeconds, std::string* error)
 bool VulkanDevice::Impl::run(GpuFrame const& work, uint32_t threads, Chunk* chunk, size_t offset,
                              double* gpuSeconds, std::string* error)
 {
-    if (unusable(error)) return false;
+    if (unusable(error) || gpu::SimulateSubmissionFailure(error)) return false;
     GpuFrame frame = work;
     // Persistent threads (work.w bit 31): enough threads to fill the GPU take
     // the pixels from the counter in the output buffer's first word.

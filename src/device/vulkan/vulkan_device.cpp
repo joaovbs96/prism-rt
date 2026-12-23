@@ -1789,6 +1789,8 @@ void VulkanDevice::HoldResidency(int sample)
     m_impl->streaming.holdSample = sample;
 }
 
+bool VulkanDevice::Unusable() const { return m_impl->unusable(nullptr); }
+
 bool VulkanDevice::PrepareScene(SceneManager& scene, std::string* error) { return m_impl->ensureScene(scene, error); }
 bool VulkanDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer, double time,
                               std::string* error)

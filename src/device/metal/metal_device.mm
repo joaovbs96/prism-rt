@@ -2803,6 +2803,7 @@ bool MetalDevice::Impl::dispatch(GpuFrame const& frame, uint32_t threads, double
         if (error) *error = DeviceLostError();
         return false;
     }
+    if (gpu::SimulateSubmissionFailure(error)) return false;
     std::memcpy(buffers[kSlotFrame].contents, &frame, sizeof(frame));
     @autoreleasepool {
         // The light AOV variant (prepareLightAovs) for frames that ask for it.
@@ -3131,6 +3132,8 @@ AccelerationStats MetalDevice::Acceleration() const
     stats.buffersKept = m_impl->totalBuffersKept.load();
     return stats;
 }
+
+bool MetalDevice::Unusable() const { return m_impl->lost.load(); }
 
 bool MetalDevice::PrepareScene(SceneManager& scene, std::string* error)
 {
