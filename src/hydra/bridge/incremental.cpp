@@ -2,6 +2,7 @@
 // leaves), prototype refreshes, light-link masks, instance primvars, environment, materials.
 #include "hydra/bridge/snapshot.h"
 #include "scene/bvh_build_memory.h"
+#include "scene/curve_geometry.h"
 #include "usd/gf_convert.h"
 
 #include "pxr/imaging/hd/categoriesSchema.h"
@@ -627,6 +628,9 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
                         mesh->tangents.size() * sizeof(float);
                 else if (dynamic_cast<Sphere *>((*geometryIt).get()))
                     snapshot->estimatedGeometryBytes -= 4 * sizeof(float);
+                else if (auto const *curves = dynamic_cast<CurveGeometry *>((*geometryIt).get()))
+                    snapshot->estimatedGeometryBytes -= curves->data.vertices.size() * sizeof(float) +
+                        curves->data.pieces.size() * sizeof(unsigned);
                 snapshot->geometries.erase(geometryIt);
             }
             // PrototypeStorage releases Embree resources after both scene
@@ -634,18 +638,19 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
         }
 
         HdSceneIndexPrim const prim = index->GetPrim(path);
+        if (prim.primType == HdPrimTypeTokens->basisCurves)
+            _AppendCurves(index, path, prim, materials, snapshot,
+                _WorldTransform(index, path), {}, -1, {}, renderTags, false);
+        // Other prims and curves without geometry have no prototype.
         if (prim.primType != HdPrimTypeTokens->mesh &&
-            prim.primType != HdPrimTypeTokens->sphere) {
+            prim.primType != HdPrimTypeTokens->sphere && !snapshot->prototypes.contains(path)) {
             if (oldType != RTC_GEOMETRY_TYPE_INSTANCE || !dependentIds.empty()) return false;
-            // Curves convert in a scene build only, also those that had no geometry before.
-            if (prim.primType == HdPrimTypeTokens->basisCurves &&
-                !_RefineCurves(prim, path, snapshot->defaultCurveWidth).pieces.empty()) return false;
             continue;
         }
         if (prim.primType == HdPrimTypeTokens->mesh)
             _AppendMesh(index, path, prim, materials, snapshot,
                 _WorldTransform(index, path), {}, -1, {}, renderTags, nullptr, false);
-        else
+        else if (prim.primType == HdPrimTypeTokens->sphere)
             _AppendSphere(index, path, prim, materials, snapshot,
                 _WorldTransform(index, path), {}, -1, {}, renderTags, false);
         auto replacement = snapshot->prototypes.find(path);

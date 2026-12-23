@@ -16,7 +16,6 @@
 #include "mesh/subdivision.h"
 #include "scene/environment.h"
 #include "scene/batched_spheres.h"
-#include "scene/curve_conversion.h"
 #include "scene/geometry.h"
 #include "material/builtin_materials.h"
 #include "scene/scene_manager.h"
@@ -610,11 +609,9 @@ bool _AppendSphere(HdSceneIndexBaseRefPtr const &sceneIndex,
                    std::vector<InstanceLevel> const &instanceChain,
                    TfTokenVector const &renderTags, bool attachPlacement = true);
 // BasisCurves (curves.cpp). _CurvesDescOf: prism::usd::CurvesDescOf of the
-// prim's data sources, false without a topology or primvars too. _RefineCurves:
-// their pieces, none for curves that do not render; its warnings print once.
+// prim's data sources, false without a topology or primvars too.
 bool _CurvesDescOf(HdSceneIndexPrim const &prim, SdfPath const &path, prism::CurvesDesc *desc,
                    std::vector<std::string> *warnings);
-prism::curves::RefinedCurves _RefineCurves(HdSceneIndexPrim const &prim, SdfPath const &path, double defaultWidth);
 bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
                    SdfPath const &path, HdSceneIndexPrim const &prim,
                    MaterialService *materials, Snapshot *snapshot,

@@ -3,10 +3,10 @@
 // colour, transform, visibility, material and binding edits, curves that
 // become valid and invalid, and curves added, removed and retyped. A mesh
 // that loses its material shows its display colours as the curves do. Each
-// edit must change the image, and the image must equal, bit for bit, a new
-// delegate's image of the same stage. Transform, visibility and material
-// edits must also update a scene bank instead of rebuilding the scene, and so
-// must edits of curves that stay without geometry, which change no pixel.
+// edit must change the image, unless its curves are hidden or stay without
+// geometry, and the image must equal, bit for bit, a new delegate's image of
+// the same stage. Edits must also update a scene bank instead of rebuilding
+// the scene, except where curves gain or lose their geometry.
 //   prism_hydra_curves_edit <cpu|vulkan|metal>
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/vt/dictionary.h>
@@ -270,34 +270,28 @@ int main(int argc, char** argv)
             broken(stage->GetPrimAtPath(World("Broken"))), empty(stage->GetPrimAtPath(World("Empty")));
         UsdGeomMesh sign(stage->GetPrimAtPath(World("Sign")));
         UsdShadeMaterial grey(stage->GetPrimAtPath(World("Looks/Grey")));
-        step("points", [&] { strands.GetPointsAttr().Set(Strands(5, 4, 0.4f)); });
-        step("widths", [&] { strands.GetWidthsAttr().Set(VtFloatArray{0.06f}); });
+        step("points", [&] { strands.GetPointsAttr().Set(Strands(5, 4, 0.4f)); }, Update::InPlace);
+        step("widths", [&] { strands.GetWidthsAttr().Set(VtFloatArray{0.06f}); }, Update::InPlace);
         step("widths of another interpolation", [&] {
             VtFloatArray widths(20);
             for (size_t i = 0; i < widths.size(); ++i) widths[i] = 0.16f - 0.05f * float(i % 4);
             strands.GetWidthsAttr().Set(widths);
             strands.SetWidthsInterpolation(UsdGeomTokens->vertex);
-        });
+        }, Update::InPlace);
         step("topology", [&] {
             strands.GetCurveVertexCountsAttr().Set(VtIntArray{5, 5, 5, 5});
             strands.GetBasisAttr().Set(UsdGeomTokens->catmullRom);
-        });
+        }, Update::InPlace);
         if (const double captured = Stat(engine->GetRenderStats(), "capturedPrims"); captured != 1.0)
             Fail("topology captured " + std::to_string(int(captured)) + " prims instead of the edited one");
         step("transform", [&] { strands.GetTranslateOp().Set(GfVec3d(-1.8, 0.2, 0.3)); }, Update::InPlace);
         step("hide", [&] { strands.MakeInvisible(); }, Update::InPlace);
+        step("points of hidden curves", [&] { strands.GetPointsAttr().Set(Strands(4, 5, 0.1f)); }, Update::Unseen);
         step("show", [&] { strands.MakeVisible(); }, Update::InPlace);
-        step("points of hidden curves, then show them", [&] {
-            strands.MakeInvisible();
-            (void)Render(*engine, stage);
-            strands.GetPointsAttr().Set(Strands(4, 5, 0.1f));
-            (void)Render(*engine, stage);
-            strands.MakeVisible();
-        });
         step("points and transform in one update", [&] {
             strands.GetPointsAttr().Set(Strands(4, 5, -0.2f));
             strands.GetTranslateOp().Set(GfVec3d(-1.5, 0, 0));
-        });
+        }, Update::InPlace);
         step("material", [&] {
             UsdShadeShader(stage->GetPrimAtPath(World("Looks/Red/Surface"))).GetInput(TfToken("diffuseColor"))
                 .Set(GfVec3f(0.1f, 0.6f, 0.7f));
@@ -309,7 +303,7 @@ int main(int argc, char** argv)
         step("display colour", [&] {
             tuft.GetDisplayColorPrimvar().Set(
                 VtVec3fArray{{0.1f, 0.8f, 0.8f}, {0.8f, 0.1f, 0.8f}, {0.8f, 0.8f, 0.8f}, {0.8f, 0.4f, 0.1f}});
-        });
+        }, Update::InPlace);
         step("a material again", [&] { UsdShadeMaterialBindingAPI(tuft.GetPrim()).Bind(grey); }, Update::InPlace);
         step("no material on the mesh: the colours of its points", [&] {
             UsdShadeMaterialBindingAPI(stage->GetPrimAtPath(World("Ground"))).UnbindDirectBinding();
