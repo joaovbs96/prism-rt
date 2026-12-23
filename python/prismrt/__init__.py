@@ -22,6 +22,7 @@ from __future__ import annotations
 import os as _os
 import sys as _sys
 
+from . import _platform  # noqa: F401 - before anything imports pxr
 from . import _dll  # noqa: F401 - DLL directories before the extension loads
 
 
