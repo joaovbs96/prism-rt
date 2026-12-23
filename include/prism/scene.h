@@ -134,10 +134,11 @@ struct SubdivisionDesc {
 //   normals, uvs, tangents and primvars are per vertex (or constant) and are
 //   used as given. Without normals the mesh is faceted (each triangle
 //   gets its own vertices carrying its geometric normal); uvs default to zero.
-// - Polygon mesh (faceVertexCounts given): faces are fan-triangulated as
-//   USD's; where no normals are authored a polygon mesh without subdivision is
-//   faceted (geometric normals) and a subdivision surface gets area-weighted
-//   ones; authored normals are normalised. Subdivision surfaces refine and
+// - Polygon mesh (faceVertexCounts given): faces are triangulated as the
+//   Hydra delegate's (concave faces stay inside their outline); where no
+//   normals are authored a polygon mesh without subdivision is faceted
+//   (geometric normals) and a subdivision surface gets area-weighted ones;
+//   authored normals are normalised. Subdivision surfaces refine and
 //   displacing materials displace it at commit (SceneOptions limits).
 // A triangle list with face-varying or uniform attributes is converted as a
 // polygon mesh of triangles.

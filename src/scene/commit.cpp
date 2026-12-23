@@ -133,8 +133,10 @@ static std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> ConvertAt(ShapeStorage:
                                  conversion.tangentFree).mesh;
     std::unique_ptr<Mesh, mesh::ConvertedMeshDeleter> converted(new Mesh());
     std::vector<int> coarse;
+    // Faces are cut as the static mesh's: other triangles would change the vertices of a faceted mesh.
+    const mesh::PrimvarView cutPoints = SourceOf(conversion.desc, conversion.counts).points;
     if (!mesh::BuildPolygonMesh(source, conversion.flatten ? conversion.world : Matrix4d(), *converted, coarse,
-                                 mesh::SharesTangents(conversion.subdivision, conversion.tangentFree)))
+                                 mesh::SharesTangents(conversion.subdivision, conversion.tangentFree), &cutPoints))
         return nullptr;
     return converted;
 }

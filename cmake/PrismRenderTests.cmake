@@ -692,6 +692,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # A polygon mesh without normals is faceted on both loaders, and renders as
     # the same mesh with its faces' normals.
     prism_add_parity_fixture(NAME faceted_mesh SCENE tests/hydra/fixtures/faceted_mesh.usda SPP 64)
+    # Concave faces (an L, an arrow, a star, concave quads in a material subset) leave their notches
+    # open in both loaders, over a coloured background.
+    prism_add_parity_fixture(NAME concave_polygons SCENE tests/hydra/fixtures/concave_polygons.usda NO_DOME)
     add_test(NAME prism_faceted_mesh_normals_render
         COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/faceted_mesh_normals.usda"
             --camera /World/Camera --width 64 --height 64 --spp 64 --device cpu ${_prism_fixed_sampling} --seed 0
