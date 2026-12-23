@@ -347,6 +347,28 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
     endif()
 endif()
 
+# Work that is stopped between its parts leaves nothing behind: the image, the
+# passes and the preview after it are bit-identical to undisturbed ones, also
+# with streamed textures.
+if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images AND (PRISM_ENABLE_VULKAN OR PRISM_ENABLE_METAL))
+    add_executable(prism_gpu_stopped_parts_test tests/unit/devices/gpu_stopped_parts_test.cpp)
+    target_link_libraries(prism_gpu_stopped_parts_test PRIVATE PrismRT::core prism_usd ${PXR_LIBRARIES})
+    foreach(_device vulkan metal)
+        string(TOUPPER ${_device} _option)
+        if(PRISM_ENABLE_${_option})
+            add_test(NAME prism_gpu_stopped_parts_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
+                "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda")
+            add_test(NAME prism_gpu_stopped_parts_streaming_${_device} COMMAND prism_gpu_stopped_parts_test ${_device}
+                "${CMAKE_BINARY_DIR}/hydra/streaming/streaming_media.usda" streamed)
+            set_tests_properties(prism_gpu_stopped_parts_${_device} prism_gpu_stopped_parts_streaming_${_device} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/test-cache;PRISM_GPU_STREAMING_THRESHOLD=0"
+                LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900)
+            set_tests_properties(prism_gpu_stopped_parts_streaming_${_device} PROPERTIES
+                FIXTURES_REQUIRED prism_streaming_fixture)
+        endif()
+    endforeach()
+endif()
+
 # MDL layout parity: one material set in the compute kernel and as callable
 # shaders (PRISM_VULKAN_CALLABLES=0 and 1), each against the CPU device.
 # InOneWeekend has diffuse, metal and glass OpenPBR programs on small
