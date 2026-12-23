@@ -718,8 +718,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set_tests_properties(prism_faceted_mesh_matches_face_normals PROPERTIES
         FIXTURES_REQUIRED "prism_parity_faceted_mesh;prism_faceted_mesh_normals")
     # A box with averaged vertex normals and a material normal that restores
-    # its faces renders as the box with its faces' normals; variants without a
-    # map, with a flat one, under an unmapped coat and as thin glass.
+    # its faces renders as the box with its faces' normals, also under a coat
+    # with a map of its own; variants without a map, with a flat one, under an
+    # unmapped coat and as thin glass.
     set(_prism_smoothed_box_devices cpu)
     if(PRISM_ENABLE_VULKAN)
         list(APPEND _prism_smoothed_box_devices vulkan)
@@ -735,22 +736,36 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             set(_tolerances TOLERANCE 0.05 MEAN_TOLERANCE 0.01)
         endif()
         foreach(_box smoothed_box smoothed_box_unmapped smoothed_box_flat_map smoothed_box_coat
-            smoothed_box_thin_wall)
+            smoothed_box_coat_map smoothed_box_thin_wall)
             prism_add_parity_fixture(NAME ${_box}${_suffix} SCENE tests/hydra/fixtures/${_box}.usda SPP 64
                 CLI_DEVICE ${_device} NO_DOME ${_tolerances})
         endforeach()
+        # The thin glass under a coat with a normal of its own: two mapped
+        # normals at shadow rays' thin walls, which the compute kernel samples
+        # apart from the paths' vertices.
+        foreach(_box smoothed_box_thin_wall_coat smoothed_box_thin_wall_fine_maps)
+            prism_add_parity_fixture(NAME ${_box}${_suffix} SCENE tests/hydra/fixtures/${_box}.usda SPP 64
+                CLI_DEVICE ${_device} NO_DOME ${_tolerances} ENV PRISM_VULKAN_CALLABLES=0 PRISM_METAL_CALLABLES=0)
+        endforeach()
     endforeach()
-    add_test(NAME prism_smoothed_box_face_normals_render
-        COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/smoothed_box_face_normals.usda"
-            --camera /World/Camera --width 64 --height 64 --spp 64 --device cpu ${_prism_fixed_sampling} --seed 0
-            --output "${prism_parity_smoothed_box_dir}/face_normals.exr")
-    set_tests_properties(prism_smoothed_box_face_normals_render PROPERTIES
-        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu" FIXTURES_SETUP prism_smoothed_box_face_normals)
-    add_test(NAME prism_smoothed_box_matches_face_normals
-        COMMAND prism_compare_images "${prism_parity_smoothed_box_dir}/face_normals.exr"
-            "${prism_parity_smoothed_box_dir}/cli/image.exr" --tolerance 0.01 --mean-tolerance 0.002)
-    set_tests_properties(prism_smoothed_box_matches_face_normals PROPERTIES
-        FIXTURES_REQUIRED "prism_parity_smoothed_box;prism_smoothed_box_face_normals")
+    foreach(_box smoothed_box smoothed_box_coat_map)
+        # The rough coat's samples differ between the two meshes.
+        set(_match_tolerances --tolerance 0.01 --mean-tolerance 0.002)
+        if(_box STREQUAL "smoothed_box_coat_map")
+            set(_match_tolerances --tolerance 0.02 --mean-tolerance 0.002)
+        endif()
+        add_test(NAME prism_${_box}_face_normals_render
+            COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_box}_face_normals.usda"
+                --camera /World/Camera --width 64 --height 64 --spp 64 --device cpu ${_prism_fixed_sampling} --seed 0
+                --output "${prism_parity_${_box}_dir}/face_normals.exr")
+        set_tests_properties(prism_${_box}_face_normals_render PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu" FIXTURES_SETUP prism_${_box}_face_normals)
+        add_test(NAME prism_${_box}_matches_face_normals
+            COMMAND prism_compare_images "${prism_parity_${_box}_dir}/face_normals.exr"
+                "${prism_parity_${_box}_dir}/cli/image.exr" ${_match_tolerances})
+        set_tests_properties(prism_${_box}_matches_face_normals PROPERTIES
+            FIXTURES_REQUIRED "prism_parity_${_box};prism_${_box}_face_normals")
+    endforeach()
     # A flat normal map loses no light on the averaged normals.
     add_test(NAME prism_smoothed_box_flat_map_matches_unmapped
         COMMAND prism_compare_images "${prism_parity_smoothed_box_unmapped_dir}/cli/image.exr"
@@ -2975,6 +2990,37 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                     "${_prism_grazing_dir}/${_device}_clear.exr" --tolerance 0.001 --mean-tolerance 0.0001)
             set_tests_properties(${_prefix}_parity PROPERTIES
                 FIXTURES_REQUIRED "prism_cutout_grazing_emitter_cpu_clear;${_prefix}_clear")
+        endif()
+    endforeach()
+    # A floor lit by two lights through a canopy of cutout opacity 0 matches the
+    # same scene without the canopy, and the devices agree: the first light's
+    # shadow ray must not change the floor's BSDF.
+    set(_prism_two_lights_dir "${CMAKE_BINARY_DIR}/cutout_two_lights")
+    foreach(_device IN LISTS _prism_thin_shadow_devices)
+        foreach(_case "clear;cutout_two_lights" "open;cutout_two_lights_open")
+            list(GET _case 0 _name)
+            list(GET _case 1 _scene)
+            set(_test prism_cutout_two_lights_${_device}_${_name})
+            add_test(NAME ${_test}_render
+                COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda"
+                    ${_prism_grazing_args} --device ${_device}
+                    --output "${_prism_two_lights_dir}/${_device}_${_name}.exr")
+            set_tests_properties(${_test}_render PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_two_lights_dir}/cache_${_device}"
+                FIXTURES_SETUP ${_test}
+                FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
+        endforeach()
+        set(_prefix prism_cutout_two_lights_${_device})
+        add_test(NAME ${_prefix}_match
+            COMMAND prism_compare_images "${_prism_two_lights_dir}/${_device}_open.exr"
+                "${_prism_two_lights_dir}/${_device}_clear.exr" --tolerance 0.001 --mean-tolerance 0.0001)
+        set_tests_properties(${_prefix}_match PROPERTIES FIXTURES_REQUIRED "${_prefix}_open;${_prefix}_clear")
+        if(NOT _device STREQUAL "cpu")
+            add_test(NAME ${_prefix}_parity
+                COMMAND prism_compare_images "${_prism_two_lights_dir}/cpu_clear.exr"
+                    "${_prism_two_lights_dir}/${_device}_clear.exr" --tolerance 0.001 --mean-tolerance 0.0001)
+            set_tests_properties(${_prefix}_parity PROPERTIES
+                FIXTURES_REQUIRED "prism_cutout_two_lights_cpu_clear;${_prefix}_clear")
         endif()
     endforeach()
     # Manifold next-event estimation (shaders/integrator/mnee.h): a sphere
