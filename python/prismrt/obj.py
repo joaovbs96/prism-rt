@@ -15,9 +15,9 @@ def load(scene, path, *, name: str | None = None) -> _prism.ObjLoadResult:
     """Adds an OBJ file: one mesh of its triangles (``name``, default
     ``obj<N>``), an instance of it (``<name>.instance``) and its MTL
     materials (compiled at commit; faces their MTL disp displaces are
-    displaced at commit). As in the command line, the file loads through
-    OpenUSD's plugin for OBJ when there is one, else through the built-in loader
-    (docs/obj.md); the plugin's displaced meshes are further ones, listed in the
+    displaced at commit). The file loads through the same loader as in
+    the command line, the built-in one or OpenUSD's plugin for OBJ (docs/gltf.md,
+    "Loaders"); the plugin's displaced meshes are further ones, listed in the
     result's ``meshes`` and ``instances`` and not registered by name here. Raises
     NotFoundError or InvalidArgumentError."""
     result = _load(scene, path)

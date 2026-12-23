@@ -8,7 +8,7 @@ import os
 import sys
 import warnings
 
-from . import _dll
+from . import _dll, _prism
 
 
 def _packaged_plugin(name: str) -> bool:
@@ -30,11 +30,12 @@ def _packaged_plugin(name: str) -> bool:
 def usd_loader(path: str, extensions: tuple[str, ...]):
     """prismrt.usd's native module when ``path`` loads through a plugin, else
     None: the built-in loader. The choice is the command line's
-    (uses_scene_file_plugin); USD loads only where there may be a plugin."""
-    extension = os.path.splitext(path)[1]
-    asked = os.environ.get("PRISM_SCENE_LOADER", "")
-    if extension not in extensions or asked == "native":
+    (src/core/scene_file_loader.h); USD loads only where there may be a plugin."""
+    extension = os.path.splitext(path)[1].lower()
+    loader = _prism.scene_file_loader()
+    if extension not in extensions or loader == "native":
         return None
+    asked = loader == "usd"
     packaged = _packaged_plugin(extension[1:])
     if not (packaged or asked or os.environ.get("PXR_PLUGINPATH_NAME") or "prismrt.usd" in sys.modules):
         return None

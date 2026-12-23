@@ -2,6 +2,8 @@
 // loaders, and the studio backdrop.
 #include "bindings.h"
 
+#include "core/scene_file_loader.h"
+
 #include <nanobind/stl/array.h>
 #include <nanobind/stl/pair.h>
 #include <prism/backdrop.h>
@@ -306,6 +308,18 @@ void BindLoaders(nb::module_& m)
         nb::call_guard<nb::gil_scoped_release>(),
         "Adds a .gltf/.glb file's default scene: its meshes, instances, materials and lights; the result lists "
         "its cameras.");
+    m.def(
+        "scene_file_loader",
+        [] {
+            switch (ChosenSceneFileLoader()) {
+            case SceneFileLoader::Native: return "native";
+            case SceneFileLoader::Plugin: return "usd";
+            case SceneFileLoader::InstalledPlugin: break;
+            }
+            return "installed";
+        },
+        "The loader of .gltf, .glb and .obj files, as in the command line: native, usd (OpenUSD's plugin) or "
+        "installed (the plugin when there is one). Raises InvalidArgumentError for another PRISM_SCENE_LOADER.");
     m.def("find_gltf_camera",
           [](std::vector<gltf::CameraInfo> const& cameras, std::string const& name) -> gltf::CameraInfo {
               return gltf::FindCamera(cameras, name);

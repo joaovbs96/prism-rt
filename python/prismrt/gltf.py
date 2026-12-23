@@ -18,9 +18,9 @@ def load(scene, path, *, name: str | None = None, light_scale: float = 1.0,
     placed once (``name``, default ``gltf<N>``), an instance of it
     (``<name>.instance``), its materials (compiled at commit) and its
     KHR_lights_punctual lights. Meshes that several nodes place are further
-    meshes with instances in the scene, not registered by name here. As in the
-    command line, the file loads through OpenUSD's plugin for glTF when there is
-    one, else through the built-in loader (docs/gltf.md).
+    meshes with instances in the scene, not registered by name here. The
+    file loads through the same loader as in the command line, the built-in one
+    or OpenUSD's plugin for glTF (docs/gltf.md, "Loaders").
     ``light_scale`` multiplies the lights (--gltf-light-scale; 1 / 683 gives the
     Blender importer's lumens-to-watts conversion); ``variant``
     draws a KHR_materials_variants variant by name (--gltf-variant). The

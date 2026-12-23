@@ -1,5 +1,6 @@
 #include "usd/plugin_scene_files.h"
 
+#include "core/scene_file_loader.h"
 #include "renderer/logger.h"
 #include "renderer/renderer_context.h"
 #include "scene/loaded_meshes.h"
@@ -24,7 +25,6 @@
 #include <pxr/usd/usdShade/material.h>
 
 #include <algorithm>
-#include <cstdlib>
 #include <iostream>
 #include <iterator>
 #include <mutex>
@@ -187,13 +187,10 @@ std::vector<Id> Added(std::vector<Id> now, std::vector<Id> const& before)
 
 bool UsesSceneFilePlugin(std::string const& extension)
 {
-    const char* value = std::getenv("PRISM_SCENE_LOADER");
-    const std::string loader = value ? value : "";
-    if (!loader.empty() && loader != "native" && loader != "usd")
-        throw Error(ErrorCode::InvalidArgument, "PRISM_SCENE_LOADER must be native or usd");
-    if (loader == "native") return false;
+    const SceneFileLoader loader = ChosenSceneFileLoader();
+    if (loader == SceneFileLoader::Native) return false;
     if (SdfFileFormat::FindByExtension(extension.substr(1))) return true;
-    if (loader == "usd")
+    if (loader == SceneFileLoader::Plugin)
         throw Error(ErrorCode::InvalidArgument,
                     "PRISM_SCENE_LOADER is usd, but OpenUSD has no file format plugin for " + extension);
     return false;
@@ -201,7 +198,7 @@ bool UsesSceneFilePlugin(std::string const& extension)
 
 UsdStageRefPtr OpenSceneFile(std::filesystem::path const& path, std::string const& variant, bool strict)
 {
-    const bool obj = path.extension() == ".obj";
+    const bool obj = SceneFileExtension(path) == ".obj";
     if (!std::filesystem::exists(path))
         throw Error(ErrorCode::NotFound, (obj ? "OBJ file not found: " : "glTF file not found: ") + path.string());
     UsdStageRefPtr stage;

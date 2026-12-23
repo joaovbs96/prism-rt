@@ -18,9 +18,9 @@
 namespace prism::usd {
 
 // Whether a .gltf, .glb or .obj file opens through OpenUSD's file format plugin
-// for it or through the built-in loader, for every front end that has both: the
-// plugin when there is one, or what PRISM_SCENE_LOADER (native, usd) names.
-// Throws Error(InvalidArgument) for another value, and for usd without a plugin.
+// for it or through the built-in loader, for every front end that has both
+// (core/scene_file_loader.h). `extension` is in lower case, with its dot. Throws
+// Error(InvalidArgument) for another PRISM_SCENE_LOADER, and for usd without a plugin.
 PRISM_USD_INTERNAL_API bool UsesSceneFilePlugin(std::string const& extension);
 
 // Opens the file, with a glTF `variant` (its name in the file) selected in the

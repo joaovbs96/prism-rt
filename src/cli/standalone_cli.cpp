@@ -31,6 +31,7 @@
 #include "usd/usd_load_deferred.h"
 #include "session/session_internal.h"
 #include "core/load_profile.h"
+#include "core/scene_file_loader.h"
 #include "material/program/program_events.h"
 #include "usd/material_service/material_service.h"
 #include "material/material_environment.h"
@@ -178,7 +179,7 @@ int runStandaloneCli(int argc, char** argv) {
         auto seconds =[&] { return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count(); };
         // --material: the built-in preview scene (prism::usd::LoadMaterialPreview).
         const bool preview = !o.material.empty();
-        const auto extension = std::filesystem::path(o.scene).extension().string();
+        const std::string extension = prism::SceneFileExtension(o.scene);
         const bool isGltf = extension == ".gltf" || extension == ".glb";
         const bool isObj = extension == ".obj";
         // Their plugins write USD: such a scene then loads as a USD one.
