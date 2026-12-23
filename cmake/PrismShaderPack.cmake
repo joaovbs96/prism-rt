@@ -1,7 +1,8 @@
 # The shader pack (tools/shader_pack/shader_pack.cpp): the SPIR-V of the
 # Vulkan shaders that hold no material code and common scenes use, written
 # beside the prism library, so that DXC does not run for them at run time.
-# Off by default: a change to a shader compiles every one of them again. A
+# Off by default: a change to a shader compiles every one of them again; the
+# packages and wheels of Windows and Linux are built with it. A
 # device without a pack, or with one of other sources, compiles them itself.
 # Included from the top-level CMakeLists.txt after the shader check.
 

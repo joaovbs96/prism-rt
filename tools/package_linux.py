@@ -531,6 +531,8 @@ def main() -> int:
     for optional in ("vk_oidn",):
         if (stage_lib / optional).is_dir():
             copy_tree(stage_lib / optional, package / "lib" / optional, copied)
+    if (stage_lib / "prism_shaders.pack").is_file():
+        copy_file(stage_lib / "prism_shaders.pack", package / "lib/prism_shaders.pack", copied)
 
     # 1b. The Python package prismrt: its modules and extension modules in
     #     lib/python/prismrt, found beside the libraries they load.

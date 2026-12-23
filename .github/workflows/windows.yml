@@ -462,7 +462,7 @@ jobs:
         run: |
           Copy-Item cmake\PrismLocalDependencies.cmake.example cmake\PrismLocalDependencies.cmake
           cmake --preset prism-hydra -DPRISM_ENABLE_VULKAN=ON -DPRISM_EMBED_BUILD_PATHS=OFF `
-            -DPRISM_PYTHON_WHEEL_SPLIT=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" `
+            -DPRISM_SHADER_PACK=ON -DPRISM_PYTHON_WHEEL_SPLIT=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" `
             "-DPython3_ROOT_DIR=$($env:pythonLocation.Replace('\', '/'))"
           if ($LASTEXITCODE) { throw "configure failed" }
 
@@ -496,6 +496,7 @@ jobs:
           $env:PRISM_USD_MITSUBA_ROOT = (Get-ChildItem "$env:DEPS\wheel-plugins" -Directory -Filter "usd-mitsuba-*").FullName.Replace('\', '/')
           cmake -S . -B build-wheel -G "Visual Studio 17 2022" -A x64 -DPRISM_BUILD_HYDRA=OFF `
             -DPRISM_ENABLE_VULKAN=ON -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON `
+            -DPRISM_SHADER_PACK=ON `
             "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" "-DPython3_ROOT_DIR=$($env:pythonLocation.Replace('\', '/'))"
           if ($LASTEXITCODE) { throw "configure (wheels) failed" }
           cmake --build build-wheel --config RelWithDebInfo --target prismrt_wheel --parallel
@@ -557,6 +558,7 @@ jobs:
           cmd /c $smoke
           if ($LASTEXITCODE) { throw "package smoke test failed" }
           if (-not (Test-Path "$dir\smoke.png")) { throw "no image rendered" }
+          if (-not (Test-Path "$pkg\bin\prism_shaders.pack")) { throw "no shader pack in the package" }
           # VERSION.txt names the commit and the version (no dev suffix).
           $expected = "$(git rev-parse --short=7 HEAD)`r`nversion $(python -I tools/ci/package_version.py --version-only)`r`n"
           $actual = [IO.File]::ReadAllText("$pkg\VERSION.txt")

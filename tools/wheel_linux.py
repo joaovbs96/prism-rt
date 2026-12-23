@@ -359,7 +359,7 @@ def split_package(relative: Path, build_wheel) -> str:
     """The split distribution a file of the single wheel's prismrt/ goes to."""
     parts = relative.parts
     if parts[0] == "bin":
-        if parts[1] in ("libprism.so", "libprism_usd.so"):
+        if parts[1] in ("libprism.so", "libprism_usd.so", "prism_shaders.pack"):
             return "prismrt"
         if parts[1] == "vk_oidn" or OIDN_LIBRARY.match(parts[1]):
             return build_wheel.SPLIT_DENOISER[0]
@@ -518,6 +518,9 @@ def main(args, build_wheel) -> int:
             build_wheel.copy(weights / f"{model}.vkoidnw", package / "bin/vk_oidn" / f"{model}.vkoidnw")
     elif runtime.get("vkOidnRoot"):
         raise SystemExit(f"no vk_oidn weights beside {prism_library}: rebuild the prism target")
+    #    The shader pack, when the build wrote one (PRISM_SHADER_PACK).
+    if (prism_library.parent / "prism_shaders.pack").is_file():
+        build_wheel.copy(prism_library.parent / "prism_shaders.pack", package / "bin/prism_shaders.pack")
 
     # 5. USD's plug-in resources and plug-ins, beside its libraries (USD
     #    finds lib/usd and plugin/usd relative to libusd_plug.so).

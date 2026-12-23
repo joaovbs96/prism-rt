@@ -85,6 +85,7 @@ top=$(ls "$work/package")
     fail "$(basename "$archive") does not hold one prismrt-<version> folder: $top"
 package=$work/package/$top
 [ -x "$package/bin/PrismRT" ] || fail "$(basename "$archive") has no $top/bin/PrismRT"
+[ -f "$package/lib/prism_shaders.pack" ] || fail "$(basename "$archive") has no $top/lib/prism_shaders.pack"
 pass "unpacked $(basename "$archive") ($(du -sm "$package" | cut -f1) MiB)"
 
 check_no_gpu_libraries "before the tests"
