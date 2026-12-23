@@ -573,18 +573,15 @@ def main(args, build_wheel) -> int:
     #    in usd/plugin/usd, everything else in bin.
     placed: dict[Path, Path] = {}
     for real in walker.found:
+        folder = build_wheel.library_folder(real, mdl_lib, usd_lib, MDL_LIBRARIES)
         if real.name.startswith("_prism") and ".abi3." in real.name:
             relative = Path(real.name)
-        elif real.parent == usd_lib and real.name.startswith("libusd_"):
-            # Before the MDL SDK: a prefix may hold both in one lib, and USD
-            # finds its plug-ins relative to libusd_plug.so.
-            relative = Path("usd/lib") / file_name(walker, real)
-        elif real.parent == mdl_lib:
-            relative = Path("mdl/lib") / real.name
         elif real.parent == plugins or real.parent in scene_dirs:
             relative = Path("usd/plugin/usd") / real.name
-        elif real.parent == usd_lib:
-            relative = Path("usd/lib") / file_name(walker, real)
+        elif folder == "mdl/lib":
+            relative = Path(folder) / real.name
+        elif folder == "usd/lib":
+            relative = Path(folder) / file_name(walker, real)
         elif real == dxc:
             relative = Path("bin/dxc")
         elif real == dxc_compiler:
