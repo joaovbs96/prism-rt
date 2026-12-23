@@ -674,8 +674,7 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
                 else if (dynamic_cast<Sphere *>((*geometryIt).get()))
                     snapshot->estimatedGeometryBytes -= 4 * sizeof(float);
                 else if (auto const *curves = dynamic_cast<CurveGeometry *>((*geometryIt).get()))
-                    snapshot->estimatedGeometryBytes -= 4 * curves->data.curveU.size() * sizeof(float) +
-                        curves->data.pieces.size() * sizeof(unsigned);
+                    snapshot->estimatedGeometryBytes -= curves->bytes();
                 snapshot->geometries.erase(geometryIt);
             }
             // PrototypeStorage releases Embree resources after both scene

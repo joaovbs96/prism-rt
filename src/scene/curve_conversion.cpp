@@ -1,6 +1,7 @@
 // Curves refined into linear rounded cones (curve_conversion.h).
 #include "scene/curve_conversion.h"
 #include "motion/motion.h"
+#include "scene/cubic_curves.h"
 
 #include <algorithm>
 #include <array>
@@ -64,6 +65,18 @@ Vec AnyNormal(Vec const& t)
 {
     const Vec axis = std::abs(t.x) < 0.6 ? Vec{1, 0, 0} : std::abs(t.y) < 0.6 ? Vec{0, 1, 0} : Vec{0, 0, 1};
     return Normalized(Cross(t, axis), Vec{0, 0, 1});
+}
+// A frame vector carried along `step`, from the unit tangent `from` to `to`
+// (double reflection).
+Vec NextFrame(Vec const& frame, Vec const& step, Vec const& from, Vec const& to)
+{
+    const double c1 = Dot(step, step);
+    if (!(c1 > 0.0)) return Normalized(frame - to * Dot(frame, to), AnyNormal(to));
+    Vec reflected = frame - step * (2.0 / c1 * Dot(step, frame));
+    const Vec second = to - (from - step * (2.0 / c1 * Dot(step, from)));
+    const double c2 = Dot(second, second);
+    if (c2 > 0.0) reflected = reflected - second * (2.0 / c2 * Dot(second, reflected));
+    return Normalized(reflected - to * Dot(reflected, to), AnyNormal(to));
 }
 
 // One control point of a curve: its position, radius and vertex primvars.
@@ -150,7 +163,7 @@ bool LayoutCurve(Type type, Basis basis, Wrap wrap, uint32_t count, CurveLayout*
     return true;
 }
 
-RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly)
+RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly, CubicCurves* cubic)
 {
     RefinedCurves out;
     if (desc.points.empty()) Invalid("curves need points");
@@ -245,6 +258,9 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
         out.primvars.push_back({source.name, source.components, source.offset});
     }
     out.primvarStride = stride;
+    if (cubic && std::any_of(sources.begin(), sources.end(),
+                             [](Source const& s) { return s.interpolation == Interpolation::Vertex; }))
+        cubic->halves = 2;
 
     size_t pointBase = 0, varyingBase = 0;
     const bool linear = desc.type == Type::Linear;
@@ -371,6 +387,91 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
             return sample;
         };
 
+        if (cubic && !linear) {
+            // The segments as they are, in the parts they are traced in.
+            struct Part {
+                CubicControls controls;
+                uint32_t segment;
+                double begin, end;  // in the segment
+            };
+            std::vector<Part> parts;
+            double length = 0.0;
+            for (uint32_t s = 0; s < layout.segments; ++s) {
+                CubicControls points;
+                for (size_t j = 0; j < 4; ++j) {
+                    ControlPoint const& cp = wrapped[size_t(s) * layout.step + j];
+                    points[j] = {cp.p.x, cp.p.y, cp.p.z, cp.r};
+                }
+                points = ToBezier(desc.basis, points);
+                for (size_t j = 0; j < 4 && varyingWidths; ++j) points[j][3] = evaluate(s, double(j) / 3.0).r;
+                const uint32_t count = CubicParts(points);
+                for (uint32_t k = 0; k < count; ++k)
+                    parts.push_back({CubicPart(points, k, count), s, double(k) / count, double(k + 1) / count});
+            }
+            constexpr int kSteps = 8;  // per part, for its length and frames
+            auto at = [&](Part const& part, int step, Vec* d) {
+                const double u = double(step) / kSteps;
+                const auto p = CubicPoint(part.controls, u), v = CubicDerivative(part.controls, u);
+                *d = {v[0], v[1], v[2]};
+                return Vec{p[0], p[1], p[2]};
+            };
+            Vec d;
+            Vec point = at(parts.front(), 0, &d);
+            for (Part const& part : parts)
+                for (int k = 1; k <= kSteps; ++k) {
+                    const Vec next = at(part, k, &d);
+                    length += Length(next - point);
+                    point = next;
+                }
+            if (!(length > 0.0)) {
+                drop("has no length");
+                continue;
+            }
+            Vec tangent, frame;
+            auto end = [&](double u) {
+                cubic->ends.insert(cubic->ends.end(), {float(frame.x), float(frame.y), float(frame.z), float(u)});
+            };
+            auto values = [&](std::vector<double> const& v) {
+                for (double value : v) out.primvarValues.push_back(float(value));
+            };
+            for (size_t n = 0; n < parts.size(); ++n) {
+                Part const& part = parts[n];
+                cubic->add(part.controls, n == 0);
+                Vec from = at(part, 0, &d);
+                for (int k = 0; k <= kSteps; ++k) {
+                    const Vec to = at(part, k, &d), step = to - from;
+                    const Vec next = Normalized(d, Normalized(step, n + k > 0 ? tangent : Vec{0, 0, 1}));
+                    if (n + k == 0) {
+                        frame = AnyNormal(next);
+                        end(0.0);
+                    } else {
+                        frame = NextFrame(frame, step, tangent, next);
+                    }
+                    tangent = next;
+                    from = to;
+                }
+                end((part.segment + part.end) / layout.segments);
+                if (!stride) continue;
+                auto value = [&](double u) {
+                    return evaluate(part.segment, part.begin + (part.end - part.begin) * u).primvars;
+                };
+                for (uint32_t h = 0; h < cubic->halves; ++h) {
+                    const std::vector<double> begin = value(double(h) / cubic->halves);
+                    values(begin);
+                    if (cubic->halves == 1) continue;
+                    // The quadratic through the half's ends and middle.
+                    std::vector<double> middle = value(0.5 * h + 0.25);
+                    const std::vector<double> last = value(0.5 * h + 0.5);
+                    for (size_t k = 0; k < middle.size(); ++k) middle[k] = 2.0 * middle[k] - 0.5 * (begin[k] + last[k]);
+                    values(middle);
+                }
+                if (n + 1 == parts.size()) values(value(1.0));
+            }
+            out.curveLengths.push_back(float(length));
+            ++out.curves;
+            continue;
+        }
+
         // The curve's vertices: each segment's start, its inner refinement
         // points, and the curve's end.
         std::vector<Sample> samples;
@@ -446,13 +547,7 @@ RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly
             } else {
                 const Vec step = sample.p - samples[kept[n - 1]].p;
                 length += Length(step);
-                const double c1 = Dot(step, step);
-                Vec reflected = frame - step * (2.0 / c1 * Dot(step, frame));
-                Vec reflectedTangent = previousTangent - step * (2.0 / c1 * Dot(step, previousTangent));
-                const Vec second = tangent - reflectedTangent;
-                const double c2 = Dot(second, second);
-                if (c2 > 0.0) reflected = reflected - second * (2.0 / c2 * Dot(second, reflected));
-                frame = Normalized(reflected - tangent * Dot(reflected, tangent), AnyNormal(tangent));
+                frame = NextFrame(frame, step, previousTangent, tangent);
             }
             previousTangent = tangent;
             out.vertices.insert(out.vertices.end(),

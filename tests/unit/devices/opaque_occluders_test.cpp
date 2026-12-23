@@ -268,9 +268,8 @@ int main()
             desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
             desc.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
             desc.widthsInterpolation = prism::Interpolation::Constant;
-            prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 1.0);
-            std::shared_ptr<prism::curves::CubicCurves const> segments;
-            if (cubic) segments = prism::curves::MakeCubicCurves(desc, 1.0, refined, {});
+            const auto segments = cubic ? std::make_shared<prism::curves::CubicCurves>() : nullptr;
+            prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 1.0, false, segments.get());
             auto curves = std::make_unique<CurveGeometry>(std::move(refined), segments);
             curves->material = material;
             scene.place(int(curves->setupEmbree(device, scene.scene)), curves.get(), false);

@@ -189,8 +189,7 @@ struct CpuBackend {
             // The curve's radius scales its intersection error.
             auto const* curve = static_cast<CurveGeometry const*>(scene->geometryOf(placed));
             hit.curve = true;
-            hit.surface.offsetError = hitOffsetError(hit.surface.o, hit.surface.t,
-                                                     curve->radiusAt(unsigned(rh.primid), rh.bary_u));
+            hit.surface.offsetError = hitOffsetError(hit.surface.o, hit.surface.t, curve->radiusAt(rh));
         }
         if (placed.flags & PlacementRecord::kSpheres) {
             // An analytic sphere's radius scales its intersection error.

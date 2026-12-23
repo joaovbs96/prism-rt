@@ -720,7 +720,7 @@ bool prism_primvar_derivatives(Shading_state_material state, int id, out float4 
         const float4 v0 = float4(corner[0][0], corner[0][1], corner[0][2], corner[0][3]);
         const float4 d1 = float4(corner[1][0], corner[1][1], corner[1][2], corner[1][3]) - v0;
         const float4 d2 = float4(corner[2][0], corner[2][1], corner[2][2], corner[2][3]) - v0;
-        const float4 bary = prism_primvar_bary_derivatives(state);
+        const float4 bary = prototype.info.x == kProtoTriangles ? prism_primvar_bary_derivatives(state) : (float4)0.0f;
         dx = d1 * bary.x + d2 * bary.y;
         dy = d1 * bary.z + d2 * bary.w;
         return true;

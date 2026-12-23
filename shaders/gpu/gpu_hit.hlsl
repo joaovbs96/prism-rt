@@ -186,81 +186,84 @@ struct GpuHit {
 };
 
 #if PRISM_FEATURE_CURVES
-#if PRISM_FEATURE_CUBIC_CURVES
-// The segment's parameter at `t` along its box `primitive`.
-float gpu_segment_u(GpuPrototype proto, uint primitive, float t)
-{
-    const uint boxes = proto.attributes.z & kCubicBoxes;
-    return (float(primitive % boxes) + t) / float(boxes);
-}
-
-// CurveGeometry::radiusAt, of a cubic segment.
-float gpu_cubic_radius(GpuPrototype proto, uint primitive, float t)
-{
-    const RoundCubic segment = gpu_curve_segment(proto, asuint(gpu_sphere(proto.info.z + primitive).w));
-    return max(0.0f, roundCubicPoint(segment, gpu_segment_u(proto, primitive, t)).w);
-}
-#endif
-
 // CurveGeometry::prepareHit: the piece as triangle (a, b, b) for primvars, st,
-// tangent and derivatives. `u`: along the piece; `localNormal`: out of the tube.
+// tangent and derivatives. `u`: along the piece, or along the cubic segment;
+// `localNormal`: out of the tube.
 void gpu_curve_hit(inout SurfaceHit hit, GpuPrototype proto, uint prototype, uint primitive, float u,
                    float3 localNormal, out float3 dpdu, out float3 dpdv)
 {
-    const float4 piece = gpu_sphere(proto.info.z + primitive);
-    const uint a = asuint(piece.x);
-    const uint b = a + 1u;
-    const uint vertices = proto.info.z + proto.info.w;
-    const uint tangents = vertices + proto.attributes.w;
-    uint frames = tangents + proto.attributes.w;
-#if PRISM_FEATURE_CUBIC_CURVES
-    const bool cubic = proto.attributes.z != kAttributeAbsent;
-    // The curve's u beside the frames; its tangent from the segment.
-    if (cubic) frames = tangents;
-#endif
     const float t = saturate(u);
-    const float4 ta = gpu_sphere(tangents + a);
-    const float4 tb = gpu_sphere(tangents + b);
-    float3 tangent = (1.0f - t) * ta.xyz + t * tb.xyz;
-#if PRISM_FEATURE_CUBIC_CURVES
-    if (cubic) tangent = roundCubicDerivative(gpu_curve_segment(proto, asuint(piece.w)), gpu_segment_u(proto, primitive, t)).xyz;
-#endif
-    tangent = dot(tangent, tangent) > 0.0f ? normalize(tangent) : ta.xyz;
-    const float3 fa = gpu_sphere(frames + a).xyz;
-    float3 frame = (1.0f - t) * fa + t * gpu_sphere(frames + b).xyz;
-    frame = frame - dot(frame, tangent) * tangent;
-    frame = dot(frame, frame) > 1e-12f ? normalize(frame) : fa;
-    const float3 side = cross(tangent, frame);
-    const float angle = atan2(dot(localNormal, side), dot(localNormal, frame));
-    hit.u = (1.0f - t) * ta.w + t * tb.w;
-    hit.v = 0.5f + angle * (0.5f / kPi);
+    float curveLength, radius;
+    float3 tangent, frame, firstFrame;
     hit.bary_u = t;
     hit.bary_v = 0.0f;
-    hit.vertex0 = a;
-    hit.vertex1 = b;
-    hit.vertex2 = b;
+#if PRISM_FEATURE_CUBIC_CURVES
+    if (proto.attributes.z != kAttributeAbsent) {
+        const GpuCubicBox box = gpu_cubic_box(proto, primitive);
+        const RoundCubic segment = gpu_cubic_segment(box);
+        const float4 e0 = gpu_sphere(box.end);
+        const float4 e1 = gpu_sphere(box.end + 1u);
+        tangent = roundCubicDerivative(segment, t).xyz;
+        firstFrame = e0.xyz;
+        frame = (1.0f - t) * e0.xyz + t * e1.xyz;
+        hit.u = (1.0f - t) * e0.w + t * e1.w;
+        curveLength = box.record.z;
+        radius = max(0.0f, roundCubicPoint(segment, t).w);
+        hit.vertex0 = box.segment + box.curve;
+        hit.vertex1 = hit.vertex0 + 1u;
+        hit.vertex2 = hit.vertex1;
+        if ((proto.attributes.z & kCubicQuadraticPrimvars) != 0u) {
+            // A quadratic along each half of the segment.
+            const uint second = t >= 0.5f ? 1u : 0u;
+            const float s = 2.0f * t - float(second);
+            hit.bary_u = 2.0f * s * (1.0f - s);
+            hit.bary_v = s * s;
+            hit.vertex0 = 4u * box.segment + box.curve + 2u * second;
+            hit.vertex1 = hit.vertex0 + 1u;
+            hit.vertex2 = hit.vertex0 + 2u;
+        }
+    } else
+#endif
+    {
+        const float4 piece = gpu_sphere(proto.info.z + primitive);
+        const uint a = asuint(piece.x);
+        const uint b = a + 1u;
+        const uint vertices = proto.info.z + proto.info.w;
+        const uint tangents = vertices + proto.attributes.w;
+        const uint frames = tangents + proto.attributes.w;
+        const float4 ta = gpu_sphere(tangents + a);
+        const float4 tb = gpu_sphere(tangents + b);
+        tangent = (1.0f - t) * ta.xyz + t * tb.xyz;
+        if (!(dot(tangent, tangent) > 0.0f)) tangent = ta.xyz;
+        firstFrame = gpu_sphere(frames + a).xyz;
+        frame = (1.0f - t) * firstFrame + t * gpu_sphere(frames + b).xyz;
+        hit.u = (1.0f - t) * ta.w + t * tb.w;
+        curveLength = piece.z;
+        radius = (1.0f - t) * gpu_sphere(vertices + a).w + t * gpu_sphere(vertices + b).w;
+        hit.vertex0 = a;
+        hit.vertex1 = b;
+        hit.vertex2 = b;
+    }
+    if (dot(tangent, tangent) > 0.0f) tangent = normalize(tangent);
+    frame = frame - dot(frame, tangent) * tangent;
+    frame = dot(frame, frame) > 1e-12f ? normalize(frame) : firstFrame;
+    const float3 side = cross(tangent, frame);
+    const float angle = atan2(dot(localNormal, side), dot(localNormal, frame));
+    hit.v = 0.5f + angle * (0.5f / kPi);
     hit.prototype = prototype;
     if (proto.attributes.y != kAttributeAbsent && proto.info2.z > 0u) {
         const uint stride = gpu_primvar(proto.info2.y).info.w;
-        const uint s0 = proto.info2.w + a * stride + proto.attributes.y;
-        const uint s1 = s0 + stride;
-        hit.u = (1.0f - t) * gpu_primvar_value(s0) + t * gpu_primvar_value(s1);
-        hit.v = (1.0f - t) * gpu_primvar_value(s0 + 1u) + t * gpu_primvar_value(s1 + 1u);
+        const uint3 st = proto.info2.w + stride * uint3(hit.vertex0, hit.vertex1, hit.vertex2) + proto.attributes.y;
+        const float3 weights = float3(1.0f - hit.bary_u - hit.bary_v, hit.bary_u, hit.bary_v);
+        hit.u = weights.x * gpu_primvar_value(st.x) + weights.y * gpu_primvar_value(st.y) +
+            weights.z * gpu_primvar_value(st.z);
+        hit.v = weights.x * gpu_primvar_value(st.x + 1u) + weights.y * gpu_primvar_value(st.y + 1u) +
+            weights.z * gpu_primvar_value(st.z + 1u);
     }
     hit.tangent = tangent;
     // v grows along cross(tangent, normal), against the shading frame's bitangent.
     hit.bitangent_sign = -1.0f;
-#if PRISM_FEATURE_CUBIC_CURVES
-    if (cubic) {
-        dpdu = piece.z * tangent;
-        dpdv = (2.0f * kPi * gpu_cubic_radius(proto, primitive, t)) * cross(tangent, localNormal);
-        return;
-    }
-#endif
-    const float4 v0 = gpu_sphere(vertices + a);
-    const float4 v1 = gpu_sphere(vertices + b);
-    const float radius = (1.0f - t) * v0.w + t * v1.w;
-    dpdu = piece.z * tangent;
+    dpdu = curveLength * tangent;
     dpdv = (2.0f * kPi * radius) * cross(tangent, localNormal);
 }
 #endif
@@ -320,13 +323,18 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
 #if PRISM_FEATURE_CURVES
     else if (type == kProtoCurves) {
         // The intersection's normal; its radius scales the error (CpuBackend::Prepared).
-        const uint a = asuint(gpu_sphere(proto.info.z + localPrimitive).x);
-        const uint vertices = proto.info.z + proto.info.w;
         const float t = saturate(raw.curveU);
-        float radius = (1.0f - t) * gpu_sphere(vertices + a).w + t * gpu_sphere(vertices + a + 1u).w;
+        float radius;
 #if PRISM_FEATURE_CUBIC_CURVES
-        if (proto.attributes.z != kAttributeAbsent) radius = gpu_cubic_radius(proto, localPrimitive, t);
+        if (proto.attributes.z != kAttributeAbsent)
+            radius = max(0.0f, roundCubicPoint(gpu_cubic_segment(gpu_cubic_box(proto, localPrimitive)), t).w);
+        else
 #endif
+        {
+            const uint a = asuint(gpu_sphere(proto.info.z + localPrimitive).x);
+            const uint vertices = proto.info.z + proto.info.w;
+            radius = (1.0f - t) * gpu_sphere(vertices + a).w + t * gpu_sphere(vertices + a + 1u).w;
+        }
         hit.offsetError = hitOffsetError(hit.o, hit.t, radius);
         ng = raw.curveNormal;
     }

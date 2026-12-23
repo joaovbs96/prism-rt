@@ -13,6 +13,8 @@
 
 namespace prism::curves {
 
+struct CubicCurves;  // cubic_curves.h
+
 // The four weights of a cubic segment's control points at t in [0, 1], and
 // their derivatives (USD's basis matrices; bezier, bspline, catmullRom).
 PRISM_INTERNAL_API void CubicWeights(CurvesDesc::Basis basis, double t, double weights[4], double derivatives[4]);
@@ -60,7 +62,10 @@ struct RefinedCurves {
 
 // Throws prism::Error(InvalidArgument) for a description that is not
 // consistent (counts and points of different sizes, widths of the wrong size).
-// `checkOnly`: only these checks, nothing converted.
-PRISM_INTERNAL_API RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly = false);
+// `checkOnly`: only these checks, nothing converted. `cubic`: cubic segments go
+// there unrefined; the result keeps the curves' lengths and the primvars (their
+// values as CubicCurves::halves says).
+PRISM_INTERNAL_API RefinedCurves Refine(CurvesDesc const& desc, double defaultWidth, bool checkOnly = false,
+                                        CubicCurves* cubic = nullptr);
 
 } // namespace prism::curves

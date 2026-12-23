@@ -97,15 +97,16 @@ bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
     for (std::string const &warning : warnings) _WarnOnce(warning);
     if (!ok) return false;
     prism::curves::RefinedCurves refined;
+    auto cubics = prism::curves::ExactCurves(desc);
     try {
-        refined = prism::curves::Refine(desc, snapshot->defaultCurveWidth);
+        refined = prism::curves::Refine(desc, snapshot->defaultCurveWidth, false, cubics.get());
     } catch (std::exception const &error) {
         _WarnOnce("curves <" + path.GetString() + "> are skipped: " + error.what());
         return false;
     }
     for (std::string const &warning : refined.warnings)
         _WarnOnce("curves <" + path.GetString() + ">: " + warning);
-    if (refined.pieces.empty()) return false;
+    if (refined.curves == 0) return false;
 
     const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
     if (!materialPath.IsEmpty())
@@ -116,14 +117,12 @@ bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
 
     // Not pooled: curves are rebuilt with each scene build.
     auto storage = std::make_shared<PrototypeStorage>();
-    auto cubics = prism::curves::ExactCurves(desc, snapshot->defaultCurveWidth, refined);
     auto curves = std::make_unique<CurveGeometry>(std::move(refined), std::move(cubics));
     storage->scene = rtcNewScene(snapshot->device);
     prism::SetSceneBvhQuality(storage->scene, snapshot->subdivision.bvhQuality);
     curves->setupEmbree(*snapshot->scene->device, storage->scene);
     rtcCommitScene(storage->scene);
-    snapshot->estimatedGeometryBytes += 4 * curves->data.curveU.size() * sizeof(float) +
-        curves->data.pieces.size() * sizeof(unsigned);
+    snapshot->estimatedGeometryBytes += curves->bytes();
     storage->geometry = std::move(curves);
     ++snapshot->prototypeBuildCount;
     Geometry *geometry = storage->geometry.get();

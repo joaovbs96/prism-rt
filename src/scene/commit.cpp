@@ -1468,7 +1468,8 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
             std::shared_ptr<SphereStorage> prototype;
             if (auto found = curvePool.find(key); found != curvePool.end()) prototype = found->second.lock();
             if (!prototype) {
-                curves::RefinedCurves refined = curves::Refine(entry.desc, options.defaultCurveWidth);
+                auto cubics = curves::ExactCurves(entry.desc);
+                curves::RefinedCurves refined = curves::Refine(entry.desc, options.defaultCurveWidth, false, cubics.get());
                 for (std::string const& warning : refined.warnings)
                     diagnose(DiagnosticLevel::Warning, "geometry", "curves: " + warning);
                 if (refined.droppedCurves > 16)
@@ -1477,7 +1478,6 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 defaultWidthCurves += refined.defaultWidths ? 1 : 0;
                 curvesWithNormals += refined.normalsIgnored ? 1 : 0;
                 prototype = std::make_shared<SphereStorage>();
-                auto cubics = curves::ExactCurves(entry.desc, options.defaultCurveWidth, refined);
                 prototype->geometry.reset(new CurveGeometry(std::move(refined), std::move(cubics)));
                 prototype->scene = rtcNewScene(device);
                 SetSceneBvhQuality(prototype->scene, subdivision.bvhQuality);

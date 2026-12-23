@@ -1,11 +1,12 @@
 // Curves traced as cubic segments (cubic_curves.h, round_cubic.h): random curves
 // of every basis against the exact union of their spheres in double precision,
 // for rays from outside, far away, grazing, along the curve, at joints and from
-// inside, with and without exits.
+// inside, with and without exits; rays that leave a hit; and the hits' shading data.
 //   prism_round_cubic_test [-v]
 #include "integrator/cpp/hlsl_math.h"
+#include "integrator/types.h"
 #include "integrator/round_cubic.h"
-#include "scene/cubic_curves.h"
+#include "scene/curve_geometry.h"
 
 #include <embree4/rtcore.h>
 
@@ -172,7 +173,8 @@ struct Union {
     }
 };
 
-// `scale` scales the radii; `pad`, of the float rounding of the points, is added.
+// `scale` scales the radii; `pad`, of the float rounding of the points and the
+// ray, is added.
 Hit TraceReference(Curves const& curves, float3 of, float3 df, double tnear, double tfar, bool exits, double scale,
                    double pad)
 {
@@ -189,7 +191,8 @@ Hit TraceReference(Curves const& curves, float3 of, float3 df, double tnear, dou
             for (int j = 0; j < 4; ++j) {
                 const float4 p = Control(curves, s, j);
                 const D3 q = D3{p.x, p.y, p.z} - o;
-                const double r = scale * p.w + pad * 2.4e-7 * std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)});
+                const double r = scale * p.w +
+                    pad * 2.4e-7 * (std::max({std::abs(p.x), std::abs(p.y), std::abs(p.z)}) + std::abs(Dot(q, dir)));
                 u.k.push_back({{Dot(q, x), Dot(q, y), Dot(q, dir)}, r});
                 D3 const& e = u.k.back().p;
                 loX = std::min(loX, e.x - r), hiX = std::max(hiX, e.x + r);
@@ -229,6 +232,8 @@ struct Shape {
     bool taper;         // to a radius of zero at the last point
     bool corners;       // Bezier joints turn freely
     double offset;      // of the curves from the origin
+    bool stops = false; // some control points lie on the one before
+    double unit = 1.0;  // scales everything
 };
 
 Curves MakeCurves(Random& random, Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes)
@@ -245,26 +250,29 @@ Curves MakeCurves(Random& random, Shape const& shape, CurvesDesc::Basis basis, u
         for (int i = 0; i < count; ++i) {
             const double r = shape.taper ? shape.rmax * (1.0 - double(i) / (count - 1))
                                          : shape.rmin + (shape.rmax - shape.rmin) * random();
-            points.insert(points.end(), {float(p.x), float(p.y), float(p.z)});
-            widths.push_back(float(2.0 * r));
+            const D3 q = shape.unit * p;
+            points.insert(points.end(), {float(q.x), float(q.y), float(q.z)});
+            widths.push_back(float(2.0 * shape.unit * r));
+            if (shape.stops && random() < 0.4) continue;
             if (shape.corners || !bezier || i == 0 || i % 3 != 0) d = Unit(d + shape.bend * random() * random.direction());
             p = p + 0.1 * (0.5 + random()) * d;
         }
         counts.push_back(count);
-        curves.first.push_back(curves.first.back() + uint32_t(segments));
     }
     CurvesDesc desc;
     desc.basis = basis;
     desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
     desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
     desc.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
-    prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 0.01);
-    CubicCurves settings;
-    settings.boxes = boxes;
-    settings.capsules = boxes == 1 ? 4 : 1;
-    curves.cubic = prism::curves::MakeCubicCurves(desc, 0.01, refined, settings);
-    check(curves.cubic != nullptr && curves.cubic->segments.size() == curves.first.back(), "the curves convert");
-    check(refined.pieces.size() == size_t(boxes) * curves.first.back(), "one piece per box");
+    auto cubic = std::make_shared<CubicCurves>();
+    cubic->boxes = boxes;
+    const prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 0.01, false, cubic.get());
+    check(refined.droppedCurves == 0 && refined.curves == counts.size(), "the curves convert");
+    for (size_t s = 1; s < cubic->segments.size(); ++s)
+        if (!cubic->joinedBefore(s)) curves.first.push_back(uint32_t(s));
+    curves.first.push_back(uint32_t(cubic->segments.size()));
+    check(curves.first.size() == counts.size() + 1, "every curve has segments");
+    curves.cubic = std::move(cubic);
     return curves;
 }
 
@@ -287,7 +295,7 @@ Hit Trace(Curves const& curves, float3 o, float3 d, float tnear, float tfar, boo
             if (h.t < 0.0f) continue;
             // The hit's own box must be one the quick test lets through.
             const uint32_t own = std::min(uint32_t(h.u * float(c.boxes)), c.boxes - 1);
-            float const* g = &c.guards[4 * c.guard(s * c.boxes + own)];
+            float const* g = &c.guards[4 * (c.guard(s) + own)];
             if (!roundCubicNear(o, d, float4(g[0], g[1], g[2], g[3]), float4(g[4], g[5], g[6], g[7]), tnear, last))
                 ++unguarded;
             best = {true, unsigned(s), h.t, h.u, ToD(h.ng)};
@@ -332,10 +340,11 @@ void Run(Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes, bool exits
     constexpr int kRays = 400;
     Random random{std::mt19937(7u + unsigned(basis))};
     const Curves curves = MakeCurves(random, shape, basis, boxes);
-    if (!curves.cubic) return;
     const Embree embree(*curves.cubic);
     const size_t segments = curves.cubic->segments.size();
     for (int kind = 0; kind < 6; ++kind) {
+        // This tube meets itself: a ray inside one part enters another.
+        if (kind == 5 && shape.stops) continue;
         int off = 0, differ = 0, hits = 0, edges = 0;
         double largest = 0.0, largestAngle = 0.0;
         for (int i = 0; i < kRays; ++i) {
@@ -358,10 +367,6 @@ void Run(Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes, bool exits
             const float3 of = ToF(o), df = ToF(d);
             const float tfar = 1e30f;
             const Hit found = Trace(curves, of, df, tnear, tfar, exits);
-            if (!exits) {
-                const float t = embree.trace(of, df, tnear, tfar);
-                differ += (t >= 0.0f) != found.hit || (found.hit && std::abs(t - float(found.t)) > 1e-5f * t);
-            }
             // With a thousandth more or less radius the hit moves a little; a ray whose
             // hit then jumps or disappears grazes the tube.
             const Hit thin = TraceReference(curves, of, df, tnear, tfar, exits, 0.999, -1.0);
@@ -373,6 +378,10 @@ void Run(Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes, bool exits
             if (thin.hit != wide.hit || (thin.hit && std::abs(thin.t - wide.t) * toRadii > 2.0)) {
                 ++edges;
                 continue;
+            }
+            if (!exits) {
+                const float t = embree.trace(of, df, tnear, tfar);
+                differ += (t >= 0.0f) != found.hit || (found.hit && std::abs(t - float(found.t)) > 1e-5f * t);
             }
             const double low = std::min(thin.t, wide.t), high = std::max(thin.t, wide.t);
             const double error = found.hit && truth.hit ? std::max({low - found.t, found.t - high, 0.0}) * toRadii : 0.0;
@@ -387,13 +396,117 @@ void Run(Shape const& shape, CurvesDesc::Basis basis, uint32_t boxes, bool exits
             }
         }
         const std::string label = std::string(shape.name) + " " + bases[int(basis)] + " " + std::to_string(boxes) +
-            (boxes > 1 ? " boxes" : " box") + (exits ? " +exits " : " ") + kinds[kind];
+            " boxes" + (exits ? " +exits " : " ") + kinds[kind];
         if (verbose)
             std::printf("%-44s hits %3d edges %3d off %2d largest %.1e radii, %.1e rad\n", label.c_str(), hits, edges, off,
                         largest, largestAngle);
         check(off <= kRays / 50, label + ": " + std::to_string(off) + " of " + std::to_string(kRays) + " rays are off");
         check(differ == 0, label + ": " + std::to_string(differ) + " rays differ through Embree");
     }
+}
+
+// Rays that leave a hit from off the tube by the hit's error alone (the
+// integrator adds more: offsetRayOrigin) must not meet the curve there again.
+void Leave(Shape shape, double unit)
+{
+    shape.unit = unit;
+    Random random{std::mt19937(11u)};
+    const Curves curves = MakeCurves(random, shape, CurvesDesc::Basis::Bspline, 8);
+    const size_t segments = curves.cubic->segments.size();
+    int hits = 0, again = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const size_t segment = size_t(random() * double(segments)) % segments;
+        const std::array<float, 4> at = curves.cubic->point(segment, float(random()));
+        const D3 target = D3{at[0], at[1], at[2]} + (0.9 * at[3] * random()) * random.direction();
+        const D3 o = target + (0.5 * unit) * random.direction();
+        const float3 of = ToF(o), df = ToF(Unit(target - o));
+        const Hit hit = Trace(curves, of, df, 0.0f, 1e30f, false);
+        if (!hit.hit) continue;
+        ++hits;
+        const float radius = curves.cubic->point(hit.segment, float(hit.u))[3];
+        const float3 n = ToF(Unit(hit.ng));
+        const float3 from = of + float3(float(hit.t)) * df + hitOffsetError(of, float(hit.t), radius) * n;
+        float3 out = ToF(random.direction());
+        if (dot(out, n) < 0.0f) out = -out;
+        const Hit found = Trace(curves, from, out, 0.0f, 0.1f * radius, false);
+        again += found.hit && !TraceReference(curves, from, out, 0.0, 0.1 * radius, false, 1.0, 0.0).hit;
+    }
+    const std::string label = std::string(shape.name) + " in units of " + std::to_string(unit);
+    check(hits > 2000, label + ": rays hit");
+    check(again == 0, label + ": " + std::to_string(again) + " of " + std::to_string(hits) + " rays meet the curve again");
+}
+
+// A hit of `piece` at `u` to prepare (CurveGeometry::prepareHit).
+RayHit At(unsigned piece, float u)
+{
+    RTCRayHit raw{};
+    raw.hit.geomID = RTC_INVALID_GEOMETRY_ID;
+    RayHit hit(raw);
+    hit.primid = int(piece);
+    hit.u = u;
+    return hit;
+}
+
+// A hit's tangent and primvars follow the authored curve, also where its
+// segments are split. `cubic`: with a vertex primvar beside the varying one.
+void HitData(CurvesDesc::Basis basis, bool cubic)
+{
+    const int step = basis == CurvesDesc::Basis::Bezier ? 3 : 1, segments = 3, count = (segments - 1) * step + 4;
+    Random random{std::mt19937(5u)};
+    std::vector<float> points, vertex, varying;
+    for (int i = 0; i < count; ++i) {
+        const D3 p = random.direction();
+        points.insert(points.end(), {float(p.x), float(p.y), float(p.z)});
+        vertex.push_back(float(random()));
+    }
+    for (int i = 0; i <= segments; ++i) varying.push_back(float(random()));
+    const std::vector<int32_t> counts{count};
+    CurvesDesc desc;
+    desc.basis = basis;
+    desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+    desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+    prism::Primvar primvar;
+    primvar.name = "varying";
+    primvar.interpolation = prism::Interpolation::Varying;
+    primvar.data = prism::BufferView::Of(varying, 1, prism::DataType::Float32);
+    desc.primvars.push_back(primvar);
+    primvar.name = "vertex";
+    primvar.interpolation = prism::Interpolation::Vertex;
+    primvar.data = prism::BufferView::Of(vertex, 1, prism::DataType::Float32);
+    if (cubic) desc.primvars.push_back(primvar);
+    auto curves = std::make_shared<CubicCurves>();
+    prism::curves::RefinedCurves refined = prism::curves::Refine(desc, 0.02, false, curves.get());
+    check(curves->segments.size() > size_t(segments), "strongly bent segments are split");
+    const CurveGeometry geometry(std::move(refined), curves);
+    double worstVertex = 0.0, worstVarying = 0.0, worstTangent = 0.0;
+    for (size_t piece = 0; piece < geometry.pieceCount(); ++piece)
+        for (float t : {0.0f, 0.2f, 0.5f, 0.9f}) {
+            RayHit hit = At(unsigned(piece), t);
+            geometry.prepareHit(hit, Float3(0.0f, 1.0f, 0.0f), nullptr);
+            const double at = double(hit.u) * segments;
+            const int s = std::min(int(at), segments - 1);
+            double w[4], d[4], value = 0.0;
+            prism::curves::CubicWeights(basis, at - s, w, d);
+            D3 tangent;
+            for (int j = 0; j < 4; ++j) {
+                const int i = s * step + j;
+                value += w[j] * vertex[size_t(i)];
+                tangent = tangent + d[j] * D3{points[size_t(3 * i)], points[size_t(3 * i + 1)], points[size_t(3 * i + 2)]};
+            }
+            const double linear = varying[size_t(s)] + (at - s) * (varying[size_t(s) + 1] - varying[size_t(s)]);
+            float found = 0.0f;
+            check(geometry.primvarTable.interpolatePrimvar("varying", unsigned(piece), hit.bary_u, hit.bary_v, &found, 1),
+                  "the varying primvar is found");
+            worstVarying = std::max(worstVarying, std::abs(found - linear));
+            if (cubic && geometry.primvarTable.interpolatePrimvar("vertex", unsigned(piece), hit.bary_u, hit.bary_v, &found, 1))
+                worstVertex = std::max(worstVertex, std::abs(found - value));
+            const D3 along{hit.tangent.x(), hit.tangent.y(), hit.tangent.z()};
+            worstTangent = std::max(worstTangent, Length(Unit(tangent) - along));
+        }
+    if (verbose) std::printf("hit data: vertex %.1e, varying %.1e, tangent %.1e\n", worstVertex, worstVarying, worstTangent);
+    check(worstVarying < 1e-5, "varying primvars are linear along the authored segment");
+    check(worstVertex < 5e-3, "vertex primvars follow the authored cubic");
+    check(worstTangent < 1e-3, "tangents follow the authored curve");
 }
 
 } // namespace
@@ -408,14 +521,24 @@ int main(int argc, char** argv)
         {"bent", 2.5, 0.001, 0.0012, false, false, 0.0},
         {"corners", 1.2, 0.004, 0.004, false, true, 0.0},
         {"beads", 0.3, 0.002, 0.03, false, false, 0.0},
+        {"long", 0.5, 1e-5, 2e-5, false, false, 0.0},
+        {"stops", 1.5, 0.002, 0.003, false, false, 0.0, true},
         {"off origin", 0.5, 0.002, 0.003, false, false, 10.0},
     };
     for (Shape const& shape : shapes)
         for (CurvesDesc::Basis basis : {CurvesDesc::Basis::Bezier, CurvesDesc::Basis::Bspline, CurvesDesc::Basis::CatmullRom}) {
-            Run(shape, basis, 1, false);
+            Run(shape, basis, 4, false);
             Run(shape, basis, 8, false);
-            if (basis == CurvesDesc::Basis::Bezier) Run(shape, basis, 1, true);
+            if (basis == CurvesDesc::Basis::Bezier) Run(shape, basis, 8, true);
         }
+    for (double unit : {0.001, 0.01, 1.0, 100.0}) {
+        Leave(shapes[0], unit);
+        Leave({"off origin", 0.5, 0.0009, 0.0012, false, false, 10.0}, unit);
+    }
+    for (CurvesDesc::Basis basis : {CurvesDesc::Basis::Bezier, CurvesDesc::Basis::Bspline, CurvesDesc::Basis::CatmullRom}) {
+        HitData(basis, false);
+        HitData(basis, true);
+    }
     check(unguarded == 0, std::to_string(unguarded) + " hits outside their box's capsule");
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::printf("round cubic curves match the reference\n");

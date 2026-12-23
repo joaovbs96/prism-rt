@@ -15,13 +15,14 @@ inline bool HasCubicBoxes(GpuPrototype const& proto)
     return proto.info.x == kProtoCurves && proto.attributes.z != kAttributeAbsent;
 }
 
-// The bounds (low, high) of piece `piece`.
-inline std::array<float, 6> CubicBox(GpuSceneData const& data, GpuPrototype const& proto, uint32_t piece)
+// The bounds (low, high) of box `box`.
+inline std::array<float, 6> CubicBox(GpuSceneData const& data, GpuPrototype const& proto, uint32_t box)
 {
-    const uint32_t boxes = proto.attributes.z & kCubicBoxes;
-    const size_t controls = size_t(proto.info.z) + proto.info.w + 2 * size_t(proto.attributes.w);
-    const uint32_t first = std::bit_cast<uint32_t>(data.spheres[size_t(proto.info.z) + piece].w);
-    return prism::curves::CubicBounds(&data.spheres[controls + first].x, piece % boxes, boxes);
+    const uint32_t bits = proto.attributes.z & kCubicBoxBits, boxes = 1u << bits;
+    const uint32_t segments = proto.info.w >> bits, curves = proto.attributes.w;
+    const size_t controls = size_t(proto.info.z) + 2 * size_t(segments) + proto.info.w + 2 * size_t(curves);
+    const uint32_t first = std::bit_cast<uint32_t>(data.spheres[size_t(proto.info.z) + (box >> bits)].x);
+    return prism::curves::CubicBounds(&data.spheres[controls + first].x, box % boxes, boxes);
 }
 
 } // namespace prism::device::gpu

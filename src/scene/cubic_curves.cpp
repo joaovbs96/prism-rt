@@ -1,10 +1,10 @@
 // Cubic curve segments traced as curves (cubic_curves.h).
 #include "scene/cubic_curves.h"
-#include "motion/motion.h"
 
 #include "integrator/cpp/hlsl_math.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -16,40 +16,8 @@ namespace {
 
 #include "integrator/round_cubic.h"
 
-struct Point {
-    double v[4] = {0, 0, 0, 0};  // x, y, z, radius
-};
-Point Mix(double a, Point const& p, double b, Point const& q, double c, Point const& r)
-{
-    Point out;
-    for (int i = 0; i < 4; ++i) out.v[i] = a * p.v[i] + b * q.v[i] + c * r.v[i];
-    return out;
-}
-
-double Element(BufferView const& view, size_t i, uint32_t c)
-{
-    const size_t stride = view.strideBytes ? view.strideBytes : view.elementBytes();
-    auto const* bytes = static_cast<unsigned char const*>(view.data) + i * stride;
-    switch (view.type) {
-    case DataType::Float64: { double v; std::memcpy(&v, bytes + 8 * c, 8); return v; }
-    case DataType::Int32: { int32_t v; std::memcpy(&v, bytes + 4 * c, 4); return double(v); }
-    case DataType::UInt32: { uint32_t v; std::memcpy(&v, bytes + 4 * c, 4); return double(v); }
-    default: { float v; std::memcpy(&v, bytes + 4 * c, 4); return double(v); }
-    }
-}
-
-// The Bezier control points of four control points of `basis`.
-std::array<Point, 4> ToBezier(CurvesDesc::Basis basis, Point const* p)
-{
-    switch (basis) {
-    case CurvesDesc::Basis::Bspline:
-        return {Mix(1 / 6.0, p[0], 4 / 6.0, p[1], 1 / 6.0, p[2]), Mix(2 / 3.0, p[1], 1 / 3.0, p[2], 0, p[2]),
-                Mix(1 / 3.0, p[1], 2 / 3.0, p[2], 0, p[2]), Mix(1 / 6.0, p[1], 4 / 6.0, p[2], 1 / 6.0, p[3])};
-    case CurvesDesc::Basis::CatmullRom:
-        return {p[1], Mix(-1 / 6.0, p[0], 1.0, p[1], 1 / 6.0, p[2]), Mix(1 / 6.0, p[1], 1.0, p[2], -1 / 6.0, p[3]), p[2]};
-    default: return {p[0], p[1], p[2], p[3]};
-    }
-}
+// A segment that turns more, in degrees, is split.
+constexpr double kMostTurn = 90.0;
 
 RoundCubic Segment(CubicCurves const& curves, size_t segment)
 {
@@ -58,61 +26,106 @@ RoundCubic Segment(CubicCurves const& curves, size_t segment)
     return c;
 }
 
-void Bounds(RTCBoundsFunctionArguments const* args)
+double Distance(std::array<double, 4> const& a, std::array<double, 4> const& b)
 {
-    auto const& curves = *static_cast<CubicCurves const*>(args->geometryUserPtr);
-    const std::array<float, 6> b = curves.bounds(args->primID);
-    *args->bounds_o = {b[0], b[1], b[2], 0.0f, b[3], b[4], b[5], 0.0f};
+    return std::hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 }
 
-RoundCubicHit Intersect(CubicCurves const& curves, unsigned box, RTCRay const& ray)
+std::array<double, 4> Mix(std::array<double, 4> const& a, std::array<double, 4> const& b, double t)
 {
-    const size_t segment = box / curves.boxes;
-    const uint32_t part = box % curves.boxes;
-    const float3 origin(ray.org_x, ray.org_y, ray.org_z), direction(ray.dir_x, ray.dir_y, ray.dir_z);
-    float const* g = &curves.guards[4 * curves.guard(box)];
-    if (!roundCubicNear(origin, direction, float4(g[0], g[1], g[2], g[3]), float4(g[4], g[5], g[6], g[7]), ray.tnear,
-                        ray.tfar)) {
-        RoundCubicHit none{};
-        none.t = -1.0f;
-        return none;
-    }
-    float const* c = &curves.controls[4 * size_t(curves.segments[segment])];
-    uint ends = 0;
-    float3 before(0.0f), after(0.0f);
-    if (curves.joinedBefore(segment)) {
-        ends |= kRoundCubicBefore;
-        before = float3(c[0] - c[-4], c[1] - c[-3], c[2] - c[-2]);
-    }
-    if (curves.joinedAfter(segment)) {
-        ends |= kRoundCubicAfter;
-        after = float3(c[16] - c[12], c[17] - c[13], c[18] - c[14]);
-    }
-    return roundCubicIntersect(origin, direction, Segment(curves, segment), float(part) / float(curves.boxes),
-                               float(part + 1) / float(curves.boxes), curves.capsules, curves.solves, ends, before, after,
-                               ray.tnear, ray.tfar, false);
+    std::array<double, 4> out;
+    for (size_t i = 0; i < 4; ++i) out[i] = (1.0 - t) * a[i] + t * b[i];
+    return out;
 }
 
-// Whether `ray` meets the box's part of the curve: ends it there and fills `hit`.
+// The control points' polygon: its length and the angle it turns by, in degrees.
+void Polygon(CubicControls const& c, double* length, double* turn)
+{
+    *length = *turn = 0.0;
+    double last[3] = {0, 0, 0}, lastLength = 0.0;
+    for (size_t j = 0; j < 3; ++j) {
+        const double leg[3] = {c[j + 1][0] - c[j][0], c[j + 1][1] - c[j][1], c[j + 1][2] - c[j][2]};
+        const double size = Distance(c[j], c[j + 1]);
+        if (!(size > 0.0)) continue;
+        if (lastLength > 0.0) {
+            const double cosine = (leg[0] * last[0] + leg[1] * last[1] + leg[2] * last[2]) / (size * lastLength);
+            *turn += std::acos(std::clamp(cosine, -1.0, 1.0)) * (180.0 / 3.14159265358979323846);
+        }
+        std::copy(leg, leg + 3, last);
+        *length += lastLength = size;
+    }
+}
+
+// How far the curve's spheres in box `part` of `parts` reach from the chord
+// between the box's ends.
+float ChordReach(float const* c, uint32_t part, uint32_t parts)
+{
+    // A cubic's second derivative is largest at an end; an arc leaves its chord
+    // by at most h^2 / 8 of it.
+    double axis = 0.0, radius = 0.0, size = 0.0, widest = 0.0;
+    for (const double u : {double(part) / parts, double(part + 1) / parts}) {
+        double square = 0.0;
+        for (int i = 0; i < 4; ++i) {
+            const double w = 6 * ((1 - u) * (double(c[8 + i]) - 2.0 * c[4 + i] + c[i]) +
+                                  u * (double(c[12 + i]) - 2.0 * c[8 + i] + c[4 + i]));
+            const double p = std::abs((1 - u) * (1 - u) * (1 - u) * c[i] + 3 * u * (1 - u) * (1 - u) * c[4 + i] +
+                                      3 * u * u * (1 - u) * c[8 + i] + u * u * u * c[12 + i]);
+            if (i < 3) square += w * w;
+            else radius = std::max(radius, std::abs(w));
+            (i < 3 ? size : widest) = std::max(i < 3 ? size : widest, p);
+        }
+        axis = std::max(axis, std::sqrt(square));
+    }
+    // Padded as the bounds are.
+    return float(1.0001 * widest + (axis + radius) / (8.0 * parts * parts) + 1e-6 * size);
+}
+
+// Whether `ray` meets the part of the curve in box args.primID: ends it there
+// and fills `hit`.
 template <class Arguments>
 bool FindHit(Arguments const& args, RTCRay& ray, RTCHit& hit)
 {
     auto const& curves = *static_cast<CubicCurves const*>(args.geometryUserPtr);
-    const RoundCubicHit h = Intersect(curves, args.primID, ray);
-    if (h.t < 0.0f) return false;
-    // The correction may end in another box of the segment.
-    const float at = h.u * float(curves.boxes);
-    const uint32_t part = std::min(uint32_t(at), curves.boxes - 1);
-    ray.tfar = h.t;
-    hit.Ng_x = h.ng.x;
-    hit.Ng_y = h.ng.y;
-    hit.Ng_z = h.ng.z;
-    hit.u = at - float(part);
+    const uint32_t s = args.primID / curves.boxes, box = args.primID % curves.boxes;
+    const float3 origin(ray.org_x, ray.org_y, ray.org_z), direction(ray.dir_x, ray.dir_y, ray.dir_z);
+    // Most boxes a ray enters hold the curve elsewhere.
+    float const* g = &curves.guards[4 * (curves.guard(s) + box)];
+    if (!roundCubicNear(origin, direction, float4(g[0], g[1], g[2], g[3]), float4(g[4], g[5], g[6], g[7]), ray.tnear,
+                        ray.tfar))
+        return false;
+    float const* c = &curves.controls[4 * size_t(curves.segments[s])];
+    uint ends = 0;
+    float3 before(0.0f), after(0.0f);
+    if (curves.joinedBefore(s)) {
+        ends |= kRoundCubicBefore;
+        before = float3(c[0] - c[-4], c[1] - c[-3], c[2] - c[-2]);
+    }
+    if (curves.joinedAfter(s)) {
+        ends |= kRoundCubicAfter;
+        after = float3(c[16] - c[12], c[17] - c[13], c[18] - c[14]);
+    }
+    const RoundCubicHit found = roundCubicIntersect(
+        origin, direction, Segment(curves, s), float(box) / float(curves.boxes), float(box + 1) / float(curves.boxes),
+        curves.capsules, curves.solves, ends, before, after, ray.tnear, ray.tfar, false);
+    if (found.t < 0.0f) return false;
+    const float at = found.u * float(curves.halves);
+    const uint32_t half = std::min(uint32_t(at), curves.halves - 1);
+    ray.tfar = found.t;
+    hit.Ng_x = found.ng.x;
+    hit.Ng_y = found.ng.y;
+    hit.Ng_z = found.ng.z;
+    hit.u = at - float(half);
     hit.v = 0.0f;
-    hit.primID = args.primID - args.primID % curves.boxes + part;
+    hit.primID = s * curves.halves + half;
     hit.geomID = args.geomID;
     hit.instID[0] = args.context->instID[0];
     return true;
+}
+
+void Bounds(RTCBoundsFunctionArguments const* args)
+{
+    const std::array<float, 6> b = static_cast<CubicCurves const*>(args->geometryUserPtr)->bounds(args->primID);
+    *args->bounds_o = {b[0], b[1], b[2], 0.0f, b[3], b[4], b[5], 0.0f};
 }
 
 void Intersected(RTCIntersectFunctionNArguments const* args)
@@ -141,6 +154,66 @@ void OccludedByCubic(RTCOccludedFunctionNArguments const* args, RTCFilterFunctio
                                             reinterpret_cast<RTCRayN*>(ray), reinterpret_cast<RTCHitN*>(&hit), 1};
     if (filter) filter(&found);
     ray->tfar = valid ? -INFINITY : end;
+}
+
+CubicControls ToBezier(CurvesDesc::Basis basis, CubicControls const& p)
+{
+    CubicControls out = p;
+    for (size_t i = 0; i < 4; ++i) {
+        if (basis == CurvesDesc::Basis::Bspline) {
+            out[0][i] = (p[0][i] + 4 * p[1][i] + p[2][i]) / 6;
+            out[1][i] = (2 * p[1][i] + p[2][i]) / 3;
+            out[2][i] = (p[1][i] + 2 * p[2][i]) / 3;
+            out[3][i] = (p[1][i] + 4 * p[2][i] + p[3][i]) / 6;
+        } else if (basis == CurvesDesc::Basis::CatmullRom) {
+            out[0][i] = p[1][i];
+            out[1][i] = p[1][i] + (p[2][i] - p[0][i]) / 6;
+            out[2][i] = p[2][i] - (p[3][i] - p[1][i]) / 6;
+            out[3][i] = p[2][i];
+        }
+    }
+    return out;
+}
+
+CubicControls CubicPart(CubicControls const& c, uint32_t part, uint32_t parts)
+{
+    if (parts == 1) return c;
+    // The polar form at each mix of the part's ends.
+    const double ends[2] = {double(part) / parts, double(part + 1) / parts};
+    CubicControls out;
+    for (size_t j = 0; j < 4; ++j) {
+        const double a = ends[j > 2], b = ends[j > 1], d = ends[j > 0];
+        const auto p01 = Mix(c[0], c[1], a), p12 = Mix(c[1], c[2], a), p23 = Mix(c[2], c[3], a);
+        out[j] = Mix(Mix(p01, p12, b), Mix(p12, p23, b), d);
+    }
+    return out;
+}
+
+uint32_t CubicParts(CubicControls const& c)
+{
+    // A cusp keeps its turn.
+    constexpr uint32_t kMost = 4;
+    for (uint32_t parts = 1; parts < kMost; ++parts) {
+        bool within = true;
+        for (uint32_t k = 0; k < parts && within; ++k) {
+            double length, turn;
+            Polygon(CubicPart(c, k, parts), &length, &turn);
+            within = turn <= kMostTurn;
+        }
+        if (within) return parts;
+    }
+    return kMost;
+}
+
+std::array<double, 4> CubicPoint(CubicControls const& c, double u)
+{
+    return Mix(Mix(Mix(c[0], c[1], u), Mix(c[1], c[2], u), u), Mix(Mix(c[1], c[2], u), Mix(c[2], c[3], u), u), u);
+}
+
+std::array<double, 4> CubicDerivative(CubicControls const& c, double u)
+{
+    const auto a = Mix(Mix(c[0], c[1], u), Mix(c[1], c[2], u), u), b = Mix(Mix(c[1], c[2], u), Mix(c[2], c[3], u), u);
+    return {3 * (b[0] - a[0]), 3 * (b[1] - a[1]), 3 * (b[2] - a[2]), 3 * (b[3] - a[3])};
 }
 
 std::array<float, 4> CubicCurves::point(size_t segment, float u) const
@@ -187,40 +260,46 @@ std::array<float, 6> CubicBounds(float const* c, uint32_t part, uint32_t parts)
     return out;
 }
 
-// How far the curve's spheres in box `part` of `parts` reach from the chord
-// between the box's ends.
-float ChordReach(float const* c, uint32_t part, uint32_t parts)
+void CubicCurves::add(CubicControls const& segment, bool first)
 {
-    // A cubic's second derivative is largest at an end; an arc leaves its chord
-    // by at most h^2 / 8 of it.
-    double axis = 0.0, radius = 0.0, size = 0.0, widest = 0.0;
-    for (const double u : {double(part) / parts, double(part + 1) / parts}) {
-        double square = 0.0;
-        for (int i = 0; i < 4; ++i) {
-            const double w = 6 * ((1 - u) * (double(c[8 + i]) - 2.0 * c[4 + i] + c[i]) +
-                                  u * (double(c[12 + i]) - 2.0 * c[8 + i] + c[4 + i]));
-            const double p = std::abs((1 - u) * (1 - u) * (1 - u) * c[i] + 3 * u * (1 - u) * (1 - u) * c[4 + i] +
-                                      3 * u * u * (1 - u) * c[8 + i] + u * u * u * c[12 + i]);
-            if (i < 3) square += w * w;
-            else radius = std::max(radius, std::abs(w));
-            (i < 3 ? size : widest) = std::max(i < 3 ? size : widest, p);
-        }
-        axis = std::max(axis, std::sqrt(square));
+    CubicControls c = segment;
+    // Joints and tangents need a direction at each end: a control point on the
+    // segment's end moves off it.
+    double length, turn;
+    Polygon(c, &length, &turn);
+    const double least = 1e-4 * length;
+    if (Distance(c[0], c[1]) < least) {
+        auto const& to = Distance(c[0], c[2]) < least ? c[3] : c[2];
+        const double d = Distance(c[0], to);
+        for (size_t i = 0; i < 3 && d > 0.0; ++i) c[1][i] = c[0][i] + (to[i] - c[0][i]) * std::min(1.0, least / d);
     }
-    // Padded as the bounds are.
-    return float(1.0001 * widest + (axis + radius) / (8.0 * parts * parts) + 1e-6 * size);
+    if (Distance(c[3], c[2]) < least) {
+        auto const& to = Distance(c[3], c[1]) < least ? c[0] : c[1];
+        const double d = Distance(c[3], to);
+        for (size_t i = 0; i < 3 && d > 0.0; ++i) c[2][i] = c[3][i] + (to[i] - c[3][i]) * std::min(1.0, least / d);
+    }
+    if (first)
+        for (double v : c[0]) controls.push_back(float(v));
+    segments.push_back(uint32_t(controls.size() / 4 - 1));
+    for (size_t j = 1; j < 4; ++j)
+        for (double v : c[j]) controls.push_back(float(v));
+
+    const size_t s = segments.size() - 1;
+    auto guard = [&](uint32_t i, float reach) {
+        const std::array<float, 4> p = point(s, float(i) / float(boxes));
+        guards.insert(guards.end(), {p[0], p[1], p[2], reach});
+    };
+    if (first) guard(0, 0.0f);
+    for (uint32_t i = 0; i < boxes; ++i) {
+        // A guard serves the boxes at both its sides.
+        const float reach = ChordReach(&controls[4 * size_t(segments[s])], i, boxes);
+        guards.back() = std::max(guards.back(), reach);
+        guard(i + 1, reach);
+    }
 }
 
 RTCGeometry CubicCurves::embreeGeometry(RTCDevice device) const
 {
-    if (embree) {
-        RTCGeometry geometry = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_ROUND_BEZIER_CURVE);
-        rtcSetSharedGeometryBuffer(geometry, RTC_BUFFER_TYPE_VERTEX, 0, RTC_FORMAT_FLOAT4, controls.data(), 0,
-                                   4 * sizeof(float), controls.size() / 4);
-        rtcSetSharedGeometryBuffer(geometry, RTC_BUFFER_TYPE_INDEX, 0, RTC_FORMAT_UINT, segments.data(), 0,
-                                   sizeof(uint32_t), segments.size());
-        return geometry;
-    }
     RTCGeometry geometry = rtcNewGeometry(device, RTC_GEOMETRY_TYPE_USER);
     rtcSetGeometryUserPrimitiveCount(geometry, unsigned(segments.size() * boxes));
     rtcSetGeometryUserData(geometry, const_cast<CubicCurves*>(this));
@@ -230,126 +309,16 @@ RTCGeometry CubicCurves::embreeGeometry(RTCDevice device) const
     return geometry;
 }
 
-std::shared_ptr<CubicCurves const> ExactCurves(CurvesDesc const& desc, double defaultWidth, RefinedCurves& refined)
+std::shared_ptr<CubicCurves> ExactCurves(CurvesDesc const& desc)
 {
     char const* value = std::getenv("PRISM_EXACT_CURVES");
-    if (!value || !*value) return nullptr;
-    CubicCurves settings;
-    settings.embree = std::strncmp(value, "embree", 6) == 0;
-    if (!settings.embree && std::strncmp(value, "capsules", 8) != 0) return nullptr;
-    unsigned boxes = settings.boxes, capsules = settings.capsules, solves = settings.solves;
+    if (!value || std::strncmp(value, "capsules", 8) != 0 || desc.type == CurvesDesc::Type::Linear) return nullptr;
+    auto out = std::make_shared<CubicCurves>();
+    unsigned boxes = out->boxes, capsules = out->capsules, solves = out->solves;
     if (char const* numbers = std::strchr(value, ',')) std::sscanf(numbers, ",%u,%u,%u", &boxes, &capsules, &solves);
-    settings.boxes = settings.embree ? 1u : std::clamp(boxes, 1u, 16u);
-    settings.capsules = std::clamp(capsules, 1u, 64u);
-    settings.solves = std::min(solves, 32u);
-    return MakeCubicCurves(desc, defaultWidth, refined, std::move(settings));
-}
-
-std::shared_ptr<CubicCurves const> MakeCubicCurves(CurvesDesc const& desc, double defaultWidth, RefinedCurves& refined,
-                                                   CubicCurves settings)
-{
-    // Curves Refine dropped shift the numbering: those descriptions stay refined.
-    if (desc.type == CurvesDesc::Type::Linear || refined.droppedCurves > 0 || refined.pieces.empty()) return nullptr;
-    auto out = std::make_shared<CubicCurves>(std::move(settings));
-    BufferView const& points = desc.points[motion::NearestIndex(desc.points)].value;
-    const bool indexed = !desc.curveIndices.empty();
-    const bool hasWidths = !desc.widths.empty();
-    const bool varying = hasWidths && desc.widthsInterpolation == Interpolation::Varying;
-    auto radius = [&](size_t i) {
-        const double r = 0.5 * Element(desc.widths, i, 0);
-        return std::isfinite(r) && r > 0.0 ? r : 0.0;
-    };
-
-    RefinedCurves ends;  // the refined data at the boxes' ends
-    ends.primvars = refined.primvars;
-    ends.primvarStride = refined.primvarStride;
-    ends.curveLengths = refined.curveLengths;
-    ends.curves = refined.curves;
-    ends.defaultWidths = refined.defaultWidths;
-    ends.normalsIgnored = refined.normalsIgnored;
-    ends.warnings = refined.warnings;
-    const size_t stride = size_t(refined.primvarStride);
-    size_t pointBase = 0, varyingBase = 0, refinedAt = 0;
-    const size_t refinedCount = refined.vertices.size() / 4;
-    for (size_t c = 0; c < desc.curveVertexCounts.count; ++c) {
-        const size_t count = size_t(Element(desc.curveVertexCounts, c, 0));
-        CurveLayout layout;
-        if (!LayoutCurve(desc.type, desc.basis, desc.wrap, uint32_t(count), &layout)) return nullptr;
-        auto control = [&](size_t j) {
-            const size_t index = indexed ? size_t(Element(desc.curveIndices, pointBase + j, 0)) : pointBase + j;
-            Point p;
-            for (uint32_t k = 0; k < 3; ++k) p.v[k] = Element(points, index, k);
-            if (!hasWidths) p.v[3] = 0.5 * defaultWidth;
-            else if (!varying)
-                p.v[3] = radius(desc.widthsInterpolation == Interpolation::Vertex ? index
-                                : desc.widthsInterpolation == Interpolation::Uniform ? c : 0);
-            return p;
-        };
-        std::vector<Point> wrapped;
-        for (int64_t index : layout.points) {
-            if (index >= 0) wrapped.push_back(control(size_t(index)));
-            else if (index == CurveLayout::kPhantomFirst) wrapped.push_back(Mix(2, control(0), -1, control(1), 0, Point{}));
-            else wrapped.push_back(Mix(2, control(count - 1), -1, control(count - 2), 0, Point{}));
-        }
-        const uint32_t firstControl = uint32_t(out->controls.size() / 4);
-        for (uint32_t s = 0; s < layout.segments; ++s) {
-            std::array<Point, 4> bezier = ToBezier(desc.basis, &wrapped[size_t(s) * layout.step]);
-            if (varying) {
-                const double r0 = radius(varyingBase + s);
-                const double r1 = radius(varyingBase + (desc.wrap == CurvesDesc::Wrap::Periodic ? (s + 1) % layout.varyingCount : s + 1));
-                for (int j = 0; j < 4; ++j) bezier[size_t(j)].v[3] = r0 + (r1 - r0) * j / 3.0;
-            }
-            out->segments.push_back(firstControl + 3 * s);
-            for (int j = s == 0 ? 0 : 1; j < 4; ++j)
-                for (double v : bezier[size_t(j)].v) out->controls.push_back(float(v));
-        }
-        pointBase += count;
-        varyingBase += layout.varyingCount;
-
-        // The curve's refined vertices end where the parameter starts again.
-        size_t refinedEnd = refinedAt + 1;
-        while (refinedEnd < refinedCount && refined.curveU[refinedEnd] > refined.curveU[refinedEnd - 1]) ++refinedEnd;
-        const uint32_t vertices = layout.segments * out->boxes;
-        const uint32_t base = uint32_t(ends.curveU.size());
-        const size_t firstSegment = out->segments.size() - layout.segments;
-        size_t k = refinedAt;
-        float reachBefore = 0.0f;
-        for (uint32_t i = 0; i <= vertices; ++i) {
-            const float curveU = float(i) / float(vertices);
-            while (k + 2 < refinedEnd && refined.curveU[k + 1] < curveU) ++k;
-            const size_t next = std::min(k + 1, refinedEnd - 1);
-            const float span = refined.curveU[next] - refined.curveU[k];
-            const float f = span > 0.0f ? std::clamp((curveU - refined.curveU[k]) / span, 0.0f, 1.0f) : 0.0f;
-            const uint32_t segment = std::min(i / out->boxes, layout.segments - 1);
-            const float u = float(i - segment * out->boxes) / float(out->boxes);
-            const std::array<float, 4> p = out->point(firstSegment + segment, u);
-            const std::array<float, 4> d = out->derivative(firstSegment + segment, u);
-            float const* bezier = &out->controls[4 * size_t(out->segments[firstSegment + segment])];
-            const float reach = i < vertices ? ChordReach(bezier, i % out->boxes, out->boxes) : 0.0f;
-            out->guards.insert(out->guards.end(), {p[0], p[1], p[2], std::max(reachBefore, reach)});
-            reachBefore = reach;
-            float3 tangent(d[0], d[1], d[2]);
-            float const* t = &refined.tangents[3 * (f < 0.5f ? k : next)];
-            tangent = dot(tangent, tangent) > 0.0f ? normalize(tangent) : float3(t[0], t[1], t[2]);
-            float const *f0 = &refined.frames[3 * k], *f1 = &refined.frames[3 * next];
-            float3 frame = float3(1.0f - f) * float3(f0[0], f0[1], f0[2]) + float3(f) * float3(f1[0], f1[1], f1[2]);
-            frame = frame - float3(dot(frame, tangent)) * tangent;
-            frame = dot(frame, frame) > 1e-12f ? normalize(frame) : float3(f0[0], f0[1], f0[2]);
-            ends.tangents.insert(ends.tangents.end(), {tangent.x, tangent.y, tangent.z});
-            ends.frames.insert(ends.frames.end(), {frame.x, frame.y, frame.z});
-            ends.curveU.push_back(curveU);
-            for (size_t v = 0; v < stride; ++v)
-                ends.primvarValues.push_back((1.0f - f) * refined.primvarValues[k * stride + v] +
-                                             f * refined.primvarValues[next * stride + v]);
-            if (i < vertices) {
-                ends.pieces.push_back(base + i);
-                ends.pieceCurve.push_back(uint32_t(c));
-            }
-        }
-        refinedAt = refinedEnd;
-    }
-    if (refinedAt != refinedCount) return nullptr;
-    refined = std::move(ends);
+    out->boxes = std::bit_floor(std::clamp(boxes, 1u, 16u));
+    out->capsules = std::clamp(capsules, 1u, 64u);
+    out->solves = std::min(solves, 32u);
     return out;
 }
 

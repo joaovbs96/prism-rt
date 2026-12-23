@@ -42,7 +42,7 @@ void gpu_fill_texture_spaces(inout Shading_state_material state)
         }
         const float2 d1 = corner[1] - corner[0];
         const float2 d2 = corner[2] - corner[0];
-        const float4 bary = prism_primvar_bary_derivatives(state);
+        const float4 bary = prototype.info.x == kProtoTriangles ? prism_primvar_bary_derivatives(state) : (float4)0.0f;
         Derived_float3 coordinate;
         coordinate.val = float3(value, 0.0f);
         coordinate.dx = float3(d1 * bary.x + d2 * bary.y, 0.0f);
