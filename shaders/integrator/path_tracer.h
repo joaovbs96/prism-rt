@@ -269,11 +269,6 @@ struct PathState {
     float3 previousNs;
 #endif
     bool sharpChain;           // every scattering so far was sharp (kAllLightsSharpPdf)
-    // The approximate preview's guide (ApproximateGuide, PathTracer::approx).
-    ApproximateGuide guide;
-    float travelled;           // the path's length so far
-    bool guideOpen;            // the guide vertex is still ahead
-    bool directOpen;           // the direct light is still being gathered
     uint receiver;             // light-link categories of the last surface
     int depth;                 // scattering vertices so far
     int nullCrossings;         // cutout crossings in a row (environment MIS)
@@ -419,9 +414,6 @@ struct SurfaceVertex {
     bool allLights;
     uint lights;
     uint lightGroup;
-    // The connections repeat each entry this many times (PathTracer::approx),
-    // each with its own sample point: entry k % (lights / repeats).
-    uint repeats;
 #if PRISM_FEATURE_SAMPLING_OPTIONS
     // The dome sampled on its own (SampleSettings::separateDome): connection 0 the
     // dome with selection probability 1, connection 1 the light `pick` chosen
@@ -456,10 +448,6 @@ struct PathTracer {
     uint exitLightEntries;     // ... where a walk leaves a scattering medium (exitLightsEntries)
 #endif
     bool lobes;                // UsdLux diffuse / specular light multipliers (backend.lightLobes)
-    // The approximate preview (backend.approximatePreview): a short path trace
-    // that the session filters; while every scattering so far was sharp, a
-    // vertex takes kApproximateShadowSamples light samples.
-    bool approx;
 #if PRISM_FEATURE_MNEE
     // Manifold next-event estimation runs (backend.mneeEnabled, with MIS).
     bool mneeOn;
@@ -1886,7 +1874,6 @@ struct PathTracer {
         settings = sampleSettings;
         mis = backend.environmentMis();
         lobes = backend.lightLobes();
-        approx = backend.approximatePreview();
 #if PRISM_FEATURE_MNEE
         mneeOn = mis && backend.mneeEnabled();
         mneePending = false;
@@ -1944,10 +1931,6 @@ struct PathTracer {
         path.previousNs = (float3)0.0f;
 #endif
         path.sharpChain = true;
-        path.guide = noApproximateGuide();
-        path.travelled = 0.0f;
-        path.guideOpen = approx;
-        path.directOpen = approx;
         path.previousDiffuse = (float3)0.0f;
         path.receiver = ~0u;
         path.depth = 0;
@@ -2968,7 +2951,6 @@ struct PathTracer {
 #endif
         vertex.lights = 1u;
         vertex.lightGroup = 0u;
-        vertex.repeats = 1u;
 #if PRISM_FEATURE_SAMPLING_OPTIONS
         vertex.separate = false;
         vertex.fold = false;
@@ -2982,14 +2964,8 @@ struct PathTracer {
         vertex.doNee =
             vertex.canNee && (vertex.neeProbability >= 1.0f || path.sampler.next1() < vertex.neeProbability);
         if (!vertex.doNee) return vertex;
-        // Several light samples (PathTracer::approx): each connection counts
-        // 1 / repeats of the strategy, whose density MIS scales by repeats.
-        if (approx && path.sharpChain && backend.approximateShadowSamples() > 1u) {
-            vertex.repeats = backend.approximateShadowSamples();
-            vertex.neeProbability *= float(vertex.repeats);
-        }
         if (vertex.allLights) {
-            vertex.lights = entries * vertex.repeats;
+            vertex.lights = entries;
             vertex.lightGroup = path.sampler.dimension;
             path.sampler.dimension += 1u;
             return vertex;
@@ -3018,15 +2994,6 @@ struct PathTracer {
                 path.sampler.dimension += 1u;
 #endif
             }
-        }
-        // The chosen light (or the dome and the chosen light) sampled repeats
-        // times: the choice is shared, the points are not.
-        if (vertex.repeats > 1u) {
-            if (vertex.lights == 1u) {
-                vertex.lightGroup = path.sampler.dimension;
-                path.sampler.dimension += 1u;
-            }
-            vertex.lights *= vertex.repeats;
         }
         return vertex;
     }
@@ -3060,19 +3027,17 @@ struct PathTracer {
         LightPick pick = vertex.pick;
         float4 u;
         if (vertex.allLights) {
-            pick.index = k % (vertex.lights / vertex.repeats);
+            pick.index = k;
             pick.pmf = 1.0f;
             u = path.sampler.pointAt(vertex.lightGroup, k);
 #if PRISM_FEATURE_SAMPLING_OPTIONS
         } else if (vertex.separate) {
-            if ((k & 1u) == 0u) {
+            if (k == 0u) {
                 pick.index = backend.lightCount(); // the dome
                 pick.pmf = 1.0f;
             }
             u = path.sampler.pointAt(vertex.lightGroup, k);
 #endif
-        } else if (vertex.repeats > 1u) {
-            u = path.sampler.pointAt(vertex.lightGroup, k);
         } else {
             u = path.sampler.next4();
         }
@@ -3516,7 +3481,6 @@ struct PathTracer {
         if (aovs && path.aovPrimary) query.lobes = true;
 #endif
         backend.pathWeight(path.throughput); // texture streaming feedback (GPU)
-        bool diffuseLight = false; // a light sample met a diffuse lobe (guideClose)
         // Initialized although the first call always sets it: undefined, Metal
         // (DXIL via the shader converter) kept the last, evaluate-only call's
         // result whenever a second light was evaluated, ending the path.
@@ -3616,17 +3580,7 @@ struct PathTracer {
                     if (aovs && path.albedoOpen) resolveAlbedo(material.sample, hit.surface.n);
 #endif
 #endif
-                    if (path.guideOpen && !material.sample.null_event) guideRecord(hit);
                     if (!arrive(hit, vertex, material.sample)) return;
-                    // The vertex after the guide: what reached the guide
-                    // directly is in (its BSDF sample's emission included).
-                    if (path.directOpen && !path.guideOpen) {
-                        path.guide.direct = path.radiance;
-                        path.directOpen = false;
-                    }
-                    // Up to a guide vertex: what reached it before its own
-                    // light samples (guideClose).
-                    if (path.guideOpen) path.guide.direct = path.radiance;
                 }
 #if PRISM_FEATURE_MNEE
                 if (mneeTurn) {
@@ -3657,12 +3611,6 @@ struct PathTracer {
                 connectLight(hit, second, result.second);
 #endif
 #endif
-                if (path.guideOpen) {
-                    diffuseLight = diffuseLight || (light.valid && maxComponent(result.light.diffuse) > 0.0f);
-#ifdef PRISM_FUSED_LIGHTS
-                    diffuseLight = diffuseLight || (second.valid && maxComponent(result.second.diffuse) > 0.0f);
-#endif
-                }
             }
 #if PRISM_FEATURE_MNEE
             query.evaluateOnly = true;
@@ -3689,30 +3637,7 @@ struct PathTracer {
             query.evaluateOnly = true;
 #endif
         }
-        if (path.guideOpen) guideClose(material.sample, diffuseLight);
         continuePath(hit, vertex, material);
-    }
-
-    // The approximate preview's guide vertex (ApproximateGuide): every vertex
-    // is recorded while the guide is open (the last sharp one stays if the
-    // path ends), and it closes unless the BSDF sample was sharp and no light
-    // sample found a diffuse lobe (a coat over a diffuse base keeps it).
-    void guideRecord(PRISM_IN(Hit) hit)
-    {
-        path.travelled += length(hit.surface.p - path.previousPosition);
-        path.guide.normal = hit.surface.n;
-        path.guide.distance = path.travelled;
-        path.guide.instance = hit.surface.instance;
-    }
-
-    void guideClose(BsdfSample bs, bool diffuseLight)
-    {
-        if (bs.null_event) return;
-        const bool sharp = bs.scattered && (bs.delta || bs.pdf >= kApproximateSharpPdf);
-        // PRISM_TMP: the backend switches whether the guide passes sharp
-        // vertices.
-        if (sharp && !diffuseLight && backend.approximateGuidePastSharp()) return;
-        path.guideOpen = false;
     }
 
     TraceResult trace(PathRay ray, SampleSettings sampleSettings)
@@ -3761,7 +3686,6 @@ struct PathTracer {
         // thread's next work may be no path at all) see no wavelength.
         if (path.dispersionWavelength > 0.0f) backend.setDispersionWavelength(0.0f);
 #endif
-        if (path.directOpen) path.guide.direct = path.radiance;
         TraceResult result = {path.radiance, path.outcome};
         return result;
     }
@@ -3818,15 +3742,6 @@ struct PathTracer {
             if (peak > sampleSettings.sampleClamp) color *= sampleSettings.sampleClamp / peak;
         }
         result.color = color * sampleSettings.exposureScale;
-        result.guide = path.guide;
-        if (approx) {
-            // Scaled as the colour.
-            float scale = result.coverage == 0.0f ? 0.0f : sampleSettings.exposureScale;
-            const float peak = maxComponent(traced.radiance);
-            if (sampleSettings.sampleClamp > 0.0f && peak > sampleSettings.sampleClamp)
-                scale *= sampleSettings.sampleClamp / peak;
-            result.guide.direct *= scale;
-        }
 #if PRISM_LIGHT_AOVS
         result.aovs.albedo = (float3)0.0f;
         result.aovs.diffuse = (float3)0.0f;

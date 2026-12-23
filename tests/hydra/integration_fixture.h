@@ -92,6 +92,7 @@ struct Fixture {
     pxr::PrismRenderBuffer prim{pxr::SdfPath("/prim"),&thread};
     CameraState camera;
     pxr::HdRenderPassAovBindingVector bindings;
+    pxr::TfTokenVector tags{pxr::HdRenderTagTokens->geometry};
     Fixture() {
         using namespace pxr;
         bridge=std::make_unique<SceneBridge>(scene,&thread);
@@ -115,7 +116,6 @@ struct Fixture {
     }
     ~Fixture() { thread.StopRender(); bridge.reset(); thread.StopThread(); }
     void Prepare() {
-        const pxr::TfTokenVector tags{pxr::HdRenderTagTokens->geometry};
         Wait([&]{
             bridge->Prepare(camera,bindings,tags,Size,Size);
             auto stats=bridge->GetStats(); auto pending=stats.find("preparationPending");

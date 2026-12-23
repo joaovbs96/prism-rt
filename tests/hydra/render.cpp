@@ -33,7 +33,6 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
-#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -439,11 +438,6 @@ int main(int argc, char** argv) {
         float neeProbabilityMin = 0.0f;
         std::string lightSelection = "all";
         int previewSequence = 0;
-        // PRISM_TMP: --latency-sequence N --latency-refine-ms M: N camera
-        // moves, each after M ms of refinement; prints the time from the
-        // move to the next published preview.
-        int latencySequence = 0;
-        int latencyRefineMs = 1500;
         // --preview-capture file.exr: the last preview of --preview-sequence,
         // as the colour AOV holds it (working space, linear).
         std::string previewCapture;
@@ -570,8 +564,6 @@ int main(int argc, char** argv) {
             // Moves the camera this many times after the first render and
             // reports each preview's size and cost (adaptive preview).
             else if (option == "--preview-sequence") previewSequence = std::stoi(argv[i]);
-            else if (option == "--latency-sequence") latencySequence = std::stoi(argv[i]);
-            else if (option == "--latency-refine-ms") latencyRefineMs = std::stoi(argv[i]);
             else if (option == "--preview-capture") previewCapture = argv[i];
             // Moves the given prim this many times after the first render and
             // reports how long each edit takes to show (scene updates).
@@ -905,44 +897,6 @@ int main(int argc, char** argv) {
             std::cout << "Hydra animation exercise passed\n";
             return 0;
         }
-        // Before the first render completes: the moves interrupt a refinement.
-        for (int step = 1; step <= latencySequence; ++step) {
-            UsdImagingGLRenderParams params;
-            params.frame = renderTime;
-            params.enableSceneMaterials = true;
-            params.enableSceneLights = true;
-            auto const refineStart = std::chrono::steady_clock::now();
-            while (std::chrono::steady_clock::now() - refineStart < std::chrono::milliseconds(latencyRefineMs)) {
-                engine.Render(stage->GetPseudoRoot(), params);
-                std::this_thread::sleep_for(std::chrono::milliseconds(5));
-            }
-            UsdGeomXformable camera(stage->GetPrimAtPath(SdfPath(argv[2])));
-            bool resets = false;
-            GfMatrix4d transform;
-            camera.GetLocalTransformation(&transform, &resets);
-            transform.SetTranslateOnly(transform.ExtractTranslation() + GfVec3d(0.002, 0.0, 0.0));
-            camera.ClearXformOpOrder();
-            camera.AddTransformOp().Set(transform);
-            const int64_t before = statInt64(engine, "previewPublishes");
-            auto const moved = std::chrono::steady_clock::now();
-            std::cerr << "TMPLAT move t=" << std::fixed << std::setprecision(1) << std::chrono::duration<double, std::milli>(moved.time_since_epoch()).count()
-                      << '\n';
-            do {
-                engine.Render(stage->GetPseudoRoot(), params);
-                if (std::chrono::steady_clock::now() - moved > std::chrono::seconds(60))
-                    throw std::runtime_error("no preview after a camera move");
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            } while (statInt64(engine, "previewPublishes") == before);
-            auto const shown = std::chrono::steady_clock::now();
-            const auto stats = engine.GetRenderStats();
-            const auto stat = [&](const char* name) {
-                auto found = stats.find(name);
-                return found == stats.end() ? std::string("?") : TfStringify(found->second);
-            };
-            std::cout << "Latency " << step << ": " << std::chrono::duration<double, std::milli>(shown - moved).count()
-                      << " ms to the preview (" << stat("previewWidth") << "x" << stat("previewHeight") << ", wall "
-                      << stat("previewMilliseconds") << " ms)\n";
-        }
         render(engine, stage, renderTime, !hideDomeBackground, purposes);
         for (int step = 1; step <= previewSequence; ++step) {
             UsdGeomXformable camera(stage->GetPrimAtPath(SdfPath(argv[2])));
@@ -973,17 +927,12 @@ int main(int argc, char** argv) {
                                  preview.data());
                 if (!image.write(previewCapture)) throw std::runtime_error("Cannot write " + previewCapture);
             }
-            const auto stepStart = std::chrono::steady_clock::now();
             render(engine, stage, renderTime, !hideDomeBackground, purposes);
-            const double stepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
             const auto stats = engine.GetRenderStats();
             const auto stat = [&](const char* name) {
                 auto found = stats.find(name);
                 return found == stats.end() ? std::string("?") : TfStringify(found->second);
             };
-            // PRISM_TMP: the step's render time and the geometric-only pixels.
-            std::cout << "TMPSTEP " << step << ": " << stepMs << " ms, geometricOnlyPixels "
-                      << stat("geometricOnlyPixels") << ", colorTracedPixels " << stat("colorTracedPixels") << "\n";
             std::cout << "Preview " << step << ": " << stat("previewWidth") << "x" << stat("previewHeight")
                       << ", cost " << stat("previewCostMilliseconds") << " ms, mode " << stat("previewMode")
                       << ", denoised " << stat("previewDenoised") << ", denoise " << stat("previewDenoiseMilliseconds")
@@ -1025,10 +974,7 @@ int main(int argc, char** argv) {
         const auto initial = pixels(engine, outputWidth, outputHeight);
         const size_t backgroundAlpha = 3;
         const size_t centerAlpha = (size_t(outputHeight / 2) * outputWidth + outputWidth / 2) * 4 + 3;
-        // PRISM_TMP: PRISM_TMP_NO_ALPHA_CHECK=1 writes the hidden-dome image
-        // without checking its corner and centre.
-        const bool alphaCheck = !std::getenv("PRISM_TMP_NO_ALPHA_CHECK");
-        if (hideDomeBackground && alphaCheck) {
+        if (hideDomeBackground) {
             if (initial[backgroundAlpha] != 0.0f || initial[centerAlpha] < 0.99f)
                 throw std::runtime_error(
                     "Hidden-dome export must keep background transparent and geometry opaque");
@@ -1076,7 +1022,7 @@ int main(int argc, char** argv) {
             prism::output::WriteImage(argv[3], image, *outputColor, &outputWarnings);
             printWarnings(outputWarnings);
         }
-        if (hideDomeBackground && alphaCheck) {
+        if (hideDomeBackground) {
             OIIO::ImageBuf saved(argv[3]);
             if (!saved.read(0, 0, true, OIIO::TypeDesc::FLOAT))
                 throw std::runtime_error("Cannot read back transparent export: " + saved.geterror());

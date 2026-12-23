@@ -3,6 +3,7 @@
 
 #include "device/light_table.h"
 #include "device/caustic_scene.h"
+#include "device/hair_surfaces.h"
 #include "device/mnee_scene.h"
 
 #include "scene/batched_spheres.h"
@@ -482,8 +483,8 @@ void BuildEnvironment(Environment const* environment, Builder& builder, GpuScene
 
 // Fills the transforms and shading frames of placement `id`'s instance. Returns
 // the object space of geometry flattened into world space, for the caller to store.
-ObjectTransform const* PlaceInstance(SceneManager const& scene, int id, bool instanced, GpuInstance& instance,
-                                     std::array<float, 12>& transform)
+PlacementTransform const* PlaceInstance(SceneManager const& scene, int id, bool instanced, GpuInstance& instance,
+                                        std::array<float, 12>& transform)
 {
     transform = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     if (instanced) {
@@ -500,12 +501,11 @@ ObjectTransform const* PlaceInstance(SceneManager const& scene, int id, bool ins
             instance.tangentColumns[c] = {p.tangent[c], p.tangent[3 + c], p.tangent[6 + c], 0.0f};
         }
     }
-    auto object = scene.placement_objects.find(id);
-    if (object == scene.placement_objects.end()) return nullptr;
-    if (placement == scene.placement_transforms.end()) return &object->second;
+    if (placement == scene.placement_transforms.end()) return scene.placement_objects.get(id);
+    if (!placement->second.object) return nullptr;
     for (int c = 0; c < 3; ++c) {
-        instance.tangentColumns[c].w = object->second.toWorld[c][3];
-        instance.normalColumns[c].w = object->second.toObject[c][3];
+        instance.tangentColumns[c].w = placement->second.toWorldOrigin[c];
+        instance.normalColumns[c].w = placement->second.toObjectOrigin[c];
     }
     return nullptr;
 }
@@ -634,6 +634,8 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         bool cullsBackFaces = false;
     };
     std::unordered_map<TableKey, TableResult, TableKeyHash> tables;
+    data.instances.reserve(placements.size());
+    data.instanceTransforms.reserve(placements.size());
     for (int id : placements) {
         Geometry* geometry = scene.geometry.at(id);
         if (!geometry) continue;
@@ -670,12 +672,13 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         const bool instanced = scene.intersection_geometry.contains(id);
         // Geometry flattened into world space keeps its object space among
         // the primvar values.
-        if (ObjectTransform const* o = PlaceInstance(scene, id, instanced, instance, transform)) {
+        if (PlacementTransform const* flattened = PlaceInstance(scene, id, instanced, instance, transform)) {
+            const ObjectTransform o = ObjectTransformOf(*flattened);
             instance.emitters.y = uint32_t(data.primvarValues.size());
             for (int r = 0; r < 3; ++r)
-                data.primvarValues.insert(data.primvarValues.end(), o->toWorld[r], o->toWorld[r] + 4);
+                data.primvarValues.insert(data.primvarValues.end(), o.toWorld[r], o.toWorld[r] + 4);
             for (int r = 0; r < 3; ++r)
-                data.primvarValues.insert(data.primvarValues.end(), o->toObject[r], o->toObject[r] + 4);
+                data.primvarValues.insert(data.primvarValues.end(), o.toObject[r], o.toObject[r] + 4);
         }
 
         auto binding = scene.placement_materials.find(id);
@@ -738,6 +741,9 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
         data.instances.push_back(instance);
         data.instanceTransforms.push_back(transform);
     }
+    if (std::any_of(data.mdlMaterials.begin(), data.mdlMaterials.end(),
+                    [](Material const* material) { return material->hairBsdf(); }))
+        WarnHairOnSurfaces(scene);
 
     BuildEnvironment(scene.environment, builder, data);
     data.lightLinking = scene.lightLinking;
