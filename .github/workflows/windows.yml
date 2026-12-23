@@ -709,11 +709,12 @@ jobs:
           $usd = "$env:DEPS\usd-wheel"
           if ($env:WHEEL_BUNDLE) {
             $usd = $env:WHEEL_BUNDLE
-            foreach ($setting in python tools/bundle_env.py $usd) {
+            $settings = python tools/bundle_env.py $usd
+            if ($LASTEXITCODE) { throw "no description in the wheels' dependency bundle" }
+            foreach ($setting in $settings) {
               $name, $value = $setting -split "=", 2
               Set-Item "env:$name" $value
             }
-            if ($env:PRISM_DEPS_PREFIX -ne $usd.Replace('\', '/')) { throw "no description in the wheels' dependency bundle" }
           }
           Invoke-PrismRetry "scene plugins of the wheels" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows scene plugins of the wheels" {
             python tools/build_scene_plugins.py --fetch --root "$env:DEPS\wheel-plugins" --usd-root $usd `
