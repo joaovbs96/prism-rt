@@ -124,16 +124,16 @@ junit = """<testsuite name="x" tests="1" skipped="1">
   <testcase name="prism_python_wheel_install" time="0.1" status="notrun"><skipped message="SKIP_RETURN_CODE=77"/></testcase>
 </testsuite>"""
 wheel = "prism_python_wheel_install"
-for platform in ("macos", "linux"):
-    check(run_ci_tests.required_not_run(run_ci_tests.durations(junit), platform) == [wheel],
-          f"a skipped required test is reported on {platform}")
-    check(run_ci_tests.required_not_run({wheel: {"status": "disabled"}}, platform) == [wheel]
-          and run_ci_tests.required_not_run({}, platform) == [wheel],
-          f"a disabled or missing required test is reported on {platform}")
-    check(run_ci_tests.required_not_run({wheel: {"status": "run"}}, platform) == []
-          and run_ci_tests.required_not_run({wheel: {"status": "fail"}}, platform) == [],
-          f"a required test that ran is not reported on {platform}")
-check(run_ci_tests.required_not_run({}, "windows") == [], "Windows requires none")
+check(run_ci_tests.required_not_run(run_ci_tests.durations(junit), "linux") == [wheel],
+      "a skipped required test is reported on Linux")
+check(run_ci_tests.required_not_run({wheel: {"status": "disabled"}}, "linux") == [wheel]
+      and run_ci_tests.required_not_run({}, "linux") == [wheel],
+      "a disabled or missing required test is reported on Linux")
+check(run_ci_tests.required_not_run({wheel: {"status": "run"}}, "linux") == []
+      and run_ci_tests.required_not_run({wheel: {"status": "fail"}}, "linux") == [],
+      "a required test that ran is not reported on Linux")
+for platform in ("windows", "macos"):
+    check(run_ci_tests.required_not_run({}, platform) == [], f"{platform} requires none")
 
 # The retry: a test that failed and then passed is flaky; one that failed
 # twice, or passed the first time, is not.
