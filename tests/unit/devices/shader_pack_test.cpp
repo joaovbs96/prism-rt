@@ -95,6 +95,15 @@ void CheckFile(fs::path const& scratch)
     check(!ShaderPack(scratch / "missing.pack").error().empty(), "a missing file is no pack");
 }
 
+void CheckKept(fs::path const& scratch)
+{
+    const HlslStage library{"lib_6_6", ""};
+    const fs::path kept = KeptShaderFile(scratch, "key", library);
+    check(kept == KeptShaderFile(scratch, "key", library, PackCompiler()), "a kept shader is found again");
+    check(kept != KeptShaderFile(scratch, "another key", library), "another shader is kept apart");
+    check(kept != KeptShaderFile(scratch, "key", library, "another version"), "another version of DXC keeps its own");
+}
+
 void CheckKey()
 {
     const std::string source = "#define A 1\nvoid main() {}\n";
@@ -235,6 +244,7 @@ int main(int argc, char** argv)
     const fs::path scratch = argv[1];
     fs::create_directories(scratch);
     CheckFile(scratch);
+    CheckKept(scratch);
     CheckKey();
     CheckChoice(scratch);
 #ifdef PRISM_HAS_VULKAN

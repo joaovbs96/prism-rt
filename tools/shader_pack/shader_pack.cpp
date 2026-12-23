@@ -95,8 +95,7 @@ int main(int argc, char** argv)
             auto const& shader = sources[i];
             auto& [key, bytes] = entries[i];
             key = HlslPackKey(shader.source, HlslTarget::Spirv, shader.stage);
-            const fs::path kept = work /
-                (SourceDigest(key + HlslCompilerSignature(HlslTarget::Spirv, shader.stage)) + ".pack.spv");
+            const fs::path kept = KeptShaderFile(work, key, shader.stage);
             bytes = ReadFile(kept);
             if (!bytes.empty()) return;
             std::string message;

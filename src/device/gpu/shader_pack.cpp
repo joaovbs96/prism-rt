@@ -88,6 +88,12 @@ std::string PackCompiler()
 #endif
 }
 
+std::filesystem::path KeptShaderFile(std::filesystem::path const& work, std::string const& key, HlslStage const& stage,
+                                     std::string const& compiler)
+{
+    return work / (SourceDigest(key + HlslCompilerSignature(HlslTarget::Spirv, stage) + compiler) + ".pack.spv");
+}
+
 bool WriteShaderPack(std::filesystem::path const& file, std::string const& note,
                      std::vector<std::pair<std::string, std::vector<char>>> const& entries, std::string* error)
 {

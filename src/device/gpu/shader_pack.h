@@ -25,6 +25,12 @@ namespace prism::device::gpu {
 // The version of the DXC this library was built with, which a pack's note must name.
 PRISM_INTERNAL_API std::string PackCompiler();
 
+// Where the pack tool keeps the SPIR-V of `key` in `work` between its runs: another DXC, also a new version
+// in the same place, names another file.
+PRISM_INTERNAL_API std::filesystem::path KeptShaderFile(std::filesystem::path const& work, std::string const& key,
+                                                        HlslStage const& stage,
+                                                        std::string const& compiler = PackCompiler());
+
 // `entries`: keys and SPIR-V; `note` names the compiler (PackCompiler).
 PRISM_INTERNAL_API bool WriteShaderPack(std::filesystem::path const& file, std::string const& note,
                                         std::vector<std::pair<std::string, std::vector<char>>> const& entries,
