@@ -116,8 +116,12 @@ def build_host(source: Path, args) -> Path:
         shutil.rmtree(sdk)
     run(["cmake", "--install", str(args.prism_build), "--config", args.config, "--prefix", str(sdk)],
         stdout=subprocess.DEVNULL)
+    # lib64 on the systems whose CMAKE_INSTALL_LIBDIR is that.
+    package = next(sdk.glob("lib*/cmake/Prism/PrismConfig.cmake"), None)
+    if package is None:
+        raise SystemExit(f"{args.prism_build} installs no PrismConfig.cmake: build PrismRT with its SDK")
     command = ["cmake", "-S", str(source / "hydra-host"), "-B", str(tree), f"-DCMAKE_BUILD_TYPE={args.config}",
-               f"-DPrism_DIR={(sdk / 'lib/cmake/Prism').as_posix()}"]
+               f"-DPrism_DIR={package.parent.as_posix()}"]
     if sys.platform == "win32":
         command += ["-G", "Visual Studio 17 2022", "-A", "x64"]
     else:
