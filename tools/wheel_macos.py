@@ -14,7 +14,7 @@ writer). The layout follows the Windows wheel:
   the MDL_SDK_ROOT layout the renderer searches;
 - ``prismrt/usd/``: the USD build prism_usd links (lib, lib/usd plug-in
   resources, plugin/usd), without the libraries build_wheel.USD_UNUSED lists;
-  plugin/usd also holds the pbrt-v4 and Mitsuba 3 scene plugins
+  plugin/usd also holds the pbrt-v4, Mitsuba 3, glTF and OBJ plugins
   (build_wheel.SCENE_PLUGINS);
 - ``prismrt/materialx/libraries``, ``prismrt/resources``, ``prismrt/licenses``.
 
@@ -419,12 +419,13 @@ def main(args, build_wheel) -> int:
         for name in build_wheel.USD_PLUGINS:
             if (plugins / f"{name}.dylib").is_file():
                 walker.walk(plugins / f"{name}.dylib")
-    # The pbrt-v4 and Mitsuba 3 scene plugins: installed without rpaths, they
-    # resolve against the USD libraries walked above.
+    # The scene plugins: without an rpath to USD, they resolve against the USD
+    # libraries walked above.
     scene = build_wheel.scene_plugins(cache, ".dylib") if with_usd else []
-    scene_dirs = {(prefix / "plugin/usd").resolve() for _, prefix in scene}
-    for name, prefix in scene:
-        walker.walk(prefix / "plugin/usd" / f"{name}.dylib")
+    scene_dirs = {library.parent for _, library in scene}
+    walker.search += [str(folder) for folder in build_wheel.scene_plugin_library_folders(scene)]
+    for _, library in scene:
+        walker.walk(library)
     linked = [path for path in walker.found if path.name == CONVERTER]
     if linked:
         raise SystemExit(f"{CONVERTER} is linked (by {walker.found[linked[0]]}): it must not be redistributed")

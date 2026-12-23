@@ -8,8 +8,8 @@ The Linux counterpart of tools/package_macos.py and tools/package_windows.ps1,
 with the same layout and launchers (tools/package/linux): installs PrismRT
 from an existing build (the PrismRT command line, libprism, libprism_usd, the
 Hydra delegate and its usdview plug-in, and the Python package prismrt with
-its extension modules), copies OpenUSD with usdview and the pbrt-v4 and
-Mitsuba 3 scene plugins (build_wheel.SCENE_PLUGINS), the MaterialX libraries,
+its extension modules), copies OpenUSD with usdview and the pbrt-v4, Mitsuba 3,
+glTF and OBJ plugins (build_wheel.SCENE_PLUGINS), the MaterialX libraries,
 the MDL SDK, DXC, a private CPython with PySide6, PyOpenGL, NumPy and
 OpenColorIO (``--python``, default the build's: a CPython
 with a shared libpython whose site-packages hold the distributions
@@ -55,9 +55,10 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_wheel import (SCENE_PLUGIN_FIXTURES, SHADER_PACK, check_no_embedded_build_paths, check_no_local_paths,  # noqa: E402
-                         check_scene_plugins, installed_license, license_name, openvdb_licenses, remove_bytecode,
-                         scene_plugin_licenses, scene_plugins, usdview_licenses)
+from build_wheel import (SCENE_PLUGIN_FIXTURES, SHADER_PACK, check_file_formats, check_no_embedded_build_paths,  # noqa: E402
+                         check_no_local_paths, check_scene_plugins, installed_license, license_name,
+                         openvdb_licenses, remove_bytecode, scene_plugin_library_folders, scene_plugin_licenses,
+                         scene_plugins, usdview_licenses)
 import wheel_linux  # noqa: E402
 from wheel_linux import (MDL_LIBRARIES, SYSTEM_LICENSES, Dynamic, Walker, check, dxc_library, file_name,  # noqa: E402
                          is_elf, relink, run, strip_symbols)
@@ -562,8 +563,8 @@ def main() -> int:
         "MSVC_RUNTIME_MINIMUM = None\n", encoding="utf-8")
 
     # 2. OpenUSD (libraries, Python modules, plug-in resources, usdview),
-    #    with the pbrt-v4 and Mitsuba 3 scene plugins beside USD's own
-    #    plug-ins (USD's plugin/usd/plugInfo.json includes */resources/).
+    #    with the scene plugins beside USD's own plug-ins (USD's
+    #    plugin/usd/plugInfo.json includes */resources/).
     for entry in usd_library_entries(usd_root, [mdl_root, Path(runtime["materialXRoot"])]):
         if entry.is_dir() and not entry.is_symlink():
             if entry.name not in SKIP_DIRS:
@@ -573,9 +574,9 @@ def main() -> int:
     if (usd_root / "plugin").is_dir():
         copy_tree(usd_root / "plugin", package / "usd/plugin", copied)
     scene = scene_plugins(cache, ".so")
-    for name, prefix in scene:
-        copy_file(prefix / "plugin/usd" / f"{name}.so", package / "usd/plugin/usd" / f"{name}.so", copied)
-        copy_tree(prefix / "plugin/usd" / name, package / "usd/plugin/usd" / name, copied)
+    for name, library in scene:
+        copy_file(library, package / "usd/plugin/usd" / library.name, copied)
+        copy_tree(library.parent / name, package / "usd/plugin/usd" / name, copied)
     if usdview:
         copy_file(usd_root / "bin/usdview", package / "usd/bin/usdview", copied)
         # The script's interpreter line names the build's Python; the launchers run
@@ -649,6 +650,7 @@ def main() -> int:
     #    in lib/ (OIDN's device modules too, which OIDN loads from its own
     #    directory), strip and rewrite them all.
     walker = Walker()
+    walker.library_path += [str(folder) for folder in scene_plugin_library_folders(scene)]
     site_package = target_site
     roots = [source for source, target in copied.items()
              if (site_package is None or not target.is_relative_to(site_package)) and is_elf(target)]
@@ -899,6 +901,7 @@ def main() -> int:
         check_usdview(package)
     else:
         check_scene_plugins_no_pxr(package / "prism_python.sh", package / "prism_render.sh")
+    check_file_formats(package / "prism_python.sh")
     remove_bytecode(package)
     check_no_local_paths(package, (package, build), "package")
 

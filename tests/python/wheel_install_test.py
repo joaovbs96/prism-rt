@@ -18,8 +18,8 @@
 4. Runs the same script with the build tree's package (reference), with the
    scene plugins' folders on PXR_PLUGINPATH_NAME.
 5. Checks: the images (one denoised by OIDN's CPU device; with USD, a
-   pbrt-v4 and a Mitsuba 3 scene opened through the scene plugins, which the
-   wheel carries and USD finds without PXR_PLUGINPATH_NAME) are bit-identical
+   pbrt-v4, a Mitsuba 3, a glTF and an OBJ scene opened through the scene plugins,
+   which the wheel carries and USD finds without PXR_PLUGINPATH_NAME) are bit-identical
    (the in-memory pixels byte for byte, the EXRs with prism_compare_images
    --exact); every module the wheel's process loaded is in the venv, the
    base Python or the system; `import prismrt` loaded no USD; the default cache
@@ -94,10 +94,18 @@ KEEP = ("SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "LOCALAPPDATA", "A
 WINDOWS = sys.platform == "win32"
 # The USD library prismrt.usd links, by file name.
 USD_LIBRARY = "usd_usd.dll" if WINDOWS else "libusd_usd.dylib" if sys.platform == "darwin" else "libusd_usd.so"
-# The pbrt-v4 and Mitsuba 3 scene plugins every wheel with USD carries
-# (tools/build_wheel.py SCENE_PLUGINS): (plug-in name, CMake cache variable).
-SCENE_PLUGINS = (("usdPbrt", "PRISM_USD_PBRT_ROOT"), ("usdMitsuba", "PRISM_USD_MITSUBA_ROOT"))
+# The scene plugins every wheel with USD carries (tools/build_wheel.py
+# SCENE_PLUGINS): (plug-in name, CMake cache variable, a licence file).
+SCENE_PLUGINS = (("usdPbrt", "PRISM_USD_PBRT_ROOT", "usdPbrt-LICENSE"),
+                 ("usdMitsuba", "PRISM_USD_MITSUBA_ROOT", "usdMitsuba-LICENSE"),
+                 ("usdGltf", "PRISM_USD_FILEFORMATS_ROOT", "usd-fileformats-LICENSE-2.0.txt"),
+                 ("usdObj", "PRISM_USD_FILEFORMATS_ROOT", "usd-fileformats-LICENSE-2.0.txt"))
 PLUGIN_SUFFIX = ".dll" if WINDOWS else ".dylib" if sys.platform == "darwin" else ".so"
+
+
+def plugin_files(name: str) -> tuple[str, str]:
+    """The names a plug-in's library may have."""
+    return name + PLUGIN_SUFFIX, "lib" + name + PLUGIN_SUFFIX
 
 
 def scene_plugin_prefixes() -> list[tuple[str, str, str]]:
@@ -107,7 +115,8 @@ def scene_plugin_prefixes() -> list[tuple[str, str, str]]:
     for line in (BUILD / "CMakeCache.txt").read_text(encoding="utf-8", errors="replace").splitlines():
         name, _, value = line.partition("=")
         cache[name.split(":")[0]] = value
-    return [(name, variable, cache.get(variable) or os.environ.get(variable, "")) for name, variable in SCENE_PLUGINS]
+    return [(name, variable, cache.get(variable) or os.environ.get(variable, ""))
+            for name, variable, _ in SCENE_PLUGINS]
 
 
 def scene_plugin_resources() -> list[str]:
@@ -216,7 +225,7 @@ def main() -> int:
             return SKIP
     if WHEEL_DIR is None and WITH_USD:
         # A wheel with USD carries the scene plugins; tools/build_wheel.py refuses to build one without them.
-        unset = [variable for _, variable, prefix in scene_plugin_prefixes() if not prefix]
+        unset = dict.fromkeys(variable for _, variable, prefix in scene_plugin_prefixes() if not prefix)
         if unset:
             print(f"{' and '.join(unset)} not set (docs/scene_plugins.md); skipping")
             return SKIP
@@ -281,9 +290,9 @@ def main() -> int:
         for wheel_file in wheels + companions:
             with zipfile.ZipFile(wheel_file) as archive:
                 names.update(archive.namelist())
-        for name, _ in SCENE_PLUGINS:
-            for wanted in (f"/usd/plugin/usd/{name}{PLUGIN_SUFFIX}", f"/usd/plugin/usd/{name}/resources/plugInfo.json",
-                           f"/licenses/{name}-LICENSE"):
+        for name, _, licence in SCENE_PLUGINS:
+            for wanted in (tuple(f"/usd/plugin/usd/{file}" for file in plugin_files(name)),
+                           f"/usd/plugin/usd/{name}/resources/plugInfo.json", f"/licenses/{licence}"):
                 assert any(n.endswith(wanted) for n in names), f"no {wanted} in the wheel"
     # delocate's reading of the macOS wheel, when delocate is installed: every
     # library it loads is inside the wheel or the system. (The split wheels
@@ -364,6 +373,10 @@ def main() -> int:
     if BUILD is not None and WITH_USD:
         # The build tree's USD finds the scene plugins through the variable.
         reference_env["PXR_PLUGINPATH_NAME"] = os.pathsep.join(scene_plugin_resources())
+        if WINDOWS:
+            # The library that the glTF and OBJ plugins link.
+            folders = dict.fromkeys(str(Path(prefix) / "bin") for _, _, prefix in scene_plugin_prefixes())
+            reference_env["PATH"] = os.pathsep.join([*folders, reference_env.get("PATH", "")])
     if BUILD is not None:
         reference = summary_of(run([sys.executable, "-I", SCRIPT, "--source", SOURCE, "--out", WORK / "out_reference",
                                     "--cache", CACHE_ROOT / "reference"] + packages + usd,
@@ -393,8 +406,8 @@ def main() -> int:
     if WITH_USD:
         assert any(os.path.basename(m).lower() == USD_LIBRARY and under(m, [site])
                    for m in wheel["modules_after_render"]), "prismrt.usd did not load the wheel's USD"
-        for name, _ in SCENE_PLUGINS:
-            assert any(os.path.basename(m) == name + PLUGIN_SUFFIX and under(m, [site])
+        for name, _, _ in SCENE_PLUGINS:
+            assert any(os.path.basename(m) in plugin_files(name) and under(m, [site])
                        for m in wheel["modules_after_render"]), f"the wheel's {name} plugin was not loaded"
     cache_default = os.path.normcase(wheel["default_cache_directory"])
     assert not cache_default.startswith(site), cache_default
