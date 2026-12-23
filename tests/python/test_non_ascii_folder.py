@@ -18,7 +18,7 @@ import prismrt as prism
 from conftest import SOURCE
 
 sys.path.insert(0, str(SOURCE / "tests/unit/cli"))
-from non_ascii_folders import COLOR_CONFIG, NAMES, make_scenes  # noqa: E402
+from non_ascii_folders import NAMES, make_scenes, write_color_config  # noqa: E402
 
 SCENES = {"usd": "scene.usda", "gltf": "scene.gltf", "obj": "textured.obj"}
 
@@ -28,9 +28,8 @@ def folder_renderer(tmp_path_factory):
     """The process's first renderer, whose cache folder every other one shares."""
     folder = tmp_path_factory.mktemp("renderer") / NAMES[1]
     folder.mkdir()
-    (folder / "config.ocio").write_text(COLOR_CONFIG, encoding="utf-8")
-    yield prism.Renderer(cache_directory=folder / "cache", color_config=str(folder / "config.ocio"),
-                         disable_vulkan=True, log=False)
+    yield prism.Renderer(cache_directory=folder / "cache", color_config=write_color_config(folder), disable_vulkan=True,
+                         log=False)
     assert any(path.is_file() for path in (folder / "cache").rglob("*.exr")), "no texture in the cache folder"
 
 
@@ -112,7 +111,8 @@ LAUNCHER = """
 import ctypes, sys
 from pxr import Usd
 assert ctypes.windll.kernel32.GetACP() == 65001
-assert Usd.Stage.Open(sys.argv[1]).GetPrimAtPath("/World/Looks/Emitter").GetChildren()
+stage = Usd.Stage.Open(sys.argv[1])
+assert stage.GetPrimAtPath("/World/Looks/Emitter").GetChildren()
 """
 
 

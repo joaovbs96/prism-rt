@@ -1,11 +1,11 @@
 #include "usd/open_stage.h"
 
 #ifdef _WIN32
+#include "core/utf8_locale.h"
+
 #include <tbb/task_arena.h>
 #include <tbb/task_scheduler_observer.h>
 
-#include <clocale>
-#include <locale.h>
 #include <optional>
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -18,27 +18,6 @@ namespace prism::usd {
 namespace {
 
 #ifdef _WIN32
-
-// The C library's narrow file names are UTF-8 on the calling thread.
-class ScopedUtf8Locale {
-public:
-    ScopedUtf8Locale() : m_mode(_configthreadlocale(_ENABLE_PER_THREAD_LOCALE))
-    {
-        if (const char* current = std::setlocale(LC_CTYPE, nullptr)) m_previous = current;
-        std::setlocale(LC_CTYPE, ".UTF8");
-    }
-    ~ScopedUtf8Locale()
-    {
-        std::setlocale(LC_CTYPE, m_previous.c_str());
-        _configthreadlocale(m_mode);
-    }
-    ScopedUtf8Locale(ScopedUtf8Locale const&) = delete;
-    ScopedUtf8Locale& operator=(ScopedUtf8Locale const&) = delete;
-
-private:
-    int m_mode;
-    std::string m_previous;
-};
 
 // Every thread of an arena has a UTF-8 locale while it works there.
 class Utf8LocaleObserver : public tbb::task_scheduler_observer {

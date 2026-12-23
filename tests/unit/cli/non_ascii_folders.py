@@ -54,12 +54,14 @@ over "World"
 }
 """
 
+# Its view reads a LUT file beside it.
 COLOR_CONFIG = """ocio_profile_version: 2
 
+search_path: .
 roles: {default: ACEScg, scene_linear: ACEScg, data: Raw}
 displays:
   Display:
-    - !<View> {name: Raw, colorspace: Raw}
+    - !<View> {name: Half, colorspace: Half}
 colorspaces:
   - !<ColorSpace> {name: ACEScg, encoding: scene-linear, isdata: false}
   - !<ColorSpace>
@@ -68,8 +70,19 @@ colorspaces:
     encoding: scene-linear
     isdata: false
     from_scene_reference: !<MatrixTransform> {matrix: [1.70505, -0.62179, -0.08326, 0, -0.13026, 1.1408, -0.01055, 0, -0.024, -0.12897, 1.15297, 0, 0, 0, 0, 1]}
+  - !<ColorSpace>
+    name: Half
+    isdata: false
+    from_scene_reference: !<FileTransform> {src: half.spi1d}
   - !<ColorSpace> {name: Raw, encoding: data, isdata: true}
 """
+LUT = "Version 1\nFrom 0.0 1.0\nLength 2\nComponents 1\n{\n0.0\n0.5\n}\n"
+
+
+def write_color_config(folder):
+    (folder / "half.spi1d").write_text(LUT, encoding="utf-8")
+    (folder / "config.ocio").write_text(COLOR_CONFIG, encoding="utf-8")
+    return str(folder / "config.ocio")
 
 
 def make_scenes(folder, source):
@@ -114,8 +127,7 @@ def scenes(prism, compare, source, hydra, work):
     for name in NAMES:
         folder = work / name
         make_scenes(folder, source)
-        (folder / "config.ocio").write_text(COLOR_CONFIG, encoding="utf-8")
-        env = {**os.environ, "PRISM_CACHE_DIR": str(folder / "cache"), "OCIO": str(folder / "config.ocio"),
+        env = {**os.environ, "PRISM_CACHE_DIR": str(folder / "cache"), "OCIO": write_color_config(folder),
                "PRISM_DISABLE_VULKAN": "1", "PRISM_DEVICE": "cpu"}
         if libraries:  # an installation in the folder
             shutil.copytree(libraries, folder / "libraries")
