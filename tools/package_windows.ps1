@@ -115,7 +115,9 @@ if (-not $UsdviewScript -or -not (Test-Path -LiteralPath $UsdviewScript)) {
     if (Test-Path -LiteralPath $candidate) { $UsdviewScript = $candidate }
 }
 if (-not $DxcDir) {
-    $DxcDir = if ($env:PRISM_DXC) { Split-Path -Parent $env:PRISM_DXC }
+    # The build's DXC, which wrote its shader pack.
+    $dxc = Pick "" @("PRISM_DXC") (Cache-Value "PRISM_DXC_EXECUTABLE")
+    $DxcDir = if ($dxc) { Split-Path -Parent $dxc }
               elseif ($env:VULKAN_SDK) { Join-Path $env:VULKAN_SDK "Bin" } else { "" }
 }
 if (-not $OutputDir) { $OutputDir = Join-Path $root "local\package" }
@@ -654,6 +656,11 @@ $checkScript = "import sys; sys.path.insert(0, sys.argv[1]); import build_wheel;
 & (Join-Path $PythonRoot "python.exe") -I -c $checkScript (Join-Path $root "tools") `
     (Join-Path $pkg "prism_python.bat") (Join-Path $pkg "prism_render.bat")
 if ($LASTEXITCODE) { throw "the package does not open the scene plugin fixtures ($LASTEXITCODE)" }
+#     The packaged library accepts the packaged shader pack.
+if (Test-Path -LiteralPath (Join-Path $pkg "bin\prism_shaders.pack")) {
+    & (Join-Path $pkg "prism_python.bat") (Join-Path $root "tests\python\wheel_shader_pack.py")
+    if ($LASTEXITCODE) { throw "the package does not use its shader pack ($LASTEXITCODE)" }
+}
 Get-ChildItem -LiteralPath $pkg -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 Get-ChildItem -LiteralPath $pkg -Recurse -File -Filter "*.pyc" | Remove-Item -Force
 

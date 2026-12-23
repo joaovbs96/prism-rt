@@ -95,8 +95,7 @@ int main(int argc, char** argv)
             auto const& shader = sources[i];
             auto& [key, bytes] = entries[i];
             key = HlslPackKey(shader.source, HlslTarget::Spirv, shader.stage);
-            const fs::path kept = work /
-                (SourceDigest(key + HlslCompilerSignature(HlslTarget::Spirv, shader.stage)) + ".pack.spv");
+            const fs::path kept = KeptShaderFile(work, key, shader.stage);
             bytes = ReadFile(kept);
             if (!bytes.empty()) return;
             std::string message;
@@ -109,9 +108,11 @@ int main(int argc, char** argv)
             ++compiled;
             fs::path partial = kept;
             partial += ".tmp";
-            std::ofstream(partial, std::ios::binary).write(bytes.data(), std::streamsize(bytes.size()));
+            std::ofstream out(partial, std::ios::binary);
+            out.write(bytes.data(), std::streamsize(bytes.size()));
+            out.close();
             std::error_code renamed;
-            fs::rename(partial, kept, renamed);
+            if (out) fs::rename(partial, kept, renamed); // a cut file (a full disk) is not kept
         }, tbb::simple_partitioner());
     });
     if (failed.load() > 0) return 1;

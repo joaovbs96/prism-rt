@@ -14,7 +14,8 @@
    /bin and the venv's bin); no PYTHONPATH, PXR_*, PRISM_*, OCIO,
    MDL_SDK_ROOT; ``python -I``. Then, in the same environment,
    tests/python/wheel_default_dome.py: a scene without lights is lit by the
-   default dome, whose texture the wheel carries.
+   default dome, whose texture the wheel carries, and
+   tests/python/wheel_shader_pack.py: the wheel's library accepts its shader pack.
 4. Runs the same script with the build tree's package (reference), with the
    scene plugins' folders on PXR_PLUGINPATH_NAME.
 5. Checks: the images (one denoised by OIDN's CPU device; with USD, a
@@ -63,7 +64,8 @@ _parser.add_argument("--wheel-dir", help="install the prismrt wheels in this fol
 _parser.add_argument("--build-dir", help="build tree for the reference render (default: PRISM_TEST_BUILD)")
 _parser.add_argument("--compare", help="prism_compare_images (default: PRISM_TEST_COMPARE)")
 _parser.add_argument("--vulkan", action="store_true",
-                     help="also a Vulkan render, whose raygen shader the wheel's shader pack must hold")
+                     help="also a Vulkan render, whose raygen shader must come from the wheel's shader pack: "
+                          "for a machine whose GPU has ray tracing pipelines, before a release")
 _parser.add_argument("--work-dir", help="staging folder (with --wheel-dir)")
 ARGS = _parser.parse_args()
 WHEEL_DIR = Path(ARGS.wheel_dir).resolve() if ARGS.wheel_dir else None
@@ -348,6 +350,9 @@ def main() -> int:
     dome_run = run([python, "-I", DOME_SCRIPT, "--cache", CACHE_ROOT / "wheel_dome"], logs / "default_dome.log",
                    env=clean, cwd=WORK)
     assert any(line.startswith("DEFAULT_DOME ") for line in dome_run.stdout.splitlines()), dome_run.stdout
+    # The shader pack (the Windows and Linux wheels): no GPU is needed.
+    if any(venv.rglob("prism_shaders.pack")):
+        run([python, "-I", PACK_SCRIPT], logs / "shader_pack.log", env=clean, cwd=WORK)
 
     # 4. The build tree (its DLL directories come from _build_config.py).
     reference_env = {k: v for k, v in os.environ.items()
@@ -415,9 +420,9 @@ def main() -> int:
     assert wheel["denoising"], wheel["denoising_note"]
 
     if ARGS.vulkan:
-        run([python, "-I", PACK_SCRIPT, "--cache", CACHE_ROOT / "wheel_pack"], logs / "shader_pack.log",
+        run([python, "-I", PACK_SCRIPT, "--vulkan", "--cache", CACHE_ROOT / "wheel_pack"], logs / "shader_pack_vulkan.log",
             env=clean | {"PRISM_GPU_VERBOSE": "1", "PRISM_VULKAN_CALLABLES": "1"}, cwd=WORK)
-        log = (logs / "shader_pack.log").read_text(encoding="utf-8", errors="replace")
+        log = (logs / "shader_pack_vulkan.log").read_text(encoding="utf-8", errors="replace")
         assert "shader pack: found a shader library" in log, log
         assert "shader pack: no entry for a shader library" not in log, log
 

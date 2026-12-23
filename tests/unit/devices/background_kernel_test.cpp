@@ -242,8 +242,10 @@ void TestSwap(prism::Renderer const& renderer)
     session.restart();
     bool preparing = false;
     // The state is the last accumulation's until the render thread takes the restart.
+    const auto start = Clock::now();
     for (prism::SessionStatus status = session.status();
-         status.accumulations == accumulations || status.state == prism::SessionState::Running;
+         (status.accumulations == accumulations || status.state == prism::SessionState::Running) &&
+         Clock::now() - start < std::chrono::seconds(300);
          status = session.status()) {
         preparing |= status.preparing;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <iostream>
 #include <string_view>
@@ -88,6 +89,12 @@ std::string PackCompiler()
 #endif
 }
 
+std::filesystem::path KeptShaderFile(std::filesystem::path const& work, std::string const& key, HlslStage const& stage,
+                                     std::string const& compiler)
+{
+    return work / (SourceDigest(key + HlslCompilerSignature(HlslTarget::Spirv, stage) + compiler) + ".pack.spv");
+}
+
 bool WriteShaderPack(std::filesystem::path const& file, std::string const& note,
                      std::vector<std::pair<std::string, std::vector<char>>> const& entries, std::string* error)
 {
@@ -165,6 +172,12 @@ std::string ShaderPack::problem() const
     return m_note == PackCompiler() ? std::string() : "another version of DXC wrote it";
 }
 
+bool ShaderPack::intact() const
+{
+    std::vector<char> bytes;
+    return std::all_of(m_entries.begin(), m_entries.end(), [&](auto const& entry) { return find(entry.first, &bytes); });
+}
+
 bool ShaderPack::find(std::string const& key, std::vector<char>* bytes, bool* damaged) const
 {
     if (damaged) *damaged = false;
@@ -205,16 +218,32 @@ std::filesystem::path ShaderPackFile(char const* setting, char const* dxcOverrid
                                                                                         : std::filesystem::path{};
 }
 
+std::filesystem::path ShaderPackFile()
+{
+#ifdef PRISM_DXC_EXECUTABLE
+    const char* configured = PRISM_DXC_EXECUTABLE;
+#else
+    const char* configured = nullptr;
+#endif
+    return ShaderPackFile(Utf8Getenv("PRISM_SHADER_PACK"), Utf8Getenv("PRISM_DXC"), Utf8Getenv("PRISM_DXC_DEFAULT"),
+                          configured, LibraryDirectory());
+}
+
+std::string ShaderPackStatus(std::filesystem::path const& file, std::string const& source, HlslStage const& stage)
+{
+    if (file.empty()) return "none";
+    const ShaderPack pack(file);
+    if (const std::string problem = pack.problem(); !problem.empty()) return "not used: " + problem;
+    if (!pack.intact()) return "not used: it is damaged";
+    std::vector<char> bytes;
+    if (!pack.find(HlslPackKey(source, HlslTarget::Spirv, stage), &bytes)) return "not used: it holds other shaders";
+    return std::format("{} shaders ({})", pack.size(), pack.note());
+}
+
 bool PackedShader(std::string const& source, HlslTarget target, HlslStage const& stage, std::vector<char>* bytes)
 {
     static ShaderPack const* const pack = []() -> ShaderPack const* {
-#ifdef PRISM_DXC_EXECUTABLE
-        const char* configured = PRISM_DXC_EXECUTABLE;
-#else
-        const char* configured = nullptr;
-#endif
-        const auto file = ShaderPackFile(Utf8Getenv("PRISM_SHADER_PACK"), Utf8Getenv("PRISM_DXC"),
-                                         Utf8Getenv("PRISM_DXC_DEFAULT"), configured, LibraryDirectory());
+        const auto file = ShaderPackFile();
         if (file.empty()) return nullptr;
         return new ShaderPack(file); // for the process's lifetime
     }();

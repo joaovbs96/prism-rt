@@ -889,6 +889,8 @@ def main() -> int:
     # Python writes are removed before the archive.
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     check_render(package)
+    if (package / "lib" / "prism_shaders.pack").is_file():
+        subprocess.run([package / "prism_python.sh", ROOT / "tests/python/wheel_shader_pack.py"], check=True)
     if usdview:
         check_scene_plugins(package / "prism_python.sh", package / "prism_render.sh")
         check_usdview(package)
