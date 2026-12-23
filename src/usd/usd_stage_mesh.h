@@ -470,6 +470,7 @@ private:
     std::vector<Material*> subsetMaterials(pxr::UsdPrim const& prim);
 
     size_t shapeFor(pxr::UsdPrim const& prim, bool instanced);
+    void readShape(Shape& shape);
 
     // A shape's mesh for the scene: views of its Vt arrays, which the scene
     // holds through the shared source.
