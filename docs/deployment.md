@@ -113,6 +113,8 @@ python3 tools/package_linux.py --build-dir build-linux --out <folder>
 - It needs `patchelf`, `readelf` and `strip`.
 - `--python`, `--commit` and `--skip-archive` work as on macOS.
 - The C and C++ runtimes, the Vulkan loader and the graphics libraries that Qt loads come from the system.
+- The image libraries that Qt or Tk may also load from the system (libpng, zlib, libjpeg, FreeType and others) have names of their own (`libpng16-prism.so.16`), so the package never uses, or replaces, the system's copy. The other libraries keep their names, because programs built with the SDK link them.
+- A package can be moved to another folder. An install (`cmake --install`) cannot: install it again with the new `--prefix`.
 
 Check a package as on macOS.
 
@@ -125,7 +127,7 @@ tools/build_wheels_manylinux.sh --package --pbrt-source <usd-pbrt> --mitsuba-sou
 
 This builds the package in a container, for glibc 2.28 and later, with its own Python, OpenUSD with usdview and the Hydra delegate. The private Python has no `ssl`, `sqlite3`, `readline`, `curses` or `dbm` modules, and the OCIO menu of its usdview is empty.
 
-The build then tests the package's command line in a clean image without OpenGL, X11 or a Vulkan loader (`tools/ci/package_no_gpu_test.sh`): the Cornell box renders the same pixels twice on the CPU fallback, `--device vulkan` fails with the loader's message, and a program built against the public headers and `lib/` renders through the API. Every library must resolve; outside the command line's path, only the graphics and windowing libraries may be missing. The script also runs outside the container, on a package archive.
+The build then tests the package's command line in a clean image without OpenGL, X11 or a Vulkan loader (`tools/ci/package_no_gpu_test.sh`): the Cornell box renders the same pixels twice on the CPU fallback, `--device vulkan` fails with the loader's message, a program built against the public headers and `lib/` renders through the API, a program built with `find_package(Prism)` renders, and the command line still works after the package is moved to another folder. Every library must resolve; outside the command line's path, only the graphics and windowing libraries may be missing. The script also runs outside the container, on a package archive.
 
 ## Dependency versions
 

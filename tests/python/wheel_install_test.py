@@ -16,6 +16,10 @@
    tests/python/wheel_default_dome.py: a scene without lights is lit by the
    default dome, whose texture the wheel carries, and
    tests/python/wheel_shader_pack.py: the wheel's library accepts its shader pack.
+   On Linux the script runs once more with an empty library loaded first
+   under the usual name of each one the wheel bundles (libpng16.so.16 for its
+   libpng16-prism.so.16), as other software may load an older copy: the same
+   images.
    With USD, the `prismrt` command: --version, --help, a bad argument
    (a non-zero exit), and a CPU render bit-identical to the build tree's
    PrismRT (without a build tree, to a second run).
@@ -147,6 +151,25 @@ def run(command, log: Path, **kwargs) -> subprocess.CompletedProcess:
         print(completed.stdout + completed.stderr)
         raise SystemExit(f"failed ({completed.returncode}): see {log}")
     return completed
+
+
+def other_libraries(venv: Path, folder: Path, logs: Path) -> list[Path]:
+    """Empty libraries under the usual names of the ones the wheel bundles
+    (tools/wheel_linux.py, private_name), or none without a C compiler."""
+    compiler = next(filter(None, map(shutil.which, ("cc", "gcc", "clang"))), None)
+    if compiler is None:
+        print("note: no C compiler: the run with other libraries loaded first is skipped")
+        return []
+    names = sorted({path.name.replace("-prism.so", ".so") for path in venv.rglob("*-prism.so*")})
+    for expected in ("libpng16.so.16", "libz.so.1", "libtbb.so.12"):
+        assert expected in names, f"the wheel bundles no {expected} under a name of its own: {names}"
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir()
+    for name in names:
+        run([compiler, "-shared", "-nostdlib", "-x", "c", os.devnull, f"-Wl,-soname,{name}", "-o", folder / name],
+            logs / "other_libraries.log")
+    return [folder / name for name in names]
 
 
 def build_program() -> Path | None:
@@ -404,7 +427,7 @@ def main() -> int:
     assert installed_names() == expected, installed_names()
 
     # 3. The wheel, sanitized.
-    for run_name in ("wheel", "wheel_dome", "wheel_pack", "reference"):
+    for run_name in ("wheel", "wheel_dome", "wheel_pack", "wheel_others", "reference"):
         cache = CACHE_ROOT / run_name
         if cache.exists():
             shutil.rmtree(cache)
@@ -426,6 +449,19 @@ def main() -> int:
     wheel_run = run([python, "-I", SCRIPT, "--source", SOURCE, "--out", WORK / "out_wheel",
                      "--cache", CACHE_ROOT / "wheel"] + usd, logs / "render_wheel.log", env=clean, cwd=WORK)
     wheel = summary_of(wheel_run)
+    others = other_libraries(venv, WORK / "other_libraries", logs) if sys.platform.startswith("linux") else []
+    if others:
+        preload = [argument for library in others for argument in ("--preload", library)]
+        crowded = summary_of(run([python, "-I", SCRIPT, "--source", SOURCE, "--out", WORK / "out_wheel_others",
+                                  "--cache", CACHE_ROOT / "wheel_others"] + usd + preload,
+                                 logs / "render_wheel_others.log", env=clean, cwd=WORK))
+        assert crowded["files"] == wheel["files"], (crowded["files"], wheel["files"])
+        loaded = {os.path.basename(module) for module in crowded["modules_after_import"]}
+        assert {library.name for library in others} <= loaded, "the other libraries were not loaded first"
+        for name in wheel["files"]:
+            assert (WORK / "out_wheel_others" / f"{name}.npy").read_bytes() == \
+                (WORK / "out_wheel" / f"{name}.npy").read_bytes(), f"{name} differs with other libraries loaded first"
+        print(f"{len(others)} libraries of the usual names loaded first: the same images")
     # The default dome (wheel_default_dome.py), in a process of its own: the
     # images compared below are those of wheel_render.py alone.
     dome_run = run([python, "-I", DOME_SCRIPT, "--cache", CACHE_ROOT / "wheel_dome"], logs / "default_dome.log",

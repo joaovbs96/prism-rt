@@ -11,11 +11,18 @@ install(TARGETS PrismRT RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
 # static modules Prism::prism_io, Prism::prism_gltf and Prism::prism_obj.
 set(_prism_sdk_libraries prism prism_usd prism_io prism_gltf prism_obj)
 set(_prism_sdk_exports PrismTargets PrismUsdTargets PrismIoTargets PrismGltfTargets PrismObjTargets)
+# The prism_sdk component is what a release package adds to its own runtime files: the headers, the
+# import libraries of the two shared libraries and their CMake package files. The libraries themselves
+# (RUNTIME and LIBRARY) are not in it, because a package carries its own, relinked copies.
 foreach(_prism_library _prism_export IN ZIP_LISTS _prism_sdk_libraries _prism_sdk_exports)
+    set(_prism_archive_component "")
+    if(_prism_library MATCHES "^prism(_usd)?$")
+        set(_prism_archive_component COMPONENT prism_sdk)
+    endif()
     install(TARGETS ${_prism_library} EXPORT ${_prism_export}
         RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
         LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}"
-        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+        ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}" ${_prism_archive_component})
 endforeach()
 # vk_oidn's prefilter weights beside the installed prism module, where the
 # Vulkan denoiser reads them (vk_oidn/).
@@ -40,6 +47,7 @@ endif()
 # The SDK headers (std-only except prism/usd.h); prism_sdk_consumer_test builds
 # against this component alone.
 install(DIRECTORY include/prism DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" COMPONENT prism_headers)
+install(DIRECTORY include/prism DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}" COMPONENT prism_sdk)
 # The material preview's stage beside prism_usd (MaterialPreviewScene()).
 if(WIN32)
     set(_prism_preview_destination "${CMAKE_INSTALL_BINDIR}/resources")

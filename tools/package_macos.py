@@ -271,6 +271,13 @@ def main() -> int:
         copy_file(stage / "lib" / name, package / "lib" / name, copied)
     copy_tree(stage / "lib/resources", package / "lib/resources", copied)
     copy_tree(stage / "lib/usd/plugins", package / "lib/usd/plugins", copied)
+    # The C++ SDK (docs/sdk.md): the public headers and the CMake package (find_package(Prism CONFIG))
+    # of libprism and libprism_usd, which name the libraries in lib.
+    subprocess.run(["cmake", "--install", str(build), "--component", "prism_sdk", "--prefix", str(package)],
+                   check=True, capture_output=True)
+    for sdk_file in ("include/prism/renderer.h", "lib/cmake/Prism/PrismConfig.cmake", "lib/cmake/Prism/PrismTargets.cmake"):
+        if not (package / sdk_file).is_file():
+            raise SystemExit(f"the SDK install has no {sdk_file}")
     # The prismrt Python package in lib/python, for the private Python. Its
     # extension modules find libprism and libprism_usd through the build
     # tree's rpath: in the stage that rpath names the stage's lib/, so the

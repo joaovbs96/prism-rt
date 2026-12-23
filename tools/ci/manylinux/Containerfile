@@ -336,8 +336,9 @@ COPY --from=package-usdview /package/ /
 #      in the no-gpu image, every ELF file's libraries found (ldd), the Cornell
 #      box rendered twice on --device auto (the same pixels, the CPU fallback
 #      and its reason in the log), --device vulkan refused for the missing
-#      loader, and a program built against the public headers and the
-#      package's libprism rendering through the public API. The files outside
+#      loader, a program built against the public headers and the package's
+#      libprism rendering through the public API, and one built with
+#      find_package(Prism) on the package alone (tests/sdk_release). The files outside
 #      the command line's path may miss only the graphics and windowing
 #      libraries the package leaves to the system, so --as-needed must keep
 #      libGL out of PrismRT, libprism and libprism_usd. Its failure fails the
@@ -346,10 +347,13 @@ FROM no-gpu AS package-usdview-test
 COPY --from=compare-tool /opt/compare/ /opt/compare/
 COPY source/include/prism/ /src/sdk/include/prism/
 COPY source/tests/sdk_consumer/consumer.cpp source/tests/sdk_consumer/render.cpp /src/sdk/
+COPY source/tests/sdk_release/ /src/tests/sdk_release/
+COPY source/tests/sdk_package/core.cpp /src/tests/sdk_package/
 COPY source/tools/ci/package_no_gpu_test.sh /src/
 COPY --from=package-usdview /package/ /archive/
 RUN mkdir -p /logs/package-usdview-test \
     && { /src/package_no_gpu_test.sh --usdview --compare /opt/compare/bin/prism_compare_images --sdk /src/sdk \
+            --sdk-release /src/tests/sdk_release \
             /archive/prismrt-*-linux-x86_64.tar.gz /work/package-usdview-test > /logs/package-usdview-test/test.log 2>&1; \
          status=$?; cp -r /work/package-usdview-test/logs/. /logs/package-usdview-test/ 2>/dev/null; \
          cat /logs/package-usdview-test/test.log; rm -rf /work; exit $status; }
