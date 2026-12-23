@@ -194,7 +194,7 @@ options.camera_desc = prism.usd.load_camera("shot.usda", file.view.camera)
 session = renderer.create_session(scene, options, samples=64)   # your own values last
 ```
 
-- The result has the prim's `view` (camera, resolution, data window), its raster `products` (output path and vars), `included_purposes`, `material_binding_purposes`, `rendering_color_space`, and one attribute per `prism:*` setting: `None` unless the prim authors it.
+- The result has the prim's `view` (camera, resolution, data window), its raster `products` (output path and vars), `included_purposes`, `material_binding_purposes`, `rendering_color_space`, and one attribute per `prism:*` setting that applies to a render: `None` unless the prim authors it.
 - To write the products as the command line does, render each product's view and pass the result to `prism.usd.write_product`:
 
 ```python

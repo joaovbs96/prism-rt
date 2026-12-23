@@ -203,9 +203,9 @@ The image a viewport shows while you move the camera, before the full render.
 | `prism:preview:targetMs` | 33 | 1 to 1000 | Hydra | None | Target time per preview, 1 to 1000 ms |
 | `prism:preview:maxDimension` | 0 | 0 to 1024 | Hydra | None | Longest edge, 16 to 1024 pixels; 0 is 96 on the CPU (up to 256 for the CPU preview that covers a GPU's preparation) and, on a GPU, the full resolution with adaptive previews (512 without) |
 | `prism:preview:refinementDelayMs` | 30 | 0 to 2000 | Hydra | None | Wait after a camera move, or after material values edited faster than this, before the full render, 0 to 2000 ms |
-| `prism:preview:mode` | `approximate` | | Hydra | None | `approximate`: a noise-free approximation of direct light, the same image for every frame of a still camera, at up to the viewport's resolution. `direct`: one sample per pixel of direct light only (the lights and emitters the camera sees, and the light that reaches the first surface it sees), noisy but unbiased. `pathTraced`: a reduced-resolution path trace (the full light transport). The default is `approximate` in interactive hosts and `pathTraced` when `enableInteractive` is false; a value set by the host or a prim wins |
+| `prism:preview:mode` | `approximate` | | Hydra | None | `approximate`: a short path trace with an edge-aware filter, the same image for every frame of a still camera, at up to the viewport's resolution. `direct`: one sample per pixel of direct light only (the lights and emitters the camera sees, and the light that reaches the first surface it sees), noisy but unbiased. `pathTraced`: a reduced-resolution path trace (the full light transport). The default is `approximate` in interactive hosts and `pathTraced` when `enableInteractive` is false; a value set by the host or a prim wins |
 | `prism:preview:minScale` | 0.1 | 0.1 to 1 | Hydra | None | Approximate and direct previews: the smallest preview, as a fraction of the viewport's long edge, 0.1 to 1. Previews are sized to `targetMs` between this and the full viewport, and magnified bilinearly. The default is 0.1 in interactive hosts and 0.5 when `enableInteractive` is false; a value set by the host or a prim wins |
-| `prism:preview:denoise` | false | | Hydra | None | Direct previews: denoise with the albedo and normal guides at fast quality (on the GPU device's denoiser, or OIDN on the CPU). The raw preview shows while the denoiser's kernels build. Approximate previews have no noise and are never denoised |
+| `prism:preview:denoise` | false | | Hydra | None | Direct previews: denoise with the albedo and normal guides at fast quality (on the GPU device's denoiser, or OIDN on the CPU). The raw preview shows while the denoiser's kernels build. Approximate previews are filtered already and are never denoised |
 | `prism:preview:holdSamples` | 0 | 0 and up | Hydra | None | After an approximate or direct preview, keeps it on display until the full render has this many samples (0: from the first pass). Ends after `holdMs`, so a slow render is never frozen |
 | `prism:preview:holdMs` | 0 (`PRISM_PREVIEW_HOLD_MS`) | 0 to 2000 | Hydra | None | The longest an approximate or direct preview stays on display after the full render starts, 0 to 2000 ms. Unset with `holdSamples` above 0: 500 ms |
 
@@ -232,11 +232,11 @@ See [Colour management](color_management.md).
 | --- | --- | --- | --- | --- | --- |
 | `prism:color:ocioConfig` | empty | | `--ocio-config` | Scene | OpenColorIO config. Empty uses `OCIO`, then `ocio://studio-config-latest` |
 | `prism:color:workingSpace` | empty (`PRISM_WORKING_SPACE`) | | `--working-space` | Scene | Working space, such as `acescg`. Empty uses `renderingColorSpace`, then `lin_rec709` |
-| `prism:color:display`, `prism:color:view` | empty | `--display`, `--view` | None | Display and view of 8-bit files. Hydra hosts use their own. With the built-in config an empty view is `Un-tone-mapped`; a config of your own keeps its default view |
+| `prism:color:display`, `prism:color:view` | empty | | `--display`, `--view` | None | Display and view of 8-bit files. Hydra hosts use their own. With the built-in config an empty view is `Un-tone-mapped`; a config of your own keeps its default view |
 | `prism:color:outputSpace` | empty | | `--output-space` | Restart | Scene-linear colour space of the images given to the host (Hydra) or written to EXR files (CLI, C++, Python). Empty is the working space |
 | `prism:color:exposure` | 0 | any (slider -10 to 10, step 0.1) | `--exposure` | Restart | Exposure in stops, on top of the camera's. Scales the colour, denoised colour and radiance AOVs |
 | `prism:color:aovColorSpace` | read-only | | Hydra | None | The colour space of the colour AOV |
-| `renderingColorSpace` | unset | none | Scene | USD's own attribute for the working space. `prism:color:workingSpace` and `PRISM_WORKING_SPACE` take precedence |
+| `renderingColorSpace` | unset | | none | Scene | USD's own attribute for the working space. `prism:color:workingSpace` and `PRISM_WORKING_SPACE` take precedence |
 
 `prism_hydra_render` sets the output space with `--output-space` and the exposure with `--exposure`.
 

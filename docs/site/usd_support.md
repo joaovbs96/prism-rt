@@ -15,7 +15,7 @@ What PrismRT reads from a USD scene, on the command line, in Hydra hosts, and fr
 | Primvars | Yes | All interpolations. Materials read them with `geompropvalue` |
 | Texture coordinates | Yes | Any number of sets, by name |
 | Tangents | Partial | Computed from the UVs and averaged over the faces around a vertex; authored tangents are not read |
-| Curves | Partial | `BasisCurves`: linear and cubic (Bezier, B-spline, Catmull-Rom), every wrap, widths of every interpolation, primvars. They render as round tubes on every device, with MaterialX hair BSDFs (`chiang_hair_bsdf`). Ribbons (authored normals) render as tubes; Hermite and `NurbsCurves` are skipped. Without widths a curve is 1 scene unit wide (`prism:geometry:defaultCurveWidth`). Animated points are not motion-blurred |
+| Curves | Partial | `BasisCurves`: linear and cubic (Bezier, B-spline, Catmull-Rom), every wrap, widths of every interpolation, primvars. They render as round tubes on every device, with MaterialX hair BSDFs (`chiang_hair_bsdf`). Ribbons (authored normals) render as tubes; Hermite and `NurbsCurves` are skipped. Without widths a curve is 1 scene unit wide (`prism:geometry:defaultCurveWidth`). Animated points are not motion-blurred. See [Curves and hair](../curves.md) |
 | Points | No | |
 | Volumes (`UsdVol`, OpenVDB) | Partial | A `Volume` of `OpenVDBAsset` fields renders on every device, with a MaterialX volume material or as a default volume ([below](#volumes)). Fog and smoke inside a closed mesh work as a [material](#media) |
 
@@ -79,7 +79,7 @@ A scene with no lights, no dome light and no emissive geometry or volume gets a 
 
 - on the command line, in C++ and in Python, a dome with USD's default dome texture. `--default-dome false` (C++ `SceneOptions::defaultDome`, Python `default_dome=False`) leaves the scene black;
 - standalone tools (the command line, the SDK and Python) add the default dome to unlit scenes; inside a host application (and in `prism_hydra_render`, which acts as one), the host's default-light setting decides, and the dome is applied to every scene;
-- in usdview, usdview's own default dome light, which PrismRT's usdview plugin (`prismUsdview`) turns on. **Lights > Enable Default Dome Light** turns it off. As with every Hydra renderer, the light is applied to every scene: it adds to the scene's lights and dome lights, and emissive geometry does not turn it off, because you asked for the light.
+- in usdview, usdview's own default dome light, which PrismRT's usdview launchers turn on. **Lights > Enable Default Dome Light** turns it off. As with every Hydra renderer, the light is applied to every scene: it adds to the scene's lights and dome lights, and emissive geometry does not turn it off, because you asked for the light.
 
 The command line, the SDK and Python add their dome on their own, so they skip it when the scene has emissive geometry or an emissive volume, and log a warning that names the emissive materials. Pass `--env`, `--env-color` or a dome light to light such a scene.
 

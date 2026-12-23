@@ -240,7 +240,7 @@ With denoising on (the default), the `color` AOV that a host reads is the denois
 ## Known limitations
 
 - `BasisCurves` render as round tubes on every device. `NurbsCurves` and points are not rendered. Volume prims (UsdVol, OpenVDB) render under their MaterialX volume material, or from their `density` field with the default volume, on every device; an edit of a volume, its field or its material rebuilds the scene. Media inside closed meshes do render. See [USD support](site/usd_support.md).
-- If the GPU fails during a render, the render stops with the warning `PrismRT: the render failed: <reason>`.
+- If the GPU device is lost during a render on the automatic device, the render starts again on the CPU ([Devices](devices.md#fallback-to-the-cpu)). Other GPU failures during a render stop it with the warning `PrismRT: the render failed: <reason>`.
 - The extra clip planes of a camera are ignored.
 - The Linux package has empty OpenColorIO menus in usdview. Use the [launcher variables](#launcher-variables).
 - On Windows, OpenUSD in a host whose code page is not UTF-8 finds neither plugins in a `PXR_PLUGINPATH_NAME` folder with non-ASCII characters nor `.mtlx` files that a stage references in such a folder. The packaged usdview has no such limit.

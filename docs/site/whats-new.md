@@ -1,0 +1,48 @@
+# What's new in 1.1
+
+The changes of 1.1 that you are likely to notice, grouped by what you do. If you come from 1.0, also read [Upgrading from 1.0](upgrading.md). The [changelog](changelog.md) lists every change and fix.
+
+## Look
+
+| New | How to use it | Reference |
+| --- | --- | --- |
+| **Curves and hair.** USD `BasisCurves` render as round tubes on the CPU, Vulkan and Metal | Open a scene that has curves. Bind a material with `chiang_hair_bsdf` for hair | [Curves and hair](../curves.md) |
+| **Volumes.** OpenVDB fog, smoke and fire render on the CPU, Vulkan and Metal | Open a scene with `UsdVol` `Volume` prims. Bind a MaterialX `volumematerial` for the look | [Volumes](../volumes.md) |
+| **Smooth tangents.** Normal maps and anisotropic reflections no longer show the faces of a smooth USD mesh | Nothing to set | [Render settings](../hydra_settings.md) |
+| **Displacement on GeomSubsets.** Each subset's material displaces its own faces | Nothing to set | [USD support](usd_support.md#geometry) |
+| **Fewer fireflies in low-roughness glass** | Nothing to set | [Changelog](changelog.md) |
+| **Fine textures keep their brightness on the GPU** | Nothing to set. PrismRT writes its GPU texture cache files once more | [Caches](../caches.md) |
+
+## Speed
+
+| New | How to use it | Reference |
+| --- | --- | --- |
+| **The first GPU image comes sooner** on Vulkan: an interactive render starts while the main shader still compiles | Automatic. The packages and wheels for Windows and Linux carry common shaders already compiled. In C++ and Python, call `prepareDevice` or `prepare_device` before you load the scene | [The first GPU image](../gpu_startup.md) |
+| **Approximate previews.** While the camera moves in usdview, you see a short, filtered path trace that stays still when the camera does | Automatic. `prism:preview:mode` chooses `approximate`, `direct` or `pathTraced` | [Preview settings](../hydra_settings.md#preview-prismpreview) |
+| **The full render follows a camera move sooner** | Automatic. `prism:preview:refinementDelayMs` is now 30 | [Preview settings](../hydra_settings.md#preview-prismpreview) |
+| **Instance edits are faster** | Automatic | [Changelog](changelog.md) |
+| **Control of the CPU render threads** | `--cpu-reserved-threads`, `--cpu-worker-priority`, or the `prism:device:*` settings | [Device settings](../hydra_settings.md#device-prismdevice) |
+
+## Hosts
+
+| New | How to use it | Reference |
+| --- | --- | --- |
+| **PrismRT Viewer (preview).** A small window for USD, glTF and OBJ scenes and MaterialX materials | Run `prism_viewer.bat` in the Windows package, `prism_viewer.sh` in the others | [PrismRT Viewer](../viewer.md) |
+| **Hydra hosts keep their own tasks**, and stock picking and selection work | Automatic. `prism:hydra:nativeTasks` chooses PrismRT's tasks | [Hydra settings](../hydra_settings.md#hydra-prismhydra) |
+| **Tiles show as they finish** for hosts that read the colour AOV | Automatic | [Hydra internals](../hydra_internals.md#interactive-rendering) |
+| **A converged render is of the current scene and camera** | Read `IsConverged()`, then the `renderError` statistic | [Converged images](../hydra_internals.md#converged-images) |
+| **Turn the preview off** for still captures | `prism:preview:enabled` false; `preview_enabled` in Python | [Preview settings](../hydra_settings.md#preview-prismpreview) |
+| **glTF and OBJ through OpenUSD plugins.** With the plugins, the command line reads these files through them, and usdview and the PrismRT Viewer open them too | Automatic in a package or build that has the plugins. C++ `gltf::Load` and `obj::Load` keep the built-in loaders | [glTF](../gltf.md), [OBJ](../obj.md) |
+| **Houdini render settings** in the Solaris dialogs | Add `lib/usd/plugins/prism/houdini_plugins` of the package to `HOUDINI_PATH` | [Render settings](../hydra_settings.md) |
+| **Slider ranges** for numeric settings | Hosts read them from `prism:device:settingDescriptors` | [Render settings](../hydra_settings.md) |
+
+## Install
+
+| New | How to use it | Reference |
+| --- | --- | --- |
+| **OpenUSD 26.11.1 and MaterialX 1.39.6** in the packages and wheels | Install the new package or `pip install -U prismrt` | [Supported versions](supported-versions.md) |
+| **The C++ SDK in the packages** | `find_package(Prism CONFIG)` with `CMAKE_PREFIX_PATH` set to the package | [C++ SDK](../sdk.md#use-it-from-a-release-package) |
+| **The `prismrt` command** in the wheel | `prismrt --scene <file> --output out.png` after `pip install prismrt` | [Python](../python.md#the-prismrt-command) |
+| **A self-test** that checks your GPU against the CPU | `PrismRT --self-test`, or `python -m prismrt.self_test` | [Self-test](../self_test.md) |
+| **`find_package(Prism)` keeps the dependencies** PrismRT was built with | `CMAKE_PREFIX_PATH` needs no entries for them | [C++ SDK](../sdk.md) |
+| **macOS builds without Rosetta 2** (source builds) | Follow the build page | [Build PrismRT](../building.md) |

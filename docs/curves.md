@@ -1,0 +1,166 @@
+# Curves and hair
+
+PrismRT renders USD `BasisCurves` as round tubes, for hair, fur, grass, cables and yarn. It works on the CPU, Vulkan and Metal, in usdview, on the command line, and from C++ and Python.
+
+## What is read from USD
+
+| Attribute | Support |
+| --- | --- |
+| `type` | `linear` and `cubic` |
+| `basis` (cubic) | `bezier`, `bspline`, `catmullRom` |
+| `wrap` | `nonperiodic`, `periodic`, `pinned` |
+| `curveVertexCounts`, `points`, `curveIndices` | Yes |
+| `widths` | The diameter, in scene units. `constant`, `uniform`, `varying` or `vertex` |
+| `primvars` | `constant`, `uniform`, `varying` and `vertex`. Materials read them with `geompropvalue` |
+| Material binding | One material per prim |
+
+Instances work: native instances and `PointInstancer`. So do light and shadow linking and motion blur of the transform.
+
+**Widths.** Without widths, a curve is 1 scene unit wide, and the log says so. In a stage in metres that is very thick. Author `widths`, or change the default with `--default-curve-width`, `prism:geometry:defaultCurveWidth`, or `defaultCurveWidth` in C++ (`default_curve_width` in Python).
+
+**Texture coordinates.** A material reads the `st` primvar when the curves have one. Else `u` runs along the curve and `v` around it.
+
+## Materials
+
+Any surface material works on curves. For hair, use MaterialX's `chiang_hair_bsdf`, with these nodes to set it:
+
+| Node | Gives |
+| --- | --- |
+| `chiang_hair_roughness` | The three roughness inputs, from a longitudinal and an azimuthal roughness |
+| `deon_hair_absorption_from_melanin` | The absorption, from a melanin amount |
+| `chiang_hair_absorption_from_color` | The absorption, from a colour |
+
+`cuticle_angle` is in [0, 1]; 0.5 is no tilt. The hair BSDF ignores `tint_R`, `tint_TT`, `tint_TRT` and `curve_direction`. On geometry other than curves, a hair material renders black, with a warning.
+
+Curves without a material use `displayColor` and `displayOpacity`, as meshes do.
+
+## Example
+
+Save this as `hair.usda`:
+
+```usda
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 50
+        float horizontalAperture = 24
+        float verticalAperture = 24
+        double3 xformOp:translate = (0, 0, 3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Dome"
+    {
+        float inputs:intensity = 0.4
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:intensity = 2
+        float3 xformOp:rotateXYZ = (-30, 40, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def BasisCurves "Locks" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token type = "cubic"
+        uniform token basis = "bspline"
+        uniform token wrap = "pinned"
+        int[] curveVertexCounts = [4, 4, 4]
+        point3f[] points = [
+            (-0.3, -0.5, 0), (-0.4, -0.1, 0), (-0.2, 0.2, 0), (-0.3, 0.5, 0),
+            (0.0, -0.5, 0), (0.1, -0.1, 0), (-0.1, 0.2, 0), (0.0, 0.5, 0),
+            (0.3, -0.5, 0), (0.2, -0.1, 0), (0.4, 0.2, 0), (0.3, 0.5, 0)]
+        float[] widths = [0.06] (interpolation = "constant")
+        rel material:binding = </World/Hair>
+    }
+
+    def Material "Hair"
+    {
+        token outputs:mtlx:surface.connect = </World/Hair/Surface.outputs:out>
+
+        def Shader "Roughness"
+        {
+            uniform token info:id = "ND_chiang_hair_roughness"
+            float inputs:longitudinal = 0.25
+            float inputs:azimuthal = 0.4
+            float2 outputs:roughness_R
+            float2 outputs:roughness_TT
+            float2 outputs:roughness_TRT
+        }
+
+        def Shader "Melanin"
+        {
+            uniform token info:id = "ND_deon_hair_absorption_from_melanin"
+            float inputs:melanin_concentration = 0.6
+            float3 outputs:absorption
+        }
+
+        def Shader "Bsdf"
+        {
+            uniform token info:id = "ND_chiang_hair_bsdf"
+            float2 inputs:roughness_R.connect = </World/Hair/Roughness.outputs:roughness_R>
+            float2 inputs:roughness_TT.connect = </World/Hair/Roughness.outputs:roughness_TT>
+            float2 inputs:roughness_TRT.connect = </World/Hair/Roughness.outputs:roughness_TRT>
+            float3 inputs:absorption_coefficient.connect = </World/Hair/Melanin.outputs:absorption>
+            token outputs:out
+        }
+
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_surface"
+            token inputs:bsdf.connect = </World/Hair/Bsdf.outputs:out>
+            token outputs:out
+        }
+    }
+}
+```
+
+Render it:
+
+```sh
+PrismRT --scene hair.usda --camera /World/Camera --width 512 --height 512 --output hair.png
+```
+
+From a package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`.
+
+In Python, curves come from arrays. Each entry of `counts` is one curve, and `widths` are diameters:
+
+```python
+import numpy as np
+import prismrt as prism
+
+r = prism.Renderer()
+scene = r.create_scene()
+points = np.array([[0, -0.5, 0], [0.1, -0.1, 0], [-0.1, 0.2, 0], [0, 0.5, 0]], np.float32)
+curve = scene.add_curves(points, [4], basis="bspline", wrap="pinned",
+                         widths=[0.06], widths_interpolation="constant")
+scene.add_instance(curve, materials=[scene.add_material(diffuse=(0.6, 0.3, 0.1))])
+scene.add_environment(color=(1, 1, 1))
+camera = scene.add_camera(prism.Camera.look_at((0, 0, 3), (0, 0, 0), vertical_fov=30))
+scene.commit()
+
+session = r.create_session(scene, width=256, height=256, camera=camera, samples=64)
+prism.io.write("curve.png", session.render(), r)
+```
+
+In C++, fill a `CurvesDesc` and call `Scene::addCurves` ([C++ SDK](sdk.md#geometry)).
+
+## Limits
+
+- Curves are tubes. Ribbons (authored `normals`) also render as tubes, with a warning.
+- Hermite curves and `NurbsCurves` are skipped, with a warning.
+- Curves are thin: a ray never enters them, so a glass or subsurface material has no inside.
+- `GeomSubset` bindings on curves are not read.
+- Time-sampled `points` give no motion blur. Instance transforms do.
+- Emissive curves glow and light the scene by bounces only. They are not sampled as lights, so they are noisier than emissive meshes.

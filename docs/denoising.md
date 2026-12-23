@@ -22,12 +22,12 @@ PrismRT --scene scene.usda --camera /World/Camera --spp 64 --denoise replace --o
 | Where | How |
 | --- | --- |
 | Command line | `--denoise replace` writes the denoised colour. `--denoise aov` adds a `denoised` layer to the EXR and keeps the raw colour |
-| usdview and other Hydra hosts | On by default (`prism:denoise:enabled`). In usdview the setting is **Denoise: Denoise the displayed colour** |
+| usdview and other Hydra hosts | On by default in interactive hosts (`prism:denoise:enabled`). In usdview the setting is **Denoise: Denoise the displayed colour** |
 | Render products | A `RenderVar` with `sourceName` `denoised` |
 | Python | `create_session(..., denoise=True, aovs=["color", "denoised"])`, then `result.aovs["denoised"]` |
 | C++ | `SessionOptions::denoise` |
 
-In Hydra hosts denoising is on by default; on the command line, in C++ and in Python it is off. The packages and wheels include the denoiser. A source build needs [Open Image Denoise](building.md).
+In interactive Hydra hosts, such as usdview, denoising is on by default. It is off in batch hosts (`enableInteractive` false), on the command line, in C++ and in Python. The packages and wheels include the denoiser. A source build needs [Open Image Denoise](building.md).
 
 ## Settings
 

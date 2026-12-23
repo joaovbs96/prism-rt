@@ -17,7 +17,6 @@ Vulkan has been tested on NVIDIA GPUs. AMD and Intel GPUs with `VK_KHR_ray_query
 ## Limitations
 
 - Curves render as round tubes, with MaterialX hair BSDFs. Points do not render.
-- A scene with more images than the Vulkan device can bind fails on Vulkan, and the automatic fallback to the CPU does not always work. Use `--device cpu`.
 - [glTF](../gltf.md#known-gaps): no morph targets, Draco or meshopt compression, or diffuse transmission, and no animation or skinning with the built-in [loader](../gltf.md#loaders).
 - [OBJ](../obj.md#known-gaps): some MTL statements and vertex colours are ignored.
 - [MaterialX](../materialx_compatibility.md#deliberate-non-repairs): some differences from the specifications remain.
@@ -27,8 +26,6 @@ Vulkan has been tested on NVIDIA GPUs. AMD and Intel GPUs with `VK_KHR_ray_query
 
 In no fixed order:
 
-- ribbons;
-- a reliable fallback to the CPU for very large scenes on Vulkan;
-- macOS and Linux packages and wheels built in CI, as the Windows package is.
+- ribbons.
 
 Requests are welcome as [GitHub issues](https://github.com/joaovbs96/prism-rt/issues).
