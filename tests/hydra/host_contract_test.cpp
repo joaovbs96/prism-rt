@@ -26,12 +26,16 @@
 //                                 the denoisedSamples statistic
 //   tile-progress SCENE           Map() during a pass shows its finished tiles;
 //                                 the converged image is unchanged by mapping
+//   image-revision SCENE          the imageRevision statistic changes with the mapped
+//                                 AOVs, whatever changes them; a host that skips
+//                                 Executes by it ends with the final image
 //   scene-index-tasks SCENE       the scene-index path (HdRendererPlugin::CreateRenderer
 //                                 with HdxTaskControllerSceneIndex, as UsdImagingGLEngine):
 //                                 tasks created with prism:hydra:nativeTasks off stay the
 //                                 stock ones; "launcher" (PRISM_HYDRA_NATIVE_TASKS=1): Prism's
 //                                 or the stock pick task, switched between frames
-//   delegate-state                GetRenderSettingsVersion, IsPaused and IsStopped
+//   delegate-state                GetRenderSettingsVersion, IsPaused, IsStopped, the
+//                                 version statistics and the imageRevision setting
 //   scene-filter-plugins SCENE    the scene filters as scene index plugins of PrismRT:
 //                                 their order, applied once by the host's render index
 //                                 or by a delegate without a renderer name
@@ -80,6 +84,7 @@
 #include <pxr/imaging/hdx/taskControllerSceneIndex.h>
 #include <pxr/imaging/hdx/tokens.h>
 #include <pxr/usd/usdGeom/camera.h>
+#include <pxr/usd/usdGeom/sphere.h>
 #include <pxr/imaging/hd/filteringSceneIndex.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/pluginRenderDelegateUniqueHandle.h>
@@ -306,17 +311,8 @@ public:
         color.format = options.colorFormat;
         _controller->SetRenderOutputSettings(HdAovTokens->color, color);
         _controller->SetRenderTags({HdRenderTagTokens->geometry, HdRenderTagTokens->render});
-        _controller->SetRenderBufferSize(GfVec2i(options.width, options.height));
-        _controller->SetRenderViewport(GfVec4d(0, 0, options.width, options.height));
-        if (!options.camera.IsEmpty()) {
-            _controller->SetCameraPath(options.camera);
-        } else {
-            GfMatrix4d view(1.0);
-            view.SetTranslate(GfVec3d(0, 0, -options.cameraZ));
-            GfFrustum frustum;
-            frustum.SetPerspective(45.0, double(options.width) / options.height, 0.1, 100.0);
-            _controller->SetFreeCameraMatrices(view, frustum.ComputeProjectionMatrix());
-        }
+        Resize(options.width, options.height);
+        if (!options.camera.IsEmpty()) _controller->SetCameraPath(options.camera);
         _controller->SetEnablePresentation(false);
     }
     ~Host() { Teardown(); }
@@ -347,6 +343,22 @@ public:
     { _delegate->SetRenderSetting(TfToken(key), value); }
     VtValue Get(char const *key) const
     { return _delegate->GetRenderSetting(TfToken(key)); }
+    void Resize(int width, int height) {
+        _options.width = width;
+        _options.height = height;
+        _controller->SetRenderBufferSize(GfVec2i(width, height));
+        _controller->SetRenderViewport(GfVec4d(0, 0, width, height));
+        if (_options.camera.IsEmpty()) SetCameraZ(_options.cameraZ);
+    }
+    // The free camera, at (0,0,z).
+    void SetCameraZ(double z) {
+        _options.cameraZ = z;
+        GfMatrix4d view(1.0);
+        view.SetTranslate(GfVec3d(0, 0, -z));
+        GfFrustum frustum;
+        frustum.SetPerspective(45.0, double(_options.width) / _options.height, 0.1, 100.0);
+        _controller->SetFreeCameraMatrices(view, frustum.ComputeProjectionMatrix());
+    }
     void Execute() {
         _stageScene->ApplyPendingUpdates();
         auto tasks = _controller->GetRenderingTasks();
@@ -409,6 +421,17 @@ public:
         }
         buffer->Unmap();
         Require(!result.empty(), name.GetString() + " AOV has no pixels");
+        return result;
+    }
+    // The bytes of any AOV; none without an image.
+    std::vector<uint8_t> Bytes(TfToken const &name) const {
+        HdRenderBuffer *buffer = _controller->GetRenderOutput(name);
+        Require(buffer, "No " + name.GetString() + " AOV");
+        std::vector<uint8_t> result;
+        if (auto const *data = static_cast<uint8_t const *>(buffer->Map()))
+            result.assign(data, data + size_t(buffer->GetWidth()) * buffer->GetHeight() *
+                                           HdDataSizeOfFormat(buffer->GetFormat()));
+        buffer->Unmap();
         return result;
     }
     VtDictionary Stats() const { return _delegate->GetRenderStats(); }
@@ -1576,8 +1599,9 @@ void SceneIndexFilters(std::string const &scene, std::string const &camera)
     Require(d.differing == 0, "The host's scene index plugins give another image than the plugin's own filters");
 }
 // A delegate's state as a host queries it: the settings version moves with
-// every change of a setting's value only, and the pause and stop states
-// follow the render thread (no render yet: stopped).
+// every change of a setting's value only, the pause and stop states follow
+// the render thread (no render yet: stopped), and the version statistics are
+// there before the host builds its render index.
 void DelegateState()
 {
     HdPluginRenderDelegateUniqueHandle delegate =
@@ -1602,6 +1626,40 @@ void DelegateState()
     Require(delegate->IsPaused(), "Pause: the delegate does not say paused");
     delegate->Resume();
     Require(!delegate->IsPaused(), "Resume: the delegate still says paused");
+    auto requireVersion = [&](std::string const &when) {
+        int major = 0, minor = 0, patch = 0;
+        Require(std::sscanf(PRISM_EXPECTED_VERSION, "%d.%d.%d", &major, &minor, &patch) == 3, "Unparsable version");
+        const auto stats = delegate->GetRenderStats();
+        Require(StatString(stats, "prismVersion") == PRISM_EXPECTED_VERSION,
+                when + ": prismVersion is '" + StatString(stats, "prismVersion") + "', not " PRISM_EXPECTED_VERSION);
+        const auto number = stats.find("prismVersionNumber");
+        Require(number != stats.end() && number->second.IsHolding<int>() &&
+                number->second.UncheckedGet<int>() == major * 10000 + minor * 100 + patch,
+                when + ": prismVersionNumber is not major * 10000 + minor * 100 + patch");
+    };
+    requireVersion("No render index");
+    // The imageRevision statistic as a setting: read only, and not listed.
+    const TfToken imageRevision("prism:hydra:imageRevision");
+    auto requireRevision = [&](std::string const &when) {
+        const VtValue setting = delegate->GetRenderSetting(imageRevision);
+        const auto stats = delegate->GetRenderStats();
+        const auto statistic = stats.find("imageRevision");
+        Require(setting.IsHolding<int64_t>() && statistic != stats.end() && statistic->second == setting,
+                when + ": prism:hydra:imageRevision is not the imageRevision statistic");
+    };
+    requireRevision("No render index");
+    Require(delegate->GetRenderSetting(imageRevision) == VtValue(int64_t(0)), "The first imageRevision is not 0");
+    const unsigned int version = delegate->GetRenderSettingsVersion();
+    for (VtValue const &value : {VtValue(int64_t(7)), VtValue()}) {
+        delegate->SetRenderSetting(imageRevision, value);
+        requireRevision("After a write");
+        Require(delegate->GetRenderSettingsVersion() == version, "Writing imageRevision moved GetRenderSettingsVersion");
+    }
+    for (auto const &descriptor : delegate->GetRenderSettingDescriptors())
+        Require(descriptor.key != imageRevision, "imageRevision is among the settings hosts list");
+    std::unique_ptr<HdRenderIndex> index(HdRenderIndex::New(delegate.Get(), {}));
+    requireVersion("With a render index");
+    requireRevision("With a render index");
 }
 
 // 9. Deleting the delegate while it prepares the scene (materials, GPU
@@ -2096,6 +2154,186 @@ void TileProgress(std::string const &scene)
               << fewestTiles << " of " << allTiles << " tiles changed); converged image identical" << std::endl;
 }
 
+// The mapped AOVs beside the imageRevision statistic. The render goes on while
+// a host looks, so the number is read before and after the maps: when it is
+// the same after a look as before the previous one, both saw the same bytes.
+class ImageWatch {
+public:
+    explicit ImageWatch(Host const &host) : _host(host) {}
+    // Maps every AOV the task controller binds; true if any byte changed.
+    bool Look() {
+        const int64_t before = StatInt(_host.Stats(), "imageRevision");
+        std::vector<std::vector<uint8_t>> aovs;
+        for (TfToken const &name : {HdAovTokens->color, HdAovTokens->depth, HdAovTokens->primId,
+                                    HdAovTokens->elementId, HdAovTokens->instanceId})
+            aovs.push_back(_host.Bytes(name));
+        const auto stats = _host.Stats();
+        const int64_t after = StatInt(stats, "imageRevision");
+        const bool changed = aovs != _aovs;
+        Require(before >= std::max<int64_t>(revision, 0) && after >= before, "imageRevision is missing or fell");
+        Require(!changed || after != revision, "An AOV changed while imageRevision stayed " + std::to_string(after));
+        samples = StatInt(stats, "numCompletedSamples");
+        // The first pass completed at a number may have been published before it.
+        if (before != revision) _firstSamples = samples;
+        else if (after == before) hiddenPasses = std::max(hiddenPasses, samples - _firstSamples - 1);
+        revision = before;
+        _aovs = std::move(aovs);
+        return changed;
+    }
+    int64_t revision = -1;      // before the last look
+    int64_t samples = 0;        // completed, after the last look
+    int64_t hiddenPasses = 0;   // passes completed at one number
+private:
+    Host const &_host;
+    std::vector<std::vector<uint8_t>> _aovs;
+    int64_t _firstSamples = 0;
+};
+
+// The imageRevision statistic (docs/hydra_internals.md, "Skipping an Execute")
+// through what changes the AOVs of a CPU render, then a host that skips
+// Executes by it.
+void ImageRevision(std::string const &scene)
+{
+    // Few threads: a pass takes long enough for tiles and for several looks.
+    tbb::global_control threads(tbb::global_control::max_allowed_parallelism, 2);
+    Options options;
+    options.width = options.height = 1024;
+    options.spp = 4;
+    options.cameraZ = 0.5;   // inside the triangle: every pixel is covered
+    auto stage = Open(scene);
+    stage->SetEditTarget(stage->GetSessionLayer());
+    Host host(stage, options);
+    ImageWatch watch(host);
+    const auto deadline = Clock::now() + std::chrono::seconds(300);
+    auto pause = [&](std::string const &what) {
+        Require(Clock::now() < deadline, "Waited too long for " + what + ":" + host.DescribeStats());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    auto until = [&](std::string const &what, std::function<bool()> const &done) {
+        watch.hiddenPasses = 0;
+        do {
+            pause(what);
+            host.Execute();
+            watch.Look();
+        } while (!done());
+    };
+    auto converge = [&](std::string const &what) {
+        until(what, [&] { return host.PassConverged(); });
+        watch.Look();
+    };
+
+    // The host's Stop takes the tiles of the pass in flight off show. One that
+    // comes as the pass ends finds none: another try.
+    bool dropped = false;
+    for (int attempt = 0; attempt < 50 && !dropped; ++attempt) {
+        host.SetCameraZ(0.5 + 0.001 * attempt);
+        bool tiles = false;
+        do {
+            pause("the tiles of a pass");
+            host.Execute();
+            const int64_t samples = watch.samples;
+            tiles = watch.Look() && samples > 0 && watch.samples == samples;
+        } while (!tiles && !host.PassConverged());
+        host.Delegate()->Stop();
+        const int64_t samples = watch.samples;
+        dropped = watch.Look() && tiles && watch.samples == samples;
+    }
+    Require(dropped, "No stop found tiles on show");
+
+    host.Resize(320, 180);
+    host.Execute();
+    Require(watch.Look(), "The AOVs kept their size");
+    converge("the resized render");
+    const int64_t finished = watch.revision;
+    for (int i = 0; i < 5; ++i) {
+        host.Execute();
+        Require(!watch.Look() && watch.revision == finished, "An Execute without a change moved imageRevision");
+    }
+
+    // Passes behind a held preview, then the first one shown.
+    host.Set("prism:sampling:samples", VtValue(100000));
+    host.Set("prism:preview:holdSamples", VtValue(64));
+    host.Set("prism:preview:holdMs", VtValue(2000));
+    host.SetCameraZ(0.6);
+    until("held passes that leave imageRevision alone", [&] {
+        return StatInt(host.Stats(), "previewHeldPasses") > 0 && watch.hiddenPasses > 0; });
+    const int64_t held = watch.revision;
+    until("the pass after the held ones", [&] { return watch.revision != held; });
+    host.Set("prism:preview:holdSamples", VtValue(0));
+    host.Set("prism:preview:holdMs", VtValue(0));
+
+    // The passes after a denoise stay under it. Without a preview, the next
+    // accumulation starts by taking the denoise off show.
+    host.Set("prism:denoise:enabled", VtValue(true));
+    host.Set("prism:denoise:interval", VtValue(4));
+    until("passes under a denoise that leave imageRevision alone", [&] {
+        return StatInt(host.Stats(), "denoises") > 1 && watch.hiddenPasses > 0; });
+    host.Set("prism:preview:enabled", VtValue(false));
+    host.Set("prism:sampling:samples", VtValue(16));
+    host.SetCameraZ(0.5);
+    converge("the render without a preview");
+    host.Set("prism:preview:enabled", VtValue(true));
+
+    // A render that fails before its first pass empties the AOVs.
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", "0");
+    host.SetCameraZ(0.6);
+    converge("the failing render");
+    Require(!StatString(host.Stats(), "renderError").empty(), "The render did not fail:" + host.DescribeStats());
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", "");
+    host.SetCameraZ(0.5);
+    converge("the render after the failed one");
+
+    // Removing a prim takes its id from the primId AOV at once: the host
+    // stopped, so no image of the edited scene can be there yet. (Another prim
+    // stays, as an index without any has no ids to give.)
+    UsdGeomSphere::Define(stage, SdfPath("/World/Ball")).GetRadiusAttr().Set(0.1);
+    converge("the render with a second prim");
+    host.Delegate()->Stop();
+    stage->GetPrimAtPath(SdfPath("/World/Triangle")).SetActive(false);
+    host.Execute();
+    Require(watch.Look(), "The primId AOV kept the id of a removed prim");
+    converge("the render without the prim");
+    stage->GetPrimAtPath(SdfPath("/World/Triangle")).SetActive(true);
+    converge("the render with the prim again");
+
+    // The documented rule, without its slow call: this host shows the colour
+    // after each Execute. Enough samples for looks between two changes.
+    host.Set("prism:sampling:samples", VtValue(64));
+    host.SetCameraZ(0.6);
+    std::vector<uint8_t> shown;
+    VtValue last;
+    int executes = 0, skipped = 0;
+    for (bool edited = true, pending = false, converged = false;; edited = false) {
+        const VtValue revision = host.Get("prism:hydra:imageRevision");
+        const bool convergedNow = host.PassConverged();
+        if (edited || pending || revision != last || convergedNow != converged) {
+            host.Execute();
+            shown = host.Bytes(HdAovTokens->color);
+            pending = StatBool(host.Stats(), "preparationPending");
+            last = revision;
+            converged = convergedNow;
+            ++executes;
+        } else if (converged) break;
+        else ++skipped;
+        pause("the host that skips Executes");
+    }
+    Require(host.PassConverged() && shown == host.Bytes(HdAovTokens->color),
+            "A host that skips Executes does not show the final image:" + host.DescribeStats());
+    Require(skipped > 0, "The host skipped no Execute");
+
+    // One number per delegate.
+    const int64_t changes = StatInt(host.Stats(), "imageRevision");
+    Require(host.Get("prism:hydra:imageRevision") == VtValue(changes),
+            "prism:hydra:imageRevision is not the imageRevision statistic");
+    {
+        Host other(Open(scene), Options{});
+        other.RenderToConvergence();
+    }
+    Require(StatInt(host.Stats(), "imageRevision") == changes, "Another delegate's render moved imageRevision");
+    std::cout << "image-revision: " << changes << " changes; the last render took " << executes << " Executes and skipped "
+              << skipped << std::endl;
+}
+
 // The scene-index path (Hydra 2.0 hosts: UsdImagingGLEngine, usdview,
 // usdrecord): HdRendererPlugin::CreateRenderer over the stage's scene index
 // merged with an HdxTaskControllerSceneIndex. With prism:hydra:nativeTasks on
@@ -2320,12 +2558,13 @@ std::vector<int> MapInts(HdRenderBuffer *buffer, char const *name)
 // highlight) on PrismRT's id AOVs, in a classic host (HdRenderIndex::New +
 // HdxTaskController) or on the scene-index path (HdRendererPlugin::CreateRenderer +
 // HdxTaskControllerSceneIndex, as UsdImagingGLEngine), with
-// prism:hydra:nativeTasks off and on. Picks at the pixels of a mesh, of nested
-// native instances and of point instances resolve to their USD paths and
-// instances; selecting a mesh, a native instance, a nested instance proxy, a
-// point instancer and one point instance highlights exactly their pixels, as
-// the tracker encodes them; the stock task as shipped highlights the whole
-// prims among them (see kStockColorizeInstanceType).
+// prism:hydra:nativeTasks off and on. Picks at the pixels of a mesh, of
+// curves, of nested native instances and of point instances (of a mesh and of
+// curves) resolve to their USD paths and instances; selecting a mesh, curves, a
+// native instance, a nested instance proxy, a point instancer and one point
+// instance highlights exactly their pixels, as the tracker encodes them; the
+// stock task as shipped highlights the whole prims among them (see
+// kStockColorizeInstanceType).
 void PickSelection(std::string const &scene, std::string const &hostKind)
 {
     const bool classic = hostKind == "classic";
@@ -2508,15 +2747,21 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         params.collection = HdRprimCollection(HdTokens->geometry, HdReprSelector(HdReprTokens->smoothHull));
         return pick(params);
     };
+    const SdfPath card("/World/Cards/Prototypes/Card"), strand("/World/Tufts/Prototypes/Strand");
+    // Points inside a pixel: at a pixel's edge rounding decides which pixel a pick takes, if any.
     const std::vector<PickTarget> targets{
         {GfVec3d(-3.0, 2.5, 0), SdfPath("/World/Plate"), SdfPath(), -1},
+        {GfVec3d(-3.0, 0.3, 0), SdfPath("/World/Strands"), SdfPath(), -1},
+        {GfVec3d(-3.0, -0.3, 0), SdfPath("/World/Strands"), SdfPath(), -1},
         {GfVec3d(-2.1, -2.2, 0), SdfPath("/World/Group/Outer_0/Inner_0/Quad"), SdfPath(), -1},
         {GfVec3d(-0.9, -2.2, 0), SdfPath("/World/Group/Outer_0/Inner_1/Quad"), SdfPath(), -1},
         {GfVec3d(0.9, -2.2, 0), SdfPath("/World/Group/Outer_1/Inner_0/Quad"), SdfPath(), -1},
         {GfVec3d(2.1, -2.2, 0), SdfPath("/World/Group/Outer_1/Inner_1/Quad"), SdfPath(), -1},
-        {GfVec3d(-0.6, 2.5, 0), SdfPath("/World/Cards/Prototypes/Card"), SdfPath("/World/Cards"), 0},
-        {GfVec3d(1.8, 2.5, 0), SdfPath("/World/Cards/Prototypes/Card"), SdfPath("/World/Cards"), 2},
-        {GfVec3d(3.0, 2.5, 0), SdfPath("/World/Cards/Prototypes/Card"), SdfPath("/World/Cards"), 3},
+        {GfVec3d(-0.6, 2.5, 0), card, SdfPath("/World/Cards"), 0},
+        {GfVec3d(1.8, 2.5, 0), card, SdfPath("/World/Cards"), 2},
+        {GfVec3d(3.0, 2.5, 0), card, SdfPath("/World/Cards"), 3},
+        {GfVec3d(-0.6, 0.1, 0), strand, SdfPath("/World/Tufts"), 0},
+        {GfVec3d(1.8, 0.1, 0), strand, SdfPath("/World/Tufts"), 2},
     };
     auto stat = [&](char const *name) { return StatInt(stats(), name); };
 
@@ -2530,7 +2775,7 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         const std::string label = hostKind + ", nativeTasks " + (native ? "on" : "off");
 
         // Picks.
-        SdfPath cardRprim;
+        SdfPath cardRprim, strandRprim;
         for (PickTarget const &target : targets) {
             const int64_t nativeBefore = stat("nativeTaskRuns"), hostBefore = stat("hostTaskRuns");
             const HdxPickHitVector hits = pickAt(target.world);
@@ -2555,14 +2800,14 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             Require(full == target.fullPath, label + ": picked " + full.GetString() + " for " +
                     target.fullPath.GetString());
             // Native instances: the full path names the instance chain.
-            if (target.instanceId >= 0 || target.fullPath == SdfPath("/World/Plate"))
+            if (target.instanceId >= 0 || !target.fullPath.HasPrefix(SdfPath("/World/Group")))
                 Require(instancer == target.instancer, label + ": instancer context " + instancer.GetString() +
                         " for " + target.fullPath.GetString());
             if (target.instanceId >= 0)
                 Require(instanceId == target.instanceId, label + ": instance " + std::to_string(instanceId) +
                         " for " + target.fullPath.GetString() + " instance " + std::to_string(target.instanceId));
-            if (target.fullPath == SdfPath("/World/Cards/Prototypes/Card") && target.instanceId == 2)
-                cardRprim = hit.objectId;
+            if (target.fullPath == card && target.instanceId == 2) cardRprim = hit.objectId;
+            if (target.fullPath == strand && target.instanceId == 2) strandRprim = hit.objectId;
             picked[native].emplace_back(hit.objectId, hit.instanceIndex, hit.instancerId);
         }
 
@@ -2592,6 +2837,10 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             shown[pixelOf[k]] = origins[k].GetFullPath();
             shownContext[pixelOf[k]] = origins[k].ComputeInstancerContext();
         }
+        // Curves have no faces: no element.
+        for (size_t i = 0; i < prim.size(); ++i)
+            if (shown[i] == SdfPath("/World/Strands") || shown[i] == strand)
+                Require(element[i] == -1, label + ": elementId " + std::to_string(element[i]) + " on curves");
         struct Case {
             std::string name;
             std::function<void()> select;
@@ -2610,26 +2859,33 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         auto under = [&](SdfPath const &root) {
             return [&shown, root](size_t i) { return !shown[i].IsEmpty() && shown[i].HasPrefix(root); };
         };
+        // One point instance, as a host selects it through the tracker
+        // (HdSelection::AddInstance with Hydra's instance index): index 1 is
+        // the authored instance 2, as instance 1 is hidden.
+        auto secondInstance = [&](std::string const &name, SdfPath const &prototype, SdfPath const &rprim) {
+            return Case{name, [&scenes, &tracker, rprim] {
+                scenes.selectionSceneIndex->ClearSelection();
+                auto selection = std::make_shared<HdSelection>();
+                selection->AddInstance(HdSelection::HighlightModeSelect, rprim, VtIntArray{1});
+                tracker->SetSelection(selection);
+            }, [&shown, &shownContext, prototype](size_t i) {
+                return shown[i] == prototype && shownContext[i].size() == 1 && shownContext[i].front().second == 2;
+            }};
+        };
         std::vector<Case> cases{
             {"mesh", [&] { selectUsd(SdfPath("/World/Plate")); }, under(SdfPath("/World/Plate")), true},
+            {"curves", [&] { selectUsd(SdfPath("/World/Strands")); }, under(SdfPath("/World/Strands")), true},
             {"native instance", [&] { selectUsd(SdfPath("/World/Group/Outer_1")); },
              under(SdfPath("/World/Group/Outer_1"))},
             {"nested instance", [&] { selectUsd(SdfPath("/World/Group/Outer_0/Inner_1")); },
              under(SdfPath("/World/Group/Outer_0/Inner_1"))},
             {"point instancer", [&] { selectUsd(SdfPath("/World/Cards")); }, under(SdfPath("/World/Cards")), true},
-            // One point instance, as a host selects it through the tracker
-            // (HdSelection::AddInstance with Hydra's instance index).
-            {"point instance", [&] {
-                scenes.selectionSceneIndex->ClearSelection();
-                auto selection = std::make_shared<HdSelection>();
-                selection->AddInstance(HdSelection::HighlightModeSelect, cardRprim, VtIntArray{1});
-                tracker->SetSelection(selection);
-             }, [&](size_t i) {
-                return shown[i] == SdfPath("/World/Cards/Prototypes/Card") && shownContext[i].size() == 1 &&
-                       shownContext[i].front().second == 2;
-             }},
+            {"point instancer of curves", [&] { selectUsd(SdfPath("/World/Tufts")); }, under(SdfPath("/World/Tufts")),
+             true},
+            secondInstance("point instance", card, cardRprim),
+            secondInstance("point instance of curves", strand, strandRprim),
         };
-        Require(!cardRprim.IsEmpty(), label + ": no rprim for the point instancer's cards");
+        Require(!cardRprim.IsEmpty() && !strandRprim.IsEmpty(), label + ": no rprim for a point instancer's prototype");
         for (Case const &c : cases) {
             c.select();
             tracker->UpdateSelection(renderIndex);
@@ -2729,6 +2985,8 @@ int main(int argc, char **argv){
             DenoisedColor(argv[2]);
         } else if (mode == "tile-progress") {
             TileProgress(argv[2]);
+        } else if (mode == "image-revision") {
+            ImageRevision(argv[2]);
         } else if (mode == "delegate-state") {
             DelegateState();
         } else if (mode == "scene-index-tasks") {

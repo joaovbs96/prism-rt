@@ -156,6 +156,9 @@ void NativeTextureRuntime::AdaptNormal(float out[3],
         } else if (std::abs(c[0] - result.x) + std::abs(c[1] - result.y) + std::abs(c[2] - result.z) > 1e-5f) {
             thread.capturedSeveral = true;
         }
+        const float* t = thread.geometryNormal;
+        const auto& g = state->geom_normal;
+        if (dot(result, float3(t[0], t[1], t[2]) - float3(g.x, g.y, g.z)) > 0.0f) thread.capturedTriangle = true;
     }
     out[0] = result.x;
     out[1] = result.y;

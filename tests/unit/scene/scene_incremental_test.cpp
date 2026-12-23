@@ -568,6 +568,126 @@ void cpuCurveMoves(prism::Renderer const& renderer)
     curveMoves(renderer, prism::DevicePreference::Cpu);
 }
 
+// Commits that move other instances than the one before: the spare revision
+// also takes the moves it missed, also after an edit of another kind.
+void alternatingMoves(prism::Renderer const& renderer)
+{
+    State state;
+    Built b = build(renderer, state);
+    b.scene.commit();
+    auto step = [&](std::string const& what, State const& next, size_t updated) {
+        apply(b, state, next);
+        state = next;
+        const prism::CommitResult r = b.scene.commit();
+        check(r.placementsAttached == 0 && r.placementsUpdated == updated, what + " (" + describe(r) + ")");
+        Built fresh = build(renderer, state);
+        fresh.scene.commit();
+        check(sameRender(render(renderer, b), render(renderer, fresh)), what + ": renders as a fresh scene");
+    };
+    State next = state;
+    next.tri1 = translate(0.3, 1.2, 0);
+    step("move one instance", next, 1);
+    next.tri2 = translate(2.2, 0.8, 0);
+    step("move another", next, 2);
+    next.sphere = scaled(0.6, 0.2, -1.4, 0);
+    step("move the spheres", next, 2);
+    next.tri1 = State().tri1;
+    step("move the first back", next, 2);
+    next.red = Color3(0.2f, 0.3f, 0.9f);
+    next.tri2 = translate(2.4, 1.1, 0);
+    step("move and change a material", next, 3);
+    next.tri1 = translate(-0.2, 0.9, 0);
+    step("move after another edit", next, 3);
+    next.sphere = State().sphere;
+    step("move the spheres back", next, 2);
+    b.scene.setTransform(b.tri1, prism::Constant(translate(3, 3, 0)));
+    b.scene.setTransform(b.tri1, prism::Constant(state.tri1));
+    step("move and undo", next, 1);
+}
+
+// A commit that only moves instances keeps what every commit promises: a
+// callback that can cancel it, the diagnostics of its own work and the scene's
+// material count.
+void moveContract(prism::Renderer const& renderer)
+{
+    State state;
+    Built b = build(renderer, state);
+    prism::LightDesc tagged = light(state.lightIntensity);
+    tagged.colorSpace = "no such space";
+    b.scene.updateLight(b.light, tagged);
+    prism::InstanceDesc bare;  // no material: the built-in grey
+    bare.prototype = b.triangles;
+    bare.transform = prism::Constant(translate(0, 3, 0));
+    b.scene.addInstance(bare);
+    const prism::CommitResult loaded = b.scene.commit();
+    check(b.scene.diagnostics().size() == 1, "the light's unknown colour space is diagnosed");
+
+    b.scene.setTransform(b.tri1, prism::Constant(translate(0.3, 1.2, 0)));
+    size_t calls = 0;
+    bool cancelled = false;
+    try {
+        b.scene.commit([&](prism::ProgressInfo const&) { return ++calls == 0; });
+    } catch (prism::Error const& error) {
+        cancelled = error.code() == prism::ErrorCode::Cancelled;
+    }
+    check(cancelled && calls == 1 && b.scene.revision() == loaded.revision && b.scene.pendingEdits() != 0,
+          "a callback that returns false cancels a commit of moves and keeps them pending");
+
+    std::string phase;
+    const prism::CommitResult moved = b.scene.commit([&](prism::ProgressInfo const& info) {
+        phase = info.phase;
+        return true;
+    });
+    check(moved.placementsUpdated == 1 && moved.placementsAttached == 0 && phase == "acceleration",
+          "the cancelled move is committed with its progress (" + describe(moved) + ", phase '" + phase + "')");
+    check(b.scene.diagnostics().empty(), "a commit of moves does not repeat the diagnostics of the one before");
+
+    b.scene.setTransform(b.tri1, prism::Constant(translate(0.6, 1.2, 0)));
+    const prism::CommitResult again = b.scene.commit();
+    check(again.placementsUpdated == 1 && again.materials == loaded.materials,
+          "a commit of moves counts the scene's materials alone (" + std::to_string(again.materials) + ", " +
+              describe(again) + ")");
+}
+
+// A triangle list's only instance is placed in world space at the identity and
+// through an Embree instance elsewhere: a move to the identity renders as a
+// scene built there.
+void moveToIdentity(prism::Renderer const& renderer)
+{
+    // A fan of slanted triangles: its normals do not survive a second
+    // normalization unchanged.
+    static const std::vector<float> points{0, 0, 1, 2, 0.3f, 0, 1.1f, 1.7f, 0.2f, -0.9f, 1.5f, -0.1f,
+                                           -1.9f, -0.2f, 0.3f, -0.7f, -1.4f, 0.1f, 1.3f, -1.6f, -0.2f};
+    static const std::vector<int32_t> triangles{0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 6, 0, 6, 1};
+    auto make = [&](prism::Matrix4d const& world) {
+        Built b{renderer.createScene()};
+        prism::MeshDesc mesh;
+        mesh.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+        mesh.faceVertexIndices = prism::BufferView::Of(triangles, 1, prism::DataType::Int32);
+        b.triangles = b.scene.addMesh(mesh);
+        b.red = b.scene.addMaterial(diffuse(Color3(0.8f, 0.1f, 0.1f)));
+        b.tri1 = b.scene.addInstance(instance(b.triangles, world, b.red, 1));
+        b.scene.addLight(light(10.0f));
+        b.scene.addEnvironment(environment(Color3(0.25f, 0.5f, 0.75f)));
+        prism::CameraDesc camera;
+        camera.cameraToWorld = prism::Constant(translate(0, 0, 8));
+        camera.focalLength = 20;
+        camera.nearClip = 0.1f;
+        camera.farClip = 100.0f;
+        b.camera = b.scene.addCamera(camera);
+        b.scene.commit();
+        return b;
+    };
+    Built b = make(translate(0.4, 0.2, 0));
+    for (prism::Matrix4d const& world : {translate(0.6, 0.1, 0), prism::Matrix4d(), translate(-0.3, 0.2, 0)}) {
+        b.scene.setTransform(b.tri1, prism::Constant(world));
+        const prism::CommitResult r = b.scene.commit();
+        check(sameRender(render(renderer, b), render(renderer, make(world))),
+              "a lone triangle list moved to x = " + std::to_string(world[3][0]) + " renders as a fresh scene (" +
+                  describe(r) + ")");
+    }
+}
+
 // One GPU session across commits: instance moves alone update its scene in
 // place, other edits and moves of emitters prepare it again; every render
 // equals a fresh scene's, bit for bit.
@@ -838,6 +958,9 @@ int main(int argc, char** argv)
         run("pinned-spare", pinnedSpare);
         run("copied-revision", copiedRevision);
         run("curve-moves", cpuCurveMoves);
+        run("alternating-moves", alternatingMoves);
+        run("move-contract", moveContract);
+        run("move-to-identity", moveToIdentity);
         run("vulkan-moves", vulkanMoves, true);
         run("metal-moves", metalMoves, true);
         run("consistent-revision", consistentRevision);

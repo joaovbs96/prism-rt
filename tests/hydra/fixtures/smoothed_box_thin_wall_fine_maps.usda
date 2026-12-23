@@ -1,0 +1,60 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [
+        @./smoothed_box_thin_wall_coat.usda@
+    ]
+    upAxis = "Y"
+)
+
+# smoothed_box_thin_wall_coat.usda with two fine maps: both normals lean a few
+# degrees off the averaged ones, which stay the lobes' surface for most rays.
+over "World"
+{
+    over "Box"
+    {
+        vector3f[] primvars:fineNormal = [(0.7071068, -0.9, 1.2247449), (1.2247449, -0.9, -0.7071068), (0.7071068, 1.1, 1.2247449), (1.2247449, 1.1, -0.7071068), (-1.2247449, -0.9, 0.7071068), (-0.7071068, -0.9, -1.2247449), (-1.2247449, 1.1, 0.7071068), (-0.7071068, 1.1, -1.2247449)] (
+            interpolation = "vertex"
+        )
+        vector3f[] primvars:fineCoatNormal = [(0.7226359, -1, 1.1667893), (1.240274, -1, -0.7650623), (0.7226359, 1, 1.1667893), (1.240274, 1, -0.7650623), (-1.2092157, -1, 0.6491512), (-0.6915776, -1, -1.2827004), (-1.2092157, 1, 0.6491512), (-0.6915776, 1, -1.2827004)] (
+            interpolation = "vertex"
+        )
+    }
+
+    over "Looks"
+    {
+        over "Coated"
+        {
+            over "Normal"
+            {
+                string inputs:geomprop = "fineNormal"
+            }
+
+            over "CoatNormal"
+            {
+                string inputs:geomprop = "fineCoatNormal"
+            }
+
+            def Shader "UnitNormal"
+            {
+                uniform token info:id = "ND_normalize_vector3"
+                vector3f inputs:in.connect = </World/Looks/Coated/Normal.outputs:out>
+                vector3f outputs:out
+            }
+
+            def Shader "UnitCoatNormal"
+            {
+                uniform token info:id = "ND_normalize_vector3"
+                vector3f inputs:in.connect = </World/Looks/Coated/CoatNormal.outputs:out>
+                vector3f outputs:out
+            }
+
+            over "S"
+            {
+                vector3f inputs:geometry_coat_normal.connect = </World/Looks/Coated/UnitCoatNormal.outputs:out>
+                vector3f inputs:geometry_normal.connect = </World/Looks/Coated/UnitNormal.outputs:out>
+            }
+        }
+    }
+}

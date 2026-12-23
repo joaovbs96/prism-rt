@@ -1110,6 +1110,12 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     // are uploaded again.
     const bool sameGeometry = previous && geometryCurrent && !motion.bound && gpu::SameGeometry(*previous, *data);
     releaseMotion();
+    // What the instance buffer and the top level were made from, compared
+    // with this scene's below.
+    const std::vector<GpuInstance> previousInstances =
+        mirrored && previous ? std::move(previous->instances) : std::vector<GpuInstance>();
+    const std::vector<std::array<float, 12>> previousTransforms =
+        mirrored && previous ? std::move(previous->instanceTransforms) : std::vector<std::array<float, 12>>();
     previous.reset();
     geometryCurrent = false;
     auto const sceneBuilt = Clock::now();
@@ -1157,8 +1163,21 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     } join{compiled};
     GpuSceneData const& d = *data;
     progress::Detail(Phase::Upload, "buffers");
+    const gpu::InstanceSplit previousSplit = std::move(instanceSplit);
     planInstanceSplit(d, false);
-    const std::vector<GpuInstance> tracedInstances = gpu::TracedInstances(d.instances, instanceSplit);
+    auto sameBytes = [](auto const& a, auto const& b) {
+        return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0);
+    };
+    const bool sameEntries = mirrored && instanceSplit.entries == previousSplit.entries;
+    const bool sameInstances = sameEntries && sameBytes(previousInstances, d.instances);
+    const bool sameTopLevel = sameEntries && sameBytes(previousTransforms, d.instanceTransforms) &&
+        previousInstances.size() == d.instances.size() &&
+        std::equal(d.instances.begin(), d.instances.end(), previousInstances.begin(),
+                   [](GpuInstance const& a, GpuInstance const& b) { return a.info.x == b.info.x; });
+    const bool direct = gpu::TracesRecords(d.instances, instanceSplit);
+    const std::vector<GpuInstance> split =
+        direct ? std::vector<GpuInstance>() : gpu::TracedInstances(d.instances, instanceSplit);
+    std::vector<GpuInstance> const& tracedInstances = direct ? d.instances : split;
     struct SlotData {
         int slot;
         const char* name;
@@ -1239,6 +1258,11 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
                 ++keptBuffers;
                 continue;
             }
+        } else if (s.slot == kSlotInstances) {
+            if (sameInstances && buffers[s.slot].buffer) {
+                ++keptBuffers;
+                continue;
+            }
         } else if (!geometrySlot(s.slot)) {
             if (mirrored && buffers[s.slot].buffer && kept.size() == s.bytes &&
                 (s.bytes == 0 || std::memcmp(kept.data(), s.data, s.bytes) == 0)) {
@@ -1252,7 +1276,7 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
         else allocated &= upload(s.slot, s.data, s.bytes);
         // The geometry slots are kept by SameGeometry and the tables by
         // identity; the others by their bytes.
-        if (!geometrySlot(s.slot) && !environmentTable(s.slot) && s.bytes)
+        if (!geometrySlot(s.slot) && !environmentTable(s.slot) && s.slot != kSlotInstances && s.bytes)
             kept.assign(static_cast<const uint8_t*>(s.data), static_cast<const uint8_t*>(s.data) + s.bytes);
         if (lightingSlot(s.slot)) ++lightingUploads;
         else ++uploadedBuffers;
@@ -1293,7 +1317,7 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     beginPhase("vulkan.prepare.acceleration");
     progress::SetTotal(Phase::Upload, 0);
     progress::Detail(Phase::Upload, "acceleration structures");
-    if (stop() || !buildAccelerationStructures(sameGeometry, error)) return fail();
+    if (stop() || !buildAccelerationStructures(sameGeometry, error, false, sameTopLevel)) return fail();
     totalKeptStructures += keptStructures;
     totalBuiltStructures += builtStructures;
     geometryCurrent = true;
@@ -1367,7 +1391,6 @@ bool VulkanDevice::Impl::moveInstances(SceneManager& scene)
     GpuSceneData const& d = *data;
     const gpu::InstanceSplit before = instanceSplit;
     planInstanceSplit(d, false);
-    std::vector<uint8_t>& kept = uploadedBytes[kSlotInstances];
     bool ok = true;
     std::string error;
     // The same parts, and the same extra entries for every record: only the
@@ -1375,7 +1398,7 @@ bool VulkanDevice::Impl::moveInstances(SceneManager& scene)
     if (instanceSplit.parts == before.parts && instanceSplit.extraFirst == before.extraFirst &&
         instanceSplit.extraCount == before.extraCount) {
         // The moved records' entries (a split record's other parts follow its
-        // extra entries), and the host's copy of the slot.
+        // extra entries).
         std::vector<std::pair<int, VkBufferCopy>> copies;
         std::vector<uint8_t> staged;
         for (uint32_t record : records) {
@@ -1385,7 +1408,6 @@ bool VulkanDevice::Impl::moveInstances(SceneManager& scene)
                 const GpuInstance traced = gpu::TracedRecord(d.instances[record], instanceSplit.entries[index]);
                 const size_t offset = size_t(index) * sizeof(GpuInstance);
                 writeEntries(kSlotInstances, offset, &traced, sizeof(traced), copies, staged);
-                if (offset + sizeof(traced) <= kept.size()) std::memcpy(kept.data() + offset, &traced, sizeof(traced));
             }
         }
         if (!copies.empty()) {
@@ -1410,7 +1432,6 @@ bool VulkanDevice::Impl::moveInstances(SceneManager& scene)
         const std::vector<GpuInstance> traced = gpu::TracedInstances(d.instances, instanceSplit);
         const size_t bytes = traced.size() * sizeof(GpuInstance);
         ok = upload(kSlotInstances, traced.data(), bytes) && flushUploads(&error);
-        kept.assign(reinterpret_cast<const uint8_t*>(traced.data()), reinterpret_cast<const uint8_t*>(traced.data()) + bytes);
     }
     if (ok && moved->lights) {
         // Light records and alias table weighed with the new bounds.

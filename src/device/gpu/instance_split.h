@@ -113,6 +113,7 @@ struct InstanceSplit {
         bool opaque = false;         // in the opaque instance mask
         Culling culling = Culling::None;
         bool reversed = false;       // Hardware: the shader's front face is the object-space back face
+        bool operator==(Entry const&) const = default;
     };
     // Distinct parts (instances with equal materials share them).
     std::vector<Part> parts;
@@ -232,6 +233,17 @@ inline GpuInstance TracedRecord(GpuInstance record, InstanceSplit::Entry const& 
 {
     if (entry.culling != InstanceSplit::Culling::Shader) record.info.y &= ~kInstanceCullBackFaces;
     return record;
+}
+
+// Whether the entries trace the records as they are, in their order.
+inline bool TracesRecords(std::vector<GpuInstance> const& records, InstanceSplit const& split)
+{
+    if (split.entries.size() != records.size()) return false;
+    for (size_t i = 0; i < records.size(); ++i)
+        if (split.entries[i].culling != InstanceSplit::Culling::Shader &&
+            (records[i].info.y & kInstanceCullBackFaces) != 0u)
+            return false;
+    return true;
 }
 
 // The instance records of every top-level entry.

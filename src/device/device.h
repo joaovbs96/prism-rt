@@ -214,18 +214,6 @@ struct PassRequest {
 };
 
 // A reduced-resolution single-sample preview of a width x height raster.
-// The approximate preview's filter guides of one pixel (ApproximateGuide in
-// shaders/integrator/sample_types.h): the light that reached the guide vertex
-// directly, scaled as the colour, and the guide vertex (the first one whose
-// material is not purely sharp): its shading normal (zero: none), the path's
-// length to it and its placement (~0u: none).
-struct ApproximatePixel {
-    Color3 direct;
-    Float3 normal;
-    float distance = 0.0f;
-    uint32_t instance = ~0u;
-};
-
 struct PreviewRequest {
     prism::CameraRayParameters camera;
     unsigned width = 0, height = 0;
@@ -238,12 +226,9 @@ struct PreviewRequest {
     // strategies of that vertex are kept with their MIS weights; manifold
     // NEE and the caustic pass are off.
     bool directOnly = false;
-    // The approximate preview (PathTracer::approx): a short path trace that
-    // the session filters (FilterApproximatePreview).
+    // The approximate preview: a short path trace that the session filters
+    // (FilterApproximatePreview).
     bool approximate = false;
-    // With approximate: its filter's guides per preview pixel (after
-    // writePixel).
-    std::function<void(unsigned px, unsigned py, ApproximatePixel const& guide)> writeApproximate;
     bool tracePrimary = false;
     // False: no path is traced (a view of geometric outputs only); writePixel
     // gets black with no coverage and, with tracePrimary, the primary hit.
@@ -260,48 +245,16 @@ struct PreviewRequest {
     double* traceMilliseconds = nullptr;
 };
 
-// The pixel-centre primary hit of one pixel, reduced to what an edge-aware
-// upsample needs (PrimaryGuidesRequest): the hit's world position, its
-// shading normal packed in octahedral form (signed 16-bit), and its
-// placement (the instance, else the geometry; ~0u: no hit).
-struct PrimaryGuide {
-    float position[3] = {0.0f, 0.0f, 0.0f};
-    int16_t normal[2] = {0, 0};
-    uint32_t id = ~0u;
-};
-
-// The pixel-centre primary hits (PixelCenterHit) of every pixel of a
-// width x height raster: the full-resolution guides of a preview traced at a
-// lower resolution. No shading: one camera ray per pixel.
-struct PrimaryGuidesRequest {
-    prism::CameraRayParameters camera;
-    unsigned width = 0, height = 0;
-    // width*height guides, top row first.
-    PrimaryGuide* guides = nullptr;
-};
-
-// RenderPrimaryGuides on the host's scene, with the device's back-face culling.
-void TracePrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request, bool culling);
-
 // The approximate preview's filter (session FilterApproximatePreview) on a
 // device: the same values bit for bit. `colour` (RGBA float, rows top-down)
 // is filtered in place, its coverage kept; `guides` holds the session's
-// ApproximateGuidePixel per pixel (16 four-byte words: the direct light, the
-// guide distance, normal, placement, the primary hit's position, normal,
-// distance and placement), already sanitised. The pass counts are the ones
-// the session chose (its footprint cap applied).
+// ApproximateGuidePixel per pixel (4 four-byte words: the normal and the
+// distance), already sanitised.
 struct PreviewFilterRequest {
     float* colour = nullptr;
     void const* guides = nullptr;
     unsigned width = 0, height = 0;
-    bool split = false;          // direct and indirect apart
-    bool firefly = true;         // the firefly clamp first
-    bool vertexGuides = false;
-    bool plane = false;
-    bool placement = false;
-    bool indirectStops = false;  // luminance stops on the indirect light (the direct light always has them)
-    int directPasses = 0;        // the whole radiance's, without split
-    int indirectPasses = 0;
+    int passes = 0;              // a-trous passes
 };
 
 // Texture streaming state of a device that streams textures (Vulkan; see
@@ -424,10 +377,6 @@ public:
     virtual void RenderPass(SceneManager& scene, PassRequest const& request) = 0;
     // Returns false if stopped before every pixel was written.
     virtual bool RenderPreview(SceneManager& scene, PreviewRequest const& request) = 0;
-    // Fills request.guides. Every device takes primary hits from the host's
-    // scene (PixelCenterHit), so the default traces them there; the CPU
-    // device prepares its scene state first.
-    virtual void RenderPrimaryGuides(SceneManager& scene, PrimaryGuidesRequest const& request);
     // Closest hit of a single ray (picking).
     virtual RTCRayHit Intersect(SceneManager& scene, prism::PathRay const& ray) = 0;
 

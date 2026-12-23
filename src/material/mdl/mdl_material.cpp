@@ -17,7 +17,7 @@ bool ResolveObjectSpace(prism::ObjectSpace const& space, prism::ObjectTransform*
         return true;
     }
     if (!space.fixed) return false;
-    *out = *space.fixed;
+    *out = prism::ObjectTransformOf(*space.fixed);
     return true;
 }
 

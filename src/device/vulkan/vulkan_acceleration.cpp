@@ -206,7 +206,8 @@ gpu::AccelerationMemory VulkanDevice::Impl::accelerationMemory(GpuSceneData cons
     return memory;
 }
 
-bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::string* error, bool motionMode)
+bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::string* error, bool motionMode,
+                                                     bool sameInstances)
 {
     GpuSceneData const& d = *data;
     // A blurring render's deforming prototypes (refit per pass).
@@ -416,11 +417,10 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
     if (!overLimit.empty()) return failed(overLimit.c_str());
     const uint32_t entries = uint32_t(instanceSplit.entries.size());
     // The instance records, over the bottom levels' addresses.
-    auto instanceRecords = [&] {
-        std::vector<VkAccelerationStructureInstanceKHR> instances(entries);
-        for (size_t i = 0; i < instances.size(); ++i) {
+    auto writeInstanceRecords = [&](VkAccelerationStructureInstanceKHR* instances) {
+        for (size_t i = 0; i < entries; ++i) {
             gpu::InstanceSplit::Entry const& entry = instanceSplit.entries[i];
-            auto& instance = instances[i];
+            VkAccelerationStructureInstanceKHR instance{};
             std::memcpy(instance.transform.matrix, d.instanceTransforms[entry.record].data(),
                         sizeof(instance.transform.matrix));
             instance.instanceCustomIndex = uint32_t(i);
@@ -439,29 +439,23 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
             instance.accelerationStructureReference = entry.part != gpu::InstanceSplit::kNone
                 ? partLevel[entry.part].address
                 : bottomLevel[structureOfPrototype[d.instances[entry.record].info.x]].address;
+            instances[i] = instance;
         }
-        return instances;
     };
     // The same instances over the same structures (an edit of lights only)
     // keep the top level: it would be built the same, and nothing is
     // allocated. Otherwise the old top level goes before the new
     // structures are counted and allocated.
-    if (keepBottomLevel && keepParts && !motionMode && builds.empty() && topLevelMirrored && topLevel.handle) {
-        const auto instances = instanceRecords();
-        if (instances.size() == topLevelInstances.size() &&
-            (instances.empty() ||
-             std::memcmp(instances.data(), topLevelInstances.data(),
-                         instances.size() * sizeof(VkAccelerationStructureInstanceKHR)) == 0)) {
-            destroyBuffer(boxBuffer);
-            destroyBuffer(partIndexBuffer);
-            keptTopLevel = true;
-            ++totalTopLevelKept;
-            return true;
-        }
+    if (sameInstances && keepBottomLevel && keepParts && !motionMode && builds.empty() && topLevelMirrored &&
+        topLevel.handle) {
+        destroyBuffer(boxBuffer);
+        destroyBuffer(partIndexBuffer);
+        keptTopLevel = true;
+        ++totalTopLevelKept;
+        return true;
     }
     destroyStructure(topLevel);
     topLevelMirrored = false;
-    topLevelInstances.clear();
     StructureBuild top = topBuild(entries, motionMode, 0);
     uint64_t freeBytes = 0, heapBudget = 0;
     const bool budgetKnown = freeDeviceMemory(&freeBytes, &heapBudget);
@@ -533,12 +527,10 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
         addressInfo.accelerationStructure = structure.handle;
         structure.address = getStructureAddress(device, &addressInfo);
     }
-    std::vector<VkAccelerationStructureInstanceKHR> instances = instanceRecords();
-    if (!createBuffer(instances.size() * sizeof(VkAccelerationStructureInstanceKHR),
+    if (!createBuffer(size_t(entries) * sizeof(VkAccelerationStructureInstanceKHR),
                       VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, &instanceBuffer))
         return failed("cannot allocate the acceleration structure's instances");
-    if (!instances.empty())
-        std::memcpy(instanceBuffer.mapped, instances.data(), instances.size() * sizeof(VkAccelerationStructureInstanceKHR));
+    writeInstanceRecords(static_cast<VkAccelerationStructureInstanceKHR*>(instanceBuffer.mapped));
     top.geometry.geometry.instances.data.deviceAddress = instanceBuffer.address;
     if (!allocate(top, VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, topLevel))
         return failed("cannot allocate acceleration structure memory");
@@ -609,10 +601,7 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
     ++totalTopLevelBuilt;
     // A blurring render updates its top level per pass: only a static one
     // can be kept by the next build.
-    if (!motionMode) {
-        topLevelInstances = std::move(instances);
-        topLevelMirrored = true;
-    }
+    if (!motionMode) topLevelMirrored = true;
     return ok;
 }
 

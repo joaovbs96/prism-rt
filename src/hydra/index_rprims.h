@@ -21,7 +21,7 @@
 #include <unordered_map>
 #include <vector>
 
-namespace prism::hydra { struct PickingTable; }
+namespace prism::hydra { struct PickingTable; class RenderDrive; }
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -29,8 +29,13 @@ class PrismRprimIds final
 {
 public:
     // The rprim types the delegate declares: the geometry PrismRT renders
-    // (meshes, including converted implicit surfaces, and analytic spheres).
+    // (meshes, including converted implicit surfaces, analytic spheres and
+    // curves).
     static TfTokenVector const &SupportedTypes();
+
+    // `drive`: the delegate's (render_drive.h), told of every change, as a
+    // change alters the ids Map() returns; may be null.
+    explicit PrismRprimIds(std::shared_ptr<prism::hydra::RenderDrive> drive = nullptr);
 
     void Add(HdRprim const *rprim);
     void Remove(HdRprim const *rprim);
@@ -47,6 +52,10 @@ public:
         std::shared_ptr<const prism::hydra::PickingTable> const &picking) const;
 
 private:
+    // Translations made before are stale. Called with _mutex held.
+    void _Changed();
+
+    std::shared_ptr<prism::hydra::RenderDrive> _drive;
     mutable std::mutex _mutex;
     std::unordered_map<SdfPath, HdRprim const *, SdfPath::Hash> _rprims;
     uint64_t _revision = 0;
