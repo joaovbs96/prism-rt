@@ -93,8 +93,11 @@ def test_package(base: Path) -> None:
     package = base / "a package"
     write(package / package_viewer.LAUNCHER, f'#!/bin/bash\necho "PrismRT Viewer {VERSION} (preview)"\n')
     write(package / "env_setup.sh", "export RENDERERS=PrismRT\n")
-    write(package / "bin" / package_viewer.HOST, '#!/bin/bash\n[ "$1" = --list-renderers ] && echo "$RENDERERS"\n')
+    host = '#!/bin/bash\n[ "$1" = --list-renderers ] && echo "$RENDERERS"\n'
+    write(package / "bin" / package_viewer.HOST, host)
     write(package / "licenses/a/LICENSE", "text")
+    check("parent process" in stops(package_viewer.check_viewer, package, VERSION), "a host that watches no parent stops")
+    write(package / "bin" / package_viewer.HOST, host + "# parent process exited\n")
     package_viewer.check_viewer(package, VERSION)
     write(package / "licenses/a/LICENSE.rtf", "\0")
     check("LICENSE.rtf" in stops(package_viewer.check_viewer, package, VERSION), "a licence that is no text stops")

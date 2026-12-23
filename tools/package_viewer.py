@@ -63,6 +63,9 @@ def check_viewer(package: Path, version: str) -> None:
     if said.returncode != 0 or said.stdout.strip() != f"PrismRT Viewer {version} (preview)":
         raise SystemExit(f"the packaged viewer does not say version {version} ({said.returncode}):\n"
                          f"{said.stdout}{said.stderr}")
+    # Built with an older system's headers, the host can lose this watch, and SIGTERM's orderly end with it.
+    if b"parent process exited" not in (package / "bin" / HOST).read_bytes():
+        raise SystemExit("the packaged viewer host does not watch its parent process")
     listed = subprocess.run(["/bin/bash", "-c", '. "$1/env_setup.sh" && exec "$1/bin/$2" --list-renderers', "bash",
                              str(package), HOST], capture_output=True, text=True, errors="replace", timeout=300)
     if listed.returncode != 0 or "PrismRT" not in listed.stdout:
