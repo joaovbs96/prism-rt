@@ -642,6 +642,18 @@ def dependency_bundle(cache: dict) -> Path | None:
     return Path(prefix)
 
 
+def library_folder(real: Path, mdl_lib: Path, usd_lib: Path, mdl_names: tuple[str, ...]) -> str:
+    """The folder in prismrt/ of a macOS or Linux wheel's library other than
+    USD's plug-ins: by prefix, or by name in a dependency bundle, whose one lib
+    holds them all. `mdl_names`: the MDL SDK's libraries."""
+    bundled = mdl_lib == usd_lib
+    if real.parent == mdl_lib and (not bundled or real.name in mdl_names):
+        return "mdl/lib"
+    if real.parent == usd_lib and (not bundled or real.name.startswith("libusd_")):
+        return "usd/lib"
+    return "bin"
+
+
 def installed_license(root: Path | None, name: str, file: str, *folders: str) -> tuple[Path, ...]:
     """Where a prefix may hold a component's licence file: in
     share/licenses/<name>/, then where the component's own install puts it

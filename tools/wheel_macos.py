@@ -443,16 +443,13 @@ def main(args, build_wheel) -> int:
     for real in walker.found:
         if real.suffix == ".so" and real.name.startswith("_prism"):
             relative = Path(real.name)
-        elif real.parent == mdl_lib:
-            relative = Path("mdl/lib") / real.name
         elif real.parent == plugins or real.parent in scene_dirs:
             relative = Path("usd/plugin/usd") / real.name
-        elif real.parent == usd_lib:
-            relative = Path("usd/lib") / install_name(walker, real)
         elif real == dxc:
             relative = Path("bin/dxc")
         else:
-            relative = Path("bin") / install_name(walker, real)
+            folder = build_wheel.library_folder(real, mdl_lib, usd_lib, MDL_LIBRARIES)
+            relative = Path(folder) / (real.name if folder == "mdl/lib" else install_name(walker, real))
         clash = next((other for other, r in placed.items() if r == relative), None)
         if clash:
             raise SystemExit(f"two libraries placed as {relative}: {clash} and {real}")
