@@ -105,16 +105,17 @@ def test_errors(renderer, source_dir, tmp_path):
 @with_plugins
 def test_result(renderer, source_dir, monkeypatch):
     """The result lists what the built-in loader's does."""
-    for name in ("gltf/features.gltf", "gltf/loader_scene_options.gltf", "gltf/metal_rough_spheres.gltf",
-                 "gltf/loader_floor.gltf", "obj/pbr.obj"):
+    # The USD loader leaves out triangles without area: one half of each quad at the poles of pbr.obj's spheres.
+    for name, flat in (("gltf/features.gltf", 0), ("gltf/loader_scene_options.gltf", 0),
+                       ("gltf/metal_rough_spheres.gltf", 0), ("gltf/loader_floor.gltf", 0), ("obj/pbr.obj", 256)):
         results = []
-        for loader in ("native", "usd"):
+        for loader, left_out in (("native", 0), ("usd", flat)):
             monkeypatch.setenv("PRISM_SCENE_LOADER", loader)
             scene, result = load(renderer, source_dir / "tests" / name, name="model")
             assert scene["model"].value == result.mesh.value and result.mesh.value == result.meshes[0].value
             assert scene["model.instance"].value == result.instance.value == result.instances[0].value
             cameras = [(c.name, c.index) for c in getattr(result, "cameras", [])]
-            results.append((len(result.meshes), len(result.instances), result.triangles, result.failed_materials,
+            results.append((len(result.meshes), len(result.instances), result.triangles + left_out, result.failed_materials,
                             len(getattr(result, "lights", [])), sorted(cameras, key=lambda c: c[1])))
         assert results[0] == results[1], name
 
