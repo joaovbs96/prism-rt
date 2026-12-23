@@ -219,7 +219,8 @@ bool VulkanDevice::Impl::beginChunks(size_t entries, std::string* error)
     if (passList.size < bytes) {
         destroyBuffer(passList);
         if (!createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &passList, true)) {
-            if (error) *error = "cannot allocate the pass pixel list";
+            if (error)
+                *error = std::format("out of device memory: cannot allocate the pass pixel list of {} bytes", bytes);
             return false;
         }
     }

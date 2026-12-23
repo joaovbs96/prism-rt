@@ -1028,6 +1028,7 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     failedScene = nullptr;
     failedShaders = false;
     (void)allocations.takeRefused();
+    allocations.setFailed(0);
     std::string reason;
     bool prepared = false;
     try {
@@ -1044,6 +1045,7 @@ bool VulkanDevice::Impl::ensureScene(SceneManager& scene, std::string* error)
     // it was part of.
     if (allocations.takeRefused() && reason.find("allocations") == std::string::npos)
         reason = allocations.limitError() + (reason.empty() ? std::string() : " (" + reason + ")");
+    else if (!failedShaders) reason = allocationFailure(reason);
     pipeline = VK_NULL_HANDLE;
     boundScene = nullptr;
     failedScene = &scene;
@@ -1290,8 +1292,7 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     for (int slot : {kSlotPixels, kSlotRng, kSlotOutput, kSlotAccumulation})
         if (!buffers[slot].buffer) allocated &= upload(slot, nullptr, 16);
     if (!allocated) {
-        if (error)
-            *error = "cannot allocate the scene's buffers: the device is out of memory or the allocation failed";
+        if (error) *error = "cannot allocate the scene's buffers";
         return fail();
     }
     if (!flushUploads(error) || stop()) return fail();
@@ -1638,12 +1639,8 @@ bool VulkanDevice::RendersOnCpu(SceneManager& scene)
     // submission's error the first time, then this one) instead of one per scene.
     if (m_impl->lost.load()) error = vulkan::DeviceLostError();
     if (m_required) {
-        const std::string message =
-            "the vulkan device was requested and cannot render the scene (" + FallbackSummary(error) + "): " + error;
-        if (error.find("device lost") != std::string::npos) throw prism::Error(prism::ErrorCode::DeviceLost, message);
-        if (error.find("out of device memory") != std::string::npos)
-            throw prism::Error(prism::ErrorCode::OutOfMemory, message);
-        throw std::runtime_error(message);
+        gpu::ThrowRenderFailure("the vulkan device was requested and cannot render the scene (" +
+                                    FallbackSummary(error) + "): " + error, error);
     }
     if (error != m_cpuReason) {
         const std::string summary = FallbackSummary(error);
@@ -1704,7 +1701,9 @@ void VulkanDevice::RenderPass(SceneManager& scene, PassRequest const& request)
     }
     // A failed pass returns early with part of its output: the frontend
     // starts the accumulation again (TakeAccumulationRestart), on the CPU.
-    if (traces && LostDuringWork(scene, lostBefore)) m_restartAccumulation.store(true);
+    // After a timeout too; a device that was asked for then throws.
+    if (traces && (LostDuringWork(scene, lostBefore) || m_impl->unusable(nullptr)))
+        m_restartAccumulation.store(true);
 }
 
 bool VulkanDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request)
@@ -1794,6 +1793,7 @@ bool VulkanDevice::PrepareScene(SceneManager& scene, std::string* error) { retur
 bool VulkanDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::motion::Layer> const& layer, double time,
                               std::string* error)
 {
+    m_impl->allocations.setFailed(0);
     if (m_impl->setInstant(scene, layer, time, error)) return true;
     // A failed instant may have released the scene's structures and buffers:
     // the scene is prepared again, in full, only after an edit, and renders on
@@ -1803,8 +1803,13 @@ bool VulkanDevice::SetInstant(SceneManager& scene, std::shared_ptr<const prism::
     m_impl->boundScene = nullptr;
     m_impl->boundState = 0;
     m_impl->failedScene = &scene;
-    m_impl->failedError =
-        error && !error->empty() ? *error : std::string("the scene could not be placed at its shutter time");
+    m_impl->failedError = m_impl->allocationFailure(
+        error && !error->empty() ? *error : std::string("the scene could not be placed at its shutter time"));
+    if (error) *error = m_impl->failedError;
+    // A pass only logs the failure: a device that was asked for throws it.
+    if (m_required)
+        gpu::ThrowRenderFailure(std::string(LogPrefix()) + "cannot place the scene at its shutter time: " +
+                                    m_impl->failedError, m_impl->failedError);
     return false;
 }
 bool VulkanDevice::PrepareLightAovs(std::string* error) { return m_impl->prepareLightAovs(error); }
