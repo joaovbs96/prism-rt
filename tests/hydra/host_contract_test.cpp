@@ -42,7 +42,8 @@
 //   scene-index-filters SCENE CAMERA  the scene-index path with and without the host
 //                                 applying the renderer's plugins: once, same image
 //   pick-selection SCENE HOST     Hydra's stock pick and selection tasks on PrismRT's id
-//                                 AOVs (HOST classic or scene-index), nativeTasks off and on
+//                                 AOVs (HOST classic or scene-index), nativeTasks off and on;
+//                                 usdview's clicks on pixel edges
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -60,8 +61,10 @@
 #include "hydra/implicit_mesh_scene_index.h"
 
 #include <pxr/pxr.h>
+#include <pxr/base/gf/camera.h>
 #include <pxr/base/gf/frustum.h>
 #include <pxr/base/gf/matrix4d.h>
+#include <pxr/base/gf/rotation.h>
 #include <pxr/base/gf/vec4f.h>
 #include <pxr/base/tf/diagnosticMgr.h>
 #include <pxr/base/gf/half.h>
@@ -85,6 +88,7 @@
 #include <pxr/imaging/hdx/tokens.h>
 #include <pxr/usd/usdGeom/camera.h>
 #include <pxr/usd/usdGeom/sphere.h>
+#include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/imaging/hd/filteringSceneIndex.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/pluginRenderDelegateUniqueHandle.h>
@@ -2580,7 +2584,8 @@ std::vector<int> MapInts(HdRenderBuffer *buffer, char const *name)
 // native instance, a nested instance proxy, a point instancer and one point
 // instance highlights exactly their pixels, as the tracker encodes them; the
 // stock task as shipped highlights the whole prims among them (see
-// kStockColorizeInstanceType).
+// kStockColorizeInstanceType). Last, clicks at whole pixel positions,
+// which lie on pixel edges, each hit the wall behind them.
 void PickSelection(std::string const &scene, std::string const &hostKind)
 {
     const bool classic = hostKind == "classic";
@@ -2597,6 +2602,7 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
     std::function<VtDictionary()> stats;
     std::function<void()> renderOnce;
     std::function<bool()> converged;
+    std::function<void(GfFrustum const &, GfVec2i const &)> setFreeCamera;
     std::function<HdxPickHitVector(HdxPickTaskContextParams)> pick;
     std::function<HdRenderBuffer *(TfToken const &)> buffer;
     std::function<HdRenderIndex *()> index;
@@ -2688,6 +2694,11 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
                 }
             return any && done;
         };
+        setFreeCamera = [&](GfFrustum const &view, GfVec2i const &image) {
+            controller->SetRenderBufferSize(image);
+            controller->SetRenderViewport(GfVec4d(0, 0, image[0], image[1]));
+            controller->SetFreeCameraMatrices(view.ComputeViewMatrix(), view.ComputeProjectionMatrix());
+        };
         pick = [&](HdxPickTaskContextParams params) {
             HdxPickHitVector hits;
             params.outHits = &hits;
@@ -2721,6 +2732,11 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             control->Execute(renderPaths);
         };
         converged = [&] { return control->AreTasksConverged(renderPaths); };
+        setFreeCamera = [&](GfFrustum const &view, GfVec2i const &image) {
+            tasks->SetRenderBufferSize(image);
+            tasks->SetRenderViewport(GfVec4d(0, 0, image[0], image[1]));
+            tasks->SetFreeCameraMatrices(view.ComputeViewMatrix(), view.ComputeProjectionMatrix());
+        };
         pick = [&](HdxPickTaskContextParams params) {
             HdxPickHitVector hits;
             params.outHits = &hits;
@@ -2748,23 +2764,24 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
     const GfFrustum frustum = UsdGeomCamera(stage->GetPrimAtPath(cameraPath))
         .GetCamera(UsdTimeCode::Default()).GetFrustum();
     const GfMatrix4d worldToNdc = frustum.ComputeViewMatrix() * frustum.ComputeProjectionMatrix();
-    // A click at the pixel that shows `world`: the camera frustum narrowed to
-    // that pixel, as a viewport's pick does.
-    auto pickAt = [&](GfVec3d const &world) {
-        const GfVec3d ndc = worldToNdc.Transform(world);
-        const GfFrustum pixel = frustum.ComputeNarrowedFrustum(
-            GfVec2d(ndc[0], ndc[1]), GfVec2d(1.0 / size, 1.0 / size));
+    auto pickFrustum = [&](GfFrustum const &pixel, TfToken const &resolveMode) {
         HdxPickTaskContextParams params;
         params.resolution = GfVec2i(3, 3);
         params.pickTarget = HdxPickTokens->pickPrimsAndInstances;
-        params.resolveMode = HdxPickTokens->resolveNearestToCamera;
+        params.resolveMode = resolveMode;
         params.viewMatrix = pixel.ComputeViewMatrix();
         params.projectionMatrix = pixel.ComputeProjectionMatrix();
         params.collection = HdRprimCollection(HdTokens->geometry, HdReprSelector(HdReprTokens->smoothHull));
         return pick(params);
     };
+    // A click at the pixel that shows `world`: the camera frustum narrowed to
+    // that pixel, as a viewport's pick does.
+    auto pickAt = [&](GfVec3d const &world) {
+        const GfVec3d ndc = worldToNdc.Transform(world);
+        return pickFrustum(frustum.ComputeNarrowedFrustum(GfVec2d(ndc[0], ndc[1]), GfVec2d(1.0 / size, 1.0 / size)),
+                           HdxPickTokens->resolveNearestToCamera);
+    };
     const SdfPath card("/World/Cards/Prototypes/Card"), strand("/World/Tufts/Prototypes/Strand");
-    // Points inside a pixel: at a pixel's edge rounding decides which pixel a pick takes, if any.
     const std::vector<PickTarget> targets{
         {GfVec3d(-3.0, 2.5, 0), SdfPath("/World/Plate"), SdfPath(), -1},
         {GfVec3d(-3.0, 0.3, 0), SdfPath("/World/Strands"), SdfPath(), -1},
@@ -2782,6 +2799,7 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
     auto stat = [&](char const *name) { return StatInt(stats(), name); };
 
     std::map<bool, std::vector<std::tuple<SdfPath, int, SdfPath>>> picked;
+    std::map<bool, std::set<std::tuple<SdfPath, int, SdfPath>>> enclosed;
     for (bool native : {false, true}) {
         set("prism:hydra:nativeTasks", VtValue(native));
         const VtValue read = get("prism:hydra:nativeTasks");
@@ -2792,6 +2810,7 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
 
         // Picks.
         SdfPath cardRprim, strandRprim;
+        std::set<std::tuple<SdfPath, int, SdfPath>> left;
         for (PickTarget const &target : targets) {
             const int64_t nativeBefore = stat("nativeTaskRuns"), hostBefore = stat("hostTaskRuns");
             const HdxPickHitVector hits = pickAt(target.world);
@@ -2825,7 +2844,17 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
             if (target.fullPath == card && target.instanceId == 2) cardRprim = hit.objectId;
             if (target.fullPath == strand && target.instanceId == 2) strandRprim = hit.objectId;
             picked[native].emplace_back(hit.objectId, hit.instanceIndex, hit.instancerId);
+            if (target.world[0] < 2.5) left.insert(picked[native].back());
         }
+        // A rectangle of pixels (20, 10) to (90, 100): all but the last card.
+        const HdxPickHitVector inside = pickFrustum(
+            frustum.ComputeNarrowedFrustum(GfVec2d(55 / 64.0 - 1, 1 - 55 / 64.0), GfVec2d(70.0 / size, 90.0 / size)),
+            HdxPickTokens->resolveAll);
+        for (HdxPickHit const &hit : inside)
+            enclosed[native].emplace(hit.objectId, hit.instanceIndex, hit.instancerId);
+        std::cout << "pick-selection: " << label << ": rectangle: " << inside.size() << " hits on "
+                  << enclosed[native].size() << " prims and instances\n";
+        Require(enclosed[native] == left, label + ": the rectangle picks the wrong prims");
 
         // Selection: the stock tracker's encoding against the mapped id AOVs.
         HdRenderIndex *renderIndex = index();
@@ -2933,7 +2962,68 @@ void PickSelection(std::string const &scene, std::string const &hostKind)
         scenes.selectionSceneIndex->ClearSelection();
     }
     // PrismRT's own pick task and the stock one agree.
-    Require(picked[false] == picked[true], hostKind + ": PrismRT's pick task and the stock one differ");
+    Require(picked[false] == picked[true] && enclosed[false] == enclosed[true],
+            hostKind + ": PrismRT's pick task and the stock one differ");
+
+    // Clicks at whole pixel positions, as usdview's computePickFrustum makes
+    // them for its free camera: a frustum one pixel wide around a pixel's
+    // corner, with four pixel centres on its sides. A wall fills the view.
+    stage->SetEditTarget(stage->GetSessionLayer());
+    UsdGeomMesh wall = UsdGeomMesh::Define(stage, SdfPath("/World/Wall"));
+    wall.CreatePointsAttr(VtValue(VtVec3fArray{{-900, -900, -3}, {900, -900, -3}, {900, 900, -3}, {-900, 900, -3}}));
+    wall.CreateFaceVertexCountsAttr(VtValue(VtIntArray{4}));
+    wall.CreateFaceVertexIndicesAttr(VtValue(VtIntArray{0, 1, 2, 3}));
+    wall.CreateSubdivisionSchemeAttr(VtValue(UsdGeomTokens->none));
+    const GfVec2i image(640, 360);
+    std::string failures;
+    for (bool native : {false, true}) {
+        // The classic host has the stock task alone.
+        if (native && classic) continue;
+        set("prism:hydra:nativeTasks", VtValue(native));
+        int allMisses = 0, allOutside = 0;
+        // The stock task reports the lower left corner of the pixel it hit.
+        const double toCenter = native ? 0.0 : 1.0;
+        for (double distance : {2.0, 7.0, 30.0, 120.0}) {
+            GfCamera camera;
+            camera.SetPerspectiveFromAspectRatioAndFieldOfView(float(image[0]) / image[1], 60, GfCamera::FOVVertical);
+            camera.SetClippingRange(GfRange1f(1, 2000000));
+            camera.SetTransform(GfMatrix4d().SetTranslate(GfVec3d(0, 0, distance)) *
+                                GfMatrix4d().SetRotate(GfRotation(GfVec3d::XAxis(), -15)) *
+                                GfMatrix4d().SetRotate(GfRotation(GfVec3d::YAxis(), 25)));
+            const GfFrustum view = camera.GetFrustum();
+            const GfMatrix4d toNdc = view.ComputeViewMatrix() * view.ComputeProjectionMatrix();
+            setFreeCamera(view, image);
+            renderToConvergence();
+            int clicks = 0, misses = 0, outside = 0;
+            for (int y = 0; y < image[1]; y += 29) for (int x = 0; x < image[0]; x += 31) {
+                const GfVec2d point(2.0 * x / image[0] - 1, 1 - 2.0 * y / image[1]);
+                const GfVec2d pixel(1.0 / image[0], 1.0 / image[1]);
+                const HdxPickHitVector hits = pickFrustum(view.ComputeNarrowedFrustum(point, pixel),
+                                                          HdxPickTokens->resolveNearestToCenter);
+                ++clicks;
+                misses += hits.empty();
+                for (HdxPickHit const &hit : hits) {
+                    const GfVec3d ndc = toNdc.Transform(hit.worldSpaceHitPoint);
+                    outside += std::abs((ndc[0] - point[0]) / pixel[0] + toCenter) > 1.001 ||
+                               std::abs((ndc[1] - point[1]) / pixel[1] + toCenter) > 1.001;
+                }
+                // Slightly smaller, the frustum holds no pixel's centre.
+                if (native)
+                    outside += int(pickFrustum(view.ComputeNarrowedFrustum(point, pixel * 0.99),
+                                               HdxPickTokens->resolveNearestToCenter).size());
+            }
+            std::cout << "pick-selection: " << hostKind << ", nativeTasks " << (native ? "on" : "off")
+                      << ": clicks on pixel edges from " << distance << " units: " << misses << " of " << clicks
+                      << " hit nothing, " << outside << " hits outside the frustum\n";
+            allMisses += misses;
+            allOutside += outside;
+        }
+        if (allMisses || allOutside)
+            failures += std::string(", nativeTasks ") + (native ? "on" : "off") + ": " + std::to_string(allMisses) +
+                        " clicks on pixel edges hit nothing, " + std::to_string(allOutside) +
+                        " hits outside the frustum";
+    }
+    Require(failures.empty(), hostKind + failures);
     renderer = nullptr;
     controller.reset();
     ownIndex.reset();
