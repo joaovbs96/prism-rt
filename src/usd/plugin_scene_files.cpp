@@ -275,8 +275,10 @@ std::vector<GltfStageCamera> GltfStageCameras(UsdStageRefPtr const& stage)
         if (!prim.IsA<UsdGeomCamera>()) continue;
         GltfStageCamera camera;
         camera.path = prim.GetPath();
-        // An unnamed camera has the name of its node, the parent prim.
+        // The display name keeps a name that no prim can have. The plugin calls an unnamed
+        // camera "Camera": it has the name of its node, the parent prim.
         camera.info.name = prim.GetDisplayName();
+        if (camera.info.name.empty() && prim.GetName() != "Camera") camera.info.name = prim.GetName().GetString();
         if (camera.info.name.empty()) camera.info.name = prim.GetParent().GetDisplayName();
         if (camera.info.name.empty()) camera.info.name = prim.GetParent().GetName().GetString();
         // A plugin that does not write the index: the camera's place on the stage.
