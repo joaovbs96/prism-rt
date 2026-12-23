@@ -7,6 +7,10 @@ import sys
 
 def self_test(report):
     env = dict(os.environ, PRISM_DEVICE="cpu")
+    # The child needs the package where conftest.py found it.
+    package = os.environ.get("PRISM_TEST_PACKAGE")
+    if package:
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [package, env.get("PYTHONPATH")]))
     return subprocess.run([sys.executable, "-m", "prismrt.self_test", str(report)], env=env, capture_output=True,
                           text=True, timeout=540)
 
