@@ -18,9 +18,9 @@ namespace prism::device::gpu {
 class PartSizes {
 public:
     static constexpr size_t kBlock = 64; // pixels, as a thread group
-    // The GPU seconds that a path may take before any was traced, and the
-    // fewest paths of a part.
-    static constexpr double kWorstCost = 1.5e-5, kFewestPaths = 1024.0;
+    // The GPU seconds that a path may take before any was traced, those in a
+    // scene with scattering media, and the fewest paths of a part.
+    static constexpr double kWorstCost = 1.5e-5, kWorstMediumCost = 6e-5, kFewestPaths = 1024.0;
     // n blocks spread over an image can all miss a region of about kUnseen / n
     // of it.
     static constexpr double kUnseen = 16.0;
@@ -116,8 +116,8 @@ inline std::vector<uint32_t> SpreadBlocks(size_t blocks, size_t first, size_t co
 
 // Each path segment tests every analytic light: the GPU seconds assumed per
 // light and path, and the most tests of one path, which no part can divide.
-inline constexpr double kLightCost = 5e-9;
-inline constexpr uint64_t kMaxLightTests = 660000;
+inline constexpr double kLightCost = 1e-8;
+inline constexpr uint64_t kMaxLightTests = 264000;
 
 // The most analytic lights the GPU devices take with paths of up to `maxDepth`
 // bounces.

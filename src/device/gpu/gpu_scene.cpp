@@ -907,6 +907,7 @@ void ApplyLightTable(LightTable const& lights, GpuLights target,
 
 void ApplyMdlShaderCode(GpuSceneData& data, MdlShaderCode const& code)
 {
+    data.mediumScattering = code.mediumScattering;
     for (auto& material : data.materials) {
         if (material.info.x != kMaterialMdl) continue;
         auto const& record = code.materials.at(material.info.y);

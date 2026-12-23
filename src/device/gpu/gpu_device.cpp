@@ -567,8 +567,9 @@ PartSizes GpuRenderDevice::NewParts(SceneManager const& scene, GpuFrame const& f
     ViewCost& known = m_viewCosts[mode];
     if (known.state != scene.state || known.build != data.build || std::memcmp(&known.view, &view, sizeof(view)) != 0)
         known = {scene.state, data.build, view, 0.0};
+    const double worst = data.mediumScattering ? PartSizes::kWorstMediumCost : PartSizes::kWorstCost;
     PartSizes sizes(8.0 * BatchTargetSeconds(),
-                    std::max({PartSizes::kWorstCost, m_worstCost, kLightCost * double(data.analyticLights)}), block);
+                    std::max({worst, m_worstCost, kLightCost * double(data.analyticLights)}), block);
     sizes.Known(known.seconds);
     return sizes;
 }
