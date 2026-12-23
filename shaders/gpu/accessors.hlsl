@@ -160,16 +160,6 @@ void gpu_store_primary_hit(uint pixel, uint count, SurfaceHit hit)
     b[2u * count + pixel] = float4(hit.u, hit.v, asfloat(hit.instance), asfloat(hit.primitive));
 }
 
-// The approximate preview's guides (ApproximateGuide): two planes of `count`
-// entries after `base` in the output buffer, the direct light with the
-// instance, and the normal with the distance.
-void gpu_store_approximate_guide(uint base, uint pixel, uint count, ApproximateGuide guide)
-{
-    RWStructuredBuffer<float4> b = outputBuffer();
-    b[base + pixel] = float4(guide.direct, asfloat(guide.instance));
-    b[base + count + pixel] = float4(guide.normal, guide.distance);
-}
-
 void gpu_store_output(uint index, float4 value)
 {
     RWStructuredBuffer<float4> b = outputBuffer();

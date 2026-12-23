@@ -134,10 +134,11 @@ struct SubdivisionDesc {
 //   normals, uvs, tangents and primvars are per vertex (or constant) and are
 //   used as given. Without normals the mesh is faceted (each triangle
 //   gets its own vertices carrying its geometric normal); uvs default to zero.
-// - Polygon mesh (faceVertexCounts given): faces are fan-triangulated as
-//   USD's; where no normals are authored a polygon mesh without subdivision is
-//   faceted (geometric normals) and a subdivision surface gets area-weighted
-//   ones; authored normals are normalised. Subdivision surfaces refine and
+// - Polygon mesh (faceVertexCounts given): faces are triangulated as the
+//   Hydra delegate's (concave faces stay inside their outline); where no
+//   normals are authored a polygon mesh without subdivision is faceted
+//   (geometric normals) and a subdivision surface gets area-weighted ones;
+//   authored normals are normalised. Subdivision surfaces refine and
 //   displacing materials displace it at commit (SceneOptions limits).
 // A triangle list with face-varying or uniform attributes is converted as a
 // polygon mesh of triangles.
@@ -189,9 +190,12 @@ struct CurvesDesc {
     Wrap wrap = Wrap::Nonperiodic;
     BufferView curveVertexCounts;       // Int32 per curve
     BufferView curveIndices;            // Int32 or UInt32 into points; empty: points in order
-    // 3 Float32 or Float64 per point; the sample nearest to time 0 renders.
+    // 3 Float32 or Float64 per point; the sample nearest to time 0 renders
+    // (motion blur follows the instances' transforms only, with a Warning
+    // diagnostic when there are several samples).
     Sampled<BufferView> points;
-    // Diameters (Float32). Empty: SceneOptions::defaultCurveWidth.
+    // Diameters (Float32). Empty: SceneOptions::defaultCurveWidth. Negative
+    // and non-finite ones count as 0, with a Warning diagnostic.
     BufferView widths;
     Interpolation widthsInterpolation = Interpolation::Vertex;
     // Ribbon orientation: not supported yet (the curves render as tubes, with
@@ -333,7 +337,7 @@ struct SceneOptions {
     // caches do not change. Failures as for MaterialDesc::outputs; a source
     // no material has is a Warning.
     std::vector<MaterialOutputDesc> materialOutputs;
-    // The width of curves without widths, in scene units
+    // The width of curves without widths, in scene units: positive and finite
     // (prism:geometry:defaultCurveWidth, PRISM_DEFAULT_CURVE_WIDTH).
     double defaultCurveWidth = EnvironmentDefaults().defaultCurveWidth;
 

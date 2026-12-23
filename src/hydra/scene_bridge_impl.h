@@ -169,9 +169,9 @@ public:
     // applies the view.
     void InitialColor()
     {
-        renderer->setColorOrFallback(ColorOptions(settings), false, [](std::string const &message) {
-            TF_WARN("PrismRT: %s", message.c_str());
-        });
+        renderer->setColorOrFallback(ColorOptions(settings), false,
+            [](std::string const &message) { TF_WARN("PrismRT: %s", message.c_str()); },
+            [](std::string const &message) { TF_STATUS("PrismRT: %s", message.c_str()); });
         if (auto color = renderer->colorManagement()) output = _ResolveOutput(settings, *color, true);
     }
 
@@ -489,8 +489,9 @@ public:
     uint64_t buildingGeneration = 0;
     uint64_t discardedBuilds = 0;
     // Failed builds of requestedGeneration. After an out-of-memory failure, or
-    // a second failure, the scene is not rebuilt until it changes again;
-    // generationFailure (the snapshotError statistic) then says why.
+    // a second failure, the scene is not rebuilt until it changes again or the
+    // host calls Restart; generationFailure (the snapshotError statistic) then
+    // says why.
     uint64_t failedGeneration = 0;
     unsigned failedBuildAttempts = 0;
     std::string generationFailure;
@@ -503,8 +504,8 @@ public:
     std::string renderFailure;
     uint64_t renderFailureGeneration = 0;
     uint64_t renderFailureCameraRevision = 0;
-    // The last run ended without an image of its own: it failed, or there
-    // was no scene or no pixel to render.
+    // A run ended without an image of its own (it failed, or there was no
+    // scene or no pixel to render) and none has been published since.
     bool lastRunWithoutImage = false;
     // The last scene conversion failure, until a conversion succeeds.
     std::string conversionFailure;
@@ -525,6 +526,14 @@ public:
         if (renderFailure.empty()) return;
         renderFailure.clear();
         PublishErrorLocked();
+    }
+    // The image on show is of a scene older than the host's edits. Its frame
+    // decides: an installed scene is on show only from its first image on.
+    // With no image yet, the installed scene does.
+    bool DisplayedScenePredatesEditsLocked() const
+    {
+        return snapshot &&
+            (lastPublishedFrame ? lastPublishedFrame->generation : activeGeneration) < requestedGeneration;
     }
     uint64_t reusedSnapshotBuilds = 0;
     uint64_t prototypeBuilds = 0;

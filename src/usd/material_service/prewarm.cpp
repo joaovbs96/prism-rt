@@ -142,9 +142,9 @@ std::thread StartEarlyPrewarm(prism::RendererOptions options)
             mdl::Context& context = SharedMdlContext();
             if (!context.is_valid()) return;
             prism::MaterialSettings settings;
-            // The delegate's own warns about a config it cannot use.
-            settings.color = prism::color::ColorManagement::CreateOrFallback(
-                options.color, false, [](std::string const&) {});
+            // The renderer's own reports a config it cannot use as asked.
+            const auto silent = [](std::string const&) {};
+            settings.color = prism::color::ColorManagement::CreateOrFallback(options.color, false, silent, silent);
             settings.cacheDirectory = prism::cache::Root();
             // On the process-lifetime context the pre-warm owns what it uses
             // and outlives this service.
