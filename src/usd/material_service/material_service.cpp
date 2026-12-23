@@ -191,11 +191,19 @@ std::shared_mutex& HdMtlxLibraryMutex()
     return mutex;
 }
 
-// Call with HdMtlxLibraryMutex held at least shared.
-bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, std::string* why = nullptr)
+// For the nodes the terminal nodes in `pending` read, themselves included: the
+// ones hdMtlx converts. Call with HdMtlxLibraryMutex held at least shared.
+bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, TfTokenVector pending, std::string* why = nullptr)
 {
     const mx::DocumentPtr& library = HdMtlxStdLibraries();
-    for (const TfToken& node : net.GetNodeNames()) {
+    std::unordered_set<TfToken, TfToken::HashFunctor> seen;
+    while (!pending.empty()) {
+        const TfToken node = pending.back();
+        pending.pop_back();
+        if (node.IsEmpty() || !seen.insert(node).second) continue;
+        for (const TfToken& input : net.GetNodeInputConnectionNames(node))
+            for (const auto& upstream : net.GetNodeInputConnection(node, input))
+                pending.push_back(upstream.upstreamNodeName);
         const std::string type = net.GetNodeType(node).GetString();
         // hdMtlx looks definitions up under their current names.
         if (type.starts_with("ND_swizzle_") ||
@@ -571,7 +579,9 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     std::shared_lock sharedLibrary(HdMtlxLibraryMutex());
     std::unique_lock exclusiveLibrary(HdMtlxLibraryMutex(), std::defer_lock);
     std::string extendingType;
-    if (MayExtendHdMtlxLibrary(netInterface, &extendingType)) {
+    if (MayExtendHdMtlxLibrary(netInterface, {terminal.second.upstreamNodeName,
+                                              prism::materialx::DisplacementTerminalNode(netInterface)},
+                               &extendingType)) {
         sharedLibrary.unlock();
         exclusiveLibrary.lock();
         profileDetail += " exclusive=" + extendingType;
