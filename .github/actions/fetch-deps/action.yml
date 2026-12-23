@@ -1,5 +1,5 @@
 name: Fetch the dependency stack
-description: Extracts a profile of the stack the submodule pins, checked against tools/deps.lock.json, and exports PRISM_DEPS_PREFIX.
+description: Extracts a profile of the stack the submodule pins, checked against tools/deps.lock.json, and exports PRISM_DEPS_PREFIX. A job may fetch several profiles; their common archives are downloaded once.
 
 inputs:
   profile:
@@ -32,12 +32,13 @@ runs:
         echo "dir=${RUNNER_TEMP}/deps-stack" >> "$GITHUB_OUTPUT"
 
     # Content is immutable per submodule commit: no restore-keys, a miss downloads from the release.
+    # Only the profile's prefix is cached, not the archives beside it.
     - name: Restore the extracted prefix
       id: cache
       if: inputs.run-id == ''
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ steps.key.outputs.dir }}
+        path: ${{ steps.key.outputs.dir }}/*-${{ inputs.profile }}
         key: deps-stack-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ steps.key.outputs.commit }}
 
     - name: Fetch
@@ -59,5 +60,5 @@ runs:
       if: inputs.run-id == '' && steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: ${{ steps.key.outputs.dir }}
+        path: ${{ steps.key.outputs.dir }}/*-${{ inputs.profile }}
         key: deps-stack-${{ runner.os }}-${{ runner.arch }}-${{ inputs.profile }}-${{ steps.key.outputs.commit }}
