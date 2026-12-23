@@ -351,7 +351,7 @@ void BindLoaders(nb::module_& m)
     m.def("load_obj",
           [](PyScene& s, std::filesystem::path const& path) {
               const obj::LoadResult r = obj::Load(s.get(), path);
-              return ObjLoadResult{{r.mesh}, {r.instance}, r.mesh, r.instance, r.triangles, r.materials,
+              return ObjLoadResult{r.meshes, r.instances, r.mesh, r.instance, r.triangles, r.materials,
                                    r.failedMaterials};
           },
           "scene"_a, "path"_a, nb::call_guard<nb::gil_scoped_release>(),

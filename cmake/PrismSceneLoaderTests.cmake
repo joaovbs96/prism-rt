@@ -15,15 +15,29 @@ function(prism_add_scene_loader_test _check _loader)
     add_test(NAME ${_test}
         COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_scene_loaders.py"
             $<TARGET_FILE:PrismRT> $<TARGET_FILE:prism_compare_images> "${CMAKE_CURRENT_SOURCE_DIR}/tests"
-            "${_prism_scene_loaders}" ${_loader} ${_check})
+            "${_prism_scene_loaders}" ${_loader} ${_check} ${ARGN})
     set_tests_properties(${_test} PROPERTIES ENVIRONMENT "${_prism_scene_loader_env}" TIMEOUT 300)
 endfunction()
 
 foreach(_check IN ITEMS camera variant light_scale errors upper_case)
     prism_add_scene_loader_test(${_check} native)
 endforeach()
-prism_add_scene_loader_test(fallback native)
-set_tests_properties(prism_cli_scene_loader_fallback_native PROPERTIES SKIP_RETURN_CODE 77)
+foreach(_check IN ITEMS fallback broken)
+    prism_add_scene_loader_test(${_check} native)
+    set_tests_properties(prism_cli_scene_loader_${_check}_native PROPERTIES SKIP_RETURN_CODE 77)
+endforeach()
+# prism::gltf::Load and prism::obj::Load: a program with prism/usd.h, and one without OpenUSD.
+add_executable(prism_scene_file_loader_test tests/unit/loaders/scene_file_loader.cpp)
+target_link_libraries(prism_scene_file_loader_test PRIVATE PrismRT::core)
+target_compile_definitions(prism_scene_file_loader_test PRIVATE PRISM_TEST_WITH_USD=1)
+add_executable(prism_scene_file_loader_core_test tests/unit/loaders/scene_file_loader.cpp)
+target_link_libraries(prism_scene_file_loader_core_test PRIVATE prism_gltf prism_obj prism)
+foreach(_test IN ITEMS scene_file_loader scene_file_loader_core)
+    add_test(NAME prism_${_test}_native
+        COMMAND prism_${_test}_test "${CMAKE_CURRENT_SOURCE_DIR}/tests" native)
+    set_tests_properties(prism_${_test}_native PROPERTIES ENVIRONMENT "${_prism_scene_loader_env}"
+        SKIP_RETURN_CODE 77)
+endforeach()
 # Tests of the built-in loaders' own messages and programs, also with the plugins in the environment.
 foreach(_test IN ITEMS gltf_ktx2_png_cpu_render gltf_ktx2_basisu_cpu_render gltf_ktx2_only_cpu_render
         gltf_ktx2_only_unsupported_render gltf_error_material_render obj_displaced_render
@@ -66,6 +80,17 @@ foreach(_check IN ITEMS camera variant light_scale errors images malformed upper
     prism_add_scene_loader_test(${_check} usd)
     list(APPEND _tests prism_cli_scene_loader_${_check}_usd)
 endforeach()
+if(TARGET prism_hydra_render)
+    prism_add_scene_loader_test(hydra usd $<TARGET_FILE:prism_hydra_render>)
+    list(APPEND _tests prism_cli_scene_loader_hydra_usd)
+endif()
+add_test(NAME prism_scene_file_loader_usd
+    COMMAND prism_scene_file_loader_test "${CMAKE_CURRENT_SOURCE_DIR}/tests" usd)
+add_test(NAME prism_scene_file_loader_core_with_plugins
+    COMMAND prism_scene_file_loader_core_test "${CMAKE_CURRENT_SOURCE_DIR}/tests" native)
+set_tests_properties(prism_scene_file_loader_usd prism_scene_file_loader_core_with_plugins PROPERTIES
+    ENVIRONMENT "${_prism_scene_loader_env}")
+list(APPEND _tests prism_scene_file_loader_usd prism_scene_file_loader_core_with_plugins)
 # A material that fails to compile, as prism_gltf_error_material_render.
 add_test(NAME prism_cli_plugin_error_material_render
     COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>

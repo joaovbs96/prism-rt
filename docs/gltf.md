@@ -24,17 +24,16 @@ PrismRT has a built-in loader for glTF files and one for OBJ files. OpenUSD open
 
 | Program | Loader |
 | --- | --- |
-| C++: `prism::gltf::Load`, `prism::obj::Load` | Built-in, always |
 | usdview and other Hydra hosts, `prism::usd::Load`, `prism.usd.load`, references in USD files | The plugin, always |
-| Command line; Python: `prism.gltf.load`, `prism.obj.load`, `prism.render_backdrop` | Either |
+| Command line; Python: `prism.gltf.load`, `prism.obj.load`, `prism.render_backdrop`; C++: `prism::gltf::Load`, `prism::obj::Load` | The plugin where OpenUSD finds one, else the built-in loader |
 
-The command line and these Python functions use the built-in loader by default.
-
-- `PRISM_SCENE_LOADER=usd` asks for the plugin, and is an error where there is none. `PRISM_SCENE_LOADER=native` asks for the built-in loader. The variable is an [unsupported override](environment.md#class-c-unsupported-overrides).
-- When a plugin opens the file, one line of the output names it: `glTF: opened with OpenUSD's plugin usdGltf_plugin (<path of the plugin>)`. OpenUSD takes the first plugin that it finds for an extension, so a plugin on `PXR_PLUGINPATH_NAME` comes before a packaged one.
+- `PRISM_SCENE_LOADER=native` always takes the built-in loader. `PRISM_SCENE_LOADER=usd` always takes the plugin, and is an error where there is none.
+- One line of the output says which loader opens the file: `glTF: opened with OpenUSD's plugin usdGltf_plugin (<path of the plugin>)` or `glTF: opened with the built-in loader`. OpenUSD takes the first plugin that it finds for an extension, so a plugin on `PXR_PLUGINPATH_NAME` comes before a packaged one.
+- In C++, only a program that includes `prism/usd.h` and links `prism_usd` finds plugins. Without OpenUSD the built-in loaders read the files.
+- A plugin that OpenUSD lists but cannot load, for example one built for another OpenUSD version, gives a warning, and the built-in loader opens the file. A file that a loaded plugin cannot read is an error, as in every OpenUSD program: PrismRT does not try the other loader, which could give another image.
 - The options in the table above, the [default dome](site/usd_support.md#default-dome) and the results of the Python functions are the same with both loaders. [`--strict`](hydra_settings.md#strict-mode) also fails when the plugin drops or replaces data of the file.
 
-The sections below describe the built-in loader. The [plugins that PrismRT is tested with](https://github.com/joaovbs96/USD-Fileformat-plugins) give the same images, with these differences:
+With a plugin you gain skinning, node animations and lines, and every program shows the same scene as usdview. You lose authored tangents and files outside the scene's folder. The sections below describe the built-in loader. The [plugins that PrismRT is tested with](https://github.com/joaovbs96/USD-Fileformat-plugins) give the same images, with these differences:
 
 | File | Through the plugin | Built-in loader |
 | --- | --- | --- |

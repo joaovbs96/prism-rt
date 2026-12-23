@@ -68,6 +68,11 @@ struct LoadResult {
     size_t renderablePlacements() const { return meshPlacements + spheres + volumes; }
 };
 
+// Lets prism::gltf::Load and prism::obj::Load open files through OpenUSD's file format plugins, as the
+// command line does (docs/gltf.md, "Loaders"). Every program that includes this header calls it.
+PRISM_USD_API bool EnableSceneFilePlugins();
+inline const bool kSceneFilePluginsEnabled = EnableSceneFilePlugins();
+
 // Adds the stage's gprims (meshes, implicit surfaces, analytic spheres; with
 // native and point instancing, UsdSkel skinning, GeomSubset materials,
 // primvars), its UsdShade materials (compiled here, through the material

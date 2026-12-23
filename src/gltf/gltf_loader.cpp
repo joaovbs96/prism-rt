@@ -1,5 +1,6 @@
 #include <prism/gltf.h>
 
+#include "core/scene_file_loader.h"
 #include "gltf/gltf_scene.h"
 #include "material/material_environment.h"
 #include "renderer/renderer_context.h"
@@ -13,6 +14,8 @@ namespace prism::gltf {
 LoadResult Load(Scene& scene, std::filesystem::path const& path, LoadOptions const& options)
 {
     if (!std::filesystem::exists(path)) throw Error(ErrorCode::NotFound, "glTF file not found: " + Utf8(path));
+    if (std::optional<LoadResult> loaded = LoadThroughPlugin(scene, path, {".gltf", ".glb"}, options))
+        return std::move(*loaded);
     RendererContext& renderer = detail::SceneAccess::context(scene);
     // Material problems of the load go to the scene's renderer (strict mode).
     prism::logging::Bind logBinding(&renderer.logger());
