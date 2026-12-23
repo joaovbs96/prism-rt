@@ -93,14 +93,13 @@ struct TestScene {
     prism::CameraId camera;
     prism::MaterialId material;
     prism::InstanceId instance;
-    prism::InstanceDesc ball;
 };
 
 // A unit sphere of Material(kind) under a constant environment, with a sphere light or not.
 TestScene Build(prism::Renderer const& renderer, int kind, bool light)
 {
     static const std::vector<float> centers{0, 0, 0}, radii{1};
-    TestScene t{renderer.createScene(), {}, {}, {}, {}};
+    TestScene t{renderer.createScene(), {}, {}, {}};
     prism::SpheresDesc spheres;
     spheres.centers = prism::Constant(prism::BufferView::Of(centers, 3, prism::DataType::Float32));
     spheres.radii = prism::BufferView::Of(radii, 1, prism::DataType::Float32);
@@ -109,7 +108,6 @@ TestScene Build(prism::Renderer const& renderer, int kind, bool light)
     t.material = t.scene.addMaterial(Material(kind));
     ball.materials = {t.material};
     t.instance = t.scene.addInstance(ball);
-    t.ball = ball;
     prism::EnvironmentDesc environment;
     environment.kind = prism::EnvironmentDesc::Kind::Constant;
     environment.color = prism::Color3(0.6f, 0.65f, 0.7f);
@@ -358,8 +356,7 @@ void TestMoveAndPrepare(prism::Renderer const& renderer)
     check(Layout(session) == "callables", "the scene to move rendered with " + Layout(session));
     session.cancel();
     session.wait();
-    t.ball.transform = prism::Constant(Translate(0.5, 0, 0));
-    t.scene.updateInstance(t.instance, t.ball);
+    t.scene.setTransform(t.instance, prism::Constant(Translate(0.5, 0, 0)));
     t.scene.commit();
     session.prepare();
     check(Layout(session) == "kernel", "prepare() after a move left the " + Layout(session));
