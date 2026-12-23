@@ -61,10 +61,12 @@ constexpr SceneSet kSceneSets[] = {
     {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights | kLightsAndDome,
      kTextured | kVolumes},
     {kReorder, kOpaque, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kVolumes},
-    {kReorder, kOpaque, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kVolumes | kVolumeMaterials},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome,
+     kTextured | kVolumes | kVolumeMaterials},
     {kReorder, kOpaque, kNoCutouts, kDomeOnly, kVolumes | kVolumeMaterials},
-    {kReorder, kOpaque, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kVolumes | kLightAovs},
-    {kNoReorder, kOpaque, kNoCutouts, kDomeOnly | kFewLights, kTextured | kVolumes},
+    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome,
+     kTextured | kVolumes | kLightAovs},
+    {kNoReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kTextured | kVolumes},
 };
 
 uint32_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t extras)

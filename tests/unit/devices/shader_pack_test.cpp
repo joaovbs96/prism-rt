@@ -21,6 +21,7 @@
 #include <iterator>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -264,14 +265,15 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
             prism::SceneOutlook smoke = *scene;
             smoke.volumes = smoke.textures = true;
             for (uint32_t programs : {2u, 20u})
-                for (bool lightAovs : {false, true})
-                    for (uint32_t more : {0u, uint32_t(kFeatureVolumeMaterials)})
-                        if (!lightAovs || !more)
-                            check(keys.contains(HlslPackKey(PredictedSource(smoke, opaque, programs, true, lightAovs, more),
-                                                            HlslTarget::Spirv, library)),
-                                  std::format("the list has the shader of a scene with volumes of {} programs, {} domes, "
-                                              "{} lights, light AOVs {}, volume materials {}",
-                                              programs, scene->domes, scene->litLights, lightAovs, more != 0u));
+                for (auto const* material : {&opaque, &glass})
+                    for (auto const& [lightAovs, more] : {std::pair(false, 0u), std::pair(true, 0u),
+                                                          std::pair(false, uint32_t(kFeatureVolumeMaterials))})
+                        check(keys.contains(HlslPackKey(PredictedSource(smoke, *material, programs, true, lightAovs, more),
+                                                        HlslTarget::Spirv, library)),
+                              std::format("the list has the shader of a scene with volumes of {} programs, {} domes, "
+                                          "{} lights, interiors {}, light AOVs {}, volume materials {}",
+                                          programs, scene->domes, scene->litLights, material->interior, lightAovs,
+                                          more != 0u));
         }
 
     // The process's lookup finds every one, with a DXC that cannot run.
