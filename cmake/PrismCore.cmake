@@ -112,7 +112,7 @@ find_program(PRISM_DXC_EXECUTABLE dxc DOC "DXC compiler for the GPU devices")
 # A development build falls back to the DXC it was configured with when PRISM_DXC is unset. A build
 # for distribution (the wheels, the packages) sets PRISM_EMBED_BUILD_PATHS=OFF: the library then names
 # no folder of the build machine, and the GPU devices run the DXC the package's environment names
-# (PRISM_DXC), else the one on the PATH.
+# (PRISM_DXC_DEFAULT), else the one on the PATH.
 option(PRISM_EMBED_BUILD_PATHS "Compile the configured DXC path into the library as its default" ON)
 if(PRISM_DXC_EXECUTABLE)
     message(STATUS "PrismRT: DXC ${PRISM_DXC_EXECUTABLE}")

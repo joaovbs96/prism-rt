@@ -661,7 +661,7 @@ def packaged_config(usd: bool, msvc_minimum, usd_version, split: bool = False, v
         # OpenUSD's MaterialX plugin (usdMtlx) otherwise looks in the build machine's MaterialX.
         "PXR_MTLX_STDLIB_SEARCH_PATHS": core + "materialx/libraries",
         "PRISM_MATERIALX_MDL": core + "materialx/libraries/mdl",
-        "PRISM_DXC": core + "bin/dxc.exe",
+        "PRISM_DXC_DEFAULT": core + "bin/dxc.exe",
     }
     if split:
         # Beside prism.dll in the single wheel; elsewhere it needs the variable.

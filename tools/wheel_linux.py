@@ -322,7 +322,7 @@ def packaged_config(usd: bool, usd_version, split: bool, weights: bool, version:
         "PXR_MTLX_STDLIB_SEARCH_PATHS": core + "materialx/libraries",
         "PRISM_MATERIALX_MDL": core + "materialx/libraries/mdl",
         "MDL_SDK_ROOT": mdl + "mdl",
-        "PRISM_DXC": core + "bin/dxc",
+        "PRISM_DXC_DEFAULT": core + "bin/dxc",
     }
     if split and weights:
         # Beside libprism.so in the single wheel; elsewhere it needs the variable.

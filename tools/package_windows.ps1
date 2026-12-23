@@ -433,7 +433,7 @@ ENVIRONMENT = {
     "PXR_MTLX_STDLIB_SEARCH_PATHS": "$toRoot/materialx/libraries",
     "PRISM_MATERIALX_MDL": "$toRoot/materialx/libraries/mdl",
     "MDL_SDK_ROOT": "$toRoot/mdl",
-    "PRISM_DXC": "$toRoot/dxc/dxc.exe",
+    "PRISM_DXC_DEFAULT": "$toRoot/dxc/dxc.exe",
 }
 PRELOAD = ["$toRoot/mdl/bin/libmdl_sdk.dll", "$toRoot/mdl/bin/nv_openimageio.dll"]
 USD_DLL_DIRECTORIES = ["$toRoot/usd/lib"]

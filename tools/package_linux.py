@@ -549,7 +549,7 @@ def main() -> int:
         "    'PXR_MTLX_STDLIB_SEARCH_PATHS': '../../../materialx/libraries',\n"
         "    'PRISM_MATERIALX_MDL': '../../../materialx/libraries/mdl',\n"
         "    'MDL_SDK_ROOT': '../../../mdl',\n"
-        "    'PRISM_DXC': '../../../dxc/dxc',\n"
+        "    'PRISM_DXC_DEFAULT': '../../../dxc/dxc',\n"
         "}\n"
         "PRELOAD = []\n"
         "USD_DLL_DIRECTORIES = []\n"

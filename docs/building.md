@@ -178,7 +178,7 @@ The sources of the variants that failed are in `<build folder>/shader_check/<con
 
 With `PRISM_SHADER_PACK=ON` the build compiles the Vulkan shaders that hold no material code and that common scenes use into `prism_shaders.pack`, beside the core library. The Vulkan device then takes these shaders from the file and does not run DXC for them. The list is the table in `src/device/vulkan/packed_shaders.cpp`; `prism_shader_pack --list` prints it. A shader that is not in the file, or whose source or DXC options changed, is compiled at run time as before.
 
-The environment variable `PRISM_SHADER_PACK` names another file, and `PRISM_SHADER_PACK=0` turns the pack off. A `PRISM_DXC` other than the build's DXC also turns it off.
+The environment variable `PRISM_SHADER_PACK` names another file, and `PRISM_SHADER_PACK=0` turns the pack off. A `PRISM_DXC` other than the build's DXC, or than the DXC of the package (`PRISM_DXC_DEFAULT`), also turns it off.
 
 ### Several Python versions
 

@@ -1,4 +1,4 @@
-// ResolveDxcExecutable (src/device/gpu/dxc_executable.h): PRISM_DXC first, then the configured
+// ResolveDxcExecutable (src/device/gpu/dxc_executable.h): PRISM_DXC, PRISM_DXC_DEFAULT, then the configured
 // compiler if it exists, else the first dxc in an absolute PATH directory (never the current
 // directory).
 
@@ -50,21 +50,27 @@ int main()
     const std::string found = (onPath / file).string();
     const std::string path = relative.string() + separator + separator + "." + separator + onPath.string();
 
-    check(ResolveDxcExecutable("/custom/dxc", existing.c_str(), path.c_str()), "/custom/dxc",
+    check(ResolveDxcExecutable("/custom/dxc", nullptr, existing.c_str(), path.c_str()), "/custom/dxc",
           "PRISM_DXC wins over a configured compiler");
-    check(ResolveDxcExecutable("/custom/dxc", missing.c_str(), path.c_str()), "/custom/dxc",
+    check(ResolveDxcExecutable("/custom/dxc", nullptr, missing.c_str(), path.c_str()), "/custom/dxc",
           "PRISM_DXC wins over a missing one");
-    check(ResolveDxcExecutable(nullptr, existing.c_str(), path.c_str()), existing, "the configured compiler when it exists");
-    check(ResolveDxcExecutable("", existing.c_str(), path.c_str()), existing, "an empty PRISM_DXC counts as unset");
-    check(ResolveDxcExecutable(nullptr, missing.c_str(), path.c_str()), found,
+    check(ResolveDxcExecutable(nullptr, nullptr, existing.c_str(), path.c_str()), existing, "the configured compiler when it exists");
+    check(ResolveDxcExecutable("/custom/dxc", existing.c_str(), nullptr, path.c_str()), "/custom/dxc",
+          "PRISM_DXC wins over PRISM_DXC_DEFAULT");
+    check(ResolveDxcExecutable(nullptr, existing.c_str(), (onPath / file).string().c_str(), path.c_str()), existing,
+          "PRISM_DXC_DEFAULT wins over the configured compiler");
+    check(ResolveDxcExecutable(nullptr, missing.c_str(), existing.c_str(), path.c_str()), existing,
+          "a missing PRISM_DXC_DEFAULT is passed over");
+    check(ResolveDxcExecutable("", nullptr, existing.c_str(), path.c_str()), existing, "an empty PRISM_DXC counts as unset");
+    check(ResolveDxcExecutable(nullptr, nullptr, missing.c_str(), path.c_str()), found,
           "PATH's absolute directories when the configured compiler is missing");
-    check(ResolveDxcExecutable(nullptr, nullptr, path.c_str()), found, "PATH without a configured compiler");
-    check(ResolveDxcExecutable(nullptr, fs::temp_directory_path().string().c_str(), path.c_str()), found,
+    check(ResolveDxcExecutable(nullptr, nullptr, nullptr, path.c_str()), found, "PATH without a configured compiler");
+    check(ResolveDxcExecutable(nullptr, nullptr, fs::temp_directory_path().string().c_str(), path.c_str()), found,
           "a directory is not a compiler");
     const std::string relativeOnly = relative.string() + separator + "." + separator;
-    check(ResolveDxcExecutable(nullptr, nullptr, relativeOnly.c_str()), "",
+    check(ResolveDxcExecutable(nullptr, nullptr, nullptr, relativeOnly.c_str()), "",
           "relative and empty PATH entries (the current directory) are never searched");
-    check(ResolveDxcExecutable(nullptr, nullptr, nullptr), "", "no PATH: no compiler");
+    check(ResolveDxcExecutable(nullptr, nullptr, nullptr, nullptr), "", "no PATH: no compiler");
     fs::remove(present);
     fs::remove_all(onPath);
     fs::remove_all(fs::current_path() / relative);

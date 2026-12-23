@@ -316,9 +316,10 @@ int PCloseProcess(FILE* pipe) { return pclose(pipe); }
 std::string DxcExecutable()
 {
 #ifdef PRISM_DXC_EXECUTABLE
-    return ResolveDxcExecutable(std::getenv("PRISM_DXC"), PRISM_DXC_EXECUTABLE, std::getenv("PATH"));
+    return ResolveDxcExecutable(std::getenv("PRISM_DXC"), std::getenv("PRISM_DXC_DEFAULT"), PRISM_DXC_EXECUTABLE,
+                                std::getenv("PATH"));
 #else
-    return ResolveDxcExecutable(std::getenv("PRISM_DXC"), nullptr, std::getenv("PATH"));
+    return ResolveDxcExecutable(std::getenv("PRISM_DXC"), std::getenv("PRISM_DXC_DEFAULT"), nullptr, std::getenv("PATH"));
 #endif
 }
 

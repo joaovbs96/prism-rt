@@ -164,18 +164,19 @@ bool ShaderPack::find(std::string const& key, std::vector<char>* bytes) const
     return false;
 }
 
-std::filesystem::path ShaderPackFile(char const* setting, char const* dxcOverride, char const* dxcConfigured,
-                                     std::filesystem::path const& libraryDirectory)
+std::filesystem::path ShaderPackFile(char const* setting, char const* dxcOverride, char const* dxcPackaged,
+                                     char const* dxcConfigured, std::filesystem::path const& libraryDirectory)
 {
     if (setting && *setting) {
         if (std::string_view(setting) == "0") return {};
         return setting;
     }
     if (dxcOverride && *dxcOverride) {
-        std::error_code ignored;
-        const bool builds = dxcConfigured && *dxcConfigured &&
-            std::filesystem::equivalent(dxcOverride, dxcConfigured, ignored);
-        if (!builds) return {};
+        auto same = [&](char const* known) {
+            std::error_code ignored;
+            return known && *known && std::filesystem::equivalent(dxcOverride, known, ignored);
+        };
+        if (!same(dxcPackaged) && !same(dxcConfigured)) return {};
     }
     std::error_code ignored;
     const std::filesystem::path file = libraryDirectory / "prism_shaders.pack";
@@ -191,8 +192,8 @@ bool PackedShader(std::string const& source, HlslTarget target, HlslStage const&
 #else
         const char* configured = nullptr;
 #endif
-        const auto file = ShaderPackFile(std::getenv("PRISM_SHADER_PACK"), std::getenv("PRISM_DXC"), configured,
-                                         LibraryDirectory());
+        const auto file = ShaderPackFile(std::getenv("PRISM_SHADER_PACK"), std::getenv("PRISM_DXC"),
+                                         std::getenv("PRISM_DXC_DEFAULT"), configured, LibraryDirectory());
         if (file.empty()) return nullptr;
         auto* opened = new ShaderPack(file); // for the process's lifetime
         if (!opened->error().empty())

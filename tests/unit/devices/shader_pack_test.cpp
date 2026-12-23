@@ -117,15 +117,21 @@ void CheckChoice(fs::path const& scratch)
     fs::create_directories(directory);
     std::error_code ignored;
     fs::remove(directory / "prism_shaders.pack", ignored);
-    check(ShaderPackFile(nullptr, nullptr, dxc.c_str(), directory).empty(), "a library without a pack has none");
+    check(ShaderPackFile(nullptr, nullptr, nullptr, dxc.c_str(), directory).empty(), "a library without a pack has none");
     WriteAll(directory / "prism_shaders.pack", Bytes("pack"));
     const fs::path file = directory / "prism_shaders.pack";
-    check(ShaderPackFile(nullptr, nullptr, dxc.c_str(), directory) == file, "the pack beside the library is used");
-    check(ShaderPackFile(nullptr, dxc.c_str(), dxc.c_str(), directory) == file, "also with PRISM_DXC naming the build's DXC");
-    check(ShaderPackFile(nullptr, users.c_str(), dxc.c_str(), directory).empty(), "another PRISM_DXC turns it off");
-    check(ShaderPackFile(nullptr, users.c_str(), nullptr, directory).empty(), "also where the build names no DXC");
-    check(ShaderPackFile("0", nullptr, dxc.c_str(), directory).empty(), "PRISM_SHADER_PACK=0 turns it off");
-    check(ShaderPackFile("named.pack", users.c_str(), nullptr, directory) == fs::path("named.pack"),
+    check(ShaderPackFile(nullptr, nullptr, nullptr, dxc.c_str(), directory) == file, "the pack beside the library is used");
+    check(ShaderPackFile(nullptr, dxc.c_str(), nullptr, dxc.c_str(), directory) == file,
+          "also with PRISM_DXC naming the build's DXC");
+    check(ShaderPackFile(nullptr, nullptr, dxc.c_str(), nullptr, directory) == file, "a package's DXC keeps it");
+    check(ShaderPackFile(nullptr, dxc.c_str(), dxc.c_str(), nullptr, directory) == file,
+          "also with PRISM_DXC naming the package's DXC");
+    check(ShaderPackFile(nullptr, users.c_str(), dxc.c_str(), nullptr, directory).empty(),
+          "another PRISM_DXC turns a package's off");
+    check(ShaderPackFile(nullptr, users.c_str(), nullptr, dxc.c_str(), directory).empty(), "another PRISM_DXC turns it off");
+    check(ShaderPackFile(nullptr, users.c_str(), nullptr, nullptr, directory).empty(), "also where the build names no DXC");
+    check(ShaderPackFile("0", nullptr, nullptr, dxc.c_str(), directory).empty(), "PRISM_SHADER_PACK=0 turns it off");
+    check(ShaderPackFile("named.pack", users.c_str(), nullptr, nullptr, directory) == fs::path("named.pack"),
           "PRISM_SHADER_PACK names a file");
 }
 

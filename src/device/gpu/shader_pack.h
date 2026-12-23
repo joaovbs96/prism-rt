@@ -51,9 +51,10 @@ private:
 
 // The pack a device uses: PRISM_SHADER_PACK (a file; 0: none), else
 // prism_shaders.pack beside the prism library. None with a PRISM_DXC other
-// than the build's: that compiler's output is wanted. Empty: no pack.
+// than the package's (PRISM_DXC_DEFAULT) or the build's: that compiler's output
+// is wanted. Empty: no pack.
 PRISM_INTERNAL_API std::filesystem::path ShaderPackFile(char const* setting, char const* dxcOverride,
-                                                        char const* dxcConfigured,
+                                                        char const* dxcPackaged, char const* dxcConfigured,
                                                         std::filesystem::path const& libraryDirectory);
 
 // The SPIR-V of `source` from the process's pack.

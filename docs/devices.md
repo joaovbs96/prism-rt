@@ -131,6 +131,7 @@ Besides the variables above, these are for tuning and diagnosis. The images stay
 | `PRISM_GPU_MEDIUM_GUIDING=0` | Turns [medium guiding](hydra_settings.md#paths-prismpaths) off on the GPU |
 | `PRISM_GPU_OMIT_MEDIUM_GUIDING=1` | With `PRISM_GPU_MEDIUM_GUIDING=0`, also leaves its code out of the kernels |
 | `PRISM_DXC` | The DXC executable to use |
+| `PRISM_DXC_DEFAULT` | The DXC that comes with a package or wheel, which sets this variable; used when `PRISM_DXC` is not set |
 | `PRISM_GPU_STRICT=1` | Ends the process (exit code 3) on any GPU shader failure or fallback from a GPU device to the CPU |
 | `PRISM_TEST_BROKEN_SHADER=1`, `=2` or `=3` | Tests only: breaks every kernel (`1`), only the light AOV variant (`2`) or only the kernels that contain the materials (`3`) |
 | `PRISM_DXC_MEMORY_MIB` | Memory limit of a DXC process in MiB; default a quarter of the RAM, at most 8 GiB. Windows only |
