@@ -15,6 +15,7 @@
 #include <limits>
 #include <mutex>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <system_error>
 #ifdef _WIN32
@@ -68,6 +69,28 @@ bool AtomicReplace(std::filesystem::path const& from,
     std::error_code ec;std::filesystem::rename(from,to,ec);return !ec;
 #endif
 }
+
+// Opens a published file for reading. On Windows a writer's rename holds delete
+// access until it returns, which fails an open that does not share deletion.
+#ifdef _WIN32
+std::istringstream OpenPublished(std::filesystem::path const& path) {
+    std::istringstream in;
+    const HANDLE file=CreateFileW(path.c_str(),GENERIC_READ,
+        FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(file==INVALID_HANDLE_VALUE) { in.setstate(std::ios::failbit); return in; }
+    std::string bytes; std::array<char,64*1024> buffer; DWORD count=0; BOOL ok;
+    while((ok=ReadFile(file,buffer.data(),DWORD(buffer.size()),&count,nullptr))&&count)
+        bytes.append(buffer.data(),count);
+    CloseHandle(file);
+    if(ok)in.str(std::move(bytes)); else in.setstate(std::ios::failbit);
+    return in;
+}
+#else
+std::ifstream OpenPublished(std::filesystem::path const& path) {
+    return std::ifstream(path,std::ios::binary);
+}
+#endif
 
 void hashField(OIIO::SHA1& hash,std::string_view value) {
     const uint64_t length=value.size();
@@ -188,7 +211,7 @@ std::optional<GeneratedTemplateArtifact> GeneratedTemplateDiskCache::load(
     std::error_code ec;
     const auto bytes=std::filesystem::file_size(path,ec);
     if(ec||bytes<magic.size()+sizeof(uint32_t)+40||bytes>maxArtifactBytes)return {};
-    std::ifstream in(path,std::ios::binary); if(!in)return {};
+    auto in=OpenPublished(path); if(!in)return {};
     std::array<char,8> found{}; uint32_t version=0;
     if(!in.read(found.data(),found.size())||found!=magic||!read(in,version)||
        version!=formatVersion)return {};

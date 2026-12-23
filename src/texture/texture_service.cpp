@@ -662,7 +662,14 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
                 {
                     CrossProcessCacheLock publication(job->root);
                     std::error_code ec;
+#ifdef _WIN32
+                    // A file another process published meanwhile stays: opens of its
+                    // name, which lookups may repeat, fail while a rename replaces it.
+                    if (!MoveFileExW(job->temp.c_str(), job->tx.c_str(), 0))
+                        ec.assign(static_cast<int>(GetLastError()), std::system_category());
+#else
                     std::filesystem::rename(job->temp, job->tx, ec);
+#endif
                     if (ec) {
                         std::filesystem::remove(job->temp, ec);
                         if (!std::filesystem::exists(job->tx))
