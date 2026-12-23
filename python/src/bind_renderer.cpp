@@ -1,6 +1,11 @@
 // prismrt._prism: renderer options and information, the cache functions and
 // Renderer.
 #include "bindings.h"
+#include "selftest/self_test.h"
+
+#include <nanobind/stl/pair.h>
+
+#include <iostream>
 
 #include "renderer/shader_pack_status.h"
 
@@ -80,6 +85,13 @@ void BindRendererOptions(nb::module_& m)
                                nb::call_guard<nb::gil_scoped_release>());
     }
     m.def("default_cache_directory", &DefaultCacheDirectory);
+    m.def(
+        "_self_test",
+        [](std::filesystem::path const& report) {
+            const selftest::Result result = selftest::RunSelfTest(report, std::cout);
+            return std::make_pair(result.exitCode, result.report);
+        },
+        "report"_a = std::filesystem::path(), nb::call_guard<nb::gil_scoped_release>());
     m.def("_finish_device_teardowns", &finishDeviceTeardowns, nb::call_guard<nb::gil_scoped_release>(),
           "Before exit: GPU device destructions still running end first.");
     Struct<CacheClearResult>(m, "CacheClearResult", "What clear_cache removed.")

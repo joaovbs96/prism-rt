@@ -51,6 +51,11 @@ body:
     validations:
       required: true
   - type: textarea
+    id: self-test
+    attributes:
+      label: Self-test report
+      description: "For a GPU or installation problem, and for results from AMD or Intel GPUs: run `PrismRT --self-test` or `python -m prismrt.self_test` and drag the file here. It removes user and host names and folder paths; read it before you share it."
+  - type: textarea
     id: log
     attributes:
       label: Log output

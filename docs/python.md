@@ -511,6 +511,10 @@ For exact texels on the UV plane, bake at the image's own size with MaterialX's 
 
 A bake that renders many small materials on Vulkan can run faster with `PRISM_VULKAN_CALLABLES=1`. For a few small unlit materials, use the CPU: it compiles no GPU programs.
 
+## Self-test
+
+`python -m prismrt.self_test [report file]` checks a machine and writes a report to attach to an issue ([Self-test](self_test.md)). From a program, `prismrt.self_test.run(report)` returns the exit code and the report's path.
+
 ## Errors and logging
 
 | Exception | Also a |

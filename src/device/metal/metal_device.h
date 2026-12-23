@@ -59,6 +59,7 @@ protected:
     bool Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds,
                   std::string* error) override;
     const char* LogPrefix() const override { return "PrismRT Metal: "; }
+    bool Unusable() const override;
     bool DenoiseAccumulation(ImageRequest const& request, std::vector<int> const& samples) override;
 
 private:

@@ -147,6 +147,9 @@ def scenes(prism, compare, source, hydra, work):
                        work, env, expect=1)
             if f"{name}" not in text:
                 raise SystemExit(f"the error of {missing} does not name its folder: {text!a}")
+        # Another file under the report's name: found, and left as it is.
+        if "is not a self-test report" not in run([prism, "--self-test", folder / "scene.usda"], work, env, expect=1):
+            raise SystemExit("--self-test does not find the file under its report's name")
     for image in ("usd.exr", "gltf.exr", "obj.exr", "hydra.exr"):
         run([compare, *(work / name / image for name in NAMES), "--exact"], work, os.environ)
 

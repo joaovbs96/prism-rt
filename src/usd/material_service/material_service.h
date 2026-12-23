@@ -130,6 +130,12 @@ public:
     // Reads the network; compiles nothing.
     static bool MayDisplace(const pxr::HdContainerDataSourceHandle& materialPrimDataSource);
 
+    // A digest of what the material prim's displacement terminal reads (nodes, values and
+    // connections), 0 without one: edits of the surface alone leave it as it was. Reads the
+    // network only.
+    static size_t DisplacementDigest(const pxr::HdContainerDataSourceHandle& materialPrimDataSource,
+                                     const pxr::SdfPath& materialPath);
+
     // Whether the material prim's network is free of the tangent frame (what
     // Resolve records on the compiled material; src/material/materialx/tangent_frame.h).
     // Reads the network only, so it answers while the material still compiles.

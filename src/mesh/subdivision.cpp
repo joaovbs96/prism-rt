@@ -93,6 +93,41 @@ Sdc::Options SchemeOptions(Input const& input)
     return options;
 }
 
+// The last level's points along the authored edges that start at `corners`.
+std::vector<int> PointsAlong(Far::TopologyRefiner const& refiner, int level, std::span<const int> faceVertexCounts,
+                             std::span<const int> corners)
+{
+    std::vector<int> result;
+    if (corners.empty()) return result;
+    std::vector<int> firstCorner{0};
+    for (int count : faceVertexCounts) firstCorner.push_back(firstCorner.back() + count);
+    for (int corner : corners) {
+        const int face = int(std::upper_bound(firstCorner.begin(), firstCorner.end(), corner) - firstCorner.begin()) - 1;
+        const int k = corner - firstCorner[size_t(face)];
+        Far::ConstIndexArray vertices = refiner.GetLevel(0).GetFaceVertices(face);
+        // The points along the edge at each level, and the edges between them.
+        std::vector<int> points{vertices[k], vertices[(k + 1) % vertices.size()]};
+        std::vector<int> edges{refiner.GetLevel(0).GetFaceEdges(face)[k]};
+        for (int l = 0; l < level; ++l) {
+            Far::TopologyLevel const& parent = refiner.GetLevel(l);
+            Far::TopologyLevel const& child = refiner.GetLevel(l + 1);
+            std::vector<int> childPoints{parent.GetVertexChildVertex(points[0])}, childEdges;
+            for (size_t e = 0; e < edges.size(); ++e) {
+                Far::ConstIndexArray halves = parent.GetEdgeChildEdges(edges[e]);
+                Far::ConstIndexArray ends = child.GetEdgeVertices(halves[0]);
+                const int first = ends[0] == childPoints.back() || ends[1] == childPoints.back() ? 0 : 1;
+                childEdges.insert(childEdges.end(), {halves[first], halves[1 - first]});
+                childPoints.insert(childPoints.end(), {parent.GetEdgeChildVertex(edges[e]),
+                                                       parent.GetVertexChildVertex(points[e + 1])});
+            }
+            points = std::move(childPoints);
+            edges = std::move(childEdges);
+        }
+        result.insert(result.end(), points.begin(), points.end());
+    }
+    return result;
+}
+
 // The limit positions and unit normals of the last level's vertices.
 void LimitOf(Far::TopologyRefiner const& refiner, int level, Value<3> const* last, std::vector<float>& points,
              std::vector<float>& normals)
@@ -399,6 +434,7 @@ Output Refine(Input const& input)
         output.coarseFaces.push_back(coarse);
     }
     output.valid = !output.faceVertexCounts.empty();
+    output.edgePoints = PointsAlong(*refiner, level, input.faceVertexCounts, input.edges);
     if (output.valid && input.keepRefinement) {
         Far::StencilTableFactory::Options options;
         options.generateIntermediateLevels = false;

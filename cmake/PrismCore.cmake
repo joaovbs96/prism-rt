@@ -166,7 +166,8 @@ if(PRISM_ENABLE_METAL)
         find_library(PRISM_METAL_IRCONVERTER_LIBRARY metalirconverter
             PATHS "${PRISM_METAL_SHADER_CONVERTER_DIR}/lib" NO_DEFAULT_PATH)
     endif()
-    set(_prism_metal_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/device/metal/metal_device.mm")
+    set(_prism_metal_sources "${CMAKE_CURRENT_SOURCE_DIR}/src/device/metal/metal_device.mm"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/selftest/metal_info.mm")
     # The Metal device's denoiser: OIDN's Metal device on the render queue
     # (docs/denoising.md). Built with any OIDN; an OIDN built without
     # OIDN_DEVICE_METAL makes it fall back to OIDN's CPU device at run time

@@ -11,6 +11,8 @@ Open a [GitHub issue](https://github.com/joaovbs96/prism-rt/issues) with:
 - the output of `PrismRT --version`, or the commit;
 - the log, and a small scene if you can share one.
 
+For a GPU problem, also attach the report of the [self-test](docs/self_test.md) (`PrismRT --self-test`).
+
 For a wrong material, attach the `.mtlx` file or the USD material, and run with `PRISM_MDL_VERBOSE=1`.
 
 ## Building and testing

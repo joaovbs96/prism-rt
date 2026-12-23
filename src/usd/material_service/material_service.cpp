@@ -894,6 +894,39 @@ bool MaterialService::MayDisplace(const HdContainerDataSourceHandle& materialPri
     return false;
 }
 
+size_t MaterialService::DisplacementDigest(const HdContainerDataSourceHandle& materialPrimDataSource,
+                                           const SdfPath& materialPath)
+{
+    HdMaterialSchema material = HdMaterialSchema::GetFromParent(materialPrimDataSource);
+    if (!material) return 0;
+    // The network Prepare converts.
+    HdMaterialNetworkSchema network = material.GetMaterialNetwork(TfToken("mtlx"));
+    if (!network) network = material.GetMaterialNetwork(HdMaterialSchemaTokens->universalRenderContext);
+    if (!network) return 0;
+    prism::materialx::OrderedMaterialNetworkInterface net(materialPath, network.GetContainer(), materialPrimDataSource);
+    const TfToken terminal = prism::materialx::DisplacementTerminalNode(net);
+    if (terminal.IsEmpty()) return 0;
+    size_t digest = 1;
+    TfTokenVector pending{terminal};
+    std::unordered_set<TfToken, TfToken::HashFunctor> visited;
+    while (!pending.empty()) {
+        const TfToken node = pending.back();
+        pending.pop_back();
+        if (!visited.insert(node).second) continue;
+        digest = TfHash::Combine(digest, node, net.GetNodeType(node));
+        for (const TfToken& name : net.GetAuthoredNodeParameterNames(node)) {
+            const auto parameter = net.GetNodeParameterData(node, name);
+            digest = TfHash::Combine(digest, name, parameter.value, parameter.colorSpace);
+        }
+        for (const TfToken& name : net.GetNodeInputConnectionNames(node))
+            for (const auto& connection : net.GetNodeInputConnection(node, name)) {
+                digest = TfHash::Combine(digest, name, connection.upstreamNodeName, connection.upstreamOutputName);
+                pending.push_back(connection.upstreamNodeName);
+            }
+    }
+    return digest;
+}
+
 bool MaterialService::TangentFrameFree(const HdContainerDataSourceHandle& materialPrimDataSource,
                                        const SdfPath& materialPath)
 {

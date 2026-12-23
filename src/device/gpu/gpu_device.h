@@ -7,9 +7,12 @@
 
 #include "device/device.h"
 #include "buffer_limits.h"
+#include "dispatch_parts.h"
 #include "gpu_scene.h"
 
+#include <array>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -26,7 +29,7 @@ struct ByteRange {
     size_t offset = 0, bytes = 0;
 };
 
-class GpuRenderDevice : public RenderDevice {
+class PRISM_INTERNAL_API GpuRenderDevice : public RenderDevice {
 public:
     std::vector<float> RenderImage(SceneManager& scene, ImageRequest const& request) override;
     void RenderPass(SceneManager& scene, PassRequest const& request) override;
@@ -48,10 +51,17 @@ protected:
     virtual bool SettleResidency() { return false; }
     // Feedback from every pixel (settling) or the usual subset.
     virtual void FullFeedback(bool full) { (void)full; }
+    // The dispatch after the next one continues it: it keeps its texture
+    // levels, and the feedback of both is processed together.
+    virtual void KeepFeedback() {}
     // The accumulation's next pass keeps residency unchanged from there on,
     // if it has sample index `sample` (its first sample, or the sample a CPU
     // preview handed over at); a pass of another index starts a new one.
     virtual void HoldResidency(int sample) { (void)sample; }
+
+    // The GPU takes no more work (lost, or a submission that timed out): the
+    // scene renders on the CPU, or the device that was asked for throws.
+    virtual bool Unusable() const { return false; }
 
     // Makes the device's copy of the scene current; data() is valid after.
     virtual bool PrepareScene(SceneManager& scene, std::string* error) = 0;
@@ -123,6 +133,12 @@ protected:
         (void)width;
         (void)height;
     }
+    // Whether the running render call was asked to stop; stays true until the call ends.
+    bool StopsDispatch()
+    {
+        if (!m_dispatchStopped && m_stopRequested) m_dispatchStopped = m_stopRequested();
+        return m_dispatchStopped;
+    }
     // Runs the kernel over `threads` threads and waits for completion.
     virtual bool Dispatch(GpuFrame const& frame, uint32_t threads, double* gpuSeconds,
                           std::string* error) = 0;
@@ -172,9 +188,23 @@ protected:
     bool m_accumulationGuidesOnly = false;
     // The default SubmitChunk's GPU time, for WaitChunk.
     double m_chunkSeconds = 0.0;
-    // The last RenderPass lost the device, timed out or could not place its
-    // shutter instant (TakeAccumulationRestart); the device's RenderPass clears it.
+    // The last RenderPass lost the device, timed out or could not prepare the
+    // scene or its shutter instant (TakeAccumulationRestart); the device's
+    // RenderPass clears it.
     std::atomic<bool> m_restartAccumulation{false};
+    // The running call's stop (StopRequest; null: none), and whether a dispatch ended at it.
+    std::function<bool()> m_stopRequested;
+    bool m_dispatchStopped = false;
+    // Sets the stop for a render call; m_renderMutex held.
+    struct StopRequest {
+        GpuRenderDevice& device;
+        StopRequest(GpuRenderDevice& d, std::function<bool()> requested) : device(d)
+        {
+            device.m_stopRequested = std::move(requested);
+            device.m_dispatchStopped = false;
+        }
+        ~StopRequest() { device.m_stopRequested = nullptr; }
+    };
 
     // Throws when a buffer of a width x height render exceeds the device's
     // limit (MaxBufferBytes, lowered by PRISM_GPU_MAX_BUFFER_BYTES), before
@@ -182,6 +212,12 @@ protected:
     void RequireImageBuffers(unsigned width, unsigned height, std::vector<BufferNeed> const& needs) const;
 
 private:
+    // Ends a pass that failed, which is no sample: a GPU still in use could
+    // fail it for ever, so this throws. An unusable one logs it, and the
+    // device's RenderPass asks for a restart. A stopped pass, whose output
+    // the caller discards, is no error.
+    void FailPass(PassRequest const& request, std::string const& message) const;
+
     // The caustic pass (shaders/integrator/caustic.h) on a device whose
     // scene data runs it (GpuSceneData::causticPass): whether a frame uses
     // it (a perspective camera without motion blur, jittered pixel samples,
@@ -193,12 +229,12 @@ private:
     // without, the device adds the film of the `paths` pixels listed in
     // kSlotPixels to their accumulated sums (kModeImage) and clears it, so
     // the film of the other pixels must be cleared (ClearCausticFilm)
-    // whenever the list changes.
+    // whenever the list changes. `sizes`: the parts of its light paths.
     bool CausticFrame(prism::CameraRayParameters const& camera, bool pixelCenters, bool lightAovs) const;
     void CausticSettings(GpuFrame& frame, uint32_t paths) const;
     bool ClearCausticFilm(uint32_t pixels, std::string* error);
     bool TraceCausticRound(GpuFrame const& frame, uint32_t sample, uint32_t paths, uint32_t seed, uint32_t pixels,
-                           std::vector<float>* color, double* gpuSeconds, std::string* error);
+                           PartSizes& sizes, std::vector<float>* color, double* gpuSeconds, std::string* error);
 
     GpuFrame BaseFrame(prism::CameraRayParameters const& camera, unsigned width,
                                    unsigned height) const;
@@ -210,9 +246,38 @@ private:
     // Feedback passes of `frame` over every pixel, then SettleResidency, until
     // residency is stable (at most a few rounds), held for the pass of
     // `holdSample`; m_renderMutex held. An `abandoned` settle stops between
-    // rounds and holds nothing.
-    void SettleWithFrame(GpuFrame const& frame, uint32_t mode, uint32_t pixels, int holdSample = 0,
-                         std::function<bool()> const& abandoned = {});
+    // rounds and holds nothing; nor does one that fails (false, with the reason).
+    bool SettleWithFrame(SceneManager const& scene, GpuFrame const& frame, uint32_t mode, uint32_t pixels,
+                         std::string* error, int holdSample = 0, std::function<bool()> const& abandoned = {});
+    // The parts of the next dispatches of kernel mode `mode` (dispatch_parts.h):
+    // sized from what `frame`'s view cost in that mode before (KeepCost), or
+    // for the worst when the view, the size or the scene is another.
+    PartSizes NewParts(SceneManager const& scene, GpuFrame const& frame, uint32_t mode,
+                       size_t block = PartSizes::kBlock);
+    // Every pixel of the view was traced.
+    void KeepCost(uint32_t mode, PartSizes const& sizes) { m_viewCosts[mode].seconds = sizes.SampleSeconds(); }
+    // A part of `paths` paths took `seconds`.
+    void PartTraced(PartSizes& sizes, size_t paths, double seconds);
+    // Runs `frame` in parts over the `pixels` pixels of `list` (in
+    // kSlotPixels), or a preview's without one, `replicas` threads each: the
+    // image is that of one dispatch. `addReplicas` takes the pixels of each
+    // replicated part. Ends between parts, returning false, when StopsDispatch().
+    bool DispatchParts(GpuFrame frame, uint32_t const* list, size_t pixels, int replicas, PartSizes& sizes,
+                       double* gpuSeconds, std::string* error,
+                       std::function<void(uint32_t const* part, size_t size)> const& addReplicas = {});
+    // Dispatches one part, of `paths` paths.
+    bool DispatchPart(GpuFrame const& frame, size_t paths, PartSizes& sizes, double* gpuSeconds, std::string* error);
+
+    // The view that each kernel mode traced last, and the seconds of one path
+    // of its every pixel (0: not known).
+    struct ViewCost {
+        uint64_t state = 0, build = 0; // SceneManager::state, GpuSceneData::build
+        GpuFrame view{};
+        double seconds = 0.0;
+    };
+    std::array<ViewCost, 6> m_viewCosts{};
+    // The most that a path cost in the parts of this device (PartSizes::ShownCost).
+    double m_worstCost = 0.0;
 };
 
 bool GpuVerbose();

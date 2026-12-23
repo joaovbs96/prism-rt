@@ -465,6 +465,21 @@ size_t DisplaceTriangleSlots(Mesh& mesh, std::vector<int>& slots, std::vector<Ma
     return refinedTriangles;
 }
 
+// The displacers of a polygon mesh's faces, from its slots' materials (null: one that does not displace).
+mesh::Displacers SlotDisplacers(MeshDesc const& desc, size_t faces,
+                                std::vector<std::shared_ptr<Material>> const& slotMaterials)
+{
+    if (slotMaterials.empty()) return {};
+    BufferView const& slots = desc.faceMaterialSlots;
+    if (slots.empty()) return slotMaterials[0].get();
+    std::vector<Material const*> faceMaterials(faces, slotMaterials[0].get());
+    for (size_t f = 0; f < faces && f < slots.count; ++f) {
+        const int slot = IntAt(slots, f);
+        if (slot > 0 && size_t(slot) < slotMaterials.size()) faceMaterials[f] = slotMaterials[size_t(slot)].get();
+    }
+    return mesh::Displacers(faceMaterials);
+}
+
 // ── Deformation (docs/motion_blur.md)
 
 // Whether a mesh's points move: several point samples, or velocities for the

@@ -1,5 +1,5 @@
 # prism:geometry:sharedTangents auto never holds more vertices, triangles or meshes than
-# off, and merges the geometry whose materials are free of the tangent frame
+# off, and merges as on does, whatever the materials read
 # (tests/hydra/fixtures/shared_tangents_groups.usda). Run as
 #   cmake -DRENDER=<prism_hydra_render> -DSCENE=<usda> -DOUT=<dir> -P shared_tangents_stats.cmake
 file(MAKE_DIRECTORY "${OUT}")
@@ -24,10 +24,9 @@ foreach(stat vertexCount triangleCount meshCount)
         message(FATAL_ERROR "auto holds more ${stat} than off: ${${stat}_auto} > ${${stat}_off}")
     endif()
 endforeach()
-# Other merges (its material is free); Plain and Mapped share geometry with different materials: unmerged.
 if(NOT vertexCount_auto LESS vertexCount_off)
     message(FATAL_ERROR "auto merged nothing: ${vertexCount_auto} vs ${vertexCount_off}")
 endif()
-if(NOT vertexCount_on LESS vertexCount_auto)
-    message(FATAL_ERROR "on should merge more than auto: ${vertexCount_on} vs ${vertexCount_auto}")
+if(NOT vertexCount_on EQUAL vertexCount_auto)
+    message(FATAL_ERROR "auto should merge as on does: ${vertexCount_auto} vs ${vertexCount_on}")
 endif()

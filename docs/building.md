@@ -243,7 +243,7 @@ A source file includes only files of its own layer or of a lower one. `prism_lay
 | Material pipeline | `src/material/` |
 | Scene | `src/scene/` |
 | Devices | `src/device/`, `shaders/gpu/` |
-| Session and renderer | `src/session/`, `src/renderer/` |
+| Session and renderer | `src/session/`, `src/renderer/`, `src/selftest/` |
 | Loaders | `src/usd/`, `src/gltf/`, `src/obj/`, `src/io/` |
 | Front ends | `src/cli/`, `src/hydra/`, `python/src/` |
 

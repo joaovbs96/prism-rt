@@ -95,12 +95,13 @@ LoadedGeometry ListLoadedMeshes(Scene& scene, std::vector<InstanceId> const& ins
     }
 
     mesh::SubdivisionSettings settings;
-    settings.sharedTangents = impl.options.sharedTangents;
+    settings.sharedTangents = mesh::ResolveSharedTangents(impl.options.sharedTangents);
     tbb::parallel_for(size_t(0), parts.size(), [&](size_t i) {
         Part& part = parts[i];
         part.mesh.reset(new Mesh());
+        const bool tangentFree = TangentFree(impl, part.materials);
         if (!mesh::BuildPolygonMesh(SourceOf(*part.desc, {}), part.world, *part.mesh, part.coarseFaces,
-                                    mesh::SharesTangents(settings, TangentFree(impl, part.materials))))
+                                    mesh::SharesTangents(settings, tangentFree), nullptr, !tangentFree))
             part.mesh.reset();
     });
     size_t vertices = 0, triangles = 0;

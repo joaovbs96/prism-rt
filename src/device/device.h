@@ -314,11 +314,12 @@ public:
     // the residency its feedback asked for is in place.
     virtual bool AccumulationOutdated(SceneManager& scene) { (void)scene; return false; }
     // After a RenderPass: true (once) when the device stopped using its GPU
-    // during that pass (a lost device, a timeout, a shutter instant it could
-    // not place) and renders on the CPU device from now on, or throws in the
-    // next pass when it was asked for. The pass's output is incomplete and the
-    // samples before it come from the GPU, so the frontend discards them and
-    // starts the accumulation again at sample 0.
+    // during that pass (a lost device, a timeout, a scene or shutter instant it
+    // could not prepare) and renders on the CPU device from now on, or throws
+    // in the next pass when it was asked for. The pass's output is incomplete
+    // and the samples before it come from the GPU, so the frontend discards
+    // them and starts the accumulation again at sample 0. A pass that fails on
+    // a GPU still in use throws instead.
     virtual bool TakeAccumulationRestart() { return false; }
     // Renders a few passes of `request` (camera, size, seed and shading; no
     // outputs) that only collect texture feedback, loads what they ask for,

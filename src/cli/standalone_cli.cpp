@@ -35,6 +35,7 @@
 #include "core/scene_file_loader.h"
 #include "usd/material_service/material_service.h"
 #include "material/material_environment.h"
+#include "selftest/self_test.h"
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/tokens.h>
 #include <pxr/usd/usdRender/settings.h>
@@ -126,6 +127,15 @@ int runStandaloneCli(int argc, char** argv) {
                 for (auto const& warning : sdk.warnings) std::cerr << "Warning: " << warning << '\n';
                 return 0;
             }
+        }
+        // --self-test runs alone, and reports an install problem itself.
+        for (int i = 1; i < argc; ++i) {
+            if (std::string(argv[i]) != "--self-test") continue;
+            if (i != 1 || argc > 3 || (argc == 3 && std::string(argv[2]).rfind("--", 0) == 0))
+                throw std::runtime_error("--self-test takes only an optional report file (PrismRT --self-test [FILE])");
+            const auto report = argc == 3 ? prism::Utf8Path(argv[2]) : std::filesystem::path();
+            const auto result = prism::selftest::RunSelfTest(report, std::cout);
+            return result.exitCode;
         }
         // An install path past Windows' 260-character limit: one clear message
         // instead of material loading failures (docs/deployment.md).

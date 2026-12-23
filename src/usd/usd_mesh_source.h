@@ -85,10 +85,10 @@ inline size_t PrimvarIndex(pxr::TfToken const& interpolation, size_t point, size
 // prism::mesh::ConvertMesh of the source's view.
 inline prism::mesh::MeshConversion ConvertMesh(UsdMeshSource const& source,
                                                prism::mesh::SubdivisionSettings const& subdivision,
-                                               Material const* displacer = nullptr, int levelCap = -1,
+                                               prism::mesh::Displacers const& displacers = {}, int levelCap = -1,
                                                bool tangentIndependent = false)
 {
-    return prism::mesh::ConvertMesh(source.View(), subdivision, displacer, levelCap, tangentIndependent);
+    return prism::mesh::ConvertMesh(source.View(), subdivision, displacers, levelCap, tangentIndependent);
 }
 
 // prism::mesh::PrepareMesh of the source's view.
