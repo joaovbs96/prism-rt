@@ -16,7 +16,8 @@ namespace {
 using namespace prism::device::gpu;
 
 // The choices a row of the table combines, as bits.
-enum Modes : uint32_t { kCompact = 1, kProgram = 2, kNoReorder = 4, kReorder = kCompact | kProgram };
+// kNoReorder: devices without VK_NV_ray_tracing_invocation_reorder.
+enum Modes : uint32_t { kCompact = 1, kProgram = 2, kNoReorder = 4, kEveryMode = 7 };
 enum Surfaces : uint32_t { kOpaque = 1, kGlass = 2, kSubsurface = 4 }; // glass and subsurface may nest
 enum Cutouts : uint32_t { kNoCutouts = 1, kCutouts = 2 };
 enum Lights : uint32_t {
@@ -46,27 +47,26 @@ struct SceneSet {
 // Each row is every combination of its choices; a shorter table makes a
 // smaller pack, and the scenes it leaves out compile their shader with DXC.
 constexpr SceneSet kSceneSets[] = {
-    {kReorder, kOpaque | kGlass | kSubsurface, kNoCutouts | kCutouts, kAnyLights, kTextured},
-    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, 0},
-    {kReorder, kOpaque | kGlass, kNoCutouts | kCutouts, kDomeOnly, kTextured | kTexturedEmission},
-    {kReorder, kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kSmoothGlass},
-    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kSpheres},
-    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kTextured | kSpheres},
-    {kReorder, kOpaque | kGlass | kSubsurface, kNoCutouts | kCutouts, kDomeOnly | kFewLights | kLightsAndDome,
+    {kEveryMode, kOpaque | kGlass | kSubsurface, kNoCutouts | kCutouts, kAnyLights, kTextured},
+    {kEveryMode, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, 0},
+    {kEveryMode, kOpaque | kGlass, kNoCutouts | kCutouts, kDomeOnly, kTextured | kTexturedEmission},
+    {kEveryMode, kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kSmoothGlass},
+    {kEveryMode, kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured | kSmoothGlass | kSpheres},
+    {kEveryMode, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kSpheres},
+    {kEveryMode, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kTextured | kSpheres},
+    {kEveryMode, kOpaque | kGlass | kSubsurface, kNoCutouts | kCutouts, kDomeOnly | kFewLights | kLightsAndDome,
      kTextured | kLightAovs},
-    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kLightAovs},
-    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kSpheres | kLightAovs},
-    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kTextured | kSpheres | kLightAovs},
-    {kNoReorder, kOpaque | kGlass | kSubsurface, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome, kTextured},
-    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights | kLightsAndDome,
+    {kEveryMode, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kLightAovs},
+    {kEveryMode, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kSpheres | kLightAovs},
+    {kEveryMode, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kTextured | kSpheres | kLightAovs},
+    {kEveryMode, kOpaque | kGlass, kNoCutouts, kDomeOnly | kOneLight | kFewLights | kLightsAndDome,
      kTextured | kVolumes},
-    {kReorder, kOpaque, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kVolumes},
-    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome,
+    {kEveryMode, kOpaque, kNoCutouts, kDomeOnly | kOneLight | kFewLights, kVolumes},
+    {kEveryMode, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome,
      kTextured | kVolumes | kVolumeMaterials},
-    {kReorder, kOpaque, kNoCutouts, kDomeOnly, kVolumes | kVolumeMaterials},
-    {kReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome,
+    {kEveryMode, kOpaque, kNoCutouts, kDomeOnly, kVolumes | kVolumeMaterials},
+    {kEveryMode, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights | kLightsAndDome,
      kTextured | kVolumes | kLightAovs},
-    {kNoReorder, kOpaque | kGlass, kNoCutouts, kDomeOnly | kFewLights, kTextured | kVolumes},
 };
 
 uint32_t Features(uint32_t surface, uint32_t cutouts, uint32_t lights, uint32_t extras)
