@@ -4,7 +4,9 @@
 // density 1.5, 1/64 apart and centred on the origin, so that the trilinear
 // ramps at its faces centre on the box [-1, 1]^3; with --box-inside, 255
 // voxels per axis, 1/128 apart, whose ramps end on that box, so that no
-// density lies outside it, and as much density along each axis.
+// density lies outside it, and as much density along each axis. Eight empty
+// voxels around them keep the box's faces off the edge of the grid, where
+// rounding decides whether a segment meets the grid.
 //   make_volume_fixture <output.vdb> [--box|--box-inside]
 
 #include <openvdb/openvdb.h>
@@ -31,6 +33,7 @@ int main(int argc, char** argv)
         auto transform = openvdb::math::Transform::createLinearTransform(spacing);
         transform->postTranslate(openvdb::Vec3d(-0.5 * (voxels - 1) * spacing));
         density->setTransform(transform);
+        if (inside) density->fill(openvdb::CoordBBox(openvdb::Coord(-8), openvdb::Coord(voxels + 7)), 0.0f, true);
         density->fill(openvdb::CoordBBox(openvdb::Coord(0), openvdb::Coord(voxels - 1)),
                       float(1.5 * 2.0 / (voxels * spacing)), true);
         try {
