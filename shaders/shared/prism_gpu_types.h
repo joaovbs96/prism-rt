@@ -14,6 +14,13 @@ static const uint kProtoSpheres = 2u;
 // vertex bits, neighbour flags, curve length), then per vertex (centre, radius),
 // (tangent, curve u) and (frame).
 static const uint kProtoCurves = 3u;
+// Curves traced as cubic segments (attributes.z set) have a piece per box: (first
+// vertex bits, neighbour flags of the segment, curve length, first control point
+// bits), then per vertex (frame, curve u), then the Bezier control points (centre,
+// radius).
+static const uint kCubicBoxes = 0xffu;           // attributes.z: boxes per segment
+static const uint kCubicCapsulesShift = 8u;      // steps per box (roundCubicIntersect)
+static const uint kCubicSolvesShift = 16u;
 static const uint kCurveLeft = 1u;   // the previous piece ends at this one's first vertex
 static const uint kCurveRight = 2u;  // the next piece starts at this one's last vertex
 
@@ -229,7 +236,8 @@ struct GpuPrototype {
     uint4 attributes; // first normal (the first vertex), texture coordinate and tangent
                       // (kAttributeAbsent: none),
                       // w: vertex count
-                      // Curves: y the st primvar's offset (kAttributeAbsent: none), w vertex count
+                      // Curves: y the st primvar's offset (kAttributeAbsent: none), z the settings of
+                      // cubic segments (kCubicBoxes; kAttributeAbsent: round linear pieces), w vertex count
 };
 
 // One named primvar of a prototype: x: scene data id (string constant of the

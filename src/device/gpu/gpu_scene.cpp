@@ -266,7 +266,8 @@ public:
         record.attributes.w = uint32_t(vertices);
         auto& out = m_data.spheres;
         out.reserve(out.size() + pieces + 3 * vertices);
-        for (size_t i = 0; i < pieces; ++i) {
+        if (curve.cubic) cubicRecords(curve, record);
+        for (size_t i = 0; i < pieces && !curve.cubic; ++i) {
             const uint32_t a = c.pieces[i];
             uint32_t flags = 0;
             if (i > 0 && c.pieces[i - 1] + 1 == a) flags |= kCurveLeft;
@@ -274,11 +275,11 @@ public:
             const float length = i < c.pieceCurve.size() ? c.curveLengths[c.pieceCurve[i]] : 0.0f;
             out.push_back({std::bit_cast<float>(a), std::bit_cast<float>(flags), length, 0.0f});
         }
-        for (size_t v = 0; v < vertices; ++v)
+        for (size_t v = 0; v < vertices && !curve.cubic; ++v)
             out.push_back({c.vertices[4 * v], c.vertices[4 * v + 1], c.vertices[4 * v + 2], c.vertices[4 * v + 3]});
-        for (size_t v = 0; v < vertices; ++v)
+        for (size_t v = 0; v < vertices && !curve.cubic; ++v)
             out.push_back({c.tangents[3 * v], c.tangents[3 * v + 1], c.tangents[3 * v + 2], c.curveU[v]});
-        for (size_t v = 0; v < vertices; ++v)
+        for (size_t v = 0; v < vertices && !curve.cubic; ++v)
             out.push_back({c.frames[3 * v], c.frames[3 * v + 1], c.frames[3 * v + 2], 0.0f});
         for (auto const& primvar : c.primvars)
             if (primvar.name == "st" && primvar.components >= 2) record.attributes.y = uint32_t(primvar.offset);
@@ -297,6 +298,27 @@ public:
                 m_data.primvarNames.push_back(primvar.name);
             }
         }
+    }
+
+    // The records of curves traced as cubic segments (attributes.z).
+    void cubicRecords(CurveGeometry const& curve, GpuPrototype& record)
+    {
+        auto const& c = curve.data;
+        prism::curves::CubicCurves const& cubic = *curve.cubic;
+        record.attributes.z =
+            cubic.boxes | cubic.capsules << kCubicCapsulesShift | cubic.solves << kCubicSolvesShift;
+        auto& out = m_data.spheres;
+        for (size_t i = 0; i < c.pieces.size(); ++i) {
+            const size_t segment = i / cubic.boxes;
+            const uint32_t flags = (cubic.joinedBefore(segment) ? kCurveLeft : 0u) |
+                (cubic.joinedAfter(segment) ? kCurveRight : 0u);
+            out.push_back({std::bit_cast<float>(c.pieces[i]), std::bit_cast<float>(flags),
+                           c.curveLengths[c.pieceCurve[i]], std::bit_cast<float>(cubic.segments[segment])});
+        }
+        for (size_t v = 0; v < c.curveU.size(); ++v)
+            out.push_back({c.frames[3 * v], c.frames[3 * v + 1], c.frames[3 * v + 2], c.curveU[v]});
+        for (size_t v = 0; v + 3 < cubic.controls.size(); v += 4)
+            out.push_back({cubic.controls[v], cubic.controls[v + 1], cubic.controls[v + 2], cubic.controls[v + 3]});
     }
 
     // The prototypes of `geometries`, in order, taken from an earlier build

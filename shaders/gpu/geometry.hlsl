@@ -51,6 +51,22 @@ float gpu_intersect_sphere(float3 origin, float3 direction, float4 sphere,
 
 #if PRISM_FEATURE_CURVES
 #include "integrator/round_cone.h"
+#if PRISM_FEATURE_CUBIC_CURVES
+#include "integrator/round_cubic.h"
+
+// The Bezier segment whose first control point is `first`, of a curve
+// prototype with cubic segments.
+RoundCubic gpu_curve_segment(GpuPrototype proto, uint first)
+{
+    const uint c = proto.info.z + proto.info.w + proto.attributes.w + first;
+    RoundCubic segment;
+    segment.c0 = gpu_sphere(c);
+    segment.c1 = gpu_sphere(c + 1u);
+    segment.c2 = gpu_sphere(c + 2u);
+    segment.c3 = gpu_sphere(c + 3u);
+    return segment;
+}
+#endif
 
 // Piece `primitive` of a curve prototype (kProtoCurves) against an
 // object-space ray. Curves are thin: as in the CPU device's Embree filter, a
@@ -61,6 +77,27 @@ RoundConeHit gpu_intersect_curve(GpuPrototype proto, uint primitive, float3 orig
     const float4 piece = gpu_sphere(proto.info.z + primitive);
     const uint a = asuint(piece.x);
     const uint flags = asuint(piece.y);
+#if PRISM_FEATURE_CUBIC_CURVES
+    if (proto.attributes.z != kAttributeAbsent) {
+        const uint boxes = proto.attributes.z & kCubicBoxes;
+        const uint part = primitive % boxes;
+        const uint first = asuint(piece.w);
+        const uint controls = proto.info.z + proto.info.w + proto.attributes.w + first;
+        const RoundCubic segment = gpu_curve_segment(proto, first);
+        const float3 zero = float3(0.0f, 0.0f, 0.0f);
+        const float3 before = (flags & kCurveLeft) != 0u ? segment.c0.xyz - gpu_sphere(controls - 1u).xyz : zero;
+        const float3 after = (flags & kCurveRight) != 0u ? gpu_sphere(controls + 4u).xyz - segment.c3.xyz : zero;
+        const RoundCubicHit cubic = roundCubicIntersect(
+            origin, direction, segment, float(part) / float(boxes), float(part + 1u) / float(boxes),
+            (proto.attributes.z >> kCubicCapsulesShift) & 0xffu, (proto.attributes.z >> kCubicSolvesShift) & 0xffu,
+            flags & (kRoundCubicBefore | kRoundCubicAfter), before, after, tmin, tmax, false);
+        RoundConeHit result;
+        result.t = cubic.t;
+        result.u = cubic.u * float(boxes) - float(part);
+        result.ng = cubic.ng;
+        return result;
+    }
+#endif
     const uint vertices = proto.info.z + proto.info.w;
     const bool left = (flags & kCurveLeft) != 0u;
     const bool right = (flags & kCurveRight) != 0u;
@@ -197,6 +234,14 @@ GpuRawHit gpu_trace(Ray ray, uint mask)
         hit.t = query.CommittedRayT();
         hit.objectOrigin = query.CommittedObjectRayOrigin();
         hit.objectDirection = query.CommittedObjectRayDirection();
+#if PRISM_FEATURE_CUBIC_CURVES
+        // The hit may lie in another box of the candidate's segment.
+        if (curveU < 0.0f || curveU > 1.0f) {
+            const float other = curveU < 0.0f ? floor(curveU) : ceil(curveU) - 1.0f;
+            hit.primitive = uint(int(hit.primitive) + int(other));
+            hit.curveU = curveU - other;
+        }
+#endif
     }
 #endif
     return hit;

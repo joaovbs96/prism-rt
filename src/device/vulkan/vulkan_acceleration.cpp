@@ -2,6 +2,7 @@
 // levels, and the motion blur instants (setInstant).
 #include "vulkan_device_impl.h"
 
+#include "device/gpu/curve_boxes.h"
 #include "scene/scene_manager.h"
 
 #include <algorithm>
@@ -253,6 +254,13 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
         GpuPrototype const& proto = d.prototypes[p];
         if ((proto.info.x != kProtoSpheres && proto.info.x != kProtoCurves) || proto.info.w == 0) continue;
         boxOffsets[p] = boxes.size();
+        if (gpu::HasCubicBoxes(proto)) {
+            for (uint32_t s = 0; s < proto.info.w; ++s) {
+                const std::array<float, 6> b = gpu::CubicBox(d, proto, s);
+                boxes.push_back({b[0], b[1], b[2], b[3], b[4], b[5]});
+            }
+            continue;
+        }
         if (proto.info.x == kProtoCurves) {
             // Each piece within its end spheres, padded for the rounding of
             // the intersector's roots.

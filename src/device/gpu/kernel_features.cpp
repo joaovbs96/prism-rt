@@ -54,7 +54,7 @@ constexpr FeatureName kKernelFeatures[] = {
 // (KernelFeatureDefines), so these checks cover it.
 namespace feature_bits {
 constexpr uint32_t kBits[] = {
-    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes, kFeatureVolumeMaterials,
+    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes, kFeatureVolumeMaterials, kFeatureCubicCurves,
 };
 constexpr bool Disjoint(uint32_t const* bits, size_t count, uint32_t mask)
 {
@@ -98,10 +98,11 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
         if (!used) features &= ~bit;
     };
     // Curve prototypes keep their records in the spheres' array too.
-    bool spheres = false, curves = false;
+    bool spheres = false, curves = false, cubics = false;
     for (auto const& prototype : data.prototypes) {
         spheres = spheres || prototype.info.x == kProtoSpheres;
         curves = curves || prototype.info.x == kProtoCurves;
+        cubics = cubics || (prototype.info.x == kProtoCurves && prototype.attributes.z != kAttributeAbsent);
     }
     absent(kFeatureSpheres, spheres);
     absent(kFeatureCurves, curves);
@@ -158,6 +159,7 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
     // The most texture coordinate sets a program reads: one for most scenes.
     features = WithKernelTextureSpaces(features, code.textureSpaces);
     if (data.volumes) features |= kFeatureVolumes;
+    if (cubics) features |= kFeatureCubicCurves;
     if (data.volumes && HasVolumeMaterials(*data.volumes)) features |= kFeatureVolumeMaterials;
     return features;
 }
@@ -269,6 +271,7 @@ std::string KernelFeatureDefines(uint32_t features)
         if ((features & feature.bit) == 0u) defines += std::string("#define ") + feature.define + " 0\n";
     if ((features & kFeatureVolumes) != 0u) defines += "#define PRISM_FEATURE_VOLUMES 1\n";
     if ((features & kFeatureVolumeMaterials) != 0u) defines += "#define PRISM_FEATURE_VOLUME_MATERIALS 1\n";
+    if ((features & kFeatureCubicCurves) != 0u) defines += "#define PRISM_FEATURE_CUBIC_CURVES 1\n";
     if (const uint32_t spaces = KernelTextureSpaces(features); spaces < 4u)
         defines += "#define PRISM_FEATURE_TEXTURE_SPACES " + std::to_string(spaces) + "\n";
     return defines;
