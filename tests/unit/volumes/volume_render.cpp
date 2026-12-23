@@ -492,7 +492,10 @@ void Instances(prism::Renderer const& renderer)
     scene.remove(front);
     edit("removed");
     expect(0, "removed");
-    Check(reason().empty(), "a scene without volumes in view renders on every device: " + reason());
+    scene.setVisible(first, false);
+    edit("none left");
+    Check(reason().empty(), "a scene whose volumes are hidden or removed renders on every device: " + reason());
+    scene.setVisible(first, true);
     auto warned = [&] {
         for (auto const& d : scene.diagnostics())
             if (d.message.find("without motion blur") != std::string::npos) return true;
