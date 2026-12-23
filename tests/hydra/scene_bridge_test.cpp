@@ -8,6 +8,7 @@
 #include <pxr/imaging/hd/materialBindingsSchema.h>
 #include <pxr/imaging/hd/materialSchema.h>
 #include <pxr/imaging/hd/utils.h>
+#include "integration_fixture.h"
 #include "hydra/scene_bridge.h"
 #include "hydra/render_buffer.h"
 #include "hydra/native_tasks.h"
@@ -467,7 +468,10 @@ bool PumpPrepare(prism::hydra::SceneBridge &bridge,
         changed |= bridge.Prepare(camera, bindings, renderTags, width, height);
     }
     VtDictionary const stats = bridge.GetStats();
-    return changed && !BoolStat(stats, "preparationPending") &&
+    const size_t misplaced = prism::hydra::test::PlacementCheck::Misplaced(bridge);
+    if (misplaced)
+        std::cerr << misplaced << " placements do not have their prototype's geometry\n";
+    return changed && !misplaced && !BoolStat(stats, "preparationPending") &&
         Stat(stats, "displayedGeneration") >= targetGeneration;
 }
 

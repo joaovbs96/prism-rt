@@ -828,6 +828,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/progress_status_test.cpp
         tests/hydra/gpu_preparation_preview_test.cpp
         tests/hydra/host_thread_priority_test.cpp
+        tests/hydra/placement_check.cpp
         # The delegate's sources, as hdPrism compiled them (src/hydra/CMakeLists.txt).
         $<TARGET_OBJECTS:prism_hydra_objects>)
     target_sources(prism_hydra_scene_bridge_test PRIVATE

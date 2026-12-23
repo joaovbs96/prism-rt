@@ -22,6 +22,7 @@
 #include <vector>
 
 class Material;
+class Geometry;
 class SceneManager;
 
 namespace prism {
@@ -84,6 +85,8 @@ struct CommittedRevision {
     PRISM_INTERNAL_API std::optional<PlacementInfo> placement(unsigned geometryId) const;
     // The geometry id `instance` is placed as (-1: it is not).
     PRISM_INTERNAL_API int placementOf(InstanceId instance) const;
+    // The geometry a placement's prototype owns (null: no such placement).
+    PRISM_INTERNAL_API Geometry const* prototypeGeometry(unsigned geometryId) const;
 };
 
 // The render lock of a scene (its sessions render one at a time, and a
