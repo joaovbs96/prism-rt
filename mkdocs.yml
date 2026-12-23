@@ -183,6 +183,7 @@ nav:
           - MaterialX compatibility: materialx_compatibility.md
       - System:
           - Render devices: devices.md
+          - Self-test: self_test.md
           - Parity: parity.md
           - Metal shader paths: metal_shader_paths.md
           - Caches: caches.md

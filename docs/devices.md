@@ -17,7 +17,7 @@ PrismRT --scene scene.usda --device vulkan --output out.png
 | `vulkan` | Windows, Linux | A GPU with `VK_KHR_ray_query` and `VK_KHR_acceleration_structure`: for example NVIDIA RTX, AMD RX 6000 and newer, Intel Arc | A GPU driver. DXC comes with the packages and the Vulkan SDK |
 | `metal` | macOS | Apple silicon; ray tracing in hardware from M3 | DXC, which comes with the packages. Builds with the converter path only also need [Apple's converter](metal_shader_paths.md) |
 
-The Vulkan device has been tested only on NVIDIA GPUs, and the Metal device only on an M5.
+The Vulkan device has been tested on NVIDIA GPUs, and the Metal device on an M5; results for AMD and Intel are welcome. The [self-test](self_test.md) checks a machine and writes a report to attach to an issue.
 
 Source builds need the Vulkan SDK or, on macOS, the Metal tools. See [Build PrismRT](building.md).
 
@@ -183,7 +183,7 @@ Before it builds the acceleration structures, the Vulkan and Metal devices check
 
 ### Reporting a GPU problem
 
-Run a small render with the Khronos validation layer, which comes with the Vulkan SDK, and attach the output:
+Run the [self-test](self_test.md) (`PrismRT --self-test`) and attach its report. If it stops or crashes, also run a small render with the Khronos validation layer, which comes with the Vulkan SDK, and attach the output:
 
 ```powershell
 $env:VK_INSTANCE_LAYERS = "VK_LAYER_KHRONOS_validation"

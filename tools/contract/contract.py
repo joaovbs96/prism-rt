@@ -132,7 +132,8 @@ BASES = {
 }
 # Flags that run alone (outside the option parser): their contract is their
 # exit status (tests/contract/cli_exit.py).
-COMMANDS = {"--help", "-h", "--version", "--list-devices", "--cache-info", "--cache-trim", "--clear-cache"}
+COMMANDS = {"--help", "-h", "--version", "--list-devices", "--cache-info", "--cache-trim", "--clear-cache",
+            "--self-test"}
 # Values tried, in order, for a flag the baseline does not know yet.
 CANDIDATES = ["3", "0.5", "true", "false", "1,2,3", "0,0,1,1", "0,0,0,1,1,1", "2,4", "on", "off", "auto", "cpu", "replace",
               "balanced", "class", "low", "spatial", "unclamped", "bsdf", "bilinear", "reference", "16", "none",

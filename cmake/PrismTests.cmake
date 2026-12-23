@@ -885,6 +885,53 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_cli_media_units_settings_env COMMAND prism_cli_media_units_settings_test)
     set_tests_properties(prism_cli_media_units_settings_env PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_MEDIA_UNITS=auto;PRISM_GPU_TEXTURE_STREAMING=0")
+    # The self-test's report (its content, no personal data), and a CPU run of
+    # the whole self-test.
+    add_executable(prism_self_test_report_test tests/unit/core/self_test_report.cpp)
+    target_link_libraries(prism_self_test_report_test PRIVATE PrismRT::core)
+    add_test(NAME prism_self_test_report COMMAND prism_self_test_report_test)
+    set_tests_properties(prism_self_test_report PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+    add_test(NAME prism_cli_self_test
+        COMMAND PrismRT --self-test "${CMAKE_BINARY_DIR}/cli_self_test_$<CONFIG>.txt")
+    set_tests_properties(prism_cli_self_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1"
+        PASS_REGULAR_EXPRESSION "Result: passed" TIMEOUT 900)
+    add_test(NAME prism_cli_self_test_keeps_files
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT>
+            -DOUTPUT=${CMAKE_BINARY_DIR}/cli_self_test_keeps_$<CONFIG>.usda
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_keeps_files.cmake)
+    set_tests_properties(prism_cli_self_test_keeps_files PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+    foreach(_mode IN ITEMS hang slow)
+        set(_name prism_cli_self_test_watchdog_${_mode})
+        add_test(NAME ${_name}
+            COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DMODE=${_mode}
+                -DOUTPUT=${CMAKE_BINARY_DIR}/${_name}_$<CONFIG>.txt
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_watchdog.cmake)
+        set_tests_properties(${_name} PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DISABLE_METAL=1" TIMEOUT 600)
+    endforeach()
+    set(_prism_self_test_devices)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_self_test_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_self_test_devices metal)
+    endif()
+    foreach(_device IN LISTS _prism_self_test_devices)
+        foreach(_mode IN ITEMS healthy timeout lost shader denoise denoise_lost)
+            if(_mode STREQUAL "timeout" AND NOT _device STREQUAL "vulkan")
+                continue()  # the hook is the Vulkan device's
+            endif()
+            set(_name prism_cli_self_test_${_mode}_${_device})
+            add_test(NAME ${_name}
+                COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DDEVICE=${_device} -DMODE=${_mode}
+                    -DOUTPUT=${CMAKE_BINARY_DIR}/${_name}_$<CONFIG>.txt
+                    -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_self_test_fault.cmake)
+            set_tests_properties(${_name} PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_GPU_STRICT=0"
+                LABELS gpu RESOURCE_LOCK gpu TIMEOUT 900 SKIP_REGULAR_EXPRESSION "test not run")
+        endforeach()
+    endforeach()
     # Every PRISM_* name in the sources is classified (docs/environment.md).
     add_executable(prism_environment_classes_test tests/unit/core/environment_classes.cpp)
     target_include_directories(prism_environment_classes_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
