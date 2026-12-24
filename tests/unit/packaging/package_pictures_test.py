@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Tests tools/check_package_pictures.py: its rules with made-up pictures of the Cornell box, the
+lines that fail a program, the usdview launchers that it changes, and its results with a package of
+stand-ins that show a good picture, show nothing at exit code 0, or are missing.
+
+usage: package_pictures_test.py
+"""
+import contextlib
+import importlib.util
+import io
+import json
+import os
+import random
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "tools" / "check_package_pictures.py"
+spec = importlib.util.spec_from_file_location("check_package_pictures", SCRIPT)
+pictures = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = pictures
+spec.loader.exec_module(pictures)
+
+
+def check(condition: bool, what: str) -> None:
+    if not condition:
+        print(f"FAILED: {what}", file=sys.stderr)
+        sys.exit(1)
+
+
+def box(x: float, y: float) -> tuple[float, float, float]:
+    """The Cornell box: green wall on the left, red one on the right, lamp above, two blocks."""
+    edge = min(x, 1 - x, y, 1 - y)
+    if edge < 0.02:
+        return 0.0, 0.0, 0.0
+    if 0.42 < x < 0.58 and 0.13 < y < 0.17:
+        return 1.0, 1.0, 1.0
+    if edge == x and x < 0.2:
+        return 0.08, 0.35 - 0.2 * y, 0.12
+    if edge == 1 - x and x > 0.8:
+        return 0.55 - 0.2 * y, 0.08, 0.08
+    if 0.3 < x < 0.5 and 0.45 < y < 0.85 or 0.53 < x < 0.78 and 0.65 < y < 0.9:
+        return 0.35, 0.33, 0.32
+    return (0.6 - 0.3 * abs(y - 0.3),) * 3
+
+
+def paint(colour, noise: float = 0.0, channels: int = 3, alpha: int = 255, side: int = 96) -> pictures.Picture:
+    numbers, data = random.Random(7), bytearray()
+    for y in range(side):
+        for x in range(side):
+            values = [v + noise * numbers.uniform(-1, 1) for v in colour((x + 0.5) / side, (y + 0.5) / side)]
+            data += bytes([min(255, max(0, round(255 * v))) for v in values] + [alpha] * (channels - 3))
+    return pictures.Picture(side, side, channels, bytes(data))
+
+
+def png(picture: pictures.Picture, kind: int = 0) -> bytes:
+    """The picture as a PNG file whose rows all use the filter `kind`."""
+    n, stride, lines = picture.channels, picture.width * picture.channels, bytearray()
+    for y in range(picture.height):
+        row, above = (picture.data[max(0, k) * stride:(k + 1) * stride] if k >= 0 else bytes(stride) for k in (y, y - 1))
+        lines.append(kind)
+        for i, value in enumerate(row):
+            a, c = (row[i - n], above[i - n]) if i >= n else (0, 0)
+            b = above[i]
+            pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+            guess = (0, a, b, (a + b) // 2, a if pa <= pb and pa <= pc else b if pb <= pc else c)[kind]
+            lines.append((value - guess) & 255)
+    chunks = ((b"IHDR", struct.pack(">IIBBBBB", picture.width, picture.height, 8, 2 if n == 3 else 6, 0, 0, 0)),
+              (b"IDAT", zlib.compress(bytes(lines))), (b"IEND", b""))
+    return b"\x89PNG\r\n\x1a\n" + b"".join(struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+                                           for name, body in chunks)
+
+
+def test_rules() -> None:
+    reference = pictures.cells(paint(box))
+    good = {
+        "the same picture": paint(box),
+        "the same picture with alpha": paint(box, channels=4),
+        "another renderer's noise": paint(box, noise=0.12),
+        "a darker picture": paint(lambda x, y: [0.6 * v for v in box(x, y)]),
+        "another renderer's light": paint(lambda x, y: [0.15 + 0.8 * v ** 0.6 for v in box(x, y)]),
+    }
+    for name, picture in good.items():
+        wrong, _ = pictures.judge(picture, reference)
+        check(not wrong, f"{name} is good, not {wrong}")
+
+    numbers = random.Random(3)
+    bad = {
+        "black": (paint(lambda x, y: (0, 0, 0)), "black"),
+        "one colour": (paint(lambda x, y: (0.35, 0.35, 0.35)), "one colour, #595959"),
+        "transparent": (paint(box, channels=4, alpha=0), "transparent"),
+        "almost no contrast": (paint(lambda x, y: [0.4 + 0.08 * v for v in box(x, y)]), "almost no contrast"),
+        "upside down": (paint(lambda x, y: box(x, 1 - y)), "upside down"),
+        "mirrored": (paint(lambda x, y: box(1 - x, y)), "mirrored"),
+        "red and blue exchanged": (paint(lambda x, y: box(x, y)[::-1]), "the right wall is not red"),
+        "noise alone": (paint(lambda x, y: [numbers.random() for _ in range(3)]), "does not look like"),
+        "another scene": (paint(lambda x, y: (x, y, 1 - x)), "does not look like"),
+    }
+    for name, (picture, reason) in bad.items():
+        wrong, _ = pictures.judge(picture, reference)
+        check(any(reason in line for line in wrong), f"{name} must say '{reason}', not {wrong}")
+
+
+def test_window() -> None:
+    """The box is found in the picture of a window and judged there."""
+    def window(content):
+        def colour(x, y):  # the viewport is the square from (0.3, 0.2) to (0.9, 0.8)
+            u, v = (x - 0.3) / 0.6, (y - 0.2) / 0.6
+            if 0.08 < y < 0.11 and int(320 * x) % 3 == 0:  # letters whose edges have colours
+                return 0.6, 0.3, 0.2
+            return content(u, v) if 0 <= u < 1 and 0 <= v < 1 else (0.2, 0.2, 0.22)
+        return paint(colour, side=320)
+
+    reference = pictures.cells(paint(box))
+    found = pictures.find_box(window(box), reference)
+    check(found is not None and not pictures.judge(found, reference)[0], "the box in a window is found and right")
+    covered = window(lambda x, y: box(x, y) if 0.05 < y < 0.92 or x > 0.6 else (0.1, 0.1, 0.1))
+    found = pictures.find_box(covered, reference)
+    check(found is not None and not pictures.judge(found, reference)[0], "the box is found under a window's buttons")
+    check(pictures.find_box(window(lambda x, y: (0, 0, 0)), reference) is None, "a black viewport in a window has no box")
+    check(pictures.find_box(window(lambda x, y: box(1 - x, y)), reference) is None, "a mirrored box in a window is not found")
+
+
+def test_png(folder: Path) -> None:
+    for channels in (3, 4):
+        picture = paint(box, noise=0.1, channels=channels, alpha=200)
+        for kind in range(5):
+            (folder / "row.png").write_bytes(png(picture, kind))
+            check(pictures.read_png(folder / "row.png") == picture, f"PNG with {channels} channels and row filter {kind}")
+
+
+def test_lines() -> None:
+    bad = """HgiGL minimum OpenGL requirements not met. Please ensure that OpenGL is initialized and supports version 4.5.
+QOpenGLWidget: Failed to create context
+qt.qpa.plugin: Could not find the Qt platform plugin "xcb" in ""
+Traceback (most recent call last):
+ERROR: Usdview encountered an error while rendering.
+Warning: no GPU device available (no Vulkan loader); using the CPU device
+Rendering on cpu device: cpu (Vulkan fallback: out of memory)
+[shot] picture.png FAILED"""
+    fine = """Rendering on cpu device: CPU (Embree, 28 threads)
+[USDMesh] 4 MaterialX material(s) for 4 bound USD material(s): 2 compiled (2 folded), 2 template bindings, 0 failed
+State file not found, a new one will be created.
+[shot] picture.png saved"""
+    for line in bad.splitlines():
+        check(bool(pictures.BAD_LINES.search(line)), f"this line must fail a program: {line}")
+    for line in fine.splitlines():
+        check(not pictures.BAD_LINES.search(line), f"this line is fine: {line}")
+    check(not pictures.device_problems("vulkan: Card", "vulkan"), "a Vulkan device is the one asked for")
+    check(bool(pictures.device_problems("cpu (Vulkan fallback: no memory)", "vulkan")), "a fallback is not the graphics card")
+    check(bool(pictures.device_problems("cpu (Vulkan fallback: no memory)", "cpu")), "a fallback is not a plain CPU render")
+
+
+def test_launchers(folder: Path) -> None:
+    """The check runs the package's launchers with its own file in the place of usdview."""
+    for system, name in (("", "usdview.bat"), ("linux", "usdview.sh"), ("macos", "usdview.sh")):
+        pictures.WINDOWS = not system
+        work = folder / (system or "windows")
+        work.mkdir()
+        copy, _ = pictures.Check(ROOT / "tools/package" / system, work, {}, 1).usdview_launcher(work)
+        lines, original = (p.read_text(encoding="utf-8").splitlines() for p in (copy, ROOT / "tools/package" / system / name))
+        changed = [line for line, before in zip(lines, original) if line != before]
+        check(len(lines) == len(original) and all("PRISM_PICTURE_" in line for line in changed), f"other lines of {name} changed")
+        check(any("PRISM_PICTURE_SCRIPT" in line for line in changed), f"{name} starts the check's file")
+    pictures.WINDOWS = sys.platform == "win32"
+
+
+def test_session(folder: Path) -> None:
+    """The programs of a session get its display and not the user's; the server ends with the session."""
+    if pictures.WINDOWS or pictures.MACOS:
+        return
+    server = folder / "xvfb-run"
+    server.write_text(f'#!/bin/sh\nfor client; do :; done\nDISPLAY=:77 "$client"\ntouch "{folder}/ended"\n', encoding="utf-8")
+    server.chmod(0o755)
+    path, os.environ["PATH"] = os.environ["PATH"], f"{folder}:{os.environ['PATH']}"
+    with pictures.session("x11", folder, {"PATH": "/usr/bin:/bin", "WAYLAND_DISPLAY": "wayland-0"}) as (env, _):
+        check(env.get("DISPLAY") == ":77" and "WAYLAND_DISPLAY" not in env, f"the X11 session has only an X11 display: {env}")
+    check((folder / "ended").exists(), "the display server ends with the session")
+    os.environ["PATH"] = str(folder / "nothing")
+    try:
+        with pictures.session("wayland", folder, {}):
+            check(False, "a session needs a display server")
+    except pictures.NotRun as error:
+        check("weston" in str(error), f"the missing display server is named: {error}")
+    os.environ["PATH"] = path
+
+
+STAND_IN = """
+import json, os, shutil, sys
+from pathlib import Path
+here, words = Path(__file__).parent, sys.argv[2:]
+if sys.argv[1] == "prism_render":
+    shutil.copy(here / "good.png", words[words.index("--output") + 1])
+    print("Rendering on cpu device: CPU")
+elif sys.argv[1] == "usdview":
+    case, out = json.loads((here / "case.json").read_text()), Path(json.loads(os.environ["PRISM_PICTURE_REQUEST"])["out"])
+    (out / "facts.json").write_text(json.dumps(case["facts"]))
+    if case["picture"]:
+        shutil.copy(here / case["picture"], out / "picture.png")
+    print(case["line"])
+    sys.exit(case["code"])
+else:
+    steps = words[words.index("--steps") + 1].split(";")
+    shutil.copy(here / "viewer.png", next(s for s in steps if s.startswith("save:")).split(":", 1)[1])
+    Path(words[words.index("--log-dir") + 1], "viewer.log").write_text("1.0 viewer start\\n1.1 device: cpu\\n")
+"""
+
+
+def stand_ins(package: Path) -> None:
+    (package / "bin/assets/scenes").mkdir(parents=True)
+    (package / pictures.SCENE).write_text("#usda 1.0\n", encoding="ascii")
+    (package / "stand_in.py").write_text(STAND_IN, encoding="utf-8")
+    (package / "good.png").write_bytes(png(paint(box)))
+    (package / "black.png").write_bytes(png(paint(lambda x, y: (0, 0, 0))))
+    for name in ("prism_render", "prism_viewer", "usdview"):
+        if pictures.WINDOWS:
+            usdview = ' "%PRISM_PKG%usdview.py"' if name == "usdview" else ""
+            (package / f"{name}.bat").write_text(f'@"{sys.executable}" -I "%~dp0stand_in.py" {name}{usdview} %*\r\n', encoding="utf-8")
+        else:
+            usdview = ' "$PRISM_PKG/usd/bin/usdview"' if name == "usdview" else ""
+            launcher = package / f"{name}.sh"
+            here = '$(dirname "${BASH_SOURCE[0]}")'
+            launcher.write_text(f'#!/bin/bash\nexec "{sys.executable}" -I "{here}/stand_in.py" {name}{usdview} "$@"\n', encoding="utf-8")
+            launcher.chmod(0o755)
+
+
+def test_usdview(folder: Path, package: Path) -> None:
+    """A viewport that shows nothing fails, unless the session or the user's own setting is the reason."""
+    says, own_qt = "usdview needs X11 or XWayland, and DISPLAY is not set", {"QT_QPA_PLATFORM": "wayland"}
+    right = {"qt": "xcb", "opengl": "4.6", "opengl_es": False, "renderer": pictures.STORM, "refined": True, "device": ""}
+    on_es = {**right, "qt": "wayland", "opengl": "OpenGL ES 3.2", "opengl_es": True}
+    cases = (  # facts, picture, last line, exit code, expected, the user's settings, result, part of its text
+        (right, "good.png", "", 0, pictures.PICTURE, None, "passed", ""),
+        (right, "black.png", "", 0, pictures.PICTURE, None, "failed", "the picture is black"),
+        (on_es, "good.png", "", 0, pictures.PICTURE, None, "failed", "got OpenGL ES"),
+        ({**right, "opengl": "none", "renderer": ""}, "", "", 0, pictures.PICTURE, None, "failed", "got no OpenGL context"),
+        ({**right, "renderer": pictures.PRISM}, "good.png", "", 0, pictures.PICTURE, None, "failed", "the renderer is"),
+        ({"qt": "xcb"}, "", "Segmentation fault", 139, pictures.PICTURE, None, "failed", "there is no picture"),
+        (on_es, "black.png", says, 0, pictures.NO_X11, None, "no picture", "the picture is black: usdview needs X11"),
+        (on_es, "black.png", "", 0, pictures.NO_X11, None, "failed", "does not say what this session lacks"),
+        ({}, "", says, 1, pictures.NO_X11, None, "no picture", "the exit code is 1: usdview needs X11"),
+        (on_es, "black.png", "", 0, pictures.PICTURE, own_qt, "no picture", "the user's own setting QT_QPA_PLATFORM=wayland"),
+        (right, "good.png", "", 0, pictures.PICTURE, own_qt, "failed", "not the user's QT_QPA_PLATFORM"),
+        ({"qt": "xcb"}, "", "OCIO names a file that does not exist", 3, pictures.PICTURE, {"OCIO": "a"}, "passed", ""),
+        ({"qt": "xcb"}, "", "Segmentation fault. Built against OpenColorIO 2.6.0", 139, pictures.PICTURE, {"OCIO": "a"}, "failed", "139"),
+        ({"qt": "xcb"}, "", "OCIO names a file that does not exist", 0, pictures.PICTURE, {"OCIO": "a"}, "failed", "there is no picture"),
+    )
+    out = folder / "usdview"
+    env = pictures.clean_environment(out, {})
+    checker = pictures.Check(package, out, env, 60)
+    checker.reference = pictures.cells(paint(box))
+    for i, (facts, picture, line, code, expected, settings, result, text) in enumerate(cases):
+        (package / "case.json").write_text(json.dumps({"facts": facts, "picture": picture, "line": line, "code": code}), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            checker.case(f"case-{i}", lambda work: checker.usdview(work, env, expected, pictures.STORM, "cpu", None, settings), [])
+        found = checker.results[-1]
+        check(found["result"] == result and text in " ".join(found["details"]), f"usdview case {i} must be {result} '{text}', not {found}")
+
+
+def test_package(folder: Path, package: Path) -> None:
+    def run(name: str, *options: str) -> tuple[int, str]:
+        done = subprocess.run([sys.executable, "-I", str(SCRIPT), str(package), "--out", str(folder / name), "--session", "desktop",
+                               "--only", "*/prism_viewer-*", *options], capture_output=True, text=True, encoding="utf-8",
+                              env={**os.environ, "DISPLAY": ":0", "PYTHONUTF8": "1"}, timeout=120)
+        return done.returncode, done.stdout + done.stderr + (folder / name / "summary.txt").read_text(encoding="utf-8")
+
+    (package / "viewer.png").write_bytes(png(paint(box, noise=0.1)))
+    code, text = run("good")
+    check(code == 0 and "passed     desktop/prism_viewer-cpu" in text, f"a good picture passes (exit {code}):\n{text}")
+    shutil.copy(package / "black.png", package / "viewer.png")
+    code, text = run("black")
+    check(code == 1 and "failed     desktop/prism_viewer-cpu" in text and "the picture is black" in text,
+          f"a black window at exit code 0 fails (exit {code}):\n{text}")
+    for launcher in package.glob("prism_viewer.*"):
+        launcher.unlink()
+    code, text = run("missing")
+    check(code == 2 and "not run    desktop/prism_viewer-cpu" in text and "1 not run" in text,
+          f"a missing program is not a pass (exit {code}):\n{text}")
+    code, text = run("allowed", "--allow-not-run", "*/prism_viewer-*")
+    check(code == 0 and "not run    desktop/prism_viewer-cpu" in text, f"a missing program can be allowed by name (exit {code}):\n{text}")
+
+
+def main() -> int:
+    test_rules()
+    test_window()
+    test_lines()
+    with tempfile.TemporaryDirectory() as folder:
+        test_png(Path(folder))
+        test_launchers(Path(folder))
+        test_session(Path(folder))
+        package = Path(folder) / "a package"
+        stand_ins(package)
+        test_usdview(Path(folder), package)
+        test_package(Path(folder), package)
+    print("package pictures: ok")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
