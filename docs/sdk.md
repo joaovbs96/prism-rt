@@ -229,7 +229,7 @@ Transforms, points, lights and cameras are `Sampled<>` values: `Constant(x)`, or
 - `EnvironmentDesc` is a dome with an optional texture (`Dome`, `LatLong`) or one colour (`Constant`). Several environments add up.
 - `prism::EnvironmentFromFile(path, exposure)` is the command line's `--env FILE --env-exposure STOPS`: the lat-long image as an untransformed dome at intensity 1. It throws `Error(NotFound)` for a missing file. `prism::ConstantEnvironment(color, exposure)` is `--env-color`. The command line uses them in place of the file's domes: load USD with `LoadOptions::domes = false`, and set `BackdropOptions::dome = false` under a backdrop.
 - `CameraDesc` follows the USD camera. `focalLength` and the apertures are in tenths of a scene unit. The camera looks along its -Z axis. A far clip that is infinite, not beyond the near clip, or empty is repaired to 1e30 when a session sets up its rays (the command line, Python and the Hydra delegate do the same), so such a camera renders as one with no far plane.
-- A scene with no lights, no dome and no emissive geometry gets the [default dome](site/usd_support.md#default-dome). Set `SceneOptions::defaultDome` to `false` to turn it off.
+- A scene with no lights, no dome and no emissive geometry or volume gets the [default dome](site/usd_support.md#default-dome). Set `SceneOptions::defaultDome` to `false` to turn it off.
 
 ### Edit a scene
 
