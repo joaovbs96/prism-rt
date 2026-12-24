@@ -16,6 +16,7 @@ The second command shows one MTL material on the [material preview](material_pre
 OBJ files open through PrismRT's built-in loader or through a file format plugin of OpenUSD. [Loaders](gltf.md#loaders) says which program uses which, and how to choose: by default it is the plugin where OpenUSD finds one. The sections below describe the built-in loader. The plugin gives the same images, with these differences:
 
 - Maps and `mtllib` files outside the folder of the `.obj` file are skipped as a protection, with a warning. The built-in loader reads them. [Files that the plugins skip](gltf.md#files-that-the-plugins-skip) gives the ways to load them.
+- If the OBJ file lies in a `.usdz`, its geometry and materials load, but its textures do not show yet. To see them, open the OBJ file itself, or reference it from a `.usda` file beside it.
 - `-colorspace` is ignored, with a warning.
 - `map_Ks`, `map_Ns` and bump maps are converted to roughness and normal maps when they are first read.
 - All files of an `mtllib` line are read. The built-in loader reads the first one that it finds.
