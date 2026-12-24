@@ -66,6 +66,7 @@ struct Options {
     bool explicitLens = false, widthSet = false, heightSet = false;
     bool honorDoubleSided = false; // prism:geometry:honorDoubleSided
     bool domeCameraVisibility = true; // prism:domeLightCameraVisibility (Hydra's domeLightCameraVisibility)
+    bool transparentBackground = false; // prism:paths:transparentBackground
     // Camera rays through the pixel centre (prism:sampling:pixelCenters; default PRISM_PIXEL_CENTERS).
     bool pixelCenters = prism::defaults::FromEnvironment().pixelCenters;
     // prism:sampling:pixelFilter, default PRISM_PIXEL_FILTER.

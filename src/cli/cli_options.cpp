@@ -205,6 +205,9 @@ void help() {
         "                 single-sided meshes are not hit, unless their material transmits)\n"
         "  --dome-camera-visibility true|false (default true: camera rays see the domes; false: those\n"
         "                 that escape the scene are transparent, --output has alpha, and the domes still light it)\n"
+        "  --transparent-background true|false (default false; true: the domes are also hidden where the\n"
+        "                 camera sees them through glass: --output has the glass's own alpha, to lay the\n"
+        "                 image over another background)\n"
         "  --shadow-catcher PRIMPATH (repeatable: the geometry at or under a prim of the scene shows the\n"
         "                 camera only the shadow on it, over what lies behind it and in the image's alpha,\n"
         "                 as primvars:prism:shadowCatcher = true does in the file; docs/shadow_catcher.md)\n"
@@ -412,6 +415,7 @@ Options parse(int argc, char** argv) {
                 throw std::runtime_error("--pixel-filter takes blackmanHarris or box");
         }
         else if (key == "--dome-camera-visibility") o.domeCameraVisibility = boolean(key, value);
+        else if (key == "--transparent-background") o.transparentBackground = boolean(key, value);
         else if (key == "--default-dome") {
             if (value != "true" && value != "false")
                 throw std::runtime_error("--default-dome takes true or false");
@@ -718,7 +722,7 @@ const char* SettingFlag(std::string_view name) {
         {key::environmentSampling, "--environment-sampling"}, {key::textureFiltering, "--texture-filtering"},
         {key::honorDoubleSided, "--honor-double-sided"},
         {key::domeCameraVisibilityAttribute, "--dome-camera-visibility"}, {key::pixelCenters, "--pixel-centers"},
-        {key::pixelFilter, "--pixel-filter"},
+        {key::pixelFilter, "--pixel-filter"}, {key::transparentBackground, "--transparent-background"},
         {key::denoiseEnabled, "--denoise"}, {key::denoiseQuality, "--denoise-quality"},
         {key::denoisePrefilter, "--denoise-prefilter"}, {key::timeLimitSeconds, "--time-limit"},
         {key::textureStreaming, "--texture-streaming"}, {key::gpuTextureBudgetMiB, "--gpu-texture-budget-mib"},
@@ -788,6 +792,7 @@ void applyResolvedSettings(prism::usd::ResolvedRenderSettings const& r, Options&
         o.textureFiltering = *r.textureFiltering == prism::TextureFiltering::Bilinear ? "bilinear" : "filtered";
     set(r.honorDoubleSided, o.honorDoubleSided);
     set(r.domeCameraVisibility, o.domeCameraVisibility);
+    set(r.transparentBackground, o.transparentBackground);
     set(r.pixelCenters, o.pixelCenters);
     set(r.pixelFilter, o.pixelFilter);
     // Denoising, as the delegate's: denoise:enabled shows the denoised colour.

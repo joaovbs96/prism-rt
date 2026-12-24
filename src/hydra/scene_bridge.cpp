@@ -486,6 +486,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.textureStreaming == settings.textureStreaming &&
             current.textureStreamingPrepass == settings.textureStreamingPrepass &&
             current.domeLightCameraVisibility == settings.domeLightCameraVisibility &&
+            current.transparentBackground == settings.transparentBackground &&
             current.environmentSampling == settings.environmentSampling &&
             current.gpuPreparationPreview == settings.gpuPreparationPreview &&
             current.gpuPreparationPreviewMaxMiB == settings.gpuPreparationPreviewMaxMiB &&
@@ -557,6 +558,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.gpuTextureFilter != settings.gpuTextureFilter ||
             current.environmentSampling != settings.environmentSampling ||
             current.domeLightCameraVisibility != settings.domeLightCameraVisibility ||
+            current.transparentBackground != settings.transparentBackground ||
             current.device != settings.device || colorChanged || outputChanged || bindingsChanged ||
             geometryChanged || sssChanged || repairsChanged || mediaUnitsChanged ||
             compileModeChanged || backdropChanged ||

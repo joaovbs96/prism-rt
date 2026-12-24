@@ -60,6 +60,7 @@ int RunHostSettingsPrecedenceTests();
 int RunCoverageIntegrationTests();
 int RunBackdropLightBounceTests();
 int RunShadowCatcherEditTests();
+int RunTransparentBackgroundEditTests();
 int RunDefaultDomeTextureTests();
 int RunMultisampledPresentationTest();
 int RunPickingIntegrationTests();
@@ -1298,6 +1299,8 @@ int main(int argc, char **argv)
     if (argc == 2 && std::string(argv[1]) == "backdrop-light-bounce") return RunBackdropLightBounceTests();
     // `shadow-catcher-edit` runs only the checks of that primvar changed live (CPU device).
     if (argc == 2 && std::string(argv[1]) == "shadow-catcher-edit") return RunShadowCatcherEditTests();
+    // `transparent-background-edit` runs only the checks of that setting changed live (CPU device).
+    if (argc == 2 && std::string(argv[1]) == "transparent-background-edit") return RunTransparentBackgroundEditTests();
     // `progressive` runs only the progressive display and cancellation checks (CPU device).
     if (argc == 2 && std::string(argv[1]) == "progressive") return RunProgressiveIntegrationTests();
     // `edit-previews` runs only the checks of which edits preview (CPU device).

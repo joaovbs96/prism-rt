@@ -68,6 +68,7 @@ def Scope "Render"
         token prism:sampling:pixelFilter = "box"
         bool prism:geometry:honorDoubleSided = 1
         bool prism:domeLightCameraVisibility = 0
+        bool prism:paths:transparentBackground = 1
         int prism:geometry:subdivisionLevel = 0
         token prism:geometry:sharedTangents = "on"
         token prism:geometry:curveAcceleration = "compact"
@@ -200,7 +201,7 @@ int main()
     Check(r.lightSelection == std::string("power") && r.environmentMis == false, "path modes");
     Check(r.mnee == MneeMode::Off && r.causticPass == CausticPassMode::On, "MNEE and the caustic pass");
     Check(r.pixelFilter == PixelFilter::Box, "the pixel filter");
-    Check(r.honorDoubleSided == true && r.domeCameraVisibility == false, "booleans");
+    Check(r.honorDoubleSided == true && r.domeCameraVisibility == false && r.transparentBackground == true, "booleans");
     Check(r.subdivisionLevel == 0 && r.sharedTangents == SharedTangents::On &&
               r.curveAcceleration == CurveAcceleration::Compact,
           "geometry");
@@ -230,7 +231,9 @@ int main()
         Check(!options.settings.nee.spatialLights && !options.settings.nee.allLights && !options.settings.environmentMis,
               "light selection power, BSDF environment sampling");
         Check(options.settings.nee.sobolGroups == 4, "at least 4 Sobol groups");
-        Check(options.settings.honorDoubleSided && !options.settings.domeCameraVisibility, "booleans applied");
+        Check(options.settings.honorDoubleSided && !options.settings.domeCameraVisibility &&
+                  options.settings.transparentBackground,
+              "booleans applied");
         Check(options.denoise && options.denoise->quality == DenoiseQuality::Fast && options.denoisedColor,
               "denoised colour");
     }
