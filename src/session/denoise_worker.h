@@ -26,6 +26,8 @@ struct DenoiseJob {
     uint64_t samples = 0;
     Frame frame;
     device::DenoiseSettings settings;
+    // Denoises the alpha as well: it holds the shadows of shadow catchers.
+    bool coverage = false;
     // Null: the build has no denoiser and the output is the raw colour.
     std::shared_ptr<device::Denoiser> denoiser;
     // RGBA colour, then albedo and normal (kDenoiseFloats per pixel).

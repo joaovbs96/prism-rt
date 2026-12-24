@@ -211,6 +211,23 @@ void OccludedByCubic(RTCOccludedFunctionNArguments const* args, RTCFilterFunctio
     });
 }
 
+void IntersectedByCubic(RTCIntersectFunctionNArguments const* args, RTCFilterFunctionN filter)
+{
+    if (args->valid[0] == 0) return;
+    auto* rayhit = reinterpret_cast<RTCRayHit*>(args->rayhit);
+    RTCRayHit closest = *rayhit;
+    ForEachHit(*args, rayhit->ray, rayhit->hit, [&] {
+        int valid = -1;
+        const RTCFilterFunctionNArguments found{&valid, args->geometryUserPtr, args->context,
+                                                reinterpret_cast<RTCRayN*>(&rayhit->ray),
+                                                reinterpret_cast<RTCHitN*>(&rayhit->hit), 1};
+        filter(&found);
+        if (valid) closest = *rayhit;
+        else *rayhit = closest;
+        return false;
+    });
+}
+
 CubicControls ToBezier(CurvesDesc::Basis basis, CubicControls const& p)
 {
     CubicControls out = p;

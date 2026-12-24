@@ -850,6 +850,21 @@ add_executable(prism_backdrop_test tests/unit/scene/backdrop_test.cpp)
 target_link_libraries(prism_backdrop_test PRIVATE prism)
 add_test(NAME prism_backdrop_test COMMAND prism_backdrop_test)
 set_tests_properties(prism_backdrop_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+# Shadow catchers (InstanceDesc::shadowCatcher): shadows of a distant light
+# and a dome against exact values, cutouts, links, every kind of object, the
+# backdrop. The core only.
+add_executable(prism_shadow_catcher_test tests/unit/scene/shadow_catcher_test.cpp)
+target_link_libraries(prism_shadow_catcher_test PRIVATE prism)
+add_test(NAME prism_shadow_catcher_test COMMAND prism_shadow_catcher_test)
+set_tests_properties(prism_shadow_catcher_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+foreach(_device vulkan metal)
+    string(TOUPPER ${_device} _backend)
+    if(PRISM_ENABLE_${_backend})
+        add_test(NAME prism_shadow_catcher_kinds_${_device}_test COMMAND prism_shadow_catcher_test --device ${_device})
+        set_tests_properties(prism_shadow_catcher_kinds_${_device}_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+endforeach()
 # BasisCurves: USD's counts per basis and wrap, the converted curves, widths,
 # primvars, invalid curves, PrototypeId's layout and rays against placed
 # curves. The core only.

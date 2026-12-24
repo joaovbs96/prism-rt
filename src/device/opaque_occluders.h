@@ -29,6 +29,9 @@ namespace prism::device {
 class PRISM_INTERNAL_API OpaqueOccluders {
 public:
     enum class Kind : uint8_t { NotOpaque = 0, Opaque = 1, Mixed = 2 };
+    // The placements a query meets: all, the shadow catchers alone, or the
+    // others alone (the integrator's kBlockers*).
+    enum class Blockers : uint8_t { All, Catchers, Objects };
 
     // `culling`: SceneManager::cullsBackFaces.
     static OpaqueOccluders Build(SceneManager& scene, bool culling);
@@ -44,7 +47,9 @@ public:
     // `top` (the scene's static scene, or a blurring render's motion layer,
     // which keeps its placement ids; null: the static scene). Leaves `ray`
     // as rtcOccluded1 does.
-    bool occluded(SceneManager& scene, RTCRay& ray, RTCScene top = nullptr) const;
+    bool occluded(SceneManager& scene, RTCRay& ray, RTCScene top = nullptr, Blockers blockers = Blockers::All) const;
+    // The closest hit of `ray` in `top` among the placements `blockers` picks.
+    static RTCRayHit Closest(SceneManager& scene, RTCRay const& ray, RTCScene top, Blockers blockers);
 
     // The classification of a placement (NotOpaque for unknown ones), and of
     // one of its primitives.

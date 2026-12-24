@@ -119,6 +119,24 @@ static const int kApproximateDepth = 5;
 // Spatial light selection loops over the analytic lights: at most this many.
 static const uint kMaxSpatialLights = 64u;
 
+#if PRISM_FEATURE_SHADOW_CATCHER
+// The objects a shadow ray meets (PathTracer::visible): all, the shadow
+// catchers alone, or the others alone.
+static const uint kBlockersAll = 0u;
+static const uint kBlockersCatchers = 1u;
+static const uint kBlockersObjects = 2u;
+// The shadow on a catcher (PathTracer::catcherShadow): the light samples of
+// the smallest groups, the probability of one more doubling, the most
+// doublings, the draws one light sample is chosen from, and the sampler
+// group of that choice.
+static const uint kCatcherGroup = 4u;
+static const float kCatcherContinue = 0.25f;
+static const uint kCatcherLevels = 5u;
+static const uint kCatcherDraws = 2u;
+static const uint kCatcherChoiceGroup = 3u;
+static const uint kCatcherSalt = 0x5c47c8e1u;
+#endif
+
 // Sums over the analytic lights at one shading point.
 struct AnalyticLightSums {
     float importance;  // of lightImportance, for lights linked to the receiver

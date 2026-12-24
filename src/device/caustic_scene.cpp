@@ -59,6 +59,8 @@ bool CausticSceneMaterialsEligible(SceneManager const& scene)
 char const* CausticPassSceneBlocker(SceneManager const& scene, LightTable const* lights)
 {
     if (scene.lightLinking) return "the scene uses light or shadow linking";
+    // Light paths would show their caustics on the invisible surfaces.
+    if (scene.shadowCatchers) return "the scene has a shadow catcher";
     // Light paths are traced without the volumes' tracking.
     if (prism::volume::HasVolumes(scene.volumes)) return "the scene has volumes";
     if (!lights) return "the scene has no light table";

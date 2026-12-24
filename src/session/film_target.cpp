@@ -66,6 +66,7 @@ public:
                 sum += c < count ? values[c] : (c == 3 ? 1.0f : 0.0f);
                 dst[c] = sum / float(n);
             }
+            if (f.components == 4) dst[3] = std::clamp(dst[3], 0.0f, 1.0f); // a sample's shadow may leave [0, 1]
         } else {
             for (size_t c = 0; c < f.components; ++c) dst[c] = c < count ? values[c] : (c == 3 ? 1.0f : 0.0f);
         }

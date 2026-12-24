@@ -557,6 +557,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     request.traceMilliseconds = &result.traceMilliseconds;
     request.writePixel = [&](unsigned int px, unsigned int py, Color3 const &color, float coverage,
                              RayHit const *primary) {
+        coverage = std::clamp(coverage, 0.0f, 1.0f); // shadow catchers: one sample's shadow may leave [0, 1]
         const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
         if (filter && primary && primary->geomid != RTC_INVALID_GEOMETRY_ID) {
             ApproximateGuidePixel &dst = guides[pixel];

@@ -50,7 +50,8 @@ void ExecuteDenoise(DenoiseJob &job)
     request.albedo = {job.input.data() + 4, unsigned(kDenoiseFloats)};
     request.normal = {job.input.data() + 7, unsigned(kDenoiseFloats)};
     // In the RGB of the RGBA output; alpha stays the coverage, which then
-    // bounds the RGB (LimitDenoisedToCoverage).
+    // bounds the RGB (LimitDenoisedToCoverage) and, where shadow catchers put
+    // shadows in it, is denoised by itself.
     request.output = job.output.data();
     request.outputStride = 4;
     request.settings = job.settings;
@@ -58,6 +59,7 @@ void ExecuteDenoise(DenoiseJob &job)
     try {
         job.denoiser->Denoise(request);
         device::LimitDenoisedToCoverage(job.input.data(), kDenoiseFloats, job.output.data(), 4, pixels);
+        if (job.coverage) device::DenoiseCoverage(*job.denoiser, request, job.output.data() + 3, 4);
     } catch (device::DenoiseCancelled const &) {
         job.cancelled = true;
     } catch (std::exception const &error) {
