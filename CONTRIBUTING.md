@@ -46,7 +46,7 @@ The example READMEs show small JPGs (at most 1280 pixels wide) next to the scrip
 - **Change both scene loaders.** USD scenes load through Hydra (`src/hydra/`) and through the command line and SDK (`src/usd/`). A new scene feature changes both and adds a parity test (`prism_add_parity_fixture` in `cmake/PrismParity.cmake`).
 - **Keep the devices equal.** All devices run `shaders/integrator/path_tracer.h`. The CPU and the GPU must give the same image, within noise (`prism_compare_images`).
 - **Compare images exactly** when a change must not alter them: `prism_compare_images --exact` against the previous build.
-- **Fix the samples in tests.** Use `--adaptive-threshold 0`, and set `--spp` and the seed.
+- **Fix the samples in tests.** Use `--adaptive-threshold 0`, and set `--spp` and the seed. CTest renders with the `box` pixel filter; pass `--pixel-filter box` when you run such a comparison yourself.
 - **Do not change assets.** Repairs for MaterialX files happen in memory, in `DocumentLoader` ([docs/materialx_compatibility.md](docs/materialx_compatibility.md)).
 - **Use the types of the project.** Use `Float2`, `Float3` and `Float4`, not glm or Eigen. Use `tbb::parallel_for` to render in parallel.
 - **Follow the [source layers](docs/building.md#source-layers).** `tools/check_layers.py` checks each `#include`.
