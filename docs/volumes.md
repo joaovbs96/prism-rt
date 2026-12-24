@@ -11,7 +11,7 @@ Fog or coloured glass inside a closed mesh does not need a volume: use a [materi
 | Scene | A USD `Volume` prim with `OpenVDBAsset` fields |
 | Files | `.vdb` files on disk (not inside a `.usdz`) |
 | Grids | Scalar grids of `float`, `half` or `double` values. No level sets and no vector grids |
-| Devices | CPU, Vulkan (tested on NVIDIA GPUs) and Metal |
+| Devices | CPU, Vulkan and Metal ([tested systems](site/get-started/install.md#tested-systems)) |
 | Build | The packages and wheels read OpenVDB files. A source build needs `PRISM_ENABLE_OPENVDB=ON`; without it PrismRT warns and leaves volumes out |
 | Front ends | usdview and other Hydra hosts, the command line, C++ and Python |
 

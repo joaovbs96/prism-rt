@@ -1,6 +1,6 @@
 # Self-test
 
-The self-test checks PrismRT on your machine and writes a report that you can attach to a GitHub issue. The Vulkan device has been tested on NVIDIA GPUs; results for AMD and Intel are welcome, also when everything passes.
+The self-test checks PrismRT on your machine and writes a report that you can attach to a GitHub issue. AMD and Intel GPUs are not tested yet ([tested systems](site/get-started/install.md#tested-systems)); results are welcome, also when everything passes.
 
 Nothing is sent: the test writes one file, and you decide what to do with it.
 

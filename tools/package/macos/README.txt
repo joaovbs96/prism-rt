@@ -47,7 +47,8 @@ Other launchers
 
 Requirements
 ------------
-  - macOS 14 or newer on Apple silicon (tested on an M5 only).
+  - macOS 14 or newer on Apple silicon. Tested systems:
+    https://joaovbs96.github.io/prism-rt/get-started/install/#tested-systems
   - GPU rendering (Metal) needs nothing else: PrismRT translates its Metal
     shaders with SPIRV-Cross, which is part of the package. Apple's Metal
     shader converter is neither part of this package nor used by it; only
