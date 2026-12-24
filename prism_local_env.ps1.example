@@ -22,7 +22,7 @@ $env:PRISM_OIDN_RUNTIME = "<deps>\oidn-2.5.1\bin"
 # (docs/scene_plugins.md): their prefixes are added to PXR_PLUGINPATH_NAME.
 # $env:PRISM_USD_PBRT_ROOT = "<deps root>\usd-pbrt-1.0.0-<commit>"
 # $env:PRISM_USD_MITSUBA_ROOT = "<deps root>\usd-mitsuba-1.0.0-<commit>"
-# Optional glTF and OBJ plugins for tools/package_windows.ps1, built by tools/build_usd_fileformats.py.
+# Optional glTF and OBJ plugins, built by tools/build_usd_fileformats.py: packaged if tools/deps.json ships them.
 # $env:PRISM_USD_FILEFORMATS_ROOT = "<deps root>\usd-fileformats-<version>-<commit>"
 # Optional PrismRT Viewer for tools/package_windows.ps1, built by tools/build_viewer.py.
 # $env:PRISM_VIEWER_ROOT = "<deps root>\prism-viewer-<commit>-<commit>"

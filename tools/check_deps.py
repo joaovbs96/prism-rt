@@ -162,6 +162,8 @@ def check_viewer_and_plugins(deps, errors):
                          ("usd_fileformats.commit", plugins["commit"])):
         if not re.fullmatch(r"[0-9a-f]{40}", commit):
             errors.append(f"tools/deps.json: {name} is not 40 hex digits")
+    if not isinstance(plugins["ship"], bool):
+        errors.append("tools/deps.json: usd_fileformats.ship is not true or false")
     for package in ({"name": "cpm_cmake", **plugins["cpm"]["cpm_cmake"]}, *plugins["cpm"]["packages"]):
         if not re.fullmatch(r"[0-9a-f]{128}", package["sha512"]):
             errors.append(f"tools/deps.json: usd_fileformats.cpm {package['name']}: sha512 is not 128 hex digits")

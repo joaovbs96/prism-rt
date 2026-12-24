@@ -361,8 +361,8 @@ endif()
 # No package index is reached: NumPy is repacked from the build Python's installation.
 if(TARGET prism_compare_images)
     # The Linux wheel build rewrites run paths with patchelf, and a wheel carries the
-    # scene plugins (PRISM_USD_PBRT_ROOT, PRISM_USD_MITSUBA_ROOT, PRISM_USD_FILEFORMATS_ROOT);
-    # without them the tests skip (the script exits with the skip code).
+    # scene plugins (PRISM_USD_PBRT_ROOT, PRISM_USD_MITSUBA_ROOT, and PRISM_USD_FILEFORMATS_ROOT if
+    # tools/deps.json ships them); without them the tests skip (the script exits with the skip code).
     set(_prism_wheel_env "")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         find_program(PRISM_PATCHELF patchelf HINTS ENV PATH)

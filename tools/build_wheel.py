@@ -23,9 +23,10 @@ from them with the standard library only (docs/python_build.md, "Wheel"):
 - ``prismrt/usd/``: the USD build prism_usd links (its DLLs, lib/usd plug-in
   resources and plugin/usd, without Storm, GL, usdview and the execution
   system: USD_UNUSED), found only by ``prismrt.usd``; plugin/usd also holds
-  the pbrt-v4, Mitsuba 3, glTF and OBJ plugins (SCENE_PLUGINS), which USD
-  finds there by itself; of hdx, which is left out, lib/usd keeps the default
-  dome texture (DEFAULT_DOME_TEXTURE);
+  the pbrt-v4 and Mitsuba 3 plugins, and the glTF and OBJ ones where
+  tools/deps.json ships them (SCENE_PLUGINS), which USD finds there by itself;
+  of hdx, which is left out, lib/usd keeps the default dome texture
+  (DEFAULT_DOME_TEXTURE);
 - ``prismrt/materialx/libraries``: the MaterialX data libraries;
 - ``prismrt/licenses/``: the licences of everything bundled.
 
@@ -223,12 +224,20 @@ SCENE_PLUGINS = (("PRISM_USD_PBRT_ROOT", "usdPbrt"), ("PRISM_USD_MITSUBA_ROOT", 
 FILE_FORMAT_PLUGINS = ("usdGltf", "usdObj")
 
 
+def ships_file_formats() -> bool:
+    """Whether wheels and packages carry the FILE_FORMAT_PLUGINS (tools/deps.json, usd_fileformats.ship)."""
+    return json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))["usd_fileformats"]["ship"]
+
+
 def scene_plugins(cache: dict[str, str], extension: str) -> list[tuple[str, Path]]:
     """(plug-in name, its library) of each scene plugin, from the prefixes that
-    the build's CMake cache or the environment names. Every one is required: a
-    wheel or package with USD carries them all."""
+    the build's CMake cache or the environment names. Every one that ships is
+    required: a wheel or package with USD carries them all."""
     found, problems = [], []
+    ships = ships_file_formats()
     for variable, name in SCENE_PLUGINS:
+        if name in FILE_FORMAT_PLUGINS and not ships:
+            continue
         value = cache.get(variable) or os.environ.get(variable, "")
         folder = Path(value) / "plugin/usd"
         library = next((file for file in (folder / f"{name}{extension}", folder / f"lib{name}{extension}")
@@ -381,30 +390,32 @@ for path in sys.argv[2:]:
 """
 
 
-def check_file_formats(python: Path, render: Path) -> None:
-    """Opens a .glb and an .obj file with a release package alone, as check_scene_plugins does:
-    through pxr's Usd.Stage.Open (meshes, readable textures), where the package has it,
-    prismrt.usd (a CPU render that is not black) and the command line, whose default loader is
-    the plugin."""
+def check_file_formats(python: Path, render: Path, plugins: bool) -> None:
+    """Opens a .glb and an .obj file with a release package alone, as check_scene_plugins does.
+    With the plugins: through pxr's Usd.Stage.Open (meshes, readable textures), where the package
+    has it, prismrt.usd (a CPU render that is not black) and the command line, whose default loader
+    is the plugin. Without them: the command line, which takes its built-in loaders."""
     with tempfile.TemporaryDirectory() as directory:
-        script = Path(directory) / "file_format_check.py"
-        script.write_text(FILE_FORMAT_CHECK, encoding="utf-8")
-        result = subprocess.run([str(python), str(script), str(Path(directory) / "cache"),
-                                 *(str(ROOT / file) for file in FILE_FORMAT_FIXTURES)],
-                                capture_output=True, text=True, errors="replace", timeout=600)
-        if result.returncode != 0:
-            raise SystemExit(f"the package does not open the glTF and OBJ fixtures:\n{result.stdout}{result.stderr}")
-        print(result.stdout.strip())
+        if plugins:
+            script = Path(directory) / "file_format_check.py"
+            script.write_text(FILE_FORMAT_CHECK, encoding="utf-8")
+            result = subprocess.run([str(python), str(script), str(Path(directory) / "cache"),
+                                     *(str(ROOT / file) for file in FILE_FORMAT_FIXTURES)],
+                                    capture_output=True, text=True, errors="replace", timeout=600)
+            if result.returncode != 0:
+                raise SystemExit(f"the package does not open the glTF and OBJ fixtures:\n{result.stdout}{result.stderr}")
+            print(result.stdout.strip())
         env = {name: value for name, value in os.environ.items() if name != "PRISM_SCENE_LOADER"}
         env["PRISM_CACHE_DIR"] = str(Path(directory) / "cache")
+        opened = "opened with OpenUSD's plugin" if plugins else "opened with the built-in loader"
         for file in FILE_FORMAT_FIXTURES:
             run = subprocess.run(
                 [str(render), "--scene", str(ROOT / file), "--camera-position", "0,0,6", "--camera-target", "0,0,0",
                  "--device", "cpu", "--width", "16", "--height", "16", "--spp", "1", "--denoise", "none",
                  "--output", str(Path(directory) / "image.exr")],
                 env=env, capture_output=True, text=True, errors="replace", timeout=300)
-            if run.returncode != 0 or "opened with OpenUSD's plugin" not in run.stdout:
-                raise SystemExit(f"the packaged command line does not open {file} through its plugin "
+            if run.returncode != 0 or opened not in run.stdout:
+                raise SystemExit(f"{file} was not {opened} by the packaged command line "
                                  f"({run.returncode}):\n{run.stdout}{run.stderr}")
 
 

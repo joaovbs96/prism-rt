@@ -30,18 +30,20 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from build_wheel import (DEFAULT_DOME_TEXTURE, PRISM_LIBRARY, PRISM_LIBRARY_LICENSES,  # noqa: E402
-                         read_version)
+                         read_version, ships_file_formats)
 from wheel_linux import libraries_without_licence  # noqa: E402
 
 PLATFORMS = ("win_amd64", "manylinux_2_28_x86_64", "macosx_14_0_arm64")
 COMPANIONS = ("prismrt_core", "prismrt_mdl", "prismrt_denoiser")
 SIZE_LIMIT = 100 * 2**20
+# The library of the glTF and OBJ plugins, in the wheels where tools/deps.json ships them.
+FILE_FORMATS_LIBRARY = r"prismrt_core/bin/(lib)?fileformatUtils(-prism)?\.[a-z]+"
 # Files of build options, as (distribution, platforms, regular expression): with
 # the option off, a wheel is built all the same and works without the feature.
 # The dome texture: without it, scenes without lights get another sky.
 OPTION_FILES = (
     ("prismrt-core", PLATFORMS, r"prismrt_core/bin/(lib)?openvdb[^/]*"),
-    ("prismrt-core", PLATFORMS, r"prismrt_core/bin/(lib)?fileformatUtils(-prism)?\.[a-z]+"),
+    ("prismrt-core", PLATFORMS, FILE_FORMATS_LIBRARY),
     ("prismrt", ("win_amd64", "manylinux_2_28_x86_64"), r"prismrt/bin/prism_shaders\.pack"),
     ("prismrt-core", PLATFORMS, "prismrt_core/usd/lib/" + re.escape(DEFAULT_DOME_TEXTURE)),
 )
@@ -67,7 +69,8 @@ def missing_library_licenses(names: list[str]) -> list[str]:
 def missing_option_files(names: list[str], distribution: str, platform: str) -> list[str]:
     """The OPTION_FILES of this wheel that no member name matches."""
     return [pattern for wheel, platforms, pattern in OPTION_FILES
-            if wheel == distribution and platform in platforms and not any(re.fullmatch(pattern, n) for n in names)]
+            if wheel == distribution and platform in platforms and not any(re.fullmatch(pattern, n) for n in names)
+            and (pattern != FILE_FORMATS_LIBRARY or ships_file_formats())]
 
 
 def unlicensed_libraries(names: list[str]) -> list[str]:
