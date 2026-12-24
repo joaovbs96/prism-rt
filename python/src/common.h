@@ -192,7 +192,7 @@ R RunInterruptible(std::function<R()> work, std::function<void()> const& cancel)
     }
     if (interrupt) {
         try {
-            future.get();
+            (void)future.get(); // the interrupt replaces the result
         } catch (...) {
         }
         throw std::move(*interrupt);
