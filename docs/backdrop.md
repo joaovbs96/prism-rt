@@ -45,7 +45,7 @@ The subject's surfaces bounce light to the backdrop, in their own colour: a red 
 | `color` | The default, and physically correct: bounced light has the colour of the surfaces it comes from |
 | `neutral` | The backdrop is as bright as with `color`, in the colour it has without the subject, so its shadows and contact areas stay neutral |
 
-`neutral` is not physically correct. It is for product and catalogue pictures, where the background should show the shape of the shadow and no colour of the model. It changes only the backdrop's own pixels: the subject looks the same, also in its reflections of the backdrop. The colour of light that passes through the subject, such as coloured glass, goes too; light from emissive parts of the subject keeps its colour. On a GPU, the first start of a scene with `neutral` takes longer, because its shaders are compiled then.
+`neutral` is not physically correct. It is for product and catalogue pictures, where the background should show the shape of the shadow and no colour of the model. It changes only the backdrop's own pixels, also through cut-outs: the subject looks the same, so a mirror or solid glass still shows the backdrop with that colour. The colour of light that passes through the subject, such as coloured glass, goes too; light from emissive parts of the subject keeps its colour. On a GPU, the first start of a scene with `neutral` takes longer, because its shaders are compiled then.
 
 In each row, the third picture is the difference of the other two, made four times stronger: only the backdrop changes, the objects do not.
 
