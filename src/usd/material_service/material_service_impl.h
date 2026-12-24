@@ -160,6 +160,9 @@ struct TextureWork {
     // An srgb_texture file of a colour image node, which the texture runtime
     // prepares decoded (MDLGenerator::predecodeSrgbImages).
     bool srgb = false;
+    // Its alpha is the material's cutout: read under its marked name
+    // (materialx::MarkCutoutTextures).
+    bool cutout = false;
     // No lobe reads it: the document names it, but nothing samples it.
     bool unread = false;
 };

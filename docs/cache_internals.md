@@ -39,6 +39,8 @@ How PrismRT stores, locks and removes cache files. For use, see [Caches](caches.
 
 A budget counts only the files that no live session lists. Trims never remove unknown files.
 
+In `materials/`, a texture whose alpha is the opacity of its material has a second name, `<digest>.cutout.<extension>`. It is a hard link where the file system has them, so its size counts once. Trims keep or remove both names together.
+
 ## Stores
 
 A store is one `v2` folder. By default there are two, in the [platform folder](caches.md#location): `cache/v2` (the cache root) and `v2` (the shader root, the platform folder itself). With an explicit cache directory, there is one.

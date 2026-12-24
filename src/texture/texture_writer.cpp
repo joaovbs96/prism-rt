@@ -1,4 +1,5 @@
 #include "texture_writer.h"
+#include "mip_filter.h"
 #include "core/utf8_path.h"
 
 #include <OpenImageIO/filesystem.h>
@@ -146,35 +147,6 @@ private:
     std::string m_failure;
 };
 
-// One destination texel of make_texture's resize_block_ (bilinear sample at
-// the texel center, clamped). The arithmetic follows OIIO's interppixel_NDC,
-// floorfrac and bilerp operation for operation.
-inline void SampleBilinear(Level const &src, int channels, int dstWidth, int dstHeight, int x, int y,
-                           float *out)
-{
-    const float xscale = 1.0f / static_cast<float>(dstWidth);
-    const float yscale = 1.0f / static_cast<float>(dstHeight);
-    const float t = (static_cast<float>(y) + 0.5f) * yscale + 0.0f;
-    const float s = (static_cast<float>(x) + 0.5f) * xscale + 0.0f;
-    float fx = 0.0f + s * static_cast<float>(src.width);
-    float fy = 0.0f + t * static_cast<float>(src.height);
-    fx -= 0.5f;
-    fy -= 0.5f;
-    const float floorX = std::floor(fx), floorY = std::floor(fy);
-    const int xtexel = static_cast<int>(floorX), ytexel = static_cast<int>(floorY);
-    const float xfrac = fx - floorX, yfrac = fy - floorY;
-    auto texel = [&](int tx, int ty) {
-        tx = std::clamp(tx, 0, src.width - 1);
-        ty = std::clamp(ty, 0, src.height - 1);
-        return src.pixels.data() + (static_cast<size_t>(ty) * src.width + tx) * channels;
-    };
-    const float *p0 = texel(xtexel, ytexel), *p1 = texel(xtexel + 1, ytexel);
-    const float *p2 = texel(xtexel, ytexel + 1), *p3 = texel(xtexel + 1, ytexel + 1);
-    const float s1 = 1.0f - xfrac, t1 = 1.0f - yfrac;
-    for (int c = 0; c < channels; ++c)
-        out[c] = t1 * (p0[c] * s1 + p1[c] * xfrac) + yfrac * (p2[c] * s1 + p3[c] * xfrac);
-}
-
 // Whether the destination failed a write; sets `*why` when it did.
 using FailureCheck = std::function<bool(std::string *why)>;
 
@@ -204,8 +176,63 @@ std::string PreparedCompression(std::string const &configured)
     return configured.empty() ? std::string("zip:1") : configured;
 }
 
-void BuildMipChain(std::vector<Level> &levels, int channels)
+namespace {
+
+// Weights the levels below levels[first] by their alpha, which is averaged
+// already. Without any alpha in the image they stay plain averages.
+void WeightByAlpha(std::vector<Level> &levels, size_t first, int channels, int alpha)
 {
+    if (!(levels.back().pixels[alpha] > 0.0f)) return;
+    for (size_t l = first + 1; l < levels.size(); ++l) {
+        Level const &src = levels[l - 1];
+        Level &dst = levels[l];
+        const auto columns = mip_filter::Spans(uint32_t(src.width), uint32_t(dst.width));
+        const auto lines = mip_filter::Spans(uint32_t(src.height), uint32_t(dst.height));
+        tbb::parallel_for(tbb::blocked_range<int>(0, dst.height, 16), [&](tbb::blocked_range<int> const &rows) {
+            std::vector<float> sum(channels);
+            for (int y = rows.begin(); y < rows.end(); ++y)
+                for (int x = 0; x < dst.width; ++x) {
+                    std::fill(sum.begin(), sum.end(), 0.0f);
+                    float total = 0.0f;
+                    for (uint32_t r = 0; r < lines[y].count; ++r)
+                        for (uint32_t c = 0; c < columns[x].count; ++c) {
+                            const float *texel = src.pixels.data() +
+                                (size_t(lines[y].first + r) * src.width + columns[x].first + c) * channels;
+                            if (!(texel[alpha] > 0.0f)) continue;
+                            const float weight = lines[y].weight(r) * columns[x].weight(c) * texel[alpha];
+                            total += weight;
+                            for (int i = 0; i < channels; ++i) sum[i] += weight * texel[i];
+                        }
+                    if (!(total > 0.0f)) continue;
+                    float *out = dst.pixels.data() + (size_t(y) * dst.width + x) * channels;
+                    for (int i = 0; i < channels; ++i)
+                        if (i != alpha) out[i] = sum[i] / total;
+                }
+        });
+    }
+    for (size_t l = levels.size() - 1; l-- > first + 1;) {
+        Level const &next = levels[l + 1];
+        Level &level = levels[l];
+        tbb::parallel_for(tbb::blocked_range<int>(0, level.height, 16), [&](tbb::blocked_range<int> const &rows) {
+            for (int y = rows.begin(); y < rows.end(); ++y)
+                for (int x = 0; x < level.width; ++x) {
+                    float *out = level.pixels.data() + (size_t(y) * level.width + x) * channels;
+                    if (out[alpha] > 0.0f) continue;
+                    const float *over = next.pixels.data() +
+                        (size_t(std::min(y / 2, next.height - 1)) * next.width + std::min(x / 2, next.width - 1)) *
+                            channels;
+                    for (int i = 0; i < channels; ++i)
+                        if (i != alpha) out[i] = over[i];
+                }
+        });
+    }
+}
+
+} // namespace
+
+void BuildMipChain(std::vector<Level> &levels, int channels, bool alphaWeighted)
+{
+    const size_t first = levels.size() - 1;
     while (levels.back().width > 1 || levels.back().height > 1) {
         Level const &src = levels.back();
         Level dst;
@@ -214,8 +241,11 @@ void BuildMipChain(std::vector<Level> &levels, int channels)
         dst.pixels.resize(static_cast<size_t>(dst.width) * dst.height * channels);
         // resize_block's fast path: both source dimensions even (so the
         // destination is exactly half of each). It averages horizontal pairs
-        // first, then the two rows.
+        // first, then the two rows. Its other path, one bilinear sample per
+        // texel, drops texels of odd sizes; those are averaged by area.
         const bool halve = 2 * dst.width == src.width && 2 * dst.height == src.height;
+        const auto columns = mip_filter::Spans(uint32_t(src.width), uint32_t(dst.width));
+        const auto lines = mip_filter::Spans(uint32_t(src.height), uint32_t(dst.height));
         tbb::parallel_for(tbb::blocked_range<int>(0, dst.height, 16), [&](tbb::blocked_range<int> const &rows) {
             for (int y = rows.begin(); y < rows.end(); ++y) {
                 float *d = dst.pixels.data() + static_cast<size_t>(y) * dst.width * channels;
@@ -231,13 +261,18 @@ void BuildMipChain(std::vector<Level> &levels, int channels)
                         }
                 } else {
                     for (int x = 0; x < dst.width; ++x)
-                        SampleBilinear(src, channels, dst.width, dst.height, x, y,
-                                       d + static_cast<size_t>(x) * channels);
+                        for (int c = 0; c < channels; ++c)
+                            d[static_cast<size_t>(x) * channels + c] =
+                                mip_filter::Average(lines[y], columns[x], [&](uint32_t row, uint32_t column) {
+                                    return src.pixels[(static_cast<size_t>(row) * src.width + column) * channels + c];
+                                });
                 }
             }
         });
         levels.push_back(std::move(dst));
     }
+    if (const int alpha = mip_filter::AlphaChannel(channels); alphaWeighted && alpha >= 0)
+        WeightByAlpha(levels, first, channels, alpha);
 }
 
 namespace {

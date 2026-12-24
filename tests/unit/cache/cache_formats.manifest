@@ -13,4 +13,4 @@ shaders.gpu-link-units kGpuLinkUnits 2 b6adaa65bd21e6af
 shaders.gpu-programs kGpuPrograms 16 44016c99916e5b46
 shaders.gpu-structure kGpuStructure 15 6b73d1e9af5b5471
 shaders.spirv kShaders 3 7ac85479dc4688d2
-textures.content-key kTextures 6 bcabd20304b4df94
+textures.content-key kTextures 7 7c82fbda017e245e

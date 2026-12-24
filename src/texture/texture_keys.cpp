@@ -63,6 +63,8 @@ std::string contentKey(std::filesystem::path const &path,
     if (!options.workingSpace.empty()) appendString(options.workingSpace);
     // Absent without a transfer decode: those textures keep their digests.
     if (options.transfer != TextureTransfer::None) appendString("transfer:srgb");
+    // Absent without weighted levels: those textures keep their digests.
+    if (options.alphaWeightedLevels) appendString("levels:alpha-weighted");
     return hash.digest();
 }
 
@@ -86,6 +88,7 @@ std::string sourceStamp(std::filesystem::path const &path,
         << options.alphaChannel << ',' << options.unassociateAlpha << ',' << options.colorSpace;
     if (!options.workingSpace.empty()) out << '\n' << options.workingSpace;
     if (options.transfer != TextureTransfer::None) out << "\ntransfer:srgb";
+    if (options.alphaWeightedLevels) out << "\nlevels:alpha-weighted";
     return out.str();
 }
 

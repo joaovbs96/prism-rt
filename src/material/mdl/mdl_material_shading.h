@@ -232,12 +232,12 @@ inline BRDFSample MDLMaterial::sampleWithState(const RayHit& ray_hit, unsigned i
     // evaluation.
     Float3 d_normalized = ray_hit.d.normalize();
     mi::Float32_3 wo(-d_normalized.x(), -d_normalized.y(), -d_normalized.z());
+    // Stochastic coverage: a hole transmits the ray unchanged and emits nothing.
+    const float opacity = cutoutOpacity(ray_hit);
     // Another state built since prepare (a light sample's emission, a
-    // shadow ray's cutout) may have set another hit.
+    // cutout) may have set another hit.
     SetHit(ray_hit, Float3(wo.x, wo.y, wo.z));
 
-    // Stochastic coverage: a hole transmits the ray unchanged and emits nothing.
-    const float opacity = get_opacity(ss.base());
     if (opacity <= 0.0f || (opacity < 1.0f && rnd(seed) >= opacity)) {
         s.scattered = true;
         s.color = Color3(1.0f);
@@ -465,7 +465,12 @@ inline float MDLMaterial::cutoutOpacity(const RayHit& ray_hit) {
     if (auto constant = constant_cutout()) return *constant;
     auto const& functions = m_target.program->functions;
     const bool own = functions.cutout_only_function_index != ~mi::Size(0);
-    ShadingStateData ss; build_shading_state(ray_hit, ss);
+    // Textures at their finest level: the samples average the coverage of the
+    // surface itself, a filtered lookup would mix in texels beside it.
+    RayHit finest = ray_hit;
+    finest.texture_footprint.filtering = prism::TextureFiltering::Bilinear;
+    finest.dpdx = finest.dpdy = Float3(0.0f);
+    ShadingStateData ss; build_shading_state(finest, ss);
     if (m_target.program->target_code->execute_init(
             own ? functions.cutout_init_function_index : functions.init_function_index,
             ss.base(), m_target.texture_handler(), m_target.argument_data()) != 0) return 1.0f;
@@ -581,6 +586,7 @@ inline Color3 MDLMaterial::evaluate_emission(const RayHit& ray_hit) {
 
     const bool backface = !ray_hit.front_face;
 
+    const float opacity = cutoutOpacity(ray_hit);
     ShadingStateData ss;
     build_shading_state(ray_hit, ss);
 
@@ -594,7 +600,7 @@ inline Color3 MDLMaterial::evaluate_emission(const RayHit& ray_hit) {
     mi::Float32_3 wo(-d_normalized.x(), -d_normalized.y(), -d_normalized.z());
 
     // Deterministic evaluation returns expected emission over surface coverage.
-    return get_opacity(ss.base()) * get_emission(ss, wo, backface);
+    return opacity * get_emission(ss, wo, backface);
 }
 
 inline bool MDLMaterial::get_thin_walled(ShadingStateData& ss) const {

@@ -239,7 +239,7 @@ std::filesystem::path TextureService::gpuImage(TextureResource const &resource, 
                 int(header.channels) == impl.channels) {
                 const std::vector<uint8_t> payload =
                     gpu_texture::BuildMipChain(level0.data(), header.width, header.height, header.channels,
-                                               header.component);
+                                               header.component, header.flags & gpu_texture::kAlphaWeighted);
                 std::vector<uint8_t>().swap(level0);
                 if (!gpu_texture::Write(impl.gpu, header, payload.data(), error, &written)) return {};
                 m_impl->gpuFilesFromPrepared.fetch_add(1, std::memory_order_relaxed);
@@ -318,7 +318,8 @@ std::filesystem::path TextureService::gpuImage(TextureResource const &resource, 
             header.width, header.height, header.channels, gpu_texture::Component::Unorm16, header.flags, header.peak, 0);
         const std::vector<uint8_t> chain = tbb::this_task_arena::isolate([&] {
             return gpu_texture::BuildMipChain(level0.data(), header.width, header.height, header.channels,
-                                              gpu_texture::Component::Unorm16);
+                                              gpu_texture::Component::Unorm16,
+                                              header.flags & gpu_texture::kAlphaWeighted);
         });
         uint64_t written = 0;
         if (!gpu_texture::Write(wide, wideHeader, chain.data(), error, &written)) return {};

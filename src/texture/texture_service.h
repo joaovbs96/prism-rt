@@ -74,16 +74,22 @@ struct TexturePrepareOptions {
     // gamma/exposure and mip generation. Inputs marked oiio:UnassociatedAlpha
     // are left unchanged. Defaults off for existing non-MDL callers.
     bool unassociateAlpha = false;
+    // Average the colours of the mip levels weighted by the alpha, for a
+    // texture whose alpha is the cutout of the material that reads it: the
+    // texels it removes are never seen, whatever their colour.
+    bool alphaWeightedLevels = false;
 };
 
 // What the MDL texture runtime prepares for a texture of effective gamma
 // `gamma` (ITexture::get_effective_gamma): unassociated alpha, and MDL's
 // tex::gamma_srgb (effective gamma 2.2) as the exact sRGB transfer decoded
 // before the mips are built, so that filtering averages linear values.
-inline TexturePrepareOptions MdlTexturePrepareOptions(float gamma)
+// `cutout`: a file published for its cutout (cache::IsCutoutFile).
+inline TexturePrepareOptions MdlTexturePrepareOptions(float gamma, bool cutout = false)
 {
     TexturePrepareOptions options;
     options.unassociateAlpha = true;
+    options.alphaWeightedLevels = cutout;
     if (std::abs(gamma - 2.2f) < 1e-4f) options.transfer = TextureTransfer::Srgb;
     else options.gamma = gamma;
     return options;
@@ -159,6 +165,8 @@ public:
     std::filesystem::path const &preparedPath() const noexcept;
     // Where its GPU-ready copy is (or will be) written; empty without one.
     std::filesystem::path const &gpuCopyPath() const noexcept;
+    // Its levels are averaged weighted by the alpha.
+    bool alphaWeighted() const noexcept;
     ResourceVersion const &resourceVersion() const noexcept;
 
 private:

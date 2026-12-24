@@ -404,6 +404,7 @@ private:
             if (file.info.cls == EntryClass::Housekeeping) continue;
             file.bytes = it->file_size(fileError);
             if (fileError) continue;
+            file.bytes = CountedBytes(file.info, path, file.bytes);
             file.time = it->last_write_time(fileError);
             if (fileError) continue;
             scan.present.insert(file.relative);
@@ -436,6 +437,7 @@ private:
             m_files.push_back(std::move(file));
         }
         if (ec) m_scanComplete = false;
+        pairNames(scan);
 
         // An older flat layout beside the store, once no older build uses it
         // (only below PrismRT's default folders: store.h LegacyEntries).
@@ -445,6 +447,24 @@ private:
                 std::error_code entryError;
                 if (fs::is_regular_file(fs::symlink_status(entry, entryError))) addLegacy(s, entry);
             }
+        }
+    }
+
+    // Two names of one content (CountedBytes) free it when both are gone: the
+    // first stays as long as the second and is removed right after it.
+    void pairNames(StoreScan const& scan)
+    {
+        for (auto const& [relative, index] : scan.files) {
+            ScannedFile& second = m_files[index];
+            if (!second.info.cutout || second.bytes > 0) continue;
+            std::string name = relative;
+            name.erase(name.rfind(kCutoutMark), kCutoutMark.size());
+            const auto found = scan.files.find(name);
+            if (found == scan.files.end()) continue;
+            ScannedFile& first = m_files[found->second];
+            first.locked = first.locked || second.locked;
+            first.lastUse = std::max(first.lastUse, second.lastUse);
+            second.lastUse = first.lastUse - 1;
         }
     }
 
@@ -1050,8 +1070,9 @@ void Release()
             const EntryInfo info = Classify(Utf8Path(relative));
             if (info.cls != EntryClass::Entry || info.pool != Pool::Scene) continue;
             std::error_code ec;
-            const auto bytes = fs::file_size(store / Utf8Path(relative), ec);
-            if (!ec) ownSceneBytes += bytes;
+            const fs::path file = store / Utf8Path(relative);
+            const auto bytes = fs::file_size(file, ec);
+            if (!ec) ownSceneBytes += CountedBytes(info, file, bytes);
         }
         auto lock = ExclusiveLock(access, store);
         if (!lock) return false;

@@ -254,6 +254,36 @@ void TestLockedFiles(fs::path const& base)
     check(report.liveManifests == 1 && report.deadManifests == 0, "the manifests are counted");
 }
 
+// A published texture's second name (kCutoutMark) is one content with the
+// first: counted once, and kept or removed with it.
+void TestSecondNames(fs::path const& base)
+{
+    const auto store = base / "second" / "v2";
+    const fs::path materials = store / "materials";
+    auto second = [&](std::string const& name) {
+        std::error_code error;
+        fs::create_hard_link(materials / (name + ".png"), materials / (name + ".cutout.png"), error);
+        return !error;
+    };
+    write(materials / "old.png", 4 * kMiB, 5 * kDay);
+    write(materials / "used.png", 4 * kMiB, 6 * kDay);
+    write(materials / "new.png", 4 * kMiB, 2 * kDay);
+    if (!second("old") || !second("used")) return; // no hard links here
+    UsageIndex index;
+    index.lastRunSeconds = kNow - kDay;
+    index.lastUse["materials/used.cutout.png"] = kNow - kHour;
+    writeIndex(store, index);
+    FakeStores fake;
+    fake.install();
+    std::vector<std::string> evicted;
+    const auto report = RunTrim(request(store, settings(9 * kMiB, 100 * kMiB), &evicted));
+    check(report.bytesBefore[size_t(Pool::Scene)] == 12 * kMiB, "a second name does not count");
+    check(evicted == std::vector<std::string>{"old.cutout.png", "old.png"}, "both names go, the second first");
+    check(fs::exists(materials / "used.png") && fs::exists(materials / "used.cutout.png"),
+          "the first name stays while the second is used");
+    check(report.bytesAfter[size_t(Pool::Scene)] == 8 * kMiB, "the content is freed once");
+}
+
 // The grace spares recently used files from budget eviction, not from expiry.
 void TestGrace(fs::path const& base)
 {
@@ -800,6 +830,7 @@ int main()
     fs::create_directories(base);
     TestEvictionOrder(base);
     TestPoolsIndependent(base);
+    TestSecondNames(base);
     TestLockedFiles(base);
     TestGrace(base);
     TestAbsenceGuard(base);

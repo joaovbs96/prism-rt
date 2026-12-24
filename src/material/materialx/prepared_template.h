@@ -1,6 +1,7 @@
 #pragma once
 
 #include "captured_material.h"
+#include "cache/policy.h"
 #include "core/internal_export.h"
 #include "hdmtlx_names.h"
 #include "resolved_resource.h"
@@ -198,6 +199,7 @@ inline bool BuildCompatibleBindings(const CapturedMaterialGraph& graph,
                                     std::vector<CompatibleBinding>* bindings) {
     if (!bindings) return false;
     bindings->clear();
+    const std::set<std::string> cutouts=CutoutFiles(graph);
     std::unordered_map<std::string,size_t> eligibleParameterCounts;
     for (const auto& node : graph.nodes) for (const auto& parameter : node.parameters)
         if (IsCompatibleTemplateValue(node,parameter))
@@ -254,6 +256,11 @@ inline bool BuildCompatibleBindings(const CapturedMaterialGraph& graph,
         const size_t index=matches.front();
         const auto& match=uniforms[index];
         if (match.name.empty()) return false;
+        // Another material binds its files as its own network names them: the
+        // prototype's document must agree about its cutout.
+        if (match.type=="filename" && match.value &&
+            prism::cache::IsCutoutFile(match.value->getValueString())!=cutouts.contains(CapturedFile(parameter.data.value)))
+            return false;
         claimedUniforms.insert(index);
         CompatibleBinding binding{node.name,parameter.name,match.name,match.type};
         binding.srgb=match.srgb;
@@ -352,6 +359,8 @@ inline CompatibleBindResult BindCompatibleTemplate(
     if (!transaction || !values || !overrides) {
         result.error="cannot create template binding transaction"; return result;
     }
+    // The files this material reads under their marked name (cutout_textures.h).
+    const std::set<std::string> cutouts=CutoutFiles(graph);
     for (const auto& binding : prepared.bindings) {
         if (binding.folded) continue;
         const CapturedNode* capturedNode=nullptr;
@@ -421,6 +430,10 @@ inline CompatibleBindResult BindCompatibleTemplate(
                     result.error="template UDIM family could not be enumerated"; return result;
                 }
                 result.bytesRead+=family.bytesRead;
+                if (cutouts.contains(path)) {
+                    family.mdlPath=PublishCutoutResource(cacheDir,family.mdlPath);
+                    if (family.mdlPath.empty()) { result.error="cannot publish a cutout texture"; return result; }
+                }
                 value=context.get_factory()->create_texture(transaction.get(),
                     family.mdlPath.c_str(),mi::neuraylib::IType_texture::TS_2D,
                     gamma,nullptr,true,nullptr);
@@ -442,9 +455,13 @@ inline CompatibleBindResult BindCompatibleTemplate(
             result.bytesRead+=resource.bytesRead;
             // A texture served from memory keeps its session folder (cache::SessionDirectory).
             const std::filesystem::path& artifact=resource.resource->path;
-            const std::string absolute="/"+(prism::cache::InSessionDirectory(artifact)
+            std::string absolute="/"+(prism::cache::InSessionDirectory(artifact)
                 ? Utf8Generic(artifact.parent_path().filename()/artifact.filename())
                 : Utf8Generic(artifact.filename()));
+            if (cutouts.contains(path)) {
+                absolute=PublishCutoutResource(cacheDir,absolute);
+                if (absolute.empty()) { result.error="cannot publish a cutout texture"; return result; }
+            }
             value=context.get_factory()->create_texture(transaction.get(),absolute.c_str(),
                 mi::neuraylib::IType_texture::TS_2D,gamma,nullptr,true,nullptr);
         } else { result.error="unsupported template parameter type"; return result; }

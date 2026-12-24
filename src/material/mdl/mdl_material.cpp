@@ -21,6 +21,15 @@ bool ResolveObjectSpace(prism::ObjectSpace const& space, prism::ObjectTransform*
     return true;
 }
 
+// Where a document's textures are: beside it, or where the SDK looks for the
+// textures of its module.
+static std::vector<std::filesystem::path> TextureFolders(std::string const& mtlxPath, mdl::Context const& context)
+{
+    std::vector<std::filesystem::path> folders{prism::Utf8Path(mtlxPath).parent_path()};
+    for (std::string const& directory : context.get_resource_paths()) folders.push_back(prism::Utf8Path(directory));
+    return folders;
+}
+
 class MDLMaterial::OutputPrograms final : public prism::MaterialOutputs {
 public:
     OutputPrograms(const std::vector<prism::MaterialOutputDesc>& outputs, const MaterialX::DocumentPtr& doc,
@@ -266,9 +275,7 @@ MDLMaterial::MDLMaterial(const std::string& mtlx_path,
         selectedMaterial->setName("PrismMaterial");
         mat_name = selectedMaterial->getName();
     }
-    // sRGB images decode in the texture service, before their mips are
-    // built; every later reader of the document sees them as linear.
-    MDLGenerator::predecodeSrgbImages(doc);
+    MDLGenerator::prepareTextures(doc, mat_name, TextureFolders(mtlx_path, mdl_context));
 
     GeneratedMDL gen = generator.generate(doc, mat_name, *settings.color, settings.generationCache,
                                           settings.mediaUnits);
@@ -451,7 +458,7 @@ std::unique_ptr<MDLMaterial::ClassProbe> MDLMaterial::ProbeClass(
             mat_name = material->getName();
             break;
         }
-    MDLGenerator::predecodeSrgbImages(doc);
+    MDLGenerator::prepareTextures(doc, mat_name, TextureFolders(mtlx_path, mdl_context));
     GeneratedMDL gen = generator.generate(doc, mat_name, *settings.color, settings.generationCache);
     if (!gen.success || prism::exit_guard::Exiting()) return nullptr;
     mdl::MaterialCompiler compiler(mdl_context, mx_mdl_path);

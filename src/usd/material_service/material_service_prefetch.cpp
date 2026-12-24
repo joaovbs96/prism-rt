@@ -151,9 +151,15 @@ private:
         // tex::gamma_srgb (2.2) and every other file tex::gamma_linear, and
         // template binding creates textures with the same gammas.
         const prism::TexturePrepareOptions options =
-            prism::MdlTexturePrepareOptions(work.srgb ? 2.2f : 1.0f);
-        result.texture = prism::TextureService::Acquire()->prepareAhead(
-            result.source->path, options);
+            prism::MdlTexturePrepareOptions(work.srgb ? 2.2f : 1.0f, work.cutout);
+        std::filesystem::path file = result.source->path;
+        if (work.cutout) {
+            const std::string marked =
+                prism::materialx::PublishCutoutResource(file.parent_path(), Utf8(file.filename()));
+            if (marked.empty()) return result;
+            file.replace_filename(Utf8Path(marked));
+        }
+        result.texture = prism::TextureService::Acquire()->prepareAhead(file, options);
         return result;
     }
 

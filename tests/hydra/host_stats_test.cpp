@@ -178,11 +178,12 @@ void RenderErrorChecks(Fixture &fixture)
 
 void ConversionErrorChecks(Fixture &fixture)
 {
-    // A render failure, then edits whose conversion fails.
+    // A render failure, then edits whose conversion fails. Renders keep
+    // failing meanwhile: the background preparation can start one, and a
+    // successful render clears the earlier failure.
     SetEnvironment("PRISM_TEST_RENDER_FAILURE", "0");
     MoveCamera(fixture, -3.1);
     RenderAt(fixture);
-    SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
     SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", "1");
     fixture.scene->AddPrims({{SdfPath("/Second"), HdPrimTypeTokens->mesh, Plane(2.0f)}});
     fixture.bridge->MarkSceneDirty();
@@ -199,6 +200,7 @@ void ConversionErrorChecks(Fixture &fixture)
     Require(!Current(fixture), "a frame of a scene older than the edits counts as current");
 
     // A successful run of the last good scene clears the render part only.
+    SetEnvironment("PRISM_TEST_RENDER_FAILURE", nullptr);
     SetEnvironment("PRISM_TEST_SNAPSHOT_FAILURE", nullptr);
     MoveCamera(fixture, -3.0);
     RenderAt(fixture);

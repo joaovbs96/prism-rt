@@ -171,7 +171,7 @@ void ClearStore(Kind kind, std::filesystem::path const& store, Tally* tally)
         if (entryError) continue;
         const std::string generic = Utf8Generic(relative);
         const EntryInfo info = Classify(relative);
-        const uint64_t bytes = it->file_size(entryError);
+        const uint64_t bytes = CountedBytes(info, it->path(), it->file_size(entryError));
         if (info.cls == EntryClass::Temporary) {
             // A live session's temporary file is being written; one of a dead
             // session, or of a process that has exited, is abandoned.

@@ -3222,6 +3222,95 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 FIXTURES_REQUIRED "prism_cutout_two_lights_cpu_clear;${_prefix}_clear")
         endif()
     endforeach()
+    # A texture seen small shows its mean, also through levels of odd sizes
+    # (12 x 24 down to 3 x 6 and 1 x 3). "direct" makes the levels without GPU
+    # copies.
+    set(_prism_small_texture_dir "${CMAKE_BINARY_DIR}/small_texture")
+    foreach(_device IN LISTS _prism_thin_shadow_devices)
+        set(_prefix prism_small_texture_${_device})
+        foreach(_case "constant;_constant;1" "texture;;1" "direct;;0")
+            list(GET _case 0 _name)
+            list(GET _case 1 _suffix)
+            list(GET _case 2 _copies)
+            if(_device STREQUAL "cpu" AND _name STREQUAL "direct")
+                continue()
+            endif()
+            add_test(NAME ${_prefix}_${_name}_render
+                COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/small_texture${_suffix}.usda"
+                    --camera /World/Camera --width 64 --height 16 --spp 256 --seed 1 ${_prism_fixed_sampling}
+                    --default-dome false --no-progress --device ${_device}
+                    --output "${_prism_small_texture_dir}/${_device}_${_name}.exr")
+            set_tests_properties(${_prefix}_${_name}_render PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_small_texture_dir}/cache_${_device};PRISM_GPU_TEXTURE_COPIES=${_copies}"
+                FIXTURES_SETUP ${_prefix}_${_name}
+                FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
+            if(NOT _name STREQUAL "constant")
+                add_test(NAME ${_prefix}_${_name}_match
+                    COMMAND prism_compare_images "${_prism_small_texture_dir}/${_device}_constant.exr"
+                        "${_prism_small_texture_dir}/${_device}_${_name}.exr" --tolerance 0.1 --mean-tolerance 0.005)
+                set_tests_properties(${_prefix}_${_name}_match PROPERTIES
+                    FIXTURES_REQUIRED "${_prefix}_constant;${_prefix}_${_name}")
+            endif()
+        endforeach()
+        if(NOT _device STREQUAL "cpu")
+            add_test(NAME ${_prefix}_parity
+                COMMAND prism_compare_images "${_prism_small_texture_dir}/cpu_texture.exr"
+                    "${_prism_small_texture_dir}/${_device}_texture.exr" --tolerance 0.1 --mean-tolerance 0.005)
+            set_tests_properties(${_prefix}_parity PROPERTIES
+                FIXTURES_REQUIRED "prism_small_texture_cpu_texture;${_prefix}_texture")
+        endif()
+    endforeach()
+    # Leaves smaller than a pixel, cut close around the opaque part of their
+    # texture, block as much light as the area they cover, also in shadows.
+    set(_prism_leaves_dir "${CMAKE_BINARY_DIR}/cutout_leaves")
+    foreach(_device IN LISTS _prism_thin_shadow_devices)
+        set(_prefix prism_cutout_leaves_${_device})
+        foreach(_case "constant;_constant" "texture;")
+            list(GET _case 0 _name)
+            list(GET _case 1 _suffix)
+            add_test(NAME ${_prefix}_${_name}_render
+                COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/cutout_leaves${_suffix}.usda"
+                    --camera /World/Camera --width 16 --height 4 --spp 4096 --seed 1 ${_prism_fixed_sampling}
+                    --default-dome false --no-progress --device ${_device}
+                    --output "${_prism_leaves_dir}/${_device}_${_name}.exr")
+            set_tests_properties(${_prefix}_${_name}_render PROPERTIES
+                ENVIRONMENT "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_leaves_dir}/cache_${_device}"
+                FIXTURES_SETUP ${_prefix}_${_name}
+                FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
+        endforeach()
+        add_test(NAME ${_prefix}_match
+            COMMAND prism_compare_images "${_prism_leaves_dir}/${_device}_constant.exr"
+                "${_prism_leaves_dir}/${_device}_texture.exr" --tolerance 0.05 --mean-tolerance 0.005)
+        set_tests_properties(${_prefix}_match PROPERTIES
+            FIXTURES_REQUIRED "${_prefix}_constant;${_prefix}_texture")
+        if(NOT _device STREQUAL "cpu")
+            add_test(NAME ${_prefix}_parity
+                COMMAND prism_compare_images "${_prism_leaves_dir}/cpu_texture.exr"
+                    "${_prism_leaves_dir}/${_device}_texture.exr" --tolerance 0.05 --mean-tolerance 0.005)
+            set_tests_properties(${_prefix}_parity PROPERTIES
+                FIXTURES_REQUIRED "prism_cutout_leaves_cpu_texture;${_prefix}_texture")
+        endif()
+    endforeach()
+    # Textures whose alpha is the cutout, from each kind of scene: the colour of
+    # the texels that the material cuts out is not seen in small leaves.
+    if(TARGET prism_hydra_render AND Python3_EXECUTABLE)
+        foreach(_device IN LISTS _prism_thin_shadow_devices)
+            foreach(_route usd mtlx gltf obj udim)
+                set(_test prism_cutout_colors_${_device}_${_route})
+                set(_dir "${CMAKE_BINARY_DIR}/cutout_colors/${_device}_${_route}")
+                set(_hydra "")
+                if(_route MATCHES "^(usd|udim)$")
+                    set(_hydra --hydra $<TARGET_FILE:prism_hydra_render>)
+                endif()
+                add_test(NAME ${_test}
+                    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/cutout_texture_routes.py"
+                        ${_route} --renderer $<TARGET_FILE:PrismRT> --compare $<TARGET_FILE:prism_compare_images>
+                        --device ${_device} --work "${_dir}/work" ${_hydra})
+                set_tests_properties(${_test} PROPERTIES
+                    ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_device};PRISM_CACHE_DIR=${_dir}/cache")
+            endforeach()
+        endforeach()
+    endif()
     # Manifold next-event estimation (shaders/integrator/mnee.h): a sphere
     # light inside a glass globe (two refractions) and inside a solid glass
     # ball (one), and a textured emissive sphere (varying emission through a

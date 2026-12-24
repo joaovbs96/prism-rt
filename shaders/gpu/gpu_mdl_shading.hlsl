@@ -200,11 +200,64 @@ void gpu_build_mdl_state(SurfaceHit hit, GpuMaterial material, out Shading_state
 #endif
 }
 
-float gpu_mdl_opacity(GpuMaterial material, inout Shading_state_material state)
+// The hit whose lookups read textures at their finest level, for a cutout: the
+// samples average the coverage of the surface itself, a filtered lookup would
+// mix in texels beside it (MDLMaterial::cutoutOpacity).
+SurfaceHit gpu_cutout_hit(SurfaceHit hit)
+{
+    hit.texture_footprint.filtered = false;
+    hit.dpdx = (float3)0.0f;
+    hit.dpdy = (float3)0.0f;
+    return hit;
+}
+
+// A cutout function's value as an opacity.
+float gpu_cutout_value(float opacity) { return isfinite(opacity) ? saturate(opacity) : 1.0f; }
+
+#ifdef PRISM_MDL_PROGRAM_TABLES
+// The resource tables of the material being shaded, which another material's
+// state (a shadow ray's cutout, a light sample's emitter) replaces while the
+// shaded material's state is still in use: kept and set back around it.
+struct GpuMdlTables {
+    uint rodata, textures, strings;
+};
+GpuMdlTables gpu_mdl_keep_tables()
+{
+    GpuMdlTables tables;
+    tables.rodata = g_prism_rodata_base;
+    tables.textures = g_prism_texture_table;
+    tables.strings = g_prism_string_table;
+    return tables;
+}
+void gpu_mdl_restore_tables(GpuMdlTables tables)
+{
+    g_prism_rodata_base = tables.rodata;
+    g_prism_texture_table = tables.textures;
+    g_prism_string_table = tables.strings;
+}
+#endif
+
+// The cutout opacity of a program with a varying cutout. Its init has its own
+// dispatch so the full material set is not inlined a second time.
+float gpu_mdl_cutout_opacity(SurfaceHit hit, GpuMaterial material)
+{
+#ifdef PRISM_MDL_PROGRAM_TABLES
+    const GpuMdlTables kept = gpu_mdl_keep_tables();
+#endif
+    Shading_state_material state;
+    gpu_build_mdl_state(gpu_cutout_hit(hit), material, state);
+    prism_mdl_init_cutout(material.info.y, state);
+    const float opacity = prism_mdl_cutout(material.info.y, state);
+#ifdef PRISM_MDL_PROGRAM_TABLES
+    gpu_mdl_restore_tables(kept);
+#endif
+    return gpu_cutout_value(opacity);
+}
+
+float gpu_mdl_opacity(SurfaceHit hit, GpuMaterial material)
 {
     if ((material.info.w & kMaterialConstantCutout) != 0u) return material.params.w;
-    float opacity = prism_mdl_cutout(material.info.y, state);
-    return isfinite(opacity) ? clamp(opacity, 0.0f, 1.0f) : 1.0f;
+    return gpu_mdl_cutout_opacity(hit, material);
 }
 
 float3 gpu_mdl_emission(GpuMaterial material, inout Shading_state_material state, float3 wo, bool backface)
@@ -389,7 +442,7 @@ BsdfSample gpu_mdl_sample(SurfaceHit hit, GpuMaterial material, inout Shading_st
 {
     bool backface = !hit.front_face;
     float3 wo = -normalize(hit.d);
-    float opacity = gpu_mdl_opacity(material, state);
+    const float opacity = gpu_mdl_opacity(hit, material);
     if (opacity <= 0.0f || (opacity < 1.0f && rng.next() >= opacity)) return gpu_null_sample(hit);
 #if PRISM_FEATURE_CURVES && defined(PRISM_HAIR_PROGRAMS)
     if (gpu_mdl_hair(hit, material)) return gpu_mdl_hair_sample(material, state, xi, wo, backface);
@@ -560,46 +613,6 @@ bool gpu_mdl_interior(GpuMaterial material, Shading_state_material state, out fl
     return true;
 }
 
-#ifdef PRISM_MDL_PROGRAM_TABLES
-// The resource tables of the material being shaded, which another material's
-// state (a shadow ray's cutout, a light sample's emitter) replaces while the
-// shaded material's state is still in use: kept and set back around it.
-struct GpuMdlTables {
-    uint rodata, textures, strings;
-};
-GpuMdlTables gpu_mdl_keep_tables()
-{
-    GpuMdlTables tables;
-    tables.rodata = g_prism_rodata_base;
-    tables.textures = g_prism_texture_table;
-    tables.strings = g_prism_string_table;
-    return tables;
-}
-void gpu_mdl_restore_tables(GpuMdlTables tables)
-{
-    g_prism_rodata_base = tables.rodata;
-    g_prism_texture_table = tables.textures;
-    g_prism_string_table = tables.strings;
-}
-#endif
-
-// The cutout opacity of a program with a varying cutout. Its init has its own
-// dispatch so the full material set is not inlined a second time.
-float gpu_mdl_cutout_opacity(SurfaceHit hit, GpuMaterial material)
-{
-#ifdef PRISM_MDL_PROGRAM_TABLES
-    const GpuMdlTables kept = gpu_mdl_keep_tables();
-#endif
-    Shading_state_material state;
-    gpu_build_mdl_state(hit, material, state);
-    prism_mdl_init_cutout(material.info.y, state);
-    const float opacity = prism_mdl_cutout(material.info.y, state);
-#ifdef PRISM_MDL_PROGRAM_TABLES
-    gpu_mdl_restore_tables(kept);
-#endif
-    return isfinite(opacity) ? saturate(opacity) : 1.0f;
-}
-
 #if (PRISM_FEATURE_THIN_WALLS || PRISM_FEATURE_MNEE) && !defined(PRISM_MATERIAL_CALLABLE)
 // A shadow ray's sample of a thin wall (GpuBackend::thinSample): gpu_mdl_sample
 // for a thin-walled material, through the dispatch of the thin walls'
@@ -623,13 +636,14 @@ BsdfSample gpu_mdl_thin_sample(SurfaceHit hit, GpuMaterial material, inout Rng r
     const float3 keptOutgoing = g_prism_outgoing_direction;
 #endif
     Shading_state_material state;
-    gpu_build_mdl_state(hit, material, state);
-    prism_mdl_init_thin(material.info.y, state);
     float opacity = material.params.w;
     if ((material.info.w & kMaterialConstantCutout) == 0u) {
-        const float value = prism_mdl_cutout_thin(material.info.y, state);
-        opacity = isfinite(value) ? clamp(value, 0.0f, 1.0f) : 1.0f;
+        gpu_build_mdl_state(gpu_cutout_hit(hit), material, state);
+        prism_mdl_init_thin(material.info.y, state);
+        opacity = gpu_cutout_value(prism_mdl_cutout_thin(material.info.y, state));
     }
+    gpu_build_mdl_state(hit, material, state);
+    prism_mdl_init_thin(material.info.y, state);
     BsdfSample s = gpu_bsdf_sample_empty();
     if (opacity <= 0.0f || (opacity < 1.0f && rng.next() >= opacity)) {
         s = gpu_null_sample(hit);
@@ -724,8 +738,10 @@ float3 gpu_mdl_emitter_emission(SurfaceHit hit, GpuMaterial material, inout Shad
     const bool backface = !hit.front_face;
     float opacity = material.params.w;
     if ((material.info.w & kMaterialConstantCutout) == 0u) {
-        const float value = prism_mdl_cutout_emitter(material.info.y, state);
-        opacity = isfinite(value) ? clamp(value, 0.0f, 1.0f) : 1.0f;
+        Shading_state_material cutout;
+        gpu_build_mdl_state(gpu_cutout_hit(hit), material, cutout);
+        prism_mdl_init_emitter(material.info.y, cutout);
+        opacity = gpu_cutout_value(prism_mdl_cutout_emitter(material.info.y, cutout));
     }
     if (backface && !prism_mdl_thin_walled_emitter(material.info.y, state)) return (float3)0.0f;
     const float3 intensity = prism_mdl_emission_intensity_emitter(material.info.y, backface, state);

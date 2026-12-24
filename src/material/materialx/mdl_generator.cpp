@@ -1,4 +1,5 @@
 #include "mdl_generator.h"
+#include "cutout_textures.h"
 #include "document_file.h"
 #include "loader.h"
 #include "repairs/specular_albedo.h"
@@ -1003,6 +1004,22 @@ size_t MDLGenerator::predecodeSrgbImages(const MaterialX::DocumentPtr& doc) {
     if (VerboseMdl() && !inputs.empty())
         std::cout << "[MaterialX] " << inputs.size() << " sRGB image(s) decoded before filtering\n";
     return inputs.size();
+}
+
+void MDLGenerator::prepareTextures(const MaterialX::DocumentPtr& doc, const std::string& material,
+                                   const std::vector<std::filesystem::path>& folders) {
+    predecodeSrgbImages(doc);
+    prism::materialx::MarkCutoutTextures(doc, material, [&](const std::string& name) {
+        std::string marked;
+        for (const auto& folder : folders)
+            if (marked = prism::materialx::PublishCutoutResource(folder, name); !marked.empty()) break;
+        // Problems the MDL compiler reports name the published copy.
+        if (!marked.empty()) {
+            const prism::Logger& logger = prism::logging::Current();
+            logger.aliasFile(prism::Utf8(prism::Utf8Path(marked).filename()), logger.authoredFile(name));
+        }
+        return marked;
+    });
 }
 
 MaterialX::DocumentPtr MDLGenerator::colorTransformLibrary(prism::color::ColorManagement const& color) const {

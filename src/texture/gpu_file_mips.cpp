@@ -1,6 +1,8 @@
-// The mip chain of a GPU texture copy (BuildMipChain, as vkCmdBlitImage
-// filters it), the half-float conversions and the float texel statistics.
+// The mip chain of a GPU texture copy (BuildMipChain), the half-float
+// conversions and the float texel statistics.
 #include "gpu_file.h"
+#include "mip_filter.h"
+#include "texture_writer.h"
 
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
@@ -12,36 +14,6 @@
 
 namespace prism::gpu_texture {
 namespace {
-
-// Bilinear weights of a destination texel along one axis: the two source
-// texels around the center of destination texel x (clamped to the edge) and
-// the weight of the second. The arithmetic is that of the CPU's prepared
-// levels (texture_writer::BuildMipChain), so both devices filter the same
-// levels; vkCmdBlitImage with linear filtering samples the same points.
-struct Tap {
-    uint32_t i0, i1;
-    float w;
-};
-
-std::vector<Tap> BlitTaps(uint32_t source, uint32_t destination)
-{
-    std::vector<Tap> taps(destination);
-    for (uint32_t x = 0; x < destination; ++x) {
-        // The statements of texture_writer's SampleBilinear: a compiler that
-        // contracts a * b + c into a fused multiply-add (Clang and GCC on
-        // arm64) then contracts both alike. One expression ending in - 0.5f
-        // would fuse the last product with it and move w by an ulp.
-        const float s = (float(x) + 0.5f) * (1.0f / float(destination)) + 0.0f;
-        float u = 0.0f + s * float(source);
-        u -= 0.5f;
-        const float base = std::floor(u);
-        const int i0 = int(base);
-        const float w = u - base;
-        taps[x] = {uint32_t(std::clamp(i0, 0, int(source) - 1)), uint32_t(std::clamp(i0 + 1, 0, int(source) - 1)),
-                   w};
-    }
-    return taps;
-}
 
 inline float Decode(Component c, uint8_t const *texel)
 {
@@ -84,14 +56,48 @@ inline void Encode(Component c, float v, float threshold, uint8_t *texel)
     }
 }
 
+// The levels below level 0 of `payload`: the CPU's, weighted by the alpha.
+void WriteAlphaWeightedLevels(Header const &h, Component component, uint8_t *payload)
+{
+    const uint32_t channels = h.channels, componentBytes = ComponentBytes(component);
+    std::vector<texture_writer::Level> levels(1);
+    levels[0].width = int(h.width);
+    levels[0].height = int(h.height);
+    levels[0].pixels.resize(size_t(h.width) * h.height * channels);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, levels[0].pixels.size(), 4096),
+        [&](tbb::blocked_range<size_t> const &r) {
+            for (size_t i = r.begin(); i != r.end(); ++i)
+                levels[0].pixels[i] = Decode(component, payload + i * componentBytes);
+        });
+    texture_writer::BuildMipChain(levels, int(channels), true);
+    for (uint32_t l = 1; l < h.levelCount; ++l) {
+        Level const &level = h.levels[l];
+        float const *texels = levels[l].pixels.data();
+        uint8_t *out = payload + level.offset;
+        tbb::parallel_for(tbb::blocked_range<uint32_t>(0, level.height, 16),
+            [&](tbb::blocked_range<uint32_t> const &rows) {
+                for (uint32_t y = rows.begin(); y != rows.end(); ++y)
+                    for (uint32_t x = 0; x < level.width; ++x)
+                        for (uint32_t c = 0; c < channels; ++c) {
+                            const size_t i = (size_t(y) * level.width + x) * channels + c;
+                            Encode(component, texels[i], DitherThreshold(x, y), out + i * componentBytes);
+                        }
+            });
+    }
+}
+
 } // namespace
 
 std::vector<uint8_t> BuildMipChain(void const *level0, uint32_t width, uint32_t height, uint32_t channels,
-                                   Component component)
+                                   Component component, bool alphaWeighted)
 {
     const Header h = MakeHeader(width, height, channels, component, 0, 0.0f, 0);
     std::vector<uint8_t> payload(size_t(h.payloadBytes));
     if (h.levels[0].bytes) std::memcpy(payload.data(), level0, size_t(h.levels[0].bytes));
+    if (alphaWeighted && mip_filter::AlphaChannel(int(channels)) >= 0) {
+        WriteAlphaWeightedLevels(h, component, payload.data());
+        return payload;
+    }
     const uint32_t componentBytes = ComponentBytes(component);
     const uint32_t texelBytes = channels * componentBytes;
     // Levels are filtered from the unrounded float level above them, as the
@@ -112,7 +118,7 @@ std::vector<uint8_t> BuildMipChain(void const *level0, uint32_t width, uint32_t 
     for (uint32_t l = 1; l < h.levelCount; ++l) {
         Level const &src = h.levels[l - 1];
         Level const &dst = h.levels[l];
-        const std::vector<Tap> tx = BlitTaps(src.width, dst.width), ty = BlitTaps(src.height, dst.height);
+        const auto columns = mip_filter::Spans(src.width, dst.width), lines = mip_filter::Spans(src.height, dst.height);
         uint8_t const *in = payload.data() + src.offset;
         uint8_t *out = payload.data() + dst.offset;
         const bool keep = unrounded && l + 1 < h.levelCount;
@@ -124,15 +130,12 @@ std::vector<uint8_t> BuildMipChain(void const *level0, uint32_t width, uint32_t 
                                    : Decode(component, in + (row * src.width + column) * texelBytes + c * componentBytes);
                 };
                 for (uint32_t y = rows.begin(); y != rows.end(); ++y) {
-                    Tap const &ry = ty[y];
                     for (uint32_t x = 0; x < dst.width; ++x) {
-                        Tap const &rx = tx[x];
                         const float threshold = DitherThreshold(x, y);
                         for (uint32_t c = 0; c < channels; ++c) {
-                            const float top = fetch(ry.i0, rx.i0, c) * (1.0f - rx.w) + fetch(ry.i0, rx.i1, c) * rx.w;
-                            const float bottom = fetch(ry.i1, rx.i0, c) * (1.0f - rx.w) +
-                                fetch(ry.i1, rx.i1, c) * rx.w;
-                            const float value = top * (1.0f - ry.w) + bottom * ry.w;
+                            const float value = mip_filter::Average(
+                                lines[y], columns[x],
+                                [&](uint32_t row, uint32_t column) { return fetch(row, column, c); });
                             const size_t texel = size_t(y) * dst.width + x;
                             if (keep) current[texel * channels + c] = value;
                             Encode(component, value, threshold, out + texel * texelBytes + c * componentBytes);

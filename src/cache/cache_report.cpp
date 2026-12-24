@@ -53,7 +53,7 @@ void ScanStore(std::filesystem::path const& store, CacheInfo* info)
         const cache::EntryInfo entry = cache::Classify(relative);
         if (entry.cls != cache::EntryClass::Entry) continue;
         CachePoolInfo& pool = info->pools[size_t(entry.pool)];
-        const uint64_t bytes = it->file_size(entryError);
+        const uint64_t bytes = cache::CountedBytes(entry, it->path(), it->file_size(entryError));
         ++pool.files;
         pool.bytes += bytes;
         const std::string generic = Utf8Generic(relative);
