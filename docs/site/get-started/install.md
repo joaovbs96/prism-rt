@@ -6,7 +6,8 @@ Download a package for usdview and the command line, or install the Python wheel
 | --- | --- |
 | usdview and the command line | A package from [Releases](https://github.com/joaovbs96/prism-rt/releases) |
 | `import prismrt` in your own Python, or the `prismrt` command | `pip install prismrt` |
-| The C++ SDK, or your own changes | [A build from source](../../building.md) |
+| The C++ SDK | A package ([use it from a release package](../../sdk.md#use-it-from-a-release-package)) |
+| Your own changes | [A build from source](../../building.md) |
 
 The packages install nothing and need no environment variables. They contain the dependency versions listed in [Supported versions](../supported-versions.md). Each package is named `prismrt-<version>-<os>-<arch>`, and it extracts to the folder `prismrt-<version>`. `prismrt-<version>-SHA256SUMS.txt` on the release page lists the checksum of every file (`sha256sum -c` on Linux, `shasum -a 256 -c` on macOS).
 
@@ -19,7 +20,7 @@ The packages install nothing and need no environment variables. They contain the
 | | Windows | Linux | macOS |
 | --- | --- | --- | --- |
 | System | Windows 10 or 11, x86_64 | x86_64, glibc 2.28 or later | macOS 14 or later, Apple silicon |
-| Disk space | 3 GB | 2 GB (1 GB without usdview) | 2 GB |
+| Disk space | 3 GB | 2 GB | 2 GB |
 | GPU (optional) | Vulkan 1.3 with `VK_KHR_ray_query` | Vulkan 1.3 with `VK_KHR_ray_query` | Apple silicon (tested on an M5) |
 
 PrismRT uses the CPU if there is no suitable GPU. Vulkan has been tested on NVIDIA GPUs; results for AMD and Intel are welcome ([self-test](../../self_test.md)). [Render devices](../../devices.md) has more about GPUs and drivers.
