@@ -54,7 +54,7 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 - The package contains a private Python with PySide6, PyOpenGL, numpy, PyOpenColorIO and `prismrt`, and DXC for the GPU kernels.
 - The launchers run `python\prism_python.exe` (`tools/package/prism_python.cpp`), which is `python.exe` with PrismRT's manifest. The manifest makes UTF-8 the code page of the process, so that the package and the scenes can be in folders with any characters.
 
-To check a package, extract it to a folder with a space in its name. Run `list_devices.bat`, `prism_render.bat`, `prism_viewer.bat` and `usdview.bat --quitAfterStartup` with a minimal `PATH`.
+To check a package, extract it to a folder with a space in its name. Run `list_devices.bat` with a minimal `PATH`, then [check the pictures](#check-the-pictures-of-a-package).
 
 ### glTF and OBJ plugins
 
@@ -104,7 +104,7 @@ python3 tools/package_macos.py --build-dir build-mac --out <folder> \
 - `--commit` sets the revision in the file name. `--skip-archive` writes only the folder.
 - The script makes all libraries relative to the package, strips and signs them, and renders the Cornell box. It stops if a library loads a file from outside the package or the system.
 
-To check a package, run `list_devices.sh`, `prism_render.sh`, `prism_viewer.sh` and `usdview.sh --quitAfterStartup` with `env -i HOME=$HOME PATH=/usr/bin:/bin`.
+To check a package, run `list_devices.sh` with `env -i HOME=$HOME PATH=/usr/bin:/bin`, then [check the pictures](#check-the-pictures-of-a-package).
 
 ## Linux package
 
@@ -133,6 +133,24 @@ This builds the package in a container, for glibc 2.28 and later, with its own P
 For [PrismRT Viewer](#prismrt-viewer), add `--viewer-source <checkout> --viewer-host-source <checkout>`. A container of its own then builds the viewer, so that no image layer contains the sources (`tools/ci/manylinux/build_viewer.sh`). The output of the compilers is in `<folder>/viewer/output.log`. Without these options the package has no viewer.
 
 The build then tests the package's command line in a clean image without OpenGL, X11 or a Vulkan loader (`tools/ci/package_no_gpu_test.sh`): the Cornell box renders the same pixels twice on the CPU fallback, `--device vulkan` fails with the loader's message, a program built against the public headers and `lib/` renders through the API, a program built with `find_package(Prism)` renders, and the command line still works after the package is moved to another folder. Every library must resolve; outside the command line's path, only the graphics and windowing libraries may be missing. The script also runs outside the container, on a package archive.
+
+## Check the pictures of a package
+
+```sh
+python3 tools/check_package_pictures.py <package folder> --gpu --out <new folder>
+```
+
+usdview can start and end with exit code 0 and still show a black viewport. This script starts `prism_render`, usdview and PrismRT Viewer through the package's launchers in a clean environment, and checks the picture that each one shows. It needs a desktop and Python 3.9 or later.
+
+- It opens the bundled Cornell box in usdview with Storm, and in usdview and the viewer with PrismRT on the CPU. `--gpu` adds the graphics card.
+- A picture fails if it is empty or does not look like the one of `prism_render`: right way up, green wall on the left, red wall on the right, lamp at the top.
+- A program also fails if it uses another renderer or device than the one asked for, or if its output has a known bad line, such as `HgiGL minimum OpenGL requirements not met`.
+- usdview also runs with an `OCIO` config of the user, and on Linux with the user's `QT_QPA_PLATFORM`.
+- On Linux, the script starts display servers of its own and runs the programs in an X11 session, in a Wayland session with XWayland, and in a Wayland session without it. Install `xvfb` and `weston` with `xwayland`, or KWin. `--session desktop` uses the desktop that is there.
+- The exit code is 0 if no program failed, 1 if one failed, and 2 if one could not run. `--allow-not-run <name>` permits a named one, for example `desktop/prism_viewer-*` for a package without the viewer.
+- `no picture` in the summary is not a pass: usdview shows nothing for a reason outside the package, which the summary names. The reasons are a session without X11, if the launcher says so, and the user's own `QT_QPA_PLATFORM=wayland`.
+
+Look at the pictures in the output folder too. Before a release, run the script with `--gpu` on a real desktop of each system. The CI runners have no graphics card: the Linux one draws with Mesa's software OpenGL and the macOS one with a virtual card. The Windows one has no graphics driver, so its run checks only `prism_render`.
 
 ## Dependency versions
 
