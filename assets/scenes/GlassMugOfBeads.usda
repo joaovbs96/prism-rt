@@ -1393,7 +1393,6 @@ def Scope "Render"
         rel camera = </World/Camera>
         string prism:color:display = "sRGB - Display"
         string prism:color:view = "ACES 2.0 - SDR 100 nits (Rec.709)"
-        bool prism:denoise:enabled = true
         uniform int2 resolution = (1920, 1080)
     }
 }
