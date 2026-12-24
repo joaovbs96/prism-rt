@@ -157,3 +157,21 @@ def test_strict(renderer, source_dir):
     scene = renderer.create_scene(strict=True)
     with pytest.raises(prism.InvalidArgumentError, match="strict mode: .* in the file"):
         prism.gltf.load(scene, source_dir / "tests" / "gltf" / "loader_malformed_accessor.gltf")
+
+
+@with_plugins
+def test_skipped_files(renderer, source_dir, tmp_path, monkeypatch, caplog):
+    """The plugin's warning about a texture that it doesn't open, and a hint: in Python's log."""
+    shutil.copy(source_dir / "tests" / "obj" / "height.png", tmp_path)
+    (tmp_path / "scene").mkdir()
+    path = tmp_path / "scene" / "scene.obj"
+    path.with_suffix(".mtl").write_text("newmtl m\nillum 1\nmap_Kd ../height.png\n")
+    path.write_text("mtllib scene.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nvt 0 0\nvt 1 0\nvt 1 1\n"
+                    "usemtl m\nf 1/1 2/2 3/3\n")
+    for loader, warnings in (("usd", 1), ("native", 0)):
+        monkeypatch.setenv("PRISM_SCENE_LOADER", loader)
+        caplog.clear()
+        load(renderer, path)
+        texts = [record.getMessage() for record in caplog.records if record.name.startswith("prismrt")]
+        for expected in ('"../height.png"', "PRISM_SCENE_LOADER=native opens it"):
+            assert sum(expected in text for text in texts) == warnings, caplog.text
