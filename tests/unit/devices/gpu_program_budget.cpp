@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <format>
 #include <iostream>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -91,6 +92,15 @@ int main(int argc, char** argv)
     check(vk::DxcCompileBytes(2659 * 1024, vk::MaterialCallPart::Sample) >= (uint64_t(1027) << 20) &&
               vk::DxcCompileBytes(2659 * 1024, vk::MaterialCallPart::Evaluate) >= (uint64_t(724) << 20),
           "DXC estimates cover the parts' measured peaks");
+    // Kernels: the volume ones peaked at up to 1434 MiB (844 KB of source), the others at 725 MiB (640 KB).
+    const std::string plain = "#define PRISM_FEATURE_VOLUMES 0\n" + std::string(640 * 1024, ' ');
+    const std::string volumes = "#define PRISM_FEATURE_VOLUMES 1\n" + std::string(844 * 1024, ' ');
+    check(vk::DxcKernelBytes(plain) >= 725 * MiB && vk::DxcKernelBytes(plain) <= 768 * MiB,
+          "DXC estimate of a kernel without volumes");
+    check(vk::DxcKernelBytes(volumes) >= 1434 * MiB && vk::DxcKernelBytes(volumes) <= 1536 * MiB,
+          "DXC estimate of a volume kernel");
+    const std::string large(2671 * 1024, ' ');
+    check(vk::DxcKernelBytes(large) == vk::DxcCompileBytes(large.size()), "a large kernel source keeps the size fit");
     check(vk::DriverSpirvLimitError(size_t(vk::kDefaultMaxDriverSpirvMib) * MiB, "callable").empty() ||
               vk::DriverSpirvLimitError(size_t(vk::kDefaultMaxDriverSpirvMib) * MiB, "callable")
                   .find("needs about") != std::string::npos,
