@@ -473,6 +473,46 @@ void Crossing(float length, float gap)
     rtcReleaseDevice(device);
 }
 
+// Random curves of a given size as the CPU device traces them, against the intersector: Embree
+// lets a piece begin early by a fixed amount, which is much of a very short one's length.
+void Sized(char const* name, Curves curves, float size)
+{
+    for (float4& v : curves.vertices) v = float4(size * v.x, size * v.y, size * v.z, size * v.w);
+    prism::curves::ConvertedCurves converted;
+    for (float4 const& v : curves.vertices) converted.vertices.insert(converted.vertices.end(), {v.x, v.y, v.z, v.w});
+    converted.pieces = curves.pieces;
+    CurveGeometry geometry(std::move(converted));
+    RTCDevice device = rtcNewDevice(nullptr);
+    RTCScene scene = rtcNewScene(device);
+    geometry.setupEmbree(device, scene);
+    rtcCommitScene(scene);
+    std::mt19937 rng(13);
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    int rays = 0, hits = 0, holes = 0, extra = 0, off = 0;
+    for (int i = 0; i < 40000; ++i) {
+        // Past a point in or beside a piece, a third of them near its ends.
+        const uint32_t a = curves.pieces[size_t(rng() % curves.pieces.size())];
+        const float4 v0 = curves.vertices[a], v1 = curves.vertices[a + 1];
+        const float u = i % 3 == 0 ? (unit(rng) > 0.0f ? 1.0f : 0.0f) + 0.05f * unit(rng) : 0.5f + 0.5f * unit(rng);
+        const float3 axis = float3(v1.x - v0.x, v1.y - v0.y, v1.z - v0.z);
+        const float3 beside = float3(1.2f * std::max(v0.w, v1.w) * unit(rng)) * normalize(float3(unit(rng), unit(rng), unit(rng)));
+        const float3 target = float3(v0.x, v0.y, v0.z) + float3(u) * axis + beside;
+        const float3 d = normalize(float3(unit(rng), unit(rng), unit(rng))), o = target - float3(8.0f * size) * d;
+        const Hit cpu = Trace(scene, o, d, 0.0f, 1e30f), gpu = TraceRoundCones(curves, o, d, 0.0f, 1e30f, false);
+        ++rays;
+        if (gpu.hit) ++hits;
+        if (gpu.hit && !cpu.hit) ++holes;
+        if (!gpu.hit && cpu.hit) ++extra;
+        if (gpu.hit && cpu.hit && std::abs(cpu.t - gpu.t) > 2e-3f * size) ++off;
+    }
+    const std::string label = std::string(name) + ", size " + std::to_string(size);
+    std::printf("%-30s rays %6d hits %6d holes %4d extra %4d off %4d\n", label.c_str(), rays, hits, holes, extra, off);
+    check(holes <= rays / 2000, label + ": " + std::to_string(holes) + " rays miss on the CPU");
+    check(extra + off <= rays / 200, label + ": " + std::to_string(extra + off) + " rays hit elsewhere on the CPU");
+    rtcReleaseScene(scene);
+    rtcReleaseDevice(device);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -490,6 +530,13 @@ int main(int argc, char** argv)
         for (bool aligned : {false, true}) CloseUp(length, aligned);
     for (float length : {20.0f, 100.0f, 800.0f})
         for (float gap : {1.0f, 2.0f}) Crossing(length, gap);
+    for (float size : {1.0f, 0.01f, 0.001f}) {
+        Sized("hair", MakeCurves(rng, 60, 0.6f, 0.01f, 0.03f, 0.1f, 0.4f), size);
+        Sized("sharp bends", MakeCurves(rng, 40, 3.0f, 0.05f, 0.2f, 0.2f, 0.6f), size);
+        Sized("steep tapers", MakeCurves(rng, 40, 0.8f, 0.0f, 0.4f, 0.1f, 0.5f), size);
+        // Embree misses the round ends of the smallest pieces that are thicker than long.
+        if (size > 0.001f) Sized("short pieces", MakeCurves(rng, 40, 1.5f, 0.1f, 0.3f, 0.02f, 0.15f), size);
+    }
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::printf("round cone intersector matches Embree\n");
     return failures ? 1 : 0;
