@@ -53,7 +53,7 @@ PrismRT is licensed under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](N
 | &nbsp;&nbsp;with [fmt](https://github.com/fmtlib/fmt) | 10.1.1 | MIT | Text formatting; compiled into usdObj |
 | &nbsp;&nbsp;with [fast_float](https://github.com/fastfloat/fast_float) | 1.1.2 | MIT or Apache-2.0 | Number parsing; compiled into usdObj |
 | PrismRT Viewer and its Hydra host | commits in `tools/deps.json` | Apache-2.0, with their NOTICE files | The viewer (preview) of the packages; separate programs |
-| &nbsp;&nbsp;with [Rune](https://github.com/anomalyco/rune), Rust crates, the Rust standard library and the fonts Inter and IBM Plex Mono | pinned by the viewer's `Cargo.lock` | MIT, Apache-2.0, BSD, 0BSD, ISC, Zlib, Unlicense, Unicode-3.0; fonts OFL-1.1 | Compiled into the viewer; every component and its licence text is in the package's `licenses/PrismRT-Viewer-third-party-notices.txt` |
+| &nbsp;&nbsp;with [Rune](https://github.com/anomalyco/rune), Rust crates, the Rust standard library, the fonts Inter and IBM Plex Mono and [Tabler Icons](https://github.com/tabler/tabler-icons) | pinned by the viewer's `Cargo.lock`; icons 3.61.0 | MIT, Apache-2.0, BSD, 0BSD, ISC, Zlib, Unlicense, Unicode-3.0; fonts OFL-1.1 | Compiled into the viewer; every component and its licence text is in the package's `licenses/PrismRT-Viewer-third-party-notices.txt` |
 | Metal shader converter (Apple) | - | Headers: Apache-2.0. Library: Apple's licence for the Metal shader converter | Not in the release packages or wheels, which contain none of its code. Only source builds with `PRISM_METAL_SHADER_CONVERTER=ON` compile against its headers and load the user's installed library at run time; never redistributed |
 
 ### Libraries built with OpenImageIO and OpenColorIO
