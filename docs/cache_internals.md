@@ -156,6 +156,8 @@ When it fails:
 
 A new cache key needs a marked region and a line in `CONSTANTS` in that script. Caches of generated code also include the identity of the MDL SDK library in their keys.
 
+`python tools/check_cache_upgrade.py` renders small scenes with an earlier release and a new build that share a cache folder, in both orders, and compares them with renders on new folders. Run it before a release, with the package of the last one.
+
 ## Tests
 
 | Test | Covers |
