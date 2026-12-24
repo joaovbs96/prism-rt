@@ -229,9 +229,9 @@ def displayable_ocio_view(environ=os.environ):
 
     OpenUSD's colour correction cannot display views with 1D or 2D LUT
     textures, among them all ACES 2.0 views: they are black on OpenGL and
-    Vulkan and too dark on Metal. Such a view is replaced by the first one of
-    its display without them, Un-tone-mapped before the others, or else by the
-    sRGB mode. View None keeps the config's.
+    Vulkan and too dark on Metal. Such a view is replaced by Un-tone-mapped,
+    by the first other view of its display without them that is neither data
+    nor a log encoding, or else by the sRGB mode. View None keeps the config's.
     """
     display, view = _STUDIO_DISPLAY, None
     try:
@@ -245,10 +245,25 @@ def displayable_ocio_view(environ=os.environ):
             config.getProcessor(transform).getDefaultGPUProcessor().extractGpuShaderInfo(shader)
             return any(True for _ in shader.getTextures())
 
+        def is_picture(name):
+            if name == "Un-tone-mapped":
+                return True
+            space = config.getDisplayViewColorSpaceName(display, name)
+            space = config.getColorSpace(display if space == "<USE_DISPLAY_NAME>" else space)
+            # Many configs give no encoding, so the names count too.
+            return bool(space) and not (space.isData() or space.getEncoding() in ("data", "log") or name == "Raw" or
+                                        "log" in (name + space.getName()).lower())
+
+        def is_shown(name):
+            try:
+                return is_picture(name) and not has_luts(name)
+            except Exception:  # A view the config cannot build.
+                return False
+
         if not has_luts(config.getDefaultView(display)):
             return ("openColorIO", None)
-        views = sorted((v for v in config.getViews(display) if v != "Raw"), key=lambda v: v != "Un-tone-mapped")
-        view = next((v for v in views if not has_luts(v)), None)
+        views = sorted(config.getViews(display), key=lambda v: v != "Un-tone-mapped")
+        view = next(filter(is_shown, views), None)
     except ImportError:  # The Linux packages have no bindings.
         uri = environ.get("OCIO", "")
         if not _names_lookup_tables(uri):

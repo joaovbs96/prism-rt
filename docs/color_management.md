@@ -152,7 +152,7 @@ The CLI stops with an error when a config you name does not load.
 
 The launchers set `OCIO` if it is unset and start usdview with the `openColorIO` colour correction and the `Un-tone-mapped` view. Change them under **Display > Color Management**.
 
-With your own `OCIO`, usdview starts on the default view of that config. If OpenUSD cannot display it (see the known problem below), usdview starts on a view of the same display that it can, `Un-tone-mapped` if the config has it, or else in the `sRGB` mode, and says so. `PRISM_USDVIEW_OCIO_VIEW=default` keeps the config's view.
+With your own `OCIO`, usdview starts on the default view of that config. If OpenUSD cannot display it (see the known problem below), usdview starts on another view of the same display, and says so: on `Un-tone-mapped` if the config has it, else on the first view that OpenUSD can display and that is neither data nor a log encoding. Without such a view it starts in the `sRGB` mode. `PRISM_USDVIEW_OCIO_VIEW=default` keeps the config's view.
 
 | Mode | Result |
 | --- | --- |

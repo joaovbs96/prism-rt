@@ -42,6 +42,7 @@ PREFERENCE_TESTS = (
     "test_startup_ocio_view",
     "test_register_plugins_sets_the_launcher_startup_mode",
     "test_launcher_start_avoids_views_openusd_cannot_display",
+    "test_replacement_view_is_neither_data_nor_log",
     "test_register_plugins_keeps_saved_preferences",
 )
 
