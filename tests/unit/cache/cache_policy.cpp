@@ -36,6 +36,8 @@ int main()
           "prepared texture: scene pool");
     check(classify("abc.gpu").gpuCopy && classify("abc.gpu").pool == Pool::Scene, "GPU copy: scene pool");
     check(classify("materials/x/y.mtlx").pool == Pool::Scene, "material source: scene pool");
+    check(classify("materials/x.cutout.png").cutout && classify("materials/x.cutout.1001.png").cutout &&
+              !classify("materials/x.png").cutout && !classify("x.cutout.png").cutout, "a texture's second name");
     check(classify("fingerprints/a.txt").fingerprint, "fingerprint record");
     for (const char* path : {"vulkan/a.spv", "metal/b.bin", "report/c.txt", "gpu-programs/p.prog",
                              "gpu-structure/s", "gpu-link-units/l", "generated-mdl/m.mdl"}) {

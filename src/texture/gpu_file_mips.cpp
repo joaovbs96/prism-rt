@@ -2,6 +2,7 @@
 // conversions and the float texel statistics.
 #include "gpu_file.h"
 #include "mip_filter.h"
+#include "texture_writer.h"
 
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
@@ -55,14 +56,48 @@ inline void Encode(Component c, float v, float threshold, uint8_t *texel)
     }
 }
 
+// The levels below level 0 of `payload`: the CPU's, weighted by the alpha.
+void WriteAlphaWeightedLevels(Header const &h, Component component, uint8_t *payload)
+{
+    const uint32_t channels = h.channels, componentBytes = ComponentBytes(component);
+    std::vector<texture_writer::Level> levels(1);
+    levels[0].width = int(h.width);
+    levels[0].height = int(h.height);
+    levels[0].pixels.resize(size_t(h.width) * h.height * channels);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, levels[0].pixels.size(), 4096),
+        [&](tbb::blocked_range<size_t> const &r) {
+            for (size_t i = r.begin(); i != r.end(); ++i)
+                levels[0].pixels[i] = Decode(component, payload + i * componentBytes);
+        });
+    texture_writer::BuildMipChain(levels, int(channels), true);
+    for (uint32_t l = 1; l < h.levelCount; ++l) {
+        Level const &level = h.levels[l];
+        float const *texels = levels[l].pixels.data();
+        uint8_t *out = payload + level.offset;
+        tbb::parallel_for(tbb::blocked_range<uint32_t>(0, level.height, 16),
+            [&](tbb::blocked_range<uint32_t> const &rows) {
+                for (uint32_t y = rows.begin(); y != rows.end(); ++y)
+                    for (uint32_t x = 0; x < level.width; ++x)
+                        for (uint32_t c = 0; c < channels; ++c) {
+                            const size_t i = (size_t(y) * level.width + x) * channels + c;
+                            Encode(component, texels[i], DitherThreshold(x, y), out + i * componentBytes);
+                        }
+            });
+    }
+}
+
 } // namespace
 
 std::vector<uint8_t> BuildMipChain(void const *level0, uint32_t width, uint32_t height, uint32_t channels,
-                                   Component component)
+                                   Component component, bool alphaWeighted)
 {
     const Header h = MakeHeader(width, height, channels, component, 0, 0.0f, 0);
     std::vector<uint8_t> payload(size_t(h.payloadBytes));
     if (h.levels[0].bytes) std::memcpy(payload.data(), level0, size_t(h.levels[0].bytes));
+    if (alphaWeighted && mip_filter::AlphaChannel(int(channels)) >= 0) {
+        WriteAlphaWeightedLevels(h, component, payload.data());
+        return payload;
+    }
     const uint32_t componentBytes = ComponentBytes(component);
     const uint32_t texelBytes = channels * componentBytes;
     // Levels are filtered from the unrounded float level above them, as the

@@ -1139,9 +1139,9 @@ static gpu_texture::Component CopyStorage(gpu_texture::Header const& h, bool flo
 // Uploads float texels (level 0, reduced by `shift` halvings) in the storage
 // the rule above picks, with gpu_texture::BuildMipChain's levels.
 static id<MTLTexture> UploadPixels(id<MTLDevice> device, std::vector<float>& pixels, int width, int height,
-                                   int channels, bool floatPrecision, int shift, bool sixteen)
+                                   int channels, bool floatPrecision, int shift, bool sixteen, bool alphaWeighted)
 {
-    gpu::Downsample(pixels, width, height, channels, shift);
+    gpu::Downsample(pixels, width, height, channels, shift, alphaWeighted);
     bool quantized = !floatPrecision;
     float peak = 0.0f;
     for (float v : pixels) {
@@ -1178,7 +1178,8 @@ static id<MTLTexture> UploadPixels(id<MTLDevice> device, std::vector<float>& pix
     const gpu_texture::Header header =
         gpu_texture::MakeHeader(uint32_t(width), uint32_t(height), uint32_t(stored), component, 0, 0.0f, 0);
     const std::vector<uint8_t> chain =
-        gpu_texture::BuildMipChain(staging.data(), uint32_t(width), uint32_t(height), uint32_t(stored), component);
+        gpu_texture::BuildMipChain(staging.data(), uint32_t(width), uint32_t(height), uint32_t(stored), component,
+                                   alphaWeighted);
     for (uint32_t l = 0; l < header.levelCount && l < uint32_t(levels); ++l) {
         gpu_texture::Level const& level = header.levels[l];
         [texture replaceRegion:MTLRegionMake2D(0, 0, level.width, level.height) mipmapLevel:l
@@ -1215,7 +1216,8 @@ static id<MTLTexture> UploadCopy(id<MTLDevice> device, std::filesystem::path con
         if (!OIIO::convert_pixel_values(type, payload.get(), OIIO::TypeDesc::FLOAT, pixels.data(), int(pixels.size())))
             return nil;
         payload.reset();
-        return UploadPixels(device, pixels, int(h.width), int(h.height), channels, floatPrecision, shift, sixteen);
+        return UploadPixels(device, pixels, int(h.width), int(h.height), channels, floatPrecision, shift, sixteen,
+                            h.flags & gpu_texture::kAlphaWeighted);
     }
     if (levels > 1 &&
         !gpu_texture::ReadLevels(path, h, 1, levels - 1, payload.get() + h.levels[1].offset, &reason))
@@ -1274,7 +1276,8 @@ static id<MTLTexture> UploadImage(id<MTLDevice> device, prism::TextureService& s
     std::vector<float> pixels(size_t(width) * height * channels);
     if (!service.readPixels(resource, 0, 0, width, height, 0, channels, pixels.data()))
         std::fill(pixels.begin(), pixels.end(), 0.0f);
-    return UploadPixels(device, pixels, width, height, channels, floatPrecision, shift, sixteen);
+    return UploadPixels(device, pixels, width, height, channels, floatPrecision, shift, sixteen,
+                        resource.alphaWeighted());
 }
 
 void MetalDevice::Impl::writeCopies(std::vector<std::shared_ptr<const prism::TextureResource>> resources,

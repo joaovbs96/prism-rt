@@ -127,6 +127,7 @@ int TextureResource::height() const noexcept { return m_impl->height; }
 int TextureResource::channels() const noexcept { return m_impl->channels; }
 std::filesystem::path const &TextureResource::sourcePath() const noexcept { return m_impl->source; }
 std::filesystem::path const &TextureResource::gpuCopyPath() const noexcept { return m_impl->gpu; }
+bool TextureResource::alphaWeighted() const noexcept { return m_impl->options.alphaWeightedLevels; }
 
 std::filesystem::path const &TextureResource::preparedPath() const noexcept
 {
@@ -606,6 +607,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
             std::vector<texture_writer::Level> levels;
             OIIO::ImageSpec spec;
             std::filesystem::path temp, tx, root, source;
+            bool alphaWeighted = false;
             std::string detail;
             std::shared_ptr<PendingTexture> pending;
             std::shared_ptr<OIIO::TextureSystem> system;
@@ -621,6 +623,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
         job->tx = tx;
         job->root = root;
         job->source = absolute;
+        job->alphaWeighted = options.alphaWeightedLevels;
         job->pending = std::make_shared<PendingTexture>();
         job->system = m_impl->system;
         if (prism::load_profile::Enabled())
@@ -641,7 +644,7 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
             const auto start = std::chrono::steady_clock::now();
             std::string error;
             try {
-                texture_writer::BuildMipChain(job->levels, job->spec.nchannels);
+                texture_writer::BuildMipChain(job->levels, job->spec.nchannels, job->alphaWeighted);
                 const uint64_t mipNanoseconds = elapsedNanoseconds(start);
                 const auto writeStart = std::chrono::steady_clock::now();
                 // The mip chain at the source's channels, about half as big

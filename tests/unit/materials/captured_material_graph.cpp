@@ -300,6 +300,42 @@ int main()
             require(!bind({"_MainTex","n_MainTex"}, {"n_MainTex_","n_MainTex"}, bindings),
                     "a renamed node takes the parameter of the node that has its name");
         }
+        // The files whose alpha is the network's cutout, by their resolved path.
+        {
+            const SdfPath root("/World/Looks/Leaf");
+            const TfToken image("Image"), alpha("Alpha"), shader("Surface");
+            auto network=makeNetwork(root,shader,TfToken("Color"));
+            auto& rgba=network.nodes[root.AppendChild(image)];
+            rgba.nodeTypeId=TfToken("ND_image_color4");
+            rgba.parameters[TfToken("file")]=VtValue(SdfAssetPath("textures/albedo.exr","C:/resolved/a/albedo.exr"));
+            auto& extract=network.nodes[root.AppendChild(alpha)];
+            extract.nodeTypeId=TfToken("ND_extract_color4");
+            extract.parameters[TfToken("index")]=VtValue(3);
+            extract.inputConnections[TfToken("in")].push_back({root.AppendChild(image),TfToken("out")});
+            require(prism::materialx::CutoutFiles(capture(network,root)).empty(),"a network without an opacity has a cutout");
+            auto& surface=network.nodes[root.AppendChild(shader)];
+            surface.inputConnections[TfToken("geometry_opacity")].push_back({root.AppendChild(alpha),TfToken("out")});
+            const std::set<std::string> leaf{"C:/resolved/a/albedo.exr"};
+            require(prism::materialx::CutoutFiles(capture(network,root))==leaf,"an opacity's file is not found");
+            extract.parameters[TfToken("index")]=VtValue(0);
+            require(prism::materialx::CutoutFiles(capture(network,root)).empty(),"a colour channel is taken for the alpha");
+            // glTF's alpha counts by its mode, UsdUVTexture's by its output.
+            extract.parameters[TfToken("index")]=VtValue(3);
+            surface.nodeTypeId=TfToken("ND_gltf_pbr_surfaceshader");
+            surface.inputConnections.clear();
+            surface.inputConnections[TfToken("alpha")].push_back({root.AppendChild(alpha),TfToken("out")});
+            require(prism::materialx::CutoutFiles(capture(network,root)).empty(),"glTF's OPAQUE has a cutout");
+            surface.parameters[TfToken("alpha_mode")]=VtValue(1);
+            require(prism::materialx::CutoutFiles(capture(network,root))==leaf,"glTF's MASK has no cutout");
+            surface.nodeTypeId=TfToken("ND_UsdPreviewSurface_surfaceshader");
+            surface.inputConnections.clear();
+            rgba.nodeTypeId=TfToken("ND_UsdUVTexture_23");
+            for (auto const& [output,cutout] : {std::pair{"a",true},std::pair{"r",false}}) {
+                surface.inputConnections[TfToken("opacity")]={{root.AppendChild(image),TfToken(output)}};
+                require(prism::materialx::CutoutFiles(capture(network,root)).empty()!=cutout,
+                        "UsdUVTexture's output does not decide");
+            }
+        }
         std::cout << "captured material graph canonical identity passed\n";
         return 0;
     } catch (const std::exception& error) {

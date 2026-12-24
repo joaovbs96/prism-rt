@@ -1,7 +1,8 @@
 // GPU mip chains keep the image's mean: integer levels are filtered from the
 // unrounded level above and rounded with a dither, within a step of the CPU's
 // prepared levels (texture_writer::BuildMipChain), also for odd sizes, whose
-// texels are the averages of the areas they cover.
+// texels are the averages of the areas they cover, and for levels weighted by
+// the alpha.
 
 #include "device/gpu/texture_budget.h"
 #include "texture/gpu_file.h"
@@ -269,6 +270,101 @@ void areaAverage(uint32_t width, uint32_t height, uint32_t channels)
     std::cout << name << ": largest texel error " << worst << ", largest mean drift " << worstMean << '\n';
 }
 
+// Levels weighted by the alpha: the average of colour times alpha over the
+// average alpha, whatever the colour where the alpha is 0. Texels without alpha
+// have a colour of the covered ones. The GPU copy and reduced images follow.
+void alphaWeighted(uint32_t width, uint32_t height, uint32_t channels, prism::gpu_texture::Component component)
+{
+    using prism::gpu_texture::Component;
+    using prism::texture_writer::Level;
+    const std::string name = "weighted " + std::to_string(width) + "x" + std::to_string(height) + " x" +
+                             std::to_string(channels) + " component " + std::to_string(int(component));
+    const uint32_t alpha = channels - 1;
+    const bool narrow = component == Component::Unorm8;
+    const uint32_t bytes = prism::gpu_texture::ComponentBytes(component);
+    auto image = [&](float outside, bool premultiplied) {
+        std::vector<Level> levels(1);
+        levels[0] = {int(width), int(height), std::vector<float>(size_t(width) * height * channels)};
+        uint64_t state = 5 + width;
+        for (size_t p = 0; p < size_t(width) * height; ++p) {
+            float *texel = levels[0].pixels.data() + p * channels;
+            const uint32_t x = uint32_t(p % width), y = uint32_t(p / width);
+            const bool leaf = 4 * (x / 8) < width / 8 && (x / 8 + y / 8) % 2 == 0;
+            const auto random = [&] { return float(next(state) >> 56) / 255.0f; };
+            texel[alpha] = leaf ? random() : (random(), 0.0f);
+            for (uint32_t c = 0; c < alpha; ++c) {
+                const float color = std::round((0.4f + 0.2f * random()) * 255.0f) / 255.0f;
+                texel[c] = texel[alpha] > 0.0f ? color : outside;
+                if (premultiplied) texel[c] *= texel[alpha];
+            }
+        }
+        return levels;
+    };
+    auto reference = image(0.0f, true), plain = image(0.0f, false), black = plain, bright = image(1.0f, false);
+    const std::vector<float> level0 = black[0].pixels;
+    prism::texture_writer::BuildMipChain(reference, int(channels));
+    prism::texture_writer::BuildMipChain(plain, int(channels));
+    prism::texture_writer::BuildMipChain(black, int(channels), true);
+    prism::texture_writer::BuildMipChain(bright, int(channels), true);
+    check(black[0].pixels == level0, name + ": level 0 changes");
+    double worst = 0.0;
+    bool sameAlpha = true, sameOutside = true, filled = true;
+    for (size_t l = 1; l < black.size(); ++l)
+        for (size_t i = 0; i < black[l].pixels.size(); ++i) {
+            const float value = black[l].pixels[i], coverage = plain[l].pixels[i / channels * channels + alpha];
+            sameOutside = sameOutside && value == bright[l].pixels[i];
+            if (i % channels == alpha) sameAlpha = sameAlpha && value == plain[l].pixels[i];
+            else if (coverage > 0.0f)
+                worst = std::max(worst, std::abs(double(reference[l].pixels[i]) / coverage - value));
+            else filled = filled && value >= 0.39f && value <= 0.61f;
+        }
+    check(sameAlpha, name + ": the alpha changes");
+    check(sameOutside, name + ": the colour of texels without alpha shows");
+    check(filled, name + ": a texel without alpha has another colour than the leaves");
+    check(worst <= 2e-6, name + ": a texel is " + std::to_string(worst) + " from its area's average");
+
+    // The GPU copy.
+    std::vector<uint8_t> native(level0.size() * bytes);
+    for (size_t i = 0; i < level0.size(); ++i)
+        if (narrow) native[i] = uint8_t(std::lround(level0[i] * 255.0f));
+        else std::memcpy(&native[4 * i], &level0[i], 4);
+    const auto payload = prism::gpu_texture::BuildMipChain(native.data(), width, height, channels, component, true);
+    const auto header = prism::gpu_texture::MakeHeader(width, height, channels, component, 0, 0.0f, 0);
+    double step = 0.0;
+    for (uint32_t l = 1; l < header.levelCount; ++l)
+        for (size_t i = 0; i < black[l].pixels.size(); ++i) {
+            uint8_t const *stored = payload.data() + header.levels[l].offset + i * bytes;
+            float value = float(*stored);
+            if (!narrow) std::memcpy(&value, stored, 4);
+            step = std::max(step, std::abs(double(value) - double(black[l].pixels[i]) * (narrow ? 255.0 : 1.0)));
+        }
+    check(step <= (narrow ? 1.0 + 1e-3 : 0.0), name + ": the GPU copy is " + std::to_string(step) + " from the CPU's");
+
+    // A texture budget's reduced image.
+    std::vector<float> reduced = level0;
+    int reducedWidth = int(width), reducedHeight = int(height);
+    prism::device::gpu::Downsample(reduced, reducedWidth, reducedHeight, int(channels), 2, true);
+    check(reducedWidth == black[2].width && reducedHeight == black[2].height && reduced == black[2].pixels,
+          name + ": the reduced image is not the level of its size");
+    std::cout << name << ": largest texel error " << worst << ", GPU copy " << step << '\n';
+}
+
+// An image without any alpha, or without an alpha channel, keeps its levels.
+void alphaWeightedUnchanged(int channels, float alpha)
+{
+    std::vector<prism::texture_writer::Level> plain(1);
+    plain[0] = {21, 34, std::vector<float>(size_t(21) * 34 * channels)};
+    uint64_t state = 3;
+    for (size_t i = 0; i < plain[0].pixels.size(); ++i)
+        plain[0].pixels[i] = channels == 4 && i % 4 == 3 ? alpha : float(next(state) >> 40) / float(1u << 24);
+    auto weighted = plain;
+    prism::texture_writer::BuildMipChain(plain, channels);
+    prism::texture_writer::BuildMipChain(weighted, channels, true);
+    bool same = true;
+    for (size_t l = 0; l < plain.size(); ++l) same = same && plain[l].pixels == weighted[l].pixels;
+    check(same, "weighted levels of " + std::to_string(channels) + " channels, alpha " + std::to_string(alpha) + ", differ");
+}
+
 } // namespace
 
 int main()
@@ -301,6 +397,14 @@ int main()
         againstCpu(37, 23, 3, component);
         againstCpu(100, 7, 1, component);
     }
+    for (Component component : {Component::Unorm8, Component::Float32}) {
+        alphaWeighted(256, 128, 4, component);
+        alphaWeighted(150, 77, 4, component);
+        alphaWeighted(65, 65, 2, component);
+    }
+    alphaWeightedUnchanged(4, 0.0f);
+    alphaWeightedUnchanged(3, 0.0f);
+    alphaWeightedUnchanged(1, 0.0f);
     if (failures) {
         std::cerr << failures << " check(s) failed\n";
         return 1;

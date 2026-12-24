@@ -3,6 +3,7 @@
 
 #include "material/mdl/mdl_material.h"
 #include "core/exit_guard.h"
+#include "material/materialx/cutout_textures.h"
 #include "material/mdl/class_programs.h"
 #include "material/mdl/material_compiler_internal.h"
 #include "core/numeric_locale.h"
@@ -19,6 +20,30 @@ bool ResolveObjectSpace(prism::ObjectSpace const& space, prism::ObjectTransform*
     if (!space.fixed) return false;
     *out = prism::ObjectTransformOf(*space.fixed);
     return true;
+}
+
+// sRGB images decode in the texture service, before their mips are built; every
+// later reader of the document sees them as linear. Files whose alpha is the
+// material's cutout get their marked name (cutout_textures.h).
+static void PrepareDocumentTextures(MaterialX::DocumentPtr const& doc, std::string const& materialName,
+                                    std::string const& mtlxPath, mdl::Context const& context)
+{
+    MDLGenerator::predecodeSrgbImages(doc);
+    prism::materialx::MarkCutoutTextures(doc, materialName, [&](std::string const& name) {
+        // Beside the document, or where the SDK looks for the module's textures.
+        std::string marked =
+            prism::materialx::PublishCutoutResource(prism::Utf8Path(mtlxPath).parent_path(), name);
+        if (marked.empty())
+            for (std::string const& directory : context.get_resource_paths())
+                if (marked = prism::materialx::PublishCutoutResource(prism::Utf8Path(directory), name); !marked.empty())
+                    break;
+        // Problems the MDL compiler reports name the published copy.
+        if (!marked.empty()) {
+            prism::Logger const& logger = prism::logging::Current();
+            logger.aliasFile(prism::Utf8(prism::Utf8Path(marked).filename()), logger.authoredFile(name));
+        }
+        return marked;
+    });
 }
 
 class MDLMaterial::OutputPrograms final : public prism::MaterialOutputs {
@@ -266,9 +291,7 @@ MDLMaterial::MDLMaterial(const std::string& mtlx_path,
         selectedMaterial->setName("PrismMaterial");
         mat_name = selectedMaterial->getName();
     }
-    // sRGB images decode in the texture service, before their mips are
-    // built; every later reader of the document sees them as linear.
-    MDLGenerator::predecodeSrgbImages(doc);
+    PrepareDocumentTextures(doc, mat_name, mtlx_path, mdl_context);
 
     GeneratedMDL gen = generator.generate(doc, mat_name, *settings.color, settings.generationCache,
                                           settings.mediaUnits);
@@ -451,7 +474,7 @@ std::unique_ptr<MDLMaterial::ClassProbe> MDLMaterial::ProbeClass(
             mat_name = material->getName();
             break;
         }
-    MDLGenerator::predecodeSrgbImages(doc);
+    PrepareDocumentTextures(doc, mat_name, mtlx_path, mdl_context);
     GeneratedMDL gen = generator.generate(doc, mat_name, *settings.color, settings.generationCache);
     if (!gen.success || prism::exit_guard::Exiting()) return nullptr;
     mdl::MaterialCompiler compiler(mdl_context, mx_mdl_path);

@@ -3,6 +3,8 @@
 // The filter of MIP levels: a texel is the average of the area it covers in
 // the level above. That is two texels per axis for an even size, and three for
 // an odd one (halved with floor), the outer two weighted by the part covered.
+// The other channels of an image whose alpha cuts a surface out are weighted by
+// that alpha too, so that the texels it removes do not colour the rest.
 
 #include <cstdint>
 #include <vector>
@@ -14,7 +16,16 @@ namespace prism::mip_filter {
 struct Span {
     uint32_t first = 0, count = 1;
     float left = 0.0f, middle = 0.0f, right = 0.0f;
+
+    float weight(uint32_t i) const
+    {
+        if (count < 3) return count == 2 ? 0.5f : 1.0f;
+        return i == 0 ? left : i == 1 ? middle : right;
+    }
 };
+
+// The channel that a material's lookup returns as alpha, or -1.
+constexpr int AlphaChannel(int channels) { return channels == 2 ? 1 : channels >= 4 ? 3 : -1; }
 
 // `destination` is max(1, source / 2).
 inline std::vector<Span> Spans(uint32_t source, uint32_t destination)

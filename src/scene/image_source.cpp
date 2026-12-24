@@ -10,6 +10,7 @@
 
 #include "cache/cache.h"
 #include "core/utf8_path.h"
+#include "material/materialx/cutout_textures.h"
 #include "material/mdl/context.h"
 #include "texture/texture_service.h"
 
@@ -205,6 +206,7 @@ void Release(std::filesystem::path const& cacheDirectory, std::string const& con
     registry.users.erase(found);
     std::error_code ignored;
     std::filesystem::remove(file, ignored);
+    std::filesystem::remove(folder / materialx::CutoutResourceName(content + ".exr"), ignored);
     std::filesystem::remove(folder, ignored);                         // only when empty
     std::filesystem::remove(folder.parent_path(), ignored);           // likewise
 }

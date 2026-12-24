@@ -60,7 +60,9 @@ struct Level {
 // format exactly as it did from the float .tx.exr: all values k/255 in
 // [0, 1] (an 8-bit image after a lossless transform), and the largest finite
 // magnitude. They describe level 0.
-enum Flags : uint32_t { kQuantized8 = 1u };
+// kAlphaWeighted: the levels average the other channels weighted by the alpha
+// (TexturePrepareOptions::alphaWeightedLevels).
+enum Flags : uint32_t { kQuantized8 = 1u, kAlphaWeighted = 2u };
 
 struct Header {
     char magic[8];
@@ -106,9 +108,10 @@ PRISM_INTERNAL_API Header MakeHeader(uint32_t width, uint32_t height, uint32_t c
 // texels of `component`), as MakeHeader(..., 0) lays it out. Each level is
 // filtered from the unrounded previous one with the arithmetic of the CPU's
 // prepared levels (texture_writer::BuildMipChain: the average of the area a
-// texel covers, mip_filter.h) and rounded to the component.
+// texel covers, mip_filter.h; with `alphaWeighted` as there) and rounded to the
+// component.
 PRISM_INTERNAL_API std::vector<uint8_t> BuildMipChain(void const *level0, uint32_t width, uint32_t height, uint32_t channels,
-                                   Component component);
+                                   Component component, bool alphaWeighted = false);
 
 // Compresses `payload` (header.payloadBytes, as MakeHeader laid it out) into
 // frames, writes the file to a temporary sibling of `path`, flushes it to

@@ -6,6 +6,7 @@
 
 #include "renderer/render_defaults.h"
 #include "texture/mip_filter.h"
+#include "texture/texture_writer.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -99,9 +100,20 @@ inline size_t CapImageDimension(std::vector<ImageFootprint> const& images, std::
 }
 
 // Box-filters `pixels` (width x height x channels) down by 2^shift in place;
-// returns the new size.
-inline void Downsample(std::vector<float>& pixels, int& width, int& height, int channels, int shift)
+// returns the new size. `alphaWeighted`: as texture_writer::BuildMipChain.
+inline void Downsample(std::vector<float>& pixels, int& width, int& height, int channels, int shift,
+                       bool alphaWeighted = false)
 {
+    if (alphaWeighted && shift > 0) {
+        std::vector<texture_writer::Level> levels(1);
+        levels[0] = {width, height, std::move(pixels)};
+        texture_writer::BuildMipChain(levels, channels, true);
+        texture_writer::Level& level = levels[std::min(size_t(shift), levels.size() - 1)];
+        pixels = std::move(level.pixels);
+        width = level.width;
+        height = level.height;
+        return;
+    }
     for (int s = 0; s < shift && (width > 1 || height > 1); ++s) {
         const int w = std::max(1, width / 2), h = std::max(1, height / 2);
         // Odd sizes: the 2 x 2 texels below leave out the last row or column.

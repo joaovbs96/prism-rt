@@ -71,6 +71,7 @@ EntryInfo Classify(std::filesystem::path const& relative)
         info.cls = EntryClass::Entry;
         info.pool = Pool::Scene;
         info.fingerprint = top == "fingerprints";
+        info.cutout = top == "materials" && name.find(std::string(kCutoutMark) + ".") != std::string_view::npos;
         return info;
     }
     if (top == "vulkan" || top == "metal" || top == "report" || top == "gpu-programs" || top == "gpu-structure" ||
@@ -81,6 +82,13 @@ EntryInfo Classify(std::filesystem::path const& relative)
         return info;
     }
     return info;
+}
+
+uint64_t CountedBytes(EntryInfo const& info, std::filesystem::path const& file, uint64_t bytes)
+{
+    if (!info.cutout) return bytes;
+    std::error_code error;
+    return std::filesystem::hard_link_count(file, error) > 1 && !error ? 0 : bytes;
 }
 
 std::string PipelineCacheTag(std::string_view filename)

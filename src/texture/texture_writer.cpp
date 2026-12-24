@@ -176,8 +176,63 @@ std::string PreparedCompression(std::string const &configured)
     return configured.empty() ? std::string("zip:1") : configured;
 }
 
-void BuildMipChain(std::vector<Level> &levels, int channels)
+namespace {
+
+// Weights the levels below levels[first] by their alpha, which is averaged
+// already. Without any alpha in the image they stay plain averages.
+void WeightByAlpha(std::vector<Level> &levels, size_t first, int channels, int alpha)
 {
+    if (!(levels.back().pixels[alpha] > 0.0f)) return;
+    for (size_t l = first + 1; l < levels.size(); ++l) {
+        Level const &src = levels[l - 1];
+        Level &dst = levels[l];
+        const auto columns = mip_filter::Spans(uint32_t(src.width), uint32_t(dst.width));
+        const auto lines = mip_filter::Spans(uint32_t(src.height), uint32_t(dst.height));
+        tbb::parallel_for(tbb::blocked_range<int>(0, dst.height, 16), [&](tbb::blocked_range<int> const &rows) {
+            std::vector<float> sum(channels);
+            for (int y = rows.begin(); y < rows.end(); ++y)
+                for (int x = 0; x < dst.width; ++x) {
+                    std::fill(sum.begin(), sum.end(), 0.0f);
+                    float total = 0.0f;
+                    for (uint32_t r = 0; r < lines[y].count; ++r)
+                        for (uint32_t c = 0; c < columns[x].count; ++c) {
+                            const float *texel = src.pixels.data() +
+                                (size_t(lines[y].first + r) * src.width + columns[x].first + c) * channels;
+                            if (!(texel[alpha] > 0.0f)) continue;
+                            const float weight = lines[y].weight(r) * columns[x].weight(c) * texel[alpha];
+                            total += weight;
+                            for (int i = 0; i < channels; ++i) sum[i] += weight * texel[i];
+                        }
+                    if (!(total > 0.0f)) continue;
+                    float *out = dst.pixels.data() + (size_t(y) * dst.width + x) * channels;
+                    for (int i = 0; i < channels; ++i)
+                        if (i != alpha) out[i] = sum[i] / total;
+                }
+        });
+    }
+    for (size_t l = levels.size() - 1; l-- > first + 1;) {
+        Level const &next = levels[l + 1];
+        Level &level = levels[l];
+        tbb::parallel_for(tbb::blocked_range<int>(0, level.height, 16), [&](tbb::blocked_range<int> const &rows) {
+            for (int y = rows.begin(); y < rows.end(); ++y)
+                for (int x = 0; x < level.width; ++x) {
+                    float *out = level.pixels.data() + (size_t(y) * level.width + x) * channels;
+                    if (out[alpha] > 0.0f) continue;
+                    const float *over = next.pixels.data() +
+                        (size_t(std::min(y / 2, next.height - 1)) * next.width + std::min(x / 2, next.width - 1)) *
+                            channels;
+                    for (int i = 0; i < channels; ++i)
+                        if (i != alpha) out[i] = over[i];
+                }
+        });
+    }
+}
+
+} // namespace
+
+void BuildMipChain(std::vector<Level> &levels, int channels, bool alphaWeighted)
+{
+    const size_t first = levels.size() - 1;
     while (levels.back().width > 1 || levels.back().height > 1) {
         Level const &src = levels.back();
         Level dst;
@@ -216,6 +271,8 @@ void BuildMipChain(std::vector<Level> &levels, int channels)
         });
         levels.push_back(std::move(dst));
     }
+    if (const int alpha = mip_filter::AlphaChannel(channels); alphaWeighted && alpha >= 0)
+        WeightByAlpha(levels, first, channels, alpha);
 }
 
 namespace {

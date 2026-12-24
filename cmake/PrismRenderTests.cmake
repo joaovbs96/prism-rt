@@ -3223,6 +3223,26 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 FIXTURES_REQUIRED "prism_cutout_leaves_cpu_texture;${_prefix}_texture")
         endif()
     endforeach()
+    # Textures whose alpha is the cutout, from each kind of scene: the colour of
+    # the texels that the material cuts out is not seen in small leaves.
+    if(TARGET prism_hydra_render AND Python3_EXECUTABLE)
+        foreach(_device IN LISTS _prism_thin_shadow_devices)
+            foreach(_route usd mtlx gltf obj udim)
+                set(_test prism_cutout_colors_${_device}_${_route})
+                set(_dir "${CMAKE_BINARY_DIR}/cutout_colors/${_device}_${_route}")
+                set(_hydra "")
+                if(_route MATCHES "^(usd|udim)$")
+                    set(_hydra --hydra $<TARGET_FILE:prism_hydra_render>)
+                endif()
+                add_test(NAME ${_test}
+                    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/materials/cutout_texture_routes.py"
+                        ${_route} --renderer $<TARGET_FILE:PrismRT> --compare $<TARGET_FILE:prism_compare_images>
+                        --device ${_device} --work "${_dir}/work" ${_hydra})
+                set_tests_properties(${_test} PROPERTIES
+                    ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_device};PRISM_CACHE_DIR=${_dir}/cache")
+            endforeach()
+        endforeach()
+    endif()
     # Manifold next-event estimation (shaders/integrator/mnee.h): a sphere
     # light inside a glass globe (two refractions) and inside a solid glass
     # ball (one), and a textured emissive sphere (varying emission through a

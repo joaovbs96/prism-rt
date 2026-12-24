@@ -59,7 +59,7 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 | Metallic materials differ by noise at a fixed sample count | MaterialX 1.39.6 layers its conductors instead of mixing them | A source build against MaterialX 1.39.5 |
 | `gltf_pbr` with IOR 1 and no `specular` input has no white grazing reflection. A double-sided emissive USD mesh with `gltf_pbr` also emits from its back | Fixes, to match the glTF loader | No switch ([details](../materialx_compatibility.md#gltf_pbr-at-ior-1)) |
 | Some textured GPU renders differ slightly | GPU mip levels now keep their mean | No switch |
-| Leaves and other cutouts look different from far away | Fix: their opacity is no longer filtered | No switch |
+| Leaves and other cutouts look different from far away | Fixes: their opacity is no longer filtered, and texels that the cutout removes have no part in the colour | No switch |
 | Textures whose size is not a power of two look different from far away | Fix: the small mip levels average the whole texture | No switch |
 | Rare very bright pixels in smooth glass are gone | Fix | No switch |
 

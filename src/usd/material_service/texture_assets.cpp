@@ -232,6 +232,7 @@ void CollectTextureWork(const NetworkSnapshot& network,
                         std::vector<TextureWork>* result)
 {
     const auto read = ReadNodes(network);
+    const auto cutouts = prism::materialx::CutoutFiles(network);
     for (const auto& node : network.nodes) {
         for (const auto& parameter : node.parameters) {
             if (!IsTextureParameter(parameter.name, parameter.data.value)) continue;
@@ -258,6 +259,7 @@ void CollectTextureWork(const NetworkSnapshot& network,
             work.resolverContext = resolverContext;
             work.sourceVersion = sourceVersion;
             work.unread = !read.contains(node.name);
+            work.cutout = cutouts.contains(prism::materialx::CapturedFile(value));
             const std::string type = node.type.GetString();
             // As MDLGenerator::predecodeSrgbImages: colour image nodes, and
             // UsdUVTextures whose r, g, b outputs nothing reads.
@@ -278,7 +280,7 @@ void CollectTextureWork(const NetworkSnapshot& network,
                  (prism::materialx::IsPreviewTextureType(node.type) && !readsChannel()));
             const std::string identity = work.authored + "\n" + work.preResolved + "\n" +
                 resolverContext.GetDebugString() + "\n" + sourceVersion + "\n" + work.extension +
-                (work.srgb ? "\nsrgb" : "") + (work.unread ? "\nunread" : "");
+                (work.srgb ? "\nsrgb" : "") + (work.cutout ? "\ncutout" : "") + (work.unread ? "\nunread" : "");
             if (seen->insert(identity).second) result->push_back(std::move(work));
         }
     }

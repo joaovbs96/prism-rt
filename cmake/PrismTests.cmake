@@ -1737,6 +1737,11 @@ if(TARGET prism_compare_images)
     prism_add_shared_programs_test(gltf_spheres -DCLASS=2 -DAUTO=1 -DSHARED=1 -DTOLERANCE=1e-5
         "-DARGS=--scene ${CMAKE_SOURCE_DIR}/tests/gltf/metal_rough_spheres.gltf --env ${CMAKE_SOURCE_DIR}/tests/gltf/studio_env.hdr --camera-position 0,0,12 --camera-target 0,0,0")
 endif()
+# Textures whose alpha is their material's cutout (material/materialx/cutout_textures.h).
+add_executable(prism_cutout_textures_test tests/unit/materials/cutout_textures.cpp)
+target_link_libraries(prism_cutout_textures_test PRIVATE PrismRT::core)
+add_test(NAME prism_cutout_textures_test COMMAND prism_cutout_textures_test)
+set_tests_properties(prism_cutout_textures_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 # The material planner and layout rules (PRISM_VULKAN_CALLABLES),
 # without a device.
 add_executable(prism_material_planner_test tests/unit/materials/planner_test.cpp)

@@ -60,6 +60,7 @@ set(_prism_gpu_test_patterns
     "^prism_cutout_two_lights_(vulkan|metal)_((clear|open)_render|match|parity)$"
     "^prism_small_texture_(vulkan|metal)_((constant|texture|direct)_(render|match)|parity)$"
     "^prism_cutout_leaves_(vulkan|metal)_((constant|texture)_render|match|parity)$"
+    "^prism_cutout_colors_(vulkan|metal)_(usd|mtlx|gltf|obj|udim)$"
     "^prism_mnee_(globe|ball|textured_bulb|textured_bulb_bilinear|textured_bulb_reference)_(vulkan|metal)_(kernel|callables)(_render|_parity|_repeat_render|_repeat)?$"
     "^prism_mnee_tumbling_(vulkan|metal)_(kernel|callables)(_render_(true|false))?$"
     "^prism_thin_glass_medium_(vulkan|metal)_(render|parity|(top|bottom)_(left|right))$"

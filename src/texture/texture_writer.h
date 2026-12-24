@@ -31,7 +31,10 @@ struct Level {
 // Appends the mip levels below levels.back() (the top level on entry) until a
 // 1x1 level, by area average (mip_filter.h): make_texture's box filter where
 // both sizes are even; its bilinear sample for odd sizes would drop texels.
-PRISM_INTERNAL_API void BuildMipChain(std::vector<Level> &levels, int channels);
+// `alphaWeighted`: the other channels are averaged weighted by the alpha, in the
+// same space as without it (linear once decoded). Texels without alpha take the
+// average of the covered ones around them, from the next level.
+PRISM_INTERNAL_API void BuildMipChain(std::vector<Level> &levels, int channels, bool alphaWeighted = false);
 
 // Writes `levels` (a full chain from BuildMipChain) to `path` as a tiled,
 // mipmapped float OpenEXR texture with `spec`'s channel names, alpha

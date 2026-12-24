@@ -315,6 +315,7 @@ DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareO
     }
     if (result.component == gpu_texture::Component::Float16 || result.component == gpu_texture::Component::Float32)
         gpu_texture::FloatStatistics(result.pixels.data(), result.pixels.size(), &result.gpuFlags, &result.gpuPeak);
+    if (options.alphaWeightedLevels) result.gpuFlags |= gpu_texture::kAlphaWeighted;
     result.width = displayWidth;
     result.height = displayHeight;
     result.channels = outChannels;
@@ -335,7 +336,8 @@ bool WriteGpuFile(std::filesystem::path const &path, DecodedImage const &decoded
     const void *level0 = decoded.component == gpu_texture::Component::Float32
         ? static_cast<const void *>(decoded.pixels.data()) : static_cast<const void *>(decoded.gpuNative.data());
     const std::vector<uint8_t> payload = gpu_texture::BuildMipChain(level0, width, height, channels,
-                                                                    decoded.component);
+                                                                    decoded.component,
+                                                                    decoded.gpuFlags & gpu_texture::kAlphaWeighted);
     return gpu_texture::Write(path, header, payload.data(), error, fileBytes);
 }
 

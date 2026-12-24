@@ -99,17 +99,19 @@ bool UsesStoredMips(gpu_texture::Header const& h)
 
 // Adds the levels of an image whose size is not a power of two to its staged
 // level 0: a blit takes one bilinear sample per texel, which is the average
-// (mip_filter.h) only where the level above has even sizes.
-void StageOddLevels(PreparedImage& image, Storage storage, int stored)
+// (mip_filter.h) only where the level above has even sizes. Levels weighted by
+// the alpha always need them.
+void StageLevels(PreparedImage& image, Storage storage, int stored, bool alphaWeighted)
 {
     const auto width = uint32_t(image.width), height = uint32_t(image.height);
-    if (image.levels == 1 || (std::has_single_bit(width) && std::has_single_bit(height))) return;
+    if (image.levels == 1 || (!alphaWeighted && std::has_single_bit(width) && std::has_single_bit(height))) return;
     const auto component = storage == Storage::Unorm8 ? gpu_texture::Component::Unorm8
         : storage == Storage::Unorm16                 ? gpu_texture::Component::Unorm16
         : storage == Storage::Float16                 ? gpu_texture::Component::Float16
                                                       : gpu_texture::Component::Float32;
     const auto header = gpu_texture::MakeHeader(width, height, uint32_t(stored), component, 0, 0.0f, 0);
-    const auto chain = gpu_texture::BuildMipChain(image.staging.data.get(), width, height, uint32_t(stored), component);
+    const auto chain = gpu_texture::BuildMipChain(image.staging.data.get(), width, height, uint32_t(stored), component,
+                                                  alphaWeighted);
     image.staging = Bytes(chain.size());
     std::memcpy(image.staging.data.get(), chain.data(), chain.size());
     for (uint32_t l = 0; l < image.levels; ++l) image.levelOffsets.push_back(VkDeviceSize(header.levels[l].offset));
@@ -812,7 +814,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
             std::fill(pixels.begin(), pixels.end(), 0.0f);
         const uint64_t readTime = nanosecondsSince(readStart);
         const auto convertStart = Clock::now();
-        gpu::Downsample(pixels, width, height, channels, shift[i]);
+        gpu::Downsample(pixels, width, height, channels, shift[i], resource->alphaWeighted());
         struct Scan {
             bool quantized;
             float peak;
@@ -850,7 +852,7 @@ bool VulkanDevice::Impl::uploadImages(std::string* error)
                         EncodeTexel(storage, c < channels ? pixels[p * channels + c] : 0.0f,
                                     out.staging.data.get() + (p * stored + c) * componentBytes);
             });
-        StageOddLevels(out, storage, stored);
+        StageLevels(out, storage, stored, resource->alphaWeighted());
         profileImage(*resource, out, channels, shift[i], readTime, nanosecondsSince(convertStart));
         if (uploadProgress) uploadProgress->Add(Phase::Upload);
     };

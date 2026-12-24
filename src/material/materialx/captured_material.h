@@ -8,6 +8,7 @@
 #include <pxr/usd/sdf/path.h>
 #include "texture/texture_service.h"
 #include "core/internal_export.h"
+#include "cutout_textures.h"
 #include "udim_resource.h"
 #include <MaterialXCore/Document.h>
 
@@ -18,6 +19,9 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <optional>
+#include <set>
+#include <string_view>
 #include <vector>
 #include <mutex>
 
@@ -182,6 +186,73 @@ inline CapturedMaterialGraph CaptureMaterialGraph(HdMaterialNetworkInterface& ne
         result.terminals.emplace_back(name, std::move(connection.second));
     }
     return result;
+}
+
+// What a texture parameter's value names; empty for other values.
+inline std::string CapturedFile(const VtValue& value) {
+    if (value.IsHolding<std::string>()) return value.UncheckedGet<std::string>();
+    if (!value.IsHolding<SdfAssetPath>()) return {};
+    const auto& asset = value.UncheckedGet<SdfAssetPath>();
+    return asset.GetResolvedPath().empty() ? asset.GetAssetPath() : asset.GetResolvedPath();
+}
+
+// A captured network, for CollectCutoutFiles.
+struct CapturedCutoutGraph {
+    using Node = const CapturedNode*;
+    const CapturedMaterialGraph& graph;
+
+    Node find(const TfToken& name) const {
+        for (const auto& node : graph.nodes) if (node.name == name) return &node;
+        return nullptr;
+    }
+    static const VtValue* value(Node node, const char* input) {
+        for (const auto& parameter : node->parameters)
+            if (parameter.name == input) return &parameter.data.value;
+        return nullptr;
+    }
+    // Of a definition's name: ND_extract_color4, ND_UsdUVTexture_23.
+    static std::string category(Node node) {
+        std::string_view type = node->type.GetString();
+        if (type.starts_with("ND_")) type.remove_prefix(3);
+        for (std::string_view name : {"image", "tiledimage", "hextiledimage", "gltf_image", "gltf_colorimage",
+                                      "UsdUVTexture", "extract", "separate4", "swizzle", "combine2", "combine3",
+                                      "combine4", "convert", "dot", "clamp", "smoothstep", "power", "multiply", "min",
+                                      "ifgreater", "ifgreatereq"})
+            if (type == name || (type.starts_with(name) && type[name.size()] == '_')) return std::string(name);
+        return {};
+    }
+    std::pair<Node, std::string> source(Node node, const char* input) const {
+        for (const auto& connection : node->connections)
+            if (connection.input == input && !connection.connections.empty())
+                return {find(connection.connections.front().upstreamNodeName),
+                        connection.connections.front().upstreamOutputName.GetString()};
+        return {};
+    }
+    std::optional<float> number(Node node, const char* input) const {
+        const VtValue* found = source(node, input).first ? nullptr : value(node, input);
+        if (found && found->IsHolding<float>()) return found->UncheckedGet<float>();
+        if (found && found->IsHolding<int>()) return float(found->UncheckedGet<int>());
+        return std::nullopt;
+    }
+    static std::string text(Node node, const char* input) {
+        const VtValue* found = value(node, input);
+        if (found && found->IsHolding<TfToken>()) return found->UncheckedGet<TfToken>().GetString();
+        return found && found->IsHolding<std::string>() ? found->UncheckedGet<std::string>() : std::string();
+    }
+    static std::string file(Node node) {
+        const VtValue* found = value(node, "file");
+        return found ? CapturedFile(*found) : std::string();
+    }
+};
+
+// The files (CapturedFile) whose alpha is the network's cutout, as
+// MarkCutoutTextures finds them in its document.
+inline std::set<std::string> CutoutFiles(const CapturedMaterialGraph& graph) {
+    std::set<std::string> files;
+    const CapturedCutoutGraph network{graph};
+    for (const auto& terminal : graph.terminals)
+        CollectCutoutFiles(network, network.find(terminal.second.upstreamNodeName), &files);
+    return files;
 }
 
 // A member of a package (a .usdz file's, or an image that a file format plugin reads for its

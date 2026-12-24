@@ -77,6 +77,8 @@ In Hydra, a new config or working space rebuilds the scene. Each hdPrism instanc
 
 sRGB images are decoded before filtering, so mip levels have the correct brightness. One exception: if a material reads a single channel (`r`, `g` or `b`) of an sRGB `UsdUVTexture`, that texture is not decoded.
 
+If the alpha of a texture is the opacity of its material, as on most leaves, the mip levels average the colours weighted by the alpha. If the colour and the opacity are in separate files, the colour is averaged without the opacity, so give the empty parts of the colour texture the colour of the leaf.
+
 ### Untagged colours
 
 A colour without a colour space follows the untagged colour policy. Set it with `--untagged-colors`, `prism:materials:untaggedColors`, `PRISM_UNTAGGED_COLORS`, or `Renderer(untagged_colors=...)` in Python.

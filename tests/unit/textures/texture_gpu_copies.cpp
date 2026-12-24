@@ -98,6 +98,8 @@ int main()
         gamma.gamma = 2.2f;
         // Decoded sRGB texels: half floats, from the decode and the .tx.exr alike.
         const prism::TexturePrepareOptions srgb = prism::MdlTexturePrepareOptions(2.2f);
+        const prism::TexturePrepareOptions cutout = prism::MdlTexturePrepareOptions(1.0f, true);
+        const prism::TexturePrepareOptions srgbCutout = prism::MdlTexturePrepareOptions(2.2f, true);
         const std::vector<Case> cases = {
             {"rgb8.png", OIIO::TypeDesc::UINT8, 37, 23, 3, {}, plain, Component::Unorm8},
             {"rgba8_frames.png", OIIO::TypeDesc::UINT8, 600, 500, 4, {}, plain, Component::Unorm8},
@@ -111,6 +113,8 @@ int main()
             {"rgb8_srgb.png", OIIO::TypeDesc::UINT8, 35, 26, 3, {}, srgb, Component::Float16},
             {"rgba8_srgb.png", OIIO::TypeDesc::UINT8, 31, 22, 4, {}, srgb, Component::Float16},
             {"rgb16_srgb.png", OIIO::TypeDesc::UINT16, 29, 19, 3, {}, srgb, Component::Float16},
+            {"rgba8_cutout.png", OIIO::TypeDesc::UINT8, 40, 25, 4, {}, cutout, Component::Unorm8},
+            {"rgba8_srgb_cutout.png", OIIO::TypeDesc::UINT8, 30, 23, 4, {}, srgbCutout, Component::Float16},
         };
         for (Case const &c : cases) writeSource(base / "sources" / c.file, c);
 
@@ -237,6 +241,73 @@ int main()
             auto single = service->prepare(dot, plain);
             check(service->gpuImage(*single, 16, &error) == single->gpuCopyPath(),
                   "a single-level copy was widened");
+        }
+
+        // Levels weighted by the alpha (a cutout's texture) and plain ones of
+        // the same file, black where the alpha is 0: two textures, on disk too,
+        // in the prepared file, its copy and the 16-bit sibling.
+        {
+            const fs::path leaf = base / "sources" / "leaf8.png";
+            {
+                OIIO::ImageSpec spec(64, 64, 4, OIIO::TypeDesc::UINT8);
+                spec.channelnames = {"R", "G", "B", "A"};
+                spec.alpha_channel = 3;
+                spec.attribute("oiio:UnassociatedAlpha", 1);
+                std::vector<uint8_t> texels(64 * 64 * 4, 0);
+                for (size_t p = 0; p < 64 * 64; ++p)
+                    if (p % 64 % 4 == 1 && p / 64 < 40) {
+                        const uint8_t texel[4] = {60, 150, 40, 255};
+                        std::memcpy(&texels[p * 4], texel, 4);
+                    }
+                OIIO::ImageBuf image(spec);
+                image.set_pixels(OIIO::ROI(0, 64, 0, 64, 0, 1, 0, 4), OIIO::TypeDesc::UINT8, texels.data());
+                check(image.write(leaf.string()), "cannot write the leaf");
+            }
+            const prism::TexturePrepareOptions unweighted = prism::MdlTexturePrepareOptions(1.0f);
+            // The second service finds the files of the first.
+            for (int run = 0; run < 2; ++run) {
+                prism::TextureService::RequestGpuCopies(run == 0);
+                auto service = serviceAt(base / "weighted");
+                auto weighted = service->prepare(leaf, cutout), plainLeaf = service->prepare(leaf, unweighted);
+                check(weighted->alphaWeighted() && !plainLeaf->alphaWeighted() &&
+                          weighted->preparedPath() != plainLeaf->preparedPath() &&
+                          weighted->gpuCopyPath() != plainLeaf->gpuCopyPath(),
+                      "a cutout's texture and the plain one share their files");
+                check(service->sourceIdentity(leaf, cutout) != service->sourceIdentity(leaf, unweighted),
+                      "a cutout's texture and the plain one share their identity");
+                // Texel (3, 3) of level 2, 16 x 16: a quarter of it is leaf.
+                const float expected[4] = {60 / 255.0f, 150 / 255.0f, 40 / 255.0f, 0.25f};
+                auto texel = [](fs::path const &path) {
+                    std::vector<float> level(16 * 16 * 4);
+                    auto in = OIIO::ImageInput::open(path.string());
+                    check(in && in->read_image(0, 2, 0, 4, OIIO::TypeDesc::FLOAT, level.data()), "cannot read a level");
+                    level.erase(level.begin(), level.begin() + (3 * 16 + 3) * 4);
+                    return level;
+                };
+                const std::vector<float> w = texel(weighted->preparedPath()), p = texel(plainLeaf->preparedPath());
+                for (int c = 0; c < 4; ++c) {
+                    check(std::abs(w[c] - expected[c]) < 1e-5f, "a cutout's prepared level is not the leaf's colour");
+                    check(std::abs(p[c] - expected[c] * (c < 3 ? 0.25f : 1.0f)) < 1e-5f, "a plain level is not the average");
+                }
+                for (int bits : {8, 16}) {
+                    std::string error;
+                    prism::gpu_texture::Header header{};
+                    std::vector<uint8_t> payload;
+                    const fs::path copy = service->gpuImage(*weighted, bits, &error);
+                    check(!copy.empty() && prism::gpu_texture::Read(copy, &header, &payload, &error), "no copy: " + error);
+                    if (payload.empty()) continue;
+                    check(header.flags & prism::gpu_texture::kAlphaWeighted, "a cutout's copy is not marked");
+                    bool leafColored = true;
+                    for (uint32_t l = 1; l < header.levelCount; ++l)
+                        for (size_t i = 0; i < size_t(header.levels[l].width) * header.levels[l].height * 4; ++i) {
+                            if (i % 4 == 3) continue;
+                            uint16_t v = 0;
+                            std::memcpy(&v, payload.data() + header.levels[l].offset + i * (bits / 8), bits / 8);
+                            leafColored = leafColored && std::abs(v / (bits == 8 ? 255.0f : 65535.0f) - expected[i % 4]) <= 2e-5f;
+                        }
+                    check(leafColored, "a level of a cutout's " + std::to_string(bits) + "-bit copy is not of the leaf's colour");
+                }
+            }
         }
 
         // Copies a cold preparation writes count against the budget too.
