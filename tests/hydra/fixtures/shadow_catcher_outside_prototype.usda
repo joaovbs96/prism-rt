@@ -1,0 +1,37 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# A constant array of shadow catcher values whose prototype lies outside the
+# instancer and doesn't inherit it: each tile takes its own value, no warning.
+def Xform "World"
+{
+    def PointInstancer "Tiles"
+    {
+        point3f[] positions = [(-0.6, 0, 0), (0.6, 0, 0)]
+        bool[] primvars:prism:shadowCatcher = [1, 0]
+        int[] protoIndices = [0, 0]
+        rel prototypes = </World/Prototypes/Tile>
+    }
+
+    def Scope "Prototypes"
+    {
+        def Cube "Tile"
+        {
+            double size = 1
+        }
+    }
+
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 1000)
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 36
+        double3 xformOp:translate = (0, 0, 5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+}

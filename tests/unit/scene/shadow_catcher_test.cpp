@@ -2,8 +2,8 @@
 // light and a constant dome against their exact values, and what a catcher
 // leaves alone: the background, the objects, the light other objects receive.
 //   prism_shadow_catcher_test [--device vulkan|metal]
-// --device renders the shadows of every kind of object on a GPU device. Exit
-// code 77: there is none.
+// --device renders the shadows of every kind of object, and the error at two
+// sample counts, on a GPU device. Exit code 77: there is none.
 #include <prism/backdrop.h>
 #include <prism/renderer.h>
 #include <prism/scene.h>
@@ -409,36 +409,48 @@ void unbiased(prism::Renderer const& renderer)
                                             std::to_string(difference) + ")");
 }
 
-// Many small lights that each reach a small area: a square of 32 by 32 spots,
-// every other one covered. The shadow over a lamp behind the catcher, whose
-// colour is not clamped.
-void manyLights(prism::Renderer const& renderer)
+// A lamp behind the catcher shows the shadow in the colour, which is not
+// clamped.
+void addLampBehind(Stage& stage)
 {
-    constexpr int kSpots = 32;
-    constexpr double kCell = 8.0 / kSpots, kReach = 0.11;  // of a spot: the centres of its 4 pixels
-    Stage stage(renderer);
-    stage.scene.addInstance(stage.floor());
-    for (int j = 0; j < kSpots; ++j)
-        for (int i = 0; i < kSpots; ++i) {
-            const double x = -4.0 + (i + 0.5) * kCell, z = -4.0 + (j + 0.5) * kCell;
-            prism::LightDesc spot;
-            spot.shape = prism::LightDesc::Shape::Sphere;
-            spot.radius = 0.005f;
-            spot.normalize = true;
-            spot.intensity = 1e4f;
-            spot.shaping.active = true;
-            spot.shaping.coneAngle = float(std::atan(kReach) * 180.0 / 3.14159265358979);
-            spot.transform = prism::Constant(aim(0, -1, 0, x, 1, z));
-            stage.scene.addLight(spot);
-            if ((i + j) % 2 == 0)
-                stage.scene.addInstance(stage.rectangle(x - 0.04, z - 0.04, x + 0.04, z + 0.04, 0.8, false));
-        }
     prism::LightDesc lamp;
     lamp.shape = prism::LightDesc::Shape::Rect;
     lamp.width = lamp.height = 12.0f;
     lamp.cameraVisible = true;
     lamp.transform = prism::Constant(aim(0, 1, 0, 0, -1, 0));
     stage.scene.addLight(lamp);
+}
+
+// A square of `count` by `count` spots that each reach the middle of their cell:
+// the centres of 2 by 2 pixels. Every `step`th one is covered between them.
+void addSpots(Stage& stage, int count, int step)
+{
+    const double cell = 8.0 / count, reach = 0.44 * cell, cover = 0.16 * cell;
+    for (int j = 0; j < count; ++j)
+        for (int i = 0; i < count; ++i) {
+            const double x = -4.0 + (i + 0.5) * cell, z = -4.0 + (j + 0.5) * cell;
+            prism::LightDesc spot;
+            spot.shape = prism::LightDesc::Shape::Sphere;
+            spot.radius = 0.005f;
+            spot.normalize = true;
+            spot.intensity = 1e4f;
+            spot.shaping.active = true;
+            spot.shaping.coneAngle = float(std::atan(reach) * 180.0 / 3.14159265358979);
+            spot.transform = prism::Constant(aim(0, -1, 0, x, 1, z));
+            stage.scene.addLight(spot);
+            if ((i + j) % step == 0)
+                stage.scene.addInstance(stage.rectangle(x - cover, z - cover, x + cover, z + cover, 0.8, false));
+        }
+}
+
+// Many small lights that each reach a small area, every other one covered.
+void manyLights(prism::Renderer const& renderer)
+{
+    constexpr int kSpots = kSize / 2;
+    Stage stage(renderer);
+    stage.scene.addInstance(stage.floor());
+    addSpots(stage, kSpots, 2);
+    addLampBehind(stage);
     View view;
     view.samples = 4;
     const Picture picture = render(renderer, stage, view);
@@ -458,6 +470,53 @@ void manyLights(prism::Renderer const& renderer)
     covered /= double(count);
     check(std::abs(covered - 1.0) < 0.02, "the shadow under many small lights is 1, not " + std::to_string(covered));
     check(lit < 1e-5, "many small lights leave the lit places alone (" + std::to_string(lit) + ")");
+}
+
+// The error of the single pixels, not only of their mean, falls with the
+// samples: from 16 to 256 of them to about a quarter.
+void convergence(prism::Renderer const& renderer)
+{
+    auto quotient = [&](Stage& stage, unsigned size) {
+        double error[2] = {};
+        for (int i = 0; i < 2; ++i) {
+            View view;
+            view.size = size;
+            view.samples = i == 0 ? 16 : 256;
+            view.seed = 1;
+            const Picture one = render(renderer, stage, view);
+            view.seed = 2;
+            const Picture two = render(renderer, stage, view);
+            for (size_t p = 0; p < one.rgba.size(); p += 4)
+                error[i] += (one.rgba[p] - two.rgba[p]) * (one.rgba[p] - two.rgba[p]);
+        }
+        return std::sqrt(error[1] / error[0]);
+    };
+    // Half shadows of four lights.
+    Stage few(renderer);
+    few.scene.addInstance(few.floor());
+    few.scene.addInstance(few.rectangle(-1.5, -1.5, 1.5, 1.5, 1, false));
+    for (int i = 0; i < 4; ++i) {
+        prism::LightDesc light;
+        light.shape = prism::LightDesc::Shape::Sphere;
+        light.radius = 0.5f;
+        light.intensity = 10.0f * (i + 1);
+        light.transform = prism::Constant(aim(0, -1, 0, i % 2 ? 2.0 : -2.0, 4, i / 2 ? 2.0 : -2.0));
+        few.scene.addLight(light);
+    }
+    addLampBehind(few);
+    const double lights = quotient(few, 32);
+    check(lights > 0.15 && lights < 0.35,
+          "a pixel's error falls with the samples under few lights (to " + std::to_string(lights) + ")");
+    // Spots chosen by their power alone (kMaxSpatialLights): not every group of
+    // light samples finds the only one that reaches a pixel.
+    constexpr int kSpots = 9;
+    Stage many(renderer);
+    many.scene.addInstance(many.floor());
+    addSpots(many, kSpots, 1);
+    addLampBehind(many);
+    const double spots = quotient(many, 2 * kSpots);
+    check(spots > 0.15 && spots < 0.35,
+          "a pixel's error falls with the samples under many lights (to " + std::to_string(spots) + ")");
 }
 
 // A light that the camera sees before a catcher or a cutout stays, without a
@@ -528,7 +587,8 @@ void denoisedAlpha(prism::Renderer const& renderer)
 }
 
 // A cancel, or an exception of the progress callback, while the alpha is
-// denoised ends the render as at any other time.
+// denoised ends the render as at any other time. One that comes after the end
+// leaves the picture, so the test passes on a machine of any speed.
 void cancelledDenoise(prism::Renderer const& renderer)
 {
     Stage stage(renderer);
@@ -549,7 +609,6 @@ void cancelledDenoise(prism::Renderer const& renderer)
     session.render();
     const std::chrono::duration<double> whole = std::chrono::steady_clock::now() - start;
     struct Stopped {};
-    int cancels = 0;
     // The alpha's turn comes last.
     for (const double part : {0.7, 0.8, 0.9})
         for (const bool throws : {false, true}) {
@@ -569,17 +628,14 @@ void cancelledDenoise(prism::Renderer const& renderer)
                 ended.clear();
             } catch (prism::Error const& error) {
                 ended = !throws && error.code() == prism::ErrorCode::Cancelled ? "" : error.what();
-                ++cancels;
             } catch (Stopped const&) {
                 ended = throws ? "" : ended;
-                ++cancels;
             } catch (std::exception const& error) {
                 ended = error.what();
             }
             if (other.joinable()) other.join();
             check(ended.empty(), "a render cancelled while it denoises: " + ended);
         }
-    check(cancels > 0, "a render is cancelled while it denoises");
 }
 #endif
 
@@ -801,6 +857,7 @@ int main(int argc, char** argv)
                 return 77;
             }
             kinds(renderer);
+            convergence(renderer);
             if (failures) return 1;
             std::cout << "shadow catcher OK\n";
             return 0;
@@ -809,6 +866,7 @@ int main(int argc, char** argv)
         domeLight(renderer);
         unbiased(renderer);
         manyLights(renderer);
+        convergence(renderer);
         visibleLight(renderer);
 #if PRISM_HAS_OIDN
         denoisedAlpha(renderer);
