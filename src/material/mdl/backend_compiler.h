@@ -243,6 +243,8 @@ struct CompiledProgram {
     bool directional_emission = false;
     // The BSDF only reflects (IsReflectionOnlyBsdf): light from below the geometric surface never scatters.
     bool reflection_only = false;
+    // Solid, the BSDF transmits by refraction alone: RefractionScale applies to its density too.
+    bool refraction_only = false;
     // surface.scattering, backface.scattering and ior do not vary over the
     // surface (IsUniformScattering): what the load-time probes of one shading
     // point find about transmission holds at every point.

@@ -618,9 +618,7 @@ int main(int argc, char** argv)
                 }
             }
         }
-        // Transmissions where the interpolated normal leans 20 degrees from the triangle's. The integral is
-        // compared for the diffuse one only: libbsdf's rough refraction value and density lack the square of
-        // the second IOR, which the sampled weights and directions have.
+        // Transmissions where the interpolated normal leans 20 degrees from the triangle's.
         const Case leaning[] = {
             {"translucent_leaning", Bsdf("translucent_bsdf", Input("color", "color3", "0.8, 0.8, 0.8"))},
             {"dielectric_leaning", Bsdf("dielectric_bsdf", Input("roughness", "vector2", "0.3, 0.3") +
@@ -636,7 +634,7 @@ int main(int argc, char** argv)
             for (double degrees : {0.0, 30.0, 60.0}) {
                 const Result r = Measure(material, degrees, samples, integration);
                 const bool passes = r.wedgeMass[1].mean() > 0.0 || r.wedgeValue[1].mean() > 0.0;
-                const bool differs = &test == &leaning[0] && std::abs(Relative(r.albedo, r.uniformIntegral)) > 5e-3 &&
+                const bool differs = std::abs(Relative(r.albedo, r.uniformIntegral)) > 5e-3 &&
                                      Sigmas(r.albedo, r.uniformIntegral) > 6.0;
                 if (verbose || passes || differs) Print(test.name, r, bins);
                 if (!passes && !differs) continue;

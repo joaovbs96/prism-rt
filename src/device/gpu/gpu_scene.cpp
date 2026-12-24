@@ -951,6 +951,7 @@ void ApplyMdlShaderCode(GpuSceneData& data, MdlShaderCode const& code)
         // Per-program layout: the program's read-only data and tables.
         material.textures = {record.roDataOffset, record.textureTable, record.stringTable, 0u};
         if (record.reflectionOnly) material.info.w |= kMaterialReflectionOnly;
+        if (record.refractionOnly) material.info.w |= kMaterialRefractionOnly;
         if (record.setsNormals) material.info.w |= kMaterialSetsNormals;
         if (record.dispersive) material.info.w |= kMaterialDispersive;
         if (record.thinWall) material.info.w |= kMaterialThinWall;

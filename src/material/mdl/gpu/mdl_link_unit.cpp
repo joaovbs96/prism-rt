@@ -128,6 +128,7 @@ MdlShaderCode LinkUnitCode(std::vector<MDLMaterial const*> const& materials)
         record.valid = true;
         record.constantCutout = material->constant_cutout();
         record.reflectionOnly = material->reflectionOnly();
+        record.refractionOnly = program->refraction_only;
         record.setsNormals = program->sets_normals;
         record.dispersive = material->dispersive();
         record.thinWall = material->thinTransmissive();

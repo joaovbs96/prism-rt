@@ -63,6 +63,7 @@ MdlShaderCode GenerateProgramShaderCode(std::vector<Material const*> const& mate
         record.valid = true;
         record.constantCutout = material.constantCutout;
         record.reflectionOnly = material.reflectionOnly;
+        record.refractionOnly = material.refractionOnly;
         record.setsNormals = material.setsNormals;
         record.dispersive = material.dispersive;
         record.thinWall = material.thinWall;

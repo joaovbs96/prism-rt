@@ -381,10 +381,10 @@ bool IsUniformDiffuseEdf(const mi::neuraylib::IExpression* expression,
 // parameter), may transmit. Dome sampling folds directions below the
 // geometric surface into the hemisphere above it for such materials
 // (prism:paths:domeFolding), so this must not answer true for a BSDF that can
-// transmit.
+// transmit. With `refraction`, specular and microfacet BSDFs may also transmit.
 bool IsReflectionOnlyBsdf(const mi::neuraylib::IExpression* expression,
                           const mi::neuraylib::ICompiled_material* material,
-                          mi::neuraylib::ITransaction* transaction, int depth)
+                          mi::neuraylib::ITransaction* transaction, int depth, bool refraction)
 {
     if (!expression || depth > 256) return false;
     using E = mi::neuraylib::IExpression;
@@ -396,7 +396,7 @@ bool IsReflectionOnlyBsdf(const mi::neuraylib::IExpression* expression,
         mi::base::Handle<const mi::neuraylib::IExpression_temporary> temporary(
             expression->get_interface<mi::neuraylib::IExpression_temporary>());
         mi::base::Handle<const E> value(material->get_temporary(temporary->get_index()));
-        return IsReflectionOnlyBsdf(value.get(), material, transaction, depth + 1);
+        return IsReflectionOnlyBsdf(value.get(), material, transaction, depth + 1, refraction);
     }
     case E::EK_DIRECT_CALL: {
         mi::base::Handle<const mi::neuraylib::IExpression_direct_call> call(
@@ -418,6 +418,8 @@ bool IsReflectionOnlyBsdf(const mi::neuraylib::IExpression* expression,
         case F::DS_INTRINSIC_DF_MICROFACET_GGX_SMITH_BSDF:
         case F::DS_INTRINSIC_DF_MICROFACET_BECKMANN_VCAVITIES_BSDF:
         case F::DS_INTRINSIC_DF_MICROFACET_GGX_VCAVITIES_BSDF:
+            needsReflectMode = !refraction;
+            break;
         case F::DS_INTRINSIC_DF_MEASURED_BSDF:
             needsReflectMode = true;
             break;
@@ -474,7 +476,8 @@ bool IsReflectionOnlyBsdf(const mi::neuraylib::IExpression* expression,
                 if (!mode || mode->get_value() != 0) return false;
                 continue;
             }
-            if (ContainsBsdf(skipped.get()) && !IsReflectionOnlyBsdf(argument.get(), material, transaction, depth + 1))
+            if (ContainsBsdf(skipped.get()) &&
+                !IsReflectionOnlyBsdf(argument.get(), material, transaction, depth + 1, refraction))
                 return false;
         }
         return true;

@@ -7,8 +7,7 @@
 
 # A lamp inside a rough glass octahedron with smooth normals. Inner reflections
 # that would leave through a triangle are mirrored at it, and only BSDF samples
-# find the light in the mirrored directions. The lamp faces away from the camera:
-# light samples refracted through the front of rough glass are too dark in MDL.
+# find the light in the mirrored directions. The lamp faces away from the camera.
 def Xform "World"
 {
     def Mesh "Glass" (

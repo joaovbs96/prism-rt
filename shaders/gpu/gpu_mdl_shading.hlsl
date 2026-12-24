@@ -437,6 +437,14 @@ BsdfEvaluation gpu_mdl_hair_evaluate(SurfaceHit hit, GpuMaterial material, inout
 }
 #endif
 
+// RefractionScale (src/material/mdl/mdl_material_shading.h): the square of the far side's IOR, which
+// libbsdf leaves out of the value and density of rough refraction.
+float gpu_mdl_refraction_scale(float3 ior2)
+{
+    const float ior = (ior2.x + ior2.y + ior2.z) / 3.0f;
+    return ior > 0.0f ? ior * ior : 1.0f;
+}
+
 BsdfSample gpu_mdl_sample(SurfaceHit hit, GpuMaterial material, inout Shading_state_material state,
                           inout Rng rng, float4 xi, float outsideIor)
 {
@@ -495,6 +503,9 @@ BsdfSample gpu_mdl_sample(SurfaceHit hit, GpuMaterial material, inout Shading_st
         s.pdf = data.pdf;
         s.delta = (data.event_type & 4) != 0;
         s.transmitted = (data.event_type & 16) != 0; // BSDF_EVENT_TRANSMISSION
+        // The density gpu_mdl_evaluate reports.
+        if (s.transmitted && !s.delta && !thinWalled && (material.info.w & kMaterialRefractionOnly) != 0u)
+            s.pdf *= gpu_mdl_refraction_scale(data.ior2);
     }
     s.emission = gpu_mdl_emission(material, state, wo, backface);
     return s;
@@ -557,7 +568,10 @@ BsdfEvaluation gpu_mdl_evaluate(SurfaceHit hit, GpuMaterial material, inout Shad
         gpu_mdl_restore_geometry(geometry, state);
         return result;
     }
-    result.value = data.bsdf_diffuse + data.bsdf_glossy;
+    float refraction = 1.0f;
+    if (!thinWalled && dot(data.k1, state.geom_normal) * dot(data.k2, state.geom_normal) < 0.0f)
+        refraction = gpu_mdl_refraction_scale(data.ior2);
+    result.value = data.bsdf_diffuse + data.bsdf_glossy * refraction;
     result.diffuse = data.bsdf_diffuse;
     result.pdf = data.pdf;
     // MIS's density: the generated pdf function's (MDLMaterial::evaluateWithState), where it can weigh
@@ -573,6 +587,7 @@ BsdfEvaluation gpu_mdl_evaluate(SurfaceHit hit, GpuMaterial material, inout Shad
         if (prism_mdl_bsdf_pdf(material.info.y, backface && thinWalled, pd, state) && isfinite(pd.pdf))
             result.pdf = pd.pdf;
     }
+    if ((material.info.w & kMaterialRefractionOnly) != 0u) result.pdf *= refraction;
     gpu_mdl_restore_geometry(geometry, state);
     result.valid = result.pdf >= 0.0f && isfinite(result.pdf);
     return result;
