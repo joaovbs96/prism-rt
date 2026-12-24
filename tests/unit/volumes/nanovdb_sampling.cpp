@@ -46,8 +46,10 @@ int main()
     Check(accessor.getValue(nanovdb::Coord(100, 0, 0)) == 0.0f, "background outside the active region");
 
     auto sampler = nanovdb::math::createSampler<1>(accessor);
+    // The sampler keeps a pointer to the accessor.
+    const openvdb::FloatGrid::ConstAccessor referenceAccessor = source->getConstAccessor();
     openvdb::tools::GridSampler<openvdb::FloatGrid::ConstAccessor, openvdb::tools::BoxSampler> reference(
-        source->getConstAccessor(), source->transform());
+        referenceAccessor, source->transform());
     const double points[][3] = {{0.5, 0.5, 0.5}, {-3.25, 2.75, 1.5}, {4.9, -6.1, 0.1}, {1.0, 1.0, 1.0}};
     for (const auto& p : points) {
         const float nano = sampler(nanovdb::Vec3d(p[0], p[1], p[2]));
