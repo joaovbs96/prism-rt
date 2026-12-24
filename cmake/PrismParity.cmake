@@ -54,7 +54,7 @@ set(_prism_lit_parity_fixtures
     light_aovs light_aovs_adaptive light_aovs_albedo light_aovs_clamped light_camera_visibility
     light_color_tags light_lobes light_lobes_diffuse light_lobes_specular lights linking
     medium_units_cm medium_units_m mesh_features_default mesh_features_proxy material_preview mnee_globe
-    motion_camera motion_curves motion_deform motion_face_cuts motion_instancer motion_skel motion_transform motion_velocity
+    motion_camera motion_curves motion_deform motion_face_cuts motion_instancer motion_shadow_catcher motion_skel motion_transform motion_velocity
     mtlx_document_colorspace native_instance_bindings nested_dielectrics output_attributes
     overlapping_subsets parity pixel_filter pixel_filter_adaptive
     pixel_filter_caustic pixel_filter_denoise pixel_filter_lens pixel_filter_motion pointinstancer_in_place pointinstancer_invisible_ids pointinstancer_over_prototypes
