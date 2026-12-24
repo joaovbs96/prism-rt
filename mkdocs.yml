@@ -163,6 +163,7 @@ nav:
           - Denoising: denoising.md
           - Motion blur: motion_blur.md
           - Studio backdrop: backdrop.md
+          - Shadow catcher: shadow_catcher.md
           - Colour management: color_management.md
           - pbrt and Mitsuba scenes: scene_plugins.md
       - Materials:

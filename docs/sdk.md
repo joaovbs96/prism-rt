@@ -203,7 +203,7 @@ PrismRT reports its errors as `prism::Error` exceptions with a `code()`. Failure
 
 - **Curves:** `CurvesDesc` follows `UsdGeomBasisCurves`: `type`, `basis` (Bezier, B-spline, Catmull-Rom), `wrap`, `curveVertexCounts`, optional `curveIndices`, `widths` (diameters) of any interpolation, and primvars. Curves render as round tubes on every device. Without widths they are `SceneOptions::defaultCurveWidth` wide. `SceneOptions::curveAcceleration` (`Compact`, `Balanced`, `Fast`) trades memory for the speed of cubic curves, without changing their shape.
 
-An `InstanceDesc` has a transform, materials (`faceMaterialSlots` selects one per face), visibility, light link categories, and ids for the id AOVs. Geometry without a material is grey ([per format](site/materials/support.md#sources)).
+An `InstanceDesc` has a transform, materials (`faceMaterialSlots` selects one per face), visibility, light link categories, and ids for the id AOVs. `shadowCatcher` makes it a [shadow catcher](shadow_catcher.md). Geometry without a material is grey ([per format](site/materials/support.md#sources)).
 
 `InstanceDesc::prototype` is a `PrototypeId`: a `MeshId`, `SpheresId`, `CurvesId` or `VolumeId` converts to it, and `kind()` with `mesh()`, `spheres()`, `curves()` or `volume()` reads it back (the call for another kind throws `InvalidArgument`). Code that read it as a `std::variant<MeshId, SpheresId>` keeps compiling through a deprecated conversion, removed in 2.0; `std::get` and `std::visit` on the field itself no longer compile.
 
@@ -250,7 +250,7 @@ scene.commit();
 
 | Function | Adds | Notes |
 | --- | --- | --- |
-| `prism::usd::Load` | Geometry, materials, lights, domes | `LoadOptions` sets the time, purposes, shutter, dome and camera loading and material overrides. `LoadResult::cameras` has the cameras it added (`LoadOptions::cameras`); `LoadCamera` reads one |
+| `prism::usd::Load` | Geometry, materials, lights, domes | `LoadOptions` sets the time, purposes, shutter, dome and camera loading, material overrides and [shadow catchers](shadow_catcher.md). `LoadResult::cameras` has the cameras it added (`LoadOptions::cameras`); `LoadCamera` reads one |
 | `prism::usd::LoadMaterialPreview` | One material on the [preview scene](material_preview.md) | |
 | `prism::usd::LoadWithBackdrop` | A USD file on the [studio backdrop](backdrop.md) | Without its domes. `BackdropOptions::shape` (`Cyclorama`, `Wall`) picks the form; `BackdropOptions::azimuth` turns it about the up axis; `BackdropOptions::facing` turns its open side to your camera first. For glTF and OBJ, load the file, then call `prism::AddBackdrop` (`prism/backdrop.h`) |
 | `prism::gltf::Load` | Geometry, materials, lights | `LoadResult::cameras` has the cameras; `FindCamera(cameras, "top")` picks one by name or index and `CameraForImage(camera, width, height)` gives it the image's aspect ratio, as `--camera` does. See [glTF](gltf.md) |
