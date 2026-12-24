@@ -47,6 +47,72 @@ The subject's surfaces bounce light to the backdrop, in their own colour: a red 
 
 `neutral` is not physically correct. It is for product and catalogue pictures, where the background should show the shape of the shadow and no colour of the model. It changes only the backdrop's own pixels: the subject looks the same, also in its reflections of the backdrop. The colour of light that passes through the subject, such as coloured glass, goes too; light from emissive parts of the subject keeps its colour. On a GPU, the first start of a scene with `neutral` takes longer, because its shaders are compiled then.
 
+In each row, the third picture is the difference of the other two, made four times stronger: only the backdrop changes, the objects do not.
+
+<div class="pr-gallery" markdown>
+
+<figure markdown="span">
+  ![A green, a red and a yellow wall on a light grey backdrop, which takes on their colours next to them](images/guides/backdrop_walls_color.jpg){ loading=lazy }
+  <figcaption markdown="span">**`color`**
+    <span data-k="About">The default light bounce</span>
+    <span data-k="Device">Vulkan, 4096 samples per pixel, not denoised</span>
+  </figcaption>
+</figure>
+
+<figure markdown="span">
+  ![A green, a red and a yellow wall on the same backdrop, which stays grey](images/guides/backdrop_walls_neutral.jpg){ loading=lazy }
+  <figcaption markdown="span">**`neutral`**
+    <span data-k="About">The same scene with `--backdrop-light-bounce neutral`</span>
+    <span data-k="Device">Vulkan, 4096 samples per pixel, not denoised</span>
+  </figcaption>
+</figure>
+
+<figure markdown="span">
+  ![Black objects and a mostly black backdrop, with colours next to the walls](images/guides/backdrop_walls_difference.jpg){ loading=lazy }
+  <figcaption markdown="span">**Difference, four times stronger**
+    <span data-k="About">How far apart the first two pictures are in red, green and blue, times 4</span>
+    <span data-k="Device">Vulkan, 4096 samples per pixel, not denoised</span>
+  </figcaption>
+</figure>
+
+</div>
+
+<div class="pr-gallery" markdown>
+
+<figure markdown="span">
+  ![A red ball, a yellow ball and a blue cube on a light grey backdrop, which takes on their colours next to them](images/guides/backdrop_toys_color.jpg){ loading=lazy }
+  <figcaption markdown="span">**`color`**
+    <span data-k="About">The default light bounce</span>
+    <span data-k="Device">Vulkan, 4096 samples per pixel, not denoised</span>
+  </figcaption>
+</figure>
+
+<figure markdown="span">
+  ![A red ball, a yellow ball and a blue cube on the same backdrop, which stays grey](images/guides/backdrop_toys_neutral.jpg){ loading=lazy }
+  <figcaption markdown="span">**`neutral`**
+    <span data-k="About">The same scene with `--backdrop-light-bounce neutral`</span>
+    <span data-k="Device">Vulkan, 4096 samples per pixel, not denoised</span>
+  </figcaption>
+</figure>
+
+<figure markdown="span">
+  ![Black objects and a mostly black backdrop, with colours next to the toys](images/guides/backdrop_toys_difference.jpg){ loading=lazy }
+  <figcaption markdown="span">**Difference, four times stronger**
+    <span data-k="About">How far apart the first two pictures are in red, green and blue, times 4</span>
+    <span data-k="Device">Vulkan, 4096 samples per pixel, not denoised</span>
+  </figcaption>
+</figure>
+
+</div>
+
+The scenes are `assets/scenes/BackdropWalls.usda` and `assets/scenes/BackdropToys.usda`. These commands make the pictures of the first row, the last one the difference, with OpenImageIO's `oiiotool`:
+
+```
+PrismRT --scene assets/scenes/BackdropWalls.usda --camera /World/Camera --backdrop light --spp 4096 --adaptive-threshold 0 --denoise none --output color.png
+PrismRT --scene assets/scenes/BackdropWalls.usda --camera /World/Camera --backdrop light --backdrop-light-bounce neutral --spp 4096 --adaptive-threshold 0 --denoise none --output neutral.png
+oiiotool color.png neutral.png --absdiff --mulc 4 -o difference.png
+```
+
 ## Options
 
 | Command line | Hydra setting | Python | Meaning |
