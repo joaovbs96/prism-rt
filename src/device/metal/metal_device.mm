@@ -1879,6 +1879,12 @@ void MetalDevice::Impl::writeHeap()
     const size_t entries = volumeHeapEntry + (volumeBuffer ? 1u : 0u);
     if (!resourceHeap || resourceHeap.length < entries * sizeof(IRDescriptorTableEntry))
         resourceHeap = buffer(nullptr, entries * sizeof(IRDescriptorTableEntry));
+    // Allocated with the scene's buffers, not with the device: a failure falls back or throws like theirs.
+    if (!samplerHeap) {
+        samplerHeap = buffer(nullptr, samplers.size() * sizeof(IRDescriptorTableEntry), "cannot allocate the sampler heap");
+        auto* table = static_cast<IRDescriptorTableEntry*>(samplerHeap.contents);
+        for (size_t i = 0; i < samplers.size(); ++i) IRDescriptorTableSetSampler(&table[i], samplers[i], 0.0f);
+    }
     auto* heap = static_cast<IRDescriptorTableEntry*>(resourceHeap.contents);
     std::memset(heap, 0, entries * sizeof(IRDescriptorTableEntry));
     for (int slot = 0; slot < kSlotCount; ++slot) {
@@ -3136,16 +3142,6 @@ std::unique_ptr<MetalDevice> MetalDevice::Create(std::unique_ptr<RenderDevice> c
     // Samplers: index = wrapS * 3 + wrapT, wraps clamp / repeat / mirror.
     const MTLSamplerAddressMode modes[3] = {MTLSamplerAddressModeClampToEdge, MTLSamplerAddressModeRepeat,
                                             MTLSamplerAddressModeMirrorRepeat};
-#if PRISM_HAS_METAL_IRCONVERTER
-    try {
-        impl->samplerHeap = impl->buffer(nullptr, kSamplerCount * sizeof(IRDescriptorTableEntry),
-                                         "cannot allocate the sampler heap");
-    } catch (prism::Error const& failure) {
-        if (reason) *reason = failure.what();
-        return nullptr;
-    }
-    auto* samplerTable = static_cast<IRDescriptorTableEntry*>(impl->samplerHeap.contents);
-#endif
     for (int s = 0; s < 3; ++s) for (int t = 0; t < 3; ++t) {
         MTLSamplerDescriptor* descriptor = [MTLSamplerDescriptor new];
         descriptor.minFilter = MTLSamplerMinMagFilterLinear;
@@ -3155,11 +3151,7 @@ std::unique_ptr<MetalDevice> MetalDevice::Create(std::unique_ptr<RenderDevice> c
         descriptor.sAddressMode = modes[s];
         descriptor.tAddressMode = modes[t];
         descriptor.supportArgumentBuffers = YES;
-        id<MTLSamplerState> sampler = [device newSamplerStateWithDescriptor:descriptor];
-        impl->samplers.push_back(sampler);
-#if PRISM_HAS_METAL_IRCONVERTER
-        IRDescriptorTableSetSampler(&samplerTable[s * 3 + t], sampler, 0.0f);
-#endif
+        impl->samplers.push_back([device newSamplerStateWithDescriptor:descriptor]);
     }
     return std::unique_ptr<MetalDevice>(new MetalDevice(std::move(impl), std::move(cpu)));
 }
