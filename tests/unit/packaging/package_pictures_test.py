@@ -106,6 +106,11 @@ def test_rules() -> None:
         wrong, _ = pictures.judge(picture, reference)
         check(any(reason in line for line in wrong), f"{name} must say '{reason}', not {wrong}")
 
+    bright = pictures.mean_colour(reference)
+    for light, right in ((1.0, True), (0.98, True), (0.9, False), (0.75, False), (1.1, False)):
+        wrong, _ = pictures.judge(paint(lambda x, y: [light * v for v in box(x, y)], noise=0.02), reference, bright)
+        check(not wrong if right else len(wrong) == 1 and "its mean colour is" in wrong[0], f"{light} times the light is {'right' if right else 'wrong'}, not {wrong}")
+
 
 def test_window() -> None:
     """The box is found in the picture of a window and judged there."""
@@ -275,6 +280,20 @@ def test_usdview(folder: Path, package: Path) -> None:
             checker.case(f"case-{i}", lambda work: checker.usdview(work, env, expected, pictures.STORM, "cpu", None, settings), [])
         found = checker.results[-1]
         check(found["result"] == result and text in " ".join(found["details"]), f"usdview case {i} must be {result} '{text}', not {found}")
+
+    # PrismRT's pictures must be as bright as its first one from the CPU; Storm's have their own light.
+    (package / "dark.png").write_bytes(png(paint(lambda x, y: [0.75 * v for v in box(x, y)])))
+    prism, studio = {**right, "renderer": pictures.PRISM, "device": "cpu"}, {"OCIO": "ocio://studio-config-latest"}
+    for name, facts, picture, settings, result in (
+            ("studio-first", prism, "dark.png", studio, "passed"), ("cpu", prism, "good.png", None, "passed"),
+            ("studio-good", prism, "good.png", studio, "passed"), ("studio-dark", prism, "dark.png", studio, "failed"),
+            ("storm-dark", right, "dark.png", None, "passed")):
+        (package / "case.json").write_text(json.dumps({"facts": facts, "picture": picture, "line": "", "code": 0}), encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            checker.case(name, lambda work: checker.usdview(work, env, pictures.PICTURE, facts["renderer"], "cpu", None, settings), [])
+        found = checker.results[-1]
+        lines = [line for line in found["details"] if "its mean colour is" in line]
+        check(found["result"] == result and len(lines) == (2 if result == "failed" else 0), f"{name} must be {result} for its brightness: {found}")
 
 
 def test_no_driver(folder: Path) -> None:

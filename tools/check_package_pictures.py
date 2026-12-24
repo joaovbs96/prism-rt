@@ -6,8 +6,8 @@
 Every program starts through the package's own launcher in a clean environment, opens the bundled
 Cornell box through its camera, waits until the picture is refined, and ends as its window's close
 button ends it. The picture that it shows must not be empty and must look like the one that
-prism_render writes, the renderer and the device must be the ones asked for, and the output must not
-have a line of BAD_LINES. An exit code of 0 is not enough: a viewport can stay black without an error.
+prism_render writes, usdview's pictures with PrismRT must all be equally bright, the renderer and the
+device must be the ones asked for, and the output must not have a line of BAD_LINES. An exit code of 0 is not enough: a viewport can stay black without an error.
 
 - usdview: its viewport's framebuffer, read inside the program by this file. The launcher runs this
   file, which then runs usdview: OpenUSD has no switch for a script, and testusdview is not in the
@@ -122,6 +122,7 @@ NO_OPENGL = re.compile(r"cannot draw its window|\bOpenGL: no |needs an OpenGL \S
 
 CELLS = 32
 LEAST_LIKENESS = 0.5  # 1 is the same picture; noise and one colour give about 0, and Storm's own lighting 0.7
+MOST_APART = 0.05  # of the mean of a channel; noise, another device and the size in a window give less than 0.01
 TURNS = {
     "upside down": lambda x, y: (x, CELLS - 1 - y),
     "mirrored": lambda x, y: (CELLS - 1 - x, y),
@@ -240,12 +241,21 @@ def layout(small: list) -> list[str]:
     return wrong
 
 
-def judge(picture: Picture, reference: list | None) -> tuple[list[str], float]:
-    """What is wrong with a picture of the Cornell box, and its likeness to the reference (cells of a picture)."""
+def mean_colour(small: list) -> list[float]:
+    """The mean colour of a picture's cells, 0 to 255."""
+    return [255 * sum(v[c] for v in small) / len(small) for c in range(3)]
+
+
+def judge(picture: Picture, reference: list | None, bright: list | None = None) -> tuple[list[str], float]:
+    """What is wrong with a picture of the Cornell box, and its likeness to the reference (cells of a picture).
+    `bright` is the mean colour that the picture must have: the outlines alone say little about its brightness."""
     small = cells(picture)
     if nothing := empty(picture, small):
         return [nothing], 0.0
     wrong = layout(small)
+    if bright and any(abs(a - b) > MOST_APART * b for a, b in zip(mean_colour(small), bright)):
+        found, wanted = (" ".join(f"{v:.0f}" for v in colour) for colour in (mean_colour(small), bright))
+        wrong.append(f"its mean colour is {found}, and {wanted} in usdview's picture from the CPU (at most {MOST_APART:.0%} apart)")
     if reference is None:
         return wrong, 1.0
     same = likeness(small, reference)
@@ -444,6 +454,7 @@ class Check:
     def __init__(self, package: Path, out: Path, env: dict, limit: float):
         self.package, self.out, self.env, self.limit = package, out, env, limit
         self.reference: list | None = None
+        self.bright: list | None = None  # the mean colour of usdview's picture with PrismRT on the CPU
         self.results: list[dict] = []
         self.stopped = ""  # why nothing else is started
         self.no_driver = ""  # why no window can draw on this machine
@@ -480,19 +491,19 @@ class Check:
         self.results.append({"name": name, "result": result, "details": details, **facts})
         print(f"{result:10} {name}" + "".join(f"\n           - {line}" for line in details), flush=True)
 
-    def outcome(self, folder: Path, code: int, output: str, shown: str = "") -> tuple[list[str], dict]:
+    def outcome(self, folder: Path, code: int, output: str, shown: str = "", bright: list | None = None) -> tuple[list[str], dict]:
         """The part of the check that all programs share. A window program must also write `shown`, what its window shows."""
         wrong = [f"the exit code is {code}"] if code else []
         wrong += [f"output: {line}" for line in dict.fromkeys(line.strip() for line in output.splitlines() if BAD_LINES.search(line))][:10]
         facts = {}
         if not (folder / "picture.png").is_file():
             return [*wrong, "there is no picture"], facts
-        problems, same = judge(read_png(folder / "picture.png"), self.reference)
+        problems, same = judge(read_png(folder / "picture.png"), self.reference, bright)
         wrong, facts = wrong + problems, {"likeness": round(same, 3)}
         for name in filter(None, (shown, "desktop.png")):
             if (folder / name).is_file():
                 box = find_box(read_png(folder / name), self.reference) if self.reference else None
-                wrong += [f"{name}: {line}" for line in (judge(box, self.reference)[0] if box else ["the Cornell box is not in it"])]
+                wrong += [f"{name}: {line}" for line in (judge(box, self.reference, bright)[0] if box else ["the Cornell box is not in it"])]
                 facts["also checked"] = f"{facts['also checked']}, {name}" if "also checked" in facts else name
             elif name == shown:
                 wrong.append(f"there is no {name}")
@@ -547,7 +558,7 @@ class Check:
                 raise NotRun(self.no_driver)
         if settings and "OCIO" in settings and not shown and 0 < code < 128 and said(OCIO) and not said(BAD_LINES):
             return [], {"message": said(OCIO)}
-        wrong, facts = self.outcome(folder, code, output, "window.png")
+        wrong, facts = self.outcome(folder, code, output, "window.png", self.bright if renderer == PRISM else None)
         facts.update(inside)
         if inside.get("opengl_es"):
             wrong.append(f"usdview got OpenGL ES and needs desktop OpenGL ({inside['opengl']})")
@@ -576,6 +587,8 @@ class Check:
                 nothing = f"there is no picture and the exit code is {code}"
             if nothing:
                 raise NoPicture(f"{nothing}: {reason}")
+        if self.bright is None and not wrong and not settings and (renderer, device) == (PRISM, "cpu"):
+            self.bright = mean_colour(cells(read_png(folder / "picture.png")))
         return wrong, facts
 
     def viewer(self, folder: Path, env: dict, device: str, desktop) -> tuple[list[str], dict]:
