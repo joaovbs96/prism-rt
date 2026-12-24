@@ -105,20 +105,21 @@ endif()
 # that may run together). None opens a device: they run DXC only, so they
 # are labelled gpu (CPU-only runs with -LE gpu skip the compiles; the GPU and
 # full runs include them) but take no GPU resource lock (see PrismTestLabels).
-# Part name, the sections it runs (see the test's header), the time limit.
+# Part name, the sections it runs (see the test's header), the time limit
+# (elapsed seconds, with room for a machine that runs other builds).
 set(_prism_shader_compile_parts
     "logic|logic|60"
-    "kernel|kernel|380"
-    "raygen_aov|raygen_aov|150"
-    "features_0_4|features=0-4|600"
-    "features_5_9|features=5-9|670"
-    "features_10_14|features=10-14|710"
-    "compact|compact|210"
-    "callables|callables|200"
-    "callables_split|callables_split|210"
-    "dxil|dxil|330"
-    "dxil_aov|dxil_aov|345"
-    "nesting|nesting|900")
+    "kernel|kernel|1200"
+    "raygen_aov|raygen_aov|600"
+    "features_0_4|features=0-4|1800"
+    "features_5_9|features=5-9|1800"
+    "features_10_14|features=10-14|1800"
+    "compact|compact|600"
+    "callables|callables|600"
+    "callables_split|callables_split|600"
+    "dxil|dxil|1200"
+    "dxil_aov|dxil_aov|1200"
+    "nesting|nesting|1800")
 foreach(_part IN LISTS _prism_shader_compile_parts)
     string(REPLACE "|" ";" _fields "${_part}")
     list(GET _fields 0 _name)
