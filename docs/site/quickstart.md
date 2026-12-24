@@ -91,6 +91,22 @@ build-linux/PrismRT --scene assets/scenes/CornellBox.usda --camera /World/Camera
 
 On macOS, the build folder is `build-mac`.
 
+## Sample scenes
+
+The repository has these scenes in `assets/scenes`, and the packages in `bin/assets/scenes`. Each opens on its own and names its render camera and resolution in its render settings.
+
+| Scene | Shows | Render |
+| --- | --- | --- |
+| `CornellBox.usda` | The Cornell box | `PrismRT --scene CornellBox.usda --camera /World/Camera --output cornell.png` |
+| `InOneWeekend.usda` | A field of small spheres with glass, metal and matte ones | `PrismRT --scene InOneWeekend.usda --camera /World/Camera --output spheres.png` |
+| `QuadTest.usda` | Five coloured quads under a sky | `PrismRT --scene QuadTest.usda --camera /World/Camera --output quads.png` |
+| `BackdropToys.usda` | Three toys on the [studio backdrop](../backdrop.md) | `PrismRT --scene BackdropToys.usda --camera /World/Camera --output toys.png` |
+| `BackdropWalls.usda` | Coloured walls on the backdrop, and the light they bounce onto it | `PrismRT --scene BackdropWalls.usda --camera /World/Camera --output walls.png` |
+| `GlassMugOfBeads.usda` | A glass mug of gel beads: refraction and coloured absorption | `PrismRT --scene GlassMugOfBeads.usda --camera /World/Camera --output mug.png` |
+| `ShaderballCarPaint.usda` | A red car paint on the Standard Shader Ball | `PrismRT --scene ShaderballCarPaint.usda --camera /standard_shader_ball_scene/camera --output shaderball.png` |
+
+The licences are in [assets/ATTRIBUTION.md](https://github.com/joaovbs96/prism-rt/blob/main/assets/ATTRIBUTION.md).
+
 ## Next
 
 - [Gallery](gallery.md)

@@ -16,6 +16,7 @@ Quick start
    the bundled Cornell box to cornell_box.png in the current folder. To
    render your own scene:
        ./prism_render.sh --scene my.usd --camera /Camera --spp 256 --output out.png
+   More sample scenes are in bin/assets/scenes.
    Run ./prism_render.sh --help for all options. USD (.usd, .usda, .usdc,
    .usdz), glTF (.gltf, .glb), OBJ, pbrt-v4 (.pbrt) and Mitsuba 3 (.xml)
    scenes open directly.
