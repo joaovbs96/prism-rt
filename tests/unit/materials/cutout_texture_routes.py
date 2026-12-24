@@ -279,7 +279,7 @@ def same(a, b, *tolerances):
 
 
 def different(a, b):
-    result = subprocess.run([str(c) for c in (args.compare, a, b, "--tolerance", 0.1)], stdout=subprocess.PIPE,
+    result = subprocess.run([str(c) for c in (args.compare, a, b, "--tolerance", 0.1, "--allow-flat")], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
     if result.returncode != 1:
         raise SystemExit(f"{a} and {b} should differ\n{result.stdout}")
