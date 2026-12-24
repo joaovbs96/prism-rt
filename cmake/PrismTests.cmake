@@ -213,6 +213,17 @@ target_link_libraries(prism_hair_surfaces_test PRIVATE PrismRT::core)
 add_test(NAME prism_hair_surfaces_test COMMAND prism_hair_surfaces_test)
 set_tests_properties(prism_hair_surfaces_test PROPERTIES
     ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+# The generated GPU code tests an angle for NaN before the loops of libbsdf's
+# hair code that a NaN may never leave (runs DXC, no device).
+add_executable(prism_hair_program_loops_test tests/unit/devices/hair_program_loops.cpp)
+target_link_libraries(prism_hair_program_loops_test PRIVATE PrismRT::core)
+if(PRISM_ENABLE_VULKAN)
+    target_compile_definitions(prism_hair_program_loops_test PRIVATE PRISM_HAS_VULKAN=1)
+endif()
+add_test(NAME prism_hair_program_loops_test COMMAND prism_hair_program_loops_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/curves_hair.usda")
+set_tests_properties(prism_hair_program_loops_test PROPERTIES TIMEOUT 300
+    ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/shader_compile/hair_loops")
 # The approximate preview's filter on the Vulkan device against the host's,
 # bit for bit (exit code 77: no Vulkan device).
 if(PRISM_ENABLE_VULKAN)
