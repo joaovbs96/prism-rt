@@ -142,7 +142,7 @@ jobs:
           retention-days: 7
 
   # DXC (built from source: the SDK's binaries need a newer glibc), nanobind,
-  # OpenVDB and the scene, glTF and OBJ plugins.
+  # OpenVDB and the scene plugins (with the glTF and OBJ ones where tools/deps.json ships them).
   deps-plugins:
     name: Dependencies to the scene plugins
     if: ${{ !inputs.bundle }}
