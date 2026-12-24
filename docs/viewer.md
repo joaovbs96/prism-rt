@@ -20,7 +20,7 @@ On Windows, `bin\prismrt-viewer.exe` starts it without the launcher's short cons
 
 ## Open files
 
-Use **Open**, or drop a file on the window. An empty window also offers two sample scenes, InOneWeekend and CornellBox.
+Use **Open**, or drop a file on the window. An empty window, and **Open sample scene** in the menu beside **Open**, also offer the sample scenes of the package.
 
 | File | What you see |
 | --- | --- |
