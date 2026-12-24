@@ -1,4 +1,4 @@
 # The website's full-size images: tools/docs/fetch_images.py checks out this
 # commit of the images repository into docs/images/ before the site is built.
 url = https://github.com/joaovbs96/prism-rt-images.git
-commit = 5a7ba940f67ec9aa7f853544e25967e9f2581f92
+commit = 198e0d04a811670c3626157fb6b11c71ca951a8b
