@@ -97,4 +97,4 @@ The `cpu` device runs on all three. PrismRT uses the GPU if it can, else the CPU
 
 PrismRT's code and documentation are written with the help of AI coding assistants; the author reviews, edits and tests every change.
 
-Two of the scenes and materials shown in this repository and on the website are the project's own and were made the same way: the car paint material and the glass mug of beads scene. Every other scene, model, material and texture is the work of its credited authors (see [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md)); the project's changes to them, such as format conversions, are listed there.
+Some of the sample scenes and materials are the project's own and were made the same way; [assets/ATTRIBUTION.md](assets/ATTRIBUTION.md) marks each of them. Every other scene, model, material and texture is the work of its credited authors; the project's changes to them, such as format conversions, are listed there too.

@@ -24,7 +24,7 @@ The marble document is included unmodified.
 
 | Item | Licence |
 |---|---|
-| `scenes/BackdropToys.usda`, `scenes/BackdropWalls.usda`, `scenes/ShaderballCarPaint.usda` | Apache License 2.0, as the source code. The shader ball and the car paint that `ShaderballCarPaint.usda` references keep the licences given for them here (CC BY 4.0). |
+| `scenes/BackdropToys.usda`, `scenes/BackdropWalls.usda`, `scenes/ShaderballCarPaint.usda` | Apache License 2.0, as the source code. Created with AI assistance and reviewed and edited by the author. The shader ball and the car paint that `ShaderballCarPaint.usda` references keep the licences given for them here (CC BY 4.0). |
 | `scenes/GlassMugOfBeads.usda` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2025-2026 João Vítor Silva. Created with AI assistance and reviewed and edited by the author. |
 | `scenes/*_sky.exr` | Unchanged: not covered by the CC BY 4.0 grant below. |
 | `materials/open_pbr_car_paint.mtlx` | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) (SPDX `CC-BY-4.0`), copyright 2025-2026 João Vítor Silva. Created with AI assistance and reviewed and edited by the author. The legal code is at <https://creativecommons.org/licenses/by/4.0/legalcode>. |
