@@ -1439,10 +1439,12 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     if(PRISM_ENABLE_VULKAN)
         prism_add_parity_fixture(NAME backdrop_vulkan SCENE tests/hydra/fixtures/backdrop.usda
             SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 ARGS --backdrop light CLI_DEVICE vulkan)
-        prism_add_parity_fixture(NAME backdrop_neutral_vulkan SCENE tests/hydra/fixtures/backdrop.usda
-            SPP 64 TOLERANCE 0.005 MEAN_TOLERANCE 0.001 ARGS --backdrop light --backdrop-light-bounce neutral
-            CLI_DEVICE vulkan)
     endif()
+    foreach(_device IN LISTS _prism_curves_gpu_devices)
+        prism_add_parity_fixture(NAME backdrop_neutral_${_device} SCENE tests/hydra/fixtures/backdrop.usda
+            SPP 64 TOLERANCE 0.005 MEAN_TOLERANCE 0.001 ARGS --backdrop light --backdrop-light-bounce neutral
+            CLI_DEVICE ${_device})
+    endforeach()
     # Curves that set the bounds: with widths, without (the default curve
     # width) and instanced.
     prism_add_parity_fixture(NAME backdrop_curves SCENE tests/hydra/fixtures/backdrop_curves.usda
