@@ -366,17 +366,20 @@ void HeldEarlyTranslation(prism::Renderer const& renderer)
 class FirstCallHold {
 public:
     explicit FirstCallHold(bool otherClass) : m_otherClass(otherClass) {}
-    void Enter(std::string const& key)
+    // Returns the call's start. It is taken under the lock, so that the starts have the order of the calls.
+    Clock::time_point Enter(std::string const& key)
     {
         std::unique_lock lock(m_mutex);
+        const Clock::time_point start = Clock::now();
         m_started.push_back(key);
         m_changed.notify_all();
-        if (m_started.size() != 1) return;
+        if (m_started.size() != 1) return start;
         m_changed.wait_for(lock, std::chrono::seconds(60), [&] {
             for (size_t i = 1; i < m_started.size(); ++i)
                 if (!m_otherClass || m_started[i] != m_started.front()) return true;
             return false;
         });
+        return start;
     }
 
 private:
@@ -405,11 +408,10 @@ void CommitOrder()
     mdl::SetClassObserver([&](mdl::Context const&, std::string const& key, mi::neuraylib::ITransaction* transaction,
                               mi::neuraylib::ICompiled_material const* material, prism::material::ProgramEvents*) {
         Call call;
-        call.start = Clock::now();
         call.key = key;
         call.open = transaction && transaction->is_open();
         call.parameters = material ? material->get_parameter_count() + 1 : 0;
-        hold.Enter(key);
+        call.start = hold.Enter(key);
         call.end = Clock::now();
         std::lock_guard lock(mutex);
         calls.push_back(call);
@@ -515,9 +517,8 @@ void WaitingLetsOthersStart()
     mdl::SetClassObserver([&](mdl::Context const&, std::string const& key, mi::neuraylib::ITransaction*,
                               mi::neuraylib::ICompiled_material const*, prism::material::ProgramEvents*) {
         Call call;
-        call.start = Clock::now();
         call.key = key;
-        hold.Enter(key);
+        call.start = hold.Enter(key);
         call.end = Clock::now();
         std::lock_guard lock(mutex);
         calls.push_back(call);
