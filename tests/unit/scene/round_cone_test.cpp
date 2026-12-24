@@ -411,8 +411,12 @@ void Crossing(float length, float gap)
         curves.vertices.push_back(float4(v[0], v[1], v[2], v[3]));
     }
     curves.pieces = geometry.data.pieces;
-    const unsigned half = unsigned(curves.pieces.size() / 2);
-    const double piece = length / half, error = 3e-7 * piece * piece;
+    // Rounding decides the number of pieces at the length limit: it can differ between the strands.
+    const unsigned count = unsigned(curves.pieces.size());
+    unsigned first = 1;
+    while (first < count && curves.pieces[first] == curves.pieces[first - 1] + 1) ++first;
+    check(first < count, "crossing: two strands");
+    const double piece = length / std::min(first, std::max(1u, count - first)), error = 3e-7 * piece * piece;
     const Cylinder exact[2] = {Cylinder(float3(0.0f), axis), Cylinder(float3(gap) * side, second)};
     RTCDevice device = rtcNewDevice(nullptr);
     RTCScene scene = rtcNewScene(device);
@@ -432,7 +436,7 @@ void Crossing(float length, float gap)
             const float3 d = normalize(float3(0.5f * gap) * side + float3(1.5f) * random() - o);
             const Hit hit = trace(o, d);
             if (!hit.hit) continue;
-            const int own = hit.piece < half ? 0 : 1;
+            const int own = hit.piece < first ? 0 : 1;
             const float3 n = normalize(hit.ng);
             float3 out = normalize(random());
             if (dot(out, n) < 0.0f) out = -out;
@@ -447,7 +451,7 @@ void Crossing(float length, float gap)
             if (height < 0.0 || std::abs(nearest - 1.0) < 0.02) continue;
             ++rays;
             const Hit next = trace(Start(o, d, hit, 1.0f, false), out);
-            const bool met = next.hit && (next.piece < half ? 0 : 1) != own;
+            const bool met = next.hit && (next.piece < first ? 0 : 1) != own;
             const bool expect = expected >= 0.0 && expected < 5.0;
             if (expect) ++meet;
             if (expect && !met) {
