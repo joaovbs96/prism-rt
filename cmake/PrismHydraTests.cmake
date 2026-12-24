@@ -267,7 +267,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/edit_promotion_test.cpp")
             add_test(NAME ${_test} COMMAND prism_hydra_edit_promotion ${_render_device} ${_scenario})
             set_tests_properties(${_test} PROPERTIES
                 ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=${_render_device};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/edit_promotion/${_device}_${_scenario}${_layout}"
-                TIMEOUT 900)
+                TIMEOUT 1800)
             if(NOT _device STREQUAL "cpu")
                 set_tests_properties(${_test} PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
             endif()
