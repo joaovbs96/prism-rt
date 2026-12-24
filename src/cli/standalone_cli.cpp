@@ -257,6 +257,9 @@ int runStandaloneCli(int argc, char** argv) {
         const bool explicitCamera = o.cameraPosition.has_value() && o.cameraTarget.has_value();
         // --backdrop without a camera option: its framing camera, set once the scene is loaded.
         const bool backdrop = o.backdrop != prism::BackdropStyle::None;
+        if (!o.shadowCatchers.empty() && (preview || !isUsd))
+            throw std::runtime_error("--shadow-catcher names prims of a scene that OpenUSD reads: a USD file, or a "
+                                     "glTF or OBJ file through OpenUSD's plugin for it");
         if (backdrop && preview) throw std::runtime_error("--backdrop does not apply to --material");
         const bool backdropCamera = backdrop && o.camera.empty() && !explicitCamera;
         if (backdropCamera && job && (!job->base.camera.IsEmpty() || !job->products.empty()))
@@ -536,6 +539,7 @@ int runStandaloneCli(int argc, char** argv) {
             load.cameras = false;
             // --env and --env-color replace the scene's domes.
             load.domes = !o.environmentColor && o.environment.empty();
+            for (std::string const& path : o.shadowCatchers) load.shadowCatchers.emplace_back(path);
             // The materials compile while the scene is built and its geometry converts.
             if (prism::usd::LoadDeferringMaterials(scene, stage, load).renderablePlacements() == 0)
                 throw std::runtime_error("Scene contains no renderable geometry");

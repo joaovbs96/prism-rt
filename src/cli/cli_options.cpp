@@ -205,6 +205,9 @@ void help() {
         "                 single-sided meshes are not hit, unless their material transmits)\n"
         "  --dome-camera-visibility true|false (default true: camera rays see the domes; false: those\n"
         "                 that escape the scene are transparent black, and the domes still light it)\n"
+        "  --shadow-catcher PRIMPATH (repeatable: the geometry at or under a prim of the scene shows the\n"
+        "                 camera only the shadow on it, over what lies behind it and in the image's alpha,\n"
+        "                 as primvars:prism:shadowCatcher = true does in the file; docs/shadow_catcher.md)\n"
         "  --backdrop none|light|dark (default none, $PRISM_BACKDROP: puts the scene on a studio\n"
         "                 backdrop, a floor curving up into a back wall under the world bounds of its\n"
         "                 geometry, lit by a key light and an ambient dome instead of the scene's lights\n"
@@ -383,6 +386,12 @@ Options parse(int argc, char** argv) {
         else if (key == "--export-mtlx") o.exportMtlx = value;
         else if (key == "--camera") o.camera = value;
         else if (key == "--gltf-variant") o.gltfVariant = value;
+        else if (key == "--shadow-catcher") {
+            if (!SdfPath::IsValidPathString(value) || !SdfPath(value).IsAbsolutePath() ||
+                !SdfPath(value).IsAbsoluteRootOrPrimPath())
+                throw std::runtime_error("--shadow-catcher takes a prim path: " + value);
+            o.shadowCatchers.push_back(value);
+        }
         else if (key == "--gltf-light-scale") o.gltfLightScale = float(number(value));
         else if (key == "--camera-position") o.cameraPosition = triple(value);
         else if (key == "--camera-target") o.cameraTarget = triple(value);

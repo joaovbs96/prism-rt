@@ -57,6 +57,7 @@ usd::LoadOptions Options(LoadArgs const& args)
     options.cameraShutters = args.cameraShutters;
     for (auto const& [path, material] : args.materialOverrides)
         options.materialOverrides.emplace_back(pxr::SdfPath(path), material);
+    for (auto const& path : args.shadowCatchers) options.shadowCatchers.emplace_back(path);
     return options;
 }
 

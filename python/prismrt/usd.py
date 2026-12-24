@@ -179,7 +179,7 @@ def _shutter(shutter):
 
 def load(scene: Scene, source, *, time=None, binding_purposes=(), included_purposes=(), domes: bool = True,
          cameras: bool = True, shutter=None, camera_shutters: bool = True,
-         material_overrides=None) -> "LoadResult":
+         material_overrides=None, shadow_catchers=()) -> "LoadResult":
     """Adds a USD stage to ``scene``: its gprims (meshes, implicit surfaces,
     spheres; instancing, skinning, GeomSubsets, primvars), UsdShade
     materials (compiled here), UsdLux lights with linking, domes (``domes``)
@@ -197,6 +197,9 @@ def load(scene: Scene, source, *, time=None, binding_purposes=(), included_purpo
     ``scene`` (a handle or its name) that replaces the bound material of the
     gprims at or under that path, their GeomSubsets too; the longest
     matching path wins (C++ ``LoadOptions::materialOverrides``).
+    ``shadow_catchers``: prim paths whose gprims, at or under them, are
+    shadow catchers (``InstanceDesc.shadow_catcher``), as
+    ``primvars:prism:shadowCatcher = true`` makes them.
 
     The stage's UsdRenderSettings are never read here (camera, resolution,
     purposes, ``prism:*`` settings): resolve_render_settings gives them, as
@@ -210,7 +213,7 @@ def load(scene: Scene, source, *, time=None, binding_purposes=(), included_purpo
                                lambda root, session: _native.load_layers(scene._native, root, session, *arguments))
     return _load(scene, call, time=time, binding_purposes=binding_purposes, included_purposes=included_purposes,
                  domes=domes, cameras=cameras, shutter=shutter, camera_shutters=camera_shutters,
-                 material_overrides=material_overrides)
+                 material_overrides=material_overrides, shadow_catchers=shadow_catchers)
 
 
 def _overrides(scene, overrides) -> list:
@@ -221,9 +224,10 @@ def _overrides(scene, overrides) -> list:
 
 
 def _load(scene, call, *, time=None, binding_purposes=(), included_purposes=(), domes=True, cameras=True,
-          shutter=None, camera_shutters=True, material_overrides=None):
+          shutter=None, camera_shutters=True, material_overrides=None, shadow_catchers=()):
     result = call((_time(time), _purposes(binding_purposes), _purposes(included_purposes), domes, cameras,
-                   _shutter(shutter), bool(camera_shutters), _overrides(scene, material_overrides)))
+                   _shutter(shutter), bool(camera_shutters), _overrides(scene, material_overrides),
+                   [str(path) for path in shadow_catchers]))
     for path, camera in result.cameras.items():
         if path not in scene:
             scene._register("camera", camera, scene._native.camera(camera), path)
