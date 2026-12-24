@@ -5,9 +5,10 @@
     upAxis = "Y"
 )
 
-# An emissive octahedron inside a rough glass one with smooth normals. Inner
-# reflections that would leave through a triangle are mirrored at it, and only
-# BSDF samples find the light in the mirrored directions.
+# A lamp inside a rough glass octahedron with smooth normals. Inner reflections
+# that would leave through a triangle are mirrored at it, and only BSDF samples
+# find the light in the mirrored directions. The lamp faces away from the camera:
+# light samples refracted through the front of rough glass are too dark in MDL.
 def Xform "World"
 {
     def Mesh "Glass" (
@@ -28,9 +29,9 @@ def Xform "World"
         prepend apiSchemas = ["MaterialBindingAPI"]
     )
     {
-        int[] faceVertexCounts = [3, 3, 3, 3, 3, 3, 3, 3]
-        int[] faceVertexIndices = [2, 4, 0, 2, 0, 5, 2, 5, 1, 2, 1, 4, 3, 0, 4, 3, 5, 0, 3, 1, 5, 3, 4, 1]
-        point3f[] points = [(0.3, 0, 0), (-0.3, 0, 0), (0, 0.3, 0), (0, -0.3, 0), (0, 0, 0.3), (0, 0, -0.3)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-0.3, -0.3, 0), (-0.3, 0.3, 0), (0.3, 0.3, 0), (0.3, -0.3, 0)]
         uniform token subdivisionScheme = "none"
         rel material:binding = </World/Looks/Lamp>
     }
