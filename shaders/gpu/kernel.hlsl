@@ -86,6 +86,9 @@ void renderThread(uint thread)
     const CameraParams camera = frameCamera(frame);
     const SampleSettings settings = {frame.shading.x, frame.clamps.x, frame.clamps.y, frame.shading.y,
                                      (flags & kFrameTransparentEscapes) != 0u,
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+                                     (flags & kFrameTransparentBackground) != 0u,
+#endif
                                      frame.counts.w != 0u ? frame.counts.w : kContributionAll,
                                      frame.shading.z, int(frame.shading.w),
                                      (flags & kFrameSpatialLights) != 0u, (flags & kFrameAllLights) != 0u,
@@ -263,7 +266,7 @@ void renderThread(uint thread)
 #endif
     if (replicated) {
         gpu_store_output(2u * thread, float4(result.color, result.coverage));
-#if PRISM_FEATURE_SHADOW_CATCHER
+#if PRISM_FEATURE_SHADOW_CATCHER || PRISM_FEATURE_TRANSPARENT_BACKGROUND
         gpu_store_output(2u * thread + 1u, (sampleIndex & 1u) == 0u ? float4(result.color, result.coverage) : (float4)0.0f);
 #else
         gpu_store_output(2u * thread + 1u, (sampleIndex & 1u) == 0u ? float4(result.color, 0.0f) : (float4)0.0f);

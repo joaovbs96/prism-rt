@@ -110,7 +110,20 @@ public:
 // it: `coverage` in place, `stride` floats apart, with the image size,
 // settings and cancel flag of `request`. Pixels covered in every sample stay
 // covered, and what is next to nothing where no sample saw a shadow goes.
-PRISM_INTERNAL_API void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage, size_t stride);
+// `glass`: a transparent background is seen through glass too, where all
+// samples of a pixel may be reflections by chance: only a pixel among others
+// covered in every sample stays covered.
+PRISM_INTERNAL_API void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage, size_t stride,
+                                        bool glass = false);
+
+// LimitDenoisedToCoverage for a transparent background: the reflections on
+// glass lie over a low coverage, and a pixel's own noisy values would cut
+// holes in them. Bounds the denoised RGB by the denoised coverage (`alpha`)
+// times the brightest noisy colour per unit of `noisyAlpha` around the pixel.
+PRISM_INTERNAL_API void LimitDenoisedOverBackground(float const* noisy, size_t noisyStride, float const* noisyAlpha,
+                                                    size_t noisyAlphaStride, float const* alpha, size_t alphaStride,
+                                                    float* denoised, size_t denoisedStride, unsigned width,
+                                                    unsigned height);
 
 // True when this build has a denoiser (PRISM_ENABLE_OIDN) and its library
 // loads (Windows: OIDN is delay-loaded, so this loads it; macOS: it is weakly

@@ -97,6 +97,7 @@
   {"setting": "Caustic pass", "cli": "--caustic-pass", "key": "prism:paths:causticPass", "sdk": "NeeSettings::causticPass"},
   {"setting": "Russian roulette mode", "cli": "--roulette-mode", "key": "prism:paths:rouletteMode", "sdk": "NeeSettings::rouletteMode"},
   {"setting": "Dome light camera visibility", "cli": "--dome-camera-visibility", "key": "domeLightCameraVisibility", "sdk": "RenderSettings::domeCameraVisibility"},
+  {"setting": "Transparent background behind glass", "cli": "--transparent-glass", "key": "prism:paths:transparentGlass", "sdk": "RenderSettings::transparentGlass"},
   {"setting": "Subdivision level", "cli": "--subdivision-level", "key": "prism:geometry:subdivisionLevel", "sdk": "SceneOptions::subdivisionLevel"},
   {"setting": "Subdivision faces per mesh", "cli": "--subdivision-max-faces", "key": "prism:geometry:subdivisionMaxFaces", "sdk": "SceneOptions::subdivisionMaxFaces"},
   {"setting": "Subdivision faces per scene", "cli": "--subdivision-budget-faces", "key": "prism:geometry:subdivisionBudgetFaces", "sdk": "SceneOptions::subdivisionBudgetFaces"},

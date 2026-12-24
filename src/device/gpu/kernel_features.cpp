@@ -47,6 +47,7 @@ constexpr FeatureName kKernelFeatures[] = {
     {kFeatureCurves, "curves", "PRISM_FEATURE_CURVES"},
     {kFeatureNeutralBackdrop, "neutral_backdrop", "PRISM_FEATURE_NEUTRAL_BACKDROP"},
     {kFeatureShadowCatcher, "shadow_catcher", "PRISM_FEATURE_SHADOW_CATCHER"},
+    {kFeatureTransparentBackground, "transparent_background", "PRISM_FEATURE_TRANSPARENT_BACKGROUND"},
 };
 
 // Every feature bit is its own: a shared bit makes two features switch
@@ -56,7 +57,7 @@ constexpr FeatureName kKernelFeatures[] = {
 // (KernelFeatureDefines), so these checks cover it.
 namespace feature_bits {
 constexpr uint32_t kBits[] = {
-    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes, kFeatureVolumeMaterials, kFeatureCubicCurves, kFeatureNeutralBackdrop, kFeatureShadowCatcher,
+    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes, kFeatureVolumeMaterials, kFeatureCubicCurves, kFeatureNeutralBackdrop, kFeatureShadowCatcher, kFeatureTransparentBackground,
 };
 constexpr bool Disjoint(uint32_t const* bits, size_t count, uint32_t mask)
 {
@@ -84,7 +85,7 @@ static_assert(Disjoint(kMaterialBits, std::size(kMaterialBits), 0u),
 // The flag bits of GpuFrame::settings.z (shaders/shared/prism_gpu_types.h,
 // shared with the shaders). A flag added there must be listed here.
 constexpr uint32_t kFrameBits[] = {
-    kFrameOrthographic, kFrameEnvironmentMis, kFrameTransparentEscapes, kFrameFiltered, kFrameSeedRng, kFrameLens, kFrameCutouts, kFramePrimaryHits, kFrameLightLinking, kFrameSpatialLights, kFrameTextureFeedback, kFrameLightLobes, kFrameLightAovs, kFrameGuidesOnly, kFrameAllLights, kFrameMediumGuiding, kFramePixelCenters, kFrameBlackmanHarris, kFrameSeparateDome, kFrameRouletteUnclamped, kFrameDomeFolding, kFrameMnee, kFrameReferenceTextures, kFrameCausticPathTracer, kFrameCausticLightTracer,
+    kFrameOrthographic, kFrameEnvironmentMis, kFrameTransparentEscapes, kFrameFiltered, kFrameSeedRng, kFrameLens, kFrameCutouts, kFramePrimaryHits, kFrameLightLinking, kFrameSpatialLights, kFrameTextureFeedback, kFrameLightLobes, kFrameLightAovs, kFrameGuidesOnly, kFrameAllLights, kFrameMediumGuiding, kFramePixelCenters, kFrameBlackmanHarris, kFrameSeparateDome, kFrameRouletteUnclamped, kFrameDomeFolding, kFrameMnee, kFrameReferenceTextures, kFrameCausticPathTracer, kFrameCausticLightTracer, kFrameTransparentBackground,
 };
 static_assert(Disjoint(kFrameBits, std::size(kFrameBits), 0u),
               "GpuFrame settings flag bits must be single bits and pairwise distinct");
@@ -117,6 +118,7 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
     absent(kFeatureCulling, culling);
     absent(kFeatureNeutralBackdrop, neutralBackdrop);
     absent(kFeatureShadowCatcher, shadowCatcher);
+    absent(kFeatureTransparentBackground, data.transparentBackground);
     absent(kFeatureCutouts, data.hasCutouts);
     absent(kFeatureLightLinking, data.lightLinking || data.shadowLinks);
     absent(kFeatureLightLobes, data.lightLobes);
@@ -216,6 +218,8 @@ uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene
     absent(kFeatureCausticPass, false);
     // And the reference texture filter, a setting for tests and comparisons.
     absent(kFeatureReferenceTextures, false);
+    // Known from the render settings (below).
+    absent(kFeatureTransparentBackground, false);
     // Texture coordinate sets beyond the first are rare too.
     features = WithKernelTextureSpaces(features, 1u);
     // Whether a volume's material has a table or an emission is known once it has compiled.
@@ -240,8 +244,10 @@ uint32_t PredictedKernelFeatures(prism::VaryingEmitterSignal::Outlook const& not
     // As MneeSceneEnabled decides it for the built scene.
     const bool mnee = notes.smoothGlass && !(notes.settings && !notes.settings->mnee) &&
         !(scene && (scene->lightLinking || scene->volumes)) && (notes.connectedEmission || (scene && scene->areaLights));
+    const bool transparent = notes.settings && notes.settings->transparentBackground;
     return PredictedKernelFeatures(scene, media, notes.cutouts, images, streaming, scattering, notes.thinWalls,
-                                   notes.emitters || notes.varyingEmitters > 0, notes.dispersive, mnee);
+                                   notes.emitters || notes.varyingEmitters > 0, notes.dispersive, mnee) |
+        (transparent ? uint32_t(kFeatureTransparentBackground) : 0u);
 }
 
 uint32_t MediaKernelFeatures(bool media, bool scattering, bool guiding)

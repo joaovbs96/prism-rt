@@ -35,6 +35,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Caustic pass | `--caustic-pass` | `prism:paths:causticPass` | `NeeSettings::causticPass` | `NeeSettings.caustic_pass` |  |
 | Russian roulette mode | `--roulette-mode` | `prism:paths:rouletteMode` | `NeeSettings::rouletteMode` | `NeeSettings.roulette_mode` |  |
 | Dome light camera visibility | `--dome-camera-visibility` | `domeLightCameraVisibility` | `RenderSettings::domeCameraVisibility` | `RenderSettings.dome_camera_visibility` |  |
+| Transparent background behind glass | `--transparent-glass` | `prism:paths:transparentGlass` | `RenderSettings::transparentGlass` | `RenderSettings.transparent_glass` |  |
 | Subdivision level | `--subdivision-level` | `prism:geometry:subdivisionLevel` | `SceneOptions::subdivisionLevel` | `SceneOptions.subdivision_level` |  |
 | Subdivision faces per mesh | `--subdivision-max-faces` | `prism:geometry:subdivisionMaxFaces` | `SceneOptions::subdivisionMaxFaces` | `SceneOptions.subdivision_max_faces` |  |
 | Subdivision faces per scene | `--subdivision-budget-faces` | `prism:geometry:subdivisionBudgetFaces` | `SceneOptions::subdivisionBudgetFaces` | `SceneOptions.subdivision_budget_faces` |  |

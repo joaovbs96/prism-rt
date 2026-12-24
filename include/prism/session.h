@@ -116,6 +116,10 @@ struct RenderSettings {
     // camera rays that escape the scene give transparent black (alpha 0), as
     // in a scene without an environment, while the domes still light it.
     bool domeCameraVisibility = true;
+    // With the domes hidden from the camera (domeCameraVisibility), the
+    // background is transparent behind glass too: the alpha holds what the
+    // glass hides of it. No effect with a studio backdrop.
+    bool transparentGlass = false;
     TextureFiltering textureFiltering = TextureFiltering::Filtered;
     // USD doubleSided: back faces of single-sided meshes are not hit, unless
     // their material transmits.

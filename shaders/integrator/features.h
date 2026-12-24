@@ -171,6 +171,11 @@
 #ifndef PRISM_FEATURE_SHADOW_CATCHER
 #define PRISM_FEATURE_SHADOW_CATCHER 1
 #endif
+// The background seen through glass as transparency
+// (SampleSettings::transparentBackground).
+#ifndef PRISM_FEATURE_TRANSPARENT_BACKGROUND
+#define PRISM_FEATURE_TRANSPARENT_BACKGROUND 1
+#endif
 // Texture coordinate sets the GPU state fills (a count, 1 .. kMdlTextureSpaces,
 // not a switch): the most any program of the scene reads (a callable: its
 // program's). Sets beyond it are zero. Without a count, every set is filled.

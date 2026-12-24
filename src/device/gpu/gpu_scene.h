@@ -156,6 +156,8 @@ struct GpuSceneData {
     bool samplingOptions = false;
     // Manifold next-event estimation runs (MneeSceneEnabled; kFeatureMnee, kFrameMnee).
     bool mnee = false;
+    // SceneManager::transparentBackground (kFeatureTransparentBackground, kFrameTransparentBackground).
+    bool transparentBackground = false;
     // The caustic pass runs (CausticPassSceneEnabled, on a device that traces
     // light paths; kFeatureCausticPass): its alias table at entry
     // causticAliasOffset of lightAlias (causticAliasCount entries) and the

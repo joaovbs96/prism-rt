@@ -801,9 +801,8 @@ public:
     // cannot be queried for this; GPU devices mirror the scene from here.
     std::unordered_set<int> disabled_placements;
     Environment *environment;
-    // environment is the black background: the scene has no dome (the
-    // public scene's commit sets it; its sessions' camera rays that escape
-    // are then transparent, as the Hydra delegate's without a visible dome).
+    // environment is the black background: the scene has no dome (camera
+    // rays that escape are then transparent).
     bool noEnvironment = false;
     // Analytic lights (UsdLux shapes); domes are the environment.
     std::vector<prism::SceneLight> lights;
@@ -813,6 +812,20 @@ public:
     bool neutralBackdrop = false;
     // Some placement is a shadow catcher (setShadowCatcher).
     bool shadowCatchers = false;
+    // The render settings that say what the camera sees behind the scene.
+    struct BackgroundView {
+        bool throughGlass = false; // RenderSettings::transparentGlass
+        bool domeVisible = true;   // RenderSettings::domeCameraVisibility
+        bool backdrop = false;     // a studio backdrop, itself the background
+    } backgroundView;
+    PRISM_INTERNAL_API void setBackgroundView(BackgroundView const& view);
+    // The alpha holds what gets through glass to the background: decided here alone.
+    bool transparentBackground() const
+    {
+        return backgroundView.throughGlass && (!backgroundView.domeVisible || noEnvironment) && !backgroundView.backdrop;
+    }
+    // The coverage of a sample may be any number, with noise like the colour's.
+    bool noisyCoverage() const { return shadowCatchers || transparentBackground(); }
     // Heterogeneous volumes (scene/volume_grid.h); null or empty: none.
     std::shared_ptr<const prism::volume::VolumeSet> volumes;
     int rr_min_depth = 4;
