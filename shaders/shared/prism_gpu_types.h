@@ -83,6 +83,9 @@ static const uint kMaterialThinWall = 128u;
 // MDL programs whose BSDFs take a normal other than the state's (a normal
 // map): gpu_mdl_shading_geometry records it before the BSDF calls.
 static const uint kMaterialSetsNormals = 4096u;
+// MDL programs whose BSDF transmits by refraction alone:
+// gpu_mdl_refraction_scale applies to its density too.
+static const uint kMaterialRefractionOnly = 8192u;
 // MDL materials with a medium behind a boundary that may be index-matched
 // (Material::mayMatchIndex): PRISM_FEATURE_MATCHED_BOUNDARY.
 static const uint kMaterialMayMatchIndex = 256u;

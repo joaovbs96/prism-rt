@@ -43,10 +43,10 @@ bool IsUniformDiffuseEdf(const mi::neuraylib::IExpression* expression,
                          mi::neuraylib::ITransaction* transaction, bool* directional,
                          int depth = 0);
 
-// A BSDF that cannot transmit.
+// A BSDF that cannot transmit; with `refraction`, one that transmits by refraction alone (no diffuse transmission).
 bool IsReflectionOnlyBsdf(const mi::neuraylib::IExpression* expression,
                           const mi::neuraylib::ICompiled_material* material,
-                          mi::neuraylib::ITransaction* transaction, int depth = 0);
+                          mi::neuraylib::ITransaction* transaction, int depth = 0, bool refraction = false);
 
 // The emission of one side ("surface", "backface") is provably zero.
 bool EmissionIsZero(const mi::neuraylib::ICompiled_material* material, const char* side);

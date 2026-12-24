@@ -387,6 +387,9 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         IsReflectionOnlyBsdf(surfaceScattering.get(), compiled.compiled_material.get(), compiled.transaction.get()) &&
         (thinWalledNever || !backfaceScattering ||
          IsReflectionOnlyBsdf(backfaceScattering.get(), compiled.compiled_material.get(), compiled.transaction.get()));
+    // Solids scatter with surface.scattering on both sides.
+    const bool refractionOnly = !reflectionOnly && surfaceScattering &&
+        IsReflectionOnlyBsdf(surfaceScattering.get(), compiled.compiled_material.get(), compiled.transaction.get(), 0, true);
     // Scattering that does not vary over the surface (both sides when the
     // material may be thin-walled, and the IOR): the load-time probes of one
     // shading point (MDLMaterial::evaluateTransmission) hold everywhere.
@@ -922,6 +925,7 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
     program->uniform_emission = uniformEmission;
     program->directional_emission = uniformEmission && directionalEmission;
     program->reflection_only = reflectionOnly;
+    program->refraction_only = refractionOnly;
     program->uniform_scattering = uniformScattering;
     program->sets_normals = setsNormals;
     program->dispersive = NativeTextureRuntime::DispersionWavelengthId(program->target_code.get()) != 0;

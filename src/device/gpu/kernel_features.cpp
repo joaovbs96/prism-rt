@@ -77,7 +77,7 @@ static_assert(MdlShaderCode::kAllFeatures == kAllKernelFeatures, "material code 
 // shared with the shaders).
 constexpr uint32_t kMaterialBits[] = {
     kMaterialConstantCutout, kMaterialPrimvarColor, kMaterialPrimvarOpacity, kMaterialReflectionOnly, kMaterialPrimvarColorMatrix, kMaterialDispersive, kMaterialThinWall, kMaterialMayMatchIndex, kMaterialSmoothGlass, kMaterialDiffuseEmission, kMaterialSmoothLobes,
-    kMaterialSetsNormals,
+    kMaterialSetsNormals, kMaterialRefractionOnly,
 };
 static_assert(Disjoint(kMaterialBits, std::size(kMaterialBits), 0u),
               "GpuMaterial flag bits must be single bits and pairwise distinct");
