@@ -64,8 +64,8 @@ def main() -> int:
     def render_all(version: str, folder: str, name: str) -> dict[str, list[str]]:
         """Renders every scene in the cache folder; the messages of each."""
         user = work / folder
-        environment = {**os.environ, "PRISM_CACHE_DIR": str(user / "cache"), "LOCALAPPDATA": str(user),
-                       "XDG_CACHE_HOME": str(user), "HOME": str(user)}
+        environment = {**os.environ, "PRISM_CACHE": "on", "PRISM_CACHE_DIR": str(user / "cache"),
+                       "LOCALAPPDATA": str(user), "XDG_CACHE_HOME": str(user), "HOME": str(user)}
         (user / "cache").mkdir(parents=True, exist_ok=True)
         (work / name).mkdir()
         before = files(user)
