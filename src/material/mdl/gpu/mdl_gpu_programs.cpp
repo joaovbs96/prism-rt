@@ -48,8 +48,8 @@ std::shared_ptr<MdlProgramCode> TranslateProgram(mdl::Context const& context,
     mi::base::Handle<mi::neuraylib::IMdl_backend> backend(
         backendApi ? backendApi->get_backend(mi::neuraylib::IMdl_backend_api::MB_HLSL) : nullptr);
     if (!backend) return fail("HLSL backend unavailable");
-    ConfigureHlslBackend(backend.get(), textureSpaces, mdl::SetsNormals(compiled));
     const ProgramTraits traits = TraitsOf(compiled);
+    ConfigureHlslBackend(backend.get(), textureSpaces, mdl::SetsNormals(compiled), traits.hair);
     result->mediumScattering = !traits.scatteringZero;
     std::vector<std::string> names;
     std::vector<mi::neuraylib::Target_function_description> descs;
