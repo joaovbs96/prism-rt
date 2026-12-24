@@ -2,8 +2,8 @@
 // of every basis against the exact union of their spheres in double precision,
 // for rays from outside, far away, grazing, along the curve, at joints and from
 // inside, with and without exits; rays that leave a hit; intervals that end at a
-// hit; repeated points; the hits' shading data; and instances of hairs whose
-// boxes share Embree primitives.
+// hit; repeated points; corners far from the origin; the hits' shading data; and
+// instances of hairs whose boxes share Embree primitives.
 //   prism_round_cubic_test [-v]
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/types.h"
@@ -480,6 +480,42 @@ void Interval()
     check(lost == 0, std::to_string(lost) + " rays that end or begin at a hit lose it");
 }
 
+// A sharp corner (a point three times) keeps its tangents and has no gap on its
+// outer side at any distance from the origin.
+void Corner(double offset, double turn, double radius)
+{
+    const D3 corner{offset + 0.03, 0.01, 0.02}, in{1.0, 0.0, 0.0}, out{std::cos(turn), std::sin(turn), 0.0};
+    const D3 authored[] = {corner - 0.2 * in, corner - 0.1 * in, corner, corner, corner, corner + 0.1 * out, corner + 0.2 * out};
+    std::vector<float> points;
+    for (D3 const& p : authored) points.insert(points.end(), {float(p.x), float(p.y), float(p.z)});
+    const std::vector<int32_t> counts{int32_t(points.size() / 3)};
+    CurvesDesc desc;
+    desc.basis = CurvesDesc::Basis::Bspline;
+    desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+    desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+    Curves curves;
+    curves.cubic = prism::curves::Convert(desc, 2.0 * radius).cubic;
+    curves.guards.resize(4 * (curves.cubic->segments.size() * curves.cubic->boxes + 1));
+    curves.cubic->guards(curves.guards.data());
+    Random random{std::mt19937(19u)};
+    int lost = 0, still = 0;
+    for (size_t s = 0; s < curves.cubic->segments.size(); ++s)
+        for (float u : {0.0f, 1.0f}) {
+            const std::array<float, 4> d = curves.cubic->derivative(s, u);
+            still += !(Length({d[0], d[1], d[2]}) > 0.0);
+        }
+    for (int i = 0; i < 1000; ++i) {
+        const D3 from = random.direction();
+        if (Dot(from, in) < 0.05 || Dot(from, out) > -0.05) continue;
+        const Hit hit = Trace(curves, ToF(corner + 0.5 * from), ToF(-1.0 * from), 0.0f, 1e30f, false);
+        lost += !hit.hit || std::abs(hit.t - 0.5 + radius) > 0.1 * radius;
+    }
+    const std::string label = "a corner of " + std::to_string(turn) + " with radius " + std::to_string(radius) + ", " +
+        std::to_string(offset) + " from the origin: ";
+    check(lost == 0, label + std::to_string(lost) + " rays find a gap");
+    check(still == 0, label + std::to_string(still) + " segment ends have no tangent");
+}
+
 // A hit of `piece` at `u` to prepare (CurveGeometry::prepareHit).
 RayHit At(unsigned piece, float u)
 {
@@ -815,6 +851,9 @@ int main(int argc, char** argv)
         Padded(basis);
     }
     Interval();
+    for (double offset : {0.0, 100.0, 1000.0})
+        for (double turn : {0.8, 1.6, 2.6})
+            for (double radius : {0.002, 0.01, 0.05}) Corner(offset, turn, radius);
     const size_t balanced = Groups(CurveAcceleration::Balanced);
     check(Groups(CurveAcceleration::Compact) < balanced, "compact curves take less memory");
     check(Groups(CurveAcceleration::Fast) == balanced, "fast curves take the memory of balanced ones on the CPU");

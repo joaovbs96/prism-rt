@@ -327,10 +327,11 @@ void CubicCurves::add(CubicControls const& segment, bool first)
 {
     CubicControls c = segment;
     // Joints and tangents need a direction at each end: a control point on the
-    // segment's end moves off it.
-    double length, turn;
+    // segment's end moves off it, by a few float steps at least.
+    double length, turn, largest = 0.0;
     Polygon(c, &length, &turn);
-    const double least = 1e-4 * length;
+    for (auto const& p : c) largest = std::max({largest, std::abs(p[0]), std::abs(p[1]), std::abs(p[2])});
+    const double least = std::max(1e-4 * length, 4e-7 * largest);
     if (Distance(c[0], c[1]) < least) {
         auto const& to = Distance(c[0], c[2]) < least ? c[3] : c[2];
         const double d = Distance(c[0], to);
