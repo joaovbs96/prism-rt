@@ -52,7 +52,7 @@ private:
     char m_value = 0;
 };
 
-int run(std::string const &what, std::filesystem::path const &root)
+void run(std::string const &what, std::filesystem::path const &root)
 {
     // The built-in formats are only listed while the table is empty.
     (void)OIIO::get_string_attribute("format_list");
@@ -88,7 +88,6 @@ int run(std::string const &what, std::filesystem::path const &root)
     duringRead = [&] { loop.wait(); };
     require(loop.run(int(images.size()), work), "no thread joined the reader's loop");
     require(done == int(images.size()), "a texture is missing");
-    return 0;
 }
 
 } // namespace
