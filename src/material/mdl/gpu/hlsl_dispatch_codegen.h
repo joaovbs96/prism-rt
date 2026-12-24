@@ -16,7 +16,8 @@ namespace prism::material::mdl_gpu {
 // (num_texture_spaces). With 1, the backend reads set 0 alone and indexes no
 // set array by a runtime value.
 // `setsNormals`: a program sets a normal (mdl::SetsNormals), which mdl_adapt_normal adapts.
-void ConfigureHlslBackend(mi::neuraylib::IMdl_backend* backend, int textureSpaces, bool setsNormals);
+// `hair`: a program has a hair BSDF, whose loops prism_mdl_isfinite guards.
+void ConfigureHlslBackend(mi::neuraylib::IMdl_backend* backend, int textureSpaces, bool setsNormals, bool hair);
 
 // The backend options set over ConfigureHlslBackend's (PRISM_MDL_HLSL_OPTIONS,
 // "name=value;..."), empty without any: they change the generated code, so

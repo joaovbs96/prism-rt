@@ -168,13 +168,14 @@ MdlShaderCode LinkUnitCode(std::vector<MDLMaterial const*> const& materials)
     // The sets the programs read: a link unit translates them all for the most.
     int textureSpaces = 1;
     for (auto const* program : programs) textureSpaces = std::max(textureSpaces, TextureSpacesOfClassKey(program->class_key));
-    bool setsNormals = false;
+    bool setsNormals = false, hair = false;
     for (auto const* program : programs) {
         mi::base::Handle<const mi::neuraylib::ICompiled_material> compiled(
             transaction->access<mi::neuraylib::ICompiled_material>(program->compiled_material_name.c_str()));
         setsNormals = setsNormals || mdl::SetsNormals(compiled.get());
+        hair = hair || mdl::HasHairBsdf(compiled.get());
     }
-    ConfigureHlslBackend(backend.get(), textureSpaces, setsNormals);
+    ConfigureHlslBackend(backend.get(), textureSpaces, setsNormals, hair);
     result.textureSpaces = uint32_t(textureSpaces);
 
     // Merge structurally identical programs; their structural keys, in order.

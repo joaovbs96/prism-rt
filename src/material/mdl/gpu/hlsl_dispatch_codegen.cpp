@@ -22,7 +22,7 @@ std::string const& HlslBackendOptionOverrides()
     return text;
 }
 
-void ConfigureHlslBackend(mi::neuraylib::IMdl_backend* backend, int textureSpaces, bool setsNormals)
+void ConfigureHlslBackend(mi::neuraylib::IMdl_backend* backend, int textureSpaces, bool setsNormals, bool hair)
 {
     backend->set_option("num_texture_spaces", std::to_string(textureSpaces).c_str());
     backend->set_option("num_texture_results", std::to_string(kGpuTextureResults).c_str());
@@ -34,6 +34,9 @@ void ConfigureHlslBackend(mi::neuraylib::IMdl_backend* backend, int textureSpace
     backend->set_option("libbsdf_flags_in_bsdf_data", "off");
     // mdl_adapt_normal (gpu/material/mdl_runtime.hlsl) adapts the normal a material sets.
     backend->set_option("use_renderer_adapt_normal", setsNormals ? "on" : "off");
+    // libbsdf's hair code tests an angle for NaN before a loop that a NaN may never leave. The backend
+    // drops math::isfinite(float) from the fast-math code but keeps a function that replaces it.
+    if (hair) backend->set_option("hlsl_remap_functions", "_ZN4math8isfiniteEf=prism_mdl_isfinite");
     // PRISM_MDL_HLSL_OPTIONS="name=value;name=value" (a diagnostic switch).
     if (const std::string& text = HlslBackendOptionOverrides(); !text.empty()) {
         for (size_t start = 0; start < text.size();) {

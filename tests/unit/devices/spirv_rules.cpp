@@ -70,6 +70,18 @@ int main()
     expect(rules(join(join(distance, {op(5, 131), 1, 13, 12, 14}), test(13))), "1 tests for infinity",
            "a test of a difference from infinity");
     expect(rules(join(join(distance, {op(5, 131), 1, 13, 4, 14}), test(13))), "", "a test of a finite difference");
+    // A loop (header 20) that adds the constant 11 to the float 13, which starts at 12, after `before`.
+    auto wrap = [&](std::vector<uint32_t> const& before, std::vector<uint32_t> const& variables) {
+        const std::vector<uint32_t> constants{op(4, 43), 1, 11, 0x40c90fdbu, op(4, 43), 2, 10, 0x7fffffffu};
+        const std::vector<uint32_t> body{op(4, 246), 23, 22, 0, op(2, 248), 21, op(5, 129), 1, 14, 13, 11};
+        return join(join(join(join(constants, before), {op(2, 248), 20}), variables), body);
+    };
+    const std::vector<uint32_t> angle{op(7, 245), 1, 13, 12, 19, 14, 22}, counter{op(7, 245), 2, 17, 5, 19, 18, 22};
+    expect(rules(wrap({}, angle)), "1 loops that a NaN", "a loop on an untested float");
+    expect(rules(wrap({op(4, 124), 2, 15, 12, op(5, 199), 2, 16, 15, 10}, angle)), "",
+           "a loop on a float with a test of its bits");
+    expect(rules(wrap({op(4, 43), 1, 12, 0u}, angle)), "", "a loop from a constant");
+    expect(rules(wrap({}, join(angle, counter))), "", "a loop with a counter");
     expect(rules({op(9, 88), 1}), "truncated", "a truncated instruction");
     expect(SpirvRuleViolation("DXBC", 4), "not a SPIR-V module", "another format");
 
