@@ -4083,14 +4083,13 @@ struct PathTracer {
         }
         const float probability = level < kCatcherLevels ? reached * (1.0f - kCatcherContinue) : reached;
         const uint halved = kCatcherGroup << level;
-        // The light samples of an estimate follow each other in one sequence,
-        // so they spread evenly over the lights. The estimates without a
-        // doubling share a sequence: they also spread over the pixel's samples.
+        // The light samples of an estimate are a block of the pixel's one
+        // sequence, so they spread evenly over the lights. The levels share the
+        // sequence: a level's correction only cancels the error of the level
+        // below in this pixel if both average over the same groups.
         Sampler points = sampler;
         points.seed = hashUint(hashCombine(sampler.seed, kCatcherSalt));
-        uint start = 0u;
-        if (level == 0u) start = sampler.index * 2u * kCatcherGroup;
-        else points.seed = hashUint(hashCombine(points.seed, sampler.index));
+        const uint start = sampler.index * 2u * halved;
         float mean = 0.0f;
         float2 group = float2(0.0f, 0.0f);
         float2 first = float2(0.0f, 0.0f);
