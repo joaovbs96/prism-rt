@@ -34,12 +34,7 @@
 #include "material/program/program_events.h"
 #include "renderer/renderer_context.h"
 #include "renderer/logger.h"
-
-#ifdef _WIN32
-#include <process.h>
-#else
-#include <unistd.h>
-#endif
+#include "../scoped_cache_dir.h"
 
 #include <algorithm>
 #include <atomic>
@@ -679,38 +674,10 @@ void ObserverOutlastsNativeGeneration()
 
 } // namespace
 
-void SetEnv(char const* name, std::string const& value)
-{
-#ifdef _WIN32
-    _putenv_s(name, value.c_str());
-#else
-    setenv(name, value.c_str(), 1);
-#endif
-}
-
-int ProcessId()
-{
-#ifdef _WIN32
-    return _getpid();
-#else
-    return getpid();
-#endif
-}
-
 int main()
 {
     // A cache of its own: the early translations must not come from the disk.
-    const std::filesystem::path cache = std::filesystem::temp_directory_path() /
-                                        ("prism_compile_order_" + std::to_string(ProcessId()));
-    SetEnv("PRISM_CACHE_DIR", cache.string());
-    struct Cleanup {
-        std::filesystem::path path;
-        ~Cleanup()
-        {
-            std::error_code ignored;
-            std::filesystem::remove_all(path, ignored);
-        }
-    } cleanup{cache};
+    const ScopedCacheDir cache("compile-order");
     try {
         ObserverCall();
         const prism::RendererOptions options = Options();
