@@ -12,6 +12,7 @@
 #include <iostream>
 #include <string>
 #include <system_error>
+#include <tuple>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -168,7 +169,31 @@ void documents()
     check(marked(surface("open_pbr_surface", number("geometry_opacity", "0.5"))) == none, "a constant opacity");
     check(opacity("red") == none, "a colour channel as the opacity");
     check(opacity("other") == none, "a file of the opacity alone");
+    // What keeps some of a texel of alpha 0 keeps the plain levels.
     check(opacity("cut", node("invert", "cut", from("in", "alpha"))) == none, "the alpha inverted");
+    check(opacity("cut", node("clamp", "cut", from("in", "alpha") + number("low", "0.1"))) == none, "a clamp above 0");
+    check(opacity("cut", node("clamp", "cut", from("in", "alpha") + from("low", "other"))) == none, "a clamp by a texture");
+    check(opacity("cut", node("smoothstep", "cut", from("in", "alpha"))) == leaf, "a smoothstep");
+    check(opacity("cut", node("smoothstep", "cut", from("in", "alpha") + number("low", "1") + number("high", "0"))) ==
+              none, "a falling smoothstep");
+    check(opacity("cut", node("ifgreater", "cut", from("value1", "alpha") + number("value2", "0.5") +
+                              number("in1", "1") + number("in2", "0.2"))) == none, "a threshold with a rest below");
+    check(opacity("cut", node("ifgreater", "cut", from("value1", "alpha") + number("value2", "0.5") +
+                              number("in1", "0") + number("in2", "1"))) == none, "opaque below a threshold");
+    check(opacity("cut", node("ifgreater", "cut", number("value1", "0.5") + from("value2", "alpha") +
+                              number("in1", "0") + number("in2", "1"))) == leaf, "a threshold before the alpha");
+    check(opacity("cut", node("ifgreatereq", "cut", from("value1", "alpha") + number("value2", "0") +
+                              number("in1", "1"))) == none, "a threshold that everything passes");
+    for (auto const& [scale, bias, expected] :
+         {std::tuple{"1, 1, 1, -1", "0, 0, 0, 1", none}, std::tuple{"1, 1, 1, 1", "0, 0, 0, 0.25", none},
+          std::tuple{"0.5, 0.5, 0.5, 0.5", "0.1, 0.1, 0.1, 0", std::vector<std::string>{"color", "rgba", "uv"}}})
+        check(marked(surface("UsdPreviewSurface", from("opacity", "uv", "a")),
+                     node("UsdUVTexture", "uv", number("file", "leaf.png", "filename") + number("scale", scale, "vector4") +
+                                                    number("bias", bias, "vector4"), "multioutput")) == expected,
+              std::string("UsdUVTexture's scale ") + scale + " and bias " + bias);
+    check(marked(surface("standard_surface", from("opacity", "grey")),
+                 node("combine3", "grey", from("in1", "alpha") + from("in2", "alpha") + from("in3", "other"), "color3")) ==
+              none, "an opacity of two files");
     check(marked(surface("open_pbr_surface", from("specular_roughness", "alpha"))) == none,
           "the alpha as another parameter");
     // glTF: by the alpha mode.
@@ -176,13 +201,17 @@ void documents()
         check(marked(surface("gltf_pbr", from("alpha", "alpha") + number("alpha_mode", mode, "integer"))) == expected,
               std::string("glTF alpha mode ") + mode);
     check(marked(surface("gltf_pbr", from("alpha", "alpha"))) == none, "glTF without an alpha mode");
-    // A mix of surfaces, one with a cutout.
-    const std::string mix =
-        node("open_pbr_surface", "leaf_surface", from("geometry_opacity", "alpha"), "surfaceshader") +
-        node("open_pbr_surface", "plain_surface", "", "surfaceshader") +
-        "<mix name=\"surface\" type=\"surfaceshader\"><input name=\"fg\" type=\"surfaceshader\" nodename=\"plain_surface\"/>"
-        "<input name=\"bg\" type=\"surfaceshader\" nodename=\"leaf_surface\"/>" + number("mix", "0.5") + "</mix>";
-    check(marked(mix) == leaf, "a mix of surfaces");
+    check(marked(surface("gltf_pbr", from("alpha", "alpha") + number("alpha_mode", "1", "integer") +
+                                     number("alpha_cutoff", "0"))) == none, "a glTF mask that keeps everything");
+    // A mix of surfaces, where both or one have the cutout.
+    for (bool both : {true, false}) {
+        const std::string alpha = from("geometry_opacity", "alpha");
+        const std::string mix = node("open_pbr_surface", "one", alpha, "surfaceshader") +
+            node("open_pbr_surface", "two", both ? alpha : std::string(), "surfaceshader") +
+            "<mix name=\"surface\" type=\"surfaceshader\"><input name=\"fg\" type=\"surfaceshader\" nodename=\"one\"/>"
+            "<input name=\"bg\" type=\"surfaceshader\" nodename=\"two\"/>" + number("mix", "0.5") + "</mix>";
+        check(marked(mix) == (both ? leaf : none), both ? "a mix of cutouts" : "a mix with an opaque surface");
+    }
 
     // Through a node graph and its interface.
     const mx::DocumentPtr doc = mx::createDocument();

@@ -68,12 +68,16 @@ struct DocumentGraph {
         }
         return {from->getConnectedNode(), from->getOutputString()};
     }
+    static bool has(Node const& node, char const* name) { return input(node, name) != nullptr; }
+    // Of a colour with alpha, that alpha.
     static std::optional<float> number(Node const& node, char const* name)
     {
         const MaterialX::InputPtr from = input(node, name);
         const MaterialX::ValuePtr value = from && !source(node, name).first ? from->getValue() : nullptr;
         if (value && value->isA<float>()) return value->asA<float>();
         if (value && value->isA<int>()) return float(value->asA<int>());
+        if (value && value->isA<MaterialX::Color4>()) return value->asA<MaterialX::Color4>()[3];
+        if (value && value->isA<MaterialX::Vector4>()) return value->asA<MaterialX::Vector4>()[3];
         return std::nullopt;
     }
     static std::string text(Node const& node, char const* name)

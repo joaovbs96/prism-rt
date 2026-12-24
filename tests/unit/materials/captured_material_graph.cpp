@@ -335,6 +335,13 @@ int main()
                 require(prism::materialx::CutoutFiles(capture(network,root)).empty()!=cutout,
                         "UsdUVTexture's output does not decide");
             }
+            surface.inputConnections[TfToken("opacity")]={{root.AppendChild(image),TfToken("a")}};
+            rgba.parameters[TfToken("scale")]=VtValue(GfVec4f(1,1,1,-1));
+            rgba.parameters[TfToken("bias")]=VtValue(GfVec4f(0,0,0,1));
+            require(prism::materialx::CutoutFiles(capture(network,root)).empty(),"an inverted alpha is taken for the cutout");
+            rgba.parameters[TfToken("scale")]=VtValue(GfVec4f(1,1,1,0.5f));
+            rgba.parameters[TfToken("bias")]=VtValue(GfVec4f(0));
+            require(prism::materialx::CutoutFiles(capture(network,root))==leaf,"a scaled alpha has no cutout");
         }
         std::cout << "captured material graph canonical identity passed\n";
         return 0;

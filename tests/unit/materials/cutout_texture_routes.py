@@ -32,7 +32,7 @@ SIZE, CELL, RADIUS = 256, 32, 15
 LEAVES = {"green": (120, 220, 90), "red": (230, 120, 80)}
 
 
-def png(color, outside, alpha=True):
+def png(color, outside, alpha=True, leaves=True):
     """Discs in every second cell; `alpha`: 0 outside of them, or 255 everywhere."""
     rows = []
     for y in range(SIZE):
@@ -40,7 +40,7 @@ def png(color, outside, alpha=True):
         for x in range(SIZE):
             even = (x // CELL + y // CELL) % 2 == 0
             dx, dy = x % CELL + 0.5 - CELL / 2, y % CELL + 0.5 - CELL / 2
-            leaf = even and dx * dx + dy * dy < RADIUS * RADIUS
+            leaf = leaves and even and dx * dx + dy * dy < RADIUS * RADIUS
             row += bytes(color if leaf else outside) + bytes([255 if leaf or not alpha else 0])
         rows.append(bytes(row))
 
@@ -278,11 +278,19 @@ def same(a, b, *tolerances):
     run([args.compare, a, b, *tolerances])
 
 
+def different(a, b):
+    result = subprocess.run([str(c) for c in (args.compare, a, b, "--tolerance", 0.1)], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
+    if result.returncode != 1:
+        raise SystemExit(f"{a} and {b} should differ\n{result.stdout}")
+
+
 images = {
     "plain": lambda color: png(color, color),
     "black": lambda color: png(color, (0, 0, 0)),
     "bright": lambda color: png(color, (255, 0, 255)),
     "without_alpha": lambda color: png(color, (0, 0, 0), alpha=False),
+    "empty": lambda color: png(color, color, leaves=False),
 }
 for name, image in images.items():
     (work / name).mkdir(parents=True)
@@ -298,5 +306,8 @@ for front in ("cli", "hydra") if args.hydra else ("cli",):
     plain, black, bright = (picture(name, "cutout") for name in ("plain", "black", "bright"))
     for outside in (black, bright):
         same(plain, outside, "--tolerance", 0.01, "--mean-tolerance", 0.002)
+    # There are leaves, with gaps between them.
+    different(plain, picture("empty", "cutout"))
+    different(plain, picture("plain", "opaque"))
     # Without a cutout the alpha changes nothing, though a cutout read the file before.
     same(picture("without_alpha", "opaque"), picture("black", "opaque"), "--exact")

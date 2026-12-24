@@ -1,5 +1,6 @@
 #pragma once
 
+#include <pxr/base/gf/vec4f.h>
 #include <pxr/base/vt/value.h>
 #include <pxr/imaging/hd/materialNetworkInterface.h>
 #include <pxr/usd/ar/resolver.h>
@@ -228,10 +229,13 @@ struct CapturedCutoutGraph {
                         connection.connections.front().upstreamOutputName.GetString()};
         return {};
     }
+    bool has(Node node, const char* input) const { return source(node, input).first || value(node, input); }
+    // Of a colour with alpha, that alpha.
     std::optional<float> number(Node node, const char* input) const {
         const VtValue* found = source(node, input).first ? nullptr : value(node, input);
         if (found && found->IsHolding<float>()) return found->UncheckedGet<float>();
         if (found && found->IsHolding<int>()) return float(found->UncheckedGet<int>());
+        if (found && found->IsHolding<GfVec4f>()) return found->UncheckedGet<GfVec4f>()[3];
         return std::nullopt;
     }
     static std::string text(Node node, const char* input) {
