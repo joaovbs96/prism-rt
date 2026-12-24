@@ -355,12 +355,22 @@ GpuHit gpu_hit_from_raw(GpuRawHit raw, PathRay ray)
         // wide, seen from near its middle) that exceeded the offset of the hit
         // point's own error, and shadow and continuation rays met the triangle
         // they left: light samples were lost and paths bounced again.
+#ifdef PRISM_SLIVER_RAY_OFFSET
+        // Metal's test loses precision in proportion to the triangle's length
+        // over its height: beyond 32 to 1 the offset grows with that ratio.
+        const float longest = max(max(dot(e1, e1), dot(e2, e2)), dot(e2 - e1, e2 - e1));
+        const float sliver = clamp(longest / (32.0f * max(length(ng), 1e-30f)), 1.0f, 128.0f);
+#endif
         if (placement) {
             e1 = gpu_transform(e1, inst.tangentColumns[0], inst.tangentColumns[1], inst.tangentColumns[2]);
             e2 = gpu_transform(e2, inst.tangentColumns[0], inst.tangentColumns[1], inst.tangentColumns[2]);
         }
         const float3 span = max(max(abs(e1), abs(e2)), abs(e2 - e1));
+#ifdef PRISM_SLIVER_RAY_OFFSET
+        hit.offsetError += (sliver / 1048576.0f) * max(max(span.x, span.y), span.z);
+#else
         hit.offsetError += (1.0f / 1048576.0f) * max(max(span.x, span.y), span.z);
+#endif
     }
     float3 localNormal = ng;
     if (placement) {
