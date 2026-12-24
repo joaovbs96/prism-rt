@@ -207,7 +207,9 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
                 for (float& value : denoised) value *= scale;
             // The denoised RGB takes the colour's coverage as its alpha.
             const size_t pixels = size_t(width) * height;
-            if (coverage.size() == pixels && color.size() == 3 * pixels && denoised.size() == 3 * pixels)
+            const bool bounded = coverage.size() == pixels && color.size() == 3 * pixels && denoised.size() == 3 * pixels;
+            const bool glass = manager.transparentBackground;
+            if (bounded && !glass)
                 device::LimitDenoisedToCoverage(color.data(), 3, coverage.data(), 1, denoised.data(), 3, pixels);
             // The shadows and the glass in the alpha are as noisy as the colour's.
             std::vector<float> alpha = coverage;
@@ -219,11 +221,14 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
                     shadows.settings = request.denoise;
                     shadows.cancel = &cancelRequested;
                     try {
-                        device::DenoiseCoverage(*denoiser, shadows, alpha.data(), 1);
+                        device::DenoiseCoverage(*denoiser, shadows, alpha.data(), 1, glass);
                     } catch (device::DenoiseCancelled const&) {
                     }
                     throwIfCancelled();
                 }
+            if (bounded && glass)
+                device::LimitDenoisedOverBackground(color.data(), 3, coverage.data(), 1, alpha.data(), 1,
+                                                    denoised.data(), 3, width, height);
             if (wants(Aov::Denoised)) result.aovs[Aov::Denoised] = adopt(denoised, alpha);
             if (options.denoisedColor) {
                 color = std::move(denoised);

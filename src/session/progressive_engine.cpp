@@ -619,6 +619,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         job->frame = frame;
         job->settings = settings.denoiseSettings;
         job->coverage = scene.noisyCoverage() && settings.transparentEscapes;
+        job->glass = scene.transparentBackground;
         if (interval) job->settings.prefilter = false;
         std::string error;
         job->denoiser = renderDevice->CreateDenoiser(&error);

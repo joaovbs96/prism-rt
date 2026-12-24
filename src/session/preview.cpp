@@ -627,7 +627,9 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     if (denoise) {
         // The device's denoiser (a GPU device's own, else OIDN on the CPU), at
         // fast quality without the guides' prefilter: a preview has a frame's
-        // time. Each colour output shows the denoised RGB and the raw coverage.
+        // time. Each colour output shows the denoised RGB and the raw coverage
+        // (with a transparent background, glass fills it with noise: the
+        // denoised one).
         auto const denoiseStart = std::chrono::steady_clock::now();
         std::string error;
         if (auto denoiser = renderDevice.CreateDenoiser(&error)) {
@@ -646,11 +648,20 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
             denoiseRequest.settings.prefilter = false;
             try {
                 denoiser->Denoise(denoiseRequest);
-                device::LimitDenoisedToCoverage(denoiseInput.data(), kDenoiseFloats, denoised.data(), 4, pixels);
+                const bool glass = scene.transparentBackground;
+                if (glass) {
+                    for (size_t p = 0; p < pixels; ++p) denoised[p * 4 + 3] = denoiseInput[p * kDenoiseFloats + 3];
+                    device::DenoiseCoverage(*denoiser, denoiseRequest, denoised.data() + 3, 4, true);
+                    device::LimitDenoisedOverBackground(denoiseInput.data(), kDenoiseFloats, denoiseInput.data() + 3,
+                                                        kDenoiseFloats, denoised.data() + 3, 4, denoised.data(), 4,
+                                                        result.width, result.height);
+                } else {
+                    device::LimitDenoisedToCoverage(denoiseInput.data(), kDenoiseFloats, denoised.data(), 4, pixels);
+                }
                 for (Target &t : targets) {
                     if (!output::ColorAov(t.kind)) continue;
                     tbb::parallel_for(size_t(0), pixels, [&](size_t pixel) {
-                        std::copy_n(denoised.data() + pixel * 4, 3, t.floats.data() + pixel * 4);
+                        std::copy_n(denoised.data() + pixel * 4, glass ? 4 : 3, t.floats.data() + pixel * 4);
                     });
                 }
                 result.denoised = true;
