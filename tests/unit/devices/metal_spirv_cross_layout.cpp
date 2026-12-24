@@ -22,6 +22,7 @@
 #include "device/gpu/program_set_cache.h"
 #include "device/gpu/program_set_code.h"
 #include "device/gpu/shader_sources.h"
+#include "device/gpu/spirv_rules.h"
 #include "device/metal/metal_spirv_cross.h"
 #include "shared/prism_gpu_types.h"
 #include "../scene_api_test_util.h"
@@ -198,6 +199,10 @@ int main(int argc, char** argv)
     if (!compiled) return 1;
     std::vector<uint32_t> spirv(bytes.size() / sizeof(uint32_t));
     std::memcpy(spirv.data(), bytes.data(), spirv.size() * sizeof(uint32_t));
+    if (hair) {
+        const SpirvFloatLoops loops = CountSpirvFloatLoops(bytes.data(), bytes.size());
+        check(loops.loops > 0 && loops.untested == 0, "the kernel tests an angle for NaN before it wraps it in a loop");
+    }
     std::string msl;
     check(prism::device::metal::SpirvToMsl(spirv, &msl, &error), "SPIR-V translates to MSL: " + error);
 
