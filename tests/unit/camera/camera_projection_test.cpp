@@ -4,10 +4,12 @@
 // CameraUtilConformedWindow, CameraUtilFraming), as the CLI built them before
 // the session API: random cameras (perspective and orthographic, offsets,
 // clipping), image sizes, data windows, pixel aspect ratios and every
-// conform policy.
+// conform policy. A near clip that is not in front of the camera keeps the rays'
+// directions.
 #include <prism/usd.h>
 
 #include "camera/camera_projection.h"
+#include "camera/clipping_range.h"
 #include "usd/gf_convert.h"
 
 #include <pxr/base/gf/camera.h>
@@ -16,6 +18,8 @@
 #include <pxr/imaging/cameraUtil/conformWindow.h>
 #include <pxr/imaging/cameraUtil/framing.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <iostream>
 #include <random>
@@ -113,6 +117,38 @@ int main()
     if (failures) {
         std::cerr << failures << " of " << cases << " cameras differ from Gf\n";
         return 1;
+    }
+
+    // The unprojected point of a pixel, over its w, has the direction of a ray.
+    const auto direction = [](prism::Matrix4d const& inverseProjection) {
+        prism::Vec4d p = prism::Vec4d(0.3, -0.6, -1.0, 1.0) * inverseProjection;
+        p /= p[3];
+        return prism::Vec3d(p[0], p[1], p[2]).normalized();
+    };
+    const auto close = [](prism::Vec3d const& a, prism::Vec3d const& b) {
+        return std::abs(a[0] - b[0]) < 1e-9 && std::abs(a[1] - b[1]) < 1e-9 && std::abs(a[2] - b[2]) < 1e-9;
+    };
+    prism::camera::Framing framing;
+    framing.width = framing.height = framing.dataWidth = framing.dataHeight = 64;
+    GfCamera camera;
+    const prism::Vec3d expected =
+        direction(prism::camera::RayParameters(prism::usd::CameraFromGf(camera), framing).inverseProjection);
+    for (float nearClip : {0.0f, -5.0f}) {
+        for (float farClip : {100.0f, 1.0e30f, 1.0e-4f}) {
+            camera.SetClippingRange(GfRange1f(nearClip, farClip));
+            const prism::CameraDesc desc = prism::usd::CameraFromGf(camera);
+            // As the Hydra delegate gets it: the host's own matrix.
+            GfMatrix4d host = camera.GetFrustum().ComputeProjectionMatrix();
+            float hostNear = std::max(0.0f, nearClip), hostFar = farClip;
+            prism::camera::RepairClippingRange(hostNear, hostFar, false, &host);
+            if (!close(direction(prism::camera::RayParameters(desc, framing).inverseProjection), expected) ||
+                !close(direction(prism::usd::ToMatrix4d(host.GetInverse())),
+                       direction(prism::camera::ProjectionMatrix(desc).inverse()))) {
+                std::cerr << "FAILED: a near clip of " << nearClip << " with a far clip of " << farClip
+                          << " changes the rays\n";
+                return 1;
+            }
+        }
     }
     std::cout << "prism_camera_projection_test: " << cases << " cameras bit-identical to Gf\n";
     return 0;

@@ -2084,7 +2084,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         SCENE tests/hydra/fixtures/subdivision_invalid_topology.usda WIDTH 32 HEIGHT 32 SPP 4)
     # Inverted, unbounded and negative clipping ranges, repaired alike by both
     # front ends (the quad renders through each camera).
-    foreach(_camera Inverted InfiniteFar NegativeNear)
+    foreach(_camera Inverted InfiniteFar NegativeNear ZeroNear)
         string(TOLOWER "${_camera}" _name)
         prism_add_parity_fixture(NAME clipping_range_${_name}
             SCENE tests/hydra/fixtures/clipping_range_repair.usda CAMERA /World/${_camera} WIDTH 32 HEIGHT 32 SPP 4)

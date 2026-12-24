@@ -40,7 +40,7 @@
 set(_prism_lit_parity_fixtures
     animated_time animated_xform_time binding_allpurpose binding_preview camera_exposure
     caustic_bathroom caustic_mirror caustic_mirror_settings clipping_range_infinitefar
-    clipping_range_inverted clipping_range_negativenear color_acescg color_lin_rec709
+    clipping_range_inverted clipping_range_negativenear clipping_range_zeronear color_acescg color_lin_rec709
     color_output_space color_rendering_space color_rendering_space_flag
     color_rendering_space_setting colorspace_open_pbr_acescg colorspace_open_pbr_lin_rec709
     cornell_box cutout_clear cutout_medium declaration_repairs default_sampling_dome_sun
