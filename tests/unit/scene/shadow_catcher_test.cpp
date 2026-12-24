@@ -453,6 +453,39 @@ void manyLights(prism::Renderer const& renderer)
     check(lit < 1e-5, "many small lights leave the lit places alone (" + std::to_string(lit) + ")");
 }
 
+// A light that the camera sees before a catcher or a cutout stays, without a
+// dome too: its colour, alpha 1.
+void visibleLight(prism::Renderer const& renderer)
+{
+    auto picture = [&](bool catcher, float opacity) {
+        Stage stage(renderer);
+        prism::InstanceDesc floor = stage.floor(catcher);
+        floor.materials = {stage.diffuse(Color3(0.5f), opacity)};
+        stage.scene.addInstance(floor);
+        prism::LightDesc lamp;
+        lamp.shape = prism::LightDesc::Shape::Sphere;
+        lamp.radius = 1.0f;
+        lamp.intensity = 2.0f;
+        lamp.cameraVisible = true;
+        lamp.transform = prism::Constant(aim(0, -1, 0, 0, 3, 0));
+        stage.scene.addLight(lamp);
+        return render(renderer, stage, {});
+    };
+    auto shows = [](Picture const& image) {
+        bool result = true;
+        for (unsigned y = 0; y < kSize; ++y)
+            for (unsigned x = 0; x < kSize; ++x) {
+                const double r = std::hypot(world(x), world(y));
+                if (std::abs(r - 1.0) < 0.1) continue;
+                const float lamp = r < 1.0 ? 1.0f : 0.0f;
+                result = result && std::abs(image.at(x, y)[0] - 2.0f * lamp) < 1e-4f && image.alpha(x, y) == lamp;
+            }
+        return result;
+    };
+    check(shows(picture(true, 1.0f)), "a light before a catcher shows");
+    check(shows(picture(false, 0.0f)), "a light before a cutout shows");
+}
+
 // Catchers do not shadow each other, and the first one the camera meets hides
 // the shadows on those behind it.
 void severalCatchers(prism::Renderer const& renderer)
@@ -679,6 +712,7 @@ int main(int argc, char** argv)
         domeLight(renderer);
         unbiased(renderer);
         manyLights(renderer);
+        visibleLight(renderer);
         severalCatchers(renderer);
         links(renderer);
         objects(renderer);
