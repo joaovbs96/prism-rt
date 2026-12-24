@@ -53,6 +53,7 @@ import argparse
 import base64
 import csv
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -103,8 +104,8 @@ USD_UNUSED_RESOURCES = {
 # USD's default dome texture below lib/, shipped without hdx. A USD build without GPU
 # imaging (the release wheels') has none: it is then downloaded and checked.
 DEFAULT_DOME_TEXTURE = "usd/hdx/resources/textures/StinsonBeach.hdr"
-DEFAULT_DOME_URL = ("https://raw.githubusercontent.com/PixarAnimationStudios/OpenUSD/v26.08/"
-                    "pxr/imaging/hdx/textures/StinsonBeach.hdr")
+DEFAULT_DOME_URL = ("https://raw.githubusercontent.com/PixarAnimationStudios/OpenUSD/{tag}/"
+                    "pxr/imaging/hdx/textures/StinsonBeach.hdr")  # tag: tools/deps.json, "openusd"
 DEFAULT_DOME_SHA256 = "4897697c757edc524dc9b7bcc692e8e05a7f02dbede3e30d2291dc0831dece17"
 # vk_oidn's prefilter networks, read at run time from vk_oidn/ beside prism.dll
 # (or PRISM_VK_OIDN_WEIGHTS; src/device/vulkan/vulkan_denoiser.cpp).
@@ -587,10 +588,14 @@ def copy_default_dome_texture(usd_lib: Path, package: Path) -> None:
     if source.is_file():
         copy(source, destination)
         return
-    with urllib.request.urlopen(DEFAULT_DOME_URL, timeout=120) as response:
-        data = response.read()
+    url = DEFAULT_DOME_URL.format(tag=json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))["openusd"]["tag"])
+    try:
+        with urllib.request.urlopen(url, timeout=120) as response:
+            data = response.read()
+    except (OSError, http.client.HTTPException) as error:
+        raise SystemExit(f"cannot download USD's default dome texture from {url}: {error}") from None
     if hashlib.sha256(data).hexdigest() != DEFAULT_DOME_SHA256:
-        raise SystemExit(f"{DEFAULT_DOME_URL}: not the expected file (SHA-256)")
+        raise SystemExit(f"{url}: not the expected file (SHA-256)")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(data)
 
