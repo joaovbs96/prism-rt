@@ -2149,6 +2149,10 @@ set_tests_properties(prism_viewer_sources_test PROPERTIES PASS_REGULAR_EXPRESSIO
 add_test(NAME prism_package_usd_lib_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_usd_lib_test.py")
 set_tests_properties(prism_package_usd_lib_test PROPERTIES PASS_REGULAR_EXPRESSION "package usd lib: ok")
+# The picture check of the packages' programs (tools/check_package_pictures.py): its rules, on made-up pictures.
+add_test(NAME prism_package_pictures_test
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_pictures_test.py")
+set_tests_properties(prism_package_pictures_test PROPERTIES PASS_REGULAR_EXPRESSION "package pictures: ok")
 # The packages' launchers and the wheels name the compiled Vulkan shaders they carry.
 add_test(NAME prism_package_shader_pack_test
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/packaging/package_shader_pack_test.py")

@@ -861,21 +861,25 @@ jobs:
             -P tests/sdk_release/run_release_test.cmake
           if ($LASTEXITCODE) { throw "the SDK of the package failed" }
 
-      - name: Smoke-test usdview startup
-        if: inputs.full-tests
-        # Qt needs an OpenGL implementation; the hosted runner has one.
-        timeout-minutes: 10
+      # Without a graphics driver, usdview and the viewer cannot draw: the check starts them and then says
+      # "not run", which is allowed here. Their pictures need a machine with a graphics card.
+      - name: Check the pictures of the package's programs
+        timeout-minutes: 20
         run: |
-          $pkg = "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER"
-          $env:PRISM_DEVICE = "cpu"
-          $smoke = "$env:RUNNER_TEMP\usdview.cmd"
-          @"
-          @echo off
-          set "PATH=%SystemRoot%\System32;%SystemRoot%"
-          call "$pkg\usdview.bat" --quitAfterStartup
-          "@ | Set-Content $smoke -Encoding ascii
-          cmd /c $smoke
-          if ($LASTEXITCODE) { throw "usdview startup failed: $LASTEXITCODE" }
+          $noViewer = @(if (-not $env:PRISM_VIEWER_ROOT) { "--no-viewer" })
+          python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER" `
+            --out "$env:OUT\pictures" --allow-not-run "desktop/*" @noViewer
+          if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
+      - name: Keep the pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pictures-windows
+          path: |
+            ${{ env.OUT }}\pictures
+            !${{ env.OUT }}\pictures\cache
+          retention-days: 14
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
