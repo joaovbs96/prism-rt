@@ -166,11 +166,19 @@ uint64_t DriverCompileBytes(size_t spirvBytes)
 
 uint64_t DxcCompileBytes(size_t hlslBytes, MaterialCallPart part)
 {
-    // An upper bound of DXC's peak memory: 64 MiB plus 260 MiB per square MiB
-    // for a whole program; its parts legalize less of the same source.
+    // A fit of DXC's peak memory on the largest material callables: 64 MiB plus
+    // 260 MiB per square MiB for a whole program; its parts legalize less of the same source.
     const double mib = double(hlslBytes) / double(1 << 20);
     const double share = part == MaterialCallPart::Sample ? 0.6 : part == MaterialCallPart::Evaluate ? 0.45 : 1.0;
     return uint64_t((64.0 + share * 260.0 * mib * mib) * double(1 << 20));
+}
+
+uint64_t DxcKernelBytes(std::string_view source)
+{
+    // A kernel's DXC peak follows its features more than its size, and volumes about
+    // double it: bounds for the two, and the size fit for sources above them.
+    const bool volumes = source.find("#define PRISM_FEATURE_VOLUMES 1") != std::string_view::npos;
+    return std::max(DxcCompileBytes(source.size()), uint64_t(volumes ? 1536 : 768) << 20);
 }
 
 void SimulatedDriverDelay()

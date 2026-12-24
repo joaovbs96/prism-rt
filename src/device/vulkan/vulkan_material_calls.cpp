@@ -872,8 +872,8 @@ std::shared_ptr<ShaderBuild> MaterialCallShaders::compile(std::string const& sou
                 {
                     // DXC's process counts against the same memory as the driver's
                     // compiles: the budget first, then a DXC job.
-                    CompileMemorySlot memory(DxcCompileBytes(source.size(), raygen ? MaterialCallPart::Whole
-                                                                                   : CallablePart(source)));
+                    CompileMemorySlot memory(raygen ? DxcKernelBytes(source)
+                                                    : DxcCompileBytes(source.size(), CallablePart(source)));
                     Dxc().acquire();
                     result.ok = gpu::CompileHlsl(source, gpu::HlslTarget::Spirv, directory, &result.bytes,
                                                  &result.reason, kLibraryStage, &result.stats, cancel);
