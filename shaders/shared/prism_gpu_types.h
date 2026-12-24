@@ -35,6 +35,9 @@ static const uint kInstanceCullBackFaces = 16u; // some primitive has kPrimitive
 #if !defined(__HLSL_VERSION) || !defined(PRISM_FEATURE_NEUTRAL_BACKDROP) || PRISM_FEATURE_NEUTRAL_BACKDROP
 static const uint kInstanceNeutralBackdrop = 32u; // the studio backdrop, light bounced to it neutral
 #endif
+#if !defined(__HLSL_VERSION) || !defined(PRISM_FEATURE_SHADOW_CATCHER) || PRISM_FEATURE_SHADOW_CATCHER
+static const uint kInstanceShadowCatcher = 64u; // InstanceDesc::shadowCatcher
+#endif
 
 // Per-primitive material table entries: the material index, and the
 // prism:geometry:honorDoubleSided cull bit of single-sided, non-transmissive triangles.
@@ -46,6 +49,11 @@ static const uint kPrimitiveCullBackFace = 0x80000000u;
 static const uint kMaskOpaque = 1u;
 static const uint kMaskNonOpaque = 2u;
 static const uint kMaskAll = 0xFFu;
+// Shadow catchers have bits of their own, these times the two above, so that
+// a shadow ray can ask for them alone or for the other objects alone.
+#if !defined(__HLSL_VERSION) || !defined(PRISM_FEATURE_SHADOW_CATCHER) || PRISM_FEATURE_SHADOW_CATCHER
+static const uint kMaskCatchers = 4u;
+#endif
 
 // Material kinds, mirroring the CPU Material classes.
 static const uint kMaterialInvalid = 0u;     // magenta emission, no scattering

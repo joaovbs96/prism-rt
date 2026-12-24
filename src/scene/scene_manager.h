@@ -113,6 +113,7 @@ struct alignas(64) PlacementRecord {
         kSpheres = 16u,    // RTC_GEOMETRY_TYPE_SPHERE_POINT
         kCurves = 32u,     // RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE
         kBackdrop = 64u,   // the studio backdrop (prism/backdrop.h)
+        kShadowCatcher = 128u, // InstanceDesc::shadowCatcher
     };
     prism::PlacementTransform transform;
     uint32_t flags = 0;
@@ -297,6 +298,14 @@ public:
     }
     // The studio backdrop while light bounced to it stays neutral (neutralBackdrop).
     bool isNeutralBackdrop(int id) const { return neutralBackdrop && has(id, PlacementRecord::kBackdrop); }
+    // Returns whether the placement was the other way before.
+    bool setShadowCatcher(int id, bool catcher)
+    {
+        if (!m_records.contains(id) || has(id, PlacementRecord::kShadowCatcher) == catcher) return false;
+        setFlags(id, PlacementRecord::kShadowCatcher, catcher ? PlacementRecord::kShadowCatcher : 0u);
+        return true;
+    }
+    bool isShadowCatcher(int id) const { return shadowCatchers && has(id, PlacementRecord::kShadowCatcher); }
     void clearLinkMasks()
     {
         for (auto const& [id, record] : m_records) setLinkMasks(id, {0u, 0u});
@@ -800,6 +809,8 @@ public:
     bool lightLinking = false;
     // BackdropLightBounce::Neutral.
     bool neutralBackdrop = false;
+    // Some placement is a shadow catcher (setShadowCatcher).
+    bool shadowCatchers = false;
     // Heterogeneous volumes (scene/volume_grid.h); null or empty: none.
     std::shared_ptr<const prism::volume::VolumeSet> volumes;
     int rr_min_depth = 4;

@@ -23,6 +23,7 @@
 // Internal: option parsing helpers (device and denoise names), the loading
 // progress model and the GPU program report (diagnostic hooks).
 #include "scene/scene_internal.h"
+#include "scene/scene_manager.h"
 #include "color/color_management.h"
 #include "renderer/renderer_context.h"
 #include "renderer/install_paths.h"
@@ -257,6 +258,9 @@ int runStandaloneCli(int argc, char** argv) {
         const bool explicitCamera = o.cameraPosition.has_value() && o.cameraTarget.has_value();
         // --backdrop without a camera option: its framing camera, set once the scene is loaded.
         const bool backdrop = o.backdrop != prism::BackdropStyle::None;
+        if (!o.shadowCatchers.empty() && (preview || !isUsd))
+            throw std::runtime_error("--shadow-catcher names prims of a scene that OpenUSD reads: a USD file, or a "
+                                     "glTF or OBJ file through OpenUSD's plugin for it");
         if (backdrop && preview) throw std::runtime_error("--backdrop does not apply to --material");
         const bool backdropCamera = backdrop && o.camera.empty() && !explicitCamera;
         if (backdropCamera && job && (!job->base.camera.IsEmpty() || !job->products.empty()))
@@ -536,6 +540,7 @@ int runStandaloneCli(int argc, char** argv) {
             load.cameras = false;
             // --env and --env-color replace the scene's domes.
             load.domes = !o.environmentColor && o.environment.empty();
+            for (std::string const& path : o.shadowCatchers) load.shadowCatchers.emplace_back(path);
             // The materials compile while the scene is built and its geometry converts.
             if (prism::usd::LoadDeferringMaterials(scene, stage, load).renderablePlacements() == 0)
                 throw std::runtime_error("Scene contains no renderable geometry");
@@ -613,6 +618,13 @@ int runStandaloneCli(int argc, char** argv) {
         }
         progress.Stage("Building the scene");
         const prism::CommitResult committed = scene.commit();
+        // --output holds alpha when the domes are hidden from the camera, and for a
+        // scene without one that has shadow catchers.
+        if (!productMode) {
+            SceneManager const& manager = prism::detail::SceneAccess::committed(scene);
+            if (!o.domeCameraVisibility || (manager.noEnvironment && manager.shadowCatchers))
+                for (auto& var : views.front().vars) var.components = 4;
+        }
         // The scene has listed its cache entries: the start trim may run.
         prism::cache::ScheduleStartTrim();
         // Materials that failed to load render magenta; the run still writes its

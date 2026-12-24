@@ -31,6 +31,7 @@ namespace {
 
 using prism::hydra::bridge::_CurvesDescOf;
 using prism::hydra::bridge::_InstancePlacements;
+using prism::hydra::bridge::_IsShadowCatcher;
 using prism::hydra::bridge::_PlacementEligible;
 using prism::hydra::bridge::_Primvar;
 using prism::hydra::bridge::_WorldTransform;
@@ -265,6 +266,7 @@ void PrismBackdropSceneIndex::_Measure(SdfPath const& root)
 {
     HdSceneIndexBaseRefPtr const& input = _GetInputSceneIndex();
     std::vector<SdfPath> pending{root};
+    prism::hydra::bridge::ShadowCatcherValues catchers;
     while (!pending.empty()) {
         const SdfPath path = pending.back();
         pending.pop_back();
@@ -293,7 +295,8 @@ void PrismBackdropSceneIndex::_Measure(SdfPath const& root)
             }
             prism::Bounds world;
             if (!HdInstancedBySchema::GetFromParent(prim.dataSource)) {
-                if (_PlacementEligible(input, path, prim.dataSource, {}, {})) {
+                if (_PlacementEligible(input, path, prim.dataSource, {}, {}) &&
+                    !_IsShadowCatcher(input, path, {}, &catchers)) {
                     const GfMatrix4d matrix = _WorldTransform(input, path);
                     if (curves)
                         prism::backdrop::ExtendByCurves(world, desc, _defaultCurveWidth, prism::usd::ToMatrix4d(matrix));
@@ -304,7 +307,8 @@ void PrismBackdropSceneIndex::_Measure(SdfPath const& root)
                 }
             } else {
                 for (auto const& placement : _InstancePlacements(input, path, prim.dataSource)) {
-                    if (!_PlacementEligible(input, path, prim.dataSource, placement.chain, {})) continue;
+                    if (!_PlacementEligible(input, path, prim.dataSource, placement.chain, {}) ||
+                        _IsShadowCatcher(input, path, placement.chain, &catchers)) continue;
                     if (curves)
                         prism::backdrop::ExtendByCurves(world, desc, _defaultCurveWidth,
                                                         prism::usd::ToMatrix4d(placement.transform));

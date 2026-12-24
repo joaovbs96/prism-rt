@@ -150,6 +150,26 @@ def test_load_options_match_the_cpp_load_options(renderer, source_dir):
         usd.load(renderer.create_scene(), path, material_overrides={"/World": "missing"})
 
 
+def test_shadow_catchers(renderer, source_dir):
+    """The shadow_catchers option marks what primvars:prism:shadowCatcher does."""
+    path = str(source_dir / "tests/hydra/fixtures/shadow_catcher.usda")
+    marked = renderer.create_scene()
+    usd.load(marked, path)
+    reference = render(renderer, marked, "/World/Camera")
+    stage = Usd.Stage.Open(path)
+    # The tiles keep the primvar: the option names prims, not instances of a point instancer.
+    for prim in ("/World/Set", "/World/Set/Sign", "/World/Step"):
+        assert stage.GetPrimAtPath(prim).RemoveProperty("primvars:prism:shadowCatcher")
+    plain = renderer.create_scene()
+    usd.load(plain, stage)
+    assert not np.array_equal(render(renderer, plain, "/World/Camera"), reference)
+    named = renderer.create_scene()
+    usd.load(named, stage, shadow_catchers=["/World/Set/Floor", Sdf.Path("/World/Set/Pebble"), "/World/Step"])
+    assert np.array_equal(render(renderer, named, "/World/Camera"), reference)
+    with pytest.raises(prism.NotFoundError):
+        usd.load(renderer.create_scene(), stage, shadow_catchers=["/World/Nothing"])
+
+
 def test_mismatched_pxr_is_refused(monkeypatch):
     from prismrt import _build_config
     monkeypatch.setattr(_build_config, "USD_VERSION", (0, 0, 1))

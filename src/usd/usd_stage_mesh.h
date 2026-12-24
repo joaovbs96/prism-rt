@@ -269,20 +269,25 @@ public:
         // read and the scene is emitted and committed: placements bind a placeholder per
         // material until finishMaterials resolves them (prism::usd's commit barrier).
         bool deferMaterials = false;
+        // Shadow catchers besides those of the stage's primvars (prism::usd::LoadOptions::shadowCatchers).
+        std::vector<pxr::SdfPath> shadowCatchers;
     };
 
-    // What the id AOVs and light linking need to know about a placement.
+    // What the id AOVs and light linking need to know about a placement, and
+    // whether it is a shadow catcher.
     struct PlacementIds {
         int primId = -1;
         int instanceId = -1;
         pxr::SdfPath path;                        // the prim (an instance proxy for native instances)
         // The PointInstancers that draw it from a prototype elsewhere, innermost first.
         std::vector<pxr::SdfPath> instancers;
+        bool shadowCatcher = false;
     };
 
     size_t sphereCount() const { return m_spherePlacements.size(); }
     size_t meshPlacementCount() const { return m_meshPlacements.size(); }
     size_t curvePlacementCount() const { return m_curvePlacements.size(); }
+    bool hasShadowCatchers() const { return m_shadowCatchers; }
     // Placements that render (visible, of an included purpose).
     size_t renderablePlacementCount() const;
 
@@ -490,6 +495,9 @@ private:
     // Whether a placement renders: visible and of an included purpose.
     bool eligible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain) const;
 
+    // Whether a placement is a shadow catcher (shadow_catcher.h, LoadOptions::shadowCatchers).
+    bool isShadowCatcher(PlacementIds const& ids, pxr::UsdPrim const& prim, std::vector<InstanceLevel> const& chain);
+
     // The number of a chain of instancers: its outer levels' number (-1: none)
     // and its innermost instancer, listed prototype or native prototype. Kept
     // over motion passes.
@@ -595,6 +603,8 @@ private:
     std::map<Material const*, std::shared_ptr<Material>> m_ownedByPointer;
     std::map<SdfPath, int>                    m_mdl_material_lookup;
     std::map<SdfPath, int>                    m_fallbackByPath;
+    bool                                      m_shadowCatchers = false;
+    std::map<SdfPath, pxr::VtValue>           m_catcherValues;  // the shadow catcher primvar of each prim asked for
     std::vector<pxr::TfToken>                 m_bindingPurposes;
     // The loaded stage's binding caches: the material scan and the
     // placements resolve the same prims' bindings.

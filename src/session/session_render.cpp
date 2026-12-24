@@ -189,13 +189,13 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
         if (scale != 1.0f)
             for (float& value : color) value *= scale;
         // RGBA: the colour (premultiplied by its coverage) and the coverage.
-        auto adopt = [&](std::vector<float> const& rgb) {
+        auto adopt = [&](std::vector<float> const& rgb, std::vector<float> const& alpha) {
             Image image(width, height, 4);
             float* dst = image.floats();
             const size_t pixels = size_t(width) * height;
             for (size_t p = 0; p < pixels; ++p) {
                 for (int c = 0; c < 3; ++c) dst[4 * p + c] = rgb[3 * p + c];
-                dst[4 * p + 3] = p < coverage.size() ? coverage[p] : 1.0f;
+                dst[4 * p + 3] = p < alpha.size() ? alpha[p] : 1.0f;
             }
             return image;
         };
@@ -208,10 +208,24 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             const size_t pixels = size_t(width) * height;
             if (coverage.size() == pixels && color.size() == 3 * pixels && denoised.size() == 3 * pixels)
                 device::LimitDenoisedToCoverage(color.data(), 3, coverage.data(), 1, denoised.data(), 3, pixels);
-            if (options.denoisedColor) color = denoised;
-            if (wants(Aov::Denoised)) result.aovs[Aov::Denoised] = adopt(denoised);
+            // The shadows in the alpha are as noisy as the colour's.
+            std::vector<float> alpha = coverage;
+            if (manager.shadowCatchers && request.transparentEscapes && alpha.size() == pixels)
+                if (auto denoiser = device->CreateDenoiser(nullptr)) {
+                    device::DenoiseRequest shadows;
+                    shadows.width = width;
+                    shadows.height = height;
+                    shadows.settings = request.denoise;
+                    shadows.cancel = &cancelRequested;
+                    device::DenoiseCoverage(*denoiser, shadows, alpha.data(), 1);
+                }
+            if (wants(Aov::Denoised)) result.aovs[Aov::Denoised] = adopt(denoised, alpha);
+            if (options.denoisedColor) {
+                color = std::move(denoised);
+                coverage = std::move(alpha);
+            }
         }
-        if (wants(Aov::Color)) result.aovs[Aov::Color] = adopt(color);
+        if (wants(Aov::Color)) result.aovs[Aov::Color] = adopt(color, coverage);
         if (lightAovs) {
             // Radiance AOVs take the colour's exposure; the albedo does not.
             for (Aov aov : {Aov::Albedo, Aov::Diffuse, Aov::Specular, Aov::Emission}) {

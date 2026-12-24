@@ -25,7 +25,7 @@ Both give the same image. USD, glTF and OBJ files work.
 
 The backdrop is a matte surface. The key light is a square soft box above the front of the subject. Both looks are built in: no image files are needed.
 
-While the backdrop is on, only its own lights light the scene. The scene's lights, domes and `--env` are not used. Emissive surfaces still glow.
+While the backdrop is on, only its own lights light the scene. The scene's lights, domes and `--env` are not used. Emissive surfaces still glow. The scene's [shadow catchers](shadow_catcher.md) are left out and do not count for its bounds: the backdrop takes their place.
 
 ## Shapes
 

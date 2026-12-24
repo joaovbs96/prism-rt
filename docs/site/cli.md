@@ -93,6 +93,7 @@ The other options for sampling, light paths, geometry, materials, devices, denoi
 | `--time T` | USD's default time code (`UsdTimeCode::Default()`), so nothing blurs | Time code of the frame |
 | `--shutter OPEN,CLOSE` | The camera's shutter | Time code offsets from `--time` for [motion blur](../motion_blur.md) |
 | `--render-settings PATH` | The stage's `renderSettingsPrimPath` | RenderSettings prim to use |
+| `--shadow-catcher PRIMPATH` | | The geometry at or under the prim is a [shadow catcher](../shadow_catcher.md): only the shadow on it shows. Repeat it for more prims |
 | `--gltf-variant NAME` | | Material variant of a glTF file |
 | `--gltf-light-scale F` | 1 | Multiplies the [lights](../gltf.md) of a glTF file |
 
@@ -152,7 +153,7 @@ The backdrop's camera renders unless `--camera` or `--camera-position` is given;
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `--output FILE` | | Image to write. The extension selects the format |
+| `--output FILE` | | Image to write. The extension selects the format. It has an alpha channel with `--dome-camera-visibility false`, and for a [shadow catcher](../shadow_catcher.md) in a scene without a dome |
 | `--output-dir DIR` | `.` | Folder for render products with relative names |
 | `--width N`, `--height N` | 1280, 720 | Resolution. The default is the RenderSettings' resolution, if there is one |
 | `--data-window X0,Y0,X1,Y1` | The full image | Renders part of the image. 0,0 is the bottom left corner and 1,1 the top right |

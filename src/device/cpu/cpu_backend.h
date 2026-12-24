@@ -73,6 +73,8 @@ struct CpuBackend {
     bool lobes = false;
     // CpuSceneState::culling
     bool culling = false;
+    // The objects shadow rays meet (kBlockers*).
+    uint blockers = kBlockersAll;
     // A blurring render's motion layer (null: the static scene), the
     // sample's Embree ray time over it and MDL's animation_time (seconds).
     prism::motion::Layer const* motion = nullptr;
@@ -110,6 +112,7 @@ struct CpuBackend {
         if (!occluders) return false;
         RTCRay query = ToQuery(ray).ray;
         RTCScene top = motion && motion->scene ? motion->scene : scene->scene;
+        if (blockers != kBlockersAll) return occluders->occluded(*scene, query, top, ToBlockers(blockers));
         if (occluders->allOpaque() || culling) return occluders->occluded(*scene, query, top);
         profiling::ShadowScope shadowScope;
         const RTCRayHit raw = scene->intersectRaw(ToQuery(ray));
@@ -137,6 +140,7 @@ struct CpuBackend {
         profiling::ShadowScope shadowScope;
         const bool cached = pending && SameRay(pendingRay, ray.ray);
         pending = false;
+        if (blockers != kBlockersAll) return intersectBlockers(ray);
         if (culling) return intersect(ray);
         const prism::PathRay query = ToQuery(ray);
         const RTCRayHit raw = cached ? pendingHit : scene->intersectRaw(query);
@@ -152,6 +156,25 @@ struct CpuBackend {
         hit.surface.offsetError = 0.0f;
         hit.material = material;
         return hit;
+    }
+
+    // intersect among the objects `blockers` picks.
+    CpuHit intersectBlockers(::PathRay const& ray)
+    {
+        prism::PathRay query = ToQuery(ray);
+        RTCScene top = motion && motion->scene ? motion->scene : scene->scene;
+        RayHit hit = scene->prepareHit(OpaqueOccluders::Closest(*scene, query.ray, top, ToBlockers(blockers)), query);
+        for (int crossings = 0; crossings < 64 && culling && hit.geomid != int(RTC_INVALID_GEOMETRY_ID) &&
+             !hit.front_face && scene->culledBackFace(hit.geomid, hit.primid); ++crossings) {
+            query.ray.tnear = std::nextafter(hit.t, std::numeric_limits<float>::infinity());
+            hit = scene->prepareHit(OpaqueOccluders::Closest(*scene, query.ray, top, ToBlockers(blockers)), query);
+        }
+        return Prepared(hit);
+    }
+    static OpaqueOccluders::Blockers ToBlockers(uint blockers)
+    {
+        return blockers == kBlockersCatchers ? OpaqueOccluders::Blockers::Catchers
+            : blockers == kBlockersObjects ? OpaqueOccluders::Blockers::Objects : OpaqueOccluders::Blockers::All;
     }
 
     // occludedByOpaque's closest hit, for the next intersectNonOpaque of its ray.
@@ -550,6 +573,7 @@ struct CpuBackend {
         return FromFloat3(lights->textures[texture]->sampleBilinearClamped(st.x, st.y));
     }
     bool neutralBackdrop(CpuHit const& hit) { return scene->isNeutralBackdrop(int(hit.surface.instance)); }
+    bool shadowCatcher(CpuHit const& hit) { return scene->isShadowCatcher(int(hit.surface.instance)); }
     uint lightLinkMask(CpuHit const& hit) { return linkMasks(hit).first; }
     uint shadowLinkMask(CpuHit const& hit) { return linkMasks(hit).second; }
     std::pair<uint32_t, uint32_t> linkMasks(CpuHit const& hit) const

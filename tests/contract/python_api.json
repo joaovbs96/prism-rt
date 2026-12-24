@@ -2061,6 +2061,12 @@
    "readonly": false,
    "type": "prismrt._prism.MeshId | prismrt._prism.SpheresId | prismrt._prism.CurvesId | prismrt._prism.VolumeId"
   },
+  "prismrt.InstanceDesc.shadow_catcher": {
+   "default": false,
+   "kind": "property",
+   "readonly": false,
+   "type": "bool"
+  },
   "prismrt.InstanceDesc.shadow_link_categories": {
    "default": [],
    "kind": "property",
@@ -10114,6 +10120,14 @@
        },
        "kind": "keyword_only",
        "name": "material_overrides"
+      },
+      {
+       "annotation": null,
+       "default": {
+        "value": []
+       },
+       "kind": "keyword_only",
+       "name": "shadow_catchers"
       }
      ],
      "returns": "'LoadResult'"

@@ -460,6 +460,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
                             sums[8 * p + 4 + c] += out[8 * t + 4 + c];
                         }
                         sums[8 * p + 3] += out[8 * t + 3];  // coverage
+                        sums[8 * p + 7] += out[8 * t + 7];  // of the even samples (shadow catchers)
                         // The light AOVs follow the 2 * partThreads colour entries.
                         if (lightAovs)
                             for (size_t k = 0; k < 4 * aovEntries; ++k) {
@@ -513,7 +514,8 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
                 return (sums[8 * p] + sums[8 * p + 1] + sums[8 * p + 2]) / float(samples[p]);
             });
             active.Update(adaptive.threshold, [&](size_t p) {
-                return AdaptiveError(sums + 8 * p, sums + 8 * p + 4, sample, scale);
+                return scene.shadowCatchers ? AdaptiveErrorOver(sums + 8 * p, sums + 8 * p + 4, sample, scale)
+                                            : AdaptiveError(sums + 8 * p, sums + 8 * p + 4, sample, scale);
             });
             list.clear();
             for (uint32_t p = 0; p < count; ++p)
@@ -534,7 +536,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     for (size_t p = 0; p < count; ++p) {
         const float scale = samples[p] > 0 ? 1.0f / float(samples[p]) : 0.0f;
         for (int c = 0; c < 3; ++c) pixels[3 * p + c] = sums[8 * p + c] * scale;
-        if (request.coverage) coverage[p] = sums[8 * p + 3] * scale;
+        if (request.coverage) coverage[p] = std::clamp(sums[8 * p + 3] * scale, 0.0f, 1.0f);
         if (lightAovs) {
             float const* aovSums = sums + 8 * size_t(count);
             aovs[p] = guidesOnly ? ReadGuides(aovSums + 4 * p, aovSums + 4 * size_t(count) + 4 * p, scale)

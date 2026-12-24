@@ -134,6 +134,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Load the stage's cameras | none | none | `usd::LoadOptions::cameras` | `usd.load(cameras)` | CLI flag: the CLI reads the camera it renders with; prism: key: the Hydra host owns its cameras |
 | Motion over the cameras' shutters | none | none | `usd::LoadOptions::cameraShutters` | `usd.load(camera_shutters)` | CLI flag: the CLI always reads motion over its views' shutters; prism: key: the Hydra host owns the cameras and their shutters |
 | Material overrides | none | none | `usd::LoadOptions::materialOverrides` | `usd.load(material_overrides)` | CLI flag: used by the material preview (--material); prism: key: the material preview binds its material this way |
+| Shadow catchers of a USD load | `--shadow-catcher` | none | `usd::LoadOptions::shadowCatchers` | `usd.load(shadow_catchers)` | prism: key: the scene marks them: primvars:prism:shadowCatcher |
 | Shutter of a USD load | none | none | `usd::LoadOptions::shutter` | `usd.load(shutter)` | CLI flag: --shutter sets it; prism: key: the camera's shutter attributes |
 | Environment image | `--env` | none | none | none | prism: key: a DomeLight in the scene; C++ field: Scene::addEnvironment; Python: Scene.add_environment |
 | Environment colour | `--env-color` | none | none | none | prism: key: a DomeLight in the scene; C++ field: Scene::addEnvironment; Python: Scene.add_environment |

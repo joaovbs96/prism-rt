@@ -66,6 +66,8 @@ void BindDescriptions(nb::module_& m)
         .rw("materials", &InstanceDesc::materials)
         .rw("primvars", &InstanceDesc::primvars)
         .rw("visible", &InstanceDesc::visible)
+        .rw("shadow_catcher", &InstanceDesc::shadowCatcher,
+            "Invisible to the camera but for the shadow on it (docs/shadow_catcher.md).")
         .rw("light_link_categories", &InstanceDesc::lightLinkCategories)
         .rw("shadow_link_categories", &InstanceDesc::shadowLinkCategories)
         .rw("prim_id", &InstanceDesc::primId)

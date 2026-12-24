@@ -36,6 +36,30 @@ bool ParseDenoiseQuality(std::string_view text, DenoiseQuality* quality)
     return false;
 }
 
+void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage, size_t stride)
+{
+    // The transmittance, zero where an object covers the pixel: its shadows
+    // are what the network's low-dynamic-range filter is for.
+    const size_t pixels = size_t(request.width) * request.height;
+    std::vector<float> through(pixels * 3), output(pixels * 3);
+    for (size_t p = 0; p < pixels; ++p)
+        for (int c = 0; c < 3; ++c) through[3 * p + c] = std::clamp(1.0f - coverage[p * stride], 0.0f, 1.0f);
+    request.color = {through.data(), 3};
+    request.albedo = request.normal = {};
+    request.output = output.data();
+    request.outputStride = 3;
+    request.settings.hdr = false;
+    request.settings.prefilter = false;
+    denoiser.Denoise(request);
+    constexpr float kNothing = 1.0f / 255.0f;
+    for (size_t p = 0; p < pixels; ++p) {
+        float& value = coverage[p * stride];
+        if (value >= 1.0f) continue;
+        const float alpha = 1.0f - (output[3 * p] + output[3 * p + 1] + output[3 * p + 2]) / 3.0f;
+        value = value <= 0.0f && alpha < kNothing ? 0.0f : std::clamp(alpha, 0.0f, 1.0f);
+    }
+}
+
 #if PRISM_HAS_OIDN
 namespace {
 

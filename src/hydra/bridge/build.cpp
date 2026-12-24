@@ -392,6 +392,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     }
     _FlushSphereBatches(result.get());
     _ApplyLinkMasks(scene, result.get());
+    _ApplyShadowCatchers(scene, result.get(), renderTags);
     _ApplyInstancePrimvars(scene, result.get());
     _IndexPlacementDependencies(result.get());
     _ApplyHiddenGeometryBudget(result.get());

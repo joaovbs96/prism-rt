@@ -56,6 +56,7 @@ struct SceneOutlook {
     bool textures = false;       // dome or light textures (images besides the materials')
     bool volumes = false;        // density grids
     bool neutralBackdrop = false; // a studio backdrop that keeps bounced light neutral
+    bool shadowCatchers = false; // objects marked as shadow catchers
     bool doubleSidedOnly = false; // known to have no single-sided geometry (nothing to cull)
     bool operator==(SceneOutlook const&) const = default;
 };

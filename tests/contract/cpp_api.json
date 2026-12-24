@@ -5249,14 +5249,14 @@
    "kind": "field",
    "type": "int32_t",
    "default": "-1",
-   "index": 8,
+   "index": 9,
    "header": "prism/scene.h"
   },
   "prism::InstanceDesc::lightLinkCategories": {
    "kind": "field",
    "type": "std::vector<std::string>",
    "default": null,
-   "index": 5,
+   "index": 6,
    "header": "prism/scene.h"
   },
   "prism::InstanceDesc::materials": {
@@ -5270,7 +5270,7 @@
    "kind": "field",
    "type": "int32_t",
    "default": "-1",
-   "index": 7,
+   "index": 8,
    "header": "prism/scene.h"
   },
   "prism::InstanceDesc::primvars": {
@@ -5287,11 +5287,18 @@
    "index": 0,
    "header": "prism/scene.h"
   },
+  "prism::InstanceDesc::shadowCatcher": {
+   "kind": "field",
+   "type": "bool",
+   "default": "false",
+   "index": 5,
+   "header": "prism/scene.h"
+  },
   "prism::InstanceDesc::shadowLinkCategories": {
    "kind": "field",
    "type": "std::vector<std::string>",
    "default": null,
-   "index": 6,
+   "index": 7,
    "header": "prism/scene.h"
   },
   "prism::InstanceDesc::transform": {
@@ -5305,7 +5312,7 @@
    "kind": "field",
    "type": "uint64_t",
    "default": "0",
-   "index": 9,
+   "index": 10,
    "header": "prism/scene.h"
   },
   "prism::InstanceDesc::visible": {
@@ -13463,7 +13470,7 @@
    "kind": "field",
    "type": "bool",
    "default": "true",
-   "index": 7,
+   "index": 8,
    "header": "prism/usd.h"
   },
   "prism::usd::LoadOptions::domes": {
@@ -13485,6 +13492,13 @@
    "type": "std::vector<std::pair<pxr::SdfPath, MaterialId>>",
    "default": null,
    "index": 6,
+   "header": "prism/usd.h"
+  },
+  "prism::usd::LoadOptions::shadowCatchers": {
+   "kind": "field",
+   "type": "std::vector<pxr::SdfPath>",
+   "default": null,
+   "index": 7,
    "header": "prism/usd.h"
   },
   "prism::usd::LoadOptions::shutter": {

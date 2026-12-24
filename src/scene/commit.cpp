@@ -754,6 +754,7 @@ std::shared_ptr<Revision> Scene::Impl::moveInstances(RTCDevice& device, std::vec
     manager.volumes = previous.volumes;
     manager.lightLinking = previous.lightLinking;
     manager.neutralBackdrop = previous.neutralBackdrop;
+    manager.shadowCatchers = previous.shadowCatchers;
     auto still = std::make_shared<motion::Inputs>();
     still->timeCodesPerSecond = options.timeCodesPerSecond;
     manager.setMotion(std::move(still));
@@ -1199,6 +1200,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
                 });
                 outlook.doubleSidedOnly = !singleSided;
                 outlook.neutralBackdrop = backdrop && backdrop->neutral;
+                outlook.shadowCatchers = !backdrop && instances.shadowCatchers() > 0;
                 signal->NoteScene(outlook);
             }
         if (!jobs.empty() && !lightingOnly) convertAhead();
@@ -1685,6 +1687,13 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         manager.clearLinkMasks();
     }
     manager.neutralBackdrop = backdrop && backdrop->neutral;
+    manager.shadowCatchers = false;
+    for (int id = 0; instances.shadowCatchers() > 0 && id < next->placed.size(); ++id) {
+        scene_detail::InstanceRecord const& record = next->instances.bySlot.at(int(next->placed[id].instance));
+        if (!record.visible()) continue;
+        manager.setShadowCatcher(id, record.shadowCatcher());
+        manager.shadowCatchers = manager.shadowCatchers || record.shadowCatcher();
+    }
 
     beginPhase("scene.commit.acceleration");
     report("acceleration", 0, 0);
@@ -1803,6 +1812,7 @@ CommitResult Scene::Impl::commit(ProgressCallback const& progress)
         const PlacedTable::Placed was = committed->placed[id];
         movesOnly = to.handle(now.instance) == from.handle(was.instance) && now.shape == was.shape &&
             now.spheres == was.spheres && to.visible(now.instance) == from.visible(was.instance) &&
+            to.shadowCatcher(now.instance) == from.shadowCatcher(was.instance) &&
             now.materials == was.materials && SamePrimvars(now.primvars, was.primvars);
         if (!movesOnly || SameBits(to.world(now.instance), from.world(was.instance))) continue;
         movesOnly = to.visible(now.instance) && (now.spheres || now.shape->instanced);
