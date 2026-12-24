@@ -18,6 +18,36 @@ or takes it from the command line, without a change to the file:
 PrismRT --scene car.usda --shadow-catcher /World/Floor --dome-camera-visibility false --output car.exr
 ```
 
+<div class="pr-gallery" markdown>
+
+<figure markdown="span">
+  ![A red ball, a yellow ball and a blue cube float in a photo of a cobblestone road](images/guides/shadow_catcher_none.jpg){ loading=lazy }
+  <figcaption markdown="span">**No floor**
+    <span data-k="About">The objects have no contact with the road</span>
+    <span data-k="Device">CPU, 256 samples per pixel, denoised</span>
+  </figcaption>
+</figure>
+
+<figure markdown="span">
+  ![The same objects on a grey floor that hides the cobblestones](images/guides/shadow_catcher_floor.jpg){ loading=lazy }
+  <figcaption markdown="span">**An ordinary floor**
+    <span data-k="About">It hides the road</span>
+    <span data-k="Device">CPU, 256 samples per pixel, denoised</span>
+  </figcaption>
+</figure>
+
+<figure markdown="span">
+  ![The same objects with their shadows on the cobblestones](images/guides/shadow_catcher_catcher.jpg){ loading=lazy }
+  <figcaption markdown="span">**The same floor as a shadow catcher**
+    <span data-k="About">Only its shadow is left</span>
+    <span data-k="Device">CPU, 256 samples per pixel, denoised</span>
+  </figcaption>
+</figure>
+
+</div>
+
+Photo: [Cobblestone Parish Road](https://polyhaven.com/a/cobblestone_parish_road) by Elvis Posa, Poly Haven, CC0.
+
 ## Mark an object
 
 | Where | How |
