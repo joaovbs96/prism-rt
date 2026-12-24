@@ -638,10 +638,12 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     set_tests_properties(prism_pixel_centers_texels PROPERTIES FIXTURES_REQUIRED prism_pixel_centers_centre_seed1)
     # The same comparison fails for random samples: the check is not vacuous.
     add_test(NAME prism_pixel_centers_random_is_not_texels
-        COMMAND prism_compare_images "${CMAKE_BINARY_DIR}/pixel_centers/random_seed1.exr"
-            "${_prism_pixel_centers_texels}" --tolerance 0.001)
+        COMMAND ${CMAKE_COMMAND} -DCOMPARE=$<TARGET_FILE:prism_compare_images>
+            "-DREFERENCE=${CMAKE_BINARY_DIR}/pixel_centers/random_seed1.exr"
+            "-DACTUAL=${_prism_pixel_centers_texels}" -DTOLERANCE=0.001
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/expect_compare_failure.cmake)
     set_tests_properties(prism_pixel_centers_random_is_not_texels PROPERTIES
-        FIXTURES_REQUIRED prism_pixel_centers_random_seed1 WILL_FAIL TRUE)
+        FIXTURES_REQUIRED prism_pixel_centers_random_seed1)
     # The Blackman-Harris pixel filter, which the other tests replace with the box: the devices and
     # both loaders filter alike in each feature, and ids stay the pixel centre's. The box differs
     # from it by more than each tolerance.
@@ -708,9 +710,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
         FIXTURES_SETUP prism_medium_units_scene FAIL_REGULAR_EXPRESSION "metres per scene unit")
     add_test(NAME prism_medium_units_scene_differs
-        COMMAND prism_compare_images "${prism_parity_medium_units_cm_dir}/cli/image.exr"
-            "${prism_parity_medium_units_cm_dir}/scene.exr" --tolerance 0.005 --mean-tolerance 0.005)
-    set_tests_properties(prism_medium_units_scene_differs PROPERTIES WILL_FAIL TRUE
+        COMMAND ${CMAKE_COMMAND} -DCOMPARE=$<TARGET_FILE:prism_compare_images>
+            "-DREFERENCE=${prism_parity_medium_units_cm_dir}/cli/image.exr"
+            "-DACTUAL=${prism_parity_medium_units_cm_dir}/scene.exr" -DTOLERANCE=0.005
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/expect_compare_failure.cmake)
+    set_tests_properties(prism_medium_units_scene_differs PROPERTIES
         FIXTURES_REQUIRED "prism_parity_medium_units_cm;prism_medium_units_scene")
     # Class compilation keeps the unit ratio a class parameter, which the
     # materials sharing a program (Amber and Teal) must leave at its value.
@@ -2205,7 +2209,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         SCENE tests/hydra/fixtures/subdivision_invalid_topology.usda WIDTH 32 HEIGHT 32 SPP 4)
     # Inverted, unbounded and negative clipping ranges, repaired alike by both
     # front ends (the quad renders through each camera).
-    foreach(_camera Inverted InfiniteFar NegativeNear)
+    foreach(_camera Inverted InfiniteFar NegativeNear ZeroNear)
         string(TOLOWER "${_camera}" _name)
         prism_add_parity_fixture(NAME clipping_range_${_name}
             SCENE tests/hydra/fixtures/clipping_range_repair.usda CAMERA /World/${_camera} WIDTH 32 HEIGHT 32 SPP 4)
@@ -2224,7 +2228,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         WIDTH 96 HEIGHT 64)
     # ... on black boxes with an emitter inside: they stay closed, so nothing is lit.
     prism_add_parity_fixture(NAME displacement_subsets_closed SCENE tests/hydra/fixtures/displacement_subsets_closed.usda
-        NO_DOME WIDTH 144 HEIGHT 96)
+        NO_DOME ALLOW_BLACK WIDTH 144 HEIGHT 96)
     foreach(_frontend IN ITEMS cli hydra)
         add_test(NAME prism_parity_displacement_subsets_closed_${_frontend}_black
             COMMAND prism_compare_images "${prism_parity_displacement_subsets_closed_dir}/${_frontend}/image.exr"
@@ -3754,7 +3758,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         endforeach()
         add_test(NAME prism_scene_features_glass_furnace_sampling
             COMMAND prism_compare_images "${CMAKE_BINARY_DIR}/scene_features/glass_furnace_bsdf.exr"
-                "${CMAKE_BINARY_DIR}/scene_features/glass_furnace_mis.exr" --tolerance 0.005 --mean-tolerance 0.001)
+                "${CMAKE_BINARY_DIR}/scene_features/glass_furnace_mis.exr" --tolerance 0.005 --mean-tolerance 0.001
+                --allow-flat)
         set_tests_properties(prism_scene_features_glass_furnace_sampling PROPERTIES
             FIXTURES_REQUIRED prism_scene_features_glass_furnace_sampling)
         # The hair BSDF's evaluation and pdf agree with its sampling: the dome
@@ -4686,9 +4691,11 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
     # exist) renders differently.
     prism_add_parity_fixture(NAME volume_missing_file SCENE tests/hydra/fixtures/volume_missing_file.usda SPP 32)
     add_test(NAME prism_volume_usd_differs
-        COMMAND prism_compare_images "${prism_parity_volume_usd_dir}/cli/image.exr"
-            "${prism_parity_volume_missing_file_dir}/cli/image.exr" --tolerance 0.005 --mean-tolerance 0.005)
-    set_tests_properties(prism_volume_usd_differs PROPERTIES WILL_FAIL TRUE
+        COMMAND ${CMAKE_COMMAND} -DCOMPARE=$<TARGET_FILE:prism_compare_images>
+            "-DREFERENCE=${prism_parity_volume_usd_dir}/cli/image.exr"
+            "-DACTUAL=${prism_parity_volume_missing_file_dir}/cli/image.exr" -DTOLERANCE=0.005
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/expect_compare_failure.cmake)
+    set_tests_properties(prism_volume_usd_differs PROPERTIES
         FIXTURES_REQUIRED "prism_parity_volume_usd;prism_parity_volume_missing_file")
 
     # Volume edits through the delegate against a new delegate of the edited stage.
@@ -4775,9 +4782,11 @@ if(PRISM_ENABLE_OPENVDB AND TARGET prism_hydra_render AND TARGET prism_compare_i
         endif()
     endforeach()
     add_test(NAME prism_volume_material_differs
-        COMMAND prism_compare_images "${prism_parity_volume_material_dir}/cli/image.exr"
-            "${prism_parity_volume_usd_dir}/cli/image.exr" --tolerance 0.005 --mean-tolerance 0.005)
-    set_tests_properties(prism_volume_material_differs PROPERTIES WILL_FAIL TRUE
+        COMMAND ${CMAKE_COMMAND} -DCOMPARE=$<TARGET_FILE:prism_compare_images>
+            "-DREFERENCE=${prism_parity_volume_material_dir}/cli/image.exr"
+            "-DACTUAL=${prism_parity_volume_usd_dir}/cli/image.exr" -DTOLERANCE=0.005
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/expect_compare_failure.cmake)
+    set_tests_properties(prism_volume_material_differs PROPERTIES
         FIXTURES_REQUIRED "prism_parity_volume_material;prism_parity_volume_usd")
     foreach(_case "context:its volume output is for the render context 'kma' only"
                   "node:kma_pyroshader. is not in the MaterialX libraries"

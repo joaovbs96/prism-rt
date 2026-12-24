@@ -9,7 +9,7 @@
 #     [ENV <NAME=value>...]   (environment of both renders)
 #     [LAYERS <file>:<layer>...]
 #     [EXACT_LAYERS <file>:<layer>...] [RELABEL_LAYERS <file>:<layer>...]
-#     [CLI_DEVICE cpu|vulkan|metal] [HYDRA_DEVICE cpu|vulkan|metal] [ADAPTIVE])
+#     [CLI_DEVICE cpu|vulkan|metal] [HYDRA_DEVICE cpu|vulkan|metal] [ADAPTIVE] [ALLOW_BLACK])
 #
 # Renders SCENE on the CPU device with the standalone CLI (PrismRT) and with
 # the Hydra delegate (prism_hydra_render), then compares the two with
@@ -25,8 +25,8 @@
 # layers exactly up to a renumbering (prim ids: each loader numbers its prims).
 # CLI_DEVICE renders the CLI's side on another device, HYDRA_DEVICE the
 # delegate's (a GPU: name the fixture *_vulkan or *_metal so its tests get
-# the gpu label and lock). SCENE
-# is relative to the source directory unless absolute.
+# the gpu label and lock). ALLOW_BLACK: both images are black on purpose; any
+# other fixture fails on them. SCENE is relative to the source directory unless absolute.
 #
 # Tests: prism_parity_<name>_cli, prism_parity_<name>_hydra (the CTest
 # fixture prism_parity_<name>), and prism_parity_<name>_match (one image) or
@@ -40,7 +40,7 @@
 set(_prism_lit_parity_fixtures
     animated_time animated_xform_time binding_allpurpose binding_preview camera_exposure
     caustic_bathroom caustic_mirror caustic_mirror_settings clipping_range_infinitefar
-    clipping_range_inverted clipping_range_negativenear color_acescg color_lin_rec709
+    clipping_range_inverted clipping_range_negativenear clipping_range_zeronear color_acescg color_lin_rec709
     color_output_space color_rendering_space color_rendering_space_flag
     color_rendering_space_setting colorspace_open_pbr_acescg colorspace_open_pbr_lin_rec709
     cornell_box cutout_clear cutout_medium declaration_repairs default_sampling_dome_sun
@@ -72,7 +72,7 @@ set(_prism_lit_parity_fixtures
     curves_hair_cutout curves_hair_joint curves_hair_middle averaged_tangents
     volume_usd volume_material volume_material_hydra volume_missing_file volume_units_cm volume_units_m)
 function(prism_add_parity_fixture)
-    cmake_parse_arguments(P "ADAPTIVE;NO_DOME" "NAME;SCENE;CAMERA;WIDTH;HEIGHT;SPP;TOLERANCE;MEAN_TOLERANCE;CLI_DEVICE;HYDRA_DEVICE"
+    cmake_parse_arguments(P "ADAPTIVE;NO_DOME;ALLOW_BLACK" "NAME;SCENE;CAMERA;WIDTH;HEIGHT;SPP;TOLERANCE;MEAN_TOLERANCE;CLI_DEVICE;HYDRA_DEVICE"
         "ARGS;CLI_ARGS;HYDRA_ARGS;ENV;PRODUCTS;LAYERS;EXACT_LAYERS;RELABEL_LAYERS" ${ARGN})
     if(NOT P_NAME OR NOT P_SCENE)
         message(FATAL_ERROR "prism_add_parity_fixture needs NAME and SCENE")
@@ -104,6 +104,10 @@ function(prism_add_parity_fixture)
     set(_sampling ${_prism_fixed_sampling})
     if(P_ADAPTIVE)
         set(_sampling)
+    endif()
+    set(_allow_black)
+    if(P_ALLOW_BLACK)
+        set(_allow_black --allow-black)
     endif()
     set(_prefix prism_parity_${P_NAME})
     if(P_PRODUCTS)
@@ -140,7 +144,7 @@ function(prism_add_parity_fixture)
         endif()
         add_test(NAME ${_test}
             COMMAND prism_compare_images "${_dir}/cli/${_output}" "${_dir}/hydra/${_output}"
-                --tolerance ${P_TOLERANCE} --mean-tolerance ${P_MEAN_TOLERANCE})
+                --tolerance ${P_TOLERANCE} --mean-tolerance ${P_MEAN_TOLERANCE} ${_allow_black})
         set_tests_properties(${_test} PROPERTIES FIXTURES_REQUIRED ${_prefix})
     endforeach()
     foreach(_compared IN LISTS P_LAYERS)

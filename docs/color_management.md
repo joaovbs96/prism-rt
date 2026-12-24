@@ -154,6 +154,14 @@ The CLI stops with an error when a config you name does not load.
 
 The launchers set `OCIO` if it is unset and start usdview with the `openColorIO` colour correction and the `Un-tone-mapped` view. Change them under **Display > Color Management**.
 
+With your own `OCIO`, usdview starts on the default view of that config. If OpenUSD cannot display it (see the known problem below), usdview starts on another view of the same display, and says so: on `Un-tone-mapped` if the config has it, else on the first view that OpenUSD can display and that is neither data nor a log encoding. Without such a view it starts in the `sRGB` mode; with `PRISM_USDVIEW_COLOR_CORRECTION=saved` it keeps the saved mode and only warns that the viewport may be black. `PRISM_USDVIEW_OCIO_VIEW=default` keeps the config's view.
+
+The plugin finds this out with `PyOpenColorIO`. Without it, as in the Linux packages, it reads only the name or the text of the config:
+
+- A built-in config (`ocio://`) with ACES 1.x keeps its default view. Every other one starts on `Un-tone-mapped`.
+- A config file that names a lookup table (`FileTransform`) or an ACES 2.0 output transform starts in the `sRGB` mode. So does an `.ocioz` archive. This also happens when only an input colour space uses the table and the default view would display: set `PRISM_USDVIEW_OCIO_VIEW=default` then.
+- Any other config file keeps its default view.
+
 | Mode | Result |
 | --- | --- |
 | `openColorIO` | The config's display and view |
@@ -163,6 +171,6 @@ PrismRT's usdview plugin (`prismUsdview`) sets usdview's input colour space to t
 
 `PRISM_USDVIEW_COLOR_CORRECTION`, `PRISM_USDVIEW_OCIO_DISPLAY` and `PRISM_USDVIEW_OCIO_VIEW` select the mode, display and view at start. Without them, as in a `usdview` not started by a launcher, usdview keeps its saved mode and view. See [Launcher variables](hydra.md#launcher-variables).
 
-Known problem: **ACES 2.0 views display wrongly in usdview and usdrecord** with OpenUSD 26.08 and 26.11.1, for every renderer: black on Windows and Linux, darker on macOS. OpenUSD's colour correction cannot display views that use lookup textures. The [FAQ](site/faq.md#why-does-usdview-look-wrong-with-an-aces-20-view) has the alternatives. usdrecord has no view option: to use another view with `usdrecord --colorCorrectionMode openColorIO`, set `OCIO_ACTIVE_VIEWS`, for example to `Un-tone-mapped`.
+Known problem: **ACES 2.0 views display wrongly in usdview and usdrecord** with OpenUSD 26.08 and 26.11.1, for every renderer: black on Windows and Linux, darker on macOS. OpenUSD's colour correction cannot display views that use lookup textures. The images PrismRT writes are not affected, and PrismRT Viewer always shows the sRGB curve. The [FAQ](site/faq.md#why-does-usdview-look-wrong-with-an-aces-20-view) has the alternatives. usdrecord has no view option: to use another view with `usdrecord --colorCorrectionMode openColorIO`, set `OCIO_ACTIVE_VIEWS`, for example to `Un-tone-mapped`.
 
 usdview's OCIO menu needs `PyOpenColorIO`. Import `pxr` before it, so that both use the same OpenColorIO library.

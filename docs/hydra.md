@@ -76,7 +76,7 @@ Set these before you start usdview. usdview saves its colour correction mode and
 | `PRISM_HYDRA_NATIVE_TASKS` | `0` (`1` in the usdview launchers) | `1` runs PrismRT's own presentation, pick and selection tasks in place of the host's stock Hydra tasks, `0` keeps the host's. The default of `prism:hydra:nativeTasks`: a host's own setting takes precedence |
 | `PRISM_USDVIEW_DEFAULT_DOME_LIGHT` | `on` in the usdview launchers, else unset | `on` or `off` starts with the default dome on or off. Unset or `saved` keeps the last setting of usdview |
 | `PRISM_USDVIEW_COLOR_CORRECTION` | `openColorIO` in the usdview launchers, else unset | Colour correction mode at start: `openColorIO` (`sRGB` when `OCIO` is not set), `sRGB` or `disabled`. Unset or `saved` keeps the last mode of usdview |
-| `PRISM_USDVIEW_OCIO_VIEW` | `Un-tone-mapped` when `OCIO` is not set, else the config's default view | OpenColorIO view. `default` selects the default view of the config |
+| `PRISM_USDVIEW_OCIO_VIEW` | `Un-tone-mapped` when `OCIO` is not set, else the config's default view, or [another one](color_management.md#usdview) when OpenUSD cannot display it | OpenColorIO view. `default` selects the default view of the config |
 | `PRISM_USDVIEW_OCIO_DISPLAY` | `sRGB - Display` | OpenColorIO display |
 | `PRISM_USDVIEW_ENVIRONMENT_DIR` | | Folders whose HDR images **Prism > Environment...** offers |
 

@@ -20,9 +20,10 @@ be compared by one line. Fewer tests than MINIMUM_TESTS are an error, like a
 changed option. After the run, the per-test durations and results go to a
 JSON file (--durations; default ci-test-durations.json in the build tree).
 The exit status is CTest's (or 2 for a usage or configuration error). A
-skipped test does not fail CTest, so the tests in REQUIRED_TESTS, which skip
-where something they need is missing, fail the run here when they did not run
-(only a warning with --allow-config-drift).
+skipped test does not fail CTest, so here a test that did not run fails the
+run unless ALLOWED_SKIPS names it for the system, with the reason; so does a
+test of REQUIRED_TESTS that is not even registered (only warnings with
+--allow-config-drift).
 
 With --retry-failed (CI passes it; off by default), the tests that failed
 are run once more (ctest --rerun-failed). A test that passes on that retry
@@ -97,6 +98,30 @@ REQUIRED_TESTS: dict[str, tuple[str, ...]] = {
     "linux": ("prism_python_wheel_install",),
 }
 
+# The tests that skip in CI's builds, and why. Any other skip fails the run:
+# name a test here only where it cannot run, never to get past a missing file.
+OPENEXR_REASON = "it tests OpenEXR older than 3.2, and CI builds a newer one"
+SINGLE_RUNTIME_REASON = "it reads the import tables of Windows DLLs"
+WHEEL_REASON = "the build's OpenUSD has Python, which a wheel cannot carry"
+ALLOWED_SKIPS: dict[str, dict[str, str]] = {
+    "windows": {
+        "prism_exr_dwa_older_openexr_test": OPENEXR_REASON,
+        "prism_mdl_locale_thread_test": "Windows has no locale of a single thread (uselocale)",
+        "prism_python_wheel_install": WHEEL_REASON,
+    },
+    "macos": {
+        "prism_exr_dwa_older_openexr_test": OPENEXR_REASON,
+        "prism_python_wheel_install": WHEEL_REASON,
+        "prism_single_runtime_test": SINGLE_RUNTIME_REASON,
+    },
+    "linux": {
+        "prism_exr_dwa_older_openexr_test": OPENEXR_REASON,
+        "prism_mdl_locale_global_test": "the image has no locale with a decimal comma",
+        "prism_mdl_locale_thread_test": "the image has no locale with a decimal comma",
+        "prism_single_runtime_test": SINGLE_RUNTIME_REASON,
+    },
+}
+
 # Tests about threads or processes at work at the same time: a failure that
 # comes and goes is the bug they look for, so a retry does not clear it.
 CONCURRENCY_TESTS: tuple[str, ...] = (
@@ -112,7 +137,7 @@ CONCURRENCY_TESTS: tuple[str, ...] = (
 # The fewest tests each system may select: CTest does not report a test whose
 # source file or CMake line is gone. As tests are added, raise a number to just
 # under the system's count (--list-only); lower it only when tests are removed.
-MINIMUM_TESTS: dict[str, int] = {"windows": 1840, "macos": 1835, "linux": 1835}
+MINIMUM_TESTS: dict[str, int] = {"windows": 1960, "macos": 1950, "linux": 1950}
 
 TIMEOUT_SECONDS = 1800
 TRUE_VALUES = {"1", "ON", "YES", "TRUE", "Y"}
@@ -206,6 +231,13 @@ def required_not_run(tests: dict[str, dict[str, object]], platform: str) -> list
     """The platform's REQUIRED_TESTS that were skipped, disabled or not registered."""
     return [name for name in REQUIRED_TESTS[platform]
             if tests.get(name, {}).get("status") not in ("run", "fail", "failed")]
+
+
+def skipped_tests(tests: dict[str, dict[str, object]], failed: list[str]) -> list[str]:
+    """The tests that did not run, without CTest's failed ones (a missing
+    program, a failed fixture), which fail the run by themselves."""
+    return sorted(name for name, result in tests.items()
+                  if result.get("status") not in ("run", "fail", "failed") and name not in failed)
 
 
 def retried_flaky(first: dict[str, dict[str, object]], retry: dict[str, dict[str, object]]) -> list[str]:
@@ -341,6 +373,8 @@ def main(argv: list[str] | None = None) -> int:
             return returned, durations(junit.read_text(encoding="utf-8")) if junit.is_file() else {}
 
         status, tests = run(Path(scratch) / "ctest-junit.xml", [])
+        failed = failed_tests(failed_log)
+        skipped = skipped_tests(tests, failed)
         report = {
             "tier": args.tier,
             "platform": args.platform,
@@ -351,7 +385,6 @@ def main(argv: list[str] | None = None) -> int:
         }
         if args.retry_failed:
             flaky: list[str] = []
-            failed = failed_tests(failed_log)
             if status != 0 and failed:
                 print("ci tests: running the failed tests once more", flush=True)
                 status, retry = run(Path(scratch) / "ctest-junit-retry.xml", ["--rerun-failed"])
@@ -367,9 +400,12 @@ def main(argv: list[str] | None = None) -> int:
                 print("ci tests: CTest failed and left no list of failed tests; nothing is run again", flush=True)
             report["flaky"] = flaky
             report_flaky(flaky, flaky_path)
+        allowed = ALLOWED_SKIPS[args.platform]
+        not_allowed = [name for name in skipped if name not in allowed]
         not_run = required_not_run(tests, args.platform)
-        if not_run and not args.allow_config_drift:
+        if (not_allowed or not_run) and not args.allow_config_drift:
             status = status or 1
+        report["skipped"] = skipped
         report["exit_status"] = status
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(report, indent=1, sort_keys=True) + "\n", encoding="utf-8")
@@ -377,6 +413,12 @@ def main(argv: list[str] | None = None) -> int:
     if lasting:
         print("error: failed tests that the retry does not clear: " +
               ", ".join(f"{name} ({reason})" for name, reason in lasting.items()), flush=True)
+    for name in skipped:
+        if name in allowed:
+            print(f"ci tests: {name} was skipped: {allowed[name]}", flush=True)
+    if not_allowed:
+        print(f"{word}: tests were skipped that ALLOWED_SKIPS does not name ({args.platform}): "
+              f"{', '.join(not_allowed)}. Their output says what they miss.", flush=True)
     if not_run:
         print(f"{word}: tests that CI must run did not run ({args.platform}): {', '.join(not_run)}", flush=True)
     return status

@@ -8,6 +8,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/compare_images.cpp")
     target_link_libraries(prism_compare_images PRIVATE OpenImageIO::OpenImageIO)
     set_target_properties(prism_compare_images PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_test(NAME prism_compare_images_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/compare_images_test.py"
+            $<TARGET_FILE:prism_compare_images>)
+    set_tests_properties(prism_compare_images_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
     add_executable(prism_hydra_render tests/hydra/render.cpp)
@@ -895,17 +899,19 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     # the delegate's full settings list; no render device opens. Skipped
     # (77) when usdview's Python modules or Qt are not importable.
     if(Python3_EXECUTABLE)
+        set(_prism_usdview_test_environment "${_prism_test_environment}" "PYTHONPATH=${PRISM_USD_ROOT}/lib/python"
+            "PRISM_DISABLE_VULKAN=1" "QT_QPA_PLATFORM=offscreen")
         # The usdview extension keeps usdview's saved colour correction and
         # default dome light unless the launchers' variables name a state.
         add_test(NAME prism_usdview_preferences_test
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/test_usdview_preferences.py")
         set_tests_properties(prism_usdview_preferences_test PROPERTIES SKIP_RETURN_CODE 77
-            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;QT_QPA_PLATFORM=offscreen")
+            ENVIRONMENT "${_prism_usdview_test_environment}")
         add_test(NAME prism_usdview_settings_panel_test
             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/test_usdview_settings_panel.py"
                 $<TARGET_FILE:prism_hydra_scene_bridge_test>)
         set_tests_properties(prism_usdview_settings_panel_test PROPERTIES SKIP_RETURN_CODE 77
-            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_PIXEL_FILTER=;QT_QPA_PLATFORM=offscreen")
+            ENVIRONMENT "${_prism_usdview_test_environment};PRISM_PIXEL_FILTER=")
         # The Houdini dialog scripts (tools/houdini_plugins) match the descriptors and
         # are what tools/generate_houdini_settings.py writes from them.
         add_test(NAME prism_houdini_settings_test

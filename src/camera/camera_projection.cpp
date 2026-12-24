@@ -3,6 +3,8 @@
 
 #include "camera_projection.h"
 
+#include "clipping_range.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -90,8 +92,8 @@ Matrix4d ProjectionMatrix(CameraDesc const& camera)
     scale(kApertureUnit);
     const bool orthographic = camera.projection == CameraDesc::Projection::Orthographic;
     if (!orthographic && camera.focalLength != 0) scale(1.0 / (double(camera.focalLength) * kFocalLengthUnit));
-    const double n = double(camera.nearClip);
     const double f = double(camera.farClip);
+    const double n = orthographic ? double(camera.nearClip) : ProjectionNear(double(camera.nearClip), f);
 
     // GfFrustum::ComputeProjectionMatrix.
     Matrix4d matrix;
