@@ -130,13 +130,15 @@ static const uint kBlockersObjects = 2u;
 // doublings, the draws one light sample is chosen from, and the sampler
 // group of that choice. Beyond kMaxSpatialLights a light is drawn by its power
 // alone, and one draw for kCatcherLightsPerDraw lights or fewer, up to the
-// most, lets each group find the few that reach the point.
+// most, lets each group find the few that reach the point. kCatcherPathDraws
+// is the most draws of the largest groups together.
 static const uint kCatcherGroup = 4u;
 static const float kCatcherContinue = 0.25f;
 static const uint kCatcherLevels = 5u;
 static const uint kCatcherDraws = 2u;
 static const uint kCatcherLightsPerDraw = 4u;
 static const uint kCatcherMostDraws = 256u;
+static const uint kCatcherPathDraws = 4096u;
 static const uint kCatcherChoiceGroup = 3u;
 static const uint kCatcherSalt = 0x5c47c8e1u;
 #endif

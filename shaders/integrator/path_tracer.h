@@ -3995,21 +3995,27 @@ struct PathTracer {
     // an ordinary object.
     // -----------------------------------------------------------------------
 
-    // Light sample `number` of an estimate at a catcher: the luminance it brings
-    // past every object (x) and past the catchers (y). Each light sample is one
-    // of `draws`, chosen by its unshadowed luminance and weighted by their
-    // mean, which leaves little but the visibility to chance.
-    float2 catcherLight(PRISM_IN(Hit) hit, Sampler sampler, uint number)
+    // The draws one light sample is chosen from. A power of two: every group then
+    // takes an equally even part of the sequence, and the corrections of the
+    // levels cancel (catcherShadow).
+    uint catcherDraws()
     {
-        float2 light = float2(0.0f, 0.0f);
-        const float3 n = normalize(hit.surface.n);
-        const float3 side = isZero(hit.surface.n_g) ? n : hit.surface.n_g;
-        // A power of two: every group then takes an equally even part of the
-        // sequence, and the corrections of the levels cancel (catcherShadow).
         uint draws = kCatcherDraws;
         const uint analytic = backend.analyticLightCount();
         if (analytic > kMaxSpatialLights)
             while (draws < kCatcherMostDraws && draws * kCatcherLightsPerDraw < analytic) draws *= 2u;
+        return draws;
+    }
+
+    // Light sample `number` of an estimate at a catcher: the luminance it brings
+    // past every object (x) and past the catchers (y). Each light sample is one
+    // of `draws`, chosen by its unshadowed luminance and weighted by their
+    // mean, which leaves little but the visibility to chance.
+    float2 catcherLight(PRISM_IN(Hit) hit, Sampler sampler, uint number, uint draws)
+    {
+        float2 light = float2(0.0f, 0.0f);
+        const float3 n = normalize(hit.surface.n);
+        const float3 side = isZero(hit.surface.n_g) ? n : hit.surface.n_g;
         uint lights = 1u;
         for (uint k = 0u; k < lights; ++k) {
             sampler.index = number;
@@ -4075,13 +4081,17 @@ struct PathTracer {
     {
         const Sampler sampler = path.sampler;
         const float u = path.sampler.pointAt(sampler.dimension, kCatcherSalt).x;
+        // A GPU cannot divide a path: with many draws a sample, fewer doublings.
+        const uint draws = catcherDraws();
+        uint levels = kCatcherLevels;
+        while (((2u * kCatcherGroup) << levels) * draws > kCatcherPathDraws) --levels;
         uint level = 0u;
         float reached = 1.0f; // the probability of this level or a higher one
-        while (level < kCatcherLevels && u < reached * kCatcherContinue) {
+        while (level < levels && u < reached * kCatcherContinue) {
             reached *= kCatcherContinue;
             ++level;
         }
-        const float probability = level < kCatcherLevels ? reached * (1.0f - kCatcherContinue) : reached;
+        const float probability = level < levels ? reached * (1.0f - kCatcherContinue) : reached;
         const uint halved = kCatcherGroup << level;
         // The light samples of an estimate are a block of the pixel's one
         // sequence, so they spread evenly over the lights. The levels share the
@@ -4095,7 +4105,7 @@ struct PathTracer {
         float2 first = float2(0.0f, 0.0f);
         float2 second = float2(0.0f, 0.0f);
         for (uint i = 0u; i < 2u * halved; ++i) {
-            const float2 light = catcherLight(hit, points, start + i);
+            const float2 light = catcherLight(hit, points, start + i, draws);
             group = group + light;
             if (i < halved) first = first + light;
             else second = second + light;
