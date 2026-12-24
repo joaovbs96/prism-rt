@@ -274,6 +274,9 @@ struct Snapshot {
     // prism:geometry:backdrop is set: only the backdrop's lights and dome
     // (PrismBackdropSceneIndex) light the scene.
     bool backdropLighting = false;
+    // A prim or instancer of a placement has the shadow catcher primvar,
+    // whatever its value (_ApplyShadowCatchers).
+    bool shadowCatcherPrimvars = false;
     bool materialsSeeded = false;
     bool materialSeedMissed = false;
     std::unique_ptr<ColorTexture> fallbackTexture;

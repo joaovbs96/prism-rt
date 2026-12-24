@@ -1001,11 +1001,12 @@ template <class T>
 static size_t Bytes(std::vector<T> const& v) { return v.size() * sizeof(T); }
 
 // Whether `d` has the instance structure of these instances (over the same
-// primitive structures): equal transforms, prototypes, opacity and culling.
+// primitive structures): equal transforms, prototypes, opacity, culling and
+// shadow catchers.
 static bool SameTopLevel(std::vector<GpuInstance> const& instances,
                          std::vector<std::array<float, 12>> const& transforms, GpuSceneData const& d)
 {
-    constexpr uint32_t flags = kInstanceOpaque | kInstanceCullBackFaces;
+    constexpr uint32_t flags = kInstanceOpaque | kInstanceCullBackFaces | kInstanceShadowCatcher;
     return instances.size() == d.instances.size() && transforms.size() == d.instanceTransforms.size() &&
         (transforms.empty() || std::memcmp(transforms.data(), d.instanceTransforms.data(), Bytes(transforms)) == 0) &&
         std::equal(instances.begin(), instances.end(), d.instances.begin(),

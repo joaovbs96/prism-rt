@@ -10,7 +10,9 @@
 // - a material added and bound, a mesh bound to a material that does not exist
 //   yet and the material defined afterwards, and a rebind to an existing one;
 // - edits that change only an instance's flags: a mesh bound to a cutout
-//   material and back, and doubleSided of a mesh facing away (honoured).
+//   material and back, and doubleSided of a mesh facing away (honoured);
+// - a shadow catcher: marked and unmarked, moved, and objects and lights
+//   moved, added and removed over it.
 // On Metal's shader converter path both may differ by rounding.
 // Each edit must also update a scene bank instead of rebuilding the scene.
 //   prism_hydra_gpu_edit_equivalence <cpu|vulkan|metal>
@@ -25,6 +27,7 @@
 #include <pxr/usd/usdGeom/imageable.h>
 #include <pxr/usd/usdGeom/mesh.h>
 #include <pxr/usd/usdGeom/metrics.h>
+#include <pxr/usd/usdGeom/primvarsAPI.h>
 #include <pxr/usd/usdGeom/xformable.h>
 #include <pxr/usd/usdLux/lightAPI.h>
 #include <pxr/usd/usdLux/sphereLight.h>
@@ -385,6 +388,41 @@ int main(int argc, char** argv)
         step("bind an opaque material again", [&] {
             UsdShadeMaterialBindingAPI(box0.GetPrim()).Bind(UsdShadeMaterial(stage->GetPrimAtPath(LookPath("Red"))));
         }, Structures::Any, true);
+        const UsdPrim ground = stage->GetPrimAtPath(SdfPath("/World/Ground"));
+        auto mark = [](UsdPrim const& prim, bool catcher) {
+            UsdGeomPrimvarsAPI(prim).CreatePrimvar(TfToken("prism:shadowCatcher"), SdfValueTypeNames->Bool,
+                                                   UsdGeomTokens->constant).Set(catcher);
+        };
+        auto placeLight = [&](UsdPrim const& light, GfVec3d const& position, float intensity) {
+            UsdLuxLightAPI(light).CreateIntensityAttr(VtValue(intensity));
+            UsdGeomXformable xformable(light);
+            xformable.ClearXformOpOrder();
+            xformable.AddTransformOp().Set(GfMatrix4d(1).SetTranslate(position));
+        };
+        // A box throws its shadow on the ground, where a stale mask of its instance
+        // shows. The move between two marks builds the masks anew.
+        step("mark a box as a shadow catcher", [&] { mark(box3.GetPrim(), true); }, Structures::NoneBuilt, true);
+        step("unmark it", [&] { mark(box3.GetPrim(), false); }, Structures::NoneBuilt, true);
+        step("mark the ground", [&] { mark(ground, true); }, Structures::NoneBuilt, true);
+        step("mark the box too", [&] { mark(box3.GetPrim(), true); }, Structures::NoneBuilt, true);
+        step("move an object over it", [&] { Place(box0.GetPrim(), -1.2, 0.8, 10.0); }, Structures::NoneBuilt, true);
+        step("unmark the box alone", [&] { mark(box3.GetPrim(), false); }, Structures::NoneBuilt, true);
+        step("move the shadow catcher", [&] {
+            UsdGeomXformable(ground).AddTranslateOp().Set(GfVec3d(0, -0.5, 0));
+        }, Structures::NoneBuilt, true);
+        step("add an object over it", [&] {
+            Place(DefineMesh(stage, added, kBoxPoints, kBoxIndices).GetPrim(), 1.5, 1.4, 45.0);
+        }, Structures::Any, true);
+        step("move and change its light", [&] {
+            placeLight(stage->GetPrimAtPath(SdfPath("/World/Light")), GfVec3d(-1.5, 2.5, 1.5), 60.0f);
+        }, Structures::NoneBuilt, true);
+        step("add a light", [&] {
+            UsdLuxSphereLight light = UsdLuxSphereLight::Define(stage, SdfPath("/World/Light2"));
+            light.CreateRadiusAttr(VtValue(0.2f));
+            placeLight(light.GetPrim(), GfVec3d(2.0, 3.0, 0.5), 40.0f);
+        }, Structures::Any, true);
+        step("remove the object over it", [&] { stage->RemovePrim(added); }, Structures::Any, true);
+        step("unmark the shadow catcher", [&] { mark(ground, false); }, Structures::NoneBuilt, true);
         // A card above the boxes that shows the camera its back, without a
         // material: back faces of one that may transmit are never culled.
         UsdGeomMesh card = DefineMesh(stage, SdfPath("/World/Card"),

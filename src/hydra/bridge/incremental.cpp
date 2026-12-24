@@ -820,8 +820,16 @@ bool _IsShadowCatcher(HdSceneIndexBaseRefPtr const &index, SdfPath const &path,
     auto valueOf = [&](SdfPath const &owner, size_t instance) {
         auto [it, added] = values->try_emplace(owner);
         if (added)
-            if (HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(index->GetPrim(owner).dataSource))
-                it->second = _Primvar(primvars, prism::usd::ShadowCatcherPrimvar()).value;
+            if (HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(index->GetPrim(owner).dataSource)) {
+                PrimvarData data = _Primvar(primvars, prism::usd::ShadowCatcherPrimvar());
+                if (prism::usd::OneShadowCatcherValueForAll(data.value, data.interpolation)) {
+                    static std::once_flag warned;
+                    std::call_once(warned, [&] {
+                        TF_WARN("PrismRT: %s", prism::usd::ShadowCatcherArrayWarning(owner).c_str());
+                    });
+                }
+                it->second = std::move(data.value);
+            }
         return prism::usd::ShadowCatcherValue(it->second, instance);
     };
     if (const std::optional<bool> own = valueOf(path, 0)) return *own;
@@ -837,8 +845,8 @@ void _ApplyShadowCatchers(HdSceneIndexBaseRefPtr const &index, Snapshot *snapsho
                           std::unordered_set<SdfPath, SdfPath::Hash> const *edited)
 {
     SceneManager &scene = *snapshot->scene;
-    // A scene without catchers stays so while no edited prim has the primvar.
-    if (edited && !scene.shadowCatchers && !snapshot->backdropLighting &&
+    // A scene without the primvar has no catchers while no edited prim gets it.
+    if (edited && !snapshot->shadowCatcherPrimvars &&
         std::none_of(edited->begin(), edited->end(), [&](SdfPath const &path) {
             HdPrimvarsSchema const primvars = HdPrimvarsSchema::GetFromParent(index->GetPrim(path).dataSource);
             return primvars && !_Primvar(primvars, prism::usd::ShadowCatcherPrimvar()).value.IsEmpty();
@@ -861,6 +869,8 @@ void _ApplyShadowCatchers(HdSceneIndexBaseRefPtr const &index, Snapshot *snapsho
                 index, path, index->GetPrim(path).dataSource, chain, renderTags));
         }
     }
+    snapshot->shadowCatcherPrimvars = std::any_of(values.begin(), values.end(),
+                                                  [](auto const &value) { return !value.second.IsEmpty(); });
 }
 
 // Instance-rate primvars of instanced placements (PointInstancer primvars,

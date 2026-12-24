@@ -3363,8 +3363,6 @@ struct PathTracer {
             }
         }
         const bool weighted = mis && path.previousNee;
-        // A camera ray that sees a light visible to the camera covers its pixel.
-        bool sawLight = false;
 #if PRISM_FEATURE_MNEE
         mneeHitWeight = 1.0f;
         const bool hitQuery = mneeOn && path.mneeCount >= 1 && hit.surface.valid;
@@ -3393,7 +3391,8 @@ struct PathTracer {
             PRISM_GATHER(path.weight * crossed * contributionWeight(settings.contributions, path.depth),
                          path.backdropWeight * crossed);
 #endif
-            sawLight = PRISM_CAMERA_SEGMENT && maxComponent(crossed) > 0.0f;
+            // A camera ray that sees a light visible to the camera covers its pixel.
+            if (PRISM_CAMERA_SEGMENT && maxComponent(crossed) > 0.0f) path.outcome = kPrimaryAccepted;
         }
 #if PRISM_FEATURE_VOLUMES
         if (volumeSegment && !inMedium) {
@@ -3410,7 +3409,7 @@ struct PathTracer {
 #endif
         if (!hit.surface.valid) {
             PRISM_COST_START(costEnvironment);
-            if (path.tracking) path.outcome = sawLight ? kPrimaryAccepted : kPrimaryEscaped;
+            if (path.tracking && path.outcome != kPrimaryAccepted) path.outcome = kPrimaryEscaped;
             const float3 direction = normalize(path.ray.ray.direction);
             // Weighed against next-event estimation: the dome unfiltered, as
             // the light sample sees it (domeFootprint).
@@ -3998,13 +3997,19 @@ struct PathTracer {
 
     // Light sample `number` of an estimate at a catcher: the luminance it brings
     // past every object (x) and past the catchers (y). Each light sample is one
-    // of kCatcherDraws, chosen by its unshadowed luminance and weighted by
-    // their mean, which leaves little but the visibility to chance.
+    // of `draws`, chosen by its unshadowed luminance and weighted by their
+    // mean, which leaves little but the visibility to chance.
     float2 catcherLight(PRISM_IN(Hit) hit, Sampler sampler, uint number)
     {
         float2 light = float2(0.0f, 0.0f);
         const float3 n = normalize(hit.surface.n);
         const float3 side = isZero(hit.surface.n_g) ? n : hit.surface.n_g;
+        // A power of two: every group then takes an equally even part of the
+        // sequence, and the corrections of the levels cancel (catcherShadow).
+        uint draws = kCatcherDraws;
+        const uint analytic = backend.analyticLightCount();
+        if (analytic > kMaxSpatialLights)
+            while (draws < kCatcherMostDraws && draws * kCatcherLightsPerDraw < analytic) draws *= 2u;
         uint lights = 1u;
         for (uint k = 0u; k < lights; ++k) {
             sampler.index = number;
@@ -4015,9 +4020,9 @@ struct PathTracer {
             uint shadowBit = 0u;
             float chosen = 0.0f; // the chosen draw's luminance
             float sum = 0.0f;
-            for (uint draw = 0u; draw < kCatcherDraws; ++draw) {
+            for (uint draw = 0u; draw < draws; ++draw) {
                 path.sampler = sampler;
-                path.sampler.index = number * kCatcherDraws + draw;
+                path.sampler.index = number * draws + draw;
                 path.sampler.dimension = 0u;
                 const SurfaceVertex vertex = beginVertex(hit, true);
                 lights = vertex.lights;
@@ -4040,7 +4045,7 @@ struct PathTracer {
                 }
             }
             if (!(chosen > 0.0f)) continue;
-            received *= sum / (chosen * float(kCatcherDraws));
+            received *= sum / (chosen * float(draws));
             const PathRay ray = spawnShadowRay(hit.surface, wi, distance, false);
             // The catchers first; the other objects only where light is left.
             for (uint blockers = kBlockersCatchers; blockers <= kBlockersObjects; ++blockers) {

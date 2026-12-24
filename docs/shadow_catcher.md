@@ -23,10 +23,22 @@ PrismRT --scene car.usda --shadow-catcher /World/Floor --dome-camera-visibility 
 | Where | How |
 | --- | --- |
 | USD, in every front end | `bool primvars:prism:shadowCatcher = true` on a mesh, sphere, curves or implicit shape, or on a prim above it. The nearest value holds, so `false` lower down takes a part out |
-| `PointInstancer` | One value on the instancer for all instances, or a `bool[]` with one value per instance |
+| `PointInstancer` | One value on the instancer for all instances, or a `bool[]` with one value per instance and `interpolation = "vertex"` |
 | Command line | `--shadow-catcher PRIMPATH`: the geometry at or under the prim. Repeat it for more prims |
 | Python | `shadow_catcher=True` on an instance; `prism.usd.load(scene, source, shadow_catchers=["/World/Floor"])` |
 | C++ | `InstanceDesc::shadowCatcher`; `usd::LoadOptions::shadowCatchers` |
+
+The interpolation of an array on a `PointInstancer` belongs to the primvar's metadata. Without it, the first value holds for all instances, and PrismRT warns:
+
+```usda
+def PointInstancer "Tiles"
+{
+    bool[] primvars:prism:shadowCatcher = [1, 0, 0] (
+        interpolation = "vertex"
+    )
+    ...
+}
+```
 
 In usdview, an edit of the primvar restarts the image. glTF and OBJ files work on the command line when [OpenUSD's plugins](gltf.md#loaders) open them; with the built-in loader the option is an error.
 
@@ -38,7 +50,7 @@ Where the camera sees a shadow catcher, the object itself is invisible. The imag
 
 | Behind the catcher | Image |
 | --- | --- |
-| Nothing, or a dome that is [hidden from the camera](hydra_settings.md#paths-prismpaths) | Black with the shadow in alpha: 0 without shadow, 1 where no light arrives |
+| Nothing, or a dome that is [hidden from the camera](hydra_settings.md#paths-prismpaths) | Black with the shadow in alpha: 0 without shadow, 1 where objects block all light. Where no light would arrive without them either, it is 0 |
 | An object or a visible dome | Its colour times the light that is left |
 
 The shadow is the direct light the catcher receives, divided by what it would receive with only the shadow catchers in the scene. All lights count: UsdLux lights, domes and emissive meshes, with their light and shadow linking. It is one grey number from 0 to 1, so a catcher only darkens: coloured light, light bounced from the objects and the bright spots under glass (caustics) do not show on it. The same holds for the alpha: laid over a photo, the image darkens the photo and never brightens or tints it. The material of the catcher has no influence on it, except for its cutouts, which stay holes.
@@ -47,7 +59,7 @@ The shadow is the direct light the catcher receives, divided by what it would re
 - Reflections, refractions and bounced light see the ordinary object with its material: a chrome ball reflects the floor, and the floor's colour lights it. Over a photo, give the catcher a material like the floor in the photo.
 - Several catchers behind each other: the first one the camera meets gives the shadow, the others are skipped.
 - Depth, normals, positions, ids and picking give the surface of the catcher. The light AOVs and the denoiser's albedo and normals give what lies behind it.
-- The shadow comes from random light samples, like the rest of the image: few samples per pixel leave it grainy, more only remove the grain. The [denoiser](denoising.md) also cleans the alpha.
+- The shadow comes from random light samples, like the rest of the image: few samples per pixel leave it grainy. At each point of a catcher, PrismRT takes a few light samples spread evenly over the lights, compares the light that arrives with the light that would arrive without the other objects, and now and then takes many more to correct the error of using few: the shadow is right on average, and more samples only remove noise. The [denoiser](denoising.md) also cleans the alpha.
 - With the [studio backdrop](backdrop.md) on, shadow catchers are left out: the backdrop is the floor.
 
 ## Limits
@@ -55,5 +67,6 @@ The shadow is the direct light the catcher receives, divided by what it would re
 - Light that other objects bounce to the catcher does not count, so the shadow is a little darker than on a real floor next to bright objects.
 - Solid glass casts a full shadow.
 - Next to an emissive mesh, the parts of the mesh that hide each other also count as shadow. This can leave a faint haze on the catcher.
+- Where each of hundreds of small emissive meshes, or of tens of thousands of lights, reaches only a small part of the catcher, the shadow can be too weak, and more samples do not cure it.
 - Volumes can shade a catcher, but cannot be one.
 - The [caustic pass](hydra_settings.md#caustic-pass) is off in scenes with a shadow catcher, with a warning.
