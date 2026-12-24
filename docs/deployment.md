@@ -140,10 +140,10 @@ The build then tests the package's command line in a clean image without OpenGL,
 python3 tools/check_package_pictures.py <package folder> --gpu --out <new folder>
 ```
 
-usdview can start and end with exit code 0 and still show a black viewport. This script starts `prism_render`, usdview and PrismRT Viewer through the package's launchers in a clean environment, and checks the picture that each one shows. It needs a desktop and Python 3.9 or later.
+usdview can start and end with exit code 0 and still show a black viewport. This script starts `prism_render`, usdview and PrismRT Viewer through the package's launchers in a clean environment, and checks the picture that each one shows. It needs a desktop and Python 3 (version 3.9 or later).
 
 - It opens the bundled Cornell box in usdview with Storm, and in usdview and the viewer with PrismRT on the CPU. `--gpu` adds the graphics card.
-- A picture fails if it is empty or does not look like the one of `prism_render`: right way up, green wall on the left, red wall on the right, lamp at the top.
+- A picture fails if it is empty or does not look like the one of `prism_render`: right way up, green wall on the left, red wall on the right, lamp at the top. All pictures of usdview with PrismRT must also be equally bright.
 - A program also fails if it uses another renderer or device than the one asked for, or if its output has a known bad line, such as `HgiGL minimum OpenGL requirements not met`.
 - usdview also runs with an `OCIO` config of the user, and on Linux with the user's `QT_QPA_PLATFORM`.
 - On Linux, the script starts display servers of its own and runs the programs in an X11 session, in a Wayland session with XWayland, and in a Wayland session without it. Install `xvfb` and `weston` with `xwayland`, or KWin. `--session desktop` uses the desktop that is there.
