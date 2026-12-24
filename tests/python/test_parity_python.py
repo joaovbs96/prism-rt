@@ -121,6 +121,8 @@ CASES = [
              width=96, height=64),
     usd_case("backdrop_neutral", "backdrop.usda", camera=None, backdrop="light", backdrop_light_bounce="neutral",
              spp=64, width=96, height=64),
+    # Shadow catchers of every kind before a visible dome.
+    usd_case("shadow_catcher", "shadow_catcher.usda", spp=32),
     # glTF cameras: by name with the file's lights (perspective, the image's
     # aspect ratio) and by index (orthographic).
     gltf_case("gltf_camera_name", "loader_light_point.gltf", camera="top", width=96, height=48),
