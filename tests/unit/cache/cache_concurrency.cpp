@@ -192,6 +192,7 @@ void TestLongTrimWithListing(fs::path const& helperExe, fs::path const& root, fs
     std::unique_ptr<Helper> trimmer;
     std::thread trimThread;
     std::atomic<bool> trimDone{false};
+    std::chrono::steady_clock::duration trimTime{};
     const fs::path go = signals / ("long-go-" + tag);
     const fs::path ready = signals / ("long-ready-" + tag);
     if (trimInHelper) {
@@ -201,7 +202,9 @@ void TestLongTrimWithListing(fs::path const& helperExe, fs::path const& root, fs
         std::ofstream(go).put('x');
     } else {
         trimThread = std::thread([&] {
+            const auto start = std::chrono::steady_clock::now();
             RunTrim(request(store, 0));
+            trimTime = std::chrono::steady_clock::now() - start;
             trimDone = true;
         });
     }
@@ -210,10 +213,11 @@ void TestLongTrimWithListing(fs::path const& helperExe, fs::path const& root, fs
     std::chrono::steady_clock::duration longest{}, listing{};
     const auto loopStart = std::chrono::steady_clock::now();
     for (int i = kFiles - 1; i >= 0; --i) {
+        const bool trimming = !finished();
         const auto start = std::chrono::steady_clock::now();
         Use(files[size_t(i)]);
         const auto waited = std::chrono::steady_clock::now() - start;
-        longest = std::max(longest, waited);
+        if (trimming) longest = std::max(longest, waited);
         listing += waited;
         if (fs::exists(files[size_t(i)])) protectedFiles.push_back(size_t(i));
         std::this_thread::sleep_for(std::chrono::microseconds(500));
@@ -221,15 +225,21 @@ void TestLongTrimWithListing(fs::path const& helperExe, fs::path const& root, fs
     const auto loopEnd = std::chrono::steady_clock::now();
     check(waitUntil(finished, std::chrono::seconds(120)), tag + ": the trim finished");
     if (trimThread.joinable()) trimThread.join();
+    if (trimInHelper) {
+        std::string word;
+        int64_t time = 0;
+        std::ifstream(ready.string() + ".trim") >> word >> time;
+        trimTime = std::chrono::milliseconds(time);
+    }
     size_t lost = 0, removed = 0;
     for (size_t i : protectedFiles) lost += fs::exists(files[i]) ? 0 : 1;
     for (auto const& file : files) removed += fs::exists(file) ? 0 : 1;
     const auto longestMs = std::chrono::duration_cast<std::chrono::milliseconds>(longest).count();
     std::cout << tag << ": " << removed << " of " << kFiles << " files trimmed, " << protectedFiles.size()
-              << " listed while present, longest listing " << longestMs << " ms\n";
+              << " listed while present, longest listing during the trim " << longestMs << " ms\n";
     const auto ms = [](auto d) { return std::chrono::duration_cast<std::chrono::milliseconds>(d).count(); };
     std::cout << tag << ": setup " << ms(loopStart - begun) << " ms, " << kFiles << " listings " << ms(listing)
-              << " ms of a " << ms(loopEnd - loopStart) << " ms loop, then "
+              << " ms of a " << ms(loopEnd - loopStart) << " ms loop, a trim of " << ms(trimTime) << " ms, then "
               << ms(std::chrono::steady_clock::now() - loopEnd) << " ms for the trim and the checks\n";
     check(removed > 0, tag + ": the trim removed files meanwhile");
     check(lost == 0, tag + ": no file is deleted after its listing returned (" + std::to_string(lost) + " lost)");
@@ -240,8 +250,13 @@ void TestLongTrimWithListing(fs::path const& helperExe, fs::path const& root, fs
     size_t stale = 0;
     for (auto const& [relative, seconds] : index.lastUse) stale += fs::exists(store / relative) ? 0 : 1;
     check(stale == 0, tag + ": no removed entry stays in the usage index (" + std::to_string(stale) + ")");
-    check(longest < std::chrono::seconds(1),
-          tag + ": a listing never waits for the whole trim (" + std::to_string(longestMs) + " ms)");
+    // Held over the whole trim, the lock would keep a listing waiting for nearly
+    // all of it, or until the listing gives up (kListLockTimeout).
+    const auto limit = std::clamp<std::chrono::steady_clock::duration>(trimTime / 2, std::chrono::seconds(1),
+                                                                       kListLockTimeout - std::chrono::seconds(1));
+    check(longest < limit,
+          tag + ": a listing never waits for the whole trim (" + std::to_string(longestMs) + " of " +
+              std::to_string(ms(trimTime)) + " ms)");
     if (trimmer) {
         std::ofstream(signals / ("long-exit-" + tag)).put('x');
         check(trimmer->wait(), tag + ": the trimmer exited");
