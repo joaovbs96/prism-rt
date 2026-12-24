@@ -342,6 +342,17 @@
     }
 
     parm {
+	name	"xn__prismgeometrycurveAcceleration_wpbi"
+	label	"Curve acceleration structure"
+	type	string
+	default	{ "balanced" }
+	menu	{ "compact" "compact" "balanced" "balanced" "fast" "fast" }
+	help	"Curve acceleration structure (compact, balanced, fast)"
+	parmtag	{ "spare_category" "Geometry" }
+	parmtag	{ "usdvaluetype" "string" }
+    }
+
+    parm {
 	name	"xn__prismgeometrysharedTangents_0kbi"
 	label	"Share tangents between mesh corners"
 	type	string

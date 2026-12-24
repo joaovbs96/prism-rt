@@ -320,6 +320,19 @@ int main(int argc, char** argv)
             tuft.GetDisplayColorPrimvar().Set(
                 VtVec3fArray{{0.1f, 0.8f, 0.8f}, {0.8f, 0.1f, 0.8f}, {0.8f, 0.8f, 0.8f}, {0.8f, 0.4f, 0.1f}});
         }, Update::InPlace);
+        step("one strand moves", [&] {
+            VtVec3fArray points = Strands(4, 4, 0.1f);
+            for (size_t k = 4; k < 8; ++k) points[k][0] += 0.1f;
+            tuft.GetPointsAttr().Set(points);
+        }, Update::InPlace);
+        step("one strand fewer", [&] {
+            VtVec3fArray points = Strands(4, 4, 0.1f);
+            points.erase(points.begin() + 4, points.begin() + 8);
+            tuft.GetPointsAttr().Set(points);
+            tuft.GetCurveVertexCountsAttr().Set(VtIntArray(3, 4));
+            tuft.GetDisplayColorPrimvar().Set(
+                VtVec3fArray{{0.1f, 0.8f, 0.8f}, {0.8f, 0.8f, 0.8f}, {0.8f, 0.4f, 0.1f}});
+        }, Update::InPlace);
         step("a material again", [&] { UsdShadeMaterialBindingAPI(tuft.GetPrim()).Bind(grey); }, Update::InPlace);
         step("no material on the mesh: the colours of its points", [&] {
             UsdShadeMaterialBindingAPI(stage->GetPrimAtPath(World("Ground"))).UnbindDirectBinding();
@@ -344,6 +357,24 @@ int main(int argc, char** argv)
         step("valid points for them", [&] { broken.GetPointsAttr().Set(Strands(2, 4, 0.3f)); });
         step("add curves", [&] { DefineCurves(stage, "Added", -0.8, 2, 4); });
         step("remove curves", [&] { stage->RemovePrim(World("Added")); });
+        // The acceleration setting rebuilds the curves with other boxes. Their shape
+        // is the same: only rounding changes. The CPU divides for fast as for balanced.
+        for (const char* name : {"compact", "fast", "balanced"}) {
+            const TfToken key("prism:geometry:curveAcceleration");
+            const VtValue value{TfToken(name)};
+            engine->SetRendererSetting(key, value);
+            std::vector<float> updated = Render(*engine, stage);
+            size_t apart = 0;
+            for (size_t i = 0; i < updated.size(); ++i) apart += std::abs(updated[i] - shown[i]) > 1e-3f;
+            if ((updated == shown) != (g_device == "cpu" && std::string_view(name) == "balanced"))
+                Fail(std::string(name) + " built the wrong boxes");
+            if (apart > updated.size() / 200)
+                Fail(std::string(name) + " changed " + std::to_string(apart) + " values of the image");
+            auto fresh = MakeEngine();
+            fresh->SetRendererSetting(key, value);
+            Compare(std::string(name) + " curves", updated, Render(*fresh, stage), true);
+            shown = std::move(updated);
+        }
         step("curves that become a camera", [&] { stage->DefinePrim(World("Tuft"), TfToken("Camera")); });
         step("and curves again", [&] { stage->DefinePrim(World("Tuft"), TfToken("BasisCurves")); });
     } catch (std::exception const& error) {

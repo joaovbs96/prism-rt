@@ -75,6 +75,15 @@ def test_default_curve_width_must_be_positive(renderer):
             renderer.create_scene(default_curve_width=width)
 
 
+def test_curve_acceleration(renderer):
+    assert prism.SceneOptions(curve_acceleration="compact").curve_acceleration == prism.CurveAcceleration.Compact
+    assert prism.SceneOptions(curve_acceleration="fast").curve_acceleration == prism.CurveAcceleration.Fast
+    scene = renderer.create_scene(curve_acceleration=prism.CurveAcceleration.Compact)
+    assert scene.options.curve_acceleration == prism.CurveAcceleration.Compact
+    with pytest.raises(ValueError, match="curve_acceleration: unknown value"):
+        prism.SceneOptions(curve_acceleration="exact")
+
+
 def test_add_curves(renderer):
     scene = renderer.create_scene(default_dome=False, default_curve_width=0.4)
     points = np.array([[-1, 0, 0], [1, 0, 0]], np.float32)

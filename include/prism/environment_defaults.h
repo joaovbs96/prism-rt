@@ -9,6 +9,7 @@
 // the process environment). Standard library types only.
 
 #include "bvh_quality.h"
+#include "curve_acceleration.h"
 #include "export.h"
 #include "settings.h"
 #include "shared_tangents.h"
@@ -37,6 +38,7 @@ struct EnvironmentDefaultValues {
     int cpuReservedThreads = 2;            // PRISM_CPU_RESERVED_THREADS
     bool keepPassScratch = false;          // PRISM_KEEP_PASS_SCRATCH
     double defaultCurveWidth = 1.0;        // PRISM_DEFAULT_CURVE_WIDTH
+    CurveAcceleration curveAcceleration = CurveAcceleration::Balanced;  // PRISM_CURVE_ACCELERATION
 };
 
 PRISM_API EnvironmentDefaultValues const& EnvironmentDefaults();

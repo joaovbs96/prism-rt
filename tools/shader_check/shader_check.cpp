@@ -102,15 +102,20 @@ std::vector<std::pair<std::string, uint32_t>> FeatureSets(bool eachOff)
     return sets;
 }
 
-// The feature sets of scenes with volumes (none in a build without NanoVDB's headers).
-std::vector<std::pair<std::string, uint32_t>> VolumeFeatureSets()
+// The feature sets beyond the full kernel: cubic curves, and volumes (none in a
+// build without NanoVDB's headers).
+std::vector<std::pair<std::string, uint32_t>> OptionalFeatureSets()
 {
-    if (!prism::volume::Supported()) return {};
+    std::vector<std::pair<std::string, uint32_t>> sets = {
+        {"cubic-curves", kAllKernelFeatures | kFeatureCubicCurves},
+        {"cubic-curves-only", kFeatureCurves | kFeatureCubicCurves}};
+    if (!prism::volume::Supported()) return sets;
     constexpr uint32_t materials = kFeatureVolumes | kFeatureVolumeMaterials;
-    return {{"volumes", kAllKernelFeatures | kFeatureVolumes},
-            {"volumes-only", kFeatureVolumes},
-            {"volume-materials", kAllKernelFeatures | materials},
-            {"volume-materials-only", materials}};
+    sets.insert(sets.end(), {{"volumes", kAllKernelFeatures | kFeatureVolumes},
+                             {"volumes-only", kFeatureVolumes},
+                             {"volume-materials", kAllKernelFeatures | materials},
+                             {"volume-materials-only", materials}});
+    return sets;
 }
 
 // Removes every line `line` from `source` (a define the assembly added).
@@ -214,8 +219,8 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
                                   aovs ? "-aovs" : ""),
                       ok, source, error, HlslTarget::Spirv, library);
             }
-    // Scenes with volumes, in both layouts.
-    for (auto const& [name, features] : VolumeFeatureSets())
+    // Scenes with cubic curves or volumes, in both layouts.
+    for (auto const& [name, features] : OptionalFeatureSets())
         for (bool aovs : {false, true}) {
             bool ok = AssembleVulkanKernel(empty.code, &source, &error, aovs, features);
             v.add(std::format("vulkan-kernel-{}{}", name, aovs ? "-aovs" : ""), ok, source, error, HlslTarget::Spirv);
@@ -273,8 +278,8 @@ void AddVariants(Variants& v, prism::material::MdlShaderCode const& empty)
                                   aovs ? "-aovs" : ""),
                       ok, source, error, target, spirvCross ? HlslStage{} : HlslStage{"lib_6_6", ""});
             }
-        // Scenes with volumes, in both layouts.
-        for (auto const& [name, features] : VolumeFeatureSets())
+        // Scenes with cubic curves or volumes, in both layouts.
+        for (auto const& [name, features] : OptionalFeatureSets())
             for (bool aovs : {false, true}) {
                 bool ok = MetalKernelSource(empty.code, ProgramForm::HlslSource, features, aovs, spirvCross,
                                             std::string(), &source, &error);

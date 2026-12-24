@@ -683,6 +683,22 @@ int RunAuthoredSettingsTests()
                     "An unknown backdrop shape did not warn once");
         }
 
+        // The curve acceleration: compact applies; an unknown name warns and keeps it.
+        {
+            WarningCatcher catcher;
+            PrismTaskDelegate curveDelegate;
+            TfToken const curveKey("prism:geometry:curveAcceleration");
+            curveDelegate.SetRenderSetting(curveKey, VtValue(std::string("compact")));
+            Require(curveDelegate.GetRenderSetting(curveKey).UncheckedGet<std::string>() == "compact",
+                    "prism:geometry:curveAcceleration compact was not applied");
+            Require(catcher.messages.empty(), "A valid curve acceleration warned");
+            curveDelegate.SetRenderSetting(curveKey, VtValue(std::string("exact")));
+            Require(curveDelegate.GetRenderSetting(curveKey).UncheckedGet<std::string>() == "compact",
+                    "An unknown curve acceleration changed the setting");
+            Require(catcher.messages.size() == 1 && catcher.messages[0].find("prism:geometry:curveAcceleration") != std::string::npos,
+                    "An unknown curve acceleration did not warn once");
+        }
+
         auto dirtyIndex = TfCreateRefPtr(new CountingSceneIndex());
         dirtyIndex->Add(root, TfToken(), HdRetainedContainerDataSource::New());
         dirtyIndex->Add(SdfPath("/Mesh"), HdPrimTypeTokens->mesh,
@@ -1126,6 +1142,17 @@ int RunDefaultsDriftTests()
             same(prism::ParseBvhQuality(d::kBvhQuality, &builtIn), true, "BVH quality default parses");
             same(prism::SceneOptions::BuiltIn().bvhQuality, builtIn, "BVH quality (built-in scene options)");
             if (!std::getenv("PRISM_BVH_QUALITY")) same(environment.bvhQuality, builtIn, "BVH quality");
+        }
+        // The curve acceleration: equal everywhere, the variable's value when it is set, else balanced.
+        {
+            for (prism::CurveAcceleration value : {cli.curveAcceleration, hydra.curveAcceleration, scene.curveAcceleration})
+                same(value, environment.curveAcceleration, "curve acceleration (PRISM_CURVE_ACCELERATION)");
+            same(descriptor(key::curveAcceleration).UncheckedGet<std::string>(),
+                 std::string(prism::CurveAccelerationName(environment.curveAcceleration)), "curve acceleration descriptor");
+            prism::CurveAcceleration builtIn;
+            same(prism::ParseCurveAcceleration(d::kCurveAcceleration, &builtIn), true, "curve acceleration default parses");
+            same(prism::SceneOptions::BuiltIn().curveAcceleration, builtIn, "curve acceleration (built-in scene options)");
+            if (!std::getenv("PRISM_CURVE_ACCELERATION")) same(environment.curveAcceleration, builtIn, "curve acceleration");
         }
         if (!std::getenv("PRISM_DF_TABLE_FILTER"))
             same(environment.dfTableSdkFilter, d::kDfTableSdkFilter, "BSDF data table filter");

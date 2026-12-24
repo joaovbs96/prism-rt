@@ -473,6 +473,7 @@ int runStandaloneCli(int argc, char** argv) {
         sceneOptions.displacementLevel = prism::defaults::ClampSubdivisionLevel(o.displacementLevel);
         sceneOptions.displacementMaxFaces = uint64_t(prism::defaults::ClampFaces(o.displacementMaxFaces));
         sceneOptions.defaultCurveWidth = o.defaultCurveWidth;
+        sceneOptions.curveAcceleration = o.curveAcceleration;
         sceneOptions.sharedTangents = o.sharedTangents;
         sceneOptions.bvhQuality = o.bvhQuality;
         // Auto media units convert with the scene's metres per unit (the USD

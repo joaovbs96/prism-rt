@@ -559,6 +559,8 @@ int main(int argc, char** argv) {
                 optional.emplace_back(prism::settings::key::displacementMaxFaces, VtValue(std::stoi(argv[i])));
             else if (option == "--default-curve-width")
                 optional.emplace_back(prism::settings::key::defaultCurveWidth, VtValue(std::stod(argv[i])));
+            else if (option == "--curve-acceleration")
+                optional.emplace_back(prism::settings::key::curveAcceleration, VtValue(std::string(argv[i])));
             else if (option == "--max-depth") maxDepth = std::stoi(argv[i]);
             else if (option == "--time") renderTime = UsdTimeCode(std::stod(argv[i]));
             // Moves the camera this many times after the first render and

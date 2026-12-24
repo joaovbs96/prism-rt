@@ -69,6 +69,7 @@ def Scope "Render"
         bool prism:domeLightCameraVisibility = 0
         int prism:geometry:subdivisionLevel = 0
         token prism:geometry:sharedTangents = "on"
+        token prism:geometry:curveAcceleration = "compact"
         token prism:geometry:backdrop = "dark"
         double prism:geometry:backdropAzimuth = 30
         bool prism:materials:sssFallback = 1
@@ -197,7 +198,9 @@ int main()
     Check(r.lightSelection == std::string("power") && r.environmentMis == false, "path modes");
     Check(r.mnee == MneeMode::Off && r.causticPass == CausticPassMode::On, "MNEE and the caustic pass");
     Check(r.honorDoubleSided == true && r.domeCameraVisibility == false, "booleans");
-    Check(r.subdivisionLevel == 0 && r.sharedTangents == SharedTangents::On, "geometry");
+    Check(r.subdivisionLevel == 0 && r.sharedTangents == SharedTangents::On &&
+              r.curveAcceleration == CurveAcceleration::Compact,
+          "geometry");
     Check(r.backdrop == BackdropStyle::Dark && r.backdropAzimuth == 30.0, "the backdrop");
     Check(r.sssFallback == true && r.mediaUnits == std::string("auto") && r.untaggedColors == std::string("working"),
           "materials");
@@ -232,7 +235,7 @@ int main()
         options.bvhQuality = BvhQuality::Low;
         r.ApplyTo(options);
         Check(options.subdivisionLevel == 0 && options.sharedTangents == SharedTangents::On &&
-                  options.bvhQuality == BvhQuality::Low,
+                  options.bvhQuality == BvhQuality::Low && options.curveAcceleration == CurveAcceleration::Compact,
               "scene options");
     }
     {

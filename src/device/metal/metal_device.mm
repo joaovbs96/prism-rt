@@ -71,6 +71,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #endif
 
 #include "device/gpu/acceleration_budget.h"
+#include "device/gpu/curve_boxes.h"
 #include "device/gpu/gpu_device.h"
 #include "device/gpu/gpu_motion.h"
 #include "device/gpu/gpu_volumes.h"
@@ -1511,6 +1512,12 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
             // the intersector's roots, as on Vulkan (vulkan_acceleration.cpp).
             const size_t vertices = size_t(proto.info.z) + proto.info.w;
             for (uint32_t s = 0; s < proto.info.w && proto.info.x == kProtoCurves; ++s) {
+                if (gpu::HasCubicBoxes(proto)) {
+                    const std::array<float, 6> b = gpu::CubicBox(d, proto, s);
+                    bounds[s].min = {b[0], b[1], b[2]};
+                    bounds[s].max = {b[3], b[4], b[5]};
+                    continue;
+                }
                 const uint32_t a = std::bit_cast<uint32_t>(d.spheres[proto.info.z + s].x);
                 float4 const& v0 = d.spheres[vertices + a];
                 float4 const& v1 = d.spheres[vertices + a + 1];

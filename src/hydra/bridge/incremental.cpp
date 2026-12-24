@@ -574,6 +574,8 @@ bool _UpdateStructuralLeaves(HdSceneIndexBaseRefPtr const &retained,
                     bytes = mesh->vertices.size()*sizeof(Float3)+mesh->normals.size()*sizeof(Float3)+
                         mesh->texcoords.size()*sizeof(Float2)+mesh->indices.size()*sizeof(unsigned int)+
                         mesh->tangents.size()*sizeof(float);
+                else if (auto curves = dynamic_cast<CurveGeometry *>(storage->geometry.get()))
+                    bytes = curves->bytes();
                 snapshot->estimatedGeometryBytes -= std::min(snapshot->estimatedGeometryBytes,bytes);
             }
         }
@@ -674,8 +676,7 @@ bool _ReconvertPrototypes(HdSceneIndexBaseRefPtr const &index,
                 else if (dynamic_cast<Sphere *>((*geometryIt).get()))
                     snapshot->estimatedGeometryBytes -= 4 * sizeof(float);
                 else if (auto const *curves = dynamic_cast<CurveGeometry *>((*geometryIt).get()))
-                    snapshot->estimatedGeometryBytes -= curves->data.vertices.size() * sizeof(float) +
-                        curves->data.pieces.size() * sizeof(unsigned);
+                    snapshot->estimatedGeometryBytes -= curves->bytes();
                 snapshot->geometries.erase(geometryIt);
             }
             // PrototypeStorage releases Embree resources after both scene

@@ -443,12 +443,16 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME curves_tapers SCENE tests/hydra/fixtures/curves_tapers.usda WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_default_width SCENE tests/hydra/fixtures/curves_widths.usda
         WIDTH 96 HEIGHT 96 ARGS --default-curve-width 0.6)
+    prism_add_parity_fixture(NAME curves_compact SCENE tests/hydra/fixtures/curves_bases.usda
+        WIDTH 96 HEIGHT 96 ARGS --curve-acceleration compact)
+    prism_add_parity_fixture(NAME curves_fast SCENE tests/hydra/fixtures/curves_bases.usda
+        WIDTH 96 HEIGHT 96 ARGS --curve-acceleration fast)
     prism_add_parity_fixture(NAME curves_instanced SCENE tests/hydra/fixtures/curves_instanced.usda
         WIDTH 96 HEIGHT 96)
     prism_add_parity_fixture(NAME curves_linking SCENE tests/hydra/fixtures/curves_linking.usda
         WIDTH 96 HEIGHT 64)
-    # The same curves on each GPU device (procedural round-cone pieces) against
-    # the CPU's Embree curves: the CLI on the GPU, and the delegate on it once.
+    # The same curves on each GPU device (procedural boxes) against the CPU's:
+    # the CLI on the GPU, and the delegate on it once.
     set(_prism_curves_gpu_devices "")
     if(PRISM_ENABLE_VULKAN)
         list(APPEND _prism_curves_gpu_devices vulkan)
@@ -507,6 +511,18 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             prism_parity_curves_hair_albedo_${_frontend}_tinted prism_parity_curves_hair_albedo_${_frontend}_tinted_color
             PROPERTIES FIXTURES_REQUIRED prism_parity_curves_hair_albedo)
     endforeach()
+    # Where two segments of a hair join it looks as in the middle of one.
+    prism_add_parity_fixture(NAME curves_hair_joint SCENE tests/hydra/fixtures/curves_hair_joints.usda
+        CAMERA /World/Joint SPP 256 TOLERANCE 0.03)
+    prism_add_parity_fixture(NAME curves_hair_middle SCENE tests/hydra/fixtures/curves_hair_joints.usda
+        CAMERA /World/Middle SPP 256 TOLERANCE 0.03)
+    foreach(_frontend IN ITEMS cli hydra)
+        add_test(NAME prism_parity_curves_hair_joint_${_frontend}_as_middle
+            COMMAND prism_compare_images "${prism_parity_curves_hair_middle_dir}/${_frontend}/image.exr"
+                "${prism_parity_curves_hair_joint_dir}/${_frontend}/image.exr" --tolerance 0.01 --mean-tolerance 0.003)
+        set_tests_properties(prism_parity_curves_hair_joint_${_frontend}_as_middle PROPERTIES
+            FIXTURES_REQUIRED "prism_parity_curves_hair_joint;prism_parity_curves_hair_middle")
+    endforeach()
     # Hair BSDFs with a cutout: constant (0.5) and varying along the fibres.
     prism_add_parity_fixture(NAME curves_hair_cutout SCENE tests/hydra/fixtures/curves_hair_cutout.usda
         WIDTH 96 HEIGHT 64 SPP 64 TOLERANCE 0.03)
@@ -524,6 +540,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 --expect-mean 1 --mean-tolerance 0.01 --max-dark-fraction 0.9 0.01)
         set_tests_properties(prism_parity_curves_hair_furnace_${_device}_white PROPERTIES
             FIXTURES_REQUIRED prism_parity_curves_hair_furnace_${_device})
+        prism_add_parity_fixture(NAME curves_hair_joint_${_device} SCENE tests/hydra/fixtures/curves_hair_joints.usda
+            CAMERA /World/Joint SPP 256 TOLERANCE 0.02 MEAN_TOLERANCE 0.005 CLI_DEVICE ${_device})
         prism_add_parity_fixture(NAME curves_hair_albedo_${_device} SCENE tests/hydra/fixtures/curves_hair_albedo.usda
             TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device}
             PRODUCTS curves_hair_albedo.exr LAYERS curves_hair_albedo.exr:Albedo)

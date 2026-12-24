@@ -138,7 +138,7 @@ CurvesDesc RetainCurves(CurvesDesc desc)
     }
     // Sizes and counts: the conversion checks them now, so an inconsistent
     // description fails here and not at commit.
-    curves::Refine(desc, 1.0, true);
+    curves::Convert(desc, 1.0, true);
     return desc;
 }
 

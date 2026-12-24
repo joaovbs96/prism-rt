@@ -19,6 +19,11 @@
 #ifndef PRISM_FEATURE_CURVES
 #define PRISM_FEATURE_CURVES 1
 #endif
+// Curves traced as cubic segments (round_cubic.h). Off unless the host defines
+// it: only the kernels of scenes with such curves have it.
+#ifndef PRISM_FEATURE_CUBIC_CURVES
+#define PRISM_FEATURE_CUBIC_CURVES 0
+#endif
 // prism:geometry:honorDoubleSided back-face culling of triangles.
 #ifndef PRISM_FEATURE_CULLING
 #define PRISM_FEATURE_CULLING 1

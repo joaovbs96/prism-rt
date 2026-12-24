@@ -276,6 +276,21 @@ void CheckSources(fs::path const& scratch, const char* buildPack)
                                           more != 0u));
         }
 
+    // Hair, with and without a texture.
+    for (auto const* scene : {&dome, &lights, &both}) {
+        prism::SceneOutlook hair = *scene;
+        hair.curves = true;
+        for (auto const& [reorders, programs] : {std::pair(false, 2u), std::pair(true, 2u), std::pair(true, 20u)})
+            for (auto const& [textures, lightAovs] : {std::pair(true, false), std::pair(true, true), std::pair(false, false)}) {
+                hair.textures = textures;
+                check(keys.contains(HlslPackKey(PredictedSource(hair, opaque, programs, reorders, lightAovs, 0u, textures),
+                                                HlslTarget::Spirv, library)),
+                      std::format("the list has the shader of hair of {} programs, {} domes, {} lights, textures {}, "
+                                  "light AOVs {}, reordering {}",
+                                  programs, scene->domes, scene->litLights, textures, lightAovs, reorders));
+            }
+    }
+
     // In every reorder mode: no texture, light AOVs, and a volume without a texture under lights and a dome.
     prism::SceneOutlook plain, plainSmoke = both;
     plain.domes = 1;

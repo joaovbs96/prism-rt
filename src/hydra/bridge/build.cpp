@@ -298,6 +298,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     result->scene->gpuTextureFilter = settings.gpuTextureFilter;
     result->sphereBatching = settings.sphereBatching;
     result->defaultCurveWidth = settings.defaultCurveWidth;
+    result->curveAcceleration = settings.curveAcceleration;
     result->subdivision = _SubdivisionSettingsFrom(settings);
     result->fallbackTexture = std::make_unique<ColorTexture>(Color3(0.5f));
     result->fallbackMaterial = std::make_unique<Diffuse>(result->fallbackTexture.get());

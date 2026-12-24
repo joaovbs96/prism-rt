@@ -1086,6 +1086,17 @@
     "Normal": 0
    }
   },
+  "prismrt.CurveAcceleration": {
+   "bases": [
+    "Enum"
+   ],
+   "kind": "enum",
+   "members": {
+    "Balanced": 1,
+    "Compact": 0,
+    "Fast": 2
+   }
+  },
   "prismrt.CurveBasis": {
    "bases": [
     "Enum"
@@ -5964,6 +5975,12 @@
    "readonly": false,
    "type": "prismrt._prism.BvhQuality"
   },
+  "prismrt.SceneOptions.curve_acceleration": {
+   "default": "CurveAcceleration.Balanced",
+   "kind": "property",
+   "readonly": false,
+   "type": "prismrt._prism.CurveAcceleration"
+  },
   "prismrt.SceneOptions.default_curve_width": {
    "default": 1.0,
    "kind": "property",
@@ -9644,6 +9661,11 @@
    "kind": "property",
    "readonly": true,
    "type": "prismrt._prism.CpuWorkerPriority | None"
+  },
+  "prismrt.usd.ResolvedRenderSettings.curve_acceleration": {
+   "kind": "property",
+   "readonly": true,
+   "type": "prismrt._prism.CurveAcceleration | None"
   },
   "prismrt.usd.ResolvedRenderSettings.default_curve_width": {
    "kind": "property",

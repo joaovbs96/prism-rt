@@ -217,6 +217,12 @@
     "bvhQuality": "low"
    }
   },
+  "prism:geometry:curveAcceleration": {
+   "type": "string",
+   "default": "balanced",
+   "probe": null,
+   "cli_effects": {}
+  },
   "prism:geometry:defaultCurveWidth": {
    "type": "float",
    "default": 1,

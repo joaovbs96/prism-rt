@@ -48,6 +48,8 @@ def test_structs_match_the_shared_defaults():
     assert d["compile_mode"] == "auto"
     assert d["bvh_quality"] == "auto"
     assert prism.SceneOptions.built_in().bvh_quality.name.lower() == d["bvh_quality"]
+    assert d["curve_acceleration"] == "balanced"
+    assert prism.SceneOptions.built_in().curve_acceleration.name.lower() == d["curve_acceleration"]
     assert prism.RendererOptions().materials.compile_mode == prism.CompileMode.Auto
     # Media units: scene units by default; the metres per unit is the scene's (0).
     assert d["media_units"] == "scene"
@@ -94,6 +96,7 @@ def test_environment_defaults_match_the_option_structures():
     assert settings.gpu_texture_precision == e["gpu_texture_precision"]
     assert prism.SceneOptions().subdivision_level == e["subdivision_level"]
     assert prism.SceneOptions().bvh_quality == e["bvh_quality"]
+    assert prism.SceneOptions().curve_acceleration == e["curve_acceleration"]
     assert prism.SessionOptions().device == e["device"]
     progressive = prism.ProgressiveOptions()
     assert progressive.cpu_reserved_threads == e["cpu_reserved_threads"]

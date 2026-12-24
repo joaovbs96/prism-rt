@@ -844,7 +844,7 @@ add_executable(prism_backdrop_test tests/unit/scene/backdrop_test.cpp)
 target_link_libraries(prism_backdrop_test PRIVATE prism)
 add_test(NAME prism_backdrop_test COMMAND prism_backdrop_test)
 set_tests_properties(prism_backdrop_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
-# BasisCurves: USD's counts per basis and wrap, the refined pieces, widths,
+# BasisCurves: USD's counts per basis and wrap, the converted curves, widths,
 # primvars, invalid curves, PrototypeId's layout and rays against placed
 # curves. The core only.
 add_executable(prism_curves_test tests/unit/scene/curves_test.cpp)
@@ -857,6 +857,12 @@ add_executable(prism_round_cone_test tests/unit/scene/round_cone_test.cpp)
 target_link_libraries(prism_round_cone_test PRIVATE prism)
 add_test(NAME prism_round_cone_test COMMAND prism_round_cone_test)
 set_tests_properties(prism_round_cone_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+# Curves traced as cubic segments: the shared intersector and its Embree
+# geometry against a double-precision reference. The core only.
+add_executable(prism_round_cubic_test tests/unit/scene/round_cubic_test.cpp)
+target_link_libraries(prism_round_cubic_test PRIVATE prism)
+add_test(NAME prism_round_cubic_test COMMAND prism_round_cubic_test)
+set_tests_properties(prism_round_cubic_test PROPERTIES ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
 # The public session API and prism_io: a CPU render into a RenderResult,
 # AOVs, exposure, crops, cancellation, files, misuse. The core and
 # prism_io only (no USD).

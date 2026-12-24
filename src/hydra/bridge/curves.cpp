@@ -1,5 +1,5 @@
-// BasisCurves prims: a curve prototype (round linear pieces, src/scene/
-// curve_geometry.h) per prim, placed like standalone spheres.
+// BasisCurves prims: a curve prototype (src/scene/curve_geometry.h) per prim,
+// placed like standalone spheres.
 #include "hydra/bridge/snapshot.h"
 #include "scene/curve_conversion.h"
 #include "scene/curve_geometry.h"
@@ -96,16 +96,16 @@ bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
     const bool ok = _CurvesDescOf(prim, path, &desc, &warnings);
     for (std::string const &warning : warnings) _WarnOnce(warning);
     if (!ok) return false;
-    prism::curves::RefinedCurves refined;
+    prism::curves::ConvertedCurves converted;
     try {
-        refined = prism::curves::Refine(desc, snapshot->defaultCurveWidth);
+        converted = prism::curves::Convert(desc, snapshot->defaultCurveWidth, false, snapshot->curveAcceleration);
     } catch (std::exception const &error) {
         _WarnOnce("curves <" + path.GetString() + "> are skipped: " + error.what());
         return false;
     }
-    for (std::string const &warning : refined.warnings)
+    for (std::string const &warning : converted.warnings)
         _WarnOnce("curves <" + path.GetString() + ">: " + warning);
-    if (refined.pieces.empty()) return false;
+    if (converted.curves == 0) return false;
 
     const SdfPath materialPath = _MaterialPath(prim.dataSource, snapshot->bindingPurposes);
     if (!materialPath.IsEmpty())
@@ -116,13 +116,12 @@ bool _AppendCurves(HdSceneIndexBaseRefPtr const &sceneIndex,
 
     // Not pooled: curves are rebuilt with each scene build.
     auto storage = std::make_shared<PrototypeStorage>();
-    auto curves = std::make_unique<CurveGeometry>(std::move(refined));
+    auto curves = std::make_unique<CurveGeometry>(std::move(converted));
     storage->scene = rtcNewScene(snapshot->device);
     prism::SetSceneBvhQuality(storage->scene, snapshot->subdivision.bvhQuality);
     curves->setupEmbree(*snapshot->scene->device, storage->scene);
     rtcCommitScene(storage->scene);
-    snapshot->estimatedGeometryBytes += curves->data.vertices.size() * sizeof(float) +
-        curves->data.pieces.size() * sizeof(unsigned);
+    snapshot->estimatedGeometryBytes += curves->bytes();
     storage->geometry = std::move(curves);
     ++snapshot->prototypeBuildCount;
     Geometry *geometry = storage->geometry.get();

@@ -261,11 +261,12 @@ public:
     void curvePrototype(CurveGeometry const& curve, GpuPrototype& record)
     {
         auto const& c = curve.data;
-        const size_t pieces = c.pieces.size(), vertices = c.vertices.size() / 4;
+        const size_t pieces = c.pieces.size(), vertices = c.curveU.size();
         record.info = {kProtoCurves, 0u, uint32_t(m_data.spheres.size()), uint32_t(pieces)};
         record.attributes.w = uint32_t(vertices);
         auto& out = m_data.spheres;
         out.reserve(out.size() + pieces + 3 * vertices);
+        if (curve.cubic) cubicRecords(curve, record);
         for (size_t i = 0; i < pieces; ++i) {
             const uint32_t a = c.pieces[i];
             uint32_t flags = 0;
@@ -282,11 +283,12 @@ public:
             out.push_back({c.frames[3 * v], c.frames[3 * v + 1], c.frames[3 * v + 2], 0.0f});
         for (auto const& primvar : c.primvars)
             if (primvar.name == "st" && primvar.components >= 2) record.attributes.y = uint32_t(primvar.offset);
-        if (c.primvarStride > 0 && c.primvarValues.size() == vertices * size_t(c.primvarStride)) {
+        auto const& values = curve.primvarTable.primvarValues;
+        if (!values.empty()) {
             record.info2.y = uint32_t(m_data.primvars.size());
             record.info2.z = uint32_t(c.primvars.size());
             record.info2.w = uint32_t(m_data.primvarValues.size());
-            m_data.primvarValues.insert(m_data.primvarValues.end(), c.primvarValues.begin(), c.primvarValues.end());
+            m_data.primvarValues.insert(m_data.primvarValues.end(), values.begin(), values.end());
             for (auto const& primvar : c.primvars) {
                 GpuPrimvar entry;
                 const uint32_t role = primvar.name == "displayColor" ? kPrimvarDisplayColor
@@ -297,6 +299,30 @@ public:
                 m_data.primvarNames.push_back(primvar.name);
             }
         }
+    }
+
+    // The records of curves traced as cubic segments (kCubicBoxBits).
+    void cubicRecords(CurveGeometry const& curve, GpuPrototype& record)
+    {
+        prism::curves::CubicCurves const& cubic = *curve.cubic;
+        const size_t segments = cubic.segments.size();
+        auto& out = m_data.spheres;
+        const size_t guards = segments * cubic.boxes + curve.data.curveLengths.size();
+        out.reserve(out.size() + segments + guards + (cubic.ends.size() + cubic.controls.size()) / 4);
+        record.info.w = uint32_t(segments * cubic.boxes);
+        record.attributes.z =
+            uint32_t(std::countr_zero(cubic.boxes)) | (cubic.halves == 2 ? kCubicQuadraticPrimvars : 0u);
+        record.attributes.w = uint32_t(curve.data.curveLengths.size());
+        for (size_t s = 0; s < segments; ++s) {
+            const uint32_t flags = (cubic.joinedBefore(s) ? kCurveLeft : 0u) | (cubic.joinedAfter(s) ? kCurveRight : 0u);
+            out.push_back({std::bit_cast<float>(cubic.segments[s]), std::bit_cast<float>(flags),
+                           curve.data.curveLengths[cubic.curve(s)], 0.0f});
+        }
+        out.resize(out.size() + guards);
+        if (guards > 0) cubic.guards(&out[out.size() - guards].x);
+        for (std::vector<float> const* values : {&cubic.ends, &cubic.controls})
+            for (size_t i = 0; i + 3 < values->size(); i += 4)
+                out.push_back({(*values)[i], (*values)[i + 1], (*values)[i + 2], (*values)[i + 3]});
     }
 
     // The prototypes of `geometries`, in order, taken from an earlier build

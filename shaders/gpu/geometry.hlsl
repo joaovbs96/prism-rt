@@ -51,13 +51,83 @@ float gpu_intersect_sphere(float3 origin, float3 direction, float4 sphere,
 
 #if PRISM_FEATURE_CURVES
 #include "integrator/round_cone.h"
+#if PRISM_FEATURE_CUBIC_CURVES
+#include "integrator/round_cubic.h"
+
+// A box of a curve prototype with cubic segments, and where its segment's data is
+// in the spheres' array (kProtoCurves).
+struct GpuCubicBox {
+    uint part;         // of the segment's boxes
+    float boxes;       // per segment
+    float4 record;
+    uint segment;      // CubicCurves' indices
+    uint curve;
+    uint guard;        // the box's first guard
+    uint end;          // the segment's first end
+    uint controls;     // the segment's first control point
+};
+GpuCubicBox gpu_cubic_box(GpuPrototype proto, uint primitive)
+{
+    const uint bits = proto.attributes.z & kCubicBoxBits;
+    const uint segments = proto.info.w >> bits;
+    GpuCubicBox box;
+    box.segment = primitive >> bits;
+    box.part = primitive - (box.segment << bits);
+    box.boxes = float(1u << bits);
+    box.record = gpu_sphere(proto.info.z + box.segment);
+    const uint first = asuint(box.record.x);
+    box.curve = first - 3u * box.segment;
+    const uint guards = proto.info.z + segments;
+    const uint ends = guards + proto.info.w + proto.attributes.w;
+    box.guard = guards + primitive + box.curve;
+    box.end = ends + box.segment + box.curve;
+    box.controls = ends + segments + proto.attributes.w + first;
+    return box;
+}
+
+RoundCubic gpu_cubic_segment(GpuCubicBox box)
+{
+    const uint c = box.controls;
+    RoundCubic segment;
+    segment.c0 = gpu_sphere(c);
+    segment.c1 = gpu_sphere(c + 1u);
+    segment.c2 = gpu_sphere(c + 2u);
+    segment.c3 = gpu_sphere(c + 3u);
+    return segment;
+}
+#endif
 
 // Piece `primitive` of a curve prototype (kProtoCurves) against an
-// object-space ray. Curves are thin: as in the CPU device's Embree filter, a
-// ray starting inside a tube leaves it without a hit (exit roots dropped).
+// object-space ray; a cubic segment's box gives the u along the segment.
+// Curves are thin: as in the CPU device's Embree filter, a ray starting inside
+// a tube leaves it without a hit (exit roots dropped).
 RoundConeHit gpu_intersect_curve(GpuPrototype proto, uint primitive, float3 origin, float3 direction, float tmin,
                                  float tmax)
 {
+#if PRISM_FEATURE_CUBIC_CURVES
+    if (proto.attributes.z != kAttributeAbsent) {
+        RoundConeHit result;
+        result.t = -1.0f;
+        result.u = 0.0f;
+        result.ng = float3(0.0f, 0.0f, 0.0f);
+        // Most boxes a ray enters hold the curve elsewhere.
+        const GpuCubicBox box = gpu_cubic_box(proto, primitive);
+        if (!roundCubicNear(origin, direction, gpu_sphere(box.guard), gpu_sphere(box.guard + 1u), tmin, tmax))
+            return result;
+        const uint flags = asuint(box.record.y);
+        const RoundCubic segment = gpu_cubic_segment(box);
+        float3 before = float3(0.0f, 0.0f, 0.0f), after = before;
+        if ((flags & kCurveLeft) != 0u) before = segment.c0.xyz - gpu_sphere(box.controls - 1u).xyz;
+        if ((flags & kCurveRight) != 0u) after = gpu_sphere(box.controls + 4u).xyz - segment.c3.xyz;
+        const RoundCubicHit cubic = roundCubicIntersect(
+            origin, direction, segment, float(box.part) / box.boxes, float(box.part + 1u) / box.boxes,
+            flags & (kRoundCubicBefore | kRoundCubicAfter), before, after, tmin, tmax, false);
+        result.t = cubic.t;
+        result.u = cubic.u;
+        result.ng = cubic.ng;
+        return result;
+    }
+#endif
     const float4 piece = gpu_sphere(proto.info.z + primitive);
     const uint a = asuint(piece.x);
     const uint flags = asuint(piece.y);

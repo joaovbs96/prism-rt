@@ -1110,7 +1110,7 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     auto previous = std::move(data);
     // Vulkan traces the caustic pass's light paths (kModeCaustic). The
     // previous build lends its geometry arrays when the prototypes are the
-    // same. Curves are traced as procedural pieces.
+    // same. Curves are traced as procedural boxes.
     data = std::make_unique<GpuSceneData>(
         gpu::BuildGpuScene(scene, /*causticPass=*/true, previous.get()));
     // Edits that keep the geometry (placements, materials, lights) keep the

@@ -430,6 +430,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.displacementLevel == settings.displacementLevel &&
             current.displacementMaxFaces == settings.displacementMaxFaces &&
             current.defaultCurveWidth == settings.defaultCurveWidth &&
+            current.curveAcceleration == settings.curveAcceleration &&
             current.gpuTextureBudgetMiB == settings.gpuTextureBudgetMiB &&
             current.gpuTexturePrecision == settings.gpuTexturePrecision &&
             current.gpuTextureFilter == settings.gpuTextureFilter &&
@@ -501,7 +502,8 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.backdropShape != settings.backdropShape ||
             current.backdropAzimuth != settings.backdropAzimuth;
         geometryChanged = _SubdivisionSettingsFrom(current) != _SubdivisionSettingsFrom(settings) ||
-            current.defaultCurveWidth != settings.defaultCurveWidth;
+            current.defaultCurveWidth != settings.defaultCurveWidth ||
+            current.curveAcceleration != settings.curveAcceleration;
         sssChanged = current.sssFallback != settings.sssFallback;
         repairsChanged = current.materialxRepairs != settings.materialxRepairs;
         mediaUnitsChanged = current.mediaUnits != settings.mediaUnits;
