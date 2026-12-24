@@ -259,10 +259,10 @@ void RemoveBackdrop(Scene& scene, Backdrop const& backdrop)
 
 } // namespace prism
 
-void SceneManager::setTransparentBackground(bool on, bool backdrop)
+void SceneManager::setBackgroundView(BackgroundView const& view)
 {
-    transparentBackground = on && !backdrop;
-    if (on && backdrop)
+    backgroundView = view;
+    if (view.throughGlass && !view.domeVisible && view.backdrop)
         prism::logging::Current().warnOnce("backdrop", "transparentBackground",
             "the transparent background has no effect with a studio backdrop, which is the background");
 }

@@ -32,6 +32,7 @@ detail::SceneRenderSettings SceneSettings(RenderSettings const& settings)
     scene.mnee = settings.nee.mnee;
     scene.causticPass = settings.nee.causticPass;
     scene.transparentBackground = settings.transparentBackground;
+    scene.domeVisible = settings.domeCameraVisibility || !settings.transparentBackground;
     scene.textureFiltering = settings.textureFiltering;
     scene.honorDoubleSided = settings.honorDoubleSided;
     scene.textureStreaming = settings.textureStreaming;

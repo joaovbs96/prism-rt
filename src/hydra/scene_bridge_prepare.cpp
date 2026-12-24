@@ -813,7 +813,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             capturedSettings = prism::SettingsOutlook{_impl->settings.honorDoubleSided,
                                                       _impl->settings.textureStreaming,
                                                       _impl->settings.mnee != prism::MneeMode::Off,
-                                                      _impl->settings.transparentBackground};
+                                                      _impl->settings.transparentBackground &&
+                                                          !_impl->settings.domeLightCameraVisibility};
             HdSceneIndexBaseRefPtr retained = _impl->captureScene;
             TfTokenVector tags = _impl->captureRenderTags;
             RenderSettings jobSettings = _impl->settings;
@@ -1235,6 +1236,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                             if (lightsMoved || (jobDirtyKinds & static_cast<unsigned int>(
                                     SceneDirtyKind::Environment)) != 0) {
                                 bank->domeCount = 0;
+                                bank->scene->noEnvironment = true;
                                 auto black = std::make_unique<ColorTexture>(
                                     Color3(0.0f));
                                 bank->environment =
@@ -1392,8 +1394,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                             result.snapshot->scene->domeFolding = jobSettings.domeFolding;
                             result.snapshot->scene->mneeMode = jobSettings.mnee;
                             result.snapshot->scene->causticPassMode = jobSettings.causticPass;
-                            result.snapshot->scene->setTransparentBackground(
-                                jobSettings.transparentBackground, jobSettings.backdrop != prism::BackdropStyle::None);
+                            result.snapshot->scene->setBackgroundView(
+                                {jobSettings.transparentBackground, jobSettings.domeLightCameraVisibility,
+                                 jobSettings.backdrop != prism::BackdropStyle::None});
                             result.snapshot->scene->neutralBackdrop =
                                 jobSettings.backdropLightBounce == prism::BackdropLightBounce::Neutral;
                             result.snapshot->scene->environmentSampling =
@@ -1465,8 +1468,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         _impl->snapshot->scene->domeFolding = _impl->settings.domeFolding;
         _impl->snapshot->scene->mneeMode = _impl->settings.mnee;
         _impl->snapshot->scene->causticPassMode = _impl->settings.causticPass;
-        _impl->snapshot->scene->setTransparentBackground(
-            _impl->settings.transparentBackground, _impl->settings.backdrop != prism::BackdropStyle::None);
+        _impl->snapshot->scene->setBackgroundView(
+            {_impl->settings.transparentBackground, _impl->settings.domeLightCameraVisibility,
+             _impl->settings.backdrop != prism::BackdropStyle::None});
         _impl->snapshot->scene->neutralBackdrop =
             _impl->settings.backdropLightBounce == prism::BackdropLightBounce::Neutral;
         _impl->snapshot->scene->environmentSampling =
