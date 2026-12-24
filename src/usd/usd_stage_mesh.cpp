@@ -731,19 +731,21 @@ bool USDMesh::isShadowCatcher(PlacementIds const& ids, pxr::UsdPrim const& prim,
         auto [it, added] = m_catcherValues.try_emplace(owner.GetPath());
         if (added)
             if (pxr::UsdGeomPrimvar primvar = pxr::UsdGeomPrimvarsAPI(owner).FindPrimvarWithInheritance(
-                    prism::usd::ShadowCatcherPrimvar())) {
+                    prism::usd::ShadowCatcherPrimvar()))
                 primvar.ComputeFlattened(&it->second, m_options.time);
-                if (prism::usd::OneShadowCatcherValueForAll(it->second, primvar.GetInterpolation())) {
-                    static std::once_flag warned;
-                    std::call_once(warned, [&] {
-                        std::cerr << "[USDMesh] "
-                                  << prism::usd::ShadowCatcherArrayWarning(primvar.GetAttr().GetPrimPath()) << '\n';
-                    });
-                }
-            }
         return prism::usd::ShadowCatcherValue(it->second, instance);
     };
-    if (const std::optional<bool> own = valueOf(prim, 0)) return *own;
+    if (const std::optional<bool> own = valueOf(prim, 0)) {
+        if (prism::usd::HasUnusedShadowCatcherValues(m_catcherValues[prim.GetPath()])) {
+            static std::once_flag warned;
+            std::call_once(warned, [&] {
+                const pxr::UsdAttribute array = pxr::UsdGeomPrimvarsAPI(prim).FindPrimvarWithInheritance(
+                    prism::usd::ShadowCatcherPrimvar()).GetAttr();
+                std::cerr << "[USDMesh] " << prism::usd::ShadowCatcherArrayWarning(array.GetPrimPath()) << '\n';
+            });
+        }
+        return *own;
+    }
     for (auto level = chain.rbegin(); level != chain.rend(); ++level)
         if (level->instancer)
             if (const std::optional<bool> value = valueOf(level->instancer, size_t(std::max(level->sourceIndex, 0))))

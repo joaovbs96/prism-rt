@@ -28,7 +28,7 @@ PrismRT --scene car.usda --shadow-catcher /World/Floor --dome-camera-visibility 
 | Python | `shadow_catcher=True` on an instance; `prism.usd.load(scene, source, shadow_catchers=["/World/Floor"])` |
 | C++ | `InstanceDesc::shadowCatcher`; `usd::LoadOptions::shadowCatchers` |
 
-The interpolation of an array on a `PointInstancer` belongs to the primvar's metadata. Without it, the first value holds for all instances, and PrismRT warns:
+The interpolation of an array on a `PointInstancer` belongs to the primvar's metadata. Without it, the prototypes below the instancer inherit the array and take its first value, and PrismRT warns:
 
 ```usda
 def PointInstancer "Tiles"

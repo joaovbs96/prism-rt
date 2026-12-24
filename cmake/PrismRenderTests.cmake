@@ -1436,17 +1436,23 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             --output "${CMAKE_BINARY_DIR}/parity/shadow_catcher_product/image.jpg")
     set_tests_properties(prism_shadow_catcher_jpeg_warning PROPERTIES ENVIRONMENT "${_prism_test_environment}"
         PASS_REGULAR_EXPRESSION "transparent parts are black in .*image.jpg")
-    # A value per instance needs its interpolation: both loaders say so.
-    set(_constant "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/shadow_catcher_constant_array.usda")
-    add_test(NAME prism_shadow_catcher_constant_array_cli
-        COMMAND PrismRT --scene "${_constant}" --camera /World/Camera --width 16 --height 16 --spp 1 --device cpu
-            --output "${CMAKE_BINARY_DIR}/parity/shadow_catcher_constant_array/cli.exr")
-    add_test(NAME prism_shadow_catcher_constant_array_hydra
-        COMMAND prism_hydra_render "${_constant}" /World/Camera
-            "${CMAKE_BINARY_DIR}/parity/shadow_catcher_constant_array/hydra.exr" 16 16 1)
+    # A constant array that a prototype inherits: both loaders name its prim. A
+    # prototype outside the instancer doesn't inherit it: no warning.
+    foreach(_case constant_array outside_prototype)
+        set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/shadow_catcher_${_case}.usda")
+        set(_output "${CMAKE_BINARY_DIR}/parity/shadow_catcher_${_case}")
+        add_test(NAME prism_shadow_catcher_${_case}_cli
+            COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 16 --height 16 --spp 1 --device cpu
+                --output "${_output}/cli.exr")
+        add_test(NAME prism_shadow_catcher_${_case}_hydra
+            COMMAND prism_hydra_render "${_scene}" /World/Camera "${_output}/hydra.exr" 16 16 1)
+        set_tests_properties(prism_shadow_catcher_${_case}_cli prism_shadow_catcher_${_case}_hydra PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
+    endforeach()
     set_tests_properties(prism_shadow_catcher_constant_array_cli prism_shadow_catcher_constant_array_hydra PROPERTIES
-        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
-        PASS_REGULAR_EXPRESSION "shadowCatcher of </World/Tiles.*> has several values but constant interpolation")
+        PASS_REGULAR_EXPRESSION "shadowCatcher of </World/Tiles> has several values")
+    set_tests_properties(prism_shadow_catcher_outside_prototype_cli prism_shadow_catcher_outside_prototype_hydra
+        PROPERTIES FAIL_REGULAR_EXPRESSION "shadowCatcher")
     prism_add_parity_fixture(NAME backdrop_shadow_catcher SCENE tests/hydra/fixtures/shadow_catcher.usda
         SPP 64 TOLERANCE 0.01 MEAN_TOLERANCE 0.001 ARGS --backdrop light)
     prism_add_parity_fixture(NAME backdrop_azimuth SCENE tests/hydra/fixtures/backdrop.usda
