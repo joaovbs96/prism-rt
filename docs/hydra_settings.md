@@ -272,7 +272,7 @@ These options have no `prism:` setting.
 | Progress line | on | `--no-progress` | Prints the progress of a render |
 | Profile line | off | `--profile` (or `PRISM_PROFILE=1`) | Prints a `[PrismProfile]` JSON line with stage times and counters after the render |
 | Threads | all (`PRISM_THREADS`) | `--threads` | CPU threads. See [Thread count](#thread-count) |
-| Default dome | true | `--default-dome` | Lights a scene with no lights, no dome light and no emissive geometry. See [Default dome](site/usd_support.md#default-dome). Hydra hosts have their own setting; `prism_hydra_render` takes `--default-dome` |
+| Default dome | true | `--default-dome` | Lights a scene with no lights, no dome light and no emissive geometry or volume. See [Default dome](site/usd_support.md#default-dome). Hydra hosts have their own setting; `prism_hydra_render` takes `--default-dome` |
 | glTF light scale | 1 | `--gltf-light-scale` | Multiplies glTF light intensities. See [glTF lights](gltf.md#lights) |
 | `PRISM_DF_TABLE_FILTER` | `sdk` | none | Filter of MDL's multiple-scattering tables: `sdk` or `trilinear` |
 | `PRISM_TEXTURE_SAMPLER` | `native` | none | CPU texture lookups: PrismRT's (`native`) or OpenImageIO's (`oiio`). Both give the same values |

@@ -109,7 +109,7 @@ The other options for sampling, light paths, geometry, materials, devices, denoi
 | `--env FILE` | | Lights the scene with an environment image |
 | `--env-color R,G,B` | | Lights the scene with a constant colour, in linear Rec.709 |
 | `--env-exposure STOPS` | 0 | Scales `--env` or `--env-color` by 2^STOPS |
-| `--default-dome true\|false` | true | Lights a scene with no lights, no dome light and no emissive geometry with the [default dome](usd_support.md#default-dome) |
+| `--default-dome true\|false` | true | Lights a scene with no lights, no dome light and no emissive geometry or volume with the [default dome](usd_support.md#default-dome) |
 
 `--env` acts as a USD DomeLight of intensity 1 without a transform. `--env` and `--env-color` replace the scene's own dome lights.
 
