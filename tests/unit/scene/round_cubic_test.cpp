@@ -2,8 +2,8 @@
 // of every basis against the exact union of their spheres in double precision,
 // for rays from outside, far away, grazing, along the curve, at joints and from
 // inside, with and without exits; rays that leave a hit; intervals that end at a
-// hit; the hits' shading data; and instances of hairs whose boxes share Embree
-// primitives.
+// hit; repeated points; the hits' shading data; and instances of hairs whose
+// boxes share Embree primitives.
 //   prism_round_cubic_test [-v]
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/types.h"
@@ -551,6 +551,81 @@ void HitData(CurvesDesc::Basis basis, bool cubic)
     check(worstTangent < 1e-3, "tangents follow the authored curve");
 }
 
+// Points repeated at the start, in the middle or at the end of a strand, as when
+// strands are padded to one point count, change nothing but the curve parameter.
+void Padded(CurvesDesc::Basis basis)
+{
+    const bool bezier = basis == CurvesDesc::Basis::Bezier;
+    std::vector<float> controls, values;
+    for (int places = 0; places < 8; ++places) {
+        const std::string label = "basis " + std::to_string(int(basis)) + " padded at places " + std::to_string(places) + ": ";
+        std::vector<float> points, widths, vertex, varying;
+        for (int i = 0; i <= 6; ++i) {
+            // The third copy makes a B-spline or Catmull-Rom curve reach the point;
+            // more only add segments without length.
+            const int extra = i % 3 == 0 && (places >> (i / 3) & 1) ? 3 : 0;
+            for (int k = 0; k < (bezier || i % 3 != 0 ? 1 : 3) + extra; ++k) {
+                points.insert(points.end(), {0.1f * float(i) + 0.3f, 0.03f * float(i % 2), 0.01f * float(i * i % 5)});
+                widths.push_back(0.02f + 0.004f * float(i % 4));
+                vertex.push_back(float(i * i % 7));
+            }
+        }
+        const int count = int(vertex.size()), segments = bezier ? (count - 1) / 3 : count - 3;
+        for (int i = 0; i <= segments; ++i) varying.push_back(float(i) / float(segments));
+        const std::vector<int32_t> counts{count};
+        CurvesDesc desc;
+        desc.basis = basis;
+        desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+        desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+        desc.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+        prism::Primvar primvar;
+        primvar.name = "varying";
+        primvar.interpolation = prism::Interpolation::Varying;
+        primvar.data = prism::BufferView::Of(varying, 1, prism::DataType::Float32);
+        desc.primvars.push_back(primvar);
+        primvar.name = "vertex";
+        primvar.interpolation = prism::Interpolation::Vertex;
+        primvar.data = prism::BufferView::Of(vertex, 1, prism::DataType::Float32);
+        desc.primvars.push_back(primvar);
+        const CurveGeometry geometry(prism::curves::Convert(desc, 0.02));
+        std::vector<float> found;
+        double worst = 0.0;
+        for (size_t piece = 0; piece < geometry.pieceCount(); ++piece)
+            for (float t : {0.0f, 0.4f, 1.0f}) {
+                RayHit hit = At(unsigned(piece), t);
+                geometry.prepareHit(hit, Float3(0.0f, 1.0f, 0.0f), nullptr);
+                float u = -1.0f;
+                geometry.primvarTable.interpolatePrimvar("varying", unsigned(piece), hit.bary_u, hit.bary_v, &u, 1);
+                // At the segments' ends, which a gap in the parameter joins.
+                if (t != 0.4f && (piece + (t == 1.0f)) % geometry.cubic->halves == 0)
+                    worst = std::max(worst, double(std::abs(u - hit.u)));
+                geometry.primvarTable.interpolatePrimvar("vertex", unsigned(piece), hit.bary_u, hit.bary_v, &u, 1);
+                found.push_back(u);
+            }
+        check(worst < 1e-5, label + "varying primvars follow the curve parameter");
+        if (places == 0) controls = geometry.cubic->controls, values = found;
+        check(geometry.cubic->controls == controls, label + "the same segments");
+        check(found == values, label + "the same vertex primvars");
+        // Turns back at a point given three times, so that its tube meets itself.
+        if (basis == CurvesDesc::Basis::CatmullRom) continue;
+        // Rays inside the tube towards its joints meet no ball there.
+        Curves curves;
+        curves.cubic = geometry.cubic;
+        curves.first = {0u, uint32_t(curves.cubic->segments.size())};
+        curves.guards.resize(4 * (curves.cubic->segments.size() * curves.cubic->boxes + 1));
+        curves.cubic->guards(curves.guards.data());
+        int met = 0;
+        for (size_t s = 0; s < curves.cubic->segments.size(); ++s)
+            for (float joint : {0.0f, 1.0f}) {
+                const std::array<float, 4> a = curves.cubic->point(s, 0.5f), b = curves.cubic->point(s, joint);
+                const float3 o(a[0], a[1], a[2]), d = ToF(Unit(D3{b[0], b[1], b[2]} - ToD(o)));
+                met += Trace(curves, o, d, 1e-4f, 1e30f, false).hit &&
+                    !TraceReference(curves, o, d, 1e-4, 1e30, false, 1.0, 0.0).hit;
+            }
+        check(met == 0, label + std::to_string(met) + " rays inside the tube meet a joint");
+    }
+}
+
 // A shadow query that only one hair blocks.
 struct HairQuery {
     RTCRayQueryContext context;
@@ -737,6 +812,7 @@ int main(int argc, char** argv)
     for (CurvesDesc::Basis basis : {CurvesDesc::Basis::Bezier, CurvesDesc::Basis::Bspline, CurvesDesc::Basis::CatmullRom}) {
         HitData(basis, false);
         HitData(basis, true);
+        Padded(basis);
     }
     Interval();
     const size_t balanced = Groups(CurveAcceleration::Balanced);

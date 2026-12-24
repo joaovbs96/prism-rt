@@ -88,6 +88,8 @@ CubicControls ToBezier(CurvesDesc::Basis basis, CubicControls const& points);
 // The equal parts a Bezier segment is traced in, and part `part` of `parts`.
 uint32_t CubicParts(CubicControls const& segment);
 CubicControls CubicPart(CubicControls const& segment, uint32_t part, uint32_t parts);
+// Whether the control points of a segment differ as they are stored.
+bool HasLength(CubicControls const& segment);
 // The axis and radius of a Bezier segment at u, and their derivative.
 std::array<double, 4> CubicPoint(CubicControls const& segment, double u);
 std::array<double, 4> CubicDerivative(CubicControls const& segment, double u);

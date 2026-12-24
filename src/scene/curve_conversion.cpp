@@ -408,8 +408,15 @@ ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkO
                 points = ToBezier(desc.basis, points);
                 for (size_t j = 0; j < 4 && varyingWidths; ++j) points[j][3] = evaluate(s, double(j) / 3.0).r;
                 const uint32_t count = CubicParts(points);
-                for (uint32_t k = 0; k < count; ++k)
-                    parts.push_back({CubicPart(points, k, count), s, double(k) / count, double(k + 1) / count});
+                for (uint32_t k = 0; k < count; ++k) {
+                    // Repeated points make a part without length: only a ball inside the tube.
+                    const CubicControls part = CubicPart(points, k, count);
+                    if (HasLength(part)) parts.push_back({part, s, double(k) / count, double(k + 1) / count});
+                }
+            }
+            if (parts.empty()) {
+                drop("has no length");
+                continue;
             }
             constexpr int kSteps = 8;  // per part, for its length and frames
             auto at = [&](Part const& part, int step, Vec* d) {
@@ -426,10 +433,6 @@ ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkO
                     length += Length(next - point);
                     point = next;
                 }
-            if (!(length > 0.0)) {
-                drop("has no length");
-                continue;
-            }
             Vec tangent, frame;
             auto end = [&](double u) {
                 cubic->ends.insert(cubic->ends.end(), {float(frame.x), float(frame.y), float(frame.z), float(u)});
@@ -459,7 +462,9 @@ ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkO
                     return evaluate(part.segment, part.begin + (part.end - part.begin) * u).primvars;
                 };
                 for (uint32_t h = 0; h < cubic->halves; ++h) {
-                    const std::vector<double> begin = value(double(h) / cubic->halves);
+                    // A part starts with the values the last one ends with, as `ends` does.
+                    const std::vector<double> begin = h > 0 ? value(0.5)
+                        : n > 0 ? evaluate(parts[n - 1].segment, parts[n - 1].end).primvars : evaluate(0, 0.0).primvars;
                     values(begin);
                     if (cubic->halves == 1) continue;
                     // The quadratic through the half's ends and middle.

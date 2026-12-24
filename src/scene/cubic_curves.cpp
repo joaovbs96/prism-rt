@@ -260,6 +260,14 @@ uint32_t CubicParts(CubicControls const& c)
     return kMost;
 }
 
+bool HasLength(CubicControls const& c)
+{
+    for (size_t j = 1; j < 4; ++j)
+        for (size_t i = 0; i < 3; ++i)
+            if (float(c[j][i]) != float(c[0][i])) return true;
+    return false;
+}
+
 std::array<double, 4> CubicPoint(CubicControls const& c, double u)
 {
     return Mix(Mix(Mix(c[0], c[1], u), Mix(c[1], c[2], u), u), Mix(Mix(c[1], c[2], u), Mix(c[2], c[3], u), u), u);
