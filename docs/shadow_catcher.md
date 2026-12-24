@@ -40,7 +40,7 @@ def PointInstancer "Tiles"
 }
 ```
 
-In usdview, an edit of the primvar restarts the image. glTF and OBJ files work on the command line when [OpenUSD's plugins](gltf.md#loaders) open them; with the built-in loader the option is an error.
+In usdview, an edit of the primvar restarts the image. `--shadow-catcher` does not work on glTF and OBJ files: use a USD file that marks the object.
 
 The image needs an alpha channel, so write an EXR or a PNG. `--output` has one with `--dome-camera-visibility false`, or when the scene has a shadow catcher and no dome. Python and C++ images always have one. A render product has one if its colour `RenderVar` is of type `color4f`.
 
