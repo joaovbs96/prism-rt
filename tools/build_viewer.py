@@ -83,6 +83,16 @@ def rust_folders() -> list[Path]:
             for name, folder in (("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup"))]
 
 
+def check_sample_cards(source: Path, scenes: Path) -> None:
+    """Every sample scene the packages ship has a name and a picture in the viewer (src/main.rs, KNOWN_SAMPLES)."""
+    code = (source / "src/main.rs").read_text(encoding="utf-8")
+    cards = re.findall(r'\("([^"]+\.usda)",\s*"[^"]+",\s*include_bytes!\("\.\./([^"]+)"\)\)', code)
+    known = {scene for scene, picture in cards if (source / picture).is_file()}
+    missing = sorted(path.name for path in scenes.glob("*.usda") if path.name not in known)
+    if missing:
+        raise SystemExit(f"Check that every sample scene has a card: the viewer lacks {', '.join(missing)}")
+
+
 def build_viewer(source: Path, rust: str, args) -> Path:
     tree = args.work_dir / "build/viewer"
     compiler = dict(line.split(": ", 1) for line in output_of(["rustc", "-vV"], cwd=source).splitlines() if ": " in line)
@@ -182,6 +192,7 @@ def main() -> int:
         if head != pins[key] and not args.allow_other_commit:
             raise SystemExit(f"{source} is at {head}; tools/deps.json pins the viewer's {key} {pins[key]}")
         commits.append(head[:7])
+    check_sample_cards(viewer, ROOT / "assets/scenes")
     prefix = args.root / "-".join(["prism-viewer", *commits])
     install(viewer, host, build_viewer(viewer, pins["rust"], args), build_host(host, args), prefix)
     check_no_local_paths(prefix, (viewer, host, args.work_dir, args.prism_build, *rust_folders(),
