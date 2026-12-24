@@ -1,6 +1,6 @@
 # The self-test on a GPU device, plain or with one of the simulated faults.
 # -DPRISMRT=<exe> -DDEVICE=vulkan|metal -DOUTPUT=<report>
-# -DMODE=healthy|timeout|lost|shader|denoise|denoise_lost
+# -DMODE=healthy|timeout|lost|shader|denoise|denoise_lost|preview
 # -DGPU_DENOISER=ON|OFF: the build has a denoiser for the device
 set(ENV{PRISM_GPU_STRICT} 0)
 if(MODE STREQUAL "timeout")
@@ -13,6 +13,8 @@ elseif(MODE STREQUAL "denoise")
     set(ENV{PRISM_GPU_SIMULATE_DENOISE_FAILURE} 1)
 elseif(MODE STREQUAL "denoise_lost")
     set(ENV{PRISM_GPU_SIMULATE_DENOISE_FAILURE} lost)
+elseif(MODE STREQUAL "preview")
+    set(ENV{PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE} 1)
 endif()
 file(REMOVE "${OUTPUT}")
 execute_process(COMMAND "${PRISMRT}" --self-test "${OUTPUT}"
@@ -36,7 +38,7 @@ function(expect pattern)
     endif()
 endfunction()
 
-if(MODE STREQUAL "healthy" OR MODE STREQUAL "denoise")
+if(MODE MATCHES "^(healthy|denoise|preview)$")
     set(status 0)
     if(MODE STREQUAL "healthy")
         expect("\nResult: passed \\(")
@@ -49,6 +51,8 @@ if(MODE STREQUAL "healthy" OR MODE STREQUAL "denoise")
     expect("\\[passed\\] ${DEVICE} diffuse")
     if(MODE STREQUAL "denoise")
         expect("\\[warning\\] ${DEVICE} denoise[^\n]*\n[^\n]*GPU denoiser failed")
+    elseif(MODE STREQUAL "preview")
+        expect("\\[warning\\] ${DEVICE} preview_filter[^\n]*\n[^\n]*filter ran on the CPU")
     endif()
 else()
     set(status 1)

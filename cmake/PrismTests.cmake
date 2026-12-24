@@ -1018,12 +1018,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
         if((_device STREQUAL "vulkan" AND PRISM_ENABLE_VK_OIDN) OR (_device STREQUAL "metal" AND PRISM_ENABLE_OIDN))
             set(_gpu_denoiser ON)
         endif()
-        foreach(_mode IN ITEMS healthy timeout lost shader denoise denoise_lost)
+        foreach(_mode IN ITEMS healthy timeout lost shader denoise denoise_lost preview)
             if(_mode MATCHES "^denoise" AND NOT _gpu_denoiser)
                 continue()
             endif()
-            if(_mode STREQUAL "timeout" AND NOT _device STREQUAL "vulkan")
-                continue()  # the hook is the Vulkan device's
+            if(_mode MATCHES "^(timeout|preview)$" AND NOT _device STREQUAL "vulkan")
+                continue()  # the hooks are the Vulkan device's
             endif()
             set(_name prism_cli_self_test_${_mode}_${_device})
             add_test(NAME ${_name}

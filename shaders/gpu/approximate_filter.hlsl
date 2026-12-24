@@ -1,15 +1,12 @@
 // The approximate preview's filter (FilterApproximatePreview,
 // src/session/preview.cpp) on a GPU: the same values bit for bit. Every
 // result is `precise` (no contraction into fused multiply-adds), in the
-// order the C++ evaluates it; divisions go through double precision, whose
-// rounding to float is the correctly rounded float result (24-bit operands,
-// a 53-bit format: the double never lands on a float rounding boundary), as
-// the host's are, and square roots are corrected to the correctly rounded one
-// (filterSqrt). The neighbourhood means are summed in double as on the host.
-// Subnormal floats are flushed to zero by their bits (filterFlush), the
+// order the C++ evaluates it; divisions and square roots, which a device may
+// round otherwise, are corrected to the correctly rounded result, as the
+// host's are (filterDivide, filterSqrt). No 64-bit floats: some devices lack
+// them. Subnormal floats are flushed to zero by their bits (filterFlush), the
 // inputs and every result, as the host does: a device's own handling of them
-// (flushed or kept, as its driver chooses) then changes nothing. The device
-// needs 64-bit floats.
+// (flushed or kept, as its driver chooses) then changes nothing.
 //
 // Entry points live with each device's resource bindings
 // (shaders/gpu/vulkan/preview_filter.hlsl).
@@ -48,36 +45,45 @@ float filterFlush(float x)
 }
 
 float filterMax(float a, float b) { return a < b ? b : a; }
-double filterMaxDouble(double a, double b) { return a < b ? b : a; }
 
+// The 24-bit significand and the exponent's bits of a normal float.
+uint filterSignificand(float x) { return (asuint(x) & 0x007FFFFFu) | 0x00800000u; }
+int filterExponent(float x) { return int((asuint(x) >> 23) & 0xFFu); }
+
+// The correctly rounded a / b (a >= 0, b > 0): the device's quotient, up to
+// 2.5 units in the last place off in Vulkan, moved by the remainder a - q b.
+// That is small, so its low 32 bits are all of it.
 float filterDivide(float a, float b)
 {
-    precise double q = (double)a / (double)b;
-    return filterFlush((float)q);
+    precise float quotient = a / b;
+    float q = filterFlush(quotient);
+    if (!(q > 0.0f) || isinf(q)) return q;
+    const uint divisor = filterSignificand(b);
+    [unroll] for (int k = 0; k < 3; ++k) {
+        const uint s = filterSignificand(q);
+        const int shift = filterExponent(a) - filterExponent(b) - filterExponent(q) + 150;
+        const int remainder = int((filterSignificand(a) << uint(shift)) - s * divisor);
+        // Below a power of two the next float is half as far.
+        if (2 * remainder > int(divisor)) q = asfloat(asuint(q) + 1u);
+        else if ((s == 0x00800000u ? 4 : 2) * remainder < -int(divisor)) q = asfloat(asuint(q) - 1u);
+    }
+    return filterFlush(q);
 }
 
-// The correctly rounded square root (HLSL has no double one): the device's
-// float result, moved to the neighbour whose rounding interval holds x. The
-// interval's ends (midpoints of neighbouring floats, 25 bits) square exactly in
-// double, and never equal x (a float of 24 bits).
+// The correctly rounded square root, from the device's (up to 4.5 units off
+// in Vulkan) and the remainder x - s s as above. x never lies on the midpoint
+// of two floats: its square needs more bits.
 float filterSqrt(float x)
 {
-    if (!(x > 0.0f) || isinf(x)) return sqrt(x);
-    float s = sqrt(x);
-    const double target = (double)x;
-    [unroll] for (int k = 0; k < 2; ++k) {
-        const float up = asfloat(asuint(s) + 1u);
-        precise double sum = (double)s + (double)up;
-        precise double middle = sum * 0.5;
-        precise double square = middle * middle;
-        if (square < target) s = up;
-    }
-    [unroll] for (int j = 0; j < 2; ++j) {
-        const float down = asfloat(asuint(s) - 1u);
-        precise double sum = (double)s + (double)down;
-        precise double middle = sum * 0.5;
-        precise double square = middle * middle;
-        if (square > target) s = down;
+    precise float root = sqrt(x);
+    float s = root;
+    if (!(s > 0.0f) || isinf(s)) return s;
+    [unroll] for (int k = 0; k < 5; ++k) {
+        const uint m = filterSignificand(s);
+        const int shift = filterExponent(x) - 2 * filterExponent(s) + 150;
+        const int remainder = int((filterSignificand(x) << uint(shift)) - m * m);
+        if (remainder > int(m)) s = asfloat(asuint(s) + 1u);
+        else if ((m == 0x00800000u ? 2 : 1) * remainder <= -int(m)) s = asfloat(asuint(s) - 1u);
     }
     return s;
 }

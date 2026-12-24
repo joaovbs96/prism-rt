@@ -22,7 +22,8 @@ Small scenes made in code, 128 x 96 at 48 samples: diffuse, a textured MaterialX
 - The CPU renders every scene twice, with two random seeds. The difference between the two is that scene's noise floor.
 - Each GPU device (`vulkan`, `metal`) renders every scene with the first seed. A test passes when the GPU image is within a quarter of the noise floor of the CPU image and their mean brightness agrees within 1%. It is a warning when the difference stays within the noise floor and 2%, and a failure beyond that. Motion blur is compared with a CPU render that takes one shutter instant per pass, as the GPU does.
 - The GPU's denoised image is compared with the CPU's denoised image in the same way, against the diffuse scene's noise floor.
-- A scene the GPU device hands to the CPU, or a shader that does not compile, is a failure. A denoiser that runs on the CPU for a GPU device is a warning, unless the build has no GPU denoiser: then the CPU is expected to denoise, and the report says so.
+- Each GPU device filters one preview image, as an application does while the camera moves, and the result is compared with the CPU's filter. Metal leaves this filter to the CPU, so the test is skipped there.
+- A scene the GPU device hands to the CPU, or a shader that does not compile, is a failure. A denoiser or a preview filter that runs on the CPU for a GPU device is a warning, unless the build has no GPU denoiser: then the CPU is expected to denoise, and the report says so.
 - The run uses a temporary cache folder, so every shader is compiled again, except those that a package or wheel carries compiled, and the report says whether the normal cache folder is writable.
 
 A warning on `textured_materialx` alone is likely not a fault: GPUs filter textures each in their own way.

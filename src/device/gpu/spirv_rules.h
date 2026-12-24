@@ -18,7 +18,8 @@ namespace prism::device::gpu {
 //   textures by material, which differs within a subgroup;
 // - no OpIsNan or OpIsInf without the execution mode
 //   SignedZeroInfNanPreserve: a driver may drop them
-//   (shaders/integrator/finite.h).
+//   (shaders/integrator/finite.h);
+// - no 64-bit floats: some devices lack them.
 PRISM_INTERNAL_API std::string SpirvRuleViolation(const void* spirv, size_t bytes);
 
 } // namespace prism::device::gpu

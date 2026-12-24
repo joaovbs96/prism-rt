@@ -5,6 +5,7 @@
 #include "material/material_environment.h"
 #include "selftest/report.h"
 #include "selftest/system_info.h"
+#include "session/progressive_target.h"
 
 #include <prism/renderer.h>
 #include <prism/version.h>
@@ -736,6 +737,46 @@ void denoise(Renderer const& renderer, Case const& test, DevicePreference device
     if (why != log.lines.rend()) result.message += ": " + *why;
 }
 
+// The filter of an approximate preview on the device, compared with the CPU's: `image` over two surfaces and an
+// empty part. An application's camera moves use it, no render does.
+void filterPreview(DevicePreference preference, DeviceOptions const& options, Pixels const& image,
+                   TestResult& result)
+{
+    std::string note;
+    const auto gpu = device::CreateDevice(preference, options, &note);
+    if (!gpu || gpu->Info().kind == DeviceKind::Cpu) throw std::runtime_error(note);
+    std::vector<float> cpu;
+    std::vector<session::ApproximateGuidePixel> guides(size_t(kWidth) * kHeight);
+    for (size_t i = 0; i < guides.size(); ++i) {
+        cpu.insert(cpu.end(), {image[i * 3], image[i * 3 + 1], image[i * 3 + 2], 1.0f});
+        const size_t x = i % kWidth, y = i / kWidth;
+        if (y < kHeight / 4) continue;
+        guides[i].normal[x < kWidth / 2 ? 1 : 2] = 1.0f;
+        guides[i].distance = 4.0f + 0.01f * float(y);
+    }
+    std::vector<float> filtered = cpu;
+    session::ApproximateFilterScratch scratch;
+    session::FilterApproximatePreview(cpu.data(), guides.data(), kWidth, kHeight, scratch);
+    device::PreviewFilterRequest request;
+    request.colour = filtered.data();
+    request.guides = guides.data();
+    request.width = kWidth;
+    request.height = kHeight;
+    request.passes = session::kApproximatePasses;
+    if (!gpu->FilterPreview(request)) {
+        const bool expected = gpu->Info().kind == DeviceKind::Metal;
+        result.status = expected ? Status::Skipped : Status::Warning;
+        result.message = expected ? "previews are filtered on the CPU"
+                                  : "the preview's filter ran on the CPU, not on the GPU";
+        return;
+    }
+    double largest = 0;
+    for (size_t i = 0; i < cpu.size(); ++i)
+        largest = std::max(largest, double(std::abs(filtered[i] - cpu[i])) / std::max(std::abs(cpu[i]), 1e-3f));
+    result.numbers = {{"largest_difference", largest}};
+    if (!finite(filtered) || largest > 1e-3) throw std::runtime_error("the filtered preview differs from the CPU's");
+}
+
 std::string environmentNames()
 {
 #ifdef _WIN32
@@ -931,6 +972,8 @@ void runTests(Run& run, std::filesystem::path const& sky)
         std::vector<Case const*> todo;
         for (auto const& test : tests) todo.push_back(&test);
         todo.push_back(nullptr);  // the denoiser
+        static const Case kPreview{"preview_filter", {}, {}};
+        todo.push_back(&kPreview);
         for (Case const* test : todo) {
             const std::string name = test ? test->name : "denoise";
             ErrorCode code = ErrorCode::Internal;
@@ -941,7 +984,7 @@ void runTests(Run& run, std::filesystem::path const& sky)
                     result.message = gone;
                     return;
                 }
-                const auto reference = cpu.find(test ? test->name : tests.front().name);
+                const auto reference = cpu.find(test && test != &kPreview ? test->name : tests.front().name);
                 if (reference == cpu.end()) {
                     result.status = Status::Skipped;
                     result.message = "no CPU image to compare with";
@@ -955,6 +998,8 @@ void runTests(Run& run, std::filesystem::path const& sky)
                     const auto& [first, second] = reference->second;
                     denoise(*renderer, tests.front(), gpu.preference, *run.log, denoised,
                             difference(first, second).nrmse, result);
+                } else if (test == &kPreview) {
+                    filterPreview(gpu.preference, options.devices, reference->second.first, result);
                 } else {
                     const Pixels image = renderCase(*renderer, *test, gpu.preference, 0);
                     const auto& [first, second] = reference->second;
