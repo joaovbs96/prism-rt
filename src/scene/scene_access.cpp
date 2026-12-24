@@ -100,7 +100,7 @@ void SceneAccess::setRenderSettings(Scene& scene, SceneRenderSettings const& set
         manager.domeFolding = settings.domeFolding;
         manager.mneeMode = settings.mnee;
         manager.causticPassMode = settings.causticPass;
-        manager.setBackgroundView({settings.transparentBackground, settings.domeVisible, scene.m_impl->backdrop.has_value()});
+        manager.setBackgroundView({settings.transparentGlass, settings.domeVisible, scene.m_impl->backdrop.has_value()});
         manager.textureFiltering = settings.textureFiltering;
         manager.honorDoubleSided = settings.honorDoubleSided;
         manager.textureStreaming = settings.textureStreaming;

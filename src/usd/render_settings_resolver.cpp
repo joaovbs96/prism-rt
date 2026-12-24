@@ -133,7 +133,7 @@ void ReadRenderSettings(VtDictionary const& settings, bool strict, OverriddenSet
     }
     boolean(key::honorDoubleSided, &out.honorDoubleSided);
     boolean(key::domeCameraVisibilityAttribute, &out.domeCameraVisibility);
-    boolean(key::transparentBackground, &out.transparentBackground);
+    boolean(key::transparentGlass, &out.transparentGlass);
     boolean(key::pixelCenters, &out.pixelCenters);
     if (auto name = text(key::pixelFilter); !name.empty()) {
         PixelFilter parsed;
@@ -395,7 +395,7 @@ void ResolvedRenderSettings::ApplyTo(RenderSettings& settings) const
     if (maxVolumeDepth) settings.maxVolumeDepth = *maxVolumeDepth;
     if (environmentMis) settings.environmentMis = *environmentMis;
     if (domeCameraVisibility) settings.domeCameraVisibility = *domeCameraVisibility;
-    if (transparentBackground) settings.transparentBackground = *transparentBackground;
+    if (transparentGlass) settings.transparentGlass = *transparentGlass;
     if (honorDoubleSided) settings.honorDoubleSided = *honorDoubleSided;
     if (textureFiltering) settings.textureFiltering = *textureFiltering;
     if (textureStreaming) settings.textureStreaming = *textureStreaming;

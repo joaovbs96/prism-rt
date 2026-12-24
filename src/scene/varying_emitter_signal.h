@@ -69,7 +69,7 @@ struct SettingsOutlook {
     bool honorDoubleSided = false; // prism:geometry:honorDoubleSided (back faces of single-sided geometry culled)
     bool textureStreaming = true;  // prism:materials:textureStreaming
     bool mnee = true;              // prism:paths:mnee (manifold next-event estimation)
-    bool transparentBackground = false; // prism:paths:transparentBackground
+    bool transparentBackground = false; // prism:paths:transparentGlass and a hidden dome
     bool operator==(SettingsOutlook const&) const = default;
 };
 

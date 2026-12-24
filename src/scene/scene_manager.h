@@ -814,7 +814,7 @@ public:
     bool shadowCatchers = false;
     // The render settings that say what the camera sees behind the scene.
     struct BackgroundView {
-        bool throughGlass = false; // RenderSettings::transparentBackground
+        bool throughGlass = false; // RenderSettings::transparentGlass
         bool domeVisible = true;   // RenderSettings::domeCameraVisibility
         bool backdrop = false;     // a studio backdrop, itself the background
     } backgroundView;

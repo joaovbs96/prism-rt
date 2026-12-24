@@ -263,6 +263,6 @@ void SceneManager::setBackgroundView(BackgroundView const& view)
 {
     backgroundView = view;
     if (view.throughGlass && !view.domeVisible && view.backdrop)
-        prism::logging::Current().warnOnce("backdrop", "transparentBackground",
-            "the transparent background has no effect with a studio backdrop, which is the background");
+        prism::logging::Current().warnOnce("backdrop", "transparentGlass",
+            "transparentGlass has no effect with a studio backdrop, which is the background");
 }

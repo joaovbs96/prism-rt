@@ -75,8 +75,9 @@ In the CLI flag column, "Hydra" marks a setting that only exists in Hydra hosts.
 | `prism:paths:mnee` | `auto` (`PRISM_MNEE`) | | `--mnee` | Restart | Finds small lights through smooth solid glass, such as a bulb in a globe. `auto`: when the scene has such a light and such glass. `on`: always. `off`: never. Not for dome, distant or point lights. Only glass that is a triangle mesh counts: analytic USD spheres of glass are skipped. Off in scenes with [volumes](site/usd_support.md#volumes) |
 | `prism:paths:causticPass` | `off` (`PRISM_CAUSTIC_PASS`) | | `--caustic-pass` | Restart | Traces [caustics](#caustic-pass) from the lights. `auto` and `on` do the same: use it when the scene has a small light and a smooth material |
 | `domeLightCameraVisibility` | true | | `--dome-camera-visibility` | Restart | Shows the dome to the camera. A hidden dome still lights the scene, and its pixels have alpha 0. On a `RenderSettings` prim, the attribute is `prism:domeLightCameraVisibility` |
+| `prism:paths:transparentGlass` | false | | `--transparent-glass` | Restart | With the domes hidden from the camera, makes the background transparent behind glass too ([Transparent background](#transparent-background)) |
 
-These settings change the noise and speed, not the converged image, except `maxDepth`, `maxVolumeDepth` and `domeLightCameraVisibility`. `mediumGuiding` can also change the image when a clamp is on.
+These settings change the noise and speed, not the converged image, except `maxDepth`, `maxVolumeDepth`, `domeLightCameraVisibility` and `transparentGlass`. `mediumGuiding` can also change the image when a clamp is on.
 
 <figure class="pr-compare" markdown="span">
   ![Only the ceiling light is visible on black](images/guides/max_depth_1.jpg){ loading=lazy data-label="maxDepth 1" }
@@ -309,6 +310,31 @@ It does not trace dome and distant lights, lights inside closed glass, or surfac
 The pass needs at least one smooth mirror or smooth glass material. Dispersive glass does not count: light paths do not follow dispersion, so a scene whose only glass is dispersive (OpenPBR `transmission_dispersion_scale` above 0, standard_surface `transmission_dispersion` above 0) renders as with the pass off. Set the dispersion to 0 to use the pass.
 
 With `on`, a scene that does not use the pass prints a warning with the reason. On the CPU, so does a frame that skips the pass for one of the reasons above; Vulkan and Metal skip it in those cases without the warning. `auto` decides alike, without the warning.
+
+## Transparent background
+
+To lay a render over a photo or another render, hide the domes from the camera with `domeLightCameraVisibility`: the background becomes transparent, but glass still shows the dome behind it. `prism:paths:transparentGlass` makes the background transparent there too:
+
+```
+PrismRT --scene glasses.usda --dome-camera-visibility false --transparent-glass true --output glasses.exr
+```
+
+The photo behind the glass is neither bent, blurred nor coloured, because an image has only one alpha per pixel for it. Coloured glass darkens it by the right amount.
+
+| Where the camera sees a dome | `domeLightCameraVisibility` false | `transparentGlass` true as well |
+| --- | --- | --- |
+| Directly, or through a cutout | Transparent | Transparent |
+| Through glass, clear or frosted | The dome, opaque | As transparent as the glass. Its reflections stay |
+| In a reflection, or in light that a surface or a volume scatters | The dome | The dome |
+
+The domes still light the scene. Objects, volumes and visible lights behind the glass stay in the image, and a [shadow catcher](shadow_catcher.md) behind it gives its shadow to the alpha. While the camera sees a dome, `transparentGlass` has no effect.
+
+The colour is premultiplied: to lay the image over a photo, add the photo times one minus alpha. Write an EXR or a PNG; formats without alpha show the transparent parts black.
+
+- The alpha includes what a surface reflects. A ball with a `UsdPreviewSurface` opacity of 0.1 has an alpha of 0.25 in the middle, not 0.19, because each of its two sides also reflects 4 % of the light.
+- Hair and other curves are opaque.
+- With the [studio backdrop](backdrop.md) on, the setting has no effect: the backdrop is the background.
+- The `direct` preview ends at the first glass surface, so solid glass is opaque in it until the full render starts.
 
 ## Pixel filter
 
