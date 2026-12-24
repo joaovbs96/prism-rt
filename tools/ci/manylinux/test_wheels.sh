@@ -5,8 +5,8 @@
 #   test_wheels.sh <wheel dir> <source dir> <work dir> <numpy version> [<build paths>]
 #
 # <source dir> holds the files the wheel test reads: tests/python/
-# wheel_install_test.py, wheel_render.py and wheel_default_dome.py, tests/gltf/,
-# tests/obj/,
+# wheel_install_test.py, wheel_render.py and wheel_default_dome.py, tools/deps.json,
+# tests/gltf/, tests/obj/,
 # the scene plugin fixtures and the CornellBox scene and marble material from
 # assets/.
 #
