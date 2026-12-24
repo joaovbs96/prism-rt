@@ -288,6 +288,16 @@
     }
 
     parm {
+	name	"xn__prismpathstransparentGlass_ejbf"
+	label	"Transparent background behind glass"
+	type	toggle
+	default	{ "0" }
+	help	"Transparent background behind glass (hidden dome)"
+	parmtag	{ "spare_category" "Paths" }
+	parmtag	{ "usdvaluetype" "bool" }
+    }
+
+    parm {
 	name	"xn__prismgeometrysubdivisionLevel_9nbi"
 	label	"Subdivision level"
 	type	integer

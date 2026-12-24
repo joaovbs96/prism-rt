@@ -813,7 +813,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             capturedSettings = prism::SettingsOutlook{_impl->settings.honorDoubleSided,
                                                       _impl->settings.textureStreaming,
                                                       _impl->settings.mnee != prism::MneeMode::Off,
-                                                      _impl->settings.transparentBackground &&
+                                                      _impl->settings.transparentGlass &&
                                                           !_impl->settings.domeLightCameraVisibility};
             HdSceneIndexBaseRefPtr retained = _impl->captureScene;
             TfTokenVector tags = _impl->captureRenderTags;
@@ -1395,7 +1395,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                             result.snapshot->scene->mneeMode = jobSettings.mnee;
                             result.snapshot->scene->causticPassMode = jobSettings.causticPass;
                             result.snapshot->scene->setBackgroundView(
-                                {jobSettings.transparentBackground, jobSettings.domeLightCameraVisibility,
+                                {jobSettings.transparentGlass, jobSettings.domeLightCameraVisibility,
                                  jobSettings.backdrop != prism::BackdropStyle::None});
                             result.snapshot->scene->neutralBackdrop =
                                 jobSettings.backdropLightBounce == prism::BackdropLightBounce::Neutral;
@@ -1469,7 +1469,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         _impl->snapshot->scene->mneeMode = _impl->settings.mnee;
         _impl->snapshot->scene->causticPassMode = _impl->settings.causticPass;
         _impl->snapshot->scene->setBackgroundView(
-            {_impl->settings.transparentBackground, _impl->settings.domeLightCameraVisibility,
+            {_impl->settings.transparentGlass, _impl->settings.domeLightCameraVisibility,
              _impl->settings.backdrop != prism::BackdropStyle::None});
         _impl->snapshot->scene->neutralBackdrop =
             _impl->settings.backdropLightBounce == prism::BackdropLightBounce::Neutral;

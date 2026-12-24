@@ -1,4 +1,4 @@
-// The transparent background (RenderSettings::transparentBackground): alpha
+// The transparent background (RenderSettings::transparentGlass): alpha
 // of glass against exact values, what stays opaque behind and beside it, and
 // under a white dome the image laid over white against the ordinary render.
 //   prism_transparent_background_test [--device vulkan|metal]
@@ -228,7 +228,7 @@ Picture render(prism::Renderer const& renderer, Stage& stage, View const& view =
     if (view.denoise) options.aovs.push_back(prism::Aov::Denoised);
     options.settings.samples = view.samples;
     options.settings.adaptiveThreshold = view.adaptive;
-    options.settings.transparentBackground = view.transparent;
+    options.settings.transparentGlass = view.transparent;
     options.settings.domeCameraVisibility = view.domeVisible;
     options.settings.pixelSampling = prism::PixelSampling::Center;
     prism::Session session = renderer.createSession(stage.scene, options);

@@ -117,7 +117,7 @@ struct ResolvedRenderSettings {
     std::optional<CausticPassMode> causticPass;          // prism:paths:causticPass
     std::optional<int> rouletteMode;                     // prism:paths:rouletteMode: clamped (0), unclamped (1)
     std::optional<bool> domeCameraVisibility;            // prism:domeLightCameraVisibility
-    std::optional<bool> transparentBackground;           // prism:paths:transparentBackground
+    std::optional<bool> transparentGlass;                // prism:paths:transparentGlass
     std::optional<bool> honorDoubleSided;                // prism:geometry:honorDoubleSided
     std::optional<TextureFiltering> textureFiltering;    // prism:materials:textureFiltering
     std::optional<bool> textureStreaming;                // prism:materials:textureStreaming

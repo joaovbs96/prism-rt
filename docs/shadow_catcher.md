@@ -72,6 +72,8 @@ def PointInstancer "Tiles"
 
 In usdview, an edit of the primvar restarts the image. `--shadow-catcher` does not work on glTF and OBJ files: use a USD file that marks the object.
 
+If there is glass in the scene, add `--transparent-glass true`: the image then also has the background and the shadows behind the glass in its alpha ([Transparent background](hydra_settings.md#transparent-background)).
+
 The image needs an alpha channel, so write an EXR or a PNG. `--output` has one with `--dome-camera-visibility false`, or when the scene has a shadow catcher and no dome. Python and C++ images always have one. A render product has one if its colour `RenderVar` is of type `color4f`.
 
 ## What it shows
@@ -86,7 +88,7 @@ Where the camera sees a shadow catcher, the object itself is invisible. The imag
 The shadow is the direct light the catcher receives, divided by what it would receive with only the shadow catchers in the scene. All lights count: UsdLux lights, domes and emissive meshes, with their light and shadow linking. It is one grey number from 0 to 1, so a catcher only darkens: coloured light, light bounced from the objects and the bright spots under glass (caustics) do not show on it. The same holds for the alpha: laid over a photo, the image darkens the photo and never brightens or tints it. The material of the catcher has no influence on it, except for its cutouts, which stay holes.
 
 - Shadow catchers cast no shadow on each other or on themselves. On other objects they cast shadows as usual.
-- Reflections, refractions and bounced light see the ordinary object with its material: a chrome ball reflects the floor, and the floor's colour lights it. Over a photo, give the catcher a material like the floor in the photo.
+- Reflections, refractions and bounced light see the ordinary object with its material: a chrome ball reflects the floor, and the floor's colour lights it. Only with a [transparent background](hydra_settings.md#transparent-background) does the camera see a shadow catcher behind glass too. Over a photo, give the catcher a material like the floor in the photo.
 - Several catchers behind each other: the first one the camera meets gives the shadow, the others are skipped.
 - Depth, normals, positions, ids and picking give the surface of the catcher. The light AOVs and the denoiser's albedo and normals give what lies behind it.
 - The shadow comes from random light samples, like the rest of the image: few samples per pixel leave it grainy. At each point of a catcher, PrismRT takes a few light samples spread evenly over the lights, compares the light that arrives with the light that would arrive without the other objects, and now and then takes many more to correct the error of using few: the shadow is right on average, and more samples only remove noise. The [denoiser](denoising.md) also cleans the alpha.

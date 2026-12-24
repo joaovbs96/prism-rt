@@ -1,4 +1,4 @@
-// prism:paths:transparentBackground in a live view (CPU device): it applies
+// prism:paths:transparentGlass in a live view (CPU device): it applies
 // without converting the scene again, gives the image of a fresh render with
 // it, and set back gives the first image again. A denoised preview cleans the
 // alpha too.
@@ -18,7 +18,7 @@ using namespace pxr;
 void Set(Fixture& fixture, bool transparent)
 {
     auto settings = fixture.bridge->GetSettings();
-    settings.transparentBackground = transparent;
+    settings.transparentGlass = transparent;
     settings.domeLightCameraVisibility = !transparent;
     fixture.bridge->SetSettings(settings);
 }

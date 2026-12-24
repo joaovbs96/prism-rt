@@ -288,7 +288,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     result->scene->mneeMode = settings.mnee;
     result->scene->causticPassMode = settings.causticPass;
     result->scene->noEnvironment = true; // until a dome comes
-    result->scene->setBackgroundView({settings.transparentBackground, settings.domeLightCameraVisibility,
+    result->scene->setBackgroundView({settings.transparentGlass, settings.domeLightCameraVisibility,
                                       settings.backdrop != prism::BackdropStyle::None});
     result->scene->neutralBackdrop = settings.backdropLightBounce == prism::BackdropLightBounce::Neutral;
     result->scene->environmentSampling =

@@ -623,7 +623,7 @@ int runStandaloneCli(int argc, char** argv) {
         if (!productMode) {
             SceneManager const& manager = prism::detail::SceneAccess::committed(scene);
             if (!o.domeCameraVisibility ||
-                (manager.noEnvironment && (manager.shadowCatchers || o.transparentBackground)))
+                (manager.noEnvironment && (manager.shadowCatchers || o.transparentGlass)))
                 for (auto& var : views.front().vars) var.components = 4;
         }
         // The scene has listed its cache entries: the start trim may run.
@@ -674,7 +674,7 @@ int runStandaloneCli(int argc, char** argv) {
                                                                     : prism::TextureFiltering::Filtered;
         settings.honorDoubleSided = o.honorDoubleSided;
         settings.domeCameraVisibility = o.domeCameraVisibility;
-        settings.transparentBackground = o.transparentBackground;
+        settings.transparentGlass = o.transparentGlass;
         settings.pixelSampling = o.pixelCenters ? prism::PixelSampling::Center : prism::PixelSampling::Random;
         settings.pixelFilter = o.pixelFilter;
         settings.nee = o.nee;

@@ -865,7 +865,7 @@ foreach(_device vulkan metal)
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
     endif()
 endforeach()
-# The transparent background (RenderSettings::transparentBackground): glass
+# The transparent background (RenderSettings::transparentGlass): glass
 # against exact values, catchers, lights and objects behind it, and over white
 # against the ordinary render. The core only.
 add_executable(prism_transparent_background_test tests/unit/scene/transparent_background_test.cpp)
