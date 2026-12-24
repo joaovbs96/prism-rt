@@ -624,21 +624,40 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             "${_prism_pixel_centers_texels}" --tolerance 0.001)
     set_tests_properties(prism_pixel_centers_random_is_not_texels PROPERTIES
         FIXTURES_REQUIRED prism_pixel_centers_random_seed1 WILL_FAIL TRUE)
-    # The default pixel filter (prism:sampling:pixelFilter), which the other tests replace with
-    # the box: both loaders filter alike, with the caustic pass too, and ids stay the pixel
-    # centre's.
-    prism_add_parity_fixture(NAME pixel_filter SCENE tests/hydra/fixtures/id_aovs.usda PRODUCTS id_aovs.exr
-        EXACT_LAYERS id_aovs.exr:ElementId id_aovs.exr:InstanceId RELABEL_LAYERS id_aovs.exr:PrimId
-        ENV PRISM_PIXEL_FILTER=)
+    # The Blackman-Harris pixel filter, which the other tests replace with the box: the devices and
+    # both loaders filter alike in each feature, and ids stay the pixel centre's. The box differs
+    # from it by more than each tolerance.
     prism_add_parity_fixture(NAME pixel_filter_caustic SCENE tests/hydra/fixtures/caustic_mirror.usda
         WIDTH 64 HEIGHT 64 SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 ARGS --caustic-pass on
-        CLI_ARGS --max-indirect-radiance 0 HYDRA_ARGS --indirect-clamp 0 ENV PRISM_PIXEL_FILTER=)
-    foreach(_device vulkan metal)
-        string(TOUPPER "PRISM_ENABLE_${_device}" _enabled)
-        if(${_enabled})
-            prism_add_parity_fixture(NAME pixel_filter_${_device} SCENE tests/hydra/fixtures/id_aovs.usda
-                PRODUCTS id_aovs.exr CLI_DEVICE ${_device} ENV PRISM_PIXEL_FILTER=
-                EXACT_LAYERS id_aovs.exr:ElementId id_aovs.exr:InstanceId RELABEL_LAYERS id_aovs.exr:PrimId)
+        CLI_ARGS --max-indirect-radiance 0 HYDRA_ARGS --indirect-clamp 0 ENV PRISM_PIXEL_FILTER=blackmanHarris)
+    set(_prism_pixel_filter_devices cpu)
+    if(PRISM_ENABLE_VULKAN)
+        list(APPEND _prism_pixel_filter_devices vulkan)
+    endif()
+    if(PRISM_ENABLE_METAL)
+        list(APPEND _prism_pixel_filter_devices metal)
+    endif()
+    foreach(_device IN LISTS _prism_pixel_filter_devices)
+        set(_tag "")
+        if(NOT _device STREQUAL "cpu")
+            set(_tag "_${_device}")
+        endif()
+        prism_add_parity_fixture(NAME pixel_filter${_tag} SCENE tests/hydra/fixtures/id_aovs.usda
+            PRODUCTS id_aovs.exr CLI_DEVICE ${_device} ENV PRISM_PIXEL_FILTER=blackmanHarris
+            EXACT_LAYERS id_aovs.exr:ElementId id_aovs.exr:InstanceId RELABEL_LAYERS id_aovs.exr:PrimId)
+        prism_add_parity_fixture(NAME pixel_filter_lens${_tag} SCENE assets/scenes/InOneWeekend.usda
+            WIDTH 96 HEIGHT 54 SPP 64 TOLERANCE 0.02 CLI_DEVICE ${_device} ENV PRISM_PIXEL_FILTER=blackmanHarris)
+        # One instant per sample index, the GPU devices' way (PRISM_MOTION_TIME).
+        prism_add_parity_fixture(NAME pixel_filter_motion${_tag} SCENE tests/hydra/fixtures/motion_transform.usda
+            SPP 64 ARGS --time 1 CLI_DEVICE ${_device}
+            ENV PRISM_PIXEL_FILTER=blackmanHarris PRISM_MOTION_TIME=pass)
+        prism_add_parity_fixture(NAME pixel_filter_adaptive${_tag} SCENE tests/hydra/fixtures/light_aovs.usda ADAPTIVE
+            PRODUCTS light_aovs.exr LAYERS light_aovs.exr:Specular light_aovs.exr:Emission EXACT_LAYERS light_aovs.exr:Position
+            TOLERANCE 0.02 ARGS --spp 256 CLI_DEVICE ${_device} ENV PRISM_PIXEL_FILTER=blackmanHarris)
+        if(PRISM_ENABLE_OIDN)
+            prism_add_parity_fixture(NAME pixel_filter_denoise${_tag} SCENE tests/hydra/fixtures/denoise_replace.usda
+                PRODUCTS denoise.exr LAYERS denoise.exr:Denoised TOLERANCE 0.05 MEAN_TOLERANCE 0.01
+                CLI_DEVICE ${_device} ENV PRISM_PIXEL_FILTER=blackmanHarris)
         endif()
     endforeach()
     prism_add_parity_fixture(NAME cutout_medium SCENE tests/hydra/fixtures/cutout_medium.usda)
