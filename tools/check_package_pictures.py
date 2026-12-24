@@ -110,7 +110,7 @@ BAD_LINES = re.compile("|".join((
     r"\b(Coding|Runtime) Error\b",
     r"error while loading shared libraries|Library not loaded",
     r"Traceback \(most recent call last\)",
-    r"^\[shot\].* FAILED|^\[step\] failed",
+    r"\[shot\].* FAILED|\[step\] failed",
 )), re.IGNORECASE)
 # Windows' own OpenGL 1.1, which draws when no graphics driver is installed: nothing to check there.
 NO_DRIVER = "GDI Generic"
@@ -470,8 +470,8 @@ class Check:
         self.results.append({"name": name, "result": result, "details": details, **facts})
         print(f"{result:10} {name}" + "".join(f"\n           - {line}" for line in details), flush=True)
 
-    def outcome(self, folder: Path, code: int, output: str) -> tuple[list[str], dict]:
-        """The part of the check that all programs share."""
+    def outcome(self, folder: Path, code: int, output: str, shown: str = "") -> tuple[list[str], dict]:
+        """The part of the check that all programs share. A window program must also write `shown`, what its window shows."""
         wrong = [f"the exit code is {code}"] if code else []
         wrong += [f"output: {line}" for line in dict.fromkeys(line.strip() for line in output.splitlines() if BAD_LINES.search(line))][:10]
         facts = {}
@@ -479,12 +479,13 @@ class Check:
             return [*wrong, "there is no picture"], facts
         problems, same = judge(read_png(folder / "picture.png"), self.reference)
         wrong, facts = wrong + problems, {"likeness": round(same, 3)}
-        # What the window or the desktop shows, where there is a picture of it.
-        for name in ("window.png", "desktop.png"):
+        for name in filter(None, (shown, "desktop.png")):
             if (folder / name).is_file():
                 box = find_box(read_png(folder / name), self.reference) if self.reference else None
                 wrong += [f"{name}: {line}" for line in (judge(box, self.reference)[0] if box else ["the Cornell box is not in it"])]
                 facts["also checked"] = f"{facts['also checked']}, {name}" if "also checked" in facts else name
+            elif name == shown:
+                wrong.append(f"there is no {name}")
         return wrong, facts
 
     def render(self, folder: Path, device: str) -> tuple[list[str], dict]:
@@ -535,7 +536,7 @@ class Check:
 
         if settings and "OCIO" in settings and not shown and 0 < code < 128 and said(OCIO) and not said(BAD_LINES):
             return [], {"message": said(OCIO)}
-        wrong, facts = self.outcome(folder, code, output)
+        wrong, facts = self.outcome(folder, code, output, "window.png")
         facts.update(inside)
         if inside.get("opengl_es"):
             wrong.append(f"usdview got OpenGL ES and needs desktop OpenGL ({inside['opengl']})")
@@ -569,16 +570,16 @@ class Check:
     def viewer(self, folder: Path, env: dict, device: str, desktop) -> tuple[list[str], dict]:
         if self.no_driver:
             raise NotRun(self.no_driver)
-        shot = folder / ("window.png" if WINDOWS else "picture.png")
         steps = f"camera:{CAMERA};wait:converged;save:{folder / 'picture.png'}" + (";wait:10000" if desktop else "")
         command = [str(self.launcher("prism_viewer")), str(self.package / SCENE), "--spp", str(SAMPLES), "--render-size", f"{SIZE}x{SIZE}",
-                   "--window", "1000x800", "--log-dir", str(folder), "--steps", steps, "--shot", str(shot), "--shot-at", "converged",
+                   "--window", "1000x800", "--log-dir", str(folder), "--steps", steps, "--shot", str(folder / "shot.png"),
+                   "--shot-at", "converged",
                    *(["--device", "cpu"] if device == "cpu" else [])]
         env = {**env, "PRISM_DEVICE": device}
         code, output = run(command, env, folder, self.limit, lambda: take_desktop(folder, desktop, env))
         # Its launcher does not wait for it on Windows, so its messages are in its logs.
         logs = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in sorted(folder.glob("*.log")))
-        wrong, facts = self.outcome(folder, code, f"{output}\n{logs}")
+        wrong, facts = self.outcome(folder, code, f"{output}\n{logs}", "shot.png")
         facts["device"] = (re.findall(r"^\S+ device: (.*)$", logs, re.MULTILINE) or [""])[-1]
         return wrong + device_problems(facts["device"], device), facts
 

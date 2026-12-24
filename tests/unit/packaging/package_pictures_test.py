@@ -202,11 +202,14 @@ elif sys.argv[1] == "usdview":
     (out / "facts.json").write_text(json.dumps(case["facts"]))
     if case["picture"]:
         shutil.copy(here / case["picture"], out / "picture.png")
+        shutil.copy(here / case["picture"], out / "window.png")
     print(case["line"])
     sys.exit(case["code"])
 else:
     steps = words[words.index("--steps") + 1].split(";")
     shutil.copy(here / "viewer.png", next(s for s in steps if s.startswith("save:")).split(":", 1)[1])
+    if (here / "shot.png").is_file():
+        shutil.copy(here / "shot.png", words[words.index("--shot") + 1])
     Path(words[words.index("--log-dir") + 1], "viewer.log").write_text("1.0 viewer start\\n1.1 device: cpu\\n")
 """
 
@@ -270,6 +273,12 @@ def test_package(folder: Path, package: Path) -> None:
         return done.returncode, done.stdout + done.stderr + (folder / name / "summary.txt").read_text(encoding="utf-8")
 
     (package / "viewer.png").write_bytes(png(paint(box, noise=0.1)))
+    code, text = run("no shot")
+    check(code == 1 and "there is no shot.png" in text, f"a render without the window's own picture fails (exit {code}):\n{text}")
+    shutil.copy(package / "black.png", package / "shot.png")
+    code, text = run("black shot")
+    check(code == 1 and "shot.png: the Cornell box is not in it" in text, f"a good render in a black window fails (exit {code}):\n{text}")
+    shutil.copy(package / "good.png", package / "shot.png")
     code, text = run("good")
     check(code == 0 and "passed     desktop/prism_viewer-cpu" in text, f"a good picture passes (exit {code}):\n{text}")
     shutil.copy(package / "black.png", package / "viewer.png")
