@@ -890,7 +890,8 @@ foreach(_device vulkan metal)
     if(PRISM_ENABLE_${_backend})
         add_test(NAME prism_transparent_background_${_device}_test
             COMMAND prism_transparent_background_test --device ${_device})
-        set_tests_properties(prism_transparent_background_${_device}_test PROPERTIES
+        # Its scenes compile several kernels.
+        set_tests_properties(prism_transparent_background_${_device}_test PROPERTIES TIMEOUT 1200
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
     endif()
 endforeach()

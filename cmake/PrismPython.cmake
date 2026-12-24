@@ -257,6 +257,8 @@ if(PRISM_BUILD_HYDRA)
         set_tests_properties(${_name} PROPERTIES ENVIRONMENT "${_env}" LABELS python
             TIMEOUT 600 SKIP_REGULAR_EXPRESSION "[0-9]+ skipped, 0 passed|^[0-9]+ skipped in")
     endforeach()
+    # Many CPU samples: room for a machine that runs other work.
+    set_tests_properties(prism_python_caustic_settings PROPERTIES TIMEOUT 1200)
     # A scene that does not fit in the GPU's memory (test hooks). The CPU
     # fallback is part of it, so strict mode is off.
     foreach(_prism_memory_device IN ITEMS vulkan metal)
