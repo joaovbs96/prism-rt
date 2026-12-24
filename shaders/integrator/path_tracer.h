@@ -48,6 +48,9 @@
 //                                                 (both ~0u without linking)
 //   bool     backend.neutralBackdrop(Hit)         the hit is on a backdrop that keeps light bounced
 //                                                 to it neutral (with PRISM_FEATURE_NEUTRAL_BACKDROP)
+//   bool     backend.shadowCatcher(Hit)           the hit is on a shadow catcher; backend.blockers
+//                                                 picks the objects the shadow queries meet
+//                                                 (kBlockers*; with PRISM_FEATURE_SHADOW_CATCHER)
 //   float    backend.emitterPdfArea(Hit)          selection density per unit area of a hit
 //                                                 emissive triangle (0: not a light)
 //   uint     backend.emitterSphere(Hit)           the kLightGeometric record of a hit emissive
@@ -388,6 +391,17 @@ struct PathState {
     uint backdrop;             // kBackdrop*
     float3 backdropWeight;     // weight where the path last left the backdrop (kBackdropFirst)
 #endif
+#if PRISM_FEATURE_SHADOW_CATCHER
+    // The first shadow catcher the camera path crossed (crossCatcher): its
+    // shadow s, which scales the light found behind it, and the light found
+    // before it (with light AOVs all of it emission).
+    bool caught;
+    float shadow;
+    Spectrum shadowFront;
+#if PRISM_FEATURE_VOLUMES
+    float3 shadowFrontGlow;
+#endif
+#endif
     uint outcome;              // kPrimary*
     bool tracking;             // primary outcome still unresolved
     bool active;               // false: the path has ended
@@ -568,7 +582,12 @@ struct PathTracer {
         // The volumes along the ray (ratio tracking; one stream drawn only
         // where the ray meets a volume's box).
         float3 transmittance = (float3)1.0f;
-        if (backend.volumeCount() > 0u &&
+#if PRISM_FEATURE_SHADOW_CATCHER
+        const bool meetsVolumes = backend.volumeCount() > 0u && backend.blockers != kBlockersCatchers;
+#else
+        const bool meetsVolumes = backend.volumeCount() > 0u;
+#endif
+        if (meetsVolumes &&
             volumesOverlap(backend, shadow.ray.origin, shadow.ray.direction, shadow.ray.tnear, shadow.ray.tfar)) {
             bool capped = false;
             transmittance = volumeTransmittance(backend, shadow.ray.origin, shadow.ray.direction, shadow.ray.tnear,
@@ -2025,6 +2044,15 @@ struct PathTracer {
         backdropVertex = false;
         path.backdrop = 0u;
         path.backdropWeight = (float3)0.0f;
+#endif
+#if PRISM_FEATURE_SHADOW_CATCHER
+        backend.blockers = kBlockersAll;
+        path.caught = false;
+        path.shadow = 1.0f;
+        path.shadowFront = (float3)0.0f;
+#if PRISM_FEATURE_VOLUMES
+        path.shadowFrontGlow = (float3)0.0f;
+#endif
 #endif
         maxDepth = backend.maxDepth();
         rouletteDepth = backend.rouletteDepth();
@@ -3956,6 +3984,171 @@ struct PathTracer {
         path.nullCrossings = 0;
     }
 
+#if PRISM_FEATURE_SHADOW_CATCHER
+    // -----------------------------------------------------------------------
+    // Shadow catchers (InstanceDesc::shadowCatcher). Where the camera sees
+    // one, directly or through cutouts, it is invisible but for its shadow s:
+    // what lies behind it is multiplied by s, and the coverage is
+    // 1 - s (1 - the coverage behind). s is the luminance of the light the
+    // surface receives on the camera's side, by its cosine, over that of the
+    // light it would receive if only the catchers blocked any, so that a
+    // catcher's own shading and shadows cancel out. To every other ray it is
+    // an ordinary object.
+    // -----------------------------------------------------------------------
+
+    // Light sample `number` of an estimate at a catcher: the luminance it brings
+    // past every object (x) and past the catchers (y). Each light sample is one
+    // of kCatcherDraws, chosen by its unshadowed luminance and weighted by
+    // their mean, which leaves little but the visibility to chance.
+    float2 catcherLight(PRISM_IN(Hit) hit, Sampler sampler, uint number)
+    {
+        float2 light = float2(0.0f, 0.0f);
+        const float3 n = normalize(hit.surface.n);
+        const float3 side = isZero(hit.surface.n_g) ? n : hit.surface.n_g;
+        uint lights = 1u;
+        for (uint k = 0u; k < lights; ++k) {
+            sampler.index = number;
+            float u = sampler.pointAt(kCatcherChoiceGroup, k).x;
+            float3 received = (float3)0.0f;
+            float3 wi = n;
+            float distance = 0.0f;
+            uint shadowBit = 0u;
+            float chosen = 0.0f; // the chosen draw's luminance
+            float sum = 0.0f;
+            for (uint draw = 0u; draw < kCatcherDraws; ++draw) {
+                path.sampler = sampler;
+                path.sampler.index = number * kCatcherDraws + draw;
+                path.sampler.dimension = 0u;
+                const SurfaceVertex vertex = beginVertex(hit, true);
+                lights = vertex.lights;
+                const LightConnection sampled = vertexLight(hit, vertex, k);
+                if (!sampled.valid || !(sampled.pdf > 0.0f) || !(dot(sampled.wi, side) > 0.0f)) continue;
+                const float3 unshadowed = sampled.radiance * (dot(n, normalize(sampled.wi)) / sampled.pdf);
+                const float luminance = dot(unshadowed, settings.luminance);
+                if (!(luminance > 0.0f) || !isfinite(luminance)) continue;
+                sum += luminance;
+                const float share = luminance / sum;
+                if (u < share) {
+                    u /= share;
+                    received = unshadowed;
+                    wi = sampled.wi;
+                    distance = sampled.distance;
+                    shadowBit = sampled.shadowBit;
+                    chosen = luminance;
+                } else {
+                    u = (u - share) / (1.0f - share);
+                }
+            }
+            if (!(chosen > 0.0f)) continue;
+            received *= sum / (chosen * float(kCatcherDraws));
+            const PathRay ray = spawnShadowRay(hit.surface, wi, distance, false);
+            // The catchers first; the other objects only where light is left.
+            for (uint blockers = kBlockersCatchers; blockers <= kBlockersObjects; ++blockers) {
+                backend.blockers = blockers;
+                received *= visible(ray, shadowBit);
+                const float left = dot(received, settings.luminance);
+                if (!(left > 0.0f)) break;
+                if (blockers == kBlockersCatchers) light.y += left;
+                else light.x += left;
+            }
+            backend.blockers = kBlockersAll;
+        }
+        return light;
+    }
+
+    // The unshadowed share of the light sums `light` (catcherLight). Exactly 1
+    // where nothing blocks: a GPU's quotient of equal numbers may be off by a bit.
+    float catcherRatio(float2 light) { return light.x < light.y ? light.x / light.y : 1.0f; }
+
+    // An estimate of s: the ratio of two integrals, so the ratio of a few
+    // samples' sums is off on average. The mean of the ratios over groups of
+    // kCatcherGroup samples is corrected by a random level's difference
+    // between the ratio over a larger group and the mean of its halves', over
+    // the level's probability: the corrections of all levels add up to the
+    // ratio over the largest group. Single estimates may leave [0, 1].
+    float catcherShadow(PRISM_IN(Hit) hit)
+    {
+        const Sampler sampler = path.sampler;
+        const float u = path.sampler.pointAt(sampler.dimension, kCatcherSalt).x;
+        uint level = 0u;
+        float reached = 1.0f; // the probability of this level or a higher one
+        while (level < kCatcherLevels && u < reached * kCatcherContinue) {
+            reached *= kCatcherContinue;
+            ++level;
+        }
+        const float probability = level < kCatcherLevels ? reached * (1.0f - kCatcherContinue) : reached;
+        const uint halved = kCatcherGroup << level;
+        // The light samples of an estimate follow each other in one sequence,
+        // so they spread evenly over the lights. The estimates without a
+        // doubling share a sequence: they also spread over the pixel's samples.
+        Sampler points = sampler;
+        points.seed = hashUint(hashCombine(sampler.seed, kCatcherSalt));
+        uint start = 0u;
+        if (level == 0u) start = sampler.index * 2u * kCatcherGroup;
+        else points.seed = hashUint(hashCombine(points.seed, sampler.index));
+        float mean = 0.0f;
+        float2 group = float2(0.0f, 0.0f);
+        float2 first = float2(0.0f, 0.0f);
+        float2 second = float2(0.0f, 0.0f);
+        for (uint i = 0u; i < 2u * halved; ++i) {
+            const float2 light = catcherLight(hit, points, start + i);
+            group = group + light;
+            if (i < halved) first = first + light;
+            else second = second + light;
+            if ((i + 1u) % kCatcherGroup == 0u) {
+                mean += catcherRatio(group);
+                group = float2(0.0f, 0.0f);
+            }
+        }
+        path.sampler = sampler;
+        mean *= float(kCatcherGroup) / float(2u * halved);
+        const float larger = catcherRatio(first + second) - 0.5f * (catcherRatio(first) + catcherRatio(second));
+        return mean + larger / probability;
+    }
+
+    // The camera path meets a catcher: it goes on through it, as through a
+    // cutout. The first one it crosses gives the shadow; to the camera it
+    // stands for a surface that hides those behind it.
+    void crossCatcher(PRISM_IN(Hit) hit, SurfaceVertex vertex)
+    {
+        path.sampler.dimension = vertex.samplerDimension;
+        if (!path.caught) {
+            path.caught = true;
+            path.shadow = catcherShadow(hit);
+            path.shadowFront = path.radiance;
+            path.radiance = (float3)0.0f;
+#if PRISM_LIGHT_AOVS
+            path.aov.emission = (float3)0.0f;
+#endif
+#if PRISM_FEATURE_VOLUMES
+            path.shadowFrontGlow = path.volumeGlow;
+            path.volumeGlow = (float3)0.0f;
+#endif
+        }
+        if (path.nullCrossings >= 64) {
+            path.active = false;
+            return;
+        }
+        path.ray = spawnRay(hit.surface, hit.surface.d, true);
+        ++path.nullCrossings;
+    }
+
+    // Scales the light found behind the first catcher by its shadow.
+    void applyShadow()
+    {
+        if (!path.caught) return;
+        path.radiance = path.shadowFront + path.radiance * path.shadow;
+#if PRISM_LIGHT_AOVS
+        path.aov.diffuse *= path.shadow;
+        path.aov.specular *= path.shadow;
+        path.aov.emission = path.shadowFront + path.aov.emission * path.shadow;
+#endif
+#if PRISM_FEATURE_VOLUMES
+        path.volumeGlow = path.shadowFrontGlow + path.volumeGlow * path.shadow;
+#endif
+    }
+
+#endif
     // One bounce at a surface. The material runs once (backend.shade): it
     // samples the BSDF and evaluates it towards the light sample. With
     // next-event estimation over every light it runs again for each further
@@ -4123,6 +4316,12 @@ struct PathTracer {
 #endif
                     material = result;
                     PRISM_COST_SURFACE_SHADED(material.sample.null_event);
+#if PRISM_FEATURE_SHADOW_CATCHER
+                    if (path.tracking && !material.sample.null_event && backend.shadowCatcher(hit)) {
+                        crossCatcher(hit, vertex);
+                        return;
+                    }
+#endif
 #if PRISM_LIGHT_AOVS
 #if PRISM_FEATURE_MEDIUM_GUIDING
                     if (aovs && path.albedoOpen && !path.probe) resolveAlbedo(material.sample, hit.surface.n);
@@ -4236,6 +4435,9 @@ struct PathTracer {
         // thread's next work may be no path at all) see no wavelength.
         if (path.dispersionWavelength > 0.0f) backend.setDispersionWavelength(0.0f);
 #endif
+#if PRISM_FEATURE_SHADOW_CATCHER
+        applyShadow();
+#endif
         TraceResult result = {path.radiance, path.outcome};
         return result;
     }
@@ -4328,6 +4530,10 @@ struct PathTracer {
             if (aovs) result.aovs.emission = result.color;
 #endif
         }
+#endif
+#if PRISM_FEATURE_SHADOW_CATCHER
+        // Without a background behind it, the catcher's shadow is all there is.
+        if (result.coverage == 0.0f) result.coverage = 1.0f - path.shadow;
 #endif
         return result;
     }

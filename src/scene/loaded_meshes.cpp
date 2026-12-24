@@ -29,7 +29,7 @@ bool Merges(Scene::Impl& impl, InstanceTable::Instance const& placement, MeshDes
 {
     if (desc.instanced || desc.faceVertexCounts.empty() ||
         desc.subdivision.scheme != SubdivisionDesc::Scheme::None || Deforms(desc)) return false;
-    if (!placement.visible() || !placement.motion().empty() || !placement.primvars().empty() ||
+    if (!placement.visible() || placement.shadowCatcher() || !placement.motion().empty() || !placement.primvars().empty() ||
         !placement.lightLinkCategories().empty() || !placement.shadowLinkCategories().empty()) return false;
     for (Primvar const& primvar : desc.primvars)
         if (IsDisplay(primvar.name) && primvar.interpolation == Interpolation::Constant) return false;

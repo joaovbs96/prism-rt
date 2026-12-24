@@ -263,7 +263,11 @@ void renderThread(uint thread)
 #endif
     if (replicated) {
         gpu_store_output(2u * thread, float4(result.color, result.coverage));
+#if PRISM_FEATURE_SHADOW_CATCHER
+        gpu_store_output(2u * thread + 1u, (sampleIndex & 1u) == 0u ? float4(result.color, result.coverage) : (float4)0.0f);
+#else
         gpu_store_output(2u * thread + 1u, (sampleIndex & 1u) == 0u ? float4(result.color, 0.0f) : (float4)0.0f);
+#endif
 #if PRISM_LIGHT_AOVS
         gpu_store_aovs(2u * frame.work.x, thread, frame.work.x, result.aovs, guides);
 #endif

@@ -48,6 +48,18 @@ inline float AdaptiveError(const float sum[3], const float evenSum[3], int sampl
     return difference / (0.0001f + std::sqrt(std::max(0.0f, mean)));
 }
 
+// The same with the shadows of shadow catchers in the coverage: of the pixel
+// over a background of the image's brightness. The sums are RGBA,
+// premultiplied.
+inline float AdaptiveErrorOver(const float sum[4], const float evenSum[4], int samples, float scale)
+{
+    const float behind = (float(samples) - sum[3]) * scale;
+    const float evenBehind = (float((samples + 1) / 2) - evenSum[3]) * scale;
+    const float over[3] = {sum[0] + behind, sum[1] + behind, sum[2] + behind};
+    const float evenOver[3] = {evenSum[0] + evenBehind, evenSum[1] + evenBehind, evenSum[2] + evenBehind};
+    return AdaptiveError(over, evenOver, samples, scale);
+}
+
 // The image's brightness for AdaptiveError: the mean over all pixels of
 // meanRgbSum(pixel), the sum of a pixel's mean RGB components.
 template <typename MeanRgbSum>

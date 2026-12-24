@@ -433,6 +433,7 @@ bool VulkanDevice::Impl::buildAccelerationStructures(bool keepBottomLevel, std::
                         sizeof(instance.transform.matrix));
             instance.instanceCustomIndex = uint32_t(i);
             instance.mask = entry.opaque ? kMaskOpaque : kMaskNonOpaque;
+            if ((d.instances[entry.record].info.y & kInstanceShadowCatcher) != 0u) instance.mask *= kMaskCatchers;
             instance.instanceShaderBindingTableRecordOffset = 0;
             if (entry.culling == gpu::InstanceSplit::Culling::Hardware) {
                 instance.flags = FacingFlags(entry.reversed);

@@ -516,6 +516,10 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         if (target.StopRequested()) return Outcome::Stopped;
     }
     if (!lightAovsReady()) return Outcome::Stopped;
+    // Per pixel: RGB sums (RGBA with shadow catchers) of all samples, of the
+    // even-numbered ones, and the sample count.
+    const size_t adaptiveChannels = scene.shadowCatchers ? 4 : 3;
+    const size_t adaptiveFloats = 2 * adaptiveChannels + 1;
     if (firstSample == 0) {
         for (size_t index = 0; index < outputs.size(); ++index)
             if (outputs[index].bound) target.BeginFrame(index, outputs[index].kind == AovKind::Unknown);
@@ -526,7 +530,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         else
             std::vector<unsigned int>().swap(m_committedRngStates);
         if (hasColor && settings.adaptiveThreshold > 0.0f) {
-            ClearScratch(m_adaptiveSums, static_cast<size_t>(width) * height * 7, keepScratch);
+            ClearScratch(m_adaptiveSums, static_cast<size_t>(width) * height * adaptiveFloats, keepScratch);
             m_adaptiveActive.Reset(width, height);
         } else {
             if (keepScratch) m_adaptiveSums.clear();
@@ -614,6 +618,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         job->samples = samples.load();
         job->frame = frame;
         job->settings = settings.denoiseSettings;
+        job->coverage = scene.shadowCatchers && settings.transparentEscapes;
         if (interval) job->settings.prefilter = false;
         std::string error;
         job->denoiser = renderDevice->CreateDenoiser(&error);
@@ -627,8 +632,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         uint32_t const *counts = m_denoiseCounts.data();
         tbb::parallel_for(size_t(0), count, [&](size_t pixel) {
             const float scale = counts[pixel] ? 1.0f / float(counts[pixel]) : 0.0f;
-            for (size_t i = 0; i < kDenoiseFloats; ++i)
-                job->input[pixel * kDenoiseFloats + i] = sums[pixel * kDenoiseFloats + i] * scale;
+            float *input = job->input.data() + pixel * kDenoiseFloats;
+            for (size_t i = 0; i < kDenoiseFloats; ++i) input[i] = sums[pixel * kDenoiseFloats + i] * scale;
+            input[3] = std::clamp(input[3], 0.0f, 1.0f);
         });
         if (!m_denoiseWorker) m_denoiseWorker = std::make_unique<DenoiseWorker>();
         m_denoiseWorker->Submit(job);
@@ -1151,20 +1157,25 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             tbb::parallel_for(size_t(0), passColors.size(), [&](size_t pixel) {
                 if (!traced(pixel)) return;
                 Color3 const &c = passColors[pixel];
-                for (int channel = 0; channel < 3; ++channel) {
-                    sums[7 * pixel + channel] += c[channel];
-                    if (sample % 2 == 0) sums[7 * pixel + 3 + channel] += c[channel];
+                float *s = sums + adaptiveFloats * pixel;
+                for (size_t channel = 0; channel < adaptiveChannels; ++channel) {
+                    const float value = channel < 3 ? c[int(channel)] : passCoverage[pixel];
+                    s[channel] += value;
+                    if (sample % 2 == 0) s[adaptiveChannels + channel] += value;
                 }
-                sums[7 * pixel + 6] += 1.0f;
+                s[2 * adaptiveChannels] += 1.0f;
             });
             if (sample + 1 < sampleCount && adaptive.CheckAfter(sample + 1)) {
                 profiling::Scope checkTimer(profiling::AdaptiveCheck);
                 const float scale = device::ImageScale(passColors.size(), [&](size_t pixel) {
-                    const float *p = sums + 7 * pixel;
-                    return p[6] > 0.0f ? (p[0] + p[1] + p[2]) / p[6] : 0.0f;
+                    const float *p = sums + adaptiveFloats * pixel;
+                    const float count = p[2 * adaptiveChannels];
+                    return count > 0.0f ? (p[0] + p[1] + p[2]) / count : 0.0f;
                 });
                 const size_t active = m_adaptiveActive.Update(adaptive.threshold, [&](size_t pixel) {
-                    return device::AdaptiveError(sums + 7 * pixel, sums + 7 * pixel + 3, sample + 1, scale);
+                    const float *s = sums + adaptiveFloats * pixel;
+                    return adaptiveChannels == 4 ? device::AdaptiveErrorOver(s, s + 4, sample + 1, scale)
+                                                 : device::AdaptiveError(s, s + 3, sample + 1, scale);
                 });
                 activePixelFraction.store(passColors.empty() ? 0.0 :
                     static_cast<double>(active) / static_cast<double>(passColors.size()));

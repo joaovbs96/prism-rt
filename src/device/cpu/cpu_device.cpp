@@ -249,6 +249,9 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     std::vector<Color3> sums(count, Color3(0));
     std::vector<float> coverageSums(request.coverage ? count : 0, 0.0f);
     std::vector<Color3> evenSums(adaptive.Enabled() ? count : 0, Color3(0));
+    // Shadow catchers: the shadows in the coverage are noisy too.
+    const bool adaptiveCoverage = adaptive.Enabled() && scene.shadowCatchers && request.coverage;
+    std::vector<float> evenCoverageSums(adaptiveCoverage ? count : 0, 0.0f);
     std::vector<int> samples(count, 0);
     // Denoising needs the albedo and normal guides of the light AOVs.
     const bool lightAovs = request.lightAovs != nullptr || request.denoised != nullptr;
@@ -305,6 +308,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
                     if (request.coverage) coverageSums[pixel] += result.coverage;
                     if (lightAovs) Add(aovSums[pixel], result.aovs);
                     if (adaptive.Enabled() && sample % 2 == 0) evenSums[pixel] += ToFloat3(result.color);
+                    if (adaptiveCoverage && sample % 2 == 0) evenCoverageSums[pixel] += result.coverage;
                 }
                 samples[pixel] = next;
             }
@@ -341,9 +345,12 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
                 return (sums[pixel].x() + sums[pixel].y() + sums[pixel].z()) / float(samples[pixel]);
             });
             active.Update(adaptive.threshold, [&](size_t pixel) {
-                    const float sum[3] = {sums[pixel].x(), sums[pixel].y(), sums[pixel].z()};
-                    const float even[3] = {evenSums[pixel].x(), evenSums[pixel].y(), evenSums[pixel].z()};
-                    return AdaptiveError(sum, even, done, scale);
+                    const float sum[4] = {sums[pixel].x(), sums[pixel].y(), sums[pixel].z(),
+                                          adaptiveCoverage ? coverageSums[pixel] : 0.0f};
+                    const float even[4] = {evenSums[pixel].x(), evenSums[pixel].y(), evenSums[pixel].z(),
+                                           adaptiveCoverage ? evenCoverageSums[pixel] : 0.0f};
+                    return adaptiveCoverage ? AdaptiveErrorOver(sum, even, done, scale)
+                                            : AdaptiveError(sum, even, done, scale);
                 });
             if (progress) progress->activeFraction.store(double(active.Count()) / double(count), std::memory_order_relaxed);
             if (active.Count() == 0) break;
@@ -379,7 +386,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     if (request.coverage) {
         request.coverage->resize(count);
         for (size_t pixel = 0; pixel < count; ++pixel)
-            (*request.coverage)[pixel] = coverageSums[pixel] / float(samples[pixel]);
+            (*request.coverage)[pixel] = std::clamp(coverageSums[pixel] / float(samples[pixel]), 0.0f, 1.0f);
     }
     return pixels;
 }

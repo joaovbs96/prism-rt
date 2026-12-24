@@ -194,8 +194,8 @@ private:
     };
     PassScratch m_passScratch;
     // Adaptive sampling: per-pixel RGB sums of all and of even-numbered
-    // samples and the sample count (7 floats per pixel), and the pixels
-    // still sampled.
+    // samples (RGBA with shadow catchers) and the sample count, and the
+    // pixels still sampled.
     std::vector<float> m_adaptiveSums;
     device::ActivePixels m_adaptiveActive;
     // Denoising: the accumulation's sums as the denoiser takes them and

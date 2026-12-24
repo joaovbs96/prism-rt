@@ -94,8 +94,9 @@ bool HasLength(CubicControls const& segment);
 std::array<double, 4> CubicPoint(CubicControls const& segment, double u);
 std::array<double, 4> CubicDerivative(CubicControls const& segment, double u);
 
-// The occlusion callback of CubicGroups' geometry, for queries with an argument
-// filter: Embree leaves calling it to the callback.
+// The callbacks of CubicGroups' geometry for queries with an argument filter:
+// Embree leaves calling it to the callback.
 PRISM_INTERNAL_API void OccludedByCubic(RTCOccludedFunctionNArguments const* args, RTCFilterFunctionN filter);
+PRISM_INTERNAL_API void IntersectedByCubic(RTCIntersectFunctionNArguments const* args, RTCFilterFunctionN filter);
 
 } // namespace prism::curves

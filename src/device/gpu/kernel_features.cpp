@@ -46,6 +46,7 @@ constexpr FeatureName kKernelFeatures[] = {
     {kFeatureReferenceTextures, "reference_textures", "PRISM_FEATURE_REFERENCE_TEXTURES"},
     {kFeatureCurves, "curves", "PRISM_FEATURE_CURVES"},
     {kFeatureNeutralBackdrop, "neutral_backdrop", "PRISM_FEATURE_NEUTRAL_BACKDROP"},
+    {kFeatureShadowCatcher, "shadow_catcher", "PRISM_FEATURE_SHADOW_CATCHER"},
 };
 
 // Every feature bit is its own: a shared bit makes two features switch
@@ -55,7 +56,7 @@ constexpr FeatureName kKernelFeatures[] = {
 // (KernelFeatureDefines), so these checks cover it.
 namespace feature_bits {
 constexpr uint32_t kBits[] = {
-    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes, kFeatureVolumeMaterials, kFeatureCubicCurves, kFeatureNeutralBackdrop,
+    kFeatureSpheres, kFeatureCulling, kFeatureCutouts, kFeatureLightLinking, kFeatureLightLobes, kFeatureAnalyticLights, kFeatureShapedLights, kFeatureTexturedLights, kFeatureMultipleDomes, kFeatureMedia, kFeatureTextureFeedback, kFeatureMotion, kFeatureMediumScattering, kFeatureMediumGuiding, kFeatureSamplingOptions, kFeatureDispersion, kFeatureMatchedBoundary, kFeaturePhaseLobes, kFeatureFusedLights, kFeatureThinWalls, kFeatureMnee, kFeatureCausticPass, kFeatureReferenceTextures, kFeatureCurves, kFeatureVolumes, kFeatureVolumeMaterials, kFeatureCubicCurves, kFeatureNeutralBackdrop, kFeatureShadowCatcher,
 };
 constexpr bool Disjoint(uint32_t const* bits, size_t count, uint32_t mask)
 {
@@ -107,13 +108,15 @@ uint32_t SceneKernelFeatures(GpuSceneData const& data, MdlShaderCode const& code
     }
     absent(kFeatureSpheres, spheres);
     absent(kFeatureCurves, curves);
-    bool culling = false, neutralBackdrop = false;
+    bool culling = false, neutralBackdrop = false, shadowCatcher = false;
     for (auto const& instance : data.instances) {
         culling = culling || (instance.info.y & kInstanceCullBackFaces) != 0u;
         neutralBackdrop = neutralBackdrop || (instance.info.y & kInstanceNeutralBackdrop) != 0u;
+        shadowCatcher = shadowCatcher || (instance.info.y & kInstanceShadowCatcher) != 0u;
     }
     absent(kFeatureCulling, culling);
     absent(kFeatureNeutralBackdrop, neutralBackdrop);
+    absent(kFeatureShadowCatcher, shadowCatcher);
     absent(kFeatureCutouts, data.hasCutouts);
     absent(kFeatureLightLinking, data.lightLinking || data.shadowLinks);
     absent(kFeatureLightLobes, data.lightLobes);
@@ -192,6 +195,7 @@ uint32_t PredictedKernelFeatures(std::optional<prism::SceneOutlook> const& scene
     absent(kFeatureTextureFeedback, streaming && (images || outlook.textures));
     absent(kFeatureMotion, outlook.motion);
     absent(kFeatureNeutralBackdrop, outlook.neutralBackdrop);
+    absent(kFeatureShadowCatcher, outlook.shadowCatchers);
     absent(kFeatureThinWalls, thinWalls);
     // prism:paths:separateDome (on by default) samples a dome that is not
     // black beside other lights in their own table: analytic lights, or the
