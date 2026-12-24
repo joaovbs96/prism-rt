@@ -83,7 +83,7 @@ PrismRT's usdview plugin (`prismUsdview`) and `prism_hydra_render` set the stage
   </figcaption>
 </figure>
 
-**glTF glass in a centimetre stage.** Referencing a `.gltf` file from a USD stage needs a glTF file format plug-in for USD, such as `usdGltf` from Adobe's [USD-Fileformat-plugins](https://github.com/adobe/USD-Fileformat-plugins). PrismRT's packages include one. The file has an `attenuationDistance` of 0.05, which means 5 cm. Loaded on its own, the file renders the same in both modes. Referenced into a centimetre stage and scaled by 100:
+**glTF glass in a centimetre stage.** Referencing a `.gltf` file from a USD stage needs [a file format plugin of your own](../gltf.md#loaders). The file has an `attenuationDistance` of 0.05, which means 5 cm. Loaded on its own, the file renders the same in both modes. Referenced into a centimetre stage and scaled by 100:
 
 | Mode | Distance |
 | --- | --- |

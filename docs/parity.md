@@ -16,7 +16,7 @@ All image comparisons render a fixed number of samples with a fixed seed (adapti
 
 ## Command line, C++ SDK and Python
 
-The command line, the SDK and Python load USD, glTF and OBJ through the same loaders and render through the same code. With the same scene, settings, seed and sample count, they write identical images on the CPU. In C++, glTF and OBJ files have two loaders to choose from: see [Deliberate differences](#deliberate-differences).
+The command line, the SDK and Python load USD, glTF and OBJ through the same loaders and render through the same code. With the same scene, settings, seed and sample count, they write identical images on the CPU.
 
 - **Python.** 57 scenes are rendered by the command line and through the Python API, and compared pixel for pixel. They cover the UsdLux lights, IES profiles, light and shadow linking, domes, UsdPreviewSurface and MaterialX materials, glTF and OBJ files, texture filtering, texture coordinate sets, UDIM tiles, instancing, subdivision, displacement, curves, volumes, skinning, motion blur, camera exposure, clipping ranges, subsurface scattering, media, the studio backdrop, shadow catchers, glTF cameras, render products (compared part by part) and the environment options (`--env`, `--env-color`). The Python side reads the file's render settings through `resolve_render_settings`.
 - **C++ SDK.** A program built against the installed SDK's public headers renders the Cornell box; the command line renders it with the same camera, size, samples and seed, and the two images are identical.
@@ -74,7 +74,7 @@ The variables that set defaults are the class A variables of [Environment variab
 | On Vulkan and Metal all pixels of a pass share one shutter time; on the CPU each sample has its own | How the GPU devices sample the shutter | More samples: both converge to the same blur ([Motion blur](motion_blur.md#limitations)) |
 | Vulkan streams textures, and lowers their resolution above the memory budget | GPU memory is limited | `--gpu-texture-budget-mib`, `--texture-streaming` |
 | On Metal, two renders with the same seed can differ where triangles coincide exactly; on the CPU they are identical | Coinciding triangles can be hit in either order | None |
-| glTF and OBJ files have two [loaders](gltf.md#loaders), the built-in ones and OpenUSD's plugins. The command line, C++ and Python take the plugin where OpenUSD finds one, and Hydra always does. A C++ program without `prism_usd` has the built-in loaders only | The C++ functions work without USD; Hydra only sees USD | `PRISM_SCENE_LOADER` chooses in the command line, C++ and Python |
+| The command line, C++ and Python open glTF and OBJ files, and Hydra hosts do not | Hydra only sees USD | [A file format plugin of your own](gltf.md#loaders) |
 | Inside a Hydra host, the host owns the camera, resolution, data window, purposes and frame time | Hydra hands these to the delegate | The command line and SDK take them from the `RenderSettings` prim or their options |
 | Inside a Hydra host, the host's default light decides whether a scene gets the default dome, and it is applied to every scene, lit or not; the command line, SDK and Python add it themselves, to unlit scenes | The host owns its lights ([Default dome](site/usd_support.md#default-dome)) | `--default-dome false`, or the host's setting (usdview: **Lights > Enable Default Dome Light**) |
 | Denoising is on by default in interactive Hydra hosts and off elsewhere | The viewport shows a denoised preview | `prism:denoise:enabled`, `--denoise` |

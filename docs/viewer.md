@@ -31,15 +31,12 @@ Use **Open**, or drop a file on the window. The arrow beside **Open** has a menu
 | `.usd`, `.usda`, `.usdc`, `.usdz` | The scene, with its cameras |
 | `.mtlx` | The material on PrismRT's shader ball, with a **Material** list |
 | `.mtl` | Converted to MaterialX by the PrismRT command line first |
-| `.gltf`, `.glb`, `.obj` | The scene, with its cameras. Needs the glTF and OBJ plugins for OpenUSD, which the release packages include |
 | `.pbrt` | A pbrt-v4 scene, with the cameras of the file. Needs the usd-pbrt plugin, which the release packages include |
 | `.xml` | A Mitsuba 3 scene, with the cameras of the file. Needs the usd-mitsuba plugin, which the release packages include. Any other `.xml` file gives an error |
 
-[pbrt and Mitsuba scenes](scene_plugins.md) says what the two plugins convert.
+[pbrt and Mitsuba scenes](scene_plugins.md) says what the two plugins convert. Render [glTF](gltf.md) and [OBJ](obj.md) files from the [command line](site/cli.md) or Python.
 
 The viewer uses the `prism:*` settings that a USD file stores in its default `RenderSettings` prim (`renderSettingsPrimPath`), and its controls show them. It does not use the file's resolution, output names or `prism:device:*` settings. A command-line option takes precedence over the file.
-
-If the glTF or OBJ plugin [skips files](gltf.md#files-that-the-plugins-skip), a message says how many. The **Log** window names them.
 
 The viewer never changes your files.
 

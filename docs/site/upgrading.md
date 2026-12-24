@@ -70,20 +70,6 @@ Do not expect bit-identical images between versions ([Versioning](versioning.md#
 
 If you compare renders with stored reference images of 1.0, render with the `box` filter or store new references.
 
-## glTF and OBJ with the OpenUSD plugins
-
-The packages and wheels have the glTF and OBJ file format plugins. There the command line, Python and C++ read `.gltf`, `.glb` and `.obj` through them, as usdview does. Set `PRISM_SCENE_LOADER=native` to keep the built-in loaders of 1.0. You may notice these differences:
-
-- Some OBJ images change: displacement, bump and roughness maps are converted differently.
-- Some files are skipped, as a protection against unsafe scenes: glTF images and buffers with `..` in their path or larger than 512 MiB, and OBJ maps and `mtllib` files outside the folder of the `.obj` file. Move them into the scene's folder or below it, or set `PRISM_SCENE_LOADER=native` if you trust the scene ([Files that the plugins skip](../gltf.md#files-that-the-plugins-skip)).
-- glTF `TANGENT` is not read: tangents come from the UVs.
-- glTF node animations play, with `--time`. `LINES` primitives are drawn.
-- Id outputs have one prim id per primitive.
-- `--strict` fails on more files, and fails at load.
-- The first load compiles more material programs.
-
-In C++, programs that include `prism/usd.h` use the plugins; a program without OpenUSD keeps the built-in loaders.
-
 ## Colour space names
 
 A MaterialX colour space that PrismRT cannot convert now gives a warning. Its values are read unconverted, as in 1.0. To fix the warning, use a name from [Colour space names](../materialx_compatibility.md#colour-space-names).

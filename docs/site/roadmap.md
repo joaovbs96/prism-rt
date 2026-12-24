@@ -17,7 +17,8 @@ We run the test suite on each platform, on the devices below.
 ## Limitations
 
 - Curves render as round tubes, with MaterialX hair BSDFs. Points do not render.
-- [glTF](../gltf.md#known-gaps): no morph targets, Draco or meshopt compression, or diffuse transmission, and no animation or skinning with the built-in [loader](../gltf.md#loaders).
+- [glTF](../gltf.md#known-gaps): no morph targets, Draco or meshopt compression, diffuse transmission, animation or skinning.
+- The packaged usdview and PrismRT Viewer do not open glTF and OBJ files.
 - [OBJ](../obj.md#known-gaps): some MTL statements and vertex colours are ignored.
 - [MaterialX](../materialx_compatibility.md#deliberate-non-repairs): some differences from the specifications remain.
 - There is no generated API reference. The headers, and `help()` in Python, describe each call.

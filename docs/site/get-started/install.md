@@ -122,7 +122,7 @@ Each release also has the four wheels of each platform in one zip, `prismrt-<ver
 
 ## PrismRT Viewer
 
-The packages have a small viewer for USD, glTF, OBJ and MaterialX files, `prism_viewer`. It is a preview. It needs, also to render on the CPU:
+The packages have a small viewer for USD and MaterialX files, `prism_viewer`. It is a preview. It needs, also to render on the CPU:
 
 - Windows: a graphics driver with OpenGL 4.5.
 - Linux: an X11 or Wayland session, `libxkbcommon`, and a graphics driver with Vulkan and with OpenGL 4.5 and EGL. The **Open** button needs a desktop portal (`xdg-desktop-portal`). Without one, name the file after the launcher.
