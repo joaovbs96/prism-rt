@@ -36,7 +36,7 @@ Use **Open**, or drop a file on the window. The arrow beside **Open** has a menu
 
 [pbrt and Mitsuba scenes](scene_plugins.md) says what the two plugins convert. Render [glTF](gltf.md) and [OBJ](obj.md) files from the [command line](site/cli.md) or Python.
 
-The viewer uses the `prism:*` settings that a USD file stores in its default `RenderSettings` prim (`renderSettingsPrimPath`), and its controls show them. It does not use the file's resolution, output names or `prism:device:*` settings. A command-line option takes precedence over the file. A display or view in the file (`prism:color:display`, `prism:color:view`) applies to the picture in the window and to saved images. Without them the window uses the Un-tone-mapped view. When the OpenColorIO config does not have the view, the window says so and uses Un-tone-mapped.
+The viewer uses the `prism:*` settings that a USD file stores in its default `RenderSettings` prim (`renderSettingsPrimPath`), and its controls show them. A file's resolution is offered in the **Resolution** list; the viewer does not use its output names or `prism:device:*` settings. A command-line option takes precedence over the file. A display or view in the file (`prism:color:display`, `prism:color:view`) applies to the picture in the window and to saved images. Without them the window uses the Un-tone-mapped view. When the OpenColorIO config does not have the view, the window says so and uses Un-tone-mapped.
 
 The viewer never changes your files.
 
@@ -57,6 +57,16 @@ The viewer never changes your files.
 `F` and `Home` do nothing while a window or menu is open over the scene.
 
 The **Camera** list has the scene's cameras and a free camera. Dragging in a scene camera moves a copy of it, from its own pose. The reset button next to the list returns to the camera's own view.
+
+## The picture's size
+
+**Resolution**, in the Render settings menu, is the size that is rendered and that **Save image** writes. The picture is scaled to fit the window, never cropped or stretched; where its shape differs, dark borders fill the rest, in both themes. Clicks and drags on the borders do nothing.
+
+- **Window** follows the window. Through a scene camera, the picture has the shape of the camera's aperture, so the borders show where its view ends. The free camera fills the window.
+- **From file** is the `resolution` of the file's `RenderSettings`, where it has one.
+- A usual size from 1280 x 720 to 3840 x 2160, or **Custom** with a typed width and height. A size has at most 7680 x 4320 pixels in total and 8192 a side: a typed value over it is reduced to what fits, and a larger resolution in a file is listed as not available.
+
+A large size takes more memory and more time, and the preview while moving can be slower. When a size cannot be allocated, the viewer says so and stays at the last one. Each file opens with **Window**, or with the size of `--render-size`.
 
 ## The window
 
@@ -90,6 +100,9 @@ The **Render settings** menu:
 | --- | --- |
 | Samples | 16, 64, 256, 1024, or the current value |
 | Denoise | On or off |
+| Resolution | Window, From file, 1280 x 720 to 3840 x 2160, or Custom ([The picture's size](#the-pictures-size)) |
+| View | The views of the display in force, from the OpenColorIO config |
+| Exposure | -5 to 5 stops, or a typed number; a double click on the slider goes back to how the scene opened |
 | Preview while moving | Approximate, Direct or Path traced ([preview settings](hydra_settings.md#preview-prismpreview)) |
 | Preview minimum size | 0.1 to 1 of the window |
 | Backdrop | On or off; style, shape and turn ([Studio backdrop](backdrop.md)) |
@@ -97,7 +110,7 @@ The **Render settings** menu:
 
 **All settings**, at the bottom of the menu, lists every setting of the render delegate, in tabs, with a search box and a reset button for each. Changes apply to the running render without loading the file again. See [Render settings](hydra_settings.md).
 
-**Reset changes** goes back to the settings that the scene opened with. Without a scene, it goes back to PrismRT's defaults. It shows only after a change.
+**Reset changes** goes back to the settings and the resolution that the scene opened with. Without a scene, it goes back to PrismRT's defaults. It shows only after a change.
 
 The viewer does not save settings: each start uses the defaults.
 
@@ -108,6 +121,7 @@ The viewer does not save settings: each start uses the defaults.
 | `<file>` or `--open <file>` | The file to open |
 | `--device cpu` | Start on the CPU (else automatic) |
 | `--spp <n>` | Samples at start |
+| `--render-size WxH` | The picture's size at start, in place of the window's |
 | `--theme dark\|light` | Theme |
 | `--window WxH` | Window size |
 | `--log-dir <folder>` | Where the log files go. Default: a folder for each run, removed at exit unless there was an error, in `%TEMP%\prismrt-viewer` on Windows and `~/.local/state/prismrt-viewer` elsewhere |
