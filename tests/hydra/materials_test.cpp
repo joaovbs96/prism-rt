@@ -1,6 +1,7 @@
 #include "usd/material_service/material_service.h"
 #include "material/mdl/context.h"
 #include "material/mdl/mdl_material.h"
+#include "../unit/scoped_cache_dir.h"
 
 #include <pxr/base/gf/vec3f.h>
 #include <pxr/base/gf/vec4f.h>
@@ -182,7 +183,8 @@ int main(int argc, char** argv)
     }
 
     // Concurrent runs (parallel ctest, other checkouts) must not share the
-    // fixed temp texture or the persistent cache they mutate and invalidate.
+    // temp texture or the persistent cache they mutate and invalidate.
+    const ScopedCacheDir cache("hydra-materials");
     const std::string runTag = std::to_string(static_cast<unsigned long>(
 #ifdef _WIN32
         _getpid()
@@ -190,13 +192,6 @@ int main(int argc, char** argv)
         getpid()
 #endif
         ));
-    const std::string testCache = (std::filesystem::temp_directory_path() /
-        ("prism_hydra_materials_test_cache_" + runTag)).string();
-#ifdef _WIN32
-    _putenv_s("PRISM_CACHE_DIR", testCache.c_str());
-#else
-    setenv("PRISM_CACHE_DIR", testCache.c_str(), 1);
-#endif
     const std::filesystem::path texture = std::filesystem::temp_directory_path() /
         ("prism_hydra_material_test_" + runTag + ".ppm");
     {
@@ -241,7 +236,6 @@ int main(int argc, char** argv)
     if (argc > 1 && std::string(argv[1]) == "--cyclic-only") {
         std::error_code ec;
         std::filesystem::remove(texture, ec);
-        std::filesystem::remove_all(testCache, ec);
         std::cout << "Cyclic material network rejected\n";
         return 0;
     }
@@ -412,7 +406,6 @@ int main(int argc, char** argv)
     std::error_code ec;
     std::filesystem::remove(otherTexture, ec);
     std::filesystem::remove(texture, ec);
-    std::filesystem::remove_all(testCache, ec);
     std::cout << "Hydra material conversion and cache tests passed\n";
     return 0;
 }
