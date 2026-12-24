@@ -17,15 +17,6 @@ namespace {
 
 namespace fs = std::filesystem;
 
-// The length of the digest that starts a published file's name.
-constexpr size_t kDigestLength = 40;
-
-bool StartsWithDigest(std::string_view name)
-{
-    return name.size() > kDigestLength && name[kDigestLength] == '.' &&
-        name.find_first_not_of("0123456789ABCDEFabcdef") == kDigestLength;
-}
-
 // Gives `source` a second name. Its content never changes, so a file already
 // there is the same one.
 bool PublishAs(fs::path const& source, fs::path const& target)
@@ -95,26 +86,12 @@ struct DocumentGraph {
 
 } // namespace
 
-bool IsCutoutResource(std::string_view file)
-{
-    const size_t slash = file.find_last_of("/\\");
-    if (slash != std::string_view::npos) file.remove_prefix(slash + 1);
-    return StartsWithDigest(file) && file.substr(kDigestLength).starts_with(std::string(cache::kCutoutMark) + ".");
-}
-
-std::string CutoutResourceName(std::string_view name)
-{
-    const size_t begin = name.find_last_of('/') + 1; // npos + 1 is 0
-    if (!StartsWithDigest(name.substr(begin)) || IsCutoutResource(name)) return {};
-    return std::string(name).insert(begin + kDigestLength, cache::kCutoutMark);
-}
-
 std::string PublishCutoutResource(fs::path const& directory, std::string const& name)
 {
-    std::string marked = CutoutResourceName(name);
+    std::string marked = cache::CutoutFileName(name);
     if (marked.empty()) return {};
     auto publish = [](fs::path const& file) {
-        return PublishAs(file, file.parent_path() / Utf8Path(CutoutResourceName(Utf8(file.filename()))));
+        return PublishAs(file, file.parent_path() / Utf8Path(cache::CutoutFileName(Utf8(file.filename()))));
     };
     const fs::path file = directory / Utf8Path(name.substr(name.front() == '/' ? 1 : 0));
     if (name.find("<UDIM>") == std::string::npos) {

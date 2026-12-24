@@ -84,7 +84,7 @@ struct TexturePrepareOptions {
 // `gamma` (ITexture::get_effective_gamma): unassociated alpha, and MDL's
 // tex::gamma_srgb (effective gamma 2.2) as the exact sRGB transfer decoded
 // before the mips are built, so that filtering averages linear values.
-// `cutout`: a file published for its cutout (materialx::IsCutoutResource).
+// `cutout`: a file published for its cutout (cache::IsCutoutFile).
 inline TexturePrepareOptions MdlTexturePrepareOptions(float gamma, bool cutout = false)
 {
     TexturePrepareOptions options;

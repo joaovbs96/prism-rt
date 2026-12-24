@@ -5,6 +5,7 @@
 #include <MaterialXCore/Node.h>
 #include "color/color_management.h"
 #include "material/materialx/media_units.h"
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <vector>
@@ -97,6 +98,11 @@ public:
     // before anything else reads its colour spaces. Returns the inputs
     // retagged.
     static size_t predecodeSrgbImages(const MaterialX::DocumentPtr& doc);
+    // Before generation: predecodeSrgbImages, then the marked names
+    // (cutout_textures.h) of the textures in `folders` whose alpha is the
+    // cutout of `material`.
+    static void prepareTextures(const MaterialX::DocumentPtr& doc, const std::string& material,
+                                const std::vector<std::filesystem::path>& folders);
     // The attribute that marks a retagged input.
     static constexpr const char* kSrgbDecodeAttribute = "prism_predecoded";
 

@@ -17,6 +17,8 @@
 namespace fs = std::filesystem;
 namespace mx = MaterialX;
 using namespace prism::materialx;
+using prism::cache::CutoutFileName;
+using prism::cache::IsCutoutFile;
 
 namespace {
 
@@ -35,19 +37,19 @@ const std::string kDigest = "0CC8A1CEC1C3E4A92BD447B26208381008CBACCB";
 void names()
 {
     const std::string file = kDigest + ".png", marked = kDigest + ".cutout.png";
-    check(CutoutResourceName(file) == marked, "the marked name of a file");
-    check(CutoutResourceName("/" + file) == "/" + marked, "the marked name of a file below the resource root");
-    check(CutoutResourceName("/session/" + file) == "/session/" + marked, "the marked name of a file in a folder");
-    check(CutoutResourceName(kDigest + ".<UDIM>.png") == kDigest + ".cutout.<UDIM>.png", "the marked name of UDIM tiles");
+    check(CutoutFileName(file) == marked, "the marked name of a file");
+    check(CutoutFileName("/" + file) == "/" + marked, "the marked name of a file below the resource root");
+    check(CutoutFileName("/session/" + file) == "/session/" + marked, "the marked name of a file in a folder");
+    check(CutoutFileName(kDigest + ".<UDIM>.png") == kDigest + ".cutout.<UDIM>.png", "the marked name of UDIM tiles");
     for (std::string const& other : {std::string("leaf.png"), marked, std::string(), kDigest, "x" + file,
                                      std::string("maps/leaf.cutout.png")})
-        check(CutoutResourceName(other).empty(), "'" + other + "' has a marked name");
+        check(CutoutFileName(other).empty(), "'" + other + "' has a marked name");
     for (std::string const& yes : {marked, "cache\\materials\\" + marked, "/cache/materials/" + marked,
                                    kDigest + ".cutout.1001.png"})
-        check(IsCutoutResource(yes), "'" + yes + "' is not recognised");
+        check(IsCutoutFile(yes), "'" + yes + "' is not recognised");
     for (std::string const& no : {file, std::string("leaf.cutout.png"), std::string(), marked + "/" + file,
                                   kDigest + ".cutouts.png"})
-        check(!IsCutoutResource(no), "'" + no + "' is taken for a cutout's texture");
+        check(!IsCutoutFile(no), "'" + no + "' is taken for a cutout's texture");
 }
 
 std::string text(fs::path const& path)

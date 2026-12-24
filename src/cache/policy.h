@@ -57,6 +57,11 @@ enum class EntryClass {
 // their surface out by its alpha (material/materialx/cutout_textures.h):
 // "<sha1>.cutout.png" beside "<sha1>.png", a hard link where there are any.
 inline constexpr std::string_view kCutoutMark = ".cutout";
+// Whether a published file (its name or path) has that mark.
+PRISM_INTERNAL_API bool IsCutoutFile(std::string_view file);
+// The marked name of a published texture ("<sha1>.png", "<sha1>.<UDIM>.png",
+// with or without folders); empty for other files and marked ones.
+PRISM_INTERNAL_API std::string CutoutFileName(std::string_view name);
 
 struct EntryInfo {
     EntryClass cls = EntryClass::Unknown;

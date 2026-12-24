@@ -1,8 +1,8 @@
 #pragma once
 
 // Textures whose alpha is the cutout of the material that reads them. The file
-// gets a second, marked name in the material cache, by which the texture runtime
-// prepares it with TexturePrepareOptions::alphaWeightedLevels.
+// gets a second, marked name in the material cache (cache::kCutoutMark), by which
+// the texture runtime prepares it with TexturePrepareOptions::alphaWeightedLevels.
 
 #include "core/internal_export.h"
 
@@ -19,13 +19,6 @@
 #include <utility>
 
 namespace prism::materialx {
-
-// Whether a published file (its name or path) is marked.
-PRISM_INTERNAL_API bool IsCutoutResource(std::string_view file);
-
-// The marked name of a texture of the material cache ("<sha1>.png",
-// "<sha1>.<UDIM>.png"); empty for other files and marked ones.
-PRISM_INTERNAL_API std::string CutoutResourceName(std::string_view name);
 
 // Gives `name`, a texture of the material cache in `directory`, its marked name
 // too, as a hard link or, where the file system has none, a copy. Returns that

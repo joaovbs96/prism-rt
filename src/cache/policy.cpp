@@ -26,6 +26,14 @@ bool IsHex(std::string_view text)
     return true;
 }
 
+// The digest that starts a published file's name.
+constexpr size_t kDigestLength = 40;
+
+bool StartsWithDigest(std::string_view name)
+{
+    return name.size() > kDigestLength && name[kDigestLength] == '.' && IsHex(name.substr(0, kDigestLength));
+}
+
 uint64_t Bytes(double gib)
 {
     return gib > 0.0 && std::isfinite(gib) ? static_cast<uint64_t>(gib * kGiB) : 0;
@@ -82,6 +90,20 @@ EntryInfo Classify(std::filesystem::path const& relative)
         return info;
     }
     return info;
+}
+
+bool IsCutoutFile(std::string_view file)
+{
+    const size_t slash = file.find_last_of("/\\");
+    if (slash != std::string_view::npos) file.remove_prefix(slash + 1);
+    return StartsWithDigest(file) && file.substr(kDigestLength).starts_with(std::string(kCutoutMark) + ".");
+}
+
+std::string CutoutFileName(std::string_view name)
+{
+    const size_t begin = name.find_last_of('/') + 1; // npos + 1 is 0
+    if (!StartsWithDigest(name.substr(begin)) || IsCutoutFile(name)) return {};
+    return std::string(name).insert(begin + kDigestLength, kCutoutMark);
 }
 
 uint64_t CountedBytes(EntryInfo const& info, std::filesystem::path const& file, uint64_t bytes)

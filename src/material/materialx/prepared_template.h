@@ -1,6 +1,7 @@
 #pragma once
 
 #include "captured_material.h"
+#include "cache/policy.h"
 #include "core/internal_export.h"
 #include "hdmtlx_names.h"
 #include "resolved_resource.h"
@@ -258,7 +259,7 @@ inline bool BuildCompatibleBindings(const CapturedMaterialGraph& graph,
         // Another material binds its files as its own network names them: the
         // prototype's document must agree about its cutout.
         if (match.type=="filename" && match.value &&
-            IsCutoutResource(match.value->getValueString())!=cutouts.contains(CapturedFile(parameter.data.value)))
+            prism::cache::IsCutoutFile(match.value->getValueString())!=cutouts.contains(CapturedFile(parameter.data.value)))
             return false;
         claimedUniforms.insert(index);
         CompatibleBinding binding{node.name,parameter.name,match.name,match.type};

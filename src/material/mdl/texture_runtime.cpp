@@ -1,6 +1,6 @@
 #include "texture_runtime.h"
+#include "cache/policy.h"
 #include "core/utf8_path.h"
-#include "material/materialx/cutout_textures.h"
 #include "renderer/logger.h"
 #include "material/program/texcoord_sets.h"
 
@@ -138,7 +138,7 @@ bool NativeTextureRuntime::prepareImage(const mi::neuraylib::ITexture* texture,
             return unsupported("texture without filesystem backing");
         t.filename = filename;
         t.options = prism::MdlTexturePrepareOptions(texture->get_effective_gamma(0, tile),
-                                                    prism::materialx::IsCutoutResource(t.filename));
+                                                    prism::cache::IsCutoutFile(t.filename));
     }
     // UDIM tiles are independent images; preparing them one after another
     // made a family's cold preparation the longest step of a scene load.
