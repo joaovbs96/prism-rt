@@ -14,10 +14,10 @@ PrismRT --scene scene.usda --device vulkan --output out.png
 | Device | Platform | Hardware | Software |
 | --- | --- | --- | --- |
 | `cpu` | Windows, Linux, macOS | Any | None |
-| `vulkan` | Windows, Linux | A GPU with `VK_KHR_ray_query` and `VK_KHR_acceleration_structure`: for example NVIDIA RTX, AMD RX 6000 and newer, Intel Arc | A GPU driver. DXC comes with the packages and the Vulkan SDK |
+| `vulkan` | Windows, Linux | A GPU with `VK_KHR_ray_query` and `VK_KHR_acceleration_structure`: NVIDIA RTX, AMD Radeon RX 6000 or newer, Intel Arc | A GPU driver. DXC comes with the packages and the Vulkan SDK |
 | `metal` | macOS | Apple silicon; ray tracing in hardware from M3 | DXC, which comes with the packages. Builds with the converter path only also need [Apple's converter](metal_shader_paths.md) |
 
-The Vulkan device has been tested on NVIDIA GPUs, and the Metal device on an M5; results for AMD and Intel are welcome. The [self-test](self_test.md) checks a machine and writes a report to attach to an issue.
+[Tested systems](site/get-started/install.md#tested-systems) lists the GPUs that were tried. AMD and Intel GPUs are not tested yet; results are welcome. The [self-test](self_test.md) checks a machine and writes a report to attach to an issue.
 
 Source builds need the Vulkan SDK or, on macOS, the Metal tools. See [Build PrismRT](building.md).
 
