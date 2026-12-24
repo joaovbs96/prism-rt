@@ -740,6 +740,14 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
 // Incremental updates (incremental.cpp).
 void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot);
 void _ApplyInstancePrimvars(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot);
+// Whether a placement is a shadow catcher (usd/shadow_catcher.h). `values`
+// keeps the primvar of the prims asked for, over several calls.
+using ShadowCatcherValues = std::unordered_map<SdfPath, VtValue, SdfPath::Hash>;
+bool _IsShadowCatcher(HdSceneIndexBaseRefPtr const &index, SdfPath const &path,
+                      std::vector<InstanceLevel> const &chain, ShadowCatcherValues *values);
+// `edited`: the prims an update of the same placements read again; null: all.
+void _ApplyShadowCatchers(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, TfTokenVector const &renderTags,
+                          std::unordered_set<SdfPath, SdfPath::Hash> const *edited = nullptr);
 bool _UpdatePlacements(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot,
                        TfTokenVector const &renderTags,
                        std::unordered_set<SdfPath, SdfPath::Hash> const &dirtyPaths = {},

@@ -1418,6 +1418,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # Light bounced to the backdrop without the subject's colour.
     prism_add_parity_fixture(NAME backdrop_neutral SCENE tests/hydra/fixtures/backdrop.usda
         SPP 64 TOLERANCE 0.005 MEAN_TOLERANCE 0.001 ARGS --backdrop light --backdrop-light-bounce neutral)
+    # Shadow catchers: by an inherited primvar, per instance, on a native
+    # instance and on a sphere; a backdrop takes their place.
+    prism_add_parity_fixture(NAME shadow_catcher SCENE tests/hydra/fixtures/shadow_catcher.usda SPP 64)
+    prism_add_parity_fixture(NAME backdrop_shadow_catcher SCENE tests/hydra/fixtures/shadow_catcher.usda
+        SPP 64 TOLERANCE 0.01 MEAN_TOLERANCE 0.001 ARGS --backdrop light)
     prism_add_parity_fixture(NAME backdrop_azimuth SCENE tests/hydra/fixtures/backdrop.usda
         SPP 64 TOLERANCE 0.01 MEAN_TOLERANCE 0.001 ARGS --backdrop light --backdrop-azimuth 60)
     # A render camera on the wall's side at turn 0: both loaders turn the
@@ -1437,6 +1442,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         prism_add_parity_fixture(NAME backdrop_neutral_vulkan SCENE tests/hydra/fixtures/backdrop.usda
             SPP 64 TOLERANCE 0.005 MEAN_TOLERANCE 0.001 ARGS --backdrop light --backdrop-light-bounce neutral
             CLI_DEVICE vulkan)
+        prism_add_parity_fixture(NAME shadow_catcher_vulkan SCENE tests/hydra/fixtures/shadow_catcher.usda
+            SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE vulkan)
     endif()
     # Curves that set the bounds: with widths, without (the default curve
     # width) and instanced.
