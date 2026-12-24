@@ -4004,9 +4004,12 @@ struct PathTracer {
         float2 light = float2(0.0f, 0.0f);
         const float3 n = normalize(hit.surface.n);
         const float3 side = isZero(hit.surface.n_g) ? n : hit.surface.n_g;
+        // A power of two: every group then takes an equally even part of the
+        // sequence, and the corrections of the levels cancel (catcherShadow).
+        uint draws = kCatcherDraws;
         const uint analytic = backend.analyticLightCount();
-        const uint draws =
-            analytic > kMaxSpatialLights ? min(analytic / kCatcherLightsPerDraw, kCatcherMostDraws) : kCatcherDraws;
+        if (analytic > kMaxSpatialLights)
+            while (draws < kCatcherMostDraws && draws * kCatcherLightsPerDraw < analytic) draws *= 2u;
         uint lights = 1u;
         for (uint k = 0u; k < lights; ++k) {
             sampler.index = number;
