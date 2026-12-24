@@ -2,7 +2,7 @@ PrismRT package (Windows x86_64)
 ================================
 
 PrismRT is a physically-based path tracer. This package contains everything
-needed to view USD scenes in usdview with the PrismRT renderer. Nothing is
+needed to view and render scenes with the PrismRT renderer. Nothing is
 installed and no environment variables are needed.
 
 Quick start
