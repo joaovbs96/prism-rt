@@ -53,7 +53,7 @@ Requirements
     shader converter is neither part of this package nor used by it; only
     PrismRT built from source with it can use it (docs/metal_shader_paths.md).
   - PrismRT Viewer needs nothing else.
-  - About 2 GB of free disk space once extracted.
+  - About 1 GB of free disk space once extracted.
 
 Choosing the device
 -------------------

@@ -74,7 +74,7 @@ Requirements
     Vulkan (its window) and OpenGL 4.5 with EGL, also when PrismRT renders on
     the CPU, and libxkbcommon. Its Open button uses the desktop's file dialog
     (xdg-desktop-portal); without one, name the file after the launcher.
-  - About 2 GB of free disk space once extracted.
+  - About 1 GB of free disk space once extracted.
 
 Choosing the device
 -------------------
