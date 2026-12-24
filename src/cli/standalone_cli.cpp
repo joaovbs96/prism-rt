@@ -618,13 +618,12 @@ int runStandaloneCli(int argc, char** argv) {
         }
         progress.Stage("Building the scene");
         const prism::CommitResult committed = scene.commit();
-        // --output holds alpha when the domes are hidden from the camera or the
-        // background is transparent, and for a scene without one that has shadow
-        // catchers.
+        // --output holds alpha when the domes are hidden from the camera, and for
+        // a scene without one that has shadow catchers or a background behind glass.
         if (!productMode) {
             SceneManager const& manager = prism::detail::SceneAccess::committed(scene);
-            const bool transparent = o.transparentBackground && o.backdrop == prism::BackdropStyle::None;
-            if (!o.domeCameraVisibility || transparent || (manager.noEnvironment && manager.shadowCatchers))
+            if (!o.domeCameraVisibility ||
+                (manager.noEnvironment && (manager.shadowCatchers || o.transparentBackground)))
                 for (auto& var : views.front().vars) var.components = 4;
         }
         // The scene has listed its cache entries: the start trim may run.

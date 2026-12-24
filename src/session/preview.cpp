@@ -648,7 +648,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
             denoiseRequest.settings.prefilter = false;
             try {
                 denoiser->Denoise(denoiseRequest);
-                const bool glass = scene.transparentBackground;
+                const bool glass = scene.transparentBackground();
                 if (glass) {
                     for (size_t p = 0; p < pixels; ++p) denoised[p * 4 + 3] = denoiseInput[p * kDenoiseFloats + 3];
                     device::DenoiseCoverage(*denoiser, denoiseRequest, denoised.data() + 3, 4, true);

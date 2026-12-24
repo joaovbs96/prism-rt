@@ -136,6 +136,7 @@ def Scope "Render"
         rel camera = </World/Camera>
         rel products = [</Render/Product>]
         uniform int2 resolution = (64, 64)
+        bool prism:domeLightCameraVisibility = 0
         bool prism:paths:transparentBackground = 1
         int prism:sampling:samples = 64
     }

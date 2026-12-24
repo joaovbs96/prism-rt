@@ -16,6 +16,7 @@ void Set(Fixture& fixture, bool transparent)
 {
     auto settings = fixture.bridge->GetSettings();
     settings.transparentBackground = transparent;
+    settings.domeLightCameraVisibility = !transparent;
     fixture.bridge->SetSettings(settings);
 }
 

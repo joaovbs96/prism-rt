@@ -68,6 +68,7 @@ struct SceneRenderSettings {
     prism::MneeMode mnee = prism::MneeMode::Auto;
     prism::CausticPassMode causticPass = prism::CausticPassMode::Off;
     bool transparentBackground = false;
+    bool domeVisible = true; // to the camera; false only with transparentBackground, which it decides
     prism::TextureFiltering textureFiltering = prism::TextureFiltering::Filtered;
     bool honorDoubleSided = false;
     bool textureStreaming = true;

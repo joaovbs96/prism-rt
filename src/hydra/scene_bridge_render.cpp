@@ -545,8 +545,7 @@ void SceneBridge::Render()
                        settings.mediumGuiding, settings.emissiveSphereNee, settings.separateDome,
                        settings.rouletteMode, settings.sobolGroups, settings.domeFolding,
                        settings.mnee, settings.causticPass};
-    progressive.transparentEscapes = snapshot->domeCount == 0 || !settings.domeLightCameraVisibility ||
-        snapshot->scene->transparentBackground;
+    progressive.transparentEscapes = snapshot->domeCount == 0 || !settings.domeLightCameraVisibility;
     progressive.previewEnabled = settings.previewEnabled && settings.enableInteractive;
     progressive.previewMode = settings.previewMode == RenderSettings::PreviewMode::Approximate
                                   ? prism::session::PreviewMode::Approximate

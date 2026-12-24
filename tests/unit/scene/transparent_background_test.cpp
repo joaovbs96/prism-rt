@@ -175,9 +175,11 @@ struct Stage {
 
 struct View {
     int samples = 256;
-    bool transparent = true;
+    bool transparent = true; // the background is, also behind glass
+    bool domeVisible = false;
     float adaptive = 0.0f;
     bool denoise = false;
+    bool cpu = false;
 };
 
 struct Pixel { double rgb = 0.0, alpha = 0.0, layers = 0.0; };
@@ -209,8 +211,8 @@ Picture render(prism::Renderer const& renderer, Stage& stage, View const& view =
 {
     stage.scene.commit();
     prism::SessionOptions options;
-    options.device = device;
-    options.allowFallback = device == prism::DevicePreference::Cpu;
+    options.device = view.cpu ? prism::DevicePreference::Cpu : device;
+    options.allowFallback = options.device == prism::DevicePreference::Cpu;
     options.width = options.height = kSize;
     prism::CameraDesc camera;
     camera.projection = prism::CameraDesc::Projection::Orthographic;
@@ -227,6 +229,7 @@ Picture render(prism::Renderer const& renderer, Stage& stage, View const& view =
     options.settings.samples = view.samples;
     options.settings.adaptiveThreshold = view.adaptive;
     options.settings.transparentBackground = view.transparent;
+    options.settings.domeCameraVisibility = view.domeVisible;
     options.settings.pixelSampling = prism::PixelSampling::Center;
     prism::Session session = renderer.createSession(stage.scene, options);
     const prism::RenderResult result = session.render();
@@ -262,6 +265,24 @@ void slab(prism::Renderer const& renderer)
     check(beside.alpha == 0.0 && beside.rgb == 0.0, "the background is empty");
 }
 
+// The setting acts where the camera sees no dome, and nowhere else.
+void condition(prism::Renderer const& renderer)
+{
+    Stage stage(renderer);
+    stage.box(-1.5f, -1.5f, 1.5f, 1.5f, 1.0f, 2.0f, stage.document(surface(dielectric("b", 0.0f))));
+    stage.dome(1.0f);
+    View view;
+    view.samples = 16;
+    view.domeVisible = true;
+    const Picture on = render(renderer, stage, view);
+    view.transparent = false;
+    check(on.rgba == render(renderer, stage, view).rgba, "nothing changes where the camera sees the dome");
+    view.domeVisible = false;
+    const Picture opaque = render(renderer, stage, view);
+    check(opaque.mean(-1, -1, 1, 1).alpha == 1.0 && opaque.mean(-4, -4, 4, -2).alpha == 0.0,
+          "without the setting only the hidden dome is transparent");
+}
+
 // What lies behind the slab: a card with holes, an opaque object, lamps.
 void behind(prism::Renderer const& renderer)
 {
@@ -287,6 +308,7 @@ void behind(prism::Renderer const& renderer)
     stage.scene.addLight(lamp);
     View view;
     view.samples = 1024;
+    view.domeVisible = true; // there is none
     const Picture picture = render(renderer, stage, view);
     checkNear(picture.mean(-3.3, -0.8, -2.7, 0.8).alpha, 1.0 - 0.5 * kThrough, 0.01, "half a card behind glass");
     checkNear(picture.mean(-1.3, -0.8, -0.7, 0.8).alpha, 1.0, 0.0, "an opaque object behind glass");
@@ -324,23 +346,19 @@ void catcher(prism::Renderer const& renderer)
     check(picture.mean(1.0, -1.2, 1.3, 1.2).rgb < 0.02, "a catcher behind glass has no colour of its own");
 }
 
-// Under a white dome the image over white is the ordinary render, whatever
-// the glass: no light is lost and none is counted twice. `lossless`: over
-// white it is the dome itself (the ordinary render of a single rough sheet
-// comes out slightly darker).
-void overWhite(prism::Renderer const& renderer)
+enum Shape { Ball, Sheet, BallInBall, BallInFog };
+struct Glass {
+    char const* name;
+    std::string glass;
+    Shape shape;
+    double least, most;
+    std::string inner;
+    bool lossless = false;
+};
+std::vector<Glass> glasses()
 {
-    enum Shape { Ball, Sheet, BallInBall, BallInFog };
-    struct Case {
-        char const* name;
-        std::string glass;
-        Shape shape;
-        double least, most;
-        std::string inner;
-        bool lossless = false;
-    };
     const std::string smooth = surface(dielectric("b", 0.0f)), rough = surface(dielectric("b", 0.4f));
-    const Case cases[] = {
+    return {
         {"smooth glass", smooth, Ball, 0.05, 0.3},
         {"rough glass", rough, Ball, 0.05, 0.6},
         {"glass with a liquid", smooth, BallInBall, 0.05, 0.4, surface(dielectric("b", 0.0f, "RT", "1.33"))},
@@ -363,25 +381,70 @@ void overWhite(prism::Renderer const& renderer)
          surface("<translucent_bsdf name=\"b\" type=\"BSDF\"><input name=\"color\" type=\"color3\" value=\"1, 1, 1\"/>"
                  "</translucent_bsdf>"), Sheet, 1.0, 1.0},
     };
-    for (Case const& c : cases) {
+}
+// `scale` times a sheet or a ball of 1.5 at (x, z).
+void place(Stage& stage, Glass const& c, float x = 0.0f, float z = 0.0f, float scale = 1.0f)
+{
+    const float r = 1.5f * scale;
+    const prism::MaterialId material = stage.document(c.glass);
+    if (c.shape == Sheet) stage.rectangle(x - r, z - r, x + r, z + r, 0.0f, material);
+    else stage.sphere(x, 0, z, r, material);
+    if (c.shape == BallInBall) stage.sphere(x + 0.2f * scale, 0, z, scale, stage.document(c.inner));
+}
+
+// Under a white dome the image over white is the ordinary render, whatever
+// the glass: no light is lost and none is counted twice. `lossless`: over
+// white it is the dome itself (the ordinary render of a single rough sheet
+// comes out slightly darker).
+void overWhite(prism::Renderer const& renderer)
+{
+    for (Glass const& c : glasses()) {
         if (c.shape == BallInFog && !prism::volume::Supported()) continue;
         Stage stage(renderer);
-        const prism::MaterialId material = stage.document(c.glass);
-        if (c.shape == Sheet) stage.rectangle(-1.5f, -1.5f, 1.5f, 1.5f, 0.0f, material);
-        else stage.sphere(0, 0, 0, 1.5f, material);
-        if (c.shape == BallInBall) stage.sphere(0.2f, 0, 0, 1.0f, stage.document(c.inner));
+        place(stage, c);
         if (c.shape == BallInFog) stage.fog(3.0, 1.0f, 0.6f);
         stage.dome(1.0f);
         View view;
         view.samples = 1024;
         const Pixel clear = render(renderer, stage, view).mean(-1, -1, 1, 1);
         view.transparent = false;
+        view.domeVisible = true;
         const Pixel full = render(renderer, stage, view).mean(-1, -1, 1, 1);
         checkNear(clear.rgb + 1.0 - clear.alpha, c.lossless ? 1.0 : full.rgb, 0.004, std::string(c.name) + " over white");
         checkNear(clear.layers, clear.rgb, 1e-3, std::string(c.name) + ": the light AOVs add up to the colour");
         check(clear.alpha >= c.least && clear.alpha <= c.most,
               std::string(c.name) + " has alpha " + std::to_string(clear.alpha));
         check(full.alpha == 1.0, "the visible dome is opaque");
+    }
+}
+
+// All kinds of glass in one image, which one kernel renders: over white
+// against the ordinary render, a GPU device's against the CPU's.
+void together(prism::Renderer const& renderer)
+{
+    Stage stage(renderer);
+    const std::vector<Glass> all = glasses();
+    const auto x = [](size_t i) { return float(i % 4) * 2.0f - 3.0f; };
+    const auto z = [](size_t i) { return float(i / 4) * 2.4f - 2.4f; };
+    for (size_t i = 0; i < all.size(); ++i) place(stage, all[i], x(i), z(i), 0.5f);
+    stage.dome(1.0f);
+    View view;
+    view.samples = 2048;
+    const Picture picture = render(renderer, stage, view);
+    const bool gpu = device != prism::DevicePreference::Cpu;
+    view.cpu = true;
+    view.transparent = gpu;
+    view.domeVisible = !gpu;
+    const Picture other = render(renderer, stage, view);
+    for (size_t i = 0; i < all.size(); ++i) {
+        const Pixel a = picture.mean(x(i) - 0.5, z(i) - 0.5, x(i) + 0.5, z(i) + 0.5);
+        const Pixel b = other.mean(x(i) - 0.5, z(i) - 0.5, x(i) + 0.5, z(i) + 0.5);
+        if (gpu) {
+            checkNear(a.alpha, b.alpha, 0.008, std::string(all[i].name) + ": the alpha against the CPU's");
+            checkNear(a.rgb, b.rgb, 0.008, std::string(all[i].name) + ": the colour against the CPU's");
+        } else if (!all[i].lossless) {
+            checkNear(a.rgb + 1.0 - a.alpha, b.rgb, 0.008, std::string(all[i].name) + " among others over white");
+        }
     }
 }
 
@@ -440,7 +503,10 @@ void backdrop(prism::Renderer const& renderer)
     prism::AddBackdrop(stage.scene, prism::BackdropOptions{});
     View view;
     view.samples = 4;
-    check(render(renderer, stage, view).mean(-4, -4, 4, 4).alpha == 1.0, "a studio backdrop stays opaque");
+    const Picture on = render(renderer, stage, view);
+    check(on.mean(-0.9, -0.9, 0.9, 0.9).alpha == 1.0, "a studio backdrop stays opaque behind glass");
+    view.transparent = false;
+    check(on.rgba == render(renderer, stage, view).rgba, "the setting changes nothing with a studio backdrop");
 }
 
 } // namespace
@@ -459,10 +525,14 @@ int main(int argc, char** argv)
         slab(renderer);
         behind(renderer);
         catcher(renderer);
-        overWhite(renderer);
+        if (device == prism::DevicePreference::Cpu) {
+            condition(renderer);
+            overWhite(renderer);
+            backdrop(renderer);
+        }
+        together(renderer);
         fog(renderer);
         noise(renderer);
-        backdrop(renderer);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         ++failures;
