@@ -128,11 +128,15 @@ static const uint kBlockersObjects = 2u;
 // The shadow on a catcher (PathTracer::catcherShadow): the light samples of
 // the smallest groups, the probability of one more doubling, the most
 // doublings, the draws one light sample is chosen from, and the sampler
-// group of that choice.
+// group of that choice. Beyond kMaxSpatialLights a light is drawn by its power
+// alone, and one draw per kCatcherLightsPerDraw lights, up to the most, lets
+// each group find the few that reach the point.
 static const uint kCatcherGroup = 4u;
 static const float kCatcherContinue = 0.25f;
 static const uint kCatcherLevels = 5u;
 static const uint kCatcherDraws = 2u;
+static const uint kCatcherLightsPerDraw = 4u;
+static const uint kCatcherMostDraws = 256u;
 static const uint kCatcherChoiceGroup = 3u;
 static const uint kCatcherSalt = 0x5c47c8e1u;
 #endif

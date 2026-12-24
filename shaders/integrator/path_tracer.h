@@ -3998,13 +3998,16 @@ struct PathTracer {
 
     // Light sample `number` of an estimate at a catcher: the luminance it brings
     // past every object (x) and past the catchers (y). Each light sample is one
-    // of kCatcherDraws, chosen by its unshadowed luminance and weighted by
-    // their mean, which leaves little but the visibility to chance.
+    // of `draws`, chosen by its unshadowed luminance and weighted by their
+    // mean, which leaves little but the visibility to chance.
     float2 catcherLight(PRISM_IN(Hit) hit, Sampler sampler, uint number)
     {
         float2 light = float2(0.0f, 0.0f);
         const float3 n = normalize(hit.surface.n);
         const float3 side = isZero(hit.surface.n_g) ? n : hit.surface.n_g;
+        const uint analytic = backend.analyticLightCount();
+        const uint draws =
+            analytic > kMaxSpatialLights ? min(analytic / kCatcherLightsPerDraw, kCatcherMostDraws) : kCatcherDraws;
         uint lights = 1u;
         for (uint k = 0u; k < lights; ++k) {
             sampler.index = number;
@@ -4015,9 +4018,9 @@ struct PathTracer {
             uint shadowBit = 0u;
             float chosen = 0.0f; // the chosen draw's luminance
             float sum = 0.0f;
-            for (uint draw = 0u; draw < kCatcherDraws; ++draw) {
+            for (uint draw = 0u; draw < draws; ++draw) {
                 path.sampler = sampler;
-                path.sampler.index = number * kCatcherDraws + draw;
+                path.sampler.index = number * draws + draw;
                 path.sampler.dimension = 0u;
                 const SurfaceVertex vertex = beginVertex(hit, true);
                 lights = vertex.lights;
@@ -4040,7 +4043,7 @@ struct PathTracer {
                 }
             }
             if (!(chosen > 0.0f)) continue;
-            received *= sum / (chosen * float(kCatcherDraws));
+            received *= sum / (chosen * float(draws));
             const PathRay ray = spawnShadowRay(hit.surface, wi, distance, false);
             // The catchers first; the other objects only where light is left.
             for (uint blockers = kBlockersCatchers; blockers <= kBlockersObjects; ++blockers) {
