@@ -27,6 +27,7 @@ Other launchers
                      folder. Otherwise it passes its arguments through, e.g.
                        ./prism_render.sh --scene my.usd --camera /Camera --spp 256 --output out.png
                      Run ./prism_render.sh --help for all options.
+                     More sample scenes are in bin/assets/scenes.
   prism_viewer.sh    PrismRT Viewer (preview): a small window that shows USD, glTF and
                      OBJ scenes and MaterialX materials (.mtlx) rendered by
                      PrismRT. Open a file with its Open button, drag one onto the

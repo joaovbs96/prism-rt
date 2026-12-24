@@ -26,6 +26,7 @@ Other launchers
                      folder. Otherwise it passes its arguments through, e.g.
                        prism_render.bat --scene my.usd --camera /Camera --spp 256 --output out.png
                      Run prism_render.bat --help for all options.
+                     More sample scenes are in bin\assets\scenes.
   prism_python.bat   The package's Python with PrismRT's Python module (import
                      prismrt) and OpenUSD's (import pxr); arguments go to Python, e.g.
                        prism_python.bat -c "import prismrt; print(prismrt.__version__)"

@@ -524,6 +524,9 @@ def main() -> int:
     for name in ("libprism.so", "libprism_usd.so"):
         copy_file(stage_lib / name, package / "lib" / name, copied)
     copy_tree(stage_lib / "resources", package / "lib/resources", copied)
+    # A sample scene names the resources by the installed library directory.
+    sample = package / "bin/assets/scenes/ShaderballCarPaint.usda"
+    sample.write_bytes(sample.read_bytes().replace(b"/lib64/resources/", b"/lib/resources/"))
     if usdview:
         copy_tree(stage_lib / "usd/plugins", package / "lib/usd/plugins", copied)
     for optional in ("vk_oidn",):
