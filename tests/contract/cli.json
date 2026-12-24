@@ -117,6 +117,7 @@
     "sessionCacheGiB": null,
     "shaderCacheBudgetGiB": null,
     "shaderCacheMaxAgeDays": null,
+    "shadowCatchers": [],
     "sharedTangents": "auto",
     "shutter": null,
     "sobolGroups": 4,
@@ -242,6 +243,7 @@
     "sessionCacheGiB": null,
     "shaderCacheBudgetGiB": null,
     "shaderCacheMaxAgeDays": null,
+    "shadowCatchers": [],
     "sharedTangents": "auto",
     "shutter": null,
     "sobolGroups": 4,
@@ -369,6 +371,7 @@
     "sessionCacheGiB": null,
     "shaderCacheBudgetGiB": null,
     "shaderCacheMaxAgeDays": null,
+    "shadowCatchers": [],
     "sharedTangents": "auto",
     "shutter": null,
     "sobolGroups": 4,
@@ -2435,6 +2438,23 @@
    ],
    "effects": {
     "shaderCacheMaxAgeDays": 3
+   }
+  },
+  "--shadow-catcher /Path": {
+   "flag": "--shadow-catcher",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--shadow-catcher",
+    "/Path"
+   ],
+   "effects": {
+    "shadowCatchers": [
+     "/Path"
+    ]
    }
   },
   "--shared-tangents auto": {

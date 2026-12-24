@@ -46,6 +46,8 @@ struct LoadArgs {
     bool cameras = true, cameraShutters = true;
     // prism::usd::LoadOptions::materialOverrides: a prim path and its material.
     std::vector<std::pair<std::string, MaterialId>> materialOverrides;
+    // prism::usd::LoadOptions::shadowCatchers.
+    std::vector<std::string> shadowCatchers;
 };
 
 struct LoadOutput {

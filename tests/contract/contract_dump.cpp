@@ -95,6 +95,9 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["cameraTarget"] = o.cameraTarget ? Triple(*o.cameraTarget) : "null";
     d["gltfLightScale"] = Number(o.gltfLightScale);
     d["gltfVariant"] = Quote(o.gltfVariant);
+    std::string catchers = "[";
+    for (std::string const &path : o.shadowCatchers) catchers += (catchers.size() > 1 ? ", " : "") + Quote(path);
+    d["shadowCatchers"] = catchers + "]";
     d["environmentColor"] = o.environmentColor ? Triple(*o.environmentColor) : "null";
     d["cameraUp"] = Triple(o.cameraUp);
     d["verticalFov"] = Number(o.verticalFov);

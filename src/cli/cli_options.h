@@ -45,6 +45,8 @@ struct Options {
     float gltfLightScale = 1.0f;
     // --gltf-variant: the KHR_materials_variants variant to draw (docs/gltf.md); empty: none.
     std::string gltfVariant;
+    // --shadow-catcher (repeatable): prim paths (prism::usd::LoadOptions::shadowCatchers).
+    std::vector<std::string> shadowCatchers;
     std::optional<Color3> environmentColor;
     // The studio backdrop (--backdrop, prism:geometry:backdrop; default
     // PRISM_BACKDROP), its up axis (--backdrop-up-axis,
