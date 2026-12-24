@@ -12,7 +12,7 @@ We run the test suite on each platform, on the devices below.
 | Linux x86_64 | CPU, Vulkan |
 | macOS on Apple silicon | CPU, Metal |
 
-Vulkan has been tested on NVIDIA GPUs. AMD and Intel GPUs with `VK_KHR_ray_query` are expected to work, but are not tested; results are welcome ([self-test](../self_test.md)).
+[Tested systems](get-started/install.md#tested-systems) lists what was tried. AMD and Intel GPUs are not tested yet; results are welcome ([self-test](../self_test.md)).
 
 ## Limitations
 
