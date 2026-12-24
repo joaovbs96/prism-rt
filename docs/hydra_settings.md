@@ -236,7 +236,7 @@ See [Colour management](color_management.md).
 | --- | --- | --- | --- | --- | --- |
 | `prism:color:ocioConfig` | empty | | `--ocio-config` | Scene | OpenColorIO config. Empty uses `OCIO`, then `ocio://studio-config-latest` |
 | `prism:color:workingSpace` | empty (`PRISM_WORKING_SPACE`) | | `--working-space` | Scene | Working space, such as `acescg`. Empty uses `renderingColorSpace`, then `lin_rec709` |
-| `prism:color:display`, `prism:color:view` | empty | | `--display`, `--view` | None | Display and view of 8-bit files. Hydra hosts use their own. With the built-in config an empty view is `Un-tone-mapped`; a config of your own keeps its default view |
+| `prism:color:display`, `prism:color:view` | empty | | `--display`, `--view` | None | Display and view of 8-bit files. PrismRT Viewer uses these; other Hydra hosts use their own. With the built-in config an empty view is `Un-tone-mapped`; a config of your own keeps its default view |
 | `prism:color:outputSpace` | empty | | `--output-space` | Restart | Scene-linear colour space of the images given to the host (Hydra) or written to EXR files (CLI, C++, Python). Empty is the working space |
 | `prism:color:exposure` | 0 | any (slider -10 to 10, step 0.1) | `--exposure` | Restart | Exposure in stops, on top of the camera's. Scales the colour, denoised colour and radiance AOVs |
 | `prism:color:aovColorSpace` | read-only | | Hydra | None | The colour space of the colour AOV |
