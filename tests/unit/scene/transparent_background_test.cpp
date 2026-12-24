@@ -60,9 +60,9 @@ std::string dielectric(std::string const& name, float roughness, char const* mod
         "<input name=\"roughness\" type=\"vector2\" value=\"" + r + ", " + r + "\"/>"
         "<input name=\"scatter_mode\" type=\"string\" value=\"" + mode + "\"/></dielectric_bsdf>";
 }
-std::string openPbr(std::string const& inputs, std::string const& transmission = "1")
+std::string openPbr(std::string const& inputs, std::string const& transmission = "1", std::string const& nodes = {})
 {
-    return "<?xml version=\"1.0\"?><materialx version=\"1.39\"><open_pbr_surface name=\"s\" type=\"surfaceshader\">"
+    return "<?xml version=\"1.0\"?><materialx version=\"1.39\">" + nodes + "<open_pbr_surface name=\"s\" type=\"surfaceshader\">"
         "<input name=\"transmission_weight\" type=\"float\" value=\"" + transmission + "\"/>" + inputs +
         "</open_pbr_surface><surfacematerial name=\"m\" type=\"material\"><input name=\"surfaceshader\" "
         "type=\"surfaceshader\" nodename=\"s\"/></surfacematerial></materialx>";
@@ -125,6 +125,17 @@ struct Stage {
         mesh.points = prism::Constant(floats({x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0}, 3));
         mesh.faceVertexIndices = ints({0, 1, 2, 0, 2, 3});
         add(scene.addMesh(mesh), material, catcher);
+    }
+    // Rises towards -x at 60 degrees, its smooth normals at `elevation` degrees.
+    void slope(double elevation, prism::MaterialId material)
+    {
+        const double e = elevation * 3.14159265358979 / 180.0, top = 3.0 * std::sqrt(3.0);
+        const float x = float(std::cos(e)), y = float(std::sin(e)), h = float(top);
+        prism::MeshDesc mesh;
+        mesh.points = prism::Constant(floats({-1.5f, h, -1.5f, -1.5f, h, 1.5f, 1.5f, 0, 1.5f, 1.5f, 0, -1.5f}, 3));
+        mesh.normals = floats({x, y, 0, x, y, 0, x, y, 0, x, y, 0}, 3);
+        mesh.faceVertexIndices = ints({0, 1, 2, 0, 2, 3});
+        add(scene.addMesh(mesh), material);
     }
     // A closed box with its faces outwards.
     void box(float x0, float z0, float x1, float z1, float y0, float y1, prism::MaterialId material)
@@ -346,6 +357,47 @@ void catcher(prism::Renderer const& renderer)
     check(picture.mean(1.0, -1.2, 1.3, 1.2).rgb < 0.02, "a catcher behind glass has no colour of its own");
 }
 
+// Smooth normals 20 degrees nearer the horizon than the sheet's own: glossy
+// reflections pass below the sheet, and yet nothing shows through it.
+void grazing(prism::Renderer const& renderer)
+{
+    const std::string metal = input("base_metalness", "float", "1") + input("specular_roughness", "float", "0.3");
+    const std::string normal = "<input name=\"geometry_normal\" type=\"vector3\" nodename=\"n\"/>";
+    const std::string map =
+        "<normalmap name=\"n\" type=\"vector3\">" + input("in", "vector3", "0.54, 0.5, 1") + "</normalmap>";
+    const std::pair<char const*, std::string> materials[] = {
+        {"smooth metal", openPbr(input("base_metalness", "float", "1") + input("specular_roughness", "float", "0"), "0")},
+        {"rough metal", openPbr(metal, "0")},
+        {"plastic", openPbr(input("specular_roughness", "float", "0.3"), "0")},
+        {"metal with a normal map", openPbr(metal + normal, "0", map)}};
+    for (auto const& [name, text] : materials) {
+        Stage stage(renderer);
+        stage.slope(10.0, stage.document(text));
+        stage.dome(1.0f);
+        View view;
+        const Pixel on = render(renderer, stage, view).mean(-1.4, -1.4, 1.4, 1.4);
+        view.transparent = false;
+        const Pixel off = render(renderer, stage, view).mean(-1.4, -1.4, 1.4, 1.4);
+        checkNear(on.alpha, 1.0, 0.0, std::string(name) + " at a grazing angle");
+        checkNear(on.rgb, off.rgb, 0.002, std::string(name) + " at a grazing angle keeps its light");
+    }
+}
+
+// Glass whose smooth normals are not the sheet's: only its reflection, at 45
+// degrees to the smooth normal, is light.
+void smoothGlass(prism::Renderer const& renderer)
+{
+    Stage stage(renderer);
+    stage.slope(45.0, stage.document(surface(dielectric("b", 0.0f))));
+    stage.dome(1.0f);
+    const double i = std::sqrt(0.5), t = std::sqrt(1.0 - 0.5 / 2.25);
+    const double s = (i - 1.5 * t) / (i + 1.5 * t), p = (1.5 * i - t) / (1.5 * i + t);
+    View view;
+    view.samples = 1024;
+    checkNear(render(renderer, stage, view).mean(-1.4, -1.4, 1.4, 1.4).alpha, 0.5 * (s * s + p * p), 0.002,
+              "the alpha of smooth-shaded glass");
+}
+
 enum Shape { Ball, Sheet, BallInBall, BallInFog };
 struct Glass {
     char const* name;
@@ -525,6 +577,8 @@ int main(int argc, char** argv)
         slab(renderer);
         behind(renderer);
         catcher(renderer);
+        grazing(renderer);
+        smoothGlass(renderer);
         if (device == prism::DevicePreference::Cpu) {
             condition(renderer);
             overWhite(renderer);
