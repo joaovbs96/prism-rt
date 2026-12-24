@@ -1287,8 +1287,10 @@ static_assert(sizeof(LoadResult) > 0);
 static_assert(sizeof(decltype(LoadResult{.mesh = std::declval<MeshId>(), .instance = std::declval<InstanceId>(), .triangles = std::declval<size_t>(), .materials = std::declval<size_t>(), .failedMaterials = std::declval<size_t>(), .meshes = std::declval<std::vector<MeshId>>(), .instances = std::declval<std::vector<InstanceId>>()})) > 0);
 PRISM_CONTRACT_SAME(decltype(LoadResult::failedMaterials), size_t);
 PRISM_CONTRACT_SAME(decltype(LoadResult::instance), InstanceId);
+PRISM_CONTRACT_SAME(decltype(LoadResult::instances), std::vector<InstanceId>);
 PRISM_CONTRACT_SAME(decltype(LoadResult::materials), size_t);
 PRISM_CONTRACT_SAME(decltype(LoadResult::mesh), MeshId);
+PRISM_CONTRACT_SAME(decltype(LoadResult::meshes), std::vector<MeshId>);
 PRISM_CONTRACT_SAME(decltype(LoadResult::triangles), size_t);
 static_assert(sizeof(MtlMaterial) > 0);
 static_assert(sizeof(decltype(MtlMaterial{.desc = std::declval<MaterialDesc>(), .name = std::declval<std::string>(), .names = std::declval<std::vector<std::string>>()})) > 0);
@@ -1300,8 +1302,6 @@ static_assert(sizeof(decltype(MtlMaterialOptions{.name = std::declval<std::strin
 PRISM_CONTRACT_SAME(decltype(MtlMaterialOptions::exportFile), std::filesystem::path);
 PRISM_CONTRACT_SAME(decltype(MtlMaterialOptions::name), std::string);
 PRISM_CONTRACT_SAME(decltype(MtlMaterialOptions::searchPath), std::filesystem::path);
-PRISM_CONTRACT_SAME(decltype(LoadResult::instances), std::vector<InstanceId>);
-PRISM_CONTRACT_SAME(decltype(LoadResult::meshes), std::vector<MeshId>);
 } // namespace prism::obj
 
 namespace prism::usd {
@@ -1312,6 +1312,7 @@ PRISM_CONTRACT_SAME(decltype(BackdropLoadOptions::time), pxr::UsdTimeCode);
 PRISM_CONTRACT_SAME(decltype(BackdropLoadOptions::upAxis), std::optional<UpAxis>);
 PRISM_CONTRACT_SAME(decltype(CameraFromGf(std::declval<pxr::GfCamera const&>())), CameraDesc);
 PRISM_CONTRACT_SAME(decltype(DataWindowPixels(std::declval<std::array<float, 4> const&>(), std::declval<unsigned>(), std::declval<unsigned>())), std::optional<Window>);
+PRISM_CONTRACT_SAME(decltype(EnableSceneFilePlugins()), bool);
 PRISM_CONTRACT_SAME(decltype(Load(std::declval<Scene&>(), std::declval<pxr::UsdStageRefPtr const&>(), std::declval<LoadOptions const&>())), LoadResult);
 PRISM_CONTRACT_SAME(decltype(Load(std::declval<Scene&>(), std::declval<pxr::UsdStageRefPtr const&>())), LoadResult);
 PRISM_CONTRACT_SAME(decltype(LoadCamera(std::declval<pxr::UsdStageRefPtr const&>(), std::declval<pxr::SdfPath const&>(), std::declval<pxr::UsdTimeCode>(), std::declval<Shutter const&>())), CameraDesc);
@@ -1469,6 +1470,5 @@ PRISM_CONTRACT_SAME(decltype(WriteProduct(std::declval<RenderProductSpec const&>
 static_assert(sizeof(WriteProductOptions) > 0);
 static_assert(sizeof(decltype(WriteProductOptions{.materialAovs = std::declval<std::vector<std::string>>()})) > 0);
 PRISM_CONTRACT_SAME(decltype(WriteProductOptions::materialAovs), std::vector<std::string>);
-PRISM_CONTRACT_SAME(decltype(EnableSceneFilePlugins()), bool);
 static_assert(sizeof(kSceneFilePluginsEnabled) > 0);
 } // namespace prism::usd
