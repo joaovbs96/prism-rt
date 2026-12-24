@@ -40,14 +40,16 @@ void LeavingFilter(RTCFilterFunctionNArguments const* args)
                                                     std::numeric_limits<float>::infinity(), true);
         if (hit.t < 0.0f) {
             // Only Embree finds it, at a joint or at the silhouette. A ray that starts on the
-            // piece, to the error of Embree's distance, goes into the tube.
+            // piece, to the error of Embree's distance, goes into the tube. Embree also lets a
+            // piece begin early by a fixed amount, much of a very short one's length.
             const float3 ng(RTCHitN_Ng_x(args->hit, args->N, i), RTCHitN_Ng_y(args->hit, args->N, i),
                             RTCHitN_Ng_z(args->hit, args->N, i));
             const float3 dP(v1.x - v0.x, v1.y - v0.y, v1.z - v0.z);
             const float radius = max(v0.w, v1.w);
             const float error = min(3.0e-7f * dot(dP, dP) / radius, 0.25f * radius);
             const float height = -RTCRayN_tfar(args->ray, args->N, i) * dot(direction, normalize(ng));
-            if (height <= error) args->valid[i] = 0;
+            const float3 p = origin + RTCRayN_tfar(args->ray, args->N, i) * direction - float3(v0.x, v0.y, v0.z);
+            if (height <= error || dot(p, dP) + v0.w * (v1.w - v0.w) < -1.0e-3f * dot(dP, dP)) args->valid[i] = 0;
             continue;
         }
         if (roundConePasses(hit.t, direction, hit.ng, v0, v1, hit.u)) {
