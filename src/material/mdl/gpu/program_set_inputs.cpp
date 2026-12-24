@@ -75,6 +75,7 @@ ProgramSetMaterial ProgramSetMaterialOf(Material const* material)
     result.owner = program->owner_identity;
     result.constantCutout = mdl->constant_cutout();
     result.reflectionOnly = mdl->reflectionOnly();
+    result.refractionOnly = program->refraction_only;
     result.setsNormals = program->sets_normals;
     result.dispersive = mdl->dispersive();
     result.thinWall = mdl->thinTransmissive();

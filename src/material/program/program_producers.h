@@ -50,6 +50,7 @@ struct ProgramSetMaterial {
     void const* owner = nullptr;  // the producer context; one per material set
     std::optional<float> constantCutout;
     bool reflectionOnly = false;
+    bool refractionOnly = false;  // the program's BSDF transmits by refraction alone (kMaterialRefractionOnly)
     bool setsNormals = false;     // the program's BSDFs take a normal of their own (kMaterialSetsNormals)
     bool dispersive = false;      // Material::dispersive
     bool thinWall = false;        // Material::thinTransmissive

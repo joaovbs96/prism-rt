@@ -865,6 +865,24 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 FIXTURES_REQUIRED prism_parity_leaning_normals${_suffix})
         endforeach()
     endforeach()
+    # Lamps behind an open sheet and inside a block of rough glass: next-event estimation gives the
+    # brightness of BSDF sampling alone (converged: the expected means).
+    foreach(_device IN LISTS _prism_leaning_normals_devices)
+        set(_suffix "")
+        if(NOT _device STREQUAL "cpu")
+            set(_suffix _${_device})
+        endif()
+        prism_add_parity_fixture(NAME rough_glass_lamps${_suffix} SCENE tests/hydra/fixtures/rough_glass_lamps.usda
+            WIDTH 48 HEIGHT 24 SPP 256 CLI_DEVICE ${_device} NO_DOME)
+        add_test(NAME prism_rough_glass_lamps_sheet${_suffix}
+            COMMAND prism_compare_images "${prism_parity_rough_glass_lamps${_suffix}_dir}/cli/image.exr"
+                --expect-mean 4.784 --mean-tolerance 0.15 --crop 7 7 17 17)
+        add_test(NAME prism_rough_glass_lamps_block${_suffix}
+            COMMAND prism_compare_images "${prism_parity_rough_glass_lamps${_suffix}_dir}/cli/image.exr"
+                --expect-mean 5.014 --mean-tolerance 0.15 --crop 31 7 41 17)
+        set_tests_properties(prism_rough_glass_lamps_sheet${_suffix} prism_rough_glass_lamps_block${_suffix} PROPERTIES
+            FIXTURES_REQUIRED prism_parity_rough_glass_lamps${_suffix})
+    endforeach()
     # A lamp inside coarse rough glass: next-event estimation gives the brightness of BSDF sampling alone.
     foreach(_sampling mis bsdf)
         add_test(NAME prism_inner_reflection_lamp_${_sampling}_render
