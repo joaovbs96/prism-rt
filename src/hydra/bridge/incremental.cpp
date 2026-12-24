@@ -820,19 +820,24 @@ bool _IsShadowCatcher(HdSceneIndexBaseRefPtr const &index, SdfPath const &path,
     auto valueOf = [&](SdfPath const &owner, size_t instance) {
         auto [it, added] = values->try_emplace(owner);
         if (added)
-            if (HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(index->GetPrim(owner).dataSource)) {
-                PrimvarData data = _Primvar(primvars, prism::usd::ShadowCatcherPrimvar());
-                if (prism::usd::OneShadowCatcherValueForAll(data.value, data.interpolation)) {
-                    static std::once_flag warned;
-                    std::call_once(warned, [&] {
-                        TF_WARN("PrismRT: %s", prism::usd::ShadowCatcherArrayWarning(owner).c_str());
-                    });
-                }
-                it->second = std::move(data.value);
-            }
+            if (HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(index->GetPrim(owner).dataSource))
+                it->second = _Primvar(primvars, prism::usd::ShadowCatcherPrimvar()).value;
         return prism::usd::ShadowCatcherValue(it->second, instance);
     };
-    if (const std::optional<bool> own = valueOf(path, 0)) return *own;
+    if (const std::optional<bool> own = valueOf(path, 0)) {
+        if (prism::usd::HasUnusedShadowCatcherValues((*values)[path])) {
+            static std::once_flag warned;
+            std::call_once(warned, [&] {
+                // The array of a prototype is mostly its instancer's.
+                SdfPath owner = path;
+                if (!chain.empty() && valueOf(chain.back().instancerPath, 0) &&
+                    (*values)[chain.back().instancerPath] == (*values)[path])
+                    owner = chain.back().instancerPath;
+                TF_WARN("PrismRT: %s", prism::usd::ShadowCatcherArrayWarning(_PrototypePrimPath(owner)).c_str());
+            });
+        }
+        return *own;
+    }
     for (auto level = chain.rbegin(); level != chain.rend(); ++level)
         if (const std::optional<bool> value = valueOf(level->instancerPath, size_t(std::max(level->sourceIndex, 0))))
             return *value;

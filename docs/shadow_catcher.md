@@ -28,7 +28,7 @@ PrismRT --scene car.usda --shadow-catcher /World/Floor --dome-camera-visibility 
 | Python | `shadow_catcher=True` on an instance; `prism.usd.load(scene, source, shadow_catchers=["/World/Floor"])` |
 | C++ | `InstanceDesc::shadowCatcher`; `usd::LoadOptions::shadowCatchers` |
 
-The interpolation of an array on a `PointInstancer` belongs to the primvar's metadata. Without it, the first value holds for all instances, and PrismRT warns:
+The interpolation of an array on a `PointInstancer` belongs to the primvar's metadata. Without it, the prototypes below the instancer inherit the array and take its first value, and PrismRT warns:
 
 ```usda
 def PointInstancer "Tiles"
@@ -67,6 +67,6 @@ The shadow is the direct light the catcher receives, divided by what it would re
 - Light that other objects bounce to the catcher does not count, so the shadow is a little darker than on a real floor next to bright objects.
 - Solid glass casts a full shadow.
 - Next to an emissive mesh, the parts of the mesh that hide each other also count as shadow. This can leave a faint haze on the catcher.
-- Where each of hundreds of small emissive meshes, or of tens of thousands of lights, reaches only a small part of the catcher, the shadow can be too weak, and more samples do not cure it.
+- With more than 64 lights, the shadow can be too weak where the only light that reaches a place is much weaker than the others, and more samples hardly help. The same holds where each of hundreds of small emissive meshes, or of tens of thousands of lights, reaches only a small part of the catcher.
 - Volumes can shade a catcher, but cannot be one.
 - The [caustic pass](hydra_settings.md#caustic-pass) is off in scenes with a shadow catcher, with a warning.

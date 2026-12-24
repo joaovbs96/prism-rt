@@ -32,18 +32,17 @@ inline std::optional<bool> ShadowCatcherValue(pxr::VtValue const& value, size_t 
     return instance < values.size() ? std::optional(bool(values.AsConst()[instance])) : std::nullopt;
 }
 
-// An array without a per-instance interpolation: its first value holds for all.
-inline bool OneShadowCatcherValueForAll(pxr::VtValue const& value, pxr::TfToken const& interpolation)
+// Whether a gprim's value, its own or an inherited one, has more than the first
+// value, which holds for the whole gprim.
+inline bool HasUnusedShadowCatcherValues(pxr::VtValue const& value)
 {
-    return interpolation == "constant" && value.IsHolding<pxr::VtBoolArray>() &&
-        value.UncheckedGet<pxr::VtBoolArray>().size() > 1;
+    return value.IsHolding<pxr::VtBoolArray>() && value.UncheckedGet<pxr::VtBoolArray>().size() > 1;
 }
 
 inline std::string ShadowCatcherArrayWarning(pxr::SdfPath const& path)
 {
-    return "primvars:prism:shadowCatcher of <" + path.GetString() + "> has several values but constant "
-           "interpolation: the first one holds for everything. A PointInstancer's value per instance needs "
-           "interpolation = \"vertex\"";
+    return "primvars:prism:shadowCatcher of <" + path.GetString() + "> has several values, and the objects "
+           "at or below it take the first one. A PointInstancer's value per instance needs interpolation = \"vertex\"";
 }
 
 } // namespace prism::usd
