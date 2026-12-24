@@ -176,12 +176,15 @@ def test_session(folder: Path) -> None:
     if pictures.WINDOWS or pictures.MACOS:
         return
     server = folder / "xvfb-run"
-    server.write_text(f'#!/bin/sh\nfor client; do :; done\nDISPLAY=:77 "$client"\ntouch "{folder}/ended"\n', encoding="utf-8")
+    server.write_text(f'#!/bin/sh\nfor client; do :; done\nsleep 600 &\necho $! > "{folder}/left"\n'
+                      f'DISPLAY=:77 "$client"\ntouch "{folder}/ended"\n', encoding="utf-8")
     server.chmod(0o755)
     path, os.environ["PATH"] = os.environ["PATH"], f"{folder}:{os.environ['PATH']}"
     with pictures.session("x11", folder, {"PATH": "/usr/bin:/bin", "WAYLAND_DISPLAY": "wayland-0"}) as (env, _):
         check(env.get("DISPLAY") == ":77" and "WAYLAND_DISPLAY" not in env, f"the X11 session has only an X11 display: {env}")
     check((folder / "ended").exists(), "the display server ends with the session")
+    left = subprocess.run(["ps", "-o", "stat=", "-p", (folder / "left").read_text().strip()], capture_output=True, text=True).stdout
+    check(not left.strip() or left.startswith("Z"), f"nothing that the server's wrapper started is left: {left}")
     os.environ["PATH"] = str(folder / "nothing")
     try:
         with pictures.session("wayland", folder, {}):
@@ -205,7 +208,7 @@ elif sys.argv[1] == "usdview":
     if case["picture"]:
         shutil.copy(here / case["picture"], out / "picture.png")
         shutil.copy(here / case["picture"], out / "window.png")
-    print(case["line"])
+    sys.stdout.buffer.write(case["line"].encode("utf-8"))
     sys.exit(case["code"])
 else:
     steps = words[words.index("--steps") + 1].split(";")
@@ -315,9 +318,10 @@ def test_no_driver(folder: Path) -> None:
 def test_package(folder: Path, package: Path) -> None:
     def run(name: str, *options: str) -> tuple[int, str]:
         done = subprocess.run([sys.executable, "-I", str(SCRIPT), str(package), "--out", str(folder / name), "--session", "desktop",
-                               "--only", "*/prism_viewer-*", *options], capture_output=True, text=True, encoding="utf-8",
+                               "--only", "*/prism_viewer-*", *options], capture_output=True, text=True, encoding="ascii", errors="replace",
                               env={**os.environ, "DISPLAY": ":0", "PYTHONUTF8": "1"}, timeout=120)
-        return done.returncode, done.stdout + done.stderr + (folder / name / "summary.txt").read_text(encoding="utf-8")
+        summary = folder / name / "summary.txt"
+        return done.returncode, done.stdout + done.stderr + (summary.read_text(encoding="utf-8") if summary.is_file() else "")
 
     (package / "viewer.png").write_bytes(png(paint(box, noise=0.1)))
     code, text = run("no shot")
@@ -350,6 +354,11 @@ def test_package(folder: Path, package: Path) -> None:
         launcher.unlink()
     code, text = run("missing", *both, "--allow-not-run", "desktop/*")
     check(code == 1 and "the package has no prism_viewer" in text, f"a missing launcher fails (exit {code}):\n{text}")
+    (package / "case.json").write_text(json.dumps({"facts": {}, "picture": "", "line": "Library not loaded: \u65e5", "code": 1}), encoding="utf-8")
+    code, text = run("other letters", "--only", "desktop/usdview-storm")
+    check(code == 1 and "Library not loaded: \u65e5" in text, f"letters outside the console's code page do no harm (exit {code}):\n{text}")
+    code, text = run("nothing", "--only", "desktop/usdveiw-*")
+    check(code == 2 and "names no check" in text, f"a pattern without a match is an error (exit {code}):\n{text}")
     code, text = run("no viewer", "--no-viewer")
     check(code == 0 and "not run    desktop/prism_viewer-cpu" in text, f"a package can be without the viewer (exit {code}):\n{text}")
 
@@ -362,7 +371,7 @@ def main() -> int:
         test_png(Path(folder))
         test_launchers(Path(folder))
         test_session(Path(folder))
-        package = Path(folder) / "a package"
+        package = Path(folder) / "R&D"
         stand_ins(package)
         test_usdview(Path(folder), package)
         test_no_driver(Path(folder))

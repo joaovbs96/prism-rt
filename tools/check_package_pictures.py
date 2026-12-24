@@ -34,6 +34,7 @@ import os
 import re
 import runpy
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -416,8 +417,9 @@ def clean_environment(out: Path, extra: dict) -> dict:
 
 def run(command: list[str], env: dict, folder: Path, limit: float, meanwhile=lambda: None) -> tuple[int, str]:
     """Runs a launcher until it and all programs that it started have ended; they share its output."""
-    if WINDOWS:  # cmd's own rules for a quoted batch file with quoted arguments
-        command = f'"{env["ComSpec"]}" /d /s /c "{subprocess.list2cmdline(command)}"'
+    if WINDOWS:  # quotes around every part: cmd reads an & outside of them as the end of the command
+        quoted = " ".join(f'"{part}"' for part in command)
+        command = f'"{env["ComSpec"]}" /d /s /c "{quoted}"'
     pieces = []
     process = subprocess.Popen(command, env=env, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
@@ -614,6 +616,20 @@ def take_desktop(folder: Path, tool, env: dict) -> None:
         (folder / "desktop.done").write_text(said, encoding="utf-8")
 
 
+def end_server(process: subprocess.Popen) -> None:
+    """Ends a display server with all that its wrapper started: they are one process group, and nothing else is in it."""
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        process.wait(30)
+    end = time.monotonic() + 30
+    with contextlib.suppress(ProcessLookupError):  # raised once the group is empty
+        os.killpg(process.pid, signal.SIGTERM)
+        while time.monotonic() < end:
+            process.poll()
+            os.killpg(process.pid, 0)
+            time.sleep(0.2)
+        print(f"           a display server is left running (process group {process.pid})", flush=True)
+
+
 @contextlib.contextmanager
 def session(name: str, out: Path, env: dict):
     """Starts a display server of its own. Gives the environment of its programs and its tool for a picture."""
@@ -643,13 +659,12 @@ def session(name: str, out: Path, env: dict):
         command = [part.format(socket="prism-pictures", config=work / "weston.ini", client=client) for part in SERVERS[server]]
         command[0] = shutil.which(command[0])
         with (out / f"{name}-server.txt").open("wb") as log:
-            process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+            process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
             try:
                 end = time.monotonic() + 60
                 while not found.exists() and process.poll() is None and time.monotonic() < end:
                     time.sleep(0.2)
                 if not found.exists():
-                    process.terminate()
                     raise NotRun(f"the display server ({server}) did not start: see {Path(log.name).name}")
                 env.update(line.split("=", 1) for line in found.read_text(encoding="utf-8").splitlines() if not line.endswith("="))
                 for variable in removed:
@@ -662,14 +677,12 @@ def session(name: str, out: Path, env: dict):
                 yield env, spectacle
             finally:
                 found.unlink(missing_ok=True)  # the client ends, and the server with it
-                try:
-                    process.wait(30)
-                except subprocess.TimeoutExpired:
-                    process.terminate()
-                    process.wait(30)
+                end_server(process)
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(errors="replace")  # a pipe can have a code page without the letters of a path or message
     parser = argparse.ArgumentParser(description="Checks that the programs of an unpacked PrismRT package show the right picture.")
     parser.add_argument("package", type=Path, help="folder of the unpacked package")
     parser.add_argument("--out", type=Path, default=Path("package-pictures"), help="new folder for the pictures and the summary")
@@ -688,7 +701,6 @@ def main() -> int:
         parser.error(f"{package} is not an unpacked package: it has no {SCENE}")
     if out.exists() and any(out.iterdir()):
         parser.error(f"{out} is not empty: name a new folder")
-    (out / "home").mkdir(parents=True, exist_ok=True)
 
     env = clean_environment(out, dict(pair.split("=", 1) for pair in args.env))
     check = Check(package, out, env, args.limit)
@@ -696,20 +708,25 @@ def main() -> int:
     allowed = args.allow_not_run + ["*/prism_viewer-*"] * args.no_viewer
     gpu = "metal" if MACOS else "vulkan"
     devices = {"cpu": "cpu", **({"gpu": gpu} if args.gpu else {})}
+    plan = {}
+    for name in args.session or (["desktop"] if WINDOWS or MACOS else list(SESSIONS)):
+        kinds = {"storm": (STORM, "cpu", None), **{kind: (PRISM, device, None) for kind, device in devices.items()}}
+        kinds.update((kind, (PRISM, "cpu", settings)) for kind, (where, settings) in USER_SETTINGS.items() if name in where)
+        cases = {f"usdview-{kind}": lambda folder, e, tool, s=name, k=k: check.usdview(folder, e, EXPECTED[s], k[0], k[1], tool, k[2])
+                 for kind, k in kinds.items()}
+        cases |= {f"prism_viewer-{kind}": lambda folder, e, tool, d=d: check.viewer(folder, e, d, tool)
+                  for kind, d in devices.items()}
+        plan[name] = {case: work for case, work in cases.items() if fnmatch.fnmatch(f"{name}/{case}", args.only)}
+    if not any(plan.values()):
+        parser.error(f"--only {args.only} names no check of a window program")
+
+    (out / "home").mkdir(parents=True, exist_ok=True)
     for kind, device in devices.items():
         check.case(f"prism_render-{kind}", lambda folder: check.render(folder, device), allowed)
     if check.results[0]["result"] != "passed":
         check.stopped = "prism_render has no picture to compare with"
 
-    linux = not (WINDOWS or MACOS)
-    for name in args.session or (list(SESSIONS) if linux else ["desktop"]):
-        kinds = {"storm": (STORM, "cpu", None), **{kind: (PRISM, device, None) for kind, device in devices.items()},
-                 **{kind: (PRISM, "cpu", settings) for kind, (where, settings) in USER_SETTINGS.items() if name in where}}
-        cases = {f"usdview-{kind}": lambda folder, e, tool, r=r, d=d, s=s: check.usdview(folder, e, EXPECTED[name], r, d, tool, s)
-                 for kind, (r, d, s) in kinds.items()}
-        cases |= {f"prism_viewer-{kind}": lambda folder, e, tool, d=d: check.viewer(folder, e, d, tool)
-                  for kind, d in devices.items()}
-        cases = {case: work for case, work in cases.items() if fnmatch.fnmatch(f"{name}/{case}", args.only)}
+    for name, cases in plan.items():
         if not cases:
             continue
         try:
