@@ -115,12 +115,14 @@ if(PRISM_BUILD_HYDRA)
     add_test(NAME prism_gltf_camera_equals_lookat
         COMMAND prism_compare_images "${_prism_gltf}/camera_name.exr" "${_prism_gltf}/camera_lookat.exr" --tolerance 1e-3)
     add_test(NAME prism_gltf_camera_differs_when_orthographic
-        COMMAND prism_compare_images "${_prism_gltf}/camera_name.exr" "${_prism_gltf}/camera_ortho.exr" --tolerance 1e-3)
+        COMMAND ${CMAKE_COMMAND} -DCOMPARE=$<TARGET_FILE:prism_compare_images>
+            "-DREFERENCE=${_prism_gltf}/camera_name.exr" "-DACTUAL=${_prism_gltf}/camera_ortho.exr" -DTOLERANCE=0.001
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/expect_compare_failure.cmake)
     set_tests_properties(prism_gltf_camera_name_equals_index PROPERTIES
         FIXTURES_REQUIRED "prism_gltf_camera_name;prism_gltf_camera_index")
     set_tests_properties(prism_gltf_camera_equals_lookat PROPERTIES
         FIXTURES_REQUIRED "prism_gltf_camera_name;prism_gltf_camera_lookat")
-    set_tests_properties(prism_gltf_camera_differs_when_orthographic PROPERTIES WILL_FAIL TRUE
+    set_tests_properties(prism_gltf_camera_differs_when_orthographic PROPERTIES
         FIXTURES_REQUIRED "prism_gltf_camera_name;prism_gltf_camera_ortho")
     add_test(NAME prism_gltf_camera_unknown
         COMMAND PrismRT ${_prism_gltf_camera_args} --camera nope --output "${_prism_gltf}/camera_unknown.exr")

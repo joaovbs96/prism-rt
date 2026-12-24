@@ -8,6 +8,10 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/compare_images.cpp")
     target_link_libraries(prism_compare_images PRIVATE OpenImageIO::OpenImageIO)
     set_target_properties(prism_compare_images PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    add_test(NAME prism_compare_images_test
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/compare_images_test.py"
+            $<TARGET_FILE:prism_compare_images>)
+    set_tests_properties(prism_compare_images_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
 endif()
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/render.cpp")
     add_executable(prism_hydra_render tests/hydra/render.cpp)

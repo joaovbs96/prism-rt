@@ -89,7 +89,7 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             --expect-mean 0 --mean-tolerance 1000 --min-peak 0.05)
     set_tests_properties(prism_parity_default_dome_lit PROPERTIES FIXTURES_REQUIRED prism_parity_default_dome)
     prism_add_parity_fixture(NAME default_dome_off SCENE tests/hydra/fixtures/default_dome_unlit.usda
-        ARGS --default-dome false)
+        ARGS --default-dome false ALLOW_BLACK)
     foreach(_frontend IN ITEMS cli hydra)
         add_test(NAME prism_parity_default_dome_off_${_frontend}_black
             COMMAND prism_compare_images "${prism_parity_default_dome_off_dir}/${_frontend}/image.exr"
