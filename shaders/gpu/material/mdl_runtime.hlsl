@@ -352,6 +352,10 @@ bool mdl_read_rodata_as_bool(int offs) { return prism_rodata_bool(offs); }
 
 bool tex_texture_isvalid(int tex) { return prism_mdl_texture_valid(prism_texture_index(tex)); }
 
+// math::isfinite(float) of programs with a hair BSDF (ConfigureHlslBackend), on the bits for every
+// target: a compiler may drop a float test of a fast-math value.
+bool prism_mdl_isfinite(float v) { return (asuint(v) & 0x7fffffffu) < 0x7f800000u; }
+
 // MDL's adapt_normal hook (backend option use_renderer_adapt_normal): the
 // init function adapts the normal a material sets before it sets it. The
 // rule is the integrator's (shading_normal.h, shared with the CPU texture

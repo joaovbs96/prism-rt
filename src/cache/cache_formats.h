@@ -26,8 +26,8 @@
     X(kGeneratedMdlFile, 2, "generated MDL templates: the file layout")                      \
     X(kGeneratedMdlKey, 3, "generated MDL templates: the key")                               \
     X(kShaders, 3, "SPIR-V and pipeline caches: the key and the compiler options")          \
-    X(kGpuPrograms, 16, "translated GPU programs (gpu-programs/): key and file layout")      \
-    X(kGpuStructure, 15, "structural keys of GPU programs (gpu-structure/)")                 \
+    X(kGpuPrograms, 17, "translated GPU programs (gpu-programs/): key and file layout")      \
+    X(kGpuStructure, 16, "structural keys of GPU programs (gpu-structure/)")                 \
     X(kGpuLinkUnits, 2, "translated link units of GPU programs (gpu-link-units/)")          \
     X(kCacheLayout, 2, "the versioned store folder (v<N>) and its housekeeping files")      \
     X(kSessionManifest, 1, "session manifests (.sessions/<id>.manifest)")                   \

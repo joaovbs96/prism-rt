@@ -27,6 +27,8 @@ constexpr uint32_t kOpIsInf = 157;
 constexpr uint32_t kOpSelect = 169;
 constexpr uint32_t kOpBitwiseAnd = 199;
 constexpr uint32_t kOpPhi = 245;
+constexpr uint32_t kOpLoopMerge = 246;
+constexpr uint32_t kOpLabel = 248;
 constexpr uint32_t kCapabilityFloat64 = 10;
 constexpr uint32_t kDecorationNonUniform = 5300;
 constexpr uint32_t kSignedZeroInfNanPreserve = 4461;
@@ -81,6 +83,74 @@ size_t TestsAfterInfiniteArithmetic(std::vector<uint32_t> const& words)
 
 } // namespace
 
+SpirvFloatLoops CountSpirvFloatLoops(const void* spirv, size_t bytes)
+{
+    std::vector<uint32_t> words(bytes / 4);
+    std::memcpy(words.data(), spirv, words.size() * 4);
+    std::unordered_map<uint32_t, const uint32_t*> phis, steps; // by result: OpPhi, OpFAdd and OpFSub
+    std::unordered_map<uint32_t, uint32_t> bits;               // a bitcast to its operand
+    std::unordered_set<uint32_t> constants, masks, tested;
+    std::vector<const uint32_t*> block, headers; // the phis of the current block, the only phi of a loop's header
+    for (size_t i = 5; i < words.size(); i += words[i] >> 16) {
+        const uint32_t count = words[i] >> 16, opcode = words[i] & 0xffffu;
+        if (count == 0 || i + count > words.size()) return {};
+        const uint32_t* const w = &words[i];
+        if (opcode == kOpConstant && count == 4) {
+            constants.insert(w[2]);
+            if (w[3] == kAllButSign) masks.insert(w[2]);
+        } else if (opcode == kOpLabel) {
+            block.clear();
+        } else if (opcode == kOpPhi) {
+            phis[w[2]] = w;
+            block.push_back(w);
+        } else if (opcode == kOpLoopMerge) {
+            if (block.size() == 1) headers.push_back(block[0]);
+        } else if ((opcode == kOpFAdd || opcode == kOpFSub) && count == 5) {
+            steps[w[2]] = w;
+        } else if (opcode == kOpBitcast && count == 4) {
+            bits[w[2]] = w[3];
+        } else if (opcode == kOpBitwiseAnd && count == 5) {
+            for (int k : {3, 4})
+                if (const auto cast = bits.find(w[k]); cast != bits.end() && masks.count(w[7 - k]))
+                    tested.insert(cast->second);
+        }
+    }
+    // The value a loop's step adds a constant to, or 0.
+    const auto stepped = [&](uint32_t value) {
+        const auto step = steps.find(value);
+        if (step == steps.end()) return 0u;
+        const uint32_t* const w = step->second;
+        return constants.count(w[4]) ? w[3] : constants.count(w[3]) ? w[4] : 0u;
+    };
+    std::unordered_set<uint32_t> variables;
+    for (const uint32_t* phi : headers)
+        for (uint32_t k = 3; k < phi[0] >> 16; k += 2)
+            if (stepped(phi[k]) == phi[2]) variables.insert(phi[2]);
+    SpirvFloatLoops result;
+    result.loops = variables.size();
+    for (uint32_t variable : variables) {
+        // Back through phis and the steps of such loops to the values they start from.
+        std::unordered_set<uint32_t> seen{variable};
+        std::vector<uint32_t> open{variable};
+        bool untested = false;
+        while (!open.empty()) {
+            const uint32_t value = open.back();
+            open.pop_back();
+            if (constants.count(value) || tested.count(value)) continue;
+            if (const auto phi = phis.find(value); phi != phis.end()) {
+                for (uint32_t k = 3; k < phi->second[0] >> 16; k += 2)
+                    if (seen.insert(phi->second[k]).second) open.push_back(phi->second[k]);
+            } else if (const uint32_t from = stepped(value); variables.count(from)) {
+                if (seen.insert(from).second) open.push_back(from);
+            } else {
+                untested = true;
+            }
+        }
+        result.untested += untested;
+    }
+    return result;
+}
+
 std::string SpirvRuleViolation(const void* spirv, size_t bytes)
 {
     std::vector<uint32_t> words(bytes / 4);
@@ -117,6 +187,9 @@ std::string SpirvRuleViolation(const void* spirv, size_t bytes)
     if (const size_t undefined = TestsAfterInfiniteArithmetic(words))
         violation += std::format("{}{} tests for infinity on the result of arithmetic on one",
                                  violation.empty() ? "" : "; ", undefined);
+    if (const SpirvFloatLoops loops = CountSpirvFloatLoops(spirv, bytes); loops.untested)
+        violation += std::format("{}{} loops that a NaN may never leave", violation.empty() ? "" : "; ",
+                                 loops.untested);
     if (float64) violation += std::format("{}64-bit floats, which some devices lack", violation.empty() ? "" : "; ");
     return violation;
 }
