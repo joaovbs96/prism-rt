@@ -23,10 +23,22 @@ PrismRT --scene car.usda --shadow-catcher /World/Floor --dome-camera-visibility 
 | Where | How |
 | --- | --- |
 | USD, in every front end | `bool primvars:prism:shadowCatcher = true` on a mesh, sphere, curves or implicit shape, or on a prim above it. The nearest value holds, so `false` lower down takes a part out |
-| `PointInstancer` | One value on the instancer for all instances, or a `bool[]` with one value per instance |
+| `PointInstancer` | One value on the instancer for all instances, or a `bool[]` with one value per instance and `interpolation = "vertex"` |
 | Command line | `--shadow-catcher PRIMPATH`: the geometry at or under the prim. Repeat it for more prims |
 | Python | `shadow_catcher=True` on an instance; `prism.usd.load(scene, source, shadow_catchers=["/World/Floor"])` |
 | C++ | `InstanceDesc::shadowCatcher`; `usd::LoadOptions::shadowCatchers` |
+
+The interpolation of an array on a `PointInstancer` belongs to the primvar's metadata. Without it, the first value holds for all instances, and PrismRT warns:
+
+```usda
+def PointInstancer "Tiles"
+{
+    bool[] primvars:prism:shadowCatcher = [1, 0, 0] (
+        interpolation = "vertex"
+    )
+    ...
+}
+```
 
 In usdview, an edit of the primvar restarts the image. glTF and OBJ files work on the command line when [OpenUSD's plugins](gltf.md#loaders) open them; with the built-in loader the option is an error.
 

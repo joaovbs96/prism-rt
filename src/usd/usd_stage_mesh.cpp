@@ -731,8 +731,16 @@ bool USDMesh::isShadowCatcher(PlacementIds const& ids, pxr::UsdPrim const& prim,
         auto [it, added] = m_catcherValues.try_emplace(owner.GetPath());
         if (added)
             if (pxr::UsdGeomPrimvar primvar = pxr::UsdGeomPrimvarsAPI(owner).FindPrimvarWithInheritance(
-                    prism::usd::ShadowCatcherPrimvar()))
+                    prism::usd::ShadowCatcherPrimvar())) {
                 primvar.ComputeFlattened(&it->second, m_options.time);
+                if (prism::usd::OneShadowCatcherValueForAll(it->second, primvar.GetInterpolation())) {
+                    static std::once_flag warned;
+                    std::call_once(warned, [&] {
+                        std::cerr << "[USDMesh] "
+                                  << prism::usd::ShadowCatcherArrayWarning(primvar.GetAttr().GetPrimPath()) << '\n';
+                    });
+                }
+            }
         return prism::usd::ShadowCatcherValue(it->second, instance);
     };
     if (const std::optional<bool> own = valueOf(prim, 0)) return *own;
