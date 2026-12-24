@@ -3363,8 +3363,6 @@ struct PathTracer {
             }
         }
         const bool weighted = mis && path.previousNee;
-        // A camera ray that sees a light visible to the camera covers its pixel.
-        bool sawLight = false;
 #if PRISM_FEATURE_MNEE
         mneeHitWeight = 1.0f;
         const bool hitQuery = mneeOn && path.mneeCount >= 1 && hit.surface.valid;
@@ -3393,7 +3391,8 @@ struct PathTracer {
             PRISM_GATHER(path.weight * crossed * contributionWeight(settings.contributions, path.depth),
                          path.backdropWeight * crossed);
 #endif
-            sawLight = PRISM_CAMERA_SEGMENT && maxComponent(crossed) > 0.0f;
+            // A camera ray that sees a light visible to the camera covers its pixel.
+            if (PRISM_CAMERA_SEGMENT && maxComponent(crossed) > 0.0f) path.outcome = kPrimaryAccepted;
         }
 #if PRISM_FEATURE_VOLUMES
         if (volumeSegment && !inMedium) {
@@ -3410,7 +3409,7 @@ struct PathTracer {
 #endif
         if (!hit.surface.valid) {
             PRISM_COST_START(costEnvironment);
-            if (path.tracking) path.outcome = sawLight ? kPrimaryAccepted : kPrimaryEscaped;
+            if (path.tracking && path.outcome != kPrimaryAccepted) path.outcome = kPrimaryEscaped;
             const float3 direction = normalize(path.ray.ray.direction);
             // Weighed against next-event estimation: the dome unfiltered, as
             // the light sample sees it (domeFootprint).
