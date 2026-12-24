@@ -7,9 +7,11 @@
 #include "device/gpu/shader_sources.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <format>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -211,6 +213,12 @@ bool VulkanPreviewFilter::Impl::initialize(PreviewFilterDevice const& device, st
     vkGetPhysicalDeviceProperties(d.physical, &properties);
     timestampPeriod = properties.limits.timestampPeriod;
     dispatchLimits = DispatchLimitsOf(properties.limits);
+    // Test hook: PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE=1 fails the filter's creation.
+    const char* simulate = std::getenv("PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE");
+    if (simulate && std::string_view(simulate) == "1") {
+        *error = "simulated failure (PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE)";
+        return false;
+    }
     std::vector<char> spirv;
     if (!FilterSpirv(&spirv, error)) return false;
     VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};

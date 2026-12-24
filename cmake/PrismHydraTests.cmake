@@ -1022,6 +1022,13 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
             COMMAND prism_hydra_scene_bridge_test preview-mode vulkan)
         set_tests_properties(prism_hydra_preview_mode_vulkan PROPERTIES TIMEOUT 900
             ENVIRONMENT "${_prism_test_environment}" LABELS gpu RESOURCE_LOCK gpu)
+        # The same with previews that the device cannot filter: the host does.
+        add_test(NAME prism_hydra_preview_filter_fallback_vulkan
+            COMMAND prism_hydra_scene_bridge_test preview-mode vulkan)
+        set_tests_properties(prism_hydra_preview_filter_fallback_vulkan PROPERTIES TIMEOUT 900
+            ENVIRONMENT "${_prism_test_environment};PRISM_GPU_SIMULATE_PREVIEW_FILTER_FAILURE=1"
+            PASS_REGULAR_EXPRESSION "filtered on the host \\(simulated failure.*preview mode tests passed"
+            LABELS gpu RESOURCE_LOCK gpu)
     endif()
     if(PRISM_ENABLE_METAL)
         add_test(NAME prism_hydra_preview_mode_metal
@@ -1043,7 +1050,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     set_tests_properties(prism_hydra_edit_previews_cpu PROPERTIES TIMEOUT 300
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_DEVICE=cpu")
     # The same edits on Metal, whose previews trace on the GPU once its
-    # kernel is built and filter on the CPU (no fp64 on the device).
+    # kernel is built and filter on the CPU (the filter has no Metal version).
     if(PRISM_ENABLE_METAL)
         add_test(NAME prism_hydra_edit_previews_metal
             COMMAND prism_hydra_scene_bridge_test edit-previews)
