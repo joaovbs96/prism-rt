@@ -119,7 +119,7 @@ python3 tools/package_linux.py --build-dir build-linux --out <folder>
 - The image libraries that Qt or Tk may also load from the system (libpng, zlib, libjpeg, FreeType and others) have names of their own (`libpng16-prism.so.16`), so the package never uses, or replaces, the system's copy. The other libraries keep their names, because programs built with the SDK link them.
 - A package can be moved to another folder. An install (`cmake --install`) cannot: install it again with the new `--prefix`.
 
-Check a package as on macOS.
+To check a package, run `list_devices.sh`, then [check the pictures](#check-the-pictures-of-a-package). An empty environment (`env -i`) has no display on Linux, so do not start the window programs in one.
 
 ### Manylinux container
 
