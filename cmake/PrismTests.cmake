@@ -1154,6 +1154,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_hair_bsdf_test COMMAND prism_hair_bsdf_test)
     set_tests_properties(prism_hair_bsdf_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # Every call returns for directions along the fibre, and for NaN ones.
+    foreach(_call IN ITEMS sample evaluate)
+        add_test(NAME prism_hair_bsdf_along_fibre_${_call}_test COMMAND prism_hair_bsdf_test --along-fibre ${_call})
+        set_tests_properties(prism_hair_bsdf_along_fibre_${_call}_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 TIMEOUT 120)
+    endforeach()
     # EON (energy-compensated Oren-Nayar) albedo per channel, and its white furnace.
     add_executable(prism_eon_albedo_test tests/unit/materials/eon_albedo.cpp)
     target_link_libraries(prism_eon_albedo_test PRIVATE prism)

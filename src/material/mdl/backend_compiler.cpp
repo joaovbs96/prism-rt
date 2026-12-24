@@ -281,6 +281,10 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
     // The renderer adapts the normal a material sets (TargetCode::texture_handler).
     const bool setsNormals = SetsNormals(compiled.compiled_material.get());
     backend->set_option("use_renderer_adapt_normal", setsNormals ? "on" : "off");
+    // libbsdf's hair code tests an angle for NaN before a loop that a NaN never leaves. Level 2 inlines
+    // the test into fast-math code, which drops it.
+    const bool hasHair = HasHairBsdf(compiled.compiled_material.get());
+    if (hasHair) backend->set_option("opt_level", "1");
 
     if (VerboseMdl()) std::cout << "[OK] Native backend acquired and configured\n";
 
@@ -379,7 +383,6 @@ TargetCode BackendCompiler::generate_target_code(const CompiledMaterial& compile
         compiled.compiled_material->lookup_sub_expression("surface.scattering"));
     mi::base::Handle<const mi::neuraylib::IExpression> backfaceScattering(
         compiled.compiled_material->lookup_sub_expression("backface.scattering"));
-    const bool hasHair = HasHairBsdf(compiled.compiled_material.get());
     const bool reflectionOnly = !hasHair && surfaceScattering &&
         IsReflectionOnlyBsdf(surfaceScattering.get(), compiled.compiled_material.get(), compiled.transaction.get()) &&
         (thinWalledNever || !backfaceScattering ||

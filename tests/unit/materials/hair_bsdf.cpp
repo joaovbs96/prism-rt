@@ -1,12 +1,19 @@
 // chiang_hair_bsdf on curve hits: white fibres conserve energy, sampled weights
 // match the evaluated BSDF, mesh hits scatter nothing. Roughness >= 0.3 keeps
 // libbsdf's longitudinal term exact. -v prints every estimate.
+// --along-fibre sample|evaluate: the calls that give libbsdf a NaN angle return
+// (SampleAlongFibre, EvaluateNan).
 #include "material/mdl/context.h"
 #include "material/mdl/mdl_material.h"
 #include "renderer/renderer_options.h"
 
+#include <algorithm>
 #include <array>
+#include <atomic>
+#include <bit>
+#include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,6 +22,8 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 constexpr double kPi = 3.14159265358979;
@@ -32,6 +41,23 @@ prism::MaterialSettings Settings()
     return settings;
 }
 
+// A hit on a fibre along `axis`, seen from `wo` (towards the viewer).
+RayHit FibreHit(Float3 const& axis, Float3 const& wo, Float3 const& normal, bool curve = true)
+{
+    RTCRayHit raw{};
+    raw.ray.org_x = wo.x(); raw.ray.org_y = wo.y(); raw.ray.org_z = wo.z();
+    raw.ray.dir_x = -wo.x(); raw.ray.dir_y = -wo.y(); raw.ray.dir_z = -wo.z();
+    raw.ray.tfar = 1.0f;
+    raw.hit.Ng_x = normal.x(); raw.hit.Ng_y = normal.y(); raw.hit.Ng_z = normal.z();
+    raw.hit.geomID = 0; raw.hit.primID = 0; raw.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
+    RayHit hit(raw, nullptr, RTC_GEOMETRY_TYPE_USER);
+    hit.n_s = hit.n;
+    hit.tangent = axis;
+    hit.u = hit.v = 0.5f;
+    hit.curve = curve;
+    return hit;
+}
+
 // A hit on a fibre along x: seen from `wo` (towards the viewer) at
 // elevation `elevation` from the plane across the fibre and azimuth
 // `azimuth`, on the tube where its normal is at `offset` from the azimuth.
@@ -39,19 +65,139 @@ RayHit FibreHit(double elevation, double azimuth, double offset, bool curve = tr
 {
     const double e = elevation * kPi / 180.0, a = azimuth * kPi / 180.0, n = (azimuth + offset) * kPi / 180.0;
     const Float3 wo(float(std::sin(e)), float(std::cos(e) * std::cos(a)), float(std::cos(e) * std::sin(a)));
-    const Float3 d = -wo.normalize();
-    RTCRayHit raw{};
-    raw.ray.org_x = wo.x(); raw.ray.org_y = wo.y(); raw.ray.org_z = wo.z();
-    raw.ray.dir_x = d.x(); raw.ray.dir_y = d.y(); raw.ray.dir_z = d.z();
-    raw.ray.tfar = 1.0f;
-    raw.hit.Ng_x = 0.0f; raw.hit.Ng_y = float(std::cos(n)); raw.hit.Ng_z = float(std::sin(n));
-    raw.hit.geomID = 0; raw.hit.primID = 0; raw.hit.instID[0] = RTC_INVALID_GEOMETRY_ID;
-    RayHit hit(raw, nullptr, RTC_GEOMETRY_TYPE_USER);
-    hit.n_s = hit.n;
-    hit.tangent = Float3(1.0f, 0.0f, 0.0f);
-    hit.u = hit.v = 0.5f;
-    hit.curve = curve;
-    return hit;
+    return FibreHit(Float3(1.0f, 0.0f, 0.0f), wo.normalize(), Float3(0.0f, float(std::cos(n)), float(std::sin(n))),
+                    curve);
+}
+
+// Ends the process when one call takes longer than `limit`.
+class CallTimer {
+public:
+    explicit CallTimer(std::chrono::seconds limit) : watcher([this, limit] { Watch(limit); }) {}
+    ~CallTimer() { done = true; watcher.join(); }
+    void Starts(std::string what) { call = std::move(what); ++calls; }
+
+private:
+    void Watch(std::chrono::seconds limit)
+    {
+        unsigned last = 0;
+        auto since = std::chrono::steady_clock::now();
+        while (!done) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            const auto now = std::chrono::steady_clock::now();
+            if (const unsigned current = calls; current != last) { last = current; since = now; }
+            if (now - since < limit) continue;
+            std::fprintf(stderr, "FAILED: a call does not return: %s\n", call.c_str());
+            std::fflush(stderr);
+            std::_Exit(1);
+        }
+    }
+    std::string call; // read only once `calls` stands still
+    std::atomic<unsigned> calls{0};
+    std::atomic<bool> done{false};
+    std::thread watcher;
+};
+
+// A view of a fibre, and a sample point whose direction lies along it.
+struct AlongView {
+    Float3 wo, normal, axis;
+    std::array<float, 4> xi;
+};
+
+std::string Describe(AlongView const& view, float roughness)
+{
+    char text[160];
+    std::snprintf(text, sizeof(text), "roughness %g, wo %.9g %.9g %.9g, axis %.9g %.9g %.9g", roughness, view.wo.x(),
+                  view.wo.y(), view.wo.z(), view.axis.x(), view.axis.y(), view.axis.z());
+    return text;
+}
+
+// Every angle to a NaN direction is NaN, and libbsdf wraps an angle in a loop
+// that a NaN may never leave.
+void EvaluateNan(MDLMaterial& material, float roughness, AlongView const& view, CallTimer& timer)
+{
+    const RayHit hit = FibreHit(view.axis, view.wo, view.normal);
+    const std::string where = Describe(view, roughness);
+    Material::PreparedShadingContext context;
+    require(material.prepare(hit, context), "prepare failed");
+    timer.Starts("evaluate a NaN direction, " + where);
+    require(!material.evaluatePrepared(hit, Float3(std::nanf(""), 0.0f, 1.0f), context).valid,
+            "a NaN direction has no value");
+    for (Float3 const& wi : {view.axis, -view.axis, view.wo}) {
+        timer.Starts("evaluate along the fibre, " + where);
+        const BRDFEvaluation f = material.evaluatePrepared(hit, wi, context);
+        require(!f.valid || (std::isfinite(f.pdf) && std::isfinite(f.value.x())), "an evaluated value is finite");
+    }
+}
+
+// The sine of a direction sampled along the fibre can round above 1. libbsdf's
+// cosine, and with it the direction, is then NaN (EvaluateNan). The renderer
+// drops these samples; returns how many there were.
+int SampleAlongFibre(MDLMaterial& material, float roughness, AlongView const& view, CallTimer& timer)
+{
+    const RayHit hit = FibreHit(view.axis, view.wo, view.normal);
+    const std::string where = Describe(view, roughness);
+    Material::PreparedShadingContext context;
+    require(material.prepare(hit, context), "prepare failed");
+    int dropped = 0;
+    unsigned seed = 1;
+    auto sample = [&](std::array<float, 4> const& xi) {
+        char point[96];
+        std::snprintf(point, sizeof(point), "sample %.9g %.9g %.9g %.9g, ", xi[0], xi[1], xi[2], xi[3]);
+        timer.Starts(std::string(point) + where);
+        context.hasXi = true;
+        std::copy(xi.begin(), xi.end(), context.xi);
+        const BRDFSample s = material.samplePrepared(hit, seed, context);
+        if (!s.scattered) ++dropped;
+        else require(std::isfinite(s.pdf) && std::isfinite(s.wi.x()) && std::isfinite(s.color.x()),
+                     "a sample is finite");
+    };
+    sample(view.xi);
+    // The second numbers about the one that gives the fibre's direction for a
+    // third number of 0, and the largest ones: which of them round above 1
+    // depends on the processor.
+    constexpr int kSteps = 1 << 24;
+    const double tail = std::exp(-2.0 / roughness);
+    const double along = (std::exp((-double(dot(view.wo, view.axis)) - 1.0) / roughness) - tail) / (1.0 - tail);
+    for (const int first : {int(along * kSteps) - 300, kSteps - 600})
+        for (int n = std::max(first, 0); n < std::min(first + 600, kSteps); ++n)
+            sample({0.4f, float(n) / float(kSteps), 0.0f, 0.5f});
+    return dropped;
+}
+
+// Views 5 and 2 degrees off the plane across the fibre, almost along it, and
+// exactly along it.
+std::vector<AlongView> AlongViews()
+{
+    std::vector<AlongView> views{
+        {{0.373238057f, 0.250750899f, 0.893206298f}, {0.373238057f, 0.250750899f, 0.893206298f},
+         {0.910877943f, 0.224712044f, -0.346129805f}, {0.4f, 0.0125932097f, 0.0f, 0.5f}},
+        {{0.642943501f, -0.701888502f, 0.30655545f}, {0.642943501f, -0.701888502f, 0.30655545f},
+         {0.551078141f, 0.732359409f, 0.399953425f}, {0.4f, 0.459211946f, 0.0f, 0.5f}},
+        {{-0.586840987f, 0.319443882f, -0.744025111f}, {0.0f, 0.918883f, 0.394530f},
+         {0.586927593f, -0.319457501f, 0.743950903f}, {0.630548418f, 0.998020768f, 0.128731966f, 0.5f}},
+        {{0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.4f, 0.99999994f, 0.0f, 0.5f}}};
+    // One fibre seen almost along it, in the bits of the numbers: wo, normal and sample point.
+    constexpr uint32_t kSeen[][10] = {
+        {0x3f2c9cc7, 0xbe898e75, 0x3f301917, 0xbf2fd3eb, 0xbf120b54, 0x3ee69436,
+         0x3e0bc73c, 0x3f7fffff, 0x3f57746a, 0x3e5b252c},
+        {0x3f2ca13c, 0xbe8988c7, 0x3f3015d5, 0xbf357ca6, 0xbefe323f, 0x3f003c83,
+         0x3f0b424a, 0x3f7ffffe, 0x3f65b216, 0x3e1cea74},
+        {0x3f2c9459, 0xbe898a5d, 0x3f302227, 0x3f17544e, 0xbeb957fc, 0xbf3884f0,
+         0x3e112a48, 0x3f7fffff, 0x3e1a0ad4, 0x3f58daba},
+        {0x3f2c95ce, 0xbe89795c, 0x3f30240c, 0x3e96ff2a, 0xbf418a33, 0xbf159807,
+         0x3da93190, 0x3f7fffff, 0x3d19a9a0, 0x3f29e934},
+        {0x3f2ca2a2, 0xbe899f87, 0x3f301004, 0xbf0a6c00, 0x3ee8e2ba, 0x3f352733,
+         0x3d59ae10, 0x3f7ffffe, 0x3eb158f2, 0x3ea6bfc0},
+        {0x3f2c9cc8, 0xbe897658, 0x3f301dcc, 0xbe19d0db, 0xbf763e66, 0xbe69f7b9,
+         0x3f63c90e, 0x3f7fffff, 0x3e8a49de, 0x3f6a831d}};
+    for (auto const& bits : kSeen) {
+        std::array<float, 10> v;
+        for (size_t i = 0; i < v.size(); ++i) v[i] = std::bit_cast<float>(bits[i]);
+        views.push_back({{v[0], v[1], v[2]}, {v[3], v[4], v[5]},
+                         {std::bit_cast<float>(0x3f2c9a9fu), std::bit_cast<float>(0xbe89920cu),
+                          std::bit_cast<float>(0x3f301a83u)}, {v[6], v[7], v[8], v[9]}});
+    }
+    return views;
 }
 
 struct Estimates {
@@ -167,6 +313,22 @@ int main(int argc, char** argv)
             require(material->is_valid(), "compile failed: " + path.string());
             return material;
         };
+        if (argc > 2 && std::strcmp(argv[1], "--along-fibre") == 0) {
+            const bool samples = std::strcmp(argv[2], "sample") == 0;
+            int dropped = 0;
+            for (const float roughness : {0.25f, 4.2f, 0.00001f}) {
+                auto material = compile(Hair("0.05, 0.1, 0.2", std::to_string(roughness) + ", 0.3"));
+                CallTimer timer(std::chrono::seconds(10));
+                for (AlongView const& view : AlongViews()) {
+                    if (samples) dropped += SampleAlongFibre(*material, roughness, view, timer);
+                    else EvaluateNan(*material, roughness, view, timer);
+                }
+                std::printf("roughness %g: every call returned, %d samples dropped so far\n", roughness, dropped);
+            }
+            // None: libbsdf keeps the sine in range, and hair programs need no opt_level (BackendCompiler).
+            require(!samples || dropped > 0, "some samples along the fibre are dropped");
+            return 0;
+        }
         int failures = 0;
         auto check = [&](bool condition, std::string const& message) {
             if (condition) return;
