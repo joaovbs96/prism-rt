@@ -1424,6 +1424,17 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # With motion blur: objects that move over a catcher, and a moving one.
     prism_add_parity_fixture(NAME motion_shadow_catcher SCENE tests/hydra/fixtures/motion_shadow_catcher.usda
         SPP 64 ARGS --time 1)
+    # A value per instance needs its interpolation: both loaders say so.
+    set(_constant "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/shadow_catcher_constant_array.usda")
+    add_test(NAME prism_shadow_catcher_constant_array_cli
+        COMMAND PrismRT --scene "${_constant}" --camera /World/Camera --width 16 --height 16 --spp 1 --device cpu
+            --output "${CMAKE_BINARY_DIR}/parity/shadow_catcher_constant_array/cli.exr")
+    add_test(NAME prism_shadow_catcher_constant_array_hydra
+        COMMAND prism_hydra_render "${_constant}" /World/Camera
+            "${CMAKE_BINARY_DIR}/parity/shadow_catcher_constant_array/hydra.exr" 16 16 1)
+    set_tests_properties(prism_shadow_catcher_constant_array_cli prism_shadow_catcher_constant_array_hydra PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu"
+        PASS_REGULAR_EXPRESSION "shadowCatcher of </World/Tiles.*> has several values but constant interpolation")
     prism_add_parity_fixture(NAME backdrop_shadow_catcher SCENE tests/hydra/fixtures/shadow_catcher.usda
         SPP 64 TOLERANCE 0.01 MEAN_TOLERANCE 0.001 ARGS --backdrop light)
     prism_add_parity_fixture(NAME backdrop_azimuth SCENE tests/hydra/fixtures/backdrop.usda
