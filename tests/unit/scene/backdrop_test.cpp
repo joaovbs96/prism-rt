@@ -577,7 +577,7 @@ struct Pixels {
 
 // A cube of `material` on the backdrop, rendered on the CPU at pixel centres.
 Pixels renderBounce(prism::Renderer const& renderer, prism::MaterialDesc const& material, prism::BackdropStyle style,
-                    prism::BackdropLightBounce bounce)
+                    prism::BackdropLightBounce bounce, prism::CausticPassMode causticPass = prism::CausticPassMode::Off)
 {
     constexpr int kSubjectId = 7;
     prism::Scene scene = renderer.createScene();
@@ -602,6 +602,7 @@ Pixels renderBounce(prism::Renderer const& renderer, prism::MaterialDesc const& 
     options.settings.samples = 64;
     options.settings.adaptiveThreshold = 0.0f;
     options.settings.pixelSampling = prism::PixelSampling::Center;
+    options.settings.nee.causticPass = causticPass;
     prism::Session session = renderer.createSession(scene, options);
     const prism::RenderResult result = session.render();
     const auto read = [&](prism::Aov aov) {
@@ -682,6 +683,56 @@ void lightBounce(prism::Renderer const& renderer, prism::BackdropStyle style)
           name + ": light the subject emits keeps its colour");
 }
 
+// Light through the subject: red glass, whose caustics come from the camera's
+// paths, MNEE and the caustic pass, and a red cube that is half cut out.
+void lightBounceThrough(prism::Renderer const& renderer)
+{
+    using enum prism::BackdropLightBounce;
+    const auto material = [](std::string const& name, std::string const& inputs) {
+        prism::MaterialDesc desc;
+        desc.kind = prism::MaterialDesc::Kind::MaterialXString;
+        desc.name = name;
+        desc.document = R"(<?xml version="1.0"?>
+<materialx version="1.39" colorspace="lin_rec709">
+  <open_pbr_surface name="surface" type="surfaceshader">
+)" + inputs + R"(
+  </open_pbr_surface>
+  <surfacematerial name=")" + name + R"(" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="surface" />
+  </surfacematerial>
+</materialx>)";
+        return desc;
+    };
+    const auto glass = material("Glass", R"(    <input name="transmission_weight" type="float" value="1" />
+    <input name="transmission_color" type="color3" value="0.9, 0.1, 0.05" />
+    <input name="specular_roughness" type="float" value="0" />)");
+    const auto cutout = material("Cutout", R"(    <input name="base_color" type="color3" value="0.9, 0.05, 0.02" />
+    <input name="geometry_opacity" type="float" value="0.5" />)");
+    prism::MaterialDesc grey;
+    grey.color = Color3(0.4f);
+    const Hues reference(renderBounce(renderer, grey, prism::BackdropStyle::Light, Color));
+    const auto luminance = [](Color3 const& c) { return 0.2126f * c.x() + 0.7152f * c.y() + 0.0722f * c.z(); };
+    const auto compare = [&](std::string const& name, prism::MaterialDesc const& subject, bool unchanged,
+                             prism::CausticPassMode causticPass) {
+        const Pixels color = renderBounce(renderer, subject, prism::BackdropStyle::Light, Color, causticPass);
+        const Pixels neutral = renderBounce(renderer, subject, prism::BackdropStyle::Light, Neutral, causticPass);
+        bool sameSubject = true, sameLuminance = true;
+        for (size_t i = 0; i < color.color.size(); ++i) {
+            Color3 const &a = color.color[i], &b = neutral.color[i];
+            sameLuminance = sameLuminance && near(luminance(b), luminance(a), 1e-4 * luminance(a));
+            if (color.subject[i]) sameSubject = sameSubject && a.x() == b.x() && a.y() == b.y() && a.z() == b.z();
+        }
+        check(sameLuminance, name + ": as bright with a neutral bounce, in every pixel");
+        check(sameSubject == unchanged, name + ": the subject's pixels");
+        check(!Hues(color).within(reference, 0.05f), name + ": its light colours the backdrop");
+        check(Hues(neutral).within(reference, 0.01f), name + ": the backdrop takes no colour with a neutral bounce");
+    };
+    compare("red glass", glass, true, prism::CausticPassMode::Off);
+    compare("red glass, caustic pass", glass, true, prism::CausticPassMode::On);
+    // Half of each of its pixels is the backdrop behind it.
+    compare("half cut-out", cutout, false, prism::CausticPassMode::Off);
+}
+
 void lightBounceNames()
 {
     prism::BackdropLightBounce bounce;
@@ -723,6 +774,7 @@ int main()
         lightBounceNames();
         lightBounce(renderer, prism::BackdropStyle::Light);
         lightBounce(renderer, prism::BackdropStyle::Dark);
+        lightBounceThrough(renderer);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;
