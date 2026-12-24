@@ -47,6 +47,10 @@ With a plugin you gain skinning, node animations and lines, and every program sh
 
 Other plugins, for example the original ones from Adobe, write other materials and lights.
 
+### glTF and OBJ files in a `.usdz`
+
+If a glTF, GLB or OBJ file lies in a `.usdz`, its geometry and materials load, but its textures do not show yet, not even the ones embedded in the glTF file. To see the textures, open the glTF or OBJ file itself, or reference it from a `.usda` file beside it.
+
 ### Files that the plugins skip
 
 A scene from an unknown source can name any file of your computer or network. As a protection, the plugins do not open these files:
