@@ -3696,7 +3696,8 @@ struct PathTracer {
             return;
         }
         // It stays inside, mirrored at the triangle: absorbing it darkens coarse glass.
-        if (!bs.transmitted && !bs.null_event && reflectsOut(hit, bs.wi)) {
+        const bool mirrored = !bs.transmitted && !bs.null_event && reflectsOut(hit, bs.wi);
+        if (mirrored) {
             const float3 ng = normalize(hit.surface.n_g);
             bs.wi = bs.wi - ng * (2.0f * dot(ng, bs.wi));
         }
@@ -3805,7 +3806,8 @@ struct PathTracer {
             if (aovs && path.albedoOpen) path.albedoWeight *= rouletteWeight;
 #endif
         }
-        path.previousNee = vertex.canNee && !bs.delta && !bs.null_event && bs.pdf > 0.0f;
+        // No light sample stands for a mirrored direction.
+        path.previousNee = vertex.canNee && !bs.delta && !bs.null_event && !mirrored && bs.pdf > 0.0f;
         path.previousAllLights = vertex.allLights;
 #if PRISM_FEATURE_SAMPLING_OPTIONS
         path.previousSeparate = vertex.separate;

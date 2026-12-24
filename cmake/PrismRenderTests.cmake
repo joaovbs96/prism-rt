@@ -807,6 +807,20 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
                 FIXTURES_REQUIRED prism_parity_leaning_normals${_suffix})
         endforeach()
     endforeach()
+    # A lamp inside coarse rough glass: next-event estimation gives the brightness of BSDF sampling alone.
+    foreach(_sampling mis bsdf)
+        add_test(NAME prism_inner_reflection_lamp_${_sampling}_render
+            COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/inner_reflection_lamp.usda"
+                --camera /World/Camera --width 32 --height 32 --spp 1024 --device cpu ${_prism_fixed_sampling} --seed 1
+                --default-dome false --environment-sampling ${_sampling}
+                --output "${CMAKE_BINARY_DIR}/inner_reflection_lamp_${_sampling}.exr")
+        set_tests_properties(prism_inner_reflection_lamp_${_sampling}_render PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" FIXTURES_SETUP prism_inner_reflection_lamp TIMEOUT 300)
+    endforeach()
+    add_test(NAME prism_inner_reflection_lamp
+        COMMAND prism_compare_images "${CMAKE_BINARY_DIR}/inner_reflection_lamp_bsdf.exr"
+            "${CMAKE_BINARY_DIR}/inner_reflection_lamp_mis.exr" --tolerance 0.05 --mean-tolerance 0.01)
+    set_tests_properties(prism_inner_reflection_lamp PROPERTIES FIXTURES_REQUIRED prism_inner_reflection_lamp)
     # gltf_pbr transmission with thickness 0 is thin-walled in both loaders;
     # the CLI's image shows the stripes behind the thin walls in place.
     prism_add_parity_fixture(NAME gltf_thin_walled SCENE tests/hydra/fixtures/gltf_thin_walled.usda
