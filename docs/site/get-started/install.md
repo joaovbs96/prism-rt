@@ -20,7 +20,7 @@ The packages install nothing and need no environment variables. They contain the
 | | Windows | Linux | macOS |
 | --- | --- | --- | --- |
 | System | Windows 11 (Windows 10 should work), x86_64 | x86_64, glibc 2.28 or later | macOS 14 or later, Apple silicon |
-| Disk space | 1 GB | 2 GB | 2 GB |
+| Disk space | 1 GB | 2 GB | 1 GB |
 | GPU (optional) | Vulkan 1.3 with `VK_KHR_ray_query` | Vulkan 1.3 with `VK_KHR_ray_query` | Apple silicon |
 
 PrismRT uses the CPU if there is no suitable GPU. [Render devices](../../devices.md) has more about GPUs and drivers.
