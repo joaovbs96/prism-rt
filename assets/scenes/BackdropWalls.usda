@@ -1,0 +1,120 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = "Three walls of different heights on the studio backdrop, which the render settings turn on."
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Xform "Geometry"
+    {
+        def Cube "RedWall" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+            rel material:binding = </World/Materials/Red>
+            double size = 1
+            float xformOp:rotateY = -45
+            float3 xformOp:scale = (1.5, 0.8, 0.1)
+            double3 xformOp:translate = (0, 0.4, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+        }
+
+        def Cube "YellowWall" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+            rel material:binding = </World/Materials/Yellow>
+            double size = 1
+            float xformOp:rotateY = -45
+            float3 xformOp:scale = (1.5, 0.45, 0.1)
+            double3 xformOp:translate = (-0.4384, 0.225, 0.4384)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+        }
+
+        def Cube "GreenWall" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            float3[] extent = [(-0.5, -0.5, -0.5), (0.5, 0.5, 0.5)]
+            rel material:binding = </World/Materials/Green>
+            double size = 1
+            float xformOp:rotateY = -45
+            float3 xformOp:scale = (1.5, 1.15, 0.1)
+            double3 xformOp:translate = (0.4384, 0.575, -0.4384)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY", "xformOp:scale"]
+        }
+    }
+
+    def Scope "Materials"
+    {
+        def Material "Red"
+        {
+            token outputs:surface.connect = </World/Materials/Red/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.9, 0.01, 0.01)
+                float inputs:ior = 1.2
+                float inputs:roughness = 0.9
+                token outputs:surface
+            }
+        }
+
+        def Material "Yellow"
+        {
+            token outputs:surface.connect = </World/Materials/Yellow/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.95, 0.55, 0.01)
+                float inputs:ior = 1.2
+                float inputs:roughness = 0.9
+                token outputs:surface
+            }
+        }
+
+        def Material "Green"
+        {
+            token outputs:surface.connect = </World/Materials/Green/Surface.outputs:surface>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.01, 0.75, 0.05)
+                float inputs:ior = 1.2
+                float inputs:roughness = 0.9
+                token outputs:surface
+            }
+        }
+    }
+
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.1, 100)
+        float exposure = -1
+        float focalLength = 50
+        float horizontalAperture = 36
+        float verticalAperture = 27
+        float3 xformOp:rotateXYZ = (-29.32, 10.58, 0)
+        double3 xformOp:translate = (0.9, 2.9, 4.6)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}
+
+def "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Camera>
+        token prism:geometry:backdrop = "light"
+        uniform int2 resolution = (1280, 960)
+    }
+}

@@ -37,6 +37,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Added
 
+- **Sample scenes.** `assets/scenes`, also in the packages, adds `BackdropToys.usda`, `BackdropWalls.usda`, `GlassMugOfBeads.usda` and `ShaderballCarPaint.usda` ([docs/site/quickstart.md](docs/site/quickstart.md#sample-scenes)).
 - **Volumes.** USD `Volume` prims with OpenVDB fields (fog, smoke, fire) render on every device, in the command line, Hydra, the C++ SDK (`VolumeDesc`) and Python (`add_volume`), in builds with OpenVDB. `DeviceInfo::volumes` (`volumes` in Python) says which devices render them. `prism:paths:maxVolumeDepth` limits their scattering events per path ([docs/site/usd_support.md](docs/site/usd_support.md#volumes)).
 - **Volume materials.** A MaterialX `volumematerial` gives a volume its absorption, scattering, anisotropy and emission, as functions of its fields read with `geompropvalue`. A material that needs more than PrismRT supports gives a warning and renders as the default volume ([docs/site/usd_support.md](docs/site/usd_support.md#volumes)).
 - **SDK and Python: `SessionStatus::preparing`.** True while a progressive render's device prepares the scene or compiles a shader its passes need, such as the one of the light AOVs that denoising reads. The progress phase is then `device` instead of `rendering`, also in `Session::render`, and `Session::prepare` includes that shader. Images are unchanged ([docs/sdk.md](docs/sdk.md#render), [docs/python.md](docs/python.md#devices)).

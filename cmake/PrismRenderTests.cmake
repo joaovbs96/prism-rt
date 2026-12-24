@@ -978,6 +978,18 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME cornell_box SCENE assets/scenes/CornellBox.usda)
     prism_add_parity_fixture(NAME quad_test SCENE assets/scenes/QuadTest.usda)
     prism_add_parity_fixture(NAME in_one_weekend SCENE assets/scenes/InOneWeekend.usda)
+    # The other sample scenes: both loaders agree and the picture is not black.
+    foreach(_sample "BackdropToys:/World/Camera" "BackdropWalls:/World/Camera"
+            "GlassMugOfBeads:/World/Camera" "ShaderballCarPaint:/standard_shader_ball_scene/camera")
+        string(REPLACE ":" ";" _sample "${_sample}")
+        list(GET _sample 0 _name)
+        list(GET _sample 1 _camera)
+        prism_add_parity_fixture(NAME sample_${_name} SCENE assets/scenes/${_name}.usda CAMERA ${_camera} NO_DOME)
+        add_test(NAME prism_sample_${_name}_not_black
+            COMMAND prism_compare_images "${prism_parity_sample_${_name}_dir}/cli/image.exr"
+                --expect-mean 0 --mean-tolerance 1000 --min-peak 0.05)
+        set_tests_properties(prism_sample_${_name}_not_black PROPERTIES FIXTURES_REQUIRED prism_parity_sample_${_name})
+    endforeach()
 
     # Nested dielectrics: each
     # fixture's central pixels against the analytic radiance of its layers
