@@ -132,8 +132,9 @@ which lists every component.
     (MIT or public domain)
   - PrismRT Viewer and its Hydra host, Apache 2.0, with the Rune UI framework,
     Rust crates and the Rust standard library (MIT, Apache 2.0, BSD, Zlib and
-    similar) and the Inter and IBM Plex Mono fonts (SIL Open Font License 1.1);
-    see licenses\PrismRT-Viewer-third-party-notices.txt
+    similar), the Inter and IBM Plex Mono fonts (SIL Open Font License 1.1) and
+    icons from Tabler Icons (MIT); see
+    licenses\PrismRT-Viewer-third-party-notices.txt
   - Intel Embree, Apache 2.0
   - Intel Open Image Denoise (CPU device), Apache 2.0
   - NVIDIA vk_oidn (Open Image Denoise's network as Vulkan compute, the GPU
