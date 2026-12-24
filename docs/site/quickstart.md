@@ -99,7 +99,7 @@ The repository has these scenes in `assets/scenes`, and the packages in `bin/ass
 | --- | --- | --- |
 | `CornellBox.usda` | The Cornell box | `PrismRT --scene CornellBox.usda --camera /World/Camera --output cornell.png` |
 | `InOneWeekend.usda` | A field of small spheres with glass, metal and matte ones | `PrismRT --scene InOneWeekend.usda --camera /World/Camera --output spheres.png` |
-| `QuadTest.usda` | Five coloured quads under a sky | `PrismRT --scene QuadTest.usda --camera /World/Camera --output quads.png` |
+| `QuadTest.usda` | Five green quads under a sky | `PrismRT --scene QuadTest.usda --camera /World/Camera --output quads.png` |
 | `BackdropToys.usda` | Three toys on the [studio backdrop](../backdrop.md) | `PrismRT --scene BackdropToys.usda --camera /World/Camera --output toys.png` |
 | `BackdropWalls.usda` | Coloured walls on the backdrop, and the light they bounce onto it | `PrismRT --scene BackdropWalls.usda --camera /World/Camera --output walls.png` |
 | `GlassMugOfBeads.usda` | A glass mug of gel beads: refraction and coloured absorption | `PrismRT --scene GlassMugOfBeads.usda --camera /World/Camera --output mug.png` |
