@@ -35,6 +35,12 @@ struct SampleSettings {
     float indirectClamp;
     float exposureScale;
     bool transparentEscapes;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    // The domes are no light where the camera sees them, directly or through
+    // glass: the coverage is 1 minus what gets through to them
+    // (PathState::clear).
+    bool transparentBackground;
+#endif
     uint contributions;     // kContribution* mask
     // Probabilistic NEE: from neeFromDepth on, NEE happens with probability
     // clamp(path weight, neeProbabilityMin, 1). 0 disables.

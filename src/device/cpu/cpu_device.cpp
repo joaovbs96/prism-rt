@@ -232,7 +232,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     const SampleMotion motion = MotionOf(request.camera, *state, request.seed);
     profiling::Attach profile;
     SampleSettings settings = {request.sampleClamp, request.directClamp, request.indirectClamp, 1.0f,
-        request.transparentEscapes, request.contributions,
+        request.transparentEscapes, scene.transparentBackground, request.contributions,
         request.nee.probabilityMin, request.nee.fromDepth, request.nee.spatialLights, request.nee.allLights,
         request.nee.mediumGuiding, WorkingLuminance(scene), scene.metersPerUnit, request.pixelCenters,
         ShaderPixelFilter(request.pixelFilter), request.nee.separateDome,
@@ -249,8 +249,8 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
     std::vector<Color3> sums(count, Color3(0));
     std::vector<float> coverageSums(request.coverage ? count : 0, 0.0f);
     std::vector<Color3> evenSums(adaptive.Enabled() ? count : 0, Color3(0));
-    // Shadow catchers: the shadows in the coverage are noisy too.
-    const bool adaptiveCoverage = adaptive.Enabled() && scene.shadowCatchers && request.coverage;
+    // The shadows of catchers and the glass in the coverage are noisy too.
+    const bool adaptiveCoverage = adaptive.Enabled() && scene.noisyCoverage() && request.coverage;
     std::vector<float> evenCoverageSums(adaptiveCoverage ? count : 0, 0.0f);
     std::vector<int> samples(count, 0);
     // Denoising needs the albedo and normal guides of the light AOVs.
@@ -426,7 +426,7 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
     const SampleMotion motion = MotionOf(request.camera, *state, request.seed);
     SampleSettings settings = {request.shading.sampleClamp,
         request.shading.directClamp, request.shading.indirectClamp,
-        request.shading.exposureScale, request.shading.transparentEscapes, kContributionAll,
+        request.shading.exposureScale, request.shading.transparentEscapes, scene.transparentBackground, kContributionAll,
         request.shading.nee.probabilityMin, request.shading.nee.fromDepth,
         request.shading.nee.spatialLights, request.shading.nee.allLights,
         request.shading.nee.mediumGuiding, WorkingLuminance(scene), scene.metersPerUnit,
@@ -591,7 +591,7 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
     const SampleMotion motion = MotionOf(request.camera, *state, request.seed);
     const SampleSettings settings = {request.shading.sampleClamp,
         request.shading.directClamp, request.shading.indirectClamp,
-        request.shading.exposureScale, request.shading.transparentEscapes, kContributionAll,
+        request.shading.exposureScale, request.shading.transparentEscapes, scene.transparentBackground, kContributionAll,
         request.shading.nee.probabilityMin, request.shading.nee.fromDepth,
         request.shading.nee.spatialLights, request.shading.nee.allLights,
         request.shading.nee.mediumGuiding, WorkingLuminance(scene), scene.metersPerUnit,

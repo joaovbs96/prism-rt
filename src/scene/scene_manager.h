@@ -813,6 +813,13 @@ public:
     bool neutralBackdrop = false;
     // Some placement is a shadow catcher (setShadowCatcher).
     bool shadowCatchers = false;
+    // The camera sees through glass to the background, which is transparent
+    // (RenderSettings::transparentBackground); not with a studio backdrop,
+    // which is the background.
+    bool transparentBackground = false;
+    PRISM_INTERNAL_API void setTransparentBackground(bool on, bool backdrop);
+    // The coverage of a sample may be any number, with noise like the colour's.
+    bool noisyCoverage() const { return shadowCatchers || transparentBackground; }
     // Heterogeneous volumes (scene/volume_grid.h); null or empty: none.
     std::shared_ptr<const prism::volume::VolumeSet> volumes;
     int rr_min_depth = 4;

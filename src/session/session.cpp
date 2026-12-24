@@ -31,6 +31,7 @@ detail::SceneRenderSettings SceneSettings(RenderSettings const& settings)
     scene.domeFolding = settings.nee.domeFolding;
     scene.mnee = settings.nee.mnee;
     scene.causticPass = settings.nee.causticPass;
+    scene.transparentBackground = settings.transparentBackground;
     scene.textureFiltering = settings.textureFiltering;
     scene.honorDoubleSided = settings.honorDoubleSided;
     scene.textureStreaming = settings.textureStreaming;

@@ -98,6 +98,7 @@ GpuFrame GpuRenderDevice::BaseFrame(prism::CameraRayParameters const& camera, un
     if (data.lightLinking) flags |= kFrameLightLinking;
     if (data.lightLobes) flags |= kFrameLightLobes;
     if (data.mnee) flags |= kFrameMnee;
+    if (data.transparentBackground) flags |= kFrameTransparentBackground;
     frame.settings = {uint32_t(std::max(0, data.maxDepth)), uint32_t(std::max(0, data.rouletteDepth)), flags, 0};
     frame.counts = {MdlTextureCount(), 0, 0, 0};
     frame.lights = {uint32_t(data.lights.size()), data.analyticLights, uint32_t(data.environments.size()), 0};
@@ -514,8 +515,8 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
                 return (sums[8 * p] + sums[8 * p + 1] + sums[8 * p + 2]) / float(samples[p]);
             });
             active.Update(adaptive.threshold, [&](size_t p) {
-                return scene.shadowCatchers ? AdaptiveErrorOver(sums + 8 * p, sums + 8 * p + 4, sample, scale)
-                                            : AdaptiveError(sums + 8 * p, sums + 8 * p + 4, sample, scale);
+                return scene.noisyCoverage() ? AdaptiveErrorOver(sums + 8 * p, sums + 8 * p + 4, sample, scale)
+                                             : AdaptiveError(sums + 8 * p, sums + 8 * p + 4, sample, scale);
             });
             list.clear();
             for (uint32_t p = 0; p < count; ++p)

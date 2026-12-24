@@ -156,7 +156,8 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
         // The colour's alpha: escaped camera rays of a scene with no
         // environment, or whose domes the camera does not see, are
         // transparent, as the Hydra delegate's.
-        request.transparentEscapes = manager.noEnvironment || !settings.domeCameraVisibility;
+        request.transparentEscapes =
+            manager.noEnvironment || !settings.domeCameraVisibility || manager.transparentBackground;
         std::vector<float> coverage;
         request.coverage = &coverage;
         request.adaptive.threshold = settings.adaptiveThreshold;
@@ -208,9 +209,9 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
             const size_t pixels = size_t(width) * height;
             if (coverage.size() == pixels && color.size() == 3 * pixels && denoised.size() == 3 * pixels)
                 device::LimitDenoisedToCoverage(color.data(), 3, coverage.data(), 1, denoised.data(), 3, pixels);
-            // The shadows in the alpha are as noisy as the colour's.
+            // The shadows and the glass in the alpha are as noisy as the colour's.
             std::vector<float> alpha = coverage;
-            if (manager.shadowCatchers && request.transparentEscapes && alpha.size() == pixels)
+            if (manager.noisyCoverage() && request.transparentEscapes && alpha.size() == pixels)
                 if (auto denoiser = device->CreateDenoiser(nullptr)) {
                     device::DenoiseRequest shadows;
                     shadows.width = width;

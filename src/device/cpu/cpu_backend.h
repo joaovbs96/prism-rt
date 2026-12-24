@@ -574,6 +574,7 @@ struct CpuBackend {
     }
     bool neutralBackdrop(CpuHit const& hit) { return scene->isNeutralBackdrop(int(hit.surface.instance)); }
     bool shadowCatcher(CpuHit const& hit) { return scene->isShadowCatcher(int(hit.surface.instance)); }
+    bool onCurve(CpuHit const& hit) { return hit.curve; }
     uint lightLinkMask(CpuHit const& hit) { return linkMasks(hit).first; }
     uint shadowLinkMask(CpuHit const& hit) { return linkMasks(hit).second; }
     std::pair<uint32_t, uint32_t> linkMasks(CpuHit const& hit) const

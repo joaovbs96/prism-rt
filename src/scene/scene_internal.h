@@ -67,6 +67,7 @@ struct SceneRenderSettings {
     bool domeFolding = false;
     prism::MneeMode mnee = prism::MneeMode::Auto;
     prism::CausticPassMode causticPass = prism::CausticPassMode::Off;
+    bool transparentBackground = false;
     prism::TextureFiltering textureFiltering = prism::TextureFiltering::Filtered;
     bool honorDoubleSided = false;
     bool textureStreaming = true;

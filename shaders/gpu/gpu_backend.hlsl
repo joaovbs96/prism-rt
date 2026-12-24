@@ -155,6 +155,16 @@ struct GpuBackend {
     GpuHit intersectNonOpaque(PathRay ray) { return gpu_intersect(ray, kMaskNonOpaque); }
     bool occludedByOpaque(PathRay ray) { return gpu_occluded_by_opaque(ray.ray); }
 #endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    bool onCurve(GpuHit hit)
+    {
+#if PRISM_FEATURE_CURVES
+        return hit.curve;
+#else
+        return false;
+#endif
+    }
+#endif
 #if PRISM_FEATURE_CUTOUTS
     bool mayHaveCutouts() { return (gpu_frame().settings.z & kFrameCutouts) != 0u; }
 #else
