@@ -86,11 +86,12 @@ prism::CameraDesc View(double z, float focalLength = 100)
 }
 
 // A sphere of `material` under the dome, and the options that render it on `device`.
+// `shell`: inside a closed opaque sphere, with a distant light beside the dome.
 prism::Scene Furnace(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const& material,
-                     prism::DevicePreference device, prism::SessionOptions& options)
+                     prism::DevicePreference device, prism::SessionOptions& options, bool shell = false)
 {
     prism::Scene scene = renderer.createScene();
-    const std::vector<float> centers = {0, 0, 0}, radii = {1};
+    const std::vector<float> centers = {0, 0, 0}, radii = {1}, shellRadii = {10};
     prism::SpheresDesc spheres;
     spheres.centers = prism::Constant(prism::BufferView::Of(centers, 3, prism::DataType::Float32));
     spheres.radii = prism::BufferView::Of(radii, 1, prism::DataType::Float32);
@@ -98,6 +99,16 @@ prism::Scene Furnace(prism::Renderer const& renderer, std::shared_ptr<MDLMateria
     instance.prototype = scene.addSpheres(spheres);
     instance.materials = {prism::detail::SceneAccess::addCompiledMaterial(scene, material, "medium")};
     scene.addInstance(instance);
+    if (shell) {
+        spheres.radii = prism::BufferView::Of(shellRadii, 1, prism::DataType::Float32);
+        prism::InstanceDesc around;
+        around.prototype = scene.addSpheres(spheres);
+        scene.addInstance(around);
+        prism::LightDesc light;
+        light.shape = prism::LightDesc::Shape::Distant;
+        light.angle = 0;
+        scene.addLight(light);
+    }
     prism::EnvironmentDesc environment;
     environment.kind = prism::EnvironmentDesc::Kind::Constant;
     environment.color = Color3(1, 1, 1);
@@ -125,10 +136,10 @@ struct Light {
 };
 
 Light Render(prism::Renderer const& renderer, std::shared_ptr<MDLMaterial> const& material,
-             prism::DevicePreference device, int samples)
+             prism::DevicePreference device, int samples, bool shell = false)
 {
     prism::SessionOptions options;
-    const prism::Scene scene = Furnace(renderer, material, device, options);
+    const prism::Scene scene = Furnace(renderer, material, device, options, shell);
     options.width = options.height = 64;
     options.aovs = {prism::Aov::Color};
     options.settings.samples = samples;
@@ -307,6 +318,10 @@ int main(int argc, char** argv)
             }
             Check(light.largest < 8.0, std::string(c.name) + ": a pixel holds a rare bright walk");
         }
+        // A shadow ray from the medium that misses the shell shows the dome or the distant light.
+        const Light shell = Render(renderer, Medium(context, mdlPath, false, {10, 25, 50}, none), device, 16, true);
+        std::printf("in a closed shell: largest pixel %.3f\n", shell.largest);
+        Check(shell.largest == 0.0, "light reaches a medium in a closed shell");
         if (device != prism::DevicePreference::Cpu) {
             const auto medium = Medium(context, mdlPath, true, {9.906f, 26.45f, 40}, {0.094f, 2.55f, 10});
             std::vector<int> parts, one;
