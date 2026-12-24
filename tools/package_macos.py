@@ -9,8 +9,8 @@ The macOS counterpart of tools/package_windows.ps1, with the same layout and
 launchers (tools/package/macos): installs PrismRT from an existing build
 (the PrismRT command line, libprism, libprism_usd, the Hydra delegate and its
 usdview plug-in, the prismrt Python module on the same libraries), copies
-OpenUSD with usdview and the pbrt-v4, Mitsuba 3, glTF and OBJ plugins
-(build_wheel.SCENE_PLUGINS), the MaterialX libraries, the MDL SDK, DXC,
+OpenUSD with usdview and the pbrt-v4 and Mitsuba 3 plugins, and the glTF and
+OBJ ones where tools/deps.json ships them (build_wheel.SCENE_PLUGINS), the MaterialX libraries, the MDL SDK, DXC,
 PrismRT Viewer (tools/package_viewer.py), a private
 Python (a relocatable python-build-standalone
 install, ``--python``) with PySide6, PyOpenGL, NumPy and OpenColorIO
@@ -52,7 +52,7 @@ from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, License
                          check_no_embedded_build_paths, check_no_local_paths, check_scene_plugins, dependency_bundle,
                          embree_root, installed_license, nanobind_licenses, oidn_licenses, onetbb_root, openvdb_licenses,
                          python_entries, python_library_licenses, python_license, remove_bytecode,
-                         scene_plugin_library_folders, scene_plugin_licenses, scene_plugins, usd_library_entries,
+                         scene_plugin_library_folders, scene_plugin_licenses, scene_plugins, ships_file_formats, usd_library_entries,
                          usdview_licenses)
 from wheel_macos import (CONVERTER, DXC_LIBRARY, MDL_LIBRARIES, LoadCommands, Walker, check, install_name, is_macho,  # noqa: E402
                          relink, strip_and_sign)
@@ -572,7 +572,7 @@ MSVC_RUNTIME_MINIMUM = None
     os.environ["PYTHONDONTWRITEBYTECODE"] = "1"
     check_render(package)
     check_scene_plugins(package / "python.sh", package / "prism_render.sh")
-    check_file_formats(package / "python.sh", package / "prism_render.sh")
+    check_file_formats(package / "python.sh", package / "prism_render.sh", ships_file_formats())
     if viewer:
         package_viewer.check_viewer(package, version)
     remove_bytecode(package)

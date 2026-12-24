@@ -7,7 +7,8 @@ every component, the files at its top level are never taken, and no file is
 taken for two components. A component that two of the split wheels hold must
 have its licence in both (SPLIT). The scene plugins are
 found with and without a "lib" before their names, with every licence, and
-the Linux wheels' licence check knows them under these names.
+the Linux wheels' licence check knows them under these names. The glTF and
+OBJ ones are left out where tools/deps.json does not ship them.
 
 usage: wheel_licenses_test.py
 """
@@ -139,6 +140,11 @@ def check_scene_plugins() -> list[str]:
                          *(f"share/licenses/{c}/LICENSE.txt" for c in (components if ours else [name]))):
                 (prefix / file).parent.mkdir(parents=True, exist_ok=True)
                 (prefix / file).write_text(name, encoding="utf-8")
+        build_wheel.ships_file_formats = lambda: False
+        names = [name for name, _ in build_wheel.scene_plugins(cache, ".so")]
+        if names != ["usdPbrt", "usdMitsuba"]:
+            problems.append(f"scene plugins: without the glTF and OBJ ones, found {names}")
+        build_wheel.ships_file_formats = lambda: True
         plugins = build_wheel.scene_plugins(cache, ".so")
         names = [library.name for _, library in plugins]
         if names != ["usdPbrt.so", "usdMitsuba.so", "libusdGltf.so", "libusdObj.so"]:

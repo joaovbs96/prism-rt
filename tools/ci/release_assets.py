@@ -27,17 +27,22 @@ import tarfile
 import zipfile
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from build_wheel import ships_file_formats  # noqa: E402
+
 PACKAGES = ("windows-x86_64.zip", "linux-x86_64.tar.gz", "macos-arm64.tar.gz")
 # Files of build options in each package (regular expressions of the paths under its top-level
 # folder): with the option off, a package is made all the same and works without the feature.
 PACKAGE_FILES = {
-    "windows-x86_64.zip": (r"bin/openvdb\.dll", r"bin/prism_shaders\.pack", r"bin/fileformatUtils\.dll", r"prism_viewer\.bat",
+    "windows-x86_64.zip": (r"bin/openvdb\.dll", r"bin/prism_shaders\.pack", r"prism_viewer\.bat",
                            r"bin/prismrt-viewer\.exe", r"bin/hydra_viewport_host\.exe"),
-    "linux-x86_64.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack", r"lib/libfileformatUtils\.so",
+    "linux-x86_64.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack",
                             r"prism_viewer\.sh", r"bin/prismrt-viewer", r"bin/hydra_viewport_host"),
-    "macos-arm64.tar.gz": (r"lib/libopenvdb[^/]*\.dylib", r"lib/libfileformatUtils\.dylib", r"prism_viewer\.sh",
+    "macos-arm64.tar.gz": (r"lib/libopenvdb[^/]*\.dylib", r"prism_viewer\.sh",
                            r"bin/prismrt-viewer", r"bin/hydra_viewport_host"),
 }
+# The library of the glTF and OBJ plugins, in the packages where tools/deps.json ships them.
+FILE_FORMATS_LIBRARY = r"(bin|lib)/(lib)?fileformatUtils\.[a-z]+"
 # Bundle name: the wheel platform tag (tools/ci/check_dists.py PLATFORMS).
 WHEEL_PLATFORMS = {"windows-x86_64": "win_amd64", "linux-x86_64": "manylinux_2_28_x86_64",
                    "macos-arm64": "macosx_14_0_arm64"}
@@ -74,10 +79,12 @@ def make(version: str, packages: Path, wheels: Path, out: Path) -> list[str]:
     errors += [f"package {name}: not one of the release's packages (expected {', '.join(sorted(expected))})"
                for name in sorted(present - expected)]
     errors += [f"package {name}: missing" for name in sorted(expected - present)]
+    file_formats = (FILE_FORMATS_LIBRARY,) if ships_file_formats() else ()
     for name in sorted(expected & present):
+        patterns = PACKAGE_FILES[name.removeprefix(f"prismrt-{version}-")] + file_formats
         try:
             errors += [f"package {name}: holds no {pattern}, which CI builds with"
-                       for pattern in missing_files(packages / name, PACKAGE_FILES[name.removeprefix(f"prismrt-{version}-")])]
+                       for pattern in missing_files(packages / name, patterns)]
         except (OSError, EOFError, tarfile.TarError, zipfile.BadZipFile) as error:
             errors.append(f"package {name}: {error}")
         shutil.copyfile(packages / name, out / name)

@@ -14,8 +14,8 @@ writer). The layout follows the Windows wheel:
   the MDL_SDK_ROOT layout the renderer searches;
 - ``prismrt/usd/``: the USD build prism_usd links (lib, lib/usd plug-in
   resources, plugin/usd), without the libraries build_wheel.USD_UNUSED lists;
-  plugin/usd also holds the pbrt-v4, Mitsuba 3, glTF and OBJ plugins
-  (build_wheel.SCENE_PLUGINS);
+  plugin/usd also holds the pbrt-v4 and Mitsuba 3 plugins, and the glTF and OBJ
+  ones where tools/deps.json ships them (build_wheel.SCENE_PLUGINS);
 - ``prismrt/materialx/libraries``, ``prismrt/resources``, ``prismrt/licenses``.
 
 Every bundled Mach-O file is rewritten as delocate does: its install name
