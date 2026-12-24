@@ -56,6 +56,8 @@ struct Options {
     // Its form (--backdrop-shape, prism:geometry:backdropShape).
     prism::BackdropShape backdropShape = prism::BackdropShape::Cyclorama;
     double backdropAzimuth = 0.0;
+    // --backdrop-light-bounce, prism:geometry:backdropLightBounce.
+    prism::BackdropLightBounce backdropLightBounce = prism::BackdropOptions{}.lightBounce;
     std::optional<prism::Bounds> backdropBounds;
     Float3 cameraUp{0, 1, 0};
     float verticalFov = 40, focusDistance = 10, defocusAngle = 0;

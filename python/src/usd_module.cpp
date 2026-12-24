@@ -234,6 +234,11 @@ void BindRenderSettings(nb::module_& m)
                          if (!r.backdropShape) return std::nullopt;
                          return std::string(prism::BackdropShapeName(*r.backdropShape));
                      })
+        .def_prop_ro("backdrop_light_bounce",
+                     [](R const& r) -> std::optional<std::string> {
+                         if (!r.backdropLightBounce) return std::nullopt;
+                         return std::string(prism::BackdropLightBounceName(*r.backdropLightBounce));
+                     })
         .def_prop_ro("backdrop_up_axis",
                      [](R const& r) -> std::optional<std::string> {
                          if (!r.backdropUpAxis) return std::nullopt;

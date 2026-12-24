@@ -80,6 +80,21 @@ bool ParseBackdropShape(std::string_view name, BackdropShape* shape)
     return false;
 }
 
+const char* BackdropLightBounceName(BackdropLightBounce bounce)
+{
+    return bounce == BackdropLightBounce::Neutral ? "neutral" : "color";
+}
+
+bool ParseBackdropLightBounce(std::string_view name, BackdropLightBounce* bounce)
+{
+    for (BackdropLightBounce b : {BackdropLightBounce::Color, BackdropLightBounce::Neutral})
+        if (Same(name, BackdropLightBounceName(b))) {
+            *bounce = b;
+            return true;
+        }
+    return false;
+}
+
 const char* UpAxisName(UpAxis axis) { return axis == UpAxis::Z ? "z" : "y"; }
 
 bool ParseUpAxis(std::string_view name, UpAxis* axis)
@@ -166,6 +181,7 @@ Backdrop AddBackdrop(Scene& scene, BackdropOptions const& options)
     Backdrop result;
     result.style = options.style;
     result.shape = options.shape;
+    result.lightBounce = options.lightBounce;
     result.upAxis = options.upAxis;
     result.azimuth = azimuth;
     result.bounds = bounds;
@@ -221,6 +237,7 @@ Backdrop AddBackdrop(Scene& scene, BackdropOptions const& options)
     for (LightId light : result.lights) state.lights.insert(light.v);
     if (result.environment) state.environments.insert(result.environment.v);
     state.sceneEnvironments = !options.dome;
+    state.neutral = options.lightBounce == BackdropLightBounce::Neutral;
     impl.backdrop = std::move(state);
     impl.edited(DirtyKind::Light | DirtyKind::Environment);
     return result;

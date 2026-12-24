@@ -699,6 +699,25 @@ int RunAuthoredSettingsTests()
                     "An unknown curve acceleration did not warn once");
         }
 
+        // The backdrop's light bounce, as its shape.
+        {
+            WarningCatcher catcher;
+            PrismTaskDelegate bounceDelegate;
+            TfToken const bounceKey("prism:geometry:backdropLightBounce");
+            auto bounce = [&] { return bounceDelegate.GetRenderSetting(bounceKey).UncheckedGet<std::string>(); };
+            Require(bounce() == prism::BackdropLightBounceName(prism::BackdropOptions{}.lightBounce),
+                    "The backdrop's light bounce has another default than the SDK's");
+            for (std::string const value : {"neutral", "color"}) {
+                bounceDelegate.SetRenderSetting(bounceKey, VtValue(value));
+                Require(bounce() == value, "prism:geometry:backdropLightBounce " + value + " was not applied");
+            }
+            Require(catcher.messages.empty(), "A valid light bounce warned");
+            bounceDelegate.SetRenderSetting(bounceKey, VtValue(std::string("grey")));
+            Require(bounce() == "color" && catcher.messages.size() == 1 &&
+                        catcher.messages[0].find("backdropLightBounce") != std::string::npos,
+                    "An unknown light bounce was applied or did not warn once");
+        }
+
         auto dirtyIndex = TfCreateRefPtr(new CountingSceneIndex());
         dirtyIndex->Add(root, TfToken(), HdRetainedContainerDataSource::New());
         dirtyIndex->Add(SdfPath("/Mesh"), HdPrimTypeTokens->mesh,

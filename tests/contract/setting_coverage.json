@@ -111,6 +111,7 @@
   {"setting": "Hidden geometry budget", "cli": null, "key": "prism:geometry:hiddenGeometryBudgetMiB", "sdk": null, "na": {"cli": "hidden geometry is a Hydra viewport edit cache", "sdk": "hidden geometry is a Hydra viewport edit cache", "python": "hidden geometry is a Hydra viewport edit cache"}},
   {"setting": "Backdrop style", "cli": "--backdrop", "key": "prism:geometry:backdrop", "sdk": "BackdropOptions::style", "python": "Backdrop.style"},
   {"setting": "Backdrop shape", "cli": "--backdrop-shape", "key": "prism:geometry:backdropShape", "sdk": "BackdropOptions::shape", "python": "Backdrop.shape"},
+  {"setting": "Backdrop light bounce", "cli": "--backdrop-light-bounce", "key": "prism:geometry:backdropLightBounce", "sdk": "BackdropOptions::lightBounce", "python": "Backdrop.light_bounce"},
   {"setting": "Backdrop up axis", "cli": "--backdrop-up-axis", "key": "prism:geometry:backdropUpAxis", "sdk": "BackdropOptions::upAxis", "python": "Backdrop.up_axis"},
   {"setting": "Backdrop azimuth", "cli": "--backdrop-azimuth", "key": "prism:geometry:backdropAzimuth", "sdk": "BackdropOptions::azimuth", "python": "Backdrop.azimuth"},
   {"setting": "Backdrop bounds", "cli": "--backdrop-bounds", "key": null, "sdk": "BackdropOptions::bounds", "python": "Backdrop.bounds", "na": {"key": "the bounds come from the scene, or from the CLI and SDK caller"}},

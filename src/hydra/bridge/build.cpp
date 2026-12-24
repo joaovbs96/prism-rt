@@ -287,6 +287,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     result->scene->domeFolding = settings.domeFolding;
     result->scene->mneeMode = settings.mnee;
     result->scene->causticPassMode = settings.causticPass;
+    result->scene->neutralBackdrop = settings.backdropLightBounce == prism::BackdropLightBounce::Neutral;
     result->scene->environmentSampling =
         settings.environmentSampling == RenderSettings::EnvironmentSampling::Mis;
     result->scene->textureFiltering = settings.textureFiltering;

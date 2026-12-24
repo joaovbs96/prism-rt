@@ -480,6 +480,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.backdropUpAxis == settings.backdropUpAxis &&
             current.backdropShape == settings.backdropShape &&
             current.backdropAzimuth == settings.backdropAzimuth &&
+            current.backdropLightBounce == settings.backdropLightBounce &&
             current.hiddenGeometryBudgetMiB == settings.hiddenGeometryBudgetMiB &&
             current.textureFiltering == settings.textureFiltering &&
             current.textureStreaming == settings.textureStreaming &&
@@ -544,6 +545,7 @@ void SceneBridge::SetSettings(RenderSettings const &requested)
             current.domeFolding != settings.domeFolding ||
             current.mnee != settings.mnee ||
             current.causticPass != settings.causticPass ||
+            current.backdropLightBounce != settings.backdropLightBounce ||
             current.resourceRevision != settings.resourceRevision ||
             current.sphereBatching != settings.sphereBatching ||
             current.honorDoubleSided != settings.honorDoubleSided ||

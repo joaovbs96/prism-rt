@@ -55,6 +55,7 @@ enum KernelFeature : uint32_t {
     kFeatureVolumes = 1u << 26,         // PRISM_FEATURE_VOLUMES: density grids; not in kAllKernelFeatures
     kFeatureVolumeMaterials = 1u << 27, // PRISM_FEATURE_VOLUME_MATERIALS: coefficient tables, emission; as volumes
     kFeatureCubicCurves = 1u << 28,     // PRISM_FEATURE_CUBIC_CURVES: curves traced as cubics; not in kAllKernelFeatures
+    kFeatureNeutralBackdrop = 1u << 29, // PRISM_FEATURE_NEUTRAL_BACKDROP: BackdropLightBounce::Neutral
     // PRISM_FEATURE_TEXTURE_SPACES, a count rather than a switch: the texture
     // coordinate sets the material state fills, minus one, in these two bits
     // (all set: every set, as the full kernel fills them).

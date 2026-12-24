@@ -41,6 +41,9 @@
 //                                 or by a delegate without a renderer name
 //   scene-index-filters SCENE CAMERA  the scene-index path with and without the host
 //                                 applying the renderer's plugins: once, same image
+//   authored-backdrop SCENE       the backdrop from a RenderSettings prim: in the first
+//                                 frame, edited, and in another stage after it, without an
+//                                 error, with the images of a host that sets it
 //   pick-selection SCENE HOST     Hydra's stock pick and selection tasks on PrismRT's id
 //                                 AOVs (HOST classic or scene-index), nativeTasks off and on;
 //                                 usdview's clicks on pixel edges
@@ -104,9 +107,11 @@
 #include <pxr/imaging/hdsi/lightLinkingSceneIndex.h>
 #include <pxr/imaging/hdsi/extComputationPrimvarPruningSceneIndex.h>
 #include <pxr/imaging/hdsi/renderSettingsFilteringSceneIndex.h>
+#include <pxr/imaging/hdsi/sceneGlobalsSceneIndex.h>
 #include <pxr/imaging/hd/resourceRegistry.h>
 #include <pxr/imaging/hd/sceneIndexPluginRegistry.h>
 #include <pxr/usd/ar/resolver.h>
+#include <pxr/usd/sdf/types.h>
 #include <pxr/usd/usd/stage.h>
 #include <pxr/usdImaging/usdImaging/sceneIndices.h>
 #include <pxr/usdImaging/usdImaging/stageSceneIndex.h>
@@ -232,6 +237,7 @@ struct Options {
     std::string backgroundPreparation;   // empty: the default
     // The host applies the plugin's scene filters itself (filters mode).
     bool hostFilters = false;
+    SdfPath renderSettings;      // the active RenderSettings prim; empty: none
     // prism:denoise:enabled, a bound 'denoised' AOV and the colour's format
     // (denoised-color mode).
     bool denoise = false;
@@ -299,8 +305,13 @@ public:
         UsdImagingCreateSceneIndicesInfo info;
         auto scenes = UsdImagingCreateSceneIndices(info);
         _stageScene = scenes.stageSceneIndex;
-        _resync = Resync::New(options.hostFilters ? HostFilters(scenes.finalSceneIndex)
-                                                  : scenes.finalSceneIndex);
+        HdSceneIndexBaseRefPtr scene = scenes.finalSceneIndex;
+        if (!options.renderSettings.IsEmpty()) {
+            auto globals = HdsiSceneGlobalsSceneIndex::New(scene);
+            globals->SetActiveRenderSettingsPrimPath(options.renderSettings);
+            scene = globals;
+        }
+        _resync = Resync::New(options.hostFilters ? HostFilters(scene) : scene);
         _index->InsertSceneIndex(_resync, SdfPath::AbsoluteRootPath());
         _stageScene->SetStage(stage);
         _stageScene->SetTime(UsdTimeCode::Default());
@@ -1605,6 +1616,74 @@ void SceneIndexFilters(std::string const &scene, std::string const &camera)
               << " (max " << d.maxAbs << ")\n";
     Require(covered > 0, "Nothing rendered");
     Require(d.differing == 0, "The host's scene index plugins give another image than the plugin's own filters");
+}
+
+// 8d. The backdrop from the active RenderSettings prim, as in a viewer that
+// applies the stage's own: a single Execute gives it, edits of the prim apply,
+// the next stage starts without it, Hydra reports no error, and the images are
+// those of a host that sets the same values.
+void AuthoredBackdrop(std::string const &scene)
+{
+    struct Values { char const *style = "none", *shape = "cyclorama", *bounce = "color"; float azimuth = 0; };
+    Options options; options.width = 64; options.height = 48; options.spp = 4;
+    options.camera = SdfPath("/World/Camera");
+    options.backgroundPreparation = "full";
+    auto fromHost = [&](Values const &values) {
+        Host host(Open(scene), options);
+        host.Set("prism:geometry:backdrop", VtValue(std::string(values.style)));
+        host.Set("prism:geometry:backdropShape", VtValue(std::string(values.shape)));
+        host.Set("prism:geometry:backdropLightBounce", VtValue(std::string(values.bounce)));
+        host.Set("prism:geometry:backdropAzimuth", VtValue(values.azimuth));
+        host.RenderToConvergence();
+        return host.Color();
+    };
+    auto author = [](UsdPrim const &prim, Values const &values) {
+        auto set = [&](char const *name, SdfValueTypeName const &type, VtValue const &value) {
+            prim.CreateAttribute(TfToken(name), type).Set(value);
+        };
+        set("prism:geometry:backdrop", SdfValueTypeNames->Token, VtValue(TfToken(values.style)));
+        set("prism:geometry:backdropShape", SdfValueTypeNames->Token, VtValue(TfToken(values.shape)));
+        set("prism:geometry:backdropLightBounce", SdfValueTypeNames->Token, VtValue(TfToken(values.bounce)));
+        set("prism:geometry:backdropAzimuth", SdfValueTypeNames->Float, VtValue(values.azimuth));
+    };
+    options.renderSettings = SdfPath("/AuthoredSettings");
+    const Values light{"light"};
+    auto stage = Open(scene);
+    stage->SetEditTarget(stage->GetSessionLayer());
+    UsdPrim prim = stage->DefinePrim(options.renderSettings, TfToken("RenderSettings"));
+    author(prim, light);
+    WarningCapture diagnostics;
+    auto require = [&](std::string const &step, std::vector<float> const &image, std::vector<float> const &reference) {
+        const auto d = Compare(image, reference);
+        const auto errors = diagnostics.Errors();
+        std::cout << "authored-backdrop, " << step << ": differing values " << d.differing << ", errors "
+                  << errors.size() << "\n";
+        for (std::string const &error : errors) std::cout << "  " << error << "\n";
+        Require(errors.empty(), step + ": Hydra reported an error");
+        Require(d.differing == 0, step + ": not the image of a host that sets the same");
+    };
+    const auto plain = fromHost({}), lit = fromHost(light);
+    Require(Compare(plain, lit).differing > 0, "The backdrop does not show");
+    {
+        Host host(stage, options);
+        host.Execute();
+        PollToConvergence(host, "authored backdrop, a single Execute");
+        require("a single Execute", host.Color(), lit);
+        const std::pair<char const *, Values> edits[] = {
+            {"dark", {"dark"}}, {"turned", {"dark", "cyclorama", "color", 90}}, {"wall", {"dark", "wall", "color", 90}},
+            {"neutral bounce", {"dark", "wall", "neutral", 90}}, {"off", {}}, {"on", light}};
+        for (auto const &[name, values] : edits) {
+            author(prim, values);
+            host.RenderToConvergence();
+            require(name, host.Color(), fromHost(values));
+        }
+    }
+    // Another file after it, and the first one again.
+    for (bool first : {false, true}) {
+        Host host(first ? stage : Open(scene), options);
+        host.RenderToConvergence();
+        require(first ? "the first stage again" : "another stage", host.Color(), first ? lit : plain);
+    }
 }
 // A delegate's state as a host queries it: the settings version moves with
 // every change of a setting's value only, the pause and stop states follow
@@ -3070,6 +3149,8 @@ int main(int argc, char **argv){
         } else if (mode == "scene-index-filters") {
             Require(argc >= 4, "scene-index-filters SCENE CAMERA");
             SceneIndexFilters(argv[2], argv[3]);
+        } else if (mode == "authored-backdrop") {
+            AuthoredBackdrop(argv[2]);
         } else if (mode == "start-count") {
             Require(argc >= 5, "start-count SCENE CAMERA DEVICE [off|publish|full]");
             StartCount(argv[2], argv[3], argv[4], argc > 5 ? argv[5] : "");

@@ -808,6 +808,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             capturedOutlook = _CapturedOutlook(_impl->staticPrims, _impl->settings.honorDoubleSided,
                                                _impl->captureMotionOn && (_impl->captureMotion.times.size() > 1 ||
                                                                           _impl->captureMotion.nonlinear.load()));
+            capturedOutlook->neutralBackdrop = _impl->settings.backdrop != prism::BackdropStyle::None &&
+                _impl->settings.backdropLightBounce == prism::BackdropLightBounce::Neutral;
             capturedSettings = prism::SettingsOutlook{_impl->settings.honorDoubleSided,
                                                       _impl->settings.textureStreaming,
                                                       _impl->settings.mnee != prism::MneeMode::Off};
@@ -1382,6 +1384,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                             result.snapshot->scene->domeFolding = jobSettings.domeFolding;
                             result.snapshot->scene->mneeMode = jobSettings.mnee;
                             result.snapshot->scene->causticPassMode = jobSettings.causticPass;
+                            result.snapshot->scene->neutralBackdrop =
+                                jobSettings.backdropLightBounce == prism::BackdropLightBounce::Neutral;
                             result.snapshot->scene->environmentSampling =
                                 jobSettings.environmentSampling ==
                                     RenderSettings::EnvironmentSampling::Mis;
@@ -1451,6 +1455,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         _impl->snapshot->scene->domeFolding = _impl->settings.domeFolding;
         _impl->snapshot->scene->mneeMode = _impl->settings.mnee;
         _impl->snapshot->scene->causticPassMode = _impl->settings.causticPass;
+        _impl->snapshot->scene->neutralBackdrop =
+            _impl->settings.backdropLightBounce == prism::BackdropLightBounce::Neutral;
         _impl->snapshot->scene->environmentSampling =
             _impl->settings.environmentSampling ==
                 RenderSettings::EnvironmentSampling::Mis;

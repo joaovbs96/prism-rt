@@ -119,6 +119,8 @@ CASES = [
     usd_case("backdrop_dark", "backdrop.usda", camera=None, backdrop="dark", spp=64, width=96, height=64),
     usd_case("backdrop_wall", "backdrop.usda", camera=None, backdrop="light", backdrop_shape="wall", spp=64,
              width=96, height=64),
+    usd_case("backdrop_neutral", "backdrop.usda", camera=None, backdrop="light", backdrop_light_bounce="neutral",
+             spp=64, width=96, height=64),
     # glTF cameras: by name with the file's lights (perspective, the image's
     # aspect ratio) and by index (orthographic).
     gltf_case("gltf_camera_name", "loader_light_point.gltf", camera="top", width=96, height=48),
@@ -173,6 +175,8 @@ def cli_command(case, path, output, source_dir):
         command += ["--backdrop", case["backdrop"]]
     if "backdrop_shape" in case:
         command += ["--backdrop-shape", case["backdrop_shape"]]
+    if "backdrop_light_bounce" in case:
+        command += ["--backdrop-light-bounce", case["backdrop_light_bounce"]]
     if "env_map" in case:
         command += ["--env", str(Path(source_dir) / case["env_map"])]
     if "env_color" in case:
@@ -266,7 +270,8 @@ def render_python(case, path, output, source_dir):
     if backdrop:
         prism.backdrop.add_backdrop(scene, case["backdrop"], up_axis=usd.stage_up_axis(path),
                                     aspect_ratio=case["width"] / case["height"],
-                                    shape=case.get("backdrop_shape", "cyclorama"), dome=environment is None)
+                                    shape=case.get("backdrop_shape", "cyclorama"), dome=environment is None,
+                                    light_bounce=case.get("backdrop_light_bounce", "color"))
         camera = scene._handle("backdrop.camera", prism._prism.CameraId)
     if environment is not None:
         scene.add_environment(desc=environment)

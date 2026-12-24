@@ -38,7 +38,7 @@ The first render of a scene compiles its materials and takes longer. While a GPU
 
 To choose the device before usdview starts, set `PRISM_DEVICE`.
 
-To apply a `RenderSettings` prim, right-click it in the prim browser and choose **Set As Active Render Settings**.
+When it opens a file, usdview applies the `prism:*` settings of the `RenderSettings` prim that the stage's `renderSettingsPrimPath` names. To apply another one, right-click it in the prim browser and choose **Set As Active Render Settings**.
 
 ### Lights
 

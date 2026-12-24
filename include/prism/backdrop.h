@@ -37,6 +37,15 @@ enum class BackdropShape { Cyclorama, Wall };
 // for other names.
 PRISM_API const char* BackdropShapeName(BackdropShape shape);
 PRISM_API bool ParseBackdropShape(std::string_view name, BackdropShape* shape);
+// Light the subject bounces to the backdrop: Color, in the subject's colour
+// (physically correct); Neutral, as bright, in the colour the backdrop has
+// without the subject. Light the subject emits keeps its colour.
+enum class BackdropLightBounce { Color, Neutral };
+
+// "color", "neutral"; Parse also takes them in any case and returns false
+// for other names.
+PRISM_API const char* BackdropLightBounceName(BackdropLightBounce bounce);
+PRISM_API bool ParseBackdropLightBounce(std::string_view name, BackdropLightBounce* bounce);
 // "y", "z" (Parse: either case).
 PRISM_API const char* UpAxisName(UpAxis axis);
 PRISM_API bool ParseUpAxis(std::string_view name, UpAxis* axis);
@@ -82,6 +91,7 @@ struct BackdropOptions {
     // The backdrop's ambient dome; false keeps the scene's environments
     // instead (the CLI's --env and --env-color).
     bool dome = true;
+    BackdropLightBounce lightBounce = BackdropLightBounce::Color;
 };
 
 struct Backdrop {
@@ -100,6 +110,7 @@ struct Backdrop {
     // Frames the bounds from the front, slightly from the side and above,
     // for BackdropOptions::aspectRatio. Not added to the scene.
     CameraDesc camera;
+    BackdropLightBounce lightBounce = BackdropLightBounce::Color;
 };
 
 // Adds the backdrop for the scene's geometry: its mesh (a matte Diffuse

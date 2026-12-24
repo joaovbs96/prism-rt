@@ -45,6 +45,7 @@
 #include <mutex>
 #include <limits>
 #include <map>
+#include <utility>
 
 PXR_NAMESPACE_OPEN_SCOPE
 // Hydra's per-resource reload (HdResourceRegistry::ReloadResource): textures
@@ -165,7 +166,9 @@ void PrismTaskDelegate::SetTerminalSceneIndex(
 
 void PrismTaskDelegate::Update()
 {
+    _updating = true;
     _SyncAuthoredSettings();
+    _updating = false;
 }
 
 const TfTokenVector &PrismTaskDelegate::GetSupportedRprimTypes() const
@@ -214,7 +217,11 @@ void PrismTaskDelegate::DestroyBprim(HdBprim *p)
         _bridge->RemoveRenderBuffer(dynamic_cast<HdRenderBuffer *>(p));
     delete p;
 }
-void PrismTaskDelegate::CommitResources(HdChangeTracker *) {}
+// After the sync and before the tasks execute: the first frame has the backdrop.
+void PrismTaskDelegate::CommitResources(HdChangeTracker *)
+{
+    if (std::exchange(_backdropPending, false)) _SyncBackdrop(_CurrentSettings());
+}
 
 HdAovDescriptor PrismTaskDelegate::GetDefaultAovDescriptor(TfToken const &name) const
 {

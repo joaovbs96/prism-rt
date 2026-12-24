@@ -274,7 +274,7 @@ def _setting_candidates(entry: dict) -> list[str]:
         return [str(v) for v in (0.5, 3.0, 1.0, 0.0) if v != d]
     return [v for v in ("on", "off", "auto", "class", "low", "spatial", "unclamped", "bsdf", "bilinear",
                         "reference", "cpu", "balanced", "working", "scene", "none", "high", "power", "full",
-                        "lin_rec709", "acescg", "light", "wall", "z", "value") if v != d]
+                        "lin_rec709", "acescg", "light", "wall", "neutral", "z", "value") if v != d]
 
 
 # ---------------------------------------------------------------------------

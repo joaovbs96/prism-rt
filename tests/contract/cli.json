@@ -19,6 +19,7 @@
     "backdrop": "none",
     "backdropAzimuth": 0,
     "backdropBounds": null,
+    "backdropLightBounce": "color",
     "backdropShape": "cyclorama",
     "backdropUpAxis": null,
     "banner": true,
@@ -151,6 +152,7 @@
     "backdrop": "none",
     "backdropAzimuth": 0,
     "backdropBounds": null,
+    "backdropLightBounce": "color",
     "backdropShape": "cyclorama",
     "backdropUpAxis": null,
     "banner": true,
@@ -277,6 +279,7 @@
     "backdrop": "none",
     "backdropAzimuth": 0,
     "backdropBounds": null,
+    "backdropLightBounce": "color",
     "backdropShape": "cyclorama",
     "backdropUpAxis": null,
     "banner": true,
@@ -495,6 +498,34 @@
      1,
      1
     ]
+   }
+  },
+  "--backdrop-light-bounce color": {
+   "flag": "--backdrop-light-bounce",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--backdrop-light-bounce",
+    "color"
+   ],
+   "effects": {}
+  },
+  "--backdrop-light-bounce neutral": {
+   "flag": "--backdrop-light-bounce",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--backdrop-light-bounce",
+    "neutral"
+   ],
+   "effects": {
+    "backdropLightBounce": "neutral"
    }
   },
   "--backdrop-shape cyclorama": {

@@ -431,6 +431,7 @@ struct Scene::Impl {
         uint64_t instance = 0;
         std::set<uint64_t> lights, environments;
         bool sceneEnvironments = false;
+        bool neutral = false;  // BackdropLightBounce::Neutral
     };
     std::optional<BackdropState> backdrop;
     detail::SceneRenderSettings renderSettings;

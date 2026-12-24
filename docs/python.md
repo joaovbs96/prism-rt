@@ -52,7 +52,7 @@ result = prism.render_backdrop("robot.usd", "dark")
 prism.io.write("robot.png", result)
 ```
 
-`shape="wall"` puts a flat wall in a sharp corner behind the subject instead of the curve (default `"cyclorama"`). `azimuth=` turns the backdrop about the up axis, in degrees; `facing=` (in `add_backdrop`) turns its open side to your camera first. `prism.add_backdrop(scene, ...)` adds the backdrop to a scene of your own. [Studio backdrop](backdrop.md) lists the options.
+`shape="wall"` puts a flat wall in a sharp corner behind the subject instead of the curve (default `"cyclorama"`). `light_bounce="neutral"` keeps the subject's colour off the backdrop ([docs/backdrop.md](backdrop.md#light-bounce)). `azimuth=` turns the backdrop about the up axis, in degrees; `facing=` (in `add_backdrop`) turns its open side to your camera first. `prism.add_backdrop(scene, ...)` adds the backdrop to a scene of your own. [Studio backdrop](backdrop.md) lists the options.
 
 ## A first render
 
@@ -215,7 +215,7 @@ for product in file.products:
 - `write_product` writes a layer per var, in one part or a part per var (`product.multi_part`, `prism:output:exrMultiPart`), with the product's `oiio_attributes`; `material_aovs` adds material AOV layers (EXR). It returns the warnings, and raises `InvalidArgumentError` when none of the vars was rendered.
 - `apply_to` writes the authored values into a `RendererOptions`, `SceneOptions`, `RenderSettings` or `SessionOptions` and leaves the rest alone. The command line applies the same values.
 - Precedence is the command line's: your own values > the `RenderSettings` prim > the environment > the defaults.
-- The backdrop settings (`backdrop`, `backdrop_shape`, `backdrop_up_axis`, `backdrop_azimuth`) are `add_backdrop`'s keywords.
+- The backdrop settings (`backdrop`, `backdrop_shape`, `backdrop_light_bounce`, `backdrop_up_axis`, `backdrop_azimuth`) are `add_backdrop`'s keywords.
 - A stage without a settings prim gives `settings_prim == ""`. A `settings_prim` that is not a `RenderSettings` prim, or an unusable setting value, raises `InvalidArgumentError`. Unknown attributes are listed in `warnings`, or raise with `strict=True`.
 - `pxr` and `prismrt` must use the same OpenUSD build. Importing `prismrt.usd` raises `ImportError` otherwise.
 - The wheel has no `pxr`, and its OpenUSD cannot share a process with another one, such as `usd-core`. With the wheel, load files. To pass a `Usd.Stage`, use `prismrt` from a [source build](python_build.md#use-from-the-build-tree) or a [release package](deployment.md).

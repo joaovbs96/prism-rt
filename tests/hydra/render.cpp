@@ -547,6 +547,8 @@ int main(int argc, char** argv) {
                 optional.emplace_back(prism::settings::key::backdropAzimuth, VtValue(std::stod(argv[i])));
             else if (option == "--backdrop-shape")
                 optional.emplace_back(prism::settings::key::backdropShape, VtValue(std::string(argv[i])));
+            else if (option == "--backdrop-light-bounce")
+                optional.emplace_back(prism::settings::key::backdropLightBounce, VtValue(std::string(argv[i])));
             else if (option == "--backdrop-up-axis")
                 optional.emplace_back(prism::settings::key::backdropUpAxis, VtValue(std::string(argv[i])));
             else if (option == "--subdivision-level")

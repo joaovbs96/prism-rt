@@ -193,6 +193,14 @@
     "backdropAzimuth": 0.5
    }
   },
+  "prism:geometry:backdropLightBounce": {
+   "type": "string",
+   "default": "color",
+   "probe": "neutral",
+   "cli_effects": {
+    "backdropLightBounce": "neutral"
+   }
+  },
   "prism:geometry:backdropShape": {
    "type": "string",
    "default": "cyclorama",

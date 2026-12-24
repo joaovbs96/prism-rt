@@ -79,6 +79,11 @@
    "readonly": true,
    "type": "prismrt._prism.InstanceId"
   },
+  "prismrt.Backdrop.light_bounce": {
+   "kind": "property",
+   "readonly": true,
+   "type": "str"
+  },
   "prismrt.Backdrop.lights": {
    "kind": "property",
    "readonly": true,
@@ -7643,6 +7648,14 @@
       {
        "annotation": "str",
        "default": {
+        "value": "color"
+       },
+       "kind": "keyword_only",
+       "name": "light_bounce"
+      },
+      {
+       "annotation": "str",
+       "default": {
         "value": "backdrop"
        },
        "kind": "keyword_only",
@@ -7762,6 +7775,14 @@
        },
        "kind": "keyword_only",
        "name": "shape"
+      },
+      {
+       "annotation": "str",
+       "default": {
+        "value": "color"
+       },
+       "kind": "keyword_only",
+       "name": "light_bounce"
       },
       {
        "annotation": "str",
@@ -7896,6 +7917,14 @@
        },
        "kind": "keyword_only",
        "name": "shape"
+      },
+      {
+       "annotation": "str",
+       "default": {
+        "value": "color"
+       },
+       "kind": "keyword_only",
+       "name": "light_bounce"
       },
       {
        "annotation": null,
@@ -9613,6 +9642,11 @@
    "kind": "property",
    "readonly": true,
    "type": "float | None"
+  },
+  "prismrt.usd.ResolvedRenderSettings.backdrop_light_bounce": {
+   "kind": "property",
+   "readonly": true,
+   "type": "str | None"
   },
   "prismrt.usd.ResolvedRenderSettings.backdrop_shape": {
    "kind": "property",

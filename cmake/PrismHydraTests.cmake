@@ -638,6 +638,10 @@ foreach(_scene implicit_surfaces linking)
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_scene}.usda" /World/Camera)
     set_tests_properties(prism_hydra_host_scene_index_filters_${_scene} PROPERTIES ENVIRONMENT "${_prism_host_env}")
 endforeach()
+# The backdrop from a RenderSettings prim, against a host that sets it.
+add_test(NAME prism_hydra_host_authored_backdrop
+    COMMAND prism_hydra_host_contract_test authored-backdrop "${_prism_host_scene}")
+set_tests_properties(prism_hydra_host_authored_backdrop PROPERTIES ENVIRONMENT "${_prism_host_env}")
 # A delegate's settings version and pause and stop states.
 add_test(NAME prism_hydra_host_delegate_state COMMAND prism_hydra_host_contract_test delegate-state)
 set_tests_properties(prism_hydra_host_delegate_state PROPERTIES ENVIRONMENT "${_prism_host_env}")
@@ -834,6 +838,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/task_delegate_settings_test.cpp
         tests/hydra/host_settings_precedence_test.cpp
         tests/hydra/coverage_integration_test.cpp
+        tests/hydra/backdrop_light_bounce_test.cpp
         tests/hydra/picking_integration_test.cpp
         tests/hydra/environment_cache_integration_test.cpp
         tests/hydra/visibility_retention_test.cpp
@@ -875,6 +880,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     # uses. No render device opens.
     add_test(NAME prism_hydra_authored_settings_test COMMAND prism_hydra_scene_bridge_test authored-settings)
     set_tests_properties(prism_hydra_authored_settings_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
+    # The backdrop's light bounce changed in a live view.
+    add_test(NAME prism_hydra_backdrop_light_bounce_test
+        COMMAND prism_hydra_scene_bridge_test backdrop-light-bounce)
+    set_tests_properties(prism_hydra_backdrop_light_bounce_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
     # A host's renderer settings against the active render settings prim's.
     add_test(NAME prism_hydra_host_settings_precedence_test
