@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -12,14 +13,71 @@ namespace {
 
 constexpr uint32_t kOpExecutionMode = 16;
 constexpr uint32_t kOpCapability = 17;
+constexpr uint32_t kOpConstant = 43;
 constexpr uint32_t kOpDecorate = 71;
 constexpr uint32_t kOpImageSampleImplicitLod = 87; // the first instruction that accesses an image
 constexpr uint32_t kOpImageWrite = 99;             // the last one, without a result
+constexpr uint32_t kOpBitcast = 124;
+constexpr uint32_t kOpFAdd = 129;
+constexpr uint32_t kOpFSub = 131;
+constexpr uint32_t kOpFMul = 133;
+constexpr uint32_t kOpFDiv = 136;
 constexpr uint32_t kOpIsNan = 156;
 constexpr uint32_t kOpIsInf = 157;
+constexpr uint32_t kOpSelect = 169;
+constexpr uint32_t kOpBitwiseAnd = 199;
+constexpr uint32_t kOpPhi = 245;
 constexpr uint32_t kCapabilityFloat64 = 10;
 constexpr uint32_t kDecorationNonUniform = 5300;
 constexpr uint32_t kSignedZeroInfNanPreserve = 4461;
+constexpr uint32_t kInfinity = 0x7f800000u;
+constexpr uint32_t kAllButSign = 0x7fffffffu;
+
+// The tests for infinity on the bits of arithmetic with an operand that may be
+// an infinite constant, directly or through OpPhi and OpSelect.
+size_t TestsAfterInfiniteArithmetic(std::vector<uint32_t> const& words)
+{
+    std::unordered_set<uint32_t> infinite, masks;
+    std::unordered_map<uint32_t, std::vector<uint32_t>> copies; // a value to the phis and selects of it
+    std::unordered_map<uint32_t, uint32_t> bits;                // a bitcast to its operand
+    std::vector<const uint32_t*> arithmetic, ands;
+    std::vector<uint32_t> open;
+    for (size_t i = 5; i < words.size(); i += words[i] >> 16) {
+        const uint32_t count = words[i] >> 16, opcode = words[i] & 0xffffu;
+        const uint32_t* const w = &words[i];
+        if (opcode == kOpConstant && count == 4) {
+            if ((w[3] & kAllButSign) == kInfinity && infinite.insert(w[2]).second) open.push_back(w[2]);
+            if (w[3] == kAllButSign) masks.insert(w[2]);
+        } else if (opcode == kOpPhi) {
+            for (uint32_t k = 3; k < count; k += 2) copies[w[k]].push_back(w[2]);
+        } else if (opcode == kOpSelect && count == 6) {
+            for (uint32_t k = 4; k < count; ++k) copies[w[k]].push_back(w[2]);
+        } else if (opcode == kOpBitcast && count == 4) {
+            bits[w[2]] = w[3];
+        } else if (opcode == kOpBitwiseAnd && count == 5) {
+            ands.push_back(w);
+        } else if ((opcode == kOpFAdd || opcode == kOpFSub || opcode == kOpFMul || opcode == kOpFDiv) && count == 5) {
+            arithmetic.push_back(w);
+        }
+    }
+    while (!open.empty()) {
+        const uint32_t value = open.back();
+        open.pop_back();
+        for (uint32_t copy : copies[value])
+            if (infinite.insert(copy).second) open.push_back(copy);
+    }
+    std::unordered_set<uint32_t> results;
+    for (const uint32_t* w : arithmetic)
+        if (infinite.count(w[3]) || infinite.count(w[4])) results.insert(w[2]);
+    const auto tested = [&](uint32_t value, uint32_t mask) {
+        const auto cast = bits.find(value);
+        return masks.count(mask) && cast != bits.end() && results.count(cast->second);
+    };
+    size_t tests = 0;
+    for (const uint32_t* w : ands)
+        if (tested(w[3], w[4]) || tested(w[4], w[3])) ++tests;
+    return tests;
+}
 
 } // namespace
 
@@ -56,6 +114,9 @@ std::string SpirvRuleViolation(const void* spirv, size_t bytes)
     if (tests && !keepsNan)
         violation += std::format("{}{} OpIsNan and OpIsInf instructions that a driver may drop "
                                  "(shaders/integrator/finite.h)", violation.empty() ? "" : "; ", tests);
+    if (const size_t undefined = TestsAfterInfiniteArithmetic(words))
+        violation += std::format("{}{} tests for infinity on the result of arithmetic on one",
+                                 violation.empty() ? "" : "; ", undefined);
     if (float64) violation += std::format("{}64-bit floats, which some devices lack", violation.empty() ? "" : "; ");
     return violation;
 }
