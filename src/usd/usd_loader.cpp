@@ -497,6 +497,10 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     load.materials = renderer.materialSettings();
     load.materialOutputs = scene.options().materialOutputs;
     load.deferMaterials = deferMaterials;
+    load.shadowCatchers = options.shadowCatchers;
+    for (SdfPath const& path : options.shadowCatchers)
+        if (!stage->GetPrimAtPath(path))
+            throw Error(ErrorCode::NotFound, "shadow catcher: the scene has no prim <" + path.GetString() + ">");
     const std::string libraries = renderer.options().materials.materialxLibraries;
     const std::string mdlPath = renderer.options().materials.materialxMdlPath.empty()
         ? libraries + "/mdl" : renderer.options().materials.materialxMdlPath;
@@ -511,6 +515,7 @@ LoadResult LoadStage(Scene& scene, UsdStageRefPtr const& stage, LoadOptions cons
     result.materials = reader->materials.size();
     outlook.spheres = result.spheres > 0;
     outlook.curves = reader->curvePlacementCount() > 0;
+    outlook.shadowCatchers = reader->hasShadowCatchers();
     if (auto const& signal = renderer.varyingEmitters()) signal->NoteScene(outlook);
     std::optional<prism::load_profile::Scope> emitProfile;
     emitProfile.emplace("usd.emit");

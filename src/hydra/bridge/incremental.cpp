@@ -6,6 +6,7 @@
 #include "scene/curve_geometry.h"
 #include "usd/gf_convert.h"
 #include "usd/light_instances.h"
+#include "usd/shadow_catcher.h"
 
 #include "pxr/imaging/hd/categoriesSchema.h"
 #include "pxr/imaging/hd/collectionExpressionEvaluator.h"
@@ -810,6 +811,55 @@ void _ApplyLinkMasks(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot)
             cached = byPath.insert_or_assign(path, masks).first;
         }
         scene.setLinkMasks(int(id), {cached->second.light, cached->second.shadow});
+    }
+}
+
+bool _IsShadowCatcher(HdSceneIndexBaseRefPtr const &index, SdfPath const &path,
+                      std::vector<InstanceLevel> const &chain, ShadowCatcherValues *values)
+{
+    auto valueOf = [&](SdfPath const &owner, size_t instance) {
+        auto [it, added] = values->try_emplace(owner);
+        if (added)
+            if (HdPrimvarsSchema primvars = HdPrimvarsSchema::GetFromParent(index->GetPrim(owner).dataSource))
+                it->second = _Primvar(primvars, prism::usd::ShadowCatcherPrimvar()).value;
+        return prism::usd::ShadowCatcherValue(it->second, instance);
+    };
+    if (const std::optional<bool> own = valueOf(path, 0)) return *own;
+    for (auto level = chain.rbegin(); level != chain.rend(); ++level)
+        if (const std::optional<bool> value = valueOf(level->instancerPath, size_t(std::max(level->sourceIndex, 0))))
+            return *value;
+    return false;
+}
+
+// The shadow catchers of the scene. With a studio backdrop, which takes their
+// place, they do not render.
+void _ApplyShadowCatchers(HdSceneIndexBaseRefPtr const &index, Snapshot *snapshot, TfTokenVector const &renderTags,
+                          std::unordered_set<SdfPath, SdfPath::Hash> const *edited)
+{
+    SceneManager &scene = *snapshot->scene;
+    // A scene without catchers stays so while no edited prim has the primvar.
+    if (edited && !scene.shadowCatchers && !snapshot->backdropLighting &&
+        std::none_of(edited->begin(), edited->end(), [&](SdfPath const &path) {
+            HdPrimvarsSchema const primvars = HdPrimvarsSchema::GetFromParent(index->GetPrim(path).dataSource);
+            return primvars && !_Primvar(primvars, prism::usd::ShadowCatcherPrimvar()).value.IsEmpty();
+        }))
+        return;
+    scene.shadowCatchers = false;
+    ShadowCatcherValues values;
+    static const std::vector<InstanceLevel> none;
+    for (auto const &[id, primId] : snapshot->geomToPrimId) {
+        if (primId < 0 || size_t(primId) >= snapshot->primPaths.size()) continue;
+        SdfPath const &path = snapshot->primPaths[primId];
+        auto const found = snapshot->geomToInstanceChain.find(id);
+        auto const &chain = found != snapshot->geomToInstanceChain.end() ? found->second : none;
+        const bool catcher = _IsShadowCatcher(index, path, chain, &values);
+        const bool changed = scene.setShadowCatcher(int(id), catcher);
+        if (!snapshot->backdropLighting) {
+            scene.shadowCatchers |= catcher;
+        } else if (catcher || changed) {
+            _SetInstanceEnabled(snapshot, id, !catcher && _PlacementEligible(
+                index, path, index->GetPrim(path).dataSource, chain, renderTags));
+        }
     }
 }
 

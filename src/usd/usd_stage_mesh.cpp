@@ -10,6 +10,7 @@
 #include "mesh/subdivision.h"
 #include "motion/motion_render.h"
 #include "usd/light_instances.h"
+#include "usd/shadow_catcher.h"
 
 #include <pxr/usd/usdLux/lightAPI.h>
 
@@ -180,6 +181,7 @@ void USDMesh::emit(prism::Scene& scene, LinkCategories const& categories,
         }
         instance.primId = ids.primId;
         instance.instanceId = ids.instanceId;
+        instance.shadowCatcher = ids.shadowCatcher;
         if (primvars)
             for (auto const& value : primvars->values) {
                 auto data = std::make_shared<std::vector<float>>(value.value.begin(),
@@ -718,6 +720,29 @@ bool USDMesh::eligible(pxr::UsdPrim const& prim, std::vector<InstanceLevel> cons
     return std::find(included.begin(), included.end(), purpose) != included.end();
 }
 
+bool USDMesh::isShadowCatcher(PlacementIds const& ids, pxr::UsdPrim const& prim,
+                              std::vector<InstanceLevel> const& chain)
+{
+    for (pxr::SdfPath const& root : m_options.shadowCatchers)
+        if (ids.path.HasPrefix(root) || std::any_of(ids.instancers.begin(), ids.instancers.end(),
+                                                    [&](pxr::SdfPath const& path) { return path.HasPrefix(root); }))
+            return true;
+    auto valueOf = [&](pxr::UsdPrim const& owner, size_t instance) {
+        auto [it, added] = m_catcherValues.try_emplace(owner.GetPath());
+        if (added)
+            if (pxr::UsdGeomPrimvar primvar = pxr::UsdGeomPrimvarsAPI(owner).FindPrimvarWithInheritance(
+                    prism::usd::ShadowCatcherPrimvar()))
+                primvar.ComputeFlattened(&it->second, m_options.time);
+        return prism::usd::ShadowCatcherValue(it->second, instance);
+    };
+    if (const std::optional<bool> own = valueOf(prim, 0)) return *own;
+    for (auto level = chain.rbegin(); level != chain.rend(); ++level)
+        if (level->instancer)
+            if (const std::optional<bool> value = valueOf(level->instancer, size_t(std::max(level->sourceIndex, 0))))
+                return *value;
+    return false;
+}
+
 int USDMesh::instancerChain(int outer, pxr::SdfPath const& instancer)
 {
     auto [it, added] = m_instancerChains.try_emplace({outer, instancer}, int(m_instancerChains.size()));
@@ -1027,6 +1052,8 @@ void USDMesh::addGprim(pxr::UsdPrim const& prim)
         // Hidden placements keep their prim id (the delegate numbers them
         // too) but are not converted.
         if (!eligible(proxy, placement.chain)) continue;
+        ids.shadowCatcher = isShadowCatcher(ids, proxy, placement.chain);
+        m_shadowCatchers = m_shadowCatchers || ids.shadowCatcher;
         const bool enabled = true;
         Material* material = boundMaterial(proxy);
         if (!material) material = fallbackMaterial(prim);
