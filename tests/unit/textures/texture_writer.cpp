@@ -142,6 +142,11 @@ void compareWithMakeTexture(std::filesystem::path const &dir, int width, int hei
             if (std::memcmp(&expected[l][i], &actual[l][i], sizeof(float)) != 0) ++differ;
         check(differ == 0, name + ": level " + std::to_string(l) + " differs in " + std::to_string(differ) + " values");
     }
+    // The file holds every level as built.
+    for (size_t l = 0; l < std::min(levels.size(), actual.size()); ++l)
+        check(actual[l].size() == levels[l].pixels.size() &&
+                  std::memcmp(actual[l].data(), levels[l].pixels.data(), actual[l].size() * sizeof(float)) == 0,
+              name + ": the file's level " + std::to_string(l) + " is not the one built");
     check(a.tile_width == b.tile_width && a.tile_height == b.tile_height, name + ": tile size");
     check(a.alpha_channel == b.alpha_channel, name + ": alpha channel");
     check(a.channelnames == b.channelnames, name + ": channel names");

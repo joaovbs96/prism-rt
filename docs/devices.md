@@ -105,7 +105,7 @@ A source build compiles every built-in GPU shader variant with DXC (the `prism_s
 
 ## GPU memory
 
-- **Textures** use at most 45% of the device's memory. Above that they lose resolution, and PrismRT prints how many did. Change the limit with `--gpu-texture-budget-mib`.
+- **Textures** use at most 45% of the device's memory. Above that they lose resolution, and PrismRT prints how many did. Change the limit with `--gpu-texture-budget-mib`. Foliage and other cutouts in view need more of this memory, because their opacity is read at full resolution also from far away. Above the limit the opacity loses resolution too.
 - **Image size.** An image that is too large for the device stops with an error before the render. Render it in parts with `--data-window`, or use `--device cpu`.
 - **Textures and allocations.** On Vulkan, a scene can bind as many textures (each UDIM tile counts as one) as the driver's descriptor limits allow, and use as many GPU memory allocations as the driver allows (often 4096; each texture and each mesh's acceleration structure takes one). A scene over either limit renders on the CPU, or fails with `--device vulkan`, with the counts in the message, before its shaders compile. `PRISM_GPU_VERBOSE=1` prints both limits.
 

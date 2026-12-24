@@ -586,10 +586,10 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
         preparedWidth = decoded.width;
         preparedHeight = decoded.height;
         preparedChannels = decoded.channels;
-        // The file make_texture would write for this image (a plain float
-        // texture: black wrap modes in the file, box-filtered mips, 64x64
-        // tiles), written by texture_writer instead; see texture_writer.h.
-        // A lookup with the default wrap mode uses the file's.
+        // The file make_texture would write for this image, but for the levels
+        // below an odd size (a plain float texture: black wrap modes in the file,
+        // box-filtered mips, 64x64 tiles), written by texture_writer instead; see
+        // texture_writer.h. A lookup with the default wrap mode uses the file's.
         OIIO::ImageSpec textureSpec = decoded.normalizedSpec;
         textureSpec.tile_width = textureSpec.tile_height = 64;
         textureSpec.tile_depth = 1;
