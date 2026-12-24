@@ -6,7 +6,7 @@
 PrismRT --scene scene.usda --camera /World/Camera --spp 256 --output render.exr
 ```
 
-In a package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`. In a build, first run `. .\prism_env.ps1` (`. ./prism_env.sh` on Linux and macOS).
+In a package, use `prism_render.bat` or `./prism_render.sh` in place of `PrismRT`. In a build, first run `. .\prism_env.ps1` (`. ./prism_env.sh` on Linux and macOS). The sample scenes and materials are in `assets` in the repository and in `bin/assets` in a package.
 
 ## Examples
 
@@ -20,14 +20,14 @@ PrismRT --scene model.glb --camera-position 3,2,4 --camera-target 0,0.5,0 --outp
 # A scene on a studio backdrop, from a camera that frames it
 PrismRT --scene robot.glb --backdrop light --output robot.png
 
-# A material on the shaderball
-PrismRT --material assets/materials/standard_surface_marble_solid.mtlx --spp 64 --output marble.png
+# A material on the shaderball (in a package: bin/assets/materials/open_pbr_car_paint.mtlx)
+PrismRT --material assets/materials/open_pbr_car_paint.mtlx --spp 64 --output paint.png
 
 # A repeatable render, for comparisons
 PrismRT --scene scene.usda --camera /Camera --adaptive-threshold 0 --spp 64 --seed 1 --output a.exr
 ```
 
-Example results of the commands above, on Metal with `--spp 1024 --adaptive-threshold 0 --seed 1 --denoise replace`:
+Example results of these commands, on Metal with `--spp 1024 --adaptive-threshold 0 --seed 1 --denoise replace`. The material picture uses `standard_surface_marble_solid.mtlx`, which is in the repository only:
 
 <div class="pr-gallery pr-gallery--small" markdown>
 
