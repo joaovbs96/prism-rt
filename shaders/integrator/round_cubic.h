@@ -207,9 +207,7 @@ RoundCubicHit roundCubicIntersect(float3 origin, float3 direction, RoundCubic cu
     const float mx = a.x + s * ax, my = a.y + s * ay;
     const float reach = max(a.w, b.w) + bend;
     if (!(mx * mx + my * my < reach * reach)) return hit;
-    // The interval in lengths along the ray, from `base`.
-    const float first = tnear / scale - shift;
-    float last = tfar / scale - shift;
+    float last = tfar;
     // The swept spheres' first entry has d/du (distance to the sphere at u) = 0;
     // the last exit likewise.
     for (int side = -1; side <= (exits ? 1 : -1); side += 2) {
@@ -236,8 +234,9 @@ RoundCubicHit roundCubicIntersect(float3 origin, float3 direction, RoundCubic cu
         const float inside = q.w * q.w - q.x * q.x - q.y * q.y;
         if (!(inside > 0.0f) || !(q.w > 0.0f)) continue;
         const float root = sign * sqrt(inside);
-        const float t = q.z + root;
-        if (!(t >= first) || !(t <= last)) continue;
+        // Tested as it is returned: a ray query takes no hit outside the interval.
+        const float t = (q.z + root + shift) * scale;
+        if (!(t >= tnear) || !(t <= last)) continue;
         // Past a joint the next segment has the hit, except in the outer wedge of
         // a corner; past this part another one has it.
         const float slack = 1.0e-3f;
@@ -252,7 +251,7 @@ RoundCubicHit roundCubicIntersect(float3 origin, float3 direction, RoundCubic cu
                 !(dot(ng.x * x + ng.y * y + ng.z * z, after) < 0.0f)) continue;
         }
         last = t;
-        hit.t = (t + shift) * scale;
+        hit.t = t;
         hit.u = u;
         hit.ng = ng.x * x + ng.y * y + ng.z * z;
     }

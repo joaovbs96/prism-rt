@@ -1,8 +1,9 @@
 // Curves traced as cubic segments (cubic_curves.h, round_cubic.h): random curves
 // of every basis against the exact union of their spheres in double precision,
 // for rays from outside, far away, grazing, along the curve, at joints and from
-// inside, with and without exits; rays that leave a hit; the hits' shading data;
-// and instances of hairs whose boxes share Embree primitives.
+// inside, with and without exits; rays that leave a hit; intervals that end at a
+// hit; the hits' shading data; and instances of hairs whose boxes share Embree
+// primitives.
 //   prism_round_cubic_test [-v]
 #include "integrator/cpp/hlsl_math.h"
 #include "integrator/types.h"
@@ -281,6 +282,7 @@ Curves MakeCurves(Random& random, Shape const& shape, CurvesDesc::Basis basis, C
 }
 
 int unguarded = 0;  // hits that roundCubicNear would drop
+int outside = 0;    // hits outside the ray's interval
 
 // Every segment's boxes against the closest hit so far; `curve`: only its own.
 Hit Trace(Curves const& curves, float3 o, float3 d, float tnear, float tfar, bool exits, int curve = -1)
@@ -298,6 +300,7 @@ Hit Trace(Curves const& curves, float3 o, float3 d, float tnear, float tfar, boo
                 o, d, Segment(curves, s), float(k) / float(c.boxes), float(k + 1) / float(c.boxes),
                 (left ? kRoundCubicBefore : 0u) | (right ? kRoundCubicAfter : 0u), before, after, tnear, last, exits);
             if (h.t < 0.0f) continue;
+            outside += !(h.t >= tnear && h.t <= last);
             // The hit's own box must be one the quick test lets through.
             const uint32_t own = std::min(uint32_t(h.u * float(c.boxes)), c.boxes - 1);
             float const* g = &curves.guards[4 * (c.guard(s) + own)];
@@ -441,6 +444,40 @@ void Leave(Shape shape, double unit)
     const std::string label = std::string(shape.name) + " in units of " + std::to_string(unit);
     check(hits > 2000, label + ": rays hit");
     check(again == 0, label + ": " + std::to_string(again) + " of " + std::to_string(hits) + " rays meet the curve again");
+}
+
+// A ray that ends or begins at a hit, or a few float steps past it, still has it,
+// however far away it starts and whatever its direction's length.
+void Interval()
+{
+    Random random{std::mt19937(17u)};
+    const Curves curves = MakeCurves(random, {"thick", 0.5, 0.008, 0.012, false, false, 0.0, false, 10.0},
+                                     CurvesDesc::Basis::Bspline, CurveAcceleration::Balanced);
+    const size_t segments = curves.cubic->segments.size();
+    int hits = 0, lost = 0;
+    for (const double distance : {1.0, 1e3, 1e5})
+        for (int i = 0; i < 2000; ++i) {
+            const std::array<float, 4> at =
+                curves.cubic->point(size_t(random() * double(segments)) % segments, float(random()));
+            const D3 target = D3{at[0], at[1], at[2]} + (0.9 * at[3] * random()) * random.direction();
+            const D3 from = random.direction();
+            const float3 o = ToF(target + distance * from), d = ToF(-(0.03 + 5.0 * random()) * from);
+            const Hit hit = Trace(curves, o, d, 0.0f, 1e30f, false);
+            if (!hit.hit) continue;
+            ++hits;
+            float before = float(hit.t), after = before;
+            for (int k = 0; k < 4; ++k) {
+                lost += !Trace(curves, o, d, 0.0f, after, false).hit;
+                lost += !Trace(curves, o, d, before, 1e30f, false).hit;
+                // Whether these hit is open, but not outside the interval (`outside`).
+                Trace(curves, o, d, 0.0f, before, false);
+                Trace(curves, o, d, after, 1e30f, false);
+                before = std::nextafter(before, 0.0f);
+                after = std::nextafter(after, INFINITY);
+            }
+        }
+    check(hits > 4000, "rays from near and far hit");
+    check(lost == 0, std::to_string(lost) + " rays that end or begin at a hit lose it");
 }
 
 // A hit of `piece` at `u` to prepare (CurveGeometry::prepareHit).
@@ -701,10 +738,12 @@ int main(int argc, char** argv)
         HitData(basis, false);
         HitData(basis, true);
     }
+    Interval();
     const size_t balanced = Groups(CurveAcceleration::Balanced);
     check(Groups(CurveAcceleration::Compact) < balanced, "compact curves take less memory");
     check(Groups(CurveAcceleration::Fast) == balanced, "fast curves take the memory of balanced ones on the CPU");
     check(unguarded == 0, std::to_string(unguarded) + " hits outside their box's capsule");
+    check(outside == 0, std::to_string(outside) + " hits outside the ray's interval");
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::printf("round cubic curves match the reference\n");
     return failures ? 1 : 0;
