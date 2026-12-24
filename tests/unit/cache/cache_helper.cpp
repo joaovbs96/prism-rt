@@ -20,7 +20,8 @@
 //   --start-trim <go file> <budget MiB>
 //                          after the ready file, wait for <go file>, run one
 //                          start trim of the store with that scene budget and
-//                          write "ran" or "skipped" to <ready file>.trim
+//                          write "ran" or "skipped" and the trim's time in ms
+//                          to <ready file>.trim
 #include "cache/cache.h"
 #include "cache/disk_guard.h"
 #include "cache/policy.h"
@@ -112,10 +113,13 @@ int main(int argc, char** argv)
         request.settings.budgetBytes = {startTrimBudgetMiB << 20, uint64_t(100) << 20};
         request.settings.maxAgeDays = {30, 60};
         request.settings.recentUseHours = 0;
+        const auto start = std::chrono::steady_clock::now();
         const auto report = prism::cache::RunTrim(request);
+        const auto time =
+            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
         const fs::path result = ready.string() + ".trim";
         const fs::path partial = result.string() + ".partial";
-        std::ofstream(partial, std::ios::trunc) << (report.skipped ? "skipped" : "ran") << '\n';
+        std::ofstream(partial, std::ios::trunc) << (report.skipped ? "skipped" : "ran") << ' ' << time.count() << '\n';
         std::error_code ec;
         fs::rename(partial, result, ec);
     }
