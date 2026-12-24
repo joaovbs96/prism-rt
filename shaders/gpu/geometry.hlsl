@@ -267,14 +267,6 @@ GpuRawHit gpu_trace(Ray ray, uint mask)
         hit.t = query.CommittedRayT();
         hit.objectOrigin = query.CommittedObjectRayOrigin();
         hit.objectDirection = query.CommittedObjectRayDirection();
-#if PRISM_FEATURE_CUBIC_CURVES
-        // The hit may lie in another box of the candidate's segment.
-        if (curveU < 0.0f || curveU > 1.0f) {
-            const float other = curveU < 0.0f ? floor(curveU) : ceil(curveU) - 1.0f;
-            hit.primitive = uint(int(hit.primitive) + int(other));
-            hit.curveU = curveU - other;
-        }
-#endif
     }
 #endif
     return hit;
