@@ -93,6 +93,7 @@ The other options for sampling, light paths, geometry, materials, devices, denoi
 | `--time T` | USD's default time code (`UsdTimeCode::Default()`), so nothing blurs | Time code of the frame |
 | `--shutter OPEN,CLOSE` | The camera's shutter | Time code offsets from `--time` for [motion blur](../motion_blur.md) |
 | `--render-settings PATH` | The stage's `renderSettingsPrimPath` | RenderSettings prim to use |
+| `--shadow-catcher PRIMPATH` | | The geometry at or under the prim is a [shadow catcher](../shadow_catcher.md): only the shadow on it shows. Repeat it for more prims |
 | `--gltf-variant NAME` | | Material variant of a glTF file |
 | `--gltf-light-scale F` | 1 | Multiplies the [lights](../gltf.md) of a glTF file |
 

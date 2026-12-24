@@ -300,6 +300,7 @@ The pass is not used with:
 - light or shadow linking, or `inputs:diffuse` and `inputs:specular` multipliers;
 - light AOVs (denoising alone is fine);
 - [volumes](site/usd_support.md#volumes);
+- a [shadow catcher](shadow_catcher.md);
 - motion blur, orthographic cameras or pixel-centre sampling;
 - dispersive materials that are thin-walled or have cutouts.
 
