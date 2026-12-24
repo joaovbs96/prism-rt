@@ -574,6 +574,8 @@ bool _UpdateStructuralLeaves(HdSceneIndexBaseRefPtr const &retained,
                     bytes = mesh->vertices.size()*sizeof(Float3)+mesh->normals.size()*sizeof(Float3)+
                         mesh->texcoords.size()*sizeof(Float2)+mesh->indices.size()*sizeof(unsigned int)+
                         mesh->tangents.size()*sizeof(float);
+                else if (auto curves = dynamic_cast<CurveGeometry *>(storage->geometry.get()))
+                    bytes = curves->bytes();
                 snapshot->estimatedGeometryBytes -= std::min(snapshot->estimatedGeometryBytes,bytes);
             }
         }
