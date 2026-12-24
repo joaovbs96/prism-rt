@@ -20,7 +20,11 @@ On Windows, `bin\prismrt-viewer.exe` starts it without the launcher's short cons
 
 ## Open files
 
-Use **Open**, or drop a file on the window. An empty window, and **Open sample scene** in the menu beside **Open**, also offer the sample scenes of the package.
+Use **Open**, or drop a file on the window. The arrow beside **Open** has a menu:
+
+- **Open file** (`Ctrl+O`, `Cmd+O` on macOS)
+- **Reload file** (`Ctrl+R`, `Cmd+R` on macOS) reads the file from disk again, with its own settings and start camera.
+- **Open sample scene** shows the sample scenes of the package. An empty window shows them too.
 
 | File | What you see |
 | --- | --- |
@@ -31,7 +35,11 @@ Use **Open**, or drop a file on the window. An empty window, and **Open sample s
 | `.pbrt` | A pbrt-v4 scene, with the cameras of the file. Needs the usd-pbrt plugin, which the release packages include |
 | `.xml` | A Mitsuba 3 scene, with the cameras of the file. Needs the usd-mitsuba plugin, which the release packages include. Any other `.xml` file gives an error |
 
-[pbrt and Mitsuba scenes](scene_plugins.md) says what the two plugins convert. The render settings in a file, such as its resolution and path depth, are not used: set them in the viewer.
+[pbrt and Mitsuba scenes](scene_plugins.md) says what the two plugins convert.
+
+The viewer uses the `prism:*` settings that a USD file stores in its default `RenderSettings` prim (`renderSettingsPrimPath`), and its controls show them. It does not use the file's resolution, output names or `prism:device:*` settings. A command-line option takes precedence over the file.
+
+If the glTF or OBJ plugin [skips files](gltf.md#files-that-the-plugins-skip), a message says how many. The **Log** window names them.
 
 The viewer never changes your files.
 
@@ -62,11 +70,10 @@ The **Camera** list has the scene's cameras and a free camera. Dragging in a sce
 | Sun button | The **Dome light** window: intensity, exposure, rotation, texture (`.exr`, `.hdr`, `.png`, `.jpg`, `.tif`, `.tx`). If the scene has none, you can add one |
 | **CPU** / **GPU** | Chooses the render device |
 | **Save image** | Saves the frame on screen as an 8-bit PNG at render resolution |
-| Sliders button | **Render settings** |
-| List button | **All render settings** |
-| Terminal button | The **Log** window, with **Copy all** |
+| Sliders button | The **Render settings** menu |
+| Terminal button, bottom right | The **Log** window, with **Copy all** |
 | Info button | The **About** window: versions, links and licences |
-| Full screen button | Full screen |
+| Full screen button, top right of the picture | Full screen |
 
 The status bar shows the preparation stage while a file loads, then the samples and the rate, and the time when the render converges.
 
@@ -86,12 +93,14 @@ The **Render settings** menu:
 | --- | --- |
 | Samples | 16, 64, 256, 1024, or the current value |
 | Denoise | On or off |
-| Preview while moving | `approximate`, `direct` or `pathTraced` ([preview settings](hydra_settings.md#preview-prismpreview)) |
+| Preview while moving | Approximate, Direct or Path traced ([preview settings](hydra_settings.md#preview-prismpreview)) |
 | Preview minimum size | 0.1 to 1 of the window |
 | Backdrop | On or off; style, shape and turn ([Studio backdrop](backdrop.md)) |
 | Theme | Follow the system, dark or light |
 
-**All render settings** lists every setting of the render delegate, in tabs, with a search box and a default button for each. Changes apply to the running render without loading the file again. See [Render settings](hydra_settings.md).
+**All settings**, at the bottom of the menu, lists every setting of the render delegate, in tabs, with a search box and a reset button for each. Changes apply to the running render without loading the file again. See [Render settings](hydra_settings.md).
+
+**Reset changes** goes back to the settings that the scene opened with. Without a scene, it goes back to PrismRT's defaults. It shows only after a change.
 
 The viewer does not save settings: each start uses the defaults.
 
