@@ -170,8 +170,8 @@
   },
   "viewer": {
     "_comment": "PrismRT Viewer (preview) and its Hydra host, shipped in the release packages with PrismRT's version. tools/build_viewer.py builds both from checkouts at these commits, the viewer with this Rust version and the packages its Cargo.lock pins.",
-    "commit": "0cfdec0fc8381a992b4122fccadbede30969617f",
-    "host_commit": "f5ffbd4ce1ad5ab075487dab337154054537f626",
+    "commit": "cd58692e8fd1bb8d5d6b2c33e9f738d7da9c980b",
+    "host_commit": "cad34196104b45cea3eb9e0c164b46fb526b992a",
     "rust": "1.99.1"
   },
   "spirv_cross": {
