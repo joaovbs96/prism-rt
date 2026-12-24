@@ -81,8 +81,10 @@ foreach(_check IN ITEMS camera variant light_scale errors images malformed upper
     list(APPEND _tests prism_cli_scene_loader_${_check}_usd)
 endforeach()
 if(TARGET prism_hydra_render)
-    prism_add_scene_loader_test(hydra usd $<TARGET_FILE:prism_hydra_render>)
-    list(APPEND _tests prism_cli_scene_loader_hydra_usd)
+    foreach(_check IN ITEMS hydra skipped_files)
+        prism_add_scene_loader_test(${_check} usd $<TARGET_FILE:prism_hydra_render>)
+        list(APPEND _tests prism_cli_scene_loader_${_check}_usd)
+    endforeach()
 endif()
 add_test(NAME prism_scene_file_loader_usd
     COMMAND prism_scene_file_loader_test "${CMAKE_CURRENT_SOURCE_DIR}/tests" usd)
