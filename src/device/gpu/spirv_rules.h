@@ -19,6 +19,9 @@ namespace prism::device::gpu {
 // - no OpIsNan or OpIsInf without the execution mode
 //   SignedZeroInfNanPreserve: a driver may drop them
 //   (shaders/integrator/finite.h);
+// - no test of the bits for infinity on the result of arithmetic that may see
+//   an infinite constant: a driver may assume that it sees none, and the
+//   result is then undefined;
 // - no 64-bit floats: some devices lack them.
 PRISM_INTERNAL_API std::string SpirvRuleViolation(const void* spirv, size_t bytes);
 

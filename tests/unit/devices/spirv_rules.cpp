@@ -62,6 +62,14 @@ int main()
     expect(rules(join(mode, isNan)), "", "a NaN test with the mode");
     expect(rules({op(2, 17), 11}), "", "64-bit integers");
     expect(rules({op(2, 17), 10}), "64-bit floats", "64-bit floats");
+    // A distance (12) that may be the infinite constant (10), less another: a test of its bits.
+    const std::vector<uint32_t> distance{op(4, 43), 1, 10, 0x7f800000u, op(4, 43), 2, 11, 0x7fffffffu,
+                                         op(7, 245), 1, 12, 10, 3, 4, 5};
+    auto test = [](uint32_t value) { return std::vector<uint32_t>{op(4, 124), 2, 15, value, op(5, 199), 2, 16, 15, 11}; };
+    expect(rules(join(distance, test(12))), "", "a test of a distance");
+    expect(rules(join(join(distance, {op(5, 131), 1, 13, 12, 14}), test(13))), "1 tests for infinity",
+           "a test of a difference from infinity");
+    expect(rules(join(join(distance, {op(5, 131), 1, 13, 4, 14}), test(13))), "", "a test of a finite difference");
     expect(rules({op(9, 88), 1}), "truncated", "a truncated instruction");
     expect(SpirvRuleViolation("DXBC", 4), "not a SPIR-V module", "another format");
 

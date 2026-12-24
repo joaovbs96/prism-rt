@@ -403,7 +403,7 @@ int main(int argc, char** argv)
     };
     auto okFile = [&](Variant const& variant) {
         return okDirectory / SourceDigest(variant.source + "|" + TargetName(variant.target) + "|" +
-                                          HlslCompilerSignature(variant.target, stageOf(variant)) + "|spirv rules 1");
+                                          HlslCompilerSignature(variant.target, stageOf(variant)) + "|spirv rules 2");
     };
     if (jobs <= 0) jobs = int(std::clamp<unsigned>(std::thread::hardware_concurrency() / 2, 1u, 8u));
     std::mutex outputMutex;
