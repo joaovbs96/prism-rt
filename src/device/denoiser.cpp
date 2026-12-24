@@ -51,7 +51,8 @@ void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage
     request.albedo = request.normal = {};
     request.output = output.data();
     request.outputStride = 3;
-    request.settings.hdr = false;
+    // With few samples in glass it gives too low a coverage.
+    request.settings.hdr = glass;
     request.settings.prefilter = false;
     denoiser.Denoise(request);
     // Two thirds of the 3x3 pixels around, as at an object's edge.
@@ -66,8 +67,8 @@ void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage
     constexpr float kNothing = 1.0f / 255.0f;
     for (size_t p = 0; p < pixels; ++p) {
         float& value = coverage[p * stride];
-        if (value >= 1.0f && (!glass || amongCovered(p))) continue;
         const float alpha = 1.0f - (output[3 * p] + output[3 * p + 1] + output[3 * p + 2]) / 3.0f;
+        if (value >= 1.0f && (!glass || (alpha > 0.75f && amongCovered(p)))) continue;
         value = value <= 0.0f && alpha < kNothing ? 0.0f : std::clamp(alpha, 0.0f, 1.0f);
     }
 }
