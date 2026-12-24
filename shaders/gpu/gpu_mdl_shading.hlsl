@@ -283,8 +283,7 @@ GpuShadingGeometry gpu_mdl_shading_geometry(SurfaceHit hit, GpuMaterial material
         g.onShading = dot(g.shading, k1) * dot(n, k1) > 0.0f;
         g.onGeometric = dot(geometric, k1) * dot(n, k1) > 0.0f;
         g.overrides = g.flat = g.onShading || g.onGeometric;
-        g.mapped = n;
-        if (g.flat) state.geom_normal = n;
+        if (g.flat) state.geom_normal = g.mapped = n;
     }
     g_prism_overrides_geometry = g.overrides;
     return g;
