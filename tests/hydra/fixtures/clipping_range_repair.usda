@@ -7,7 +7,7 @@
 # Clipping ranges both front ends repair alike: an inverted range (near 10,
 # far 1) keeps its near plane and gets an unbounded far plane, so the quad 20
 # units away renders; an infinite far plane is the largest the rays support;
-# a negative near plane is 0.
+# a near plane at or behind the camera clips nothing in front of it.
 def Xform "World"
 {
     def Mesh "Quad"
@@ -42,6 +42,14 @@ def Xform "World"
     def Camera "NegativeNear"
     {
         float2 clippingRange = (-5, 100)
+        float focalLength = 50
+        double3 xformOp:translate = (0, 0, 8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Camera "ZeroNear"
+    {
+        float2 clippingRange = (0, 100)
         float focalLength = 50
         double3 xformOp:translate = (0, 0, 8)
         uniform token[] xformOpOrder = ["xformOp:translate"]

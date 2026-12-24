@@ -74,7 +74,8 @@ sRGB display, and the PNG/JPEG images of prism_render.bat use the same view
 correction cannot apply them. The
 OpenColorIO config is the one the OCIO environment variable names,
 ocio://studio-config-latest when it is unset (with your own config, usdview
-starts on that config's default view). Set
+starts on that config's default view, or on another one if OpenUSD cannot
+display it). Set
 PRISM_USDVIEW_COLOR_CORRECTION=sRGB (or disabled, or saved: usdview's last
 mode) to start usdview in another mode, and PRISM_USDVIEW_OCIO_VIEW (and
 PRISM_USDVIEW_OCIO_DISPLAY) for another view; PRISM_USDVIEW_OCIO_VIEW=default

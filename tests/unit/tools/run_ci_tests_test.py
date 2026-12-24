@@ -135,6 +135,15 @@ check(run_ci_tests.required_not_run({wheel: {"status": "run"}}, "linux") == []
 for platform in ("windows", "macos"):
     check(run_ci_tests.required_not_run({}, platform) == [], f"{platform} requires none")
 
+# The skipped tests: all that did not run, but those CTest lists as failed.
+results = {"ran": {"status": "run"}, "bad": {"status": "fail"}, "skip": {"status": "notrun"},
+           "off": {"status": "disabled"}, "no_program": {"status": "notrun"}}
+check(run_ci_tests.skipped_tests(results, ["bad", "no_program"]) == ["off", "skip"], "the tests that did not run")
+for platform in run_ci_tests.REQUIRED_PLATFORM:
+    allowed = run_ci_tests.ALLOWED_SKIPS[platform]
+    check(all(reason.strip() for reason in allowed.values()), f"every allowed skip has its reason on {platform}")
+    check(not set(allowed) & set(run_ci_tests.REQUIRED_TESTS[platform]), f"no required test may skip on {platform}")
+
 # The retry: a test that failed and then passed is flaky; one that failed
 # twice, or passed the first time, is not.
 first = {"a": {"status": "fail"}, "b": {"status": "fail"}, "c": {"status": "run"}}
@@ -150,8 +159,11 @@ check(list(run_ci_tests.lasting_failures(["prism_keyed_workers_test"], {"prism_k
       ["prism_keyed_workers_test"], "a retry does not clear a test of concurrent use")
 # The tests the script names are registered under these names.
 cmake = "".join(path.read_text(encoding="utf-8") for path in (SOURCE / "cmake").glob("*.cmake"))
-for name in {*run_ci_tests.CONCURRENCY_TESTS, *sum(run_ci_tests.REQUIRED_TESTS.values(), ())}:
-    check(re.search(rf"NAME {name}\s", cmake) is not None, f"{name} is a test")
+for name in {*run_ci_tests.CONCURRENCY_TESTS, *sum(run_ci_tests.REQUIRED_TESTS.values(), ()),
+             *(name for allowed in run_ci_tests.ALLOWED_SKIPS.values() for name in allowed)}:
+    # The locale tests are registered in a loop over their mode.
+    registered = re.sub(r"^(prism_mdl_locale)_[a-z]+_test$", r"\1_${_mode}_test", name)
+    check(re.search(rf"NAME {re.escape(registered)}\s", cmake) is not None, f"{name} is a test")
 with tempfile.TemporaryDirectory() as folder:
     log = Path(folder) / "LastTestsFailed.log"
     check(run_ci_tests.failed_tests(log) == [], "no list of failed tests")
@@ -269,6 +281,22 @@ if ctest:
         status, text = run_tree(trees / "drift", two, "--allow-config-drift", minimum=3)
         check(status == 0 and "warning: CI runs at least 3" in text and len(list(trees.glob("drift/*.runs"))) == 2,
               f"with --allow-config-drift they are a warning ({status}: {text})")
+
+        # A skipped test fails the run unless the list names it.
+        one = {"prism_a": (0,), "prism_b": (77,)}
+        status, text = run_tree(trees / "skip", one)
+        report = json.loads((trees / "skip/ci-test-durations.json").read_text(encoding="utf-8"))
+        check(status == 1 and "error: tests were skipped" in text and "(windows): prism_b." in text
+              and report["exit_status"] == 1 and report["skipped"] == ["prism_b"],
+              f"a skipped test that is not allowed fails the run ({status}: {text})")
+        status, text = run_tree(trees / "skip_retry", one, "--retry-failed")
+        check(status == 1 and "error: tests were skipped" in text, f"with the retry too ({status}: {text})")
+        status, text = run_tree(trees / "skip_drift", one, "--allow-config-drift")
+        check(status == 0 and "warning: tests were skipped" in text,
+              f"with --allow-config-drift it is a warning ({status}: {text})")
+        status, text = run_tree(trees / "skip_allowed", {"prism_a": (0,), "prism_exr_dwa_older_openexr_test": (77,)})
+        check(status == 0 and "prism_exr_dwa_older_openexr_test was skipped: " in text and "error" not in text,
+              f"an allowed skip passes and is printed with its reason ({status}: {text})")
 
         # The retry: a flaky test is only reported; one that is skipped on the
         # retry still fails the run.
