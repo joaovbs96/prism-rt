@@ -231,6 +231,19 @@ RoundCubicHit roundCubicIntersect(float3 origin, float3 direction, RoundCubic cu
             q = roundCubicPosition(p, u);
             if (moved < 1.0e-5f) break;
         }
+        if (next != u) {
+            // Just past a joint or this part a hit still counts, so that no gap opens. It is
+            // where the tube goes on there: the ball at u lies deeper, and a ray that starts
+            // inside the tube would hit it.
+            const float3 v = roundCubicXyz(roundCubicVelocity(p, u));
+            const float past = abs(next - u);
+            const bool on = next < u ? u > 0.0f || (ends & kRoundCubicBefore) != 0u
+                                     : u < 1.0f || (ends & kRoundCubicAfter) != 0u;
+            if (on && past <= 1.0e-3f && past * past * dot(v, v) <= 0.0025f * q.w * q.w) {
+                u = next;
+                q = roundCubicPosition(p, u);
+            }
+        }
         const float inside = q.w * q.w - q.x * q.x - q.y * q.y;
         if (!(inside > 0.0f) || !(q.w > 0.0f)) continue;
         const float root = sign * sqrt(inside);
@@ -239,20 +252,19 @@ RoundCubicHit roundCubicIntersect(float3 origin, float3 direction, RoundCubic cu
         if (!(t >= tnear) || !(t <= last)) continue;
         // Past a joint the next segment has the hit, except in the outer wedge of
         // a corner; past this part another one has it.
-        const float slack = 1.0e-3f;
         const float3 ng = float3(-q.x, -q.y, root);
-        if (next < u - slack) {
+        if (next < u) {
             if (u > 0.0f) continue;
             if ((ends & kRoundCubicBefore) != 0u &&
                 !(dot(ng.x * x + ng.y * y + ng.z * z, before) > 0.0f)) continue;
-        } else if (next > u + slack) {
+        } else if (next > u) {
             if (u < 1.0f) continue;
             if ((ends & kRoundCubicAfter) != 0u &&
                 !(dot(ng.x * x + ng.y * y + ng.z * z, after) < 0.0f)) continue;
         }
         last = t;
         hit.t = t;
-        hit.u = u;
+        hit.u = clamp(u, 0.0f, 1.0f);
         hit.ng = ng.x * x + ng.y * y + ng.z * z;
     }
     return hit;

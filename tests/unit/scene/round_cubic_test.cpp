@@ -415,9 +415,10 @@ void Run(Shape const& shape, CurvesDesc::Basis basis, CurveAcceleration accelera
     }
 }
 
-// Rays that leave a hit from off the tube by the hit's error alone (the
-// integrator adds more: offsetRayOrigin) must not meet the curve there again.
-void Leave(Shape shape, double unit)
+// Rays that go on from a hit, outward or `into` the tube, starting off it by the
+// hit's error alone (the integrator adds more: offsetRayOrigin), must not meet the
+// curve there again; half of those into it start where segments join.
+void Leave(Shape shape, double unit, bool into)
 {
     shape.unit = unit;
     Random random{std::mt19937(11u)};
@@ -426,7 +427,9 @@ void Leave(Shape shape, double unit)
     int hits = 0, again = 0;
     for (int i = 0; i < 4000; ++i) {
         const size_t segment = size_t(random() * double(segments)) % segments;
-        const std::array<float, 4> at = curves.cubic->point(segment, float(random()));
+        const double u = random(), joint = 1e-3 * random();
+        const std::array<float, 4> at =
+            curves.cubic->point(segment, float(!into || u < 0.5 ? u : u < 0.75 ? joint : 1.0 - joint));
         const D3 target = D3{at[0], at[1], at[2]} + (0.9 * at[3] * random()) * random.direction();
         const D3 o = target + (0.5 * unit) * random.direction();
         const float3 of = ToF(o), df = ToF(Unit(target - o));
@@ -435,13 +438,16 @@ void Leave(Shape shape, double unit)
         ++hits;
         const float radius = curves.cubic->point(hit.segment, float(hit.u))[3];
         const float3 n = ToF(Unit(hit.ng));
-        const float3 from = of + float3(float(hit.t)) * df + hitOffsetError(of, float(hit.t), radius) * n;
+        const float3 side = into ? -n : n;
+        const float3 from = of + float3(float(hit.t)) * df + hitOffsetError(of, float(hit.t), radius) * side;
         float3 out = ToF(random.direction());
-        if (dot(out, n) < 0.0f) out = -out;
-        const Hit found = Trace(curves, from, out, 0.0f, 0.1f * radius, false);
-        again += found.hit && !TraceReference(curves, from, out, 0.0, 0.1 * radius, false, 1.0, 0.0).hit;
+        if (dot(out, side) < 0.0f) out = -out;
+        const float reach = (into ? 3.0f : 0.1f) * radius;
+        const Hit found = Trace(curves, from, out, 0.0f, reach, false);
+        again += found.hit && !TraceReference(curves, from, out, 0.0, reach, false, 1.0, 0.0).hit;
     }
-    const std::string label = std::string(shape.name) + " in units of " + std::to_string(unit);
+    const std::string label =
+        std::string(shape.name) + (into ? " into it" : "") + " in units of " + std::to_string(unit);
     check(hits > 2000, label + ": rays hit");
     check(again == 0, label + ": " + std::to_string(again) + " of " + std::to_string(hits) + " rays meet the curve again");
 }
@@ -842,8 +848,10 @@ int main(int argc, char** argv)
             if (basis == CurvesDesc::Basis::Bezier) Run(shape, basis, CurveAcceleration::Balanced, true);
         }
     for (double unit : {0.001, 0.01, 1.0, 100.0}) {
-        Leave(shapes[0], unit);
-        Leave({"off origin", 0.5, 0.0009, 0.0012, false, false, 10.0}, unit);
+        for (bool into : {false, true}) {
+            Leave(shapes[0], unit, into);
+            Leave({"off origin", 0.5, 0.0009, 0.0012, false, false, 10.0}, unit, into);
+        }
     }
     for (CurvesDesc::Basis basis : {CurvesDesc::Basis::Bezier, CurvesDesc::Basis::Bspline, CurvesDesc::Basis::CatmullRom}) {
         HitData(basis, false);
