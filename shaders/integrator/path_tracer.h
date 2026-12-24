@@ -3735,10 +3735,12 @@ struct PathTracer {
 #if PRISM_FEATURE_TRANSPARENT_BACKGROUND
     // Whether direction wi goes on through the surface: the camera then sees
     // through it, but for diffuse transmission (continuePath). Not through
-    // hair and other curves, whose transmission scatters.
+    // hair and other curves, whose transmission scatters, and not where wi
+    // crosses the triangle only: a reflection off smooth normals can.
     bool seesThrough(PRISM_IN(Hit) hit, float3 wi)
     {
-        return dot(hit.surface.n_g, hit.surface.d) * dot(hit.surface.n_g, wi) > 0.0f && !backend.onCurve(hit);
+        return dot(hit.surface.n_g, hit.surface.d) * dot(hit.surface.n_g, wi) > 0.0f &&
+               dot(hit.surface.n, hit.surface.d) * dot(hit.surface.n, wi) > 0.0f && !backend.onCurve(hit);
     }
 #endif
 
@@ -3918,7 +3920,7 @@ struct PathTracer {
         if (path.clear && !bs.null_event) {
             // Diffuse transmission shows light, not the background. Where the
             // BSDF has both kinds in the direction, a draw takes one of them.
-            path.clear = seesThrough(hit, bs.wi);
+            path.clear = bs.transmitted && seesThrough(hit, bs.wi);
             const float3 diffuse = material.sampleDiffuse;
             const float share = (diffuse.x + diffuse.y + diffuse.z) / 3.0f;
             if (path.clear && share > 0.0f) {
