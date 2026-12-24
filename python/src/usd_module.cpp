@@ -506,7 +506,7 @@ NB_MODULE(_prism_usd, m)
         [] { return prism::DefaultDomeTexture(); },
 
         "usdview's default dome texture (hdx's StinsonBeach.hdr), as the CLI uses it for "
-        "SceneOptions.default_dome_texture; empty when hdx is not found.");
+        "SceneOptions.default_dome_texture; PrismRT's own when USD's is not found.");
     m.def("pxr_version",
           [] {
               const std::array<int, 3> version = usdstage::PxrVersion();

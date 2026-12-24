@@ -622,6 +622,7 @@ def main(args, build_wheel) -> int:
     if with_usd:
         build_wheel.copy_tree(usd_lib / "usd", package / "usd/lib/usd",
                               skip_dirs=build_wheel.USD_UNUSED_RESOURCES - {n.removeprefix("usd_") for n in USD_NEEDED_HERE})
+        build_wheel.copy_default_dome_texture(usd_lib, package)
         if (plugins / "plugInfo.json").is_file():
             build_wheel.copy(plugins / "plugInfo.json", package / "usd/plugin/usd/plugInfo.json")
         for name in build_wheel.USD_PLUGINS:

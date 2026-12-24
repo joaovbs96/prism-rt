@@ -63,6 +63,7 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 | Leaves and other cutouts look different from far away | Fixes: their opacity is no longer filtered, and texels that the cutout removes have no part in the colour | No switch |
 | Textures whose size is not a power of two look different from far away | Fix: the small mip levels average the whole texture | No switch |
 | Rare very bright pixels in smooth glass are gone | Fix | No switch |
+| From the Python wheels, scenes without lights are darker, with the colours of usdview's default dome | Fix: the wheels now use USD's default dome texture, as the packages and the command line do | Pass `default_dome_texture=` with the package's `resources/default_dome/default_dome.hdr` |
 | Skin, thin walls and glass on coarse meshes with smooth normals no longer show grey patches at the edges of shadows | Fix: no light passes between the interpolated and the triangle's surface | No switch |
 
 Do not expect bit-identical images between versions ([Versioning](versioning.md#not-stable)).
