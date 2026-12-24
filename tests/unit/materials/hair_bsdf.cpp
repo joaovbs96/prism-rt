@@ -22,6 +22,7 @@
 #include <random>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -292,6 +293,14 @@ std::string DiffuseSurface()
            "    <input name=\"color\" type=\"color3\" value=\"0.8, 0.8, 0.8\" />\n"
            "  </oren_nayar_diffuse_bsdf>\n";
 }
+
+// Its own for each run: the tests of this program may run together.
+struct ScratchDirectory {
+    std::filesystem::path path = std::filesystem::temp_directory_path() /
+        ("prism-hair-bsdf-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    ScratchDirectory() { std::filesystem::create_directories(path); }
+    ~ScratchDirectory() { std::error_code ec; std::filesystem::remove_all(path, ec); }
+};
 } // namespace
 
 int main(int argc, char** argv)
@@ -303,11 +312,10 @@ int main(int argc, char** argv)
     try {
         mdl::Context context;
         require(context.is_valid(), "MDL context initialization failed");
-        const auto dir = std::filesystem::temp_directory_path() / "prism-hair-bsdf";
-        std::filesystem::create_directories(dir);
+        const ScratchDirectory scratch;
         int serial = 0;
         auto compile = [&](std::string const& nodes) {
-            const auto path = dir / ("hair_" + std::to_string(serial++) + ".mtlx");
+            const auto path = scratch.path / ("hair_" + std::to_string(serial++) + ".mtlx");
             { std::ofstream out(path); out << Document(nodes); }
             auto material = std::make_unique<MDLMaterial>(path.string(), context, libraries, mdlPath, Settings());
             require(material->is_valid(), "compile failed: " + path.string());
