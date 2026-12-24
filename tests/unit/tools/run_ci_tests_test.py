@@ -99,8 +99,8 @@ check(run_ci_tests.config_drift(ci_cache("linux"), "macos") != [], "macOS's opti
 windows = ci_cache("windows")
 windows["PRISM_SCENE_PLUGIN_TESTS_PBRT"] = "OFF"
 del windows["PRISM_SCENE_PLUGIN_TESTS_MITSUBA"]
-windows["PRISM_SCENE_PLUGIN_TESTS_FILEFORMATS"] = "OFF"
-check(len(run_ci_tests.config_drift(windows, "windows")) == 3, "a build without the scene plugin tests is refused")
+windows["PRISM_SCENE_PLUGIN_TESTS_FILEFORMATS"] = "OFF" if run_ci_tests.SHIPS_FILE_FORMATS else "ON"
+check(len(run_ci_tests.config_drift(windows, "windows")) == 3, "a build with other scene plugin tests than CI's is refused")
 linux = ci_cache("linux")
 linux["PRISM_READELF"] = "/usr/bin/readelf"
 check(run_ci_tests.config_drift(linux, "linux") == [], "a program CMake found passes")

@@ -67,7 +67,7 @@ EXR files hold linear colour. PNG and JPEG files go through a display and view: 
 
 ## Can usdview open glTF and OBJ files?
 
-The usdview in PrismRT's packages can: they include OpenUSD file format plugins for glTF and OBJ. Any other OpenUSD build with such plugins opens the files, and PrismRT's Hydra delegate (hdPrism) renders them. Otherwise use the command line, C++ or Python for [glTF](../gltf.md) and [OBJ](../obj.md).
+Only with [a file format plugin of your own](../gltf.md#loaders). PrismRT's Hydra delegate (hdPrism) then renders them. The command line, C++ and Python open [glTF](../gltf.md) and [OBJ](../obj.md) files without a plugin.
 
 ## Why does usdview look wrong with an ACES 2.0 view?
 

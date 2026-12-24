@@ -1,6 +1,6 @@
 # OBJ
 
-PrismRT loads Wavefront OBJ files and their `.mtl` materials in the command line, the C++ SDK and Python. The usdview of the packages opens them too: each package includes an OpenUSD file format plugin for OBJ. Any OpenUSD build with such a plugin opens them, and PrismRT's Hydra delegate (hdPrism) renders them.
+PrismRT loads Wavefront OBJ files and their `.mtl` materials in the command line, the C++ SDK and Python. usdview and PrismRT Viewer open them only with [a file format plugin of your own](gltf.md#loaders).
 
 ```
 PrismRT --scene model.obj --camera-position 0,1,3 --camera-target 0,0.5,0 --output out.png
@@ -12,17 +12,6 @@ prism.obj.load(scene, "model.obj")
 ```
 
 The second command shows one MTL material on the [material preview](material_preview.md) scene.
-
-OBJ files open through PrismRT's built-in loader or through a file format plugin of OpenUSD. [Loaders](gltf.md#loaders) says which program uses which, and how to choose: by default it is the plugin where OpenUSD finds one. The sections below describe the built-in loader. The plugin gives the same images, with these differences:
-
-- Maps and `mtllib` files outside the folder of the `.obj` file are skipped as a protection, with a warning. The built-in loader reads them. [Files that the plugins skip](gltf.md#files-that-the-plugins-skip) gives the ways to load them.
-- If the OBJ file lies in a `.usdz`, its geometry and materials load, but its textures do not show yet. To see them, open the OBJ file itself, or reference it from a `.usda` file beside it.
-- `-colorspace` is ignored, with a warning.
-- `map_Ks`, `map_Ns` and bump maps are converted to roughness and normal maps when they are first read.
-- All files of an `mtllib` line are read. The built-in loader reads the first one that it finds.
-- A displaced quad is refined as one face. The built-in loader splits it into two triangles first.
-- The edge between faces with and without displacement stays closed. The built-in loader leaves a gap.
-- Bump maps, normal maps and `aniso` read one averaged tangent per vertex. The built-in loader gives each triangle its own tangents, as `--shared-tangents off` does with the plugin.
 
 <figure markdown="span">
   ![The Sponza atrium with coloured curtains, banners and plants, lit by a sunny sky](images/guides/obj_sponza.jpg){ loading=lazy }

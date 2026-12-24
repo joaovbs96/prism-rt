@@ -4,9 +4,9 @@
 
 .DESCRIPTION
   Installs PrismRT from an existing build, copies the runtime dependencies
-  (OpenUSD with the pbrt-v4 and Mitsuba 3 scene plugins and the glTF and OBJ
-  plugins, MaterialX libraries, oneTBB, Embree, Open Image Denoise, MDL SDK,
-  the image libraries' DLLs, DXC, the MSVC runtime) and PrismRT Viewer
+  (OpenUSD with the pbrt-v4 and Mitsuba 3 scene plugins, and the glTF and OBJ
+  plugins where tools/deps.json ships them, MaterialX libraries, oneTBB, Embree,
+  Open Image Denoise, MDL SDK, the image libraries' DLLs, DXC, the MSVC runtime) and PrismRT Viewer
   (tools/build_viewer.py), bundles a private Python with PySide6, PyOpenGL and
   numpy (versions from tools/deps.json), writes the launcher .bat files and
   README, and zips the result.
@@ -42,8 +42,8 @@ param(
     # (tools/build_scene_plugins.ps1 or .py); both are required.
     [string] $UsdPbrtRoot = "",
     [string] $UsdMitsubaRoot = "",
-    # The glTF and OBJ plugins' prefix (tools/build_usd_fileformats.py); -SkipFileFormats makes a
-    # test package without them.
+    # The glTF and OBJ plugins' prefix (tools/build_usd_fileformats.py), read where tools/deps.json
+    # ships them; -SkipFileFormats then makes a test package without them.
     [string] $UsdFileformatsRoot = "",
     [switch] $SkipFileFormats,
     # PrismRT Viewer's prefix (tools/build_viewer.py); -SkipViewer makes a test package without it.
@@ -68,6 +68,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $templates = Join-Path $PSScriptRoot "package"
 Import-Module (Join-Path $PSScriptRoot "deps.psm1") -Force
 $deps = Get-PrismDeps
+$shipFileFormats = $deps.usd_fileformats.ship -and -not $SkipFileFormats
 $PySideVersion = $deps.python.packages.PySide6
 $PipPackages = Get-PrismPipRequirements -Only numpy, PyOpenGL, opencolorio
 # DLL names follow the ABI: oneTBB's binary interface 12, Embree's major version.
@@ -136,7 +137,7 @@ $ViewerRoot = Pick $ViewerRoot @("PRISM_VIEWER_ROOT") ""
 $viewerPrograms = @("prismrt-viewer.exe", "hydra_viewport_host.exe")
 $scenePlugins = @(@("usdPbrt", $UsdPbrtRoot), @("usdMitsuba", $UsdMitsubaRoot))
 $fileFormats = @(@("usdGltf", $UsdFileformatsRoot), @("usdObj", $UsdFileformatsRoot))
-if ($SkipFileFormats) { $fileFormats = @() }
+if (-not $shipFileFormats) { $fileFormats = @() }
 $UsdviewScript = Pick $UsdviewScript @("PRISM_USDVIEW") ""
 if (-not $UsdviewScript -and $env:PRISM_USD_SOURCE_ROOT) {
     $UsdviewScript = Join-Path $env:PRISM_USD_SOURCE_ROOT "pxr\usdImaging\bin\usdview\usdview.py"
@@ -172,7 +173,7 @@ Require-Path "Python (-PythonRoot)" (Join-Path $PythonRoot "python.exe")
 Require-Path "DXC (-DxcDir)" (Join-Path $DxcDir "dxc.exe")
 Require-Path "usd-pbrt (-UsdPbrtRoot, tools/build_scene_plugins.ps1)" (Join-Path $UsdPbrtRoot "plugin\usd\usdPbrt.dll")
 Require-Path "usd-mitsuba (-UsdMitsubaRoot, tools/build_scene_plugins.ps1)" (Join-Path $UsdMitsubaRoot "plugin\usd\usdMitsuba.dll")
-if (-not $SkipFileFormats) {
+if ($shipFileFormats) {
     Require-Path "the glTF and OBJ plugins (-UsdFileformatsRoot, tools/build_usd_fileformats.py; -SkipFileFormats: without them)" $UsdFileformatsRoot
     foreach ($file in @("plugin\usd\usdGltf.dll", "plugin\usd\usdObj.dll", "bin\fileformatUtils.dll")) {
         Require-Path "the glTF and OBJ plugins' $file" (Join-Path $UsdFileformatsRoot $file)
@@ -387,7 +388,7 @@ foreach ($plugin in $scenePlugins + $fileFormats) {
     Copy-Tree (Join-Path $pluginDir $plugin[0]) (Join-Path $usdOut "plugin\usd\$($plugin[0])")
 }
 # The library that usdGltf.dll and usdObj.dll link.
-if (-not $SkipFileFormats) { Copy-Item -LiteralPath (Join-Path $UsdFileformatsRoot "bin\fileformatUtils.dll") -Destination $binDir }
+if ($shipFileFormats) { Copy-Item -LiteralPath (Join-Path $UsdFileformatsRoot "bin\fileformatUtils.dll") -Destination $binDir }
 Copy-IfExists $UsdviewScript $pkg "usdview.py"
 # PrismRT Viewer and its Hydra host: the viewer finds the package and the host from its own folder.
 if (-not $SkipViewer) {
@@ -599,7 +600,7 @@ foreach ($plugin in $scenePlugins) {
         Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $lic "$($plugin[0])-$($_.Name)") -Force
     }
 }
-if (-not $SkipFileFormats) {
+if ($shipFileFormats) {
     foreach ($name in @("usd-fileformats", "usd-fileformats-fmt", "usd-fileformats-fastfloat",
             "usd-fileformats-nlohmann-json", "usd-fileformats-tinygltf")) {
         $files = @(Get-ChildItem -Path (Join-Path $UsdFileformatsRoot "share\licenses\$name\LICENSE*") -File)
@@ -797,13 +798,11 @@ $checkScript = "import sys; sys.path.insert(0, sys.argv[1]); import build_wheel;
     (Join-Path $pkg "prism_python.bat") (Join-Path $pkg "prism_render.bat")
 if ($LASTEXITCODE) { throw "the package does not open the scene plugin fixtures ($LASTEXITCODE)" }
 # A small .glb and .obj file too (build_wheel.py's check_file_formats).
-if (-not $SkipFileFormats) {
-    $checkScript = "import sys; sys.path.insert(0, sys.argv[1]); import build_wheel; " +
-        "build_wheel.check_file_formats(build_wheel.Path(sys.argv[2]), build_wheel.Path(sys.argv[3]))"
-    & (Join-Path $PythonRoot "python.exe") -I -c $checkScript (Join-Path $root "tools") `
-        (Join-Path $pkg "prism_python.bat") (Join-Path $pkg "prism_render.bat")
-    if ($LASTEXITCODE) { throw "the package does not open the glTF and OBJ fixtures ($LASTEXITCODE)" }
-}
+$checkScript = "import sys; sys.path.insert(0, sys.argv[1]); import build_wheel; " +
+    "build_wheel.check_file_formats(build_wheel.Path(sys.argv[2]), build_wheel.Path(sys.argv[3]), sys.argv[4] == 'True')"
+& (Join-Path $PythonRoot "python.exe") -I -c $checkScript (Join-Path $root "tools") `
+    (Join-Path $pkg "prism_python.bat") (Join-Path $pkg "prism_render.bat") $shipFileFormats
+if ($LASTEXITCODE) { throw "the package does not open the glTF and OBJ fixtures ($LASTEXITCODE)" }
 # The packaged library accepts the packaged shader pack.
 if (Test-Path -LiteralPath (Join-Path $pkg "bin\prism_shaders.pack")) {
     & (Join-Path $pkg "prism_python.bat") (Join-Path $root "tests\python\wheel_shader_pack.py")

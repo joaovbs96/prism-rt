@@ -2,14 +2,14 @@
 (prism_python_wheel_install, tests/python/wheel_install_test.py).
 
     python -I wheel_render.py --source <repo> --out <dir> --cache <dir> [--package <dir>] [--usd] [--denoise]
-        [--scene-plugins] [--preload <library>]...
+        [--scene-plugins [--file-formats]] [--preload <library>]...
 
 On the CPU with a fixed seed, sample count and no adaptive sampling: a scene
 from NumPy arrays plus a textured glTF file (MaterialX through MDL, image
 textures), with --denoise the same scene denoised (<name>.npy only), a
 textured OBJ file with its MTL materials (through MDL), and with --usd assets/scenes/CornellBox.usda through prismrt.usd, and with
---scene-plugins as well a pbrt-v4, a Mitsuba 3, a glTF and an OBJ scene
-through their USD plugins.
+--scene-plugins as well a pbrt-v4 and a Mitsuba 3 scene through their USD
+plugins (with --file-formats also a glTF and an OBJ scene).
 --preload loads a library before prismrt, as other software in the process
 would (Linux).
 Writes <name>.exr and <name>.npy per render and prints one JSON line: the
@@ -84,7 +84,9 @@ def main() -> int:
     parser.add_argument("--usd", action="store_true")
     parser.add_argument("--denoise", action="store_true", help="also a denoised render (OIDN's CPU device)")
     parser.add_argument("--scene-plugins", action="store_true",
-                        help="with --usd, also a pbrt-v4, a Mitsuba 3, a glTF and an OBJ scene through their USD plugins")
+                        help="with --usd, also a pbrt-v4 and a Mitsuba 3 scene through their USD plugins")
+    parser.add_argument("--file-formats", action="store_true",
+                        help="with --scene-plugins: also glTF and OBJ scenes through their USD plugins")
     parser.add_argument("--preload", action="append", default=[],
                         help="a library to load before prismrt (repeatable)")
     args = parser.parse_args()
@@ -220,7 +222,7 @@ def main() -> int:
 
         # prismrt.usd opens glTF and OBJ files through the plugins, whatever prism.gltf.load and prism.obj.load use.
         for name, file in (("scene_plugin_gltf", "tests/gltf/textured.gltf"),
-                           ("scene_plugin_obj", "tests/obj/textured.obj")):
+                           ("scene_plugin_obj", "tests/obj/textured.obj")) if args.file_formats else ():
             scene = renderer.create_scene()
             assert usd.load(scene, os.path.join(args.source, file)).renderable_placements > 0, f"{file}: no geometry"
             scene.add_environment(color=(0.25, 0.5, 0.75), name="sky")

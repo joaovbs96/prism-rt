@@ -26,12 +26,13 @@
 4. Runs the same script with the build tree's package (reference), with the
    scene plugins' folders on PXR_PLUGINPATH_NAME.
 5. Checks: the images (one denoised by OIDN's CPU device; with USD, a
-   pbrt-v4, a Mitsuba 3, a glTF and an OBJ scene opened through the scene plugins,
-   which the wheel carries and USD finds without PXR_PLUGINPATH_NAME) are bit-identical
-   (the in-memory pixels byte for byte, the EXRs with prism_compare_images
-   --exact); every module the wheel's process loaded is in the venv, the
-   base Python or the system; `import prismrt` loaded no USD; the default cache
-   directory is per user, not in site-packages.
+   pbrt-v4 and a Mitsuba 3 scene, and a glTF and an OBJ one where tools/deps.json
+   ships their plugins, opened through the scene plugins, which the wheel carries
+   and USD finds without PXR_PLUGINPATH_NAME) are bit-identical (the in-memory
+   pixels byte for byte, the EXRs with prism_compare_images --exact); every module
+   the wheel's process loaded is in the venv, the base Python or the system;
+   `import prismrt` loaded no USD; the default cache directory is per user, not in
+   site-packages.
 6. Split: removes each companion in turn: ``import prismrt`` then fails with
    the ``pip install`` that restores it (a missing or mismatched sibling is
    never a silent fallback); reinstalling brings the renders back.
@@ -110,9 +111,11 @@ USD_LIBRARY = "usd_usd.dll" if WINDOWS else "libusd_usd.dylib" if sys.platform =
 # The scene plugins every wheel with USD carries (tools/build_wheel.py
 # SCENE_PLUGINS): (plug-in name, CMake cache variable, a licence file).
 SCENE_PLUGINS = (("usdPbrt", "PRISM_USD_PBRT_ROOT", "usdPbrt-LICENSE"),
-                 ("usdMitsuba", "PRISM_USD_MITSUBA_ROOT", "usdMitsuba-LICENSE"),
-                 ("usdGltf", "PRISM_USD_FILEFORMATS_ROOT", "usd-fileformats-LICENSE-2.0.txt"),
-                 ("usdObj", "PRISM_USD_FILEFORMATS_ROOT", "usd-fileformats-LICENSE-2.0.txt"))
+                 ("usdMitsuba", "PRISM_USD_MITSUBA_ROOT", "usdMitsuba-LICENSE"))
+SHIPS_FILE_FORMATS = json.loads((SOURCE / "tools/deps.json").read_text(encoding="utf-8"))["usd_fileformats"]["ship"]
+if SHIPS_FILE_FORMATS:
+    SCENE_PLUGINS += (("usdGltf", "PRISM_USD_FILEFORMATS_ROOT", "usd-fileformats-LICENSE-2.0.txt"),
+                      ("usdObj", "PRISM_USD_FILEFORMATS_ROOT", "usd-fileformats-LICENSE-2.0.txt"))
 PLUGIN_SUFFIX = ".dll" if WINDOWS else ".dylib" if sys.platform == "darwin" else ".so"
 
 
@@ -445,7 +448,7 @@ def main() -> int:
         # RHEL and its rebuilds (the manylinux image).
         system = [Path("/System"), Path("/usr/lib"), Path("/usr/lib64")]
         clean["PATH"] = os.pathsep.join(["/usr/bin", "/bin", str(venv / "bin")])
-    usd = ["--usd", "--scene-plugins"] if WITH_USD else []
+    usd = ["--usd", "--scene-plugins"] + ["--file-formats"] * SHIPS_FILE_FORMATS if WITH_USD else []
     usd += ["--denoise"]
     wheel_run = run([python, "-I", SCRIPT, "--source", SOURCE, "--out", WORK / "out_wheel",
                      "--cache", CACHE_ROOT / "wheel"] + usd, logs / "render_wheel.log", env=clean, cwd=WORK)

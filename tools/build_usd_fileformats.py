@@ -6,9 +6,9 @@ against PrismRT's OpenUSD, on macOS, Linux and Windows.
         [--source <checkout>] [--for-wheel]
 
 With them OpenUSD opens .gltf, .glb and .obj files as stages, in usdview and in
-PrismRT alike. The wheel and package scripts (tools/build_wheel.py,
-tools/package_*) copy the prefix that this script installs, which
-PRISM_USD_FILEFORMATS_ROOT names:
+PrismRT alike. PRISM_USD_FILEFORMATS_ROOT names the prefix that this script
+installs. The wheel and package scripts (tools/build_wheel.py, tools/package_*)
+copy it if "ship" in tools/deps.json is true:
 
     <root>/usd-fileformats-<version>-<commit prefix>
         plugin/usd/      usdGltf and usdObj with their resources (USD's plug-in layout)
