@@ -27,6 +27,10 @@
 
 namespace prism::defaults {
 
+// defaults.h's pixel filter, by its name.
+inline constexpr PixelFilter kBuiltInPixelFilter =
+    std::string_view(kPixelFilter) == "box" ? PixelFilter::Box : PixelFilter::BlackmanHarris;
+
 // Settings that also have an environment variable. Precedence: command-line
 // flag > RenderSettings prism:* > environment variable > built-in default.
 struct EnvironmentSettings {
@@ -50,7 +54,7 @@ struct EnvironmentSettings {
     // PRISM_MEDIA_UNITS: scene, auto (material/materialx/media_units.h)
     materials::MediaUnits mediaUnits = materials::kDefaultMediaUnits;
     bool pixelCenters = kPixelCenters;                   // PRISM_PIXEL_CENTERS
-    PixelFilter pixelFilter = PixelFilter::BlackmanHarris;  // PRISM_PIXEL_FILTER: blackmanHarris, box
+    PixelFilter pixelFilter = kBuiltInPixelFilter;       // PRISM_PIXEL_FILTER: blackmanHarris, box
     bool textureStreaming = kTextureStreaming;           // PRISM_GPU_TEXTURE_STREAMING (0: off)
     SharedTangents sharedTangents = SharedTangents::Auto;  // PRISM_SHARED_TANGENTS: off, auto, on
     BvhQuality bvhQuality = BvhQuality::Auto;              // PRISM_BVH_QUALITY: auto, low, medium, high

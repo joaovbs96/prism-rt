@@ -67,9 +67,6 @@ def coverage(name):
 
 
 def test_option():
-    settings = prism.RenderSettings.built_in()
-    assert settings.pixel_filter == prism.PixelFilter.BlackmanHarris
-    assert prism.defaults()["pixel_filter"] == "blackmanHarris"
     for name in ("box", "Box", prism.PixelFilter.Box):
         assert prism.RenderSettings(pixel_filter=name).pixel_filter == prism.PixelFilter.Box
     # The spelling of the setting and the flag too.

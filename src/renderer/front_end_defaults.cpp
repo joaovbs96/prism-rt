@@ -65,7 +65,7 @@ RenderSettings RenderSettings::BuiltIn()
 {
     RenderSettings settings;
     settings.pixelSampling = defaults::kPixelCenters ? PixelSampling::Center : PixelSampling::Random;
-    settings.pixelFilter = PixelFilter::BlackmanHarris;
+    settings.pixelFilter = defaults::kBuiltInPixelFilter;
     settings.gpuTextureBudgetMiB = defaults::kGpuTextureBudgetMiB;
     settings.gpuTexturePrecision = defaults::kGpuTexturePrecision;
     settings.gpuTextureFilter = GpuTextureFilter::Hardware;
