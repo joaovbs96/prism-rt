@@ -13,7 +13,8 @@ other file may be there (the single wheel and local linux_x86_64 wheels are
 not uploaded). The wheel holding the prism library carries that library's
 licences (build_wheel.PRISM_LIBRARY_LICENSES), each Linux wheel the licence of
 every library in it (wheel_linux.LIBRARY_LICENSES), and the wheels hold the
-files of the options CI builds with (OPTION_FILES). --tag also checks that the
+files of the options CI builds with and USD's default dome texture
+(OPTION_FILES). --tag also checks that the
 version is the tag's (vX.Y.Z).
 Standard library only; `twine check --strict` covers the rendering of the
 description.
@@ -28,7 +29,8 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from build_wheel import PRISM_LIBRARY, PRISM_LIBRARY_LICENSES, read_version  # noqa: E402
+from build_wheel import (DEFAULT_DOME_TEXTURE, PRISM_LIBRARY, PRISM_LIBRARY_LICENSES,  # noqa: E402
+                         read_version)
 from wheel_linux import libraries_without_licence  # noqa: E402
 
 PLATFORMS = ("win_amd64", "manylinux_2_28_x86_64", "macosx_14_0_arm64")
@@ -36,10 +38,12 @@ COMPANIONS = ("prismrt_core", "prismrt_mdl", "prismrt_denoiser")
 SIZE_LIMIT = 100 * 2**20
 # Files of build options, as (distribution, platforms, regular expression): with
 # the option off, a wheel is built all the same and works without the feature.
+# The dome texture: without it, scenes without lights get another sky.
 OPTION_FILES = (
     ("prismrt-core", PLATFORMS, r"prismrt_core/bin/(lib)?openvdb[^/]*"),
     ("prismrt-core", PLATFORMS, r"prismrt_core/bin/(lib)?fileformatUtils(-prism)?\.[a-z]+"),
     ("prismrt", ("win_amd64", "manylinux_2_28_x86_64"), r"prismrt/bin/prism_shaders\.pack"),
+    ("prismrt-core", PLATFORMS, "prismrt_core/usd/lib/" + re.escape(DEFAULT_DOME_TEXTURE)),
 )
 
 

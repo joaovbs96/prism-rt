@@ -4,7 +4,7 @@
   in <package>/bin/) must carry the library's licences; a wheel without the
   library needs none;
 - each library of a Linux wheel must have its licence file in the same wheel;
-- the wheels must hold the files of CI's build options.
+- the wheels must hold the files of CI's build options and USD's dome texture.
 
 usage: check_dists_test.py
 """
@@ -28,15 +28,18 @@ CASES = [
     ("library-like names", ["bin/libprism_usd.so", "bin/libprism.so.bak", "resources/libprism.so"], 0),
 ]
 WINDOWS, LINUX, MACOS = check_dists.PLATFORMS
+DOME = f"prismrt_core/usd/lib/{check_dists.DEFAULT_DOME_TEXTURE}"
 # (distribution, platform, members, files of build options expected missing)
 OPTION_CASES = [
     ("prismrt", WINDOWS, ["prismrt/bin/prism.dll", "prismrt/bin/prism_shaders.pack"], 0),
     ("prismrt", LINUX, ["prismrt/bin/libprism.so", "prismrt/bin/prism_shaders.pack.txt"], 1),
     ("prismrt", MACOS, ["prismrt/bin/libprism.dylib"], 0),
-    ("prismrt-core", WINDOWS, ["prismrt_core/bin/openvdb.dll", "prismrt_core/bin/fileformatUtils.dll"], 0),
-    ("prismrt-core", LINUX, ["prismrt_core/bin/libopenvdb-prism.so.14.0", "prismrt_core/bin/libfileformatUtils-prism.so"], 0),
-    ("prismrt-core", MACOS, ["prismrt_core/bin/libopenvdb.14.0.dylib", "prismrt_core/bin/libfileformatUtils.dylib"], 0),
-    ("prismrt-core", LINUX, ["prismrt_core/licenses/OpenVDB-LICENSE", "prismrt_core/bin/libtbb.so.12"], 2),
+    ("prismrt-core", WINDOWS, ["prismrt_core/bin/openvdb.dll", "prismrt_core/bin/fileformatUtils.dll", DOME], 0),
+    ("prismrt-core", WINDOWS, ["prismrt_core/bin/openvdb.dll", "prismrt_core/bin/fileformatUtils.dll"], 1),
+    ("prismrt-core", LINUX, ["prismrt_core/bin/libopenvdb-prism.so.14.0", "prismrt_core/bin/libfileformatUtils-prism.so",
+                             DOME], 0),
+    ("prismrt-core", MACOS, ["prismrt_core/bin/libopenvdb.14.0.dylib", "prismrt_core/bin/libfileformatUtils.dylib", DOME], 0),
+    ("prismrt-core", LINUX, ["prismrt_core/licenses/OpenVDB-LICENSE", "prismrt_core/bin/libtbb.so.12", DOME], 2),
     ("prismrt-mdl", LINUX, ["prismrt_mdl/mdl/lib/libmdl_sdk.so"], 0),
 ]
 # (name, files under the package folder, the libraries expected to be reported)
