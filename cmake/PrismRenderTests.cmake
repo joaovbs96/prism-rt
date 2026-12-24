@@ -1423,6 +1423,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # Light bounced to the backdrop without the subject's colour.
     prism_add_parity_fixture(NAME backdrop_neutral SCENE tests/hydra/fixtures/backdrop.usda
         SPP 64 TOLERANCE 0.005 MEAN_TOLERANCE 0.001 ARGS --backdrop light --backdrop-light-bounce neutral)
+    prism_add_parity_fixture(NAME backdrop_turned SCENE tests/hydra/fixtures/backdrop.usda
+        SPP 64 TOLERANCE 0.005 MEAN_TOLERANCE 0.001 ARGS --backdrop light --backdrop-azimuth 45)
     # Shadow catchers: by an inherited primvar, per instance, on a native
     # instance and on a sphere; a backdrop takes their place.
     prism_add_parity_fixture(NAME shadow_catcher SCENE tests/hydra/fixtures/shadow_catcher.usda SPP 64)
@@ -1448,6 +1450,11 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     foreach(_device IN LISTS _prism_curves_gpu_devices)
         prism_add_parity_fixture(NAME backdrop_neutral_${_device} SCENE tests/hydra/fixtures/backdrop.usda
             SPP 64 TOLERANCE 0.005 MEAN_TOLERANCE 0.001 ARGS --backdrop light --backdrop-light-bounce neutral
+            CLI_DEVICE ${_device})
+        # Long, thin triangles of the sweep that are not parallel to an axis:
+        # rays leaving them must not meet them again.
+        prism_add_parity_fixture(NAME backdrop_turned_${_device} SCENE tests/hydra/fixtures/backdrop.usda
+            SPP 64 TOLERANCE 0.005 MEAN_TOLERANCE 0.001 ARGS --backdrop light --backdrop-azimuth 45
             CLI_DEVICE ${_device})
         prism_add_parity_fixture(NAME shadow_catcher_${_device} SCENE tests/hydra/fixtures/shadow_catcher.usda
             SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})

@@ -7,6 +7,9 @@
 
 #pragma once
 
+// Rays leaving long, thin triangles start further off them (gpu_hit.hlsl).
+#define PRISM_SLIVER_RAY_OFFSET 1
+
 [[vk::binding(kSlotFrame, 0)]] StructuredBuffer<GpuFrame> g_frame;
 [[vk::binding(kSlotPositions, 0)]] StructuredBuffer<float> g_positions;
 [[vk::binding(kSlotNormals, 0)]] StructuredBuffer<float> g_normals;
