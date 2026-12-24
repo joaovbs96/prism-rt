@@ -11,7 +11,7 @@ PrismRT is a Hydra render delegate (hdPrism). It renders in usdview and usdrecor
 
 Without a scene, the package opens the Cornell box. On Windows you can also drop a file on `usdview.bat`.
 
-The packaged usdview opens USD files, and through the included plugins [glTF](gltf.md) and [OBJ](obj.md) files, and [pbrt-v4 and Mitsuba 3 scenes](scene_plugins.md).
+The packaged usdview opens USD files, and pbrt-v4 and Mitsuba 3 scenes through the included [scene plugins](scene_plugins.md). Render [glTF](gltf.md) and [OBJ](obj.md) files from the [command line](site/cli.md), C++ or Python.
 
 To select PrismRT in a running usdview, use the viewport's **Renderer** menu.
 

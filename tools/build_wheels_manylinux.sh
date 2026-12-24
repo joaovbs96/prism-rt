@@ -298,10 +298,12 @@ build_paths="$repo:$out"
 
 # A failed build leaves no wheelhouse or package, not even an earlier run's.
 deps_stages="image cpu osd-materialx usd mdl dxc" openvdb_stage=openvdb usdview_stages="plugins cpython usd-gl"
-deps_arg=()
+# The glTF and OBJ plugins, where tools/deps.json ships them (else their stages are empty).
+deps_arg=(--build-arg "FILE_FORMATS=$(python3 -I -c "import json, sys
+print('built' if json.load(open(sys.argv[1]))['usd_fileformats']['ship'] else 'none')" "$repo/tools/deps.json")")
 if [ -n "$bundle" ]; then
     deps_stages=deps-bundle openvdb_stage="" usdview_stages=usdview-bundle
-    deps_arg=(--build-arg DEPS=bundle)
+    deps_arg+=(--build-arg DEPS=bundle)
 fi
 stages="$deps_stages python $openvdb_stage plugins file-formats prism wheels test"
 package_dir="$out/package-usdview" package_target=package-usdview-archive

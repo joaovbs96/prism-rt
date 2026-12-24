@@ -4,7 +4,8 @@
   in <package>/bin/) must carry the library's licences; a wheel without the
   library needs none;
 - each library of a Linux wheel must have its licence file in the same wheel;
-- the wheels must hold the files of CI's build options and USD's dome texture.
+- the wheels must hold the files of CI's build options and USD's dome texture, and the
+  glTF and OBJ plugins' library only where tools/deps.json ships them.
 
 usage: check_dists_test.py
 """
@@ -42,6 +43,7 @@ OPTION_CASES = [
     ("prismrt-core", LINUX, ["prismrt_core/licenses/OpenVDB-LICENSE", "prismrt_core/bin/libtbb.so.12", DOME], 2),
     ("prismrt-mdl", LINUX, ["prismrt_mdl/mdl/lib/libmdl_sdk.so"], 0),
 ]
+WITHOUT_FILE_FORMATS = ["prismrt_core/bin/openvdb.dll", DOME]
 # (name, files under the package folder, the libraries expected to be reported)
 BUNDLED = [
     ("a library with its licence", ["bin/libosdCPU-prism.so.3.6.1", "licenses/OpenSubdiv-LICENSE.txt"], []),
@@ -78,7 +80,13 @@ def main() -> int:
             if len(missing) != expected:
                 print(f"FAILED: {name}: {len(missing)} licence(s) missing, expected {expected}: {missing}")
                 failures += 1
-    for distribution, platform, members, expected in OPTION_CASES:
+    check_dists.ships_file_formats = lambda: False
+    missing = check_dists.missing_option_files(WITHOUT_FILE_FORMATS, "prismrt-core", WINDOWS)
+    if missing:
+        print(f"FAILED: glTF and OBJ plugins that do not ship are missed: {missing}")
+        failures += 1
+    check_dists.ships_file_formats = lambda: True
+    for distribution, platform, members, expected in OPTION_CASES + [("prismrt-core", WINDOWS, WITHOUT_FILE_FORMATS, 1)]:
         missing = check_dists.missing_option_files(members, distribution, platform)
         if len(missing) != expected:
             print(f"FAILED: {distribution} {platform} {members}: missing {missing}, expected {expected}")

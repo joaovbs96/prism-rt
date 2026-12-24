@@ -62,6 +62,8 @@ TIERS: dict[str, dict[str, str]] = {
 # tests are registered. Booleans compare by CMake's truth value; FOUND is any
 # value but an empty or NOTFOUND one.
 FOUND = "FOUND"
+DEPS = json.loads(Path(__file__).with_name("deps.json").read_text(encoding="utf-8"))
+SHIPS_FILE_FORMATS = DEPS["usd_fileformats"]["ship"]
 REQUIRED_COMMON: dict[str, str] = {
     "PRISM_BUILD_HYDRA": "ON",
     "PRISM_BUILD_PYTHON": "ON",
@@ -75,9 +77,10 @@ REQUIRED_COMMON: dict[str, str] = {
     # The tests of the pbrt-v4, Mitsuba 3, glTF and OBJ plugins, registered when
     # PRISM_USD_PBRT_ROOT, PRISM_USD_MITSUBA_ROOT and PRISM_USD_FILEFORMATS_ROOT
     # name installed plugins (cmake/PrismScenePluginTests.cmake, PrismSceneLoaderTests.cmake).
+    # CI builds the glTF and OBJ ones where tools/deps.json ships them.
     "PRISM_SCENE_PLUGIN_TESTS_PBRT": "ON",
     "PRISM_SCENE_PLUGIN_TESTS_MITSUBA": "ON",
-    "PRISM_SCENE_PLUGIN_TESTS_FILEFORMATS": "ON",
+    "PRISM_SCENE_PLUGIN_TESTS_FILEFORMATS": "ON" if SHIPS_FILE_FORMATS else "OFF",
 }
 REQUIRED_PLATFORM: dict[str, dict[str, str]] = {
     # With the shader pack, prism_shader_pack_test reads the built one too.
@@ -138,6 +141,8 @@ CONCURRENCY_TESTS: tuple[str, ...] = (
 # source file or CMake line is gone. As tests are added, raise a number to just
 # under the system's count (--list-only); lower it only when tests are removed.
 MINIMUM_TESTS: dict[str, int] = {"windows": 2050, "macos": 2040, "linux": 2040}
+if not SHIPS_FILE_FORMATS:  # 44 tests need the glTF and OBJ plugins
+    MINIMUM_TESTS = {system: tests - 44 for system, tests in MINIMUM_TESTS.items()}
 
 TIMEOUT_SECONDS = 1800
 TRUE_VALUES = {"1", "ON", "YES", "TRUE", "Y"}

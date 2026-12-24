@@ -9,8 +9,9 @@ The Linux counterpart of tools/package_macos.py and tools/package_windows.ps1,
 with the same layout and launchers (tools/package/linux): installs PrismRT
 from an existing build (the PrismRT command line, libprism, libprism_usd, the
 Hydra delegate and its usdview plug-in, and the Python package prismrt with
-its extension modules), copies OpenUSD with usdview and the pbrt-v4, Mitsuba 3,
-glTF and OBJ plugins (build_wheel.SCENE_PLUGINS), the MaterialX libraries,
+its extension modules), copies OpenUSD with usdview and the pbrt-v4 and Mitsuba 3
+plugins, and the glTF and OBJ ones where tools/deps.json ships them
+(build_wheel.SCENE_PLUGINS), the MaterialX libraries,
 the MDL SDK, DXC, PrismRT Viewer (tools/package_viewer.py), a private CPython
 with PySide6, PyOpenGL, NumPy and
 OpenColorIO (``--python``, default the build's: a CPython
@@ -62,7 +63,7 @@ from build_wheel import (EMBREE_LICENSE_FOLDERS, ONETBB_LICENSE_FOLDERS, SCENE_P
                          check_scene_plugins, dependency_bundle, embree_root, installed_license,
                          nanobind_licenses, oidn_licenses, onetbb_root, openvdb_licenses, python_entries,
                          python_license, remove_bytecode,
-                         scene_plugin_library_folders, scene_plugin_licenses, scene_plugins, usd_library_entries,
+                         scene_plugin_library_folders, scene_plugin_licenses, scene_plugins, ships_file_formats, usd_library_entries,
                          usdview_licenses)
 import wheel_linux  # noqa: E402
 from wheel_linux import (MDL_LIBRARIES, SYSTEM_LICENSES, Dynamic, Walker, check, dxc_library, file_name,  # noqa: E402
@@ -876,7 +877,7 @@ def main() -> int:
             package_viewer.check_viewer(package, version)
     else:
         check_scene_plugins_no_pxr(package / "prism_python.sh", package / "prism_render.sh")
-    check_file_formats(package / "prism_python.sh", package / "prism_render.sh")
+    check_file_formats(package / "prism_python.sh", package / "prism_render.sh", ships_file_formats())
     remove_bytecode(package)
     check_no_local_paths(package, (package, build), "package")
 

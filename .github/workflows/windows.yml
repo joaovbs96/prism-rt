@@ -663,10 +663,11 @@ jobs:
           "PRISM_USD_MITSUBA_ROOT=$($mitsuba.FullName.Replace('\', '/'))" >> $env:GITHUB_ENV
 
       # The glTF and OBJ file format plugins at the commit tools/deps.json pins,
-      # against this OpenUSD; the package carries them.
+      # against this OpenUSD, where it ships them; the package then carries them.
       - name: Build the glTF and OBJ plugins
         run: |
           Import-Module ./tools/deps.psm1
+          if (-not (Get-PrismDeps).usd_fileformats.ship) { exit 0 }
           Invoke-PrismRetry "glTF and OBJ plugins" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows glTF and OBJ plugins" {
             python tools/build_usd_fileformats.py --root $env:DEPS --work-dir "$env:OUT\file-formats-work" --jobs 4
             if ($LASTEXITCODE) { throw "glTF and OBJ plugin build failed" }
@@ -723,7 +724,7 @@ jobs:
           if ($LASTEXITCODE) { throw "ctest failed" }
 
       # The wheels from a second build against the OpenUSD without Python
-      # (and the scene, glTF and OBJ plugins built against it): the Python package, prism
+      # (and the scene plugins built against it): the Python package, prism
       # and prism_usd only, no Hydra delegate. tools/build_wheel.py fails if a
       # bundled file links a version-specific Python DLL.
       - name: Wheels
@@ -746,16 +747,18 @@ jobs:
               --work-dir "$env:OUT\wheel-plugins-work" --jobs 4
             if ($LASTEXITCODE) { throw "scene plugin build (wheel OpenUSD) failed" }
           }
-          Invoke-PrismRetry "glTF and OBJ plugins of the wheels" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows glTF and OBJ plugins of the wheels" {
-            python tools/build_usd_fileformats.py --for-wheel --root "$env:DEPS\wheel-plugins" --usd-root $usd `
-              --work-dir "$env:OUT\wheel-file-formats-work" --jobs 4
-            if ($LASTEXITCODE) { throw "glTF and OBJ plugin build (wheel OpenUSD) failed" }
+          if ($env:PRISM_USD_FILEFORMATS_ROOT) {
+            Invoke-PrismRetry "glTF and OBJ plugins of the wheels" -Attempts 2 -DelaySeconds 30 -SummaryTitle "Windows glTF and OBJ plugins of the wheels" {
+              python tools/build_usd_fileformats.py --for-wheel --root "$env:DEPS\wheel-plugins" --usd-root $usd `
+                --work-dir "$env:OUT\wheel-file-formats-work" --jobs 4
+              if ($LASTEXITCODE) { throw "glTF and OBJ plugin build (wheel OpenUSD) failed" }
+            }
+            $env:PRISM_USD_FILEFORMATS_ROOT = (Get-ChildItem "$env:DEPS\wheel-plugins" -Directory -Filter "usd-fileformats-*").FullName.Replace('\', '/')
           }
           $env:PRISM_OPENUSD_ROOT = $usd.Replace('\', '/')
           $env:PRISM_USD_ROOT = $env:PRISM_OPENUSD_ROOT
           $env:PRISM_USD_PBRT_ROOT = (Get-ChildItem "$env:DEPS\wheel-plugins" -Directory -Filter "usd-pbrt-*").FullName.Replace('\', '/')
           $env:PRISM_USD_MITSUBA_ROOT = (Get-ChildItem "$env:DEPS\wheel-plugins" -Directory -Filter "usd-mitsuba-*").FullName.Replace('\', '/')
-          $env:PRISM_USD_FILEFORMATS_ROOT = (Get-ChildItem "$env:DEPS\wheel-plugins" -Directory -Filter "usd-fileformats-*").FullName.Replace('\', '/')
           cmake -S . -B build-wheel -G "Visual Studio 17 2022" -A x64 -DPRISM_BUILD_HYDRA=OFF `
             -DPRISM_ENABLE_VULKAN=ON -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON `
             -DPRISM_ENABLE_VK_OIDN=ON -DPRISM_ENABLE_OPENVDB=ON -DPRISM_SHADER_PACK=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" "-DPython3_ROOT_DIR=$($env:PRISM_PYTHON_ROOT.Replace('\', '/'))"

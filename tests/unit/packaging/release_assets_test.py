@@ -3,7 +3,8 @@
 assets carry the version first, the wheel zips hold their platform's four
 wheels in the folder prismrt-<version>, SHA256SUMS covers every other asset, and
 a missing, extra or misnamed file fails, as does a package without a file of
-CI's build options.
+CI's build options. The glTF and OBJ plugins' library counts only where
+tools/deps.json ships them.
 
 usage: release_assets_test.py
 """
@@ -59,6 +60,7 @@ def populate(base: Path) -> tuple[Path, Path]:
 
 def main() -> int:
     failures = []
+    release_assets.ships_file_formats = lambda: True
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory)
         packages, wheels = populate(base)
@@ -109,6 +111,17 @@ def main() -> int:
             change(packages, wheels)
             if not release_assets.make(VERSION, packages, wheels, case_dir / "assets"):
                 failures.append(f"{case}: accepted")
+
+        for ships in (True, False):
+            release_assets.ships_file_formats = lambda ships=ships: ships
+            case_dir = base / f"file_formats_{ships}"
+            case_dir.mkdir()
+            packages, wheels = populate(case_dir)
+            for name in release_assets.PACKAGES:
+                write_package(packages / f"prismrt-{VERSION}-{name}", [f for f in FILES[name] if "fileformat" not in f])
+            errors = release_assets.make(VERSION, packages, wheels, case_dir / "assets")
+            if len(errors) != (len(release_assets.PACKAGES) if ships else 0):
+                failures.append(f"packages without the glTF and OBJ plugins, which ship: {ships}: {errors}")
 
     for failure in failures:
         print(f"FAIL: {failure}")

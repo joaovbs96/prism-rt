@@ -21,8 +21,12 @@
 # DEPS=bundle takes the dependencies from the prebuilt bundles instead of
 # building them (stages 1 to 6, 8b, cpython and usd-gl): the stages
 # <name>-bundle replace <name>-built.
+#
+# FILE_FORMATS=built builds the glTF and OBJ plugins; with none the stages
+# file-formats and file-formats-gl are empty.
 
 ARG DEPS=built
+ARG FILE_FORMATS=none
 # By digest: a new image under the tag would rebuild every stage. Moving to a
 # newer one is a change of its own (the digest quay.io lists for the tag).
 ARG BASE_IMAGE=quay.io/pypa/manylinux_2_28_x86_64@sha256:a68affc83eb85ea2d53c3ae9a72166148da53633b0a0e78b09b4ada08d958f5e
@@ -150,7 +154,7 @@ FROM openvdb-${DEPS} AS openvdb-prefix
 # 8c. The glTF and OBJ file format plugins (tools/build_usd_fileformats.py),
 #     cloned at the commit tools/deps.json pins, beside the chain in a root of
 #     their own (/file-formats) too.
-FROM python AS file-formats
+FROM python AS file-formats-built
 ARG JOBS=10
 COPY deps/file-formats.json /src/tools/deps.json
 COPY tools/build_scene_plugins.py tools/build_usd_fileformats.py tools/build_wheel.py /src/tools/
@@ -161,6 +165,10 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
     && keep file-formats sh -c 'python3 /src/tools/build_usd_fileformats.py --for-wheel --root /file-formats \
         --work-dir /work/file-formats --jobs "$0" > /work/file-formats/build.log 2>&1 \
         || { tail -n 60 /work/file-formats/build.log; exit 1; }' "$JOBS"
+
+FROM base AS file-formats-none
+RUN mkdir /file-formats
+FROM file-formats-${FILE_FORMATS} AS file-formats
 
 # 9. PrismRT and the four split wheels (linux_x86_64, from tools/build_wheel.py).
 #    With Make (CMAKE_GENERATOR above): C++20 targets need Ninja 1.11 for module scanning.
@@ -177,7 +185,7 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_OPENUSD_ROOT=$(echo /deps/openusd-*) PRISM_MDL_SDK_ROOT=$(echo /deps/mdl-sdk-*) \
         PRISM_NANOBIND_ROOT=$(echo /deps/nanobind-*) PRISM_DXC=$(echo /deps/dxc-*/bin/dxc) \
         PRISM_USD_PBRT_ROOT=$(echo /deps/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usd-mitsuba-*) \
-        PRISM_USD_FILEFORMATS_ROOT=$(echo /deps/usd-fileformats-*) PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
+        PRISM_USD_FILEFORMATS_ROOT=$(find /deps -maxdepth 1 -name 'usd-fileformats-*') PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
     && if [ -e /deps/bundle ]; then roots=$(python3 -I /src/prismrt/tools/bundle_env.py /deps/bundle) && export $roots; fi \
     && mkdir -p /logs/prism \
     && cmake -S /src/prismrt -B /build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
@@ -217,6 +225,7 @@ COPY deps/wheel-checks.json /src/deps.json
 COPY --from=wheels /wheelhouse/ /wheelhouse/
 COPY source/tests/python/wheel_install_test.py source/tests/python/wheel_render.py \
      source/tests/python/wheel_default_dome.py source/tests/python/wheel_shader_pack.py /src/prismrt/tests/python/
+COPY source/tools/deps.json /src/prismrt/tools/
 COPY source/tests/gltf/ /src/prismrt/tests/gltf/
 COPY source/tests/obj/ /src/prismrt/tests/obj/
 COPY source/tests/hydra/fixtures/scene_plugins/ /src/prismrt/tests/hydra/fixtures/scene_plugins/
@@ -309,7 +318,7 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
     && rm -rf /src/plugins
 
 # The glTF and OBJ plugins against that OpenUSD, beside the chain as in 8c.
-FROM usdview-${DEPS} AS file-formats-gl
+FROM usdview-${DEPS} AS file-formats-gl-built
 ARG JOBS=10
 COPY deps/file-formats.json /src/tools/deps.json
 COPY tools/build_scene_plugins.py tools/build_usd_fileformats.py tools/build_wheel.py /src/tools/
@@ -321,6 +330,9 @@ RUN export PRISM_IMAGE_DEPS_PREFIX=$(echo /deps/image-deps-*) PRISM_TBB_ROOT=$(e
         --work-dir /work/file-formats-gl --python $(echo /deps/usdview/python-*/bin/python3) \
         --jobs "$0" > /work/file-formats-gl/build.log 2>&1 \
         || { tail -n 60 /work/file-formats-gl/build.log; exit 1; }' "$JOBS"
+
+FROM file-formats-none AS file-formats-gl-none
+FROM file-formats-gl-${FILE_FORMATS} AS file-formats-gl
 
 # PrismRT with the Hydra delegate (and prism_hydra_render, a test tool the
 # package leaves out) against these, with the private CPython first on PATH
@@ -345,7 +357,7 @@ RUN cp /src/prismrt/cmake/PrismLocalDependencies.cmake.example /src/prismrt/cmak
         PRISM_OPENUSD_ROOT=$(echo /deps/usdview/openusd-*) PRISM_MDL_SDK_ROOT=$(echo /deps/mdl-sdk-*) \
         PRISM_NANOBIND_ROOT=$(echo /deps/nanobind-*) PRISM_DXC=$(echo /deps/dxc-*/bin/dxc) \
         PRISM_USD_PBRT_ROOT=$(echo /deps/usdview/usd-pbrt-*) PRISM_USD_MITSUBA_ROOT=$(echo /deps/usdview/usd-mitsuba-*) \
-        PRISM_USD_FILEFORMATS_ROOT=$(echo /deps/usdview/usd-fileformats-*) PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
+        PRISM_USD_FILEFORMATS_ROOT=$(find /deps/usdview -maxdepth 1 -name 'usd-fileformats-*') PRISM_OPENVDB_ROOT=$(echo /deps/openvdb-*) \
     && if [ -e /deps/bundle ]; then roots=$(python3 -I /src/prismrt/tools/bundle_env.py /deps/bundle) && export $roots; fi \
     && mkdir -p /logs/prism-usdview \
     && export PATH=$(echo /deps/usdview/python-*/bin):$PATH \
