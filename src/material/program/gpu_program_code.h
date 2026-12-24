@@ -55,6 +55,7 @@ struct MdlMaterialRecord {
     uint32_t stringTable = 0;
     std::optional<float> constantCutout;
     bool reflectionOnly = false;
+    bool refractionOnly = false;   // kMaterialRefractionOnly
     bool setsNormals = false;      // kMaterialSetsNormals
     bool dispersive = false;       // Material::dispersive: the program reads the path's wavelength
     bool thinWall = false;         // Material::thinTransmissive (kMaterialThinWall)

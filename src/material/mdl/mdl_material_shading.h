@@ -160,6 +160,11 @@ public:
     {
         return allows(k2) && (!m_flat || (Dot(m_normal, m_k1) * Dot(m_normal, k2) < 0.0f) == transmission);
     }
+    // k2 across the BSDFs' surface.
+    bool crosses(const mi::Float32_3& k2) const
+    {
+        return Dot(m_state.geom_normal, m_k1) * Dot(m_state.geom_normal, k2) < 0.0f;
+    }
 
 private:
     // The hook keeps adapting against the real surfaces, or the triangle's alone.
@@ -190,6 +195,15 @@ inline mi::Float32_3 GeometricNormal(const RayHit& hit)
 {
     const Float3& n = hit.n_g.is_zero() ? hit.n : hit.n_g;
     return mi::Float32_3(n.x(), n.y(), n.z());
+}
+
+// The square of the far side's IOR, which libbsdf (MDL SDK 2026.0.2) leaves out of rough refraction's value
+// and density (Walter et al. 2007, equations 17 and 21), but not of its samples. `ior2`: as the BSDF call left
+// it. prism_rough_refraction_test fails once the SDK has the factor: remove this then.
+inline float RefractionScale(const mi::Float32_3& ior2)
+{
+    const float ior = (ior2.x + ior2.y + ior2.z) / 3.0f;
+    return ior > 0.0f ? ior * ior : 1.0f;
 }
 
 inline BRDFSample MDLMaterial::sampleWithState(const RayHit& ray_hit, unsigned int& seed,
@@ -359,6 +373,8 @@ inline BRDFSample MDLMaterial::sampleWithState(const RayHit& ray_hit, unsigned i
 
     // Crossing the interface enters or leaves the material's volume.
     s.transmitted = (sd.event_type & mi::neuraylib::BSDF_EVENT_TRANSMISSION) != 0;
+    // The density evaluateWithState reports.
+    if (s.transmitted && !s.delta && !thinWalled && m_target.program->refraction_only) s.pdf *= RefractionScale(sd.ior2);
 
     s.emission = get_emission(ss, wo, backface);
     return s;
@@ -438,6 +454,9 @@ inline BRDFEvaluation MDLMaterial::evaluateWithState(const RayHit& ray_hit,const
     if (!(finite3(ed.bsdf_diffuse) && finite3(ed.bsdf_glossy) && isFinite(ed.pdf)) &&
         finite3(ed.k2) && bsdf_inputs_finite(ss.base(), ed.k1))
         return result;
+    // Glossy transmission through a solid is refraction (MaterialX has no other).
+    const float refraction = !thinWalled && geometry.crosses(ed.k2) ? RefractionScale(ed.ior2) : 1.0f;
+    ed.bsdf_glossy.x *= refraction; ed.bsdf_glossy.y *= refraction; ed.bsdf_glossy.z *= refraction;
     result.value = Color3(ed.bsdf_diffuse.x + ed.bsdf_glossy.x,
                           ed.bsdf_diffuse.y + ed.bsdf_glossy.y,
                           ed.bsdf_diffuse.z + ed.bsdf_glossy.z);
@@ -456,6 +475,9 @@ inline BRDFEvaluation MDLMaterial::evaluateWithState(const RayHit& ray_hit,const
             &pd, ss.base(), m_target.texture_handler(), m_target.argument_data()) == 0 && isFinite(pd.pdf))
             result.pdf = pd.pdf;
     }
+    // Beside diffuse transmission the refracted share of the density is unknown: both the sample's
+    // and this one then stay libbsdf's, which keeps MIS unbiased.
+    if (m_target.program->refraction_only) result.pdf *= refraction;
     result.valid = result.pdf >= 0.0f && isFinite(result.pdf);
     return result;
 }

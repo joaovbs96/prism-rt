@@ -1178,6 +1178,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/loaders/usd_spheres.cpp")
     add_test(NAME prism_bsdf_consistency_mapped_normal_test COMMAND prism_bsdf_consistency_test -m 40)
     set_tests_properties(prism_bsdf_consistency_mapped_normal_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
+    # Rough refraction's evaluated value and density against the closed form and the samples.
+    add_executable(prism_rough_refraction_test tests/unit/materials/rough_refraction.cpp)
+    target_link_libraries(prism_rough_refraction_test PRIVATE prism)
+    add_test(NAME prism_rough_refraction_test COMMAND prism_rough_refraction_test)
+    set_tests_properties(prism_rough_refraction_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77)
     # The hair BSDF on curve hits: its white furnace, sampled against evaluated weights.
     add_executable(prism_hair_bsdf_test tests/unit/materials/hair_bsdf.cpp)
     target_link_libraries(prism_hair_bsdf_test PRIVATE prism)
