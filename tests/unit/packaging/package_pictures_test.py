@@ -166,8 +166,8 @@ def test_launchers(folder: Path) -> None:
         copy, _ = pictures.Check(ROOT / "tools/package" / system, work, {}, 1).usdview_launcher(work)
         lines, original = (p.read_text(encoding="utf-8").splitlines() for p in (copy, ROOT / "tools/package" / system / name))
         changed = [line for line, before in zip(lines, original) if line != before]
-        check(len(lines) == len(original) and all("PRISM_PICTURE_" in line for line in changed), f"other lines of {name} changed")
-        check(any("PRISM_PICTURE_SCRIPT" in line for line in changed), f"{name} starts the check's file")
+        check(len(lines) == len(original) and all("PICTURE_CHECK_" in line for line in changed), f"other lines of {name} changed")
+        check(any("PICTURE_CHECK_SCRIPT" in line for line in changed), f"{name} starts the check's file")
     pictures.WINDOWS = sys.platform == "win32"
 
 
@@ -200,7 +200,7 @@ if sys.argv[1] == "prism_render":
     shutil.copy(here / "good.png", words[words.index("--output") + 1])
     print("Rendering on cpu device: CPU")
 elif sys.argv[1] == "usdview":
-    case, out = json.loads((here / "case.json").read_text()), Path(json.loads(os.environ["PRISM_PICTURE_REQUEST"])["out"])
+    case, out = json.loads((here / "case.json").read_text()), Path(json.loads(os.environ["PICTURE_CHECK_REQUEST"])["out"])
     (out / "facts.json").write_text(json.dumps(case["facts"]))
     if case["picture"]:
         shutil.copy(here / case["picture"], out / "picture.png")

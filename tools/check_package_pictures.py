@@ -516,9 +516,9 @@ class Check:
         own_place = "%~dp0" if WINDOWS else "${BASH_SOURCE[0]}"
         if program not in text or own_place not in text:
             raise ValueError(f"{original.name} has changed: it does not name {program} and {own_place}")
-        text = text.replace(own_place, "%PRISM_PICTURE_PACKAGE%\\" if WINDOWS else "$PRISM_PICTURE_PACKAGE/usdview.sh")
+        text = text.replace(own_place, "%PICTURE_CHECK_PACKAGE%\\" if WINDOWS else "$PICTURE_CHECK_PACKAGE/usdview.sh")
         copy = folder / original.name
-        copy.write_text(text.replace(program, "%PRISM_PICTURE_SCRIPT%" if WINDOWS else "$PRISM_PICTURE_SCRIPT"),
+        copy.write_text(text.replace(program, "%PICTURE_CHECK_SCRIPT%" if WINDOWS else "$PICTURE_CHECK_SCRIPT"),
                         encoding="utf-8", newline="\r\n" if WINDOWS else "\n")
         copy.chmod(0o755)
         return copy, self.package / ("usdview.py" if WINDOWS else "usd/bin/usdview")
@@ -530,8 +530,8 @@ class Check:
             settings = {name: value.replace("{folder}", folder.as_posix()) for name, value in settings.items()}
             env = {**env, **settings}
         request = {"program": str(program), "out": str(folder), "renderer": renderer, "limit": 0.8 * self.limit, "desktop": bool(desktop)}
-        env = {**env, "PRISM_DEVICE": device, "PRISM_PICTURE_REQUEST": json.dumps(request), "PRISM_PICTURE_PACKAGE": str(self.package),
-               "PRISM_PICTURE_SCRIPT": str(Path(__file__).resolve())}
+        env = {**env, "PRISM_DEVICE": device, "PICTURE_CHECK_REQUEST": json.dumps(request), "PICTURE_CHECK_PACKAGE": str(self.package),
+               "PICTURE_CHECK_SCRIPT": str(Path(__file__).resolve())}
         code, output = run([str(copy)], env, folder, self.limit, lambda: take_desktop(folder, desktop, env))
         inside = json.loads((folder / "facts.json").read_text(encoding="utf-8")) if (folder / "facts.json").is_file() else {}
         shown = "renderer" in inside
@@ -739,7 +739,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    if "PRISM_PICTURE_REQUEST" in os.environ:
-        inside_usdview(json.loads(os.environ.pop("PRISM_PICTURE_REQUEST")))
+    if "PICTURE_CHECK_REQUEST" in os.environ:
+        inside_usdview(json.loads(os.environ.pop("PICTURE_CHECK_REQUEST")))
     else:
         sys.exit(main())
