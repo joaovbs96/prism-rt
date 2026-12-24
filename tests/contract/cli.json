@@ -100,6 +100,7 @@
     "outputDirectory": "",
     "outputSpace": "",
     "pixelCenters": false,
+    "pixelFilter": "blackmanHarris",
     "profile": false,
     "progress": true,
     "renderExposure": 0,
@@ -223,6 +224,7 @@
     "outputDirectory": "",
     "outputSpace": "",
     "pixelCenters": false,
+    "pixelFilter": "blackmanHarris",
     "profile": false,
     "progress": true,
     "renderExposure": 0,
@@ -348,6 +350,7 @@
     "outputDirectory": "",
     "outputSpace": "",
     "pixelCenters": false,
+    "pixelFilter": "blackmanHarris",
     "profile": false,
     "progress": true,
     "renderExposure": 0,
@@ -2198,6 +2201,34 @@
    ],
    "effects": {
     "pixelCenters": true
+   }
+  },
+  "--pixel-filter blackmanHarris": {
+   "flag": "--pixel-filter",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--pixel-filter",
+    "blackmanHarris"
+   ],
+   "effects": {}
+  },
+  "--pixel-filter box": {
+   "flag": "--pixel-filter",
+   "base": "scene",
+   "args": [
+    "--scene",
+    "scene.usda",
+    "--camera",
+    "/Camera",
+    "--pixel-filter",
+    "box"
+   ],
+   "effects": {
+    "pixelFilter": "box"
    }
   },
   "--profile": {

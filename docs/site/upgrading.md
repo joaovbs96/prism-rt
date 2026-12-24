@@ -52,6 +52,7 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 
 | What changes | Why | To get the 1.0 image |
 | --- | --- | --- |
+| Every image is slightly softer | The samples of a pixel follow a Blackman-Harris filter 3 pixels wide, which smooths slanted edges and thin lines such as hair | The `box` filter: `--pixel-filter box`, `prism:sampling:pixelFilter = "box"`, `PRISM_PIXEL_FILTER=box`, `RenderSettings::pixelFilter = PixelFilter::Box` in C++ or `pixel_filter="box"` in Python ([details](../hydra_settings.md#pixel-filter)) |
 | Scenes with `BasisCurves` or `Volume` prims now show them | 1.0 did not render curves and volumes | Hide the prims (`visibility = "invisible"`) |
 | Normal maps and anisotropic reflections on USD meshes are smoother | Tangents are averaged over the faces around a vertex | In Hydra, set `prism:geometry:sharedTangents` to `off` |
 | A displacing material on a GeomSubset moves the faces of that subset | 1.0 displaced with the mesh's own material only, and moved every face | No switch |
@@ -63,6 +64,8 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 | Skin, thin walls and glass on coarse meshes with smooth normals no longer show grey patches at the edges of shadows | Fix: no light passes between the interpolated and the triangle's surface | No switch |
 
 Do not expect bit-identical images between versions ([Versioning](versioning.md#not-stable)).
+
+If you compare renders with stored reference images of 1.0, render with the `box` filter or store new references.
 
 ## glTF and OBJ with the OpenUSD plugins
 

@@ -1030,6 +1030,11 @@ int RunDefaultsDriftTests()
                            api.pixelSampling == prism::PixelSampling::Center,
                            descriptor(key::pixelCenters).UncheckedGet<bool>()})
             same(value, centers, "pixel centres (PRISM_PIXEL_CENTERS)");
+        for (prism::PixelFilter value : {cli.pixelFilter, hydra.pixelFilter, api.pixelFilter})
+            same(value, environment.pixelFilter, "pixel filter (PRISM_PIXEL_FILTER)");
+        same(descriptor(key::pixelFilter).UncheckedGet<std::string>(),
+             std::string(prism::defaults::PixelFilterName(environment.pixelFilter)),
+             "pixel filter descriptor (PRISM_PIXEL_FILTER)");
         for (int value : {cli.subdivisionLevel, hydra.subdivisionLevel, scene.subdivisionLevel,
                           descriptor(key::subdivisionLevel).UncheckedGet<int>()})
             same(value, environment.subdivisionLevel, "subdivision level (PRISM_SUBDIVISION_LEVEL)");
@@ -1266,10 +1271,15 @@ int RunDefaultsDriftTests()
                  "C++ session without the environment: device");
             same(isolatedSession.options().settings.pixelSampling, prism::PixelSampling::Random,
                  "C++ session without the environment: pixel sampling");
+            same(std::string(prism::defaults::PixelFilterName(isolatedSession.options().settings.pixelFilter)),
+                 std::string(d::kPixelFilter), "C++ session without the environment: pixel filter");
             same(isolatedSession.options().settings.gpuTextureBudgetMiB, d::kGpuTextureBudgetMiB,
                  "C++ session without the environment: GPU texture budget");
         }
         if (!std::getenv("PRISM_PIXEL_CENTERS")) same(centers, d::kPixelCenters, "pixel centres");
+        if (!std::getenv("PRISM_PIXEL_FILTER"))
+            same(std::string(prism::defaults::PixelFilterName(environment.pixelFilter)), std::string(d::kPixelFilter),
+                 "pixel filter");
         if (!std::getenv("PRISM_SUBDIVISION_LEVEL"))
             same(environment.subdivisionLevel, d::kSubdivisionLevel, "subdivision level");
         if (!std::getenv("PRISM_GPU_TEXTURE_PRECISION"))

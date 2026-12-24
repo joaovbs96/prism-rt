@@ -8,6 +8,7 @@ The changes of 1.1 that you are likely to notice, grouped by what you do. If you
 | --- | --- | --- |
 | **Curves and hair.** USD `BasisCurves` render as round tubes on the CPU, Vulkan and Metal | Open a scene that has curves. Bind a material with `chiang_hair_bsdf` for hair | [Curves and hair](../curves.md) |
 | **Volumes.** OpenVDB fog, smoke and fire render on the CPU, Vulkan and Metal | Open a scene with `UsdVol` `Volume` prims. Bind a MaterialX `volumematerial` for the look | [Volumes](../volumes.md) |
+| **A softer pixel filter.** Slanted edges are smoother and thin lines such as hair show fewer steps | Automatic. `--pixel-filter box` or `prism:sampling:pixelFilter = "box"` restores the sharper images of 1.0 | [Pixel filter](../hydra_settings.md#pixel-filter) |
 | **Smooth tangents.** Normal maps and anisotropic reflections no longer show the faces of a smooth USD mesh | Nothing to set | [Render settings](../hydra_settings.md) |
 | **Displacement on GeomSubsets.** Each subset's material displaces its own faces | Nothing to set | [USD support](usd_support.md#geometry) |
 | **Fewer fireflies in low-roughness glass** | Nothing to set | [Changelog](changelog.md) |

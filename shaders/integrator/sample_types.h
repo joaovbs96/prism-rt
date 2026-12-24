@@ -59,6 +59,9 @@ struct SampleSettings {
     // Camera rays go through the pixel centre instead of a random point of
     // the pixel (PathTracer::cameraSample); every dimension is still drawn.
     bool pixelCenters;
+    // How the camera rays are spread around their pixel (kPixelFilter*,
+    // pixel_filter.h); without effect with pixelCenters.
+    uint pixelFilter;
 #if PRISM_FEATURE_SAMPLING_OPTIONS
     // Where next-event estimation chooses one light and the table holds a dome
     // and other lights: the dome is sampled at every such vertex and one other

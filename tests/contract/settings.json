@@ -641,6 +641,14 @@
     "pixelCenters": true
    }
   },
+  "prism:sampling:pixelFilter": {
+   "type": "string",
+   "default": "blackmanHarris",
+   "probe": "box",
+   "cli_effects": {
+    "pixelFilter": "box"
+   }
+  },
   "prism:sampling:sampleClamp": {
    "type": "float",
    "default": 0,

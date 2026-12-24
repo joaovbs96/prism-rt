@@ -15,6 +15,7 @@ This page is generated from `tests/contract/setting_coverage.json`; `tools/contr
 | Adaptive sampling minimum samples | `--adaptive-min-samples` | `prism:sampling:adaptiveMinSamples` | `RenderSettings::adaptiveMinSamples` | `RenderSettings.adaptive_min_samples` |  |
 | Time limit | `--time-limit` | `prism:sampling:timeLimitSeconds` | `RenderSettings::timeLimitSeconds` | `RenderSettings.time_limit_seconds` |  |
 | Camera rays through pixel centres | `--pixel-centers` | `prism:sampling:pixelCenters` | `RenderSettings::pixelSampling` | `RenderSettings.pixel_sampling` |  |
+| Pixel filter | `--pixel-filter` | `prism:sampling:pixelFilter` | `RenderSettings::pixelFilter` | `RenderSettings.pixel_filter` |  |
 | Sobol sample groups | `--sobol-groups` | `prism:sampling:sobolGroups` | `NeeSettings::sobolGroups` | `NeeSettings.sobol_groups` |  |
 | Debug contributions | `--debug-contributions` | none | `RenderSettings::debugContributions` | `RenderSettings.debug_contributions` | prism: key: a developer aid for finding noise sources, not authored in scenes |
 | Shutter | `--shutter` | none | `RenderSettings::shutter` | `RenderSettings.shutter` | prism: key: a RenderSettings prim reads its camera's shutter:open and shutter:close |

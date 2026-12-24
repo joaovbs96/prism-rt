@@ -97,6 +97,7 @@ void BindModule(nb::module_& m)
             d["sample_clamp"] = defaults::kSampleClamp;
             d["exposure"] = defaults::kExposure;
             d["pixel_centers"] = defaults::kPixelCenters;
+            d["pixel_filter"] = defaults::kPixelFilter;
             d["width"] = defaults::kWidth;
             d["height"] = defaults::kHeight;
             d["working_space"] = defaults::kWorkingSpace;
@@ -146,6 +147,7 @@ void BindModule(nb::module_& m)
             d["mnee"] = nb::cast(e.mnee);
             d["caustic_pass"] = nb::cast(e.causticPass);
             d["pixel_centers"] = e.pixelCenters;
+            d["pixel_filter"] = nb::cast(e.pixelFilter);
             d["gpu_texture_budget_mib"] = e.gpuTextureBudgetMiB;
             d["gpu_texture_precision"] = e.gpuTexturePrecision;
             d["gpu_texture_filter"] = nb::cast(e.gpuTextureFilter);

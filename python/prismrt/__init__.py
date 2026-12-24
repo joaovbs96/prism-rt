@@ -98,7 +98,7 @@ from ._prism import (  # noqa: E402
     DevicePreference, Diagnostic, DiagnosticLevel, DirtyKind, EnvironmentDesc, EnvironmentId, EnvironmentKind,
     GpuTextureFilter, Image, InstanceDesc, InstanceId, Interpolation, LightDesc, LightId, LightShape, LightShaping, Limits,
     LogLevel, MaterialDesc, MaterialId, MaterialKind, MaterialOptions,
-    MaterialPlanStatus, MeshDesc, MeshId, MneeMode, NeeSettings, Pick, PixelSampling, Primvar, ProgressInfo,
+    MaterialPlanStatus, MeshDesc, MeshId, MneeMode, NeeSettings, Pick, PixelFilter, PixelSampling, Primvar, ProgressInfo,
     ProgressiveOptions, Projection, RendererOptions, RendererStats, RenderResult,
     RenderSettings, SceneOptions, SessionOptions, SessionState, SessionStatus, SharedTangents, Shutter, SpheresDesc, SpheresId,
     SubdivisionDesc, SubdivisionScheme, TextureFiltering, TextureOptions, UvLayout, VolumeDesc, VolumeFieldDesc,

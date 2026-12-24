@@ -556,6 +556,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         settle.shading.directClamp = settings.directClamp;
         settle.shading.indirectClamp = settings.indirectClamp;
         settle.shading.pixelCenters = settings.pixelCenters;
+        settle.shading.pixelFilter = settings.pixelFilter;
         settle.shading.nee = settings.nee;
         settle.shading.exposureScale = run.view.exposureScale;
         settle.shading.transparentEscapes = settings.transparentEscapes;
@@ -897,6 +898,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         passRequest.shading.directClamp = settings.directClamp;
         passRequest.shading.indirectClamp = settings.indirectClamp;
         passRequest.shading.pixelCenters = settings.pixelCenters;
+        passRequest.shading.pixelFilter = settings.pixelFilter;
         passRequest.shading.nee = settings.nee;
         passRequest.shading.exposureScale = run.view.exposureScale;
         passRequest.shading.transparentEscapes = settings.transparentEscapes;

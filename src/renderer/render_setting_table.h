@@ -38,6 +38,7 @@ inline constexpr char adaptiveThreshold[] = "prism:sampling:adaptiveThreshold";
 inline constexpr char adaptiveMinSamples[] = "prism:sampling:adaptiveMinSamples";
 inline constexpr char timeLimitSeconds[] = "prism:sampling:timeLimitSeconds";
 inline constexpr char pixelCenters[] = "prism:sampling:pixelCenters";
+inline constexpr char pixelFilter[] = "prism:sampling:pixelFilter";
 inline constexpr char sobolGroups[] = "prism:sampling:sobolGroups";
 
 inline constexpr char maxDepth[] = "prism:paths:maxDepth";
@@ -184,6 +185,7 @@ inline constexpr Entry kTable[] = {
     {0, key::adaptiveMinSamples, "Adaptive sampling minimum samples", List::everyday},
     {0, key::timeLimitSeconds, "Time limit (seconds, 0 none)", List::everyday},
     {0, key::pixelCenters, "Camera rays through pixel centers"},
+    {0, key::pixelFilter, "Pixel filter (blackmanHarris, box)", List::full, "blackmanHarris,box"},
     {0, key::sobolGroups, "Sobol sample groups (at least 4)"},
 
     {1, key::maxDepth, "Maximum depth", List::everyday},

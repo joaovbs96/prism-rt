@@ -406,7 +406,7 @@ int main(int argc, char** argv) {
         // renders the RenderProducts of a RenderSettings prim.
         const bool productMode = argc >= 3 && std::string(argv[2]) == "--render-settings";
         if (argc < 4 || (productMode && (argc < 5 || std::string(argv[4]).rfind("--", 0) == 0))) {
-            std::cerr << "usage: prism_hydra_render scene.usda /Camera output.exr [width height spp [--exercise] [--animation-exercise] [--hide-dome-background] [--environment-sampling mis|bsdf] [--default-dome true|false] [--light-selection spatial|power] [--indirect-clamp N] [--direct-clamp N] [--sample-clamp N] [--seed N] [--adaptive-threshold T] [--adaptive-min-samples N] [--time-limit SECONDS] [--gpu-texture-budget-mib N] [--gpu-texture-precision 8|16] [--gpu-texture-filter hardware|reference] [--sss-fallback true|false] [--materialx-repairs SPEC] [--untagged-colors lin_rec709|working] [--medium-guiding true|false] [--pixel-centers true|false] [--preview-min-scale S] [--aovs a,b] [--subdivision-level N] [--displacement-level N] [--sphere-batching] [--no-texture-streaming] [--progressive-textures] [--render-settings /Render/Settings]]\n"
+            std::cerr << "usage: prism_hydra_render scene.usda /Camera output.exr [width height spp [--exercise] [--animation-exercise] [--hide-dome-background] [--environment-sampling mis|bsdf] [--default-dome true|false] [--light-selection spatial|power] [--indirect-clamp N] [--direct-clamp N] [--sample-clamp N] [--seed N] [--adaptive-threshold T] [--adaptive-min-samples N] [--time-limit SECONDS] [--gpu-texture-budget-mib N] [--gpu-texture-precision 8|16] [--gpu-texture-filter hardware|reference] [--sss-fallback true|false] [--materialx-repairs SPEC] [--untagged-colors lin_rec709|working] [--medium-guiding true|false] [--pixel-centers true|false] [--pixel-filter blackmanHarris|box] [--preview-min-scale S] [--aovs a,b] [--subdivision-level N] [--displacement-level N] [--sphere-batching] [--no-texture-streaming] [--progressive-textures] [--render-settings /Render/Settings]]\n"
                          "       prism_hydra_render scene.usda --render-settings /Render/Settings|default OUTPUT_DIR [--spp N] [options]\n";
             return 2;
         }
@@ -535,6 +535,8 @@ int main(int argc, char** argv) {
                 aovList = argv[i];
             else if (option == "--pixel-centers")
                 optional.emplace_back(prism::settings::key::pixelCenters, VtValue(std::string(argv[i]) == "true"));
+            else if (option == "--pixel-filter")
+                optional.emplace_back(prism::settings::key::pixelFilter, VtValue(std::string(argv[i])));
             else if (option == "--preview-min-scale")
                 optional.emplace_back(prism::settings::key::previewMinScale, VtValue(std::stof(argv[i])));
             else if (option == "--motion-blur")

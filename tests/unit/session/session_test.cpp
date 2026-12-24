@@ -334,6 +334,10 @@ void misuse(prism::Renderer const& renderer)
     options.settings.samples = 0;
     check(throws(prism::ErrorCode::InvalidArgument, [&] { renderer.createSession(test.scene, options); }),
           "zero samples throw");
+    options = sessionOptions(test.camera);
+    options.settings.pixelFilter = static_cast<prism::PixelFilter>(2);
+    check(throws(prism::ErrorCode::InvalidArgument, [&] { renderer.createSession(test.scene, options); }),
+          "an unknown pixel filter throws");
     options = sessionOptions({});
     prism::Session noCamera = renderer.createSession(test.scene, options);
     check(throws(prism::ErrorCode::InvalidArgument, [&] { noCamera.render(); }), "a session without a camera throws");

@@ -54,6 +54,8 @@ void Validate(RenderSettings const& s)
           "render settings: adaptiveThreshold must be nonnegative and adaptiveMinSamples positive");
     Check(s.timeLimitSeconds >= 0 && std::isfinite(s.timeLimitSeconds),
           "render settings: timeLimitSeconds must be a nonnegative number of seconds");
+    Check(s.pixelFilter == PixelFilter::BlackmanHarris || s.pixelFilter == PixelFilter::Box,
+          "render settings: pixelFilter must be BlackmanHarris or Box");
     Check(s.gpuTextureBudgetMiB >= 0, "render settings: gpuTextureBudgetMiB must be nonnegative");
     Check(defaults::ValidGpuTexturePrecision(s.gpuTexturePrecision), "render settings: gpuTexturePrecision must be 8 or 16");
     Check(std::isfinite(s.exposure), "render settings: exposure must be finite");

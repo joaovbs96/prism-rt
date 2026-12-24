@@ -103,6 +103,7 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["honorDoubleSided"] = Bool(o.honorDoubleSided);
     d["domeCameraVisibility"] = Bool(o.domeCameraVisibility);
     d["pixelCenters"] = Bool(o.pixelCenters);
+    d["pixelFilter"] = Quote(prism::defaults::PixelFilterName(o.pixelFilter));
     d["defaultDome"] = Bool(o.defaultDome);
     d["width"] = std::to_string(o.width);
     d["height"] = std::to_string(o.height);

@@ -337,6 +337,7 @@ std::vector<float> GpuRenderDevice::RenderImage(SceneManager& scene, ImageReques
     if (request.nee.rouletteMode == 1) frame.settings.z |= kFrameRouletteUnclamped;
     if (request.nee.sobolGroups > 4) frame.lights.w = uint32_t(request.nee.sobolGroups);
     if (request.pixelCenters) frame.settings.z |= kFramePixelCenters;
+    if (request.pixelFilter == prism::PixelFilter::BlackmanHarris) frame.settings.z |= kFrameBlackmanHarris;
     if (request.transparentEscapes) frame.settings.z |= kFrameTransparentEscapes;
     frame.settings.w = request.seed;
     frame.counts.w = request.contributions & 7u;
@@ -733,6 +734,7 @@ void GpuRenderDevice::RenderPass(SceneManager& scene, PassRequest const& request
         if (request.shading.nee.sobolGroups > 4) frame.lights.w = uint32_t(request.shading.nee.sobolGroups);
         if (request.shading.transparentEscapes) frame.settings.z |= kFrameTransparentEscapes;
         if (request.shading.pixelCenters) frame.settings.z |= kFramePixelCenters;
+        if (request.shading.pixelFilter == prism::PixelFilter::BlackmanHarris) frame.settings.z |= kFrameBlackmanHarris;
         if (request.sample == 0) frame.settings.z |= kFrameSeedRng;
         if (lightAovs) frame.settings.z |= kFrameLightAovs;
         if (guidesOnly) frame.settings.z |= kFrameGuidesOnly;
@@ -1056,6 +1058,7 @@ bool GpuRenderDevice::RenderPreview(SceneManager& scene, PreviewRequest const& r
     if (request.shading.nee.sobolGroups > 4) frame.lights.w = uint32_t(request.shading.nee.sobolGroups);
     if (request.shading.transparentEscapes) frame.settings.z |= kFrameTransparentEscapes;
     if (request.shading.pixelCenters) frame.settings.z |= kFramePixelCenters;
+    if (request.shading.pixelFilter == prism::PixelFilter::BlackmanHarris) frame.settings.z |= kFrameBlackmanHarris;
     if (request.tracePrimary) frame.settings.z |= kFramePrimaryHits;
     if (lightAovs) frame.settings.z |= kFrameLightAovs;
     // Direct light only (PreviewRequest::directOnly): the kernel reads the
@@ -1204,6 +1207,7 @@ bool GpuRenderDevice::SettleTextures(SceneManager& scene, PassRequest const& req
     if (request.shading.nee.sobolGroups > 4) frame.lights.w = uint32_t(request.shading.nee.sobolGroups);
     if (request.shading.transparentEscapes) frame.settings.z |= kFrameTransparentEscapes;
     if (request.shading.pixelCenters) frame.settings.z |= kFramePixelCenters;
+    if (request.shading.pixelFilter == prism::PixelFilter::BlackmanHarris) frame.settings.z |= kFrameBlackmanHarris;
     frame.settings.w = request.seed;
     if (!ApplyMotion(scene, request.camera, request.sample, request.seed, frame, &error)) return false;
     if (!SettleWithFrame(scene, frame, kModePass, request.width * request.height, &error, request.sample,

@@ -659,9 +659,10 @@ endif()
 
 # The caustic pass on the GPU devices (--caustic-pass on): the light paths of
 # each fixture (an area light over a mirror, a glass tumbler, a point light
-# over a mirror, and a sphere light in a glass globe whose paths MNEE owns)
-# against the CPU's at the noise floor (the devices share the seeds of the
-# light paths, so they agree far below it), through the CLI's rounds per
+# over a mirror, and a sphere light in a glass globe whose paths MNEE owns;
+# the mirror with the default pixel filter too) against the CPU's at the noise
+# floor (the devices share the seeds of the light paths, so they agree far
+# below it), through the CLI's rounds per
 # sample and through Hydra's pass. And on the GPU alone, the pass's image
 # against the path tracer's at many samples: the same mean (consistency).
 # Vulkan runs both layouts: the compute kernel and the raygen shader with
@@ -687,6 +688,7 @@ if(PRISM_BUILD_HYDRA AND TARGET prism_compare_images)
         file(MAKE_DIRECTORY "${_prism_cpm}")
         set(_prism_cpm_env "${_prism_test_environment};PRISM_CACHE_DIR=${_prism_cpm}/cache")
         foreach(_case "mirror;caustic_mirror;" "tumbler;caustic_tumbler;" "point;caustic_point;"
+                      "filtered;caustic_mirror;--pixel-filter;blackmanHarris"
                       "mnee;mnee_caustic;--mnee;on;--default-dome;false")
             list(GET _case 0 _name)
             list(GET _case 1 _scene)

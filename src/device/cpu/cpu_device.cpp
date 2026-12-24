@@ -85,6 +85,11 @@ SampleResult TraceSample(SceneManager& scene, CpuSceneState const& state, Camera
                                     lightAovs, motion, overrides);
 }
 
+uint ShaderPixelFilter(prism::PixelFilter filter)
+{
+    return filter == prism::PixelFilter::Box ? kPixelFilterBox : kPixelFilterBlackmanHarris;
+}
+
 // Whether a frame renders with the caustic pass: the scene's state allows it,
 // and the frame has a perspective camera, no motion blur, jittered pixel
 // samples and no light AOVs. Light paths add to the colour only: the camera
@@ -230,7 +235,7 @@ std::vector<float> CpuDevice::RenderImage(SceneManager& scene, ImageRequest cons
         request.transparentEscapes, request.contributions,
         request.nee.probabilityMin, request.nee.fromDepth, request.nee.spatialLights, request.nee.allLights,
         request.nee.mediumGuiding, WorkingLuminance(scene), scene.metersPerUnit, request.pixelCenters,
-        request.nee.separateDome,
+        ShaderPixelFilter(request.pixelFilter), request.nee.separateDome,
         uint(request.nee.rouletteMode), uint(std::max(4, request.nee.sobolGroups)), request.nee.domeFolding};
     const bool caustic = CausticFrame(scene, *state, camera, motion, request.pixelCenters, request.lightAovs != nullptr);
     if (caustic) {
@@ -418,7 +423,7 @@ void CpuDevice::RenderPass(SceneManager& scene, PassRequest const& request)
         request.shading.nee.probabilityMin, request.shading.nee.fromDepth,
         request.shading.nee.spatialLights, request.shading.nee.allLights,
         request.shading.nee.mediumGuiding, WorkingLuminance(scene), scene.metersPerUnit,
-        request.shading.pixelCenters,
+        request.shading.pixelCenters, ShaderPixelFilter(request.shading.pixelFilter),
         request.shading.nee.separateDome, uint(request.shading.nee.rouletteMode),
         uint(std::max(4, request.shading.nee.sobolGroups)), request.shading.nee.domeFolding};
     // The caustic pass: one light path per pixel the pass traces, all traced
@@ -583,7 +588,7 @@ bool CpuDevice::RenderPreview(SceneManager& scene, PreviewRequest const& request
         request.shading.nee.probabilityMin, request.shading.nee.fromDepth,
         request.shading.nee.spatialLights, request.shading.nee.allLights,
         request.shading.nee.mediumGuiding, WorkingLuminance(scene), scene.metersPerUnit,
-        request.shading.pixelCenters,
+        request.shading.pixelCenters, ShaderPixelFilter(request.shading.pixelFilter),
         request.shading.nee.separateDome, uint(request.shading.nee.rouletteMode),
         uint(std::max(4, request.shading.nee.sobolGroups)), request.shading.nee.domeFolding};
     TraceOverrides overrides;

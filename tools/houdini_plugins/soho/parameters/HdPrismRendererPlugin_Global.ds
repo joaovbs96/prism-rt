@@ -106,6 +106,17 @@
     }
 
     parm {
+	name	"xn__prismsamplingpixelFilter_4fbi"
+	label	"Pixel filter"
+	type	string
+	default	{ "blackmanHarris" }
+	menu	{ "blackmanHarris" "blackmanHarris" "box" "box" }
+	help	"Pixel filter (blackmanHarris, box)"
+	parmtag	{ "spare_category" "Sampling" }
+	parmtag	{ "usdvaluetype" "string" }
+    }
+
+    parm {
 	name	"xn__prismsamplingsobolGroups_4fbi"
 	label	"Sobol sample groups"
 	type	integer

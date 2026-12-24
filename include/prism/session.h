@@ -69,7 +69,7 @@ PRISM_API std::optional<Aov> AovFromName(std::string_view name);
 
 // Where in its pixel a camera sample goes.
 enum class PixelSampling {
-    Random,  // a random point of the pixel (a box filter): anti-aliased, the default
+    Random,  // a random point drawn from the pixel filter (pixelFilter): anti-aliased, the default
     Center,  // the pixel centre for every sample: no anti-aliasing, texel-exact
 };
 
@@ -104,6 +104,8 @@ struct RenderSettings {
     // adaptiveThreshold to 0 for exact values. Geometric AOVs always use the
     // centre.
     PixelSampling pixelSampling = EnvironmentDefaults().pixelCenters ? PixelSampling::Center : PixelSampling::Random;
+    // How the samples of PixelSampling::Random are spread around the pixel.
+    PixelFilter pixelFilter = EnvironmentDefaults().pixelFilter;
     // Exposure in stops, on top of the camera's exposureScale; scales the
     // colour, the denoised colour and the radiance AOVs (not the albedo).
     float exposure = defaults::kExposure;
@@ -146,9 +148,9 @@ struct RenderSettings {
     // time's instant renders.
     Shutter shutter;
 
-    // pixelSampling, nee.mnee, nee.causticPass, gpuTextureBudgetMiB, gpuTexturePrecision and
+    // pixelSampling, pixelFilter, nee.mnee, nee.causticPass, gpuTextureBudgetMiB, gpuTexturePrecision and
     // gpuTextureFilter start from the environment variables every front end reads (PRISM_PIXEL_CENTERS,
-    // PRISM_MNEE, PRISM_CAUSTIC_PASS, PRISM_GPU_TEXTURE_BUDGET_MIB, PRISM_GPU_TEXTURE_PRECISION,
+    // PRISM_PIXEL_FILTER, PRISM_MNEE, PRISM_CAUSTIC_PASS, PRISM_GPU_TEXTURE_BUDGET_MIB, PRISM_GPU_TEXTURE_PRECISION,
     // PRISM_GPU_TEXTURE_FILTER; environment_defaults.h,
     // docs/sdk.md, "Defaults"); an invalid value keeps the default, with a
     // message on standard error. FromEnvironment() is the default-constructed

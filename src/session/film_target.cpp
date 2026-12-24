@@ -344,6 +344,7 @@ session::ProgressiveEngine::Outcome Session::Impl::runProgressive(SessionOptions
     s.directClamp = settings.directClamp;
     s.indirectClamp = settings.indirectClamp;
     s.pixelCenters = settings.pixelSampling == PixelSampling::Center;
+    s.pixelFilter = settings.pixelFilter;
     s.adaptiveThreshold = settings.adaptiveThreshold;
     s.adaptiveMinSamples = settings.adaptiveMinSamples;
     s.timeLimitSeconds = settings.timeLimitSeconds;

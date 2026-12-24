@@ -67,7 +67,7 @@ CameraParams frameCamera(GpuFrame frame)
 float3 debugView(inout GpuPathTracer tracer, CameraParams camera, uint x, uint y, uint width, uint height,
                  uint mode)
 {
-    const GpuHit hit = tracer.backend.intersect(tracer.cameraSample(camera, x, y, width, height, false));
+    const GpuHit hit = tracer.backend.intersect(tracer.cameraSample(camera, x, y, width, height, false, kPixelFilterBox));
     if (!hit.surface.valid) return float3(0.0f, 0.0f, 0.2f);
     if (mode == 1u) return hit.surface.n * 0.5f + 0.5f;
     if (mode == 2u) return float3(frac(hit.surface.u), frac(hit.surface.v), 0.0f);
@@ -93,6 +93,7 @@ void renderThread(uint thread)
                                      float3(frame.color.x, frame.color.y, frame.color.z), frame.color.w,
 #if PRISM_FEATURE_SAMPLING_OPTIONS
                                      (flags & kFramePixelCenters) != 0u,
+                                     (flags & kFrameBlackmanHarris) != 0u ? kPixelFilterBlackmanHarris : kPixelFilterBox,
                                      (flags & kFrameSeparateDome) != 0u,
                                      (flags & kFrameRouletteUnclamped) != 0u ? 1u : 0u,
                                      frame.lights.w != 0u ? frame.lights.w : kSobolGroups,
@@ -105,7 +106,8 @@ void renderThread(uint thread)
 #endif
                                      };
 #else
-                                     (flags & kFramePixelCenters) != 0u
+                                     (flags & kFramePixelCenters) != 0u,
+                                     (flags & kFrameBlackmanHarris) != 0u ? kPixelFilterBlackmanHarris : kPixelFilterBox
 #if PRISM_FEATURE_CAUSTIC_PASS
                                      , asuint(frame.clamps.w), frame.clamps.z,
                                      (flags & kFrameCausticPathTracer) != 0u    ? kCausticDebugPathTracer

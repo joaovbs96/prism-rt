@@ -49,6 +49,11 @@ enum class TextureFiltering { Filtered, Bilinear };
 // its own.
 enum class GpuTextureFilter { Hardware, Reference };
 
+// How the camera samples of a pixel are spread (prism:sampling:pixelFilter):
+// BlackmanHarris around its centre, 3 pixels wide; Box evenly over the pixel.
+// Without effect with PixelSampling::Center.
+enum class PixelFilter { BlackmanHarris, Box };
+
 // Manifold next-event estimation (prism:paths:mnee): connects surfaces to small
 // lights (sphere, disk and rect lights, emissive meshes) through smooth solid
 // glass, such as a bulb inside a glass globe. Auto: used when the scene has

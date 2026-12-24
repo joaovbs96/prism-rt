@@ -152,6 +152,7 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
         request.directClamp = settings.directClamp;
         request.indirectClamp = settings.indirectClamp;
         request.pixelCenters = settings.pixelSampling == PixelSampling::Center;
+        request.pixelFilter = settings.pixelFilter;
         // The colour's alpha: escaped camera rays of a scene with no
         // environment, or whose domes the camera does not see, are
         // transparent, as the Hydra delegate's.

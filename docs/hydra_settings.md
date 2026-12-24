@@ -46,6 +46,7 @@ In the CLI flag column, "Hydra" marks a setting that only exists in Hydra hosts.
 | `prism:sampling:directClamp` | 0 | 0 and up | `--max-direct-radiance` | Restart | Limits light seen directly or lighting the first surface; 0 is off |
 | `prism:sampling:sampleClamp` | 0 | 0 and up | `--max-sample-radiance` | Restart | Limits each whole camera sample; 0 is off |
 | `prism:sampling:pixelCenters` | false (`PRISM_PIXEL_CENTERS`) | | `--pixel-centers` | Restart | Sends every camera ray through the pixel centre. No anti-aliasing; for [baking](python.md#baking-the-data-mode) |
+| `prism:sampling:pixelFilter` | `blackmanHarris` (`PRISM_PIXEL_FILTER`) | | `--pixel-filter` | Restart | How the samples of a pixel are spread: `blackmanHarris` or `box`. See [Pixel filter](#pixel-filter). No effect with `pixelCenters` |
 | `prism:sampling:sobolGroups` | 4 | 4 and up | `--sobol-groups` | Restart | Groups of four path dimensions that use Sobol points; later ones are random. At least 4 |
 
 <figure class="pr-compare" markdown="span">
@@ -306,6 +307,19 @@ It does not trace dome and distant lights, lights inside closed glass, or surfac
 The pass needs at least one smooth mirror or smooth glass material. Dispersive glass does not count: light paths do not follow dispersion, so a scene whose only glass is dispersive (OpenPBR `transmission_dispersion_scale` above 0, standard_surface `transmission_dispersion` above 0) renders as with the pass off. Set the dispersion to 0 to use the pass.
 
 With `on`, a scene that does not use the pass prints a warning with the reason. On the CPU, so does a frame that skips the pass for one of the reasons above; Vulkan and Metal skip it in those cases without the warning. `auto` decides alike, without the warning.
+
+## Pixel filter
+
+A pixel is the average of many camera rays. `prism:sampling:pixelFilter` says where they go, which decides how edges and thin lines look (anti-aliasing):
+
+- `blackmanHarris`, the default: around the pixel's centre, up to 1.5 pixels away on each side and mostly close by (the Blackman-Harris window, 3 pixels wide). Edges are smooth, and thin lines such as hair show fewer steps. Pixels just beside a very bright edge, such as that of a lamp in view, need more samples than with `box`.
+- `box`: evenly over the pixel itself. The sharpest image, with harder steps on thin lines and slanted edges.
+
+Each ray counts for its own pixel only, so the noise of neighbouring pixels stays independent, which denoising needs. The filter does not change the number of rays.
+
+The colour, its alpha, the light AOVs and the denoiser's inputs are filtered alike, with the caustic pass too. Depth, normals, positions, ids, material AOVs, picking and the selection outline are not filtered: they are the surface at the pixel's centre.
+
+The `pathTraced` and `direct` previews use the filter too; the `approximate` preview renders pixel centres.
 
 ## Adaptive sampling and time limit
 

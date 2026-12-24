@@ -36,6 +36,8 @@ def test_structs_match_the_shared_defaults():
     assert settings.exposure == d["exposure"]
     assert settings.texture_streaming == d["texture_streaming"]
     assert settings.gpu_texture_precision == d["gpu_texture_precision"]
+    if not os.environ.get("PRISM_PIXEL_FILTER"):
+        assert settings.pixel_filter == prism.RenderSettings(pixel_filter=d["pixel_filter"]).pixel_filter
     session = prism.SessionOptions()
     assert (session.width, session.height) == (d["width"], d["height"])
     scene = prism.SceneOptions()

@@ -64,6 +64,8 @@ struct Options {
     bool domeCameraVisibility = true; // prism:domeLightCameraVisibility (Hydra's domeLightCameraVisibility)
     // Camera rays through the pixel centre (prism:sampling:pixelCenters; default PRISM_PIXEL_CENTERS).
     bool pixelCenters = prism::defaults::FromEnvironment().pixelCenters;
+    // prism:sampling:pixelFilter, default PRISM_PIXEL_FILTER.
+    prism::PixelFilter pixelFilter = prism::defaults::FromEnvironment().pixelFilter;
     bool defaultDome = prism::defaults::kDefaultDome; // light scenes without lights like usdview's default dome
     int width = int(prism::defaults::kWidth), height = int(prism::defaults::kHeight);
     int samples = prism::defaults::kSamplesPerPixel, depth = prism::defaults::kMaxDepth,

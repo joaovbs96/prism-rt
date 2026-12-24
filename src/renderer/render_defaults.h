@@ -28,6 +28,10 @@
 
 namespace prism::defaults {
 
+// defaults.h's pixel filter, by its name.
+inline constexpr PixelFilter kBuiltInPixelFilter =
+    std::string_view(kPixelFilter) == "box" ? PixelFilter::Box : PixelFilter::BlackmanHarris;
+
 // Settings that also have an environment variable. Precedence: command-line
 // flag > RenderSettings prism:* > environment variable > built-in default.
 struct EnvironmentSettings {
@@ -52,6 +56,7 @@ struct EnvironmentSettings {
     // PRISM_MEDIA_UNITS: scene, auto (material/materialx/media_units.h)
     materials::MediaUnits mediaUnits = materials::kDefaultMediaUnits;
     bool pixelCenters = kPixelCenters;                   // PRISM_PIXEL_CENTERS
+    PixelFilter pixelFilter = kBuiltInPixelFilter;       // PRISM_PIXEL_FILTER: blackmanHarris, box
     bool textureStreaming = kTextureStreaming;           // PRISM_GPU_TEXTURE_STREAMING (0: off)
     SharedTangents sharedTangents = SharedTangents::Auto;  // PRISM_SHARED_TANGENTS: off, auto, on
     BvhQuality bvhQuality = BvhQuality::Auto;              // PRISM_BVH_QUALITY: auto, low, medium, high
@@ -124,6 +129,21 @@ inline const char* GpuTextureFilterName(GpuTextureFilter filter)
     return filter == GpuTextureFilter::Reference ? "reference" : "hardware";
 }
 
+// "blackmanHarris" or "box" (PRISM_PIXEL_FILTER, prism:sampling:pixelFilter,
+// --pixel-filter); false for another name.
+inline bool ParsePixelFilter(std::string_view text, PixelFilter* out)
+{
+    if (text == "blackmanHarris") *out = PixelFilter::BlackmanHarris;
+    else if (text == "box") *out = PixelFilter::Box;
+    else return false;
+    return true;
+}
+
+inline const char* PixelFilterName(PixelFilter filter)
+{
+    return filter == PixelFilter::Box ? "box" : "blackmanHarris";
+}
+
 inline constexpr int kMaxSubdivisionLevel = 6;
 // The smallest explicit GPU texture budget.
 inline constexpr int kMinGpuTextureBudgetMiB = 64;
@@ -191,6 +211,8 @@ inline EnvironmentSettings const& FromEnvironment()
             std::fprintf(stderr, "PrismRT: PRISM_MEDIA_UNITS must be scene or auto; using %s\n",
                          materials::MediaUnitsName(result.mediaUnits).data());
         if (const char* v = text("PRISM_PIXEL_CENTERS")) result.pixelCenters = std::string_view(v) != "0";
+        if (const char* v = text("PRISM_PIXEL_FILTER"); v && !ParsePixelFilter(v, &result.pixelFilter))
+            std::fprintf(stderr, "PrismRT: PRISM_PIXEL_FILTER must be blackmanHarris or box; using %s\n", kPixelFilter);
         if (const char* v = text("PRISM_GPU_TEXTURE_STREAMING")) result.textureStreaming = std::string_view(v) != "0";
         if (const char* v = text("PRISM_SHARED_TANGENTS")) ParseSharedTangents(v, &result.sharedTangents);
         if (const char* v = text("PRISM_MNEE"); v && !ParseMneeMode(v, &result.mnee))
