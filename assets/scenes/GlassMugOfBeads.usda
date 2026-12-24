@@ -161,7 +161,7 @@ def Xform "World"
     def Xform "Mug"
     {
         float3 xformOp:rotateXYZ = (0, -3, 0)
-        double3 xformOp:translate = (1, 0, -2)
+        double3 xformOp:translate = (1, 0.01, -2)
         uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
 
         def Mesh "Body" (
