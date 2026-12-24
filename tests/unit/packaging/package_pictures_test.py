@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Tests tools/check_package_pictures.py: its rules with made-up pictures of the Cornell box, the
 lines that fail a program, the usdview launchers that it changes, and its results with a package of
-stand-ins that show a good picture, show nothing at exit code 0, or are missing.
+stand-ins that show a good picture, show nothing at exit code 0, have no graphics driver, or are missing.
 
 usage: package_pictures_test.py
 """
@@ -16,6 +16,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import types
 import zlib
 from pathlib import Path
 
@@ -190,6 +191,7 @@ def test_session(folder: Path) -> None:
     os.environ["PATH"] = path
 
 
+NO_DRIVER = {"qt": "windows", "opengl": "1.1.0, GDI Generic", "opengl_es": False}
 STAND_IN = """
 import json, os, shutil, sys
 from pathlib import Path
@@ -207,10 +209,12 @@ elif sys.argv[1] == "usdview":
     sys.exit(case["code"])
 else:
     steps = words[words.index("--steps") + 1].split(";")
-    shutil.copy(here / "viewer.png", next(s for s in steps if s.startswith("save:")).split(":", 1)[1])
+    if (here / "viewer.png").is_file():
+        shutil.copy(here / "viewer.png", next(s for s in steps if s.startswith("save:")).split(":", 1)[1])
     if (here / "shot.png").is_file():
         shutil.copy(here / "shot.png", words[words.index("--shot") + 1])
-    Path(words[words.index("--log-dir") + 1], "viewer.log").write_text("1.0 viewer start\\n1.1 device: cpu\\n")
+    log = here / "viewer.txt"
+    Path(words[words.index("--log-dir") + 1], "viewer.log").write_text(log.read_text() if log.is_file() else "1.1 device: cpu\\n")
 """
 
 
@@ -253,6 +257,11 @@ def test_usdview(folder: Path, package: Path) -> None:
         ({"qt": "xcb"}, "", "Segmentation fault. Built against OpenColorIO 2.6.0", 139, pictures.PICTURE, {"OCIO": "a"}, "failed", "139"),
         ({"qt": "xcb"}, "", "OCIO names a file that does not exist", 0, pictures.PICTURE, {"OCIO": "a"}, "failed", "there is no picture"),
     )
+    cases += (
+        (NO_DRIVER, "", "", 0, pictures.PICTURE, None, "not run", "no graphics driver"),
+        (NO_DRIVER, "", "", 3, pictures.PICTURE, None, "failed", "the exit code is 3"),
+        (NO_DRIVER, "", "Could not load the Qt platform plugin", 0, pictures.PICTURE, None, "failed", "Qt platform plugin"),
+    )
     out = folder / "usdview"
     env = pictures.clean_environment(out, {})
     checker = pictures.Check(package, out, env, 60)
@@ -263,6 +272,44 @@ def test_usdview(folder: Path, package: Path) -> None:
             checker.case(f"case-{i}", lambda work: checker.usdview(work, env, expected, pictures.STORM, "cpu", None, settings), [])
         found = checker.results[-1]
         check(found["result"] == result and text in " ".join(found["details"]), f"usdview case {i} must be {result} '{text}', not {found}")
+
+
+def test_no_driver(folder: Path) -> None:
+    """Without a graphics driver, usdview only starts and ends, as with --quitAfterStartup."""
+    class Launcher:
+        def LaunchProcess(self, arguments, app, controller):
+            started.append(arguments.quitAfterStartup)
+
+    class Anything:
+        def __getattr__(self, name):
+            return self
+
+        def __call__(self, *_):
+            return self
+
+    class Context(Anything):
+        create = makeCurrent = isValid = lambda *_: True
+        isOpenGLES = lambda _: False
+        glGetString = lambda _, name: version
+
+    started, saved = [], (sys.argv[0], sys.path[0], dict(sys.modules))
+    gui = types.SimpleNamespace(QOffscreenSurface=Anything, QOpenGLContext=Context,
+                                QGuiApplication=types.SimpleNamespace(platformName=lambda: "windows"))
+    program = folder / "usdview.py"
+    program.write_text("import types\nfrom pxr import Usdviewq\n"
+                       "Usdviewq.Launcher().LaunchProcess(types.SimpleNamespace(quitAfterStartup=False), None, None)\n", encoding="utf-8")
+    sys.modules["pxr.Usdviewq.qt"] = types.SimpleNamespace(QtCore=types.SimpleNamespace(QTimer=Anything), QtGui=gui)
+    sys.modules["pxr.Usdviewq"] = types.SimpleNamespace(Launcher=Launcher)
+    sys.modules["pxr"] = types.SimpleNamespace(Usdviewq=sys.modules["pxr.Usdviewq"])
+    launch = Launcher.LaunchProcess
+    for version in ("1.1.0, GDI Generic", "4.6.0"):
+        Launcher.LaunchProcess = launch
+        pictures.inside_usdview({"program": str(program), "out": str(folder), "renderer": pictures.STORM, "limit": 1, "desktop": False})
+    sys.argv[0], sys.path[0] = saved[:2]
+    for name in ("pxr", "pxr.Usdviewq", "pxr.Usdviewq.qt"):
+        del sys.modules[name]
+    check(started == [True, False], f"usdview quits after its start only without a driver: {started}")
+    check("4.6.0" in json.loads((folder / "facts.json").read_text(encoding="utf-8"))["opengl"], "the context is kept in the facts")
 
 
 def test_package(folder: Path, package: Path) -> None:
@@ -285,13 +332,26 @@ def test_package(folder: Path, package: Path) -> None:
     code, text = run("black")
     check(code == 1 and "failed     desktop/prism_viewer-cpu" in text and "the picture is black" in text,
           f"a black window at exit code 0 fails (exit {code}):\n{text}")
+
+    # No graphics driver: the programs must still start, and the viewer must say why it shows nothing.
+    (package / "case.json").write_text(json.dumps({"facts": NO_DRIVER, "picture": "", "line": "", "code": 0}), encoding="utf-8")
+    (package / "viewer.png").unlink()
+    (package / "shot.png").unlink()
+    (package / "viewer.txt").write_text("1.1 PrismRT Viewer cannot draw its window: no driver.\n", encoding="utf-8")
+    both = "--only", "desktop/*r*m*"  # usdview-storm and prism_viewer-cpu
+    code, text = run("no driver", *both)
+    check(code == 2 and "3 checks: 1 passed, 0 failed, 2 not run" in text, f"no graphics driver is not a pass (exit {code}):\n{text}")
+    code, text = run("no driver, allowed", *both, "--allow-not-run", "desktop/*")
+    check(code == 0 and "2 not run" in text, f"a missing driver can be allowed by name (exit {code}):\n{text}")
+    (package / "viewer.txt").write_text("1.1 viewer start\n", encoding="utf-8")
+    code, text = run("silent viewer", *both, "--allow-not-run", "desktop/*")
+    check(code == 1 and "failed     desktop/prism_viewer-cpu" in text, f"a viewer that shows and says nothing fails (exit {code}):\n{text}")
     for launcher in package.glob("prism_viewer.*"):
         launcher.unlink()
-    code, text = run("missing")
-    check(code == 2 and "not run    desktop/prism_viewer-cpu" in text and "1 not run" in text,
-          f"a missing program is not a pass (exit {code}):\n{text}")
-    code, text = run("allowed", "--allow-not-run", "*/prism_viewer-*")
-    check(code == 0 and "not run    desktop/prism_viewer-cpu" in text, f"a missing program can be allowed by name (exit {code}):\n{text}")
+    code, text = run("missing", *both, "--allow-not-run", "desktop/*")
+    check(code == 1 and "the package has no prism_viewer" in text, f"a missing launcher fails (exit {code}):\n{text}")
+    code, text = run("no viewer", "--no-viewer")
+    check(code == 0 and "not run    desktop/prism_viewer-cpu" in text, f"a package can be without the viewer (exit {code}):\n{text}")
 
 
 def main() -> int:
@@ -305,6 +365,7 @@ def main() -> int:
         package = Path(folder) / "a package"
         stand_ins(package)
         test_usdview(Path(folder), package)
+        test_no_driver(Path(folder))
         test_package(Path(folder), package)
     print("package pictures: ok")
     return 0

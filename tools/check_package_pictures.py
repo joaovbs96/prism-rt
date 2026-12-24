@@ -112,8 +112,10 @@ BAD_LINES = re.compile("|".join((
     r"Traceback \(most recent call last\)",
     r"\[shot\].* FAILED|\[step\] failed",
 )), re.IGNORECASE)
-# Windows' own OpenGL 1.1, which draws when no graphics driver is installed: nothing to check there.
+# Windows' own OpenGL 1.1, which draws when no graphics driver is installed: the programs must start and end there,
+# and the viewer must say what is missing.
 NO_DRIVER = "GDI Generic"
+NO_OPENGL = re.compile(r"cannot draw its window|\bOpenGL: no |needs an OpenGL \S+ driver")
 
 # ---- Pictures ----
 
@@ -375,8 +377,11 @@ def inside_usdview(request: dict) -> None:
             app.closeAllWindows()
 
         before_the_window()
-        timer.timeout.connect(tick)
-        timer.start(100)
+        if NO_DRIVER in facts["opengl"]:
+            arguments.quitAfterStartup = True
+        else:
+            timer.timeout.connect(tick)
+            timer.start(100)
         run_window(self, arguments, app, controller)
 
     Usdviewq.Launcher.LaunchProcess = launch
@@ -440,11 +445,14 @@ class Check:
         self.results: list[dict] = []
         self.stopped = ""  # why nothing else is started
         self.no_driver = ""  # why no window can draw on this machine
+        self.no_viewer = False  # the package was built without PrismRT Viewer
 
     def launcher(self, name: str) -> Path:
         path = self.package / (name + (".bat" if WINDOWS else ".sh"))
         if not path.is_file():
-            raise NotRun(f"the package has no {path.name}")
+            if name == "prism_viewer" and self.no_viewer:
+                raise NotRun("the package was built without PrismRT Viewer")
+            raise ValueError(f"the package has no {path.name}")
         return path
 
     def case(self, name: str, work, allowed: list[str]) -> None:
@@ -526,14 +534,15 @@ class Check:
                "PRISM_PICTURE_SCRIPT": str(Path(__file__).resolve())}
         code, output = run([str(copy)], env, folder, self.limit, lambda: take_desktop(folder, desktop, env))
         inside = json.loads((folder / "facts.json").read_text(encoding="utf-8")) if (folder / "facts.json").is_file() else {}
-        if NO_DRIVER in inside.get("opengl", ""):
-            self.no_driver = f"this machine has no graphics driver with OpenGL ({inside['opengl']})"
-            raise NotRun(self.no_driver)
         shown = "renderer" in inside
 
         def said(pattern: re.Pattern) -> str:
             return next((line.strip() for line in output.splitlines() if pattern.search(line)), "")
 
+        if NO_DRIVER in inside.get("opengl", ""):
+            self.no_driver = f"this machine has no graphics driver with OpenGL ({inside['opengl']})"
+            if not code and not said(BAD_LINES):
+                raise NotRun(self.no_driver)
         if settings and "OCIO" in settings and not shown and 0 < code < 128 and said(OCIO) and not said(BAD_LINES):
             return [], {"message": said(OCIO)}
         wrong, facts = self.outcome(folder, code, output, "window.png")
@@ -568,8 +577,6 @@ class Check:
         return wrong, facts
 
     def viewer(self, folder: Path, env: dict, device: str, desktop) -> tuple[list[str], dict]:
-        if self.no_driver:
-            raise NotRun(self.no_driver)
         steps = f"camera:{CAMERA};wait:converged;save:{folder / 'picture.png'}" + (";wait:10000" if desktop else "")
         command = [str(self.launcher("prism_viewer")), str(self.package / SCENE), "--spp", str(SAMPLES), "--render-size", f"{SIZE}x{SIZE}",
                    "--window", "1000x800", "--log-dir", str(folder), "--steps", steps, "--shot", str(folder / "shot.png"),
@@ -579,6 +586,10 @@ class Check:
         code, output = run(command, env, folder, self.limit, lambda: take_desktop(folder, desktop, env))
         # Its launcher does not wait for it on Windows, so its messages are in its logs.
         logs = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in sorted(folder.glob("*.log")))
+        lines = f"{output}\n{logs}".splitlines()
+        said = [line.strip() for line in lines if NO_OPENGL.search(line)]
+        if self.no_driver and said and not any(BAD_LINES.search(line) for line in lines if not NO_OPENGL.search(line)):
+            raise NotRun(f"{self.no_driver}; the viewer says: {said[0]}")
         wrong, facts = self.outcome(folder, code, f"{output}\n{logs}", "shot.png")
         facts["device"] = (re.findall(r"^\S+ device: (.*)$", logs, re.MULTILINE) or [""])[-1]
         return wrong + device_problems(facts["device"], device), facts
@@ -667,7 +678,8 @@ def main() -> int:
                         "others, on display servers of their own). Repeat for more")
     parser.add_argument("--only", metavar="NAME", default="*", help="only these window programs, such as '*/usdview-*'")
     parser.add_argument("--allow-not-run", action="append", default=[], metavar="NAME",
-                        help="a check that may be impossible here, such as 'desktop/prism_viewer-*'")
+                        help="a check that may be impossible on this machine, such as 'desktop/*' without a graphics driver")
+    parser.add_argument("--no-viewer", action="store_true", help="the package was built without PrismRT Viewer")
     parser.add_argument("--env", action="append", default=[], metavar="NAME=VALUE", help="a variable for all programs")
     parser.add_argument("--limit", type=float, default=300, help="seconds for each program (default 300)")
     args = parser.parse_args()
@@ -680,10 +692,12 @@ def main() -> int:
 
     env = clean_environment(out, dict(pair.split("=", 1) for pair in args.env))
     check = Check(package, out, env, args.limit)
+    check.no_viewer = args.no_viewer
+    allowed = args.allow_not_run + ["*/prism_viewer-*"] * args.no_viewer
     gpu = "metal" if MACOS else "vulkan"
     devices = {"cpu": "cpu", **({"gpu": gpu} if args.gpu else {})}
     for kind, device in devices.items():
-        check.case(f"prism_render-{kind}", lambda folder: check.render(folder, device), args.allow_not_run)
+        check.case(f"prism_render-{kind}", lambda folder: check.render(folder, device), allowed)
     if check.results[0]["result"] != "passed":
         check.stopped = "prism_render has no picture to compare with"
 
@@ -701,13 +715,13 @@ def main() -> int:
         try:
             with session(name, out, env) as (programs, tool):
                 for case, work in cases.items():
-                    check.case(f"{name}/{case}", lambda folder: work(folder, programs, tool), args.allow_not_run)
+                    check.case(f"{name}/{case}", lambda folder: work(folder, programs, tool), allowed)
         except NotRun as error:
             reason = error
             for case in cases:
                 def missing(_):
                     raise NotRun(str(reason))
-                check.case(f"{name}/{case}", missing, args.allow_not_run)
+                check.case(f"{name}/{case}", missing, allowed)
 
     results = check.results
     (out / "summary.json").write_text(json.dumps(results, indent=2) + "\n", encoding="utf-8")

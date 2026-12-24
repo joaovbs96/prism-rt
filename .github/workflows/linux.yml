@@ -320,10 +320,10 @@ jobs:
             libsm6 libxt6 libopengl0 libglib2.0-0
           mkdir -p "$RUNNER_TEMP/package test"
           tar -xzf "$OUT"/package-usdview/prismrt-*-linux-x86_64.tar.gz -C "$RUNNER_TEMP/package test"
-          allowed=""
-          [ "$WITH_VIEWER" = true ] || allowed='--allow-not-run=*/prism_viewer-*'
+          no_viewer=""
+          [ "$WITH_VIEWER" = true ] || no_viewer=--no-viewer
           python3 -I tools/check_package_pictures.py "$RUNNER_TEMP/package test"/prismrt-* --out "$OUT/pictures" \
-            ${allowed:+"$allowed"}
+            $no_viewer
       - name: Keep the pictures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

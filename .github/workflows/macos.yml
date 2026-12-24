@@ -786,10 +786,10 @@ jobs:
       - name: Check the pictures of the package's programs
         timeout-minutes: 20
         run: |
-          allowed=""
-          [ -n "${PRISM_VIEWER_ROOT:-}" ] || allowed='--allow-not-run=desktop/prism_viewer-*'
+          no_viewer=""
+          [ -n "${PRISM_VIEWER_ROOT:-}" ] || no_viewer=--no-viewer
           python3 -I tools/check_package_pictures.py "$RUNNER_TEMP/package test/$PACKAGE_FOLDER" --out "$OUT/pictures" \
-            ${allowed:+"$allowed"}
+            $no_viewer
       - name: Keep the pictures
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

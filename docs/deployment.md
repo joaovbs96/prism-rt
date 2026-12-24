@@ -147,10 +147,10 @@ usdview can start and end with exit code 0 and still show a black viewport. This
 - A program also fails if it uses another renderer or device than the one asked for, or if its output has a known bad line, such as `HgiGL minimum OpenGL requirements not met`.
 - usdview also runs with an `OCIO` config of the user, and on Linux with the user's `QT_QPA_PLATFORM`.
 - On Linux, the script starts display servers of its own and runs the programs in an X11 session, in a Wayland session with XWayland, and in a Wayland session without it. Install `xvfb` and `weston` with `xwayland`, or KWin. `--session desktop` uses the desktop that is there.
-- The exit code is 0 if no program failed, 1 if one failed, and 2 if one could not run. `--allow-not-run <name>` permits a named one, for example `desktop/prism_viewer-*` for a package without the viewer.
+- The exit code is 0 if no program failed, 1 if one failed, and 2 if one could not run. `--allow-not-run <name>` permits a named one, for example `desktop/*` on a machine without a graphics driver: usdview must then still start and end, and the viewer must say what is missing. `--no-viewer` is for a package that was built without the viewer.
 - `no picture` in the summary is not a pass: usdview shows nothing for a reason outside the package, which the summary names. The reasons are a session without X11, if the launcher says so, and the user's own `QT_QPA_PLATFORM=wayland`.
 
-Look at the pictures in the output folder too. Before a release, run the script with `--gpu` on a real desktop of each system. The CI runners have no graphics card: the Linux one draws with Mesa's software OpenGL and the macOS one with a virtual card. The Windows one has no graphics driver, so its run checks only `prism_render`.
+Look at the pictures in the output folder too. Before a release, run the script with `--gpu` on a real desktop of each system. The CI runners have no graphics card: the Linux one draws with Mesa's software OpenGL and the macOS one with a virtual card. The Windows one has no graphics driver: its run checks the picture of `prism_render`, and only the start of usdview and the viewer.
 
 ## Dependency versions
 

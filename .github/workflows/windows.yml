@@ -861,13 +861,14 @@ jobs:
             -P tests/sdk_release/run_release_test.cmake
           if ($LASTEXITCODE) { throw "the SDK of the package failed" }
 
-      # Without a graphics driver, usdview and the viewer cannot draw: the check then says "not run", which
-      # is allowed here. They need a run on a machine with a graphics card (docs/deployment.md).
+      # Without a graphics driver, usdview and the viewer cannot draw: the check starts them and then says
+      # "not run", which is allowed here. Their pictures need a machine with a graphics card.
       - name: Check the pictures of the package's programs
         timeout-minutes: 20
         run: |
+          $noViewer = @(if (-not $env:PRISM_VIEWER_ROOT) { "--no-viewer" })
           python -I tools/check_package_pictures.py "$env:RUNNER_TEMP\package test\$env:PACKAGE_FOLDER" `
-            --out "$env:OUT\pictures" --allow-not-run "desktop/*"
+            --out "$env:OUT\pictures" --allow-not-run "desktop/*" @noViewer
           if ($LASTEXITCODE) { throw "a program of the package does not show the right picture" }
       - name: Keep the pictures
         if: ${{ !cancelled() }}
