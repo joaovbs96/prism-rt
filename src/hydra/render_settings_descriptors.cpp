@@ -1224,6 +1224,10 @@ void PrismTaskDelegate::_SyncBackdrop(prism::hydra::RenderSettings const &s)
 {
     PrismBackdropSceneIndex *filter = get_pointer(_backdropFilter);
     if (!filter) return;
+    if (_updating) {
+        _backdropPending = true;
+        return;
+    }
     // The delegate does not see the stage: hosts pass its upAxis (the usdview
     // plugin does, from the stage). No warning while it is unset: hosts set
     // it after the style, and Y, the default, is right for most stages.

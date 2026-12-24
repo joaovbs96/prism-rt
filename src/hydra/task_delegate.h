@@ -97,7 +97,11 @@ private:
     // off in a batch one, as in the CLI and the SDK).
     VtValue _DefaultSetting(TfToken const &key) const;
     // Passes the backdrop style, up axis and azimuth to PrismBackdropSceneIndex.
+    // During Update it waits for CommitResources: the render index takes no
+    // scene index notices while it syncs.
     void _SyncBackdrop(prism::hydra::RenderSettings const &settings);
+    bool _updating = false;
+    bool _backdropPending = false;
     void _RefreshRenderSettingsPaths();
     std::vector<size_t> _GetSceneIndexOrder(SdfPath const &path) const;
 
