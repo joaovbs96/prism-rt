@@ -45,8 +45,8 @@ fi
 # usdview starts in openColorIO; PRISM_USDVIEW_COLOR_CORRECTION=sRGB,
 # disabled or saved (usdview's last mode) chooses otherwise, and
 # PRISM_USDVIEW_OCIO_VIEW (with PRISM_USDVIEW_OCIO_DISPLAY) another view.
-# usdview starts with its default dome light enabled (PrismRT uses it only
-# for stages without lights of their own); PRISM_USDVIEW_DEFAULT_DOME_LIGHT=off
+# usdview starts with its default dome light enabled (it lights every scene
+# and adds to the stage's own lights); PRISM_USDVIEW_DEFAULT_DOME_LIGHT=off
 # starts with it disabled, saved keeps usdview's last setting.
 # The device is chosen automatically (a Vulkan GPU, else the CPU). Override it
 # with PRISM_DEVICE=cpu or vulkan.
