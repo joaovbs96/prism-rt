@@ -11,8 +11,9 @@
    output folder), and the test checks the sizes and licence files.
 3. Runs tests/python/wheel_render.py in the venv with a sanitized
    environment: PATH is System32 and the venv's Scripts (macOS: /usr/bin,
-   /bin and the venv's bin); no PYTHONPATH, PXR_*, PRISM_*, OCIO,
-   MDL_SDK_ROOT; ``python -I``. Then, in the same environment,
+   /bin and the venv's bin); no PYTHONPATH, PXR_*, OCIO, MDL_SDK_ROOT, nor
+   PRISM_* except the tests' pixel filter, which the references get too;
+   ``python -I``. Then, in the same environment,
    tests/python/wheel_default_dome.py: a scene without lights is lit by the
    default dome, whose texture the wheel carries (with USD, USD's), and
    tests/python/wheel_shader_pack.py: the wheel's library accepts its shader pack.
@@ -104,6 +105,9 @@ CACHE_ROOT = WORK / "cache"
 KEEP = ("SystemRoot", "SystemDrive", "windir", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA", "USERPROFILE",
         "HOMEDRIVE", "HOMEPATH", "USERNAME", "COMPUTERNAME", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
         "PROCESSOR_IDENTIFIER", "OS", "PATHEXT", "ComSpec", "ProgramData", "HOME", "TMPDIR", "USER")
+# The tests' pixel filter (empty: the default), which every render here gets,
+# the wheel's and the references': the images are compared bit for bit.
+PIXEL_FILTER = {"PRISM_PIXEL_FILTER": os.environ.get("PRISM_PIXEL_FILTER", "")}
 WINDOWS = sys.platform == "win32"
 MACOS = sys.platform == "darwin"
 # The USD library prismrt.usd links, by file name.
@@ -209,7 +213,7 @@ def check_command(venv: Path, env: dict, logs: Path) -> None:
     run([command] + render + ["--output", out / "command.exr"], logs / "command_render.log",
         env={**env, "PRISM_CACHE_DIR": str(CACHE_ROOT / "command")}, cwd=WORK)
     program = build_program()
-    reference_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PRISM_CACHE")}
+    reference_env = {k: v for k, v in os.environ.items() if not k.upper().startswith("PRISM_CACHE")} | PIXEL_FILTER
     if program is not None:
         # A build tree's PrismRT finds MDL and the MaterialX libraries through
         # the variables prism_env.sh sets from the build's prism-runtime.json;
@@ -438,7 +442,7 @@ def main() -> int:
         out = WORK / f"out_{run_name}"
         if out.exists():
             shutil.rmtree(out)
-    clean = {k: os.environ[k] for k in KEEP if k in os.environ}
+    clean = {k: os.environ[k] for k in KEEP if k in os.environ} | PIXEL_FILTER
     if WINDOWS:
         system = [Path(os.environ.get("SystemRoot", r"C:\Windows"))]
         clean["PATH"] = os.pathsep.join([str(system[0] / "System32"), str(system[0] / "System32/Wbem"),
@@ -481,6 +485,7 @@ def main() -> int:
     # 4. The build tree (its DLL directories come from _build_config.py).
     reference_env = {k: v for k, v in os.environ.items()
                      if not k.upper().startswith(("PRISM_", "PXR_", "PYTHON")) and k.upper() not in ("OCIO", "MDL_SDK_ROOT")}
+    reference_env |= PIXEL_FILTER
     # NumPy as this interpreter finds it (the build's Python may have it on
     # PYTHONPATH, which -I ignores).
     import numpy
