@@ -1437,6 +1437,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         SPP 64 LAYERS image.exr:A CLI_ARGS --dome-camera-visibility false HYDRA_ARGS --hide-dome-background)
     prism_add_parity_fixture(NAME shadow_catcher_product SCENE tests/hydra/fixtures/shadow_catcher_product.usda
         PRODUCTS shadow_catcher_product.exr LAYERS shadow_catcher_product.exr:A)
+    # The transparent background from the render settings: glass on a catcher.
+    prism_add_parity_fixture(NAME transparent_background SCENE tests/hydra/fixtures/transparent_background.usda
+        PRODUCTS transparent_background.exr LAYERS transparent_background.exr:A)
     add_test(NAME prism_shadow_catcher_jpeg_warning
         COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/shadow_catcher_product.usda"
             --camera /World/Camera --width 16 --height 16 --spp 1 --device cpu
@@ -1490,6 +1493,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             CLI_DEVICE ${_device})
         prism_add_parity_fixture(NAME shadow_catcher_${_device} SCENE tests/hydra/fixtures/shadow_catcher.usda
             SPP 64 TOLERANCE 0.05 MEAN_TOLERANCE 0.01 CLI_DEVICE ${_device})
+        prism_add_parity_fixture(NAME transparent_background_${_device}
+            SCENE tests/hydra/fixtures/transparent_background.usda TOLERANCE 0.05 MEAN_TOLERANCE 0.01
+            PRODUCTS transparent_background.exr LAYERS transparent_background.exr:A CLI_DEVICE ${_device})
         # One instant per sample index, the GPU devices' way (PRISM_MOTION_TIME).
         prism_add_parity_fixture(NAME motion_shadow_catcher_${_device} SCENE tests/hydra/fixtures/motion_shadow_catcher.usda
             SPP 64 ARGS --time 1 CLI_DEVICE ${_device} ENV PRISM_MOTION_TIME=pass)

@@ -103,6 +103,7 @@ TfToken const _domeFolding(prism::settings::key::domeFolding);
 TfToken const _rouletteMode(prism::settings::key::rouletteMode);
 TfToken const _sobolGroups(prism::settings::key::sobolGroups);
 TfToken const _domeCameraVisibility(prism::settings::key::domeCameraVisibility);
+TfToken const _transparentBackground(prism::settings::key::transparentBackground);
 TfToken const _sphereBatching(prism::settings::key::sphereBatching);
 TfToken const _honorDoubleSided(prism::settings::key::honorDoubleSided);
 TfToken const _pixelCenters(prism::settings::key::pixelCenters);
@@ -428,6 +429,7 @@ HdRenderSettingDescriptorList PrismTaskDelegate::AllRenderSettingDescriptors() c
         {_causticPass, VtValue(std::string(prism::CausticPassModeName(d.causticPass)))},
         {_rouletteMode, VtValue(std::string("clamped"))},
         {_domeCameraVisibility, VtValue(true)},
+        {_transparentBackground, VtValue(false)},
         {_subdivisionLevel, VtValue(d.subdivisionLevel)},
         {_subdivisionMaxFaces, VtValue(d.subdivisionMaxFaces)},
         {_subdivisionBudgetFaces, VtValue(d.subdivisionBudgetFaces)},
@@ -638,6 +640,7 @@ VtValue PrismTaskDelegate::GetRenderSetting(TfToken const &key) const
     if (key == _lightSelection)
         return VtValue(std::string(s.allLights ? "all" : (s.spatialLights ? "spatial" : "power")));
     if (key == _domeCameraVisibility) return VtValue(s.domeLightCameraVisibility);
+    if (key == _transparentBackground) return VtValue(s.transparentBackground);
     if (key == _sphereBatching) return VtValue(s.sphereBatching);
     if (key == _honorDoubleSided) return VtValue(s.honorDoubleSided);
     if (key == _pixelCenters) return VtValue(s.pixelCenters);
@@ -1024,6 +1027,8 @@ void PrismTaskDelegate::_SetSetting(TfToken const &key, VtValue const &value)
         s.keepPassScratch = _Get(value, s.keepPassScratch);
     else if (key == _domeCameraVisibility)
         s.domeLightCameraVisibility = _Get(value, s.domeLightCameraVisibility);
+    else if (key == _transparentBackground)
+        s.transparentBackground = _Get(value, s.transparentBackground);
     else if (key == _sphereBatching)
         s.sphereBatching = _Get(value, s.sphereBatching);
     else if (key == _honorDoubleSided)

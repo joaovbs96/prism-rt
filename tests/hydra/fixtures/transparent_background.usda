@@ -1,0 +1,154 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/Settings"
+)
+
+# The transparent background (prism:paths:transparentBackground): a glass ball,
+# a tinted rough one and a thin pane before a box, on a shadow catcher under a
+# dome, in a render product with an alpha.
+def Xform "World"
+{
+    def DomeLight "Dome"
+    {
+        color3f inputs:color = (0.5, 0.65, 0.9)
+        float inputs:intensity = 1
+    }
+
+    def DistantLight "Sun"
+    {
+        float inputs:angle = 2
+        float inputs:intensity = 2
+        float3 xformOp:rotateXYZ = (-50, 35, 0)
+        uniform token[] xformOpOrder = ["xformOp:rotateXYZ"]
+    }
+
+    def Mesh "Floor"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-2, 0, 2), (2, 0, 2), (2, 0, -1.2), (-2, 0, -1.2)]
+        bool primvars:prism:shadowCatcher = true
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Cube "Box"
+    {
+        color3f[] primvars:displayColor = [(0.8, 0.2, 0.15)]
+        double size = 0.7
+        double3 xformOp:translate = (0.5, 0.35, -0.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Sphere "Clear" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/Clear>
+        double radius = 0.4
+        double3 xformOp:translate = (-0.6, 0.41, 0.3)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Sphere "Tinted" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/Tinted>
+        double radius = 0.3
+        double3 xformOp:translate = (0.2, 0.31, 0.7)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Mesh "Pane" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        rel material:binding = </World/Looks/Thin>
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(0.6, 0.2, 0.2), (1.3, 0.2, 0.2), (1.3, 1.6, 0.2), (0.6, 1.6, 0.2)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Clear"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Clear/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_roughness = 0
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Tinted"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Tinted/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:specular_roughness = 0.2
+                color3f inputs:transmission_color = (0.9, 0.5, 0.2)
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+
+        def Material "Thin"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Thin/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                bool inputs:geometry_thin_walled = 1
+                float inputs:specular_roughness = 0
+                float inputs:transmission_weight = 1
+                token outputs:out
+            }
+        }
+    }
+
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 1000)
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 36
+        double3 xformOp:translate = (0, 1.6, 3.6)
+        float3 xformOp:rotateXYZ = (-17, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Camera>
+        rel products = [</Render/Product>]
+        uniform int2 resolution = (64, 64)
+        bool prism:paths:transparentBackground = 1
+        int prism:sampling:samples = 64
+    }
+
+    def RenderProduct "Product"
+    {
+        rel orderedVars = [</Render/Color>]
+        uniform token productName = "transparent_background.exr"
+    }
+
+    def RenderVar "Color"
+    {
+        uniform token dataType = "color4f"
+        uniform string sourceName = "color"
+    }
+}
