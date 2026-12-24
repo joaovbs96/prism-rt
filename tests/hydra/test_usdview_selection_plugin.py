@@ -256,6 +256,22 @@ class UsdviewSelectionPluginTest(unittest.TestCase):
                     with self.subTest(config=uri, choice=choice, bindings=bindings):
                         self.assertEqual(self._start_with_config(uri, choice, bindings), (mode, view))
 
+    def test_saved_mode_stays_when_no_view_can_be_shown(self):
+        saved, studio = {prismUsdview.COLOR_CORRECTION_ENV: "saved"}, "ocio://studio-config-latest"
+        plain = ("sRGB - Display", "Un-tone-mapped")
+        with tempfile.TemporaryDirectory() as folder:
+            table = self._write_config(Path(folder), "table.ocio", Film=self.TABLE)
+            for bindings in (True, False) if PyOpenColorIO else (False,):
+                with self.subTest(bindings=bindings):
+                    with mock.patch.object(Tf, "Warn") as warn:
+                        self.assertEqual(self._start_with_config(table, saved, bindings, "openColorIO"),
+                                         ("openColorIO", None))
+                    warn.assert_called_once()
+                    self.assertIn("may be black", warn.call_args.args[0])
+                    # usdview does not save the view, so that one may change.
+                    self.assertEqual(self._start_with_config(studio, saved, bindings, "openColorIO"), ("openColorIO", plain))
+                    self.assertEqual(self._start_with_config(table, saved, bindings, "disabled"), ("disabled", None))
+
     @unittest.skipUnless(PyOpenColorIO, "OpenColorIO's Python bindings are missing")
     def test_replacement_view_is_neither_data_nor_log(self):
         encoded_log, data = "encoding: log, " + self.LOG, "isdata: true"

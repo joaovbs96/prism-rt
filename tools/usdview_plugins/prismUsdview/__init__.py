@@ -231,7 +231,9 @@ def displayable_ocio_view(environ=os.environ):
     textures, among them all ACES 2.0 views: they are black on OpenGL and
     Vulkan and too dark on Metal. Such a view is replaced by Un-tone-mapped,
     by the first other view of its display without them that is neither data
-    nor a log encoding, or else by the sRGB mode. View None keeps the config's.
+    nor a log encoding, or else by the sRGB mode, except in usdview's saved
+    mode, which stays: usdview would save another one. View None keeps the
+    config's.
     """
     display, view = _STUDIO_DISPLAY, None
     try:
@@ -273,8 +275,12 @@ def displayable_ocio_view(environ=os.environ):
     except Exception as error:  # A config that usdview reports itself.
         Tf.Status("prismUsdview: the OpenColorIO view was not checked: %s" % error)
         return ("openColorIO", None)
-    Tf.Warn("prismUsdview: this OpenColorIO config uses lookup tables, which OpenUSD cannot display; usdview starts with "
-            "%s. %s=default keeps the config's default view." %
+    reason = "prismUsdview: this OpenColorIO config uses lookup tables, which OpenUSD cannot display; "
+    if not view and environ.get(COLOR_CORRECTION_ENV, "").strip().lower() != "opencolorio":
+        Tf.Warn(reason + "usdview keeps its saved openColorIO mode, and the viewport may be black. "
+                "Use Display > Color Management > sRGB.")
+        return ("openColorIO", None)
+    Tf.Warn(reason + "usdview starts with %s. %s=default keeps the config's default view." %
             ("the view \"%s\"" % view if view else "the sRGB colour correction", OCIO_VIEW_ENV))
     return ("openColorIO", (display, view)) if view else ("sRGB", None)
 
