@@ -844,6 +844,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
         tests/hydra/coverage_integration_test.cpp
         tests/hydra/backdrop_light_bounce_test.cpp
         tests/hydra/shadow_catcher_edit_test.cpp
+        tests/hydra/transparent_background_edit_test.cpp
         tests/hydra/picking_integration_test.cpp
         tests/hydra/environment_cache_integration_test.cpp
         tests/hydra/visibility_retention_test.cpp
@@ -895,6 +896,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     add_test(NAME prism_hydra_shadow_catcher_edit_test
         COMMAND prism_hydra_scene_bridge_test shadow-catcher-edit)
     set_tests_properties(prism_hydra_shadow_catcher_edit_test PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
+    # The transparent background changed in a live view.
+    add_test(NAME prism_hydra_transparent_background_edit_test
+        COMMAND prism_hydra_scene_bridge_test transparent-background-edit)
+    set_tests_properties(prism_hydra_transparent_background_edit_test PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DEVICE=cpu")
     # A host's renderer settings against the active render settings prim's.
     add_test(NAME prism_hydra_host_settings_precedence_test

@@ -222,6 +222,7 @@ void _SetDomeEnvironment(HdSceneIndexBaseRefPtr const &scene,
         dome->diffuseFactor = _ContainerValue(light, HdLightTokens->diffuse, 1.0f);
         dome->specularFactor = _ContainerValue(light, HdLightTokens->specular, 1.0f);
         // Several domes light the scene together (CompositeEnvironment).
+        snapshot->scene->noEnvironment = false;
         if (++snapshot->domeCount == 1) {
             snapshot->environment = std::move(dome);
         } else {

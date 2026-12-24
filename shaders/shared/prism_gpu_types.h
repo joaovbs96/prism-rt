@@ -151,6 +151,9 @@ static const uint kFrameBlackmanHarris = 16777216u; // camera rays spread by the
 #if !defined(__HLSL_VERSION) || !defined(PRISM_FEATURE_REFERENCE_TEXTURES) || PRISM_FEATURE_REFERENCE_TEXTURES
 static const uint kFrameReferenceTextures = 8388608u;
 #endif
+#if !defined(__HLSL_VERSION) || !defined(PRISM_FEATURE_TRANSPARENT_BACKGROUND) || PRISM_FEATURE_TRANSPARENT_BACKGROUND
+static const uint kFrameTransparentBackground = 33554432u; // the background seen through glass (SampleSettings::transparentBackground)
+#endif
 #if !defined(__HLSL_VERSION) || !defined(PRISM_FEATURE_MNEE) || PRISM_FEATURE_MNEE
 static const uint kFrameMnee = 1048576u;       // manifold next-event estimation (MneeSceneEnabled)
 #endif

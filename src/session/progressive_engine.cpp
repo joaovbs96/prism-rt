@@ -128,7 +128,7 @@ static auto DeviceSettings(SceneManager const &scene)
 {
     return std::make_tuple(scene.max_depth, scene.rr_min_depth, scene.max_volume_depth, scene.environmentSampling,
         int(scene.textureFiltering), scene.textureStreaming, scene.gpuTextureBudgetMiB, scene.gpuTexturePrecision, int(scene.gpuTextureFilter), scene.samplingOptions(),
-        int(scene.mneeMode), int(scene.causticPassMode), scene.neutralBackdrop);
+        int(scene.mneeMode), int(scene.causticPassMode), scene.neutralBackdrop, scene.transparentBackground());
 }
 
 void ProgressiveEngine::NotedScene(SceneManager &scene, uint64_t generation)
@@ -516,9 +516,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         if (target.StopRequested()) return Outcome::Stopped;
     }
     if (!lightAovsReady()) return Outcome::Stopped;
-    // Per pixel: RGB sums (RGBA with shadow catchers) of all samples, of the
+    // Per pixel: RGB sums (RGBA with a noisy coverage) of all samples, of the
     // even-numbered ones, and the sample count.
-    const size_t adaptiveChannels = scene.shadowCatchers ? 4 : 3;
+    const size_t adaptiveChannels = scene.noisyCoverage() ? 4 : 3;
     const size_t adaptiveFloats = 2 * adaptiveChannels + 1;
     if (firstSample == 0) {
         for (size_t index = 0; index < outputs.size(); ++index)
@@ -618,7 +618,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         job->samples = samples.load();
         job->frame = frame;
         job->settings = settings.denoiseSettings;
-        job->coverage = scene.shadowCatchers && settings.transparentEscapes;
+        job->coverage = scene.noisyCoverage() && settings.transparentEscapes;
+        job->glass = scene.transparentBackground();
         if (interval) job->settings.prefilter = false;
         std::string error;
         job->denoiser = renderDevice->CreateDenoiser(&error);

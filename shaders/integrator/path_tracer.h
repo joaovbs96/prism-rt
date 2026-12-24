@@ -51,6 +51,7 @@
 //   bool     backend.shadowCatcher(Hit)           the hit is on a shadow catcher; backend.blockers
 //                                                 picks the objects the shadow queries meet
 //                                                 (kBlockers*; with PRISM_FEATURE_SHADOW_CATCHER)
+//   bool     backend.onCurve(Hit)                the hit is on a curve (with PRISM_FEATURE_TRANSPARENT_BACKGROUND)
 //   float    backend.emitterPdfArea(Hit)          selection density per unit area of a hit
 //                                                 emissive triangle (0: not a light)
 //   uint     backend.emitterSphere(Hit)           the kLightGeometric record of a hit emissive
@@ -410,6 +411,14 @@ struct PathState {
     float3 shadowFrontGlow;
 #endif
 #endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    // The camera sees through all the path crossed (transparentBackground):
+    // cutouts and transmissions that are not diffuse. A light visible to the
+    // camera covers what lies behind it. What gets through to the background.
+    bool clear;
+    bool covered;
+    float background;
+#endif
     uint outcome;              // kPrimary*
     bool tracking;             // primary outcome still unresolved
     bool active;               // false: the path has ended
@@ -445,6 +454,11 @@ struct LightConnection {
 #if PRISM_FEATURE_CAUSTIC_PASS
     // The light is one the caustic pass traces from (causticLightEligible).
     bool causticLight;
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    // The dome through a surface the camera sees through: the background,
+    // which the path finds by its own ray (extend), but for diffuse lobes.
+    bool background;
 #endif
 };
 
@@ -542,6 +556,10 @@ struct PathTracer {
     // The surface being shaded is a neutral backdrop the camera sees, directly
     // or by way of the backdrop alone.
     bool backdropVertex;
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    // The segment crossed a light visible to the camera (crossedLights).
+    bool crossedVisible;
 #endif
 #if PRISM_LIGHT_AOVS
     bool aovs;                 // gather the light AOVs (set by the caller; beginPath keeps it)
@@ -1065,6 +1083,10 @@ struct PathTracer {
 #endif
                 }
                 if (!crossing.hit) continue;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+                if ((light.info.y & kLightCameraVisible) != 0u && maxComponent(crossing.radiance) > 0.0f)
+                    crossedVisible = true;
+#endif
 #if PRISM_FEATURE_VOLUMES
                 if (crossVolumes) {
                     crossing.radiance *= volumeLightTransmittance(ray, crossing.t);
@@ -1733,6 +1755,9 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
         c.causticLight = false;
 #endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        c.background = false;
+#endif
         return c;
     }
 
@@ -2061,6 +2086,12 @@ struct PathTracer {
 #if PRISM_FEATURE_VOLUMES
         path.shadowFrontGlow = (float3)0.0f;
 #endif
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        crossedVisible = false;
+        path.clear = settings.transparentBackground;
+        path.covered = false;
+        path.background = 0.0f;
 #endif
         maxDepth = backend.maxDepth();
         rouletteDepth = backend.rouletteDepth();
@@ -2866,6 +2897,9 @@ struct PathTracer {
         path.weight *= factor;
         path.throughput *= factor;
         path.sharpChain = false;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        path.clear = false;
+#endif
 #if PRISM_FEATURE_MNEE
         path.mneeCount = -1;
 #endif
@@ -3063,6 +3097,9 @@ struct PathTracer {
     {
         const VolumeRecord v = volumeAt(backend, index, value);
         path.sharpChain = false;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        path.clear = false;
+#endif
 #if PRISM_FEATURE_MNEE
         path.mneeCount = -1;
 #endif
@@ -3383,6 +3420,9 @@ struct PathTracer {
 #if PRISM_FEATURE_VOLUMES
             crossVolumes = volumeSegment || probe; // a probe has no free flight
 #endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+            crossedVisible = false;
+#endif
             crossed = crossedLights(path.ray, hit.surface.valid ? hit.surface.t : path.ray.ray.tfar,
                                                  !hit.surface.valid, PRISM_CAMERA_SEGMENT, weighted, path.previousPdf,
                                                  path.previousNeeProbability, path.receiver, path.previousPosition,
@@ -3401,6 +3441,9 @@ struct PathTracer {
 #endif
             // A camera ray that sees a light visible to the camera covers its pixel.
             if (PRISM_CAMERA_SEGMENT && maxComponent(crossed) > 0.0f) path.outcome = kPrimaryAccepted;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+            path.covered = path.covered || crossedVisible;
+#endif
         }
 #if PRISM_FEATURE_VOLUMES
         if (volumeSegment && !inMedium) {
@@ -3418,6 +3461,18 @@ struct PathTracer {
         if (!hit.surface.valid) {
             PRISM_COST_START(costEnvironment);
             if (path.tracking && path.outcome != kPrimaryAccepted) path.outcome = kPrimaryEscaped;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+            if (path.clear) {
+                // The background: no light, but what gets through to it. Only
+                // this ray counts it (LightConnection::background).
+                const float3 w = path.weight;
+                if (!path.covered)
+                    path.background = w.x == w.y && w.y == w.z ? w.x : dot(w, settings.luminance);
+                path.active = false;
+                PRISM_COST_EXTEND_END(costExtend, inMedium);
+                return hit;
+            }
+#endif
             const float3 direction = normalize(path.ray.ray.direction);
             // Weighed against next-event estimation: the dome unfiltered, as
             // the light sample sees it (domeFootprint).
@@ -3561,6 +3616,9 @@ struct PathTracer {
 #if PRISM_FEATURE_CAUSTIC_PASS
         connection.causticLight = false;
 #endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        connection.background = false;
+#endif
         if (!vertex.doNee) return connection;
 #if PRISM_FEATURE_MEDIUM_GUIDING
         if (path.probe) return connection; // next-event estimation is the walk's
@@ -3608,6 +3666,9 @@ struct PathTracer {
             light.distance = infinity();
             light.delta = false;
             light.valid = dome.pdf > 0.0f && isfinite(dome.pdf);
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+            connection.background = path.clear && seesThrough(hit, dome.wi);
+#endif
             if (lobes && light.valid) {
                 const EnvironmentLobes l = backend.environmentLobes(dome.wi, domeFootprint());
                 light.radiance = l.diffuse;
@@ -3670,6 +3731,16 @@ struct PathTracer {
         connection.pdf = vertex.neeProbability * pick.pmf * light.pdf;
         return connection;
     }
+
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+    // Whether direction wi goes on through the surface: the camera then sees
+    // through it, but for diffuse transmission (continuePath). Not through
+    // hair and other curves, whose transmission scatters.
+    bool seesThrough(PRISM_IN(Hit) hit, float3 wi)
+    {
+        return dot(hit.surface.n_g, hit.surface.d) * dot(hit.surface.n_g, wi) > 0.0f && !backend.onCurve(hit);
+    }
+#endif
 
     // Emission at the surface and cutout crossings. False: the bounce ends
     // here (the path crossed a cutout or ended).
@@ -3775,6 +3846,9 @@ struct PathTracer {
         mneeSeed = light.mneeCandidate;
 #endif
         if (!light.valid || reflectsOut(hit, light.wi)) return;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        if (light.background) f.value = f.diffuse;
+#endif
 #if PRISM_FEATURE_CAUSTIC_PASS
         // The caustic pass weighs this path between the path tracer's hit and
         // light tracing (causticNeeExcluded).
@@ -3840,6 +3914,25 @@ struct PathTracer {
             const float3 ng = normalize(hit.surface.n_g);
             bs.wi = bs.wi - ng * (2.0f * dot(ng, bs.wi));
         }
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        if (path.clear && !bs.null_event) {
+            // Diffuse transmission shows light, not the background. Where the
+            // BSDF has both kinds in the direction, a draw takes one of them.
+            path.clear = seesThrough(hit, bs.wi);
+            const float3 diffuse = material.sampleDiffuse;
+            const float share = (diffuse.x + diffuse.y + diffuse.z) / 3.0f;
+            if (path.clear && share > 0.0f) {
+                if (share < 1.0f && backend.rng.next() >= share) {
+                    bs.color *= ((float3)1.0f - diffuse) / (1.0f - share);
+                    material.sampleDiffuse = (float3)0.0f;
+                } else {
+                    path.clear = false;
+                    bs.color *= diffuse / share;
+                    material.sampleDiffuse = (float3)1.0f;
+                }
+            }
+        }
+#endif
 #if PRISM_FEATURE_MNEE
         if (mneeOn) mneeAdvance(hit, vertex, bs);
 #endif
@@ -4130,10 +4223,18 @@ struct PathTracer {
 
     // The camera path meets a catcher: it goes on through it, as through a
     // cutout. The first one it crosses gives the shadow; to the camera it
-    // stands for a surface that hides those behind it.
+    // stands for a surface that hides those behind it. With a transparent
+    // background also behind glass, whose light samples the catcher blocks:
+    // the path alone finds the light behind it.
     void crossCatcher(PRISM_IN(Hit) hit, SurfaceVertex vertex)
     {
         path.sampler.dimension = vertex.samplerDimension;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        path.previousNee = false;
+#if PRISM_FEATURE_MNEE
+        path.mneeCount = -1;
+#endif
+#endif
         if (!path.caught) {
             path.caught = true;
             path.shadow = catcherShadow(hit);
@@ -4167,6 +4268,9 @@ struct PathTracer {
 #endif
 #if PRISM_FEATURE_VOLUMES
         path.volumeGlow = path.shadowFrontGlow + path.volumeGlow * path.shadow;
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        path.background *= path.shadow;
 #endif
     }
 
@@ -4245,6 +4349,10 @@ struct PathTracer {
         // The first vertex's lobes split diffuse from specular.
         if (aovs && path.aovPrimary) query.lobes = true;
 #endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        // They also tell diffuse transmission from a view through the surface.
+        if (path.clear) query.lobes = true;
+#endif
         backend.pathWeight(path.throughput); // texture streaming feedback (GPU)
         // Initialized although the first call always sets it: undefined, Metal
         // (DXIL via the shader converter) kept the last, evaluate-only call's
@@ -4276,6 +4384,9 @@ struct PathTracer {
             second.distance = infinity();
             second.pdf = 0.0f;
             second.shadowBit = 0u;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+            second.background = false;
+#endif
 #if PRISM_FEATURE_MNEE
             second.mneeCandidate = false;
             second.mneeRecord = 0u;
@@ -4339,7 +4450,12 @@ struct PathTracer {
                     material = result;
                     PRISM_COST_SURFACE_SHADED(material.sample.null_event);
 #if PRISM_FEATURE_SHADOW_CATCHER
-                    if (path.tracking && !material.sample.null_event && backend.shadowCatcher(hit)) {
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+                    const bool seen = path.tracking || path.clear;
+#else
+                    const bool seen = path.tracking;
+#endif
+                    if (seen && !material.sample.null_event && backend.shadowCatcher(hit)) {
                         crossCatcher(hit, vertex);
                         return;
                     }
@@ -4513,6 +4629,10 @@ struct PathTracer {
                                          sampleSettings);
         SampleResult result;
         result.coverage = sampleSettings.transparentEscapes && traced.outcome == kPrimaryEscaped ? 0.0f : 1.0f;
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        // The path gathered no light of the background: its colour stands.
+        if (sampleSettings.transparentBackground) result.coverage = 1.0f;
+#endif
         float3 color = result.coverage == 0.0f ? (float3)0.0f : traced.radiance;
         if (sampleSettings.sampleClamp > 0.0f) {
             const float peak = maxComponent(color);
@@ -4556,6 +4676,9 @@ struct PathTracer {
 #if PRISM_FEATURE_SHADOW_CATCHER
         // Without a background behind it, the catcher's shadow is all there is.
         if (result.coverage == 0.0f) result.coverage = 1.0f - path.shadow;
+#endif
+#if PRISM_FEATURE_TRANSPARENT_BACKGROUND
+        if (sampleSettings.transparentBackground) result.coverage = 1.0f - path.background;
 #endif
         return result;
     }
