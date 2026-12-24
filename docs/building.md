@@ -186,6 +186,7 @@ CMake uses the first Python 3.12 it finds, and needs its development files (head
 | `PRISM_STRICT_DEPENDENCY_VERSIONS` | Fail if a version differs from `tools/deps.json`. On by default on Windows |
 | `PRISM_CHECK_SHADERS` | Compile every GPU shader variant with DXC during the build (below). On by default |
 | `PRISM_SHADER_PACK` | Compile the common Vulkan shaders into `prism_shaders.pack` (below). Off by default |
+| `PRISM_SHADER_PACK_JOBS` | DXC processes the shader pack runs at once; `0`, the default, is half the hardware threads, at most 8 |
 
 ### GPU shader check
 

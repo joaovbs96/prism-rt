@@ -7,6 +7,7 @@
 # Included from the top-level CMakeLists.txt after the shader check.
 
 option(PRISM_SHADER_PACK "Compile the common GPU shaders into prism_shaders.pack beside the library" OFF)
+set(PRISM_SHADER_PACK_JOBS 0 CACHE STRING "DXC processes the shader pack runs at once (0: half the hardware threads)")
 
 if(PRISM_SHADER_PACK AND NOT PRISM_CHECK_SHADERS)
     message(FATAL_ERROR "PRISM_SHADER_PACK needs PRISM_CHECK_SHADERS=ON")
@@ -24,7 +25,8 @@ if(PRISM_SHADER_PACK AND PRISM_ENABLE_VULKAN AND PRISM_DXC_EXECUTABLE)
     add_custom_command(OUTPUT "${_prism_pack_work}/pack.stamp"
         COMMAND ${CMAKE_COMMAND} "-DTOOL=$<TARGET_FILE:prism_shader_pack>" "-DWORK=${_prism_pack_work}"
             "-DOUTPUT=${_prism_pack_file}" "-DDLL_DIRS=${_prism_shader_check_path}"
-            "-DDXC=${PRISM_DXC_EXECUTABLE}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunShaderPack.cmake"
+            "-DDXC=${PRISM_DXC_EXECUTABLE}" "-DJOBS=${PRISM_SHADER_PACK_JOBS}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/RunShaderPack.cmake"
         ${_prism_pack_copies}
         COMMAND ${CMAKE_COMMAND} -E touch "${_prism_pack_work}/pack.stamp"
         DEPENDS prism_shader_pack "$<TARGET_FILE:prism>" "${PRISM_DXC_EXECUTABLE}"
