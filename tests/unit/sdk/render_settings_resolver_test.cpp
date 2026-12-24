@@ -69,7 +69,7 @@ def Scope "Render"
         bool prism:domeLightCameraVisibility = 0
         int prism:geometry:subdivisionLevel = 0
         token prism:geometry:sharedTangents = "on"
-        token prism:curves:acceleration = "compact"
+        token prism:geometry:curveAcceleration = "compact"
         token prism:geometry:backdrop = "dark"
         double prism:geometry:backdropAzimuth = 30
         bool prism:materials:sssFallback = 1

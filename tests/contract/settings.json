@@ -57,12 +57,6 @@
     "workingSpace": "on"
    }
   },
-  "prism:curves:acceleration": {
-   "type": "string",
-   "default": "balanced",
-   "probe": null,
-   "cli_effects": {}
-  },
   "prism:denoise:enabled": {
    "type": "bool",
    "default": true,
@@ -222,6 +216,12 @@
    "cli_effects": {
     "bvhQuality": "low"
    }
+  },
+  "prism:geometry:curveAcceleration": {
+   "type": "string",
+   "default": "balanced",
+   "probe": null,
+   "cli_effects": {}
   },
   "prism:geometry:defaultCurveWidth": {
    "type": "float",

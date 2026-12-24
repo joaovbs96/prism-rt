@@ -390,7 +390,7 @@ struct SceneOptions {
     // (prism:geometry:defaultCurveWidth, PRISM_DEFAULT_CURVE_WIDTH).
     double defaultCurveWidth = EnvironmentDefaults().defaultCurveWidth;
     // How finely cubic curves are divided for tracing: memory against speed, the
-    // same shape (prism:curves:acceleration, PRISM_CURVE_ACCELERATION;
+    // same shape (prism:geometry:curveAcceleration, PRISM_CURVE_ACCELERATION;
     // curve_acceleration.h).
     CurveAcceleration curveAcceleration = EnvironmentDefaults().curveAcceleration;
 

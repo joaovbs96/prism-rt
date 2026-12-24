@@ -116,7 +116,7 @@ struct Options {
     // The diameter of curves without widths (--default-curve-width,
     // prism:geometry:defaultCurveWidth, PRISM_DEFAULT_CURVE_WIDTH).
     double defaultCurveWidth = prism::defaults::FromEnvironment().defaultCurveWidth;
-    // How finely cubic curves are divided (--curve-acceleration, prism:curves:acceleration;
+    // How finely cubic curves are divided (--curve-acceleration, prism:geometry:curveAcceleration;
     // default PRISM_CURVE_ACCELERATION).
     prism::CurveAcceleration curveAcceleration = prism::defaults::FromEnvironment().curveAcceleration;
     // The USD time code scenes load at (--time; default: the default time).

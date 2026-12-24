@@ -169,7 +169,7 @@ struct ResolvedRenderSettings {
 
     // Scene: SceneOptions (last: the fields above keep their offsets).
     std::optional<double> defaultCurveWidth;             // prism:geometry:defaultCurveWidth
-    std::optional<CurveAcceleration> curveAcceleration;  // prism:curves:acceleration
+    std::optional<CurveAcceleration> curveAcceleration;  // prism:geometry:curveAcceleration
 
     // Writes the set fields into the options. RendererOptions: colour
     // (renderingColorSpace when authored), materials and cacheEnabled.

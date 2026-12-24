@@ -344,7 +344,7 @@ int main(int argc, char** argv)
         // The acceleration setting rebuilds the curves with other boxes. Their shape
         // is the same: only rounding changes. The CPU divides for fast as for balanced.
         for (const char* name : {"compact", "fast", "balanced"}) {
-            const TfToken key("prism:curves:acceleration");
+            const TfToken key("prism:geometry:curveAcceleration");
             const VtValue value{TfToken(name)};
             engine->SetRendererSetting(key, value);
             std::vector<float> updated = Render(*engine, stage);

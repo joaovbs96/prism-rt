@@ -687,15 +687,15 @@ int RunAuthoredSettingsTests()
         {
             WarningCatcher catcher;
             PrismTaskDelegate curveDelegate;
-            TfToken const curveKey("prism:curves:acceleration");
+            TfToken const curveKey("prism:geometry:curveAcceleration");
             curveDelegate.SetRenderSetting(curveKey, VtValue(std::string("compact")));
             Require(curveDelegate.GetRenderSetting(curveKey).UncheckedGet<std::string>() == "compact",
-                    "prism:curves:acceleration compact was not applied");
+                    "prism:geometry:curveAcceleration compact was not applied");
             Require(catcher.messages.empty(), "A valid curve acceleration warned");
             curveDelegate.SetRenderSetting(curveKey, VtValue(std::string("exact")));
             Require(curveDelegate.GetRenderSetting(curveKey).UncheckedGet<std::string>() == "compact",
                     "An unknown curve acceleration changed the setting");
-            Require(catcher.messages.size() == 1 && catcher.messages[0].find("prism:curves:acceleration") != std::string::npos,
+            Require(catcher.messages.size() == 1 && catcher.messages[0].find("prism:geometry:curveAcceleration") != std::string::npos,
                     "An unknown curve acceleration did not warn once");
         }
 

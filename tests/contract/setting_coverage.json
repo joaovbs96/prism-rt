@@ -102,7 +102,7 @@
   {"setting": "Displacement subdivision level", "cli": "--displacement-level", "key": "prism:geometry:displacementLevel", "sdk": "SceneOptions::displacementLevel"},
   {"setting": "Displacement faces per mesh", "cli": "--displacement-max-faces", "key": "prism:geometry:displacementMaxFaces", "sdk": "SceneOptions::displacementMaxFaces"},
   {"setting": "Default curve width", "cli": "--default-curve-width", "key": "prism:geometry:defaultCurveWidth", "sdk": "SceneOptions::defaultCurveWidth"},
-  {"setting": "Curve acceleration", "cli": "--curve-acceleration", "key": "prism:curves:acceleration", "sdk": "SceneOptions::curveAcceleration"},
+  {"setting": "Curve acceleration", "cli": "--curve-acceleration", "key": "prism:geometry:curveAcceleration", "sdk": "SceneOptions::curveAcceleration"},
   {"setting": "Shared tangents", "cli": "--shared-tangents", "key": "prism:geometry:sharedTangents", "sdk": "SceneOptions::sharedTangents"},
   {"setting": "BVH build quality", "cli": "--bvh-quality", "key": "prism:geometry:bvhQuality", "sdk": "SceneOptions::bvhQuality"},
   {"setting": "Honor doubleSided", "cli": "--honor-double-sided", "key": "prism:geometry:honorDoubleSided", "sdk": "RenderSettings::honorDoubleSided"},

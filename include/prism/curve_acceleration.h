@@ -1,6 +1,6 @@
 #pragma once
 
-// prism:curves:acceleration (docs/hydra_settings.md): the acceleration structure
+// prism:geometry:curveAcceleration (docs/hydra_settings.md): the acceleration structure
 // of cubic curves, memory against speed. The shape is the same. Each device
 // divides the curves in its own way: on the CPU, fast is the same as balanced.
 

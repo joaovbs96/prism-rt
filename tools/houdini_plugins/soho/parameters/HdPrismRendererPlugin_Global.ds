@@ -342,7 +342,7 @@
     }
 
     parm {
-	name	"xn__prismcurvesacceleration_iebg"
+	name	"xn__prismgeometrycurveAcceleration_wpbi"
 	label	"Curve acceleration structure"
 	type	string
 	default	{ "balanced" }

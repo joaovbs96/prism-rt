@@ -20,7 +20,7 @@ Instances work: native instances and `PointInstancer`. So do light and shadow li
 
 **Shape.** Cubic curves are traced as curves, not as straight pieces: they stay smooth at any distance.
 
-**Memory and speed.** `--curve-acceleration`, `prism:curves:acceleration`, or `curveAcceleration` in C++ (`curve_acceleration` in Python) sets the acceleration structure of cubic curves. The curves keep their shape: the picture is the same up to rounding.
+**Memory and speed.** `--curve-acceleration`, `prism:geometry:curveAcceleration`, or `curveAcceleration` in C++ (`curve_acceleration` in Python) sets the acceleration structure of cubic curves. The curves keep their shape: the picture is the same up to rounding.
 
 | Against `balanced` | `compact` | `balanced` (default) | `fast` |
 | --- | --- | --- | --- |
