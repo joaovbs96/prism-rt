@@ -228,6 +228,14 @@ inline PathRay spawnShadowRay(SurfaceHit hit, float3 direction, float distance, 
     return result;
 }
 
+// What is left of `distance` past `travelled`. Infinity stays as it is: a
+// Vulkan driver may assume that no arithmetic sees one, and the shadow ray
+// then got a NaN direction and met no occluder.
+inline float distanceLeft(float distance, float travelled)
+{
+    return isfinite(distance) ? distance - travelled : distance;
+}
+
 // The angular footprint of a direction (environment lookups).
 inline float angularRadius(RayFootprint footprint) { return max(0.0f, footprint.spread); }
 
@@ -2659,7 +2667,7 @@ struct PathTracer {
                 if (backend.mediumObject(hit) != path.mediumObject0) continue;
 #endif
                 travel = hit.surface.t;
-                PathRay shadow = spawnShadowRay(hit.surface, light.wi, light.distance - travel, true);
+                PathRay shadow = spawnShadowRay(hit.surface, light.wi, distanceLeft(light.distance, travel), true);
                 if (shadow.ray.tfar > shadow.ray.tnear) visibleLight = visible(shadow, shadowLinkBit(record));
             }
 #if PRISM_FEATURE_VOLUMES
@@ -2772,7 +2780,7 @@ struct PathTracer {
         const float3 contribution = path.weight * radiance * exp(-mediumExtinction(path.medium) * hit.surface.t) *
                                     (phase * powerHeuristic(pdf, phase) / pdf);
         if (!(maxComponent(contribution) > 0.0f)) return;
-        PathRay shadow = spawnShadowRay(hit.surface, wi, distance - hit.surface.t, true);
+        PathRay shadow = spawnShadowRay(hit.surface, wi, distanceLeft(distance, hit.surface.t), true);
         float3 visibleLight = (float3)1.0f;
         if (shadow.ray.tfar > shadow.ray.tnear) visibleLight = visible(shadow, shadowBit);
 #if PRISM_FEATURE_VOLUMES
