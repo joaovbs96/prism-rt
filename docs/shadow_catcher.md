@@ -30,6 +30,8 @@ PrismRT --scene car.usda --shadow-catcher /World/Floor --dome-camera-visibility 
 
 In usdview, an edit of the primvar restarts the image. glTF and OBJ files work on the command line when [OpenUSD's plugins](gltf.md#loaders) open them; with the built-in loader the option is an error.
 
+The image needs an alpha channel, so write an EXR or a PNG. `--output` has one with `--dome-camera-visibility false`, or when the scene has a shadow catcher and no dome. Python and C++ images always have one. A render product has one if its colour `RenderVar` is of type `color4f`.
+
 ## What it shows
 
 Where the camera sees a shadow catcher, the object itself is invisible. The image shows what lies behind it, darkened by the shadow. Behind it can be other objects, a visible dome, or nothing:

@@ -247,6 +247,13 @@ std::vector<std::string> LayerChannels(std::string const &layer, AovKind kind,
     return names;
 }
 
+// Whether files of the path's format hold an alpha channel.
+static bool HoldsAlpha(std::string const &path)
+{
+    auto const output = OIIO::ImageOutput::create(path);
+    return !output || output->supports("alpha");
+}
+
 bool IsMultiChannelFormat(std::string const &path)
 {
     return Lower(Utf8(Utf8Path(path).extension())) == ".exr";
@@ -294,7 +301,7 @@ void WriteImage(std::string const &path, Image const &image,
                                      [](ImageLayer const &layer) { return layer.color; });
     if (source == image.layers.end())
         throw std::runtime_error("No colour output for " + path + " (only EXR holds other AOVs)");
-    const int channels = int(source->channels.size());
+    int channels = int(source->channels.size());
     if (channels < 3) throw std::runtime_error("Colour output needs three channels: " + path);
     if (warnings)
         for (auto const &layer : image.layers)
@@ -302,6 +309,18 @@ void WriteImage(std::string const &path, Image const &image,
                 warnings->push_back("'" + layer.name + "' is not written to " + path +
                                     " (only EXR holds other AOVs)");
     std::vector<float> encoded = source->pixels;
+    if (channels == 4 && !HoldsAlpha(path)) {
+        // Premultiplied colour without its alpha is the image over black.
+        bool transparent = false;
+        for (size_t p = 0; p < pixels; ++p) {
+            transparent |= encoded[p * 4 + 3] < 1.0f;
+            for (int c = 0; c < 3; ++c) encoded[p * 3 + c] = encoded[p * 4 + c];
+        }
+        encoded.resize(pixels * 3);
+        channels = 3;
+        if (transparent && warnings)
+            warnings->push_back("transparent parts are black in " + path + " (EXR and PNG hold alpha)");
+    }
     // A float TIFF holds data like an EXR: scene-linear, no view. Only integer
     // files are display-encoded.
     const int fileBits = [&] {
