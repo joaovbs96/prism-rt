@@ -865,6 +865,23 @@ foreach(_device vulkan metal)
             ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
     endif()
 endforeach()
+# The transparent background (RenderSettings::transparentBackground): glass
+# against exact values, catchers, lights and objects behind it, and over white
+# against the ordinary render. The core only.
+add_executable(prism_transparent_background_test tests/unit/scene/transparent_background_test.cpp)
+target_link_libraries(prism_transparent_background_test PRIVATE prism)
+add_test(NAME prism_transparent_background_test COMMAND prism_transparent_background_test)
+set_tests_properties(prism_transparent_background_test PROPERTIES
+    ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+foreach(_device vulkan metal)
+    string(TOUPPER ${_device} _backend)
+    if(PRISM_ENABLE_${_backend})
+        add_test(NAME prism_transparent_background_${_device}_test
+            COMMAND prism_transparent_background_test --device ${_device})
+        set_tests_properties(prism_transparent_background_${_device}_test PROPERTIES
+            ENVIRONMENT "${_prism_test_environment}" SKIP_RETURN_CODE 77 LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+endforeach()
 # BasisCurves: USD's counts per basis and wrap, the converted curves, widths,
 # primvars, invalid curves, PrototypeId's layout and rays against placed
 # curves. The core only.
