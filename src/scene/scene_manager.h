@@ -424,6 +424,8 @@ public:
         Float3 const *analyticNormal = nullptr;
         CurveGeometry const *curve = geom->type == RTC_GEOMETRY_TYPE_ROUND_LINEAR_CURVE
             ? static_cast<CurveGeometry const *>(geom) : nullptr;
+        // The rest of a linear curve hit's distance (LeavingFilter).
+        if (curve && !curve->cubic) e_rayhit.ray.tfar += e_rayhit.hit.v;
         Float3 curveNormal(e_rayhit.hit.Ng_x, e_rayhit.hit.Ng_y, e_rayhit.hit.Ng_z);
         // Only Mesh (and its loaders' subclasses) makes triangle geometry, so the
         // type check stands in for a per-hit dynamic_cast.

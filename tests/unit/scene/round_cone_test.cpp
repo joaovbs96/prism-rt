@@ -1,8 +1,11 @@
 // The GPU round-cone intersector against Embree's round linear curves, for
-// random curves and rays from outside, inside, along the axis and grazing.
+// random curves and rays from outside, inside, along the axis and grazing; and
+// rays through a strand seen close up, which start on the piece they leave.
 //   prism_round_cone_test [-v]
 #include "integrator/cpp/hlsl_math.h"
+#include "integrator/types.h"
 #include "integrator/round_cone.h"
+#include "scene/curve_geometry.h"
 
 #include <embree4/rtcore.h>
 
@@ -75,6 +78,30 @@ void DropExits(const RTCFilterFunctionNArguments* args)
     }
 }
 
+Hit Trace(RTCScene scene, float3 o, float3 d, float tnear, float tfar)
+{
+    RTCRayHit rh{};
+    rh.ray.org_x = o.x;
+    rh.ray.org_y = o.y;
+    rh.ray.org_z = o.z;
+    rh.ray.dir_x = d.x;
+    rh.ray.dir_y = d.y;
+    rh.ray.dir_z = d.z;
+    rh.ray.tnear = tnear;
+    rh.ray.tfar = tfar;
+    rh.ray.mask = ~0u;
+    rh.hit.geomID = RTC_INVALID_GEOMETRY_ID;
+    rtcIntersect1(scene, &rh);
+    Hit hit;
+    if (rh.hit.geomID == RTC_INVALID_GEOMETRY_ID) return hit;
+    hit.hit = true;
+    hit.piece = rh.hit.primID;
+    hit.t = rh.ray.tfar + rh.hit.v;  // v: the filter's correction, else 0
+    hit.u = rh.hit.u;
+    hit.ng = float3(rh.hit.Ng_x, rh.hit.Ng_y, rh.hit.Ng_z);
+    return hit;
+}
+
 struct EmbreeCurves {
     RTCDevice device = nullptr;
     RTCScene scene = nullptr;
@@ -100,29 +127,7 @@ struct EmbreeCurves {
         rtcReleaseScene(scene);
         rtcReleaseDevice(device);
     }
-    Hit trace(float3 o, float3 d, float tnear, float tfar) const
-    {
-        RTCRayHit rh{};
-        rh.ray.org_x = o.x;
-        rh.ray.org_y = o.y;
-        rh.ray.org_z = o.z;
-        rh.ray.dir_x = d.x;
-        rh.ray.dir_y = d.y;
-        rh.ray.dir_z = d.z;
-        rh.ray.tnear = tnear;
-        rh.ray.tfar = tfar;
-        rh.ray.mask = ~0u;
-        rh.hit.geomID = RTC_INVALID_GEOMETRY_ID;
-        rtcIntersect1(scene, &rh);
-        Hit hit;
-        if (rh.hit.geomID == RTC_INVALID_GEOMETRY_ID) return hit;
-        hit.hit = true;
-        hit.piece = rh.hit.primID;
-        hit.t = rh.ray.tfar;
-        hit.u = rh.hit.u;
-        hit.ng = float3(rh.hit.Ng_x, rh.hit.Ng_y, rh.hit.Ng_z);
-        return hit;
-    }
+    Hit trace(float3 o, float3 d, float tnear, float tfar) const { return Trace(scene, o, d, tnear, tfar); }
 };
 
 // What the GPU's ray query does: every piece's test against the closest hit so far.
@@ -266,6 +271,204 @@ void Run(char const* name, Curves const& curves, std::mt19937& rng, bool exits, 
     Report((prefix + " grazing").c_str(), grazing, 10.0 * allowed);
 }
 
+// The start of a ray from a hit into or out of the tube, as offsetRayOrigin places it.
+float3 Start(float3 o, float3 d, Hit const& hit, float radius, bool into)
+{
+    const float3 p = o + float3(hit.t) * d, n = float3(into ? -1.0f : 1.0f) * normalize(hit.ng);
+    auto moved = [](float x, float along) {
+        const int steps = int(256.0f * along);
+        const float next = asfloat(uint(int(asuint(x)) + (x < 0.0f ? -steps : steps)));
+        return std::abs(x) < 1.0f / 32.0f ? x + along * (1.0f / 65536.0f) : next;
+    };
+    return float3(moved(p.x, n.x), moved(p.y, n.y), moved(p.z, n.z)) + float3(hitOffsetError(o, hit.t, radius)) * n;
+}
+
+// A straight strand of `length` radii, as the curves are converted, seen from 2 radii
+// above it near one end: every ray hits it, at the right depth, and a ray that goes on
+// into the strand leaves it. `aligned`: along x and centred, where the starts' offsets are
+// the smallest.
+void CloseUp(float length, bool aligned)
+{
+    const float3 axis = aligned ? float3(1.0f, 0.0f, 0.0f) : float3(0.6f, 0.48f, 0.64f);
+    const float3 side = aligned ? float3(0.0f, 0.0f, 1.0f) : float3(0.8f, -0.36f, -0.48f), across = cross(axis, side);
+    const float before = aligned ? 0.5f : 0.95f;
+    const float3 begin = float3(-before * length) * axis, end = float3((1.0f - before) * length) * axis;
+    const std::vector<float> points{begin.x, begin.y, begin.z, end.x, end.y, end.z}, widths{2.0f};
+    const std::vector<int> counts{2};
+    prism::CurvesDesc desc;
+    desc.type = prism::CurvesDesc::Type::Linear;
+    desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+    desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+    desc.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+    desc.widthsInterpolation = prism::Interpolation::Constant;
+    CurveGeometry geometry(prism::curves::Convert(desc, 1.0));
+    Curves curves;
+    for (size_t i = 0; i < geometry.data.vertices.size(); i += 4) {
+        float const* v = &geometry.data.vertices[i];
+        curves.vertices.push_back(float4(v[0], v[1], v[2], v[3]));
+    }
+    curves.pieces = geometry.data.pieces;
+    // The longest segments keep pieces of more than 100 radii.
+    const float piece = std::max(1.0f, length / float(curves.pieces.size()) / 100.0f);
+    const float tolerance = 5e-3f * piece * piece;
+    RTCDevice device = rtcNewDevice(nullptr);
+    RTCScene scene = rtcNewScene(device);
+    geometry.setupEmbree(device, scene);
+    rtcCommitScene(scene);
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    for (bool embree : {true, false}) {
+        int rays = 0, missed = 0, off = 0, again = 0;
+        auto trace = [&](float3 o, float3 d) {
+            return embree ? Trace(scene, o, d, 0.0f, 1e30f) : TraceRoundCones(curves, o, d, 0.0f, 1e30f, false);
+        };
+        for (int i = 0; i < 20000; ++i) {
+            const float3 o = float3(3.0f) * side;
+            const float3 d = normalize(float3(0.9f * unit(rng)) * across + float3(2.0f * unit(rng)) * axis - o);
+            ++rays;
+            const Hit hit = trace(o, d);
+            if (!hit.hit) {
+                ++missed;
+                continue;
+            }
+            const float3 p = o + float3(hit.t) * d, radial = p - float3(dot(p, axis)) * axis;
+            if (std::abs(std::sqrt(dot(radial, radial)) - 1.0f) > tolerance) ++off;
+            const float3 n = normalize(hit.ng);
+            float3 into(unit(rng), unit(rng), unit(rng));
+            if (dot(into, n) > 0.0f) into = -into;
+            if (trace(Start(o, d, hit, 1.0f, true), normalize(into)).hit) ++again;
+        }
+        const std::string label = "strand of " + std::to_string(int(length)) + (aligned ? " radii along x, " : " radii, ") + (embree ? "Embree" : "round cone");
+        std::printf("%-44s rays %6d missed %4d off %4d again %4d\n", label.c_str(), rays, missed, off, again);
+        check(missed == 0, label + ": " + std::to_string(missed) + " rays miss it");
+        check(off == 0, label + ": " + std::to_string(off) + " hits are off its surface");
+        check(again <= rays / 1000, label + ": " + std::to_string(again) + " rays through it meet it again");
+    }
+    rtcReleaseScene(scene);
+    rtcReleaseDevice(device);
+}
+
+// A cylinder of radius 1 without ends, in double precision.
+struct Cylinder {
+    double c[3], a[3];
+
+    Cylinder(float3 point, float3 axis) : c{point.x, point.y, point.z}, a{axis.x, axis.y, axis.z}
+    {
+        const double l = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+        for (double& x : a) x /= l;
+    }
+    // Across the axis: p - c.
+    void across(double const p[3], bool point, double out[3]) const
+    {
+        double along = 0.0;
+        for (int k = 0; k < 3; ++k) along += (out[k] = p[k] - (point ? c[k] : 0.0)) * a[k];
+        for (int k = 0; k < 3; ++k) out[k] -= along * a[k];
+    }
+    double height(double const p[3]) const
+    {
+        double q[3];
+        across(p, true, q);
+        return std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]) - 1.0;
+    }
+    // The entry of a ray from outside, else a negative number; `nearest`: how near the axis its line gets.
+    double enter(double const o[3], double const d[3], double& nearest) const
+    {
+        double q[3], e[3], ee = 0.0, qe = 0.0, qq = 0.0;
+        across(o, true, q);
+        across(d, false, e);
+        for (int k = 0; k < 3; ++k) ee += e[k] * e[k], qe += q[k] * e[k], qq += q[k] * q[k];
+        nearest = std::sqrt(std::max(0.0, qq - qe * qe / ee));
+        const double disc = qe * qe - ee * (qq - 1.0);
+        return disc < 0.0 || qq < 1.0 ? -1.0 : (-qe - std::sqrt(disc)) / ee;
+    }
+};
+
+// Two strands of `length` radii whose axes pass each other at `gap` radii (2: they
+// touch, less: they cross): rays that leave one near the other meet the other at once,
+// against the exact strands. Only a ray that starts on both, to the hits' rounding error,
+// may go into the other.
+void Crossing(float length, float gap)
+{
+    const float3 axis(0.6f, 0.48f, 0.64f), side(0.8f, -0.36f, -0.48f);
+    const float3 second = normalize(float3(0.3f) * axis + cross(axis, side));
+    const float3 ends[4] = {float3(-0.45f * length) * axis, float3(0.55f * length) * axis,
+                            float3(gap) * side - float3(0.45f * length) * second,
+                            float3(gap) * side + float3(0.55f * length) * second};
+    std::vector<float> points;
+    for (float3 const& p : ends) points.insert(points.end(), {p.x, p.y, p.z});
+    const std::vector<float> widths{2.0f};
+    const std::vector<int> counts{2, 2};
+    prism::CurvesDesc desc;
+    desc.type = prism::CurvesDesc::Type::Linear;
+    desc.points = prism::Constant(prism::BufferView::Of(points, 3, prism::DataType::Float32));
+    desc.curveVertexCounts = prism::BufferView::Of(counts, 1, prism::DataType::Int32);
+    desc.widths = prism::BufferView::Of(widths, 1, prism::DataType::Float32);
+    desc.widthsInterpolation = prism::Interpolation::Constant;
+    CurveGeometry geometry(prism::curves::Convert(desc, 1.0));
+    Curves curves;
+    for (size_t i = 0; i < geometry.data.vertices.size(); i += 4) {
+        float const* v = &geometry.data.vertices[i];
+        curves.vertices.push_back(float4(v[0], v[1], v[2], v[3]));
+    }
+    curves.pieces = geometry.data.pieces;
+    const unsigned half = unsigned(curves.pieces.size() / 2);
+    const double piece = length / half, error = 3e-7 * piece * piece;
+    const Cylinder exact[2] = {Cylinder(float3(0.0f), axis), Cylinder(float3(gap) * side, second)};
+    RTCDevice device = rtcNewDevice(nullptr);
+    RTCScene scene = rtcNewScene(device);
+    geometry.setupEmbree(device, scene);
+    rtcCommitScene(scene);
+    std::mt19937 rng(12);
+    std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+    auto random = [&] { return float3(unit(rng), unit(rng), unit(rng)); };
+    for (bool embree : {true, false}) {
+        int rays = 0, meet = 0, lost = 0, wrong = 0, extra = 0;
+        double highest = 0.0;
+        auto trace = [&](float3 o, float3 d) {
+            return embree ? Trace(scene, o, d, 0.0f, 1e30f) : TraceRoundCones(curves, o, d, 0.0f, 1e30f, false);
+        };
+        for (int i = 0; i < 200000; ++i) {
+            const float3 o = float3(0.5f * gap) * side + float3(6.0f) * normalize(random());
+            const float3 d = normalize(float3(0.5f * gap) * side + float3(1.5f) * random() - o);
+            const Hit hit = trace(o, d);
+            if (!hit.hit) continue;
+            const int own = hit.piece < half ? 0 : 1;
+            const float3 n = normalize(hit.ng);
+            float3 out = normalize(random());
+            if (dot(out, n) < 0.0f) out = -out;
+            // The exact ray, from the exact hit.
+            const double from[3] = {o.x, o.y, o.z}, along[3] = {d.x, d.y, d.z}, to[3] = {out.x, out.y, out.z};
+            double nearest = 0.0;
+            const double t = exact[own].enter(from, along, nearest);
+            if (t < 0.0) continue;
+            const double p[3] = {from[0] + t * along[0], from[1] + t * along[1], from[2] + t * along[2]};
+            const double height = exact[1 - own].height(p);
+            const double expected = exact[1 - own].enter(p, to, nearest);
+            if (height < 0.0 || std::abs(nearest - 1.0) < 0.02) continue;
+            ++rays;
+            const Hit next = trace(Start(o, d, hit, 1.0f, false), out);
+            const bool met = next.hit && (next.piece < half ? 0 : 1) != own;
+            const bool expect = expected >= 0.0 && expected < 5.0;
+            if (expect) ++meet;
+            if (expect && !met) {
+                ++lost;
+                highest = std::max(highest, height);
+                if (height > 1e-4 + 5.0 * error) ++wrong;
+            }
+            if (expected < 0.0 && met) ++extra;
+        }
+        const std::string label = "strands of " + std::to_string(int(length)) + " radii, " + (gap < 2.0f ? "crossing, " : "touching, ") +
+                                  (embree ? "Embree" : "round cone");
+        std::printf("%-48s rays %6d meet %6d lost %4d (up to %.2g radii away) extra %4d\n", label.c_str(), rays, meet, lost,
+                    highest, extra);
+        check(wrong == 0, label + ": " + std::to_string(wrong) + " rays that start off the other strand miss it");
+        check(lost <= meet / 200, label + ": " + std::to_string(lost) + " rays miss the other strand");
+        check(extra == 0, label + ": " + std::to_string(extra) + " rays meet a strand they pass");
+    }
+    rtcReleaseScene(scene);
+    rtcReleaseDevice(device);
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -279,6 +482,10 @@ int main(int argc, char** argv)
         Run("steep tapers", MakeCurves(rng, 40, 0.8f, 0.0f, 0.4f, 0.1f, 0.5f), rng, exits, 0.005);
         Run("short pieces", MakeCurves(rng, 40, 1.5f, 0.1f, 0.3f, 0.02f, 0.15f), rng, exits, 0.01);
     }
+    for (float length : {30.0f, 50.0f, 100.0f, 800.0f, 5000.0f, 20000.0f})
+        for (bool aligned : {false, true}) CloseUp(length, aligned);
+    for (float length : {20.0f, 100.0f, 800.0f})
+        for (float gap : {1.0f, 2.0f}) Crossing(length, gap);
     if (failures) std::fprintf(stderr, "%d failure(s)\n", failures);
     else std::printf("round cone intersector matches Embree\n");
     return failures ? 1 : 0;

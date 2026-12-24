@@ -18,7 +18,7 @@ Instances work: native instances and `PointInstancer`. So do light and shadow li
 
 **Widths.** Without widths, a curve is 1 scene unit wide, and the log says so. In a stage in metres that is very thick. Author `widths`, or change the default with `--default-curve-width`, `prism:geometry:defaultCurveWidth`, or `defaultCurveWidth` in C++ (`default_curve_width` in Python).
 
-**Shape.** Cubic curves are traced as curves, not as straight pieces: they stay smooth at any distance.
+**Shape.** Cubic curves are traced as curves, not as straight pieces: they stay smooth at any distance. Linear segments longer than 100 times their radius are traced in up to 16 equal parts, for precision; the shape, the widths and the primvars stay the same.
 
 **Memory and speed.** `--curve-acceleration`, `prism:geometry:curveAcceleration`, or `curveAcceleration` in C++ (`curve_acceleration` in Python) sets the acceleration structure of cubic curves. The curves keep their shape: the picture is the same up to rounding.
 
