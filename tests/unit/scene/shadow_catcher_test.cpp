@@ -14,11 +14,13 @@
 #include "scene/volume_grid.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <functional>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -181,7 +183,7 @@ struct View {
     bool denoise = false;
     bool center = true;
     unsigned seed = 0;
-    double height = 10.0;     // the camera's
+    unsigned size = kSize;
 };
 
 struct Picture {
@@ -194,13 +196,12 @@ struct Picture {
 // World x or z of a pixel's centre.
 double world(unsigned pixel) { return -4.0 + 8.0 * (pixel + 0.5) / kSize; }
 
-Picture render(prism::Renderer const& renderer, Stage& stage, View const& view)
+prism::SessionOptions sessionOptions(View const& view)
 {
-    stage.scene.commit();
     prism::SessionOptions options;
     options.device = device;
     options.allowFallback = device == prism::DevicePreference::Cpu;
-    options.width = options.height = kSize;
+    options.width = options.height = view.size;
     prism::CameraDesc camera;
     camera.projection = prism::CameraDesc::Projection::Orthographic;
     camera.horizontalAperture = camera.verticalAperture = 80.0f;
@@ -208,7 +209,7 @@ Picture render(prism::Renderer const& renderer, Stage& stage, View const& view)
     m[0][0] = 1; m[0][1] = 0; m[0][2] = 0;
     m[1][0] = 0; m[1][1] = 0; m[1][2] = -1;
     m[2][0] = 0; m[2][1] = 1; m[2][2] = 0;
-    m[3][1] = view.height;
+    m[3][1] = 10;
     camera.cameraToWorld = prism::Constant(m);
     options.cameraDesc = camera;
     options.aovs = {prism::Aov::Color, prism::Aov::Diffuse, prism::Aov::Specular, prism::Aov::Emission};
@@ -218,7 +219,13 @@ Picture render(prism::Renderer const& renderer, Stage& stage, View const& view)
     options.settings.adaptiveThreshold = view.adaptive;
     options.settings.domeCameraVisibility = view.background;
     if (view.center) options.settings.pixelSampling = prism::PixelSampling::Center;
-    prism::Session session = renderer.createSession(stage.scene, options);
+    return options;
+}
+
+Picture render(prism::Renderer const& renderer, Stage& stage, View const& view)
+{
+    stage.scene.commit();
+    prism::Session session = renderer.createSession(stage.scene, sessionOptions(view));
     const prism::RenderResult result = session.render();
     Picture picture;
     prism::Image const& color = result.aov(view.denoise ? prism::Aov::Denoised : prism::Aov::Color);
@@ -401,6 +408,180 @@ void unbiased(prism::Renderer const& renderer)
     check(std::abs(difference) < 0.004, "one-sample shadows average to the long render's (off by " +
                                             std::to_string(difference) + ")");
 }
+
+// Many small lights that each reach a small area: a square of 32 by 32 spots,
+// every other one covered. The shadow over a lamp behind the catcher, whose
+// colour is not clamped.
+void manyLights(prism::Renderer const& renderer)
+{
+    constexpr int kSpots = 32;
+    constexpr double kCell = 8.0 / kSpots, kReach = 0.11;  // of a spot: the centres of its 4 pixels
+    Stage stage(renderer);
+    stage.scene.addInstance(stage.floor());
+    for (int j = 0; j < kSpots; ++j)
+        for (int i = 0; i < kSpots; ++i) {
+            const double x = -4.0 + (i + 0.5) * kCell, z = -4.0 + (j + 0.5) * kCell;
+            prism::LightDesc spot;
+            spot.shape = prism::LightDesc::Shape::Sphere;
+            spot.radius = 0.005f;
+            spot.normalize = true;
+            spot.intensity = 1e4f;
+            spot.shaping.active = true;
+            spot.shaping.coneAngle = float(std::atan(kReach) * 180.0 / 3.14159265358979);
+            spot.transform = prism::Constant(aim(0, -1, 0, x, 1, z));
+            stage.scene.addLight(spot);
+            if ((i + j) % 2 == 0)
+                stage.scene.addInstance(stage.rectangle(x - 0.04, z - 0.04, x + 0.04, z + 0.04, 0.8, false));
+        }
+    prism::LightDesc lamp;
+    lamp.shape = prism::LightDesc::Shape::Rect;
+    lamp.width = lamp.height = 12.0f;
+    lamp.cameraVisible = true;
+    lamp.transform = prism::Constant(aim(0, 1, 0, 0, -1, 0));
+    stage.scene.addLight(lamp);
+    View view;
+    view.samples = 4;
+    const Picture picture = render(renderer, stage, view);
+    double covered = 0.0, lit = 0.0;
+    size_t count = 0;
+    for (unsigned y = 0; y < kSize; ++y)
+        for (unsigned x = 0; x < kSize; ++x) {
+            const int i = int(x) * kSpots / int(kSize), j = int(y) * kSpots / int(kSize);
+            const double shadow = 1.0 - picture.at(x, y)[0];
+            if ((i + j) % 2 == 0) {
+                covered += shadow;
+                ++count;
+            } else {
+                lit = std::max(lit, std::abs(shadow));
+            }
+        }
+    covered /= double(count);
+    check(std::abs(covered - 1.0) < 0.02, "the shadow under many small lights is 1, not " + std::to_string(covered));
+    check(lit < 1e-5, "many small lights leave the lit places alone (" + std::to_string(lit) + ")");
+}
+
+// A light that the camera sees before a catcher or a cutout stays, without a
+// dome too: its colour, alpha 1.
+void visibleLight(prism::Renderer const& renderer)
+{
+    auto picture = [&](bool catcher, float opacity) {
+        Stage stage(renderer);
+        prism::InstanceDesc floor = stage.floor(catcher);
+        floor.materials = {stage.diffuse(Color3(0.5f), opacity)};
+        stage.scene.addInstance(floor);
+        prism::LightDesc lamp;
+        lamp.shape = prism::LightDesc::Shape::Sphere;
+        lamp.radius = 1.0f;
+        lamp.intensity = 2.0f;
+        lamp.cameraVisible = true;
+        lamp.transform = prism::Constant(aim(0, -1, 0, 0, 3, 0));
+        stage.scene.addLight(lamp);
+        return render(renderer, stage, {});
+    };
+    auto shows = [](Picture const& image) {
+        bool result = true;
+        for (unsigned y = 0; y < kSize; ++y)
+            for (unsigned x = 0; x < kSize; ++x) {
+                const double r = std::hypot(world(x), world(y));
+                if (std::abs(r - 1.0) < 0.1) continue;
+                const float lamp = r < 1.0 ? 1.0f : 0.0f;
+                result = result && std::abs(image.at(x, y)[0] - 2.0f * lamp) < 1e-4f && image.alpha(x, y) == lamp;
+            }
+        return result;
+    };
+    check(shows(picture(true, 1.0f)), "a light before a catcher shows");
+    check(shows(picture(false, 0.0f)), "a light before a cutout shows");
+}
+
+#if PRISM_HAS_OIDN
+// The denoiser cleans the shadow in the alpha, keeps the lit places at 0 and
+// the objects at 1. The network's own error at the image's edge is left out.
+void denoisedAlpha(prism::Renderer const& renderer)
+{
+    Stage stage(renderer);
+    stage.scene.addInstance(stage.floor());
+    stage.scene.addInstance(stage.rectangle(-1, -1, 1, 1, 1, false));
+    prism::LightDesc sun = stage.distant(1, -1, 0);
+    sun.angle = 30.0f;
+    stage.scene.addLight(sun);
+    View view;
+    view.samples = 256;
+    const Picture exact = render(renderer, stage, view);
+    view.samples = 2;
+    const Picture noisy = render(renderer, stage, view);
+    view.denoise = true;
+    const Picture clean = render(renderer, stage, view);
+    double before = 0.0, after = 0.0, lit = 0.0;
+    bool covered = true;
+    for (unsigned y = 0; y < kSize; ++y)
+        for (unsigned x = 0; x < kSize; ++x) {
+            const double want = exact.alpha(x, y);
+            before += (noisy.alpha(x, y) - want) * (noisy.alpha(x, y) - want);
+            after += (clean.alpha(x, y) - want) * (clean.alpha(x, y) - want);
+            if (inside(world(x), world(y), -1, -1, 1, 1)) covered = covered && clean.alpha(x, y) == 1.0f;
+            else if (x >= 4 && y >= 4 && y < kSize - 4 && world(x) < -2.0) lit = std::max(lit, double(clean.alpha(x, y)));
+        }
+    check(after < 0.25 * before, "the denoised alpha is closer to the exact shadow (squared error " +
+                                     std::to_string(after) + " of " + std::to_string(before) + ")");
+    check(covered, "the denoised alpha of an object stays 1");
+    check(lit == 0.0, "the denoised alpha of the lit places stays 0, not " + std::to_string(lit));
+}
+
+// A cancel, or an exception of the progress callback, while the alpha is
+// denoised ends the render as at any other time.
+void cancelledDenoise(prism::Renderer const& renderer)
+{
+    Stage stage(renderer);
+    stage.scene.addInstance(stage.floor());
+    stage.scene.addInstance(stage.sphere(0, 1, 0, 0.8f));
+    stage.dome(Color3(0.5f));
+    stage.scene.commit();
+    View view;
+    view.size = 512;
+    view.samples = 1;
+    view.denoise = true;
+    prism::SessionOptions options = sessionOptions(view);
+    options.denoise = prism::DenoiseSettings{};
+    options.denoise->prefilter = false;
+    prism::Session session = renderer.createSession(stage.scene, options);
+    session.render();
+    const auto start = std::chrono::steady_clock::now();
+    session.render();
+    const std::chrono::duration<double> whole = std::chrono::steady_clock::now() - start;
+    struct Stopped {};
+    int cancels = 0;
+    // The alpha's turn comes last.
+    for (const double part : {0.7, 0.8, 0.9})
+        for (const bool throws : {false, true}) {
+            const auto wait = whole * part;
+            std::thread other;
+            if (!throws)
+                other = std::thread([&] {
+                    std::this_thread::sleep_for(wait);
+                    session.cancel();
+                });
+            std::string ended = "threw something else";
+            try {
+                session.render([&](prism::ProgressInfo const& info) {
+                    if (throws && info.elapsedSeconds >= wait.count()) throw Stopped();
+                    return true;
+                });
+                ended.clear();
+            } catch (prism::Error const& error) {
+                ended = !throws && error.code() == prism::ErrorCode::Cancelled ? "" : error.what();
+                ++cancels;
+            } catch (Stopped const&) {
+                ended = throws ? "" : ended;
+                ++cancels;
+            } catch (std::exception const& error) {
+                ended = error.what();
+            }
+            if (other.joinable()) other.join();
+            check(ended.empty(), "a render cancelled while it denoises: " + ended);
+        }
+    check(cancels > 0, "a render is cancelled while it denoises");
+}
+#endif
 
 // Catchers do not shadow each other, and the first one the camera meets hides
 // the shadows on those behind it.
@@ -627,6 +808,12 @@ int main(int argc, char** argv)
         distantLight(renderer);
         domeLight(renderer);
         unbiased(renderer);
+        manyLights(renderer);
+        visibleLight(renderer);
+#if PRISM_HAS_OIDN
+        denoisedAlpha(renderer);
+        cancelledDenoise(renderer);
+#endif
         severalCatchers(renderer);
         links(renderer);
         objects(renderer);

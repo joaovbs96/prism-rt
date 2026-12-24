@@ -8,9 +8,11 @@
 #include <pxr/base/vt/array.h>
 #include <pxr/base/vt/types.h>
 #include <pxr/base/vt/value.h>
+#include <pxr/usd/sdf/path.h>
 
 #include <cstddef>
 #include <optional>
+#include <string>
 
 namespace prism::usd {
 
@@ -28,6 +30,20 @@ inline std::optional<bool> ShadowCatcherValue(pxr::VtValue const& value, size_t 
     auto const& values = value.UncheckedGet<pxr::VtBoolArray>();
     if (values.size() == 1) return bool(values.AsConst().front());
     return instance < values.size() ? std::optional(bool(values.AsConst()[instance])) : std::nullopt;
+}
+
+// An array without a per-instance interpolation: its first value holds for all.
+inline bool OneShadowCatcherValueForAll(pxr::VtValue const& value, pxr::TfToken const& interpolation)
+{
+    return interpolation == "constant" && value.IsHolding<pxr::VtBoolArray>() &&
+        value.UncheckedGet<pxr::VtBoolArray>().size() > 1;
+}
+
+inline std::string ShadowCatcherArrayWarning(pxr::SdfPath const& path)
+{
+    return "primvars:prism:shadowCatcher of <" + path.GetString() + "> has several values but constant "
+           "interpolation: the first one holds for everything. A PointInstancer's value per instance needs "
+           "interpolation = \"vertex\"";
 }
 
 } // namespace prism::usd

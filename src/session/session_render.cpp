@@ -217,7 +217,11 @@ RenderResult Session::Impl::render(ProgressCallback const& progressCallback)
                     shadows.height = height;
                     shadows.settings = request.denoise;
                     shadows.cancel = &cancelRequested;
-                    device::DenoiseCoverage(*denoiser, shadows, alpha.data(), 1);
+                    try {
+                        device::DenoiseCoverage(*denoiser, shadows, alpha.data(), 1);
+                    } catch (device::DenoiseCancelled const&) {
+                    }
+                    throwIfCancelled();
                 }
             if (wants(Aov::Denoised)) result.aovs[Aov::Denoised] = adopt(denoised, alpha);
             if (options.denoisedColor) {
