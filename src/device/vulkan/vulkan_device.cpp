@@ -1186,7 +1186,9 @@ bool VulkanDevice::Impl::prepareScene(SceneManager& scene, std::string* error)
     const bool sameTopLevel = sameEntries && sameBytes(previousTransforms, d.instanceTransforms) &&
         previousInstances.size() == d.instances.size() &&
         std::equal(d.instances.begin(), d.instances.end(), previousInstances.begin(),
-                   [](GpuInstance const& a, GpuInstance const& b) { return a.info.x == b.info.x; });
+                   [](GpuInstance const& a, GpuInstance const& b) {
+                       return a.info.x == b.info.x && ((a.info.y ^ b.info.y) & kInstanceShadowCatcher) == 0u;
+                   });
     const bool direct = gpu::TracesRecords(d.instances, instanceSplit);
     const std::vector<GpuInstance> split =
         direct ? std::vector<GpuInstance>() : gpu::TracedInstances(d.instances, instanceSplit);

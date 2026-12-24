@@ -389,9 +389,9 @@ int main(int argc, char** argv)
             UsdShadeMaterialBindingAPI(box0.GetPrim()).Bind(UsdShadeMaterial(stage->GetPrimAtPath(LookPath("Red"))));
         }, Structures::Any, true);
         const UsdPrim ground = stage->GetPrimAtPath(SdfPath("/World/Ground"));
-        auto markGround = [&](bool catcher) {
-            UsdGeomPrimvarsAPI(ground).CreatePrimvar(TfToken("prism:shadowCatcher"), SdfValueTypeNames->Bool,
-                                                     UsdGeomTokens->constant).Set(catcher);
+        auto mark = [](UsdPrim const& prim, bool catcher) {
+            UsdGeomPrimvarsAPI(prim).CreatePrimvar(TfToken("prism:shadowCatcher"), SdfValueTypeNames->Bool,
+                                                   UsdGeomTokens->constant).Set(catcher);
         };
         auto placeLight = [&](UsdPrim const& light, GfVec3d const& position, float intensity) {
             UsdLuxLightAPI(light).CreateIntensityAttr(VtValue(intensity));
@@ -399,8 +399,14 @@ int main(int argc, char** argv)
             xformable.ClearXformOpOrder();
             xformable.AddTransformOp().Set(GfMatrix4d(1).SetTranslate(position));
         };
-        step("mark a shadow catcher", [&] { markGround(true); }, Structures::NoneBuilt, true);
+        // A box throws its shadow on the ground, where a stale mask of its instance
+        // shows. The move between two marks builds the masks anew.
+        step("mark a box as a shadow catcher", [&] { mark(box3.GetPrim(), true); }, Structures::NoneBuilt, true);
+        step("unmark it", [&] { mark(box3.GetPrim(), false); }, Structures::NoneBuilt, true);
+        step("mark the ground", [&] { mark(ground, true); }, Structures::NoneBuilt, true);
+        step("mark the box too", [&] { mark(box3.GetPrim(), true); }, Structures::NoneBuilt, true);
         step("move an object over it", [&] { Place(box0.GetPrim(), -1.2, 0.8, 10.0); }, Structures::NoneBuilt, true);
+        step("unmark the box alone", [&] { mark(box3.GetPrim(), false); }, Structures::NoneBuilt, true);
         step("move the shadow catcher", [&] {
             UsdGeomXformable(ground).AddTranslateOp().Set(GfVec3d(0, -0.5, 0));
         }, Structures::NoneBuilt, true);
@@ -416,7 +422,7 @@ int main(int argc, char** argv)
             placeLight(light.GetPrim(), GfVec3d(2.0, 3.0, 0.5), 40.0f);
         }, Structures::Any, true);
         step("remove the object over it", [&] { stage->RemovePrim(added); }, Structures::Any, true);
-        step("unmark the shadow catcher", [&] { markGround(false); }, Structures::NoneBuilt, true);
+        step("unmark the shadow catcher", [&] { mark(ground, false); }, Structures::NoneBuilt, true);
         // A card above the boxes that shows the camera its back, without a
         // material: back faces of one that may transmit are never culled.
         UsdGeomMesh card = DefineMesh(stage, SdfPath("/World/Card"),
