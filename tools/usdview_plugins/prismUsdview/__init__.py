@@ -31,7 +31,8 @@ space to the colour space PrismRT reports for the AOV
 In openColorIO mode the view is the saved one; without one, the config's
 default (for the studio config ACES 2.0 SDR on sRGB) unless
 PRISM_USDVIEW_OCIO_DISPLAY or PRISM_USDVIEW_OCIO_VIEW choose another (see
-startup_ocio_view).
+startup_ocio_view), or a launcher started usdview and OpenUSD cannot display
+that one (see displayable_ocio_view).
 
 Default dome light: usdview saves Lights > "Enable Default Dome Light" in its
 state file, and the extension leaves it alone unless
@@ -64,6 +65,7 @@ stands on.
 """
 
 import os
+import re
 import time
 
 from pxr import Gf, Tf, UsdGeom, Vt
@@ -209,17 +211,72 @@ def startup_ocio_view(environ=os.environ):
     return (display or _STUDIO_DISPLAY, view)
 
 
+def _names_lookup_tables(uri):
+    """Whether an OpenColorIO config names lookup tables, read from its name or
+    text. An archive (.ocioz) counts as one that does."""
+    if uri.startswith("ocio://"):
+        return "aces-v1." not in uri
+    try:
+        with open(uri, "rb") as config:
+            text = config.read()
+    except OSError:  # usdview reports it.
+        return False
+    return text.startswith(b"PK") or bool(re.search(rb"FileTransform|ACES-OUTPUT[^,}\n]*_2\.\d", text))
+
+
+def displayable_ocio_view(environ=os.environ):
+    """(mode, view) for a start on the default view of the config in $OCIO.
+
+    OpenUSD's colour correction cannot display views with 1D or 2D LUT
+    textures, among them all ACES 2.0 views: they are black on OpenGL and
+    Vulkan and too dark on Metal. Such a view is replaced by the first one of
+    its display without them, Un-tone-mapped before the others, or else by the
+    sRGB mode. View None keeps the config's.
+    """
+    display, view = _STUDIO_DISPLAY, None
+    try:
+        import PyOpenColorIO as OCIO
+        config = OCIO.GetCurrentConfig()
+        display = config.getDefaultDisplay()
+
+        def has_luts(name):
+            shader = OCIO.GpuShaderDesc.CreateShaderDesc()
+            transform = OCIO.DisplayViewTransform(src=OCIO.ROLE_SCENE_LINEAR, display=display, view=name)
+            config.getProcessor(transform).getDefaultGPUProcessor().extractGpuShaderInfo(shader)
+            return any(True for _ in shader.getTextures())
+
+        if not has_luts(config.getDefaultView(display)):
+            return ("openColorIO", None)
+        views = sorted((v for v in config.getViews(display) if v != "Raw"), key=lambda v: v != "Un-tone-mapped")
+        view = next((v for v in views if not has_luts(v)), None)
+    except ImportError:  # The Linux packages have no bindings.
+        uri = environ.get("OCIO", "")
+        if not _names_lookup_tables(uri):
+            return ("openColorIO", None)
+        if uri.startswith("ocio://"):
+            view = "Un-tone-mapped"
+    except Exception as error:  # A config that usdview reports itself.
+        Tf.Status("prismUsdview: the OpenColorIO view was not checked: %s" % error)
+        return ("openColorIO", None)
+    Tf.Warn("prismUsdview: this OpenColorIO config uses lookup tables, which OpenUSD cannot display; usdview starts with "
+            "%s. %s=default keeps the config's default view." %
+            ("the view \"%s\"" % view if view else "the sRGB colour correction", OCIO_VIEW_ENV))
+    return ("openColorIO", (display, view)) if view else ("sRGB", None)
+
+
 def _apply_color_correction(api):
     # Plugins load before the stage and the viewport, so the first image already
     # uses this mode (usdview documents this order for global settings).
     settings = api.dataModel.viewSettings
     mode = startup_color_correction(settings.colorCorrectionMode)
+    view = startup_ocio_view()
+    if (mode == "openColorIO" and not settings.ocioSettings.view and os.environ.get(COLOR_CORRECTION_ENV)
+            and not os.environ.get(OCIO_VIEW_ENV)):
+        mode, view = displayable_ocio_view()
     if mode != settings.colorCorrectionMode:
         settings.colorCorrectionMode = mode
-    if mode == "openColorIO":
-        view = startup_ocio_view()
-        if view and not settings.ocioSettings.view:
-            settings.setOcioSettings(display=view[0], view=view[1])
+    if mode == "openColorIO" and view and not settings.ocioSettings.view:
+        settings.setOcioSettings(display=view[0], view=view[1])
 
 
 def _apply_default_dome_light(api):

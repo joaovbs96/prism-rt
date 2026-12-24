@@ -1,6 +1,7 @@
 """Focused tests for the stock-usdview Prism instance-selection shim."""
 
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +9,10 @@ from unittest import mock
 
 from pxr import Gf, Plug, Sdf, Tf, Usd, UsdGeom, UsdLux, Vt
 from pxr.Usdviewq.qt import QtWidgets
+try:
+    import PyOpenColorIO  # After pxr, so that both use one OpenColorIO library.
+except ImportError:
+    PyOpenColorIO = None
 
 import prismUsdview
 
@@ -194,8 +199,6 @@ class UsdviewSelectionPluginTest(unittest.TestCase):
         self.assertTrue(settings.domeLightEnabled)
         settings.domeLightEnabled = False
         self.assertFalse(settings.domeLightEnabled)
-        # The config's default display and view: nothing is set.
-        self.assertIsNone(settings.ocio)
         # The launchers' view fills an unset view only.
         settings = self._register_with({
             "OCIO": "ocio://studio-config-latest",
@@ -207,6 +210,41 @@ class UsdviewSelectionPluginTest(unittest.TestCase):
             prismUsdview.COLOR_CORRECTION_ENV: "openColorIO",
             prismUsdview.OCIO_VIEW_ENV: "Un-tone-mapped"}, view="Raw")
         self.assertIsNone(settings.ocio)
+
+    def test_launcher_start_avoids_views_openusd_cannot_display(self):
+        config = """ocio_profile_version: 2
+search_path: .
+roles: {default: linear, scene_linear: linear}
+displays:
+  Screen:
+    - !<View> {name: Film, colorspace: film}
+colorspaces:
+  - !<ColorSpace> {name: linear}
+  - !<ColorSpace> {name: film, from_scene_reference: !<%s}}
+"""
+        plain = ("sRGB - Display", "Un-tone-mapped")
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "film.spi1d").write_text(
+                "Version 1\nFrom 0.0 1.0\nLength 3\nComponents 1\n{\n0.0\n0.8\n1.0\n}\n", encoding="ascii")
+            table, curve = Path(folder) / "table.ocio", Path(folder) / "curve.ocio"
+            table.write_text(config % "FileTransform> {src: film.spi1d, interpolation: linear", encoding="ascii")
+            curve.write_text(config % "ExponentTransform> {value: 2.2, direction: inverse", encoding="ascii")
+            # The user's config, the variables set beside it, and the mode and view at start.
+            cases = (("ocio://studio-config-latest", {}, "openColorIO", plain),
+                     ("ocio://studio-config-latest", {prismUsdview.OCIO_VIEW_ENV: "default"}, "openColorIO", None),
+                     ("ocio://cg-config-v1.0.0_aces-v1.3_ocio-v2.1", {}, "openColorIO", None),
+                     (str(table), {}, "sRGB", None),
+                     (str(curve), {}, "openColorIO", None))
+            for uri, choice, mode, view in cases:
+                for bindings in (True, False) if PyOpenColorIO else (False,):
+                    module = mock.Mock(wraps=PyOpenColorIO, ROLE_SCENE_LINEAR="scene_linear") if bindings else None
+                    if bindings:
+                        module.GetCurrentConfig = lambda: PyOpenColorIO.Config.CreateFromFile(uri)
+                    with self.subTest(config=uri, choice=choice, bindings=bindings), \
+                            mock.patch.dict(sys.modules, {"PyOpenColorIO": module}):
+                        settings = self._register_with(
+                            {"OCIO": uri, prismUsdview.COLOR_CORRECTION_ENV: "openColorIO", **choice})
+                        self.assertEqual((settings.colorCorrectionMode, settings.ocio), (mode, view))
 
     def test_register_plugins_keeps_saved_preferences(self):
         # A plain usdview with the extension on its plug-in path (no launcher

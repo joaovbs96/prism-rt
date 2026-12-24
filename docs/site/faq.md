@@ -73,7 +73,7 @@ The usdview in PrismRT's packages can: they include OpenUSD file format plugins 
 
 OpenUSD 26.08 and 26.11.1 cannot display OpenColorIO views that use lookup textures: the viewport is black on Windows and Linux, and darker on macOS. This affects every renderer in usdview and usdrecord. The images that PrismRT writes are correct.
 
-- Use the `Un-tone-mapped` view, the default of the launchers and of PrismRT's written images.
+- Use the `Un-tone-mapped` view, the default of the launchers and of PrismRT's written images. With your own `OCIO` config, the launchers start on a view that OpenUSD can display.
 - Or use the `sRGB` colour correction mode.
 - Or render the final image with the command line.
 
