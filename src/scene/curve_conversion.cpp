@@ -95,6 +95,17 @@ struct Source {
     int offset = 0;  // in the vertex values
 };
 
+// The equal parts a linear segment is traced in.
+uint32_t LinearParts(double length, double radius)
+{
+    // The hits' error grows with the square of a piece's length. Embree's is up to 0.003
+    // radii at 100 radii and 0.2 at 800, and its rays miss pieces above about 2000.
+    constexpr double kMostRadii = 100.0;
+    // Bounds the memory of long and very thin segments.
+    constexpr double kMost = 16.0;
+    return radius > 0.0 ? uint32_t(std::clamp(std::ceil(length / (kMostRadii * radius)), 1.0, kMost)) : 1u;
+}
+
 } // namespace
 
 void CubicWeights(Basis basis, double t, double w[4], double d[4])
@@ -480,12 +491,18 @@ ConvertedCurves Convert(CurvesDesc const& desc, double defaultWidth, bool checkO
             continue;
         }
 
-        // The curve's vertices: its segments' ends.
+        // The curve's vertices: its segments' ends, and those of their parts.
         std::vector<Sample> samples;
         std::vector<double> params;
         for (uint32_t s = 0; s < layout.segments; ++s) {
+            const Sample end = evaluate(s, 1.0);
             samples.push_back(evaluate(s, 0.0));
             params.push_back(double(s) / layout.segments);
+            const uint32_t parts = LinearParts(Length(end.p - samples.back().p), std::max(samples.back().r, end.r));
+            for (uint32_t k = 1; k < parts; ++k) {
+                samples.push_back(evaluate(s, double(k) / parts));
+                params.push_back((s + double(k) / parts) / layout.segments);
+            }
         }
         samples.push_back(evaluate(layout.segments - 1, 1.0));
         params.push_back(1.0);
