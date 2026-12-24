@@ -1,8 +1,11 @@
 // prism:paths:transparentBackground in a live view (CPU device): it applies
 // without converting the scene again, gives the image of a fresh render with
-// it, and set back gives the first image again.
+// it, and set back gives the first image again. A denoised preview cleans the
+// alpha too.
 #include "integration_fixture.h"
+#include "device/denoiser.h"
 
+#include <cmath>
 #include <iostream>
 #include <vector>
 
@@ -20,10 +23,37 @@ void Set(Fixture& fixture, bool transparent)
     fixture.bridge->SetSettings(settings);
 }
 
-void Populate(Fixture& fixture)
+void Populate(Fixture& fixture, float opacity = 1.0f)
 {
-    fixture.scene->AddPrims({{SdfPath("/Plane"), HdPrimTypeTokens->mesh, Plane()},
+    fixture.scene->AddPrims({{SdfPath("/Plane"), HdPrimTypeTokens->mesh, Plane(0.0f, opacity)},
                              {SdfPath("/Dome"), HdPrimTypeTokens->domeLight, Dome()}});
+}
+
+// The spread of the alpha in the middle of a half transparent plane's preview.
+float PreviewSpread(Fixture& fixture, bool denoise)
+{
+    auto settings = fixture.bridge->GetSettings();
+    // Only a direct preview is denoised.
+    settings.previewMode = std::decay_t<decltype(settings)>::PreviewMode::Direct;
+    settings.previewDenoise = denoise;
+    fixture.bridge->SetSettings(settings);
+    fixture.Preview();
+    const auto stats = fixture.bridge->GetStats();
+    const auto denoised = stats.find("previewDenoised");
+    Require(denoised != stats.end() && denoised->second == VtValue(denoise),
+            "The preview is not denoised as set");
+    const auto image = Read<float>(fixture.color);
+    float sum = 0.0f, squares = 0.0f;
+    int count = 0;
+    for (int y = Fixture::Size * 3 / 8; y < Fixture::Size * 5 / 8; ++y)
+        for (int x = Fixture::Size * 3 / 8; x < Fixture::Size * 5 / 8; ++x, ++count) {
+            const float alpha = image[(size_t(y) * Fixture::Size + x) * 4 + 3];
+            sum += alpha;
+            squares += alpha * alpha;
+        }
+    const float mean = sum / float(count);
+    Require(mean > 0.1f && mean < 0.9f, "The half transparent plane is not in the preview");
+    return std::sqrt(std::max(squares / float(count) - mean * mean, 0.0f));
 }
 
 } // namespace
@@ -62,6 +92,13 @@ int RunTransparentBackgroundEditTests()
         fixture.Render();
         Require(Read<float>(fixture.color) == opaque, "The setting set back differs from the first render");
         Require(builds() == before, "The setting converted the scene again");
+        if (prism::device::DenoisingAvailable()) {
+            Fixture half;
+            Populate(half, 0.5f);
+            Set(half, true);
+            const float raw = PreviewSpread(half, false), clean = PreviewSpread(half, true);
+            Require(clean < 0.6f * raw, "The denoised preview's alpha is as noisy as the raw one's");
+        }
         std::cout << "Transparent background edit tests passed\n";
         return 0;
     } catch (std::exception const& error) {
