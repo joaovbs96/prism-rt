@@ -46,6 +46,8 @@ if(PRISM_BUILD_HYDRA AND PRISM_ENABLE_VULKAN AND TARGET prism_compare_images)
                 FIXTURES_SETUP ${_prefix}
                 FAIL_REGULAR_EXPRESSION "magenta error material;cannot render the scene on the GPU")
         endforeach()
+        # The full kernel is a long compile: room for a machine that runs other builds.
+        set_tests_properties(${_prefix}_all PROPERTIES TIMEOUT 1200)
         if(_check STREQUAL "exact")
             set(_compare --exact)
         else()
