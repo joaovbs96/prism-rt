@@ -6,6 +6,7 @@
 #include "scene/cubic_curves.h"
 #include "scene/curve_conversion.h"
 #include "scene/geometry.h"
+#include "scene/linear_curves.h"
 #include "core/ray.h"
 
 #include <algorithm>
@@ -60,8 +61,9 @@ public:
                                                                      sizeof(unsigned), data.pieces.size()));
         std::copy(data.pieces.begin(), data.pieces.end(), index);
         vertex_count = int(vertices);
-        rtcSetGeometryIntersectFilterFunction(geom, LeavingFilter);
-        rtcSetGeometryOccludedFilterFunction(geom, LeavingFilter);
+        rtcSetGeometryUserData(geom, &data);
+        rtcSetGeometryIntersectFilterFunction(geom, prism::curves::LeavingFilter);
+        rtcSetGeometryOccludedFilterFunction(geom, prism::curves::LeavingFilter);
         rtcCommitGeometry(geom);
         geomid = rtcAttachGeometry(scene, geom);
         return geomid;
@@ -196,20 +198,6 @@ private:
     float segmentU(unsigned piece, float t) const
     {
         return (float(piece % cubic->halves) + t) / float(cubic->halves);
-    }
-
-    // Curves are thin: a ray that starts inside a tube (a transmission through
-    // a fibre, a shadow ray to a light behind it) leaves it without a hit.
-    // Embree reports those exits, with the outward normal along the ray.
-    static void LeavingFilter(const RTCFilterFunctionNArguments* args)
-    {
-        for (unsigned i = 0; i < args->N; ++i) {
-            if (args->valid[i] == 0) continue;
-            const float d = RTCRayN_dir_x(args->ray, args->N, i) * RTCHitN_Ng_x(args->hit, args->N, i) +
-                            RTCRayN_dir_y(args->ray, args->N, i) * RTCHitN_Ng_y(args->hit, args->N, i) +
-                            RTCRayN_dir_z(args->ray, args->N, i) * RTCHitN_Ng_z(args->hit, args->N, i);
-            if (d > 0.0f) args->valid[i] = 0;
-        }
     }
 
     int stOffset = -1;

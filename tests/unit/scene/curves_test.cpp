@@ -236,6 +236,39 @@ void TestConversion()
           "line: no widths: half the default width");
     check(std::abs(straight.curveLengths[0] - 3.0f) < 1e-5f, "line: length");
 
+    // A long one: equal parts of at most 100 radii, with the values between its ends.
+    line.points = {0, 0, 0, 0, 0, 300};
+    const auto parts = prism::curves::Convert(line.build(), 2.0);
+    check(parts.pieces.size() == 3 && parts.vertices.size() == 16, "long line: three pieces");
+    check(parts.vertices.size() == 16 && std::abs(parts.vertices[4 * 1 + 2] - 100.0f) < 1e-4f &&
+              std::abs(parts.curveU[2] - 2.0f / 3.0f) < 1e-6f,
+          "long line: equal pieces");
+    check(std::abs(parts.curveLengths[0] - 300.0f) < 1e-3f, "long line: length");
+    // Widths and primvars along it do not change where it is cut, in equal parts of the
+    // widest radius; the next segment is short and stays whole.
+    Curves taper;
+    taper.points = {0, 0, 0, 0, 0, 800, 0, 1, 800};
+    taper.counts = {3};
+    taper.widths = {4, 1, 1};
+    taper.desc.type = Type::Linear;
+    const std::vector<float> along{0, 8, 9};
+    taper.desc.primvars.push_back({"heat", prism::Interpolation::Vertex, View(along, 1, prism::DataType::Float32)});
+    const std::vector<float> varying{4, -4, 0};
+    taper.desc.primvars.push_back({"shade", prism::Interpolation::Varying, View(varying, 1, prism::DataType::Float32)});
+    const auto cut = prism::curves::Convert(taper.build(), 1.0);
+    check(cut.pieces.size() == 5 && cut.curveU.size() == 6 && cut.primvarValues.size() == 12, "taper: four parts and one");
+    for (size_t i = 0; i < 5 && cut.curveU.size() == 6 && cut.primvarValues.size() == 12; ++i) {
+        const float t = float(i) / 4.0f;
+        check(std::abs(cut.vertices[4 * i + 2] - 800.0f * t) < 1e-3f &&
+                  std::abs(cut.vertices[4 * i + 3] - (2.0f - 1.5f * t)) < 1e-6f &&
+                  std::abs(cut.primvarValues[2 * i] - 8.0f * t) < 1e-5f &&
+                  std::abs(cut.primvarValues[2 * i + 1] - (4.0f - 8.0f * t)) < 1e-5f && std::abs(cut.curveU[i] - 0.5f * t) < 1e-6f,
+              "taper: values at cut " + std::to_string(i));
+    }
+    // A very thin line stays at 16 parts.
+    line.points = {0, 0, 0, 0, 0, 1000000};
+    check(prism::curves::Convert(line.build(), 2.0).pieces.size() == 16, "very long line: sixteen pieces");
+
     // A periodic linear square closes on itself.
     Curves square;
     square.points = {0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0};

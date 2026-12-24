@@ -69,9 +69,31 @@ struct RoundConeRoot {
     float3 ng;
 };
 
+// Whether a ray that hits a piece at `t`, entering it, starts on the piece's surface: no
+// higher above the hit's tangent plane than the hits' rounding error, which grows with the
+// square of a piece's length. Such a ray goes into the tube it starts on. Up to 30 radii
+// the ray's offset covers the error: a piece hit there is another one, near or crossing.
+bool roundConeStartsOn(float t, float3 direction, float3 ng, float4 v0, float4 v1, float u)
+{
+    const float3 dP = roundConeXyz(v1) - roundConeXyz(v0);
+    const float radius = v0.w + u * (v1.w - v0.w);
+    if (dot(dP, dP) <= 900.0f * radius * radius) return false;
+    const float error = min(3.0e-8f * dot(dP, dP), 0.25f * radius * radius);
+    return -t * dot(direction, ng) * radius <= error * sqrt(dot(ng, ng));
+}
+
+// Whether a ray that only enters pieces has no hit at a root: it leaves the piece there, or
+// starts on it. Rounding can put both roots of a grazing ray at the middle of its way
+// through the piece, so this holds for either.
+bool roundConePasses(float t, float3 direction, float3 ng, float4 v0, float4 v1, float u)
+{
+    return dot(direction, ng) > 0.0f || roundConeStartsOn(t, direction, ng, v0, v1, u);
+}
+
 // `left`, `right`: the neighbouring pieces exist (Embree's neighbour flags);
 // `exits`: report exit roots (a ray from inside a tube hits its wall);
-// without, roots whose normal faces along the ray are skipped.
+// without, roots whose normal faces along the ray are skipped, and so is a
+// piece the ray starts on and goes into.
 RoundConeHit roundConeIntersect(float3 originIn, float3 direction, float4 v0, float4 v1, float4 vL, float4 vR,
                                 bool left, bool right, float tnear, float tfar, bool exits)
 {
@@ -199,14 +221,16 @@ RoundConeHit roundConeIntersect(float3 originIn, float3 direction, float4 v0, fl
     }
     // The entry, else the exit, within the ray's interval.
     const float entry = lower.t + shift;
-    if (isfinite(lower.t) && entry >= tnear && entry <= tfar && (exits || !(dot(direction, lower.ng) > 0.0f))) {
+    if (isfinite(lower.t) && entry >= tnear && entry <= tfar &&
+        (exits || !roundConePasses(entry, direction, lower.ng, v0, v1, lower.u))) {
         hit.t = entry;
         hit.u = lower.u;
         hit.ng = lower.ng;
         return hit;
     }
     const float leave = upper.t + shift;
-    if (isfinite(upper.t) && leave >= tnear && leave <= tfar && (exits || !(dot(direction, upper.ng) > 0.0f))) {
+    if (isfinite(upper.t) && leave >= tnear && leave <= tfar &&
+        (exits || !roundConePasses(leave, direction, upper.ng, v0, v1, upper.u))) {
         hit.t = leave;
         hit.u = upper.u;
         hit.ng = upper.ng;
