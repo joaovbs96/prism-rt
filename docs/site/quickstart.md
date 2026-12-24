@@ -4,9 +4,9 @@ Render a first image with a package, with Python, or from a source build.
 
 ## From a package
 
-Download the package for your system from [Releases](https://github.com/joaovbs96/prism-rt/releases) and extract it. On Windows, extract it to a [short folder](get-started/install.md#keep-the-path-short). On macOS, first run `xattr -dr com.apple.quarantine PrismRT`.
+Download the package for your system from [Releases](https://github.com/joaovbs96/prism-rt/releases) and extract it. On Windows, extract it to a [short folder](get-started/install.md#keep-the-path-short). On macOS, first run `xattr -dr com.apple.quarantine prismrt-<version>`.
 
-In the `PrismRT` folder:
+In the `prismrt-<version>` folder:
 
 ```powershell
 .\prism_render.bat          # Windows
