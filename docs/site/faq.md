@@ -18,7 +18,7 @@ The material did not load or compile. The log names it and gives the reason. `PR
 
 ## Why is my scene lit without lights?
 
-A scene with no lights, no dome light and no emissive geometry gets the [default dome](usd_support.md#default-dome). Use `--default-dome false`, or turn off **Lights > Enable Default Dome Light** in usdview.
+A scene with no lights, no dome light and no emissive geometry or volume gets the [default dome](usd_support.md#default-dome). Use `--default-dome false`, or turn off **Lights > Enable Default Dome Light** in usdview.
 
 <figure markdown="span">
   ![An orange chair lit by a soft grey environment](../images/guides/cli_light_default.jpg){ loading=lazy width="400" }
