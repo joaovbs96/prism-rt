@@ -111,10 +111,12 @@ size_t MaxDriverSpirvBytes();
 PRISM_INTERNAL_API std::string DriverSpirvLimitError(size_t bytes, std::string_view shader);
 // The estimated memory of the driver's compile of `spirvBytes` of SPIR-V.
 PRISM_INTERNAL_API uint64_t DriverCompileBytes(size_t spirvBytes);
-// The estimated peak memory of DXC compiling `hlslBytes` of HLSL to SPIR-V.
+// The estimated peak memory of DXC compiling a material callable of `hlslBytes`.
 // DXC's memory follows the code it legalizes: a program's sample part takes
 // a little over half of the whole's, its evaluate part less than half.
 PRISM_INTERNAL_API uint64_t DxcCompileBytes(size_t hlslBytes, MaterialCallPart part = MaterialCallPart::Whole);
+// The same for a kernel (raygen) source, from its size and features.
+PRISM_INTERNAL_API uint64_t DxcKernelBytes(std::string_view source);
 // The memory concurrent compiles may take together
 // (PRISM_VULKAN_DRIVER_MEMORY_MIB; default a quarter of what the process may
 // commit: the physical memory, or its job's memory limit when lower).

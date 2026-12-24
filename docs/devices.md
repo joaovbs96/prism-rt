@@ -147,7 +147,7 @@ Besides the variables above, these are for tuning and diagnosis. The images stay
 | `PRISM_DXC_DEFAULT` | The DXC that comes with a package or wheel, which sets this variable; used when `PRISM_DXC` is not set |
 | `PRISM_GPU_STRICT=1` | Ends the process (exit code 3) on any GPU shader failure or fallback from a GPU device to the CPU |
 | `PRISM_TEST_BROKEN_SHADER=1`, `=2` or `=3` | Tests only: breaks every kernel (`1`), only the light AOV variant (`2`) or only the kernels that contain the materials (`3`) |
-| `PRISM_DXC_MEMORY_MIB` | Memory limit of a DXC process in MiB; default a quarter of the RAM, at most 8 GiB. Windows only |
+| `PRISM_DXC_MEMORY_MIB` | Memory limit of a DXC process in MiB; default a quarter of the RAM, at most 8 GiB. Windows and Linux; on Linux it limits the address space |
 | `PRISM_VULKAN_RETRY_LARGE=1` | Retries kernels that exceeded `PRISM_DXC_MEMORY_MIB` in an earlier run |
 | `PRISM_VULKAN_SPLIT_CUTOUTS=1` | Separates opaque and cutout triangles of a mesh, for faster shadow rays |
 | `PRISM_VULKAN_HARDWARE_CULLING=0` | Culls back faces in the shader instead of the hardware |
