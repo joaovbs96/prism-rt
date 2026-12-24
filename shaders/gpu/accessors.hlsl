@@ -167,12 +167,12 @@ void gpu_store_output(uint index, float4 value)
 }
 // Two entries per pixel: the sum of all samples (with their coverage in w)
 // and of the even-numbered ones (the adaptive sampling error estimate; their
-// coverage only where shadow catchers put shadows in it).
+// coverage only where it is noisy too: SceneManager::noisyCoverage).
 void gpu_accumulate(uint pixel, float3 value, float coverage, bool even)
 {
     RWStructuredBuffer<float4> b = accumulationBuffer();
     b[2u * pixel] = b[2u * pixel] + float4(value, coverage);
-#if PRISM_FEATURE_SHADOW_CATCHER
+#if PRISM_FEATURE_SHADOW_CATCHER || PRISM_FEATURE_TRANSPARENT_BACKGROUND
     if (even) b[2u * pixel + 1u] = b[2u * pixel + 1u] + float4(value, coverage);
 #else
     if (even) b[2u * pixel + 1u] = b[2u * pixel + 1u] + float4(value, 0.0f);

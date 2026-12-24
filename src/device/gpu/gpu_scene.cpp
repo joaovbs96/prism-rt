@@ -786,6 +786,7 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
     data.analyticLights = lights.analyticCount;
     data.lightLobes = lights.lobes;
     data.samplingOptions = SamplingOptions(scene, lights);
+    data.transparentBackground = scene.transparentBackground;
     GpuLights target{data.lights, data.lightAlias, data.materials, data.instances, data.primitiveMaterials};
     ApplyLightTable(lights, target, [&](std::shared_ptr<const prism::TextureResource> const& resource) {
         return builder.image(resource);

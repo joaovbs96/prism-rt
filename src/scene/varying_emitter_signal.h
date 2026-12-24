@@ -15,7 +15,8 @@
 // - what a front end knows of the scene before its materials compile
 //   (SceneOutlook: lights, domes, spheres; NoteScene);
 // - the render settings that select kernel features (SettingsOutlook:
-//   culled back faces, texture streaming, manifold estimation; NoteSettings).
+//   culled back faces, texture streaming, manifold estimation, the
+//   transparent background; NoteSettings).
 // The notes outlive the scene: a later scene of the renderer at worst costs a
 // variant that goes unused; they never change an image. Each renderer has its
 // own (RendererContext::varyingEmitters); materials note on the one in their
@@ -68,6 +69,7 @@ struct SettingsOutlook {
     bool honorDoubleSided = false; // prism:geometry:honorDoubleSided (back faces of single-sided geometry culled)
     bool textureStreaming = true;  // prism:materials:textureStreaming
     bool mnee = true;              // prism:paths:mnee (manifold next-event estimation)
+    bool transparentBackground = false; // prism:paths:transparentBackground
     bool operator==(SettingsOutlook const&) const = default;
 };
 

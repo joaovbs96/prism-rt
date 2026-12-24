@@ -70,7 +70,8 @@ void PreparedDevice::prepare(std::shared_ptr<RendererContext> const& context, de
     // Before the scene loads its textures and compiles its materials.
     device::RequestTextureCopiesFor(preference);
     if (auto const& signal = context->varyingEmitters())
-        signal->NoteSettings({settings.honorDoubleSided, settings.textureStreaming, settings.nee.mnee != MneeMode::Off});
+        signal->NoteSettings({settings.honorDoubleSided, settings.textureStreaming, settings.nee.mnee != MneeMode::Off,
+                              settings.transparentBackground});
     std::lock_guard lock(m_mutex);
     if (m_creation.valid() && m_preference == preference) return;
     ReleaseDeviceCreation(std::move(m_creation), true);

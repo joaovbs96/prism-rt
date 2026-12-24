@@ -793,6 +793,7 @@ void Scene::Impl::publish(std::shared_ptr<Revision> next, std::optional<std::vec
         manager.domeFolding = renderSettings.domeFolding;
         manager.mneeMode = renderSettings.mnee;
         manager.causticPassMode = renderSettings.causticPass;
+        manager.setTransparentBackground(renderSettings.transparentBackground, backdrop.has_value());
         manager.textureFiltering = renderSettings.textureFiltering;
         manager.honorDoubleSided = renderSettings.honorDoubleSided;
         manager.textureStreaming = renderSettings.textureStreaming;
