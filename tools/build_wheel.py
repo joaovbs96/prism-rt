@@ -24,7 +24,8 @@ from them with the standard library only (docs/python_build.md, "Wheel"):
   resources and plugin/usd, without Storm, GL, usdview and the execution
   system: USD_UNUSED), found only by ``prismrt.usd``; plugin/usd also holds
   the pbrt-v4, Mitsuba 3, glTF and OBJ plugins (SCENE_PLUGINS), which USD
-  finds there by itself;
+  finds there by itself; of hdx, which is left out, lib/usd keeps the default
+  dome texture (DEFAULT_DOME_TEXTURE);
 - ``prismrt/materialx/libraries``: the MaterialX data libraries;
 - ``prismrt/licenses/``: the licences of everything bundled.
 
@@ -52,6 +53,7 @@ import argparse
 import base64
 import csv
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -64,6 +66,7 @@ import sysconfig
 import tempfile
 import textwrap
 import time
+import urllib.request
 import zipfile
 from pathlib import Path
 
@@ -98,6 +101,12 @@ USD_UNUSED_RESOURCES = {
     "esf", "esfUsd", "exec", "execGeom", "execIr", "execUsd", "glf", "hdGp", "hdSt", "hdx", "hgiGL",
     "usdExecImaging", "usdImagingGL", "usdIrImaging", "usdProcImaging", "usdSkelImaging", "usdVolImaging",
 }
+# USD's default dome texture below lib/, shipped without hdx. A USD build without GPU
+# imaging (the release wheels') has none: it is then downloaded and checked.
+DEFAULT_DOME_TEXTURE = "usd/hdx/resources/textures/StinsonBeach.hdr"
+DEFAULT_DOME_URL = ("https://raw.githubusercontent.com/PixarAnimationStudios/OpenUSD/{tag}/"
+                    "pxr/imaging/hdx/textures/StinsonBeach.hdr")  # tag: tools/deps.json, "openusd"
+DEFAULT_DOME_SHA256 = "4897697c757edc524dc9b7bcc692e8e05a7f02dbede3e30d2291dc0831dece17"
 # vk_oidn's prefilter networks, read at run time from vk_oidn/ beside prism.dll
 # (or PRISM_VK_OIDN_WEIGHTS; src/device/vulkan/vulkan_denoiser.cpp).
 VK_OIDN_WEIGHTS = ("rt_alb", "rt_alb_large", "rt_nrm", "rt_nrm_large")
@@ -570,6 +579,25 @@ def copy_resources(package: Path, with_usd: bool) -> None:
     if with_usd:
         copy_tree(ROOT / "resources/shaderball", package / "resources/shaderball", skip=(".gitattributes",))
         copy(ROOT / "resources/material_preview.usda", package / "resources/material_preview.usda")
+
+
+def copy_default_dome_texture(usd_lib: Path, package: Path) -> None:
+    """USD's default dome texture into the wheel's usd/lib."""
+    source = usd_lib / DEFAULT_DOME_TEXTURE
+    destination = package / "usd/lib" / DEFAULT_DOME_TEXTURE
+    if source.is_file():
+        copy(source, destination)
+        return
+    url = DEFAULT_DOME_URL.format(tag=json.loads((ROOT / "tools/deps.json").read_text(encoding="utf-8"))["openusd"]["tag"])
+    try:
+        with urllib.request.urlopen(url, timeout=120) as response:
+            data = response.read()
+    except (OSError, http.client.HTTPException) as error:
+        raise SystemExit(f"cannot download USD's default dome texture from {url}: {error}") from None
+    if hashlib.sha256(data).hexdigest() != DEFAULT_DOME_SHA256:
+        raise SystemExit(f"{url}: not the expected file (SHA-256)")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_bytes(data)
 
 
 def read_version() -> str:
@@ -1352,6 +1380,7 @@ def main() -> int:
     #    lib/usd and plugin/usd relative to usd_plug.dll).
     if with_usd:
         copy_tree(usd_lib / "usd", package / "usd/lib/usd", skip_dirs=USD_UNUSED_RESOURCES)
+        copy_default_dome_texture(usd_lib, package)
         if plugins.is_dir():
             if (plugins / "plugInfo.json").is_file():
                 copy(plugins / "plugInfo.json", package / "usd/plugin/usd/plugInfo.json")

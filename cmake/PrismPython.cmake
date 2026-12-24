@@ -144,13 +144,14 @@ foreach(_source IN LISTS PRISM_PYTHON_SOURCES)
     list(APPEND _prism_python_copied "${PRISM_PYTHON_PACKAGE_DIR}/${_name}")
 endforeach()
 
-# The build tree's DLL directories and environment defaults (prismrt/_dll.py).
+# The build tree's DLL directories and environment defaults (prismrt/_dll.py). The glTF and OBJ
+# plugins' bin is one: built with --for-wheel, they don't search PATH for the library they link.
 set(_prism_python_dll_dirs "$<TARGET_FILE_DIR:prism>" "$<TARGET_FILE_DIR:prism_usd>" "$<TARGET_FILE_DIR:usd>")
 foreach(_dir IN ITEMS "${PRISM_IMAGE_DEPS_BIN}" "${PRISM_TBB_REDIST}" "${PRISM_EMBREE_RUNTIME_DIR}"
         "${PRISM_EMBREE_BUILD_RUNTIME}" "${PRISM_OIDN_RUNTIME}" "${PRISM_OPENVDB_RUNTIME}" "${MDL_SDK_DIR}/bin"
         "${MDL_SDK_DIR}/nt-x86-64/lib"
         "${PRISM_USD_ROOT}/bin" "${PRISM_USD_ROOT}/lib" "${PRISM_OPENSUBDIV_ROOT}/bin"
-        "${PRISM_MATERIALX_ROOT}/bin" "${PRISM_MATERIALX_ROOT}/lib")
+        "${PRISM_MATERIALX_ROOT}/bin" "${PRISM_MATERIALX_ROOT}/lib" "${PRISM_USD_FILEFORMATS_ROOT}/bin")
     if(_dir AND EXISTS "${_dir}" AND NOT _dir MATCHES "^/")
         list(APPEND _prism_python_dll_dirs "${_dir}")
     endif()
