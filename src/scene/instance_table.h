@@ -23,7 +23,9 @@ namespace prism::scene_detail {
 struct InstanceRecord {
     static constexpr uint32_t kLive = 1u << 31;     // the slot is in use
     static constexpr uint32_t kVisible = 1u << 30;
-    static constexpr uint32_t kExtras = kVisible - 1u;  // index + 1 (0: none)
+    static constexpr uint32_t kShadowCatcher = 1u << 29;
+    static constexpr uint32_t kLeftOut = 1u << 28;      // hidden, whatever kVisible says (InstanceTable::leaveOutCatchers)
+    static constexpr uint32_t kExtras = kLeftOut - 1u;  // index + 1 (0: none)
     double world[4][3] = {};  // the last column is (0, 0, 0, 1), or InstanceExtras has the matrix
     uint32_t generation = 0;
     uint32_t prototype = 0;
@@ -31,7 +33,8 @@ struct InstanceRecord {
     uint32_t state = 0;
     int32_t primId = -1, instanceId = -1;
     uint64_t userData = 0;
-    bool visible() const { return (state & kVisible) != 0u; }
+    bool visible() const { return (state & (kVisible | kLeftOut)) == kVisible; }
+    bool shadowCatcher() const { return (state & kShadowCatcher) != 0u; }
 };
 static_assert(sizeof(InstanceRecord) == 128 && std::is_trivially_copyable_v<InstanceRecord>);
 
@@ -74,6 +77,7 @@ struct InstanceRecords {
     }
     Matrix4d world(uint32_t slot) const { return world(bySlot.at(int(slot))); }
     bool visible(uint32_t slot) const { return bySlot.at(int(slot)).visible(); }
+    bool shadowCatcher(uint32_t slot) const { return bySlot.at(int(slot)).shadowCatcher(); }
     uint64_t handle(uint32_t slot) const { return (uint64_t(bySlot.at(int(slot)).generation) << 32) | slot; }
 };
 
@@ -99,6 +103,7 @@ public:
         PrototypeId prototype() const { return m_table->m_prototypes[m_record->prototype].value; }
         std::vector<MaterialId> const& materials() const { return m_table->m_materials[m_record->materials].ids; }
         bool visible() const { return m_record->visible(); }
+        bool shadowCatcher() const { return m_record->shadowCatcher(); }
         int32_t primId() const { return m_record->primId; }
         int32_t instanceId() const { return m_record->instanceId; }
         uint64_t userData() const { return m_record->userData; }
@@ -161,6 +166,18 @@ public:
         InstanceRecord& record = writable(handle);
         record.state = (record.state & ~InstanceRecord::kVisible) | (visible ? InstanceRecord::kVisible : 0u);
     }
+    // Hides the shadow catchers, also those added later, or shows them again.
+    void leaveOutCatchers(bool leaveOut)
+    {
+        m_leaveOutCatchers = leaveOut;
+        if (m_catchers == 0) return;
+        for (int slot = 0; slot < int(m_records.bySlot.size()); ++slot)
+            if (m_records.bySlot.at(slot).shadowCatcher()) {
+                uint32_t& state = m_records.bySlot[slot].state;
+                state = (state & ~InstanceRecord::kLeftOut) | (leaveOut ? InstanceRecord::kLeftOut : 0u);
+            }
+    }
+    size_t shadowCatchers() const { return m_catchers; }
     void setMaterials(uint64_t handle, std::vector<MaterialId> materials)
     {
         InstanceRecord& record = writable(handle);
@@ -174,6 +191,7 @@ public:
         writeExtras(record, {});
         m_prototypes.release(record.prototype);
         m_materials.release(record.materials);
+        m_catchers -= record.shadowCatcher();
         record.state = 0u;
         m_free.push_back(uint32_t(handle));
     }
@@ -215,7 +233,11 @@ private:
         record.primId = desc.primId;
         record.instanceId = desc.instanceId;
         record.userData = desc.userData;
-        record.state = (record.state & ~InstanceRecord::kVisible) | (desc.visible ? InstanceRecord::kVisible : 0u);
+        m_catchers = m_catchers - record.shadowCatcher() + desc.shadowCatcher;
+        record.state &= ~(InstanceRecord::kVisible | InstanceRecord::kShadowCatcher | InstanceRecord::kLeftOut);
+        if (desc.visible) record.state |= InstanceRecord::kVisible;
+        if (desc.shadowCatcher) record.state |= InstanceRecord::kShadowCatcher;
+        if (desc.shadowCatcher && m_leaveOutCatchers) record.state |= InstanceRecord::kLeftOut;
         InstanceExtras extras;
         InstanceAttributes attributes{std::move(desc.primvars), std::move(desc.lightLinkCategories),
                                       std::move(desc.shadowLinkCategories)};
@@ -263,6 +285,8 @@ private:
     SharedValues<PrototypeValue> m_prototypes;
     SharedValues<MaterialsValue> m_materials;
     std::vector<uint32_t> m_freeExtras;
+    size_t m_catchers = 0;
+    bool m_leaveOutCatchers = false;
 };
 
 } // namespace prism::scene_detail

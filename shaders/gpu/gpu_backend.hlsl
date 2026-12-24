@@ -123,6 +123,10 @@ struct GpuBackend {
     // callables of dispersive programs; set before every dispersive hit.
     float dispersionWavelength;
 #endif
+#if PRISM_FEATURE_SHADOW_CATCHER
+    // The objects shadow rays meet (kBlockers*).
+    uint blockers;
+#endif
 
     // The weight of the path's texture lookups from here on (texture
     // streaming feedback); a no-op without streaming (Metal).
@@ -135,8 +139,22 @@ struct GpuBackend {
     }
 
     GpuHit intersect(PathRay ray) { return gpu_intersect(ray, kMaskAll); }
+#if PRISM_FEATURE_SHADOW_CATCHER
+    // `mask` (kMaskOpaque or kMaskNonOpaque) of the instances `blockers` picks.
+    uint blockerMask(uint mask)
+    {
+        return (blockers == kBlockersCatchers ? 0u : mask) | (blockers == kBlockersObjects ? 0u : mask * kMaskCatchers);
+    }
+    GpuHit intersectNonOpaque(PathRay ray) { return gpu_intersect(ray, blockerMask(kMaskNonOpaque)); }
+    bool occludedByOpaque(PathRay ray) { return gpu_occluded_by_opaque(ray.ray, blockerMask(kMaskOpaque)); }
+    bool shadowCatcher(GpuHit hit)
+    {
+        return (gpu_instance(hit.instanceIndex).info.y & kInstanceShadowCatcher) != 0u;
+    }
+#else
     GpuHit intersectNonOpaque(PathRay ray) { return gpu_intersect(ray, kMaskNonOpaque); }
     bool occludedByOpaque(PathRay ray) { return gpu_occluded_by_opaque(ray.ray); }
+#endif
 #if PRISM_FEATURE_CUTOUTS
     bool mayHaveCutouts() { return (gpu_frame().settings.z & kFrameCutouts) != 0u; }
 #else

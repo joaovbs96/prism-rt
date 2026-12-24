@@ -106,6 +106,12 @@ public:
     virtual void Denoise(DenoiseRequest const& request) = 0;
 };
 
+// Denoises the coverage of an image with shadow catchers, whose shadows are in
+// it: `coverage` in place, `stride` floats apart, with the image size,
+// settings and cancel flag of `request`. Pixels covered in every sample stay
+// covered, and what is next to nothing where no sample saw a shadow goes.
+PRISM_INTERNAL_API void DenoiseCoverage(Denoiser& denoiser, DenoiseRequest request, float* coverage, size_t stride);
+
 // True when this build has a denoiser (PRISM_ENABLE_OIDN) and its library
 // loads (Windows: OIDN is delay-loaded, so this loads it; macOS: it is weakly
 // linked, so this tells whether the process found it).

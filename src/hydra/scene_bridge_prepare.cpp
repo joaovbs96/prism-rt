@@ -827,6 +827,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
             unsigned int jobDirtyKinds = _impl->captureDirtyKinds;
             auto jobDirtyPaths = _impl->captureDirtyPaths;
             decltype(jobDirtyPaths) jobPlacementPaths, jobPrototypePaths, jobMaterialPaths;
+            bool jobPathsKnown = true;  // jobDirtyPaths has every edited prim
             std::vector<StructuralChange> jobStructuralChanges;
             bool jobStructuralSafe = true;
             std::string jobStructuralReason;
@@ -873,6 +874,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                     }
                     jobDirtyPaths.insert(
                         record.paths.begin(), record.paths.end());
+                    jobPathsKnown &= !record.paths.empty();
                     if (record.kinds & static_cast<unsigned int>(
                             SceneDirtyKind::Placement)) {
                         allPlacements |= record.paths.empty();
@@ -953,6 +955,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                  jobDirtyKinds, canonicalSeed = std::move(canonicalSeed),
                  jobStructuralChanges = std::move(jobStructuralChanges),
                  jobStructuralSafe, jobStructuralReason = std::move(jobStructuralReason),
+                 jobDirtyPaths = std::move(jobDirtyPaths), jobPathsKnown,
                  jobPlacementPaths = std::move(jobPlacementPaths),
                  jobPrototypePaths = std::move(jobPrototypePaths),
                  jobMaterialPaths = std::move(jobMaterialPaths),
@@ -1264,6 +1267,10 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                                 // only moves placements keeps the bank's.
                                 _ApplyLinkMasks(retained, bank.get());
                             }
+                            const bool samePlacements = !leafStructure && !restoredPrototypes &&
+                                !placementTopologyChanged && !sphereBatchTopologyChanged;
+                            _ApplyShadowCatchers(retained, bank.get(), tags,
+                                                 samePlacements && jobPathsKnown ? &jobDirtyPaths : nullptr);
                             _ApplyInstancePrimvars(retained, bank.get());
                             result.residencyUnchanged =
                                 jobDirtyKinds == static_cast<unsigned int>(SceneDirtyKind::Placement) &&

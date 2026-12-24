@@ -225,6 +225,12 @@ struct InstanceDesc {
     std::vector<MaterialId> materials;
     std::vector<Primvar> primvars;  // instance-rate (constant interpolation)
     bool visible = true;
+    // A shadow catcher (docs/shadow_catcher.md): where the camera sees the
+    // instance, directly or through cutouts, only the shadow on it shows,
+    // over what lies behind it and in the image's alpha; every other ray
+    // meets the ordinary object. Volumes ignore it. A backdrop
+    // (prism/backdrop.h) leaves these instances out of the image.
+    bool shadowCatcher = false;
     // Light and shadow linking: the categories (LightDesc::lightLinkCategory
     // and shadowLinkCategory) this instance belongs to. Volumes are not linked:
     // every light reaches them and they attenuate every shadow ray.

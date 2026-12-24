@@ -21,7 +21,7 @@ PXR_NAMESPACE_OPEN_SCOPE
 // material: the delegate's fallback Diffuse renders it), its key rect light
 // and its dome light, built from the world bounds of the input's visible
 // meshes, spheres and curves (default and render purpose) as the CLI's
-// SceneBounds reads them: each point of a mesh that is not instanced, the
+// SceneBounds reads them (shadow catchers left out): each point of a mesh that is not instanced, the
 // corners of the point bounds of an instanced one, the control points of
 // curves with their widest radius, at shutter offset 0. While no style is set,
 // or the input has no such geometry, the filter adds nothing.

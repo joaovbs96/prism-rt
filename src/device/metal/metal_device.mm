@@ -1658,6 +1658,7 @@ bool MetalDevice::Impl::buildAccelerationStructures(bool keepPrimitives, std::st
         if ((d.instances[i].info.y & kInstanceCullBackFaces) != 0u)
             instance.options |= MTLAccelerationStructureInstanceOptionNonOpaque;
         instance.mask = (d.instances[i].info.y & kInstanceOpaque) != 0u ? kMaskOpaque : kMaskNonOpaque;
+        if ((d.instances[i].info.y & kInstanceShadowCatcher) != 0u) instance.mask *= kMaskCatchers;
         instance.accelerationStructureIndex = structureOfPrototype[d.instances[i].info.x];
         instances[i] = instance;
     }

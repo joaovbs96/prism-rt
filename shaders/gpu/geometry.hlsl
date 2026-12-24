@@ -274,7 +274,11 @@ GpuRawHit gpu_trace(Ray ray, uint mask)
 
 
 // Any hit among the opaque instances: the query ends at the first one.
+#if PRISM_FEATURE_SHADOW_CATCHER
+bool gpu_occluded_by_opaque(Ray ray, uint mask)
+#else
 bool gpu_occluded_by_opaque(Ray ray)
+#endif
 {
     PRISM_COST_START(costOccluded);
     RayDesc desc;
@@ -284,7 +288,11 @@ bool gpu_occluded_by_opaque(Ray ray)
     const bool empty = !(ray.tnear <= ray.tfar);
     desc.TMax = empty ? ray.tnear : ray.tfar;
     RayQuery<PRISM_OCCLUSION_FLAGS> query;
+#if PRISM_FEATURE_SHADOW_CATCHER
+    query.TraceRayInline(sceneStructure(), PRISM_OCCLUSION_FLAGS, empty ? 0u : mask, desc);
+#else
     query.TraceRayInline(sceneStructure(), PRISM_OCCLUSION_FLAGS, empty ? 0u : kMaskOpaque, desc);
+#endif
     while (query.Proceed()) {
 #if PRISM_FEATURE_SPHERES || PRISM_FEATURE_CURVES
         if (query.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE) {

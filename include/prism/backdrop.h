@@ -62,8 +62,9 @@ struct Bounds {
 // points and widest radius) as last edited, not yet committed: at the sample
 // nearest to time 0 of points and transforms, the frame's instant.
 // Subdivision and displacement are not applied (with them off, the default,
-// the points are the rendered surface). Volumes and the instance of a
-// backdrop (AddBackdrop) are left out. Empty for a scene without geometry.
+// the points are the rendered surface). Volumes, shadow catchers and the
+// instance of a backdrop (AddBackdrop) are left out. Empty for a scene
+// without geometry.
 PRISM_API Bounds SceneBounds(Scene const& scene);
 
 struct BackdropOptions {
@@ -117,7 +118,8 @@ struct Backdrop {
 // material), its key light and its dome. While it is on, commits light the
 // scene with the backdrop's lights only: the scene's own lights, and its
 // environments unless BackdropOptions::dome is false, stay in the scene but
-// do not render (lights added later neither); emissive surfaces still emit.
+// do not render (lights added later neither), nor do its shadow catchers,
+// whose place the backdrop takes; emissive surfaces still emit.
 // Call it once the scene is complete. Throws Error(InvalidArgument) when the
 // style is None, the bounds are empty or not finite, the azimuth or the
 // facing point is not finite, or the scene has a backdrop already.

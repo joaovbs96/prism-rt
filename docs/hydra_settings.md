@@ -89,7 +89,7 @@ These settings change the noise and speed, not the converged image, except `maxD
 <figure class="pr-compare" markdown="span">
   ![The ring on a floor, with the sky behind](images/guides/subdivision_2.jpg){ loading=lazy data-label="domeLightCameraVisibility true" }
   ![The same, with black where the sky was](images/guides/dome_hidden.jpg){ loading=lazy data-label="false" }
-  <figcaption markdown="span">`domeLightCameraVisibility` true and false: the hidden dome still lights the ring and its reflections. Its pixels are black in a PNG; in an EXR their alpha is 0. A torus cage of 60 quads (Catmull-Clark) on a floor under a sky dome.
+  <figcaption markdown="span">`domeLightCameraVisibility` true and false: the hidden dome still lights the ring and its reflections. Its pixels have alpha 0; formats without alpha show them black. A torus cage of 60 quads (Catmull-Clark) on a floor under a sky dome.
     <span data-k="Device">CPU, denoised</span>
     <span data-k="Environment">"Kloofendal 48d Partly Cloudy (Pure Sky)" from [Poly Haven](https://polyhaven.com/) (CC0)</span>
   </figcaption>
@@ -300,6 +300,7 @@ The pass is not used with:
 - light or shadow linking, or `inputs:diffuse` and `inputs:specular` multipliers;
 - light AOVs (denoising alone is fine);
 - [volumes](site/usd_support.md#volumes);
+- a [shadow catcher](shadow_catcher.md);
 - motion blur, orthographic cameras or pixel-centre sampling;
 - dispersive materials that are thin-walled or have cutouts.
 

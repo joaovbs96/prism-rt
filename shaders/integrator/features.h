@@ -167,6 +167,10 @@
 #ifndef PRISM_FEATURE_NEUTRAL_BACKDROP
 #define PRISM_FEATURE_NEUTRAL_BACKDROP 1
 #endif
+// Objects marked as shadow catchers (PathTracer::crossCatcher).
+#ifndef PRISM_FEATURE_SHADOW_CATCHER
+#define PRISM_FEATURE_SHADOW_CATCHER 1
+#endif
 // Texture coordinate sets the GPU state fills (a count, 1 .. kMdlTextureSpaces,
 // not a switch): the most any program of the scene reads (a callable: its
 // program's). Sets beyond it are zero. Without a count, every set is filled.

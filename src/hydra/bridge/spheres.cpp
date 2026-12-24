@@ -207,6 +207,7 @@ bool _RefreshSphereBatches(
 {
     if (!snapshot->sphereBatching || dirtyPaths.empty()) return true;
     std::unordered_set<size_t> affected;
+    ShadowCatcherValues catchers;
     for (SdfPath const &path : dirtyPaths) {
         auto found = snapshot->sphereBatchDependencies.find(path);
         if (found == snapshot->sphereBatchDependencies.end()) continue;
@@ -246,6 +247,7 @@ bool _RefreshSphereBatches(
             // Now bound to a material that reads object space: placed on its
             // own by a full build (see _AppendSphere).
             if (material && material->readsObjectSpace()) return false;
+            if (_IsShadowCatcher(index, path, {}, &catchers)) return false;
             record.geometry->entries[entry] = {center, worldRadius, material};
             ++snapshot->sphereBatchEntriesUpdated;
         }
@@ -346,9 +348,12 @@ bool _AppendSphere(HdSceneIndexBaseRefPtr const &sceneIndex,
     Material *material = _BaseMaterial(
         sceneIndex, path, prim, materials, snapshot);
     // A batched sphere has no placement of its own: a material that reads
-    // object space would see world space there.
+    // object space would see world space there, and shadow catchers are marked
+    // per placement.
+    ShadowCatcherValues catchers;
     if (attachPlacement && snapshot->sphereBatching && instanceId < 0 &&
         !(material && material->readsObjectSpace()) &&
+        !_IsShadowCatcher(sceneIndex, path, instanceChain, &catchers) &&
         _PlacementEligible(sceneIndex, path, prim.dataSource, instanceChain, renderTags)) {
         Float3 center;
         float scale = 1.0f;

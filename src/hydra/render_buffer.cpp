@@ -893,6 +893,8 @@ void PrismRenderBuffer::_Write(unsigned int x, unsigned int y,
             sum += c < n ? value[c] : (c == 3 ? 1.0f : 0.0f);
             mean[c] = sum / static_cast<float>(count);
         }
+        // The shadow a shadow catcher adds to a sample's coverage may leave [0, 1].
+        if (arity == 4) mean[3] = std::clamp(mean[3], 0.0f, 1.0f);
         _Encode(dst, mean, arity, convert);
     } else {
         _Encode(dst, value, n, convert);
@@ -917,6 +919,7 @@ void PrismRenderBuffer::KeepAccumulated(unsigned int x, unsigned int y)
     float mean[4];
     for (size_t c = 0; c < arity; ++c)
         mean[c] = _accumulation[pixel * arity + c] / static_cast<float>(count);
+    if (arity == 4) mean[3] = std::clamp(mean[3], 0.0f, 1.0f);
     _Encode(dst, mean, arity, true);
 }
 

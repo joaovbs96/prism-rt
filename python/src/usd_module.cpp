@@ -46,9 +46,11 @@ using MaterialOverrides = std::vector<std::pair<std::string, prism::MaterialId>>
 
 LoadArgs Args(std::optional<double> time, std::vector<std::string> const& bindingPurposes,
               std::vector<std::string> const& includedPurposes, bool domes, bool cameras,
-              std::optional<prism::Shutter> shutter, bool cameraShutters, MaterialOverrides const& overrides)
+              std::optional<prism::Shutter> shutter, bool cameraShutters, MaterialOverrides const& overrides,
+              std::vector<std::string> const& shadowCatchers)
 {
-    return LoadArgs{time, bindingPurposes, includedPurposes, domes, shutter, cameras, cameraShutters, overrides};
+    return LoadArgs{time, bindingPurposes, includedPurposes, domes, shutter, cameras, cameraShutters, overrides,
+                    shadowCatchers};
 }
 
 StageSource File(std::string const& path)
@@ -351,15 +353,16 @@ NB_MODULE(_prism_usd, m)
         [](PyScene& scene, std::string const& path, std::optional<double> time,
            std::vector<std::string> const& bindingPurposes, std::vector<std::string> const& includedPurposes,
            bool domes, bool cameras, std::optional<prism::Shutter> shutter, bool cameraShutters,
-           MaterialOverrides const& overrides) {
-            const LoadArgs args =
-                Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters, overrides);
+           MaterialOverrides const& overrides, std::vector<std::string> const& shadowCatchers) {
+            const LoadArgs args = Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters,
+                                       overrides, shadowCatchers);
             nb::gil_scoped_release release;
             return usdstage::Load(scene.get(), File(path), args);
         },
         "scene"_a, "path"_a, "time"_a = nb::none(), "binding_purposes"_a = std::vector<std::string>(),
         "included_purposes"_a = std::vector<std::string>(), "domes"_a = true, "cameras"_a = true,
         "shutter"_a = nb::none(), "camera_shutters"_a = true, "material_overrides"_a = MaterialOverrides(),
+        "shadow_catchers"_a = std::vector<std::string>(),
         "Opens a USD file and adds its gprims, materials, lights, domes and cameras to the scene.");
     // prismrt.gltf.load and prismrt.obj.load through OpenUSD's plugins (_scene_files.py).
     m.def("uses_scene_file_plugin", &usdstage::UsesSceneFilePlugin, "extension"_a,
@@ -421,31 +424,33 @@ NB_MODULE(_prism_usd, m)
         "load_cached",
         [](PyScene& scene, long stageId, std::optional<double> time, std::vector<std::string> const& bindingPurposes,
            std::vector<std::string> const& includedPurposes, bool domes, bool cameras,
-           std::optional<prism::Shutter> shutter, bool cameraShutters, MaterialOverrides const& overrides) {
-            const LoadArgs args =
-                Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters, overrides);
+           std::optional<prism::Shutter> shutter, bool cameraShutters, MaterialOverrides const& overrides,
+           std::vector<std::string> const& shadowCatchers) {
+            const LoadArgs args = Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters,
+                                       overrides, shadowCatchers);
             nb::gil_scoped_release release;
             return usdstage::Load(scene.get(), Cached(stageId), args);
         },
         "scene"_a, "stage_id"_a, "time"_a = nb::none(), "binding_purposes"_a = std::vector<std::string>(),
         "included_purposes"_a = std::vector<std::string>(), "domes"_a = true, "cameras"_a = true,
         "shutter"_a = nb::none(), "camera_shutters"_a = true, "material_overrides"_a = MaterialOverrides(),
+        "shadow_catchers"_a = std::vector<std::string>(),
         "As load(), for a stage of UsdUtils.StageCache (UsdStageCache.Id.ToLongInt()).");
     m.def(
         "load_layers",
         [](PyScene& scene, std::string const& root, std::string const& session, std::optional<double> time,
            std::vector<std::string> const& bindingPurposes, std::vector<std::string> const& includedPurposes,
            bool domes, bool cameras, std::optional<prism::Shutter> shutter, bool cameraShutters,
-           MaterialOverrides const& overrides) {
-            const LoadArgs args =
-                Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters, overrides);
+           MaterialOverrides const& overrides, std::vector<std::string> const& shadowCatchers) {
+            const LoadArgs args = Args(time, bindingPurposes, includedPurposes, domes, cameras, shutter, cameraShutters,
+                                       overrides, shadowCatchers);
             nb::gil_scoped_release release;
             return usdstage::Load(scene.get(), Layers(root, session), args);
         },
         "scene"_a, "root_layer"_a, "session_layer"_a, "time"_a = nb::none(),
         "binding_purposes"_a = std::vector<std::string>(), "included_purposes"_a = std::vector<std::string>(),
         "domes"_a = true, "cameras"_a = true, "shutter"_a = nb::none(), "camera_shutters"_a = true,
-        "material_overrides"_a = MaterialOverrides(),
+        "material_overrides"_a = MaterialOverrides(), "shadow_catchers"_a = std::vector<std::string>(),
         "As load(), for a stage over open layers (identifiers; their unsaved edits included).");
     m.def(
         "load_camera_layers",

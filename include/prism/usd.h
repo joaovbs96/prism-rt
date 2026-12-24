@@ -51,6 +51,10 @@ struct LoadOptions {
     // at or under a prim path (all of their face subsets too; the longest
     // matching path wins). The material preview binds its material this way.
     std::vector<std::pair<pxr::SdfPath, MaterialId>> materialOverrides;
+    // The gprims at or under these prim paths are shadow catchers
+    // (InstanceDesc::shadowCatcher), as primvars:prism:shadowCatcher = true
+    // makes them. Error(NotFound) for a path without a prim.
+    std::vector<pxr::SdfPath> shadowCatchers;
     // The stage's cameras are added to the scene, each as LoadCamera reads it
     // (with the motion shutter, else its own authored one when
     // cameraShutters allows), and returned by prim path in

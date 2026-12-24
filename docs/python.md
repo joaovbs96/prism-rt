@@ -153,6 +153,7 @@ scene.commit()
 | `domes`, `cameras` | `True` | Load dome lights and cameras |
 | `camera_shutters` | `True` | Read motion over the cameras' authored shutters (with a numeric `time`); `False` loads one instant |
 | `material_overrides` | none | A mapping from a prim path to a material of the scene (a handle or its name) that replaces the bound material of the gprims at or under the path; the longest path wins |
+| `shadow_catchers` | `()` | Prim paths whose geometry, at or under them, are [shadow catchers](shadow_catcher.md) |
 
 `loaded.cameras` maps prim paths to cameras. `prism.usd.load_camera(source, path)` returns one camera's description.
 

@@ -111,7 +111,7 @@ Bounds SceneBounds(Scene const& scene)
     Bounds bounds;
     const uint64_t backdrop = impl.backdrop ? impl.backdrop->instance : 0;
     impl.instances.forEach([&](uint64_t handle, InstanceTable::Instance const& instance) {
-        if (!instance.visible() || handle == backdrop) return;
+        if (!instance.visible() || instance.shadowCatcher() || handle == backdrop) return;
         const PrototypeId prototype = instance.prototype();
         // Volumes are not measured (their grids load at commit).
         if (prototype.kind() == PrototypeId::Kind::Volume) return;
@@ -239,6 +239,7 @@ Backdrop AddBackdrop(Scene& scene, BackdropOptions const& options)
     state.sceneEnvironments = !options.dome;
     state.neutral = options.lightBounce == BackdropLightBounce::Neutral;
     impl.backdrop = std::move(state);
+    impl.instances.leaveOutCatchers(true);
     impl.edited(DirtyKind::Light | DirtyKind::Environment);
     return result;
 }
@@ -252,6 +253,7 @@ void RemoveBackdrop(Scene& scene, Backdrop const& backdrop)
     for (LightId light : backdrop.lights) scene.remove(light);
     if (backdrop.environment) scene.remove(backdrop.environment);
     impl.backdrop.reset();
+    impl.instances.leaveOutCatchers(false);
     impl.edited(DirtyKind::Light | DirtyKind::Environment);
 }
 
