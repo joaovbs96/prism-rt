@@ -36,7 +36,7 @@ Use **Open**, or drop a file on the window. The arrow beside **Open** has a menu
 
 [pbrt and Mitsuba scenes](scene_plugins.md) says what the two plugins convert. Render [glTF](gltf.md) and [OBJ](obj.md) files from the [command line](site/cli.md) or Python.
 
-The viewer uses the `prism:*` settings that a USD file stores in its default `RenderSettings` prim (`renderSettingsPrimPath`), and its controls show them. It does not use the file's resolution, output names or `prism:device:*` settings. A command-line option takes precedence over the file.
+The viewer uses the `prism:*` settings that a USD file stores in its default `RenderSettings` prim (`renderSettingsPrimPath`), and its controls show them. It does not use the file's resolution, output names or `prism:device:*` settings. A command-line option takes precedence over the file. A display or view in the file (`prism:color:display`, `prism:color:view`) applies to the picture in the window and to saved images. Without them the window uses the Un-tone-mapped view. When the OpenColorIO config does not have the view, the window says so and uses Un-tone-mapped.
 
 The viewer never changes your files.
 
