@@ -33,7 +33,7 @@ PrismRT has a built-in loader for glTF files and one for OBJ files. OpenUSD open
 - A plugin that OpenUSD lists but cannot load, for example one built for another OpenUSD version, gives a warning, and the built-in loader opens the file. A file that a loaded plugin cannot read is an error, as in every OpenUSD program: PrismRT does not try the other loader, which could give another image.
 - The options in the table above, the [default dome](site/usd_support.md#default-dome) and the results of the Python functions are the same with both loaders. [`--strict`](hydra_settings.md#strict-mode) also fails when the plugin drops or replaces data of the file.
 
-With a plugin you gain skinning, node animations and lines, and every program shows the same scene as usdview. You lose authored tangents and files outside the scene's folder. The sections below describe the built-in loader. The [plugins that PrismRT is tested with](https://github.com/joaovbs96/USD-Fileformat-plugins) give the same images, with these differences:
+With a plugin you gain skinning, node animations and lines, and every program shows the same scene as usdview. You lose authored tangents and [files that the plugins skip](#files-that-the-plugins-skip). The sections below describe the built-in loader. The [plugins that PrismRT is tested with](https://github.com/joaovbs96/USD-Fileformat-plugins) give the same images, with these differences:
 
 | File | Through the plugin | Built-in loader |
 | --- | --- | --- |
@@ -41,10 +41,25 @@ With a plugin you gain skinning, node animations and lines, and every program sh
 | Lines | Thin tubes, a thousandth of the primitive's size wide | Skipped |
 | `TANGENT` | Not used: tangents come from the UVs | Used |
 | Several scenes and no `scene` entry | All scenes | The first scene |
-| Images and buffers outside the file's folder (paths with `..`, absolute paths) | Images are dropped with a warning; a file with such a buffer does not open | Loaded |
-| An external image or `.bin` over 512 MB | The same | Loaded, up to 2 GB |
+| Images and buffers with `..` in their path | [Skipped](#files-that-the-plugins-skip) | Loaded |
+| An external image or `.bin` larger than 512 MiB | [Skipped](#files-that-the-plugins-skip) | Loaded, up to 2 GiB |
+| Images and buffers with an absolute path, a network path or a URL | [Skipped](#files-that-the-plugins-skip) | Not loaded |
 
 Other plugins, for example the original ones from Adobe, write other materials and lights.
+
+### Files that the plugins skip
+
+A scene from an unknown source can name any file of your computer or network. As a protection, the plugins do not open these files:
+
+- glTF: images and buffers with `..` in their path, with an absolute or network path or a URL, and external images and buffers larger than 512 MiB. In a `.usdz`, all files that are not embedded in the glTF file.
+- OBJ: maps and `mtllib` files with an absolute or network path, or with a path that leads out of the folder of the `.obj` file.
+
+The scene renders without a skipped image, map or material library. A glTF file with a skipped buffer does not open. The plugin warns about it. The command line, Python and C++ pass its warnings on; usdview and other Hydra hosts print them where OpenUSD's warnings go, usually the console or the log.
+
+There are two ways to load such a file:
+
+- Move it into the scene's folder or below it, and correct its path in the scene. This does not help with a file that is too large.
+- If you trust the scene, open the `.gltf`, `.glb` or `.obj` file in PrismRT's command line, Python or C++ with `PRISM_SCENE_LOADER=native`. The built-in loader has fewer limits, as the table above says. The setting does not change Hydra hosts, or files that a USD file references.
 
 ## Geometry
 

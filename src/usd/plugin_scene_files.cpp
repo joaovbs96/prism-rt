@@ -28,6 +28,7 @@
 #include <pxr/usd/usdShade/material.h>
 
 #include <algorithm>
+#include <atomic>
 #include <iostream>
 #include <iterator>
 #include <mutex>
@@ -74,6 +75,9 @@ bool LosesData(std::string const& warning)
                        [&](const char* text) { return warning.find(text) != std::string::npos; });
 }
 
+// How the plugins' warnings about files that they refuse to open begin.
+constexpr const char* kRefusedFile[] = {"Skipping unsafe", "Rejected unsafe"};
+
 // Reports the plugin's messages of its scope, from any thread, to the logger of
 // the thread that made it, and keeps the errors and the warnings about lost data.
 class PluginMessages final : public TfDiagnosticMgr::Delegate {
@@ -85,6 +89,8 @@ public:
     {
         m_logger.warning("usd", TfStringTrimRight(warning.GetCommentary()));
         if (LosesData(warning.GetCommentary())) keep(warning.GetCommentary());
+        for (const char* text : kRefusedFile)
+            if (warning.GetCommentary().starts_with(text)) m_refusedFiles = true;
     }
     void IssueError(TfError const& error) override
     {
@@ -106,6 +112,7 @@ public:
         const std::lock_guard lock(m_mutex);
         return std::move(m_problems);
     }
+    bool refusedFiles() const { return m_refusedFiles; }
 
 private:
     void keep(std::string const& text)
@@ -117,6 +124,7 @@ private:
     Logger const& m_logger;
     std::mutex m_mutex;
     std::vector<std::string> m_problems;
+    std::atomic<bool> m_refusedFiles = false;
 };
 
 // The identifier the plugin names a variant with: characters an identifier
@@ -252,6 +260,10 @@ UsdStageRefPtr OpenSceneFile(std::filesystem::path const& path, std::string cons
             stage = UsdStage::Open(layer, session);
         }
         problems = messages.takeProblems();
+        if (messages.refusedFiles())
+            logging::Current().warning("usd", "OpenUSD's plugin skips such files as a protection against unsafe scenes. "
+                                       "If you trust this one, PRISM_SCENE_LOADER=native opens it with PrismRT's own "
+                                       "loader, which skips fewer files.");
     }
     if (!stage)
         throw Error(ErrorCode::InvalidArgument, obj ? "Scene contains no renderable geometry"

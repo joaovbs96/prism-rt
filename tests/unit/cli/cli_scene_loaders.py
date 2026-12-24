@@ -6,8 +6,9 @@ through OpenUSD's file format plugins (PRISM_SCENE_LOADER=native|usd; docs/gltf.
 
 With usd the plugins must be on PXR_PLUGINPATH_NAME. The checks `fallback` and `broken` run without
 them, and are skipped (exit status 77) where OpenUSD finds them anyway. The checks file_<case> are the
-files of scene_loader_files.py. The check `hydra` needs the last argument.
+files of scene_loader_files.py. The checks `hydra` and `skipped_files` need the last argument.
 """
+import base64
 import json
 import os
 import pathlib
@@ -15,7 +16,7 @@ import shutil
 import subprocess
 import sys
 
-from scene_loader_files import CASES, PLUGIN_ONLY, WHITE
+from scene_loader_files import CASES, OBJ, PLUGIN_ONLY, WHITE, mtl, write_gltf, write_obj
 
 exe, compare, tests, output = (pathlib.Path(a).resolve() for a in sys.argv[1:5])
 loader, check = sys.argv[5:7]
@@ -292,9 +293,79 @@ def broken():
         raise SystemExit("PRISM_SCENE_LOADER=usd does not say that the plugin does not load")
 
 
+def skipped_files():
+    # Files that the plugins don't open as a protection: the plugin's warning and one hint, and the
+    # rest renders. The built-in loader opens them.
+    folder = output / "skipped_files"
+    shutil.rmtree(folder, ignore_errors=True)
+    (folder / "textures").mkdir(parents=True)
+    white = ["--camera-position", "0,0,5", "--camera-target", "0,0,0", "--vfov", "34", "--env-color", "1,1,1"]
+    hint = "PRISM_SCENE_LOADER=native opens it"
+
+    def warns(log):
+        if " unsafe " not in log or log.count(hint) != 1:
+            raise SystemExit(f"not one hint after the plugin's warnings:\n{log}")
+
+    plain = write_gltf(folder / "plain")
+    for side in ("left", "right"):
+        shutil.copy(folder / "plain" / f"{side}.png", folder / "textures")
+    maps = "".join(mtl(side, f"map_Kd ../textures/{side}.png") for side in ("left", "right"))
+    scenes = {
+        "plain_gltf": plain, "plain_obj": write_obj(folder / "plain_obj"),
+        "gltf": write_gltf(folder / "gltf", names="../textures/{}.png"),
+        "obj_map": write_obj(folder / "obj_map", files={"scene.mtl": maps}),
+        "obj_library": write_obj(folder / "obj_library", OBJ.replace("scene.mtl", "../textures/scene.mtl"),
+                                 {"../textures/scene.mtl": mtl("left") + mtl("right")})}
+    images = {}
+    for name, scene in scenes.items():
+        images[name] = [folder / f"{name}_{by}.exr" for by in ("native", "usd")]
+        for by, image in zip(("native", "usd"), images[name]):
+            log = run(scene, [*white, "--output", str(image)], loader=by).stderr
+            if name.startswith("plain") or by == "native":
+                assert hint not in log, f"{name} gives the hint with the loader {by}:\n{log}"
+            else:
+                warns(log)
+        reference = images["plain" + scene.suffix.replace(".", "_")][0]
+        assert same(reference, images[name][0], "--tolerance", "0.01"), f"{name}: a file is missing"
+        assert same(*images[name], "--tolerance", "0.01") == name.startswith("plain"), \
+            f"{name}: the plugin read other files than expected"
+
+    # A buffer: the scene does not open.
+    document = json.loads(plain.read_text(encoding="utf-8"))
+    buffer = document["buffers"][0]
+    (folder / "textures" / "scene.bin").write_bytes(base64.b64decode(buffer["uri"].split(",", 1)[1]))
+    buffer["uri"] = "../textures/scene.bin"
+    outside = folder / "plain" / "buffer.gltf"
+    outside.write_text(json.dumps(document), encoding="utf-8")
+    log = run(outside, white, expect=1).stderr
+    assert "Failed to parse glTF file: " in log, log
+    warns(log)
+    run(outside, [*white, "--output", str(folder / "buffer.exr")], loader="native")
+
+    # Referenced in a USD stage, on the command line and in Hydra: only the plugins' warnings.
+    stage = folder / "stage.usda"
+    stage.write_text(f'''#usda 1.0
+def Xform "Gltf" (references = @{scenes["gltf"].as_posix()}@) {{}}
+def Xform "Obj" (references = @{scenes["obj_map"].as_posix()}@) {{}}
+def Camera "Camera"
+{{
+    double3 xformOp:translate = (0, 0, 5)
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}}
+''', encoding="utf-8")
+    env = {**os.environ, "PRISM_DISABLE_VULKAN": "1", "PRISM_DEVICE": "cpu"}
+    for command in ([str(exe), "--scene", str(stage), "--camera", "/Camera", "--width", "48", "--height", "32",
+                     "--spp", "1", "--device", "cpu", "--no-progress", "--output", str(folder / "stage.exr")],
+                    [sys.argv[7], str(stage), "/Camera", str(folder / "hydra.exr"), "48", "32", "1"]):
+        result = subprocess.run(command, env=env, text=True, capture_output=True, encoding="utf-8", errors="replace")
+        assert result.returncode == 0, result.stderr
+        log = result.stdout + result.stderr
+        assert "Rejected unsafe" in log and "Skipping unsafe" in log and hint not in log, log
+
+
 if check.startswith("file_"):
     file(check[5:])
 else:
     {"camera": camera, "variant": variant, "light_scale": light_scale, "errors": errors, "images": images,
      "malformed": malformed, "fallback": fallback, "broken": broken, "default": default, "hydra": hydra,
-     "upper_case": upper_case}[check]()
+     "upper_case": upper_case, "skipped_files": skipped_files}[check]()
