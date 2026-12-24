@@ -402,6 +402,57 @@ void unbiased(prism::Renderer const& renderer)
                                             std::to_string(difference) + ")");
 }
 
+// Many small lights that each reach a small area: a square of 32 by 32 spots,
+// every other one covered. The shadow over a lamp behind the catcher, whose
+// colour is not clamped.
+void manyLights(prism::Renderer const& renderer)
+{
+    constexpr int kSpots = 32;
+    constexpr double kCell = 8.0 / kSpots, kReach = 0.11;  // of a spot: the centres of its 4 pixels
+    Stage stage(renderer);
+    stage.scene.addInstance(stage.floor());
+    for (int j = 0; j < kSpots; ++j)
+        for (int i = 0; i < kSpots; ++i) {
+            const double x = -4.0 + (i + 0.5) * kCell, z = -4.0 + (j + 0.5) * kCell;
+            prism::LightDesc spot;
+            spot.shape = prism::LightDesc::Shape::Sphere;
+            spot.radius = 0.005f;
+            spot.normalize = true;
+            spot.intensity = 1e4f;
+            spot.shaping.active = true;
+            spot.shaping.coneAngle = float(std::atan(kReach) * 180.0 / 3.14159265358979);
+            spot.transform = prism::Constant(aim(0, -1, 0, x, 1, z));
+            stage.scene.addLight(spot);
+            if ((i + j) % 2 == 0)
+                stage.scene.addInstance(stage.rectangle(x - 0.04, z - 0.04, x + 0.04, z + 0.04, 0.8, false));
+        }
+    prism::LightDesc lamp;
+    lamp.shape = prism::LightDesc::Shape::Rect;
+    lamp.width = lamp.height = 12.0f;
+    lamp.cameraVisible = true;
+    lamp.transform = prism::Constant(aim(0, 1, 0, 0, -1, 0));
+    stage.scene.addLight(lamp);
+    View view;
+    view.samples = 4;
+    const Picture picture = render(renderer, stage, view);
+    double covered = 0.0, lit = 0.0;
+    size_t count = 0;
+    for (unsigned y = 0; y < kSize; ++y)
+        for (unsigned x = 0; x < kSize; ++x) {
+            const int i = int(x) * kSpots / int(kSize), j = int(y) * kSpots / int(kSize);
+            const double shadow = 1.0 - picture.at(x, y)[0];
+            if ((i + j) % 2 == 0) {
+                covered += shadow;
+                ++count;
+            } else {
+                lit = std::max(lit, std::abs(shadow));
+            }
+        }
+    covered /= double(count);
+    check(std::abs(covered - 1.0) < 0.02, "the shadow under many small lights is 1, not " + std::to_string(covered));
+    check(lit < 1e-5, "many small lights leave the lit places alone (" + std::to_string(lit) + ")");
+}
+
 // Catchers do not shadow each other, and the first one the camera meets hides
 // the shadows on those behind it.
 void severalCatchers(prism::Renderer const& renderer)
@@ -627,6 +678,7 @@ int main(int argc, char** argv)
         distantLight(renderer);
         domeLight(renderer);
         unbiased(renderer);
+        manyLights(renderer);
         severalCatchers(renderer);
         links(renderer);
         objects(renderer);
