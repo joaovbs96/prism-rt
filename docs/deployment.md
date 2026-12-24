@@ -48,7 +48,7 @@ cmake --install <build folder> --config RelWithDebInfo --prefix <prefix>
 ```
 
 - The script finds the dependencies through the `PRISM_*` variables, `prism_local_env.ps1` and `build\prism-runtime.json`. Parameters such as `-UsdRoot` and `-MdlSdkRoot` replace them. For a build on the [dependency bundle](dependency_bundle.md#packages-wheels-and-ci), it finds them in the bundle.
-- The package contains the [glTF and OBJ plugins](#gltf-and-obj-plugins) and [PrismRT Viewer](#prismrt-viewer), which you build first. `-SkipFileFormats` and `-SkipViewer` make a package without them.
+- The package contains [PrismRT Viewer](#prismrt-viewer), which you build first. `-SkipViewer` makes a package without it.
 - `-Commit` sets the revision in the file name. `-SkipPip` and `-SkipZip` save time while you test.
 - The build must use the Python version of `tools/deps.json`.
 - The package contains a private Python with PySide6, PyOpenGL, numpy, PyOpenColorIO and `prismrt`, and DXC for the GPU kernels.
@@ -58,7 +58,7 @@ To check a package, extract it to a folder with a space in its name. Run `list_d
 
 ### glTF and OBJ plugins
 
-With these OpenUSD file format plugins, usdview and every other OpenUSD program in the package open `.gltf`, `.glb` and `.obj` files. They come from a [fork](https://github.com/joaovbs96/USD-Fileformat-plugins) of Adobe's USD-Fileformat-plugins, at the commit in `tools/deps.json` (`usd_fileformats`).
+PrismRT can be built, tested and packaged with OpenUSD file format plugins for `.gltf`, `.glb` and `.obj` files. `usd_fileformats` in `tools/deps.json` has their source, and its `ship` says whether the packages and the wheels contain them. It is `false`.
 
 ```powershell
 python tools\build_usd_fileformats.py --root <dependency folder>
@@ -67,7 +67,7 @@ python tools\build_usd_fileformats.py --root <dependency folder>
 - The command is the same on Linux and macOS.
 - The script downloads the source and the libraries that it needs. `--source <checkout>` uses your own checkout at that commit.
 - The dependencies come from the same variables as for the [scene plugins](scene_plugins.md#building-the-plugins).
-- The last line of the output is the value of `PRISM_USD_FILEFORMATS_ROOT` for the package script.
+- The last line of the output is the value of `PRISM_USD_FILEFORMATS_ROOT`. CMake then adds the tests of the plugins, and the wheel and package scripts take the plugins from there if `ship` is `true`.
 
 ### PrismRT Viewer
 
@@ -100,7 +100,7 @@ python3 tools/package_macos.py --build-dir build-mac --out <folder> \
 ```
 
 - `--python` selects the private Python. It must be relocatable, such as python-build-standalone.
-- The package contains the [glTF and OBJ plugins](#gltf-and-obj-plugins) and [PrismRT Viewer](#prismrt-viewer), which you build first. `--skip-viewer` makes a package without the viewer.
+- The package contains [PrismRT Viewer](#prismrt-viewer), which you build first. `--skip-viewer` makes a package without it.
 - `--commit` sets the revision in the file name. `--skip-archive` writes only the folder.
 - The script makes all libraries relative to the package, strips and signs them, and renders the Cornell box. It stops if a library loads a file from outside the package or the system.
 
@@ -114,7 +114,7 @@ python3 tools/package_linux.py --build-dir build-linux --out <folder>
 
 - Run it with the Python of the build, which must have a shared `libpython`, PySide6, PyOpenGL and numpy. Add `opencolorio` to fill usdview's OCIO menu.
 - It needs `patchelf`, `readelf` and `strip`.
-- `--python`, `--commit`, `--skip-archive` and `--skip-viewer` work as on macOS. The [glTF and OBJ plugins](#gltf-and-obj-plugins) and [PrismRT Viewer](#prismrt-viewer) come first here too.
+- `--python`, `--commit`, `--skip-archive` and `--skip-viewer` work as on macOS. [PrismRT Viewer](#prismrt-viewer) comes first here too.
 - The C and C++ runtimes, the Vulkan loader and the graphics libraries that Qt loads come from the system.
 - The image libraries that Qt or Tk may also load from the system (libpng, zlib, libjpeg, FreeType and others) have names of their own (`libpng16-prism.so.16`), so the package never uses, or replaces, the system's copy. The other libraries keep their names, because programs built with the SDK link them.
 - A package can be moved to another folder. An install (`cmake --install`) cannot: install it again with the new `--prefix`.

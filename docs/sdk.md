@@ -258,7 +258,7 @@ scene.commit();
 | `prism::obj::LoadMtlMaterial` | One MTL material | |
 
 - The loaders add to the scene. Call `commit()` after them.
-- Programs that include `prism/usd.h` open glTF and OBJ files through OpenUSD's plugins where it finds them, as the command line does; a program without OpenUSD keeps the built-in loaders. [Loaders](gltf.md#loaders) says how to choose.
+- glTF and OBJ files open with the built-in loaders. Programs that include `prism/usd.h` can also use [a file format plugin of your own](gltf.md#loaders).
 - With a numeric time, the USD loader reads motion over the shutters of the cameras. Set `LoadOptions::cameraShutters` to `false` to load one instant. For a moving camera, pass `MotionShutter(stage, options)` to `LoadCamera`.
 - Your code must use the same OpenUSD build as `prism_usd`.
 

@@ -1,6 +1,6 @@
 # glTF
 
-PrismRT loads glTF 2.0 files (`.gltf`, `.glb`) in the command line, the C++ SDK and Python. The usdview of the packages opens them too: each package includes an OpenUSD file format plugin for glTF. Any OpenUSD build with such a plugin (for example a usdview you build yourself) opens them, and PrismRT's Hydra delegate (hdPrism) renders them.
+PrismRT loads glTF 2.0 files (`.gltf`, `.glb`) in the command line, the C++ SDK and Python. usdview and PrismRT Viewer open them only with [a file format plugin of your own](#loaders).
 
 ```
 PrismRT --scene model.glb --camera-position 0,1,3 --camera-target 0,0.5,0 --output out.png
@@ -17,53 +17,6 @@ prism.gltf.load(scene, "model.glb")
 | `--gltf-variant NAME` | Select a material variant (`KHR_materials_variants`) |
 | `--gltf-light-scale F` | Multiply the light intensities |
 | `--honor-double-sided true` | Hide the back faces of single-sided materials |
-
-## Loaders
-
-PrismRT has a built-in loader for glTF files and one for OBJ files. OpenUSD opens these files through file format plugins, which write them as USD. It finds plugins in its own folders and on `PXR_PLUGINPATH_NAME`.
-
-| Program | Loader |
-| --- | --- |
-| usdview and other Hydra hosts, `prism::usd::Load`, `prism.usd.load`, references in USD files | The plugin, always |
-| Command line; Python: `prism.gltf.load`, `prism.obj.load`, `prism.render_backdrop`; C++: `prism::gltf::Load`, `prism::obj::Load` | The plugin where OpenUSD finds one, else the built-in loader |
-
-- `PRISM_SCENE_LOADER=native` always takes the built-in loader. `PRISM_SCENE_LOADER=usd` always takes the plugin, and is an error where there is none.
-- One line of the output says which loader opens the file: `glTF: opened with OpenUSD's plugin usdGltf_plugin (<path of the plugin>)` or `glTF: opened with the built-in loader`. OpenUSD takes the first plugin that it finds for an extension, so a plugin on `PXR_PLUGINPATH_NAME` comes before a packaged one.
-- In C++, only a program that includes `prism/usd.h` and links `prism_usd` finds plugins. Without OpenUSD the built-in loaders read the files.
-- A plugin that OpenUSD lists but cannot load, for example one built for another OpenUSD version, gives a warning, and the built-in loader opens the file. A file that a loaded plugin cannot read is an error, as in every OpenUSD program: PrismRT does not try the other loader, which could give another image.
-- The options in the table above, the [default dome](site/usd_support.md#default-dome) and the results of the Python functions are the same with both loaders. [`--strict`](hydra_settings.md#strict-mode) also fails when the plugin drops or replaces data of the file.
-
-With a plugin you gain skinning, node animations and lines, and every program shows the same scene as usdview. You lose authored tangents and [files that the plugins skip](#files-that-the-plugins-skip). The sections below describe the built-in loader. The [plugins that PrismRT is tested with](https://github.com/joaovbs96/USD-Fileformat-plugins) give the same images, with these differences:
-
-| File | Through the plugin | Built-in loader |
-| --- | --- | --- |
-| Node animations, skinned meshes | As in any USD file: `--time` chooses the time code, and without it the nodes are at rest | Ignored: meshes are not skinned |
-| Lines | Thin tubes, a thousandth of the primitive's size wide | Skipped |
-| `TANGENT` | Not used: tangents come from the UVs | Used |
-| Several scenes and no `scene` entry | All scenes | The first scene |
-| Images and buffers with `..` in their path | [Skipped](#files-that-the-plugins-skip) | Loaded |
-| An external image or `.bin` larger than 512 MiB | [Skipped](#files-that-the-plugins-skip) | Loaded, up to 2 GiB |
-| Images and buffers with an absolute path, a network path or a URL | [Skipped](#files-that-the-plugins-skip) | Not loaded |
-
-Other plugins, for example the original ones from Adobe, write other materials and lights.
-
-### glTF and OBJ files in a `.usdz`
-
-If a glTF, GLB or OBJ file lies in a `.usdz`, its geometry and materials load, but its textures do not show yet, not even the ones embedded in the glTF file. To see the textures, open the glTF or OBJ file itself, or reference it from a `.usda` file beside it.
-
-### Files that the plugins skip
-
-A scene from an unknown source can name any file of your computer or network. As a protection, the plugins do not open these files:
-
-- glTF: images and buffers with `..` in their path, with an absolute or network path or a URL, and external images and buffers larger than 512 MiB. In a `.usdz`, all files that are not embedded in the glTF file.
-- OBJ: maps and `mtllib` files with an absolute or network path, or with a path that leads out of the folder of the `.obj` file.
-
-The scene renders without a skipped image, map or material library. A glTF file with a skipped buffer does not open. The plugin warns about it. The command line, Python and C++ pass its warnings on; usdview and other Hydra hosts print them where OpenUSD's warnings go, usually the console or the log.
-
-There are two ways to load such a file:
-
-- Move it into the scene's folder or below it, and correct its path in the scene. This does not help with a file that is too large.
-- If you trust the scene, open the `.gltf`, `.glb` or `.obj` file in PrismRT's command line, Python or C++ with `PRISM_SCENE_LOADER=native`. The built-in loader has fewer limits, as the table above says. The setting does not change Hydra hosts, or files that a USD file references.
 
 ## Geometry
 
@@ -167,6 +120,16 @@ PrismRT prints one message for each unsupported feature that a material uses.
 `--camera` takes the name of a camera or its node, or the index of the camera. An unknown name lists the cameras of the file. Without `--camera`, set both `--camera-position` and `--camera-target`.
 
 The vertical field of view comes from the file, and the aspect ratio from the image size. In C++, `LoadResult::cameras` returns the cameras, `FindCamera(cameras, nameOrIndex)` picks one as `--camera` does (an unknown name throws `Error(NotFound)` listing them), and `CameraForImage(camera, width, height)` sets the aspect ratio of the image. In Python, `prism.gltf.load(...).cameras` lists them and `prism.gltf.camera(result, name_or_index, width, height)` does both steps.
+
+## Loaders
+
+PrismRT opens glTF and OBJ files with its built-in loaders. You can add an OpenUSD file format plugin of your own, built for the same OpenUSD version. OpenUSD finds it on `PXR_PLUGINPATH_NAME`. The launchers of the release packages clear that variable: there, put the plugin into the package's folder `usd/plugin/usd`.
+
+- usdview and other Hydra hosts, `prism.usd.load`, `prism::usd::Load` and references in USD files then open `.gltf`, `.glb` or `.obj` files.
+- The command line, `prism.gltf.load`, `prism.obj.load` and C++ programs that include `prism/usd.h` open them through the plugin too. `PRISM_SCENE_LOADER=native` keeps the built-in loaders. `PRISM_SCENE_LOADER=usd` makes a missing plugin an error.
+- The output says which loader opened the file: `glTF: opened with the built-in loader`, or the name and path of the plugin.
+- With a plugin that OpenUSD lists but cannot load, the built-in loader opens the file, with a warning. A file that a loaded plugin cannot read is an error.
+- The plugin decides how materials, lights, cameras and animations become USD. Images can differ from those of the built-in loader.
 
 ## Known gaps
 

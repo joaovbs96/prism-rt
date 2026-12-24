@@ -23,7 +23,7 @@
 - **Front ends**: the hdPrism render delegate for usdview and other Hydra hosts built on a matching OpenUSD (26.11.1 in the packages), a command-line renderer, a C++ SDK, the `prismrt` Python package and the [PrismRT Viewer](https://joaovbs96.github.io/prism-rt/viewer/) (preview).
 - **Devices**: one path tracer on the CPU, Vulkan and Metal.
 - **Parity**: the command line, C++ and Python render identical images; Hydra and the GPUs match them within the sampling noise ([Parity](https://joaovbs96.github.io/prism-rt/parity/)).
-- **Scenes**: USD, glTF 2.0 and OBJ in every front end (Hydra hosts through OpenUSD plugins, which the packages include); pbrt-v4 and Mitsuba 3 through optional [OpenUSD plugins](https://joaovbs96.github.io/prism-rt/scene_plugins/).
+- **Scenes**: USD in every front end; glTF 2.0 and OBJ from the command line, C++ and Python; pbrt-v4 and Mitsuba 3 through optional [OpenUSD plugins](https://joaovbs96.github.io/prism-rt/scene_plugins/).
 - **Materials**: MaterialX OpenPBR, Standard Surface, glTF PBR and UsdPreviewSurface, plus custom networks of MaterialX BSDF nodes, all [compiled through NVIDIA MDL](https://joaovbs96.github.io/prism-rt/materials/support/).
 - **Lights**: UsdLux sphere, rect, disk, cylinder, distant and dome lights, IES profiles, emissive meshes, light and shadow linking.
 - **Geometry**: subdivision, displacement, instancing, UsdSkel skinning, [curves and hair](https://joaovbs96.github.io/prism-rt/curves/), [motion blur](https://joaovbs96.github.io/prism-rt/motion_blur/) and a [studio backdrop](https://joaovbs96.github.io/prism-rt/backdrop/) for any scene.

@@ -15,8 +15,8 @@ Quick start
    not notarized: clear the flag once before the first run:
        xattr -dr com.apple.quarantine prismrt-<version>
 2. Run ./usdview.sh in that folder. It opens the bundled Cornell box
-   in usdview rendered by PrismRT. To open your own USD (.usd, .usda, .usdc,
-   .usdz), glTF (.gltf, .glb) or OBJ scene:
+   in usdview rendered by PrismRT. To open your own USD scene (.usd, .usda,
+   .usdc, .usdz):
        ./usdview.sh path/to/scene.usd
    Other usdview options can follow the scene (./usdview.sh --help).
 3. The first render of a scene compiles its materials and (on the GPU) the
@@ -31,11 +31,10 @@ Other launchers
                        ./prism_render.sh --scene my.usd --camera /Camera --spp 256 --output out.png
                      Run ./prism_render.sh --help for all options.
                      More sample scenes are in bin/assets/scenes.
-  prism_viewer.sh    PrismRT Viewer (preview): a small window that shows USD, glTF and
-                     OBJ scenes and MaterialX materials (.mtlx) rendered by
-                     PrismRT. Open a file with its Open button, drag one onto the
-                     window, name one after the launcher, or start one of the
-                     sample scenes.
+  prism_viewer.sh    PrismRT Viewer (preview): a small window that shows USD scenes
+                     and MaterialX materials (.mtlx) rendered by PrismRT. Open a
+                     file with its Open button, drag one onto the window, name one
+                     after the launcher, or start one of the sample scenes.
                      It writes its log files, viewer.log and host.log, to a
                      folder for each run in ~/.local/state/prismrt-viewer, and
                      removes that folder when it closes, unless there was an error.
@@ -117,10 +116,6 @@ which lists every component.
     (MIT, Apache 2.0 or Boost), stb_image and stb_image_write (MIT or
     public domain), tinyply (public domain) and tinyexr with OpenEXR code
     (BSD 3-clause)
-  - The glTF and OBJ plugins (usdGltf, usdObj), a fork of Adobe's
-    USD-Fileformat-plugins, Apache 2.0, with tinygltf, nlohmann/json and fmt
-    (MIT), fast_float (MIT or Apache 2.0) and stb_image and stb_image_write
-    (MIT or public domain)
   - PrismRT Viewer and its Hydra host, Apache 2.0, with the Rune UI framework,
     Rust crates and the Rust standard library (MIT, Apache 2.0, BSD, Zlib and
     similar), the Inter and IBM Plex Mono fonts (SIL Open Font License 1.1) and
