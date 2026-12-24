@@ -1,0 +1,72 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    renderSettingsPrimPath = "/Render/Settings"
+)
+
+# A shadow catcher without a dome: the image has an alpha. A lamp that the
+# camera sees before the catcher, and a render product of type color4f.
+def Xform "World"
+{
+    def Mesh "Floor"
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        point3f[] points = [(-3, 0, 3), (3, 0, 3), (3, 0, -3), (-3, 0, -3)]
+        bool primvars:prism:shadowCatcher = true
+        uniform token subdivisionScheme = "none"
+    }
+
+    def Cube "Box"
+    {
+        color3f[] primvars:displayColor = [(0.8, 0.2, 0.15)]
+        double size = 0.8
+        double3 xformOp:translate = (0.4, 0.4, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def SphereLight "Lamp"
+    {
+        bool cameraVisibility = 1
+        float inputs:intensity = 3
+        float inputs:radius = 0.3
+        double3 xformOp:translate = (-0.8, 1.2, 0.6)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def Camera "Camera"
+    {
+        float2 clippingRange = (0.01, 1000)
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 36
+        double3 xformOp:translate = (0, 2.6, 3.8)
+        float3 xformOp:rotateXYZ = (-33, 0, 0)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Camera>
+        rel products = [</Render/Product>]
+        uniform int2 resolution = (64, 64)
+        int prism:sampling:samples = 64
+    }
+
+    def RenderProduct "Product"
+    {
+        rel orderedVars = [</Render/Color>]
+        uniform token productName = "shadow_catcher_product.exr"
+    }
+
+    def RenderVar "Color"
+    {
+        uniform token dataType = "color4f"
+        uniform string sourceName = "color"
+    }
+}

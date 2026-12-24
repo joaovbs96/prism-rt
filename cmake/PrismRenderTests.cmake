@@ -1424,6 +1424,18 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # With motion blur: objects that move over a catcher, and a moving one.
     prism_add_parity_fixture(NAME motion_shadow_catcher SCENE tests/hydra/fixtures/motion_shadow_catcher.usda
         SPP 64 ARGS --time 1)
+    # The shadow in the alpha: under a dome hidden from the camera, and in a
+    # render product of a scene without a dome, with a lamp before the catcher.
+    prism_add_parity_fixture(NAME shadow_catcher_alpha SCENE tests/hydra/fixtures/shadow_catcher.usda
+        SPP 64 LAYERS image.exr:A CLI_ARGS --dome-camera-visibility false HYDRA_ARGS --hide-dome-background)
+    prism_add_parity_fixture(NAME shadow_catcher_product SCENE tests/hydra/fixtures/shadow_catcher_product.usda
+        PRODUCTS shadow_catcher_product.exr LAYERS shadow_catcher_product.exr:A)
+    add_test(NAME prism_shadow_catcher_jpeg_warning
+        COMMAND PrismRT --scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/shadow_catcher_product.usda"
+            --camera /World/Camera --width 16 --height 16 --spp 1 --device cpu
+            --output "${CMAKE_BINARY_DIR}/parity/shadow_catcher_product/image.jpg")
+    set_tests_properties(prism_shadow_catcher_jpeg_warning PROPERTIES ENVIRONMENT "${_prism_test_environment}"
+        PASS_REGULAR_EXPRESSION "transparent parts are black in .*image.jpg")
     # A value per instance needs its interpolation: both loaders say so.
     set(_constant "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/shadow_catcher_constant_array.usda")
     add_test(NAME prism_shadow_catcher_constant_array_cli
