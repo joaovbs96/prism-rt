@@ -55,5 +55,36 @@ if grep -n 'PRISMRT_' "$python_script"; then
     echo "FAILED: linux cli: prism_python.sh still names PRISMRT_* settings"
     failures=$((failures + 1))
 fi
+# The Linux usdview.sh picks X11 where there is a DISPLAY, keeps the user's QT_QPA_PLATFORM, and passes
+# its arguments and usdview's exit code on. Runs a copy whose python3 prints what it gets.
+package=$(mktemp -d)
+trap 'rm -rf "$package"' EXIT
+mkdir -p "$package/python/bin"
+cp "$source_dir/tools/package/linux/env_setup.sh" "$source_dir/tools/package/linux/usdview.sh" "$package"
+cat > "$package/python/bin/python3" << 'EOF'
+#!/bin/bash
+shift
+echo "${QT_QPA_PLATFORM:-<unset>} ${PYOPENGL_PLATFORM:-<unset>} $(printf '[%s]' "$@")"
+exit 7
+EOF
+chmod +x "$package/python/bin/python3"
+usdview() { # <assignments...>: the platforms, the arguments, usdview's exit code, the lines on stderr
+    local output code
+    output=$(env -i HOME="$HOME" PATH=/usr/bin:/bin "$@" /bin/bash "$package/usdview.sh" "a b.usda" --camera /c \
+        2> "$package/stderr")
+    code=$?
+    echo "$output $code $(grep -c 'needs X11 or XWayland' "$package/stderr")"
+}
+arguments="[a b.usda][--camera][/c][--renderer][PrismRT] 7"
+expect "usdview.sh: Wayland and X11" "xcb glx $arguments 0" "$(usdview DISPLAY=:1 WAYLAND_DISPLAY=wayland-0)"
+expect "usdview.sh: X11" "xcb glx $arguments 0" "$(usdview DISPLAY=:1)"
+expect "usdview.sh: Wayland only" "<unset> <unset> $arguments 1" "$(usdview WAYLAND_DISPLAY=wayland-0)"
+expect "usdview.sh: no display" "<unset> <unset> $arguments 0" "$(usdview)"
+expect "usdview.sh: the user's wayland" "wayland <unset> $arguments 0" \
+    "$(usdview DISPLAY=:1 WAYLAND_DISPLAY=wayland-0 QT_QPA_PLATFORM=wayland)"
+expect "usdview.sh: the user's xcb with an option" "xcb:x=y glx $arguments 0" \
+    "$(usdview DISPLAY=:1 QT_QPA_PLATFORM=xcb:x=y)"
+expect "usdview.sh: the user's PYOPENGL_PLATFORM" "xcb egl $arguments 0" \
+    "$(usdview DISPLAY=:1 PYOPENGL_PLATFORM=egl)"
 [ $failures -eq 0 ] || exit 1
 echo "package env settings: ok"

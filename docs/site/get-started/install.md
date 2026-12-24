@@ -62,7 +62,7 @@ The GPU device needs the Vulkan driver of your GPU.
 
 ### System libraries for usdview
 
-usdview needs an X11 or XWayland session and the usual desktop libraries. If it stops with `Could not load the Qt platform plugin "xcb"`, install them.
+usdview needs an X11 or XWayland session and the usual desktop libraries. In a Wayland session its launcher starts it on XWayland, unless `QT_QPA_PLATFORM` is set. If it stops with `Could not load the Qt platform plugin "xcb"`, install them.
 
 Debian and Ubuntu:
 
@@ -137,7 +137,7 @@ The launchers are in the package's folder. They end in `.bat` on Windows and in 
 | `PRISM_METAL_IR_CONVERTER` | Path of Apple's `libmetalirconverter.dylib`, for source builds with the converter path |
 | `OCIO` | OpenColorIO config, default `ocio://studio-config-latest` |
 
-The other `PRISM_*` variables on these pages work through a launcher too, except the [few that name a part of the installation](../../environment.md#in-the-packages). The launchers clear those, and `PXR_*`, `PYTHON*` and `QT_*`, because a package uses its own parts.
+The other `PRISM_*` variables on these pages work through a launcher too, except the [few that name a part of the installation](../../environment.md#in-the-packages). The launchers clear those, and `PXR_*`, `PYTHON*` and `QT_*`, because a package uses its own parts. Only `QT_QPA_PLATFORM` is kept, by the Linux `usdview.sh`.
 
 ## Remove PrismRT
 
