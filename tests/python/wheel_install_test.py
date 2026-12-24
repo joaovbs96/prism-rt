@@ -14,7 +14,7 @@
    /bin and the venv's bin); no PYTHONPATH, PXR_*, PRISM_*, OCIO,
    MDL_SDK_ROOT; ``python -I``. Then, in the same environment,
    tests/python/wheel_default_dome.py: a scene without lights is lit by the
-   default dome, whose texture the wheel carries, and
+   default dome, whose texture the wheel carries (with USD, USD's), and
    tests/python/wheel_shader_pack.py: the wheel's library accepts its shader pack.
    On Linux the script runs once more with an empty library loaded first
    under the usual name of each one the wheel bundles (libpng16.so.16 for its
@@ -465,8 +465,8 @@ def main() -> int:
         print(f"{len(others)} libraries of the usual names loaded first: the same images")
     # The default dome (wheel_default_dome.py), in a process of its own: the
     # images compared below are those of wheel_render.py alone.
-    dome_run = run([python, "-I", DOME_SCRIPT, "--cache", CACHE_ROOT / "wheel_dome"], logs / "default_dome.log",
-                   env=clean, cwd=WORK)
+    dome_run = run([python, "-I", DOME_SCRIPT, "--cache", CACHE_ROOT / "wheel_dome"] + (["--usd"] if WITH_USD else []),
+                   logs / "default_dome.log", env=clean, cwd=WORK)
     assert any(line.startswith("DEFAULT_DOME ") for line in dome_run.stdout.splitlines()), dome_run.stdout
     # The shader pack (the Windows and Linux wheels): no GPU is needed.
     if any(venv.rglob("prism_shaders.pack")):
