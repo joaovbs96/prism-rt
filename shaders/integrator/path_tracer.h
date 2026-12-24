@@ -1127,12 +1127,9 @@ struct PathTracer {
     }
 
 #if PRISM_FEATURE_NEUTRAL_BACKDROP
-    // Light on a neutral backdrop (BackdropLightBounce::Neutral). A light path
-    // from the camera is W O L: W the weight of the backdrop's own scattering,
-    // O everything the path met after it, L the light's radiance. c = W O L
-    // takes the colour of `clean` = W L, the light without the objects, and
-    // keeps its own luminance. This depends on the path alone, so the strategies
-    // that find one path (multiple importance sampling) still agree on it.
+    // Light on a neutral backdrop (BackdropLightBounce::Neutral): c takes the
+    // colour of `clean`, the same light without the objects on its way, at its
+    // own luminance. Every strategy that finds a path gives it the same colour.
     float3 neutralBounce(float3 c, float3 clean)
     {
         if (!backdropVertex && (path.backdrop & kBackdropFirst) == 0u) return c;

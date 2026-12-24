@@ -180,8 +180,8 @@ struct ResolvedRenderSettings {
     // (denoise true: the colour is the denoised colour, with denoiseQuality
     // and denoisePrefilter) and the view's resolution, data window, pixel
     // aspect ratio and conform policy (not its camera: load it with
-    // LoadCamera(stage, view.camera)). BackdropOptions: shape, up axis and
-    // azimuth (style too, but backdrop None means no backdrop at all).
+    // LoadCamera(stage, view.camera)). BackdropOptions: shape, up axis, azimuth
+    // and light bounce (style too, but backdrop None means no backdrop at all).
     // LoadOptions (prism/usd.h): the purposes, and with the view's
     // disableMotionBlur no motion (a closed shutter, no camera shutters).
     PRISM_USD_API void ApplyTo(RendererOptions& options) const;

@@ -37,11 +37,9 @@ enum class BackdropShape { Cyclorama, Wall };
 // for other names.
 PRISM_API const char* BackdropShapeName(BackdropShape shape);
 PRISM_API bool ParseBackdropShape(std::string_view name, BackdropShape* shape);
-// Light the subject's surfaces bounce to the backdrop: Color, as bright and
-// as coloured as it is (physically correct); Neutral, as bright, in the colour
-// the backdrop has without the subject, so that its shadows and contact areas
-// take no colour from the subject. Neutral changes the backdrop's own pixels
-// alone; light emitted by the subject keeps its colour.
+// Light the subject bounces to the backdrop: Color, in the subject's colour
+// (physically correct); Neutral, as bright, in the colour the backdrop has
+// without the subject. Light the subject emits keeps its colour.
 enum class BackdropLightBounce { Color, Neutral };
 
 // "color", "neutral"; Parse also takes them in any case and returns false
