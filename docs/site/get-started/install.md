@@ -19,11 +19,24 @@ The packages install nothing and need no environment variables. They contain the
 
 | | Windows | Linux | macOS |
 | --- | --- | --- | --- |
-| System | Windows 10 or 11, x86_64 | x86_64, glibc 2.28 or later | macOS 14 or later, Apple silicon |
+| System | Windows 11 (Windows 10 should work), x86_64 | x86_64, glibc 2.28 or later | macOS 14 or later, Apple silicon |
 | Disk space | 3 GB | 2 GB | 2 GB |
-| GPU (optional) | Vulkan 1.3 with `VK_KHR_ray_query` | Vulkan 1.3 with `VK_KHR_ray_query` | Apple silicon (tested on an M5) |
+| GPU (optional) | Vulkan 1.3 with `VK_KHR_ray_query` | Vulkan 1.3 with `VK_KHR_ray_query` | Apple silicon |
 
-PrismRT uses the CPU if there is no suitable GPU. Vulkan has been tested on NVIDIA GPUs; results for AMD and Intel are welcome ([self-test](../../self_test.md)). [Render devices](../../devices.md) has more about GPUs and drivers.
+PrismRT uses the CPU if there is no suitable GPU. [Render devices](../../devices.md) has more about GPUs and drivers.
+
+### Tested systems
+
+| | Tested |
+| --- | --- |
+| Windows | Windows 11 |
+| macOS | macOS 26 on an Apple M5 |
+| Linux | KDE Plasma: PrismRT Viewer on X11 and Wayland, usdview on X11 or XWayland |
+| Command line and wheels on Linux | Also glibc 2.28 |
+| Wheels | Python 3.12 to 3.15 |
+| Vulkan | NVIDIA RTX cards |
+
+AMD and Intel GPUs are not tested yet. Results are welcome: the [self-test](../../self_test.md) writes a report.
 
 ## Windows
 

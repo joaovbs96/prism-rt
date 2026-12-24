@@ -81,7 +81,7 @@ The status bar shows the preparation stage while a file loads, then the samples 
 
 **GPU** uses Vulkan, or Metal on macOS, and falls back to the CPU when it cannot. The status bar then says why. **CPU** does not use the GPU at all. Changing the device restarts the render process. After the GPU is lost, press **GPU** to try again.
 
-Start on the CPU with `--device cpu` or `PRISM_DEVICE=cpu`. Vulkan is tested on NVIDIA GPUs.
+Start on the CPU with `--device cpu` or `PRISM_DEVICE=cpu`. [Tested systems](site/get-started/install.md#tested-systems) lists the GPUs that were tried.
 
 The first render of a scene on a GPU takes longer ([The first GPU image](gpu_startup.md)).
 

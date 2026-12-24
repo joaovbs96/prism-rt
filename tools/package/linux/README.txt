@@ -46,6 +46,8 @@ Requirements
 ------------
   - Linux on x86_64 with glibc 2.28 or later and the libstdc++ of GCC 8 or
     later (RHEL/AlmaLinux/Rocky 8, Debian 10, Ubuntu 20.04 and newer).
+    Tested systems:
+    https://joaovbs96.github.io/prism-rt/get-started/install/#tested-systems
   - For usdview: an X11 or XWayland session and the graphics, windowing, font
     and D-Bus libraries Qt loads from the system (Qt's own libraries are in
     the package). A desktop installation usually has them all:
