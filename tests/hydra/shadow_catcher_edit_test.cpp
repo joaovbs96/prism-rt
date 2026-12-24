@@ -46,26 +46,31 @@ HdContainerDataSourceHandle Placed(double scale, GfVec3d const& position)
         Plane());
 }
 
-// Two instances of /Proto beside each other, with a value of the primvar each.
-HdContainerDataSourceHandle Instances(VtBoolArray const& catchers)
+// Two instances of /Proto beside each other, with a value of the primvar each,
+// or the first one for both.
+HdContainerDataSourceHandle Instances(VtBoolArray const& catchers, bool constant = false)
 {
     HdDataSourceBaseHandle arrays[] = {HdRetainedTypedSampledDataSource<VtIntArray>::New({0, 1})};
     auto topology = HdInstancerTopologySchema::Builder()
                         .SetPrototypes(HdRetainedTypedSampledDataSource<VtArray<SdfPath>>::New({SdfPath("/Proto")}))
                         .SetInstanceIndices(HdRetainedSmallVectorDataSource::New(1, arrays))
                         .Build();
-    auto perInstance = [](HdSampledDataSourceHandle const& values) {
+    auto primvar = [](HdSampledDataSourceHandle const& values, TfToken const& interpolation) {
         return HdPrimvarSchema::Builder()
             .SetPrimvarValue(values)
-            .SetInterpolation(HdPrimvarSchema::BuildInterpolationDataSource(HdPrimvarSchemaTokens->instance))
+            .SetInterpolation(HdPrimvarSchema::BuildInterpolationDataSource(interpolation))
             .Build();
     };
+    const auto marked =
+        constant ? primvar(HdRetainedTypedSampledDataSource<bool>::New(catchers[0]), HdPrimvarSchemaTokens->constant)
+                 : primvar(HdRetainedTypedSampledDataSource<VtBoolArray>::New(catchers), HdPrimvarSchemaTokens->instance);
     return HdRetainedContainerDataSource::New(
         HdInstancerTopologySchemaTokens->instancerTopology, topology, HdPrimvarsSchemaTokens->primvars,
         HdRetainedContainerDataSource::New(
             HdInstancerTokens->instanceTranslations,
-            perInstance(HdRetainedTypedSampledDataSource<VtVec3fArray>::New({{-0.6f, 0, 0}, {0.6f, 0, 0}})), kCatcher,
-            perInstance(HdRetainedTypedSampledDataSource<VtBoolArray>::New(catchers))));
+            primvar(HdRetainedTypedSampledDataSource<VtVec3fArray>::New({{-0.6f, 0, 0}, {0.6f, 0, 0}}),
+                    HdPrimvarSchemaTokens->instance),
+            kCatcher, marked));
 }
 
 HdContainerDataSourceHandle InstancedPlane()
@@ -149,6 +154,32 @@ void TestInstances()
     }
 }
 
+// A prototype's own `false` holds over its instancer's values until it is
+// cleared, which edits the prototype alone.
+void TestClearedOverride()
+{
+    for (const bool constant : {true, false}) {
+        auto start = [&](Fixture& fixture, std::optional<bool> own) {
+            fixture.scene->AddPrims(
+                {{SdfPath("/Proto"), HdPrimTypeTokens->mesh, Marked(InstancedPlane(), own)},
+                 {SdfPath("/Instancer"), HdPrimTypeTokens->instancer, Instances({true, false}, constant)},
+                 {SdfPath("/Sun"), HdPrimTypeTokens->distantLight, Dome({}, 3)}});
+        };
+        Fixture live;
+        start(live, false);
+        const auto plain = Image(live);
+        Require(Pixel(plain, 9)[3] == 1 && Pixel(plain, 23)[3] == 1, "A prototype's own false does not hold");
+        for (std::optional<bool> own : {std::optional<bool>(), std::optional(false), std::optional<bool>()}) {
+            live.scene->AddPrims({{SdfPath("/Proto"), HdPrimTypeTokens->mesh, Marked(InstancedPlane(), own)}});
+            live.bridge->MarkSceneDirty(SceneDirtyKind::Prototype, SdfPath("/Proto"));
+            Fixture fresh;
+            start(fresh, own);
+            Require(Image(live) == Image(fresh), "A cleared or set override differs from a fresh render");
+        }
+        Require(Pixel(Image(live), 9)[3] == 0, "The instancer's value does not return");
+    }
+}
+
 void TestBackdrop()
 {
     // The catcher is wider than the object: with it, the backdrop's bounds
@@ -176,6 +207,7 @@ int RunShadowCatcherEditTests()
     try {
         TestPrimvarEdits();
         TestInstances();
+        TestClearedOverride();
         TestBackdrop();
         std::cout << "Shadow catcher edit tests passed\n";
         return 0;
