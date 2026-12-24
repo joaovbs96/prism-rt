@@ -841,6 +841,7 @@ int main(int argc, char** argv) {
             engine.SetRenderBufferSize(GfVec2i(view.dataWidth, view.dataHeight));
         };
         if (productMode) {
+            bool allWritten = true;
             std::vector<prism::output::RenderedAov> rendered;
             for (size_t index = 0; index < views.size(); ++index) {
                 auto const& view = views[index];
@@ -870,6 +871,7 @@ int main(int argc, char** argv) {
                 printWarnings(productWarnings);
                 if (image.layers.empty()) {
                     std::cerr << "prism_hydra_render: nothing to write to " << view.output << '\n';
+                    allWritten = false;
                     continue;
                 }
                 std::cout << "Hydra render converged and saved " << view.output << '\n';
@@ -877,7 +879,7 @@ int main(int argc, char** argv) {
             for (const auto& [name,value] : engine.GetRenderStats())
                 std::cout << "Render stat " << name << ": " << value << '\n';
             std::cout.flush();
-            return 0;
+            return allWritten ? 0 : 1;
         }
         auto const& view = views.front();
         frame(view);

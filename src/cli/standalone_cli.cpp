@@ -681,6 +681,7 @@ int runStandaloneCli(int argc, char** argv) {
         double denoiseMilliseconds = 0;
         std::string denoiserName; // the last denoise's (for the profile)
         bool timeLimitReached = false;
+        bool allWritten = true;
         prism::RenderResult result;
         for (size_t index = 0; index < views.size(); ++index) {
             auto const& view = views[index];
@@ -756,6 +757,7 @@ int runStandaloneCli(int argc, char** argv) {
                                           &warnings)) {
                 for (auto const& warning : warnings) std::cerr << "PrismRT: " << warning << '\n';
                 std::cerr << "PrismRT: nothing to write to " << view.output << '\n';
+                allWritten = false;
                 continue;
             }
             for (auto const& warning : warnings) std::cerr << "PrismRT: " << warning << '\n';
@@ -811,7 +813,7 @@ int runStandaloneCli(int argc, char** argv) {
                       << "material); the image was written (see the errors above)\n";
             return 1;
         }
-        return 0;
+        return allWritten ? 0 : 1;
     } catch (const std::exception& error) {
         std::cerr << "PrismRT: " << error.what() << '\n';
         return 1;
