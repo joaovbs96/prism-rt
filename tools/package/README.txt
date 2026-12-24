@@ -54,7 +54,7 @@ Requirements
   - PrismRT Viewer needs a graphics driver with OpenGL 4.5, also when PrismRT
     renders on the CPU.
   - The Microsoft Visual C++ runtime DLLs are bundled.
-  - About 3 GB of free disk space once extracted.
+  - About 1 GB of free disk space once extracted.
 
 Choosing the device
 -------------------
@@ -62,8 +62,7 @@ The device is picked automatically (Vulkan GPU if available, otherwise CPU).
 To force one, set PRISM_DEVICE before starting a launcher:
     set PRISM_DEVICE=cpu
     usdview.bat
-Valid values: auto, cpu, vulkan. (PRISM_DEVICE sets PrismRT's PRISM_DEVICE
-for the launchers; prism_render.bat also takes --device.)
+Valid values: auto, cpu, vulkan. prism_render.bat also takes --device.
 
 Colour
 ------
