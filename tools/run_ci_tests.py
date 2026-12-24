@@ -80,7 +80,8 @@ REQUIRED_COMMON: dict[str, str] = {
 }
 REQUIRED_PLATFORM: dict[str, dict[str, str]] = {
     # With the shader pack, prism_shader_pack_test reads the built one too.
-    "windows": {"PRISM_PYTHON_WHEEL_SPLIT": "ON", "PRISM_SHADER_PACK": "ON"},
+    # The packages and wheels have the Vulkan denoiser.
+    "windows": {"PRISM_PYTHON_WHEEL_SPLIT": "ON", "PRISM_SHADER_PACK": "ON", "PRISM_ENABLE_VK_OIDN": "ON"},
     "macos": {"PRISM_PYTHON_WHEEL_SPLIT": "ON", "PRISM_METAL_SHADER_CONVERTER": "OFF"},
     # The Linux tests run in the usdview build, which builds no wheels;
     # readelf registers the relocatable-install test.

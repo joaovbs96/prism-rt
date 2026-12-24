@@ -682,7 +682,7 @@ jobs:
         run: |
           Copy-Item cmake\PrismLocalDependencies.cmake.example cmake\PrismLocalDependencies.cmake
           cmake --preset prism-hydra -DPRISM_ENABLE_VULKAN=ON -DPRISM_EMBED_BUILD_PATHS=OFF `
-            -DPRISM_PYTHON_WHEEL_SPLIT=ON -DPRISM_ENABLE_OPENVDB=ON -DPRISM_SHADER_PACK=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" `
+            -DPRISM_PYTHON_WHEEL_SPLIT=ON -DPRISM_ENABLE_VK_OIDN=ON -DPRISM_ENABLE_OPENVDB=ON -DPRISM_SHADER_PACK=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" `
             "-DPython3_ROOT_DIR=$($env:PRISM_PYTHON_ROOT.Replace('\', '/'))"
           if ($LASTEXITCODE) { throw "configure failed" }
 
@@ -758,7 +758,7 @@ jobs:
           $env:PRISM_USD_FILEFORMATS_ROOT = (Get-ChildItem "$env:DEPS\wheel-plugins" -Directory -Filter "usd-fileformats-*").FullName.Replace('\', '/')
           cmake -S . -B build-wheel -G "Visual Studio 17 2022" -A x64 -DPRISM_BUILD_HYDRA=OFF `
             -DPRISM_ENABLE_VULKAN=ON -DPRISM_EMBED_BUILD_PATHS=OFF -DPRISM_PYTHON_WHEEL_SPLIT=ON `
-            -DPRISM_ENABLE_OPENVDB=ON -DPRISM_SHADER_PACK=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" "-DPython3_ROOT_DIR=$($env:PRISM_PYTHON_ROOT.Replace('\', '/'))"
+            -DPRISM_ENABLE_VK_OIDN=ON -DPRISM_ENABLE_OPENVDB=ON -DPRISM_SHADER_PACK=ON "-DMDL_SDK_DIR=$env:PRISM_MDL_SDK_ROOT" "-DPython3_ROOT_DIR=$($env:PRISM_PYTHON_ROOT.Replace('\', '/'))"
           if ($LASTEXITCODE) { throw "configure (wheels) failed" }
           # The shader pack's shaders, compiled once for both builds.
           $pack = New-Item -ItemType Directory -Force build-wheel\shader_pack\RelWithDebInfo
