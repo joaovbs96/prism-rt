@@ -23,6 +23,7 @@
 // Internal: option parsing helpers (device and denoise names), the loading
 // progress model and the GPU program report (diagnostic hooks).
 #include "scene/scene_internal.h"
+#include "scene/scene_manager.h"
 #include "color/color_management.h"
 #include "renderer/renderer_context.h"
 #include "renderer/install_paths.h"
@@ -617,6 +618,13 @@ int runStandaloneCli(int argc, char** argv) {
         }
         progress.Stage("Building the scene");
         const prism::CommitResult committed = scene.commit();
+        // --output holds alpha when the domes are hidden from the camera, and for a
+        // scene without one that has shadow catchers.
+        if (!productMode) {
+            SceneManager const& manager = prism::detail::SceneAccess::committed(scene);
+            if (!o.domeCameraVisibility || (manager.noEnvironment && manager.shadowCatchers))
+                for (auto& var : views.front().vars) var.components = 4;
+        }
         // The scene has listed its cache entries: the start trim may run.
         prism::cache::ScheduleStartTrim();
         // Materials that failed to load render magenta; the run still writes its

@@ -204,7 +204,7 @@ void help() {
         "  --honor-double-sided true|false (default false: USD doubleSided is ignored; true: back faces of\n"
         "                 single-sided meshes are not hit, unless their material transmits)\n"
         "  --dome-camera-visibility true|false (default true: camera rays see the domes; false: those\n"
-        "                 that escape the scene are transparent black, and the domes still light it)\n"
+        "                 that escape the scene are transparent, --output has alpha, and the domes still light it)\n"
         "  --shadow-catcher PRIMPATH (repeatable: the geometry at or under a prim of the scene shows the\n"
         "                 camera only the shadow on it, over what lies behind it and in the image's alpha,\n"
         "                 as primvars:prism:shadowCatcher = true does in the file; docs/shadow_catcher.md)\n"
