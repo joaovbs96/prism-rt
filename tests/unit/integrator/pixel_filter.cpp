@@ -29,7 +29,7 @@ void Near(double value, double expected, double tolerance, std::string const& wh
           what + ": " + std::to_string(value) + ", expected " + std::to_string(expected));
 }
 
-constexpr double kWidth = kBlackmanHarrisWidth;
+const double kWidth = kBlackmanHarrisWidth;
 constexpr double kTwoPi = 6.283185307179586;
 // The window's coefficients as published.
 constexpr double kA[4] = {0.35875, 0.48829, 0.14128, 0.01168};
