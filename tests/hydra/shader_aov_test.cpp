@@ -16,6 +16,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <functional>
 #include <iostream>
 #include <memory>
@@ -180,6 +181,31 @@ private:
     std::string m_text;
 };
 
+#ifndef _WIN32
+// Shows a value for the first time while the process exits, which compiles nothing any more
+// (core/exit_guard.h): no warning may say that no material has it. An exit of Windows ends the threads.
+void ShowAtExit(UsdStageRefPtr const& stage)
+{
+    static UsdStageRefPtr shown = stage;
+    static std::unique_ptr<UsdImagingGLEngine> engine = MakeEngine("cpu", {HdAovTokens->color});
+    Render(*engine, shown);
+    // On a thread of its own: the main thread's thread_local objects are gone by then.
+    std::atexit([] {
+        std::thread([] {
+            Warnings warnings;
+            engine->SetRendererAovs({kBaseColor});
+            Render(*engine, shown);
+            check(Compiles(*engine) == 0, "a value compiles while the process exits");
+            check(warnings.text().find("no material of the scene has the source") == std::string::npos,
+                  "a false warning at exit: " + warnings.text());
+            engine.reset();
+            shown.Reset();
+        }).join();
+        if (failures) std::_Exit(1);
+    });
+}
+#endif
+
 void Test(std::string const& device, std::string const& scene, std::string const& exr)
 {
     OIIO::ImageBuf image(exr);
@@ -303,6 +329,9 @@ void Test(std::string const& device, std::string const& scene, std::string const
     Until([&] { return Compiling(*engine); }, "no job compiles new values", [&] { RenderOnce(*engine, stage); });
     engine.reset();
     Until([&] { return !Compiling(*other); }, "the job of a closed session does not end");
+#ifndef _WIN32
+    ShowAtExit(stage);
+#endif
 }
 
 } // namespace

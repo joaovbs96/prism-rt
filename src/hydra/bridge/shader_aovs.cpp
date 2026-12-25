@@ -83,7 +83,8 @@ std::optional<std::vector<ShaderAovOutputs>> ShaderAovCompiler::Resolve(std::vec
                 if (auto const value = compiled->second.find(sources[i]);
                     value != compiled->second.end() && value->second.programs)
                     outputs[i].emplace(material.get(), value->second);
-        if (outputs[i].empty() && !snapshot.resolvedMaterials.empty())
+        // An exit leaves values uncompiled.
+        if (outputs[i].empty() && !snapshot.resolvedMaterials.empty() && !prism::exit_guard::Exiting())
             prism::logging::Current().warnOnce("hydra", "shader aov:" + sources[i],
                 "no material of the scene has the source '" + sources[i] + "' of the AOV 'shader:" + sources[i] +
                 "' (it is 0)");
