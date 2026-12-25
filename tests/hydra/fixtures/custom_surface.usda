@@ -1,0 +1,58 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [@./custom_surface_ordinary.usda@]
+    upAxis = "Y"
+)
+
+# A surface definition of the scene's own, in a .mtlx file of definitions only: once with a connected
+# input, once with a constant one.
+over "World"
+{
+    over "Connected"
+    {
+        rel material:binding = </World/Looks/CustomConnected>
+    }
+
+    over "Constant"
+    {
+        rel material:binding = </World/Looks/CustomConstant>
+    }
+
+    over "Looks"
+    {
+        def Material "CustomConnected"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/CustomConnected/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:mtlx:sourceAsset = @./custom_surface.mtlx@
+                uniform token info:mtlx:sourceAsset:subIdentifier = "ND_prism_test_paint_surfaceshader"
+                color3f inputs:paint.connect = </World/Looks/CustomConnected/Colour.outputs:out>
+                token outputs:out
+            }
+
+            def Shader "Colour"
+            {
+                uniform token info:id = "ND_constant_color3"
+                color3f inputs:value = (0.8, 0.3, 0.05)
+                color3f outputs:out
+            }
+        }
+
+        def Material "CustomConstant"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/CustomConstant/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:mtlx:sourceAsset = @./custom_surface.mtlx@
+                uniform token info:mtlx:sourceAsset:subIdentifier = "ND_prism_test_paint_surfaceshader"
+                color3f inputs:paint = (0.8, 0.3, 0.05)
+                token outputs:out
+            }
+        }
+    }
+}
