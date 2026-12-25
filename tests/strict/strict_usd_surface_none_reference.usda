@@ -43,4 +43,29 @@ over "World"
     {
         rel material:binding = None
     }
+
+    over "UnknownDisplacement"
+    {
+        rel material:binding = None
+    }
+
+    over "UnknownMtlxDisplacement"
+    {
+        rel material:binding = None
+    }
+
+    over "UnknownVolume"
+    {
+        rel material:binding = None
+    }
+
+    over "UnknownMtlxVolume"
+    {
+        rel material:binding = None
+    }
+
+    over "PreviewDisplacement"
+    {
+        rel material:binding = None
+    }
 }
