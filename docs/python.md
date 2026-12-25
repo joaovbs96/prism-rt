@@ -372,6 +372,7 @@ scene = prism.Scene.from_dict(r, {
     "environments": {"sky": {"color": (0.05, 0.05, 0.05)}},
     "cameras": {"main": {"look_at": {"eye": (0, 0, 5), "target": (0, 0, 0), "vertical_fov": 40}}},
 })
+scene.commit()
 ```
 
 The sections are `materials`, `meshes`, `spheres`, `curves`, `instances`, `lights`, `environments` and `cameras`; `options` holds the scene's options. The entries are the keywords of the `add_*` calls. A section is a dictionary by name, or a list of entries with `name`. References are names or `{"ref": name}`, in any order. Errors name the key path, such as `scene.instances['floor'].materials[0]`. `scene.to_dict()` returns the same form.
