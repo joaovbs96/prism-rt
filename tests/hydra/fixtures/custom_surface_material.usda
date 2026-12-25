@@ -26,6 +26,29 @@ over "World"
         rel material:binding = </World/Own/Materials/Constant>
     }
 
+    def Mesh "OwnDisplacement" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (44, 0, 0)
+        rel material:binding = </World/Looks/OwnDisplacement>
+    }
+
+    over "Looks"
+    {
+        def Material "OwnDisplacement"
+        {
+            token outputs:mtlx:displacement.connect = </World/Looks/OwnDisplacement/Bump.outputs:out>
+            def Shader "Bump"
+            {
+                uniform token info:implementationSource = "sourceAsset"
+                uniform asset info:mtlx:sourceAsset = @./custom_surface_material.mtlx@
+                uniform token info:mtlx:sourceAsset:subIdentifier = "ND_prism_test_bump_displacementshader"
+                token outputs:out
+            }
+        }
+    }
+
     def Scope "Own" (
         prepend references = @./custom_surface_material.mtlx@</MaterialX>
     )
