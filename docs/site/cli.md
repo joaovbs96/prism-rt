@@ -153,7 +153,7 @@ The backdrop's camera renders unless `--camera` or `--camera-position` is given;
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `--output FILE` | | Image to write. The extension selects the format. It has an alpha channel with `--dome-camera-visibility false`, and for a [shadow catcher](../shadow_catcher.md) in a scene without a dome |
+| `--output FILE` | `output.exr` | Image to write. The extension selects the format. It has an alpha channel with `--dome-camera-visibility false`, and for a [shadow catcher](../shadow_catcher.md) in a scene without a dome |
 | `--output-dir DIR` | `.` | Folder for render products with relative names |
 | `--width N`, `--height N` | 1280, 720 | Resolution. The default is the RenderSettings' resolution, if there is one |
 | `--data-window X0,Y0,X1,Y1` | The full image | Renders part of the image. 0,0 is the bottom left corner and 1,1 the top right |
