@@ -1,7 +1,7 @@
 // A failed GPU pass is never a sample: the shared pass code of the GPU devices
 // (GpuRenderDevice) on a device without a GPU, in a progressive session. Every
 // device call of a pass fails once, with the GPU still in use and lost, with
-// and without a stop during the failure.
+// and without a stop during the failure. Also the CPU preview's handover to it.
 //   prism_failed_passes_test
 #include "device/gpu/gpu_device.h"
 #include "renderer/renderer_context.h"
@@ -11,7 +11,9 @@
 #include <prism/renderer.h>
 #include <prism/session.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <map>
@@ -38,14 +40,18 @@ public:
     bool losesGpu = false; // that failure loses the GPU
     int prepareFailsAt = 0, prepares = 0;
     bool streams = false, held = false;
-    std::function<void()> atFailure;
+    std::function<void()> atFailure, atPrepare, atInfo;
 
     FakeGpu()
     {
         m_data.causticPass = true;  // a pass with every kind of call
         m_data.causticAliasCount = 1;
     }
-    DeviceInfo Info() const override { return {DeviceKind::Vulkan, "fake"}; }
+    DeviceInfo Info() const override
+    {
+        if (atInfo) atInfo();
+        return {DeviceKind::Vulkan, "fake"};
+    }
     void RenderPass(SceneManager& scene, PassRequest const& request) override
     {
         m_restartAccumulation.store(false);
@@ -65,6 +71,7 @@ protected:
     void HoldResidency(int) override { held = true; }
     bool PrepareScene(SceneManager&, std::string* error) override
     {
+        if (atPrepare) atPrepare();
         if (++prepares != prepareFailsAt) return true;
         *error = "fake preparation failure";
         m_onCpu = true;
@@ -141,7 +148,7 @@ constexpr int kSamples = 4;
 // its film down, the chunks' begin, submit and wait, the random states down.
 constexpr int kCallsPerPass = 8;
 
-prism::Session createSession(prism::Scene const& scene, std::unique_ptr<FakeGpu>& device)
+prism::Session createSession(prism::Scene const& scene, std::unique_ptr<FakeGpu>& device, bool cpuPreview = false)
 {
     prism::SessionOptions options;
     options.width = options.height = 8;
@@ -149,7 +156,7 @@ prism::Session createSession(prism::Scene const& scene, std::unique_ptr<FakeGpu>
     options.settings.samples = kSamples;
     options.settings.adaptiveThreshold = 0.0f;
     options.progressive.previewEnabled = false;
-    options.progressive.gpuPreparationPreview = false;
+    options.progressive.gpuPreparationPreview = cpuPreview;
     auto context = prism::detail::SceneAccess::context(scene).shared_from_this();
     return prism::detail::SessionAccess::createWithDevice(context, scene, options,
                                                           [&](std::string*) { return std::move(device); });
@@ -255,6 +262,45 @@ void failedSettle(prism::Scene& scene)
           "a one-shot render that cannot settle fails (\"" + error + "\")");
 }
 
+void SetEnvironment(const char* name, const char* value)
+{
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
+// Whoever waits for the handover's count reads the device next. Info() is
+// asked for the device's name while the statistics still show the preview.
+void previewHandover(prism::Scene const& scene)
+{
+    SetEnvironment("PRISM_GPU_PREPARATION_PREVIEW_DELAY_MS", "0");
+    SetEnvironment("PRISM_TEST_GPU_PREVIEW_MAX_SAMPLES", "1");
+    std::atomic<int> asked{0}, countedEarly{0};
+    auto device = std::make_unique<FakeGpu>();
+    FakeGpu& fake = *device;
+    prism::Session session = createSession(scene, device, true);
+    auto shownDevice = [&] { return prism::detail::SceneAccess::context(scene).progress().Read().device; };
+    auto previewing = [&] { return shownDevice().find("preview") != std::string::npos; };
+    auto handovers = [&] { return prism::detail::SessionAccess::counters(session).gpuPreviewHandovers; };
+    fake.atPrepare = [&] {
+        for (int i = 0; i < 6000 && !handovers() && !previewing(); ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    };
+    fake.atInfo = [&] {
+        if (!previewing()) return;
+        ++asked;
+        if (handovers()) ++countedEarly;
+    };
+    session.start();
+    const std::string error = finish(session);
+    check(error.empty() && handovers() == 1 && shownDevice() == "vulkan: fake",
+          "the preview hands over (\"" + error + "\", " + shownDevice() + ")");
+    check(asked > 0 && countedEarly == 0, "the handover counts once the device shows (asked " +
+          std::to_string(asked) + ", early " + std::to_string(countedEarly) + ")");
+}
+
 } // namespace
 
 int main()
@@ -282,6 +328,7 @@ int main()
                     for (bool stopped : {false, true}) failedCall(scene, sample, call, losesGpu, stopped);
         failedPreparation(scene);
         failedSettle(scene);
+        previewHandover(scene);
     } catch (std::exception const& error) {
         std::cerr << "FAILED: unexpected exception: " << error.what() << '\n';
         return 1;
