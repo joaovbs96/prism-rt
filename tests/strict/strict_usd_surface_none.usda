@@ -1,0 +1,175 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+
+# Materials without a surface output for PrismRT, each on a quad: the quads show their
+# displayColor in both front ends and nothing fails, also with --strict.
+# strict_usd_surface_none_reference.usda binds none of them.
+
+class Mesh "Quad" (
+    prepend apiSchemas = ["MaterialBindingAPI"]
+)
+{
+    uniform token subdivisionScheme = "none"
+    int[] faceVertexCounts = [4]
+    int[] faceVertexIndices = [0, 1, 3, 2]
+    point3f[] points = [(-0.9, -0.9, 0), (0.9, -0.9, 0), (-0.9, 0.9, 0), (0.9, 0.9, 0)]
+    color3f[] primvars:displayColor = [(0.1, 0.7, 0.2)]
+    uniform token[] xformOpOrder = ["xformOp:translate"]
+}
+
+def Xform "World"
+{
+    def Camera "Camera"
+    {
+        float focalLength = 35
+        float horizontalAperture = 36
+        float verticalAperture = 18
+        float2 clippingRange = (0.1, 100)
+        double3 xformOp:translate = (0, 0, 8)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+
+    def DomeLight "Sky"
+    {
+        float inputs:intensity = 1
+    }
+
+    def Mesh "Empty" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (-3, 1, 0)
+        rel material:binding = </World/Looks/Empty>
+    }
+
+    def Mesh "NoOutput" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (-1, 1, 0)
+        rel material:binding = </World/Looks/NoOutput>
+    }
+
+    def Mesh "Unconnected" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (1, 1, 0)
+        rel material:binding = </World/Looks/Unconnected>
+    }
+
+    def Mesh "OtherRenderer" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (3, 1, 0)
+        rel material:binding = </World/Looks/OtherRenderer>
+    }
+
+    def Mesh "OtherBeside" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (-3, -1, 0)
+        rel material:binding = </World/Looks/OtherBeside>
+    }
+
+    def Mesh "DisplacementOnly" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (-1, -1, 0)
+        rel material:binding = </World/Looks/DisplacementOnly>
+    }
+
+    def Mesh "VolumeOnly" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (1, -1, 0)
+        rel material:binding = </World/Looks/VolumeOnly>
+    }
+
+    def Mesh "Unbound" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (3, -1, 0)
+    }
+
+    def Scope "Looks"
+    {
+        def Material "Empty"
+        {
+        }
+
+        def Material "NoOutput"
+        {
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color = (0.05, 0.1, 0.8)
+                float inputs:specular = 0
+                token outputs:out
+            }
+        }
+
+        def Material "Unconnected"
+        {
+            token outputs:mtlx:surface
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                color3f inputs:base_color = (0.05, 0.1, 0.8)
+                float inputs:specular = 0
+                token outputs:out
+            }
+        }
+
+        def Material "OtherRenderer"
+        {
+            token outputs:ri:surface.connect = </World/Looks/OtherRenderer/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                uniform token info:id = "PxrSurface"
+                token outputs:out
+            }
+        }
+
+        def Material "OtherBeside"
+        {
+            token outputs:surface
+            token outputs:ri:surface.connect = </World/Looks/OtherBeside/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                uniform token info:id = "PxrSurface"
+                token outputs:out
+            }
+        }
+
+        def Material "DisplacementOnly"
+        {
+            token outputs:mtlx:displacement.connect = </World/Looks/DisplacementOnly/Displacement.outputs:out>
+            def Shader "Displacement"
+            {
+                uniform token info:id = "ND_displacement_float"
+                float inputs:displacement = 0.5
+                token outputs:out
+            }
+        }
+
+        def Material "VolumeOnly"
+        {
+            token outputs:mtlx:volume.connect = </World/Looks/VolumeOnly/Volume.outputs:out>
+            def Shader "Volume"
+            {
+                uniform token info:id = "ND_volume"
+                token outputs:out
+            }
+        }
+    }
+}

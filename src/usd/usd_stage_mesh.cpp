@@ -380,7 +380,10 @@ void USDMesh::resolveMaterials(MaterialJob& job)
         std::shared_ptr<Material> material;
         // Problems found for this material name it (strict mode).
         prism::logging::ProblemScope problemScope(path.GetString());
-        if (source.dataSource) {
+        if (!source.problem.empty()) {
+            material = std::shared_ptr<Material>(std::shared_ptr<Material>(), ErrorMaterial::Shared());
+            prism::logging::ReportProblem("", source.problem);
+        } else if (source.dataSource) {
             material = service.Resolve(source.dataSource, path);
         } else {
             std::error_code error;
@@ -393,6 +396,7 @@ void USDMesh::resolveMaterials(MaterialJob& job)
                 m_options.materialOutputs);
             material = file;
         }
+        if (material.get() == ErrorMaterial::Shared()) ++failed; // reported with its reason
         // As in the delegate: a material that failed to compile
         // renders magenta; one that could not be converted is unbound.
         if (auto* mdl = dynamic_cast<MDLMaterial*>(material.get()); !material || (mdl && !mdl->is_valid())) {
