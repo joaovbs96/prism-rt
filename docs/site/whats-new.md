@@ -24,6 +24,8 @@ The changes of 1.1 that you are likely to notice, grouped by what you do. If you
 | **Approximate previews.** While the camera moves in usdview, you see a short, filtered path trace that stays still when the camera does | Automatic. `prism:preview:mode` chooses `approximate`, `direct` or `pathTraced` | [Preview settings](../hydra_settings.md#preview-prismpreview) |
 | **The full render follows a camera move sooner** | Automatic. `prism:preview:refinementDelayMs` is now 30 | [Preview settings](../hydra_settings.md#preview-prismpreview) |
 | **Instance edits are faster** | Automatic | [Changelog](changelog.md) |
+| **USD scenes with many meshes and materials load faster** | Automatic | [Changelog](changelog.md) |
+| **Instanced scenes need less memory** | Automatic | [Changelog](changelog.md) |
 | **Control of the CPU render threads** | `--cpu-reserved-threads`, `--cpu-worker-priority`, or the `prism:device:*` settings | [Device settings](../hydra_settings.md#device-prismdevice) |
 
 ## Hosts
@@ -45,7 +47,8 @@ The changes of 1.1 that you are likely to notice, grouped by what you do. If you
 | **OpenUSD 26.11.1 and MaterialX 1.39.6** in the packages and wheels | Install the new package or `pip install -U prismrt` | [Supported versions](supported-versions.md) |
 | **The C++ SDK in the packages** | `find_package(Prism CONFIG)` with `CMAKE_PREFIX_PATH` set to the package | [C++ SDK](../sdk.md#use-it-from-a-release-package) |
 | **The `prismrt` command** in the wheel | `prismrt --scene <file> --output out.png` after `pip install prismrt` | [Python](../python.md#the-prismrt-command) |
-| **Four more sample scenes:** two on the studio backdrop, a glass mug of beads and a car paint | Render a file of `bin/assets/scenes` in the package | [Sample scenes](quickstart.md#sample-scenes) |
+| **Five more sample scenes:** two on the studio backdrop, a glass mug of beads, a car paint and a ball of yarn | Render a file of `bin/assets/scenes` in the package | [Sample scenes](quickstart.md#sample-scenes) |
 | **A self-test** that checks your GPU against the CPU | `PrismRT --self-test`, or `python -m prismrt.self_test` | [Self-test](../self_test.md) |
 | **`find_package(Prism)` keeps the dependencies** PrismRT was built with | `CMAKE_PREFIX_PATH` needs no entries for them | [C++ SDK](../sdk.md) |
 | **macOS builds without Rosetta 2** (source builds) | Follow the build page | [Build PrismRT](../building.md) |
+| **Prebuilt dependencies** (source builds) | `python tools/fetch_deps.py --profile full` | [Build PrismRT](../building.md) |

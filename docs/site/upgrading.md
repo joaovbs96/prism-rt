@@ -10,6 +10,7 @@ What can behave differently after you move from 1.0 to 1.1, and how to get the o
 | Run batch renders through Hydra, such as usdrecord | [Batch renders](#batch-renders) |
 | Compare images against 1.0 renders | [Images that change](#images-that-change) |
 | Build against the C++ SDK | [C++ SDK](#c-sdk) |
+| Run the command line with hidden domes | [Command line](#command-line) |
 | Build from source, or load hdPrism in your own application | [Versions](#versions) |
 
 ## Hydra hosts
@@ -44,6 +45,10 @@ def RenderSettings "Final" {
 }
 ```
 
+## Command line
+
+With `--dome-camera-visibility false`, `--output` now writes an alpha channel. A format without alpha keeps the image over black, with a warning.
+
 ## Package launchers
 
 The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared all but a few. If you set such a variable for the whole system, it also applies to the package from now on. The launchers still clear the ones that [name a part of an installation](../environment.md#in-the-packages).
@@ -63,6 +68,10 @@ The launchers of the packages now pass your `PRISM_*` variables on. 1.0 cleared 
 | Leaves and other cutouts look different from far away | Fixes: their opacity is no longer filtered, and texels that the cutout removes have no part in the colour | No switch |
 | Textures whose size is not a power of two look different from far away | Fix: the small mip levels average the whole texture | No switch |
 | Rare very bright pixels in smooth glass are gone | Fix | No switch |
+| Light through rough solid glass is brighter, as are lamps inside it or behind one sheet of it | Fix: it was too dark, by up to the square of the glass's IOR | No switch |
+| Subsurface and other dense scattering materials (skin, wax, milk) are brighter and cleaner, and a sample takes longer | Fix: light was lost, with colour casts and fireflies | No switch |
+| A USD light in a `PointInstancer` prototype or a native instance lights the scene once per visible instance | Fix | No switch |
+| Textured domes seen directly differ slightly | The CPU and the GPU now filter them in the same way | No switch |
 | From the Python wheels, scenes without lights are darker, with the colours of usdview's default dome | Fix: the wheels now use USD's default dome texture, as the packages and the command line do | Pass `default_dome_texture=` with the package's `resources/default_dome/default_dome.hdr` |
 | Skin, thin walls and glass on coarse meshes with smooth normals no longer show grey patches at the edges of shadows | Fix: no light passes between the interpolated and the triangle's surface | No switch |
 
@@ -98,6 +107,8 @@ prism::MeshId mesh = std::get<prism::MeshId>(instance.prototype);
 if (instance.prototype.kind() == prism::PrototypeId::Kind::Mesh)
     prism::MeshId mesh = instance.prototype.mesh();
 ```
+
+On Windows, the file names in the strings of the C++ API are now UTF-8. If your program passes names in the system's code page, convert them.
 
 `find_package(Prism)` now stops with an error when a `<Package>_DIR` names another build than the one PrismRT used. Pass `-DPRISM_ALLOW_DEPENDENCY_MISMATCH=ON` to skip the check.
 
