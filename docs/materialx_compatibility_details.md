@@ -116,7 +116,7 @@ layer(R, mix(T, opaque, transmission))  ->  mix(RT, layer(R, opaque), transmissi
 | Case | Handling |
 | --- | --- |
 | Thin film | The `RT` lobe gets the film. Exact |
-| Different reflection and transmission tints | The `prism_dielectric_split` helper. Exact for smooth glass, approximate for rough glass |
+| Different reflection and transmission tints | The `prism_dielectric_split` helper: an `RT` lobe with a tint for each side; the multiple scattering of rough glass takes both |
 | Smooth coat with the IOR of smooth glass | The `prism_fresnel_layer` helper. A partial OpenPBR coat is approximate at grazing angles |
 | Rough coat, coat with another IOR, fuzz, sheen, film over tinted glass | Not repaired, logged |
 | Rough thin walls | Coupled in the same way |

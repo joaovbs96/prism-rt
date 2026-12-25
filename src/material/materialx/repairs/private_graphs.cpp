@@ -248,13 +248,12 @@ bool IsBlack(const std::string& value)
 //   above one, else the layer's): OpenPBR's coated glass refracts with
 //   coat_ior, its base carrying specular_ior relative to the coat.
 //
-// prism_dielectric_split: a dielectric whose reflection (tint s) and
-//   transmission (tint t) are tinted differently, as
-//     min(s, t) * RT + (s - min) * F R + (t - min) * (1 - F) T
-//   with RT the untinted reflect-and-transmit lobe, F R the reflection lobe
-//   weighted by its Fresnel term, (1 - F) T the transmission lobe under an
-//   empty Fresnel layer. Exact where s >= t (the last term vanishes); the
-//   last term is exact for smooth lobes.
+// prism_dielectric_split: a dielectric whose reflection and transmission are
+//   tinted differently: one reflect-and-transmit lobe with a tint for each
+//   side, and the IOR and volume of `rt`. Not a mix of lobes of different
+//   tints, which is right in the mean while each sample takes the colour of one
+//   of them. libbsdf scatters a rough lobe's multiple-scattering part to the
+//   reflection side only: it takes both tints.
 //
 // prism_oren_nayar_diffuse_bsdf: oren_nayar_diffuse_bsdf with
 //   energy_compensation, its multiple-scattering lobe tinted as the EON model
@@ -299,23 +298,18 @@ void EnsureHelperBsdf(const MaterialX::DocumentPtr& doc, const std::string& cate
                "ior: ({{weight}} <= 0.0 || math::max_value({{substrate}}.ior) > 1.0) ? {{substrate}}.ior : "
                "color({{ior}}), volume: {{substrate}}.volume)";
     } else {
-        nodedef->setInputValue("ior", 1.5f);
         nodedef->setInputValue("reflection_tint", MaterialX::Color3(1.0f));
         nodedef->setInputValue("transmission_tint", MaterialX::Color3(1.0f));
+        nodedef->setInputValue("weight", 1.0f);
+        nodedef->setInputValue("roughness", MaterialX::Vector2(0.05f, 0.05f));
+        auto tangent = nodedef->addInput("tangent", "vector3");
+        if (doc->getGeomPropDef("Tworld")) tangent->setDefaultGeomPropString("Tworld");
         nodedef->addInput("rt", "BSDF");
-        nodedef->addInput("reflection", "BSDF");
-        nodedef->addInput("transmission", "BSDF");
-        const std::string common = "math::min({{reflection_tint}}, {{transmission_tint}})";
-        code = "material(surface: material_surface(scattering: df::color_unbounded_mix(components: "
-               "df::color_bsdf_component[]("
-               "df::color_bsdf_component(weight: " + common + ", component: {{rt}}.surface.scattering), "
-               "df::color_bsdf_component(weight: {{reflection_tint}} - " + common +
-               ", component: df::fresnel_layer(ior: {{ior}}, layer: {{reflection}}.surface.scattering, "
-               "normal: {{normal}})), "
-               "df::color_bsdf_component(weight: {{transmission_tint}} - " + common +
-               ", component: df::fresnel_layer(ior: {{ior}}, base: {{transmission}}.surface.scattering, "
-               "normal: {{normal}}))))), "
-               "ior: {{rt}}.ior, volume: {{rt}}.volume)";
+        code = "material(surface: material_surface(scattering: df::tint(reflection_tint: {{reflection_tint}}, "
+               "transmission_tint: {{transmission_tint}}, base: df::weighted_layer(weight: {{weight}}, "
+               "layer: df::microfacet_ggx_smith_bsdf(roughness_u: {{roughness}}.x, roughness_v: {{roughness}}.y, "
+               "tint: color(1.0), multiscatter_tint: {{transmission_tint}}, tangent_u: {{tangent}}, "
+               "mode: df::scatter_reflect_transmit), normal: {{normal}}))), ior: {{rt}}.ior, volume: {{rt}}.volume)";
     }
     auto normal = nodedef->addInput("normal", "vector3");
     if (doc->getGeomPropDef("Nworld")) normal->setDefaultGeomPropString("Nworld");
