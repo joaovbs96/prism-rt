@@ -326,6 +326,29 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/edit_latency.cpp")
             TIMEOUT 600)
     endforeach()
 endif()
+# A host with a moving camera that records the frame timeline (a measurement tool), and the test of the
+# recorded stages on the CPU device: their order, pictures and camera revisions.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.cpp")
+    add_executable(prism_hydra_view_timeline tests/hydra/view_timeline.cpp)
+    target_include_directories(prism_hydra_view_timeline PRIVATE ${PXR_INCLUDE_DIRS})
+    target_link_libraries(prism_hydra_view_timeline PRIVATE
+        PrismRT::core usdImagingGL garch hd ${PXR_LIBRARIES} OpenImageIO::OpenImageIO)
+    if(WIN32)
+        target_link_libraries(prism_hydra_view_timeline PRIVATE opengl32 user32 gdi32)
+    endif()
+    set_target_properties(prism_hydra_view_timeline PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+    foreach(_prism_denoise none replace)
+        add_test(NAME prism_hydra_view_timeline_${_prism_denoise}_cpu
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/view_timeline.py"
+                $<TARGET_FILE:prism_hydra_view_timeline> "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/CornellBox.usda"
+                /World/Camera $<TARGET_FILE:prism_compare_images> "${CMAKE_BINARY_DIR}/view_timeline"
+                ${_prism_denoise})
+        set_tests_properties(prism_hydra_view_timeline_${_prism_denoise}_cpu PROPERTIES
+            ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/view_timeline/cache"
+            TIMEOUT 600)
+    endforeach()
+endif()
 # Materials follow incremental edits of an open session (value edit, texture connected and disconnected,
 # topology): the image equals a fresh engine's after each edit. On Vulkan a structural edit plans a new
 # material set and a replay of the edits finds its kernels in the shader cache; the callables run takes a
