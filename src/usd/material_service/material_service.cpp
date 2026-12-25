@@ -205,7 +205,8 @@ bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, const mx::DocumentP
 }
 
 // Whether a MaterialX library defines a node type (true without any library, which
-// MaterialEnvironmentProblem reports). The lookup of a custom node may extend the library.
+// MaterialEnvironmentProblem reports). hdMtlx imports a custom node's whole file into
+// the document it is given: a scratch one, because all materials read the library.
 bool HasDefinition(const TfToken& type, const mx::DocumentPtr& library)
 {
     if (type.IsEmpty()) return false;
@@ -213,8 +214,9 @@ bool HasDefinition(const TfToken& type, const mx::DocumentPtr& library)
         std::shared_lock lock(HdMtlxLibraryMutex());
         if (library->getNodeDef(HdMtlxGetNodeDefName(type.GetString()))) return true;
     }
+    // Alone: hdMtlx adds the definitions of removed swizzle nodes to a document that it shares.
     std::unique_lock lock(HdMtlxLibraryMutex());
-    return HdMtlxGetNodeDef(type, library) || library->getNodeDefs().empty();
+    return HdMtlxGetNodeDef(type, mx::createDocument()) || library->getNodeDefs().empty();
 }
 
 // How a network becomes a MaterialX document: directly (NetworkDocument, with

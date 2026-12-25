@@ -1986,6 +1986,36 @@ foreach(_case unusable none)
         endforeach()
     endif()
 endforeach()
+# A surface definition of the scene's own, from a .mtlx file: its material renders right, and a file that also
+# holds materials leaves the ordinary ones beside it as they are. custom_surface_ordinary.usda is the reference.
+# The exit status of the _material scene is not checked: it depends on the file's own materials.
+set(_prism_custom_dir "${CMAKE_BINARY_DIR}/custom_surface")
+foreach(_case custom_surface_ordinary custom_surface custom_surface_material)
+    set(_scene "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/${_case}.usda")
+    set(_environment "${_prism_test_environment};PRISM_DEVICE=cpu;PRISM_CACHE_DIR=${_prism_custom_dir}/cache_${_case}")
+    set(_front_ends cli)
+    add_test(NAME prism_cli_${_case}
+        COMMAND PrismRT --scene "${_scene}" --camera /World/Camera --width 96 --height 64 --spp 64
+            --adaptive-threshold 0 --seed 0 --device cpu --no-progress --output "${_prism_custom_dir}/${_case}_cli.exr")
+    if(TARGET prism_hydra_render)
+        list(APPEND _front_ends hydra)
+        add_test(NAME prism_hydra_${_case}
+            COMMAND prism_hydra_render "${_scene}" /World/Camera "${_prism_custom_dir}/${_case}_hydra.exr"
+                96 64 64 --adaptive-threshold 0 --seed 0 --default-dome false)
+    endif()
+    foreach(_front_end IN LISTS _front_ends)
+        set_tests_properties(prism_${_front_end}_${_case} PROPERTIES
+            ENVIRONMENT "${_environment}_${_front_end}" FIXTURES_SETUP prism_${_front_end}_${_case} TIMEOUT 300)
+        if(TARGET prism_compare_images)
+            add_test(NAME prism_${_front_end}_${_case}_match
+                COMMAND prism_compare_images "${_prism_custom_dir}/custom_surface_ordinary_cli.exr"
+                    "${_prism_custom_dir}/${_case}_${_front_end}.exr" --tolerance 0.01 --mean-tolerance 0.01)
+            set_tests_properties(prism_${_front_end}_${_case}_match PROPERTIES
+                FIXTURES_REQUIRED "prism_cli_custom_surface_ordinary;prism_${_front_end}_${_case}")
+        endif()
+    endforeach()
+endforeach()
+set_tests_properties(prism_cli_custom_surface_material PROPERTIES PASS_REGULAR_EXPRESSION "Rendered 96x64")
 # A missing texture degrades alike on every device: the CPU and the GPU devices render the
 # image's default, and none fails the material.
 set(_prism_missing_texture_args --scene "${_prism_strict_dir}/strict_mtlx_texture_anchored_missing.usda"
