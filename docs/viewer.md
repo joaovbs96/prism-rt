@@ -99,7 +99,7 @@ On Linux, `RUNE_LINUX_FRAME=1` or `0` before the launcher chooses between the vi
 
 ## AOVs
 
-The **AOV** list offers everything PrismRT renders, grouped as colour, light, surface, depth and ids:
+The **AOV** list offers every AOV that PrismRT gives to Hydra, grouped as colour, light, surface, depth and ids:
 
 - `color` goes through the display transform and view.
 - `denoised`, `diffuse`, `specular`, `emission` and `albedo` are encoded as sRGB and clipped at 1, without the view.
