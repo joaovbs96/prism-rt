@@ -111,6 +111,8 @@ void DenoiseWorker::Run()
         {
             profiling::Attach profile;
             profiling::Scope timer(profiling::Denoise);
+            const frame_timeline::LabelScope labels(job->timeline);
+            const frame_timeline::Scope span(frame_timeline::Event::Denoise, job->samples);
             ExecuteDenoise(*job);
         }
         job->done.store(true, std::memory_order_release);

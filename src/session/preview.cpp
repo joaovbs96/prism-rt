@@ -7,6 +7,7 @@
 #include "progressive_engine.h"
 
 #include "camera/camera_ray_diagnostics.h"
+#include "core/frame_timeline.h"
 #include "core/load_profile.h"
 #include "core/progress.h"
 #include "core/render_profile.h"
@@ -600,8 +601,11 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 dst[0] = value.x(); dst[1] = value.y(); dst[2] = value.z();
             }
         };
+    frame_timeline::Scope traceSpan(frame_timeline::Event::Trace);
     if (!renderDevice.RenderPreview(scene, request)) return result;
+    traceSpan.Finish();
     if (filter) {
+        const frame_timeline::Scope filterSpan(frame_timeline::Event::Filter);
         // Each colour output shows the filtered RGB and the raw coverage.
         ApproximateFilterScratch localWork;
         ApproximateFilterScratch &work = scratch ? scratch->filter : localWork;
@@ -631,6 +635,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         // (with a transparent background, glass fills it with noise: the
         // denoised one).
         auto const denoiseStart = std::chrono::steady_clock::now();
+        const frame_timeline::Scope denoiseSpan(frame_timeline::Event::Denoise);
         std::string error;
         if (auto denoiser = renderDevice.CreateDenoiser(&error)) {
             std::vector<float> localDenoised;
@@ -674,6 +679,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         result.traceMilliseconds += result.denoiseMilliseconds;
     }
     auto const publicationStart = std::chrono::steady_clock::now();
+    const frame_timeline::Scope publishSpan(frame_timeline::Event::Publish, result.publishedBytes);
     SleepMilliseconds(delay.publication);
     for (size_t index : PublicationOrder(targets.size(), [&](size_t i) { return targets[i].kind; })) {
         Target const &t = targets[index];
