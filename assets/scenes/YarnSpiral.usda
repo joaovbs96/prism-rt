@@ -1,0 +1,1128 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    doc = "A ball of self-striping yarn, seen into its centre."
+    metersPerUnit = 1
+    renderSettingsPrimPath = "/Render/Settings"
+    upAxis = "Y"
+)
+
+def Xform "World"
+{
+    def Scope "Looks"
+    {
+        def Material "Core"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Core/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.012, 0.008, 0.006)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+
+        def Material "Backdrop"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Backdrop/Surface.outputs:out>
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                color3f inputs:base_color = (0.03, 0.022, 0.02)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+
+        def Material "Yarn"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Yarn/Surface.outputs:out>
+
+            def Shader "St"
+            {
+                uniform token info:id = "ND_texcoord_vector2"
+                int inputs:index = 0
+                float2 outputs:out
+            }
+
+            def Shader "Along"
+            {
+                uniform token info:id = "ND_extract_vector2"
+                float2 inputs:in.connect = </World/Looks/Yarn/St.outputs:out>
+                int inputs:index = 0
+                float outputs:out
+            }
+
+            def Shader "fibre"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "fibre"
+                float outputs:out
+            }
+
+            def Shader "n04"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/fibre.outputs:out>
+                float inputs:in2 = -50
+                float outputs:out
+            }
+
+            def Shader "n05"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n04.outputs:out>
+                float inputs:in2 = 0.02
+                float outputs:out
+            }
+
+            def Shader "yarnA"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "yarnA"
+                float outputs:out
+            }
+
+            def Shader "yarnB"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "yarnB"
+                float outputs:out
+            }
+
+            def Shader "n08"
+            {
+                uniform token info:id = "ND_mix_float"
+                float inputs:bg.connect = </World/Looks/Yarn/yarnA.outputs:out>
+                float inputs:fg.connect = </World/Looks/Yarn/yarnB.outputs:out>
+                float inputs:mix.connect = </World/Looks/Yarn/Along.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n09"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n08.outputs:out>
+                float inputs:in2 = 0.1
+                float outputs:out
+            }
+
+            def Shader "n10"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n05.outputs:out>
+                float inputs:in2 = 0.8
+                float outputs:out
+            }
+
+            def Shader "n11"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n09.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n10.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "ply"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "ply"
+                float outputs:out
+            }
+
+            def Shader "firstPly"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "firstPly"
+                float outputs:out
+            }
+
+            def Shader "n14"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/ply.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/firstPly.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n15"
+            {
+                uniform token info:id = "ND_modulo_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n14.outputs:out>
+                float inputs:in2 = 6
+                float outputs:out
+            }
+
+            def Shader "n16"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n15.outputs:out>
+                float inputs:in2 = 7.31
+                float outputs:out
+            }
+
+            def Shader "n17"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n16.outputs:out>
+                float inputs:in2 = 0.37
+                float outputs:out
+            }
+
+            def Shader "dyeA"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "dyeA"
+                float outputs:out
+            }
+
+            def Shader "dyeB"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "dyeB"
+                float outputs:out
+            }
+
+            def Shader "n20"
+            {
+                uniform token info:id = "ND_mix_float"
+                float inputs:bg.connect = </World/Looks/Yarn/dyeA.outputs:out>
+                float inputs:fg.connect = </World/Looks/Yarn/dyeB.outputs:out>
+                float inputs:mix.connect = </World/Looks/Yarn/Along.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n21"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n20.outputs:out>
+                float inputs:in2 = 0.0001
+                float outputs:out
+            }
+
+            def Shader "n22"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n05.outputs:out>
+                float inputs:in2 = 0.018518519
+                float outputs:out
+            }
+
+            def Shader "n23"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n21.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n22.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n24"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n23.outputs:out>
+                float inputs:in2 = 9.9
+                float outputs:out
+            }
+
+            def Shader "n25"
+            {
+                uniform token info:id = "ND_modulo_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n24.outputs:out>
+                float inputs:in2 = 1
+                float outputs:out
+            }
+
+            def Shader "n26"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 0.114
+                float inputs:in.connect = </World/Looks/Yarn/n25.outputs:out>
+                float inputs:low = 0.086
+                float outputs:out
+            }
+
+            def Shader "n27"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg = (0.43, 0.003, 0.012)
+                color3f inputs:fg = (0.68, 0.075, 0.002)
+                float inputs:mix.connect = </World/Looks/Yarn/n26.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "n28"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 0.204
+                float inputs:in.connect = </World/Looks/Yarn/n25.outputs:out>
+                float inputs:low = 0.176
+                float outputs:out
+            }
+
+            def Shader "n29"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg.connect = </World/Looks/Yarn/n27.outputs:out>
+                color3f inputs:fg = (0.8, 0.4, 0.001)
+                float inputs:mix.connect = </World/Looks/Yarn/n28.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "n30"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 0.354
+                float inputs:in.connect = </World/Looks/Yarn/n25.outputs:out>
+                float inputs:low = 0.326
+                float outputs:out
+            }
+
+            def Shader "n31"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg.connect = </World/Looks/Yarn/n29.outputs:out>
+                color3f inputs:fg = (0.4, 0.48, 0.02)
+                float inputs:mix.connect = </World/Looks/Yarn/n30.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "n32"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 0.404
+                float inputs:in.connect = </World/Looks/Yarn/n25.outputs:out>
+                float inputs:low = 0.376
+                float outputs:out
+            }
+
+            def Shader "n33"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg.connect = </World/Looks/Yarn/n31.outputs:out>
+                color3f inputs:fg = (0.008, 0.27, 0.07)
+                float inputs:mix.connect = </World/Looks/Yarn/n32.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "n34"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 0.614
+                float inputs:in.connect = </World/Looks/Yarn/n25.outputs:out>
+                float inputs:low = 0.586
+                float outputs:out
+            }
+
+            def Shader "n35"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg.connect = </World/Looks/Yarn/n33.outputs:out>
+                color3f inputs:fg = (0.09, 0.26, 0.2)
+                float inputs:mix.connect = </World/Looks/Yarn/n34.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "n36"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 0.684
+                float inputs:in.connect = </World/Looks/Yarn/n25.outputs:out>
+                float inputs:low = 0.656
+                float outputs:out
+            }
+
+            def Shader "n37"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg.connect = </World/Looks/Yarn/n35.outputs:out>
+                color3f inputs:fg = (0.002, 0.03, 0.18)
+                float inputs:mix.connect = </World/Looks/Yarn/n36.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "n38"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 0.894
+                float inputs:in.connect = </World/Looks/Yarn/n25.outputs:out>
+                float inputs:low = 0.866
+                float outputs:out
+            }
+
+            def Shader "n39"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg.connect = </World/Looks/Yarn/n37.outputs:out>
+                color3f inputs:fg = (0.06, 0.012, 0.1)
+                float inputs:mix.connect = </World/Looks/Yarn/n38.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "n40"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 0.914
+                float inputs:in.connect = </World/Looks/Yarn/n25.outputs:out>
+                float inputs:low = 0.886
+                float outputs:out
+            }
+
+            def Shader "n41"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg.connect = </World/Looks/Yarn/n39.outputs:out>
+                color3f inputs:fg = (0.43, 0.003, 0.012)
+                float inputs:mix.connect = </World/Looks/Yarn/n40.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "paleA"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "paleA"
+                float outputs:out
+            }
+
+            def Shader "paleB"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "paleB"
+                float outputs:out
+            }
+
+            def Shader "n44"
+            {
+                uniform token info:id = "ND_mix_float"
+                float inputs:bg.connect = </World/Looks/Yarn/paleA.outputs:out>
+                float inputs:fg.connect = </World/Looks/Yarn/paleB.outputs:out>
+                float inputs:mix.connect = </World/Looks/Yarn/Along.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n45"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n44.outputs:out>
+                float inputs:in2 = 0.01
+                float outputs:out
+            }
+
+            def Shader "n46"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n09.outputs:out>
+                float inputs:in2 = 0.024390243
+                float outputs:out
+            }
+
+            def Shader "n47"
+            {
+                uniform token info:id = "ND_combine2_vector2"
+                float inputs:in1.connect = </World/Looks/Yarn/n46.outputs:out>
+                float inputs:in2 = 0.61
+                float2 outputs:out
+            }
+
+            def Shader "n48"
+            {
+                uniform token info:id = "ND_noise2d_float"
+                float inputs:amplitude = 1
+                float inputs:pivot = 0
+                float2 inputs:texcoord.connect = </World/Looks/Yarn/n47.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n49"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n48.outputs:out>
+                float inputs:in2 = -1
+                float outputs:out
+            }
+
+            def Shader "n50"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n49.outputs:out>
+                float inputs:in2 = 0.818
+                float outputs:out
+            }
+
+            def Shader "n51"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n09.outputs:out>
+                float inputs:in2 = 0.15384616
+                float outputs:out
+            }
+
+            def Shader "n52"
+            {
+                uniform token info:id = "ND_combine2_vector2"
+                float inputs:in1.connect = </World/Looks/Yarn/n51.outputs:out>
+                float inputs:in2 = 5.43
+                float2 outputs:out
+            }
+
+            def Shader "n53"
+            {
+                uniform token info:id = "ND_noise2d_float"
+                float inputs:amplitude = 1
+                float inputs:pivot = 0
+                float2 inputs:texcoord.connect = </World/Looks/Yarn/n52.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n54"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n53.outputs:out>
+                float inputs:in2 = -0.55
+                float outputs:out
+            }
+
+            def Shader "n55"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n54.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n50.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n56"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n17.outputs:out>
+                float inputs:in2 = 113.7
+                float outputs:out
+            }
+
+            def Shader "n57"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n11.outputs:out>
+                float inputs:in2 = 0.45454547
+                float outputs:out
+            }
+
+            def Shader "n58"
+            {
+                uniform token info:id = "ND_combine2_vector2"
+                float inputs:in1.connect = </World/Looks/Yarn/n57.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n56.outputs:out>
+                float2 outputs:out
+            }
+
+            def Shader "n59"
+            {
+                uniform token info:id = "ND_noise2d_float"
+                float inputs:amplitude = 1
+                float inputs:pivot = 0
+                float2 inputs:texcoord.connect = </World/Looks/Yarn/n58.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n60"
+            {
+                uniform token info:id = "ND_subtract_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n59.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n55.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n61"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 0.22
+                float inputs:in.connect = </World/Looks/Yarn/n60.outputs:out>
+                float inputs:low = 0
+                float outputs:out
+            }
+
+            def Shader "n62"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n61.outputs:out>
+                float inputs:in2 = 0.8
+                float outputs:out
+            }
+
+            def Shader "n63"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n09.outputs:out>
+                float inputs:in2 = -14257.5
+                float outputs:out
+            }
+
+            def Shader "n64"
+            {
+                uniform token info:id = "ND_absval_float"
+                float inputs:in.connect = </World/Looks/Yarn/n63.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n65"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 13.5
+                float inputs:in.connect = </World/Looks/Yarn/n64.outputs:out>
+                float inputs:low = 11.5
+                float outputs:out
+            }
+
+            def Shader "n66"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n62.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n65.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n67"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n09.outputs:out>
+                float inputs:in2 = -18038
+                float outputs:out
+            }
+
+            def Shader "n68"
+            {
+                uniform token info:id = "ND_absval_float"
+                float inputs:in.connect = </World/Looks/Yarn/n67.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n69"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 14
+                float inputs:in.connect = </World/Looks/Yarn/n68.outputs:out>
+                float inputs:low = 12
+                float outputs:out
+            }
+
+            def Shader "n70"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n66.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n69.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n71"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n09.outputs:out>
+                float inputs:in2 = -202
+                float outputs:out
+            }
+
+            def Shader "n72"
+            {
+                uniform token info:id = "ND_absval_float"
+                float inputs:in.connect = </World/Looks/Yarn/n71.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n73"
+            {
+                uniform token info:id = "ND_smoothstep_float"
+                float inputs:high = 14
+                float inputs:in.connect = </World/Looks/Yarn/n72.outputs:out>
+                float inputs:low = 12
+                float outputs:out
+            }
+
+            def Shader "n74"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n70.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n73.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n75"
+            {
+                uniform token info:id = "ND_max_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n45.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n74.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n76"
+            {
+                uniform token info:id = "ND_separate3_color3"
+                color3f inputs:in.connect = </World/Looks/Yarn/n41.outputs:out>
+                float outputs:outb
+                float outputs:outg
+                float outputs:outr
+            }
+
+            def Shader "n77"
+            {
+                uniform token info:id = "ND_max_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n76.outputs:outr>
+                float inputs:in2.connect = </World/Looks/Yarn/n76.outputs:outg>
+                float outputs:out
+            }
+
+            def Shader "n78"
+            {
+                uniform token info:id = "ND_max_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n77.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n76.outputs:outb>
+                float outputs:out
+            }
+
+            def Shader "n79"
+            {
+                uniform token info:id = "ND_divide_color3FA"
+                color3f inputs:in1.connect = </World/Looks/Yarn/n41.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n78.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "n80"
+            {
+                uniform token info:id = "ND_multiply_color3FA"
+                color3f inputs:in1.connect = </World/Looks/Yarn/n79.outputs:out>
+                float inputs:in2 = 0.5
+                color3f outputs:out
+            }
+
+            def Shader "n81"
+            {
+                uniform token info:id = "ND_add_color3FA"
+                color3f inputs:in1.connect = </World/Looks/Yarn/n80.outputs:out>
+                float inputs:in2 = 0.5
+                color3f outputs:out
+            }
+
+            def Shader "n82"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg = (0.5, 0.5, 0.5)
+                color3f inputs:fg.connect = </World/Looks/Yarn/n81.outputs:out>
+                float inputs:mix = 1
+                color3f outputs:out
+            }
+
+            def Shader "n83"
+            {
+                uniform token info:id = "ND_multiply_color3"
+                color3f inputs:in1 = (0.82, 0.8, 0.74)
+                color3f inputs:in2.connect = </World/Looks/Yarn/n82.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "n84"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg.connect = </World/Looks/Yarn/n41.outputs:out>
+                color3f inputs:fg.connect = </World/Looks/Yarn/n83.outputs:out>
+                float inputs:mix.connect = </World/Looks/Yarn/n75.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "deepA"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "deepA"
+                float outputs:out
+            }
+
+            def Shader "deepB"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "deepB"
+                float outputs:out
+            }
+
+            def Shader "n87"
+            {
+                uniform token info:id = "ND_mix_float"
+                float inputs:bg.connect = </World/Looks/Yarn/deepA.outputs:out>
+                float inputs:fg.connect = </World/Looks/Yarn/deepB.outputs:out>
+                float inputs:mix.connect = </World/Looks/Yarn/Along.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n88"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n87.outputs:out>
+                float inputs:in2 = 0.01
+                float outputs:out
+            }
+
+            def Shader "n89"
+            {
+                uniform token info:id = "ND_subtract_float"
+                float inputs:in1 = 1
+                float inputs:in2.connect = </World/Looks/Yarn/n88.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n90"
+            {
+                uniform token info:id = "ND_multiply_color3FA"
+                color3f inputs:in1.connect = </World/Looks/Yarn/n84.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n89.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "dyeStrength"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 100
+                string inputs:geomprop = "dyeStrength"
+                float outputs:out
+            }
+
+            def Shader "n92"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/dyeStrength.outputs:out>
+                float inputs:in2 = 0.01
+                float outputs:out
+            }
+
+            def Shader "n93"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n17.outputs:out>
+                float inputs:in2 = 211.9
+                float outputs:out
+            }
+
+            def Shader "n94"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n09.outputs:out>
+                float inputs:in2 = 0.05882353
+                float outputs:out
+            }
+
+            def Shader "n95"
+            {
+                uniform token info:id = "ND_combine2_vector2"
+                float inputs:in1.connect = </World/Looks/Yarn/n94.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n93.outputs:out>
+                float2 outputs:out
+            }
+
+            def Shader "n96"
+            {
+                uniform token info:id = "ND_noise2d_float"
+                float inputs:amplitude = 1
+                float inputs:pivot = 0
+                float2 inputs:texcoord.connect = </World/Looks/Yarn/n95.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n97"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n96.outputs:out>
+                float inputs:in2 = 0.24
+                float outputs:out
+            }
+
+            def Shader "n98"
+            {
+                uniform token info:id = "ND_add_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n97.outputs:out>
+                float inputs:in2 = 1
+                float outputs:out
+            }
+
+            def Shader "n99"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/n92.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n98.outputs:out>
+                float outputs:out
+            }
+
+            def Shader "n100"
+            {
+                uniform token info:id = "ND_power_color3FA"
+                color3f inputs:in1.connect = </World/Looks/Yarn/n90.outputs:out>
+                float inputs:in2.connect = </World/Looks/Yarn/n99.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "dyePale"
+            {
+                uniform token info:id = "ND_geompropvalue_float"
+                float inputs:default = 0
+                string inputs:geomprop = "dyePale"
+                float outputs:out
+            }
+
+            def Shader "n102"
+            {
+                uniform token info:id = "ND_multiply_float"
+                float inputs:in1.connect = </World/Looks/Yarn/dyePale.outputs:out>
+                float inputs:in2 = 0.01
+                float outputs:out
+            }
+
+            def Shader "n103"
+            {
+                uniform token info:id = "ND_mix_color3"
+                color3f inputs:bg.connect = </World/Looks/Yarn/n100.outputs:out>
+                color3f inputs:fg = (0.82, 0.8, 0.74)
+                float inputs:mix.connect = </World/Looks/Yarn/n102.outputs:out>
+                color3f outputs:out
+            }
+
+            def Shader "n104"
+            {
+                uniform token info:id = "ND_chiang_hair_roughness"
+                float inputs:azimuthal = 0.92
+                float inputs:longitudinal = 0.92
+                float2 outputs:roughness_R
+                float2 outputs:roughness_TRT
+                float2 outputs:roughness_TT
+            }
+
+            def Shader "n105"
+            {
+                uniform token info:id = "ND_chiang_hair_absorption_from_color"
+                float inputs:azimuthal_roughness = 0.92
+                color3f inputs:color.connect = </World/Looks/Yarn/n103.outputs:out>
+                float3 outputs:absorption
+            }
+
+            def Shader "n106"
+            {
+                uniform token info:id = "ND_chiang_hair_bsdf"
+                float3 inputs:absorption_coefficient.connect = </World/Looks/Yarn/n105.outputs:absorption>
+                float inputs:cuticle_angle = 0.5
+                float inputs:ior = 1.38
+                float2 inputs:roughness_R.connect = </World/Looks/Yarn/n104.outputs:roughness_R>
+                float2 inputs:roughness_TRT.connect = </World/Looks/Yarn/n104.outputs:roughness_TRT>
+                float2 inputs:roughness_TT.connect = </World/Looks/Yarn/n104.outputs:roughness_TT>
+                token outputs:out
+            }
+
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_surface"
+                token inputs:bsdf.connect = </World/Looks/Yarn/n106.outputs:out>
+                token outputs:out
+            }
+        }
+    }
+
+    def Xform "Fibres" (
+        prepend references = @./YarnSpiral/YarnSpiral_fibres.usdc@
+    )
+    {
+        over "Yarn" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </World/Looks/Yarn>
+        }
+
+        over "Core" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </World/Looks/Core>
+        }
+
+        over "Stray" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            rel material:binding = </World/Looks/Yarn>
+        }
+    }
+
+    def Mesh "Backdrop" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        rel material:binding = </World/Looks/Backdrop>
+        point3f[] points = [(-0.0031024455, -0.012075827, -0.25008908), (0.22067568, -0.012075827, -0.11771329), (0.14632557, 0.20304, 0.0079737855), (-0.07745255, 0.20304, -0.12440201)]
+        uniform token subdivisionScheme = "none"
+    }
+
+    def RectLight "Key"
+    {
+        color3f inputs:color = (1, 0.93, 0.84)
+        float inputs:height = 0.15
+        float inputs:intensity = 0.55
+        bool inputs:normalize = 1
+        float inputs:width = 0.15
+        matrix4d xformOp:transform = ( (0.4472135954999579, -0, 0.8944271909999159, 0), (0.2787267542438296, 0.9502048440130553, -0.1393633771219148, 0), (-0.8498890495051103, 0.3116259848185405, 0.4249445247525552, 0), (-0.3, 0.11, 0.15, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Fill"
+    {
+        color3f inputs:color = (0.82, 0.89, 1)
+        float inputs:height = 0.24
+        float inputs:intensity = 0.095
+        bool inputs:normalize = 1
+        float inputs:width = 0.24
+        matrix4d xformOp:transform = ( (0.6643638388299198, 0, -0.7474093186836598, 0), (0.08225590611746808, 0.9939255322527392, 0.07311636099330496, 0), (0.7428692048833136, -0.11005469701975017, 0.660328182118501, 0), (0.27, -0.04, 0.24, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Back"
+    {
+        color3f inputs:color = (1, 0.92, 0.82)
+        float inputs:height = 0.06
+        float inputs:intensity = 0.07
+        bool inputs:normalize = 1
+        float inputs:width = 0.06
+        matrix4d xformOp:transform = ( (-0.42808634473904467, 0, -0.9037378388935386, 0), (-0.5248930330463698, 0.8140446337070015, 0.24863354196933307, 0), (0.735682938029248, 0.5808023194967747, -0.34848139169806486, 0), (0.19, 0.15, -0.09, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "Kick"
+    {
+        color3f inputs:color = (1, 0.9, 0.82)
+        float inputs:height = 0.14
+        float inputs:intensity = 0.016
+        bool inputs:normalize = 1
+        float inputs:width = 0.14
+        matrix4d xformOp:transform = ( (0.5744257490964301, 0, -0.8185566924624128, 0), (0.4038706126618346, 0.8698061740160942, 0.2834179737977787, 0), (0.711985664886, -0.4933935747894211, 0.4996390630778948, 0), (0.24, -0.17, 0.19, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def RectLight "HoleFill"
+    {
+        color3f inputs:color = (1, 0.94, 0.9)
+        float inputs:height = 0.05
+        float inputs:intensity = 0.016
+        bool inputs:normalize = 1
+        float inputs:width = 0.05
+        matrix4d xformOp:transform = ( (0.9340779453263773, -0, 0.3570691698464785, 0), (-0.18012130971540705, 0.863444559220561, 0.4711897780500098, 0), (-0.30830943196934424, -0.5044437462714857, 0.8065245197799811, 0), (-0.0542489019341794, -0.09233186924557255, 0.18242076279349376, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def DomeLight "Dome"
+    {
+        color3f inputs:color = (1, 0.96, 0.92)
+        float inputs:intensity = 0.1
+    }
+
+    def Camera "Wide"
+    {
+        float2 clippingRange = (0.01, 20)
+        float focalLength = 1.6
+        float focusDistance = 0.2885
+        float fStop = 12.307693
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        matrix4d xformOp:transform = ( (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0), (0, 0, 0.33, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Camera "CloseUp"
+    {
+        float2 clippingRange = (0.01, 20)
+        float focalLength = 3.4516854
+        float focusDistance = 0.2895
+        float fStop = 43.14607
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        matrix4d xformOp:transform = ( (0.9996047266725818, -1.084202172485504e-19, 0.028113882937666364, -0), (-0.0005975976980664399, 0.9997740589008769, 0.021247918153473416, 0), (-0.028107530856054812, -0.021256320209891443, 0.9993788748819489, 0), (0, 8.673617379884032e-19, 0.33, 0.9999999999999998) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Camera "Macro"
+    {
+        float2 clippingRange = (0.01, 20)
+        float focalLength = 10.2
+        float focusDistance = 0.16479
+        float fStop = 170
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        matrix4d xformOp:transform = ( (0.9068863468436789, 0.0008284740684156825, 0.4213744979697331, 0), (0.0989037628063088, 0.9716434652947348, -0.21477202344065408, 0), (-0.4096037104461824, 0.23644933914214564, 0.8810882534729212, 0), (-0.07366861322024815, 0.05054538923507323, 0.18803492468313138, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Camera "LowYellow"
+    {
+        float2 clippingRange = (0.01, 20)
+        float focalLength = 2.1176472
+        float focusDistance = 0.18878
+        float fStop = 17.647058
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        matrix4d xformOp:transform = ( (0.9999638769574056, 0.006962540859210842, -0.004875223594712627, 0), (0.00011558096084256578, 0.5623847702075618, 0.8268756598664816, 0), (0.008498907068330248, -0.8268463540848273, 0.5623636504213908, 0), (0.00015707442071289827, -0.17298109832558609, 0.1509578244706601, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Camera "Portrait"
+    {
+        float2 clippingRange = (0.01, 20)
+        float focalLength = 2.4
+        float focusDistance = 0.24128
+        float fStop = 20
+        float horizontalAperture = 0.24
+        float verticalAperture = 0.32
+        matrix4d xformOp:transform = ( (0.9883690735942819, 0.0023827446827843087, 0.15205557171691436, 0), (-0.061157450761302294, 0.9216869094952327, 0.38308355104533787, 0), (-0.13923483967297806, -0.3879272655961472, 0.9111125594723939, 0), (-0.031728843073583396, -0.10101422374501312, 0.261737609145339, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Camera "EdgeLight"
+    {
+        float2 clippingRange = (0.01, 20)
+        float focalLength = 4.8
+        float focusDistance = 0.19072
+        float fStop = 53.333332
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        matrix4d xformOp:transform = ( (0.3690368476850358, 0, -0.9294147648120787, 0), (0.004182248817560425, 0.9999898755182466, 0.0016606191103269523, 0), (0.9294053549692511, -0.0044998734428391045, 0.3690331113782051, 0), (0.20320787712668872, 0.007220726925879717, 0.11094961443856874, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+
+    def Camera "Side"
+    {
+        float2 clippingRange = (0.01, 20)
+        float focalLength = 2.5297298
+        float focusDistance = 0.25351
+        float fStop = 21.081081
+        float horizontalAperture = 0.36
+        float verticalAperture = 0.2025
+        matrix4d xformOp:transform = ( (0.688194178382274, 0.0023869378469092576, -0.725522622230666, 0), (-0.09933094801501446, 0.9908882770275265, -0.09096034969072003, 0), (0.7186947443853928, 0.13466523299328068, 0.6821606404767723, 0), (0.19816117646324086, 0.04097012891680336, 0.20691372325565335, 1) )
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "Settings"
+    {
+        rel camera = </World/Wide>
+        float prism:color:exposure = 0.5
+        string prism:color:view = "ACES 2.0 - SDR 100 nits (Rec.709)"
+        int prism:sampling:samples = 256
+        uniform int2 resolution = (1920, 1080)
+    }
+}
