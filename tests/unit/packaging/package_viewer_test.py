@@ -60,11 +60,17 @@ def test_prefix(base: Path) -> None:
     for name in package_viewer.LICENSE_FILES:
         check(name in stops(package_viewer.viewer_root, options("--viewer-root", str(prefix))), f"no {name} stops")
         write(prefix / package_viewer.LICENSES / name, name)
+    for name in package_viewer.DESKTOP_FILES:
+        check(name in stops(package_viewer.viewer_root, options("--viewer-root", str(prefix))), f"no {name} stops")
+        write(prefix / name, name)
     root = package_viewer.viewer_root(options("--viewer-root", str(prefix)))
     check(root == prefix, "a whole prefix")
     out.mkdir()
     package_viewer.copy_licenses(root, out)
     check(sorted(file.name for file in out.iterdir()) == sorted(package_viewer.LICENSE_FILES), "the licences")
+    package_viewer.copy_desktop_files(root, base / "desktop files")
+    check(all((base / "desktop files" / name).read_text(encoding="utf-8") == name
+              for name in package_viewer.DESKTOP_FILES), "the desktop entry and its icon")
 
 
 def test_readme(system: str) -> None:
@@ -96,6 +102,9 @@ def test_package(base: Path) -> None:
     host = '#!/bin/bash\n[ "$1" = --list-renderers ] && echo "$RENDERERS"\n'
     write(package / "bin" / package_viewer.HOST, host)
     write(package / "licenses/a/LICENSE", "text")
+    for name in package_viewer.DESKTOP_FILES:
+        check(name in stops(package_viewer.check_viewer, package, VERSION), f"a package without {name} stops")
+        write(package / name, name)
     check("parent process" in stops(package_viewer.check_viewer, package, VERSION), "a host that watches no parent stops")
     write(package / "bin" / package_viewer.HOST, host + "# parent process exited\n")
     package_viewer.check_viewer(package, VERSION)

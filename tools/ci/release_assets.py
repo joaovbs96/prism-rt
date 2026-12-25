@@ -37,7 +37,8 @@ PACKAGE_FILES = {
     "windows-x86_64.zip": (r"bin/openvdb\.dll", r"bin/prism_shaders\.pack", r"prism_viewer\.bat",
                            r"bin/prismrt-viewer\.exe", r"bin/hydra_viewport_host\.exe"),
     "linux-x86_64.tar.gz": (r"lib/libopenvdb\.so[^/]*", r"lib/prism_shaders\.pack",
-                            r"prism_viewer\.sh", r"bin/prismrt-viewer", r"bin/hydra_viewport_host"),
+                            r"prism_viewer\.sh", r"bin/prismrt-viewer", r"bin/hydra_viewport_host",
+                            r"share/applications/prismrt-viewer\.desktop", r"share/icons/prismrt-viewer\.png"),
     "macos-arm64.tar.gz": (r"lib/libopenvdb[^/]*\.dylib", r"prism_viewer\.sh",
                            r"bin/prismrt-viewer", r"bin/hydra_viewport_host"),
 }

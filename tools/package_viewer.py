@@ -1,6 +1,7 @@
 """PrismRT Viewer in the Linux and macOS packages (tools/package_linux.py, tools/package_macos.py): its programs,
-launcher and licences and their checks, as tools/package_windows.ps1 has them. The viewer comes from the prefix
-that tools/build_viewer.py installs (--viewer-root, else PRISM_VIEWER_ROOT); --skip-viewer leaves it out."""
+launcher, licences and, on Linux, its desktop entry with the icon, and their checks, as tools/package_windows.ps1
+has them. The viewer comes from the prefix that tools/build_viewer.py installs (--viewer-root, else
+PRISM_VIEWER_ROOT); --skip-viewer leaves it out."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from build_viewer import HOST, LICENSES, VIEWER
+from build_viewer import DESKTOP_FILES, HOST, LICENSES, VIEWER
 
 LAUNCHER = "prism_viewer.sh"
 LICENSE_FILES = tuple(f"PrismRT-Viewer-{name}" for name in (
@@ -36,6 +37,7 @@ def viewer_root(args: argparse.Namespace) -> Path | None:
                          "(tools/build_viewer.py), or leave it out with --skip-viewer")
     root = args.viewer_root.resolve()
     files = [root / "bin" / name for name in (VIEWER, HOST)] + [root / LICENSES / name for name in LICENSE_FILES]
+    files += [root / name for name in DESKTOP_FILES]
     missing = [str(file) for file in files if not file.is_file()]
     if missing:
         raise SystemExit("PrismRT Viewer: missing " + ", ".join(missing))
@@ -45,6 +47,12 @@ def viewer_root(args: argparse.Namespace) -> Path | None:
 def copy_licenses(root: Path, out: Path) -> None:
     for name in LICENSE_FILES:
         shutil.copyfile(root / LICENSES / name, out / name)
+
+
+def copy_desktop_files(root: Path, package: Path) -> None:
+    for name in DESKTOP_FILES:
+        (package / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(root / name, package / name)
 
 
 def readme_without_viewer(text: str) -> str:
@@ -58,6 +66,9 @@ def check_viewer(package: Path, version: str) -> None:
     binary = [str(file) for file in (package / "licenses").rglob("*") if file.is_file() and b"\0" in file.read_bytes()]
     if binary:
         raise SystemExit("licences that are not text files: " + ", ".join(binary))
+    missing = [name for name in DESKTOP_FILES if not (package / name).is_file()]
+    if missing:
+        raise SystemExit("the package lacks " + ", ".join(missing))
     said = subprocess.run([str(package / LAUNCHER), "--version"], capture_output=True, text=True, errors="replace",
                           timeout=120)
     if said.returncode != 0 or said.stdout.strip() != f"PrismRT Viewer {version} (preview)":

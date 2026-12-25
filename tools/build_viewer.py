@@ -6,11 +6,13 @@ finished PrismRT build.
         --viewer-source <checkout> --host-source <checkout> [--work-dir <dir>]
 
 The package scripts (tools/package_*) copy the prefix it installs, which
-PRISM_VIEWER_ROOT names; the layout is the same on every platform:
+PRISM_VIEWER_ROOT names; the layout is the same on every platform, but only
+Linux has the desktop entry and its icon:
 
     <root>/prism-viewer-<viewer commit prefix>-<host commit prefix>
         bin/                          prismrt-viewer and hydra_viewport_host
         share/licenses/prism-viewer/  the licences of both and of what they contain
+        share/applications/, share/icons/  prismrt-viewer.desktop and .png
 
 The checkouts must be at the commits of tools/deps.json ("viewer"), which also
 has the Rust version. The host is built with the packages of the PrismRT build,
@@ -38,6 +40,9 @@ from build_wheel import check_no_local_paths
 SUFFIX = ".exe" if sys.platform == "win32" else ""
 VIEWER, HOST = "prismrt-viewer" + SUFFIX, "hydra_viewport_host" + SUFFIX
 LICENSES = "share/licenses/prism-viewer"
+# Linux: the desktop entry and its icon, by their folder in the prefix and in the package.
+DESKTOP_FILES = (("share/applications/prismrt-viewer.desktop", "share/icons/prismrt-viewer.png")
+                 if sys.platform == "linux" else ())
 # macOS: the linker's debug map names the folders of the object files, which no prefix map changes.
 NO_DEBUG_MAP = "-Wl,-S"
 # The packages of the PrismRT build whose headers the host compiles.
@@ -162,6 +167,9 @@ def install(viewer: Path, host: Path, viewer_tree: Path, host_program: Path, pre
             shutil.copyfile(source / file, licenses / f"{name}-{file}.txt")
     for path in (viewer_tree / "notices").iterdir():
         shutil.copyfile(path, licenses / f"PrismRT-Viewer-{path.name}")
+    for name in DESKTOP_FILES:
+        (prefix / name).parent.mkdir(parents=True)
+        shutil.copyfile(viewer / "packaging/linux" / Path(name).name, prefix / name)
 
 
 def main() -> int:

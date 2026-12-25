@@ -778,6 +778,7 @@ def main() -> int:
     take("THIRD_PARTY_NOTICES", ROOT / "THIRD_PARTY_NOTICES.md")
     if viewer:
         package_viewer.copy_licenses(viewer, licenses)
+        package_viewer.copy_desktop_files(viewer, package)
     take("StandardShaderBall", ROOT / "resources/shaderball/LICENCE")
     absent += scene_plugin_licenses(scene, licenses)
     for component, candidates, required in prefix_licenses(usd_root, Path(runtime["materialXRoot"]), mdl_root,
