@@ -26,6 +26,10 @@ namespace prism::materials {
 
 struct VolumeMaterial;
 
+// The problem of a surface output that leads to a node without a shader PrismRT can use: the
+// node's `id` is in no MaterialX library, or it has none.
+std::string UnknownSurfaceNode(std::string const& node, std::string const& id);
+
 // SharedMdlContext(), the process-lifetime MDL runtime, is the core's
 // (shared_mdl_context.h).
 

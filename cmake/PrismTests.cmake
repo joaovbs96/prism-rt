@@ -1874,10 +1874,13 @@ foreach(_case
         "usd_dome_missing:strict_dome_missing.usda:/World/Dome:./textures/missing_dome.exr"
         "usd_light_texture_missing:strict_light_texture_missing.usda:/World/PanelLight:./textures/missing_light.exr"
         "usd_udim_no_tiles:strict_udim_no_tiles.usda:/World/Looks/Mat:tile."
+        "usd_surface_dangling:strict_usd_surface_dangling.usda:/World/Looks/Mat:/World/Looks/Mat/Gone"
+        "usd_surface_other_renderer:strict_usd_surface_other_renderer.usda:/World/Looks/Mat:/World/Looks/Mat/Surface"
         "gltf_texture_missing:strict_gltf_texture_missing.gltf:panel:textures/missing.png"
         "gltf_texture_without_image:strict_gltf_texture_without_image.gltf:panel:texture 0"
         "obj_texture_missing:strict_obj_texture_missing.obj:panel:textures/missing.png"
         "usd_ok:strict_ok.usda::"
+        "usd_surface_none:strict_usd_surface_none.usda::"
         "gltf_ok:strict_gltf_ok.gltf::"
         "obj_ok:strict_obj_ok.obj::")
     string(REPLACE ":" ";" _parts "${_case}")
@@ -1894,8 +1897,8 @@ foreach(_case
     set(_strict_args -DPRISMRT=$<TARGET_FILE:PrismRT> "-DSCENE=${_prism_strict_dir}/${_scene}"
         "-DCAMERA=${_camera_text}" "-DOUTPUT=${CMAKE_BINARY_DIR}/strict_${_name}")
     # What the default run renders around without a word (a dome or light texture that is
-    # missing, a UDIM family without tiles): only --strict fails on it.
-    if(_name MATCHES "^usd_(dome_missing|light_texture_missing|udim_no_tiles)$")
+    # missing, a UDIM family without tiles, a surface without a shader for PrismRT): only --strict fails on it.
+    if(_name MATCHES "^usd_(dome_missing|light_texture_missing|udim_no_tiles|surface_dangling|surface_other_renderer)$")
         list(APPEND _strict_args -DSTRICT_ONLY=1)
     endif()
     if(_material STREQUAL "")
@@ -1939,6 +1942,50 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
             --tolerance 0.01 --mean-tolerance 0.01)
     set_tests_properties(prism_cli_failed_usd_material_match PROPERTIES FIXTURES_REQUIRED prism_failed_usd_material)
 endif()
+# Surface outputs that lead to no shader PrismRT can use (unusable) fail the material: magenta in both front
+# ends, and the CLI names each with its node and exits 1. Materials without a surface output for PrismRT (none)
+# leave the displayColor and fail nothing. <scene>_reference.usda binds the expected materials.
+set(_prism_surface_dir "${CMAKE_BINARY_DIR}/surface_outputs")
+foreach(_case unusable none)
+    set(_scene "${_prism_strict_dir}/strict_usd_surface_${_case}")
+    set(_args --camera /World/Camera --width 96 --height 48 --spp 64 --adaptive-threshold 0 --seed 0
+        --device cpu --no-progress)
+    set(_environment "${_prism_test_environment};PRISM_DEVICE=cpu;PRISM_CACHE_DIR=${_prism_surface_dir}/cache_${_case}")
+    if(_case STREQUAL "unusable")
+        string(REPLACE ";" " " _text "--scene;${_scene}.usda;${_args}")
+        add_test(NAME prism_cli_surface_unusable
+            COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> "-DARGS=${_text}"
+                "-DOUTPUT=${_prism_surface_dir}/unusable_cli.exr"
+                "-DEXPECT=material /World/Looks/SameNode: its surface node /World/Looks/SameNode/Surface \\(ND_no_such_node\\) is not in the MaterialX libraries.*exit code is 1 because 6 materials"
+                "-DSTRICT_MATERIAL=material /World/Looks/Universal: its surface node /World/Looks/Universal/Surface (NoSuchSurface)"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/cli/cli_expect_failed_materials.cmake")
+    else()
+        add_test(NAME prism_cli_surface_none
+            COMMAND PrismRT --scene "${_scene}.usda" ${_args} --output "${_prism_surface_dir}/none_cli.exr")
+    endif()
+    add_test(NAME prism_cli_surface_${_case}_reference
+        COMMAND PrismRT --scene "${_scene}_reference.usda" ${_args} --output "${_prism_surface_dir}/${_case}_reference.exr")
+    set(_front_ends cli)
+    if(TARGET prism_hydra_render)
+        list(APPEND _front_ends hydra)
+        add_test(NAME prism_hydra_surface_${_case}
+            COMMAND prism_hydra_render "${_scene}.usda" /World/Camera "${_prism_surface_dir}/${_case}_hydra.exr"
+                96 48 64 --adaptive-threshold 0 --seed 0 --default-dome false)
+        set_tests_properties(prism_hydra_surface_${_case} PROPERTIES
+            ENVIRONMENT "${_environment}" FIXTURES_SETUP prism_surface_${_case} TIMEOUT 300)
+    endif()
+    set_tests_properties(prism_cli_surface_${_case} prism_cli_surface_${_case}_reference PROPERTIES
+        ENVIRONMENT "${_environment}" FIXTURES_SETUP prism_surface_${_case} TIMEOUT 300)
+    if(TARGET prism_compare_images)
+        foreach(_front_end IN LISTS _front_ends)
+            add_test(NAME prism_${_front_end}_surface_${_case}_match
+                COMMAND prism_compare_images "${_prism_surface_dir}/${_case}_reference.exr"
+                    "${_prism_surface_dir}/${_case}_${_front_end}.exr" --tolerance 0.01 --mean-tolerance 0.01)
+            set_tests_properties(prism_${_front_end}_surface_${_case}_match PROPERTIES
+                FIXTURES_REQUIRED prism_surface_${_case})
+        endforeach()
+    endif()
+endforeach()
 # A missing texture degrades alike on every device: the CPU and the GPU devices render the
 # image's default, and none fails the material.
 set(_prism_missing_texture_args --scene "${_prism_strict_dir}/strict_mtlx_texture_anchored_missing.usda"

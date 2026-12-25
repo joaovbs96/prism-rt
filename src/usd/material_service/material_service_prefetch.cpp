@@ -585,6 +585,8 @@ void MaterialService::Prefetch(const std::vector<Request>& requests,
             auto variant = std::move(captured[index]);
             const auto& seedCapture = captured[group.indices.front()];
             if (groupSeedMaterials[groupIndex] &&
+                // An unknown surface shader is reported for each material.
+                groupSeedMaterials[groupIndex].get() != static_cast<Material*>(ErrorMaterial::Shared()) &&
                 variant.resolverContext == seedCapture.resolverContext &&
                 variant.resourceRevision == seedCapture.resourceRevision &&
                 variant.network == seedCapture.network &&

@@ -200,6 +200,7 @@ struct UsdMaterialSource {
     HdContainerDataSourceHandle dataSource; // prim data source with a `material` schema
     std::string mtlxFilePath;               // otherwise: the referenced .mtlx file
     std::string materialName;               // and its material node
+    std::string problem;                    // otherwise: why its surface output gives no shader
 };
 
 // The materials bound to the stage's supported geometry, by material prim

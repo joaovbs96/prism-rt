@@ -204,12 +204,31 @@ bool MayExtendHdMtlxLibrary(HdMaterialNetworkInterface& net, const mx::DocumentP
     return false;
 }
 
+// Whether a MaterialX library defines a node type (true without any library, which
+// MaterialEnvironmentProblem reports). The lookup of a custom node may extend the library.
+bool HasDefinition(const TfToken& type, const mx::DocumentPtr& library)
+{
+    if (type.IsEmpty()) return false;
+    {
+        std::shared_lock lock(HdMtlxLibraryMutex());
+        if (library->getNodeDef(HdMtlxGetNodeDefName(type.GetString()))) return true;
+    }
+    std::unique_lock lock(HdMtlxLibraryMutex());
+    return HdMtlxGetNodeDef(type, library) || library->getNodeDefs().empty();
+}
+
 // How a network becomes a MaterialX document: directly (NetworkDocument, with
 // hdMtlx for what that leaves out), or as PRISM_MATERIAL_CONVERSION says:
 // "hdmtlx" converts with hdMtlx alone, "check" with both and warns where the
 // documents differ (the conversion test runs the fixtures this way).
 enum class NetworkConversion { Direct, HdMtlx, Check };
 } // namespace
+
+std::string UnknownSurfaceNode(std::string const& node, std::string const& id)
+{
+    if (node.empty()) return "its surface output leads to no shader";
+    return "its surface node " + node + (id.empty() ? " has no info:id" : " (" + id + ") is not in the MaterialX libraries");
+}
 
 bool service_detail::HasConnectionCycle(HdMaterialNetworkInterface const& net)
 {
@@ -538,6 +557,29 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     }
 
     const bool previewSurface = IsPreviewSurfaceNetwork(netInterface);
+    const TfToken surfaceNode = terminal.second.upstreamNodeName;
+    const TfToken surfaceType = netInterface.GetNodeType(surfaceNode);
+    // A shader without an id on the universal output is another renderer's: unsupported, below.
+    const bool otherRenderer = contextName == HdMaterialSchemaTokens->universalRenderContext &&
+        !surfaceNode.IsEmpty() && surfaceType.IsEmpty();
+    if (!previewSurface && !otherRenderer && !HasDefinition(surfaceType, StandardLibrary(libraries))) {
+        if (documentOnly) return result;
+        // Nothing to compile: the path keeps the error material until its next edit.
+        std::string node = surfaceNode.GetString();
+        if (!node.empty() && node.front() != '/') node = materialPath.GetString() + "/" + node;
+        const std::string problem = UnknownSurfaceNode(node, surfaceType.GetString());
+        ++failures;
+        prism::logging::ReportProblem("", problem);
+        TF_WARN("[Hydra Material] %s: %s; using the magenta error material",
+                materialPath.GetText(), problem.c_str());
+        result.cached = std::shared_ptr<Material>(std::shared_ptr<Material>(), ErrorMaterial::Shared());
+        result.valid = true;
+        std::lock_guard<std::mutex> lock(mutex);
+        pathCache[materialPath] = {primDataSource, result.cached,
+            result.reloadGeneration, result.associationReloadGeneration,
+            result.associationGeneration};
+        return result;
+    }
     if (contextName == HdMaterialSchemaTokens->universalRenderContext &&
         !previewSurface) {
         TF_WARN("[Hydra Material] Unsupported universal material network at %s",
@@ -577,14 +619,13 @@ MaterialService::Impl::Prepared MaterialService::Impl::Prepare(
     std::unique_lock exclusiveLibrary(HdMtlxLibraryMutex(), std::defer_lock);
     const mx::DocumentPtr& library = StandardLibrary(libraries);
     std::string extendingType;
-    if (MayExtendHdMtlxLibrary(netInterface, library, {terminal.second.upstreamNodeName,
+    if (MayExtendHdMtlxLibrary(netInterface, library, {surfaceNode,
                                               prism::materialx::DisplacementTerminalNode(netInterface)},
                                &extendingType)) {
         sharedLibrary.unlock();
         exclusiveLibrary.lock();
         profileDetail += " exclusive=" + extendingType;
     }
-    const TfToken surfaceNode = terminal.second.upstreamNodeName;
     mx::DocumentPtr doc = prism::materialx::SimpleOpenPbrDocument(netInterface, surfaceNode, library);
     const bool simpleDocument = bool(doc);
     // hdMtlx's validation report (DocumentLoader repairs what it lists).
