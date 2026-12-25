@@ -4,6 +4,7 @@ docs/hydra.md on, but those of the section "In the packages", which they clear o
 own. Compares the lists of all three scripts, and runs those that this system can run."""
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -30,7 +31,7 @@ def names(text: str) -> set[str]:
     return set(re.findall(r"`(PRISM_[A-Z0-9_]+)`", text))
 
 
-def after(script: Path, variables: list[str]) -> dict[str, str]:
+def after(script: Path, variables: list[str], shell: str = "/bin/bash") -> dict[str, str]:
     """The environment after the script, which finds `variables` set to VALUE."""
     keep = ("SystemRoot", "ComSpec", "PATH", "HOME", "LOCALAPPDATA", "TEMP")
     environment = {name: os.environ[name] for name in keep if name in os.environ} | dict.fromkeys(variables, VALUE)
@@ -41,7 +42,7 @@ def after(script: Path, variables: list[str]) -> dict[str, str]:
             command = [os.environ.get("ComSpec", "cmd.exe"), "/d", "/c", str(caller)]
             output = subprocess.run(command, env=environment, capture_output=True, text=True).stdout
     else:
-        output = subprocess.run(["/bin/bash", "-c", '. "$1" > /dev/null; env', "_", str(script)], env=environment,
+        output = subprocess.run([shell, "-c", '. "$1" > /dev/null; env', "_", str(script)], env=environment,
                                 capture_output=True, text=True).stdout
     return dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
 
@@ -66,6 +67,10 @@ for name, script in SCRIPTS.items():
     for variable in sorted(own | set(OTHERS)):
         check(variable not in result or Path(result[variable]).is_relative_to(script.parent),
               f"{name}: {variable} is {result.get(variable)!r}")
+    # macOS's default shell.
+    if script.suffix == ".sh" and (zsh := shutil.which("zsh")):
+        found = after(script, [], zsh).get("PRISM_PKG", "")
+        check(found and Path(found).samefile(script.parent), f"{name}: zsh takes {found!r} for the package")
 
 if failures:
     sys.exit(1)

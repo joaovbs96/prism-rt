@@ -4,7 +4,7 @@
 # an installation, are cleared so a developer machine cannot change what the
 # package loads. The other PRISM_* variables are settings and stay
 # (docs/environment.md, In the packages).
-_prism_pkg="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_prism_pkg="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"  # zsh: $0
 for _prism_var in $(env | cut -d= -f1); do
     case "$_prism_var" in PXR_*|PYTHON*|QT_*|LD_LIBRARY_PATH) unset "$_prism_var" ;; esac
 done
