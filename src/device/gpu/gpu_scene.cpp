@@ -787,6 +787,7 @@ GpuSceneData BuildGpuScene(SceneManager& scene, bool causticPass, GpuSceneData* 
     data.lightLobes = lights.lobes;
     data.samplingOptions = SamplingOptions(scene, lights);
     data.transparentBackground = scene.transparentBackground();
+    data.backgroundLight = lights.backgroundLight;
     GpuLights target{data.lights, data.lightAlias, data.materials, data.instances, data.primitiveMaterials};
     ApplyLightTable(lights, target, [&](std::shared_ptr<const prism::TextureResource> const& resource) {
         return builder.image(resource);
@@ -882,6 +883,8 @@ std::optional<GpuMoves> MoveGpuInstances(SceneManager& scene, GpuSceneData& data
         data.lightAlias = std::move(lightAlias);
         data.lightSceneRadius = radius;
     }
+    // Measured where the glass stands.
+    if (data.transparentBackground) data.backgroundLight = BuildLightTable(scene).backgroundLight;
     return moves;
 }
 
