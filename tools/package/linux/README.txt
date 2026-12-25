@@ -36,6 +36,9 @@ Other launchers
                      folder for each run in ~/.local/state/prismrt-viewer (or
                      $XDG_STATE_HOME/prismrt-viewer), and removes that folder when
                      it closes, unless there was an error.
+                     share/applications has its desktop entry; to add it to the
+                     application menu, see
+                     https://joaovbs96.github.io/prism-rt/viewer/
   list_devices.sh    Lists the render devices PrismRT can use.
   prism_python.sh    The package's Python (3.12) with the prismrt module and
                      USD's pxr importable, e.g.
