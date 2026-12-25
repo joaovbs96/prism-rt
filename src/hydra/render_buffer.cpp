@@ -114,13 +114,18 @@ void PrismRenderBuffer::_ImageChanged()
     if (_drive) _drive->NoteImageChange();
 }
 
-void PrismRenderBuffer::_PinPublished()
+std::unique_lock<std::recursive_mutex> PrismRenderBuffer::_LockForMap()
 {
     const auto start = std::chrono::steady_clock::now();
-    std::lock_guard lock(_mutex);
+    std::unique_lock lock(_mutex);
     _mapWaitNanoseconds.fetch_add(static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - start).count()));
+    return lock;
+}
+
+void PrismRenderBuffer::_PinPublished()
+{
     if (_mappers.fetch_add(1) == 0) {
         _ResolveDeferred();
         _mappedPixels = _pixels;
@@ -130,11 +135,15 @@ void PrismRenderBuffer::_PinPublished()
     }
 }
 
-void PrismRenderBuffer::Pin() { _PinPublished(); }
+void PrismRenderBuffer::Pin()
+{
+    const auto lock = _LockForMap();
+    _PinPublished();
+}
 
 void *PrismRenderBuffer::Map()
 {
-    std::lock_guard lock(_mutex);
+    const auto lock = _LockForMap();
     _PinPublished();
     // Built once per pinned publication, so nested mappers share the pixels.
     // PrismRT's own tasks only pin (Pin), so the viewport does not pay for
