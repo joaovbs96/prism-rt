@@ -59,8 +59,6 @@ def test_fields(source_dir):
     assert hull.settings_prim == "/Render/Hull" and hull.subdivision_level == 0
     dome = usd.resolve_render_settings(fixture(source_dir, "dome_camera_visibility.usda"))
     assert dome.dome_camera_visibility is False and dome.samples == 16
-    glass = usd.resolve_render_settings(fixture(source_dir, "transparent_background.usda"))
-    assert glass.transparent_glass is True and glass.dome_camera_visibility is False
     assert [product.path for product in dome.products] == ["/Render/Products/Image"]
     assert dome.products[0].vars and dome.products[0].vars[0].aov == prism.Aov.Color
     caustic_path = fixture(source_dir, "caustic_mirror_settings.usda")

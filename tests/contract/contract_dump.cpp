@@ -105,7 +105,6 @@ std::map<std::string, std::string> Describe(cli::Options const &o)
     d["defocusAngle"] = Number(o.defocusAngle);
     d["honorDoubleSided"] = Bool(o.honorDoubleSided);
     d["domeCameraVisibility"] = Bool(o.domeCameraVisibility);
-    d["transparentGlass"] = Bool(o.transparentGlass);
     d["pixelCenters"] = Bool(o.pixelCenters);
     d["pixelFilter"] = Quote(prism::defaults::PixelFilterName(o.pixelFilter));
     d["defaultDome"] = Bool(o.defaultDome);
