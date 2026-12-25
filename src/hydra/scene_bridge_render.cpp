@@ -3,6 +3,7 @@
 #include "scene_bridge_impl.h"
 #include "camera/camera_ray_diagnostics.h"
 #include "camera/camera_rays.h"
+#include "core/frame_timeline.h"
 #include "core/resource_limits.h"
 #include "material/materialx/resolved_resource.h"
 #include "usd/gf_convert.h"
@@ -598,6 +599,7 @@ void SceneBridge::Render()
             if (target.failAfterFrames <= 0)
                 throw std::runtime_error("PRISM_TEST_RENDER_FAILURE: forced render failure");
         }
+        const frame_timeline::LabelScope labels({0, static_cast<uint32_t>(cameraRevision)});
         finished = SessionAccess::runHosted(_impl->session, run, target);
         std::lock_guard lock(_impl->mutex);
         if (finished) _impl->ClearRenderFailureLocked();

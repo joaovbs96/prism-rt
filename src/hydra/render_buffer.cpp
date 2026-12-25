@@ -111,11 +111,13 @@ void PrismRenderBuffer::_Deallocate()
 
 void PrismRenderBuffer::_ImageChanged()
 {
+    if (prism::frame_timeline::Enabled()) _labels = prism::frame_timeline::Current();
     if (_drive) _drive->NoteImageChange();
 }
 
 std::unique_lock<std::recursive_mutex> PrismRenderBuffer::_LockForMap()
 {
+    prism::frame_timeline::Scope waitSpan(prism::frame_timeline::Event::Wait);
     const auto start = std::chrono::steady_clock::now();
     std::unique_lock lock(_mutex);
     _mapWaitNanoseconds.fetch_add(static_cast<uint64_t>(
@@ -131,6 +133,7 @@ void PrismRenderBuffer::_PinPublished()
         _mappedPixels = _pixels;
         _mappedFrame = _frame;
         _mappedWidth=_width; _mappedHeight=_height; _mappedFormat=_format;
+        _mappedLabels=_labels;
         _mappedView.reset();
     }
 }
@@ -149,6 +152,7 @@ void *PrismRenderBuffer::Map()
     // PrismRT's own tasks only pin (Pin), so the viewport does not pay for
     // the tile copy, which it uploads tile by tile instead.
     if (!_mappedView) _mappedView = _MappedView();
+    if (prism::frame_timeline::Enabled()) _mapReturned = prism::frame_timeline::Now();
     // Hosts read mapped AOVs; the pixels are never written through this pointer.
     return !_mappedView || _mappedView->empty()
         ? nullptr : const_cast<uint8_t *>(_mappedView->data());
@@ -280,9 +284,21 @@ void PrismRenderBuffer::Unmap()
 {
     std::lock_guard lock(_mutex);
     if (!TF_VERIFY(_mappers.load() > 0)) return;
+    _RecordUpload();
     if (_mappers.fetch_sub(1) == 1) {
         _mappedPixels.reset(); _mappedView.reset(); _mappedFrame.reset();
     }
+}
+
+// A host that maps an image copies it to its card before the Unmap.
+void PrismRenderBuffer::_RecordUpload()
+{
+    if (!_mapReturned) return;
+    const int64_t start = std::exchange(_mapReturned, 0);
+    if (!_mappedView || HdGetComponentFormat(_mappedFormat) == HdFormatInt32) return;
+    namespace timeline = prism::frame_timeline;
+    timeline::Record(timeline::Event::Upload, start, timeline::Now(), _mappedView->size(), _mappedLabels);
+    timeline::Mark(timeline::Event::Served, HdGetComponentCount(_mappedFormat), _mappedLabels);
 }
 
 std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::EncodeRgba(
@@ -395,6 +411,7 @@ PrismRenderBuffer::PresentationState PrismRenderBuffer::CapturePresentationState
     std::lock_guard lock(_mutex);
     PresentationState result;
     result.raw = Capture();
+    result.labels = _mappers.load() ? _mappedLabels : _labels;
     result.background = _presentationClearColor;
     result.hasBackground = _hasPresentationClearColor &&
         result.raw.format == HdFormatFloat32Vec4;

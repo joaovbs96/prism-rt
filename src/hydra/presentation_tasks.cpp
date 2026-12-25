@@ -3,6 +3,7 @@
 #include "native_tasks_impl.h"
 #include "scene_bridge.h"
 #include "render_buffer.h"
+#include "core/frame_timeline.h"
 #include "selection_settings.h"
 #include <pxr/imaging/hd/camera.h>
 #include <pxr/imaging/hd/renderIndex.h>
@@ -240,6 +241,7 @@ private:
         buffer->Resolve();
         auto state=buffer->CapturePresentationState();
         auto const &raw=state.raw;
+        const prism::frame_timeline::LabelScope labels(state.labels);
         ctx->erase(HdAovTokens->color); ctx->erase(HdAovTokens->depth);
         ctx->erase(HdxAovTokens->colorIntermediate); ctx->erase(HdxAovTokens->depthIntermediate);
         if (!raw.pixels || !raw.width || !raw.height) return;
@@ -257,6 +259,7 @@ private:
         }
         bool transferred=false;
         if (restore) {
+            const prism::frame_timeline::Scope span(prism::frame_timeline::Event::Upload,pixels->size());
             if (!sourceTexture || sourceTexture->GetDescriptor().dimensions !=
                     GfVec3i(raw.width,raw.height,1)) {
                 if (sourceTexture) _GetHgi()->DestroyTexture(&sourceTexture);
@@ -294,6 +297,8 @@ private:
                 const unsigned atlasWidth=columns*32;
                 const unsigned atlasHeight=static_cast<unsigned>((count+columns-1)/columns)*32;
                 std::vector<float> atlas(size_t(atlasWidth)*atlasHeight*4,0);
+                const prism::frame_timeline::Scope span(prism::frame_timeline::Event::Upload,
+                    atlas.size()*sizeof(float));
                 std::vector<PresentationCompositor::Vertex> vertices;
                 vertices.reserve(count*6);
                 for (size_t i=0;i<count;++i) {
@@ -342,6 +347,7 @@ private:
             if (view.pixels && view.width && view.height) {
                 if (!depthTexture || depthPixels.lock()!=view.pixels ||
                     depthTexture->GetDescriptor().dimensions!=GfVec3i(view.width,view.height,1)) {
+                    const prism::frame_timeline::Scope span(prism::frame_timeline::Event::Upload,view.pixels->size());
                     if (depthTexture) _GetHgi()->DestroyTexture(&depthTexture);
                     depthTexture=CreateTexture(view.width,view.height,HgiFormatFloat32,
                         HgiTextureUsageBitsDepthTarget,view.pixels->data(),view.pixels->size());
@@ -352,6 +358,7 @@ private:
                 (*ctx)[HdxAovTokens->depthIntermediate]=VtValue(depthIntermediate);
             }
         }
+        prism::frame_timeline::Mark(prism::frame_timeline::Event::Served,4,state.labels);
     }
     void UploadPresentation(HdTaskContext *ctx) {
         if (!buffer) return;
