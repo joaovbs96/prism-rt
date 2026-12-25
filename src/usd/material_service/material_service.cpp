@@ -1020,11 +1020,20 @@ std::vector<std::shared_ptr<prism::MaterialOutputs>> MaterialService::ResolveOut
     m_impl->context->add_resource_path(Utf8(m_impl->CacheDir()));
     // The documents on this thread (data sources are read here only), then
     // the compiles on a bounded pool, as Prefetch's.
-    std::vector<Impl::Prepared> documents;
-    documents.reserve(requests.size());
-    for (const Request& request : requests) {
+    std::vector<Impl::Prepared> documents(requests.size());
+    // As a material's compile: a failure leaves this material without
+    // values, never the process.
+    auto fail = [&](size_t index, const char* reason) {
+        results[index] = std::make_shared<prism::FailedMaterialOutputs>(outputs, reason);
+    };
+    for (size_t i = 0; i < requests.size(); ++i) {
         if (cancelled && cancelled()) return results;
-        documents.push_back(m_impl->Prepare(request.dataSource, request.path, false, false, true));
+        try {
+            documents[i] = m_impl->Prepare(requests[i].dataSource, requests[i].path, false, false, true);
+            if (!documents[i].valid || documents[i].mtlxPath.empty()) fail(i, "the material has no document");
+        } catch (const std::exception& error) {
+            fail(i, error.what());
+        }
     }
     const unsigned workers = std::max(1u, std::min<unsigned>(m_impl->materialWorkers, unsigned(requests.size())));
     std::atomic<size_t> next{0};
@@ -1035,18 +1044,15 @@ std::vector<std::shared_ptr<prism::MaterialOutputs>> MaterialService::ResolveOut
             if (cancelled && cancelled()) break;
             const size_t index = next.fetch_add(1);
             if (index >= documents.size()) break;
+            if (results[index]) continue;
             const Impl::Prepared& document = documents[index];
-            if (!document.valid || document.mtlxPath.empty()) continue;
-            // As a material's compile: a failure leaves this material without
-            // outputs, never the process.
             try {
                 prism::logging::ProblemScope problemScope(document.path.GetString());
                 results[index] = MDLMaterial::CompileOutputs(
                     Utf8(document.mtlxPath), *m_impl->context, m_impl->libraries, m_impl->mdlPath,
                     m_impl->materials, document.materialName, outputs, document.path.GetString());
             } catch (const std::exception& error) {
-                TF_WARN("[Hydra Material] Material outputs failed for %s: %s", document.path.GetText(),
-                        error.what());
+                fail(index, error.what());
             }
         }
     };

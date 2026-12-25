@@ -182,8 +182,8 @@ public:
     // service's worker pool. The render materials, their programs, the
     // template sharing and every cache record stay as they are: the
     // documents are converted again where needed, and nothing is published.
-    // Null where no output applies or the material has no document, and for
-    // the materials left when `cancelled` ends it.
+    // Null where no output applies and for the materials left when
+    // `cancelled` ends it; FailedMaterialOutputs where the compile failed.
     std::vector<std::shared_ptr<prism::MaterialOutputs>> ResolveOutputs(
         const std::vector<Request>& requests, const std::vector<prism::MaterialOutputDesc>& outputs,
         const std::function<bool()>& cancelled = {});
