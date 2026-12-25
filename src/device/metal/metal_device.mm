@@ -84,6 +84,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/metal_material_callable.h"
 #include "device/gpu/shader_sources.h"
+#include "core/exit_guard.h"
 #include "core/load_profile.h"
 #include "material/program/layout_rules.h"
 #include "material/program/texcoord_sets.h"
@@ -1318,7 +1319,9 @@ void MetalDevice::Impl::writeCopies(std::vector<std::shared_ptr<const prism::Tex
     if (resources.empty() || !service) return;
     copyWriter.run([this, resources = std::move(resources), service = std::move(service), sixteen] {
         for (auto const& resource : resources) {
-            if (stopCopyWriter) return;
+            // The exit of a host waits for a copy, and none begins after it (core/exit_guard.h).
+            const exit_guard::Work work(exit_guard::Hosted());
+            if (stopCopyWriter || exit_guard::HostExiting()) return;
             std::string reason;
             if (service->gpuImage(*resource, sixteen ? 16 : 8, &reason).empty() && Verbose())
                 std::cerr << std::format("PrismRT Metal: no GPU copy of {}: {}\n",
@@ -2033,7 +2036,10 @@ void MetalDevice::Impl::startAovCompile(std::shared_ptr<const gpu::MdlShaderCode
             }
         }
         auto done = std::make_shared<std::atomic<bool>>(false);
-        aovCompiles.push_back({base, features, done, std::thread([this, base, features, done] {
+        aovCompiles.push_back({base, features, done, std::thread([this, base, features, done,
+                                                                  work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+            // The exit of a host waits for the compile (core/exit_guard.h).
+            const exit_guard::Work running = std::move(work);
             @autoreleasepool {
                 id<MTLComputePipelineState> variant = nil;
                 std::string ignored; // a failure shows when prepareLightAovs asks for the variant
