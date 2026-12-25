@@ -7,6 +7,7 @@
 #include "preview.h"
 
 #include "camera/camera_ray_diagnostics.h"
+#include "core/frame_timeline.h"
 #include "core/load_profile.h"
 #include "core/progress.h"
 #include "core/render_profile.h"
@@ -450,9 +451,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             direct && !approximate && settings.previewDenoise && !activeDevice->LightAovsPending();
         if (!m_previewScratch) m_previewScratch = std::make_unique<PreviewScratch>();
         auto const previewStart = std::chrono::steady_clock::now();
+        const frame_timeline::PictureScope previewPicture;
+        frame_timeline::Scope previewSpan(frame_timeline::Event::Preview);
         PreviewResult const preview = RenderPreview(scene, run.view, settings, previewMaxDimension, outputs, target,
                                                     frame, colorTracedPixels, *activeDevice, previewOptions,
                                                     m_previewScratch.get());
+        if (preview.published) previewSpan.SetValue(frame_timeline::Pixels(preview.width, preview.height));
+        previewSpan.Finish();
         // A preview published before a stop is shown: it counts, it sizes
         // the next one and its frame is the displayed one. The host's camera
         // updates usually arrive while a preview publishes; ignoring those
@@ -621,6 +626,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         job->coverage = scene.noisyCoverage() && settings.transparentEscapes;
         job->glass = scene.transparentBackground();
         if (interval) job->settings.prefilter = false;
+        if (frame_timeline::Enabled())
+            job->timeline = {frame_timeline::NewPicture(), frame_timeline::Current().view};
         std::string error;
         job->denoiser = renderDevice->CreateDenoiser(&error);
         if (!job->denoiser && !m_denoiserWarned) {
@@ -661,6 +668,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         if (job->frame != frame || job->output.size() != static_cast<size_t>(width) * height * 4)
             return false;
         if (!job->error.empty()) m_renderer->logger().warning("denoise", "denoising failed: " + job->error);
+        const frame_timeline::LabelScope labels(job->timeline);
+        const frame_timeline::Scope publishSpan(frame_timeline::Event::Publish,
+                                                job->output.size() * sizeof(float));
         for (size_t index = 0; index < resolvedOutputs.size(); ++index) {
             auto const &resolved = resolvedOutputs[index];
             if (resolved.kind != AovKind::Denoised || !resolved.bound) continue;
@@ -878,6 +888,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         }
         if (sample != 0)
             std::copy(m_committedRngStates.begin(), m_committedRngStates.end(), rngStates.begin());
+        const frame_timeline::PictureScope passPicture;
+        frame_timeline::Scope passSpan(frame_timeline::Event::Pass);
         const bool presenting = target.BeginPresentation(frame, tiles.size());
         const auto traceStart = std::chrono::steady_clock::now();
         // The pixel-samples this pass traces (render progress timing).
@@ -953,14 +965,17 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         // The coordinator alone owns presentation packets. Acquire/release
         // completion flags make only fully written tiles visible to it.
         device::RenderDevice *const passDevice = activeDevice;
+        const frame_timeline::Labels passLabels = frame_timeline::Current();
         auto worker = std::async(std::launch::async, [&] {
             logging::Bind logBinding(&m_renderer->logger());
             progress::Bind progressBinding(&progress);
+            const frame_timeline::LabelScope labels(passLabels);
             auto finish = [&] {
                 { std::lock_guard lock(completionMutex); finished = true; }
                 completion.notify_one();
             };
             try {
+                const frame_timeline::Scope traceSpan(frame_timeline::Event::Trace);
                 passDevice->RenderPass(scene, passRequest);
                 WarnVolumeLimits(scene);
             } catch (...) { finish(); throw; }
@@ -1009,7 +1024,10 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                 // here avoids entering the render scheduler while the host
                 // is waiting for the next immutable display packet.
                 double publication = 0.0;
+                frame_timeline::Scope tilesSpan(frame_timeline::Event::Tiles, completed.size());
                 const bool published = target.PresentTiles(passTiles, publication);
+                if (published) tilesSpan.Finish();
+                else tilesSpan.Cancel();
                 payloadMilliseconds += milliseconds(Clock::now() - payloadStart) - publication;
                 publicationMilliseconds += publication;
                 if (published) {
@@ -1037,6 +1055,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         }
         const auto commitStart = std::chrono::steady_clock::now();
         profiling::Scope filmTimer(profiling::Film);
+        frame_timeline::Scope filmSpan(frame_timeline::Event::Film);
         // Release previous raw image references so publication can recycle
         // their storage.
         if (presenting) target.EndPresentation();
@@ -1108,6 +1127,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                     }
                 }
             });
+        filmSpan.Finish();
+        frame_timeline::Scope publishSpan(frame_timeline::Event::Publish);
         // Held passes (previewHoldSamples) keep the preview on display; the
         // geometric AOVs, written only now, are published all the same.
         const bool held = holdPublication(sample);
@@ -1122,10 +1143,15 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             if ((sample != 0 || restarted) && !TracedAov(outputs[index].kind)) continue;
             if (outputs[index].kind == AovKind::Denoised) continue;
             if (held && TracedAov(outputs[index].kind)) continue;
-            if (outputs[index].bound) target.Publish(index, frame);
+            if (!outputs[index].bound) continue;
+            target.Publish(index, frame);
+            if (publishSpan.Active()) publishSpan.Add(target.PublishedBytes(index));
         }
         target.FramePublished(frame);
         filmTimer.stop();
+        publishSpan.Finish();
+        passSpan.SetValue(static_cast<uint64_t>(sample + 1));
+        passSpan.Finish();
         {
             std::lock_guard lock(m_mutex);
             m_stats.lastPassTraceMilliseconds = std::chrono::duration<double, std::milli>(commitStart - traceStart).count();
@@ -1211,6 +1237,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     }
     if (target.StopRequested()) return Outcome::Stopped;
     if (lastHeld) {
+        const frame_timeline::PictureScope heldPicture;
         for (size_t index : publishOrder)
             if (outputs[index].bound && TracedAov(outputs[index].kind) && outputs[index].kind != AovKind::Denoised)
                 target.Publish(index, frame);

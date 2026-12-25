@@ -5,6 +5,8 @@
 
 #include "progressive_engine.h"
 
+#include "core/frame_timeline.h"
+
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
@@ -44,6 +46,8 @@ struct DenoiseJob {
     std::atomic<bool> cancel{false};
     bool cancelled = false;
     bool published = false; // render thread only
+    // The denoised image's own picture on the frame timeline.
+    frame_timeline::Labels timeline;
 };
 
 // Runs denoise jobs off the render thread, the latest submitted first: the
