@@ -409,7 +409,7 @@ PrismRT --scene scene.usda --material-aov base_color --material-aov rough=specul
 ```
 
 - `SOURCE` is an input of the surface shader, or the path of a MaterialX element. For USD materials the path is the NodeGraph, the shader and the input: `NG/Mul/in2`. Without `SOURCE`, the name is used.
-- Only EXR files get the layers. Hydra has no material AOVs.
+- Only EXR files get the layers. A Hydra host shows the same values as the AOVs `shader:<name>` ([Material AOVs](hydra.md#material-aovs)).
 - Values are taken once, at the first hit of each pixel centre, without colour conversion or denoising.
 - Pixels without the output are 0. A source that cannot be a value, such as a filename or a closure, gives NaN and a warning.
 - Channels are `NAME.Y`, `NAME.R/G/B` for colours and `NAME.X/Y/Z` for vectors.

@@ -15,6 +15,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 struct RayHit;
@@ -57,6 +58,24 @@ public:
     // the values kFailedValue, when the output is invalid or its evaluation
     // failed.
     virtual bool evaluate(size_t k, RayHit const& hit, float* values) const = 0;
+};
+
+// The outputs of a material none of which could be compiled.
+class FailedMaterialOutputs final : public MaterialOutputs {
+public:
+    FailedMaterialOutputs(std::vector<MaterialOutputDesc> const& outputs, std::string failure)
+        : m_failure(std::move(failure))
+    {
+        for (MaterialOutputDesc const& output : outputs)
+            m_infos.push_back({output.name, output.source.empty() ? output.name : output.source});
+    }
+    std::vector<MaterialOutputInfo> const& infos() const override { return m_infos; }
+    std::string const& failure(size_t) const override { return m_failure; }
+    bool evaluate(size_t, RayHit const&, float*) const override { return false; } // of no channels
+
+private:
+    std::vector<MaterialOutputInfo> m_infos;
+    std::string m_failure;
 };
 
 inline std::vector<std::string> material_outputs::ChannelSuffixes(std::string const& type, unsigned channels)
