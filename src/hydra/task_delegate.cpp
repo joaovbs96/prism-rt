@@ -390,11 +390,16 @@ void PrismTaskDelegate::_RefreshRenderSettingsPaths()
         });
 }
 
+// The prims of a view or a host, which the snapshots do not hold.
+static bool _IsViewPrim(TfToken const &type)
+{
+    return type == HdPrimTypeTokens->camera || type == HdPrimTypeTokens->renderSettings ||
+        type == HdPrimTypeTokens->renderBuffer || type == HdPrimTypeTokens->task;
+}
+
 static bool _NeedsSceneRebuild(HdSceneIndexPrim const &prim)
 {
-    if (prim.primType == HdPrimTypeTokens->camera ||
-        prim.primType == HdPrimTypeTokens->renderSettings ||
-        prim.primType == HdPrimTypeTokens->renderBuffer ||
+    if (_IsViewPrim(prim.primType) ||
         HdLegacyTaskSchema::GetFromParent(prim.dataSource)) return false;
     // Light filters and other light-like prims Prism does not render.
     if (!HdPrimTypeIsLight(prim.primType) &&
@@ -422,6 +427,20 @@ static bool _OnlyMaterialsBelow(HdSceneIndexBase const &sender, SdfPath const &r
         pending.insert(pending.end(), children.begin(), children.end());
     }
     return material;
+}
+
+// True when a removal takes only view prims, as a host's AOV switch does, and
+// the scopes or untyped prims above them (without any below: an instance).
+static bool _OnlyViewPrimsBelow(std::map<SdfPath, TfToken> const &types, SdfPath const &root)
+{
+    bool view = false;
+    for (auto it = types.lower_bound(root); it != types.end() && it->first.HasPrefix(root);) {
+        auto const &[path, type] = *it++;
+        view = _IsViewPrim(type);
+        if (!view && ((!type.IsEmpty() && type != TfToken("scope")) ||
+                      it == types.end() || !it->first.HasPrefix(path))) return false;
+    }
+    return view;
 }
 
 void PrismTaskDelegate::PrimsAdded(HdSceneIndexBase const &sender,
@@ -495,7 +514,7 @@ void PrismTaskDelegate::PrimsRemoved(HdSceneIndexBase const &,
         if (previous != _knownPrimTypes.end() && !hadChildren && HdPrimTypeIsLight(previousType))
             notices.push_back({prism::hydra::SceneDirtyKind::Environment, {entry.primPath},
                                entry.primPath.GetString() + ": light removed"});
-        else
+        else if (!_OnlyViewPrimsBelow(_knownPrimTypes, entry.primPath))
             notices.push_back({prism::hydra::SceneDirtyKind::Structure,{entry.primPath},{},{change}});
         if (previous != _knownPrimTypes.end() && !hadChildren) {
             if (previousType == HdPrimTypeTokens->renderSettings) {
