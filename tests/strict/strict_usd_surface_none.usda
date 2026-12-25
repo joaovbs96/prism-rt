@@ -6,7 +6,8 @@
 )
 
 # Materials without a surface output for PrismRT, each on a quad: the quads show their
-# displayColor in both front ends and nothing fails, also with --strict.
+# displayColor in both front ends and nothing fails, also with --strict. The last row: outputs for a
+# displacement or a volume that read an unknown shader or a UsdPreviewSurface.
 # strict_usd_surface_none_reference.usda binds none of them.
 
 class Mesh "Quad" (
@@ -29,7 +30,7 @@ def Xform "World"
         float horizontalAperture = 36
         float verticalAperture = 18
         float2 clippingRange = (0.1, 100)
-        double3 xformOp:translate = (0, 0, 8)
+        double3 xformOp:translate = (0, -1, 12)
         uniform token[] xformOpOrder = ["xformOp:translate"]
     }
 
@@ -101,6 +102,46 @@ def Xform "World"
         double3 xformOp:translate = (3, -1, 0)
     }
 
+    def Mesh "UnknownDisplacement" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (-4, -3, 0)
+        rel material:binding = </World/Looks/UnknownDisplacement>
+    }
+
+    def Mesh "UnknownMtlxDisplacement" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (-2, -3, 0)
+        rel material:binding = </World/Looks/UnknownMtlxDisplacement>
+    }
+
+    def Mesh "UnknownVolume" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (0, -3, 0)
+        rel material:binding = </World/Looks/UnknownVolume>
+    }
+
+    def Mesh "UnknownMtlxVolume" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (2, -3, 0)
+        rel material:binding = </World/Looks/UnknownMtlxVolume>
+    }
+
+    def Mesh "PreviewDisplacement" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (4, -3, 0)
+        rel material:binding = </World/Looks/PreviewDisplacement>
+    }
+
     def Scope "Looks"
     {
         def Material "Empty"
@@ -169,6 +210,57 @@ def Xform "World"
             {
                 uniform token info:id = "ND_volume"
                 token outputs:out
+            }
+        }
+
+        def Material "UnknownDisplacement"
+        {
+            token outputs:displacement.connect = </World/Looks/UnknownDisplacement/Shader.outputs:out>
+            def Shader "Shader"
+            {
+                uniform token info:id = "PxrDisplace"
+                token outputs:out
+            }
+        }
+
+        def Material "UnknownMtlxDisplacement"
+        {
+            token outputs:mtlx:displacement.connect = </World/Looks/UnknownMtlxDisplacement/Shader.outputs:out>
+            def Shader "Shader"
+            {
+                uniform token info:id = "ND_no_such_displacementshader"
+                token outputs:out
+            }
+        }
+
+        def Material "UnknownVolume"
+        {
+            token outputs:volume.connect = </World/Looks/UnknownVolume/Shader.outputs:out>
+            def Shader "Shader"
+            {
+                uniform token info:id = "PxrVolume"
+                token outputs:out
+            }
+        }
+
+        def Material "UnknownMtlxVolume"
+        {
+            token outputs:mtlx:volume.connect = </World/Looks/UnknownMtlxVolume/Shader.outputs:out>
+            def Shader "Shader"
+            {
+                uniform token info:id = "ND_no_such_volumeshader"
+                token outputs:out
+            }
+        }
+
+        def Material "PreviewDisplacement"
+        {
+            token outputs:displacement.connect = </World/Looks/PreviewDisplacement/Shader.outputs:displacement>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.8, 0.1, 0.05)
+                token outputs:displacement
             }
         }
     }
