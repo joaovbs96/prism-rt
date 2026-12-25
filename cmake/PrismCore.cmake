@@ -342,6 +342,7 @@ if(PRISM_ENABLE_VULKAN)
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_acceleration.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_dispatch.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_volumes.cpp"
+                                      "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_card_clock.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_dispatch_grid.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_program_pipeline.cpp"
                                       "${CMAKE_CURRENT_SOURCE_DIR}/src/device/vulkan/vulkan_speculation.cpp"

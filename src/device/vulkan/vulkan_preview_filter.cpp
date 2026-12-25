@@ -352,6 +352,7 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
     submit.commandBufferCount = 1;
     submit.pCommandBuffers = &commands;
     vkResetFences(d.device, 1, &fence);
+    const int64_t submitTime = d.cardClock ? frame_timeline::Now() : 0;
     VkResult result;
     {
         std::lock_guard lock(*d.queueMutex);
@@ -367,8 +368,11 @@ void VulkanPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
     CheckVk(result, "the preview filter's submission");
     uint64_t ticks[2] = {0, 0};
     if (vkGetQueryPoolResults(d.device, timestamps, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
-                              VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                              VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
         gpuMilliseconds = double(ticks[1] - ticks[0]) * timestampPeriod * 1e-6;
+        if (d.cardClock)
+            d.cardClock->Record(frame_timeline::Event::Filter, ticks, submitTime, frame_timeline::Now());
+    }
     std::memcpy(request.colour, output.mapped, size_t(image));
 }
 

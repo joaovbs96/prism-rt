@@ -166,6 +166,7 @@ std::shared_ptr<vulkan::VulkanDenoiser> VulkanDevice::Impl::gpuDenoiser()
             host.queueFamily = queueFamily;
             host.queueMutex = &queueMutex;
             host.extensions = enabledExtensions;
+            host.cardClock = cardClock;
             const auto start = Clock::now();
             denoiser = vulkan::VulkanDenoiser::Create(host, &denoiseUnavailable);
             if (denoiser && gpu::GpuVerbose())
@@ -417,6 +418,7 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     // Optional: ray tracing pipelines for the material callables, shader
     // execution reordering, and driver statistics of compiled shaders.
     std::vector<const char*> enabled(std::begin(required), std::end(required));
+    const char* calibratedTimestamps = nullptr;
     {
         uint32_t count = 0;
         vkEnumerateDeviceExtensionProperties(physical, nullptr, &count, nullptr);
@@ -485,6 +487,10 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
                              "profile\n";
         }
         vulkan::SetCostProfileSupported(costProfile);
+        if (frame_timeline::Enabled()) {
+            calibratedTimestamps = vulkan::CalibratedTimestampsExtension(deviceExtensions);
+            if (calibratedTimestamps) enabled.push_back(calibratedTimestamps);
+        }
     }
 
     VkPhysicalDeviceRayTracingPipelineFeaturesKHR pipelineFeature{
@@ -668,6 +674,9 @@ bool VulkanDevice::Impl::initialize(std::string* reason)
     queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
     queryInfo.queryCount = 2 * (1 + kChunkQueryPairs);
     vkCreateQueryPool(device, &queryInfo, nullptr, &timestamps);
+    if (frame_timeline::Enabled())
+        cardClock = std::make_shared<vulkan::CardClock>(instance, physical, device, queueFamily,
+                                                        calibratedTimestamps);
 
     // Samplers: index = wrapS * 3 + wrapT, wraps clamp / repeat / mirror.
     const VkSamplerAddressMode modes[3] = {VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, VK_SAMPLER_ADDRESS_MODE_REPEAT,
@@ -2007,6 +2016,7 @@ vulkan::VulkanPreviewFilter* VulkanDevice::Impl::gpuPreviewFilter()
             host.queue = queue;
             host.queueFamily = queueFamily;
             host.queueMutex = &queueMutex;
+            host.cardClock = cardClock;
             previewFilter = vulkan::VulkanPreviewFilter::Create(host, &previewFilterUnavailable);
         }
         if (!previewFilter)

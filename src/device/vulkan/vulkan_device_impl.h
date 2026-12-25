@@ -7,6 +7,7 @@
 #pragma once
 
 #include "device/keyed_workers.h"
+#include "vulkan_card_clock.h"
 #include "vulkan_device.h"
 #include "vulkan_dispatch_grid.h"
 #include "vulkan_material_calls.h"
@@ -458,6 +459,8 @@ struct VulkanDevice::Impl {
     std::vector<prism::material::ProgramKey> keyedPrograms;
     // Query pairs: 0 for dispatch, then kChunkQueryPairs for pass chunks.
     VkQueryPool timestamps = VK_NULL_HANDLE;
+    // Null unless the frame timeline is recorded.
+    std::shared_ptr<vulkan::CardClock> cardClock;
     // Pass chunks queued without waiting (submitChunk, waitChunk), in
     // submission order on the one queue: each has its own command buffer,
     // fence and timestamp pair. Chunks write disjoint pixels; the frame and
@@ -467,6 +470,7 @@ struct VulkanDevice::Impl {
         VkFence fence = VK_NULL_HANDLE;
         uint32_t query = 0;
         int readback = -1; // texture feedback readback (-1: none)
+        int64_t submitted = 0; // frame_timeline::Now(), with a card clock
         bool done = false, ok = true;
         double seconds = 0.0;
         std::string error;
