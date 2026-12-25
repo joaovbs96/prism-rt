@@ -1,0 +1,26 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [@./custom_surface_ordinary.usda@]
+    upAxis = "Y"
+)
+
+# A .mtlx file that holds definitions of its own and materials that use them: the ordinary materials
+# beside them stay as they are. The quads of the custom materials are outside the picture.
+over "World"
+{
+    def Mesh "OwnConnected" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (40, 0, 0)
+        rel material:binding = </World/Own/Materials/Connected>
+    }
+
+    def Scope "Own" (
+        prepend references = @./custom_surface_material.mtlx@</MaterialX>
+    )
+    {
+    }
+}

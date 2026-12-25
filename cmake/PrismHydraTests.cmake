@@ -341,6 +341,14 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/material_edit_test.cpp")
     set_tests_properties(prism_hydra_material_edit_cpu PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/material_edit/cache_cpu"
         TIMEOUT 900)
+    # Ordinary materials in a process whose first stage reads a .mtlx file with a definition and materials.
+    add_test(NAME prism_hydra_custom_surface_next_stage
+        COMMAND prism_hydra_material_edit --after
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/custom_surface_material.usda"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/mis_rough_metal.usda")
+    set_tests_properties(prism_hydra_custom_surface_next_stage PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/material_edit/cache_next_stage"
+        TIMEOUT 300)
     if(PRISM_ENABLE_VULKAN)
         # The last argument: a hang guard on the warm relink, sized for a cold rebuild under load. On a CPU
         # implementation of Vulkan (lavapipe) the large kernels of these edits take over 8 GB of host memory.
