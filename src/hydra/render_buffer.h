@@ -205,7 +205,9 @@ private:
     // cached per publication and translation table.
     std::shared_ptr<const std::vector<uint8_t>> _TranslatedIds(
         std::shared_ptr<const std::vector<uint8_t>> const &published) const;
-    // First mapper: pins the publication (Map, Pin).
+    // Locks _mutex for a mapper and counts the wait (GetMapWaitNanoseconds).
+    std::unique_lock<std::recursive_mutex> _LockForMap();
+    // First mapper: pins the publication (Map, Pin). Called with _mutex held.
     void _PinPublished();
     // What Map hands out for the pinned publication (see Map).
     std::shared_ptr<const std::vector<uint8_t>> _MappedView() const;
