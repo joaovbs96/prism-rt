@@ -880,6 +880,7 @@ void SceneBridge::_PreparationWorker()
         using Mode = RenderSettings::BackgroundPreparation;
         const Mode mode = _impl->settings.backgroundPreparation;
         const bool pending = mode != Mode::Off && _impl->hostPrepared && !_impl->hostStopped &&
+            !prism::exit_guard::Exiting() &&
             (mode == Mode::Full
                 ? (_impl->sceneDirty || _impl->captureActive || _impl->buildFuture.valid())
                 : (_impl->buildFuture.valid() || (_impl->captureActive && _impl->captureQueue.empty())));
@@ -912,6 +913,10 @@ void SceneBridge::_PreparationWorker()
 bool SceneBridge::_BackgroundStep()
 {
     auto drive = _impl->drive->WorkerLock();
+    // The exit of the process waits for a step, and none begins after it (core/exit_guard.h).
+    // Taken after the drive, which a host call that exits may hold.
+    const prism::exit_guard::Work work;
+    if (prism::exit_guard::Exiting()) return false;
     ArResolverContext context;
     {
         std::lock_guard lock(_impl->mutex);

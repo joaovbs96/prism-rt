@@ -20,6 +20,7 @@ namespace {
 // Leaked: used while the process exits.
 struct State {
     std::atomic<bool> exiting{false};
+    std::atomic<bool> hosted{false};
     std::mutex mutex;
     std::condition_variable ended;
     int64_t running = 0;
@@ -93,6 +94,19 @@ void Arm()
         (void)guard;
     }
 #endif
+}
+
+void ArmHosted()
+{
+#if defined(__linux__) || defined(__APPLE__)
+    Shared().hosted.store(true);
+#endif
+    Arm();
+}
+
+bool Hosted()
+{
+    return Shared().hosted.load(std::memory_order_relaxed);
 }
 
 void BeginWork()

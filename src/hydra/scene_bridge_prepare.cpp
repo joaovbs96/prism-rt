@@ -948,7 +948,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                 jobDirtyKinds == static_cast<unsigned int>(SceneDirtyKind::Environment);
             _impl->buildMaterialOnly =
                 jobDirtyKinds == static_cast<unsigned int>(SceneDirtyKind::Material);
-            auto cancel = std::make_shared<std::atomic<bool>>(false);
+            auto cancel = std::make_shared<BuildCancel>();
             _impl->buildCancel = cancel;
             _impl->buildFuture = std::async(std::launch::async,
                 [generation, associationScope = reinterpret_cast<uint64_t>(_impl->sceneIndex.operator->()),
@@ -966,7 +966,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
                  prototypePool = std::move(prototypePool),
                  cancel = std::move(cancel),
                  promoteEdits, refold = std::move(refold), refoldDevice = std::move(refoldDevice),
-                 renderer = _impl->renderer, jobMaterials]() mutable {
+                 renderer = _impl->renderer, jobMaterials, work = prism::exit_guard::Work()]() mutable {
+                    // The exit of the process waits for the job (core/exit_guard.h).
+                    const prism::exit_guard::Work running = std::move(work);
                     // The delegate's diagnostics and progress on this thread.
                     prism::logging::Bind logBinding(&renderer->logger());
                     prism::progress::Bind progressBinding(&renderer->progress());

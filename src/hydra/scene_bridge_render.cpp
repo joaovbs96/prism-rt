@@ -144,6 +144,14 @@ void _PublishNoImage(HdRenderPassAovBindingVector const &bindings)
 
 void SceneBridge::Render()
 {
+    // The exit of the process waits for a run, which it stops with the device's
+    // preparation, and none begins after it (core/exit_guard.h).
+    const prism::exit_guard::Work work;
+    struct CancelAtExit {
+        prism::Session &session;
+        ~CancelAtExit() { if (prism::exit_guard::Exiting()) SessionAccess::cancelJobs(session); }
+    } cancelAtExit{_impl->session};
+    if (prism::exit_guard::Exiting()) return;
     // A converged render lowers the host thread back (NoteHostExecute).
     struct HostThreadRestore {
         SceneBridge &bridge;
@@ -280,7 +288,7 @@ void SceneBridge::Render()
             return std::static_pointer_cast<const PublishedFrame>(frame);
         }
 
-        bool StopRequested() const override { return impl.renderThread->IsStopRequested(); }
+        bool StopRequested() const override { return impl.RenderStopRequested(); }
         bool PauseRequested() const override { return impl.renderThread->IsPauseRequested(); }
         Frame CurrentFrame(bool resumed, std::shared_ptr<prism::device::RenderDevice> const &device) override
         {
