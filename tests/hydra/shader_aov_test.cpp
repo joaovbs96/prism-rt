@@ -194,7 +194,12 @@ void ShowAtExit(UsdStageRefPtr const& stage)
         std::thread([] {
             Warnings warnings;
             engine->SetRendererAovs({kBaseColor});
-            Render(*engine, shown);
+            // The render may never converge now.
+            auto const start = std::chrono::steady_clock::now();
+            do {
+                RenderOnce(*engine, shown);
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            } while (!engine->IsConverged() && std::chrono::steady_clock::now() - start < std::chrono::seconds(3));
             check(Compiles(*engine) == 0, "a value compiles while the process exits");
             check(warnings.text().find("no material of the scene has the source") == std::string::npos,
                   "a false warning at exit: " + warnings.text());
@@ -290,20 +295,20 @@ void Test(std::string const& device, std::string const& scene, std::string const
     check(Compiles(*engine) == compiles + 1, "an edit compiled the values of more than its material");
     engine.reset();
 
-    // Camera moves stop the render while a value compiles beside one that is ready: none starts it again.
+    // Camera moves stop the render while a value compiles beside one that is ready: none starts it again,
+    // however few of them come before the compile ends.
     engine = MakeEngine(device, {HdAovTokens->color, kRoughness});
     Render(*engine, stage);
     engine->SetRendererAovs({HdAovTokens->color, kRoughness, kBaseColor});
-    int stops = 0;
     double x = 0.0;
-    Until([&] { return stops > 1 && !Compiling(*engine); }, "no camera move stops a compile of values", [&] {
+    Until([&] { return Compiles(*engine) > 3 && !Compiling(*engine); }, "no job compiles a new value", [&] {
         SetCamera(stage, x = 0.1 - x);
         RenderOnce(*engine, stage);
-        stops += Compiling(*engine);
     });
     SetCamera(stage, x = 0.0);
     Render(*engine, stage);
     check(Compiles(*engine) == 6, "a stopped render took " + std::to_string(Compiles(*engine)) + " compiles, not 6");
+    check(Shader(*engine, kBaseColor) == Layer(image, "base_color"), "base_color differs after stopped renders");
     engine.reset();
 
     // The preview of a moved camera has the final values, beside the colour and alone.
@@ -325,8 +330,10 @@ void Test(std::string const& device, std::string const& scene, std::string const
     // A session may end while values compile: the job ends on its own.
     auto other = MakeEngine(device, {HdAovTokens->color});
     Render(*other, stage);
+    int64_t const started = Compiles(*engine);
     engine->SetRendererAovs({TfToken("shader:coat_color"), TfToken("shader:coat_roughness"), TfToken("shader:sheen")});
-    Until([&] { return Compiling(*engine); }, "no job compiles new values", [&] { RenderOnce(*engine, stage); });
+    Until([&] { return Compiles(*engine) > started; }, "no job compiles new values",
+          [&] { RenderOnce(*engine, stage); });
     engine.reset();
     Until([&] { return !Compiling(*other); }, "the job of a closed session does not end");
 #ifndef _WIN32
