@@ -2,6 +2,7 @@
 // bounded capture of the host's scene, the snapshot jobs and their publication).
 #include "scene_bridge_impl.h"
 #include "cache/trim_engine.h"
+#include "core/frame_timeline.h"
 #include "scene/bvh_build_memory.h"
 #include "scene/varying_emitter_signal.h"
 
@@ -244,6 +245,7 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
     // MarkSceneDirty; capture-only Prepare calls leave the old shaded snapshot
     // available for navigation.
     if (cameraChanged || bindingsChanged || renderTagsChanged || clearNeeded) {
+        const frame_timeline::Scope stopSpan(frame_timeline::Event::Stop);
         auto const stopStart = std::chrono::steady_clock::now();
         _impl->renderThread->StopRender();
         std::lock_guard lock(_impl->mutex);
@@ -278,6 +280,8 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         _impl->camera = camera;
         if (cameraChanged) {
             ++_impl->cameraRevision;
+            frame_timeline::Mark(frame_timeline::Event::Camera, frame_timeline::Pixels(width, height),
+                                 {0, static_cast<uint32_t>(_impl->cameraRevision)});
             _impl->lastCameraChange = std::chrono::steady_clock::now();
             _impl->refineFromCameraChange = false;
         }
@@ -409,7 +413,9 @@ bool SceneBridge::_Prepare(CameraState const *cameraInput,
         }
         if (publish) {
             auto const stopStart = std::chrono::steady_clock::now();
+            frame_timeline::Scope stopSpan(frame_timeline::Event::Stop);
             _impl->renderThread->StopRender();
+            stopSpan.Finish();
             std::lock_guard lock(_impl->mutex);
             _impl->stopRenderMilliseconds = 1000.0 *
                 std::chrono::duration<double>(

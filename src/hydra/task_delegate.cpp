@@ -13,6 +13,7 @@
 #include "device/device.h"
 #include "device/device_teardown.h"
 #include "output/aov.h"
+#include "core/frame_timeline.h"
 #include "core/load_profile.h"
 #include "prism/version.h"
 #include "renderer/render_setting_table.h"
@@ -104,6 +105,7 @@ PrismTaskDelegate::~PrismTaskDelegate()
         prism::load_profile::Scope profile("teardown.render_thread");
         _renderThread->StopThread();
     }
+    prism::frame_timeline::Flush();
     _ownedBridge.reset();
     _bridge = nullptr;
 }
@@ -150,7 +152,10 @@ void PrismTaskDelegate::SetTerminalSceneIndex(
         _pendingSettings.reset();
     }
     _taskContext->bridge.store(_bridge);
-    _renderThread->SetRenderCallback([this] { _bridge->Render(); });
+    _renderThread->SetRenderCallback([this] {
+        _bridge->Render();
+        if (!_renderThread->IsStopRequested()) prism::frame_timeline::Flush();
+    });
     _renderThread->StartThread();
     _knownPrimTypes.clear();
     SdfPathVector pending{SdfPath::AbsoluteRootPath()};

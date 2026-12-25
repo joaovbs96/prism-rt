@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/frame_timeline.h"
+
 #include "pxr/imaging/hd/renderBuffer.h"
 #include "pxr/base/gf/vec4f.h"
 
@@ -92,6 +94,8 @@ public:
         ReadView raw;
         std::shared_ptr<const PresentationSnapshot> snapshot;
         std::shared_ptr<const std::vector<uint8_t>> legacyPixels;
+        // What this presents, while the frame timeline is recorded.
+        prism::frame_timeline::Labels labels;
         GfVec4f background{0.0f};
         bool hasBackground=false;
     };
@@ -207,6 +211,8 @@ private:
         std::shared_ptr<const std::vector<uint8_t>> const &published) const;
     // Locks _mutex for a mapper and counts the wait (GetMapWaitNanoseconds).
     std::unique_lock<std::recursive_mutex> _LockForMap();
+    // The frame timeline's Upload and Served of the pixels the last Map handed out.
+    void _RecordUpload();
     // First mapper: pins the publication (Map, Pin). Called with _mutex held.
     void _PinPublished();
     // What Map hands out for the pinned publication (see Map).
@@ -291,6 +297,10 @@ private:
     std::atomic<uint64_t> _writeNanoseconds{0};
     std::atomic<uint64_t> _publishNanoseconds{0};
     std::atomic<uint64_t> _mapWaitNanoseconds{0};
+    // The frame timeline: the picture published last and the pinned one,
+    // and when a Map handed out its pixels (0: not since the last Unmap).
+    prism::frame_timeline::Labels _labels, _mappedLabels;
+    int64_t _mapReturned = 0;
     bool _hasPublished = false;
     bool _initialCleared = false;
     bool _hasPresentationClearColor = false;

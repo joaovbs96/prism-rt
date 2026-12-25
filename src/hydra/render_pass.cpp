@@ -4,6 +4,7 @@
 #include "scene_bridge.h"
 #include "pass_camera.h"
 #include "output/aov.h"
+#include "core/frame_timeline.h"
 
 #include "pxr/imaging/hd/renderPassState.h"
 #include "pxr/imaging/hd/aov.h"
@@ -27,6 +28,7 @@ bool PrismRenderPass::IsConverged() const
 void PrismRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
                                TfTokenVector const &renderTags)
 {
+    const prism::frame_timeline::Scope executeSpan(prism::frame_timeline::Event::Execute);
     auto const camera = prism::hydra::CameraFromPass(*state);
     HdRenderPassAovBindingVector bindings = state->GetAovBindings();
     unsigned int width = 0, height = 0;
