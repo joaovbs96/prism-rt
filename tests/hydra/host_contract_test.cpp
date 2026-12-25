@@ -1863,24 +1863,35 @@ void TeardownPreparing(std::string const &scene, std::string const &camera, std:
 
 // The process exits without deleting its delegate, MOMENT milliseconds into the load (a cold cache), or while it
 // renders, is paused or has converged. exit() ends the delegate's work, which would use destroyed statics, and an
-// idle delegate does not delay it (src/core/exit_guard.h).
+// idle delegate does not delay it (src/core/exit_guard.h). compiling, stopped: the Vulkan driver compiles while the
+// CPU preview renders, or after a stop. That compile cannot be interrupted, so exit() waits for it.
 [[noreturn]] void ExitLive(std::string const &scene, std::string const &camera, std::string const &moment,
                            std::string const &device)
 {
     EmptyTeardownCache();
     static Clock::time_point exiting;
+    static double least = 0.0, most = 10000.0;
     // Registered first, so it runs after the program's other exit handlers.
     std::atexit([] {
         const double ms = Milliseconds(Clock::now() - exiting);
         std::cerr << "exit-live: exit() took " << ms << " ms\n";
-        if (ms > 10000.0) std::_Exit(1);
+        if (ms < least || ms > most) std::_Exit(1);
     });
     const bool timed = moment.find_first_not_of("0123456789") == std::string::npos;
     Options options; options.device = device; options.width = 320; options.height = 180;
     options.spp = moment == "converged" ? 4 : 1 << 20; options.camera = SdfPath(camera);
     auto *host = new Host(Open(scene), options); // never deleted
+    const bool compiling = moment == "compiling" || moment == "stopped";
+    if (compiling) {
+        host->Set("prism:device:gpuPreparationPreview", VtValue(true));
+        most = 30000.0;
+#ifdef __linux__
+        if (std::getenv("PRISM_TEST_VULKAN_DRIVER_DELAY_MS")) least = 1000.0;
+#endif
+    }
     const auto t0 = Clock::now();
     auto reached = [&] {
+        if (compiling) return StatString(host->Stats(), "prismPhaseDetail") == "creating the Vulkan pipeline";
         if (timed) return Milliseconds(Clock::now() - t0) >= std::atof(moment.c_str());
         return moment == "converged" ? host->PassConverged() : StatInt(host->Stats(), "completedSamples") > 0;
     };
@@ -1892,6 +1903,7 @@ void TeardownPreparing(std::string const &scene, std::string const &camera, std:
         Require(host->Delegate()->Pause(), "exit-live: the delegate does not pause");
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }
+    if (moment == "stopped") host->Delegate()->Stop();
     std::cout << "exit-live " << moment << ":" << host->DescribeStats() << "; exiting" << std::endl;
     exiting = Clock::now();
     std::exit(0);
@@ -3197,7 +3209,7 @@ int main(int argc, char **argv){
             Require(argc >= 3, "exit-preparing SCENE");
             ExitPreparing(argv[2]);
         } else if (mode == "exit-live") {
-            Require(argc >= 5, "exit-live SCENE CAMERA MILLISECONDS|rendering|paused|converged [DEVICE]");
+            Require(argc >= 5, "exit-live SCENE CAMERA MILLISECONDS|rendering|paused|converged|compiling|stopped [DEVICE]");
             ExitLive(argv[2], argv[3], argv[4], argc > 5 ? argv[5] : "cpu");
         } else if (mode == "exit-creating") {
             Require(argc >= 4, "exit-creating SCENE CAMERA");

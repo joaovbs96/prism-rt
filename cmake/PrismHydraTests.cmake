@@ -783,6 +783,16 @@ if(PRISM_ENABLE_VULKAN)
             "${_prism_test_environment};PRISM_GPU_PREPARATION_PREVIEW_DELAY_MS=0"
             LABELS gpu RESOURCE_LOCK gpu TIMEOUT 120)
     endif()
+    # A process that exits without deleting its delegate waits for the
+    # driver's compile of the kernel (stretched to 4 s), with and without a
+    # render, and exits while the device renders.
+    foreach(_moment compiling stopped rendering)
+        add_test(NAME prism_hydra_host_exit_live_${_moment}_vulkan
+            COMMAND prism_hydra_host_contract_test exit-live "${_prism_host_scene}" /World/Camera ${_moment} vulkan)
+        set_tests_properties(prism_hydra_host_exit_live_${_moment}_vulkan PROPERTIES ENVIRONMENT
+            "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/hydra/teardown_cache_exit_live_${_moment}_vulkan;PRISM_VULKAN_CALLABLES=0;PRISM_TEST_VULKAN_DRIVER_DELAY_MS=4000;PRISM_GPU_PREPARATION_PREVIEW_DELAY_MS=0"
+            LABELS gpu RESOURCE_LOCK gpu TIMEOUT 600)
+    endforeach()
     # Rapid create/destroy on Vulkan (every other delegate created beside
     # the previous device's teardown), under the validation layer where
     # the Vulkan SDK has it: the layer must load, and report no error.
