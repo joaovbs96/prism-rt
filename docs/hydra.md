@@ -231,7 +231,8 @@ A host that binds the AOV `shader:<name>` gets a value of the materials, such as
 - The AOV has three 32-bit floats. A value of one float is in all three.
 - Pixels are 0 where nothing has the value: the background and materials without that name. A warning says when no material of the scene has it.
 - A value that cannot be computed is NaN on its material, and a warning names the material.
-- The first render with a name waits while its values compile, and the other AOVs bound with it wait too. A later switch back to it compiles nothing, and after an edit of a material only that material's values compile again. The materials themselves never compile again for an AOV.
+- The render waits while values compile, and the other AOVs bound with them wait too: at the first render with a name, and after an edit of a material, whose values alone compile again. A material that changes faster than its values compile shows no new image. A later switch back to a name compiles nothing, and the materials themselves never compile again for an AOV.
+- On many `Sphere` prims, a value read from the object's own space, such as a position, can be wrong where the material does not read that space itself.
 
 ## Other Hydra hosts
 
