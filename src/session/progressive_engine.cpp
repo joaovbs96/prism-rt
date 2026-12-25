@@ -846,8 +846,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                 previewingGpu = false;
                 activeDevice = renderDevice.get();
                 gpuPreviewHandoverSample.store(static_cast<uint64_t>(sample));
-                gpuPreviewHandovers.fetch_add(1);
                 EndGpuPreview(*renderDevice, run.preference);
+                // Last: who waits for this count reads the device next.
+                gpuPreviewHandovers.fetch_add(1);
                 // The GPU continues the CPU's accumulation: it settles its
                 // streamed textures for this view first, as an offline
                 // render does before its first sample, instead of tracing
