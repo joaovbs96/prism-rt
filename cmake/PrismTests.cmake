@@ -1973,6 +1973,10 @@ foreach(_case unusable none)
                 96 48 64 --adaptive-threshold 0 --seed 0 --default-dome false)
         set_tests_properties(prism_hydra_surface_${_case} PROPERTIES
             ENVIRONMENT "${_environment}" FIXTURES_SETUP prism_surface_${_case} TIMEOUT 300)
+        if(_case STREQUAL "none")
+            set_tests_properties(prism_hydra_surface_none PROPERTIES
+                FAIL_REGULAR_EXPRESSION "materialFailures: [1-9]")
+        endif()
     endif()
     set_tests_properties(prism_cli_surface_${_case} prism_cli_surface_${_case}_reference PROPERTIES
         ENVIRONMENT "${_environment}" FIXTURES_SETUP prism_surface_${_case} TIMEOUT 300)
