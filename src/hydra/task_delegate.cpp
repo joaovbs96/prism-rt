@@ -18,6 +18,7 @@
 #include "renderer/render_setting_table.h"
 #include "renderer/logger.h"
 
+#include "pxr/imaging/hd/aov.h"
 #include "pxr/imaging/hd/camera.h"
 #include "pxr/imaging/hd/instancer.h"
 #include "pxr/imaging/hd/instancedBySchema.h"
@@ -249,6 +250,10 @@ HdAovDescriptor PrismTaskDelegate::GetDefaultAovDescriptor(TfToken const &name) 
     if (name == HdAovTokens->primId || name == HdAovTokens->instanceId ||
         name == HdAovTokens->elementId)
         return {HdFormatInt32, false, VtValue(-1)};
+    // A material's value ("shader:<name>"): three floats whatever its type,
+    // which the materials alone know.
+    if (HdParsedAovToken const parsed(name); parsed.isShader && !parsed.name.IsEmpty())
+        return {HdFormatFloat32Vec3, false, VtValue(GfVec3f(0))};
     return {};
 }
 

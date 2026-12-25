@@ -14,6 +14,33 @@ if(TARGET prism_material_aovs_usd_test)
     set_tests_properties(prism_cli_material_aovs PROPERTIES ENVIRONMENT "${_prism_test_environment}"
         TIMEOUT 600)
 endif()
+# The same values as Hydra AOVs ("shader:<name>"): equal to the command line's
+# layers, unknown values, switches in one session, edits; the colour unchanged.
+add_executable(prism_hydra_shader_aov_test tests/hydra/shader_aov_test.cpp)
+target_include_directories(prism_hydra_shader_aov_test PRIVATE ${PXR_INCLUDE_DIRS})
+target_link_libraries(prism_hydra_shader_aov_test PRIVATE usdImagingGL usdShade hd ${PXR_LIBRARIES}
+    OpenImageIO::OpenImageIO)
+set_target_properties(prism_hydra_shader_aov_test PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+add_dependencies(prism_hydra_shader_aov_test hdPrism)
+foreach(_device cpu vulkan metal)
+    string(TOUPPER ${_device} _backend)
+    if(NOT _device STREQUAL "cpu" AND NOT PRISM_ENABLE_${_backend})
+        continue()
+    endif()
+    add_test(NAME prism_hydra_shader_aovs_${_device}
+        COMMAND ${CMAKE_COMMAND} -DPRISMRT=$<TARGET_FILE:PrismRT> -DTEST=$<TARGET_FILE:prism_hydra_shader_aov_test>
+            -DDEVICE=${_device} "-DSCENE=${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/material_aovs.usda"
+            "-DOUTPUT=${CMAKE_BINARY_DIR}/hydra/shader_aovs_${_device}"
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/shader_aovs.cmake")
+    set_tests_properties(prism_hydra_shader_aovs_${_device} PROPERTIES
+        ENVIRONMENT "${_prism_test_environment}" TIMEOUT 600)
+    if(_device STREQUAL "cpu")
+        set_property(TEST prism_hydra_shader_aovs_cpu APPEND PROPERTY ENVIRONMENT "PRISM_DISABLE_VULKAN=1")
+    else()
+        set_tests_properties(prism_hydra_shader_aovs_${_device} PROPERTIES LABELS gpu RESOURCE_LOCK gpu)
+    endif()
+endforeach()
 if(TARGET prism_hydra_render)
     add_test(NAME prism_hydra_time_limit
         COMMAND prism_hydra_render "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/parity.usda"

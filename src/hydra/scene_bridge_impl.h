@@ -2,6 +2,7 @@
 // preparation worker), scene_bridge_prepare.cpp and scene_bridge_render.cpp.
 #pragma once
 
+#include "hydra/bridge/shader_aovs.h"
 #include "hydra/bridge/snapshot.h"
 #include "hydra/scene_filters.h"
 #include "scene/bvh_build_memory.h"
@@ -185,6 +186,8 @@ public:
 
     // The fallback notes warned about (render worker only).
     std::set<std::string> deviceNotesWarned;
+    // The material AOVs' programs (render worker only).
+    bridge::ShaderAovCompiler shaderAovs;
 
     // Returns the render device for the requested preference, creating it
     // on first use or when the preference changed (the session's job).
@@ -215,7 +218,11 @@ public:
     void LaunchSpareLocked(uint64_t generation)
     {
         std::optional<decltype(Snapshot::resolvedMaterials)> seed;
-        if (materialService && snapshot) seed = snapshot->resolvedMaterials;
+        decltype(Snapshot::materialRequests) requests;
+        if (materialService && snapshot) {
+            seed = snapshot->resolvedMaterials;
+            requests = snapshot->materialRequests;
+        }
         auto cancel = std::make_shared<std::atomic<bool>>(false);
         buildCancel = cancel;
         buildingGeneration = generation;
@@ -225,7 +232,8 @@ public:
              settings = jobSettings, materials = jobMaterials, resolverContext = jobResolverContext,
              device = device, prototypePool = prototypePool,
              canonicalSeed = canonicalPrimIds,
-             cancel = std::move(cancel), seed = std::move(seed), renderer = renderer]() {
+             cancel = std::move(cancel), seed = std::move(seed), requests = std::move(requests),
+             renderer = renderer]() mutable {
                 // The delegate's diagnostics and progress on this thread.
                 prism::logging::Bind logBinding(&renderer->logger());
                 prism::progress::Bind progressBinding(&renderer->progress());
@@ -242,7 +250,10 @@ public:
                         prototypePool, [cancel] {
                             return cancel->load(std::memory_order_relaxed);
                         }, seed ? &*seed : nullptr);
-                    if (result.spareSnapshot) _ComputeMotion(retained, result.spareSnapshot.get(), settings);
+                    if (result.spareSnapshot) {
+                        result.spareSnapshot->materialRequests = std::move(requests);
+                        _ComputeMotion(retained, result.spareSnapshot.get(), settings);
+                    }
                     // _BuildSnapshot returns null whenever it saw the cancel
                     // flag before committing, so a snapshot here is whole.
                     if (result.spareSnapshot &&
