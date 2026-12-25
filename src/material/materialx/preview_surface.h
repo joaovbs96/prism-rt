@@ -21,6 +21,17 @@
 
 namespace prism::materialx {
 
+// Whether hdMtlx takes a node type for a surface, as it does an unknown one. HdMtlxGetMxTerminalName(net, node)
+// says so too, but imports a custom node's whole file into the shared library.
+inline bool IsSurfaceNodeType(const PXR_NS::TfToken& type)
+{
+    const auto library = PXR_NS::HdMtlxStdLibraries();
+    const auto scratch = MaterialX::createDocument();
+    auto definition = library->getNodeDef(PXR_NS::HdMtlxGetNodeDefName(type.GetString()));
+    if (!definition) definition = PXR_NS::HdMtlxGetNodeDef(type, scratch);
+    return !definition || PXR_NS::HdMtlxGetMxTerminalName(definition->getType()) == "surfaceshader";
+}
+
 inline PXR_NS::TfToken SurfaceTerminalName(PXR_NS::HdMaterialNetworkInterface& net)
 {
     const PXR_NS::TfTokenVector terminals = net.GetTerminalNames();
@@ -30,8 +41,7 @@ inline PXR_NS::TfToken SurfaceTerminalName(PXR_NS::HdMaterialNetworkInterface& n
     }
     for (const PXR_NS::TfToken& terminal : terminals) {
         const auto connection = net.GetTerminalConnection(terminal);
-        if (connection.first &&
-            PXR_NS::HdMtlxGetMxTerminalName(&net, connection.second.upstreamNodeName) == "surfaceshader")
+        if (connection.first && IsSurfaceNodeType(net.GetNodeType(connection.second.upstreamNodeName)))
             return terminal;
     }
     return {};

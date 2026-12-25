@@ -1,0 +1,42 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- Definitions and materials that use them, read by custom_surface_material.usda. -->
+  <nodedef name="ND_prism_test_coating_surfaceshader" node="prism_test_coating" nodegroup="pbr">
+    <input name="paint" type="color3" value="0.1, 0.7, 0.2" />
+    <output name="out" type="surfaceshader" />
+  </nodedef>
+  <nodegraph name="NG_prism_test_coating_surfaceshader" nodedef="ND_prism_test_coating_surfaceshader">
+    <oren_nayar_diffuse_bsdf name="diffuse" type="BSDF">
+      <input name="color" type="color3" interfacename="paint" />
+    </oren_nayar_diffuse_bsdf>
+    <surface name="constructor" type="surfaceshader">
+      <input name="bsdf" type="BSDF" nodename="diffuse" />
+    </surface>
+    <output name="out" type="surfaceshader" nodename="constructor" />
+  </nodegraph>
+  <constant name="colour" type="color3">
+    <input name="value" type="color3" value="0.8, 0.3, 0.05" />
+  </constant>
+  <prism_test_coating name="SR_connected" type="surfaceshader">
+    <input name="paint" type="color3" nodename="colour" />
+  </prism_test_coating>
+  <surfacematerial name="Connected" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_connected" />
+  </surfacematerial>
+  <prism_test_coating name="SR_constant" type="surfaceshader">
+    <input name="paint" type="color3" value="0.8, 0.3, 0.05" />
+  </prism_test_coating>
+  <surfacematerial name="Constant" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_constant" />
+  </surfacematerial>
+  <nodedef name="ND_prism_test_bump_displacementshader" node="prism_test_bump" nodegroup="pbr">
+    <input name="amount" type="float" value="0" />
+    <output name="out" type="displacementshader" />
+  </nodedef>
+  <nodegraph name="NG_prism_test_bump_displacementshader" nodedef="ND_prism_test_bump_displacementshader">
+    <displacement name="constructor" type="displacementshader">
+      <input name="displacement" type="float" interfacename="amount" />
+    </displacement>
+    <output name="out" type="displacementshader" nodename="constructor" />
+  </nodegraph>
+</materialx>

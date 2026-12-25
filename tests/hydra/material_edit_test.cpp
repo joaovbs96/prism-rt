@@ -11,6 +11,8 @@
 //   prism_hydra_material_edit_cpu, prism_hydra_material_edit_vulkan, prism_hydra_material_edit_callables_vulkan
 // `--callables` and `--background-kernel` (Vulkan): a first image from callables while the compute kernel
 // compiles, an intensity edit, and the kernel taking over (prism_hydra_background_kernel_vulkan).
+// `--after <first stage> <stage>`: a stage opened after another one equals a fresh process's image
+// (prism_hydra_custom_surface_next_stage).
 #include <pxr/base/gf/matrix4d.h>
 #include <pxr/base/gf/rotation.h>
 #include <pxr/imaging/hd/renderBuffer.h>
@@ -307,6 +309,25 @@ void TestBackgroundKernel()
     check(frame.rgba == Render(*fresh, stage).rgba, "the image after the kernel took over differs from a fresh engine's");
 }
 
+// The materials of a stage do not depend on the stages the process opened before.
+void TestNextStage(std::string const& executable, std::string const& first, std::string const& second)
+{
+    gDevice = "cpu";
+    Frame frame;
+    for (std::string const& file : {first, second}) {
+        UsdStageRefPtr stage = UsdStage::Open(file);
+        if (!stage) throw std::runtime_error("cannot open " + file);
+        frame = Render(*MakeEngine(), stage);
+    }
+    const char* cache = std::getenv("PRISM_CACHE_DIR");
+    const std::string base = cache && *cache ? cache : "material_next_stage";
+    const prism_test::ImageDifference difference = prism_test::Difference(frame.rgba,
+        prism_test::RunChild(executable, {"--reference", gDevice, second}, base + "_reference.rgba", base + "_reference"));
+    check(difference.relativeRms <= 1e-6 && difference.maxAbs <= 1e-5,
+          second + " opened after " + first + " differs from a fresh process's image (relative rms " +
+              std::to_string(difference.relativeRms) + ", max " + std::to_string(difference.maxAbs) + ")");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -340,6 +361,16 @@ int main(int argc, char** argv)
             return 1;
         }
         if (!failures) std::cout << "Background kernel checks passed\n";
+        return failures ? 1 : 0;
+    }
+    if (argc == 4 && std::string(argv[1]) == "--after") {
+        try {
+            TestNextStage(argv[0], argv[2], argv[3]);
+        } catch (std::exception const& error) {
+            std::cerr << "FAILED: " << error.what() << '\n';
+            return 1;
+        }
+        if (!failures) std::cout << "Next stage check passed\n";
         return failures ? 1 : 0;
     }
     if (argc < 3) {

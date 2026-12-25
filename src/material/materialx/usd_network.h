@@ -27,7 +27,7 @@ inline mx::DocumentPtr SimpleOpenPbrDocument(HdMaterialNetworkInterface& net,
     const auto names = net.GetNodeNames();
     if (names.size() != 1 || names.front() != terminal ||
         !net.GetNodeInputConnectionNames(terminal).empty()) return {};
-    const auto definition = HdMtlxGetNodeDef(net.GetNodeType(terminal), library);
+    const auto definition = library->getNodeDef(HdMtlxGetNodeDefName(net.GetNodeType(terminal).GetString()));
     if (!definition || definition->getNodeString() != "open_pbr_surface") return {};
     auto doc = mx::createDocument();
     doc->setDataLibrary(library);

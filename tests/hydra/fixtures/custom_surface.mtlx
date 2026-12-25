@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<materialx version="1.39">
+  <!-- Read by custom_surface.usda. -->
+  <nodedef name="ND_prism_test_paint_surfaceshader" node="prism_test_paint" nodegroup="pbr">
+    <input name="paint" type="color3" value="0.1, 0.7, 0.2" />
+    <output name="out" type="surfaceshader" />
+  </nodedef>
+  <nodegraph name="NG_prism_test_paint_surfaceshader" nodedef="ND_prism_test_paint_surfaceshader">
+    <oren_nayar_diffuse_bsdf name="diffuse" type="BSDF">
+      <input name="color" type="color3" interfacename="paint" />
+    </oren_nayar_diffuse_bsdf>
+    <surface name="constructor" type="surfaceshader">
+      <input name="bsdf" type="BSDF" nodename="diffuse" />
+    </surface>
+    <output name="out" type="surfaceshader" nodename="constructor" />
+  </nodegraph>
+</materialx>
