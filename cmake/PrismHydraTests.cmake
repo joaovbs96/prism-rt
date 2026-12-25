@@ -726,6 +726,18 @@ add_test(NAME prism_hydra_host_exit_converting_cpu
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/preview_parity.usda")
 set_tests_properties(prism_hydra_host_exit_converting_cpu PROPERTIES ENVIRONMENT
     "${_prism_host_env};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/hydra/teardown_cache_exit_converting_cpu")
+# A process that exits without deleting its delegate does so as well: some
+# milliseconds into a load, and while it renders, is paused or is done.
+foreach(_moment 0 100 200 500 1000 rendering paused converged)
+    set(_exit_scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/InOneWeekend.usda")
+    if(NOT _moment MATCHES "^[0-9]+$")
+        set(_exit_scene "${_prism_host_scene}")
+    endif()
+    add_test(NAME prism_hydra_host_exit_live_${_moment}_cpu
+        COMMAND prism_hydra_host_contract_test exit-live "${_exit_scene}" /World/Camera ${_moment})
+    set_tests_properties(prism_hydra_host_exit_live_${_moment}_cpu PROPERTIES TIMEOUT 120 ENVIRONMENT
+        "${_prism_host_env};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/hydra/teardown_cache_exit_live_${_moment}")
+endforeach()
 if(PRISM_ENABLE_VULKAN)
     add_test(NAME prism_hydra_host_teardown_preparing_vulkan
         COMMAND prism_hydra_host_contract_test teardown-preparing

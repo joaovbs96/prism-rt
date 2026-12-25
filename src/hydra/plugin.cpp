@@ -43,6 +43,8 @@ HdRenderDelegate *HdPrismRendererPlugin::CreateRenderDelegate()
         return true;
     }();
     (void)announced;
+    // The host may exit without deleting it (core/exit_guard.h).
+    prism::exit_guard::ArmHosted();
     return new PrismTaskDelegate();
 }
 void HdPrismRendererPlugin::DeleteRenderDelegate(HdRenderDelegate *d)

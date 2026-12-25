@@ -1861,6 +1861,42 @@ void TeardownPreparing(std::string const &scene, std::string const &camera, std:
     std::exit(0);
 }
 
+// The process exits without deleting its delegate, MOMENT milliseconds into the load (a cold cache), or while it
+// renders, is paused or has converged. exit() ends the delegate's work, which would use destroyed statics, and an
+// idle delegate does not delay it (src/core/exit_guard.h).
+[[noreturn]] void ExitLive(std::string const &scene, std::string const &camera, std::string const &moment,
+                           std::string const &device)
+{
+    EmptyTeardownCache();
+    static Clock::time_point exiting;
+    // Registered first, so it runs after the program's other exit handlers.
+    std::atexit([] {
+        const double ms = Milliseconds(Clock::now() - exiting);
+        std::cerr << "exit-live: exit() took " << ms << " ms\n";
+        if (ms > 10000.0) std::_Exit(1);
+    });
+    const bool timed = moment.find_first_not_of("0123456789") == std::string::npos;
+    Options options; options.device = device; options.width = 320; options.height = 180;
+    options.spp = moment == "converged" ? 4 : 1 << 20; options.camera = SdfPath(camera);
+    auto *host = new Host(Open(scene), options); // never deleted
+    const auto t0 = Clock::now();
+    auto reached = [&] {
+        if (timed) return Milliseconds(Clock::now() - t0) >= std::atof(moment.c_str());
+        return moment == "converged" ? host->PassConverged() : StatInt(host->Stats(), "completedSamples") > 0;
+    };
+    for (host->Execute(); !reached(); host->Execute()) {
+        Require(Clock::now() - t0 < std::chrono::minutes(5), "exit-live: no progress:" + host->DescribeStats());
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    if (moment == "paused") {
+        Require(host->Delegate()->Pause(), "exit-live: the delegate does not pause");
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    std::cout << "exit-live " << moment << ":" << host->DescribeStats() << "; exiting" << std::endl;
+    exiting = Clock::now();
+    std::exit(0);
+}
+
 // 10. Teardown after rendering started, with a GPU driver compile in flight:
 // the CPU preview renders while the Vulkan device compiles its kernel, a
 // compile the device cannot interrupt. The device's destruction finishes on
@@ -3160,6 +3196,9 @@ int main(int argc, char **argv){
         } else if (mode == "exit-preparing") {
             Require(argc >= 3, "exit-preparing SCENE");
             ExitPreparing(argv[2]);
+        } else if (mode == "exit-live") {
+            Require(argc >= 5, "exit-live SCENE CAMERA MILLISECONDS|rendering|paused|converged [DEVICE]");
+            ExitLive(argv[2], argv[3], argv[4], argc > 5 ? argv[5] : "cpu");
         } else if (mode == "exit-creating") {
             Require(argc >= 4, "exit-creating SCENE CAMERA");
             ExitCreating(argv[2], argv[3]);
