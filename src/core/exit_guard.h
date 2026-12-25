@@ -56,6 +56,9 @@ PRISM_INTERNAL_API void ArmHosted();
 // its Work with it: their exits do not wait for a session.
 PRISM_INTERNAL_API bool Hosted();
 
+// The exit of a process with a delegate, for the same shared code.
+inline bool HostExiting() { return Hosted() && Exiting(); }
+
 PRISM_INTERNAL_API void BeginWork();
 PRISM_INTERNAL_API void EndWork();
 
