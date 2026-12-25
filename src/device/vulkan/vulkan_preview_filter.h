@@ -7,6 +7,7 @@
 
 #include "device/device.h"
 #include "vulkan_api.h"
+#include "vulkan_card_clock.h"
 
 #include <memory>
 #include <mutex>
@@ -23,6 +24,7 @@ struct PreviewFilterDevice {
     uint32_t queueFamily = 0;
     std::mutex* queueMutex = nullptr;
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
+    std::shared_ptr<CardClock> cardClock; // null unless the frame timeline is recorded
 };
 
 class VulkanPreviewFilter {

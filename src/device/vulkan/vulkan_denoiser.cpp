@@ -661,6 +661,7 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
     reserve(images, bytes * kImageCount, Memory::Device);
     reserve(readback, bytes, Memory::Readback);
     const bool prefilter = albedoFilter != nullptr;
+    const int64_t submitTime = d.cardClock ? frame_timeline::Now() : 0;
     VkCommandBuffer commands = begin();
     vkCmdResetQueryPool(commands, timestamps, 0, 2);
     vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, timestamps, 0);
@@ -726,12 +727,16 @@ template <typename Fill> void VulkanDenoiser::Impl::run(Key const& wanted, Fill&
             VK_ACCESS_HOST_READ_BIT);
     vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestamps, 1);
     submit(commands);
-    if (gpu::GpuVerbose()) {
+    if (gpu::GpuVerbose() || d.cardClock) {
         uint64_t ticks[2] = {};
         double gpuMilliseconds = -1.0;
         if (vkGetQueryPoolResults(d.device, timestamps, 0, 2, sizeof(ticks), ticks, sizeof(uint64_t),
-                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
             gpuMilliseconds = double(ticks[1] - ticks[0]) * timestampPeriod * 1e-6;
+            if (d.cardClock)
+                d.cardClock->Record(frame_timeline::Event::Denoise, ticks, submitTime, frame_timeline::Now());
+        }
+        if (!gpu::GpuVerbose()) return;
         auto const end = std::chrono::steady_clock::now();
         std::cerr << std::format("PrismRT Vulkan: vk_oidn denoise {}x{}: filters {:.1f} ms, submission {:.1f} ms "
                                  "(GPU {:.2f} ms)\n", wanted.width, wanted.height,

@@ -15,6 +15,7 @@
 #include "device/denoiser.h"
 
 #include "vulkan_api.h"
+#include "vulkan_card_clock.h"
 
 #include <cstdint>
 #include <memory>
@@ -46,6 +47,7 @@ struct DenoiseDevice {
     std::mutex* queueMutex = nullptr;
     std::vector<const char*> extensions; // enabled on the device
     VkPipelineCache pipelineCache = VK_NULL_HANDLE;
+    std::shared_ptr<CardClock> cardClock; // null unless the frame timeline is recorded
 };
 
 class VulkanDenoiser final : public Denoiser {

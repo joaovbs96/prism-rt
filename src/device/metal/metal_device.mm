@@ -84,6 +84,7 @@ inline bool SpirvToMsl(std::vector<uint32_t> const&, std::string*, std::string* 
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/metal_material_callable.h"
 #include "device/gpu/shader_sources.h"
+#include "core/frame_timeline.h"
 #include "core/load_profile.h"
 #include "material/program/layout_rules.h"
 #include "material/program/texcoord_sets.h"
@@ -3106,6 +3107,10 @@ bool MetalDevice::Impl::run(GpuFrame const& work, uint32_t threads, double* gpuS
             return false;
         }
         if (gpuSeconds) *gpuSeconds += commands.GPUEndTime - commands.GPUStartTime;
+        // Metal gives these times on the timeline's clock, in seconds.
+        if (frame_timeline::Enabled())
+            frame_timeline::RecordCard(frame_timeline::Event::Trace, int64_t(commands.GPUStartTime * 1e9),
+                                       int64_t((commands.GPUEndTime - commands.GPUStartTime) * 1e9), 0);
     }
     return true;
 }
