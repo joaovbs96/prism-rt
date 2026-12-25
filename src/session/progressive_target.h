@@ -202,9 +202,10 @@ public:
     // row first).
     virtual void PresentDenoisedColor(std::vector<float> const &rgba, unsigned width, unsigned height,
                                       Frame const &frame) = 0;
-    // A geometric or id AOV of a pixel-centre hit (values: the AOV's floats,
-    // id: its integer).
-    virtual void ResolvePrimary(AovKind kind, RayHit const &hit, float *values, int *id) const = 0;
+    // A geometric, id or material AOV of a pixel-centre hit (values: the AOV's
+    // floats, id: its integer). `output`: an output of that kind.
+    virtual void ResolvePrimary(size_t output, AovKind kind, RayHit const &hit, float *values,
+                                int *id) const = 0;
 
     // Presentation while a pass runs (the delegate's refinement tiles): true
     // when some output shows the pass's tiles before it ends.

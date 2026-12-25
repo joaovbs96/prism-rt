@@ -10,6 +10,7 @@
 #include "core/load_profile.h"
 #include "core/progress.h"
 #include "core/render_profile.h"
+#include "device/pixel_center_hit.h"
 #include "renderer/renderer_context.h"
 #include "scene/scene_manager.h"
 
@@ -444,7 +445,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         std::vector<int> ints;
     };
     std::vector<Target> targets;
-    bool needPrimary = false, needLight = false;
+    bool needPrimary = false, needMaterial = false, needLight = false;
     const size_t pixels = static_cast<size_t>(result.width) * result.height;
     // Storage from the previous preview (its capacity; the values are reset).
     if (scratch && scratch->floats.size() < outputs.size()) scratch->floats.resize(outputs.size());
@@ -477,6 +478,9 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
             t.components = t.kind == AovKind::St ? 2 : 3;
             t.floats = floatsOf(index, pixels * t.components);
             needPrimary = true;
+        } else if (t.kind == AovKind::Material) {
+            t.components = 3; t.floats = floatsOf(index, pixels * 3);
+            needMaterial = true;
         } else if (t.kind == AovKind::Depth || t.kind == AovKind::CameraDepth) {
             t.components = 1; t.floats = floatsOf(index, pixels);
             needPrimary = true;
@@ -577,8 +581,8 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 dst[2] = color.z(); dst[3] = coverage;
                 continue;
             }
-            if (!primary || output::LightAov(t.kind)) continue;
-            target.ResolvePrimary(t.kind, *primary,
+            if (!primary || output::LightAov(t.kind) || t.kind == AovKind::Material) continue;
+            target.ResolvePrimary(t.output, t.kind, *primary,
                 t.floats.empty() ? nullptr : t.floats.data() + pixel * t.components,
                 t.ints.empty() ? nullptr : t.ints.data() + pixel);
         }
@@ -601,6 +605,28 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
             }
         };
     if (!renderDevice.RenderPreview(scene, request)) return result;
+    // Materials read more of a hit than a GPU's preview hands back: their
+    // values take the hits of the host's scene, as in every device's passes,
+    // at the pixels the devices' previews take.
+    if (needMaterial) {
+        const auto start = std::chrono::steady_clock::now();
+        const bool culling = scene.cullsBackFaces();
+        tbb::parallel_for(0u, result.height, [&](unsigned int py) {
+            const unsigned int y = std::min(height - 1,
+                static_cast<unsigned int>((static_cast<uint64_t>(2 * py + 1) * height) / (2 * result.height)));
+            for (unsigned int px = 0; px < result.width; ++px) {
+                const unsigned int x = std::min(width - 1,
+                    static_cast<unsigned int>((static_cast<uint64_t>(2 * px + 1) * width) / (2 * result.width)));
+                const RayHit hit = device::PixelCenterHit(scene, view.rays, x, y, width, height, culling);
+                const size_t pixel = static_cast<size_t>(result.height - 1 - py) * result.width + px;
+                for (Target &t : targets)
+                    if (t.kind == AovKind::Material)
+                        target.ResolvePrimary(t.output, t.kind, hit, t.floats.data() + pixel * 3, nullptr);
+            }
+        });
+        result.traceMilliseconds += std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - start).count();
+    }
     if (filter) {
         // Each colour output shows the filtered RGB and the raw coverage.
         ApproximateFilterScratch localWork;

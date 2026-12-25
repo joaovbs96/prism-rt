@@ -246,6 +246,8 @@ void SceneBridge::Render()
         // were published; 0 or less: never.
         int failAfterFrames = 0;
         int framesPublished = 0;
+        // The programs of the bound material AOVs, by output.
+        std::vector<std::shared_ptr<const ShaderAovOutputs>> shaderAovs;
         // Working space to output space (empty: none), for the traced AOVs.
         PrismRenderBuffer::OutputTransform transform;
 
@@ -264,6 +266,23 @@ void SceneBridge::Render()
                     buffer->SetOutputTransform(_TracedAov(_AovKind(binding.aovName))
                         ? this->transform : PrismRenderBuffer::OutputTransform{});
             }
+        }
+        // Compiles what the bound material AOVs show; false when a stop came first.
+        bool ResolveShaderAovs(RenderSettings const &settings)
+        {
+            ShaderAovCompiler::Inputs inputs{impl.renderer, {}, static_cast<uint64_t>(settings.resourceRevision)};
+            {
+                std::lock_guard lock(impl.mutex);
+                inputs.resolverContext = impl.jobResolverContext;
+            }
+            shaderAovs.resize(bindings.size());
+            for (size_t i = 0; i < bindings.size(); ++i) {
+                const std::string source = _ShaderAovSource(bindings[i].aovName);
+                if (source.empty() || !buffers[i]) continue;
+                shaderAovs[i] = impl.shaderAovs.Resolve(source, *snapshot, inputs, [this] { return StopRequested(); });
+                if (!shaderAovs[i]) return false;
+            }
+            return true;
         }
         // Converts `rgb` in place to the output space.
         void ToOutput(float *rgb) const
@@ -447,9 +466,10 @@ void SceneBridge::Render()
                         Published(frame));
             }
         }
-        void ResolvePrimary(AovKind kind, RayHit const &hit, float *values, int *id) const override
+        void ResolvePrimary(size_t output, AovKind kind, RayHit const &hit, float *values, int *id) const override
         {
-            _ResolvePrimaryAov(kind, hit, camera, snapshot.get(), values, id);
+            if (kind == AovKind::Material) _ResolveShaderAov(*shaderAovs[output], *snapshot, hit, values);
+            else _ResolvePrimaryAov(kind, hit, camera, snapshot.get(), values, id);
         }
         bool BeginPresentation(Frame const &frame, size_t tileCount) override
         {
@@ -598,6 +618,7 @@ void SceneBridge::Render()
             if (target.failAfterFrames <= 0)
                 throw std::runtime_error("PRISM_TEST_RENDER_FAILURE: forced render failure");
         }
+        if (!target.ResolveShaderAovs(settings)) return;
         finished = SessionAccess::runHosted(_impl->session, run, target);
         std::lock_guard lock(_impl->mutex);
         if (finished) _impl->ClearRenderFailureLocked();

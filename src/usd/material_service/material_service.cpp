@@ -999,7 +999,8 @@ SdfPath MaterialService::BackSurfaceVariantPath(const SdfPath& materialPath)
 }
 
 std::vector<std::shared_ptr<prism::MaterialOutputs>> MaterialService::ResolveOutputs(
-    const std::vector<Request>& requests, const std::vector<prism::MaterialOutputDesc>& outputs)
+    const std::vector<Request>& requests, const std::vector<prism::MaterialOutputDesc>& outputs,
+    const std::function<bool()>& cancelled)
 {
     std::vector<std::shared_ptr<prism::MaterialOutputs>> results(requests.size());
     if (requests.empty() || outputs.empty() || !m_impl->context) return results;
@@ -1021,14 +1022,17 @@ std::vector<std::shared_ptr<prism::MaterialOutputs>> MaterialService::ResolveOut
     // the compiles on a bounded pool, as Prefetch's.
     std::vector<Impl::Prepared> documents;
     documents.reserve(requests.size());
-    for (const Request& request : requests)
+    for (const Request& request : requests) {
+        if (cancelled && cancelled()) return results;
         documents.push_back(m_impl->Prepare(request.dataSource, request.path, false, false, true));
+    }
     const unsigned workers = std::max(1u, std::min<unsigned>(m_impl->materialWorkers, unsigned(requests.size())));
     std::atomic<size_t> next{0};
     auto work = [&] {
         prism::progress::Bind workerProgress(progressModel);
         prism::logging::Bind workerLog(logger);
         for (;;) {
+            if (cancelled && cancelled()) break;
             const size_t index = next.fetch_add(1);
             if (index >= documents.size()) break;
             const Impl::Prepared& document = documents[index];
