@@ -17,6 +17,7 @@ We run the test suite on each platform, on the devices below.
 ## Limitations
 
 - Curves render as round tubes, with MaterialX hair BSDFs. Points do not render.
+- A scene with more than 8,000 lights renders on the CPU ([Devices](../devices.md#time-limits)).
 - [glTF](../gltf.md#known-gaps): no morph targets, Draco or meshopt compression, diffuse transmission, animation or skinning.
 - The packaged usdview and PrismRT Viewer do not open glTF and OBJ files.
 - [OBJ](../obj.md#known-gaps): some MTL statements and vertex colours are ignored.
