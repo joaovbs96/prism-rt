@@ -1002,7 +1002,8 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     prism_add_parity_fixture(NAME in_one_weekend SCENE assets/scenes/InOneWeekend.usda)
     # The other sample scenes: both loaders agree and the picture is not black.
     foreach(_sample "BackdropToys:/World/Camera" "BackdropWalls:/World/Camera"
-            "GlassMugOfBeads:/World/Camera" "ShaderballCarPaint:/standard_shader_ball_scene/camera")
+            "GlassMugOfBeads:/World/Camera" "ShaderballCarPaint:/standard_shader_ball_scene/camera"
+            "YarnSpiral:/World/Wide")
         string(REPLACE ":" ";" _sample "${_sample}")
         list(GET _sample 0 _name)
         list(GET _sample 1 _camera)
@@ -1010,6 +1011,9 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
         set(_arguments)
         if(_name STREQUAL "GlassMugOfBeads")
             set(_arguments ARGS --max-depth 4)
+        elseif(_name STREQUAL "YarnSpiral")
+            # The same between the fibres. prism_hydra_render sets the exposure to 0 without the option.
+            set(_arguments ARGS --max-depth 1 --exposure 0.5)
         endif()
         prism_add_parity_fixture(NAME sample_${_name} SCENE assets/scenes/${_name}.usda CAMERA ${_camera} NO_DOME ${_arguments})
         add_test(NAME prism_sample_${_name}_not_black

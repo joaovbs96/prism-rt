@@ -104,6 +104,7 @@ The repository has these scenes in `assets/scenes`, and the packages in `bin/ass
 | `BackdropWalls.usda` | Coloured walls on the backdrop, and the light they bounce onto it | `PrismRT --scene BackdropWalls.usda --camera /World/Camera --output walls.png` |
 | `GlassMugOfBeads.usda` | A glass mug of gel beads: refraction and coloured absorption | `PrismRT --scene GlassMugOfBeads.usda --camera /World/Camera --output mug.png` |
 | `ShaderballCarPaint.usda` | A red car paint on the Standard Shader Ball | `PrismRT --scene ShaderballCarPaint.usda --camera /standard_shader_ball_scene/camera --output shaderball.png` |
+| `YarnSpiral.usda` | A ball of self-striping yarn seen into its centre: instanced hair curves and depth of field ([how it was made](https://github.com/joaovbs96/prism-rt/blob/main/assets/scenes/YarnSpiral/README.md)) | `PrismRT --scene YarnSpiral.usda --camera /World/Wide --output yarn.png` |
 
 The licences are in [assets/ATTRIBUTION.md](https://github.com/joaovbs96/prism-rt/blob/main/assets/ATTRIBUTION.md).
 
