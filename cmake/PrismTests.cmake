@@ -2328,6 +2328,14 @@ add_test(NAME prism_exit_status_test
 # It bounds the time the processes take to exit: alone.
 set_tests_properties(prism_exit_status_test PROPERTIES ENVIRONMENT "${_prism_test_environment}" RUN_SERIAL TRUE)
 
+# The frame timeline (src/core/frame_timeline.h): order, picture numbers, threads, exit, clock.
+add_executable(prism_frame_timeline_test tests/unit/core/frame_timeline.cpp)
+target_link_libraries(prism_frame_timeline_test PRIVATE PrismRT::core)
+add_test(NAME prism_frame_timeline_test
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unit/core/frame_timeline.py"
+        $<TARGET_FILE:prism_frame_timeline_test> "${CMAKE_BINARY_DIR}/frame_timeline")
+set_tests_properties(prism_frame_timeline_test PROPERTIES ENVIRONMENT "${_prism_test_environment}")
+
 # Paths and text as UTF-8, in a process with the code page of the system.
 add_executable(prism_utf8_path_test tests/unit/core/utf8_path.cpp)
 target_include_directories(prism_utf8_path_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
