@@ -36,7 +36,7 @@ Use **Open**, or drop a file on the window. The arrow beside **Open** has a menu
 
 [pbrt and Mitsuba scenes](scene_plugins.md) says what the two plugins convert. Render [glTF](gltf.md) and [OBJ](obj.md) files from the [command line](site/cli.md) or Python.
 
-The viewer uses the `prism:*` settings that a USD file stores in its default `RenderSettings` prim (`renderSettingsPrimPath`), and its controls show them. A file's resolution is offered in the **Resolution** list; the viewer does not use its output names or `prism:device:*` settings. A command-line option takes precedence over the file. A display or view in the file (`prism:color:display`, `prism:color:view`) applies to the picture in the window and to saved images. Each file opens with its own display, view and exposure, or with PrismRT's defaults: a choice made for one file is not taken to the next. Without a display and a view the window uses the Un-tone-mapped view. A display without a view shows Un-tone-mapped with the built-in config, and the display's default view with a config of your own, as in PrismRT. When the OpenColorIO config does not have the view, the window says so and uses Un-tone-mapped.
+The viewer uses the `prism:*` settings that a USD file stores in its default `RenderSettings` prim (`renderSettingsPrimPath`), and its controls show them. A file's resolution is offered in the **Resolution** list; the viewer does not use its output names or `prism:device:*` settings. A command-line option takes precedence over the file. A display or view in the file (`prism:color:display`, `prism:color:view`) applies to the picture in the window and to saved images. Each file opens with its own display, view and exposure, or with PrismRT's defaults: a choice made for one file is not taken to the next. Without a view the window shows Un-tone-mapped with the built-in config, and the display's default view with a config of your own, as in PrismRT. When the OpenColorIO config does not have the view, the window says so and uses Un-tone-mapped.
 
 The viewer never changes your files.
 
@@ -62,18 +62,19 @@ The **Camera** list has the scene's cameras and a free camera. Dragging in a sce
 
 **Resolution**, in the Render settings menu, is the size that is rendered and that **Save image** writes. The picture is scaled to fit the window, never cropped or stretched; where its shape differs, dark borders fill the rest, in both themes. Clicks and drags on the borders do nothing.
 
-- **Window** follows the window. Through a scene camera, the picture has the shape of the camera's aperture, so the borders show where its view ends. The free camera fills the window.
+- **Fill window** renders the window's size and shape. The camera's whole frame stays in view, and more of the scene shows at the sides or above and below.
+- **Fit window**, the default, renders the shape of the camera's aperture as large as the window allows, so the borders show where its view ends. With the free camera it is the same as **Fill window**.
 - **From file** is the `resolution` of the file's `RenderSettings`, where it has one.
 - A usual size from 1280 x 720 to 3840 x 2160, or **Custom** with a typed width and height. A size has at most 7680 x 4320 pixels in total and 8192 a side: a typed value over it is reduced to what fits, and a larger resolution in a file is listed as not available.
 
-A large size takes more memory and more time, and the preview while moving can be slower. When a size cannot be allocated, the viewer says so and stays at the last one. Each file opens with **Window**, or with the size of `--render-size`.
+A large size takes more memory and more time, and the preview while moving can be slower. When a size cannot be allocated, the viewer says so and stays at the last one. Each file opens with **Fit window**, or with the size of `--render-size`.
 
 ## The window
 
 | Control | What it does |
 | --- | --- |
 | **Material** or **Camera** list | Chooses the material of a `.mtlx` file, or the camera |
-| **AOV** list | Shows another output, such as normals or depth |
+| **AOV** list | Shows another output, such as normals or depth ([AOVs](#aovs)) |
 | Sun button | The **Dome light** window: intensity, exposure, rotation, texture (`.exr`, `.hdr`, `.png`, `.jpg`, `.tif`, `.tx`). If the scene has none, you can add one |
 | **CPU** / **GPU** | Chooses the render device |
 | **Save image** | Saves the frame on screen as an 8-bit PNG at render resolution |
@@ -83,6 +84,20 @@ A large size takes more memory and more time, and the preview while moving can b
 | Full screen button, top right of the picture | Full screen |
 
 The status bar shows the preparation stage while a file loads, then the samples and the rate, and the time when the render converges.
+
+On Linux, `RUNE_LINUX_FRAME=1` or `0` before the launcher chooses between the viewer's own window frame, which is the default, and the desktop's title bar.
+
+## AOVs
+
+The **AOV** list offers everything PrismRT renders, grouped as colour, light, surface, depth and ids:
+
+- `color` goes through the display transform and view.
+- `denoised`, `diffuse`, `specular`, `emission` and `albedo` are encoded as sRGB and clipped at 1, without the view.
+- `normal` and `Neye` show directions as colours.
+- `Pworld` shows the position within the scene's bounds, and `Peye` within the range of the values in view, with one colour channel per axis. The background is black.
+- `primvars:st` shows the texture coordinates as red and green.
+- `depth` and `cameraDepth` are grey, near dark and far bright. The background is white.
+- `primId`, `instanceId` and `elementId` show one colour for each id. `instanceId` is black where nothing is instanced.
 
 ## Devices
 
@@ -100,7 +115,7 @@ The **Render settings** menu:
 | --- | --- |
 | Samples | 16, 64, 256, 1024, or the current value |
 | Denoise | On or off |
-| Resolution | Window, From file, 1280 x 720 to 3840 x 2160, or Custom ([The picture's size](#the-pictures-size)) |
+| Resolution | Fill window, Fit window, From file, 1280 x 720 to 3840 x 2160, or Custom ([The picture's size](#the-pictures-size)) |
 | View | The views of the display in force, from the OpenColorIO config |
 | Exposure | -5 to 5 stops, or a typed number; a double click on the slider goes back to how the scene opened |
 | Preview while moving | Approximate, Direct or Path traced ([preview settings](hydra_settings.md#preview-prismpreview)) |
