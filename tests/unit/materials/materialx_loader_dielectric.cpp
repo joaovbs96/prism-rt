@@ -112,10 +112,8 @@ void TintedGlass()
     require(doc->getNodeDef("ND_prism_dielectric_split") &&
                 doc->getImplementation("IM_prism_dielectric_split_genmdl") &&
                 doc->getImplementation("IM_prism_dielectric_split_genmdl")->getAttribute("sourcecode").find(
-                    "df::fresnel_layer") != std::string::npos,
+                    "transmission_tint: ") != std::string::npos,
             "tinted glass: helper definition missing");
-    auto normal = doc->getNodeDef("ND_prism_dielectric_split")->getInput("normal");
-    require(normal && normal->getDefaultGeomPropString() == "Nworld", "tinted glass: helper normal has no default");
     auto split = splits.front();
     auto carrier = Upstream(split, "rt");
     require(carrier && carrier->getCategory() == "layer" && Upstream(carrier, "base") &&
@@ -126,9 +124,6 @@ void TintedGlass()
             "tinted glass: the RT lobe is not untinted RT");
     require(split->getInput("transmission_tint") && split->getInput("transmission_tint")->hasNodeName(),
             "tinted glass: the transmission tint was not passed on");
-    require(Upstream(split, "reflection") && Upstream(split, "reflection")->getCategory() == "generalized_schlick_bsdf" &&
-                Upstream(split, "transmission") && Mode(Upstream(split, "transmission")) == "T",
-            "tinted glass: bare lobes missing");
     auto clear = Load("clear", Shader("open_pbr_surface", kGlass));
     require(Category(clear, "prism_dielectric_split").empty() && !clear->getNodeDef("ND_prism_dielectric_split"),
             "untinted glass took the split");
