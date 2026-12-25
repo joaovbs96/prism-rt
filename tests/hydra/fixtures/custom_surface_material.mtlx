@@ -29,4 +29,14 @@
   <surfacematerial name="Constant" type="material">
     <input name="surfaceshader" type="surfaceshader" nodename="SR_constant" />
   </surfacematerial>
+  <nodedef name="ND_prism_test_bump_displacementshader" node="prism_test_bump" nodegroup="pbr">
+    <input name="amount" type="float" value="0" />
+    <output name="out" type="displacementshader" />
+  </nodedef>
+  <nodegraph name="NG_prism_test_bump_displacementshader" nodedef="ND_prism_test_bump_displacementshader">
+    <displacement name="constructor" type="displacementshader">
+      <input name="displacement" type="float" interfacename="amount" />
+    </displacement>
+    <output name="out" type="displacementshader" nodename="constructor" />
+  </nodegraph>
 </materialx>
