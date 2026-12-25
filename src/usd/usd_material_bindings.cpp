@@ -183,9 +183,13 @@ UsdMaterialDataSource(const UsdShadeMaterial& material, UsdTimeCode time)
         HdMaterialTerminalTokens->surface, contexts, contexts, &networkMap, time);
     // Displacement, which the material service merges into the material
     // (AddDisplacementShader) and geometry is displaced by at load time.
-    if (const UsdShadeShader displacement = material.ComputeDisplacementSource(contexts))
+    if (const UsdShadeShader displacement = material.ComputeDisplacementSource(contexts)) {
+        // A terminal node that is not registered empties the whole map: the surface stays without it.
+        HdMaterialNetworkMap displaced = networkMap;
         UsdImagingBuildHdMaterialNetworkFromTerminal(displacement.GetPrim(),
-            HdMaterialTerminalTokens->displacement, contexts, contexts, &networkMap, time);
+            HdMaterialTerminalTokens->displacement, contexts, contexts, &displaced, time);
+        if (!displaced.map.empty()) networkMap = std::move(displaced);
+    }
     return MaterialDataSource(material, HdMaterialTerminalTokens->surface, networkMap);
 }
 
@@ -198,6 +202,43 @@ HdContainerDataSourceHandle UsdVolumeMaterialDataSource(const UsdShadeMaterial& 
     UsdImagingBuildHdMaterialNetworkFromTerminal(volume.GetPrim(),
         HdMaterialTerminalTokens->volume, contexts, contexts, &networkMap, time);
     return MaterialDataSource(material, HdMaterialTerminalTokens->volume, networkMap);
+}
+
+// Why a material whose surface has no network fails to load. Empty: it has no surface output for
+// this renderer (mtlx, else universal), or one with no connection, which UsdShade reads alike.
+static std::string
+SurfaceProblem(const UsdShadeMaterial& material)
+{
+    const TfToken mtlxContext("mtlx");
+    const auto strictProblem = [&material](std::string const& reason) {
+        prism::logging::ProblemScope problemScope(material.GetPath().GetString());
+        prism::logging::ReportProblem("", reason, true);
+        return std::string();
+    };
+    if (const UsdShadeShader surface = material.ComputeSurfaceSource({mtlxContext})) {
+        // UsdImaging leaves out a terminal node that is not registered.
+        TfToken id;
+        surface.GetShaderId(&id);
+        // A shader without an id on the universal output is another renderer's: only strict mode fails.
+        const UsdShadeOutput mtlx = material.GetSurfaceOutput(mtlxContext);
+        if (id.IsEmpty() && (!mtlx || UsdShadeUtils::GetValueProducingAttributes(mtlx, true).empty()))
+            return strictProblem("its surface shader " + surface.GetPath().GetString() +
+                                 " is not a MaterialX or UsdPreviewSurface shader");
+        return prism::materials::UnknownSurfaceNode(surface.GetPath().GetString(), id.GetString());
+    }
+    for (const TfToken& context : {mtlxContext, UsdShadeTokens->universalRenderContext}) {
+        const UsdShadeOutput output = material.GetSurfaceOutput(context);
+        if (!output) continue;
+        for (const UsdShadeConnectionSourceInfo& connected : output.GetConnectedSources())
+            return "its surface output leads to " + connected.source.GetPath().GetString() + ", which has no shader";
+        // Hydra cannot tell a connection to nothing from no connection: only strict mode fails.
+        SdfPathVector targets;
+        output.GetAttr().GetConnections(&targets);
+        if (!targets.empty())
+            return strictProblem("its surface output is connected to " + targets.front().GetString() +
+                                 ", which does not exist");
+    }
+    return {};
 }
 
 std::map<SdfPath, UsdMaterialSource>
@@ -270,6 +311,8 @@ CollectBoundMaterials(const UsdStageRefPtr& stage,
             if (UsdMaterialVerbose()) std::cout << "[MtlxCollect] Found referenced .mtlx: "
                       << source.mtlxFilePath << " at " << materialPath << "\n";
             result[materialPath] = std::move(source);
+        } else if (std::string problem = SurfaceProblem(material); !problem.empty()) {
+            result[materialPath].problem = std::move(problem);
         }
     }
     return result;

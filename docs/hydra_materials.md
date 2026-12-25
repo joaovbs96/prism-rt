@@ -18,7 +18,8 @@ Both USD loaders use one service (`src/usd/material_service/material_service.cpp
 
 | Material | Result |
 | --- | --- |
-| Missing, or with an unsupported network | The geometry uses `displayColor` and `displayOpacity` |
+| Missing, without a surface output for PrismRT or with one connected to nothing, or with an unsupported network, such as a shader without an `info:id` on `outputs:surface` | The geometry uses `displayColor` and `displayOpacity` |
+| Its surface output leads to a prim without a shader, or to a shader whose `info:id` is unknown or, on `outputs:mtlx:surface`, missing | Magenta, with a warning that names the material and the shader |
 | Fails to convert or compile | Magenta, with a warning that names the material |
 
 ## Caching

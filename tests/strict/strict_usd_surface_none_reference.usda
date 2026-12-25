@@ -1,0 +1,46 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    subLayers = [@./strict_usd_surface_none.usda@]
+    upAxis = "Y"
+)
+
+# The expected picture of strict_usd_surface_none.usda: no material is bound.
+over "World"
+{
+    over "Empty"
+    {
+        rel material:binding = None
+    }
+
+    over "NoOutput"
+    {
+        rel material:binding = None
+    }
+
+    over "Unconnected"
+    {
+        rel material:binding = None
+    }
+
+    over "OtherRenderer"
+    {
+        rel material:binding = None
+    }
+
+    over "OtherBeside"
+    {
+        rel material:binding = None
+    }
+
+    over "DisplacementOnly"
+    {
+        rel material:binding = None
+    }
+
+    over "VolumeOnly"
+    {
+        rel material:binding = None
+    }
+}
