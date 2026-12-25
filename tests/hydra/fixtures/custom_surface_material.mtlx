@@ -23,4 +23,10 @@
   <surfacematerial name="Connected" type="material">
     <input name="surfaceshader" type="surfaceshader" nodename="SR_connected" />
   </surfacematerial>
+  <prism_test_coating name="SR_constant" type="surfaceshader">
+    <input name="paint" type="color3" value="0.8, 0.3, 0.05" />
+  </prism_test_coating>
+  <surfacematerial name="Constant" type="material">
+    <input name="surfaceshader" type="surfaceshader" nodename="SR_constant" />
+  </surfacematerial>
 </materialx>
