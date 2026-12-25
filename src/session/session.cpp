@@ -17,7 +17,7 @@ void Check(bool ok, std::string const& message)
     if (!ok) Throw(ErrorCode::InvalidArgument, message);
 }
 
-detail::SceneRenderSettings SceneSettings(RenderSettings const& settings)
+detail::SceneRenderSettings SceneSettings(RenderSettings const& settings, bool outputAlpha)
 {
     detail::SceneRenderSettings scene;
     scene.maxDepth = settings.maxDepth;
@@ -31,8 +31,8 @@ detail::SceneRenderSettings SceneSettings(RenderSettings const& settings)
     scene.domeFolding = settings.nee.domeFolding;
     scene.mnee = settings.nee.mnee;
     scene.causticPass = settings.nee.causticPass;
-    scene.transparentGlass = settings.transparentGlass;
-    scene.domeVisible = settings.domeCameraVisibility || !settings.transparentGlass;
+    scene.outputAlpha = outputAlpha;
+    scene.domeVisible = settings.domeCameraVisibility;
     scene.textureFiltering = settings.textureFiltering;
     scene.honorDoubleSided = settings.honorDoubleSided;
     scene.textureStreaming = settings.textureStreaming;
@@ -198,7 +198,7 @@ SceneManager& Session::Impl::sceneForDevice(SessionOptions const& options)
     // sessions: set this session's when the scene holds
     // others, and tell the device whenever the scene's revision or settings
     // changed since it last saw them (also by another session).
-    const detail::SceneRenderSettings wanted = SceneSettings(options.settings);
+    const detail::SceneRenderSettings wanted = SceneSettings(options.settings, outputAlpha);
     if (!(detail::SceneAccess::renderSettings(scene) == wanted)) detail::SceneAccess::setRenderSettings(scene, wanted);
     const uint64_t generation = detail::SceneAccess::renderSettingsGeneration(scene);
     if (scene.revision() != preparedRevision || generation != preparedSettings) {
@@ -815,6 +815,7 @@ bool SessionAccess::runHosted(Session& session, HostedRun const& hosted, session
     return outcome == session::ProgressiveEngine::Outcome::Finished;
 }
 
+void SessionAccess::setOutputAlpha(Session& session, bool alpha) { session.m_impl->outputAlpha = alpha; }
 void SessionAccess::restartAccumulation(Session& session) { session.m_impl->engine->samples.store(0); }
 int SessionAccess::accumulatedSamples(Session const& session) { return int(session.m_impl->engine->samples.load()); }
 

@@ -60,7 +60,6 @@ inline constexpr char rouletteMode[] = "prism:paths:rouletteMode";
 // prism:domeLightCameraVisibility (SettingOfAttribute).
 inline constexpr char domeCameraVisibility[] = "domeLightCameraVisibility";
 inline constexpr char domeCameraVisibilityAttribute[] = "prism:domeLightCameraVisibility";
-inline constexpr char transparentGlass[] = "prism:paths:transparentGlass";
 
 inline constexpr char subdivisionLevel[] = "prism:geometry:subdivisionLevel";
 inline constexpr char subdivisionMaxFaces[] = "prism:geometry:subdivisionMaxFaces";
@@ -205,7 +204,6 @@ inline constexpr Entry kTable[] = {
     {1, key::causticPass, "Caustic pass: light tracing to the camera (auto, on, off)", List::everyday, "auto,on,off"},
     {1, key::rouletteMode, "Russian roulette (clamped, unclamped)", List::full, "clamped,unclamped"},
     {1, key::domeCameraVisibility, "Dome light camera visibility", List::everyday},
-    {1, key::transparentGlass, "Transparent background behind glass (hidden dome)"},
 
     {2, key::subdivisionLevel, "Subdivision level", List::everyday},
     {2, key::subdivisionMaxFaces, "Subdivision faces per mesh"},

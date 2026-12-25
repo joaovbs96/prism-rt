@@ -47,7 +47,7 @@ namespace session_detail {
 void Check(bool ok, std::string const& message);
 output::AovKind KindOf(Aov aov);
 bool LightAov(Aov aov);
-detail::SceneRenderSettings SceneSettings(RenderSettings const& settings);
+detail::SceneRenderSettings SceneSettings(RenderSettings const& settings, bool outputAlpha);
 void Validate(RenderSettings const& s);
 
 // What both render paths derive from the options: validated, with the
@@ -255,6 +255,7 @@ struct Session::Impl {
     SceneManager const* preparedScene = nullptr;
     uint64_t preparedRevision = 0;
     uint64_t preparedSettings = ~uint64_t(0);
+    std::atomic<bool> outputAlpha{true};  // SessionAccess::setOutputAlpha
     std::mutex renderMutex;  // the batch render, and the progressive thread's runs
     std::atomic<bool> cancelRequested{false};
 

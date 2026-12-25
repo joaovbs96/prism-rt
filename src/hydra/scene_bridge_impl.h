@@ -383,6 +383,7 @@ public:
     CameraState camera;
     HdRenderPassAovBindingVector bindings;
     std::vector<uint64_t> bindingAllocationRevisions;
+    bool outputAlpha = true; // a bound colour buffer has an alpha channel
     TfTokenVector renderTags;
     unsigned int width = 0, height = 0;
     std::shared_ptr<Snapshot> snapshot;
