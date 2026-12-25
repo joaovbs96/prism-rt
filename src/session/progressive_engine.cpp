@@ -520,6 +520,12 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // even-numbered ones, and the sample count.
     const size_t adaptiveChannels = scene.noisyCoverage() ? 4 : 3;
     const size_t adaptiveFloats = 2 * adaptiveChannels + 1;
+    // Glass before a transparent background (background_tint.h).
+    const bool glass = hasColor && scene.transparentBackground();
+    if (!glass) std::vector<Color3>().swap(m_throughSums);
+    else if (firstSample == 0 || m_throughSums.size() != static_cast<size_t>(width) * height)
+        ClearScratch(m_throughSums, static_cast<size_t>(width) * height, keepScratch);
+    float backgroundLight = 0.0f;
     if (firstSample == 0) {
         for (size_t index = 0; index < outputs.size(); ++index)
             if (outputs[index].bound) target.BeginFrame(index, outputs[index].kind == AovKind::Unknown);
@@ -619,7 +625,6 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         job->frame = frame;
         job->settings = settings.denoiseSettings;
         job->coverage = scene.noisyCoverage() && settings.transparentEscapes;
-        job->glass = scene.transparentBackground();
         if (interval) job->settings.prefilter = false;
         std::string error;
         job->denoiser = renderDevice->CreateDenoiser(&error);
@@ -637,6 +642,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             for (size_t i = 0; i < kDenoiseFloats; ++i) input[i] = sums[pixel * kDenoiseFloats + i] * scale;
             input[3] = std::clamp(input[3], 0.0f, 1.0f);
         });
+        if (glass) {
+            job->backgroundLight = backgroundLight;
+            job->through.resize(count * 3);
+            for (size_t pixel = 0; pixel < count; ++pixel)
+                for (int c = 0; c < 3; ++c)
+                    job->through[3 * pixel + c] = m_throughSums[pixel][c] / float(std::max(1u, counts[pixel]));
+        }
         if (!m_denoiseWorker) m_denoiseWorker = std::make_unique<DenoiseWorker>();
         m_denoiseWorker->Submit(job);
         // What was denoised: an interval denoise does not stand for the
@@ -691,10 +703,12 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     };
     size(scratch.colors, hasColor, scratchPixels);
     size(scratch.coverage, hasColor, scratchPixels);
+    size(scratch.through, glass, scratchPixels);
     size(scratch.lightAovs, hasLight, scratchPixels);
     size(scratch.rngStates, hasColor, scratchPixels);
     std::vector<Color3> &passColors = scratch.colors;
     std::vector<float> &passCoverage = scratch.coverage;
+    std::vector<Color3> &passThrough = scratch.through;
     std::vector<device::LightAovPixel> &passLightAovs = scratch.lightAovs;
     std::vector<unsigned int> &rngStates = scratch.rngStates;
     {
@@ -704,10 +718,11 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             m_stats.firstPassPrimaryScratchBytes += plane.floats.capacity() * sizeof(float) +
                 plane.ints.capacity() * sizeof(int);
         m_stats.colorPassScratchBytes = passColors.capacity() * sizeof(Color3) +
-            passCoverage.capacity() * sizeof(float) +
+            passCoverage.capacity() * sizeof(float) + passThrough.capacity() * sizeof(Color3) +
             passLightAovs.capacity() * sizeof(device::LightAovPixel);
         m_stats.passScratchBytes = !keepScratch ? 0 :
             passColors.capacity() * sizeof(Color3) + passCoverage.capacity() * sizeof(float) +
+            passThrough.capacity() * sizeof(Color3) +
             passLightAovs.capacity() * sizeof(device::LightAovPixel) + rngStates.capacity() * sizeof(unsigned int);
         m_stats.colorRngStorageBytes = (rngStates.capacity() + m_committedRngStates.capacity()) * sizeof(unsigned int);
     }
@@ -750,6 +765,13 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     auto traced = [&](size_t pixel) {
         return !adaptive.Enabled() || m_adaptiveActive.Active(pixel);
     };
+    // What this pass's sample adds to a pixel so that the shown sum is the tinted one:
+    // the alpha and tint of a mean are not the means of the samples'.
+    auto passTint = [&](size_t pixel) {
+        const BackgroundTint before = TintOf(m_throughSums[pixel], backgroundLight);
+        const BackgroundTint after = TintOf(m_throughSums[pixel] + passThrough[pixel], backgroundLight);
+        return BackgroundTint{after.color - before.color, 1.0f + after.alpha - before.alpha};
+    };
     // Set once texture streaming restarted the accumulation: the geometric
     // outputs of the first pass are already published.
     bool restarted = false;
@@ -776,6 +798,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             std::fill(m_adaptiveSums.begin(), m_adaptiveSums.end(), 0.0f);
             m_adaptiveActive.Reset(width, height);
         }
+        std::fill(m_throughSums.begin(), m_throughSums.end(), Color3(0.0f));
         samples.store(0);
         if (denoising) ResetDenoise(static_cast<size_t>(width) * height, keepScratch);
         std::lock_guard lock(m_mutex);
@@ -917,6 +940,10 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         passRequest.rngStates = rngStates.data();
         passRequest.colors = passColors.data();
         passRequest.coverage = passCoverage.data();
+        if (glass) {
+            passRequest.through = passThrough.data();
+            passRequest.backgroundLight = &backgroundLight;
+        }
         passRequest.lightAovs = hasLight ? passLightAovs.data() : nullptr;
         passRequest.lightAovGuidesOnly = guidesOnly;
         passRequest.abandoned = [&] {
@@ -1005,6 +1032,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                 passTiles.colors = passColors.data();
                 passTiles.coverage = passCoverage.data();
                 passTiles.traced = traced;
+                if (glass) passTiles.tint = passTint;
                 // Packing a publication is bounded memory work. Running it
                 // here avoids entering the render scheduler while the host
                 // is waiting for the next immutable display packet.
@@ -1061,6 +1089,9 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                         // render buffers). Camera sampling remains top-down
                         // so the generated rays match standalone PrismRT.
                         const unsigned int bufferY = height - 1 - y;
+                        const bool tinted = glass && traced(pixel);
+                        const BackgroundTint tint = tinted ? passTint(pixel) : BackgroundTint{};
+                        if (tinted) m_throughSums[pixel] += passThrough[pixel];
                         for (size_t index = 0; index < outputs.size(); ++index) {
                             auto const &resolved = resolvedOutputs[index];
                             const AovKind kind = resolved.kind;
@@ -1078,11 +1109,12 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
                                 continue;
                             }
                             if (kind == AovKind::Color) {
-                                Color3 const &c = passColors[pixel];
-                                float v[4] = {c.x(), c.y(), c.z(), passCoverage[pixel]};
+                                const Color3 c = passColors[pixel] + tint.color;
+                                float v[4] = {c.x(), c.y(), c.z(), tinted ? tint.alpha : passCoverage[pixel]};
                                 target.WriteFloat(index, x, bufferY, v, 4, true);
                             } else if (output::LightAov(kind)) {
-                                Color3 const &c = LightAovValue(passLightAovs[pixel], kind);
+                                Color3 c = LightAovValue(passLightAovs[pixel], kind);
+                                if (kind == AovKind::Specular) c += tint.color; // they add up to the colour
                                 const float v[3] = {c.x(), c.y(), c.z()};
                                 target.WriteFloat(index, x, bufferY, v, 3, true);
                             } else if (kind != AovKind::Unknown && sample == 0) {

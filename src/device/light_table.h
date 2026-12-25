@@ -102,6 +102,9 @@ struct LightTable {
     // none): a BSDF hit's density is the record's at the hit's time.
     std::unordered_map<int, std::vector<uint32_t>> movingEmitters;
     std::shared_ptr<const prism::motion::Layer> layer;
+    // With SceneManager::transparentBackground: the neutral light that gives glass its
+    // colour, what the domes and the lights give a white card standing in its place.
+    float backgroundLight = 0.0f;
     // PRISM_MOTION_LIGHTS=bsdf (diagnostics): moving emitters are left to
     // BSDF sampling and lights stay at the frame time.
     bool excludesMoving = false;

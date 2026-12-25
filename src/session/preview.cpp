@@ -3,6 +3,7 @@
 
 #include "preview.h"
 
+#include "background_tint.h"
 #include "denoise_worker.h"
 #include "progressive_engine.h"
 
@@ -516,6 +517,10 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
     std::vector<ApproximateGuidePixel> localGuides;
     std::vector<ApproximateGuidePixel> &guides = scratch ? scratch->guides : localGuides;
     if (filter) guides.assign(pixels, ApproximateGuidePixel{});
+    // Glass before a transparent background (background_tint.h).
+    const bool glass = (hasColor || needLight) && scene.transparentBackground();
+    std::vector<Color3> through(glass && denoise ? pixels : 0);
+    float backgroundLight = 0.0f;
     result.tracedPixels = pixels;
     result.boundAovCount = targets.size();
     for (Target const &t : targets) result.publishedBytes += target.PublishedBytes(t.output);
@@ -600,6 +605,20 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
                 dst[0] = value.x(); dst[1] = value.y(); dst[2] = value.z();
             }
         };
+    if (glass) {
+        request.backgroundLight = &backgroundLight;
+        request.writeThrough = [&](unsigned int px, unsigned int py, Color3 const &value) {
+            const size_t pixel = (static_cast<size_t>(result.height - 1 - py) * result.width + px);
+            if (denoise) through[pixel] = value;
+            const BackgroundTint tint = TintOf(value, backgroundLight);
+            for (Target &t : targets) {
+                if (!output::ColorAov(t.kind) && t.kind != AovKind::Specular) continue;
+                float *dst = t.floats.data() + pixel * t.components;
+                for (int c = 0; c < 3; ++c) dst[c] += tint.color[c];
+                if (t.components == 4) dst[3] = std::clamp(tint.alpha, 0.0f, 1.0f);
+            }
+        };
+    }
     if (!renderDevice.RenderPreview(scene, request)) return result;
     if (filter) {
         // Each colour output shows the filtered RGB and the raw coverage.
@@ -628,8 +647,7 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
         // The device's denoiser (a GPU device's own, else OIDN on the CPU), at
         // fast quality without the guides' prefilter: a preview has a frame's
         // time. Each colour output shows the denoised RGB and the raw coverage
-        // (with a transparent background, glass fills it with noise: the
-        // denoised one).
+        // (glass before a transparent background: the denoised alpha).
         auto const denoiseStart = std::chrono::steady_clock::now();
         std::string error;
         if (auto denoiser = renderDevice.CreateDenoiser(&error)) {
@@ -648,16 +666,11 @@ PreviewResult RenderPreview(SceneManager &scene, ProgressiveView const &view, Pr
             denoiseRequest.settings.prefilter = false;
             try {
                 denoiser->Denoise(denoiseRequest);
-                const bool glass = scene.transparentBackground();
-                if (glass) {
-                    for (size_t p = 0; p < pixels; ++p) denoised[p * 4 + 3] = denoiseInput[p * kDenoiseFloats + 3];
-                    device::DenoiseCoverage(*denoiser, denoiseRequest, denoised.data() + 3, 4, true);
-                    device::LimitDenoisedOverBackground(denoiseInput.data(), kDenoiseFloats, denoiseInput.data() + 3,
-                                                        kDenoiseFloats, denoised.data() + 3, 4, denoised.data(), 4,
-                                                        result.width, result.height);
-                } else {
+                if (glass)
+                    TintDenoised(denoiser.get(), denoiseRequest, denoiseInput.data(), kDenoiseFloats, &through[0][0],
+                                 backgroundLight, denoised.data(), 4, denoised.data() + 3, 4);
+                else
                     device::LimitDenoisedToCoverage(denoiseInput.data(), kDenoiseFloats, denoised.data(), 4, pixels);
-                }
                 for (Target &t : targets) {
                     if (!output::ColorAov(t.kind)) continue;
                     tbb::parallel_for(size_t(0), pixels, [&](size_t pixel) {

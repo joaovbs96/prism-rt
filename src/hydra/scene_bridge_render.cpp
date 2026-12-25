@@ -483,8 +483,9 @@ void SceneBridge::Render()
                             const size_t pixel = static_cast<size_t>(tile.y + y) * width + tile.x + x;
                             const size_t offset = (static_cast<size_t>(height - 1 - tile.y - y) * width + tile.x + x) * 4;
                             float *dst = payload->rgba.data() + (static_cast<size_t>(tile.height - 1 - y) * tile.width + x) * 4;
-                            auto const &c = pass.colors[pixel];
-                            float values[4] = {c.x(), c.y(), c.z(), pass.coverage[pixel]};
+                            const auto tint = pass.tint ? pass.tint(pixel) : prism::session::BackgroundTint{};
+                            const Color3 c = pass.colors[pixel] + tint.color;
+                            float values[4] = {c.x(), c.y(), c.z(), pass.tint ? tint.alpha : pass.coverage[pixel]};
                             ToOutput(values);
                             const bool fresh = pass.traced(pixel);
                             for (size_t component = 0; component < 4; ++component)
