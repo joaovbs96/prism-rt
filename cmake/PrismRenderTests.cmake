@@ -685,6 +685,22 @@ if(TARGET prism_hydra_render AND TARGET prism_compare_images)
     # MDLMaterial::cutoutOpacity).
     prism_add_parity_fixture(NAME foliage_cards SCENE tests/hydra/fixtures/foliage_cards.usda)
     prism_add_parity_fixture(NAME sss_furnace SCENE tests/hydra/fixtures/sss_furnace.usda)
+    # Sheen in several layer positions and in a white furnace, and thin films: on the CPU and with
+    # the CLI on each GPU device.
+    foreach(_device IN ITEMS cpu ${_prism_curves_gpu_devices})
+        set(_tag "")
+        set(_tolerances)
+        if(NOT _device STREQUAL "cpu")
+            set(_tag "_${_device}")
+            set(_tolerances TOLERANCE 0.05 MEAN_TOLERANCE 0.01)
+        endif()
+        prism_add_parity_fixture(NAME sheen_materials${_tag} SCENE tests/hydra/fixtures/sheen_materials.usda
+            WIDTH 192 HEIGHT 64 SPP 64 CLI_DEVICE ${_device} ${_tolerances})
+        prism_add_parity_fixture(NAME sheen_furnace${_tag} SCENE tests/hydra/fixtures/sheen_furnace.usda
+            WIDTH 128 HEIGHT 64 SPP 64 CLI_DEVICE ${_device} ${_tolerances})
+        prism_add_parity_fixture(NAME thin_film_materials${_tag} SCENE tests/hydra/fixtures/thin_film_materials.usda
+            WIDTH 256 HEIGHT 64 SPP 64 CLI_DEVICE ${_device} ${_tolerances})
+    endforeach()
     # Auto media units (docs/site/media_units.md): OpenPBR lengths in
     # centimetres and raw VDF coefficients per metre, in a centimetre stage
     # and the same scene in metres, on both loaders (the delegate through

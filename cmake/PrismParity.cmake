@@ -60,10 +60,10 @@ set(_prism_lit_parity_fixtures
     pixel_filter_caustic pixel_filter_denoise pixel_filter_lens pixel_filter_motion pointinstancer_in_place pointinstancer_invisible_ids pointinstancer_over_prototypes
     pointinstancer_unlisted preview_mtlx primvar_names quad_test
     rect_light_texture render_crop render_overscan render_products rough_diffuse_normal_incidence
-    scene_plugin_mitsuba scene_plugin_pbrt shadow_catcher shadow_catcher_alpha shadow_catcher_product skel_instanced skel_normals skinned_1 skinned_2 spotlight
+    scene_plugin_mitsuba scene_plugin_pbrt shadow_catcher shadow_catcher_alpha shadow_catcher_product sheen_furnace sheen_materials skel_instanced skel_normals skinned_1 skinned_2 spotlight
     spotlight_area sss_fallback sss_furnace subdivision_default subdivision_face_varying subdivision_hull
     subdivision_invalid_topology subdivision_option texcoord_sets texcoord_sets_reference
-    texture_filtering texture_filtering_primvar transparent_background triplanar_colorspace untagged_colors_acescg
+    texture_filtering texture_filtering_primvar thin_film_materials transparent_background triplanar_colorspace untagged_colors_acescg
     untagged_colors_lin_rec709 untagged_colors_working_acescg untagged_tags_lin_rec709
     untagged_tags_working hydra_gpu_aovs hydra_gpu_dome_sun hydra_gpu_glass hydra_gpu_instances
     hydra_gpu_motion hydra_gpu_sss untagged_colors untagged_tags backdrop culling_instances
