@@ -704,6 +704,7 @@ endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismTestCache.cmake")
 prism_isolate_test_caches()
 prism_pin_test_pixel_filter()
+prism_clear_test_settings()
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PrismTestLabels.cmake")
 
