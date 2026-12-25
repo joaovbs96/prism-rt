@@ -649,6 +649,17 @@ set_tests_properties(prism_hydra_host_authored_backdrop PROPERTIES ENVIRONMENT "
 # A delegate's settings version and pause and stop states.
 add_test(NAME prism_hydra_host_delegate_state COMMAND prism_hydra_host_contract_test delegate-state)
 set_tests_properties(prism_hydra_host_delegate_state PROPERTIES ENVIRONMENT "${_prism_host_env}")
+# A switch of AOVs keeps the prepared scene, in both kinds of host.
+add_executable(prism_hydra_aov_switch_test tests/hydra/aov_switch_test.cpp)
+target_include_directories(prism_hydra_aov_switch_test PRIVATE ${PXR_INCLUDE_DIRS})
+target_link_libraries(prism_hydra_aov_switch_test PRIVATE usdImagingGL usdImaging hdx hd ${PXR_LIBRARIES})
+set_target_properties(prism_hydra_aov_switch_test PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/hydra/plugin>")
+add_dependencies(prism_hydra_aov_switch_test hdPrism)
+foreach(_host engine classic)
+    add_test(NAME prism_hydra_aov_switch_${_host} COMMAND prism_hydra_aov_switch_test ${_host})
+    set_tests_properties(prism_hydra_aov_switch_${_host} PROPERTIES ENVIRONMENT "${_prism_host_env}")
+endforeach()
 # The scene-index path's task switch (prism:hydra:nativeTasks): tasks created
 # with it off stay the stock ones; with it on, Prism's pick task or the host's
 # stock one, switched between frames.
