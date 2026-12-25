@@ -26,7 +26,8 @@ FILES = {
                            "bin/prismrt-viewer.exe", "bin/hydra_viewport_host.exe", "bin/prism_shaders.pack"],
     "linux-x86_64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.so.14.0", "lib/prism_shaders.pack",
                             "lib/libfileformatUtils.so", "prism_viewer.sh", "bin/prismrt-viewer",
-                            "bin/hydra_viewport_host"],
+                            "bin/hydra_viewport_host",
+                            "share/applications/prismrt-viewer.desktop", "share/icons/prismrt-viewer.png"],
     "macos-arm64.tar.gz": ["bin/PrismRT", "lib/libopenvdb.14.0.dylib", "lib/libfileformatUtils.dylib",
                            "prism_viewer.sh", "bin/prismrt-viewer", "bin/hydra_viewport_host"],
 }

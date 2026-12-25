@@ -18,6 +18,16 @@ On Windows, `bin\prismrt-viewer.exe` starts it without the launcher's short cons
 
 [Install](site/get-started/install.md#prismrt-viewer) lists what the viewer needs on each system.
 
+On Linux, nothing installs itself. For PrismRT Viewer in the application menu and its icon in the task bar, run this once in the folder of the package. It writes the package's desktop entry with the paths of that folder into your own applications folder:
+
+```sh
+mkdir -p ~/.local/share/applications
+sed -e "s|^Exec=.*|Exec=\"$PWD/prism_viewer.sh\" %f|" -e "s|^Icon=.*|Icon=$PWD/share/icons/prismrt-viewer.png|" \
+    share/applications/prismrt-viewer.desktop > ~/.local/share/applications/prismrt-viewer.desktop
+```
+
+Run it again after you move the package, and delete that file to remove the entry.
+
 ## Open files
 
 Use **Open**, or drop a file on the window. The arrow beside **Open** has a menu:
