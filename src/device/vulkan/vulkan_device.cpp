@@ -1496,7 +1496,7 @@ void VulkanDevice::Impl::startAovSpirv(std::shared_ptr<const gpu::MdlShaderCode>
     aovSpirv.Start(base, [this, base] {
         std::vector<uint32_t> variant;
         std::string ignored;
-        CompileVulkanKernel(base->code, &variant, &ignored, base->programCount, true, &cancelled,
+        CompileVulkanKernel(base->code, &variant, &ignored, base->programCount, true, cancelled.flag(),
                             base->kernelFeatures, base->form);
     });
 }
