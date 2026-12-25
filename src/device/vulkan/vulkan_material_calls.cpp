@@ -727,7 +727,7 @@ std::shared_future<std::shared_ptr<const ShaderBuild>> MaterialCallShaders::warm
         prism::logging::Bind logBinding(log);
         prism::progress::Scope phase(lightAovs ? m_progress : nullptr, Phase::Kernel);
         if (lightAovs && m_progress) m_progress->SetDetail(Phase::Kernel, "light AOV shader");
-        return request(source, true, ProgramForm::HlslSource, &m_cancel);
+        return request(source, true, ProgramForm::HlslSource, m_cancel.flag());
     }).share();
     m_requests.push_back(result);
     return result;
@@ -770,7 +770,7 @@ std::shared_ptr<const ShaderBuild> MaterialCallShaders::shader(std::string const
                                                                ProgramForm form)
 {
     // Without libraries nothing reaches the driver here, and DXC stops when cancelled.
-    if (!m_libraries) return request(source, raygen, form, &m_cancel);
+    if (!m_libraries) return request(source, raygen, form, m_cancel.flag());
     auto cancelled = [] {
         auto built = std::make_shared<ShaderBuild>();
         built->error = "preparation cancelled";
@@ -791,7 +791,7 @@ std::shared_ptr<const ShaderBuild> MaterialCallShaders::shader(std::string const
             const exit_guard::Work running = std::move(work);
             prism::progress::Bind progressBinding(model);
             prism::logging::Bind logBinding(log);
-            return request(source, raygen, form, &m_cancel);
+            return request(source, raygen, form, m_cancel.flag());
         }).share();
         m_requests.push_back(result);
     }
@@ -934,7 +934,7 @@ std::shared_ptr<ShaderBuild> MaterialCallShaders::compile(std::string const& sou
     }
     if (!m_libraries) return built;
     // Nobody waits for the library of a cancelled device (or an abandoned prediction).
-    if (cancel->load()) {
+    if (cancel->load() || exit_guard::HostExiting()) {
         built->error = "cancelled";
         built->abandoned = true;
         return built;

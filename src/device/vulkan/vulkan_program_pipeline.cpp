@@ -480,7 +480,7 @@ bool VulkanDevice::Impl::compilePipeline(std::shared_ptr<const gpu::MdlShaderCod
     std::vector<uint32_t> spirv;
     progress::Detail(Phase::Kernel, "SPIR-V kernel");
     const bool kernelCompiled = CompileVulkanKernel(code.code, &spirv, error, code.programCount, code.lightAovs,
-                                                    &cancelled, code.kernelFeatures, code.form);
+                                                    cancelled.flag(), code.kernelFeatures, code.form);
     if (!code.lightAovs) {
         std::lock_guard lock(kernelCompilingMutex);
         kernelCompiling.reset();
