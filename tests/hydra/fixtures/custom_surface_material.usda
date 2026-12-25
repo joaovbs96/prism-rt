@@ -18,6 +18,14 @@ over "World"
         rel material:binding = </World/Own/Materials/Connected>
     }
 
+    def Mesh "OwnConstant" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (42, 0, 0)
+        rel material:binding = </World/Own/Materials/Constant>
+    }
+
     def Scope "Own" (
         prepend references = @./custom_surface_material.mtlx@</MaterialX>
     )

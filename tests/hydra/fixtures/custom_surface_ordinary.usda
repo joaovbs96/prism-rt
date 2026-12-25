@@ -68,6 +68,14 @@ def Xform "World"
         rel material:binding = </World/Looks/Connected>
     }
 
+    def Mesh "Constant" (
+        inherits = </Quad>
+    )
+    {
+        double3 xformOp:translate = (1, -1, 0)
+        rel material:binding = </World/Looks/Constant>
+    }
+
     def Scope "Looks"
     {
         def Material "Standard"
@@ -109,6 +117,19 @@ def Xform "World"
         def Material "Connected"
         {
             token outputs:mtlx:surface.connect = </World/Looks/Connected/Surface.outputs:out>
+            def Shader "Surface"
+            {
+                uniform token info:id = "ND_standard_surface_surfaceshader"
+                float inputs:base = 1
+                color3f inputs:base_color = (0.8, 0.3, 0.05)
+                float inputs:specular = 0
+                token outputs:out
+            }
+        }
+
+        def Material "Constant"
+        {
+            token outputs:mtlx:surface.connect = </World/Looks/Constant/Surface.outputs:out>
             def Shader "Surface"
             {
                 uniform token info:id = "ND_standard_surface_surfaceshader"
