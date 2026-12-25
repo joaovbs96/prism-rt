@@ -224,6 +224,6 @@ These options do not render.
 | 0 | The image was written and every material loaded, or a command that runs alone finished (`--help`, `--version`, `--list-devices`, the cache commands), or no test of `--self-test` failed |
 | 1 | A test of `--self-test` failed or no report could be written; the run failed (a bad option or value, a scene that does not load, no camera), or a material did not load. With `--strict`, also if a texture is missing |
 
-No other status is used. Without `--strict`, a run with a failed material still writes the image, with that material in magenta, and exits with status 1. With `--strict` it exits with status 1 before writing an image. The same status applies on every device.
+PrismRT sets no other status; a run that you interrupt ends with the one of your system. Without `--strict`, a run with a failed material still writes the image, with that material in magenta, and exits with status 1. With `--strict` it exits with status 1 before writing an image. The same status applies on every device.
 
 The C++ SDK and Python report the same problems as a diagnostic and render the material in magenta; they raise only for a strict scene. The Hydra delegate warns and skips. See [Strict mode](../hydra_settings.md#strict-mode).

@@ -39,8 +39,9 @@ Other launchers
                      folder for each run in ~/.local/state/prismrt-viewer, and
                      removes that folder when it closes, unless there was an error.
   list_devices.sh    Lists the render devices PrismRT can use.
-  python.sh          The package's Python 3.12 with the prismrt module (the
-                     Python API, docs/python.md) and USD's pxr importable:
+  python.sh          The package's Python 3.12 with the prismrt module
+                     (https://joaovbs96.github.io/prism-rt/python/) and USD's
+                     pxr importable:
                        ./python.sh -c "import prismrt"
                        ./python.sh my_script.py
 
@@ -51,7 +52,8 @@ Requirements
   - GPU rendering (Metal) needs nothing else: PrismRT translates its Metal
     shaders with SPIRV-Cross, which is part of the package. Apple's Metal
     shader converter is neither part of this package nor used by it; only
-    PrismRT built from source with it can use it (docs/metal_shader_paths.md).
+    PrismRT built from source with it can use it:
+    https://joaovbs96.github.io/prism-rt/metal_shader_paths/
   - PrismRT Viewer needs nothing else.
   - About 1 GB of free disk space once extracted.
 

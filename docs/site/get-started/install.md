@@ -30,7 +30,7 @@ PrismRT uses the CPU if there is no suitable GPU. [Render devices](../../devices
 | | Tested |
 | --- | --- |
 | Windows | Windows 11 |
-| macOS | macOS 26 on an Apple M5 |
+| macOS | macOS 27 on an Apple M5 |
 | Linux | KDE Plasma: PrismRT Viewer on X11 and Wayland, usdview on X11 or XWayland |
 | Command line and wheels on Linux | Also glibc 2.28 |
 | Wheels | Python 3.12 to 3.15 |
