@@ -1,6 +1,6 @@
 # Environment variables
 
-PrismRT reads `PRISM_*` environment variables. Each belongs to one of four classes. The class says what the variable is for and whether you can rely on it.
+PrismRT reads `PRISM_*` environment variables. Each belongs to one of four classes. The class says what the variable is for and whether you can rely on it. The `PRISM_USDVIEW_*` variables have no class: only the usdview plugin reads them, to choose the colours, the default dome and the environment images usdview offers. [Launcher variables](hydra.md#launcher-variables) describes them.
 
 ## Class A: setting defaults
 
