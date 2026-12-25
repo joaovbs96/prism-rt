@@ -18,6 +18,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -171,6 +172,39 @@ Consistency Compare(MDLMaterial& material, RayHit const& hit, int count)
             c.weightError = std::max(c.weightError, std::abs(double(s.value[k]) / s.pdf - double(b.color[k])));
     }
     return c;
+}
+
+// The largest difference between tinted glass and clear glass times the tints
+// (of reflections and transmissions), sample by sample: a sample that took the
+// colour of a part of the reflection would be right only in the mean. A rough
+// lobe's multiple scattering, a reflection, takes both tints.
+double TintError(MDLMaterial& tinted, MDLMaterial& clear, RayHit const& hit, Float3 reflection, Float3 transmission,
+                 int count)
+{
+    std::mt19937 generator(17);
+    std::uniform_real_distribution<float> uniform(0.0f, 1.0f);
+    Material::PreparedShadingContext contexts[2];
+    require(tinted.prepare(hit, contexts[0]) && clear.prepare(hit, contexts[1]), "prepare failed");
+    contexts[0].hasXi = contexts[1].hasXi = true;
+    double error = 0.0;
+    for (int i = 0; i < count; ++i) {
+        for (int k = 0; k < 4; ++k) contexts[0].xi[k] = contexts[1].xi[k] = uniform(generator);
+        unsigned seeds[2] = {11, 11};
+        const BRDFSample a = tinted.samplePrepared(hit, seeds[0], contexts[0]);
+        const BRDFSample b = clear.samplePrepared(hit, seeds[1], contexts[1]);
+        require(a.scattered == b.scattered, "tinted glass absorbs where clear glass does not");
+        if (!b.scattered) continue;
+        const bool reflected = dot(b.wi, hit.n_g) >= 0.0f;
+        double single = 0.0, multiple = 0.0;
+        for (int k = 0; k < 3; ++k) {
+            const double tint = reflected ? reflection[k] : transmission[k];
+            single = std::max(single, std::abs(a.color[k] - b.color[k] * tint));
+            multiple = std::max(multiple, std::abs(a.color[k] - b.color[k] * tint * transmission[k]));
+            error = std::max(error, std::abs(double(a.wi[k]) - b.wi[k]));
+        }
+        error = std::max(error, reflected ? std::min(single, multiple) : single);
+    }
+    return error;
 }
 
 // The fraction of light that leaves a closed sphere entered at `degrees`: a
@@ -353,7 +387,7 @@ int main(int argc, char** argv)
         auto link = [](std::string const& name, std::string const& node) {
             return "    <input name=\"" + name + "\" type=\"BSDF\" nodename=\"" + node + "\" />\n";
         };
-        // A specular_color of 0.9999 takes the split's (t - min) term.
+        // A specular_color of 0.9999 is a tint: it takes prism_dielectric_split.
         const std::string dodge = Input("specular_color", "color3", "0.9999, 0.9999, 0.9999");
         const std::string transmitT = Input("ior", "float", "1.5") + Input("roughness", "vector2", "0, 0") +
                                       Input("scatter_mode", "string", "T");
@@ -547,6 +581,53 @@ int main(int argc, char** argv)
                 }
                 if (survey)
                     std::printf("SUMMARY %-28s sphere  escaped %.4f at %2.0f deg\n", test.name, worst, worstAngle);
+            }
+        }
+        // Tinted glass is clear glass times its tints in every sample.
+        if (!file && !survey && (!only || std::strcmp(only, "tint_samples") == 0)) {
+            const std::string green = "0.6, 1, 0.6", half = "0.5, 1, 0.5";
+            for (const char* roughness : {"0", "0.3"}) {
+                const std::string base = Input("specular_roughness", "float", roughness);
+                const std::string openPbr = Input("base_weight", "float", "0") + base +
+                                            Input("specular_ior", "float", "1.5") +
+                                            Input("transmission_weight", "float", "1");
+                const std::string standard = Input("base", "float", "0") + base +
+                                             Input("specular_IOR", "float", "1.5") + Input("transmission", "float", "1");
+                const std::string gltf = Input("metallic", "float", "0") + Input("roughness", "float", roughness) +
+                                         Input("ior", "float", "1.5") + Input("transmission", "float", "1") +
+                                         Input("thickness", "float", "1");
+                const struct {
+                    const char* name;
+                    std::string node, inputs, tint;
+                    Float3 reflection, transmission;
+                } glasses[] = {
+                    {"open_pbr transmission", "open_pbr_surface", openPbr, Input("transmission_color", "color3", green),
+                     Float3(1.0f), Float3(0.6f, 1.0f, 0.6f)},
+                    {"open_pbr specular", "open_pbr_surface", openPbr, Input("specular_color", "color3", half),
+                     Float3(0.5f, 1.0f, 0.5f), Float3(1.0f)},
+                    {"standard_surface", "standard_surface", standard, Input("transmission_color", "color3", green),
+                     Float3(1.0f), Float3(0.6f, 1.0f, 0.6f)},
+                    {"gltf_pbr", "gltf_pbr", gltf, Input("base_color", "color3", green), Float3(1.0f),
+                     Float3(0.6f, 1.0f, 0.6f)},
+                };
+                for (auto const& glass : glasses) {
+                    const auto load = [&](const char* name, std::string const& inputs) {
+                        const auto path = dir / (std::string("tint_samples_") + name + ".mtlx");
+                        { std::ofstream out(path); out << Document(Shader(glass.node, inputs)); }
+                        return std::make_unique<MDLMaterial>(path.string(), context, libraries, mdlPath, Settings());
+                    };
+                    const auto tinted = load("tinted", glass.inputs + glass.tint), clear = load("clear", glass.inputs);
+                    require(tinted->is_valid() && clear->is_valid(), std::string("compile failed: ") + glass.name);
+                    for (const float cosine : {-0.9f, -0.3f, 0.9f, 0.3f}) {
+                        const RayHit hit = Hit(Float3(std::sqrt(1.0f - cosine * cosine), 0.0f, cosine));
+                        const double error = TintError(*tinted, *clear, hit, glass.reflection, glass.transmission, 2000);
+                        const bool ok = error < 1e-4;
+                        if (verbose || !ok)
+                            std::printf("tint_samples: %s, roughness %s, cosine %.1f: largest difference %.3g%s\n",
+                                        glass.name, roughness, cosine, error, ok ? "" : "  FAIL");
+                        if (!ok) ++failures;
+                    }
+                }
             }
         }
         // The density an evaluation reports for MIS agrees with the sample's at the sampled

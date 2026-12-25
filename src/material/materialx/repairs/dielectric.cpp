@@ -205,22 +205,14 @@ bool CoupleTransmissionFresnel(const MaterialX::GraphElementPtr& graph, const Ma
         EnsureHelperBsdf(graph->getDocument(), kDielectricSplit);
         auto node = graph->addNode(kDielectricSplit, graph->createValidChildName(transmission->getName() + "_split"),
                                    "BSDF");
-        CopyInput(node, transmission, "ior");
-        CopyInput(node, transmission, "normal");
+        for (const char* input : {"weight", "roughness", "normal", "tangent"}) CopyInput(node, transmission, input);
         if (plain->getCategory() == "dielectric_bsdf") CopyInput(node, plain, "tint", "reflection_tint");
         CopyInput(node, transmission, "tint", "transmission_tint");
-        auto bareT = graph->addNode("dielectric_bsdf", graph->createValidChildName(transmission->getName() + "_bare"),
-                                    "BSDF");
-        for (const char* input : {"ior", "roughness", "normal", "tangent", "distribution"})
-            CopyInput(bareT, transmission, input);
-        bareT->setInputValue("scatter_mode", std::string("T"));
         auto tint = transmission->getInput("tint");
         if (!tint) tint = transmission->addInput("tint", "color3");
         for (const char* attribute : {"nodename", "nodegraph", "output", "interfacename"}) tint->removeAttribute(attribute);
         tint->setValueString("1, 1, 1");
         node->addInput("rt", "BSDF")->setNodeName(carrier->getName());
-        node->addInput("reflection", "BSDF")->setNodeName(BareReflection(graph, plain, plain->getName() + "_bare")->getName());
-        node->addInput("transmission", "BSDF")->setNodeName(bareT->getName());
         carrier = node;
     } else if (filmed == top) {
         for (const char* input : {"thinfilm_thickness", "thinfilm_ior"}) CopyInput(transmission, filmed, input);
@@ -324,16 +316,13 @@ DielectricPlan PlanDielectric(const MaterialX::NodePtr& node, bool thinWalled)
         }
         bool sameIor = false;
         try { sameIor = !coatIor.empty() && !ior.empty() && std::stod(coatIor) == std::stod(ior); } catch (...) {}
-        // The split's Fresnel layers take the glass's IOR, which a coat of
-        // another IOR makes other than the material's.
+        // Not coupled: MaterialX's own layering stays.
         if (tinted && nonzero(coatWeight) && !sameIor) {
             plan.partial.push_back("tinted glass under a coat of another IOR");
             return;
         }
         plan.couple = true;
         plan.split = tinted;
-        // The split's Fresnel layers weight rough lobes only approximately.
-        if (tinted && nonzero(roughness)) plan.partial.push_back("rough tinted glass (approximately)");
         if (nonzero(coatWeight)) {
             if (nonzero(coatRoughness) || nonzero(roughness)) plan.partial.push_back("rough coat");
             // A smooth coat's curve layer loses nothing over a thin wall,
