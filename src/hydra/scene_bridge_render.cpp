@@ -370,8 +370,7 @@ void SceneBridge::Render()
                 // no longer describes what is shown.
                 impl.ClearRenderFailureLocked();
                 if (impl.previewTimedCamera != 0 && impl.previewTimedCamera == cameraRevision) {
-                    impl.previewLatency = std::chrono::steady_clock::now() - impl.previewTimedStart;
-                    impl.previewLatencyKnown = true;
+                    impl.previewWait.Measured(std::chrono::steady_clock::now() - impl.previewTimedStart);
                     impl.previewTimedCamera = 0;
                 }
             }

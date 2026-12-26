@@ -7,11 +7,14 @@
 // - the wait ends at its limit while a slow preview runs, is not repeated
 //   until a quick preview was measured again, and a stop during it, a failed
 //   run or the viewport's end right after it does not hang;
+// - no wait for previews under the lower bound, and no switching on and off
+//   by a preview time that moves around a bound;
 // - no wait while paused, after a new size, during an edit, with previews
 //   off or with PRISM_HYDRA_WAIT_FOR_PREVIEW=0.
 // `preview-wait cpu|vulkan|metal`. `preview-wait-lost vulkan|metal` runs with
 // PRISM_GPU_SIMULATE_DEVICE_LOST: the device breaks down during a preview.
 #include "integration_fixture.h"
+#include "hydra/preview_wait_policy.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -27,7 +30,10 @@ using namespace prism::hydra::test;
 using Clock = std::chrono::steady_clock;
 
 // The limit of a wait, and what a busy machine may add to it.
-constexpr double kLimitMs = 50.0, kSlackMs = 400.0;
+const double kLimitMs = PreviewWaitPolicy::Milliseconds(PreviewWaitPolicy::kLimit).count(), kSlackMs = 400.0;
+// Preview sizes and what the test's delay (10 ms per 1000 pixels) makes of
+// them: under the lower bound, waited for, far over the limit.
+constexpr int kShort = 16, kWaited = 60, kSlow = 256;
 
 void SetVariable(const char *name, const char *value)
 {
@@ -84,7 +90,7 @@ struct Viewport {
         settings.adaptiveThreshold = 0;
         settings.adaptivePreview = false;
         settings.previewMode = RenderSettings::PreviewMode::Approximate;
-        settings.previewMaxDimension = 16;
+        settings.previewMaxDimension = kWaited;
         settings.refinementDelayMs = 2000;
         // No CPU pictures while a GPU compiles its kernels.
         settings.gpuPreparationPreview = false;
@@ -172,12 +178,12 @@ struct Viewport {
         Set([](RenderSettings &s) { s.refinementDelayMs = 2000; });
         return picture;
     }
-    // Quick previews, measured: the next camera change waits.
+    // Previews between the bounds, measured: the next camera change waits.
     void Quick(int spare)
     {
-        Set([](RenderSettings &s) { s.previewMaxDimension = 16; });
+        Set([](RenderSettings &s) { s.previewMaxDimension = kWaited; });
         Settle();
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 6; ++i) {
             Look(spare + i);
             Settle();
         }
@@ -308,6 +314,21 @@ void NoWaits(prism::device::DevicePreference device)
         view.Execute();
     });
     view.Resize(256);
+    // Previews under the lower bound.
+    view.Set([](RenderSettings &s) { s.previewMaxDimension = kShort; });
+    view.Settle();
+    for (int i = 0; i < 12; ++i) {
+        view.Look(i);
+        view.Settle();
+    }
+    none("an Execute waits for previews under the lower bound", [&] {
+        for (int i = 0; i < 12; ++i) {
+            view.Look(i);
+            view.Execute();
+            // The next one is measured alone.
+            view.Settle();
+        }
+    });
     view.Quick(1);
     none("an Execute waits during an edit", [&] {
         view.scene->AddPrims({{SdfPath("/Back"), HdPrimTypeTokens->mesh, Plane(-0.8f)}});
@@ -325,6 +346,52 @@ void NoWaits(prism::device::DevicePreference device)
     Require(view.Converged() == moved, "a picture after an edit in motion is not the current one");
 }
 
+// The rule itself, without a clock.
+void Policy()
+{
+    using Ms = PreviewWaitPolicy::Milliseconds;
+    const Ms low = PreviewWaitPolicy::kLowerBound, high = PreviewWaitPolicy::kLimit, gap = PreviewWaitPolicy::kGap;
+    const Ms middle = (low + high) / 2;
+    auto const after = [](PreviewWaitPolicy &policy, Ms time) {
+        for (int i = 0; i < 40; ++i) policy.Measured(time);
+        return policy.Waits();
+    };
+    PreviewWaitPolicy policy;
+    Require(!policy.Waits(), "waits before any preview was measured");
+    policy.Measured(middle);
+    Require(policy.Waits(), "no wait between the bounds");
+    Require(!after(policy, low - Ms(1.0)), "waits under the lower bound");
+    // Inside the gap the last decision stays.
+    Require(!after(policy, low + gap / 2), "a time inside the gap switches waits on");
+    Require(after(policy, low + gap + Ms(1.0)), "no wait above the lower bound and its gap");
+    Require(after(policy, low + gap / 2), "a time inside the gap switches waits off");
+    Require(after(policy, high - gap / 2), "a time inside the upper gap switches waits off");
+    // A time that moves around a bound does not flip the decision.
+    for (Ms bound : {low, high}) {
+        for (Ms start : {bound - Ms(8.0), bound + Ms(8.0)}) {
+            after(policy, start);
+            int flips = 0;
+            bool last = policy.Waits();
+            for (int i = 0; i < 200; ++i) {
+                policy.Measured(bound + (i % 2 ? gap : -gap) * 0.5 - (bound == high ? gap : Ms(0.0)));
+                flips += policy.Waits() != last;
+                last = policy.Waits();
+            }
+            Require(flips <= 1, "a time around a bound switches waits on and off");
+        }
+    }
+    // One preview over the limit ends the waits at once, as does a wait that
+    // reached it.
+    after(policy, middle);
+    policy.Measured(high + Ms(1.0));
+    Require(!policy.Waits(), "waits after a preview over the limit");
+    after(policy, middle);
+    policy.TimedOut();
+    Require(!policy.Waits(), "waits after a wait that reached the limit");
+    policy.Measured(middle);
+    Require(policy.Waits(), "no wait after the next quick preview");
+}
+
 void EndsWithoutAPreview(prism::device::DevicePreference device)
 {
     auto const bounded = [](Viewport &view, const char *what) {
@@ -334,7 +401,7 @@ void EndsWithoutAPreview(prism::device::DevicePreference device)
     // delay per megapixel): the first camera change waits to the limit, the
     // next ones do not wait.
     auto const slow = [](Viewport &view) {
-        view.Set([](RenderSettings &s) { s.previewMaxDimension = 256; });
+        view.Set([](RenderSettings &s) { s.previewMaxDimension = kSlow; });
         view.Settle();
     };
     {
@@ -400,9 +467,11 @@ void EndsWithoutAPreview(prism::device::DevicePreference device)
 int RunPreviewWaitTests(prism::device::DevicePreference device)
 {
     try {
-        // Read once, at the first preview: 2.6 ms at 16x16, 655 ms at 256x256.
+        // Read once, at the first preview: 2.6 ms at 16x16, 36 ms at 60x60,
+        // 655 ms at 256x256.
         SetVariable("PRISM_TEST_PREVIEW_DELAY_MS", "0,0,10000");
         SetWaiting(true);
+        Policy();
         PicturesOfTheirCamera(device);
         ConvergedPictures(device);
         NoWaits(device);
@@ -418,6 +487,8 @@ int RunPreviewWaitTests(prism::device::DevicePreference device)
 int RunPreviewWaitLostTests(prism::device::DevicePreference device)
 {
     try {
+        // Previews between the bounds of the wait.
+        SetVariable("PRISM_TEST_PREVIEW_DELAY_MS", "33,0");
         SetWaiting(true);
         Viewport view(device);
         bool failed = false;
