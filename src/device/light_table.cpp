@@ -327,7 +327,8 @@ inline double MeanAreaRatio(SceneManager& scene, prism::motion::Layer const& lay
 }
 
 // LightTable::backgroundLight. Every light as if aimed at the middle of the box around the
-// glass, and no nearer than half the box's size; without shadows or linking. `power`: each record's.
+// glass, and no nearer than half the box's size; without shadows or linking. `power`: each
+// record's, as if it emitted everywhere as in its brightest direction.
 inline float BackgroundLight(SceneManager& scene, LightTable const& table, std::vector<double> const& power,
                              float sceneRadius)
 {
@@ -416,7 +417,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
     const float sceneRadius = LightSceneRadius(scene);
 
     table.lobes = EnvironmentHasLobes(scene.environment);
-    std::vector<double> weights;
+    std::vector<double> weights, brightestPower; // the second for BackgroundLight, of the analytic lights
     std::vector<prism::SceneLight const*> shaped; // kLightShaped records, by block
     // UsdLux lights by shape, position and orientation (lights keep their
     // index in scene.lights, which moving lights refer to).
@@ -480,6 +481,7 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
         }
         if (record.info.x != kLightDistant && record.info.x != kLightPoint && !(light.area > 0.0f)) continue;
         double weight = double(prism::LightPower(light, sceneRadius, scene.color()));
+        double brightest = weight; // the cone and the focus take nothing from it
         // A moving light's selection weight is its power at the frame time:
         // its motion is rigid (MoveAnalyticRecord).
         if (layer && layer->lights.contains(lightIndex)) {
@@ -494,9 +496,11 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
             record.lobes.z = asfloat(uint32_t(shaped.size()));
             shaped.push_back(&light);
             weight *= shapingPower[lightIndex];
+            if (light.shaping.ies) brightest *= SceneLightShaping(light).iesScale;
         }
         table.records.push_back(record);
         weights.push_back(std::max(1e-12, weight));
+        brightestPower.push_back(brightest);
     }
     table.analyticCount = uint32_t(table.records.size());
     // Every ray tests every analytic light (PathTracer::crossedLights).
@@ -645,7 +649,11 @@ LightTable BuildLightTable(SceneManager& scene, size_t maxEmitterTriangles,
     if (table.emitterSpheres > 0 && table.emitterSpheres <= table.emitterTriangles &&
         table.records[table.analyticCount].info.x == kLightSphere)
         table.emitterTriangles -= table.emitterSpheres; // the spheres' own block after the analytic lights
-    if (scene.transparentBackground()) table.backgroundLight = BackgroundLight(scene, table, weights, sceneRadius);
+    if (scene.transparentBackground()) {
+        std::vector<double> power = weights;
+        std::copy(brightestPower.begin(), brightestPower.end(), power.begin());
+        table.backgroundLight = BackgroundLight(scene, table, power, sceneRadius);
+    }
     if (table.records.empty()) return table;
 
     // The dome competes by its power through a disk of the scene's size.
