@@ -98,14 +98,14 @@ def check_sample_cards(source: Path, scenes: Path) -> None:
         raise SystemExit(f"Check that every sample scene has a card: the viewer lacks {', '.join(missing)}")
 
 
-def build_viewer(source: Path, rust: str, args) -> Path:
+def build_viewer(source: Path, host: Path, rust: str, args) -> Path:
     tree = args.work_dir / "build/viewer"
     compiler = dict(line.split(": ", 1) for line in output_of(["rustc", "-vV"], cwd=source).splitlines() if ": " in line)
     if compiler["release"] != rust:
         raise SystemExit(f"rustc is {compiler['release']}; tools/deps.json pins {rust}")
     version = output_of([sys.executable, "-I", str(ROOT / "tools/ci/package_version.py"), "--version-only"]).strip()
-    # No build machine paths in panic messages and debug information.
-    names = {**{folder: folder.name for folder in rust_folders()}, source: "viewer", tree: "build"}
+    # No build machine paths in panic messages and debug information. The host's checkout may have a viewer crate.
+    names = {**{folder: folder.name for folder in rust_folders()}, source: "viewer", host: "viewer-host", tree: "build"}
     flags = [f"--remap-path-prefix={folder}={name}" for folder, name in names.items()]
     if sys.platform == "win32":
         flags += ["-C", "link-arg=/PDBALTPATH:%_PDB%"]
@@ -202,7 +202,7 @@ def main() -> int:
         commits.append(head[:7])
     check_sample_cards(viewer, ROOT / "assets/scenes")
     prefix = args.root / "-".join(["prism-viewer", *commits])
-    install(viewer, host, build_viewer(viewer, pins["rust"], args), build_host(host, args), prefix)
+    install(viewer, host, build_viewer(viewer, host, pins["rust"], args), build_host(host, args), prefix)
     check_no_local_paths(prefix, (viewer, host, args.work_dir, args.prism_build, *rust_folders(),
                                   *dependency_roots(args.prism_build)), "viewer")
     print(f"PRISM_VIEWER_ROOT={prefix}")
