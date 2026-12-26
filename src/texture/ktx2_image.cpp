@@ -1,6 +1,7 @@
 // KTX2 textures: the header inspection and the transcoding to PNG
 // (ktx2_image.h).
 #include "texture/ktx2_image.h"
+#include "texture/texture_service.h"
 
 #include <OpenImageIO/filesystem.h>
 #include <OpenImageIO/imageio.h>
@@ -73,6 +74,8 @@ bool Decode(const void *data, size_t size, Decoded *out, std::string *error)
         *error = "KTX2 arrays, cube maps and 3D textures are not supported";
         return false;
     }
+    const int width = int(std::min(t->baseWidth, 0x7fffffffu)), height = int(std::min(t->baseHeight, 0x7fffffffu));
+    RequireImageFits("(KTX2)", OIIO::ImageSpec(width, height, 4, OIIO::TypeDesc::UINT8));
     out->width = int(t->baseWidth);
     out->height = int(t->baseHeight);
     out->srgb = ktxTexture2_GetTransferFunction_e(t) == KHR_DF_TRANSFER_SRGB;

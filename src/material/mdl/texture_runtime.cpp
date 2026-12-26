@@ -125,7 +125,7 @@ bool NativeTextureRuntime::prepareImage(const mi::neuraylib::ITexture* texture,
         std::string filename;
         prism::TexturePrepareOptions options;
         std::shared_ptr<const prism::TextureResource> prepared;
-        std::string error;
+        std::string error, refused;
     };
     std::vector<Tile> tiles(count);
     for (mi::Size tile = 0; tile < count; ++tile) {
@@ -145,6 +145,8 @@ bool NativeTextureRuntime::prepareImage(const mi::neuraylib::ITexture* texture,
         try {
             t.prepared = service->prepare(prism::Utf8Path(t.filename), t.options);
             if (!t.prepared) t.error = "texture preparation failed: " + t.filename;
+        } catch (const prism::ImageTooLarge& error) {
+            t.refused = error.reason;
         } catch (const std::exception& error) {
             t.error = error.what();
         }
@@ -153,11 +155,19 @@ bool NativeTextureRuntime::prepareImage(const mi::neuraylib::ITexture* texture,
         tbb::parallel_for(size_t(0), tiles.size(), [&](size_t i) { prepareTile(tiles[i]); });
     else if (!tiles.empty())
         prepareTile(tiles.front());
+    // A refused picture stays an invalid texture, like a file no reader takes:
+    // the SDK's own texture handler would decode it at the size it claims.
+    const bool anyRefused = std::any_of(tiles.begin(), tiles.end(), [](Tile const& t) { return !t.refused.empty(); });
     for (Tile& t : tiles) {
-        if (!t.error.empty()) return unsupported(t.error);
+        if (anyRefused && t.refused.empty()) t.refused = std::move(t.error);
+        else if (!t.error.empty()) return unsupported(t.error);
+        if (!t.refused.empty()) {
+            prism::logging::ReportProblem(t.filename, t.refused);
+            continue;
+        }
         entry.tiles.emplace(std::pair{t.u, t.v}, std::move(t.prepared));
     }
-    if (entry.tiles.empty()) return unsupported("texture has no image tiles");
+    if (tiles.empty()) return unsupported("texture has no image tiles");
     return true;
 }
 

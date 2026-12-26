@@ -3,6 +3,9 @@
 // native storage, and the GPU copy written from them.
 #include "texture_service_impl.h"
 
+#include <limits>
+#include <new>
+
 namespace prism {
 using namespace texture_detail;
 
@@ -77,6 +80,28 @@ std::vector<unsigned char> jpegWithoutApp13(std::filesystem::path const &path)
 
 } // namespace
 
+void RequireImageFits(std::string const &name, OIIO::ImageSpec const &spec)
+{
+    if (spec.width < 1 || spec.height < 1 || spec.nchannels < 1)
+        throw ImageTooLarge(name, "its header claims " + std::to_string(spec.width) + " x " + std::to_string(spec.height) +
+                                      " pixels in " + std::to_string(spec.nchannels) + " channels");
+    // In double: a header's width * height * channels can exceed 64 bits.
+    const bool display = double(spec.full_width) * spec.full_height > double(spec.width) * spec.height;
+    const int width = display ? spec.full_width : spec.width, height = display ? spec.full_height : spec.height;
+    const double needed = double(width) * height * spec.nchannels * sizeof(float);
+    double limit = std::numeric_limits<double>::infinity();
+    if (const uint64_t physical = physicalMemoryMB()) limit = double(physical << 20) / 2;
+    // OpenImageIO's limit counts the values as the file stores them.
+    int stored = 0;
+    if (OIIO::getattribute("limits:imagesize_MB", stored) && stored > 0 && spec.format.size() > 0)
+        limit = std::min(limit, double(stored) * (1 << 20) * sizeof(float) / double(spec.format.size()));
+    if (needed <= limit) return;
+    char text[160];
+    std::snprintf(text, sizeof(text), "its header claims %d x %d pixels, which need %.1f GB of memory (the limit here is %.1f GB)",
+                  width, height, needed / (1 << 30), limit / (1 << 30));
+    throw ImageTooLarge(name, text);
+}
+
 namespace texture_detail {
 
 SourceImage OpenSource(std::filesystem::path const &absolute)
@@ -109,9 +134,10 @@ uint64_t PreparationBytes(OIIO::ImageSpec const &spec)
 
 DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareOptions const &options,
                           SourceImage &source)
-{
+try {
     DecodedImage result;
     OIIO::ImageSpec const &spec = source.spec;
+    RequireImageFits(Utf8(absolute), spec);
     auto stageStart = std::chrono::steady_clock::now();
     std::unique_ptr<OIIO::ImageInput> decodeInput;
     if (source.input) {
@@ -150,7 +176,7 @@ DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareO
     void *decodeBuffer = keepNative ? static_cast<void *>(native.data()) : sourcePixels.data();
     if (!decodeInput->read_image(0, 0, 0, spec.nchannels, decodeType, decodeBuffer)) {
         const std::string error = decodeInput->geterror();
-        throw std::runtime_error("cannot decode texture pixels: " + error);
+        throw std::runtime_error("cannot decode texture " + Utf8(absolute) + ": " + error);
     }
     decodeInput->close();
     if (keepNative) {
@@ -322,6 +348,10 @@ DecodedImage DecodeSource(std::filesystem::path const &absolute, TexturePrepareO
     result.unassociateAlpha = unassociateAlpha;
     result.pixelNanoseconds = elapsedNanoseconds(stageStart);
     return result;
+} catch (std::exception const &failure) {
+    if (!dynamic_cast<std::bad_alloc const *>(&failure) && !dynamic_cast<std::length_error const *>(&failure)) throw;
+    throw ImageTooLarge(Utf8(absolute), "not enough memory for its " + std::to_string(source.spec.width) + " x " +
+                                            std::to_string(source.spec.height) + " pixels");
 }
 
 bool WriteGpuFile(std::filesystem::path const &path, DecodedImage const &decoded, std::string *error,

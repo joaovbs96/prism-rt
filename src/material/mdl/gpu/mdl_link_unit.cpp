@@ -515,7 +515,9 @@ MdlShaderCode LinkUnitCode(std::vector<MDLMaterial const*> const& materials)
                         resourcesOk = false;
                         return 0;
                     }
-                    const uint32_t mapped = addTexture(runtime->resource(index));
+                    const auto view = runtime->resource(index);
+                    if (view.invalid()) return 0;
+                    const uint32_t mapped = addTexture(view);
                     if (!mapped) resourcesOk = false;
                     return mapped;
                 });

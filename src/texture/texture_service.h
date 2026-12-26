@@ -13,6 +13,7 @@
 #include <functional>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 
 namespace prism {
@@ -149,6 +150,21 @@ struct TextureServiceStats {
     uint64_t nativeTextures = 0;
     uint64_t nativeFallbacks = 0;
 };
+
+// A picture that needs more memory than this machine can give it, or claims
+// less than one pixel. Its texture is handled like one that cannot be read.
+struct PRISM_INTERNAL_API ImageTooLarge : std::runtime_error {
+    ImageTooLarge(std::string const &name, std::string const &why)
+        : std::runtime_error("cannot decode texture " + name + ": " + why), reason(why) {}
+    std::string reason;
+};
+
+// Throws ImageTooLarge when the size in a picture's header (its data or its
+// display window) needs more than half of the physical memory or more than
+// OpenImageIO's own size limit. Called before anything is allocated from a
+// header: a damaged one can claim any size. The limit counts one copy of the
+// pixels, as float; preparing a texture can hold more than two for a while.
+PRISM_INTERNAL_API void RequireImageFits(std::string const &name, OIIO::ImageSpec const &spec);
 
 class PRISM_INTERNAL_API TextureResource final {
 public:

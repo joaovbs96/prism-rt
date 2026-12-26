@@ -1,11 +1,14 @@
-// Strict mode (SceneOptions::strict): a material that
-// fails to compile, a texture file that is missing and one that cannot be
-// read are Error diagnostics that name the material and the file; strict
-// scenes fail the commit instead of rendering without them.
+// Strict mode (SceneOptions::strict): a material that fails to compile, a
+// texture file that is missing and one that cannot be read (or claims an
+// impossible size) are Error diagnostics that name the material and the file;
+// strict scenes fail the commit instead of rendering without them.
 //   prism_strict_mode_test <tests/strict directory>
 #include <prism/renderer.h>
 #include <prism/scene.h>
 
+#include "../scoped_cache_dir.h"
+
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -210,6 +213,12 @@ int main(int argc, char** argv)
         failing(renderer, "broken document", broken("broken-doc"), "", good);
         failing(renderer, "missing texture", textured("missing-tex", "missing.png", textures), "missing.png", good);
         failing(renderer, "unreadable texture", textured("garbage-tex", "garbage.png", textures), "garbage.png", good);
+        // A header that claims more pixels than fit in memory: a texture that cannot be read.
+        const ScopedCacheDir pictures("strict-mode-pictures", false);
+        std::ofstream(pictures.path() / "huge.hdr", std::ios::binary)
+            << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1000000 +X 1000000\n" << std::string(64, '\x80');
+        failing(renderer, "texture of an impossible size", textured("huge-tex", "huge.hdr", pictures.path().generic_string()),
+                "huge.hdr", good);
         // A UDIM family without tiles is an Error diagnostic in every mode (USD scenes report it
         // in strict mode only; see cli_strict).
         failing(renderer, "UDIM family without tiles", textured("udim-none", "tile.<UDIM>.png", textures), "tile.<UDIM>.png", good);

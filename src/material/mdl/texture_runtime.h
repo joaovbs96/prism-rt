@@ -91,6 +91,9 @@ public:
         std::shared_ptr<const void> owner;
         const float* values = nullptr;
         size_t width = 0, height = 0, depth = 0, components = 0;
+        // The invalid resource: also a texture whose pictures were all refused
+        // (prism::ImageTooLarge), which keeps an index of its own.
+        bool invalid() const { return !values && tiles.empty(); }
     };
     size_t resourceCount() const { return m_textures.size(); }
     // Whether a scene data lookup (MaterialX geompropvalue, UsdPrimvarReader)
