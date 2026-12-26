@@ -102,7 +102,9 @@ void DeferredMatchesImmediate()
 // A picture on a card that is not there: its pixels are given, or refused.
 class HostPicture final : public prism::device::CardPicture {
 public:
-    explicit HostPicture(std::shared_ptr<const prism::device::CardPixels> pixels) : _pixels(std::move(pixels)) {}
+    // `late`: so many reads give nothing before the pixels are there.
+    explicit HostPicture(std::shared_ptr<const prism::device::CardPixels> pixels, int late = 0)
+        : _pixels(std::move(pixels)), _late(late) {}
     Memory const &SharedMemory() const override { return _memory; }
     bool ExportHandles(void **, void **, std::string *) const override { return false; }
     bool TakeSignal() override { return false; }
@@ -110,14 +112,16 @@ public:
     std::shared_ptr<const prism::device::CardPixels> Read(std::string *error) override
     {
         ++reads;
-        if (!_pixels) *error = "refused by the test";
-        return _pixels;
+        if (_pixels && _late-- <= 0) return _pixels;
+        *error = "refused by the test";
+        return nullptr;
     }
     int reads = 0;
 
 private:
     Memory _memory;
     std::shared_ptr<const prism::device::CardPixels> _pixels;
+    int _late;
 };
 
 // A preview on the card reads back as the immediate publication of its values.
@@ -169,9 +173,26 @@ void CardPreviewsMatchImmediate()
             card.Unmap();
             Require(picture->reads == 1 && Bytes(card) == expected && !card.CaptureCard().picture,
                     "a preview on the card was read twice, or is still offered after a read");
-            // The card gives nothing: the publication before stays.
-            card.PublishCard(std::make_shared<HostPicture>(nullptr), values, presentation, frame);
-            Require(Bytes(card) == expected, "a picture that the card refused changed the pixels");
+            // The card gives nothing: the publication before stays, with its own frame, through
+            // later previews too.
+            auto const lost = std::make_shared<HostPicture>(nullptr);
+            for (int i = 0; i < 2; ++i) {
+                card.PublishCard(lost, values, presentation, std::make_shared<const PublishedFrame>());
+                const void *shown = card.Map();
+                Require(shown && std::memcmp(shown, expected.data(), expected.size()) == 0,
+                        "a picture that the card refused changed the pixels");
+                Require(card.Capture().frame == frame, "an old view has the frame of a refused picture");
+                card.Unmap();
+                Require(card.CapturePublished().frame == frame && card.CapturePresentationState().raw.frame == frame,
+                        "an old view has the frame of a refused picture");
+                Require(card.CaptureCard().picture == lost, "a refused picture is no longer tried");
+            }
+            // One that comes late is taken at the next read.
+            auto const late = std::make_shared<HostPicture>(pixels, 1);
+            auto const lateFrame = std::make_shared<const PublishedFrame>();
+            card.PublishCard(late, values, presentation, lateFrame);
+            Require(card.Capture().frame == frame, "a late picture was shown before it came");
+            Require(card.Capture().frame == lateFrame && Bytes(card) == expected, "a late picture was not taken");
         }
     }
     // A host that maps: the next previews go through host memory, then the card is tried again.

@@ -255,12 +255,18 @@ private:
     struct DeferredPreview;
     // Publishes a preview deferred (PublishPreviewFloat, PublishCard).
     void _PublishDeferred(DeferredPreview preview, Frame frame);
-    // Copies a deferred preview from the card and encodes it; false when the card cannot give
-    // it. Colour is magnified into `pixels` (the buffer's size), the others keep their size.
-    bool _ReadCard(uint8_t *pixels) const;
+    // Encodes what `preview` left on the card: colour magnified into `pixels` (the buffer's
+    // size), the others at their own size in the preview.
+    void _EncodeCard(DeferredPreview &preview, prism::device::CardPixels const &read, uint8_t *pixels) const;
     // Magnifies a deferred preview into the published pixels. Every reader
-    // of _pixels calls it first, with _mutex held.
+    // of _pixels calls it first, with _mutex held. A preview that the card
+    // cannot give stays deferred.
     void _ResolveDeferred() const;
+    // The pinned publication, else the one in _pixels, with its own frame.
+    // Called with _mutex held, after _ResolveDeferred.
+    ReadView _View() const;
+    Frame const &_PixelsFrame() const { return _deferred ? _deferred->replaced : _frame; }
+    prism::frame_timeline::Labels _PixelsLabels() const { return _deferred ? _deferred->replacedLabels : _labels; }
     // Republishes the last preview's pixels with `frame` when `values` (the
     // preview's raw values) match its own; true if it did. Remembers them
     // otherwise, for _RememberPreview.
@@ -290,6 +296,9 @@ private:
         std::shared_ptr<prism::device::CardPicture> card;
         CardValues values;
         std::shared_ptr<prism::hydra::CardPresentation> presentation;
+        // The frame (without its scene) and the labels of what _pixels still holds.
+        Frame replaced;
+        prism::frame_timeline::Labels replacedLabels;
     };
     mutable std::optional<DeferredPreview> _deferred;
     mutable std::atomic<uint64_t> _deferredExpansions{0};
