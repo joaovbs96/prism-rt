@@ -582,6 +582,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     }
     struct ResolvedOutput { bool bound; AovKind kind; size_t plane; };
     struct AovPlane {
+        size_t output;
         AovKind kind;
         size_t components;
         std::vector<float> floats;
@@ -591,15 +592,17 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     std::vector<AovPlane> primaryPlanes;
     const size_t scratchPixels = firstSample < sampleCount && (hasColor || hasGeometric)
         ? static_cast<size_t>(width) * height : 0;
-    for (auto const &output : outputs) {
+    for (size_t index = 0; index < outputs.size(); ++index) {
+        auto const &output = outputs[index];
         const AovKind kind = output.kind;
         size_t plane = 0;
         if (firstSample == 0 && output.bound && !TracedAov(kind) && kind != AovKind::Unknown) {
+            // Material outputs of one kind hold different values.
             auto found = std::find_if(primaryPlanes.begin(), primaryPlanes.end(),
-                [kind](auto const &p) { return p.kind == kind; });
+                [kind](auto const &p) { return p.kind == kind && kind != AovKind::Material; });
             plane = static_cast<size_t>(found - primaryPlanes.begin());
             if (found == primaryPlanes.end()) {
-                AovPlane staging{kind, static_cast<size_t>(output::AovComponents(kind)), {}, {}};
+                AovPlane staging{index, kind, static_cast<size_t>(output::AovComponents(kind)), {}, {}};
                 if (output::IntegerAov(kind)) staging.ints.resize(scratchPixels);
                 else staging.floats.resize(scratchPixels * staging.components);
                 primaryPlanes.push_back(std::move(staging));
@@ -953,7 +956,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         passRequest.resolvePrimary = [&](unsigned x, unsigned y, RayHit const &hit) {
             const size_t pixel = static_cast<size_t>(y) * width + x;
             for (auto &plane : primaryPlanes)
-                target.ResolvePrimary(plane.kind, hit,
+                target.ResolvePrimary(plane.output, plane.kind, hit,
                     plane.floats.empty() ? nullptr : plane.floats.data() + pixel * plane.components,
                     plane.ints.empty() ? nullptr : plane.ints.data() + pixel);
         };

@@ -4,6 +4,8 @@
 #include "camera/camera_rays.h"
 #include "usd/gf_convert.h"
 
+#include "pxr/imaging/hd/aov.h"
+
 #include <algorithm>
 #include <cctype>
 
@@ -26,8 +28,15 @@ prism::CameraRayParameters _CameraParameters(CameraState const &camera)
 }
 
 
+std::string _ShaderAovSource(TfToken const &name)
+{
+    HdParsedAovToken const parsed(name);
+    return parsed.isShader ? parsed.name.GetString() : std::string();
+}
+
 AovKind _AovKind(TfToken const &name)
 {
+    if (!_ShaderAovSource(name).empty()) return AovKind::Material;
     return prism::output::AovKindFromName(name.GetString());
 }
 

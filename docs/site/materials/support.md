@@ -35,7 +35,7 @@ A material that fails to load renders magenta, and the log gives the reason. Wit
 | Displacement | Applied when the scene loads |
 | Primvars | Materials read them with `geompropvalue` nodes |
 | Normal maps and bump | Supported. Where a map tilts the normal so far that light would reflect into the surface, PrismRT tilts it back towards the geometry normal |
-| Material AOVs | Any material value as an [EXR layer](../../hydra_settings.md#material-aovs), from the command line, C++ and Python (not in Hydra hosts) |
+| Material AOVs | Any material value as an [EXR layer](../../hydra_settings.md#material-aovs), from the command line, C++ and Python, or as an [AOV of a Hydra host](../../hydra.md#material-aovs) |
 
 
 <figure markdown="span">

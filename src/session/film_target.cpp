@@ -150,7 +150,7 @@ public:
         film().colorDenoised = true;
         film().published[Aov::Color] = std::move(image);
     }
-    void ResolvePrimary(output::AovKind kind, RayHit const& hit, float* values, int* id) const override
+    void ResolvePrimary(size_t, output::AovKind kind, RayHit const& hit, float* values, int* id) const override
     {
         if (output::IntegerAov(kind)) {
             *id = -1;

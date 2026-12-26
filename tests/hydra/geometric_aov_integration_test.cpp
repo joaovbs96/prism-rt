@@ -313,6 +313,9 @@ int RunGeometricAovIntegrationTests()
                 "Peye default descriptor is unavailable");
         Require(delegate.GetDefaultAovDescriptor(TfToken("primvars:st")).format==HdFormatFloat32Vec2,
                 "primvars:st default descriptor is unavailable");
+        Require(delegate.GetDefaultAovDescriptor(TfToken("shader:base_color")).format==HdFormatFloat32Vec3 &&
+                delegate.GetDefaultAovDescriptor(TfToken("shader:")).format==HdFormatInvalid,
+                "The default descriptor of a material AOV is wrong");
         {
             Fixture fixture;
             fixture.scene->AddPrims({{SdfPath("/Mesh"),HdPrimTypeTokens->mesh,

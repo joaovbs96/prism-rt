@@ -399,7 +399,7 @@ std::shared_ptr<prism::MaterialOutputs> MDLMaterial::CompileOutputs(
     ConfigureLoader(doc_loader, settings, mx_libraries_path, mx_mdl_path, log_label);
     doc_loader.setMaterial(material_name);
     MaterialX::DocumentPtr doc = doc_loader.load(mtlx_path);
-    if (!doc) return nullptr;
+    if (!doc) throw std::runtime_error("cannot load " + mtlx_path);
     std::string mat_name = material_name;
     if (mat_name.empty()) {
         const auto materials = doc->getMaterialNodes();

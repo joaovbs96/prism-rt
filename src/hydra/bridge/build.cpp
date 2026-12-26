@@ -273,6 +273,7 @@ std::shared_ptr<Snapshot> _BuildSnapshot(HdSceneIndexBaseRefPtr const &scene,
     result->scene = std::make_unique<SceneManager>(result->device, materialSettings.color);
     result->scene->setBvhQuality(prism::ResolveBvhQuality(settings.bvhQuality, true, false));
     result->materialIdentity = materialSettings.Identity();
+    result->materialSettings = materialSettings;
     result->untaggedColors = materialSettings.untaggedColors;
     result->bindingPurposes = settings.materialBindingPurposes;
     result->backdropLighting = settings.backdrop != prism::BackdropStyle::None;
