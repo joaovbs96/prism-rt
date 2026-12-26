@@ -179,8 +179,8 @@ If a GPU is still preparing after one second, the CPU renders a preview. When th
 | `denoiser`, `denoises`, `denoiseMilliseconds` | The denoiser, how often it ran and its last time |
 | `denoisedSamples` | The passes the shown denoise read: those of the denoised colour and the `denoised` AOV. 0 before the first denoise of the render |
 | `nativeTaskRuns`, `hostTaskRuns` | How often PrismRT's own tasks and the host's stock tasks ran in their place (`prism:hydra:nativeTasks`) |
-| `presentationPath`, `presentationFallbackReason` | Where the last preview lay for the viewport (`card` or `map`), and with `prism:hydra:presentation` on `auto` why it was not the card |
-| `presentationCardPreviews`, `presentationCardCopies` | Previews that stayed on the card, and those copied into a viewport's textures there |
+| `presentationPath`, `presentationFallbackReason` | Where the last preview lay for the viewport (`gpu` or `host`), and with `prism:hydra:gpuPresentation` on why it was not the GPU |
+| `presentationCardPreviews`, `presentationCardCopies` | Previews that stayed on the GPU, and those copied into a viewport's textures there |
 | `sceneFiltersFromHost`, `sceneFiltersOwn` | How many of the delegate's [scene filters](#scene-filters) the host applied as scene index plugins, and how many the delegate added |
 | `prismVersion`, `prismVersionNumber` | The PrismRT version, as the string `prism::Version()` returns (`1.1.0`) and as the integer major * 10000 + minor * 100 + patch (`10100`), present from the renderer's construction, before any scene is prepared. A host that gates on a feature compares the integer; a missing key means PrismRT 1.0.x |
 | `prismDevice` | The device, with the reason after a fallback |

@@ -1039,6 +1039,15 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/scene_bridge_test.cpp")
     add_test(NAME prism_hydra_media_units_setting_env COMMAND prism_hydra_scene_bridge_test media-units-setting)
     set_tests_properties(prism_hydra_media_units_setting_env PROPERTIES
         ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_MEDIA_UNITS=auto")
+    # prism:hydra:gpuPresentation: PRISM_HYDRA_GPU_PRESENTATION > on, settings over it (the variable unset and set).
+    add_test(NAME prism_hydra_gpu_presentation_setting
+        COMMAND prism_hydra_scene_bridge_test gpu-presentation-setting)
+    set_tests_properties(prism_hydra_gpu_presentation_setting PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1")
+    add_test(NAME prism_hydra_gpu_presentation_setting_env
+        COMMAND prism_hydra_scene_bridge_test gpu-presentation-setting)
+    set_tests_properties(prism_hydra_gpu_presentation_setting_env PROPERTIES
+        ENVIRONMENT "${_prism_test_environment};PRISM_DISABLE_VULKAN=1;PRISM_HYDRA_GPU_PRESENTATION=0")
     # Every front end starts from the same defaults (include/prism/defaults.h):
     # the CLI's options, the delegate's settings and descriptors and the C++
     # API's structs, with the PRISM_* variables unset and set. No device opens.

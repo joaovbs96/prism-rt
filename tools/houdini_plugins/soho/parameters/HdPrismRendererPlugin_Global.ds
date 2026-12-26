@@ -1034,14 +1034,13 @@
     }
 
     parm {
-	name	"xn__prismhydrapresentation_vcbf"
-	label	"How previews reach the viewport"
-	type	string
-	default	{ "map" }
-	menu	{ "map" "map" "auto" "auto" }
-	help	"How previews reach the viewport (map: through host memory, auto: on the card if possible)"
+	name	"xn__prismhydragpuPresentation_rhbf"
+	label	"Keep the picture on the GPU"
+	type	toggle
+	default	{ "1" }
+	help	"Keep the picture on the GPU"
 	parmtag	{ "spare_category" "Hydra" }
-	parmtag	{ "usdvaluetype" "string" }
+	parmtag	{ "usdvaluetype" "bool" }
     }
 
     parm {

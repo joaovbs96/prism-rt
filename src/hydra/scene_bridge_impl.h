@@ -615,7 +615,7 @@ public:
     // change what it reads hold it too, so the worker cannot restart the
     // render thread in between. Shared with the delegate's render buffers.
     std::shared_ptr<RenderDrive> drive;
-    // prism:hydra:presentation (null: previews go through host memory).
+    // prism:hydra:gpuPresentation (null: previews go through host memory).
     std::shared_ptr<CardPresentation> cardPresentation;
     std::thread worker;
     std::condition_variable workerWake;
