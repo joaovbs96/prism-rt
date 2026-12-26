@@ -3,6 +3,7 @@
 #include <iostream>
 #include <filesystem>
 
+#include "core/exit_guard.h"
 #include "core/math_types.h"
 #include "core/utf8_path.h"
 #include "texture_service.h"
@@ -253,6 +254,8 @@ class ImageTexture : public Texture<T> {
             file_channel_n = resource->channels();
             // Lazy access for preparation/legacy fixtures; no duplicate pixel array.
             buffer = OIIO::ImageBuf(prism::Utf8(resource->preparedPath()));
+            // The exit of the process drops files not written yet; their error is no message.
+            if (prism::exit_guard::Exiting()) (void)buffer.geterror();
         }
         void publishResource() {
             resource = service->prepare(source, prepareOptions);

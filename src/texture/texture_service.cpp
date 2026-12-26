@@ -3,6 +3,7 @@
 // texel reads and statistics.
 #include "texture_service_impl.h"
 #include "cache/disk_guard.h"
+#include "core/exit_guard.h"
 #include <OpenImageIO/imagecache.h>
 
 namespace prism {
@@ -640,7 +641,14 @@ std::shared_ptr<const TextureResource> TextureService::prepareImpl(
         // unless PRISM_TEXTURE_BACKGROUND_WRITES=0.
         Impl *service = m_impl.get();
         const std::string usageKey = Utf8Generic(root);
-        auto write = [job, service, usageKey]() {
+        auto write = [work = std::make_shared<prism::exit_guard::Work>(prism::exit_guard::Hosted()),
+                      job, service, usageKey]() {
+            // A host's exit waits for the file being written and drops the others.
+            if (prism::exit_guard::Hosted() && prism::exit_guard::Exiting()) {
+                job->reservation.reset();
+                job->pending->finish("the process exits");
+                return;
+            }
             const auto start = std::chrono::steady_clock::now();
             std::string error;
             try {

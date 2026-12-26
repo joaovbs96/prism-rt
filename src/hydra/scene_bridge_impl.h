@@ -45,6 +45,17 @@ struct EmbreeMemory {
 inline std::atomic<int64_t> gDetachedBuilds{0};
 inline std::atomic<int64_t> gDetachedBuildsRunning{0};
 
+// Stops a conversion job: an edit or a teardown sets it, and an exit of the
+// process counts as set (core/exit_guard.h).
+class BuildCancel {
+public:
+    void store(bool value, std::memory_order order) { m_set.store(value, order); }
+    bool load(std::memory_order order) const { return m_set.load(order) || prism::exit_guard::Exiting(); }
+
+private:
+    std::atomic<bool> m_set{false};
+};
+
 class SceneBridge::Impl
 {
 public:
@@ -186,6 +197,9 @@ public:
     // The fallback notes warned about (render worker only).
     std::set<std::string> deviceNotesWarned;
 
+    // The render thread's work ends: at a stop, or at an exit of the process.
+    bool RenderStopRequested() const { return renderThread->IsStopRequested() || prism::exit_guard::Exiting(); }
+
     // Returns the render device for the requested preference, creating it
     // on first use or when the preference changed (the session's job).
     // Render worker only; returns null if a stop was requested before the
@@ -194,7 +208,7 @@ public:
         prism::device::DevicePreference preference)
     {
         prism::detail::HostedDevice acquired = SessionAccess::acquireDevice(
-            session, preference, [this] { return renderThread->IsStopRequested(); });
+            session, preference, [this] { return RenderStopRequested(); });
         if (!acquired.created) return acquired.device;
         if (!acquired.error.empty())
             TF_WARN("PrismRT: render device creation failed: %s", acquired.error.c_str());
@@ -216,7 +230,7 @@ public:
     {
         std::optional<decltype(Snapshot::resolvedMaterials)> seed;
         if (materialService && snapshot) seed = snapshot->resolvedMaterials;
-        auto cancel = std::make_shared<std::atomic<bool>>(false);
+        auto cancel = std::make_shared<BuildCancel>();
         buildCancel = cancel;
         buildingGeneration = generation;
         buildIsSpare = true;
@@ -225,7 +239,9 @@ public:
              settings = jobSettings, materials = jobMaterials, resolverContext = jobResolverContext,
              device = device, prototypePool = prototypePool,
              canonicalSeed = canonicalPrimIds,
-             cancel = std::move(cancel), seed = std::move(seed), renderer = renderer]() {
+             cancel = std::move(cancel), seed = std::move(seed), renderer = renderer,
+             work = prism::exit_guard::Work()]() mutable {
+                const prism::exit_guard::Work running = std::move(work);
                 // The delegate's diagnostics and progress on this thread.
                 prism::logging::Bind logBinding(&renderer->logger());
                 prism::progress::Bind progressBinding(&renderer->progress());
@@ -486,7 +502,7 @@ public:
     std::unordered_map<std::string, double> memoryTextureStamps;
     std::atomic<uint64_t> memoryTextureCheckNanoseconds{0}, memoryTextureReloads{0};
     std::future<BuildResult> buildFuture;
-    std::shared_ptr<std::atomic<bool>> buildCancel;
+    std::shared_ptr<BuildCancel> buildCancel;
     uint64_t buildingGeneration = 0;
     uint64_t discardedBuilds = 0;
     // Failed builds of requestedGeneration. After an out-of-memory failure, or

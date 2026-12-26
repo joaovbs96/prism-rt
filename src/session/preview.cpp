@@ -8,6 +8,7 @@
 #include "progressive_engine.h"
 
 #include "camera/camera_ray_diagnostics.h"
+#include "core/exit_guard.h"
 #include "core/load_profile.h"
 #include "core/progress.h"
 #include "core/render_profile.h"
@@ -743,7 +744,9 @@ bool ProgressiveEngine::AdvanceDevicePreparation(std::shared_ptr<device::RenderD
     }
     // The job owns the scene (its holder's snapshot), so a published
     // replacement cannot free or edit the scene it is reading.
-    m_devicePreparation = std::async(std::launch::async, [this, device, prepared] {
+    m_devicePreparation = std::async(std::launch::async, [this, device, prepared,
+                                                          work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+        const exit_guard::Work running = std::move(work);
         logging::Bind logBinding(&m_renderer->logger());
         progress::Bind progressBinding(&m_renderer->progress());
         const auto start = std::chrono::steady_clock::now();

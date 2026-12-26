@@ -18,7 +18,9 @@ std::future<CreatedDevice> StartDeviceCreation(std::shared_ptr<RendererContext> 
     std::shared_ptr<void> programHold;
     if (preference != device::DevicePreference::Cpu) programHold = material::ProgramEvents::Hold(context->programEvents());
     return std::async(std::launch::async, [preference, reportPhase, context = std::move(context),
-                                           programHold = std::move(programHold)]() mutable {
+                                           programHold = std::move(programHold),
+                                           work = exit_guard::Work(exit_guard::Hosted())]() mutable {
+        const exit_guard::Work running = std::move(work);
         logging::Bind logBinding(&context->logger());
         progress::Bind progressBinding(&context->progress());
         load_profile::Scope profile("device.create");

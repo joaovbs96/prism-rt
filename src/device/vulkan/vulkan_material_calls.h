@@ -15,6 +15,7 @@
 // scene compiles only the callables no earlier scene had, and its pipeline
 // links them.
 
+#include "core/exit_guard.h"
 #include "core/internal_export.h"
 #include "device/gpu/kernel_features.h"
 #include "device/gpu/resource_limits.h"
@@ -56,6 +57,18 @@ using prism::material::ChooseLayout;
 using prism::material::ParseCallableMode;
 using prism::material::ProgramForm;
 using prism::material::SpeculateCallables;
+
+// The device's cancel; the exit of a host counts as set (core/exit_guard.h).
+class CancelFlag {
+public:
+    void store(bool value) { m_set.store(value); }
+    bool load() const { return m_set.load() || exit_guard::HostExiting(); }
+    // Without the exit, which CompileHlsl asks for itself.
+    std::atomic<bool> const* flag() const { return &m_set; }
+
+private:
+    std::atomic<bool> m_set{false};
+};
 
 // What the physical device offers for the callable path.
 struct RayTracingSupport {
@@ -389,7 +402,7 @@ private:
     std::deque<std::pair<std::string, ProgramForm>> m_queue;
     std::vector<std::thread> m_workers;
     bool m_stopping = false;
-    std::atomic<bool> m_cancel{false};
+    CancelFlag m_cancel;
     uint32_t m_busy = 0;
     std::atomic<uint32_t> m_prefetched{0}, m_prefetchedDone{0};
 };
