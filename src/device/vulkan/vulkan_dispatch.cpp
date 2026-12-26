@@ -59,18 +59,16 @@ VkResult VulkanDevice::Impl::waitFence(VkFence fence, bool kernel)
 {
     const bool wasHung = hung.load();
     VkResult result = vkWaitForFences(device, 1, &fence, VK_TRUE, wasHung ? 0 : vulkan::FenceTimeoutNanoseconds());
-    // Test hooks: the first kernel wait reports a timeout, or the n-th
-    // (PRISM_GPU_SIMULATE_DEVICE_LOST=<n>, 1 the first) a lost device (after
-    // the real wait, so no work is left running when the process ends).
-    static std::atomic<bool> simulateTimeout = [] {
-        const char* value = std::getenv("PRISM_GPU_SIMULATE_TIMEOUT");
-        return value && std::string_view(value) == "1";
-    }();
-    static std::atomic<int> simulateLost = [] {
-        const char* value = std::getenv("PRISM_GPU_SIMULATE_DEVICE_LOST");
+    // Test hooks: the n-th kernel wait reports a timeout or a lost device, after
+    // the real wait, so no work is left running when the process ends.
+    auto countOf = [](const char* name) {
+        const char* value = std::getenv(name);
         return value && *value ? std::max(0, std::atoi(value)) : 0;
-    }();
-    if (kernel && result == VK_SUCCESS && simulateTimeout.exchange(false)) result = VK_TIMEOUT;
+    };
+    static std::atomic<int> simulateTimeout = countOf("PRISM_GPU_SIMULATE_TIMEOUT");
+    static std::atomic<int> simulateLost = countOf("PRISM_GPU_SIMULATE_DEVICE_LOST");
+    if (kernel && result == VK_SUCCESS && simulateTimeout.load() > 0 && simulateTimeout.fetch_sub(1) == 1)
+        result = VK_TIMEOUT;
     if (kernel && result == VK_SUCCESS && simulateLost.load() > 0 && simulateLost.fetch_sub(1) == 1)
         result = VK_ERROR_DEVICE_LOST;
     if (result == VK_TIMEOUT && !hung.exchange(true))
