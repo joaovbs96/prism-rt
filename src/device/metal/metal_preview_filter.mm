@@ -11,6 +11,7 @@
 
 #include "metal_preview_filter.h"
 
+#include "core/frame_timeline.h"
 #include "device/gpu/acceleration_budget.h"
 #include "device/gpu/shader_sources.h"
 
@@ -182,6 +183,10 @@ void MetalPreviewFilter::Impl::filter(PreviewFilterRequest const& request)
         if (commands.status != MTLCommandBufferStatusCompleted)
             throw std::runtime_error("Metal command buffer failed: " + d.commandError(commands));
         gpuMilliseconds = (commands.GPUEndTime - commands.GPUStartTime) * 1e3;
+        // Metal gives these times on the timeline's clock, in seconds.
+        if (frame_timeline::Enabled())
+            frame_timeline::RecordCard(frame_timeline::Event::Filter, int64_t(commands.GPUStartTime * 1e9),
+                                       int64_t((commands.GPUEndTime - commands.GPUStartTime) * 1e9), 0);
     }
     Copy(request.colour, colour.contents, image);
 }
