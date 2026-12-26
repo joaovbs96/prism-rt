@@ -30,10 +30,12 @@ public:
     // Turned on again after a failure, it tries once more.
     void Enable(bool on)
     {
-        if (!_enabled.exchange(on) && on) _failed.store(false);
+        if (_enabled.exchange(on) || !on) return;
+        _failed.store(false);
+        _wrong.store(false);
     }
     bool Enabled() const { return _enabled.load(); }
-    bool Usable() const { return _enabled.load() && !_failed.load(); }
+    bool Usable() const { return _enabled.load() && !_failed.load() && !_wrong.load(); }
 
     // Viewport tasks that can import pictures.
     void AddViewport(int count) { _viewports.fetch_add(count); }
@@ -43,6 +45,12 @@ public:
         std::lock_guard lock(_mutex);
         _reason = std::move(reason);
         _failed.store(true);
+    }
+    // The driver does not copy pictures as they are: host memory in every viewport of the program.
+    void Reject(std::string reason)
+    {
+        Fail(std::move(reason));
+        _wrong.store(true);
     }
     // A host maps the previews: reading them back from the card each time costs more than
     // publishing them in host memory, as the next ones are.
@@ -61,6 +69,7 @@ public:
         if (!_enabled.load()) return {};
         std::lock_guard lock(_mutex);
         if (_failed.load()) return _reason;
+        if (_wrong.load()) return "the graphics driver does not copy previews as they are";
         if (_viewports.load() == 0) return "no viewport task of PrismRT has drawn";
         if (_hostReads.load() > 0) return "the host reads the previews";
         if (_onCard.load()) return {};
@@ -85,6 +94,7 @@ private:
     static constexpr int kMappedPreviews = 120;
     std::atomic<bool> _enabled{Default()};
     std::atomic<bool> _failed{false};
+    static inline std::atomic<bool> _wrong{false};
     std::atomic<bool> _onCard{false};
     std::atomic<int> _viewports{0};
     std::atomic<int> _hostReads{0};

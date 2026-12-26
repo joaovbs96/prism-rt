@@ -306,7 +306,8 @@ private:
                     if (result==Result::OtherDevice)
                         TF_STATUS("PrismRT: previews go through host memory: %s",reason.c_str());
                     else TF_WARN("PrismRT: previews go through host memory: %s",reason.c_str());
-                    presentation.Fail(std::move(reason));
+                    if (result==Result::Wrong) presentation.Reject(std::move(reason));
+                    else presentation.Fail(std::move(reason));
                 }
                 return false;
             }

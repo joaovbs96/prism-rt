@@ -1,5 +1,6 @@
 #include "vulkan_to_gl.h"
 
+#include "card_copy_check.h"
 #include "device/card_picture.h"
 
 #if defined(_WIN32)
@@ -11,9 +12,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <format>
+#include <string_view>
 
 PXR_NAMESPACE_USING_DIRECTIVE
 
@@ -27,6 +30,7 @@ struct Import {
     unsigned width = 0, height = 0;
     GLuint memory = 0, buffer = 0, semaphore = 0;
     std::weak_ptr<const void> alive; // the device's side
+    CardCopyCheck check;
 };
 // A copy that the card may still run.
 struct Pending {
@@ -36,32 +40,47 @@ struct Pending {
     unsigned looks = 0;
 };
 
-// The unpack state that a copy from a buffer needs, and the host's again after it.
-class UnpackState {
+// The state that a copy between a texture and a buffer needs, and the host's again after it.
+class PixelState {
 public:
-    explicit UnpackState(GLuint buffer)
+    // `target`: GL_PIXEL_UNPACK_BUFFER into a texture, GL_PIXEL_PACK_BUFFER out of one.
+    PixelState(GLenum target, GLuint buffer) : _target(target), _names(target == GL_PIXEL_PACK_BUFFER ? kPack : kUnpack)
     {
-        glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &_buffer);
-        for (size_t i = 0; i < std::size(kNames); ++i) {
-            glGetIntegerv(kNames[i], &_values[i]);
-            glPixelStorei(kNames[i], kNames[i] == GL_UNPACK_ALIGNMENT ? 4 : 0);
+        glGetIntegerv(target == GL_PIXEL_PACK_BUFFER ? GL_PIXEL_PACK_BUFFER_BINDING : GL_PIXEL_UNPACK_BUFFER_BINDING,
+                      &_buffer);
+        for (size_t i = 0; i < kCount; ++i) {
+            glGetIntegerv(_names[i], &_values[i]);
+            glPixelStorei(_names[i], i == 0 ? 4 : 0);
         }
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, buffer);
+        glBindBuffer(target, buffer);
     }
-    ~UnpackState()
+    ~PixelState()
     {
-        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, GLuint(_buffer));
-        for (size_t i = 0; i < std::size(kNames); ++i) glPixelStorei(kNames[i], _values[i]);
+        glBindBuffer(_target, GLuint(_buffer));
+        for (size_t i = 0; i < kCount; ++i) glPixelStorei(_names[i], _values[i]);
     }
 
 private:
-    static constexpr GLenum kNames[] = {GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS,
-                                        GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SWAP_BYTES, GL_UNPACK_LSB_FIRST};
+    static constexpr size_t kCount = 6;
+    static constexpr GLenum kUnpack[kCount] = {GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS,
+                                               GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SWAP_BYTES, GL_UNPACK_LSB_FIRST};
+    static constexpr GLenum kPack[kCount] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS,
+                                             GL_PACK_SKIP_PIXELS, GL_PACK_SWAP_BYTES, GL_PACK_LSB_FIRST};
+    GLenum _target;
+    GLenum const *_names;
     GLint _buffer = 0;
-    GLint _values[std::size(kNames)] = {};
+    GLint _values[kCount] = {};
 };
 
 GLuint TextureName(HgiTextureHandle const &texture) { return GLuint(texture->GetRawResource()); }
+
+// Test hook: PRISM_TEST_GPU_PRESENTATION_FAULT=colour or depth leaves that part of a checked copy
+// out, stale the depth of a memory's second picture, and late lets the check run out of time.
+std::string_view Fault()
+{
+    static const char *const fault = std::getenv("PRISM_TEST_GPU_PRESENTATION_FAULT");
+    return fault ? fault : "";
+}
 
 // Errors of the host's own calls are not this copy's.
 void DropErrors()
@@ -110,15 +129,25 @@ public:
             return Result::Failed;
         }
         DropErrors();
-        Import const *import = Imported(*picture, reason);
+        Import *import = Imported(*picture, reason);
         if (!import) return Result::Failed;
         if (!picture->TakeSignal()) return Result::Taken;
         glWaitSemaphoreEXT(import->semaphore, 1, &import->buffer, 0, nullptr, nullptr);
+        const bool check = import->check.Due();
+        const std::string_view fault = check ? Fault() : std::string_view();
+        const GLsizei width = GLsizei(shared.width), height = GLsizei(shared.height);
         {
-            const UnpackState unpack(import->buffer);
-            const GLsizei width = GLsizei(shared.width), height = GLsizei(shared.height);
-            glTextureSubImage2D(TextureName(colour), 0, 0, 0, width, height, GL_RGBA, GL_FLOAT,
-                                reinterpret_cast<void const *>(uintptr_t(shared.colourOffset)));
+            const PixelState unpack(GL_PIXEL_UNPACK_BUFFER, 0);
+            // What the textures hold already must not pass for a copy.
+            const float noColour[4] = {CardCopyCheck::kNoColour, CardCopyCheck::kNoColour, CardCopyCheck::kNoColour,
+                                       CardCopyCheck::kNoColour};
+            const float noDepth = check ? CardCopyCheck::NoDepth(picture->Samples()) : 0.0f;
+            if (check) glClearTexImage(TextureName(colour), 0, GL_RGBA, GL_FLOAT, noColour);
+            if (check && depth) glClearTexImage(TextureName(depth), 0, GL_DEPTH_COMPONENT, GL_FLOAT, &noDepth);
+            glBindBuffer(GL_PIXEL_UNPACK_BUFFER, import->buffer);
+            if (fault != "colour")
+                glTextureSubImage2D(TextureName(colour), 0, 0, 0, width, height, GL_RGBA, GL_FLOAT,
+                                    reinterpret_cast<void const *>(uintptr_t(shared.colourOffset)));
             if (depth) {
                 // Through a buffer that OpenGL writes itself: straight from Vulkan's, NVIDIA's driver keeps
                 // the depth of an earlier picture.
@@ -129,20 +158,33 @@ public:
                     glNamedBufferStorage(_depth, bytes, nullptr, 0);
                     _depthBytes = bytes;
                 }
-                glCopyNamedBufferSubData(import->buffer, _depth, GLintptr(shared.depthOffset), 0, bytes);
+                if (check) glClearNamedBufferData(_depth, GL_R32F, GL_RED, GL_FLOAT, &noDepth);
+                if (fault != "depth" && (fault != "stale" || import->check.Fresh()))
+                    glCopyNamedBufferSubData(import->buffer, _depth, GLintptr(shared.depthOffset), 0, bytes);
                 glBindBuffer(GL_PIXEL_UNPACK_BUFFER, _depth);
                 glTextureSubImage2D(TextureName(depth), 0, 0, 0, width, height, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
             }
         }
+        const GLuint copied = check ? ReadSamples(TextureName(colour), depth ? TextureName(depth) : 0, width, height) : 0;
         GLsync fence = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
         // The wait and the copy reach the card now, whenever the host swaps.
         glFlush();
         const GLenum error = glGetError();
         if (fence) _pending.push_back({fence, picture});
-        if (error == GL_NO_ERROR && fence) return Result::Copied;
-        picture->Retire();
-        *reason = std::format("OpenGL error {:#x} in a copy on the card", unsigned(error));
-        return Result::Failed;
+        if (error != GL_NO_ERROR || !fence) {
+            glDeleteBuffers(1, &copied);
+            picture->Retire();
+            *reason = std::format("OpenGL error {:#x} in a copy on the card", unsigned(error));
+            return Result::Failed;
+        }
+        if (!check) return Result::Copied;
+        const bool holds = Holds(copied, fault == "late" ? nullptr : fence, picture->Samples(), bool(depth), width, height,
+                                 reason);
+        glDeleteBuffers(1, &copied);
+        DropErrors();
+        if (!holds) return Result::Wrong;
+        import->check.Passed(picture->Samples());
+        return Result::Copied;
     }
 
     void Release() override
@@ -188,6 +230,54 @@ private:
     struct Uuid { GLubyte bytes[16] = {}; };
     static constexpr unsigned kStuckLooks = 64;
     static constexpr std::chrono::seconds kStuckTime{2};
+    static constexpr GLuint64 kCheckLimit = 100'000'000; // nanoseconds
+
+    // Asks for the texture rows with samples, colour then depth: a buffer that the caller reads
+    // and deletes after its fence.
+    static GLuint ReadSamples(GLuint colour, GLuint depth, GLsizei width, GLsizei height)
+    {
+        constexpr unsigned side = prism::device::CardSamples::kSide;
+        const GLsizei colourRow = width * 16, depthRow = width * 4;
+        GLuint buffer = 0;
+        glCreateBuffers(1, &buffer);
+        glNamedBufferStorage(buffer, GLsizeiptr(side) * (colourRow + depthRow), nullptr, 0);
+        const PixelState pack(GL_PIXEL_PACK_BUFFER, buffer);
+        for (unsigned i = 0; i < side; ++i) {
+            const GLint y = GLint(prism::device::CardSamples::Place(i, unsigned(height)));
+            glGetTextureSubImage(colour, 0, 0, y, 0, width, 1, 1, GL_RGBA, GL_FLOAT, colourRow,
+                                 reinterpret_cast<void *>(uintptr_t(i) * colourRow));
+            if (depth)
+                glGetTextureSubImage(depth, 0, 0, y, 0, width, 1, 1, GL_DEPTH_COMPONENT, GL_FLOAT, depthRow,
+                                     reinterpret_cast<void *>(uintptr_t(side) * colourRow + uintptr_t(i) * depthRow));
+        }
+        return buffer;
+    }
+    // Whether the textures held the picture's samples, once `fence` passes (null: it does not).
+    static bool Holds(GLuint buffer, GLsync fence, prism::device::CardSamples const &expected, bool depth,
+                      GLsizei width, GLsizei height, std::string *reason)
+    {
+        const GLenum state = fence ? glClientWaitSync(fence, 0, kCheckLimit) : GL_TIMEOUT_EXPIRED;
+        if (state != GL_ALREADY_SIGNALED && state != GL_CONDITION_SATISFIED) {
+            *reason = "a copy on the card takes too long";
+            return false;
+        }
+        using Samples = prism::device::CardSamples;
+        std::vector<float> rows(size_t(Samples::kSide) * size_t(width) * 5);
+        glGetNamedBufferSubData(buffer, 0, GLsizeiptr(rows.size() * sizeof(float)), rows.data());
+        Samples copied;
+        float const *const depths = rows.data() + size_t(Samples::kSide) * size_t(width) * 4;
+        for (size_t sample = 0; sample < copied.depth.size(); ++sample) {
+            const size_t row = sample / Samples::kSide * size_t(width);
+            const size_t x = Samples::Place(unsigned(sample % Samples::kSide), unsigned(width));
+            std::copy_n(rows.data() + 4 * (row + x), 4, copied.colour.data() + 4 * sample);
+            copied.depth[sample] = depths[row + x];
+        }
+        const bool colours = CardCopyCheck::Holds(expected.colour, copied.colour, false);
+        if (colours && (!depth || CardCopyCheck::Holds(expected.depth, copied.depth, true))) return true;
+        *reason = std::format("the graphics driver changes the {} of a {}x{} picture copied on the card",
+                              colours ? "depth" : "colour", width, height);
+        return false;
+    }
 
     // Lets go of the pictures that the card may still copy: their memory is not written again.
     void RetirePending(bool deleteFences)
@@ -221,10 +311,10 @@ private:
         import = {};
     }
 
-    Import const *Imported(prism::device::CardPicture const &picture, std::string *reason)
+    Import *Imported(prism::device::CardPicture const &picture, std::string *reason)
     {
         auto const &shared = picture.SharedMemory();
-        for (Import const &import : _imports)
+        for (Import &import : _imports)
             if (import.id == shared.id) return &import;
         // Pictures of another size replace the ones before. OpenGL keeps a buffer that a copy
         // still reads until it is done.
