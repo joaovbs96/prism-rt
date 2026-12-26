@@ -203,6 +203,8 @@ public:
     // Whether every bound output of the next approximate preview may come from a picture that
     // stays on the device; fills how the device finishes it.
     virtual bool PrepareCardPreview(device::CardPreview &) { return false; }
+    // The device refused to keep that preview, which now goes through host memory.
+    virtual void CardPreviewRefused(std::string const &) {}
     // Such a preview, in place of PublishPreviewFloat and PublishPreviewInt of every output.
     virtual void PublishCardPreview(std::shared_ptr<device::CardPicture> const &, Frame const &) {}
     // A finished denoise: RGBA, top row first.

@@ -259,6 +259,7 @@ void SceneBridge::Render()
         // The programs of the bound material AOVs, by output.
         std::vector<ShaderAovOutputs> shaderAovs;
         std::shared_ptr<prism::device::RenderDevice> cardDevice; // makes the previews that stay on the card
+        std::string refusal; // why it did not keep the next one
         // Working space to output space (empty: none), for the traced AOVs.
         PrismRenderBuffer::OutputTransform transform;
 
@@ -437,8 +438,9 @@ void SceneBridge::Render()
             buffers[output]->PublishPreviewFloat(previewWidth, previewHeight, values, components,
                                                  Published(frame), smooth, DeferPreview(output));
             if (impl.cardPresentation && _AovKind(bindings[output].aovName) == AovKind::Color)
-                impl.cardPresentation->NotePreview(false);
+                impl.cardPresentation->NotePreview(false, std::exchange(refusal, {}));
         }
+        void CardPreviewRefused(std::string const &reason) override { refusal = reason; }
         void PublishPreviewInt(size_t output, unsigned previewWidth, unsigned previewHeight,
                                std::vector<int> const &values, size_t components, Frame const &frame) override
         {
