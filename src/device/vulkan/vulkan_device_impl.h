@@ -172,7 +172,7 @@ struct CallableSpeculation;
 
 struct VulkanDevice::Impl {
     // CancelPreparation: the device is about to go; preparation fails fast.
-    std::atomic<bool> cancelled{false};
+    vulkan::CancelFlag cancelled;
     // A wait for a submission timed out (waitFence): the GPU may still run
     // it, so nothing is submitted again and nothing it may use is freed (the
     // destructor leaks the device instead of waiting for it).

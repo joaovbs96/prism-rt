@@ -7,6 +7,7 @@
 #include "progressive_engine.h"
 
 #include "camera/camera_ray_diagnostics.h"
+#include "core/exit_guard.h"
 #include "core/load_profile.h"
 #include "core/progress.h"
 #include "core/render_profile.h"
@@ -117,6 +118,8 @@ void DenoiseWorker::Run()
             job = std::move(m_pending);
         }
         {
+            const exit_guard::Work work(exit_guard::Hosted());
+            if (exit_guard::Hosted() && exit_guard::Exiting()) job->cancel.store(true, std::memory_order_relaxed);
             profiling::Attach profile;
             profiling::Scope timer(profiling::Denoise);
             ExecuteDenoise(*job);

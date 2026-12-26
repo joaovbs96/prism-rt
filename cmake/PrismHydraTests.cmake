@@ -726,6 +726,18 @@ add_test(NAME prism_hydra_host_exit_converting_cpu
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/hydra/fixtures/preview_parity.usda")
 set_tests_properties(prism_hydra_host_exit_converting_cpu PROPERTIES ENVIRONMENT
     "${_prism_host_env};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/hydra/teardown_cache_exit_converting_cpu")
+# A process that exits without deleting its delegate does so as well: some
+# milliseconds into a load, and while it renders, is paused or is done.
+foreach(_moment 0 100 200 500 1000 rendering paused converged)
+    set(_exit_scene "${CMAKE_CURRENT_SOURCE_DIR}/assets/scenes/InOneWeekend.usda")
+    if(NOT _moment MATCHES "^[0-9]+$")
+        set(_exit_scene "${_prism_host_scene}")
+    endif()
+    add_test(NAME prism_hydra_host_exit_live_${_moment}_cpu
+        COMMAND prism_hydra_host_contract_test exit-live "${_exit_scene}" /World/Camera ${_moment})
+    set_tests_properties(prism_hydra_host_exit_live_${_moment}_cpu PROPERTIES TIMEOUT 120 ENVIRONMENT
+        "${_prism_host_env};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/hydra/teardown_cache_exit_live_${_moment}")
+endforeach()
 if(PRISM_ENABLE_VULKAN)
     add_test(NAME prism_hydra_host_teardown_preparing_vulkan
         COMMAND prism_hydra_host_contract_test teardown-preparing
@@ -771,6 +783,16 @@ if(PRISM_ENABLE_VULKAN)
             "${_prism_test_environment};PRISM_GPU_PREPARATION_PREVIEW_DELAY_MS=0"
             LABELS gpu RESOURCE_LOCK gpu TIMEOUT 120)
     endif()
+    # A process that exits without deleting its delegate waits for the
+    # driver's compile of the kernel (stretched to 4 s), with and without a
+    # render, and exits while the device renders.
+    foreach(_moment compiling stopped rendering)
+        add_test(NAME prism_hydra_host_exit_live_${_moment}_vulkan
+            COMMAND prism_hydra_host_contract_test exit-live "${_prism_host_scene}" /World/Camera ${_moment} vulkan)
+        set_tests_properties(prism_hydra_host_exit_live_${_moment}_vulkan PROPERTIES ENVIRONMENT
+            "${_prism_test_environment};PRISM_CACHE_DIR=${CMAKE_BINARY_DIR}/hydra/teardown_cache_exit_live_${_moment}_vulkan;PRISM_VULKAN_CALLABLES=0;PRISM_TEST_VULKAN_DRIVER_DELAY_MS=4000;PRISM_GPU_PREPARATION_PREVIEW_DELAY_MS=0"
+            LABELS gpu RESOURCE_LOCK gpu TIMEOUT 600)
+    endforeach()
     # Rapid create/destroy on Vulkan (every other delegate created beside
     # the previous device's teardown), under the validation layer where
     # the Vulkan SDK has it: the layer must load, and report no error.

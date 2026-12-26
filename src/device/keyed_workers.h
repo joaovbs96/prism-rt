@@ -2,7 +2,10 @@
 
 // Background work keyed by what it is for: at most one listed worker per key.
 // A finished worker is joined when the next one starts; Join joins those of a
-// key (or all), and the destructor joins the rest.
+// key (or all), and the destructor joins the rest. The exit of a host waits
+// for running workers (core/exit_guard.h).
+
+#include "core/exit_guard.h"
 
 #include <atomic>
 #include <functional>
@@ -44,7 +47,9 @@ public:
             }
             if (!listed) {
                 auto done = std::make_shared<std::atomic<bool>>(false);
-                m_workers.push_back({key, done, std::thread([work = std::move(work), done] {
+                m_workers.push_back({key, done, std::thread([work = std::move(work), done,
+                                                             exitWork = exit_guard::Work(exit_guard::Hosted())]() mutable {
+                                         const exit_guard::Work running = std::move(exitWork);
                                          struct Done {
                                              std::atomic<bool>& flag;
                                              ~Done() { flag.store(true); }
