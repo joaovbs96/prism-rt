@@ -9,7 +9,7 @@
 // (flushed or kept, as its driver chooses) then changes nothing.
 //
 // Entry points live with each device's resource bindings
-// (shaders/gpu/vulkan/preview_filter.hlsl).
+// (shaders/gpu/vulkan/preview_filter.hlsl, shaders/gpu/metal/preview_filter.hlsl).
 
 // The C++ float constants, by their bits (a literal's decimal rounding is the
 // compiler's).
@@ -168,4 +168,184 @@ uint filterUnit(float3 from, out float3 unit)
 float filterKernel(int i)
 {
     return i == 0 || i == 4 ? 1.0f / 16.0f : (i == 2 ? 3.0f / 8.0f : 1.0f / 4.0f);
+}
+
+// The steps of FilterApproximatePreview, each for the pixel `i` of an image of
+// `size` pixels (rows top-down as the session stores them). `mode`:
+//   0 prepare: the input colour (RGBA) and guides (ApproximateGuidePixel,
+//     4 words) into the light to filter and the filter's guides (FilterGuide,
+//     8 words)
+//   1 the firefly clamp's factor of each pixel, from its 8 neighbours
+//   2 the factor applied to the light
+//   3 the 3x3 luminance variance of `source` into w, rgb kept, to `target`
+//   4 one a-trous pass from `source` to `target` at `step`
+//   5 the filtered light into the output colour, whose coverage is the
+//     input's
+
+// The device's entry point file defines these on its buffers.
+float4 loadColour(uint i);                 // the input colour, RGBA
+float4 loadInputGuide(uint i);             // the input guide: normal, distance
+FilterGuide loadGuide(uint i);             // the filter's guides
+void storeGuide(uint i, FilterGuide g);
+float4 loadDirect(uint i);                 // the light being filtered
+void storeDirect(uint i, float4 value);
+float4 loadSource(uint i);                 // modes 3 and 4
+void storeTarget(uint i, float4 value);
+float loadScale(uint i);                   // the firefly factor
+void storeScale(uint i, float value);
+void storeOutput(uint i, float4 value);    // the output colour, RGBA
+
+// The firefly clamp's luminance of a pixel.
+float fireflyLuminance(uint i)
+{
+    const float3 v = loadDirect(i).xyz;
+    precise float l0 = filterFlush(0.0f + filterFlush(kFilterRed * filterFlush(v.x)));
+    precise float l1 = filterFlush(l0 + filterFlush(kFilterGreen * filterFlush(v.y)));
+    precise float l2 = filterFlush(l1 + filterFlush(kFilterBlue * filterFlush(v.z)));
+    return l2;
+}
+
+void prepare(uint i)
+{
+    const float4 colour = loadColour(i);
+    const float4 w = loadInputGuide(i); // normal, distance
+    float3 light = (float3)0.0f;
+    [unroll] for (uint c = 0u; c < 3u; ++c)
+        light[c] = isfinite(colour[c]) ? filterMax(filterFlush(colour[c]), 0.0f) : 0.0f;
+    storeDirect(i, float4(light, 0.0f));
+    FilterGuide g;
+    g.none = filterUnit(w.xyz, g.normal);
+    g.distance = filterFlush(w.w);
+    storeGuide(i, g);
+}
+
+void fireflyScale(uint i, uint2 size)
+{
+    const int w = int(size.x), h = int(size.y);
+    const int x = int(i % size.x), y = int(i / size.x);
+    precise float sum = 0.0f;
+    int n = 0;
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int sx = x + dx, sy = y + dy;
+            if ((dx == 0 && dy == 0) || sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+            precise float s = filterFlush(sum + fireflyLuminance(uint(sy * w + sx)));
+            sum = s;
+            ++n;
+        }
+    const float l = fireflyLuminance(i);
+    float limit = l;
+    if (n > 0) {
+        precise float scaled = filterFlush(8.0f * filterDivide(sum, float(n)));
+        precise float biased = filterFlush(scaled + kFilterFireflyBias);
+        limit = biased;
+    }
+    const float factor = l > limit ? filterDivide(limit, l) : 1.0f;
+    storeScale(i, factor);
+}
+
+void fireflyApply(uint i)
+{
+    const float s = loadScale(i);
+    const float4 d = loadDirect(i);
+    precise float3 scaled = d.xyz * s;
+    storeDirect(i, float4(filterFlush(scaled.x), filterFlush(scaled.y), filterFlush(scaled.z), d.w));
+}
+
+void variance(uint i, uint2 size)
+{
+    const int w = int(size.x), h = int(size.y);
+    const int x = int(i % size.x), y = int(i / size.x);
+    const float4 c = loadSource(i);
+    const float centre = filterLuminance(c.xyz);
+    precise float sum = 0.0f, squares = 0.0f;
+    int n = 0;
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int sx = x + dx, sy = y + dy;
+            if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
+            precise float l = filterFlush(filterLuminance(loadSource(uint(sy * w + sx)).xyz) - centre);
+            precise float s = filterFlush(sum + l);
+            precise float l2 = filterFlush(l * l);
+            precise float q = filterFlush(squares + l2);
+            sum = s;
+            squares = q;
+            ++n;
+        }
+    const float mean = filterDivide(abs(sum), float(n));
+    precise float square = filterFlush(mean * mean);
+    precise float v = filterFlush(filterDivide(squares, float(n)) - square);
+    storeTarget(i, float4(c.xyz, filterMax(0.0f, v)));
+}
+
+void atrousPass(uint i, uint2 size, int step)
+{
+    const int w = int(size.x), h = int(size.y);
+    const int x = int(i % size.x), y = int(i / size.x);
+    const float stepScale = filterDivide(1.0f, kFilterStepScale * float(step));
+    const float4 cp = loadSource(i);
+    const FilterGuide gp = loadGuide(i);
+    const float lp = filterLuminance(cp.xyz);
+    precise float sigma = filterFlush(4.0f * filterSqrt(cp.w));
+    precise float biased = filterFlush(sigma + kFilterStopBias);
+    const float stop = filterDivide(1.0f, biased);
+    precise float3 sum = (float3)0.0f;
+    precise float varianceSum = 0.0f;
+    precise float total = 0.0f;
+    for (int j = -2; j <= 2; ++j) {
+        const int sy = y + j * step;
+        if (sy < 0 || sy >= h) continue;
+        for (int k = -2; k <= 2; ++k) {
+            const int sx = x + k * step;
+            if (sx < 0 || sx >= w) continue;
+            const uint q = uint(sy * w + sx);
+            const float4 cq = loadSource(q);
+            float exponent = 0.0f;
+            const float g = filterGuideTerm(gp, stepScale, loadGuide(q), exponent);
+            if (g <= 0.0f) continue;
+            precise float e = filterFlush(exponent + filterFlush(abs(filterFlush(lp - filterLuminance(cq.xyz))) * stop));
+            exponent = e;
+            precise float kernel = filterFlush(filterKernel(k + 2) * filterKernel(j + 2));
+            precise float guided = filterFlush(kernel * g);
+            precise float weight = filterFlush(guided * (exponent > 0.0f ? filterNegativeExp(exponent) : 1.0f));
+            [unroll] for (uint c = 0u; c < 3u; ++c) {
+                precise float product = filterFlush(weight * cq[c]);
+                precise float s = filterFlush(sum[c] + product);
+                sum[c] = s;
+            }
+            precise float squared = filterFlush(weight * weight);
+            precise float vs = filterFlush(varianceSum + filterFlush(squared * cq.w));
+            varianceSum = vs;
+            precise float t = filterFlush(total + weight);
+            total = t;
+        }
+    }
+    if (!(total > 0.0f)) {
+        storeTarget(i, cp);
+        return;
+    }
+    precise float totalSquare = filterFlush(total * total);
+    storeTarget(i,
+               float4(filterDivide(sum.x, total), filterDivide(sum.y, total), filterDivide(sum.z, total),
+                      filterDivide(varianceSum, totalSquare)));
+}
+
+void combine(uint i)
+{
+    const float3 c = loadDirect(i).xyz;
+    const float4 colour = loadColour(i);
+    storeOutput(i, float4(filterFlush(c.x), filterFlush(c.y), filterFlush(c.z), colour.w));
+}
+
+void filterStep(uint mode, uint i, uint2 size, int step)
+{
+    if (i >= size.x * size.y) return;
+    switch (mode) {
+    case 0u: prepare(i); break;
+    case 1u: fireflyScale(i, size); break;
+    case 2u: fireflyApply(i); break;
+    case 3u: variance(i, size); break;
+    case 4u: atrousPass(i, size, step); break;
+    default: combine(i); break;
+    }
 }
