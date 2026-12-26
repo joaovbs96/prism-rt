@@ -63,7 +63,7 @@ python tools/build_wheel.py --build-dir <build> [--config RelWithDebInfo] [--out
 | `--no-usd` | Leave out USD and `prismrt.usd` |
 | `--split` | Write four wheels instead of one |
 
-The wheel holds every library it needs, the MaterialX libraries, the OpenUSD libraries that `prismrt.usd` needs (without the `pxr` Python modules) with USD's default dome texture, and the licences. It needs no build tree, `PATH` entry or `PRISM_*` variable. A USD build without GPU imaging has no default dome texture: the script then downloads it from OpenUSD's repository and checks its checksum. The script fails when a library cannot be found. Running the script twice on the same build gives byte-identical wheels.
+The wheel holds every library it needs, the MaterialX libraries, the OpenUSD libraries that `prismrt.usd` needs (without the `pxr` Python modules) with USD's default dome texture, and the licences. It needs no build tree, `PATH` entry or `PRISM_*` variable. A USD build without GPU imaging has no default dome texture: the script then downloads it from OpenUSD's repository and checks its checksum. `--build-dir <dir> --fetch-default-dome` does only this download, before the build, so the wheel needs no network later. The script fails when a library cannot be found. Running the script twice on the same build gives byte-identical wheels.
 
 The version comes from `project(... VERSION)` and `PRISM_VERSION_SUFFIX` in `CMakeLists.txt`.
 
