@@ -3,6 +3,7 @@
 // A preview that stays on the graphics card (PreviewRequest::card): its finished picture lies in
 // memory that the host's graphics API imports, so showing it copies nothing through host memory.
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -16,6 +17,15 @@ struct CardPixels {
     std::vector<float> colour;    // the filtered RGBA, in the working space
     std::vector<float> depth;     // NDC z in [0, 1], 1 on a miss
     std::vector<uint32_t> hits;   // placement and primitive of the pixel-centre hit; ~0u twice on a miss
+};
+
+// A grid of pixels of a finished picture, which its copies are checked against.
+struct CardSamples {
+    static constexpr unsigned kSide = 16;
+    // Where the sample `i` of an axis lies among `size` pixels.
+    static constexpr unsigned Place(unsigned i, unsigned size) { return unsigned(uint64_t(2 * i + 1) * size / (2 * kSide)); }
+    std::array<float, 4 * kSide * kSide> colour{};
+    std::array<float, kSide * kSide> depth{};
 };
 
 class CardPicture {
@@ -36,6 +46,8 @@ public:
         std::weak_ptr<const void> alive;
     };
     virtual Memory const& SharedMemory() const = 0;
+    // As the device itself reads them back.
+    virtual CardSamples const& Samples() const = 0;
     // New handles of the memory and of the semaphore signalled with each picture in it. The
     // caller closes them.
     virtual bool ExportHandles(void** memory, void** semaphore, std::string* error) const = 0;
