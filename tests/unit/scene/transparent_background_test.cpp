@@ -15,8 +15,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <string>
 #include <thread>
 #include <utility>
@@ -438,6 +441,48 @@ void tint(prism::Renderer const& renderer)
     }
 }
 
+// A lamp's cone, focus or IES profile takes nothing from what it gives a white
+// card on its axis, and nothing from the colour of glass in the card's place.
+void shapedLamps(prism::Renderer const& renderer)
+{
+    const auto profile = std::filesystem::temp_directory_path() /
+                         ("prism_transparent_background_" + std::to_string(std::random_device{}()) + ".ies");
+    std::ofstream(profile) << "IESNA:LM-63-2002\nTILT=NONE\n1 -1 1 3 1 1 2 0 0 0\n1 1 0\n0 45 90\n0\n2 2 0\n";
+    struct Case { std::string name; float cone, focus; bool ies; };
+    const Case cases[] = {{"no shaping", 180.0f, 0.0f, false}, {"a cone of 60 degrees", 60.0f, 0.0f, false},
+                          {"a cone of 20 degrees", 20.0f, 0.0f, false}, {"a cone of 10 degrees", 10.0f, 0.0f, false},
+                          {"a focus", 180.0f, 4.0f, false}, {"an IES profile", 180.0f, 0.0f, true}};
+    for (Case const& c : cases) {
+        prism::LightDesc lamp; // shines down from height 9.5
+        lamp.shape = prism::LightDesc::Shape::Disk;
+        lamp.radius = 0.5f;
+        lamp.intensity = 50.0f;
+        lamp.shaping.active = c.cone < 180.0f || c.focus > 0.0f || c.ies;
+        lamp.shaping.coneAngle = c.cone;
+        lamp.shaping.focus = c.focus;
+        if (c.ies) lamp.shaping.iesFile = profile.string();
+        prism::Matrix4d m; // its -z to -y
+        m[1][1] = 0; m[1][2] = -1;
+        m[2][1] = 1; m[2][2] = 0;
+        m[3][1] = 9.5;
+        lamp.transform = prism::Constant(m);
+        View view;
+        view.samples = 1024;
+        Stage white(renderer), stage(renderer);
+        white.rectangle(-1.5f, -1.5f, 1.5f, 1.5f, 1.5f, white.diffuse(Color3(1.0f)));
+        white.scene.addLight(lamp);
+        const double card = render(renderer, white, view).mean(-0.5, -0.5, 0.5, 0.5).rgb;
+        stage.box(-1.5f, -1.5f, 1.5f, 1.5f, 1.0f, 2.0f,
+                  stage.document(surface(dielectric("b", 0.0f, "RT", "1.5", "0.8, 0.4, 0.2"))));
+        stage.scene.addLight(lamp);
+        // Beside the lamp's mirror image. Reflections are grey.
+        const Pixel glass = render(renderer, stage, view).mean(0.8, -1.2, 1.3, 1.2);
+        const double light = (glass.color[0] - glass.color[2]) / (kThrough * (0.64 - 0.04));
+        checkNear(light / card, 1.0, 0.04, "the light in coloured glass under a lamp with " + c.name);
+    }
+    std::filesystem::remove(profile);
+}
+
 // Half opaque red is red with an alpha of about 0.5, and the rest is gloss.
 void previewSurface(prism::Renderer const& renderer)
 {
@@ -744,6 +789,7 @@ int main(int argc, char** argv)
         }
         slab(renderer);
         tint(renderer);
+        shapedLamps(renderer);
         previewSurface(renderer);
         behind(renderer);
         catcher(renderer);
