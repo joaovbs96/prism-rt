@@ -4,7 +4,7 @@
 #
 #   build_viewer.sh <jobs>
 #
-# /src/viewer and /src/viewer-host are the two checkouts, read-only. Their sources are not public,
+# /src/viewer and /src/host are the two checkouts, read-only. Their sources are not public,
 # so no image layer and no log may hold them: the compilers' output goes to /viewer/output.log only.
 # /viewer is the output folder, which also gets the prefix prism-viewer-<commit>-<commit>. Rust comes
 # from rustup at the version of tools/deps.json.
@@ -36,6 +36,6 @@ export PATH
 # The checkouts belong to the user who mounted them.
 git config --global --add safe.directory '*'
 python3 "$source/tools/build_viewer.py" --prism-build /build --root /viewer --work-dir /work/viewer \
-    --viewer-source /src/viewer --host-source /src/viewer-host --jobs "$jobs"
+    --viewer-source /src/viewer --host-source /src/host --jobs "$jobs"
 # Debug information names the private source files.
 strip --strip-unneeded /viewer/prism-viewer-*/bin/*
