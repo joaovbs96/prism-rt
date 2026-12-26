@@ -14,6 +14,15 @@ set(PRISM_HYDRA_IMAGING_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/mtlx_color_space_adapter.cpp")
 set(PRISM_HYDRA_SHARED_SOURCES ${PRISM_HYDRA_SOURCES})
 list(REMOVE_ITEM PRISM_HYDRA_SHARED_SOURCES ${PRISM_HYDRA_PLUGIN_SOURCES} ${PRISM_HYDRA_IMAGING_SOURCES})
+# Copies into the depth textures of a viewport that draws with HgiMetal.
+set(PRISM_HYDRA_HGI_METAL OFF)
+if(PRISM_ENABLE_METAL AND TARGET hgiMetal)
+    set(PRISM_HYDRA_HGI_METAL ON)
+    set(_prism_hgi_metal_sources "${CMAKE_CURRENT_SOURCE_DIR}/metal_depth.mm")
+    list(APPEND PRISM_HYDRA_SHARED_SOURCES ${_prism_hgi_metal_sources})
+    set_source_files_properties(${_prism_hgi_metal_sources} PROPERTIES
+        LANGUAGE CXX COMPILE_FLAGS "-x objective-c++ -fobjc-arc")
+endif()
 
 add_library(prism_hydra_objects OBJECT ${PRISM_HYDRA_SHARED_SOURCES})
 add_library(hdPrism SHARED ${PRISM_HYDRA_PLUGIN_SOURCES} $<TARGET_OBJECTS:prism_hydra_objects>)
@@ -21,6 +30,10 @@ set_target_properties(prism_hydra_objects PROPERTIES POSITION_INDEPENDENT_CODE O
 foreach(_target prism_hydra_objects hdPrism)
     target_link_libraries(${_target} PRIVATE prism prism_usd hd hdx ${PXR_LIBRARIES} prism_internal_headers)
     target_include_directories(${_target} PRIVATE ${PXR_INCLUDE_DIRS} ${Python3_INCLUDE_DIRS})
+    if(PRISM_HYDRA_HGI_METAL)
+        target_link_libraries(${_target} PRIVATE hgiMetal)
+        target_compile_definitions(${_target} PRIVATE PRISM_HAS_HGI_METAL=1)
+    endif()
     if(MSVC)
         target_compile_options(${_target} PRIVATE "/Zc:preprocessor" "${PRISM_TRIM_SOURCE_PATH_OPTION}")
     endif()
