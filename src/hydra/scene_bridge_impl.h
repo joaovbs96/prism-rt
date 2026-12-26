@@ -4,6 +4,7 @@
 
 #include "hydra/bridge/shader_aovs.h"
 #include "hydra/bridge/snapshot.h"
+#include "hydra/preview_wait_policy.h"
 #include "hydra/scene_filters.h"
 #include "scene/bvh_build_memory.h"
 #include "core/exit_guard.h"
@@ -659,17 +660,11 @@ public:
     uint64_t backgroundSteps = 0;
     uint64_t backgroundStarts = 0;
 
-    // SceneBridge::WaitForPreview. The longest it holds the host, and the
-    // slowest preview it waits for at all: 20 pictures per second.
-    static constexpr std::chrono::milliseconds kPreviewWaitLimit{50};
+    // SceneBridge::WaitForPreview: whether to wait, and for how long at most.
+    PreviewWaitPolicy previewWait;
     std::condition_variable previewWake;
     // Under `mutex`. The last host Prepare changed the camera only.
     bool previewWaitDue = false;
-    // From the start of a render of a new camera to its first image, measured
-    // on every camera change with previews on. Unknown again once a wait
-    // reached the limit, until the next such measurement.
-    bool previewLatencyKnown = false;
-    std::chrono::steady_clock::duration previewLatency{};
     // The camera whose first image is being timed (0: none), and since when.
     uint64_t previewTimedCamera = 0;
     std::chrono::steady_clock::time_point previewTimedStart{};
