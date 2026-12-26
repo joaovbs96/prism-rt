@@ -272,6 +272,9 @@ struct PreviewFilterRequest {
     void const* guides = nullptr;
     unsigned width = 0, height = 0;
     int passes = 0;              // a-trous passes
+    // False: a device that compiles its filter in the background (Metal) does
+    // not wait for it, and the host filters. A hint: Vulkan always waits.
+    bool wait = true;
 };
 
 // Texture streaming state of a device that streams textures (Vulkan; see
