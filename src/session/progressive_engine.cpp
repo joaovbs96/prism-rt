@@ -522,10 +522,12 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     const size_t adaptiveFloats = 2 * adaptiveChannels + 1;
     // Glass before a transparent background (background_tint.h).
     const bool glass = hasColor && scene.transparentBackground();
-    if (!glass) std::vector<Color3>().swap(m_throughSums);
-    else if (firstSample == 0 || m_throughSums.size() != static_cast<size_t>(width) * height)
+    if (!glass) {
+        std::vector<Color3>().swap(m_throughSums);
+    } else if (firstSample == 0 || m_throughSums.size() != static_cast<size_t>(width) * height) {
         ClearScratch(m_throughSums, static_cast<size_t>(width) * height, keepScratch);
-    float backgroundLight = 0.0f;
+        m_backgroundLight = 0.0f;
+    }
     if (firstSample == 0) {
         for (size_t index = 0; index < outputs.size(); ++index)
             if (outputs[index].bound) target.BeginFrame(index, outputs[index].kind == AovKind::Unknown);
@@ -646,7 +648,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             input[3] = std::clamp(input[3], 0.0f, 1.0f);
         });
         if (glass) {
-            job->backgroundLight = backgroundLight;
+            job->backgroundLight = m_backgroundLight;
             job->through.resize(count * 3);
             for (size_t pixel = 0; pixel < count; ++pixel)
                 for (int c = 0; c < 3; ++c)
@@ -771,8 +773,8 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
     // What this pass's sample adds to a pixel so that the shown sum is the tinted one:
     // the alpha and tint of a mean are not the means of the samples'.
     auto passTint = [&](size_t pixel) {
-        const BackgroundTint before = TintOf(m_throughSums[pixel], backgroundLight);
-        const BackgroundTint after = TintOf(m_throughSums[pixel] + passThrough[pixel], backgroundLight);
+        const BackgroundTint before = TintOf(m_throughSums[pixel], m_backgroundLight);
+        const BackgroundTint after = TintOf(m_throughSums[pixel] + passThrough[pixel], m_backgroundLight);
         return BackgroundTint{after.color - before.color, 1.0f + after.alpha - before.alpha};
     };
     // Set once texture streaming restarted the accumulation: the geometric
@@ -802,6 +804,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
             m_adaptiveActive.Reset(width, height);
         }
         std::fill(m_throughSums.begin(), m_throughSums.end(), Color3(0.0f));
+        m_backgroundLight = 0.0f;
         samples.store(0);
         if (denoising) ResetDenoise(static_cast<size_t>(width) * height, keepScratch);
         std::lock_guard lock(m_mutex);
@@ -945,7 +948,7 @@ ProgressiveEngine::Outcome ProgressiveEngine::Run(ProgressiveRun const &run, Pro
         passRequest.coverage = passCoverage.data();
         if (glass) {
             passRequest.through = passThrough.data();
-            passRequest.backgroundLight = &backgroundLight;
+            passRequest.backgroundLight = &m_backgroundLight;
         }
         passRequest.lightAovs = hasLight ? passLightAovs.data() : nullptr;
         passRequest.lightAovGuidesOnly = guidesOnly;

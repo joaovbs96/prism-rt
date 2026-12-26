@@ -318,7 +318,7 @@ To lay a render over a photo or another render, hide the domes from the camera w
 PrismRT --scene glasses.usda --dome-camera-visibility false --output glasses.exr
 ```
 
-A scene without a dome has a transparent background too.
+A scene without a dome has a transparent background too. On the command line, still pass `--dome-camera-visibility false` for it: `--output` has an alpha only with this flag, or when the scene has a [shadow catcher](shadow_catcher.md) and no dome.
 
 | Where the camera meets the hidden dome | Image |
 | --- | --- |
@@ -328,7 +328,7 @@ A scene without a dome has a transparent background too.
 
 The domes still light the scene. Objects, volumes and visible lights behind the glass stay in the image, and a [shadow catcher](shadow_catcher.md) behind it gives its shadow to the alpha.
 
-The colour is premultiplied: to lay the image over a photo, add the photo times one minus alpha. Write an EXR or a PNG. A format without alpha, such as JPEG, shows the transparent parts black and ordinary glass, with the dome behind it.
+The colour is premultiplied: to lay the image over a photo, add the photo times one minus alpha. Images in usdview, C++ and Python always have an alpha. For a file, write an EXR or a PNG; in a render product, the colour `RenderVar` must be of type `color4f`. An image without alpha, such as a JPEG, shows the transparent parts black and ordinary glass, with the dome behind it.
 
 An image has one alpha per pixel, so it cannot hold everything that glass does to a photo:
 
