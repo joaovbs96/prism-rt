@@ -34,9 +34,9 @@ PrismRT uses the CPU if there is no suitable GPU. [Render devices](../../devices
 | Linux | KDE Plasma: PrismRT Viewer on X11 and Wayland, usdview on X11 or XWayland |
 | Command line and wheels on Linux | Also glibc 2.28 |
 | Wheels | Python 3.12 to 3.15 |
-| Vulkan | NVIDIA RTX cards |
+| Vulkan | NVIDIA RTX cards; a Radeon RX 9070 XT on Windows |
 
-AMD and Intel GPUs are not tested yet. Results are welcome: the [self-test](../../self_test.md) writes a report.
+Other AMD GPUs, AMD on Linux and Intel GPUs are not tested yet. Results are welcome: the [self-test](../../self_test.md) writes a report.
 
 ## Windows
 

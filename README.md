@@ -73,7 +73,7 @@ See [Install](https://joaovbs96.github.io/prism-rt/get-started/install/), the [H
 | Linux x86_64, glibc 2.28 or later | `vulkan`: Vulkan 1.3 with `VK_KHR_ray_query` |
 | macOS 14 or later, Apple silicon | `metal`: Apple silicon; ray tracing in hardware from M3 |
 
-The `cpu` device runs on all three. PrismRT uses the GPU if it can, else the CPU. [Tested systems](https://joaovbs96.github.io/prism-rt/get-started/install/#tested-systems) lists what was tried. AMD and Intel GPUs are not tested yet; results are welcome ([self-test](https://joaovbs96.github.io/prism-rt/self_test/)). See [Render devices](https://joaovbs96.github.io/prism-rt/devices/).
+The `cpu` device runs on all three. PrismRT uses the GPU if it can, else the CPU. [Tested systems](https://joaovbs96.github.io/prism-rt/get-started/install/#tested-systems) lists what was tried. Vulkan is also tested on a Radeon RX 9070 XT on Windows. Other AMD GPUs, AMD on Linux and Intel GPUs are not tested yet; results are welcome ([self-test](https://joaovbs96.github.io/prism-rt/self_test/)). See [Render devices](https://joaovbs96.github.io/prism-rt/devices/).
 
 ## More documentation
 

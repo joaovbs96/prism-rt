@@ -12,7 +12,7 @@ We run the test suite on each platform, on the devices below.
 | Linux x86_64 | CPU, Vulkan |
 | macOS on Apple silicon | CPU, Metal |
 
-[Tested systems](get-started/install.md#tested-systems) lists what was tried. AMD and Intel GPUs are not tested yet; results are welcome ([self-test](../self_test.md)).
+[Tested systems](get-started/install.md#tested-systems) lists what was tried. Other AMD GPUs, AMD on Linux and Intel GPUs are not tested yet; results are welcome ([self-test](../self_test.md)).
 
 ## Limitations
 
