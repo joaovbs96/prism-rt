@@ -102,7 +102,7 @@ public:
         });
         if (!sameDevice || std::memcmp(_driver.bytes, shared.driverId, sizeof(_driver.bytes)) != 0) {
             *reason = "the viewport draws on another graphics device";
-            return Result::Failed;
+            return Result::OtherDevice;
         }
         Release();
         if (_stuck) {

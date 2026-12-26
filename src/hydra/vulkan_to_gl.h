@@ -23,8 +23,9 @@ public:
 
     enum class Result {
         Copied,
-        Taken,  // another viewport took this picture
-        Failed, // with the reason: nothing further can be imported
+        Taken,       // another viewport took this picture
+        OtherDevice, // with the reason: this viewport draws on another card, which is no fault
+        Failed,      // with the reason: nothing further can be imported
     };
     // Copies the picture into textures of its size (Float32Vec4, and Float32 depth or none).
     // The picture is held until the card has copied it.

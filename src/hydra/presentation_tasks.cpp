@@ -301,8 +301,11 @@ private:
             const Result result=importer->Copy(view.picture,sourceTexture,
                 depth ? depthTexture : HgiTextureHandle(),&reason);
             if (result!=Result::Copied) {
-                if (result==Result::Failed) {
-                    TF_WARN("PrismRT: previews go through host memory: %s",reason.c_str());
+                if (result==Result::Taken) presentation.HostRead();
+                else {
+                    if (result==Result::OtherDevice)
+                        TF_STATUS("PrismRT: previews go through host memory: %s",reason.c_str());
+                    else TF_WARN("PrismRT: previews go through host memory: %s",reason.c_str());
                     presentation.Fail(std::move(reason));
                 }
                 return false;
