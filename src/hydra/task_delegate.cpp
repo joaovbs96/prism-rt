@@ -118,6 +118,7 @@ void PrismTaskDelegate::SetTerminalSceneIndex(
         // The transport filter's context replaces the delegate's own; a value
         // the host set before the render index existed carries over.
         _transport->GetTaskContext()->nativeTasks.store(_taskContext->nativeTasks.load());
+        _transport->GetTaskContext()->cardPresentation->SetMode(_taskContext->cardPresentation->Mode());
         _taskContext = _transport->GetTaskContext();
         _sourceSceneIndex = _transport->GetSourceSceneIndex();
         _selectionSettings = _taskContext->selectionSettings;
@@ -141,6 +142,7 @@ void PrismTaskDelegate::SetTerminalSceneIndex(
     _ownedBridge = std::make_unique<prism::hydra::SceneBridge>(
         _sourceSceneIndex, _renderThread.get(), _drive);
     _bridge = _ownedBridge.get();
+    _bridge->SetCardPresentation(_taskContext->cardPresentation);
     {
         // Before the walk below: it then knows the backdrop's prims.
         const prism::hydra::RenderSettings settings =
@@ -320,6 +322,13 @@ VtDictionary PrismTaskDelegate::GetRenderStats() const
         _taskContext->presentationAtlasBytes.load(std::memory_order_relaxed)));
     result["presentationAtlasDraws"] = VtValue(static_cast<int64_t>(
         _taskContext->presentationAtlasDraws.load(std::memory_order_relaxed)));
+    // prism:hydra:presentation: where the last preview lay ("card" or "map"), why not on the
+    // card, and the previews that stayed there and were copied into a viewport there.
+    auto const &presentation = *_taskContext->cardPresentation;
+    result["presentationPath"] = VtValue(std::string(presentation.Path()));
+    result["presentationFallbackReason"] = VtValue(presentation.Fallback());
+    result["presentationCardPreviews"] = VtValue(static_cast<int64_t>(presentation.published.load()));
+    result["presentationCardCopies"] = VtValue(static_cast<int64_t>(presentation.drawn.load()));
     // The switched tasks (prism:hydra:nativeTasks): executions of Prism's own
     // and of the host's stock tasks.
     result["nativeTaskRuns"] = VtValue(static_cast<int64_t>(

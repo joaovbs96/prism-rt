@@ -320,24 +320,10 @@ public:
     void Prepare(HdTaskContext* context, HdRenderIndex* index) override {
         Unpin();
         std::shared_ptr<const prism::hydra::PublishedFrame> selectedFrame;
-        // Pin one coherent published frame through all Hdx Execute calls.
-        // Nested Map calls made by Hdx upload/selection see these same pixels,
-        // while render workers can continue publishing later generations.
-        if(auto* bridge=taskContext->bridge.load()) {
-            for(int attempt=0;attempt<2;++attempt) {
-                pinned=bridge->GetRenderBuffers();
-                bool consistent=!pinned.empty();
-                std::shared_ptr<const prism::hydra::PublishedFrame> frame;
-                for(auto* buffer:pinned) buffer->Pin();
-                for(auto* buffer:pinned) {
-                    const auto captured=buffer->Capture();
-                    if(!frame) frame=captured.frame;
-                    if(!captured.frame || captured.frame!=frame) consistent=false;
-                }
-                if(consistent) { selectedFrame=std::move(frame); break; }
-                Unpin();
-            }
-        }
+        // A preview that lies on the card is not read, unless something is highlighted in it.
+        const auto cardFrame=CardFrame();
+        if(cardFrame) selectedFrame=cardFrame;
+        else selectedFrame=PinFrame();
         // HdRenderDelegate::Update runs from inside SyncAll, where emitting a
         // scene-index dirty notice is forbidden.  Refresh these lightweight
         // presentation parameters directly before Prepare instead.  The
@@ -358,6 +344,10 @@ public:
         tracker->SetInputs(std::move(selectedFrame), sourceTracker,
                            params.enableSelectionHighlight,
                            params.enableLocateHighlight);
+        if (VtIntArray offsets; cardFrame && tracker->GetSelectionOffsetBuffer(
+                index, params.enableSelectionHighlight, params.enableLocateHighlight, &offsets))
+            tracker->SetInputs(PinFrame(), sourceTracker, params.enableSelectionHighlight,
+                               params.enableLocateHighlight);
         (*context)[HdxTokens->selectionState] = VtValue(HdxSelectionTrackerSharedPtr(tracker));
         HdxColorizeSelectionTask::Prepare(context,index);
         primId = dynamic_cast<HdRenderBuffer*>(index->GetBprim(
@@ -380,6 +370,40 @@ protected:
             selectionRevision = taskContext->selectionSettings->revision.load();
     }
 private:
+    using Frame = std::shared_ptr<const prism::hydra::PublishedFrame>;
+    // Pin one coherent published frame through all Hdx Execute calls.
+    // Nested Map calls made by Hdx upload/selection see these same pixels,
+    // while render workers can continue publishing later generations.
+    Frame PinFrame() {
+        if(auto* bridge=taskContext->bridge.load()) {
+            for(int attempt=0;attempt<2;++attempt) {
+                pinned=bridge->GetRenderBuffers();
+                bool consistent=!pinned.empty();
+                Frame frame;
+                for(auto* buffer:pinned) buffer->Pin();
+                for(auto* buffer:pinned) {
+                    const auto captured=buffer->Capture();
+                    if(!frame) frame=captured.frame;
+                    if(!captured.frame || captured.frame!=frame) consistent=false;
+                }
+                if(consistent) return frame;
+                Unpin();
+            }
+        }
+        return {};
+    }
+    // The frame that every buffer shows as one picture on the card; null when one does not.
+    Frame CardFrame() const {
+        auto* bridge=taskContext->bridge.load();
+        if(!bridge) return {};
+        Frame frame;
+        for(auto* buffer:bridge->GetRenderBuffers()) {
+            const auto view=buffer->CaptureCard();
+            if(!view.picture || (frame && frame!=view.frame)) return {};
+            frame=view.frame;
+        }
+        return frame;
+    }
     void Unpin() {
         for(auto* buffer:pinned) buffer->Unmap();
         pinned.clear();

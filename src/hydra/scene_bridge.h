@@ -359,6 +359,7 @@ struct PublishedFrame {
 };
 
 namespace test { struct PlacementCheck; }
+class CardPresentation;
 
 class SceneBridge final
 {
@@ -396,6 +397,8 @@ public:
                  pxr::HdRenderPassAovBindingVector const &bindings,
                  pxr::TfTokenVector const &renderTags,
                  unsigned int width, unsigned int height);
+    // The delegate's prism:hydra:presentation, before the render thread starts.
+    void SetCardPresentation(std::shared_ptr<CardPresentation> presentation);
     // The host's Stop: stops the render thread, and the preparation worker
     // does not restart it until the host's next Execute or Restart.
     void Stop();

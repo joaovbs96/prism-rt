@@ -8,12 +8,14 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <mutex>
 #include <memory>
 #include <vector>
 
-namespace prism::hydra { struct PublishedFrame; class RenderDrive; }
+namespace prism::hydra { struct PublishedFrame; class CardPresentation; class RenderDrive; }
+namespace prism::device { class CardPicture; struct CardPixels; }
 
 PXR_NAMESPACE_OPEN_SCOPE
 class HdRenderThread;
@@ -147,6 +149,22 @@ public:
                            std::vector<int> const &values,
                            size_t components, Frame frame = {},
                            bool deferred = false);
+    // This buffer's values of a preview that stays on the card, bottom row first: floats (the
+    // colour's RGBA, magnified bilinearly; else one per pixel) or integers.
+    using CardValues = std::function<void(prism::device::CardPixels const &, std::vector<float> *,
+                                          std::vector<int> *)>;
+    // Publishes such a preview deferred: the first reader copies it from the card, into the
+    // pixels an immediate publication would hold. `presentation` hears of mappers.
+    void PublishCard(std::shared_ptr<prism::device::CardPicture> picture, CardValues values,
+                     std::shared_ptr<prism::hydra::CardPresentation> presentation, Frame frame);
+    // The publication while it is a picture on the card that nothing has read or pinned.
+    struct CardView {
+        std::shared_ptr<prism::device::CardPicture> picture;
+        Frame frame;
+        prism::frame_timeline::Labels labels;
+        GfVec4f background{0.0f};
+    };
+    CardView CaptureCard() const;
     // True while the publication is a deferred preview nothing has read.
     bool HasDeferredPreview() const;
     // Deferred previews magnified at a read since allocation.
@@ -230,9 +248,16 @@ private:
     // Fills `pixels` (the buffer's size) with each encoded preview pixel's block.
     void _ExpandInto(uint8_t *pixels, unsigned int previewWidth, unsigned int previewHeight,
                      std::vector<uint8_t> const &encoded) const;
-    // Publishes an encoded preview deferred (PublishPreviewFloat).
-    void _PublishDeferred(unsigned int previewWidth, unsigned int previewHeight,
-                          std::vector<uint8_t> encoded, Frame frame);
+    // Fills `pixels` with the preview magnified bilinearly between its pixel centres; `rows`
+    // is scratch.
+    void _MagnifyInto(uint8_t *pixels, unsigned int previewWidth, unsigned int previewHeight,
+                      std::vector<float> const &values, size_t components, std::vector<float> &rows) const;
+    struct DeferredPreview;
+    // Publishes a preview deferred (PublishPreviewFloat, PublishCard).
+    void _PublishDeferred(DeferredPreview preview, Frame frame);
+    // Copies a deferred preview from the card and encodes it; false when the card cannot give
+    // it. Colour is magnified into `pixels` (the buffer's size), the others keep their size.
+    bool _ReadCard(uint8_t *pixels) const;
     // Magnifies a deferred preview into the published pixels. Every reader
     // of _pixels calls it first, with _mutex held.
     void _ResolveDeferred() const;
@@ -261,6 +286,10 @@ private:
     struct DeferredPreview {
         std::vector<uint8_t> encoded;
         unsigned int width = 0, height = 0;
+        // On the card instead, with nothing encoded yet (PublishCard).
+        std::shared_ptr<prism::device::CardPicture> card;
+        CardValues values;
+        std::shared_ptr<prism::hydra::CardPresentation> presentation;
     };
     mutable std::optional<DeferredPreview> _deferred;
     mutable std::atomic<uint64_t> _deferredExpansions{0};

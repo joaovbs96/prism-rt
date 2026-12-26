@@ -1,0 +1,41 @@
+#pragma once
+
+// Copies pictures of a Vulkan device (device/card_picture.h) into a viewport's OpenGL textures
+// on the graphics card. Windows only; elsewhere Create gives null.
+
+#include <pxr/imaging/hgi/hgi.h>
+#include <pxr/imaging/hgi/texture.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace prism::device { class CardPicture; }
+
+namespace prism::hydra {
+
+// Used on the thread whose OpenGL context is the viewport's.
+class CardImporter {
+public:
+    // Null with the reason when `hgi` is not OpenGL or its driver cannot import memory.
+    static std::unique_ptr<CardImporter> Create(pxr::Hgi *hgi, std::string *reason);
+    virtual ~CardImporter() = default;
+
+    enum class Result {
+        Copied,
+        Taken,  // another viewport took this picture
+        Failed, // with the reason: nothing further can be imported
+    };
+    // Copies the picture into textures of its size (Float32Vec4, and Float32 depth or none).
+    // The picture is held until the card has copied it.
+    virtual Result Copy(std::shared_ptr<prism::device::CardPicture> const &picture,
+                        pxr::HgiTextureHandle const &colour, pxr::HgiTextureHandle const &depth,
+                        std::string *reason) = 0;
+    // Lets go of the pictures that the card has copied.
+    virtual void Release() = 0;
+    // The textures' pixels (tests).
+    virtual void ReadBack(pxr::HgiTextureHandle const &colour, pxr::HgiTextureHandle const &depth,
+                          std::vector<float> *colourPixels, std::vector<float> *depthPixels) = 0;
+};
+
+} // namespace prism::hydra

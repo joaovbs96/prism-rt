@@ -70,6 +70,10 @@ SceneBridge::SceneBridge(HdSceneIndexBaseRefPtr sceneIndex, HdRenderThread *thre
     _impl->renderer->setMediaUnits(_impl->settings.mediaUnits);
     _impl->renderer->setCacheEnabled(_impl->settings.cacheEnabled);
 }
+void SceneBridge::SetCardPresentation(std::shared_ptr<CardPresentation> presentation)
+{
+    _impl->cardPresentation = std::move(presentation);
+}
 SceneBridge::~SceneBridge()
 {
     Shutdown();

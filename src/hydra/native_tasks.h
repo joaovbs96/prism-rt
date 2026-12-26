@@ -1,4 +1,5 @@
 #pragma once
+#include "card_presentation.h"
 #include "selection_settings.h"
 #include "scene_bridge.h"
 #include <pxr/imaging/hd/legacyTaskFactory.h>
@@ -45,6 +46,8 @@ struct TaskContext final {
     // (false, unless PRISM_HYDRA_NATIVE_TASKS says otherwise).
     // Read at every Prepare, so a host can change it at any time.
     std::atomic<bool> nativeTasks{NativeTasksDefault()};
+    // prism:hydra:presentation: how previews reach the viewport.
+    std::shared_ptr<CardPresentation> cardPresentation = std::make_shared<CardPresentation>();
     // Executions of the switched tasks, by the side that ran.
     std::atomic<uint64_t> nativeTaskRuns{0};
     std::atomic<uint64_t> hostTaskRuns{0};

@@ -331,6 +331,12 @@
    "probe": null,
    "cli_effects": {}
   },
+  "prism:hydra:presentation": {
+   "type": "string",
+   "default": "map",
+   "probe": null,
+   "cli_effects": {}
+  },
   "prism:materials:compileMode": {
    "type": "string",
    "default": "auto",
