@@ -118,7 +118,7 @@ struct VulkanPreviewFilter::Impl {
     // take longer, and unevenly long, on the host's memory.
     bool copies = false;
     bool copied = false; // the last filter did
-    Buffer images;  // device: the input, whose colour the filtered one replaces
+    Buffer images;  // device: the input, copied or made there; filter() puts the filtered colour in it
 
     ~Impl() { destroy(); }
     bool initialize(PreviewFilterDevice const& device, std::string* error);
@@ -456,19 +456,32 @@ bool VulkanPreviewFilter::Filter(PreviewFilterRequest const& request, std::strin
 
 std::unique_lock<std::mutex> VulkanPreviewFilter::Lock() { return std::unique_lock(m_impl->mutex); }
 
-bool VulkanPreviewFilter::Record(VkCommandBuffer commands, VkDeviceAddress colour, VkDeviceAddress guides,
-                                 VkDeviceAddress output, unsigned width, unsigned height, int passes,
-                                 std::string* error)
+bool VulkanPreviewFilter::Reserve(unsigned width, unsigned height, std::string* error)
+{
+    const uint32_t count = width * height;
+    try {
+        if (m_impl->hung) throw std::runtime_error("preview filter: " + FenceTimeoutError());
+        m_impl->reserveWork(count);
+        if (m_impl->reserveImages(VkDeviceSize(count) * 32)) return true;
+        *error = "too little device memory is free";
+    } catch (std::exception const& e) {
+        *error = e.what();
+    }
+    return false;
+}
+
+VkDeviceAddress VulkanPreviewFilter::Input() const { return m_impl->images.address; }
+
+bool VulkanPreviewFilter::Record(VkCommandBuffer commands, VkDeviceAddress output, unsigned width, unsigned height,
+                                 int passes, std::string* error)
 {
     FilterParams base;
-    base.colour = colour;
-    base.guides = guides;
+    base.colour = Input();
+    base.guides = base.colour + VkDeviceSize(width) * height * 16;
     base.output = output;
     base.width = width;
     base.height = height;
     try {
-        if (m_impl->hung) throw std::runtime_error("preview filter: " + FenceTimeoutError());
-        m_impl->reserveWork(width * height);
         m_impl->record(commands, base, passes);
         return true;
     } catch (std::exception const& e) {

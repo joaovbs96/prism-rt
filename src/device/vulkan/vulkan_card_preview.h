@@ -39,8 +39,9 @@ public:
     static std::shared_ptr<VulkanCardPreview> Create(CardPreviewDevice const& device, std::string* error);
     ~VulkanCardPreview();
 
-    // Takes memory for the next picture. False with the reason: none is free, or none fits.
-    bool Reserve(unsigned previewWidth, unsigned previewHeight, unsigned width, unsigned height, std::string* error);
+    // Takes memory for the next picture and its filter. False with the reason: none is free, or none fits.
+    bool Reserve(unsigned previewWidth, unsigned previewHeight, unsigned width, unsigned height,
+                 VulkanPreviewFilter& filter, std::string* error);
     // Filters and finishes the preview in the reserved memory and waits for it; the picture, or
     // null with the reason. No other submission writes `input`.
     std::shared_ptr<CardPicture> Finish(CardPreviewInput const& input, CardPreview const& how,
