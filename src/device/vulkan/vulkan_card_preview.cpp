@@ -25,7 +25,12 @@ namespace prism::device::vulkan {
 
 bool CardPreviewSource(std::string* source, std::string* error)
 {
-    if (gpu::LoadShaderSource("gpu/vulkan/preview_present.hlsl", source)) return true;
+    std::string steps;
+    if (gpu::LoadShaderSource("gpu/vulkan/preview_present.hlsl", source) &&
+        gpu::LoadShaderSource("gpu/preview_present.hlsl", &steps)) {
+        *source += "\n" + steps;
+        return true;
+    }
     *error = "the shader source of the previews kept on the card is missing";
     return false;
 }
