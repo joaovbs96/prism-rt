@@ -7,7 +7,8 @@
 //   writes (Int32 and float formats, block magnification and full size), and
 //   is magnified once, at the first read;
 // - a preview that stays on the card reads back as the immediate one, once,
-//   and a picture the card cannot give leaves the publication before it;
+//   and a picture the card cannot give leaves the publication before it with
+//   its own frame; a host that reads one keeps nobody else waiting;
 // - a later publication replaces a deferred preview that nobody read;
 // - a preview with the last one's values keeps its pixels with a new frame;
 // - an approximate preview magnifies no id output unless it is read, and
@@ -22,10 +23,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstring>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -216,6 +221,81 @@ void CardPreviewsMatchImmediate()
 
 // A preview with the values of the last one keeps its pixels; any other
 // publication in between, or other values, makes new ones.
+// A picture of one colour whose first read takes until the test lets it end.
+class SlowPicture final : public prism::device::CardPicture {
+public:
+    explicit SlowPicture(float value, bool held = false) : _free(!held)
+    {
+        _pixels->width = _pixels->height = 4;
+        _pixels->colour.assign(64, value);
+    }
+    Memory const &SharedMemory() const override { return _memory; }
+    bool ExportHandles(void **, void **, std::string *) const override { return false; }
+    bool TakeSignal() override { return false; }
+    void Retire() override {}
+    std::shared_ptr<const prism::device::CardPixels> Read(std::string *) override
+    {
+        reading.store(true);
+        while (!_free.load()) std::this_thread::yield();
+        return _pixels;
+    }
+    void Free() { _free.store(true); }
+    std::atomic<bool> reading{false};
+
+private:
+    Memory _memory;
+    std::shared_ptr<prism::device::CardPixels> _pixels = std::make_shared<prism::device::CardPixels>();
+    std::atomic<bool> _free;
+};
+
+void ReadsFromTheCardLeaveTheBufferFree()
+{
+    auto const presentation = std::make_shared<CardPresentation>();
+    auto const values = [](prism::device::CardPixels const &read, std::vector<float> *floats, std::vector<int> *) {
+        *floats = read.colour;
+    };
+    PrismRenderBuffer buffer(SdfPath("/slow"), nullptr);
+    buffer.Allocate(GfVec3i(16, 16, 1), HdFormatFloat32Vec4, false);
+    auto publish = [&](std::shared_ptr<SlowPicture> const &picture, uint64_t revision) {
+        auto frame = std::make_shared<PublishedFrame>();
+        frame->cameraRevision = revision;
+        buffer.PublishCard(picture, values, presentation, frame);
+    };
+    auto const first = std::make_shared<SlowPicture>(1.0f, true);
+    publish(first, 1);
+    auto reader = std::async(std::launch::async, [&] {
+        const float value = *static_cast<const float *>(buffer.Map());
+        buffer.Unmap();
+        return value;
+    });
+    while (!first->reading.load()) std::this_thread::yield();
+    // A draw looks at the publication meanwhile, and the render thread publishes the next one.
+    auto others = std::async(std::launch::async, [&] {
+        const bool same = buffer.CaptureCard().picture == first;
+        publish(std::make_shared<SlowPicture>(2.0f), 2);
+        return same;
+    });
+    const bool free = others.wait_for(std::chrono::seconds(20)) == std::future_status::ready;
+    first->Free();
+    Require(others.get(), "a draw sees another picture while a host reads one");
+    Require(free, "a read from the card keeps the draw and the render thread waiting");
+    Require(reader.get() == 2.0f, "a host maps an older picture than the newest");
+    // Pictures come faster than a host reads them: it always gets one with its own frame.
+    std::atomic<bool> done{false};
+    auto writer = std::async(std::launch::async, [&] {
+        for (int i = 3; i < 2000; ++i) publish(std::make_shared<SlowPicture>(float(i)), uint64_t(i));
+        done.store(true);
+    });
+    for (bool last = false; !last;) {
+        last = done.load();
+        const float value = *static_cast<const float *>(buffer.Map());
+        auto const frame = buffer.Capture().frame;
+        buffer.Unmap();
+        Require(frame && float(frame->cameraRevision) == value, "pixels came with another picture's frame");
+    }
+    writer.get();
+}
+
 void UnchangedPreviewsKeepTheirPixels()
 {
     const unsigned width = 40, height = 24, previewWidth = 10, previewHeight = 6;
@@ -407,6 +487,7 @@ int RunPreviewPublicationTests()
     try {
         DeferredMatchesImmediate();
         CardPreviewsMatchImmediate();
+        ReadsFromTheCardLeaveTheBufferFree();
         UnchangedPreviewsKeepTheirPixels();
         PreviewsPublishWhatIsRead();
     } catch (std::exception const &error) {

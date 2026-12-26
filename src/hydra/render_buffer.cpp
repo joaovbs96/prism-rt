@@ -45,7 +45,7 @@ bool PrismRenderBuffer::Allocate(GfVec3i const &d, HdFormat format, bool ms)
     // The preparation worker must not restart the render thread meanwhile.
     prism::hydra::RenderDrive::HostLock drive(_drive.get());
     if (_renderThread) _renderThread->StopRender();
-    std::lock_guard lock(_mutex);
+    std::scoped_lock lock(_magnifyMutex, _mutex);
     if (d[0] < 0 || d[1] < 0 || d[2] != 1 || format == HdFormatInvalid) {
         return false;
     }
@@ -91,7 +91,7 @@ void PrismRenderBuffer::_Deallocate()
 {
     prism::hydra::RenderDrive::HostLock drive(_drive.get());
     if (_renderThread) _renderThread->StopRender();
-    std::lock_guard lock(_mutex);
+    std::scoped_lock lock(_magnifyMutex, _mutex);
     _width = _height = 0;
     _allocationRevision.fetch_add(1);
     _format = HdFormatInvalid;
@@ -130,10 +130,10 @@ std::unique_lock<std::recursive_mutex> PrismRenderBuffer::_LockForMap()
     return lock;
 }
 
-void PrismRenderBuffer::_PinPublished()
+void PrismRenderBuffer::_PinPublished(std::unique_lock<std::recursive_mutex> &lock)
 {
+    if (_mappers.load() == 0) _ResolveDeferred(lock);
     if (_mappers.fetch_add(1) == 0) {
-        _ResolveDeferred();
         _mappedPixels = _pixels;
         _mappedFrame = _PixelsFrame();
         _mappedWidth=_width; _mappedHeight=_height; _mappedFormat=_format;
@@ -144,15 +144,15 @@ void PrismRenderBuffer::_PinPublished()
 
 void PrismRenderBuffer::Pin()
 {
-    const auto lock = _LockForMap();
-    _PinPublished();
+    auto lock = _LockForMap();
+    _PinPublished(lock);
 }
 
 void *PrismRenderBuffer::Map()
 {
-    const auto lock = _LockForMap();
+    auto lock = _LockForMap();
     if (_mappers.load() == 0 && _deferred && _deferred->presentation) _deferred->presentation->HostRead();
-    _PinPublished();
+    _PinPublished(lock);
     // Built once per pinned publication, so nested mappers share the pixels.
     // PrismRT's own tasks only pin (Pin), so the viewport does not pay for
     // the tile copy, which it uploads tile by tile instead.
@@ -320,8 +320,8 @@ std::shared_ptr<const std::vector<uint8_t>> PrismRenderBuffer::EncodeRgba(
 
 PrismRenderBuffer::ReadView PrismRenderBuffer::Capture() const
 {
-    std::lock_guard lock(_mutex);
-    if (!_mappers.load()) _ResolveDeferred();
+    std::unique_lock lock(_mutex);
+    if (!_mappers.load()) _ResolveDeferred(lock);
     return _View();
 }
 
@@ -346,16 +346,16 @@ void PrismRenderBuffer::SetPresentationClearColor(VtValue const &value)
 
 PrismRenderBuffer::ReadView PrismRenderBuffer::CapturePublished() const
 {
-    std::lock_guard lock(_mutex);
-    _ResolveDeferred();
+    std::unique_lock lock(_mutex);
+    _ResolveDeferred(lock);
     return {_pixels,_PixelsFrame(),_width,_height,_format};
 }
 
 void PrismRenderBuffer::SetPresentationPixels(
     std::shared_ptr<const std::vector<uint8_t>> pixels, Frame frame)
 {
-    std::lock_guard lock(_mutex);
-    _ResolveDeferred();
+    std::unique_lock lock(_mutex);
+    _ResolveDeferred(lock);
     if (_deferred || !pixels || !frame || frame != _frame || !_pixels || pixels->size()!=_pixels->size()) return;
     _ClearRefinement();
     _refinementPixels=std::move(pixels); _refinementFrame=std::move(frame);
@@ -364,8 +364,8 @@ void PrismRenderBuffer::SetPresentationPixels(
 void PrismRenderBuffer::SetDenoisedPresentation(
     std::shared_ptr<const std::vector<uint8_t>> pixels, Frame frame)
 {
-    std::lock_guard lock(_mutex);
-    _ResolveDeferred();
+    std::unique_lock lock(_mutex);
+    _ResolveDeferred(lock);
     if (_deferred || !pixels || !frame || frame != _frame || !_pixels || pixels->size() != _pixels->size()) return;
     _denoisedPixels = std::move(pixels);
     _denoisedFrame = std::move(frame);
@@ -394,8 +394,8 @@ void PrismRenderBuffer::SetPresentationSnapshot(
     std::shared_ptr<const PresentationSnapshot> snapshot)
 {
     if (!snapshot) return;
-    std::lock_guard lock(_mutex);
-    _ResolveDeferred();
+    std::unique_lock lock(_mutex);
+    _ResolveDeferred(lock);
     auto const &base = snapshot->base;
     if (_deferred || base.pixels != _pixels || !base.frame || base.frame != _frame ||
         base.width != _width || base.height != _height ||
@@ -418,9 +418,15 @@ void PrismRenderBuffer::SetPresentationSnapshot(
 
 PrismRenderBuffer::PresentationState PrismRenderBuffer::CapturePresentationState() const
 {
-    std::lock_guard lock(_mutex);
+    std::unique_lock lock(_mutex);
+    if (!_mappers.load()) _ResolveDeferred(lock);
+    return _PresentationState();
+}
+
+PrismRenderBuffer::PresentationState PrismRenderBuffer::_PresentationState() const
+{
     PresentationState result;
-    result.raw = Capture();
+    result.raw = _View();
     result.labels = _mappers.load() ? _mappedLabels : _PixelsLabels();
     result.background = _presentationClearColor;
     result.hasBackground = _hasPresentationClearColor &&
@@ -453,8 +459,9 @@ PrismRenderBuffer::ReadView PrismRenderBuffer::CapturePresentation() const
     ReadView view;
     GfVec4f background;
     {
-        std::lock_guard lock(_mutex);
-        auto const state = CapturePresentationState();
+        std::unique_lock lock(_mutex);
+        if (!_mappers.load()) _ResolveDeferred(lock);
+        auto const state = _PresentationState();
         view = state.raw;
         // A mapper may still pin an earlier camera/allocation. Never display
         // a progressive color estimate with that older geometric frame.
@@ -817,6 +824,11 @@ PrismRenderBuffer::CardView PrismRenderBuffer::CaptureCard() const
     return {_deferred ? _deferred->card : nullptr, _frame, _labels, background};
 }
 
+PrismRenderBuffer::Frame PrismRenderBuffer::_WithoutScene(Frame const &frame)
+{
+    return frame && frame->withoutScene ? frame->withoutScene : frame;
+}
+
 void PrismRenderBuffer::_PublishDeferred(DeferredPreview preview, Frame frame)
 {
     // The working pixels are left as they are: the next pass overwrites
@@ -825,11 +837,10 @@ void PrismRenderBuffer::_PublishDeferred(DeferredPreview preview, Frame frame)
     {
         std::lock_guard lock(_mutex);
         if (preview.card) {
-            Frame const &shown = _PixelsFrame();
-            preview.replaced = shown && shown->withoutScene ? shown->withoutScene : shown;
+            preview.replaced = _WithoutScene(_PixelsFrame());
             preview.replacedLabels = _PixelsLabels();
         }
-        _deferred = std::move(preview);
+        _deferred = std::make_shared<DeferredPreview>(std::move(preview));
         _frame = std::move(frame);
         previousPresentation = std::move(_presentationSnapshot);
         _ClearRefinement();
@@ -838,7 +849,7 @@ void PrismRenderBuffer::_PublishDeferred(DeferredPreview preview, Frame frame)
     }
 }
 
-void PrismRenderBuffer::_EncodeCard(DeferredPreview &preview, prism::device::CardPixels const &read,
+void PrismRenderBuffer::_EncodeCard(DeferredPreview const &preview, prism::device::CardPixels const &read,
                                     uint8_t *pixels) const
 {
     std::vector<float> floats;
@@ -853,55 +864,82 @@ void PrismRenderBuffer::_EncodeCard(DeferredPreview &preview, prism::device::Car
     }
     const size_t arity = HdGetComponentCount(_format);
     const size_t stride = HdDataSizeOfFormat(_format);
-    preview.width = read.width;
-    preview.height = read.height;
-    preview.encoded.resize(count * stride);
+    std::vector<uint8_t> encoded(count * stride);
     tbb::parallel_for(size_t(0), count, [&](size_t pixel) {
-        uint8_t *dst = preview.encoded.data() + pixel * stride;
+        uint8_t *dst = encoded.data() + pixel * stride;
         if (components) _Encode(dst, floats.data() + pixel * components, components, true);
         else for (size_t c = 0; c < arity; ++c) _StoreIntComponent(_format, dst, c, c ? 0 : ints[pixel]);
     });
+    _ExpandInto(pixels, read.width, read.height, encoded);
 }
 
-void PrismRenderBuffer::_ResolveDeferred() const
+std::shared_ptr<std::vector<uint8_t>> PrismRenderBuffer::_TakeStorage() const
 {
-    if (!_deferred) return;
-    std::shared_ptr<const prism::device::CardPixels> read;
-    if (_deferred->card) {
-        std::string error;
-        read = _deferred->card->Read(&error);
-        if (!read) {
-            prism::logging::Current().warnOnce("hydra", "card-preview",
-                                               "a preview could not be copied from the graphics card: " + error);
-            return;
-        }
-    }
-    const size_t size = static_cast<size_t>(_width) * _height * HdDataSizeOfFormat(_format);
-    // The replaced publication's storage when nothing else holds it. The
-    // pixels get a new pointer all the same: readers tell publications
+    // The pixels get a new pointer all the same: readers tell publications
     // apart by it.
     std::shared_ptr<std::vector<uint8_t>> pixels;
     if (_pixels && _pixels.use_count() == 1)
         pixels = std::make_shared<std::vector<uint8_t>>(std::move(*_pixels));
     else
         pixels = std::make_shared<std::vector<uint8_t>>();
-    pixels->resize(size);
-    // Isolated: the calling thread holds _mutex and must not pick up other
+    pixels->resize(static_cast<size_t>(_width) * _height * HdDataSizeOfFormat(_format));
+    return pixels;
+}
+
+void PrismRenderBuffer::_ResolveDeferred(std::unique_lock<std::recursive_mutex> &lock) const
+{
+    if (!_deferred) return;
+    auto finish = [&](std::shared_ptr<std::vector<uint8_t>> pixels) {
+        _pixels = std::move(pixels);
+        _deferred.reset();
+        _deferredExpansions.fetch_add(1, std::memory_order_relaxed);
+    };
+    // Isolated: the calling thread holds a mutex and must not pick up other
     // work while it waits for the magnification.
-    tbb::this_task_arena::isolate([&] {
-        if (read) _EncodeCard(*_deferred, *read, pixels->data());
-        if (!_deferred->encoded.empty())
+    if (!_deferred->card) {
+        auto pixels = _TakeStorage();
+        tbb::this_task_arena::isolate([&] {
             _ExpandInto(pixels->data(), _deferred->width, _deferred->height, _deferred->encoded);
-    });
-    _pixels = std::move(pixels);
-    _deferred.reset();
-    _deferredExpansions.fetch_add(1, std::memory_order_relaxed);
+        });
+        return finish(std::move(pixels));
+    }
+    lock.unlock();
+    const std::lock_guard magnifying(_magnifyMutex);
+    lock.lock();
+    for (int attempt = 0; _deferred && _deferred->card; ++attempt) {
+        // Newer previews keep coming while a camera moves: the last attempt lets none in.
+        const bool keep = attempt == 2;
+        auto const preview = _deferred;
+        const Frame frame = _WithoutScene(_frame);
+        const auto labels = _labels;
+        if (!keep) lock.unlock();
+        std::string error;
+        auto const read = preview->card->Read(&error);
+        if (!keep) lock.lock();
+        if (!read) {
+            prism::logging::Current().warnOnce("hydra", "card-preview",
+                                               "a preview could not be copied from the graphics card: " + error);
+            return;
+        }
+        if (_deferred != preview) continue;
+        auto pixels = _TakeStorage();
+        if (!keep) lock.unlock();
+        tbb::this_task_arena::isolate([&] { _EncodeCard(*preview, *read, pixels->data()); });
+        if (!keep) lock.lock();
+        if (_deferred == preview) return finish(std::move(pixels));
+        if (!_deferred) return;
+        // A newer preview: it replaces this one, whose pixels are here now.
+        _pixels = std::move(pixels);
+        _deferred->replaced = frame;
+        _deferred->replacedLabels = labels;
+    }
+    if (_deferred) _ResolveDeferred(lock);
 }
 
 bool PrismRenderBuffer::HasDeferredPreview() const
 {
     std::lock_guard lock(_mutex);
-    return _deferred.has_value();
+    return _deferred != nullptr;
 }
 
 bool PrismRenderBuffer::_RepublishUnchanged(unsigned int previewWidth, unsigned int previewHeight,
@@ -954,10 +992,12 @@ void PrismRenderBuffer::_RememberPreview()
 
 void PrismRenderBuffer::SetOutputTransform(OutputTransform const &transform)
 {
-    std::lock_guard lock(_mutex);
+    std::unique_lock lock(_mutex);
+    if (transform.has_value() == _hasOutputTransform && (!transform || *transform == _outputTransform)) return;
     // A preview still on the card is encoded with its own transform.
-    if (_deferred && _deferred->card && (transform.has_value() != _hasOutputTransform ||
-                                         (transform && *transform != _outputTransform))) _ResolveDeferred();
+    if (_deferred && _deferred->card) _ResolveDeferred(lock);
+    lock.unlock();
+    const std::scoped_lock change(_magnifyMutex, _mutex);
     _hasOutputTransform = transform.has_value();
     _outputTransform = transform.value_or(std::array<float, 9>{});
 }
@@ -1121,7 +1161,7 @@ void PrismRenderBuffer::_FillWorking(VtValue const &value)
 
 void PrismRenderBuffer::BeginFrame(VtValue const &value, bool clearWorking)
 {
-    std::lock_guard lock(_mutex);
+    std::unique_lock lock(_mutex);
     _ClearRefinement();
     // The denoised display belongs to the accumulation that ends here (a
     // texture streaming restart keeps the frame).
@@ -1144,7 +1184,7 @@ void PrismRenderBuffer::BeginFrame(VtValue const &value, bool clearWorking)
     // pass.  Once a preview/complete frame exists, clearing that hidden image
     // on the UI thread is redundant and expensive at viewport resolutions.
     if (_hasPublished && !clearWorking) return;
-    if (clearWorking && value.IsEmpty()) _ResolveDeferred();
+    if (clearWorking && value.IsEmpty()) _ResolveDeferred(lock);
     if (clearWorking && value.IsEmpty() && _pixels)
         _workingPixels = *_pixels;
     else

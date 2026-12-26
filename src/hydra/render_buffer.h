@@ -231,8 +231,9 @@ private:
     std::unique_lock<std::recursive_mutex> _LockForMap();
     // The frame timeline's Upload and Served of the pixels the last Map handed out.
     void _RecordUpload();
-    // First mapper: pins the publication (Map, Pin). Called with _mutex held.
-    void _PinPublished();
+    // First mapper: pins the publication (Map, Pin). Called with _mutex held
+    // by `lock` (_ResolveDeferred).
+    void _PinPublished(std::unique_lock<std::recursive_mutex> &lock);
     // What Map hands out for the pinned publication (see Map).
     std::shared_ptr<const std::vector<uint8_t>> _MappedView() const;
     // The snapshot's base pixels with its tiles copied in; cached per snapshot.
@@ -255,17 +256,24 @@ private:
     struct DeferredPreview;
     // Publishes a preview deferred (PublishPreviewFloat, PublishCard).
     void _PublishDeferred(DeferredPreview preview, Frame frame);
-    // Encodes what `preview` left on the card: colour magnified into `pixels` (the buffer's
-    // size), the others at their own size in the preview.
-    void _EncodeCard(DeferredPreview &preview, prism::device::CardPixels const &read, uint8_t *pixels) const;
+    // Fills `pixels` (the buffer's size) with what `preview` left on the card.
+    void _EncodeCard(DeferredPreview const &preview, prism::device::CardPixels const &read, uint8_t *pixels) const;
     // Magnifies a deferred preview into the published pixels. Every reader
-    // of _pixels calls it first, with _mutex held. A preview that the card
-    // cannot give stays deferred.
-    void _ResolveDeferred() const;
+    // of _pixels calls it first, with _mutex held once by `lock`. One on the
+    // card is read and magnified with `lock` let go: others may publish or
+    // read meanwhile. A preview that the card cannot give stays deferred.
+    void _ResolveDeferred(std::unique_lock<std::recursive_mutex> &lock) const;
+    // Storage for the magnified pixels: the replaced publication's when
+    // nothing else holds it. Called with _mutex held.
+    std::shared_ptr<std::vector<uint8_t>> _TakeStorage() const;
+    // What CapturePresentationState returns. Called with _mutex held, after
+    // _ResolveDeferred.
+    PresentationState _PresentationState() const;
     // The pinned publication, else the one in _pixels, with its own frame.
     // Called with _mutex held, after _ResolveDeferred.
     ReadView _View() const;
     Frame const &_PixelsFrame() const { return _deferred ? _deferred->replaced : _frame; }
+    static Frame _WithoutScene(Frame const &frame);
     prism::frame_timeline::Labels _PixelsLabels() const { return _deferred ? _deferred->replacedLabels : _labels; }
     // Republishes the last preview's pixels with `frame` when `values` (the
     // preview's raw values) match its own; true if it did. Remembers them
@@ -300,7 +308,7 @@ private:
         Frame replaced;
         prism::frame_timeline::Labels replacedLabels;
     };
-    mutable std::optional<DeferredPreview> _deferred;
+    mutable std::shared_ptr<DeferredPreview> _deferred;
     mutable std::atomic<uint64_t> _deferredExpansions{0};
     // The last immediate preview (render thread): its raw values, how they
     // were magnified and encoded, and the publication they made.
@@ -329,6 +337,9 @@ private:
     std::vector<float> _accumulation;
     std::vector<uint32_t> _sampleCounts;
     mutable std::recursive_mutex _mutex;
+    // Held while a preview from the card is magnified, and to change the size,
+    // the format or the output transform. Locked before _mutex.
+    mutable std::mutex _magnifyMutex;
     std::atomic<int> _mappers{0};
     std::atomic<bool> _converged{false};
     std::atomic<uint64_t> _allocationRevision{0};
